@@ -738,6 +738,8 @@ impl<'r> Walk<'_, 'r> {
             }),
             // The checker computed it already: its value form stands here.
             Term::Const(..) => Ok(Info::leaf(true)),
+            // A local of the elaborator never reaches the core.
+            Term::Free(_) => Err(CoreError::Malformed),
             Term::Var(ix) => {
                 let level =
                     crate::ids::Lvl::of_index(self.locals.depth(), ix).ok_or(CoreError::BadId)?;

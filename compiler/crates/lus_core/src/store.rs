@@ -28,10 +28,10 @@ use crate::arith::certificate::Certificate;
 use crate::arith::problem::Problem;
 use crate::count;
 use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, Name, NatId, Origin};
-use crate::ids::{IdMap, IdSet, StrId, TelescopeId, TermId};
+use crate::ids::{IdMap, IdSet, LocalId, StrId, TelescopeId, TermId};
 use crate::strict::Reads;
 use crate::term::{
-    Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Range, Term,
+    Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Range, ScopeArg, Term,
 };
 
 /// What stands behind a decided hole (`lang.md` section 3).
@@ -107,6 +107,7 @@ pub struct StoreMark {
     binders: usize,
     telescopes: usize,
     term_lists: usize,
+    scope_args: usize,
     branch_lists: usize,
     name_lists: usize,
     lets: usize,
@@ -118,6 +119,7 @@ pub struct StoreMark {
     nats: usize,
     strings: usize,
     overwritten: usize,
+    closings: usize,
 }
 
 impl StoreMark {
@@ -164,7 +166,9 @@ pub struct StoreStamp {
 ///
 /// `rewrites` only goes up. `zonked` and `named` are valid while it stays the
 /// same: an overwrite and a rewind empty them. `overwritten` is the log a rewind
-/// reads, oldest first.
+/// reads, oldest first. `closings` holds, oldest first, each binder closed
+/// over a node made apart that the store holds, and `closed` lists, for each
+/// such node, the places of its closings in `closings`, oldest first.
 ///
 /// # Called by
 ///
@@ -198,6 +202,9 @@ pub struct TermStore {
     telescopes: Vec<Range<Binder>>,
     /// The arguments of calls and the fields of tuples, as neighbours.
     term_lists: Vec<TermId>,
+    /// The terms a `MetaIn` gives the locals of its unknown's scope, as
+    /// neighbours.
+    scope_args: Vec<ScopeArg>,
     /// The branches of every `match`, as neighbours.
     branch_lists: Vec<BranchData>,
     /// The names a branch gives the fields it binds, as neighbours.
@@ -242,6 +249,13 @@ pub struct TermStore {
     /// Each node as it was before it was overwritten, oldest first, so that
     /// going back puts the nodes made before the mark as they were there.
     overwritten: Vec<(TermId, Term, Origin)>,
+    /// Each binder closed over a node made apart, with the node, oldest
+    /// first: what is written over the node later is closed so again
+    /// (`crate::abstraction::overwrite`).
+    closings: Vec<(TermId, Closing)>,
+    /// For each node made apart that a binder was closed over, the places of
+    /// its closings in `closings`, oldest first.
+    closed: IdMap<TermId, Vec<u32>>,
     /// How far back each list was cut, and the oldest node overwritten or
     /// put back, since the last [`TermStore::delta_since`]; `None` when
     /// nothing was. A copy that stopped at a mark is still a prefix of this
@@ -431,6 +445,12 @@ impl TermStore {
     /// Its summary says nothing, and so does the summary of every node added
     /// above it.
     ///
+    /// # Invariants
+    ///
+    /// [`TermStore::is_apart`] says true of the node for as long as the store
+    /// holds it, so that a binder closed over it changes it in place
+    /// (`crate::abstraction`).
+    ///
     /// # Called by
     ///
     /// `lus_elab::ctx::Ctx::meta_in_scope`.
@@ -441,8 +461,17 @@ impl TermStore {
         // The table never holds this node, so its hash is never read.
         self.hashes.push(0);
         // What is written over it later is not known here.
-        self.summaries.push(Summary::TOP);
+        self.summaries.push(Summary::MADE_APART);
         id
+    }
+
+    /// True when the node under `id` was made by [`TermStore::add_apart`].
+    ///
+    /// # Called by
+    ///
+    /// `crate::abstraction::abstract_locals`.
+    pub fn is_apart(&self, id: TermId) -> bool {
+        self.summary_of(id).is_apart()
     }
 
     /// Puts a new node and a new origin under an id that is already handed
@@ -472,11 +501,14 @@ impl TermStore {
         match (self.terms.get_mut(at), self.origins.get_mut(at)) {
             (Some(node), Some(from)) => {
                 // A node above this one was added after it and read what it
-                // held; a node made apart says nothing already.
+                // held; a node made apart, and every node that holds one,
+                // says nothing already. A node made apart stays one.
                 if let Some(above) = self.summaries.get_mut(at..)
-                    && above.first() != Some(&Summary::TOP)
+                    && above.first().is_some_and(|summary| !summary.is_open())
                 {
-                    above.fill(Summary::TOP);
+                    for summary in above {
+                        *summary = summary.unknown();
+                    }
                 }
                 self.overwritten.push((id, *node, *from));
                 *node = term;
@@ -606,6 +638,22 @@ impl TermStore {
     /// The terms a range points at. A range that does not fit gives nothing.
     pub fn terms(&self, range: Range<TermId>) -> &[TermId] {
         slice(&self.term_lists, range)
+    }
+
+    /// Adds what a `MetaIn` gives the locals of its unknown's scope, as
+    /// neighbours.
+    ///
+    /// # Cost
+    ///
+    /// Copies them: linear in their number.
+    pub fn add_scope_args(&mut self, args: &[ScopeArg]) -> Range<ScopeArg> {
+        append(&mut self.scope_args, args)
+    }
+
+    /// What a range of a `MetaIn` points at. A range that does not fit
+    /// gives nothing.
+    pub fn scope_args(&self, range: Range<ScopeArg>) -> &[ScopeArg] {
+        slice(&self.scope_args, range)
     }
 
     /// Adds the branches of a `match` as neighbours.
@@ -880,6 +928,7 @@ impl TermStore {
             binders: self.binders.len(),
             telescopes: self.telescopes.len(),
             term_lists: self.term_lists.len(),
+            scope_args: self.scope_args.len(),
             branch_lists: self.branch_lists.len(),
             name_lists: self.name_lists.len(),
             lets: self.lets.len(),
@@ -891,6 +940,7 @@ impl TermStore {
             nats: self.nats.len(),
             strings: self.strings.len(),
             overwritten: self.overwritten.len(),
+            closings: self.closings.len(),
         }
     }
 
@@ -903,7 +953,8 @@ impl TermStore {
     /// # Cost
     ///
     /// Linear in what was added since `mark`: it takes each dropped node out of the
-    /// table of shared nodes or the slots of the leaves, then truncates every list.
+    /// table of shared nodes or the slots of the leaves, then truncates every list
+    /// and drops the closings noted since.
     /// Like [`TermStore::rewind_overwrites`] it puts back the nodes overwritten
     /// since and empties the cache of decided holes and the table of what each
     /// `match` names, so every entry of both is read again after a rewind,
@@ -928,6 +979,9 @@ impl TermStore {
             cut.terms = cut.terms.min(at);
         }
         self.rewritten(Some(cut));
+        // A node closed over in place since is put back as it was, and one
+        // made since is dropped, so no closing noted since holds.
+        self.drop_closings(mark.closings, |_| false);
         for at in mark.terms..self.terms.len() {
             let id = TermId::new(count(at));
             if let Some(slot) = self.leaf_of(id) {
@@ -946,6 +1000,7 @@ impl TermStore {
         self.binders.truncate(mark.binders);
         self.telescopes.truncate(mark.telescopes);
         self.term_lists.truncate(mark.term_lists);
+        self.scope_args.truncate(mark.scope_args);
         self.branch_lists.truncate(mark.branch_lists);
         self.name_lists.truncate(mark.name_lists);
         self.lets.truncate(mark.lets);
@@ -970,12 +1025,17 @@ impl TermStore {
     ///
     /// Pops one entry of the log for each overwrite since `mark`, and empties the
     /// cache of decided holes and the table of what each `match` names: linear in
-    /// those two plus the overwrites undone.
+    /// those two plus the overwrites undone, plus the closings noted since.
     ///
     /// # Called by
     ///
     /// `lus_elab::ctx::Ctx::go_back`.
     pub fn rewind_overwrites(&mut self, mark: StoreMark) {
+        // A node from before the mark is put back as it was there, so the
+        // closings noted of it since go; a node made since stays as it is
+        // now, and so do its closings.
+        let before = mark.terms;
+        self.drop_closings(mark.closings, |node| node.index() as usize >= before);
         let cut = self.put_back(mark).map(|at| {
             let mut cut = self.mark();
             cut.terms = at;
@@ -1006,6 +1066,64 @@ impl TermStore {
             }
         }
         oldest
+    }
+
+    /// Notes that a binder was closed over the node made apart `node`, for
+    /// what is written over it later.
+    ///
+    /// # Cost
+    ///
+    /// Two pushes and one lookup in a hash map: constant time, expected.
+    pub(crate) fn note_closing(&mut self, node: TermId, closing: Closing) {
+        let at = count(self.closings.len());
+        self.closings.push((node, closing));
+        self.closed.entry(node).or_default().push(at);
+    }
+
+    /// The binders closed over the node made apart `node` since it was
+    /// made, oldest first.
+    ///
+    /// # Cost
+    ///
+    /// One lookup in a hash map, and a clone of each closing, which shares
+    /// its locals: linear in their number.
+    pub(crate) fn closings_of(&self, node: TermId) -> Vec<Closing> {
+        self.closed.get(&node).map_or_else(Vec::new, |places| {
+            places
+                .iter()
+                .filter_map(|&at| self.closings.get(at as usize))
+                .map(|(_, closing)| closing.clone())
+                .collect()
+        })
+    }
+
+    /// Drops the closings noted from `from` on, but those of a node `keep`
+    /// says true of, which stay in the order they had.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the closings from `from` on: each is taken off the end of
+    /// the list of its node, and each one kept is noted again.
+    fn drop_closings(&mut self, from: usize, keep: impl Fn(TermId) -> bool) {
+        if self.closings.len() <= from {
+            return;
+        }
+        let dropped = self.closings.split_off(from);
+        // Each place is the last of its node's list when it is reached from
+        // the newest.
+        for (node, _) in dropped.iter().rev() {
+            if let Some(places) = self.closed.get_mut(node) {
+                places.pop();
+                if places.is_empty() {
+                    self.closed.remove(node);
+                }
+            }
+        }
+        for (node, closing) in dropped {
+            if keep(node) {
+                self.note_closing(node, closing);
+            }
+        }
     }
 
     /// Counts one rewrite, which cut each list back to `cut` and changed no
@@ -1177,11 +1295,16 @@ impl TermStore {
             };
             let mut copied = term;
             match term {
+                // No piece handed to a copy holds an unknown or a local of
+                // the elaborator: the reader of the copy refuses one, and the
+                // copy holds no list of what a `MetaIn` gives.
                 Term::Var(_)
+                | Term::Free(_)
                 | Term::Global(_)
                 | Term::TypeCon(_)
                 | Term::Ctor(_)
                 | Term::Meta(_)
+                | Term::MetaIn(..)
                 | Term::Sort(..)
                 | Term::Integer(..)
                 | Term::Str(_) => {}
@@ -1196,10 +1319,6 @@ impl TermStore {
                 }
                 Term::TupleTy(telescope, _) => {
                     self.reach_telescope(telescope, reached, delta, &mut todo);
-                }
-                Term::MetaIn(meta, list) => {
-                    let held = self.reach_list(list, false, reached, delta, &mut todo);
-                    copied = Term::MetaIn(meta, held.unwrap_or(list));
                 }
                 Term::App(head, list) | Term::Tuple(head, list) | Term::List(head, list) => {
                     todo.push(head);
@@ -1352,6 +1471,26 @@ impl TermStore {
         let now = self.mark();
         self.kept = Some(self.kept.unwrap_or(now).lowest(mark));
     }
+}
+
+/// A binder closed over a node made apart (`crate::abstraction`): the
+/// locals it bound, outermost first, and how many binders of the term that
+/// closed them the node stood under. What is written over the node later
+/// names those locals by name, as everything the elaborator writes does, and
+/// is closed so again.
+///
+/// # Invariants
+///
+/// The closings of one node are applied in the order they were noted, the
+/// innermost binder first, as they were closed.
+#[derive(Clone, Debug)]
+pub struct Closing {
+    /// How many binders of the term the node stood under.
+    pub depth: u32,
+    /// The locals the binders bound, outermost first.
+    pub locals: Arc<[LocalId]>,
+    /// The copy made apart that the closed term holds.
+    pub copy: TermId,
 }
 
 /// What one store added after a mark, for a copy that reads only what its
@@ -1596,6 +1735,7 @@ impl StoreCopy {
     pub fn apply(&mut self, delta: StoreDelta) -> bool {
         let from = StoreMark {
             overwritten: self.at.overwritten,
+            closings: self.at.closings,
             ..delta.from
         };
         if self.at != from {
@@ -1630,6 +1770,7 @@ impl StoreCopy {
         self.forms.extend(delta.forms);
         self.at = StoreMark {
             overwritten: self.at.overwritten,
+            closings: self.at.closings,
             ..delta.to
         };
         true
@@ -1724,6 +1865,10 @@ pub trait Terms {
 
     /// The terms a range points at. A range that does not fit gives nothing.
     fn terms(&self, range: Range<TermId>) -> &[TermId];
+
+    /// What a range of a `MetaIn` points at. A range that does not fit
+    /// gives nothing.
+    fn scope_args(&self, range: Range<ScopeArg>) -> &[ScopeArg];
 
     /// The branches a range points at.
     fn branches(&self, range: Range<BranchData>) -> &[BranchData];
@@ -1839,6 +1984,10 @@ impl Terms for TermStore {
         TermStore::terms(self, range)
     }
 
+    fn scope_args(&self, range: Range<ScopeArg>) -> &[ScopeArg] {
+        TermStore::scope_args(self, range)
+    }
+
     fn branches(&self, range: Range<BranchData>) -> &[BranchData] {
         TermStore::branches(self, range)
     }
@@ -1894,6 +2043,14 @@ impl Terms for StoreCopy {
         self.list(range)
     }
 
+    /// A copy is handed no unknown, so what one gives is missing.
+    fn scope_args(&self, range: Range<ScopeArg>) -> &[ScopeArg] {
+        if !range.is_empty() {
+            self.miss();
+        }
+        &[]
+    }
+
     fn branches(&self, range: Range<BranchData>) -> &[BranchData] {
         slice(&self.branch_lists, range)
     }
@@ -1942,6 +2099,7 @@ impl StoreMark {
         binders: usize::MAX,
         telescopes: usize::MAX,
         term_lists: usize::MAX,
+        scope_args: usize::MAX,
         branch_lists: usize::MAX,
         name_lists: usize::MAX,
         lets: usize::MAX,
@@ -1953,6 +2111,7 @@ impl StoreMark {
         nats: usize::MAX,
         strings: usize::MAX,
         overwritten: usize::MAX,
+        closings: usize::MAX,
     };
 
     /// The shorter of the two lengths of each list.
@@ -1962,6 +2121,7 @@ impl StoreMark {
             binders: self.binders.min(other.binders),
             telescopes: self.telescopes.min(other.telescopes),
             term_lists: self.term_lists.min(other.term_lists),
+            scope_args: self.scope_args.min(other.scope_args),
             branch_lists: self.branch_lists.min(other.branch_lists),
             name_lists: self.name_lists.min(other.name_lists),
             lets: self.lets.min(other.lets),
@@ -1973,18 +2133,20 @@ impl StoreMark {
             nats: self.nats.min(other.nats),
             strings: self.strings.min(other.strings),
             overwritten: self.overwritten.min(other.overwritten),
+            closings: self.closings.min(other.closings),
         }
     }
 
-    /// True when no list is longer here than at `other`. The log of
-    /// overwritten nodes is not compared: a copy holds the nodes as they
-    /// stand, not their history.
+    /// True when no list is longer here than at `other`. The logs of
+    /// overwritten nodes and of closings are not compared: a copy holds the
+    /// nodes as they stand, not their history.
     fn within(self, other: StoreMark) -> bool {
-        self.lowest(other)
-            == StoreMark {
-                overwritten: self.overwritten.min(other.overwritten),
-                ..self
-            }
+        let lists = |mark: StoreMark| StoreMark {
+            overwritten: 0,
+            closings: 0,
+            ..mark
+        };
+        lists(self).lowest(lists(other)) == lists(self)
     }
 }
 
@@ -2014,7 +2176,7 @@ fn holds_a_new_part(term: Term) -> bool {
 }
 
 /// How many kinds of leaves have slots of their own.
-const LEAF_KINDS: usize = 4;
+const LEAF_KINDS: usize = 5;
 
 /// A leaf numbers past this are found in the table: a slot for each
 /// number up to it is memory no run spends.
@@ -2030,6 +2192,7 @@ fn leaf_slot(term: Term, origin: Origin) -> Option<(usize, usize)> {
         Term::Global(id) => (1, id.index()),
         Term::Ctor(id) => (2, id.index()),
         Term::TypeCon(id) => (3, id.index()),
+        Term::Free(local) => (4, local.0),
         _ => return None,
     };
     Some((kind, number as usize)).filter(|(_, number)| *number < LEAF_NUMBERS)
@@ -2044,6 +2207,7 @@ fn node_hash(term: Term, origin: Origin) -> u64 {
     let range = |range: Range<TermId>| pair(range.start, range.len);
     let (variant, first, second): (u64, u64, u64) = match term {
         Term::Var(ix) => (0, ix.0.into(), 0),
+        Term::Free(local) => (25, local.0.into(), 0),
         Term::Global(id) => (1, id.index().into(), 0),
         Term::TypeCon(id) => (2, id.index().into(), 0),
         Term::Ctor(id) => (3, id.index().into(), 0),
@@ -2072,7 +2236,7 @@ fn node_hash(term: Term, origin: Origin) -> u64 {
         }
         Term::Const(written, value) => (22, pair(written.index(), value.index()), 0),
         Term::Form(id) => (23, id.index().into(), 0),
-        Term::MetaIn(id, args) => (24, id.index().into(), range(args)),
+        Term::MetaIn(id, args) => (24, id.index().into(), pair(args.start, args.len)),
     };
     let mixed = fold(
         first ^ 0x243f_6a88_85a3_08d3,

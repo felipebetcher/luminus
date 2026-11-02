@@ -53,10 +53,10 @@ use crate::eval::{
     Cx, DefStamp, Unfolding, apply_at, apply_spine, close_body, eval_at, force_at, force_at_with,
     force_borrowed, repeat_of,
 };
-use crate::eval::{OpenBinder, open_telescope};
+use crate::eval::{OpenBinder, Var, open_telescope};
 use crate::ids::{
-    CtorId, DecidedId, FixId, IdMap, IdSet, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin,
-    TelescopeId, TermId,
+    CtorId, DecidedId, FixId, IdMap, IdSet, Ix, LevelId, LocalId, Lvl, MatchId, MetaId, Name,
+    Origin, TelescopeId, TermId,
 };
 use crate::level::LevelGraph;
 use crate::library::Known;
@@ -64,7 +64,7 @@ use crate::nat::{self, BigUint};
 use crate::term::BranchData;
 use crate::value::UnfoldHead;
 use crate::value::Value;
-use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Identity, Spine};
+use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Identity, Spine, given_values};
 
 /// What a comparison says about two values.
 #[derive(Clone, Debug)]
@@ -583,13 +583,14 @@ impl<'r> Conversion<'_, 'r> {
         let Value::Rigid(head, spine) = &forced else {
             return Ok(None);
         };
-        // A comparison under no more binders than the binding stands at is
-        // in a closed scope of its own, whose variables are not the
-        // branch's.
+        // A comparison under no more binders than the binding of a pass
+        // stands at is in a closed scope of its own, whose variables are not
+        // the branch's. A local of the elaborator is named, and is the
+        // branch's at any depth.
         let bound: Vec<(Value<'r>, Value<'r>)> = self
             .cx
             .bound_values()
-            .filter(|(level, _, _)| at.depth > *level)
+            .filter(|(var, _, _)| var.level().is_none_or(|level| at.depth > level))
             .map(|(_, bound, taken)| (*bound, *taken))
             .collect();
         let region = self.cx.region();
@@ -657,7 +658,9 @@ impl<'r> Conversion<'_, 'r> {
         // name: it is short where the value is long, and means the value
         // wherever it is in scope (`lang.md` 4.2).
         let name = |value: &Value<'r>| match value {
-            Value::Rigid(Head::Var(level), spine) => spine.is_empty() && self.cx.is_name(*level),
+            Value::Rigid(head, spine) => {
+                spine.is_empty() && Var::of_head(head).is_some_and(|var| self.cx.is_name(var))
+            }
             _ => false,
         };
         if name(left) || name(right) {
@@ -1593,6 +1596,7 @@ impl<'r> Conversion<'_, 'r> {
             (Head::Var(left_level), Head::Var(right_level)) if left_level == right_level => {
                 Ok(Conv::Equal)
             }
+            (Head::Free(left_id), Head::Free(right_id)) if left_id == right_id => Ok(Conv::Equal),
             (Head::Global(left_id), Head::Global(right_id)) if left_id == right_id => {
                 Ok(Conv::Equal)
             }
@@ -1796,6 +1800,9 @@ impl<'r> Conversion<'_, 'r> {
             return Ok(self.different(here.0, here.1));
         }
         let mut places = Places::default();
+        if let Some(settled) = places.add(self.given(at, here, left, right)?) {
+            return Ok(settled);
+        }
         for place in 0..left.len() {
             let (Some(left), Some(right)) = (left.lookup(Ix(place)), right.lookup(Ix(place)))
             else {
@@ -1829,8 +1836,20 @@ impl<'r> Conversion<'_, 'r> {
         let mut places = Places::default();
         for (left, right) in left.iter().zip(right.iter()) {
             let answer = match (left, right) {
-                (Elim::App(left), Elim::App(right)) | (Elim::Scope(left), Elim::Scope(right)) => {
+                (Elim::App(left), Elim::App(right)) => {
                     self.list(at, here, (left, right), Step::Argument)?
+                }
+                // The same locals, in the same order, given values that
+                // convert.
+                (Elim::Scope(left), Elim::Scope(right))
+                    if left.len() == right.len()
+                        && left
+                            .iter()
+                            .zip(right.iter())
+                            .all(|(one, other)| one.0 == other.0) =>
+                {
+                    let (left, right) = (given_values(*left), given_values(*right));
+                    self.list(at, here, (&left, &right), Step::Argument)?
                 }
                 (Elim::Proj(left, _), Elim::Proj(right, _)) => {
                     self.answer(left == right, here.0, here.1)
@@ -1893,8 +1912,11 @@ impl<'r> Conversion<'_, 'r> {
         if left.len() != right.len() {
             return Ok(self.different(here.0, here.1));
         }
-        let reads = crate::strict::match_reads(self.cx, id, left.level())?;
+        let reads = crate::strict::match_reads(self.cx, id)?;
         let mut places = Places::default();
+        if let Some(settled) = places.add(self.given(at, here, left, right)?) {
+            return Ok(settled);
+        }
         for (&place, read) in reads.iter() {
             let (Some(left), Some(right)) = (left.lookup(Ix(place)), right.lookup(Ix(place)))
             else {
@@ -1926,6 +1948,32 @@ impl<'r> Conversion<'_, 'r> {
             }
         }
         Ok(places.done())
+    }
+
+    /// The values two environments give locals of the elaborator: the same
+    /// locals, in the same order, given values that convert. A term read in
+    /// one reads those locals as those values.
+    fn given(
+        &mut self,
+        at: At,
+        here: (&Value<'r>, &Value<'r>),
+        left: &Env<'r>,
+        right: &Env<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
+        let (left, right) = (left.given(), right.given());
+        if left.is_empty() && right.is_empty() {
+            return Ok(Conv::Equal);
+        }
+        if left.len() != right.len()
+            || left
+                .iter()
+                .zip(right.iter())
+                .any(|(one, other)| one.0 != other.0)
+        {
+            return Ok(self.different(here.0, here.1));
+        }
+        let (left, right) = (given_values(left), given_values(right));
+        self.list(at, here, (&left, &right), Step::Argument)
     }
 
     /// The motive, the branches and the catch-all of two `match`es, each under
@@ -2223,11 +2271,14 @@ pub fn decided_goal<'r>(
 /// entry by entry: where that environment holds the variable itself, the
 /// comparison would never end.
 fn same_variable<'r>(left: &Value<'r>, right: &Value<'r>) -> bool {
-    matches!(
-        (left, right),
-        (Value::Rigid(Head::Var(one), one_spine), Value::Rigid(Head::Var(two), two_spine))
-            if one == two && one_spine.is_empty() && two_spine.is_empty()
-    )
+    match (left, right) {
+        (Value::Rigid(one, one_spine), Value::Rigid(two, two_spine)) => {
+            one_spine.is_empty()
+                && two_spine.is_empty()
+                && Var::of_head(one).is_some_and(|one| Var::of_head(two) == Some(one))
+        }
+        _ => false,
+    }
 }
 
 /// True when two glued calls may be compared without unfolding. Two calls of
@@ -2239,6 +2290,7 @@ fn same_variable<'r>(left: &Value<'r>, right: &Value<'r>) -> bool {
 fn same_rigid_head<'r>(left: &Head<'r>, right: &Head<'r>) -> bool {
     match (left, right) {
         (Head::Var(one), Head::Var(other)) => one == other,
+        (Head::Free(one), Head::Free(other)) => one == other,
         (Head::Global(one), Head::Global(other)) => one == other,
         _ => false,
     }
@@ -2403,24 +2455,40 @@ fn holds_unknown<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<bool, C
     })
 }
 
-/// The spine of a meta with the values of its scope written out, where
-/// `other`, the spine of the same meta on the other side, has them and it
-/// does not: each level a solution may name stands for itself (`lang.md`
-/// 2.3). Otherwise the spine as it is.
+/// The spine of a meta with a value for each local of its scope a solution
+/// may name, in the order of the scope, where it or `other`, the spine of
+/// the same meta on the other side, gives values to some: a local given
+/// none stands for itself (`lang.md` 2.3). Two spines that give values to
+/// different locals are then compared local by local. Otherwise the spine
+/// as it is.
 ///
 /// # Cost
 ///
-/// Constant, or one value for each level a solution may name where the
-/// values are written out.
+/// Constant where neither gives values. Otherwise one value for each local
+/// a solution may name, each found by a scan of the values given.
 fn with_scope<'r>(cx: &Cx<'r>, meta: MetaId, spine: &Spine<'r>, other: &Spine<'r>) -> Spine<'r> {
-    let scoped = |spine: &Spine<'r>| matches!(spine.first(), Some(Elim::Scope(_)));
-    if scoped(spine) || !scoped(other) {
-        return *spine;
-    }
-    let kept = cx.metas().kept(meta);
-    let args: Vec<Value> = kept.iter().map(|level| Value::var(*level)).collect();
-    let mut elims = vec![Elim::Scope(cx.region().run(args))];
-    elims.extend(spine.iter().cloned());
+    let given = |spine: &Spine<'r>| match spine.first() {
+        Some(Elim::Scope(given)) => Some(*given),
+        _ => None,
+    };
+    let (mine, rest) = match given(spine) {
+        Some(mine) => (mine.as_slice(), spine.get(1..).unwrap_or_default()),
+        None if given(other).is_some() => (&[][..], spine.as_slice()),
+        None => return *spine,
+    };
+    let kept = cx.metas().kept_locals(meta);
+    let all: Vec<(LocalId, Value<'r>)> = kept
+        .iter()
+        .map(|local| {
+            let value = mine
+                .iter()
+                .find(|(named, _)| named == local)
+                .map_or_else(|| Value::free(*local), |(_, value)| *value);
+            (*local, value)
+        })
+        .collect();
+    let mut elims = vec![Elim::Scope(cx.region().run(all))];
+    elims.extend(rest.iter().copied());
     Spine::of(cx.region(), &elims)
 }
 
@@ -2459,6 +2527,23 @@ mod tests {
         assert!(matches!(compare(&region, &left, &left), Ok(Conv::Equal)));
         assert!(matches!(
             compare(&region, &left, &right),
+            Ok(Conv::Different { .. })
+        ));
+    }
+
+    #[test]
+    fn two_locals_are_one_when_their_ids_are() {
+        let region = Region::new();
+        let one = Value::free(LocalId(0));
+        let other = Value::free(LocalId(1));
+        assert!(matches!(compare(&region, &one, &one), Ok(Conv::Equal)));
+        assert!(matches!(
+            compare(&region, &one, &other),
+            Ok(Conv::Different { .. })
+        ));
+        // A local is no binder the comparison opened, whatever its id.
+        assert!(matches!(
+            compare(&region, &one, &Value::var(Lvl(0))),
             Ok(Conv::Different { .. })
         ));
     }

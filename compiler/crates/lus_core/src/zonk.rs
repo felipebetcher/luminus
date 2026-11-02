@@ -7,14 +7,16 @@
 //! `Let` and run every `match` whose scrutinee is known, and the body is what
 //! gets compiled, so nothing but a meta node is evaluated here.
 //!
-//! A meta node is a `Meta(m)`, a `MetaIn(m, scope)`, or a call headed by
-//! one, whose meta is solved. `Meta(m)` stands where the levels of its scope
-//! are its own, so it is its solution quoted where it stands. The others are
-//! evaluated under a fresh variable for each binder they stand under and
-//! quoted back in `Folded` mode, which is what gives the solution its scope
-//! and its arguments. A solved meta inside that solution comes out solved
-//! too, because quoting writes a solved meta as its solution. An unsolved
-//! meta stays as it is, with its arguments zonked.
+//! A meta node is a `Meta(m)`, a `MetaIn(m, args)`, or a call headed by
+//! one, whose meta is solved. A solution is a term over the locals of the
+//! meta's scope, by `Free`. Each meta node is evaluated under a fresh
+//! variable for each binder it stands under, which reads `Meta(m)` as its
+//! solution and `MetaIn(m, args)` as its solution with the locals `args`
+//! gives replaced, and quoted back in `Folded` mode, which writes the
+//! solution as every value is written and applies it to the arguments of a
+//! call. What that writes is zonked again, so a solved meta inside a
+//! solution comes out solved too. An unsolved meta stays as it is, with its
+//! arguments zonked.
 //!
 //! A subterm with no solved meta in it is given back as the id it was. Most of
 //! a definition has no meta at all, and copying it would double the store.
@@ -64,15 +66,10 @@ pub fn zonk<'r>(cx: &mut Cx<'r>, depth: Lvl, term: TermId) -> Result<TermId, Cor
 /// whose summary in the store says they hold no meta: such a node comes back as
 /// the same id at once. No memo table, so a shared node is read once per place.
 /// Nodes with no solved meta in them add nothing to the store and come back as
-/// the same id. At each solved meta node, or call headed by one, it does three
-/// things: it reads the node under fresh variables, a meta alone through the
-/// environment its scope keeps for that ([`crate::meta::MetaStore::open_env`])
-/// and a call with [`eval_at`] under the environment of fresh variables of
-/// `depth`, made once per depth; it runs [`quote_at`] on the value in `Folded`
-/// mode, which quotes the whole solution; then it zonks what that wrote, once
-/// more. So a solved meta alone costs the size of its solution at each place it
-/// occurs, and a call headed by one that plus the levels its scope keeps. A
-/// decided hole is zonked once for each state of the metas, through the memo of
+/// the same id. A solved meta node is read with [`eval_at`] under the
+/// environment of fresh variables of `depth`, made once per depth, and
+/// written back with [`quote_at`] in `Folded` mode, then zonked once more:
+/// the size of the solution and of the arguments, at each place it occurs. A decided hole is zonked once for each state of the metas, through the memo of
 /// the store. A node it does not enter is not read either, so a fault inside
 /// one, such as a branch of a constructor nobody declared, is reported only
 /// where the walk enters it.
@@ -86,7 +83,7 @@ pub fn zonk<'r>(cx: &mut Cx<'r>, depth: Lvl, term: TermId) -> Result<TermId, Cor
 /// # Called by
 ///
 /// [`zonk`], [`zonk_telescope_at`], [`zonk_terms_at`], [`solution_of`],
-/// [`zonk_decided`].
+/// [`solution_in_place`], [`zonk_decided`].
 pub fn zonk_at<'r>(
     cx: &mut Cx<'r>,
     depth: Lvl,
@@ -117,8 +114,11 @@ pub fn zonk_at<'r>(
         | Term::Nat(_)
         | Term::Integer(..)
         | Term::Str(_) => Ok(term),
+        // A `Free` is a local of the elaborator, which only a solution or
+        // the body of what is still being elaborated names.
+        Term::Free(_) => Ok(term),
         Term::Meta(meta) | Term::MetaIn(meta, _) if cx.metas().is_solved(meta) => {
-            solution_of(cx, depth, term, rec)
+            solution_in_place(cx, depth, term, rec)
         }
         // The solution is applied to the arguments by evaluating the call
         // itself, so a solved meta at the head takes the whole node.
@@ -435,8 +435,24 @@ fn same_count<'r>(cx: &Cx<'r>, old: TelescopeId, new: TelescopeId) -> Result<(),
     Err(CoreError::Malformed)
 }
 
-/// The solution of a meta node, applied to the arguments the node gives it:
-/// the node is evaluated under a fresh variable for each binder it stands
+/// A solved meta node as its solution: the node is evaluated under a fresh
+/// variable for each binder it stands under, which reads `Meta(m)` as its
+/// solution and `MetaIn(m, args)` as its solution with each local `args`
+/// gives replaced, and written back in `Folded` mode, as any value is. A
+/// solution holds what the unifier wrote, and the quote writes it as every
+/// other term is written: a list built to its end as its literal, a call of
+/// a function as its result.
+fn solution_in_place<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    node: TermId,
+    rec: u32,
+) -> Result<TermId, CoreError> {
+    solution_of(cx, depth, node, rec)
+}
+
+/// The solution of a meta node applied to the arguments of a call: the
+/// node is evaluated under a fresh variable for each binder it stands
 /// under, and written back out with no glued call unfolded and no solved
 /// unknown left in it.
 fn solution_of<'r>(
@@ -445,59 +461,14 @@ fn solution_of<'r>(
     node: TermId,
     rec: u32,
 ) -> Result<TermId, CoreError> {
-    let alone = match cx.store().term(node) {
-        Some(Term::Meta(meta)) => read_open(cx, meta, rec)?,
-        _ => None,
-    };
-    let value = match alone {
-        Some(value) => value,
-        None => {
-            let env = cx.metas().fresh_env(cx.region(), depth);
-            eval_at(cx, &env, node, rec)?
-        }
-    };
+    let env = cx.metas().fresh_env(cx.region(), depth);
+    let value = eval_at(cx, &env, node, rec)?;
     let written = quote_at(cx, depth, &value, QuoteMode::Folded, rec)?;
     // A solution may hold a decided hole whose goal was written before an
     // unknown in it was solved, and quoting writes that hole as it stands.
     // So what was written is read again: a solved unknown is replaced
     // wherever it stands, inside a solution too.
     zonk_at(cx, depth, written, rec.saturating_add(1))
-}
-
-/// The value a solved meta read alone in its own scope stands for under
-/// fresh variables, as [`eval_at`] gives it there, or `None` where the
-/// store cannot tell it at once. Each level a solution may name is then
-/// its variable, so a meta whose scope holds no transparent binding is its
-/// solution as it was given; any other is the term of its solution read in
-/// [`crate::meta::MetaStore::open_env`]. Neither reads one value per level
-/// of the scope, as the reading of [`eval_at`] under fresh variables does,
-/// so a definition's metas are written back in the size of their solutions
-/// and not in that times the depth of the body.
-fn read_open<'r>(cx: &Cx<'r>, meta: MetaId, rec: u32) -> Result<Option<Value<'r>>, CoreError> {
-    let metas = cx.metas();
-    let (Some(depth), Some(term)) = (
-        metas.scope(meta).map(|scope| scope.depth),
-        metas.solution_term(meta),
-    ) else {
-        return Ok(None);
-    };
-    if metas.reads_own_scope(meta, &metas.fresh_env(cx.region(), depth)) {
-        return match metas.lookup(meta) {
-            Some(value) => Ok(Some(*value)),
-            // A meta of a definition left behind kept its solution as a term
-            // only, which its own variables read as the value was written.
-            None => Ok(Some(eval_at(
-                cx,
-                &metas.fresh_env(cx.region(), depth),
-                term,
-                rec,
-            )?)),
-        };
-    }
-    match metas.open_env(cx.region(), meta) {
-        Some(env) => Ok(Some(eval_at(cx, &env, term, rec)?)),
-        None => Ok(None),
-    }
 }
 
 /// Adds a node in the place of another one, with the origin that one had. A
@@ -541,11 +512,12 @@ fn unsolved_in_term<'r>(cx: &Cx<'r>, term: TermId, rec: u32) -> Option<MetaId> {
             },
         },
         Term::MetaIn(meta, args) => match cx.metas().lookup(meta) {
-            Some(solution) => unsolved_in_value(cx, solution, next)
-                .or_else(|| unsolved_in_terms(cx, cx.store().terms(args), next)),
+            Some(solution) => {
+                unsolved_in_value(cx, solution, next).or_else(|| unsolved_in_args(cx, args, next))
+            }
             None => match cx.metas().solution_term(meta) {
                 Some(solution) => unsolved_in_term(cx, solution, next)
-                    .or_else(|| unsolved_in_terms(cx, cx.store().terms(args), next)),
+                    .or_else(|| unsolved_in_args(cx, args, next)),
                 None => Some(meta),
             },
         },
@@ -610,6 +582,19 @@ fn meta_walked(cx: &Cx, term: TermId) -> Option<bool> {
     Some(false)
 }
 
+/// The first unsolved meta of the terms a `MetaIn` gives the locals of
+/// its scope.
+fn unsolved_in_args<'r>(
+    cx: &Cx<'r>,
+    args: Range<crate::term::ScopeArg>,
+    rec: u32,
+) -> Option<MetaId> {
+    cx.store()
+        .scope_args(args)
+        .iter()
+        .find_map(|arg| unsolved_in_term(cx, arg.term, rec))
+}
+
 /// The first unsolved meta of a list of terms.
 fn unsolved_in_terms<'r>(cx: &Cx<'r>, terms: &[TermId], rec: u32) -> Option<MetaId> {
     terms
@@ -652,7 +637,7 @@ fn unsolved_in_value<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Option<Met
     match value {
         Value::Rigid(head, spine) => {
             let inside = match head {
-                Head::Var(_) | Head::Global(_) => None,
+                Head::Var(_) | Head::Free(_) | Head::Global(_) => None,
                 Head::Fix(id, env) => unsolved_in_closed_fix(cx, *id, env, next),
                 Head::Bound(_, env) => unsolved_in_env(cx, env, next),
                 // The goal is a term of this store, and `zonk` goes into it,
@@ -683,8 +668,15 @@ fn unsolved_in_value<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Option<Met
             let inside = match head {
                 UnfoldHead::Global(_) => None,
                 UnfoldHead::Fix(id, env) => unsolved_in_closed_fix(cx, *id, env, next),
-                UnfoldHead::Local(level) => crate::eval::local_value(cx, *level, work, next)
-                    .ok()
+                UnfoldHead::Local(level) => {
+                    crate::eval::local_value(cx, (*level).into(), work, next)
+                        .ok()
+                        .and_then(|value| unsolved_in_value(cx, &value, next))
+                }
+                // A local of the elaborator glued to its value: what it
+                // stands for is in the local context.
+                UnfoldHead::Free(id) => cx
+                    .local_value(*id)
                     .and_then(|value| unsolved_in_value(cx, &value, next)),
             };
             inside.or_else(|| unsolved_in_spine(cx, spine, next))
@@ -730,7 +722,10 @@ fn unsolved_in_env<'r>(cx: &Cx<'r>, env: &Env<'r>, rec: u32) -> Option<MetaId> {
 /// The first unsolved meta in the eliminations that wait on a stuck value.
 fn unsolved_in_spine<'r>(cx: &Cx<'r>, spine: &Spine<'r>, rec: u32) -> Option<MetaId> {
     spine.iter().find_map(|elim| match elim {
-        Elim::App(args) | Elim::Scope(args) => unsolved_in_values(cx, args, rec),
+        Elim::App(args) => unsolved_in_values(cx, args, rec),
+        Elim::Scope(given) => given
+            .iter()
+            .find_map(|(_, value)| unsolved_in_value(cx, value, rec)),
         Elim::Proj(_, _) => None,
         Elim::Match(id, env) => {
             let data = cx.store().match_data(*id)?;

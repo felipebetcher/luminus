@@ -1,6 +1,7 @@
 //! The core language: terms, values, evaluation, conversion. It knows no
 //! spans and no files, and depends on no other crate of the workspace.
 
+pub mod abstraction;
 pub mod arith;
 pub mod check;
 pub mod children;

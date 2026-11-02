@@ -173,6 +173,20 @@ impl Default for Origin {
     }
 }
 
+/// A local of the elaborator, by name. Its number says nothing of its place
+/// in scope: a binding put in front of a statement after other locals were
+/// made gets a larger number and stands before them. A term names one with
+/// `Term::Free` while the elaborator writes it, and a de Bruijn index from
+/// the moment the binder of the local is closed around it.
+///
+/// # Invariants
+///
+/// The elaborator makes the numbers in order and never gives one twice
+/// while it lives, a rewind included, so a number names one local. No term
+/// that leaves the elaborator holds one.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct LocalId(pub u32);
+
 /// A de Bruijn index: how many binders lie between a use and the binder it
 /// means. Indices are what terms carry.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]

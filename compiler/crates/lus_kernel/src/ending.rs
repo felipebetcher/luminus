@@ -257,6 +257,8 @@ pub(crate) fn parts_into<S: Terms>(
         | Term::Nat(_)
         | Term::Integer(..)
         | Term::Str(_) => {}
+        // A local of the elaborator: no term the kernel reads holds one.
+        Term::Free(_) => return None,
         Term::Pi(id, body, _) | Term::Lam(id, body) => {
             let under = telescope(id, out)?;
             out.push(plain(body, under));

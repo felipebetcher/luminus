@@ -458,6 +458,8 @@ fn free_in<'r>(
             }
             Ok(())
         }
+        // A local of the elaborator: no term the backend reads holds one.
+        Term::Free(_) => Err(CoreError::Malformed),
         Term::Global(_)
         | Term::TypeCon(_)
         | Term::Ctor(_)
@@ -585,6 +587,8 @@ pub(crate) fn children(
         }
         Term::Repeat(elem, item, count) => todo.extend([elem, item, count]),
         Term::Const(written, value) => todo.extend([written, value]),
+        // A local of the elaborator: no term the backend reads holds one.
+        Term::Free(_) => return Err(CoreError::Malformed),
         Term::Var(_)
         | Term::Global(_)
         | Term::TypeCon(_)

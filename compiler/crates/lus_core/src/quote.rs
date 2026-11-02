@@ -1,5 +1,10 @@
 //! Quoting: a value and the depth of the context give a term.
 //!
+//! The depth counts the binders the evaluator opened, those a pass over a
+//! closed term stands under or those a question opened. A local of the
+//! elaborator is no binder of the context: it is named, and is written
+//! `Term::Free` of its id at any depth.
+//!
 //! It writes new nodes, so it takes `&mut Cx` where evaluation takes `&Cx`.
 //! Nothing here holds a reference into the store while it writes: a reader
 //! copies what it needs first.
@@ -23,12 +28,13 @@ use crate::children::branch_fields;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::force_at_with;
 use crate::eval::open_telescope;
-use crate::eval::{Cx, DefStamp, Unfolding, close_body, eval_at, force_at};
-use crate::ids::{DecidedId, FixId, FormId, IdMap, Ix, LetId, Lvl, MatchId, MetaId, NatId};
-use crate::ids::{Origin, TelescopeId, TermId};
+use crate::eval::{Cx, DefStamp, Unfolding, Var, close_body, eval_at, force_at};
+use crate::ids::{DecidedId, FixId, FormId, IdMap, Ix, LetId, LocalId, Lvl, MatchId, MetaId};
+use crate::ids::{NatId, Origin, TelescopeId, TermId};
 use crate::library::Known;
 use crate::nat::BigUint;
-use crate::term::{Binder, BranchData, FixData, Form, InPlace, LetData, MatchData, Range, Term};
+use crate::term::{Binder, BranchData, FixData, Form, InPlace, LetData, MatchData, Range};
+use crate::term::{ScopeArg, Term};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Identity, Spine};
 use crate::value::{UnfoldHead, Value};
 
@@ -406,8 +412,8 @@ fn metas_of_term<'r>(cx: &Cx<'r>, term: TermId, rec: u32, found: &mut Vec<MetaId
             if !cx.metas().is_solved(meta) {
                 found.push(meta);
             }
-            for &arg in cx.store().terms(args).to_vec().iter() {
-                metas_of_term(cx, arg, next, found);
+            for arg in cx.store().scope_args(args).to_vec() {
+                metas_of_term(cx, arg.term, next, found);
             }
         }
         Term::Decided(id) => {
@@ -446,14 +452,14 @@ pub fn quotable<'r>(cx: &mut Cx<'r>, depth: Lvl, value: &Value<'r>) -> Result<()
     read.map(|_| ())
 }
 
-/// What quoting a value at `depth` would fail with where only the levels a
+/// What quoting a value at `depth` would fail with where only the locals a
 /// meta made over the scope ending at `node` may name are named, found with
-/// nothing written: whether the value can be stated over those binders.
+/// nothing written: whether the value can be stated over those locals.
 ///
 /// # Cost
 ///
 /// As [`quotable`], with one [`crate::meta::MetaStore::scope_keeps`] for
-/// each variable met.
+/// each local met.
 ///
 /// # Called by
 ///
@@ -464,11 +470,7 @@ pub fn quotable_over<'r>(
     value: &Value<'r>,
     (node, defined): (Option<crate::meta::ScopeId>, bool),
 ) -> Result<(), CoreError> {
-    let vars = Stated {
-        node,
-        defined,
-        scope: depth,
-    };
+    let vars = Stated { node, defined };
     let read = quote_in(cx, Scan, vars, depth, value, QuoteMode::Folded, 0);
     cx.quoted_mut().scan = Scanned::default();
     read.map(|_| ())
@@ -476,8 +478,10 @@ pub fn quotable_over<'r>(
 
 /// A part of a closure with an empty environment, `term` under `count`
 /// fresh variables from level `depth`, evaluated in `env` that holds them.
-/// It names only variables its own binders open, which every `Vars`
-/// writes as one of the context, so it is the same term for any of them.
+/// It names the variables its own binders open, and locals of the
+/// elaborator, which [`Here`] writes as themselves: it is quoted with
+/// `Here`, and only for a quote whose `Vars` writes every local as itself
+/// ([`Vars::ITSELF`]).
 #[allow(clippy::too_many_arguments)]
 fn quote_closed<'r, S: Sink<'r>>(
     cx: &mut Cx<'r>,
@@ -521,20 +525,19 @@ fn quote_closed<'r, S: Sink<'r>>(
 }
 
 /// The term of a value of a context of `depth` binders, written under `to`
-/// other binders: `onto` gives the level among them of each variable of the
-/// context, or `None` for one that has none there. Writing the term where
-/// it stands and then moving it walks it twice, and writes again every
-/// node a variable is under.
+/// other binders: `onto` gives the level among them of each local of the
+/// elaborator and each binder of the context, or `None` for one that has
+/// none there. Writing the term where it stands and then moving it walks it
+/// twice, and writes again every node a variable is under.
 ///
 /// # Cost
 ///
 /// One [`quote_in`] pass, as [`quote`] says, with the variables written onto
 /// the new binders as `onto` says: `onto` is called once per occurrence of a
-/// variable of the context. The whole value is not looked up in the tables of
-/// [`Quoted`], since the term depends on `onto`; only the parts of a closure
-/// with an empty environment are kept, which name no variable of the context.
-/// It is the cost of writing the term once, where writing it with [`quote`]
-/// and then moving it would walk it twice.
+/// variable of the context or a local. Nothing is looked up in the tables of
+/// [`Quoted`], since the term depends on `onto`. It is the cost of writing
+/// the term once, where writing it with [`quote`] and then moving it would
+/// walk it twice.
 ///
 /// # Called by
 ///
@@ -545,7 +548,7 @@ pub fn quote_onto<'r>(
     value: &Value<'r>,
     mode: QuoteMode,
     to: Lvl,
-    onto: &dyn Fn(Lvl) -> Option<Lvl>,
+    onto: &dyn Fn(Var) -> Option<Lvl>,
 ) -> Result<TermId, CoreError> {
     let vars = Onto {
         from: depth,
@@ -557,82 +560,111 @@ pub fn quote_onto<'r>(
 
 /// How a variable of the value is written.
 trait Vars<'r>: Copy {
+    /// True when every local of the elaborator is written as itself, so a
+    /// part kept by [`quote_closed`] stands for this quote too.
+    const ITSELF: bool;
+
+    /// True when a meta is written with the values given to its scope and
+    /// nothing else: each other local of its scope is itself where the term
+    /// stands.
+    const META_ALONE: bool;
+
     /// The index of the variable at `level` under `depth` binders, which
     /// are those of the context and those the term opened since.
     fn index(self, level: Lvl, depth: Lvl) -> Option<Ix>;
-
-    /// True when each level below `scope` is written as itself under
-    /// `depth` binders, so a meta of that scope is written alone.
-    fn keeps_below(self, scope: Lvl, depth: Lvl) -> bool;
 
     /// The same as [`Vars::index`], where the answer may read the store of
     /// metas.
     fn index_in(self, _cx: &Cx<'r>, level: Lvl, depth: Lvl) -> Option<Ix> {
         self.index(level, depth)
     }
+
+    /// The term of a local of the elaborator under `depth` binders, or
+    /// `None` where it cannot be written.
+    fn local(self, cx: &Cx<'r>, id: LocalId, depth: Lvl) -> Option<Term>;
+
+    /// The term of a variable a name is for (`lang.md` 4.2).
+    fn var(self, cx: &Cx<'r>, var: Var, depth: Lvl) -> Option<Term> {
+        match var {
+            Var::Level(level) => self.index_in(cx, level, depth).map(Term::Var),
+            Var::Local(id) => self.local(cx, id, depth),
+        }
+    }
 }
 
-/// Every variable is one of the context, and a variable of the scope of
-/// the context is written only where a meta made over the scope ending at
-/// `node` may name it: whether a value can be stated over those binders.
+/// Every variable is one of the context, and a local of the elaborator is
+/// written only where a meta made over the scope ending at `node` may name
+/// it: whether a value can be stated over those locals.
 #[derive(Clone, Copy)]
 struct Stated {
     node: Option<crate::meta::ScopeId>,
     defined: bool,
-    scope: Lvl,
 }
 
 impl<'r> Vars<'r> for Stated {
+    const ITSELF: bool = false;
+    const META_ALONE: bool = true;
+
     fn index(self, level: Lvl, depth: Lvl) -> Option<Ix> {
         level.to_index(depth)
     }
 
-    fn keeps_below(self, scope: Lvl, depth: Lvl) -> bool {
-        scope.0 <= depth.0
-    }
-
-    fn index_in(self, cx: &Cx<'r>, level: Lvl, depth: Lvl) -> Option<Ix> {
-        let kept =
-            level.0 >= self.scope.0 || cx.metas().scope_keeps(self.node, level, self.defined);
-        kept.then(|| level.to_index(depth)).flatten()
+    fn local(self, cx: &Cx<'r>, id: LocalId, _: Lvl) -> Option<Term> {
+        cx.metas()
+            .scope_keeps(self.node, id, self.defined)
+            .then_some(Term::Free(id))
     }
 }
 
-/// Every variable is one of the context the term stands in.
+/// Every variable is one of the context the term stands in, and every
+/// local is itself.
 #[derive(Clone, Copy)]
 struct Here;
 
 impl<'r> Vars<'r> for Here {
+    const ITSELF: bool = true;
+    const META_ALONE: bool = true;
+
     fn index(self, level: Lvl, depth: Lvl) -> Option<Ix> {
         level.to_index(depth)
     }
 
-    fn keeps_below(self, scope: Lvl, depth: Lvl) -> bool {
-        scope.0 <= depth.0
+    fn local(self, _: &Cx<'r>, id: LocalId, _: Lvl) -> Option<Term> {
+        Some(Term::Free(id))
     }
 }
 
-/// The variables of a context of `from` binders move onto `to` others; one
-/// that a binder of the term opened stays.
+/// The locals of the elaborator and the binders of a context of `from`
+/// binders move onto `to` others; a binder the term opened stays.
 #[derive(Clone, Copy)]
 struct Onto<'a> {
     from: Lvl,
     to: Lvl,
-    onto: &'a dyn Fn(Lvl) -> Option<Lvl>,
+    onto: &'a dyn Fn(Var) -> Option<Lvl>,
+}
+
+impl Onto<'_> {
+    /// The index under `depth` binders of the binder `onto` gives `var`.
+    fn moved(self, var: Var, depth: Lvl) -> Option<Ix> {
+        let inside = depth.0.checked_sub(self.from.0)?;
+        let Ix(outer) = (self.onto)(var)?.to_index(self.to)?;
+        outer.checked_add(inside).map(Ix)
+    }
 }
 
 impl<'r> Vars<'r> for Onto<'_> {
+    const ITSELF: bool = false;
+    const META_ALONE: bool = false;
+
     fn index(self, level: Lvl, depth: Lvl) -> Option<Ix> {
         if level.0 >= self.from.0 {
             return level.to_index(depth);
         }
-        let inside = depth.0.checked_sub(self.from.0)?;
-        let Ix(outer) = (self.onto)(level)?.to_index(self.to)?;
-        outer.checked_add(inside).map(Ix)
+        self.moved(Var::Level(level), depth)
     }
 
-    fn keeps_below(self, _: Lvl, _: Lvl) -> bool {
-        false
+    fn local(self, _: &Cx<'r>, id: LocalId, depth: Lvl) -> Option<Term> {
+        self.moved(Var::Local(id), depth).map(Term::Var)
     }
 }
 
@@ -653,13 +685,13 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
     let next = rec.saturating_add(1);
     // A value that a name stands for is written as the name where the name
     // is in scope, so a long index is written once (`lang.md` 4.2).
-    if let Some(level) = cx.named(value)
-        && let Some(ix) = vars.index_in(cx, level, depth)
+    if let Some(var) = cx.named(value)
+        && let Some(term) = vars.var(cx, var, depth)
     {
         // A term written with a name holds only where the name is in force,
         // so no cache keeps it.
         cx.count_def_read();
-        return Ok(sink.term(cx, Term::Var(ix)));
+        return Ok(sink.term(cx, term));
     }
     let forced;
     let value = if mode == QuoteMode::Unfolded {
@@ -674,6 +706,10 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
                 Head::Var(level) => {
                     let ix = vars.index_in(cx, *level, depth).ok_or(CoreError::BadId)?;
                     sink.term(cx, Term::Var(ix))
+                }
+                Head::Free(id) => {
+                    let term = vars.local(cx, *id, depth).ok_or(CoreError::BadId)?;
+                    sink.term(cx, term)
                 }
                 Head::Global(id) => sink.term(cx, Term::Global(*id)),
                 Head::Fix(id, env) => {
@@ -700,7 +736,7 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
             }
         },
         // A binding is quoted as what it stands for: no term names it.
-        Value::Unfold(UnfoldHead::Local(_), _, _) => {
+        Value::Unfold(UnfoldHead::Local(_) | UnfoldHead::Free(_), _, _) => {
             let value = crate::eval::see_through_local(cx, *value, rec)?;
             quote_in(cx, sink, vars, depth, &value, mode, next)
         }
@@ -712,7 +748,7 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
                 UnfoldHead::Fix(id, env) => {
                     quote_fix(cx, sink, vars, depth, *id, &env.clone(), mode, next)?
                 }
-                UnfoldHead::Local(_) => return Err(CoreError::Malformed),
+                UnfoldHead::Local(_) | UnfoldHead::Free(_) => return Err(CoreError::Malformed),
             };
             quote_spine(cx, sink, vars, depth, base, spine, mode, next)
         }
@@ -774,15 +810,17 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
 }
 
 /// An unsolved meta written where its value stands, and what waits on it
-/// after the values of its scope. Where the variables of its scope are
-/// those of the context, it is the meta alone; elsewhere it is the meta
-/// with the values of its scope written out (`lang.md` 2.3).
+/// after the values of its scope. Where every local of its scope is itself,
+/// it is the meta alone, at any depth; where values are given to some, it
+/// is the meta with each of those written out by the local's id; where the
+/// locals move onto other binders, each local a solution may name is
+/// written out (`lang.md` 2.3).
 ///
 /// # Cost
 ///
-/// Constant where the meta reads its own scope. Otherwise one term for each
-/// level of its scope a solution may name, or one quote of each value the
-/// spine gives them.
+/// Constant where no value is given and the locals stand for themselves.
+/// Otherwise one quote of each value the spine gives, or one term for each
+/// local of its scope a solution may name.
 #[allow(clippy::too_many_arguments)]
 fn quote_meta<'r, V: Vars<'r>, S: Sink<'r>>(
     cx: &mut Cx<'r>,
@@ -794,26 +832,53 @@ fn quote_meta<'r, V: Vars<'r>, S: Sink<'r>>(
     mode: QuoteMode,
     rec: u32,
 ) -> Result<(TermId, Spine<'r>), CoreError> {
-    let (args, rest) = match spine.as_slice() {
-        [Elim::Scope(args), rest @ ..] => (Some(args), Spine::of(cx.region(), rest)),
+    let (given, rest) = match spine.as_slice() {
+        [Elim::Scope(given), rest @ ..] => (Some(*given), Spine::of(cx.region(), rest)),
         _ => (None, *spine),
     };
-    let scope = cx.metas().depth(meta);
-    let range = match args {
-        None if vars.keeps_below(scope, depth) => {
-            return Ok((sink.term(cx, Term::Meta(meta)), rest));
-        }
+    let mut args = Vec::new();
+    match given {
+        None if V::META_ALONE => return Ok((sink.term(cx, Term::Meta(meta)), rest)),
         None => {
-            let kept = cx.metas().kept(meta);
-            let mut terms = Vec::with_capacity(kept.len());
-            for level in kept.iter() {
-                let ix = vars.index_in(cx, *level, depth).ok_or(CoreError::BadId)?;
-                terms.push(sink.term(cx, Term::Var(ix)));
+            let kept = cx.metas().kept_locals(meta);
+            args.reserve(kept.len());
+            for local in kept.iter() {
+                let term = vars.local(cx, *local, depth).ok_or(CoreError::BadId)?;
+                let term = sink.term(cx, term);
+                args.push(ScopeArg {
+                    local: *local,
+                    term,
+                });
             }
-            sink.terms(cx, &terms)
         }
-        Some(args) => quote_terms(cx, sink, vars, depth, args, mode, rec)?,
-    };
+        Some(given) => {
+            args.reserve(given.len());
+            for (local, value) in given.iter() {
+                let term = quote_in(cx, sink, vars, depth, value, mode, rec)?;
+                args.push(ScopeArg {
+                    local: *local,
+                    term,
+                });
+            }
+            // A local no value is given stands for itself, which a quote
+            // that moves the locals writes out too.
+            if !V::META_ALONE {
+                let kept = cx.metas().kept_locals(meta);
+                for local in kept.iter() {
+                    if given.iter().any(|(named, _)| named == local) {
+                        continue;
+                    }
+                    let term = vars.local(cx, *local, depth).ok_or(CoreError::BadId)?;
+                    let term = sink.term(cx, term);
+                    args.push(ScopeArg {
+                        local: *local,
+                        term,
+                    });
+                }
+            }
+        }
+    }
+    let range = sink.scope_args(cx, &args);
     Ok((sink.term(cx, Term::MetaIn(meta, range)), rest))
 }
 
@@ -1054,6 +1119,7 @@ trait Sink<'r>: Copy {
     const WRITES: bool;
     fn term(self, cx: &mut Cx<'r>, term: Term) -> TermId;
     fn terms(self, cx: &mut Cx<'r>, terms: &[TermId]) -> Range<TermId>;
+    fn scope_args(self, cx: &mut Cx<'r>, args: &[ScopeArg]) -> Range<ScopeArg>;
     fn telescope(self, cx: &mut Cx<'r>, binders: &[Binder]) -> TelescopeId;
     fn form(self, cx: &mut Cx<'r>, form: Form) -> FormId;
     fn nat(self, cx: &mut Cx<'r>, number: &BigUint) -> NatId;
@@ -1080,6 +1146,10 @@ impl<'r> Sink<'r> for Write {
 
     fn terms(self, cx: &mut Cx<'r>, terms: &[TermId]) -> Range<TermId> {
         cx.store_mut().add_terms(terms)
+    }
+
+    fn scope_args(self, cx: &mut Cx<'r>, args: &[ScopeArg]) -> Range<ScopeArg> {
+        cx.store_mut().add_scope_args(args)
     }
 
     fn telescope(self, cx: &mut Cx<'r>, binders: &[Binder]) -> TelescopeId {
@@ -1149,6 +1219,10 @@ impl<'r> Sink<'r> for Scan {
     }
 
     fn terms(self, _: &mut Cx<'r>, _: &[TermId]) -> Range<TermId> {
+        Range::new(0, 0)
+    }
+
+    fn scope_args(self, _: &mut Cx<'r>, _: &[ScopeArg]) -> Range<ScopeArg> {
         Range::new(0, 0)
     }
 
@@ -1339,7 +1413,7 @@ fn quote_closure<'r, V: Vars<'r>, S: Sink<'r>>(
 ) -> Result<(TelescopeId, TermId), CoreError> {
     let next = rec.saturating_add(1);
     let (telescope, fresh, level) = quote_telescope(cx, sink, vars, depth, closure, mode, next)?;
-    if closure.env.is_empty() {
+    if V::ITSELF && closure.env.is_empty() {
         let env = Env::empty().extend(cx.region(), fresh);
         let count = level.0.saturating_sub(depth.0);
         let body = quote_closed(
@@ -1375,7 +1449,7 @@ fn quote_telescope<'r, V: Vars<'r>, S: Sink<'r>>(
     let fresh: Vec<Value> = (0..count)
         .map(|step| Value::var(Lvl(depth.0.saturating_add(step))))
         .collect();
-    if closure.env.is_empty() {
+    if V::ITSELF && closure.env.is_empty() {
         let id = closed_telescope(cx, sink, depth, closure.telescope, &fresh, mode, rec)?;
         return Ok((id, fresh, Lvl(depth.0.saturating_add(count))));
     }
@@ -1814,7 +1888,7 @@ mod tests {
         let region = Region::new();
         let mut cx = Cx::empty(&region);
         let value = Value::var(Lvl(2));
-        let onto = |level: Lvl| (level == Lvl(2)).then_some(Lvl(0));
+        let onto = |var: Var| (var == Var::Level(Lvl(2))).then_some(Lvl(0));
         let term = quote_onto(&mut cx, Lvl(3), &value, QuoteMode::Folded, Lvl(2), &onto);
         let term = term.ok().and_then(|term| cx.store().term(term));
         assert_eq!(term, Some(Term::Var(Ix(1))));
@@ -1825,11 +1899,29 @@ mod tests {
         let region = Region::new();
         let mut cx = Cx::empty(&region);
         let value = Value::var(Lvl(1));
-        let onto = |level: Lvl| (level == Lvl(2)).then_some(Lvl(0));
+        let onto = |var: Var| (var == Var::Level(Lvl(2))).then_some(Lvl(0));
         assert_eq!(
             quote_onto(&mut cx, Lvl(3), &value, QuoteMode::Folded, Lvl(2), &onto).err(),
             Some(CoreError::BadId)
         );
+    }
+
+    #[test]
+    fn a_local_is_itself_at_any_depth_and_moves_onto_its_new_binder() {
+        let region = Region::new();
+        let mut cx = Cx::empty(&region);
+        let ty = Value::Integer(IntegerType::U64, 0);
+        let local = cx.declare_local(crate::ids::Name(0), ty, crate::eval::LocalDef::Bound);
+        let value = Value::free(local);
+        for depth in [Lvl(0), Lvl(3)] {
+            let term = quote(&mut cx, depth, &value, QuoteMode::Folded);
+            let term = term.ok().and_then(|term| cx.store().term(term));
+            assert_eq!(term, Some(Term::Free(local)));
+        }
+        let onto = |var: Var| (var == Var::Local(local)).then_some(Lvl(1));
+        let term = quote_onto(&mut cx, Lvl(0), &value, QuoteMode::Folded, Lvl(2), &onto);
+        let term = term.ok().and_then(|term| cx.store().term(term));
+        assert_eq!(term, Some(Term::Var(Ix(0))));
     }
 
     #[test]

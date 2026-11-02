@@ -1,6 +1,7 @@
 //! The integration tests of `lus_core`, one module for each former test
 //! file, linked as one binary.
 
+mod abstraction;
 mod action;
 mod arith;
 mod arith_rational;

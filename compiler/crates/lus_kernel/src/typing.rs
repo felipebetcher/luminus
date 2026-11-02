@@ -1027,6 +1027,8 @@ fn type_of_term<S: Terms>(
             Ok(ty)
         }
         Term::Meta(_) | Term::MetaIn(..) => Err(kernel.refuse(at, Why::Meta)),
+        // A local of the elaborator: no term the kernel reads holds one.
+        Term::Free(_) => Err(kernel.refuse(at, Why::Malformed)),
         Term::Sort(level, _) => {
             // `Type` at `l` is a value of `Type` at a level above it
             // (`lang.md` 1.4); a class on it selects types and changes no

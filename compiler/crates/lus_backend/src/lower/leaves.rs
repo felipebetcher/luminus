@@ -2245,6 +2245,12 @@ fn stuck<'r>(
         // And so is a built-in form of memory: an address, a part and a
         // token are values no layout reads.
         Head::Var(_) | Head::Fix(..) | Head::Decided(_) | Head::Bound(..) | Head::Form(_) => true,
+        // No value the backend reads holds a local of the elaborator.
+        Head::Free(_) => {
+            return Err(LeafError::Internal(
+                "a local of the elaborator is left in a type",
+            ));
+        }
         Head::Global(id) => {
             let decl = ask.cx.signature().global(*id).ok_or(CoreError::BadId)?;
             waits || decl.kind == GlobalKind::Def

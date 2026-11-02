@@ -577,6 +577,8 @@ impl Walk<'_> {
         };
         match node {
             Term::Var(Ix(ix)) => self.var(ix),
+            // A local of the elaborator never reaches the core.
+            Term::Free(_) => self.fail(),
             // A type holds nothing that runs, and a closed value nothing of
             // a parameter.
             Term::Global(_)

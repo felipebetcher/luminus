@@ -265,14 +265,21 @@ fn path_type<'r>(
     path: &Value<'r>,
     rec: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let Value::Rigid(crate::value::Head::Var(level), spine) = path else {
-        return Ok(None);
+    use crate::value::Head;
+    // A local of the elaborator has its type in the local context: this is
+    // asked while a definition is elaborated, of terms that name its locals.
+    let (ty, mut base, spine) = match path {
+        Value::Rigid(Head::Var(level), spine) => match env.type_at(*level) {
+            Some(ty) => (*ty, Value::var(*level), spine),
+            None => return Ok(None),
+        },
+        Value::Rigid(Head::Free(local), spine) => match cx.local_type(*local) {
+            Some(ty) => (ty, Value::free(*local), spine),
+            None => return Ok(None),
+        },
+        _ => return Ok(None),
     };
-    let Some(ty) = env.type_at(*level) else {
-        return Ok(None);
-    };
-    let mut ty = *ty;
-    let mut base = Value::var(*level);
+    let mut ty = ty;
     for elim in spine {
         let crate::value::Elim::Proj(field, name) = elim else {
             return Ok(None);
@@ -369,7 +376,12 @@ pub fn runs_an_action<'r>(
         // once (rule 6 of `lang.md` 1.3). A value of a type of class `0`, an
         // erased or a tracked function, is held at `0`: nothing runs
         // through it, and the call is no mention.
-        Term::App(fun, _) if matches!(store.term(fun), Some(Term::Var(_) | Term::Proj(..))) => {
+        Term::App(fun, _)
+            if matches!(
+                store.term(fun),
+                Some(Term::Var(_) | Term::Free(_) | Term::Proj(..))
+            ) =>
+        {
             let callee = force_at(cx, eval_at(cx, env, fun, next)?, next)?;
             match path_type(cx, env, &callee, next)? {
                 Some(ty) => {
@@ -907,7 +919,7 @@ pub(crate) fn may_be_no_term_at(cx: &Cx<'_>, node: Term, rec: u32) -> Result<boo
     Ok(match node {
         Term::App(fun, _) => match store.term(fun).ok_or(CoreError::BadId)? {
             Term::Global(id) => cx.signature().is_action(id) || may_be_given_code(cx, id, rec)?,
-            Term::Var(_) | Term::Proj(..) => true,
+            Term::Var(_) | Term::Free(_) | Term::Proj(..) => true,
             _ => false,
         },
         Term::Form(id) => store.form(id).ok_or(CoreError::BadId)?.acts(),

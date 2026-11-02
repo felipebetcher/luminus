@@ -4,7 +4,7 @@
 use std::marker::PhantomData;
 
 use crate::ids::{CertificateId, Class, CtorId, DecidedId, FixId, FormId, GlobalId, Ix, LetId};
-use crate::ids::{LevelId, Mark, MatchId, MetaId, Name, NatId, StrId, TelescopeId};
+use crate::ids::{LevelId, LocalId, Mark, MatchId, MetaId, Name, NatId, StrId, TelescopeId};
 use crate::ids::{TermId, TypeConId};
 use crate::integer::IntegerType;
 
@@ -102,8 +102,12 @@ pub enum Unfold {
 /// implicit ones too (`lang.md` 2.3).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Term {
-    /// A local variable, by de Bruijn index.
+    /// A variable bound by a binder of the term itself, by de Bruijn index.
     Var(Ix),
+    /// A local of the elaborator, by name, while the binder of the local is
+    /// not yet closed around the term. No term that leaves the elaborator
+    /// holds one: the passes, the kernel and the backend refuse it.
+    Free(LocalId),
     /// A definition, an `extern` or an `axiom`.
     Global(GlobalId),
     /// An inductive type former. It is applied with `App`.
@@ -111,13 +115,16 @@ pub enum Term {
     /// A constructor. It is applied with `App`, and bare when it has no fields
     /// and its type has no parameters.
     Ctor(CtorId),
-    /// An unknown the elaborator has not solved yet, applied to the
-    /// variables of the scope it was made in. It stands where the levels of
-    /// that scope are the variables of that scope (`lang.md` 2.3).
+    /// An unknown the elaborator has not solved yet, with every local of the
+    /// scope it was made in standing for itself (`lang.md` 2.3). It names
+    /// those locals by no node of the term: a walk that looks for a local
+    /// looks at the unknown's scope.
     Meta(MetaId),
-    /// An unknown read in another scope than its own: the values of the
-    /// levels of its scope a solution may name, the outermost first.
-    MetaIn(MetaId, Range<TermId>),
+    /// An unknown read with some locals of its scope given a term each, by
+    /// the local's name; the other locals of its scope stand for themselves.
+    /// A binder closed over a local the unknown keeps gives that local the
+    /// variable of the binder here.
+    MetaIn(MetaId, Range<ScopeArg>),
     /// `Type` at a level, and the types it admits by their class
     /// (`lang.md` 1.4): `* Type` holds the types of class `*` only.
     Sort(LevelId, SortClass),
@@ -173,6 +180,15 @@ pub enum Term {
     /// value and the right to use it a token (`lang.md` 0 and 2.10). Its
     /// parts are in the store under the id.
     Form(FormId),
+}
+
+/// The term given to one local of an unknown's scope, in a `MetaIn`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ScopeArg {
+    /// The local of the unknown's scope.
+    pub local: LocalId,
+    /// What stands for it where the `MetaIn` stands.
+    pub term: TermId,
 }
 
 /// The forms of memory the checker has built in (`lang.md` 0, 2.10 and
@@ -659,5 +675,6 @@ mod tests {
     fn a_range_is_two_numbers_whatever_it_points_at() {
         assert_eq!(size_of::<Range<TermId>>(), 8);
         assert_eq!(size_of::<Range<BranchData>>(), 8);
+        assert_eq!(size_of::<Range<ScopeArg>>(), 8);
     }
 }

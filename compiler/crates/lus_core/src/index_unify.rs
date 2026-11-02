@@ -24,20 +24,23 @@ use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at, decided_goal};
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
-    Cx, Unfolding, close_body, force_at, force_at_with, force_keeping_lengths_with, open_telescope,
+    Cx, Unfolding, Var, close_body, force_at, force_at_with, force_keeping_lengths_with,
+    open_telescope,
 };
 use crate::ids::{CtorId, Ix, Lvl, Origin};
 use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::nat::{self, BigUint};
-use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value, given_values};
 
 /// What index unification says about one constructor.
 #[derive(Clone, Debug)]
 pub enum Indices<'r> {
     /// Every equation held. The definitions it made are in force, in the
-    /// order it made them, and the caller pops them when the branch ends.
-    Yes(Vec<(Lvl, Value<'r>)>),
+    /// order it made them, and the caller pops them when the branch ends. A
+    /// local of the elaborator is defined by its id, a binder of a pass by
+    /// its level.
+    Yes(Vec<(Var, Value<'r>)>),
     /// An equation cannot hold, so the constructor has no branch. The two
     /// values are the ones that clash, which LUS2003 shows.
     No {
@@ -118,7 +121,7 @@ pub fn unify_indices_at<'r>(
     rec: u32,
 ) -> Result<Indices<'r>, CoreError> {
     let before = cx.def_count();
-    let mut made: Vec<(Lvl, Value)> = Vec::new();
+    let mut made: Vec<(Var, Value)> = Vec::new();
     let mut queue: VecDeque<(Value, Value)> = equations.iter().cloned().collect();
     // The queue only ever grows by the fields of one constructor pair, and a
     // pair of values is finite, so this ends. The count is the same bound the
@@ -142,9 +145,9 @@ pub fn unify_indices_at<'r>(
         };
         match step {
             Step::Drop => {}
-            Step::Define(level, value) => {
-                cx.push_def(level, value);
-                made.push((level, value));
+            Step::Define(var, value) => {
+                cx.push_def(var, value);
+                made.push((var, value));
             }
             Step::Fields(pairs) => {
                 // The fields go where their equation was, so the whole list
@@ -176,7 +179,7 @@ enum Step<'r> {
     Drop,
     /// A variable takes a definition, at once, so the equations after it see
     /// it.
-    Define(Lvl, Value<'r>),
+    Define(Var, Value<'r>),
     /// Two applications of one constructor: one equation for each field, the
     /// parameters left out.
     Fields(Vec<(Value<'r>, Value<'r>)>),
@@ -213,22 +216,33 @@ fn one<'r>(
     if convert_at(cx, levels, at, &left, &right, &mut NoSolving, rec)?.is_equal() {
         return Ok(Step::Drop);
     }
-    if let Some(level) = variable(&left) {
-        return against_variable(cx, level, (&right, &right_written), depth, rec);
+    if let Some(var) = variable(&left) {
+        return against_variable(cx, var, (&right, &right_written), depth, rec);
     }
-    if let Some(level) = variable(&right) {
-        return against_variable(cx, level, (&left, &left_written), depth, rec);
+    if let Some(var) = variable(&right) {
+        return against_variable(cx, var, (&left, &left_written), depth, rec);
     }
     constructors(cx, &left, &right)
 }
 
-/// The level of a variable, or `None` when the value is something else. A
-/// variable that has a local definition is not one: `force` replaced it
-/// already.
-fn variable<'r>(value: &Value<'r>) -> Option<Lvl> {
+/// The variable a value is, or `None` when it is something else. A variable
+/// that has a local definition is not one: `force` replaced it already.
+fn variable<'r>(value: &Value<'r>) -> Option<Var> {
     match value {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(*level),
+        Value::Rigid(head, spine) if spine.is_empty() => Var::of_head(head),
         _ => None,
+    }
+}
+
+/// Whether `one` came into scope after `other`, or is `other`. A binder a
+/// question opened comes after every local of the elaborator. Two locals of
+/// the elaborator are read by their ids, in the order they were made.
+fn bound_after(one: Var, other: Var) -> bool {
+    match (one, other) {
+        (Var::Level(one), Var::Level(other)) => one.0 >= other.0,
+        (Var::Level(_), Var::Local(_)) => true,
+        (Var::Local(_), Var::Level(_)) => false,
+        (Var::Local(one), Var::Local(other)) => one >= other,
     }
 }
 
@@ -241,7 +255,7 @@ fn variable<'r>(value: &Value<'r>) -> Option<Lvl> {
 /// computes to does not.
 fn against_variable<'r>(
     cx: &Cx<'r>,
-    level: Lvl,
+    var: Var,
     (other, written): (&Value<'r>, &Value<'r>),
     depth: Lvl,
     rec: u32,
@@ -249,17 +263,17 @@ fn against_variable<'r>(
     // Two variables: the one bound later takes the definition, so that what a
     // branch learns is written in terms of what was in scope before it.
     if let Some(theirs) = variable(other) {
-        return Ok(if level.0 >= theirs.0 {
-            Step::Define(level, *other)
+        return Ok(if bound_after(var, theirs) {
+            Step::Define(var, *other)
         } else {
-            Step::Define(theirs, Value::var(level))
+            Step::Define(theirs, var.value())
         });
     }
-    match occurs(cx, level, depth, other, true, rec)? {
+    match occurs(cx, var, depth, other, true, rec)? {
         Occurs::Absent => {
             let kept = match written {
                 Value::Unfold(UnfoldHead::Global(_), ..)
-                    if written_without(cx, level, written, rec)? =>
+                    if written_without(cx, var, written, rec)? =>
                 {
                     written
                 }
@@ -269,26 +283,26 @@ fn against_variable<'r>(
                 Value::Rigid(Head::Form(form), spine)
                     if spine.is_empty()
                         && let FormValue::Sized(_, proof) = &**form
-                        && occurs(cx, level, depth, proof, false, rec)? == Occurs::Absent =>
+                        && occurs(cx, var, depth, proof, false, rec)? == Occurs::Absent =>
                 {
                     written
                 }
                 _ => other,
             };
-            Ok(Step::Define(level, *kept))
+            Ok(Step::Define(var, *kept))
         }
         Occurs::UnderCtor => Ok(Step::No),
         Occurs::Elsewhere => Ok(Step::Open),
     }
 }
 
-/// Whether a value, read as it was written, names `level` nowhere: a call of
+/// Whether a value, read as it was written, names `var` nowhere: a call of
 /// a definition is read by its arguments and never unfolded. Only variables,
 /// calls, constructors, type formers and literals are read. Anything else
 /// counts as naming it, which keeps the computed value as the definition.
 fn written_without<'r>(
     cx: &Cx<'r>,
-    level: Lvl,
+    var: Var,
     value: &Value<'r>,
     rec: u32,
 ) -> Result<bool, CoreError> {
@@ -298,7 +312,7 @@ fn written_without<'r>(
     let next = rec.saturating_add(1);
     let all = |values: &[Value<'r>]| -> Result<bool, CoreError> {
         for value in values {
-            if !written_without(cx, level, value, next)? {
+            if !written_without(cx, var, value, next)? {
                 return Ok(false);
             }
         }
@@ -307,7 +321,8 @@ fn written_without<'r>(
     let spine_without = |spine: &Spine<'r>| -> Result<bool, CoreError> {
         for elim in spine {
             let clear = match elim {
-                Elim::App(args) | Elim::Scope(args) => all(args)?,
+                Elim::App(args) => all(args)?,
+                Elim::Scope(given) => all(&given_values(*given))?,
                 Elim::Proj(_, _) => true,
                 Elim::Match(..) => false,
             };
@@ -318,7 +333,9 @@ fn written_without<'r>(
         Ok(true)
     };
     match force_at_with(cx, *value, next, Unfolding::No)? {
-        Value::Rigid(Head::Var(found), spine) => Ok(found != level && spine_without(&spine)?),
+        Value::Rigid(head @ (Head::Var(_) | Head::Free(_)), spine) => {
+            Ok(Var::of_head(&head) != Some(var) && spine_without(&spine)?)
+        }
         Value::Rigid(Head::Global(_), spine) | Value::Unfold(UnfoldHead::Global(_), spine, _) => {
             spine_without(&spine)
         }
@@ -461,7 +478,8 @@ impl Occurs {
     }
 }
 
-/// Where `level` stands inside `value`.
+/// Where the variable `var` stands inside `value`: a binder of a pass by its
+/// level, or a local of the elaborator by its id.
 ///
 /// `rigid` is true while every step from the top has been an argument of a
 /// constructor, which is the path that makes an occurrence cyclic. Going
@@ -488,7 +506,7 @@ impl Occurs {
 /// `crate::check::nosize::Matcher::mentions_an_unknown`.
 pub(crate) fn occurs<'r>(
     cx: &Cx<'r>,
-    level: Lvl,
+    var: impl Into<Var>,
     depth: Lvl,
     value: &Value<'r>,
     rigid: bool,
@@ -497,6 +515,7 @@ pub(crate) fn occurs<'r>(
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
+    let var: Var = var.into();
     let next = rec.saturating_add(1);
     // A repeat of a closed count is `.Nil` of its type, or `.Cons` of its
     // copy and a shorter repeat: it holds what its type and its copy hold,
@@ -506,11 +525,11 @@ pub(crate) fn occurs<'r>(
             true => vec![elem],
             false => vec![elem, item],
         };
-        return in_values(cx, level, depth, &held, rigid, next);
+        return in_values(cx, var, depth, &held, rigid, next);
     }
     match force_at(cx, *value, next)? {
-        Value::Rigid(Head::Var(found), spine) => {
-            if found == level {
+        Value::Rigid(head @ (Head::Var(_) | Head::Free(_)), spine) => {
+            if Var::of_head(&head) == Some(var) {
                 // The variable applied to something is no longer the variable
                 // itself, and nothing reads it back out.
                 let here = if rigid && spine.is_empty() {
@@ -518,9 +537,9 @@ pub(crate) fn occurs<'r>(
                 } else {
                     Occurs::Elsewhere
                 };
-                return Ok(here.and(in_spine(cx, level, depth, &spine, next)?));
+                return Ok(here.and(in_spine(cx, var, depth, &spine, next)?));
             }
-            in_spine(cx, level, depth, &spine, next)
+            in_spine(cx, var, depth, &spine, next)
         }
         // A decided hole is what it proves (`lang.md` 3.1): two are the same
         // when their goals are, whatever each is applied to. So it mentions
@@ -529,59 +548,61 @@ pub(crate) fn occurs<'r>(
         // program wrote, and a variable that stands only there is solved
         // (`lang.md` 2.6).
         Value::Rigid(Head::Decided(id), spine) => match decided_goal(cx, id, &spine, next)? {
-            Some(goal) => occurs(cx, level, depth, &goal, false, next),
-            None => in_spine(cx, level, depth, &spine, next),
+            Some(goal) => occurs(cx, var, depth, &goal, false, next),
+            None => in_spine(cx, var, depth, &spine, next),
         },
-        Value::Rigid(Head::Global(_), spine) => in_spine(cx, level, depth, &spine, next),
+        Value::Rigid(Head::Global(_), spine) => in_spine(cx, var, depth, &spine, next),
         Value::Rigid(Head::Fix(_, env) | Head::Bound(_, env), spine) => {
-            let captured = in_values(cx, level, depth, &values_of(&env), false, next)?;
-            Ok(captured.and(in_spine(cx, level, depth, &spine, next)?))
+            let captured = in_values(cx, var, depth, &values_of(&env), false, next)?;
+            Ok(captured.and(in_spine(cx, var, depth, &spine, next)?))
         }
         // A local function that waits for its arguments: `force` stops there.
         Value::Unfold(head, spine, _) => {
             let captured = match head {
                 UnfoldHead::Fix(_, env) => {
-                    in_values(cx, level, depth, &values_of(&env), false, next)?
+                    in_values(cx, var, depth, &values_of(&env), false, next)?
                 }
                 // `force` reads a binding through, so none is met here.
-                UnfoldHead::Global(_) | UnfoldHead::Local(_) => Occurs::Absent,
+                UnfoldHead::Global(_) | UnfoldHead::Local(_) | UnfoldHead::Free(_) => {
+                    Occurs::Absent
+                }
             };
-            Ok(captured.and(in_spine(cx, level, depth, &spine, next)?))
+            Ok(captured.and(in_spine(cx, var, depth, &spine, next)?))
         }
         // An unsolved metavariable may be solved with anything, so nothing
         // below it can be read.
         Value::Flex(_, _) => Ok(Occurs::Elsewhere),
-        Value::Ctor(_, args) => in_values(cx, level, depth, &args, rigid, next),
+        Value::Ctor(_, args) => in_values(cx, var, depth, &args, rigid, next),
         // A tuple is injective in its fields, as a constructor is; its type
         // is not part of the value that conversion compares.
-        Value::Tuple(_, fields) => in_values(cx, level, depth, &fields, rigid, next),
-        Value::TypeCon(_, args) => in_values(cx, level, depth, &args, false, next),
+        Value::Tuple(_, fields) => in_values(cx, var, depth, &fields, rigid, next),
+        Value::TypeCon(_, args) => in_values(cx, var, depth, &args, false, next),
         Value::Pi(closure, _) | Value::Lam(closure) => {
             let fresh = fresh_variables(cx, &closure, depth)?;
             let under = Lvl(depth.0.saturating_add(count(fresh.len())));
-            let mut answer = in_closure(cx, level, depth, &closure, &fresh, next)?;
+            let mut answer = in_closure(cx, var, depth, &closure, &fresh, next)?;
             let body = close_body(cx, &closure, &fresh, next)?;
-            answer = answer.and(occurs(cx, level, under, &body, false, next)?);
+            answer = answer.and(occurs(cx, var, under, &body, false, next)?);
             Ok(answer)
         }
         // A tuple type has no body of its own: its binders are all there is.
         Value::TupleTy(closure, _) => {
             let fresh = fresh_variables(cx, &closure, depth)?;
-            in_closure(cx, level, depth, &closure, &fresh, next)
+            in_closure(cx, var, depth, &closure, &fresh, next)
         }
         Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Ok(Occurs::Absent),
         // A built-in form of memory holds its parts, and nothing reads them
         // back out of it.
         Value::Rigid(Head::Form(form), spine) => {
-            let held = in_values(cx, level, depth, &form.values(), false, next)?;
-            Ok(held.and(in_spine(cx, level, depth, &spine, next)?))
+            let held = in_values(cx, var, depth, &form.values(), false, next)?;
+            Ok(held.and(in_spine(cx, var, depth, &spine, next)?))
         }
         // The array type is a type former: an occurrence in the type of
         // its cells or in its length is one nothing reads back out, and a
         // variable that is in neither is not in it (`lang.md` 2.6).
         Value::Array(parts) => {
             let parts = [parts.0, parts.1];
-            in_values(cx, level, depth, &parts, false, next)
+            in_values(cx, var, depth, &parts, false, next)
         }
     }
 }
@@ -589,7 +610,7 @@ pub(crate) fn occurs<'r>(
 /// The types of the binders of a closure, under fresh variables.
 fn in_closure<'r>(
     cx: &Cx<'r>,
-    level: Lvl,
+    var: Var,
     depth: Lvl,
     closure: &Closure<'r>,
     fresh: &[Value<'r>],
@@ -599,7 +620,7 @@ fn in_closure<'r>(
     let open = open_telescope(cx, closure, fresh, rec)?;
     for (at, binder) in open.iter().enumerate() {
         let under = Lvl(depth.0.saturating_add(count(at)));
-        answer = answer.and(occurs(cx, level, under, &binder.ty, false, rec)?);
+        answer = answer.and(occurs(cx, var, under, &binder.ty, false, rec)?);
     }
     Ok(answer)
 }
@@ -624,7 +645,7 @@ fn fresh_variables<'r>(
 /// Where the variable stands in a list of values.
 fn in_values<'r>(
     cx: &Cx<'r>,
-    level: Lvl,
+    var: Var,
     depth: Lvl,
     values: &[Value<'r>],
     rigid: bool,
@@ -632,7 +653,7 @@ fn in_values<'r>(
 ) -> Result<Occurs, CoreError> {
     let mut answer = Occurs::Absent;
     for value in values {
-        answer = answer.and(occurs(cx, level, depth, value, rigid, rec)?);
+        answer = answer.and(occurs(cx, var, depth, value, rigid, rec)?);
     }
     Ok(answer)
 }
@@ -641,7 +662,7 @@ fn in_values<'r>(
 /// spine is under a constructor.
 fn in_spine<'r>(
     cx: &Cx<'r>,
-    level: Lvl,
+    var: Var,
     depth: Lvl,
     spine: &Spine<'r>,
     rec: u32,
@@ -649,27 +670,35 @@ fn in_spine<'r>(
     let mut answer = Occurs::Absent;
     for elim in spine {
         answer = match elim {
-            Elim::App(args) | Elim::Scope(args) => {
-                answer.and(in_values(cx, level, depth, args, false, rec)?)
-            }
+            Elim::App(args) => answer.and(in_values(cx, var, depth, args, false, rec)?),
+            Elim::Scope(given) => answer.and(in_values(
+                cx,
+                var,
+                depth,
+                &given_values(*given),
+                false,
+                rec,
+            )?),
             Elim::Proj(_, _) => answer,
             // The branches of a stuck `match` are terms, not values, and the
             // environment it waits with is what could hold the variable: the
             // entries its terms name, and no other.
             Elim::Match(id, env) => {
-                let named = crate::strict::match_reads(cx, *id, env.level())?;
-                let read: Vec<Value> = named
+                let named = crate::strict::match_reads(cx, *id)?;
+                let mut read: Vec<Value> = named
                     .keys()
                     .filter_map(|ix| env.lookup(Ix(*ix)).cloned())
                     .collect();
-                answer.and(in_values(cx, level, depth, &read, false, rec)?)
+                read.extend(given_values(env.given()));
+                answer.and(in_values(cx, var, depth, &read, false, rec)?)
             }
         };
     }
     Ok(answer)
 }
 
-/// The values of an environment, outermost first.
+/// The values of an environment, outermost first, then those it gives
+/// locals of the elaborator.
 fn values_of<'r>(env: &Env<'r>) -> Vec<Value<'r>> {
     let mut found = Vec::new();
     for at in 0..env.len() {
@@ -678,5 +707,6 @@ fn values_of<'r>(env: &Env<'r>) -> Vec<Value<'r>> {
         }
     }
     found.reverse();
+    found.extend(given_values(env.given()));
     found
 }

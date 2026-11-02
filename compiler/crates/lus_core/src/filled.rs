@@ -554,6 +554,17 @@ pub fn in_hand<'r>(
             };
             (Value::Rigid(Head::Var(level), Spine::new()), spine, ty)
         }
+        // A local of the elaborator is held where the program holds it, at
+        // the type it was declared with.
+        Value::Rigid(Head::Free(id), spine) => {
+            if !cx.in_program(id) {
+                return Ok(false);
+            }
+            let Some(ty) = cx.local_type(id) else {
+                return Ok(false);
+            };
+            (Value::free(id), spine, ty)
+        }
         // A call of a function that runs, given values, gives values
         // (`lang.md` 2.10).
         Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)

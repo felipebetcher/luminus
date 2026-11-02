@@ -1999,7 +1999,7 @@ fn decided<'r>(
 
 /// Marks the binders a term under `under` of them names.
 fn named<'r>(cx: &Cx<'r>, term: TermId, under: u32, needed: &mut [bool]) -> Result<(), CoreError> {
-    for ix in lus_core::strict::variables_named(cx, term, Lvl(under))? {
+    for ix in lus_core::strict::variables_named(cx, term)? {
         if let Some(at) = under.checked_sub(ix.saturating_add(1))
             && let Some(slot) = needed.get_mut(at as usize)
         {

@@ -587,6 +587,8 @@ fn eval_term<S: Terms>(
         Term::TypeCon(id) => Value::new(ValueKind::TypeCon(id, Few::new())),
         Term::Ctor(id) => make_ctor(kernel, id, Few::new(), at)?,
         Term::Meta(_) | Term::MetaIn(..) => return Err(kernel.refuse(at, Why::Meta)),
+        // A local of the elaborator: no term the kernel reads holds one.
+        Term::Free(_) => return Err(kernel.refuse(at, Why::Malformed)),
         Term::Sort(level, class) => {
             Value::new(ValueKind::Sort(kernel.levels.of_core(level), class))
         }

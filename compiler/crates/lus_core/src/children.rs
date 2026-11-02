@@ -9,7 +9,9 @@ use crate::eval::Cx;
 use crate::ids::{TelescopeId, TermId};
 use crate::signature::Signature;
 use crate::store::{TermStore, Terms};
-use crate::term::{Binder, BranchData, FixData, InPlace, LetData, MatchData, Range, Term};
+use crate::term::{
+    Binder, BranchData, FixData, InPlace, LetData, MatchData, Range, ScopeArg, Term,
+};
 
 /// One term a node holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -46,7 +48,9 @@ impl Child {
 /// branch's hypotheses under its fields and its body under both, a `Fix`
 /// body under its binders and the function itself.
 ///
-/// A `Var` holds nothing: a walk reads the variable itself. A decided hole
+/// A `Var` and a `Free` hold nothing: a walk reads the variable itself. The
+/// terms a `MetaIn` gives the locals of its unknown's scope are its
+/// children, under no binder of the node. A decided hole
 /// holds nothing either: its goal is closed, and the hypotheses it read
 /// stand under the binders of the goal, not under the node's scope, so a
 /// walk that looks inside one does it in its own arm.
@@ -227,6 +231,7 @@ pub fn each_child<S: Terms + ?Sized>(
     };
     match node {
         Term::Var(_)
+        | Term::Free(_)
         | Term::Global(_)
         | Term::TypeCon(_)
         | Term::Ctor(_)
@@ -236,7 +241,11 @@ pub fn each_child<S: Terms + ?Sized>(
         | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_) => {}
-        Term::MetaIn(_, args) => terms(out, args),
+        Term::MetaIn(_, args) => {
+            for arg in store.scope_args(args) {
+                out(Child::here(arg.term));
+            }
+        }
         Term::Pi(telescope, result, _) | Term::Lam(telescope, result) => {
             let count = telescope_children(store, telescope, 0, out)?;
             out(Child::under(result, count));
@@ -310,6 +319,7 @@ pub fn each_child<S: Terms + ?Sized>(
 /// # Called by
 ///
 /// [`crate::weaken::rename`], [`crate::zonk::zonk_at`],
+/// [`crate::abstraction::abstract_locals`],
 /// `lus_elab::cases::rebind`.
 pub fn map_children<'r>(
     cx: &mut Cx<'r>,
@@ -351,6 +361,7 @@ fn with_children(
     let mut next = || parts.next().ok_or(CoreError::Malformed);
     Ok(match node {
         Term::Var(_)
+        | Term::Free(_)
         | Term::Global(_)
         | Term::TypeCon(_)
         | Term::Ctor(_)
@@ -360,7 +371,17 @@ fn with_children(
         | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_) => node,
-        Term::MetaIn(meta, args) => Term::MetaIn(meta, terms_with(store, args.len(), &mut next)?),
+        Term::MetaIn(meta, args) => {
+            let written = store.scope_args(args).to_vec();
+            let mut made = Vec::with_capacity(written.len());
+            for arg in written {
+                made.push(ScopeArg {
+                    term: next()?,
+                    ..arg
+                });
+            }
+            Term::MetaIn(meta, store.add_scope_args(&made))
+        }
         Term::Pi(telescope, _, class) => {
             let telescope = telescope_with(store, telescope, &mut next)?;
             Term::Pi(telescope, next()?, class)
@@ -522,6 +543,7 @@ pub fn running_parts<S: Terms + ?Sized>(
     let terms = |range, held: bool| store.terms(range).iter().map(move |&part| (part, held));
     Ok(match node {
         Term::Var(_)
+        | Term::Free(_)
         | Term::Global(_)
         | Term::TypeCon(_)
         | Term::Ctor(_)

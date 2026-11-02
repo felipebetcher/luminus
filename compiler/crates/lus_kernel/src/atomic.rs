@@ -481,6 +481,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             Term::Const(_, form) => self.walk(cx, form, scale, state),
             Term::Proj(base, _, _) => self.walk(cx, base, scale, state),
             Term::Meta(_) | Term::MetaIn(..) => Err(self.refuse(at, Why::Meta)),
+            // A local of the elaborator: no term the kernel reads holds one.
+            Term::Free(_) => Err(self.refuse(at, Why::Malformed)),
             // A name, a literal, a type and a proof run nothing.
             Term::Var(_)
             | Term::Global(_)

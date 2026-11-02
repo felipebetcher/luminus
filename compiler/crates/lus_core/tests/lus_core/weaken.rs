@@ -7,7 +7,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::eval::Cx;
-use lus_core::ids::{CtorId, Lvl, Mark, TermId, TypeConId};
+use lus_core::ids::{CtorId, Mark, TermId, TypeConId};
 use lus_core::term::{Binder, Term};
 use lus_core::testing::Builder;
 use lus_core::weaken::weaken;
@@ -82,8 +82,7 @@ fn before_and_after(
     term: TermId,
 ) -> (String, String) {
     let by = u32::try_from(more.len()).unwrap_or(u32::MAX);
-    let depth = Lvl(u32::try_from(scope.len()).unwrap_or(u32::MAX));
-    let moved = ok(weaken(cx, term, depth, by));
+    let moved = ok(weaken(cx, term, by));
     let before = closed(f, cx, scope, term);
     let whole: Vec<Binder> = scope.iter().chain(more).copied().collect();
     let after = closed(f, cx, &whole, moved);
@@ -107,7 +106,7 @@ fn a_term_with_no_variable_of_the_outer_scope_comes_back_as_the_same_id() {
     let region = lus_core::region::Region::new();
     let mut cx = f.b.take_cx(&region);
     let count = cx.store().term_count();
-    assert_eq!(weaken(&mut cx, term, Lvl(0), 3), Ok(term));
+    assert_eq!(weaken(&mut cx, term, 3), Ok(term));
     assert_eq!(cx.store().term_count(), count);
 }
 

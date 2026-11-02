@@ -185,8 +185,7 @@ pub fn cast<'r>(
     let mut run = Run { cx, levels, scope };
     let mut chained = args;
     for arg in &mut chained {
-        let written = scopes_written(&mut run, *arg)?;
-        *arg = chain(&mut run, written)?;
+        *arg = chain(&mut run, *arg)?;
     }
     cast_in(&mut run, cast, chained, origin)
 }
@@ -205,8 +204,7 @@ pub fn cong<'r>(
     let mut run = Run { cx, levels, scope };
     let mut chained = args;
     for arg in &mut chained {
-        let written = scopes_written(&mut run, *arg)?;
-        *arg = chain(&mut run, written)?;
+        *arg = chain(&mut run, *arg)?;
     }
     cong_in(&mut run, cong, chained, origin)
 }
@@ -221,15 +219,7 @@ pub fn closed_proof<'r>(
     proof: TermId,
 ) -> Result<TermId, CoreError> {
     let mut run = Run { cx, levels, scope };
-    let written = scopes_written(&mut run, proof)?;
-    chain(&mut run, written)
-}
-
-/// The term with each meta that reads its own scope written with the
-/// variables of that scope (`lang.md` 2.3): what a meta reads is then
-/// arguments the closing moves, as it moves those of a call.
-fn scopes_written<'r>(run: &mut Run<'_, 'r>, term: TermId) -> Core<TermId> {
-    lus_core::weaken::rename(run.cx, term, run.scope.depth, &mut Ok)
+    chain(&mut run, proof)
 }
 
 /// The proof with the calls of its chain closed.
@@ -1145,16 +1135,26 @@ fn atom_type<'r>(run: &mut Run<'_, 'r>, atom: &Atom) -> Core<Option<Value<'r>>> 
             Ok(type_of(run.cx, run.levels, &mut locals, term).ok())
         }
         // The type of an unknown is a function type over the locals of its
-        // scope, given here the values it is applied to.
+        // scope a solution may name, given here the terms the scope gives
+        // them. One that gives some of them none names a local of the
+        // elaborator, which no closed scope holds.
         Atom::Meta(..) => {
             let term = atom_term(run, atom, Origin::CHECKER)?;
             let store = run.cx.store();
             let Some(Term::MetaIn(meta, args)) = store.term(term) else {
                 return Ok(None);
             };
-            let args = store.terms(args).to_vec();
+            let given = store.scope_args(args).to_vec();
             if run.cx.metas().ty(meta).is_none() {
                 return Ok(None);
+            }
+            let kept = run.cx.metas().kept_locals(meta);
+            let mut args = Vec::with_capacity(kept.len());
+            for local in kept.iter() {
+                let Some(arg) = given.iter().find(|arg| arg.local == *local) else {
+                    return Ok(None);
+                };
+                args.push(arg.term);
             }
             let ty = lus_core::meta::closed_type(run.cx, meta)?;
             let Value::Pi(closure, _) = force(run.cx, ty)? else {
@@ -1325,8 +1325,8 @@ fn names<'r>(cx: &Cx<'r>, term: TermId, under: u32, depth: Lvl) -> Named {
             Term::MetaIn(_, args) => {
                 // An unknown may come to name any value of its scope.
                 let mut reads = BTreeSet::new();
-                for arg in store.terms(args) {
-                    let inner = names(cx, *arg, under, depth);
+                for arg in store.scope_args(args) {
+                    let inner = names(cx, arg.term, under, depth);
                     reads.extend(inner.paths);
                     for (_, more) in inner.holes {
                         reads.extend(more);

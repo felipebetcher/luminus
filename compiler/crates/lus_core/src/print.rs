@@ -27,8 +27,9 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 
 use crate::error::MAX_DEPTH;
+use crate::eval::Cx;
 use crate::ids::{
-    Class, CtorId, FixId, GlobalId, IdMap, IdSet, Ix, LetId, Mark, MatchId, MetaId, Name,
+    Class, CtorId, FixId, GlobalId, IdMap, IdSet, Ix, LetId, LocalId, Mark, MatchId, MetaId, Name,
 };
 use crate::ids::{TelescopeId, TermId, TypeConId};
 use crate::library::Known;
@@ -120,14 +121,68 @@ impl ModulePaths for NoModules {
     }
 }
 
+/// The name of a local of the elaborator, which a term names by `Free`
+/// while the elaborator writes it. Only an error meets one: no dump does,
+/// since what leaves the elaborator holds none.
+pub trait LocalNames {
+    /// The name the local was declared with, or `None` when it is not known.
+    fn local_name(&self, id: LocalId) -> Option<Name>;
+
+    /// The place of the local among the names of the scope the printer was
+    /// given, the outermost at 0, where the caller knows it: the local is
+    /// then written as that entry is, with the mark that tells it from
+    /// another of the same name.
+    fn local_place(&self, _id: LocalId) -> Option<usize> {
+        None
+    }
+}
+
+/// The locals of a scope by their place, beside the names a printer is
+/// given for that scope, and their names where the scope does not hold
+/// them.
+pub struct ScopeLocals<'a> {
+    /// The ids of the locals of the scope, the outermost first.
+    pub ids: &'a [LocalId],
+    /// What names a local the scope does not hold.
+    pub names: &'a dyn LocalNames,
+}
+
+impl LocalNames for ScopeLocals<'_> {
+    fn local_name(&self, id: LocalId) -> Option<Name> {
+        self.names.local_name(id)
+    }
+
+    fn local_place(&self, id: LocalId) -> Option<usize> {
+        self.ids.iter().rposition(|found| *found == id)
+    }
+}
+
+/// What a caller that knows no local says: none has a name.
+struct NoLocals;
+
+impl LocalNames for NoLocals {
+    fn local_name(&self, _id: LocalId) -> Option<Name> {
+        None
+    }
+}
+
+impl LocalNames for Cx<'_> {
+    fn local_name(&self, id: LocalId) -> Option<Name> {
+        Cx::local_name(self, id)
+    }
+}
+
 /// What a caller hands the printer beyond the term: the marks a pass
-/// inferred, and the module each definition is written behind.
+/// inferred, the module each definition is written behind, and the names of
+/// the locals of the elaborator.
 #[derive(Clone, Copy)]
 pub struct Hooks<'a> {
     /// The marks of the binders the term carries no mark on.
     pub marks: &'a dyn InferredMarks,
     /// The module path of a definition of another module.
     pub modules: &'a dyn ModulePaths,
+    /// The name of a local of the elaborator a `Free` names.
+    pub locals: &'a dyn LocalNames,
 }
 
 impl Hooks<'static> {
@@ -140,6 +195,7 @@ impl Hooks<'static> {
         Hooks {
             marks: &NothingInferred,
             modules: &NoModules,
+            locals: &NoLocals,
         }
     }
 }
@@ -275,7 +331,7 @@ pub fn print_open_term_with_marks(
 ) -> String {
     let hooks = Hooks {
         marks,
-        modules: &NoModules,
+        ..Hooks::none()
     };
     print_open_term_hooked(store, signature, names, scope, term, options, hooks)
 }
@@ -573,6 +629,8 @@ struct Printer<'a> {
     marks: &'a dyn InferredMarks,
     /// The module path a definition of another module is written behind.
     modules: &'a dyn ModulePaths,
+    /// The names of the locals of the elaborator.
+    locals: &'a dyn LocalNames,
     /// The arguments to write by name although a call leaves them out: the
     /// call, and the place of the argument in it. A mismatch whose two sides
     /// would read the same shows the first one that differs.
@@ -613,6 +671,7 @@ impl<'a> Printer<'a> {
             options,
             marks: hooks.marks,
             modules: hooks.modules,
+            locals: hooks.locals,
             reveal: Vec::new(),
             scope: scope.entries.clone(),
             out: String::new(),
@@ -629,6 +688,7 @@ impl<'a> Printer<'a> {
             options,
             marks: self.marks,
             modules: self.modules,
+            locals: self.locals,
             reveal: Vec::new(),
             scope,
             out: String::new(),
@@ -677,6 +737,7 @@ impl<'a> Printer<'a> {
         let next = depth.saturating_add(1);
         match term {
             Term::Var(ix) => self.variable(ix),
+            Term::Free(local) => self.free(local),
             Term::Global(id) => self.global_name(id),
             Term::TypeCon(id) => self.type_con_name(id),
             Term::Ctor(id) => self.ctor_name(id),
@@ -1710,6 +1771,26 @@ impl<'a> Printer<'a> {
             return;
         };
         self.out.push_str(&text);
+    }
+
+    /// A local of the elaborator, by the name it was declared with, and
+    /// `%n` by its number when the caller knows no name for it.
+    fn free(&mut self, local: LocalId) {
+        let entry = self
+            .locals
+            .local_place(local)
+            .and_then(|place| self.scope.get(place))
+            .map(|entry| entry.text.clone());
+        if let Some(text) = entry {
+            self.out.push_str(&text);
+            return;
+        }
+        match self.locals.local_name(local) {
+            Some(name) => self.out.push_str(&(self.names)(name)),
+            None => {
+                let _ = write!(self.out, "%{}", local.0);
+            }
+        }
     }
 
     fn global_name(&mut self, id: GlobalId) {

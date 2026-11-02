@@ -530,6 +530,7 @@ impl<'r> Run<'_, '_, 'r> {
             Value::Rigid(Head::Var(level), _) if !is_symbol(level) => {
                 Err(Stop::Stuck(Stuck::Var(level)))
             }
+            Value::Rigid(Head::Free(id), _) => Err(Stop::Stuck(Stuck::Local(id))),
             other => match eval::number_of(self.cx, other, 0)? {
                 Some(number) => usize::try_from(number).map_err(|_| Stop::CutShort(Limit::Cells)),
                 None => Err(Stop::Stuck(Stuck::Extern(id))),
@@ -554,6 +555,9 @@ impl<'r> Run<'_, '_, 'r> {
             match &current {
                 Value::Rigid(Head::Var(level), _) if !is_symbol(*level) => {
                     return Err(Stop::Stuck(Stuck::Var(*level)));
+                }
+                Value::Rigid(Head::Free(id), _) => {
+                    return Err(Stop::Stuck(Stuck::Local(*id)));
                 }
                 Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
                     FormValue::Field(base, field, _) => {

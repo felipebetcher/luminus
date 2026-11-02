@@ -1241,6 +1241,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 Ok(Flow::empty())
             }
             Term::Meta(_) | Term::MetaIn(..) => Err(self.refuse(at, Why::Meta)),
+            // A local of the elaborator: no term the kernel reads holds one.
+            Term::Free(_) => Err(self.refuse(at, Why::Malformed)),
             // Types are erased (`lang.md` 1.3), and so is a proof.
             Term::TypeCon(_)
             | Term::Sort(..)

@@ -10,7 +10,8 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, NatId, Origin};
 use crate::ids::{IdMap, TelescopeId, TermId};
 use crate::term::{
-    Binder, BranchData, DecidedData, FixData, Form, InPlace, LetData, MatchData, Range, Term,
+    Binder, BranchData, DecidedData, FixData, Form, InPlace, LetData, MatchData, Range, ScopeArg,
+    Term,
 };
 
 /// What the store held from a mark on, read off before the store goes back
@@ -28,6 +29,7 @@ pub struct Tail {
     binders: Vec<Binder>,
     telescopes: Vec<Range<Binder>>,
     term_lists: Vec<TermId>,
+    scope_args: Vec<ScopeArg>,
     branch_lists: Vec<BranchData>,
     name_lists: Vec<crate::ids::Name>,
     lets: Vec<LetData>,
@@ -85,8 +87,11 @@ impl TermStore {
             }
         }
         // No checkpoint lives past the definition, so the log of what was
-        // overwritten since the mark is read no more.
+        // overwritten since the mark is read no more. A node made since is
+        // written again as a node like any other, so its closings go; one
+        // from before the mark keeps its own.
         self.overwritten.truncate(mark.overwritten);
+        self.drop_closings(mark.closings, |node| (node.index() as usize) < mark.terms);
         let tail = Tail {
             mark,
             terms: self.terms.split_off(mark.terms),
@@ -94,6 +99,7 @@ impl TermStore {
             binders: self.binders.split_off(mark.binders),
             telescopes: self.telescopes.split_off(mark.telescopes),
             term_lists: self.term_lists.split_off(mark.term_lists),
+            scope_args: self.scope_args.split_off(mark.scope_args),
             branch_lists: self.branch_lists.split_off(mark.branch_lists),
             name_lists: self.name_lists.split_off(mark.name_lists),
             lets: self.lets.split_off(mark.lets),
@@ -146,6 +152,7 @@ impl Tail {
         let origin = past(&self.origins, from, term.index())?;
         let made = match node {
             Term::Var(_)
+            | Term::Free(_)
             | Term::Global(_)
             | Term::TypeCon(_)
             | Term::Ctor(_)
@@ -153,7 +160,7 @@ impl Tail {
             | Term::Sort(..)
             | Term::Integer(..)
             | Term::Str(_) => node,
-            Term::MetaIn(meta, args) => Term::MetaIn(meta, self.list(store, args, next)?),
+            Term::MetaIn(meta, args) => Term::MetaIn(meta, self.scope_list(store, args, next)?),
             Term::Pi(telescope, body, class) => Term::Pi(
                 self.telescope_at(store, telescope, next)?,
                 self.term_at(store, body, next)?,
@@ -232,6 +239,28 @@ impl Tail {
             terms.push(self.term_at(store, old, rec)?);
         }
         Ok(store.add_terms(&terms))
+    }
+
+    /// The same for what a `MetaIn` gives the locals of its unknown's scope.
+    fn scope_list(
+        &mut self,
+        store: &mut TermStore,
+        args: Range<ScopeArg>,
+        rec: u32,
+    ) -> Result<Range<ScopeArg>, CoreError> {
+        if args.len == 0 || (args.start as usize) < self.mark.scope_args {
+            return Ok(args);
+        }
+        let from = self.mark.scope_args;
+        let mut moved = Vec::with_capacity(args.len as usize);
+        for at in args.start..args.start.saturating_add(args.len) {
+            let arg = past(&self.scope_args, from, at)?;
+            moved.push(ScopeArg {
+                term: self.term_at(store, arg.term, rec)?,
+                ..arg
+            });
+        }
+        Ok(store.add_scope_args(&moved))
     }
 
     /// The same for a telescope.

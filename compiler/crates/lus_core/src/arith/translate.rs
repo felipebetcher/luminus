@@ -900,7 +900,7 @@ impl<'a, 'r> Translation<'a, 'r> {
         // The result is read under the parameter, and says nothing of it.
         let under = Lvl(self.depth.0.checked_add(1).ok_or(CoreError::TooDeep)?);
         let written = quote(cx, under, &result, QuoteMode::Folded)?;
-        if variables_named(cx, written, under)?.contains(&0) {
+        if variables_named(cx, written)?.contains(&0) {
             return Ok(());
         }
         let (Some(guard), Some(result)) =
@@ -1509,10 +1509,7 @@ impl<'a, 'r> Translation<'a, 'r> {
             }
             let under = Lvl(self.depth.0.saturating_add(inner));
             let term = quote(cx, under, &reach.bound, QuoteMode::Folded)?;
-            if variables_named(cx, term, under)?
-                .iter()
-                .any(|ix| *ix < inner)
-            {
+            if variables_named(cx, term)?.iter().any(|ix| *ix < inner) {
                 return Ok(None);
             }
         }
@@ -3149,6 +3146,7 @@ fn print_into<'r>(
         }
         Value::Rigid(Head::Var(level), spine) => ((1, u64::from(level.0)), spine),
         Value::Rigid(Head::Global(id), spine) => ((2, id.index() as u64), spine),
+        Value::Rigid(Head::Free(id), spine) => ((9, u64::from(id.0)), spine),
         _ => return None,
     };
     hasher.write_u64(head.0);
@@ -3198,6 +3196,9 @@ fn identities<'r>(args: &[Value<'r>]) -> Option<Vec<Identity>> {
                 }
                 Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
                     Some([usize::MAX - 1, id.index() as usize, 0, 0, 0, 0])
+                }
+                Value::Rigid(Head::Free(id), spine) if spine.is_empty() => {
+                    Some([usize::MAX - 3, id.0 as usize, 0, 0, 0, 0])
                 }
                 Value::Ctor(id, args) if args.is_empty() => {
                     Some([usize::MAX - 2, id.index() as usize, 0, 0, 0, 0])

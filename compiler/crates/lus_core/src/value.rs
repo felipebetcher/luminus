@@ -29,9 +29,8 @@ use crate::count;
 use crate::error::CoreError;
 use crate::eval::{self, Cx, DefStamp};
 use crate::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, LevelId, Lvl, MatchId};
-use crate::ids::{MetaId, Name, StrId, TelescopeId, TermId, TypeConId};
+use crate::ids::{LocalId, MetaId, Name, StrId, TelescopeId, TermId, TypeConId};
 use crate::integer::IntegerType;
-use crate::meta::ScopeId;
 use crate::nat::BigUint;
 use crate::region::{Region, Thin};
 use crate::term::{PiClass, SortClass};
@@ -83,6 +82,12 @@ impl<'r> Value<'r> {
     /// The value of a variable that nothing has defined.
     pub fn var(level: Lvl) -> Value<'r> {
         Value::Rigid(Head::Var(level), Spine::new())
+    }
+
+    /// A local of the elaborator standing for itself: what a binder it
+    /// brought into scope is while nothing defines it.
+    pub fn free(id: LocalId) -> Value<'r> {
+        Value::Rigid(Head::Free(id), Spine::new())
     }
 
     /// The global a stuck value is stuck on and what waits on it, glued or
@@ -145,9 +150,10 @@ impl Value<'_> {
     /// `crate::arith::translate::identities`.
     pub(crate) fn identity(&self) -> Option<Identity> {
         let (tag, a, b, c, spine) = match self {
-            Value::Rigid(Head::Var(_) | Head::Global(_) | Head::Decided(_), spine)
-                if spine.is_empty() =>
-            {
+            Value::Rigid(
+                Head::Var(_) | Head::Free(_) | Head::Global(_) | Head::Decided(_),
+                spine,
+            ) if spine.is_empty() => {
                 return None;
             }
             Value::Rigid(head, spine) => {
@@ -158,6 +164,7 @@ impl Value<'_> {
                     Head::Decided(id) => (3, id.index() as usize, 0),
                     Head::Bound(id, env) => (4, id.index() as usize, env.address()),
                     Head::Form(form) => (5, std::ptr::from_ref(*form).addr(), 0),
+                    Head::Free(id) => (21, id.0 as usize, 0),
                 };
                 (tag, a, b, 0, Some(spine))
             }
@@ -197,8 +204,13 @@ impl Value<'_> {
 /// What a stuck value is stuck on.
 #[derive(Clone, Copy, Debug)]
 pub enum Head<'r> {
-    /// A local variable, by de Bruijn level.
+    /// A binder the evaluator opened, by de Bruijn level: one a quote, a
+    /// conversion or a pass over a closed term opened for its question. It
+    /// does not outlive that question.
     Var(Lvl),
+    /// A local of the elaborator, by name. Its type and its definition are
+    /// in the local context of [`Cx`] ([`Cx::local_type`]).
+    Free(LocalId),
     /// A global with no body, or an opaque one.
     Global(GlobalId),
     /// An opaque `Fix`: a loop that is `unbounded`, which never unfolds. The
@@ -308,11 +320,29 @@ pub enum UnfoldHead<'r> {
     Global(GlobalId),
     /// A transparent `Fix`, with the environment it was made in.
     Fix(FixId, Env<'r>),
-    /// A binding of the scope, by its level, glued to its value. It reads
-    /// as that value everywhere, but where a branch gave its level a
-    /// definition: there it is the constructor the branch takes, in every
-    /// value that read the binding (`lang.md` 2.6, 2.7).
+    /// A binding a pass over a closed term opened, by its level, glued to
+    /// its value. It reads as that value everywhere, but where a branch gave
+    /// its level a definition: there it is the constructor the branch takes,
+    /// in every value that read the binding (`lang.md` 2.6, 2.7).
     Local(Lvl),
+    /// A binding of the elaborator, by name, glued to its value: read as
+    /// [`UnfoldHead::Local`] is, with the definition a branch gave the local.
+    Free(LocalId),
+}
+
+impl UnfoldHead<'_> {
+    /// The binding this head is glued to, when it is one.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn binding(&self) -> Option<crate::eval::Var> {
+        match self {
+            UnfoldHead::Local(level) => Some(crate::eval::Var::Level(*level)),
+            UnfoldHead::Free(id) => Some(crate::eval::Var::Local(*id)),
+            UnfoldHead::Global(_) | UnfoldHead::Fix(..) => None,
+        }
+    }
 }
 
 /// The arguments of one call. They are a run in the region, so putting them
@@ -404,12 +434,28 @@ pub enum Elim<'r> {
     /// branches need. The branches are not evaluated until a constructor
     /// arrives.
     Match(MatchId, Env<'r>),
-    /// The values of the scope of the meta at the head, where it is read in
-    /// another scope: one for each level its solution may name, the
-    /// outermost first (`lang.md` 2.3). It is only ever the first
-    /// elimination of a `Flex`; a `Flex` with none reads its scope as it was
-    /// where it was made.
-    Scope(Args<'r>),
+    /// Values given to some locals of the scope of the meta at the head, each
+    /// by its id; every other local of the scope stands for itself
+    /// (`lang.md` 2.3). It is only ever the first elimination of a `Flex`; a
+    /// `Flex` with none reads every local of its scope as itself.
+    Scope(ScopeValues<'r>),
+}
+
+/// The value given to one local of the scope of a meta.
+pub type ScopeValue<'r> = (LocalId, Value<'r>);
+
+/// Values given to locals of the scope of a meta, each by its id, in the
+/// order of the scope. A run in the region, copied by one word.
+pub type ScopeValues<'r> = Thin<'r, ScopeValue<'r>>;
+
+/// The values given, in order, without the locals they are given to: what
+/// a walk that reads every value a value holds reads of them.
+///
+/// # Cost
+///
+/// Linear in the values given: one vector that copies each.
+pub fn given_values<'r>(given: ScopeValues<'r>) -> Vec<Value<'r>> {
+    given.iter().map(|(_, value)| *value).collect()
 }
 
 /// The eliminations that wait on a stuck value, the first one applied first.
@@ -734,22 +780,12 @@ impl Closure<'_> {
 /// that kept an environment sees the same values for ever, and `address` of an
 /// environment is its identity in its region.
 ///
-/// `lineage` of a node says, when it is known, which scope the environment
-/// is: the values the elaborator gave the binders of the scope ending at a
-/// node of the tree of scopes ([`crate::meta::ScopeId`]), then a run of
-/// variables each at its own level. A metavariable made in a scope on that
-/// path reads its scope here as it was ([`Env::lineage`]).
+/// `given` of a node holds values given to locals of the elaborator, by
+/// id, that a term read in the environment reads in place of those locals
+/// ([`Env::with_given`]). Every node pushed onto it keeps them, so a closure
+/// made under them reads them too.
 #[derive(Clone, Copy, Default)]
 pub struct Env<'r>(Option<&'r Node<'r>>);
-
-/// Which scope an environment is: the values the elaborator gave the
-/// binders of the scope ending at `top`, none where `top` is `None`, then
-/// `vars` variables, each at its own level.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Lineage {
-    pub top: Option<ScopeId>,
-    pub vars: u32,
-}
 
 /// One block of the list, and the root of the first tree of the environment
 /// it heads.
@@ -757,8 +793,8 @@ struct Node<'r> {
     held: Held<'r>,
     /// How many values the environment this node heads holds.
     len: u32,
-    /// Which scope the environment is, when it is known.
-    lineage: Option<Lineage>,
+    /// The values given to locals of the elaborator, by id.
+    given: ScopeValues<'r>,
     /// How many values the tree rooted here holds.
     count: u32,
     /// How many blocks the tree rooted here holds: `2^k - 1`.
@@ -778,9 +814,9 @@ enum Held<'r> {
     /// the binder into scope said it: what a call through the variable is
     /// read by (rule 6 of `lang.md` 1.3).
     One(Value<'r>, Option<&'r Value<'r>>),
-    /// The values of a shared run, at least one, the first outermost. The
-    /// run is the one its maker holds, so pushing it copies no value. A
-    /// variable among them has no said type.
+    /// The values of a shared run, the first outermost. The run is the one
+    /// its maker holds, so pushing it copies no value. A variable among them
+    /// has no said type. Only the node [`Env::with_given`] makes holds none.
     Many(Args<'r>),
 }
 
@@ -871,48 +907,55 @@ impl<'r> Env<'r> {
         self.cons(region, Held::One(value, Some(region.alloc(ty))))
     }
 
-    /// The environment with the value the elaborator gives the binder of
-    /// the node `scope` of the tree of scopes, whose parent is `parent`.
-    /// Where this environment is the scope of `parent`, the new one is the
-    /// scope of `scope`.
+    /// An environment that holds no value and gives each local of `given`
+    /// its value: a term read in it, and every closure made there, reads
+    /// such a local as that value and any other local as the local context
+    /// says. The solution of a meta read with values given to locals of its
+    /// scope is read so ([`crate::eval::solved`]).
     ///
     /// # Cost
     ///
-    /// As [`Env::push`]: one node.
+    /// Constant: one node in `region` that shares the run.
     ///
     /// # Called by
     ///
-    /// `lus_elab::ctx::Ctx::push`.
-    pub fn push_in_scope(
-        &self,
-        region: &'r Region,
-        value: Value<'r>,
-        ty: Option<Value<'r>>,
-        (scope, parent): (ScopeId, Option<ScopeId>),
-    ) -> Env<'r> {
-        let held = Held::One(value, ty.map(|ty| region.alloc(ty)));
-        let lineage = match self.lineage() {
-            Some(Lineage { top, vars: 0 }) if top == parent => Some(Lineage {
-                top: Some(scope),
-                vars: 0,
-            }),
-            _ => self.lineage_after(&held),
-        };
-        Env(Some(region.alloc(self.node_with(held, lineage))))
+    /// `crate::eval::solved`.
+    pub fn with_given(region: &'r Region, given: ScopeValues<'r>) -> Env<'r> {
+        if given.is_empty() {
+            return Env::empty();
+        }
+        Env(Some(region.alloc(Node {
+            held: Held::Many(Thin::empty()),
+            len: 0,
+            given,
+            count: 0,
+            size: 1,
+            prev: Env::empty(),
+            next: Env::empty(),
+        })))
     }
 
-    /// Which scope the environment is, when it is known: a metavariable
-    /// made in a scope on that path reads its scope here as it was
-    /// (`lang.md` 2.3).
+    /// The values given to locals of the elaborator, by id, in force in
+    /// this environment.
     ///
     /// # Cost
     ///
-    /// Constant: the head node keeps it.
-    pub fn lineage(&self) -> Option<Lineage> {
-        match self.first() {
-            Some(node) => node.lineage,
-            None => Some(Lineage { top: None, vars: 0 }),
-        }
+    /// Constant: the head node keeps them.
+    pub fn given(&self) -> ScopeValues<'r> {
+        self.first().map_or_else(Thin::empty, |node| node.given)
+    }
+
+    /// The value given to a local of the elaborator here, when one is.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the values given: a scan of the run, which holds the
+    /// locals of one meta's scope at most.
+    pub fn given_to(&self, id: LocalId) -> Option<Value<'r>> {
+        self.given()
+            .iter()
+            .find(|(local, _)| *local == id)
+            .map(|(_, value)| *value)
     }
 
     /// The push itself: when the first two trees have one size, the new block
@@ -922,38 +965,8 @@ impl<'r> Env<'r> {
         Env(Some(region.alloc(self.node(held))))
     }
 
-    /// Which scope the environment is once `held` is pushed with no node of
-    /// the tree of scopes: one more variable of the run, where each value of
-    /// `held` is the variable of its own level, and not known otherwise.
-    fn lineage_after(&self, held: &Held<'r>) -> Option<Lineage> {
-        let Lineage { top, vars } = self.lineage()?;
-        let len = self.len();
-        let itself = |at: u32, value: &Value| {
-            matches!(value, Value::Rigid(Head::Var(level), spine)
-                if level.0 == at && spine.is_empty())
-        };
-        let all = match held {
-            Held::One(value, _) => itself(len, value),
-            Held::Many(values) => values
-                .as_slice()
-                .iter()
-                .zip(len..)
-                .all(|(value, at)| itself(at, value)),
-        };
-        all.then(|| Lineage {
-            top,
-            vars: vars.saturating_add(held.len()),
-        })
-    }
-
     /// The node that heads this environment with `held` pushed onto it.
     fn node(&self, held: Held<'r>) -> Node<'r> {
-        let lineage = self.lineage_after(&held);
-        self.node_with(held, lineage)
-    }
-
-    /// The same, of a known lineage.
-    fn node_with(&self, held: Held<'r>, lineage: Option<Lineage>) -> Node<'r> {
         let own = held.len();
         let joined = self.first().and_then(|first| {
             let second = first.next.first()?;
@@ -967,7 +980,7 @@ impl<'r> Env<'r> {
         Node {
             held,
             len: self.len().saturating_add(own),
-            lineage,
+            given: self.given(),
             count: below.saturating_add(own),
             size,
             prev: *self,

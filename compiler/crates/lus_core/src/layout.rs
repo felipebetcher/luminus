@@ -30,7 +30,7 @@ use crate::nat::BigUint;
 use crate::signature::GlobalKind;
 use crate::simd::{Vector, vector_at};
 use crate::term::{Binder, Written};
-use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value, given_values};
 
 /// What the bits of a scalar are, as `Scalar` of the prelude names them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -370,7 +370,7 @@ pub fn value<'r>(cx: &Cx<'r>, of: &Value<'r>, depth: u32) -> Result<Option<Value
     // and the call is stuck. Evaluation asks this of a `layout(T)` of a
     // type parameter each time it forces the call, so it is answered
     // before anything is set up.
-    if let Value::Rigid(Head::Var(_), spine) = &forced
+    if let Value::Rigid(Head::Var(_) | Head::Free(_), spine) = &forced
         && spine.is_empty()
     {
         return Ok(None);
@@ -421,6 +421,9 @@ pub(crate) enum Piece {
     /// A local, which has no type in a closed layout, by its level, then
     /// what is taken of it: a field, or an application to so many arguments.
     Local(u32),
+    /// A local of the elaborator, by its id, then what is taken of it as
+    /// for [`Piece::Local`].
+    Free(u32),
     Field(u32),
     Applied(usize),
     /// A tuple type, by the closure it is: [`Closure::identity`].
@@ -494,8 +497,12 @@ fn shape_into<'r>(
             shape.push(Piece::Integer(*ty, *n));
             return Ok(true);
         }
-        Value::Rigid(Head::Var(level), spine) => {
-            shape.push(Piece::Local(level.0));
+        Value::Rigid(head @ (Head::Var(_) | Head::Free(_)), spine) => {
+            shape.push(match head {
+                Head::Free(id) => Piece::Free(id.0),
+                Head::Var(level) => Piece::Local(level.0),
+                _ => return Ok(false),
+            });
             for elim in spine.iter() {
                 match elim {
                     Elim::Proj(field, _) => shape.push(Piece::Field(*field)),
@@ -1144,14 +1151,15 @@ fn names_below<'r>(
                 return Ok(true);
             }
         }
-        Ok(false)
+        any(&given_values(env.given()))
     };
     let in_spine = |spine: &Spine<'r>| -> Result<bool, CoreError> {
         for elim in spine {
             let named = match elim {
+                Elim::App(args) => any(args)?,
                 // The values a meta's scope is read at are read as its
                 // arguments are.
-                Elim::App(args) | Elim::Scope(args) => any(args)?,
+                Elim::Scope(given) => any(&given_values(*given))?,
                 Elim::Proj(..) => false,
                 // A `match` that waits is read by what its branches were
                 // made under, as a function is: what it waits on is the
@@ -1213,7 +1221,7 @@ fn highest<'r>(value: &Value<'r>, rec: u32) -> Result<u32, CoreError> {
         Ok(found)
     };
     let env = |env: &Env<'r>| -> Result<u32, CoreError> {
-        let mut found = 0;
+        let mut found = all(&given_values(env.given()))?;
         for at in 0..env.len() {
             if let Some(one) = env.lookup(Ix(at)) {
                 found = found.max(highest(one, next)?);
@@ -1225,7 +1233,8 @@ fn highest<'r>(value: &Value<'r>, rec: u32) -> Result<u32, CoreError> {
         let mut found = 0;
         for elim in spine {
             found = found.max(match elim {
-                Elim::App(args) | Elim::Scope(args) => all(args)?,
+                Elim::App(args) => all(args)?,
+                Elim::Scope(given) => all(&given_values(*given))?,
                 Elim::Proj(..) => 0,
                 Elim::Match(_, held) => env(held)?,
             });
@@ -1238,7 +1247,8 @@ fn highest<'r>(value: &Value<'r>, rec: u32) -> Result<u32, CoreError> {
                 Head::Var(level) => level.0.saturating_add(1),
                 Head::Fix(_, held) | Head::Bound(_, held) => env(held)?,
                 Head::Form(form) => all(&form.values())?,
-                Head::Global(_) | Head::Decided(_) => 0,
+                // A local of the elaborator has no level.
+                Head::Global(_) | Head::Decided(_) | Head::Free(_) => 0,
             };
             head.max(spine(waits)?)
         }
@@ -1247,7 +1257,7 @@ fn highest<'r>(value: &Value<'r>, rec: u32) -> Result<u32, CoreError> {
             let head = match head {
                 UnfoldHead::Local(level) => level.0.saturating_add(1),
                 UnfoldHead::Fix(_, held) => env(held)?,
-                UnfoldHead::Global(_) => 0,
+                UnfoldHead::Global(_) | UnfoldHead::Free(_) => 0,
             };
             head.max(spine(waits)?)
         }
@@ -1441,6 +1451,7 @@ fn alike<'r>(cx: &Cx<'r>, one: &Value<'r>, other: &Value<'r>, rec: u32) -> Resul
         (Value::Rigid(head, spine), Value::Rigid(same, other_spine)) => {
             let heads = match (head, same) {
                 (Head::Var(one), Head::Var(other)) => one == other,
+                (Head::Free(one), Head::Free(other)) => one == other,
                 (Head::Global(one), Head::Global(other)) => one == other,
                 _ => false,
             };
@@ -1475,6 +1486,15 @@ fn closures<'r>(
     {
         return Ok(false);
     }
+    let (given, other_given) = (one.env.given(), other.env.given());
+    if given.len() != other_given.len() {
+        return Ok(false);
+    }
+    for ((local, one), (other_local, other)) in given.iter().zip(other_given.iter()) {
+        if local != other_local || !alike(cx, one, other, rec)? {
+            return Ok(false);
+        }
+    }
     for at in 0..one.env.len() {
         match (one.env.lookup(Ix(at)), other.env.lookup(Ix(at))) {
             (Some(one), Some(other)) if alike(cx, one, other, rec)? => {}
@@ -1500,7 +1520,7 @@ fn inside<'r>(
     let parts: Vec<Value> = match force_at(cx, *big, next)? {
         Value::TypeCon(_, parts) | Value::Ctor(_, parts) => parts.to_vec(),
         Value::Array(parts) => vec![parts.0, parts.1],
-        Value::Rigid(Head::Var(_) | Head::Global(_), spine) => spine
+        Value::Rigid(Head::Var(_) | Head::Free(_) | Head::Global(_), spine) => spine
             .iter()
             .filter_map(|elim| match elim {
                 Elim::App(args) => Some(args.to_vec()),
@@ -1619,7 +1639,7 @@ impl<'r> Walk<'_, 'r> {
             Value::Sort(..) => Ok(Some(Laid::erased())),
             // A type variable of a sort of class `0` or `tracked` holds types
             // that have no byte (`lang.md` 3.3, section 5).
-            Value::Rigid(Head::Var(_), spine) if spine.is_empty() => {
+            Value::Rigid(Head::Var(_) | Head::Free(_), spine) if spine.is_empty() => {
                 Ok(match self.in_program(cx, &forced)? {
                     Some(false) => Some(Laid::erased()),
                     _ => None,

@@ -1175,6 +1175,10 @@ pub fn runtime_position_check<'r>(
         .ok_or(internal(origin, "a term the store does not hold"))?;
     match node {
         Term::Meta(_) => Err(internal(origin, "an unknown in a runtime position")),
+        Term::Free(_) => Err(internal(
+            origin,
+            "a local of the elaborator in a runtime position",
+        )),
         Term::Var(ix) => {
             let level = Lvl::of_index(scope.depth(), ix)
                 .ok_or(internal(origin, "a variable past its scope"))?;

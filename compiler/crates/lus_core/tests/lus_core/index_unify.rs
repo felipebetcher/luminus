@@ -6,7 +6,7 @@
 //! pops whatever it pushed.
 
 use lus_core::error::CoreError;
-use lus_core::eval::{Cx, eval, force};
+use lus_core::eval::{Cx, Var, eval, force};
 use lus_core::ids::{CtorId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::index_unify::{Indices, unify_indices};
 use lus_core::level::LevelGraph;
@@ -41,10 +41,11 @@ fn args<'r>(region: &'r Region, values: Vec<Value<'r>>) -> Args<'r> {
     region.run(values)
 }
 
-/// The definitions a fit made, by the level each one is for.
+/// The definitions a fit made, by the level each one is for. The values
+/// here are opened at levels, so no definition is of a local by name.
 fn levels_of(answer: &Indices<'_>) -> Vec<Lvl> {
     match answer {
-        Indices::Yes(made) => made.iter().map(|(level, _)| *level).collect(),
+        Indices::Yes(made) => made.iter().filter_map(|(var, _)| var.level()).collect(),
         other => panic!("expected a fit, found {other:?}"),
     }
 }
@@ -222,7 +223,10 @@ fn a_variable_against_a_call_that_does_not_compute_is_defined_as_the_call() {
     assert!(
         matches!(
             made.as_slice(),
-            [(Lvl(2), Value::Unfold(UnfoldHead::Global(_), _, _))]
+            [(
+                Var::Level(Lvl(2)),
+                Value::Unfold(UnfoldHead::Global(_), _, _)
+            )]
         ),
         "found {made:?}"
     );

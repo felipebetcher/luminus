@@ -213,7 +213,9 @@ pub fn fits(class: Class4, sort: SortClass) -> bool {
     }
 }
 
-/// The types of the variables a type stands under.
+/// The types of the binders the evaluator opened that a type stands under.
+/// A local of the elaborator is no such binder: its type is in the local
+/// context of [`Cx`] ([`Cx::local_type`]).
 #[derive(Clone, Copy)]
 pub enum Locals<'a, 'r> {
     /// The type of each variable by its level, the outermost first.
@@ -1886,6 +1888,16 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
                     None => Ok(Sym::constant(Class4::Unknown)),
                 }
             }
+            // A local of the elaborator has its type in the local context.
+            Head::Free(id) => {
+                if self.known {
+                    return Ok(Sym::zero());
+                }
+                match self.cx.local_type(id) {
+                    Some(ty) => self.ending_sort(ty, spine, rec),
+                    None => Ok(Sym::constant(Class4::Unknown)),
+                }
+            }
             Head::Global(id) => self.global(id, spine, rec),
             Head::Fix(..) | Head::Decided(_) | Head::Bound(..) => Ok(self.taken(Class4::One)),
             // The frame mark of a cell is a token: it is counted, and it is
@@ -1916,6 +1928,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         }
         let ty = match &head {
             Head::Var(level) => self.type_of(*level),
+            Head::Free(id) => self.cx.local_type(*id),
             Head::Global(id) => {
                 let decl = self.cx.signature().global(*id).ok_or(CoreError::BadId)?;
                 Some(eval_at(self.cx, &Env::empty(), decl.ty, rec)?)

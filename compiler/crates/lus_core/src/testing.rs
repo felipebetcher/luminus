@@ -10,7 +10,7 @@ use num_bigint::BigUint;
 use crate::count;
 use crate::eval::Cx;
 use crate::ids::{Class, CtorId, FixId, GlobalId, IdMap, Ix, LetId, LevelId, Mark};
-use crate::ids::{MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId};
+use crate::ids::{LocalId, MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId};
 use crate::integer::IntegerType;
 use crate::level::LevelGraph;
 use crate::library::Found;
@@ -22,7 +22,7 @@ use crate::signature::{CtorDecl, GlobalDecl, GlobalKind, Signature, TypeConDecl}
 use crate::store::TermStore;
 use crate::term::{
     Binder, BranchData, DecidedData, FixData, FixKind, Form, LetData, MatchData, PiClass, Range,
-    SortClass, Term, Unfold, Written,
+    ScopeArg, SortClass, Term, Unfold, Written,
 };
 
 /// One branch of a `match` a test writes.
@@ -157,6 +157,22 @@ impl Builder {
     /// An unknown, by its number.
     pub fn meta(&mut self, number: u32) -> TermId {
         self.add(Term::Meta(MetaId::new(number)))
+    }
+
+    /// An unknown, by its number, with a term given to some locals of its
+    /// scope.
+    pub fn meta_in(&mut self, number: u32, args: &[(LocalId, TermId)]) -> TermId {
+        let args: Vec<ScopeArg> = args
+            .iter()
+            .map(|&(local, term)| ScopeArg { local, term })
+            .collect();
+        let args = self.store.add_scope_args(&args);
+        self.add(Term::MetaIn(MetaId::new(number), args))
+    }
+
+    /// A local of the elaborator, by its number.
+    pub fn free(&mut self, number: u32) -> TermId {
+        self.add(Term::Free(LocalId(number)))
     }
 
     /// `Type`, at a level of its own.

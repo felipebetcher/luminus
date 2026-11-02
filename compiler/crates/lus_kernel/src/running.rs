@@ -129,6 +129,8 @@ pub(crate) fn mentions<S: Terms>(
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
         match node {
+            // A local of the elaborator: no term the kernel reads holds one.
+            Term::Free(_) => return Err(kernel.refuse(Origin::CHECKER, Why::Malformed)),
             Term::Var(ix) => {
                 let Some(level) = scope.depth().checked_sub(ix.0.saturating_add(1)) else {
                     return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));

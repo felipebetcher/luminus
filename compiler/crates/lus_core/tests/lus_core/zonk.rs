@@ -8,13 +8,13 @@
 use std::path::PathBuf;
 
 use lus_core::error::CoreError;
-use lus_core::eval::{Cx, eval};
-use lus_core::ids::{CtorId, Ix, LevelId, Lvl, Mark, MetaId, Origin};
+use lus_core::eval::{Cx, LocalDef, eval};
+use lus_core::ids::{CtorId, Ix, LevelId, LocalId, Lvl, Mark, MetaId, Origin};
 use lus_core::ids::{Name, TelescopeId, TermId, TypeConId};
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::term::{Range, SortClass, Term, Unfold};
+use lus_core::term::{Range, ScopeArg, SortClass, Term, Unfold};
 use lus_core::testing::{Arm, Builder};
 use lus_core::value::{Elim, Env, Head, Spine, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk, zonk_telescope, zonk_terms, zonk_type_con};
@@ -34,39 +34,38 @@ fn context(region: &Region, depth: u32) -> Env<'_> {
     })
 }
 
-/// A meta with a solution. Metas are made in order, so the one made first is
-/// `?0`, which `Builder::meta(0)` writes; the number is asserted here so that a
-/// test that builds its terms in another order fails at once. Its scope is
-/// the fewest binders the solution can be written under: a meta alone reads
-/// the levels of its scope as those where it stands.
+/// A meta with a solution that names no local. Metas are made in order, so
+/// the one made first is `?0`, which `Builder::meta(0)` writes; the number is
+/// asserted here so that a test that builds its terms in another order fails
+/// at once.
 fn solve_next<'r>(cx: &mut Cx<'r>, number: u32, solution: Value<'r>) -> MetaId {
-    let depth = (0..64)
-        .find(|depth| lus_core::quote::quotable(cx, Lvl(*depth), &solution).is_ok())
-        .unwrap_or(0);
-    let meta = fresh_in(cx, number, depth);
+    solve_over(cx, number, &[], solution)
+}
+
+/// A meta made over `locals`, with a solution that names them.
+fn solve_over<'r>(cx: &mut Cx<'r>, number: u32, locals: &[LocalId], solution: Value<'r>) -> MetaId {
+    let meta = fresh_over(cx, number, locals);
     assert!(lus_core::meta::solve_with_value(cx, meta, solution).is_ok());
     meta
 }
 
 /// A meta with no solution, the same way, of an empty scope.
 fn fresh_next(cx: &mut Cx, number: u32) -> MetaId {
-    fresh_in(cx, number, 0)
+    fresh_over(cx, number, &[])
 }
 
-/// A meta made under `depth` binders, each a variable.
-fn fresh_in(cx: &mut Cx, number: u32, depth: u32) -> MetaId {
+/// A meta whose scope is `locals`, each a variable.
+fn fresh_over(cx: &mut Cx, number: u32, locals: &[LocalId]) -> MetaId {
     let ty = Value::Sort(LevelId::new(0), SortClass::Any);
     let mut node = None;
-    for _ in 0..depth {
+    for local in locals {
         node = Some(
             cx.metas_mut()
-                .push_scope(node, Name(0), ty, Mark::Many, None),
+                .push_scope(node, *local, Name(0), ty, Mark::Many, None),
         );
     }
     let scope = lus_core::meta::MetaScope {
         node,
-        depth: Lvl(depth),
-        env: context(cx.region(), depth),
         defined: false,
     };
     let meta = cx
@@ -74,6 +73,33 @@ fn fresh_in(cx: &mut Cx, number: u32, depth: u32) -> MetaId {
         .fresh_in(ty, MetaMode::Runtime, Origin::CHECKER, scope);
     assert_eq!(meta.index(), number, "the metas were made in another order");
     meta
+}
+
+/// `count` locals of the elaborator, each a variable. Locals are made in
+/// order, so the first is `LocalId(0)`, which a term built before the
+/// context names; it is asserted here.
+fn locals(cx: &mut Cx, count: u32) -> Vec<LocalId> {
+    let ty = Value::Sort(LevelId::new(0), SortClass::Any);
+    let made: Vec<LocalId> = (0..count)
+        .map(|_| cx.declare_local(Name(0), ty, LocalDef::Bound))
+        .collect();
+    let expected: Vec<LocalId> = (0..count).map(LocalId).collect();
+    assert_eq!(made, expected, "the locals were made in another order");
+    made
+}
+
+/// `?number` read where some locals of its scope are given variables, as a
+/// term closed over those locals writes it: `(local, index)` each.
+fn meta_in(f: &mut Fixture, number: u32, given: &[(u32, u32)]) -> TermId {
+    let args: Vec<ScopeArg> = given
+        .iter()
+        .map(|&(local, ix)| ScopeArg {
+            local: LocalId(local),
+            term: f.b.var(ix),
+        })
+        .collect();
+    let args = f.b.store.add_scope_args(&args);
+    f.b.add(Term::MetaIn(MetaId::new(number), args))
 }
 
 // ---- the fixture -----------------------------------------------------------
@@ -244,7 +270,7 @@ fn a_branch_of_a_constructor_nobody_declared_is_a_bad_id() {
         None,
     );
     let mut cx = f.b.take_cx(&region);
-    solve_next(&mut cx, 0, Value::var(Lvl(0)));
+    solve_next(&mut cx, 0, Value::Ctor(f.zero, region.run(Vec::new())));
     assert!(cx.signature().ctor(unknown).is_none());
     assert_eq!(zonk(&mut cx, Lvl(1), term).err(), Some(CoreError::BadId));
     // Quoting the stuck `match` reads the branches the same way.
@@ -270,7 +296,8 @@ fn the_branch_of_a_tuple_binds_the_fields_its_pattern_names() {
     let tuple_ty = f.b.tuple_ty(&[first, second]);
     let p = f.b.binder(Mark::Many, "p", tuple_ty);
     let scrutinee = f.b.var(0);
-    let body = f.b.meta(0);
+    // `?0` is read with its one local given the second field.
+    let body = meta_in(&mut f, 0, &[(0, 0)]);
     let inside = f.b.match_full(
         scrutinee,
         None,
@@ -285,8 +312,8 @@ fn the_branch_of_a_tuple_binds_the_fields_its_pattern_names() {
     );
     let term = f.b.lam(&[p], inside);
     let mut cx = f.b.take_cx(&region);
-    // The binder is level 0 and the two fields are levels 1 and 2.
-    solve_next(&mut cx, 0, Value::var(Lvl(2)));
+    let local = locals(&mut cx, 1);
+    solve_over(&mut cx, 0, &local, Value::free(LocalId(0)));
     assert_eq!(
         f.zonked(&mut cx, 0, term),
         "function (p: (first: Nat, second: Nat)) \
@@ -557,7 +584,7 @@ fn what_zonking_writes_where_binders_stand() {
     // binder: function (T: Type, * x: ?0) -> T.
     let sort = f.b.sort();
     let t = f.b.erased("T", sort);
-    let meta_ty = f.b.meta(0);
+    let meta_ty = meta_in(&mut f, 0, &[(0, 0)]);
     let x = f.b.binder(Mark::Many, "x", meta_ty);
     let result = f.b.var(1);
     let telescope_case = f.b.pi(&[t, x], result);
@@ -569,9 +596,9 @@ fn what_zonking_writes_where_binders_stand() {
     let n = f.b.binder(Mark::Many, "n", f.nat_ty);
     let scrutinee = f.b.var(0);
     let motive = f.b.meta(1);
-    let zero_body = f.b.meta(2);
-    let succ_body = f.b.meta(3);
-    let default = f.b.meta(4);
+    let zero_body = meta_in(&mut f, 2, &[(0, 0)]);
+    let succ_body = meta_in(&mut f, 3, &[(0, 1), (1, 0)]);
+    let default = meta_in(&mut f, 4, &[(0, 0)]);
     let inside = f.b.match_full(
         scrutinee,
         Some(f.nat),
@@ -596,7 +623,7 @@ fn what_zonking_writes_where_binders_stand() {
     // A `Fix` whose body is a meta solved by a call of the function itself on
     // its binder: the body stands under the binders and then the function.
     let m = f.b.binder(Mark::Many, "m", f.nat_ty);
-    let fix_body = f.b.meta(5);
+    let fix_body = meta_in(&mut f, 5, &[(0, 1), (1, 0)]);
     let fix_case =
         f.b.fix("again", &[m], f.nat_ty, fix_body, Unfold::Transparent);
 
@@ -612,24 +639,30 @@ fn what_zonking_writes_where_binders_stand() {
     let mut cx = f.b.take_cx(&region);
     let tuple_ty = f.value(&cx, tuple_ty);
     let nat = f.value(&cx, f.nat_ty);
+    let both = locals(&mut cx, 2);
+    let (first_local, second_local) = (LocalId(0), LocalId(1));
+    let one = [first_local];
 
     // `?0` is the first binder of the telescope it stands in.
-    solve_next(&mut cx, 0, Value::var(Lvl(0)));
+    solve_over(&mut cx, 0, &one, Value::free(first_local));
     // The motive of the match stands under one binder, the scrutinee.
     solve_next(&mut cx, 1, nat);
     // The branch of `zero` binds nothing, so `n` is still the innermost.
-    solve_next(&mut cx, 2, Value::var(Lvl(0)));
+    solve_over(&mut cx, 2, &one, Value::free(first_local));
     // The branch of `succ` binds one field, which is the variable after `n`.
-    solve_next(&mut cx, 3, Value::var(Lvl(1)));
-    // The catch-all stands under no binder.
-    solve_next(&mut cx, 4, Value::var(Lvl(0)));
-    // In the body of the `Fix` the binder is level 0 and the function is level
-    // 1, so this is `again(m)`.
+    solve_over(&mut cx, 3, &both, Value::free(second_local));
+    // The catch-all binds nothing either.
+    solve_over(&mut cx, 4, &one, Value::free(first_local));
+    // In the body of the `Fix` the first local is the binder and the second
+    // the function, so this is `again(m)`.
     let itself = Value::Rigid(
-        Head::Var(Lvl(1)),
-        Spine::of(&region, &[Elim::App(region.run([Value::var(Lvl(0))]))]),
+        Head::Free(second_local),
+        Spine::of(
+            &region,
+            &[Elim::App(region.run([Value::free(first_local)]))],
+        ),
     );
-    solve_next(&mut cx, 5, itself);
+    solve_over(&mut cx, 5, &both, itself);
     solve_next(&mut cx, 6, tuple_ty);
 
     let with_motives = PrintOptions {
@@ -678,11 +711,12 @@ fn the_type_of_a_binder_is_read_under_the_binders_before_it() {
     // (T: Type, * x: ?0) with ?0 solved by the first binder of the telescope.
     let sort = f.b.sort();
     let t = f.b.erased("T", sort);
-    let meta = f.b.meta(0);
+    let meta = meta_in(&mut f, 0, &[(0, 0)]);
     let x = f.b.binder(Mark::Many, "x", meta);
     let telescope = f.b.telescope(&[t, x]);
     let mut cx = f.b.take_cx(&region);
-    solve_next(&mut cx, 0, Value::var(Lvl(0)));
+    let local = locals(&mut cx, 1);
+    solve_over(&mut cx, 0, &local, Value::free(LocalId(0)));
 
     let zonked = ok(zonk_telescope(&mut cx, Lvl(0), telescope));
     assert_ne!(zonked, telescope);
@@ -709,16 +743,16 @@ fn the_type_of_a_binder_is_read_under_the_binders_before_it() {
 fn a_telescope_that_stands_deeper_reads_its_own_binders_the_same_way() {
     let region = Region::new();
     let mut f = Fixture::new();
-    // The same telescope under two binders of a caller: its first binder is
-    // level 2, so a solution that is that binder is still the index 0 in the
-    // type of its second.
+    // The same telescope under two binders of a caller: a solution that is
+    // its first binder is still the index 0 in the type of its second.
     let sort = f.b.sort();
     let t = f.b.erased("T", sort);
-    let meta = f.b.meta(0);
+    let meta = meta_in(&mut f, 0, &[(0, 0)]);
     let x = f.b.binder(Mark::Many, "x", meta);
     let telescope = f.b.telescope(&[t, x]);
     let mut cx = f.b.take_cx(&region);
-    solve_next(&mut cx, 0, Value::var(Lvl(2)));
+    let local = locals(&mut cx, 1);
+    solve_over(&mut cx, 0, &local, Value::free(LocalId(0)));
 
     let zonked = ok(zonk_telescope(&mut cx, Lvl(2), telescope));
     let binders = cx.store().telescope(zonked).unwrap_or(&[]).to_vec();
@@ -768,12 +802,14 @@ fn a_list_of_terms_is_read_at_one_depth() {
     // the same binders.
     let zero = f.b.ctor(f.zero);
     let head = f.b.ctor(f.succ);
-    let meta = f.b.meta(0);
+    // `?0` is read with its one local given the inner binder.
+    let meta = meta_in(&mut f, 0, &[(0, 0)]);
     let one = f.b.app(head, &[meta]);
     let terms = f.b.store.add_terms(&[zero, one]);
     let untouched = f.b.store.add_terms(&[zero, zero]);
     let mut cx = f.b.take_cx(&region);
-    solve_next(&mut cx, 0, Value::var(Lvl(1)));
+    let local = locals(&mut cx, 1);
+    solve_over(&mut cx, 0, &local, Value::free(LocalId(0)));
 
     // Nothing to replace: the range that was given comes back.
     assert_eq!(zonk_terms(&mut cx, Lvl(2), untouched), Ok(untouched));
@@ -784,7 +820,7 @@ fn a_list_of_terms_is_read_at_one_depth() {
     assert_eq!(written.len(), 2);
     // The first term held no meta, so it is the node it was.
     assert_eq!(written.first().copied(), Some(zero));
-    // Under two binders, the variable at level 1 is the index 0.
+    // The local is given the index 0, and the solution is that local.
     let arguments = call_args(&cx, written.get(1).copied().unwrap_or(zero));
     assert_eq!(
         arguments.first().and_then(|&id| cx.store().term(id)),
@@ -817,11 +853,12 @@ fn a_type_former_holds_no_solved_meta_once_it_is_zonked() {
     let head_field = f.b.binder(Mark::Many, "head", t_in_head);
     let vec_head = f.b.type_con(vec);
     let t_in_rest = f.b.var(2);
-    let length = f.b.meta(0);
+    // Each is read with its one local given the field `k`.
+    let length = meta_in(&mut f, 0, &[(0, 1)]);
     let rest_ty = f.b.app(vec_head, &[t_in_rest, length]);
     let rest = f.b.binder(Mark::Many, "rest", rest_ty);
     let succ_head = f.b.ctor(f.succ);
-    let result_length = f.b.meta(1);
+    let result_length = meta_in(&mut f, 1, &[(0, 2)]);
     let result = f.b.app(succ_head, &[result_length]);
     let cons =
         f.b.declare_ctor(vec, "cons", &[k, head_field, rest], &[result]);
@@ -838,8 +875,9 @@ fn a_type_former_holds_no_solved_meta_once_it_is_zonked() {
     let call = f.b.app(cons_head, &[nat_arg, k_arg, head_arg, empty]);
 
     let mut cx = f.b.take_cx(&region);
-    solve_next(&mut cx, 0, Value::var(Lvl(1)));
-    solve_next(&mut cx, 1, Value::var(Lvl(1)));
+    let local = locals(&mut cx, 1);
+    solve_over(&mut cx, 0, &local, Value::free(LocalId(0)));
+    solve_over(&mut cx, 1, &local, Value::free(LocalId(0)));
 
     // Before: the declaration holds two metas, and both are solved.
     let before = metas_of_type_con(&cx, vec);
@@ -968,6 +1006,7 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
     };
     match node {
         Term::Var(_)
+        | Term::Free(_)
         | Term::Global(_)
         | Term::TypeCon(_)
         | Term::Ctor(_)
@@ -978,8 +1017,8 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
         Term::Meta(meta) => found.push(meta),
         Term::MetaIn(meta, args) => {
             found.push(meta);
-            for &argument in &cx.store().terms(args).to_vec() {
-                metas_of_term(cx, argument, found);
+            for argument in &cx.store().scope_args(args).to_vec() {
+                metas_of_term(cx, argument.term, found);
             }
         }
         Term::App(fun, args) => {

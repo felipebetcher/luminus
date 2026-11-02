@@ -36,7 +36,8 @@ use crate::eval::{
     Cx, OpenBinder, Unfolding, close_body, eval_at, force_at, force_at_with, open_telescope,
 };
 use crate::ids::{
-    CtorId, FixId, GlobalId, IdMap, IdSet, Lvl, MatchId, Name, TelescopeId, TermId, TypeConId,
+    CtorId, FixId, GlobalId, IdMap, IdSet, LocalId, Lvl, MatchId, Name, TelescopeId, TermId,
+    TypeConId,
 };
 use crate::library::Known;
 use crate::term::{Binder, MatchData, Term};
@@ -355,6 +356,7 @@ impl<'r> Shared<'r> {
                     UnfoldHead::Global(id) => vec![0, id.index() as usize],
                     UnfoldHead::Fix(id, env) => vec![1, id.index() as usize, env.address()],
                     UnfoldHead::Local(level) => vec![6, level.0 as usize],
+                    UnfoldHead::Free(local) => vec![8, local.0 as usize],
                 };
                 for elim in spine {
                     key.extend(match elim {
@@ -431,6 +433,8 @@ enum Opened {
     /// A binding of the scope. `force` reads one through, so the walk meets
     /// none.
     Local(Lvl),
+    /// A local of the elaborator, which no type the passes read holds.
+    Free(LocalId),
 }
 
 impl Opened {
@@ -440,6 +444,7 @@ impl Opened {
             UnfoldHead::Global(id) => Opened::Global(*id),
             UnfoldHead::Fix(id, _) => Opened::Fix(*id),
             UnfoldHead::Local(level) => Opened::Local(*level),
+            UnfoldHead::Free(local) => Opened::Free(*local),
         }
     }
 }
@@ -958,6 +963,8 @@ impl<'r> Run<'_, 'r> {
             Head::Global(id) => Ok(self.may_hold(*id)?.then_some(Hit::Global(*id))),
             Head::Form(_) => Ok(None),
             Head::Fix(..) | Head::Decided(_) | Head::Bound(..) => Ok(Some(Hit::Hidden)),
+            // A local of the elaborator never reaches the passes.
+            Head::Free(_) => Err(CoreError::Malformed),
         }
     }
 
@@ -975,7 +982,11 @@ impl<'r> Run<'_, 'r> {
     fn occurs_in_spine(&self, spine: &Spine<'r>, at: At) -> Result<Option<Hit>, CoreError> {
         for elim in spine {
             let found = match elim {
-                Elim::App(args) | Elim::Scope(args) => self.occurs_in_all(args, at)?,
+                Elim::App(args) => self.occurs_in_all(args, at)?,
+                Elim::Scope(given) => {
+                    let values: Vec<Value<'r>> = given.iter().map(|(_, value)| *value).collect();
+                    self.occurs_in_all(&values, at)?
+                }
                 Elim::Proj(_, _) => None,
                 Elim::Match(id, env) => self.occurs_in_match(*id, env, at)?,
             };

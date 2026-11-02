@@ -849,8 +849,10 @@ impl<'a, 'r> Walk<'a, 'r> {
             | Term::Integer(..)
             | Term::Str(_)
             | Term::Decided(_) => Ok(Flow::Normal),
-            // No metavariable should reach the core.
+            // No metavariable should reach the core, nor a local of the
+            // elaborator.
             Term::Meta(_) | Term::MetaIn(..) => Err(CoreError::BadId),
+            Term::Free(_) => Err(CoreError::Malformed),
             // A type is an erased position wherever it stands (`lang.md` 1.3).
             Term::Sort(..) | Term::Pi(_, _, _) | Term::TupleTy(_, _) | Term::Array(..) => {
                 self.erased_position(term, next)?;

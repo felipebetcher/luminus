@@ -1218,6 +1218,10 @@ fn apart<'r>(one: &Value<'r>, other: &Value<'r>) -> bool {
             Value::Rigid(Head::Var(left), left_spine),
             Value::Rigid(Head::Var(right), right_spine),
         ) => left != right || left_spine.len() != right_spine.len(),
+        (
+            Value::Rigid(Head::Free(left), left_spine),
+            Value::Rigid(Head::Free(right), right_spine),
+        ) => left != right || left_spine.len() != right_spine.len(),
         _ => false,
     }
 }

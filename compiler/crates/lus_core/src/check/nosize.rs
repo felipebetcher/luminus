@@ -971,6 +971,14 @@ impl<'r> Matcher<'r> {
                 }
                 self.spines(cx, levels, first, second, rec)
             }
+            // A local of the elaborator is no unknown of the match: it fits
+            // itself only.
+            (Value::Rigid(Head::Free(one), first), Value::Rigid(Head::Free(other), second)) => {
+                if one != other {
+                    return Ok(false);
+                }
+                self.spines(cx, levels, first, second, rec)
+            }
             (
                 Value::Unfold(UnfoldHead::Global(one), first, _),
                 Value::Unfold(UnfoldHead::Global(other), second, _),

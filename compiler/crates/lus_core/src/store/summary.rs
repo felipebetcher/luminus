@@ -2,11 +2,11 @@
 //! the node is added from what its children say, so that a walk that would
 //! read a whole term to learn that it holds no unknown, or which variables
 //! it names, reads one entry instead. Lean 4 keeps the same beside each
-//! `Expr`: the range of its loose bound variables and whether it holds a
-//! metavariable.
+//! `Expr`: the range of its loose bound variables, whether it holds a free
+//! variable, and whether it holds a metavariable.
 
 use crate::error::MAX_DEPTH;
-use crate::ids::TermId;
+use crate::ids::{LocalId, TermId};
 use crate::term::{Form, Range, Term};
 
 use super::{Evidence, TermStore};
@@ -19,16 +19,22 @@ use super::{Evidence, TermStore};
 /// from it and never sound to answer "present": `bound` is at least one more
 /// than the largest index the node names where it stands (0 when it names
 /// none, and [`u16::MAX`] when it may be larger), `vars` holds bit `i` for
-/// every index `i < 32` it names, and a flag that is clear means the node
-/// holds no such part. `vars` holds exactly those indices when [`INEXACT`] is
-/// clear and `bound` is at most 32. `height` is at least the number of
-/// nodes on the longest path down from the node, as
+/// every index `i < 32` it names, `local` is at least the largest number of a
+/// `Free` it holds when [`FREE`] is set, and a flag that is clear means the
+/// node holds no such part. `vars` holds exactly those indices when
+/// [`INEXACT`] is clear and `bound` is at most 32. `height` is at least the
+/// number of nodes on the longest path down from the node, as
 /// [`crate::children::each_child`] gives the children, and [`u8::MAX`] when
-/// it may be more. It is eight bytes, beside each node.
+/// it may be more. [`APART`] is set on a node made apart, and on no other.
+/// It is twelve bytes, beside each node: the largest local costs four bytes
+/// more than the eight the indices, the flags and the height take.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Summary {
     /// Bit `i`: the node may name the variable of index `i` where it stands.
     vars: u32,
+    /// The largest number of a local of the elaborator the node may name by
+    /// `Free`, when [`FREE`] is set.
+    local: u32,
     /// One more than the largest index the node may name where it stands;
     /// `u16::MAX` stands for any larger number too.
     bound: u16,
@@ -43,19 +49,25 @@ const WIDTH: u32 = 32;
 
 /// It holds a `Meta` or a `MetaIn`, in a decided hole too.
 const META: u8 = 1;
-/// It holds a `Meta` outside decided holes: such a meta names each level of
-/// its scope a solution may name, which no index in the term says.
+/// It holds a `Meta` or a `MetaIn` outside decided holes: such an unknown
+/// names each local of its scope that no term is given for, which no node of
+/// the term says.
 const LONE: u8 = 1 << 1;
 /// `vars` may hold more indices than the node names.
 const INEXACT: u8 = 1 << 2;
 /// It holds a node made apart, which an overwrite may change after this
 /// summary was made: nothing of it is known.
 const OPEN: u8 = 1 << 3;
+/// It holds a `Free` outside decided holes, whose number is at most `local`.
+const FREE: u8 = 1 << 4;
+/// It is a node made apart itself. A node above it is [`OPEN`] and not this.
+const APART: u8 = 1 << 5;
 
 impl Summary {
     /// What a node with nothing below it holds.
     const EMPTY: Summary = Summary {
         vars: 0,
+        local: 0,
         bound: 0,
         flags: 0,
         height: 0,
@@ -64,9 +76,16 @@ impl Summary {
     /// What a node may hold when nothing is known of it.
     pub(super) const TOP: Summary = Summary {
         vars: u32::MAX,
+        local: u32::MAX,
         bound: u16::MAX,
-        flags: META | LONE | INEXACT | OPEN,
+        flags: META | LONE | INEXACT | OPEN | FREE,
         height: u8::MAX,
+    };
+
+    /// What a node made apart holds: nothing of it is known.
+    pub(super) const MADE_APART: Summary = Summary {
+        flags: Summary::TOP.flags | APART,
+        ..Summary::TOP
     };
 
     /// The variable of index `ix`.
@@ -74,8 +93,40 @@ impl Summary {
         Summary {
             vars: if ix < WIDTH { 1 << ix } else { 0 },
             bound: u16::try_from(ix.saturating_add(1)).unwrap_or(u16::MAX),
-            flags: 0,
-            height: 0,
+            ..Summary::EMPTY
+        }
+    }
+
+    /// The local of the elaborator `local`.
+    fn free(local: LocalId) -> Summary {
+        Summary {
+            local: local.0,
+            flags: FREE,
+            ..Summary::EMPTY
+        }
+    }
+
+    /// True when nothing is known of the node: it is, or holds, a node made
+    /// apart.
+    pub(super) fn is_open(self) -> bool {
+        self.flags & OPEN != 0
+    }
+
+    /// True when the node was made apart.
+    pub(super) fn is_apart(self) -> bool {
+        self.flags & APART != 0
+    }
+
+    /// What the node holds once an overwrite below it makes it unknown: a
+    /// node made apart stays one.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one test of a flag.
+    pub(super) fn unknown(self) -> Summary {
+        match self.is_apart() {
+            true => Summary::MADE_APART,
+            false => Summary::TOP,
         }
     }
 
@@ -98,8 +149,12 @@ impl Summary {
         }
         self.height = self.height.max(child.height);
         // What it holds counts under any binder; what it names only past
-        // the binders of this node.
-        self.flags |= child.flags & (META | LONE);
+        // the binders of this node. A local of the elaborator is bound by no
+        // binder of the term.
+        self.flags |= child.flags & (META | LONE | FREE);
+        if child.flags & FREE != 0 {
+            self.local = self.local.max(child.local);
+        }
         let bound = Summary::past(child.bound, binders);
         if bound == 0 {
             return;
@@ -125,7 +180,12 @@ impl Summary {
             self.add(child, binders);
             return;
         }
-        self.flags |= child.flags | INEXACT;
+        // A child that is open went to `add` above, so it is no node made
+        // apart.
+        self.flags |= (child.flags & !APART) | INEXACT;
+        if child.flags & FREE != 0 {
+            self.local = self.local.max(child.local);
+        }
         self.height = self.height.max(child.height);
         let bound = Summary::past(child.bound, binders);
         self.bound = self.bound.max(bound);
@@ -133,7 +193,8 @@ impl Summary {
     }
 
     /// Adds what a part holds that names no variable of this node's scope,
-    /// as the parts of a decided hole: only what it holds counts.
+    /// as the parts of a decided hole: only what it holds counts. Such a part
+    /// is closed, so it names no local of the elaborator either.
     fn add_closed(&mut self, part: Summary) {
         if part.flags & OPEN != 0 {
             *self = Summary::TOP;
@@ -202,6 +263,7 @@ impl TermStore {
         let known = (|| -> Option<()> {
             match term {
                 Term::Var(ix) => out = Summary::var(ix.0),
+                Term::Free(local) => out = Summary::free(local),
                 Term::Global(_)
                 | Term::TypeCon(_)
                 | Term::Ctor(_)
@@ -210,9 +272,13 @@ impl TermStore {
                 | Term::Integer(..)
                 | Term::Str(_) => {}
                 Term::Meta(_) => out.flags = META | LONE,
+                // The locals of its scope it is given no term for stand for
+                // themselves, so it may name some by no node.
                 Term::MetaIn(_, args) => {
-                    out.flags = META;
-                    list(&mut out, args);
+                    out.flags = META | LONE;
+                    for arg in self.scope_args(args) {
+                        out.add(of(arg.term), 0);
+                    }
                 }
                 Term::Decided(id) => {
                     let data = self.decided(id)?;
@@ -369,6 +435,56 @@ impl TermStore {
         summary.holds_no_meta() && summary.within(rec)
     }
 
+    /// False when the term `id` names no local of the elaborator numbered
+    /// `from` or more, by a `Free` or through the scope of an unknown, so
+    /// that a walk that looks for such a local may give it back as it is.
+    /// True when it may.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one read of the summary kept beside the node.
+    ///
+    /// # Called by
+    ///
+    /// `crate::abstraction::abstract_locals`,
+    /// `crate::abstraction::substitute_locals`.
+    pub fn may_name_locals(&self, id: TermId, from: LocalId) -> bool {
+        let summary = self.summary_of(id);
+        let named = summary.flags & FREE != 0 && summary.local >= from.0;
+        named || summary.flags & (LONE | OPEN) != 0
+    }
+
+    /// True when no node of the term `id` is a `Free`. An unknown in it may
+    /// still read locals of its scope: the caller asks that of the unknown.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one read of the summary kept beside the node.
+    ///
+    /// # Called by
+    ///
+    /// `crate::meta::closed_over`.
+    pub fn holds_no_free(&self, id: TermId) -> bool {
+        let summary = self.summary_of(id);
+        summary.flags & (FREE | OPEN) == 0
+    }
+
+    /// False when every variable the term `id` names where it stands has an
+    /// index below `binders`; true when it may name one past them. A local
+    /// of the elaborator and an unknown name no index.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one read of the summary kept beside the node.
+    ///
+    /// # Called by
+    ///
+    /// `crate::weaken::rename`, `crate::abstraction::instantiate_locals`.
+    pub fn names_var_past(&self, id: TermId, binders: u32) -> bool {
+        let summary = self.summary_of(id);
+        summary.is_open() || u32::from(summary.bound) > binders
+    }
+
     /// The indices below 32 the term `id` names where it stands, as bits,
     /// when those are every variable it names and no meta in it names the
     /// levels of its scope; `None` when the summary cannot say, and a walk
@@ -391,8 +507,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_summary_is_one_word() {
-        assert_eq!(size_of::<Summary>(), 8);
+    fn a_summary_is_twelve_bytes() {
+        assert_eq!(size_of::<Summary>(), 12);
+    }
+
+    #[test]
+    fn a_local_is_seen_under_any_binder_and_a_decided_part_hides_it() {
+        let mut out = Summary::EMPTY;
+        out.add(Summary::free(LocalId(7)), 3);
+        out.add(Summary::free(LocalId(2)), 0);
+        assert_ne!(out.flags & FREE, 0);
+        assert_eq!(out.local, 7);
+        // A local names no index.
+        assert_eq!(out.exact_vars(), Some(0));
+        let mut decided = Summary::EMPTY;
+        decided.add_closed(Summary::free(LocalId(7)));
+        assert_eq!(decided.flags & FREE, 0);
+    }
+
+    #[test]
+    fn a_node_made_apart_stays_one_and_its_parent_is_not() {
+        let mut out = Summary::EMPTY;
+        out.add(Summary::MADE_APART, 0);
+        assert!(out.is_open());
+        assert!(!out.is_apart());
+        assert!(Summary::MADE_APART.unknown().is_apart());
+        assert!(!Summary::EMPTY.unknown().is_apart());
     }
 
     #[test]

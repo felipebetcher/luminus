@@ -356,6 +356,9 @@ pub fn type_of_at<'r>(
         // No metavariable should reach the core, so one here is a malformed
         // term rather than a term with a type.
         Term::Meta(_) | Term::MetaIn(..) => Err(CoreError::BadId),
+        // The elaborator asks the type of a term that names its locals: the
+        // local context holds each one's type.
+        Term::Free(local) => cx.local_type(local).ok_or(CoreError::BadId),
         // The level of the sort is inferred by the universe rules
         // (`lang.md` 1.4), so a fresh one is right and cheap here.
         Term::Sort(..) | Term::TupleTy(_, _) | Term::Pi(..) => {

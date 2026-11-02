@@ -2782,8 +2782,12 @@ pub(crate) fn allocator_token<'r>(
     let Some(allocator) = cx.signature().builtins().type_con(Known::MemoryAllocator) else {
         return Ok(None);
     };
-    let Value::Rigid(Head::Var(level), spine) = force_at(cx, *ty, rec)? else {
-        return Ok(None);
+    // The record is a binder of the scope, or a local of the elaborator,
+    // whose type the local context gives.
+    let (variable, spine) = match force_at(cx, *ty, rec)? {
+        Value::Rigid(Head::Var(level), spine) => (OwnedVar::Level(level), spine),
+        Value::Rigid(Head::Free(local), spine) => (OwnedVar::Local(local), spine),
+        _ => return Ok(None),
     };
     let [Elim::Proj(field, name), Elim::App(args)] = spine.as_slice() else {
         return Ok(None);
@@ -2791,13 +2795,17 @@ pub(crate) fn allocator_token<'r>(
     if *field != OWNED || args.len() != 4 {
         return Ok(None);
     }
-    let Some(record) = type_of(level) else {
+    let record = match variable {
+        OwnedVar::Level(level) => type_of(level),
+        OwnedVar::Local(local) => cx.local_type(local),
+    };
+    let Some(record) = record else {
         return Ok(None);
     };
     match force_at(cx, record, rec)? {
         Value::TypeCon(id, _) if id == allocator => Ok(Some((
             OwnedHead {
-                level,
+                variable,
                 field: *field,
                 name: *name,
             },
@@ -2810,7 +2818,7 @@ pub(crate) fn allocator_token<'r>(
 /// The head of a token of an allocator: the variable of the record and the
 /// projection to its `Owned`.
 pub(crate) struct OwnedHead {
-    level: Lvl,
+    variable: OwnedVar,
     field: u32,
     name: Name,
 }
@@ -2822,6 +2830,18 @@ impl OwnedHead {
             Elim::Proj(self.field, self.name),
             Elim::App(region.run(args)),
         ];
-        Value::Rigid(Head::Var(self.level), Spine::of(region, &spine))
+        let head = match self.variable {
+            OwnedVar::Level(level) => Head::Var(level),
+            OwnedVar::Local(local) => Head::Free(local),
+        };
+        Value::Rigid(head, Spine::of(region, &spine))
     }
+}
+
+/// The variable of the record of an allocator: a binder of the scope, or a
+/// local of the elaborator.
+#[derive(Clone, Copy)]
+enum OwnedVar {
+    Level(Lvl),
+    Local(crate::ids::LocalId),
 }

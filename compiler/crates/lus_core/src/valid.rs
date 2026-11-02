@@ -1299,13 +1299,14 @@ impl<'r> Judge<'_, 'r> {
     /// The `n` of a list that is a variable of type `Array(T, n)`: the
     /// content of an array, which has `n` cells.
     fn cells_of(&mut self, list: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
-        let Value::Rigid(Head::Var(level), spine) = list else {
-            return Ok(None);
+        let ty = match list {
+            Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
+                self.walk.outer.type_of(*level)
+            }
+            Value::Rigid(Head::Free(id), spine) if spine.is_empty() => self.cx.local_type(*id),
+            _ => return Ok(None),
         };
-        if !spine.is_empty() {
-            return Ok(None);
-        }
-        let Some(ty) = self.walk.outer.type_of(*level) else {
+        let Some(ty) = ty else {
             return Ok(None);
         };
         let array = self.cx.signature().builtins().global(Known::PreludeArray);

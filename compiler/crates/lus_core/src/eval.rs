@@ -19,7 +19,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::float::{FloatOp, Precision};
 use crate::ids::TypeConId;
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
-use crate::ids::{IdMap, Ix, TelescopeId, TermId};
+use crate::ids::{IdMap, Ix, LocalId, TelescopeId, TermId};
 use crate::integer::{IntegerType, Named, Operation, Width, literal_of};
 use crate::library::Known;
 use crate::meta::MetaStore;
@@ -29,20 +29,116 @@ use crate::signature::{Builtins, Computed, Signature};
 use crate::store::TermStore;
 use crate::term::{FixKind, Form, MatchData, Range, Role, Term};
 use crate::term::{Unfold, Written};
-use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Lazy, Spine};
+use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Lazy, ScopeValue, Spine};
 use crate::value::{UnfoldHead, Value, Work};
+
+/// A variable a definition of a branch, a name or the program speaks of: a
+/// local of the elaborator by its id, or a binder a pass over a closed term
+/// opened by its level. The two never meet: the elaborator's locals are
+/// named apart from their place, and a pass reads closed terms.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Var {
+    /// A binder a pass opened, by de Bruijn level.
+    Level(Lvl),
+    /// A local of the elaborator, by name.
+    Local(LocalId),
+}
+
+impl Var {
+    /// The variable a stuck head is, when it is one.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn of_head(head: &Head<'_>) -> Option<Var> {
+        match head {
+            Head::Var(level) => Some(Var::Level(*level)),
+            Head::Free(id) => Some(Var::Local(*id)),
+            _ => None,
+        }
+    }
+
+    /// The variable alone, as a value.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn value<'r>(self) -> Value<'r> {
+        match self {
+            Var::Level(level) => Value::var(level),
+            Var::Local(id) => Value::free(id),
+        }
+    }
+
+    /// The level, for a binder a pass opened.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn level(self) -> Option<Lvl> {
+        match self {
+            Var::Level(level) => Some(level),
+            Var::Local(_) => None,
+        }
+    }
+
+    /// The id, for a local of the elaborator.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn local(self) -> Option<LocalId> {
+        match self {
+            Var::Level(_) => None,
+            Var::Local(id) => Some(id),
+        }
+    }
+}
+
+impl From<Lvl> for Var {
+    fn from(level: Lvl) -> Var {
+        Var::Level(level)
+    }
+}
+
+impl From<LocalId> for Var {
+    fn from(id: LocalId) -> Var {
+        Var::Local(id)
+    }
+}
+
+/// What `Term::Free(id)` of a local of the elaborator evaluates to.
+#[derive(Clone, Copy, Debug)]
+pub enum LocalDef<'r> {
+    /// A binder: [`Value::free`] of the local.
+    Bound,
+    /// A transparent binding read as its value: the value itself.
+    Value(Value<'r>),
+    /// A binding a branch may take apart: the local glued to its value,
+    /// `Unfold(UnfoldHead::Free(id), [], value)`, one cell for every read.
+    Glued(Value<'r>),
+}
+
+/// One local of the elaborator, as it was declared.
+#[derive(Clone, Copy)]
+struct LocalDecl<'r> {
+    name: Name,
+    ty: Value<'r>,
+    /// What `Term::Free` of it evaluates to.
+    value: Value<'r>,
+}
 
 /// A variable that a `match` gave a definition.
 #[derive(Clone)]
 struct Def<'r> {
-    level: Lvl,
+    var: Var,
     value: Value<'r>,
     /// The number this definition was pushed with. No two pushes of a run
     /// share one, so it tells this definition from another at the same place.
     number: u64,
     /// For a binding glued to its value, the address of that value's cell:
-    /// the glue reads this definition and no other. A glued value can
-    /// outlive its binding, and its level then names another variable.
+    /// the glue reads this definition and no other. A glued value of a pass
+    /// can outlive its binding, and its level then names another variable.
     glue: Option<usize>,
     /// For a binding a branch defines as its constructor, the value it was
     /// bound to, which computes to no constructor, in weak head normal form.
@@ -87,7 +183,7 @@ impl Decisions {
     }
 }
 
-/// The value each name stands for, by the level of its variable and by
+/// The value each name stands for, by its variable and by
 /// the identity of the value (`lang.md` 4.2), in every state the names
 /// were in. Each name given and each name taken back is one node over the
 /// state before it, and a node is never changed, so a state is the node it
@@ -102,8 +198,8 @@ impl Decisions {
 pub struct Names<'r> {
     nodes: Vec<NameNode<'r>>,
     at: Option<u32>,
-    by_level: Vec<Option<u32>>,
-    by_identity: IdMap<crate::value::Identity, Lvl>,
+    by_var: IdMap<Var, u32>,
+    by_identity: IdMap<crate::value::Identity, Var>,
     parked: Option<Box<Parked>>,
 }
 
@@ -111,16 +207,16 @@ pub struct Names<'r> {
 #[derive(Clone)]
 struct Parked {
     at: Option<u32>,
-    by_level: Vec<Option<u32>>,
-    by_identity: IdMap<crate::value::Identity, Lvl>,
+    by_var: IdMap<Var, u32>,
+    by_identity: IdMap<crate::value::Identity, Var>,
 }
 
-/// A name given to the variable at `level`, or taken back where `value` is
+/// A name given to the variable `var`, or taken back where `value` is
 /// `None`, over the state `parent`, which is `depth - 1` nodes long. `before`
 /// is the node of that variable in force in `parent`.
 #[derive(Clone)]
 struct NameNode<'r> {
-    level: Lvl,
+    var: Var,
     value: Option<Value<'r>>,
     parent: Option<u32>,
     depth: u32,
@@ -128,9 +224,9 @@ struct NameNode<'r> {
 }
 
 impl<'r> Names<'r> {
-    /// The node of the name in force for the variable at `level`.
-    fn in_force(&self, level: Lvl) -> Option<u32> {
-        *self.by_level.get(level.0 as usize)?
+    /// The node of the name in force for the variable.
+    fn in_force(&self, var: Var) -> Option<u32> {
+        self.by_var.get(&var).copied()
     }
 
     /// The value of a node, when it gives one.
@@ -138,23 +234,22 @@ impl<'r> Names<'r> {
         self.nodes.get(node? as usize)?.value.as_ref()
     }
 
-    /// The first level past every name in force.
+    /// The first level past every name in force on a binder a pass opened.
     ///
     /// # Cost
     ///
-    /// Linear in the levels past the last name in force that the table has
-    /// held.
+    /// Linear in the names in force.
     ///
     /// # Called by
     ///
     /// [`Cx::past_defs`].
     fn past(&self) -> u32 {
-        self.by_level
-            .iter()
-            .rposition(Option::is_some)
-            .map_or(0, |at| {
-                u32::try_from(at.saturating_add(1)).unwrap_or(u32::MAX)
-            })
+        self.by_var
+            .keys()
+            .filter_map(|var| var.level())
+            .map(|level| level.0.saturating_add(1))
+            .max()
+            .unwrap_or(0)
     }
 
     /// How many nodes a state is long.
@@ -164,35 +259,34 @@ impl<'r> Names<'r> {
             .map_or(0, |node| node.depth)
     }
 
-    /// Makes the variable at `level` stand for the value of `node`, or for
-    /// nothing, in the two tables.
+    /// Makes the variable stand for the value of `node`, or for nothing, in
+    /// the two tables.
     ///
     /// # Cost
     ///
-    /// Constant (amortised): two hashes of identities and one slot.
+    /// Constant (amortised): two hashes of identities and one of the
+    /// variable.
     ///
     /// # Called by
     ///
     /// [`Names::push`], [`Names::go_to`].
-    fn put(&mut self, level: Lvl, node: Option<u32>) {
-        let at = level.0 as usize;
-        if let Some(identity) = self.value(self.in_force(level)).and_then(Value::identity)
-            && self.by_identity.get(&identity) == Some(&level)
+    fn put(&mut self, var: Var, node: Option<u32>) {
+        if let Some(identity) = self.value(self.in_force(var)).and_then(Value::identity)
+            && self.by_identity.get(&identity) == Some(&var)
         {
             self.by_identity.remove(&identity);
         }
-        if self.by_level.len() <= at {
-            self.by_level.resize(at + 1, None);
-        }
-        if let Some(slot) = self.by_level.get_mut(at) {
-            *slot = node.filter(|node| {
-                self.nodes
-                    .get(*node as usize)
-                    .is_some_and(|n| n.value.is_some())
-            });
-        }
-        if let Some(identity) = self.value(self.in_force(level)).and_then(Value::identity) {
-            self.by_identity.insert(identity, level);
+        let gives = node.filter(|node| {
+            self.nodes
+                .get(*node as usize)
+                .is_some_and(|n| n.value.is_some())
+        });
+        match gives {
+            Some(node) => self.by_var.insert(var, node),
+            None => self.by_var.remove(&var),
+        };
+        if let Some(identity) = self.value(self.in_force(var)).and_then(Value::identity) {
+            self.by_identity.insert(identity, var);
         }
     }
 
@@ -205,17 +299,17 @@ impl<'r> Names<'r> {
     /// # Called by
     ///
     /// [`Cx::set_name`], [`Cx::drop_names_from`].
-    fn push(&mut self, level: Lvl, value: Option<Value<'r>>) {
+    fn push(&mut self, var: Var, value: Option<Value<'r>>) {
         let node = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
-        let before = self.in_force(level);
+        let before = self.in_force(var);
         self.nodes.push(NameNode {
-            level,
+            var,
             value,
             parent: self.at,
             depth: self.depth(self.at).saturating_add(1),
             before,
         });
-        self.put(level, Some(node));
+        self.put(var, Some(node));
         self.at = Some(node);
     }
 
@@ -253,7 +347,7 @@ impl<'r> Names<'r> {
         {
             let here = Box::new(Parked {
                 at: self.at,
-                by_level: std::mem::take(&mut self.by_level),
+                by_var: std::mem::take(&mut self.by_var),
                 by_identity: std::mem::take(&mut self.by_identity),
             });
             match self
@@ -262,11 +356,11 @@ impl<'r> Names<'r> {
                 .filter(|parked| parked.at == state)
             {
                 Some(parked) => {
-                    self.by_level = parked.by_level;
+                    self.by_var = parked.by_var;
                     self.by_identity = parked.by_identity;
                 }
                 None => {
-                    self.by_level.clear();
+                    self.by_var.clear();
                     self.by_identity.clear();
                 }
             }
@@ -281,8 +375,8 @@ impl<'r> Names<'r> {
                 let Some(node) = from.and_then(|node| self.nodes.get(node as usize)) else {
                     break;
                 };
-                let (level, before, parent) = (node.level, node.before, node.parent);
-                self.put(level, before);
+                let (var, before, parent) = (node.var, node.before, node.parent);
+                self.put(var, before);
                 from = parent;
             } else {
                 let Some(node) = to.and_then(|node| self.nodes.get(node as usize)) else {
@@ -293,11 +387,11 @@ impl<'r> Names<'r> {
             }
         }
         for node in given.into_iter().rev() {
-            if let Some(level) = node
+            if let Some(var) = node
                 .and_then(|node| self.nodes.get(node as usize))
-                .map(|n| n.level)
+                .map(|n| n.var)
             {
-                self.put(level, node);
+                self.put(var, node);
             }
         }
         self.at = state;
@@ -317,8 +411,8 @@ impl<'r> Names<'r> {
 pub struct SavedDefs<'r> {
     defs: Vec<Def<'r>>,
     /// The state of the names in force with them: a scope that is left and
-    /// entered again has its names back, and a level a later local takes
-    /// has none.
+    /// entered again has its names back, and a local that left scope has
+    /// none.
     names: Option<u32>,
 }
 
@@ -396,13 +490,18 @@ struct Knowns {
     ruled: Vec<Option<Rule>>,
 }
 
-/// What evaluation reads: the terms, the top level, the metavariables, and the
-/// local definitions a `match` is in the middle of.
+/// What evaluation reads: the terms, the top level, the metavariables, the
+/// locals of the elaborator, and the local definitions a `match` is in the
+/// middle of.
 ///
 /// # Invariants
 ///
 /// `defs` is a stack, and `next_number` only goes up, so a [`DefStamp`] names
-/// one definition at one place for good. `globals`, `quoted` and `apart` are
+/// one definition at one place for good. A local of the elaborator is
+/// declared once and never changed, and its id is never given to another
+/// while the context lives, across [`Cx::rebrand`] too: `locals` holds the
+/// locals from `locals_first` on, in the order they were declared, which is
+/// not the order of scope. A declaration outlives the scope of its local. `globals`, `quoted` and `apart` are
 /// memo tables: `globals` is emptied when the store is rewritten, the metas
 /// change or a layout is cut short ([`Cx::global_work`]), and all three are
 /// emptied by [`Cx::signature_mut`], since the signature is what they were
@@ -419,6 +518,11 @@ pub struct Cx<'r> {
     store: TermStore,
     signature: Signature,
     metas: MetaStore<'r>,
+    /// The locals of the elaborator declared since the definition being
+    /// checked began, by id less `locals_first`.
+    locals: Vec<LocalDecl<'r>>,
+    /// The id of the first local of `locals`.
+    locals_first: u32,
     defs: Vec<Def<'r>>,
     /// The value each variable is a name for, in every state the saved
     /// definitions keep.
@@ -427,7 +531,7 @@ pub struct Cx<'r> {
     names_on: Cell<u32>,
     /// The name not written while its own definition is: a definition is
     /// written over the names before it, never with itself.
-    hidden: Cell<Option<Lvl>>,
+    hidden: Cell<Option<Var>>,
     /// How many runs of [`Cx::without_names`] are open. While one is, no
     /// value is written as a name.
     names_off: Cell<u32>,
@@ -449,10 +553,10 @@ pub struct Cx<'r> {
     work: Cell<Option<u64>>,
     /// The number the next `push_def` takes. It only ever goes up.
     next_number: Cell<u64>,
-    /// The variables of the program in scope, by level, the outermost
-    /// first: the binders held at `1` or `*` (`lang.md` 2.15). A function
-    /// value stuck on one is not closed.
-    program: Vec<Lvl>,
+    /// The variables of the program in scope, in the order they were said:
+    /// the binders held at `1` or `*` (`lang.md` 2.15). A function value
+    /// stuck on one is not closed.
+    program: Vec<Var>,
     /// The declared types whose `size` or `align` is being computed. One
     /// that is asked again inside its own layout holds itself, and has no
     /// layout (`lang.md` section 5).
@@ -501,6 +605,8 @@ impl<'r> Cx<'r> {
             store,
             signature,
             metas,
+            locals: Vec::new(),
+            locals_first: 0,
             defs: Vec::new(),
             names: Names::default(),
             names_on: Cell::new(0),
@@ -548,7 +654,11 @@ impl<'r> Cx<'r> {
     /// their solutions as terms, and the counters move over; every value of
     /// the old region is left behind, and with them every table that holds
     /// one. A definition starts this way, with no local definition in force,
-    /// so nothing of what is left behind was in force.
+    /// so nothing of what is left behind was in force. The declarations of
+    /// the locals of the elaborator hold values, so they are left behind
+    /// too: the definition that made them ended, and no local of it is in
+    /// scope. Their ids are not given again, so a solution kept as a term
+    /// that names one reads it as itself ([`eval_at`]).
     ///
     /// # Cost
     ///
@@ -564,6 +674,8 @@ impl<'r> Cx<'r> {
             store: self.store,
             signature: self.signature,
             metas: self.metas.rebrand(),
+            locals: Vec::new(),
+            locals_first: self.locals_first.saturating_add(count(self.locals.len())),
             defs: Vec::new(),
             names: Names::default(),
             names_on: self.names_on,
@@ -701,32 +813,61 @@ impl<'r> Cx<'r> {
             .is_none_or(|decl| decl.visible.from(self.here))
     }
 
-    /// Says that the variable at a level is a variable of the program: a
-    /// parameter, a loop state or a name a binding or a pattern binds, held
-    /// at `1` or `*` and no key (`lang.md` 2.15). Whoever brings a binder
-    /// into scope and knows the class it is held at says so, and takes it
-    /// back with [`Cx::leave_program`]. A variable nothing was said of is
-    /// held at `0` for all evaluation knows, and a term that mentions it is
-    /// closed.
+    /// Says that a variable is a variable of the program: a parameter, a
+    /// loop state or a name a binding or a pattern binds, held at `1` or `*`
+    /// and no key (`lang.md` 2.15). Whoever brings a binder into scope and
+    /// knows the class it is held at says so, and takes it back with
+    /// [`Cx::leave_program`] or [`Cx::leave_program_locals`]. A variable
+    /// nothing was said of is held at `0` for all evaluation knows, and a
+    /// term that mentions it is closed.
     ///
     /// # Cost
     ///
-    /// One [`Cx::leave_program`] and a push: linear in the variables of the
-    /// program in scope.
-    pub fn hold_in_program(&mut self, level: Lvl) {
-        // A binder takes the level of one that went out of scope.
-        self.leave_program(level);
-        self.program.push(level);
+    /// For a level, one [`Cx::leave_program`] and a push; for a local, one
+    /// scan and a push: linear in the variables of the program in scope.
+    pub fn hold_in_program(&mut self, var: impl Into<Var>) {
+        let var = var.into();
+        match var {
+            // A binder takes the level of one that went out of scope.
+            Var::Level(level) => self.leave_program(level),
+            // The id of a local is its own.
+            Var::Local(_) if self.program.contains(&var) => return,
+            Var::Local(_) => {}
+        }
+        self.program.push(var);
     }
 
-    /// Forgets every variable of the program at `depth` and above: their
-    /// scope ended.
+    /// Forgets every binder of a pass held in the program at `depth` and
+    /// above: their scope ended. The locals of the elaborator stay.
     ///
     /// # Cost
     ///
     /// Linear in the variables of the program in scope: it filters the list.
     pub fn leave_program(&mut self, depth: Lvl) {
-        self.program.retain(|level| level.0 < depth.0);
+        self.program.retain(|var| match var {
+            Var::Level(level) => level.0 < depth.0,
+            Var::Local(_) => true,
+        });
+    }
+
+    /// Forgets the locals of the elaborator `left` names: their scope ended.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the variables of the program in scope times the locals
+    /// that left.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::truncate`.
+    pub fn leave_program_locals(&mut self, left: &[LocalId]) {
+        if left.is_empty() {
+            return;
+        }
+        self.program.retain(|var| match var {
+            Var::Local(id) => !left.contains(id),
+            Var::Level(_) => true,
+        });
     }
 
     /// Takes every variable of the program away and gives them, for a scope
@@ -735,7 +876,7 @@ impl<'r> Cx<'r> {
     /// # Cost
     ///
     /// Constant: it moves the list.
-    pub fn take_program(&mut self) -> Vec<Lvl> {
+    pub fn take_program(&mut self) -> Vec<Var> {
         std::mem::take(&mut self.program)
     }
 
@@ -744,17 +885,109 @@ impl<'r> Cx<'r> {
     /// # Cost
     ///
     /// Constant: it moves the list.
-    pub fn give_program(&mut self, program: Vec<Lvl>) {
+    pub fn give_program(&mut self, program: Vec<Var>) {
         self.program = program;
     }
 
-    /// Whether the variable at a level is a variable of the program.
+    /// Whether a variable is a variable of the program.
     ///
     /// # Cost
     ///
     /// Linear in the variables of the program in scope: it scans the list.
-    pub fn in_program(&self, level: Lvl) -> bool {
-        self.program.contains(&level)
+    pub fn in_program(&self, var: impl Into<Var>) -> bool {
+        self.program.contains(&var.into())
+    }
+
+    /// Declares a local of the elaborator: its name, its type, and what
+    /// `Term::Free` of it evaluates to. The id is new: no local of this
+    /// context had it before, and none will.
+    ///
+    /// # Cost
+    ///
+    /// Constant (amortised): one entry, and one cell in the region for a
+    /// glued binding.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::push`, `lus_elab::ctx::Ctx::push_in_front`.
+    pub fn declare_local(&mut self, name: Name, ty: Value<'r>, def: LocalDef<'r>) -> LocalId {
+        let id = LocalId(self.locals_first.saturating_add(count(self.locals.len())));
+        let value = match def {
+            LocalDef::Bound => Value::free(id),
+            LocalDef::Value(value) => value,
+            LocalDef::Glued(value) => Value::Unfold(
+                UnfoldHead::Free(id),
+                Spine::new(),
+                Lazy::ready(self.region, value),
+            ),
+        };
+        self.locals.push(LocalDecl { name, ty, value });
+        id
+    }
+
+    /// The declaration of a local of the definition being checked.
+    fn local(&self, id: LocalId) -> Option<&LocalDecl<'r>> {
+        let at = id.0.checked_sub(self.locals_first)?;
+        self.locals.get(at as usize)
+    }
+
+    /// The type of a local of the elaborator, as it was declared.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one look by id.
+    pub fn local_type(&self, id: LocalId) -> Option<Value<'r>> {
+        self.local(id).map(|decl| decl.ty)
+    }
+
+    /// The name of a local of the elaborator, for printing.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one look by id.
+    pub fn local_name(&self, id: LocalId) -> Option<Name> {
+        self.local(id).map(|decl| decl.name)
+    }
+
+    /// What `Term::Free(id)` evaluates to: the local itself for a binder,
+    /// the value of a transparent binding, or the binding glued to its
+    /// value. A definition a branch gave the local is read through it by
+    /// `force` ([`Cx::def_or_name`]), as for every variable, so a value made
+    /// before the branch reads it there too.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one look by id.
+    pub fn local_value(&self, id: LocalId) -> Option<Value<'r>> {
+        self.local(id).map(|decl| decl.value)
+    }
+
+    /// Forgets the declarations of the locals of a definition that ended.
+    /// Their ids are not given again.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the locals declared, to drop them.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::rebrand`.
+    pub fn clear_locals(&mut self) {
+        self.locals_first = self.locals_first.saturating_add(count(self.locals.len()));
+        self.locals.clear();
+    }
+
+    /// What `Term::Free(id)` reads in `env`: the value `env` gives the
+    /// local, or its declaration, or the local itself where it has none,
+    /// as a local of a definition that ended has.
+    ///
+    /// # Cost
+    ///
+    /// One scan of the values `env` gives, and one look by id.
+    fn free_value(&self, env: &Env<'r>, id: LocalId) -> Value<'r> {
+        env.given_to(id)
+            .or_else(|| self.local_value(id))
+            .unwrap_or_else(|| Value::free(id))
     }
 
     /// The terms.
@@ -845,11 +1078,11 @@ impl<'r> Cx<'r> {
     /// # Cost
     ///
     /// Constant (amortised): it takes the next number and pushes one entry.
-    pub fn push_def(&mut self, level: Lvl, value: Value<'r>) {
+    pub fn push_def(&mut self, var: impl Into<Var>, value: Value<'r>) {
         let number = self.next_number.get();
         self.next_number.set(number.saturating_add(1));
         self.defs.push(Def {
-            level,
+            var: var.into(),
             value,
             number,
             glue: None,
@@ -864,8 +1097,8 @@ impl<'r> Cx<'r> {
     /// # Cost
     ///
     /// As [`Cx::push_def`], and one write to the definition it pushed.
-    pub fn push_glued_def(&mut self, level: Lvl, value: Value<'r>, glue: usize) {
-        self.push_def(level, value);
+    pub fn push_glued_def(&mut self, var: impl Into<Var>, value: Value<'r>, glue: usize) {
+        self.push_def(var, value);
         if let Some(def) = self.defs.last_mut() {
             def.glue = Some(glue);
         }
@@ -881,38 +1114,38 @@ impl<'r> Cx<'r> {
         }
     }
 
-    /// What the binding at `level` glued by `glue` is defined as, the
-    /// innermost definition first.
+    /// What the binding `var` glued by `glue` is defined as, the innermost
+    /// definition first.
     ///
     /// # Cost
     ///
     /// A scan of the stack of definitions from the innermost: linear in the number
     /// in force, at worst. It counts a look at the stack, and one read when it
     /// finds one, as [`Cx::def`] does.
-    pub fn glued_def(&self, level: Lvl, glue: usize) -> Option<&Value<'r>> {
+    pub fn glued_def(&self, var: impl Into<Var>, glue: usize) -> Option<&Value<'r>> {
         self.ask_defs();
+        let var = var.into();
         let found = self
             .defs
             .iter()
             .rev()
-            .find(|def| def.level == level && def.glue == Some(glue))?;
+            .find(|def| def.var == var && def.glue == Some(glue))?;
         self.count_def_read();
         Some(&found.value)
     }
 
-    /// The level of each binding a branch defined, the value it was bound to
-    /// and the constructor the branch takes it to be, the innermost first.
+    /// Each binding a branch defined, the value it was bound to and the
+    /// constructor the branch takes it to be, the innermost first.
     ///
     /// # Cost
     ///
     /// Lazy: each step of the iterator looks at one definition, so a walk to the
     /// end is linear in the number in force.
-    pub fn bound_values(&self) -> impl Iterator<Item = (Lvl, &Value<'r>, &Value<'r>)> {
-        self.defs.iter().rev().filter_map(|def| {
-            def.bound
-                .as_ref()
-                .map(|bound| (def.level, bound, &def.value))
-        })
+    pub fn bound_values(&self) -> impl Iterator<Item = (Var, &Value<'r>, &Value<'r>)> {
+        self.defs
+            .iter()
+            .rev()
+            .filter_map(|def| def.bound.as_ref().map(|bound| (def.var, bound, &def.value)))
     }
 
     /// The local definitions in force, less those a branch gave a binding
@@ -961,29 +1194,51 @@ impl<'r> Cx<'r> {
     ///
     /// # Called by
     ///
-    /// `lus_elab::ctx::Ctx::push_named`.
-    pub fn set_name(&mut self, level: Lvl, value: Value<'r>) {
-        self.names.push(level, Some(value));
+    /// `lus_elab::ctx::Ctx::push_named`, `lus_elab::trace::bind_layer`.
+    pub fn set_name(&mut self, var: impl Into<Var>, value: Value<'r>) {
+        self.names.push(var.into(), Some(value));
     }
 
-    /// Drops the names of the variables at `level` and past it, which have
-    /// left scope.
+    /// Drops the names of the binders of a pass at `level` and past it,
+    /// which have left scope.
     ///
     /// # Cost
     ///
-    /// One look at each level at or past `level` the table has held, and one
-    /// node for each name dropped.
+    /// One look at each name in force, and one node for each name dropped.
+    pub fn drop_names_from(&mut self, level: Lvl) {
+        let mut named: Vec<Var> = self
+            .names
+            .by_var
+            .keys()
+            .copied()
+            .filter(|var| var.level().is_some_and(|at| at >= level))
+            .collect();
+        // The table is a hash map: the nodes are made in one order whatever
+        // its order is.
+        named.sort_unstable();
+        for var in named {
+            self.names.push(var, None);
+        }
+    }
+
+    /// Drops the names of the locals of the elaborator `left` names, which
+    /// have left scope. An id is never given again, so a name is never read
+    /// as another local's; this keeps the table to the names in scope.
+    ///
+    /// # Cost
+    ///
+    /// One look by id for each local that left, and one node for each name
+    /// dropped.
     ///
     /// # Called by
     ///
-    /// `lus_elab::ctx::Ctx::truncate_locals`.
-    pub fn drop_names_from(&mut self, level: Lvl) {
-        let named: Vec<Lvl> = (level.0 as usize..self.names.by_level.len())
-            .filter(|at| self.names.by_level.get(*at).is_some_and(Option::is_some))
-            .filter_map(|at| u32::try_from(at).ok().map(Lvl))
-            .collect();
-        for level in named {
-            self.names.push(level, None);
+    /// `lus_elab::ctx::Ctx::truncate`, `lus_elab::trace::step`.
+    pub fn drop_names(&mut self, left: &[LocalId]) {
+        for id in left {
+            let var = Var::Local(*id);
+            if self.names.in_force(var).is_some() {
+                self.names.push(var, None);
+            }
         }
     }
 
@@ -993,8 +1248,8 @@ impl<'r> Cx<'r> {
     }
 
     /// The value a variable is a name for.
-    pub fn name_of(&self, level: Lvl) -> Option<&Value<'r>> {
-        self.names.value(self.names.in_force(level))
+    pub fn name_of(&self, var: impl Into<Var>) -> Option<&Value<'r>> {
+        self.names.value(self.names.in_force(var.into()))
     }
 
     /// Runs `body` writing each value that a name in force stands for as
@@ -1014,7 +1269,7 @@ impl<'r> Cx<'r> {
         made
     }
 
-    /// Hides the name at `level` from [`Cx::named`], or none, and gives the
+    /// Hides the name of `var` from [`Cx::named`], or none, and gives the
     /// one hidden before, which the caller puts back: the definition of a
     /// name is written over the names before it (`lang.md` 4.2).
     ///
@@ -1030,8 +1285,8 @@ impl<'r> Cx<'r> {
     /// # Called by
     ///
     /// `lus_elab::hypotheses::refinements`.
-    pub fn hide_name(&self, level: Option<Lvl>) -> Option<Lvl> {
-        self.hidden.replace(level)
+    pub fn hide_name(&self, var: Option<Var>) -> Option<Var> {
+        self.hidden.replace(var)
     }
 
     /// Runs `body` with every value written out, never as a name: an error
@@ -1083,8 +1338,8 @@ impl<'r> Cx<'r> {
     }
 
     /// Whether a variable is a name.
-    pub fn is_name(&self, level: Lvl) -> bool {
-        self.name_of(level).is_some()
+    pub fn is_name(&self, var: impl Into<Var>) -> bool {
+        self.name_of(var).is_some()
     }
 
     /// The variable that is a name for this very value, where one is in
@@ -1093,7 +1348,7 @@ impl<'r> Cx<'r> {
     /// # Cost
     ///
     /// Constant: one hash of the identity of the value, which reads no part
-    /// of it, and one look by level. Where no name is in force it reads
+    /// of it, and one look by variable. Where no name is in force it reads
     /// neither: quoting asks this at every node, and most quotes stand
     /// where nothing is named.
     ///
@@ -1107,17 +1362,17 @@ impl<'r> Cx<'r> {
     /// [`crate::quote::quote`], [`crate::conv::convert`],
     /// `lus_elab::unify::rename::rename`, `lus_elab::unify::spine_variable`,
     /// `lus_elab::indices::name_the_indices`.
-    pub fn named(&self, value: &Value<'r>) -> Option<Lvl> {
+    pub fn named(&self, value: &Value<'r>) -> Option<Var> {
         if self.names_off.get() > 0 || self.names.by_identity.is_empty() {
             return None;
         }
         let identity = value.identity()?;
-        let level = *self.names.by_identity.get(&identity)?;
-        if self.hidden.get() == Some(level) {
+        let var = *self.names.by_identity.get(&identity)?;
+        if self.hidden.get() == Some(var) {
             return None;
         }
-        let kept = self.name_of(level)?;
-        (kept.identity() == Some(identity)).then_some(level)
+        let kept = self.name_of(var)?;
+        (kept.identity() == Some(identity)).then_some(var)
     }
 
     /// What a variable stands for where it is read through: its definition,
@@ -1126,15 +1381,16 @@ impl<'r> Cx<'r> {
     /// # Cost
     ///
     /// That of [`Cx::def`], a walk of the stack of definitions from its top,
-    /// then one look by level.
+    /// then one look by variable.
     ///
     /// # Called by
     ///
     /// [`local_value`], [`force_loop`], and the strict evaluator.
-    pub fn def_or_name(&self, level: Lvl) -> Option<&Value<'r>> {
-        match self.def(level) {
+    pub fn def_or_name(&self, var: impl Into<Var>) -> Option<&Value<'r>> {
+        let var = var.into();
+        match self.def(var) {
             Some(value) => Some(value),
-            None => self.name_of(level),
+            None => self.name_of(var),
         }
     }
 
@@ -1214,29 +1470,33 @@ impl<'r> Cx<'r> {
     /// in force, at worst. It counts a look at the stack, and one read when it
     /// finds one, which is what tells a cache that its value rests on a
     /// definition. [`force_loop`] calls it for every variable it forces.
-    pub fn def(&self, level: Lvl) -> Option<&Value<'r>> {
+    pub fn def(&self, var: impl Into<Var>) -> Option<&Value<'r>> {
         self.ask_defs();
-        let found = self.defs.iter().rev().find(|def| def.level == level)?;
+        let var = var.into();
+        let found = self.defs.iter().rev().find(|def| def.var == var)?;
         self.count_def_read();
         Some(&found.value)
     }
 
-    /// The first level past every variable a branch gave a definition and
-    /// every variable that is a name: `Lvl(0)` when none is in force. A
-    /// closed type read with its binders opened from there names no defined
-    /// variable, so what a branch said of a local, or what a name stands
-    /// for, is never read as said of a binder (`lang.md` 2.6, 4.2).
+    /// The first level past every binder of a pass a branch gave a
+    /// definition and every one that is a name: `Lvl(0)` when none is in
+    /// force. A closed type read with its binders opened from there names no
+    /// defined variable, so what a branch said of a binder, or what a name
+    /// stands for, is never read as said of another (`lang.md` 2.6, 4.2).
+    /// A local of the elaborator has no level, so no binder opened at a
+    /// level is read as one.
     ///
     /// # Cost
     ///
-    /// Linear in the number of local definitions in force, and in the levels
-    /// past the last name in force that the table of names has held.
+    /// Linear in the number of local definitions in force and in the names
+    /// in force.
     pub fn past_defs(&self) -> Lvl {
         self.ask_defs();
         let past = self
             .defs
             .iter()
-            .map(|def| def.level.0.saturating_add(1))
+            .filter_map(|def| def.var.level())
+            .map(|level| level.0.saturating_add(1))
             .max()
             .unwrap_or(0);
         Lvl(past.max(self.names.past()))
@@ -1292,16 +1552,17 @@ impl<'r> Cx<'r> {
         self.def_asks.set(self.def_asks.get().saturating_add(1));
     }
 
-    /// The level each local definition in force defines and the number it
-    /// was pushed with, the outermost first. A value that mentions no
-    /// variable past a level reads the same while the definitions at or
-    /// below that level are the same ones.
-    pub fn defs_in_force(&self) -> impl Iterator<Item = (Lvl, u64)> + '_ {
+    /// The variable each local definition in force defines and the number
+    /// it was pushed with, the outermost first. A value that mentions none
+    /// of the variables defined after a place reads the same while the
+    /// definitions before it are the same ones.
+    pub fn defs_in_force(&self) -> impl Iterator<Item = (Var, u64)> + '_ {
         self.ask_defs();
-        self.defs.iter().map(|def| (def.level, def.number))
+        self.defs.iter().map(|def| (def.var, def.number))
     }
 
-    /// The innermost local definition of each level below `depth`, by level.
+    /// The innermost local definition of each binder of a pass below
+    /// `depth`, and of each local of the elaborator, by variable.
     ///
     /// # Cost
     ///
@@ -1311,12 +1572,12 @@ impl<'r> Cx<'r> {
     /// # Called by
     ///
     /// `lus_elab::holes::unfolding`.
-    pub fn defs_below(&self, depth: Lvl) -> std::collections::BTreeMap<Lvl, Value<'r>> {
+    pub fn defs_below(&self, depth: Lvl) -> std::collections::BTreeMap<Var, Value<'r>> {
         self.ask_defs();
         let mut found = std::collections::BTreeMap::new();
         for def in &self.defs {
-            if def.level < depth {
-                found.insert(def.level, def.value);
+            if def.var.level().is_none_or(|level| level < depth) {
+                found.insert(def.var, def.value);
             }
         }
         found
@@ -1553,15 +1814,21 @@ pub fn eval_at<'r>(
     let node = cx.store.term(term).ok_or(CoreError::BadId)?;
     match node {
         Term::Var(ix) => env.lookup(ix).cloned().ok_or(CoreError::BadId),
+        Term::Free(id) => Ok(cx.free_value(env, id)),
         Term::Global(id) => global_value(cx, id),
         Term::TypeCon(id) => Ok(Value::TypeCon(id, no_values())),
         Term::Ctor(id) => ctor_value(cx, id, no_values(), next),
         // A solved meta is seen through by `force`, not here: the folded form
-        // is what printing and the first attempt of conversion want.
-        Term::Meta(id) => meta_value(cx, env, id),
+        // is what printing and the first attempt of conversion want. Each
+        // local of its scope stands for itself, but one `env` gives a value.
+        Term::Meta(id) => Ok(Value::Flex(id, scope_spine(cx, env, id, &[]))),
         Term::MetaIn(id, args) => {
-            let values = eval_list(cx, env, cx.store.terms(args), next)?;
-            Ok(Value::Flex(id, Spine::one(Elim::Scope(values))))
+            let args = cx.store.scope_args(args);
+            let mut given = Vec::with_capacity(args.len());
+            for arg in args {
+                given.push((arg.local, eval_at(cx, env, arg.term, next)?));
+            }
+            Ok(Value::Flex(id, scope_spine(cx, env, id, &given)))
         }
         Term::Sort(level, class) => Ok(Value::Sort(level, class)),
         Term::Pi(telescope, body, class) => Ok(Value::Pi(
@@ -1784,6 +2051,40 @@ fn no_values<'r>() -> Args<'r> {
     Thin::empty()
 }
 
+/// The spine of a meta read in `env` with the values `given` to locals of
+/// its scope: those, then each value `env` gives a local of its scope that
+/// `given` does not name, in place of that local (`lang.md` 2.3). No
+/// elimination where none is given: every local stands for itself.
+///
+/// # Cost
+///
+/// Constant where `env` gives no local. Otherwise one
+/// [`MetaStore::keeps`] for each local it gives, and one run of the values.
+fn scope_spine<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
+    meta: MetaId,
+    given: &[ScopeValue<'r>],
+) -> Spine<'r> {
+    let outer = env.given();
+    if outer.is_empty() {
+        return match given {
+            [] => Spine::new(),
+            _ => Spine::one(Elim::Scope(cx.region().run_of(given))),
+        };
+    }
+    let mut all = given.to_vec();
+    for (local, value) in outer.iter() {
+        if !given.iter().any(|(named, _)| named == local) && cx.metas.keeps(meta, *local) {
+            all.push((*local, *value));
+        }
+    }
+    match all.is_empty() {
+        true => Spine::new(),
+        false => Spine::one(Elim::Scope(cx.region().run(all))),
+    }
+}
+
 /// A global: glued when it has a body and may be unfolded, stuck otherwise.
 /// An action is stuck whatever its body: a call of it never reduces (rule 6
 /// of `lang.md` 1.3). A constant unfolds to its value form as a type names
@@ -1961,9 +2262,9 @@ fn closed_number<'r>(
         // value, which would be a number already had it been closed: the
         // walk stops there, and does not go down every name of the chain
         // (`lang.md` 4.2).
-        if let Value::Rigid(Head::Var(level), spine) = &current
+        if let Value::Rigid(head, spine) = &current
             && spine.is_empty()
-            && cx.is_name(*level)
+            && Var::of_head(head).is_some_and(|var| cx.is_name(var))
         {
             return Ok(None);
         }
@@ -2309,7 +2610,7 @@ pub fn apply_at<'r>(
         Value::Unfold(head, mut spine, work) => {
             let fix = match &head {
                 UnfoldHead::Fix(id, _) => Some(*id),
-                UnfoldHead::Global(_) | UnfoldHead::Local(_) => None,
+                UnfoldHead::Global(_) | UnfoldHead::Local(_) | UnfoldHead::Free(_) => None,
             };
             if args.is_empty() && is_call_already(cx, &fix, &spine) {
                 return Ok(Value::Unfold(head, spine, work));
@@ -2543,8 +2844,8 @@ fn call_gives_a_new_value<'r>(
     // which one is not known.
     let callee = eval_at(cx, env, fun, depth)?;
     Ok(match force_at(cx, callee, depth)? {
-        Value::Rigid(Head::Var(level), spine) => {
-            cx.in_program(level) && spine.iter().all(|elim| matches!(elim, Elim::Proj(..)))
+        Value::Rigid(head, spine) if let Some(var) = Var::of_head(&head) => {
+            cx.in_program(var) && spine.iter().all(|elim| matches!(elim, Elim::Proj(..)))
         }
         _ => false,
     })
@@ -2816,7 +3117,9 @@ fn code_in<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<Code, CoreE
                 false => Code::Closed,
             })
         }
-        Value::Rigid(Head::Var(level), _) if !cx.in_program(level) => Ok(Code::Closed),
+        Value::Rigid(head, _) if Var::of_head(&head).is_some_and(|var| !cx.in_program(var)) => {
+            Ok(Code::Closed)
+        }
         Value::Rigid(..) => Ok(Code::Open),
         Value::Tuple(_, fields) | Value::Ctor(_, fields) => {
             let mut worst = Code::Closed;
@@ -4602,8 +4905,8 @@ pub fn force_at<'r>(cx: &Cx<'r>, value: Value<'r>, depth: u32) -> Result<Value<'
     force_at_with(cx, value, depth, Unfolding::Yes)
 }
 
-/// What a binding glued to its level stands for where it is read: the
-/// constructor a branch gave its level, or the value it was bound to
+/// What a binding glued to its variable stands for where it is read: the
+/// constructor a branch gave the variable, or the value it was bound to
 /// (`lang.md` 2.6, 2.7).
 ///
 /// # Cost
@@ -4617,13 +4920,13 @@ pub fn force_at<'r>(cx: &Cx<'r>, value: Value<'r>, depth: u32) -> Result<Value<'
 /// [`see_through_local`], [`force_loop`], `lus_elab::expr::value_of`.
 pub fn local_value<'r>(
     cx: &Cx<'r>,
-    level: Lvl,
+    var: Var,
     value: &Lazy<'r>,
     depth: u32,
 ) -> Result<Value<'r>, CoreError> {
     match cx
-        .glued_def(level, value.address())
-        .or_else(|| cx.name_of(level))
+        .glued_def(var, value.address())
+        .or_else(|| cx.name_of(var))
     {
         Some(defined) => Ok(*defined),
         None => value.get(cx, depth),
@@ -4650,12 +4953,14 @@ pub fn see_through_local<'r>(
 ) -> Result<Value<'r>, CoreError> {
     let mut current = value;
     let mut step = depth;
-    while let Value::Unfold(UnfoldHead::Local(level), spine, work) = current {
+    while let Value::Unfold(head, spine, work) = current
+        && let Some(var) = head.binding()
+    {
         if step >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
         step = step.saturating_add(1);
-        let found = local_value(cx, level, &work, step)?;
+        let found = local_value(cx, var, &work, step)?;
         current = apply_spine(cx, found, spine, step)?;
     }
     Ok(current)
@@ -4781,11 +5086,11 @@ pub fn force_borrowed<'a, 'r>(
         return Err(CoreError::TooDeep);
     }
     let forced = match value {
-        Value::Unfold(UnfoldHead::Local(_), _, _) => false,
+        Value::Unfold(UnfoldHead::Local(_) | UnfoldHead::Free(_), _, _) => false,
         Value::Unfold(head, spine, _) => {
             let waiting = match head {
                 UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, spine),
-                UnfoldHead::Global(_) | UnfoldHead::Local(_) => false,
+                UnfoldHead::Global(_) | UnfoldHead::Local(_) | UnfoldHead::Free(_) => false,
             };
             let written = read_as_written(cx, head, spine, unfolding, depth)?;
             waiting || written || unfolding == Unfolding::No
@@ -4793,6 +5098,7 @@ pub fn force_borrowed<'a, 'r>(
         // A meta of a definition left behind finds no value but is solved.
         Value::Flex(meta, _) => cx.metas.lookup(*meta).is_none() && !cx.metas.has_solution(*meta),
         Value::Rigid(Head::Var(level), _) => cx.def_or_name(*level).is_none(),
+        Value::Rigid(Head::Free(id), _) => cx.def_or_name(*id).is_none(),
         Value::Rigid(Head::Global(id), spine) => {
             cx.rule_of(*id).is_none() || !matches!(spine.first(), Some(Elim::App(_)))
         }
@@ -4827,7 +5133,11 @@ fn force_loop<'r>(
             // written is its name, and it stands for its value or for what a
             // branch made of it.
             Value::Unfold(UnfoldHead::Local(level), spine, work) => {
-                let found = local_value(cx, level, &work, step)?;
+                let found = local_value(cx, Var::Level(level), &work, step)?;
+                current = apply_spine(cx, found, spine, step)?;
+            }
+            Value::Unfold(UnfoldHead::Free(id), spine, work) => {
+                let found = local_value(cx, Var::Local(id), &work, step)?;
                 current = apply_spine(cx, found, spine, step)?;
             }
             Value::Unfold(head, spine, work) => {
@@ -4835,7 +5145,7 @@ fn force_loop<'r>(
                 // is nothing to compute until it is called.
                 let waiting = match &head {
                     UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, &spine),
-                    UnfoldHead::Global(_) | UnfoldHead::Local(_) => false,
+                    UnfoldHead::Global(_) | UnfoldHead::Local(_) | UnfoldHead::Free(_) => false,
                 };
                 let written = read_as_written(cx, &head, &spine, unfolding, step)?;
                 if waiting || written || unfolding == Unfolding::No {
@@ -4860,6 +5170,10 @@ fn force_loop<'r>(
             Value::Rigid(Head::Var(level), spine) => match cx.def_or_name(level).cloned() {
                 Some(value) => current = apply_spine(cx, value, spine, step)?,
                 None => return Ok(Value::Rigid(Head::Var(level), spine)),
+            },
+            Value::Rigid(Head::Free(id), spine) => match cx.def_or_name(id).cloned() {
+                Some(value) => current = apply_spine(cx, value, spine, step)?,
+                None => return Ok(Value::Rigid(Head::Free(id), spine)),
             },
             // A rule of `lang.md` 2.11 fires on closed numbers, and an argument
             // that was an unknown when the call was made is a number once the
@@ -4888,72 +5202,19 @@ fn force_loop<'r>(
     }
 }
 
-/// A meta where `env` stands: the meta alone where `env` gives its scope
-/// the values it had where it was made, and otherwise the meta with the
-/// values `env` gives the levels a solution may name (`lang.md` 2.3).
-///
-/// # Cost
-///
-/// Logarithmic in the depth of the scope where `env` is known to be a scope
-/// the meta's scope is part of ([`MetaStore::reads_own_scope`]). Otherwise
-/// one [`MetaStore::kept`] and one look in `env` for each level a solution
-/// may name: linear in the scope of the meta.
-///
-/// # Called by
-///
-/// [`eval_at`].
-fn meta_value<'r>(cx: &Cx<'r>, env: &Env<'r>, meta: MetaId) -> Result<Value<'r>, CoreError> {
-    // A meta the store does not hold has no scope to read: it is itself.
-    let Some(scope) = cx.metas.scope(meta) else {
-        return Ok(Value::Flex(meta, Spine::new()));
-    };
-    if cx.metas.reads_own_scope(meta, env) {
-        return Ok(Value::Flex(meta, Spine::new()));
-    }
-    let kept = cx.metas.kept(meta);
-    let made_in = &scope.env;
-    let mut values = Vec::with_capacity(kept.len());
-    let mut same = true;
-    for level in kept.iter() {
-        let value = env.at_level(*level).ok_or(CoreError::BadId)?;
-        // A level stands for itself where `env` gives it what the scope
-        // gave it: the variable, or the very value of a name.
-        same &= match (value, made_in.at_level(*level)) {
-            (Value::Rigid(Head::Var(at), spine), _) if spine.is_empty() => {
-                at == level
-                    && matches!(made_in.at_level(*level),
-                        Some(Value::Rigid(Head::Var(was), rest)) if was == level && rest.is_empty())
-            }
-            (value, Some(given)) => {
-                value.identity().is_some() && value.identity() == given.identity()
-            }
-            _ => false,
-        };
-        values.push(*value);
-    }
-    // Each level a solution may name stands for itself, so the meta reads
-    // its scope as it was; but for one whose solution names a binding,
-    // whose value here is the variable and not what the scope gave it.
-    if same && !cx.metas.names_definitions(meta) {
-        return Ok(Value::Flex(meta, Spine::new()));
-    }
-    Ok(Value::Flex(
-        meta,
-        Spine::one(Elim::Scope(cx.region().run(values))),
-    ))
-}
-
 /// What a meta and the eliminations that wait on it stand for, once the
-/// meta is solved; `None` while it is not. A meta that reads another scope
-/// than its own ([`Elim::Scope`]) is its solution with each variable it may
-/// name given the value of the scope.
+/// meta is solved; `None` while it is not. A meta with values given to locals
+/// of its scope ([`Elim::Scope`]) is its solution with each of those locals
+/// read as its value: the solution is a term over the locals of the scope,
+/// and it is read where each local given a value reads that value
+/// ([`Env::with_given`]), any other local standing for itself.
 ///
 /// # Cost
 ///
-/// One look at the solution and one [`apply_spine`]. A meta that reads
-/// another scope evaluates the term of its solution once, under an
-/// environment of the depth of its scope: linear in that depth and in the
-/// solution.
+/// One look at the solution and one [`apply_spine`]. A meta with values
+/// given evaluates the term of its solution once: linear in the solution.
+/// So does a meta of a definition left behind, which kept its solution as a
+/// term only.
 ///
 /// # Called by
 ///
@@ -4965,21 +5226,27 @@ pub fn solved<'r>(
     spine: &Spine<'r>,
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let solution = match cx.metas.lookup(meta) {
-        Some(solution) => *solution,
-        // A meta of a definition left behind kept its solution as a term
-        // only: it is read at the depth of its scope, each level its own
-        // variable, which is what the value was written over.
-        None if cx.metas.has_solution(meta) => {
-            let term = cx.metas.solution_term(meta).ok_or(CoreError::BadId)?;
-            let env = cx.metas.fresh_env(cx.region, cx.metas.depth(meta));
-            eval_at(cx, &env, term, depth)?
-        }
-        None => return Ok(None),
+    let (given, rest) = match spine.as_slice() {
+        [Elim::Scope(given), rest @ ..] => (Some(*given), rest),
+        all => (None, all),
     };
-    let (value, rest) = match spine.as_slice() {
-        [Elim::Scope(args), rest @ ..] => (substitute(cx, meta, args, depth)?, rest),
-        all => (solution, all),
+    let found = cx.metas.lookup(meta).copied();
+    if found.is_none() && !cx.metas.has_solution(meta) {
+        return Ok(None);
+    }
+    let value = match (given, found) {
+        (Some(given), _) if !given.is_empty() => {
+            let term = cx.metas.solution_term(meta).ok_or(CoreError::BadId)?;
+            eval_at(cx, &Env::with_given(cx.region, given), term, depth)?
+        }
+        (_, Some(solution)) => solution,
+        // A meta of a definition left behind kept its solution as a term
+        // only. A local of that definition has no declaration left, so it
+        // reads as itself, which is what the value was made over.
+        (_, None) => {
+            let term = cx.metas.solution_term(meta).ok_or(CoreError::BadId)?;
+            eval_at(cx, &Env::empty(), term, depth)?
+        }
     };
     if rest.is_empty() {
         return Ok(Some(value));
@@ -4990,47 +5257,6 @@ pub fn solved<'r>(
         Spine::of(cx.region, rest),
         depth,
     )?))
-}
-
-/// The solution of a meta with each level it may name given the value in
-/// `args`, in the order of [`MetaStore::kept`]. Every other level of its
-/// scope keeps the value it had where the meta was made: a solution never
-/// names it.
-///
-/// # Cost
-///
-/// One environment of the depth of the scope, built from the one the meta
-/// was made in, and one [`eval_at`] of the term of the solution under it.
-fn substitute<'r>(
-    cx: &Cx<'r>,
-    meta: MetaId,
-    args: &Args<'r>,
-    depth: u32,
-) -> Result<Value<'r>, CoreError> {
-    let term = cx.metas.solution_term(meta).ok_or(CoreError::BadId)?;
-    let scope = cx.metas.scope(meta).ok_or(CoreError::BadId)?;
-    let kept = cx.metas.kept(meta);
-    if kept.len() != args.len() {
-        return Err(CoreError::Malformed);
-    }
-    let mut given = kept.iter().zip(args.iter()).peekable();
-    let mut values = Vec::with_capacity(scope.depth.0 as usize);
-    for level in 0..scope.depth.0 {
-        let value = match given.peek() {
-            Some((at, value)) if at.0 == level => {
-                let value = *(*value);
-                given.next();
-                value
-            }
-            _ => scope
-                .env
-                .at_level(Lvl(level))
-                .cloned()
-                .ok_or(CoreError::BadId)?,
-        };
-        values.push(value);
-    }
-    eval_at(cx, &Env::empty().extend(cx.region(), values), term, depth)
 }
 
 /// One binder of a telescope, opened: its type is a value, under the values
@@ -5232,6 +5458,72 @@ mod tests {
         assert!(cx.pop_def());
         assert!(cx.def(Lvl(0)).is_none());
         assert!(!cx.pop_def());
+    }
+
+    /// The value of the local `Term::Free` names where `env` stands.
+    fn free_in<'r>(cx: &mut Cx<'r>, env: &Env<'r>, id: LocalId) -> Option<Value<'r>> {
+        let term = cx
+            .store_mut()
+            .add(Term::Free(id), crate::ids::Origin::CHECKER);
+        let value = eval(cx, env, term).ok()?;
+        force(cx, value).ok()
+    }
+
+    #[test]
+    fn a_local_reads_its_declaration_its_branch_and_the_value_given_it() {
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
+        let number = |bits| Value::Integer(IntegerType::U64, bits);
+        let bound = cx.declare_local(Name(0), number(0), LocalDef::Bound);
+        let defined = cx.declare_local(Name(1), number(0), LocalDef::Value(number(7)));
+        let glued = cx.declare_local(Name(2), number(0), LocalDef::Glued(number(8)));
+        let empty = Env::empty();
+        assert!(matches!(
+            free_in(&mut cx, &empty, bound),
+            Some(Value::Rigid(Head::Free(id), _)) if id == bound
+        ));
+        assert!(matches!(
+            free_in(&mut cx, &empty, defined),
+            Some(Value::Integer(_, 7))
+        ));
+        assert!(matches!(
+            free_in(&mut cx, &empty, glued),
+            Some(Value::Integer(_, 8))
+        ));
+        // A value given to the local in the environment is read in its place.
+        let given = Env::with_given(&region, region.run([(bound, number(3))]));
+        assert!(matches!(
+            free_in(&mut cx, &given, bound),
+            Some(Value::Integer(_, 3))
+        ));
+        // A branch defines it by id, and only while the definition stands.
+        cx.push_def(bound, number(5));
+        assert!(matches!(
+            free_in(&mut cx, &empty, bound),
+            Some(Value::Integer(_, 5))
+        ));
+        assert!(cx.pop_def());
+        assert!(matches!(
+            free_in(&mut cx, &empty, bound),
+            Some(Value::Rigid(Head::Free(_), _))
+        ));
+    }
+
+    #[test]
+    fn an_id_is_never_given_again_and_a_local_outlives_its_definition_as_itself() {
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
+        let ty = Value::Integer(IntegerType::U64, 0);
+        let first = cx.declare_local(Name(0), ty, LocalDef::Bound);
+        assert_eq!(cx.local_name(first), Some(Name(0)));
+        cx.clear_locals();
+        let second = cx.declare_local(Name(1), ty, LocalDef::Bound);
+        assert_ne!(first, second);
+        assert!(cx.local_type(first).is_none());
+        assert!(matches!(
+            free_in(&mut cx, &Env::empty(), first),
+            Some(Value::Rigid(Head::Free(id), _)) if id == first
+        ));
     }
 
     #[test]
