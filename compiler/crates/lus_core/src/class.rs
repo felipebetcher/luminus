@@ -640,9 +640,47 @@ pub fn formula(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
         return Ok(ClassFormula::Constant(class));
     }
     if let Some(kept) = cx.signature().class_formula(id) {
+        debug_assert!(
+            kept_formula_holds(cx, id, (false, false), kept),
+            "a kept class formula is not what computing it again gives"
+        );
         return Ok(kept.clone());
     }
     structural(cx, id)
+}
+
+/// Whether the formula kept for `id`, read as `(held, known)` says, is what
+/// computing it again gives, where it outlived a change of the signature and
+/// was not computed again since. A computation that fails or reads something
+/// that may still change says nothing.
+///
+/// # Cost
+///
+/// One [`fixed_point`] when the formula outlived a change, and a lookup
+/// otherwise.
+///
+/// # Called by
+///
+/// [`formula`], [`Walk::type_con`], in a build with debug assertions.
+fn kept_formula_holds(
+    cx: &Cx,
+    id: TypeConId,
+    (held, known): (bool, bool),
+    kept: &ClassFormula,
+) -> bool {
+    if !cx.signature().formula_to_check(id, held, known) {
+        return true;
+    }
+    match fixed_point(cx, id, held, known) {
+        Ok(fixpoint) if !fixpoint.tainted => {
+            let again = fixpoint
+                .guesses
+                .get(&id)
+                .map_or(ClassFormula::Constant(Class::Zero), Sym::formula);
+            again == *kept
+        }
+        _ => true,
+    }
 }
 
 /// The structural class of a type former, whatever class it declares: what
@@ -680,6 +718,32 @@ fn structural_as(
     held: bool,
     known: bool,
 ) -> Result<ClassFormula, CoreError> {
+    let fixpoint = fixed_point(cx, id, held, known)?;
+    // A formula that read an unknown of the elaborator, a global with no
+    // body yet or an unset name may change with no change to the signature's
+    // formers, so it is given but not kept.
+    if !fixpoint.tainted {
+        for (former, guess) in &fixpoint.guesses {
+            let declared = cx.signature().type_con(*former).and_then(|decl| decl.class);
+            match (held, known, declared) {
+                (false, false, None) => cx.signature().keep_class_formula(*former, guess.formula()),
+                (false, true, None) => cx.signature().keep_known_formula(*former, guess.formula()),
+                (true, false, None | Some(Class::Zero)) => {
+                    cx.signature().keep_held_formula(*former, guess.formula());
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(fixpoint
+        .guesses
+        .get(&id)
+        .map_or(ClassFormula::Constant(Class::Zero), Sym::formula))
+}
+
+/// The fixed point of [`structural_as`]: every former it reached, with its
+/// class, and whether it read something that may still change.
+fn fixed_point(cx: &Cx, id: TypeConId, held: bool, known: bool) -> Result<Fixpoint, CoreError> {
     let mut fixpoint = Fixpoint {
         held,
         known,
@@ -711,26 +775,7 @@ fn structural_as(
             break;
         }
     }
-    // A formula that read an unknown of the elaborator, a global with no
-    // body yet or an unset name may change with no change to the signature's
-    // formers, so it is given but not kept.
-    if !fixpoint.tainted {
-        for (former, guess) in &fixpoint.guesses {
-            let declared = cx.signature().type_con(*former).and_then(|decl| decl.class);
-            match (held, known, declared) {
-                (false, false, None) => cx.signature().keep_class_formula(*former, guess.formula()),
-                (false, true, None) => cx.signature().keep_known_formula(*former, guess.formula()),
-                (true, false, None | Some(Class::Zero)) => {
-                    cx.signature().keep_held_formula(*former, guess.formula());
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok(fixpoint
-        .guesses
-        .get(&id)
-        .map_or(ClassFormula::Constant(Class::Zero), Sym::formula))
+    Ok(fixpoint)
 }
 
 /// The formers of one structural computation and their classes so far.
@@ -2065,7 +2110,13 @@ impl<'a, 'f> Walk<'a, 'f> {
         };
         let held = self.held;
         let formula = match kept {
-            Some(kept) => kept.clone(),
+            Some(kept) => {
+                debug_assert!(
+                    kept_formula_holds(self.cx, id, (self.held, known), kept),
+                    "a kept class formula is not what computing it again gives"
+                );
+                kept.clone()
+            }
             None => match self.fixpoint.as_deref_mut() {
                 // Inside a structural computation the former joins it.
                 Some(fixpoint) => match fixpoint.guesses.get(&id) {

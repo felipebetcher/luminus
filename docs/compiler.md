@@ -578,9 +578,11 @@ is a formula over the classes of its arguments, kept in the signature. The
 class of a function or tuple type as written is a summary of the same kind,
 over the classes of the variables of its environment that it names, kept in
 the context by its term and read again at each environment: a type is walked
-once, and then only where its class reads such a variable as a value. A
-summary stands while the store keeps the nodes of its term and every change
-to the signature since touched only what was declared after it.
+once, and then only where its class reads such a variable as a value. Each
+change to the signature notes the lowest global and type former it touched,
+and a formula or a summary stands while every change since touched only what
+was declared after it was computed; a summary also needs the store to keep
+the nodes of its term.
 `usage` asks `objective` of
 what a lambda captures (LUS4028). `NoSize`, `depth`, `Splits`, `Objective`
 and `NoMask` read the formation of a type through one walk
