@@ -380,6 +380,20 @@ impl Value {
         }
     }
 
+    /// Which variables the value may mention, when that was asked already;
+    /// `None` when it was not, and then nothing is walked.
+    ///
+    /// # Cost
+    ///
+    /// One read of the node.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::class::class_of`].
+    pub fn known_reach(&self) -> Option<Reach> {
+        self.0.reach.get()
+    }
+
     /// The variable at level `lvl`, with nothing waiting on it. Such a value
     /// is its own weak head normal form and mentions itself alone, so below
     /// [`SHARED_VARS`] one value stands for every variable of its level: a

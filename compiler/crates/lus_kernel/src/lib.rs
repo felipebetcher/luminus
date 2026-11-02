@@ -332,8 +332,8 @@ impl fmt::Display for Why {
 /// The store, the signature and the answers of the checker are only read.
 ///
 /// The memo tables of the whole run, `levels`, `formulas`, `function_kinds`,
-/// `declared_types`, `global_values` and `terms`, read the store and the
-/// signature only, which never change, so [`Checking::module`] hands them on
+/// `declared_types`, `global_values`, `closed_classes` and `terms`, read the
+/// store and the signature only, which never change, so [`Checking::module`] hands them on
 /// from one module to the next and each entry is made once. `cache` holds the
 /// values of the global being checked only: [`check_rest`] clears it before and
 /// after the passes that fill it. `sizing` is back to empty after each
@@ -458,6 +458,11 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// the context it was asked of, the latest used first. The values they
     /// hold keep their addresses.
     pub(crate) last_classes: Vec<(value::Value, typing::Context, class::Class4)>,
+    /// The class [`class::class_of`] found of each type that mentions no
+    /// variable, by the address of the type, which the entry keeps alive.
+    /// Such a type reads nothing of its context, so its class is the same in
+    /// every context, and it holds for the whole run.
+    pub(crate) closed_classes: fx::FxMap<usize, (value::Value, class::Class4)>,
     /// What evaluation learned of each term of the store it met: which
     /// variables it names, whether it makes a closure, and the value of one
     /// whose value is the same under any environment. Terms never change,
@@ -505,6 +510,7 @@ struct Kept {
     scopes: typing::Scopes,
     local_facts: typing::LocalFacts,
     last_classes: Vec<(value::Value, typing::Context, class::Class4)>,
+    closed_classes: fx::FxMap<usize, (value::Value, class::Class4)>,
     terms: fx::FxMap<TermId, eval::TermFacts>,
 }
 
@@ -536,6 +542,7 @@ impl Kept {
             scopes: typing::Scopes::default(),
             local_facts: typing::LocalFacts::default(),
             last_classes: Vec::new(),
+            closed_classes: fx::FxMap::default(),
             terms: fx::FxMap::default(),
         }
     }
@@ -595,6 +602,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
             scopes: kept.scopes,
             local_facts: kept.local_facts,
             last_classes: kept.last_classes,
+            closed_classes: kept.closed_classes,
             terms: kept.terms,
         }
     }
@@ -626,6 +634,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
             scopes: self.scopes,
             local_facts: self.local_facts,
             last_classes: self.last_classes,
+            closed_classes: self.closed_classes,
             terms: self.terms,
         }
     }
