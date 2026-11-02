@@ -577,9 +577,8 @@ impl<'r> Currying<'_, 'r> {
         let forced = force_at_with(self.cx, *value, rec, Unfolding::No)?;
         // A repeat of a closed count is read as it is written: a long repeat
         // is never its cells (`lang.md` 2.11), and no atom of a goal needs
-        // them one by one.
-        let forced = if terms.folded || lus_core::eval::repeat_of(self.cx, &forced, rec)?.is_some()
-        {
+        // them one by one. `computed` gives such a repeat back as it is.
+        let forced = if terms.folded {
             forced
         } else {
             computed(self.cx, forced, rec)?
