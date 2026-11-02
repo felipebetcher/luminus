@@ -245,14 +245,21 @@ impl fmt::Debug for Region {
 }
 
 /// What a run starts with. The items follow, at the first offset their
-/// alignment allows.
-#[repr(C, align(16))]
+/// alignment allows. It is aligned as its one `u32` is, so a run of values,
+/// which are aligned at eight, spends eight bytes before its items and
+/// starts at an address aligned at eight.
+#[repr(C)]
 struct Header {
     len: u32,
 }
 
+/// The header of every run of no item, at an address aligned for any item,
+/// so that the place of the items after it is aligned for theirs.
+#[repr(C, align(16))]
+struct Empty(Header);
+
 /// The header of every run of no item.
-static EMPTY: Header = Header { len: 0 };
+static EMPTY: Empty = Empty(Header { len: 0 });
 
 /// A run of items in a region, behind one word: a copy is a copy of the
 /// word, and the items are never written again.
@@ -260,7 +267,9 @@ static EMPTY: Header = Header { len: 0 };
 /// # Invariants
 ///
 /// `header` points to a header whose `len` items follow it, written and
-/// alive for `'r`; or to `EMPTY`, of no item.
+/// alive for `'r`; or to the header of `EMPTY`, of no item, which is aligned
+/// for any item, so its items, of which there are none, start at an address
+/// aligned for `T` too.
 pub struct Thin<'r, T> {
     header: NonNull<Header>,
     _items: PhantomData<&'r [T]>,
@@ -290,7 +299,7 @@ impl<'r, T> Thin<'r, T> {
     /// Constant: every run of no item shares one header, outside any region.
     pub fn empty() -> Thin<'r, T> {
         Thin {
-            header: NonNull::from(&EMPTY),
+            header: NonNull::from(&EMPTY.0),
             _items: PhantomData,
         }
     }
@@ -372,6 +381,16 @@ mod tests {
     use super::{Region, Thin};
 
     #[test]
+    fn the_items_of_a_run_start_at_the_first_place_their_alignment_allows() {
+        assert_eq!(Thin::<'_, u8>::ITEMS, 4);
+        assert_eq!(Thin::<'_, u32>::ITEMS, 4);
+        assert_eq!(Thin::<'_, u64>::ITEMS, 8);
+        assert_eq!(Thin::<'_, u128>::ITEMS, 16);
+        let none: Thin<'_, u128> = Thin::empty();
+        assert!(none.as_slice().as_ptr().is_aligned());
+    }
+
+    #[test]
     fn a_run_is_one_word_and_its_option_too() {
         assert_eq!(std::mem::size_of::<Thin<'_, u64>>(), 8);
         assert_eq!(std::mem::size_of::<Option<Thin<'_, u64>>>(), 8);
@@ -400,7 +419,9 @@ mod tests {
             assert_eq!(&**run, &[n, n + 1]);
         }
         assert_eq!(*first, 41);
-        assert!(region.footprint() >= 20_000 * 32);
+        // A run of two `u64` is a header of four bytes, four of padding, and
+        // the sixteen bytes of the items.
+        assert!(region.footprint() >= 20_000 * 24);
         let big = region.run(0u64..300_000);
         assert_eq!(big.len(), 300_000);
         assert_eq!(big[299_999], 299_999);
