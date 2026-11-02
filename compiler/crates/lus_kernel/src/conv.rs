@@ -23,6 +23,7 @@
 
 use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use lus_core::ids::{CtorId, DecidedId, FixId, Ix, Lvl, MatchId, Origin, TermId};
 use lus_core::library::Known;
@@ -970,6 +971,11 @@ fn match_envs<S: Terms>(
     Ok(Answer::Equal)
 }
 
+/// What a term reads of the variables it does not bind, by index: `None`
+/// when it reads none. The answer of a subterm is shared by every term that
+/// holds it, so a subterm met again costs a count and not a copy.
+type Reads = Option<Rc<BTreeMap<u32, Taken>>>;
+
 /// How the terms of a `match` read one variable they do not bind.
 #[derive(Clone)]
 enum Taken {
@@ -988,13 +994,14 @@ enum Taken {
 /// # Cost
 ///
 /// Linear in the distinct subterms of the term that `memo` does not hold
-/// yet; each answer is cloned into its parent's.
+/// yet; each answer is joined into its parent's, and one met again is
+/// shared, not copied.
 fn taken<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: TermId,
     node: Term,
-    memo: &mut BTreeMap<TermId, BTreeMap<u32, Taken>>,
-) -> Result<BTreeMap<u32, Taken>, Refusal> {
+    memo: &mut BTreeMap<TermId, Reads>,
+) -> Result<Reads, Refusal> {
     if let Some(known) = memo.get(&id) {
         return Ok(known.clone());
     }
@@ -1032,14 +1039,18 @@ fn taken<S: Terms>(
             }
         }
     }
+    let out = (!out.is_empty()).then(|| Rc::new(out));
     memo.insert(id, out.clone());
     Ok(out)
 }
 
 /// Adds to `out` what a part read, its indices taken out from under the
 /// `binders` it stands under: a variable read whole anywhere is read whole.
-fn join(out: &mut BTreeMap<u32, Taken>, read: &BTreeMap<u32, Taken>, binders: u32) {
-    for (ix, how) in read {
+fn join(out: &mut BTreeMap<u32, Taken>, read: &Reads, binders: u32) {
+    let Some(read) = read else {
+        return;
+    };
+    for (ix, how) in read.iter() {
         let Some(free) = ix.checked_sub(binders) else {
             continue;
         };
