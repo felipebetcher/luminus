@@ -1489,19 +1489,33 @@ impl<'r> Decide<'_, 'r> {
         // are tried before the steps too. Steps that give nothing leave the
         // same facts, which were tried already. The steps another goal of
         // the scope took are the steps of this one, and are taken from it.
-        let (found, any) = self.in_rings(
-            cx,
-            levels,
-            closed,
-            parts,
-            site,
-            &scope,
-            (&goal, &hypotheses),
-        )?;
-        if let Some((value, hole)) = found {
-            return Ok((Some(value), hole));
+        //
+        // A goal asked quietly is decided under the whole scope first. The
+        // checker asks it to choose what to write, a fact, a move or a cell,
+        // and most such goals do not hold, so a ring tried for one is work
+        // lost; one that holds is proved under the whole scope as well,
+        // unless the whole scope meets a limit of the checker. There the
+        // rings are tried after all, as for any goal (see
+        // [`Decide::rings_after_a_limit`]).
+        let quiet = self
+            .quiet
+            .then(|| (scope.clone(), goal.clone(), hypotheses.clone()));
+        let mut ringed_first = false;
+        if quiet.is_none() {
+            let (found, any) = self.in_rings(
+                cx,
+                levels,
+                closed,
+                parts,
+                site,
+                &scope,
+                (&goal, &hypotheses),
+            )?;
+            if let Some((value, hole)) = found {
+                return Ok((Some(value), hole));
+            }
+            ringed_first = any;
         }
-        let mut ringed_first = any;
         let before = scope.facts.len();
         match ready {
             Some(ready) => {
@@ -1524,7 +1538,7 @@ impl<'r> Decide<'_, 'r> {
                 }
             }
         }
-        if scope.facts.len() != before {
+        if quiet.is_none() && scope.facts.len() != before {
             let (found, any) = self.in_rings(
                 cx,
                 levels,
@@ -1542,7 +1556,11 @@ impl<'r> Decide<'_, 'r> {
         if ringed_first {
             Decisions::one(&cx.decisions().whole_scopes);
         }
-        let made = self.run_in(
+        let quiet = quiet.map(|(before_steps, goal, hypotheses)| {
+            let after_steps = (scope.facts.len() != before).then(|| scope.clone());
+            (before_steps, after_steps, goal, hypotheses, cx.work_left())
+        });
+        let mut made = self.run_in(
             cx,
             levels,
             closed,
@@ -1550,6 +1568,17 @@ impl<'r> Decide<'_, 'r> {
             site,
             (&mut scope, unshown, goal, hypotheses),
         );
+        if let Some((before_steps, after_steps, goal, hypotheses, left)) = quiet
+            && met_a_limit(cx, &made)
+        {
+            let scopes = [Some(before_steps), after_steps];
+            let texts = (goal.as_str(), hypotheses.as_slice());
+            let found =
+                self.rings_after_a_limit(cx, levels, (closed, parts, site), &scopes, texts, left)?;
+            if let Some((value, hole)) = found {
+                made = Ok((Some(value), hole));
+            }
+        }
         // What the decision read of the facts once is kept for the next goal,
         // while the facts are the ones the steps gave.
         if let Some(prepared) = prepared.as_ref().filter(|_| plain)
@@ -1567,6 +1596,43 @@ impl<'r> Decide<'_, 'r> {
             prepared.kept_now(cx);
         }
         made
+    }
+
+    /// The first proof found under the rings of a goal asked quietly whose
+    /// decision under the whole scope met a limit: those of the scope before
+    /// the steps of the contents, then those after them, each tried with
+    /// the work that was left before the whole scope. These are the rings
+    /// any other goal is tried under first, so a goal a ring proves is
+    /// proved whether or not it is asked quietly. When none proves it, the
+    /// work the whole scope spent stays spent.
+    ///
+    /// # Cost
+    ///
+    /// Nothing unless the whole scope met a limit, which few quiet goals do.
+    /// Then as two [`Decide::in_rings`].
+    ///
+    /// # Called by
+    ///
+    /// [`Decide::run`].
+    fn rings_after_a_limit(
+        &self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        (closed, parts, site): (TermId, &Parts, Option<&HoleSite<'r>>),
+        scopes: &[Option<Scope<'r>>],
+        texts: (&str, &[String]),
+        left: u64,
+    ) -> Result<Option<(Value<'r>, FoundHole)>, CoreError> {
+        let spent = cx.work_left();
+        for scope in scopes.iter().flatten() {
+            cx.set_work(left);
+            let (found, _) = self.in_rings(cx, levels, closed, parts, site, scope, texts)?;
+            if let Some((value, hole)) = found {
+                return Ok(Some((value, hole)));
+            }
+        }
+        cx.set_work(spent);
+        Ok(None)
     }
 
     /// The first proof found under one of the [`Decide::rings`] of `scope`,
@@ -9273,6 +9339,20 @@ fn report<'r>(ctx: &mut Ctx<'_, 'r>, hole: &FoundHole) -> ReportedHole {
         hypotheses: hole.hypotheses.clone(),
         failed: hole.error.as_ref().map(|error| diagnostic(loc, error)),
     }
+}
+
+/// Whether a decision ended on a limit of the checker rather than on an
+/// answer: it ran out of work, went too deep, or gave an error of a limit
+/// (`lang.md` 3.1, LUS9002).
+fn met_a_limit<'r>(cx: &Cx<'r>, made: &Result<(Option<Value<'r>>, FoundHole), CoreError>) -> bool {
+    cx.work_left() == 0
+        || match made {
+            Ok((_, hole)) => hole
+                .error
+                .as_ref()
+                .is_some_and(|error| is_a_limit(error.code)),
+            Err(_) => true,
+        }
 }
 
 /// Whether the error of a hole is a limit of the compiler, which says
