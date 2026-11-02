@@ -9,9 +9,11 @@
 //! range that does not fit gives an empty slice, so no malformed id can make
 //! the compiler panic.
 
+mod added;
 mod compact;
 mod summary;
 
+pub use added::StoreAdded;
 pub use compact::Tail;
 use summary::Summary;
 
@@ -240,7 +242,8 @@ pub struct TermStore {
     /// going back puts the nodes made before the mark as they were there.
     overwritten: Vec<(TermId, Term, Origin)>,
     /// How far back each list was cut, and the oldest node overwritten or
-    /// put back, since the last [`TermStore::delta_since`]; `None` when
+    /// put back, since the last [`TermStore::delta_since`] or
+    /// [`TermStore::added_since`]; `None` when
     /// nothing was. A copy that stopped at a mark is still a prefix of this
     /// store while the mark lies within it.
     kept: Option<StoreMark>,
@@ -1006,7 +1009,8 @@ impl TermStore {
     /// from and the table that shares equal nodes: a copy that only reads
     /// the terms, as the kernel does, needs a place only to report a refusal
     /// and adds nothing. `None` when the copy could not
-    /// catch up by adding: since the last delta, a list was cut back below
+    /// catch up by adding: since the last delta or [`TermStore::added_since`],
+    /// a list was cut back below
     /// `mark` or a node older than it was overwritten or put back. Either
     /// way, from here a delta is taken from the store as it stands.
     ///
@@ -1028,8 +1032,8 @@ impl TermStore {
     ///
     /// # Called by
     ///
-    /// `lus_cli::pipeline::Pipeline::left`, `lus_cli::pipeline::Pipeline::end`: once for
-    /// each piece.
+    /// `lus_cli::pipeline::pass_as_left`: once for each piece, on the copy of the store
+    /// the passes run on.
     pub fn delta_since(
         &mut self,
         mark: StoreMark,

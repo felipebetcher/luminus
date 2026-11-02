@@ -85,7 +85,7 @@ enum Fields {
 ///
 /// # Called by
 ///
-/// `lus_elab::passes::one_group`.
+/// `lus_elab::passes::group_passes`.
 pub fn fill_may_not_end(
     cx: &Cx,
     group: &[GlobalId],
@@ -717,7 +717,7 @@ fn code_only(info: &CheckInfo, ctor: CtorId, field: usize) -> bool {
 ///
 /// # Called by
 ///
-/// `lus_elab::passes::types_of`.
+/// `lus_elab::passes::type_passes`.
 pub fn fill_code_only(cx: &Cx, group: &[TypeConId], info: &mut CheckInfo) -> Result<(), CoreError> {
     for &id in group {
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;

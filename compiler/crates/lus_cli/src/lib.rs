@@ -306,12 +306,12 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }
-    let (mut run, passed, pipeline) = elaborate_beside_kernel(&session);
+    let (mut run, passed, mut pipeline) = elaborate_beside_kernel(&session);
     clock.lap("types and holes");
     // A hole the checker could not decide is the error of the definition it
     // stands in (`lang.md` section 3), so it is already among the errors of
     // the run.
-    let mut passes = lus_elab::passes::finish(&mut run, passed);
+    let mut passes = pipeline.passes(&mut run, passed);
     passes.extend(declared_layouts(&session, &run));
     clock.lap("passes over the core");
     let refused = kernel(&session, &mut run, &passes, pipeline);
@@ -497,21 +497,37 @@ fn kernel(
 /// as it is left, and keeps the kernel a part behind on a thread of its own,
 /// which
 /// [`kernel`] asks for its answer. What the passes found is reported by
-/// `lus_elab::passes::finish`.
+/// [`Pipeline::passes`].
 fn elaborate_beside_kernel(
     session: &Session,
 ) -> (Elaboration<'_>, lus_elab::passes::Passed, Pipeline) {
     let mut pipeline = Pipeline::start();
     let mut passed = lus_elab::passes::Passed::default();
     let run = lus_elab::top::elaborate_each(session, &mut |run, so_far, whole| {
-        if !pipeline.wants(run, whole) {
-            return;
-        }
-        if let Some(piece) = lus_elab::passes::part(run, &mut passed, so_far, whole) {
-            pipeline.left(session, run, &piece);
-        }
+        left(session, &mut pipeline, run, &mut passed, so_far, whole);
     });
     (run, passed, pipeline)
+}
+
+/// What the run does with a part of a module the elaborator just left: on a
+/// closed piece, the passes run, beside the elaborator when there is a
+/// thread for them, and the piece goes on to the kernel's thread.
+pub(crate) fn left(
+    session: &Session,
+    pipeline: &mut Pipeline,
+    run: &mut Elaboration,
+    passed: &mut lus_elab::passes::Passed,
+    so_far: &lus_elab::top::Declared,
+    whole: bool,
+) {
+    if !pipeline.wants(run, whole) {
+        return;
+    }
+    if !pipeline.beside() {
+        let _ = lus_elab::passes::part(run, passed, so_far, whole);
+    } else if let Some(handed) = lus_elab::passes::hand(run, passed, so_far, whole) {
+        pipeline.left(session, run, handed);
+    }
 }
 
 /// The declared types of the run that the backend has no layout for

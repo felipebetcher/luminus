@@ -86,7 +86,8 @@ use crate::value::{Closure, Env, Value};
 ///
 /// # Called by
 ///
-/// `lus_elab::passes::one_group`, `lus_elab::top::actions_of`.
+/// `lus_elab::passes::group_passes`, `lus_elab::passes::hand`,
+/// `lus_elab::top::actions_of`.
 pub fn fill_actions(cx: &mut Cx, group: &[GlobalId]) -> Result<(), CoreError> {
     // The body of each member that its type does not settle.
     let mut bodies = Vec::with_capacity(group.len());

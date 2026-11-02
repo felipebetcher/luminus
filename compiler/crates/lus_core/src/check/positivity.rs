@@ -79,7 +79,7 @@ use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 ///
 /// # Called by
 ///
-/// `lus_elab::passes::types_of`.
+/// `lus_elab::passes::type_passes`.
 pub fn check(
     cx: &Cx,
     group: &[TypeConId],

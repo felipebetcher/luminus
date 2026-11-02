@@ -69,7 +69,7 @@ const MAX_CHOICES: u32 = 100_000;
 ///
 /// # Called by
 ///
-/// `lus_elab::passes::one_group`.
+/// `lus_elab::passes::group_passes`.
 pub fn check_globals(
     cx: &mut Cx,
     levels: &mut LevelGraph,
