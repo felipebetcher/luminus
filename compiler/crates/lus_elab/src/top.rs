@@ -1493,8 +1493,8 @@ fn define<'r>(
         .is_some_and(|decl| decl.body.is_some());
     if !has_body {
         ctx.cx_mut().signature_mut().set_global_body(global, term)?;
-        crate::cache::after_body(ctx, closed, global, term, inferred);
     }
+    crate::cache::after_body(ctx, closed, global, term, inferred);
     finish_definition(ctx, global, declared, value)
 }
 

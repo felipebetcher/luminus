@@ -1039,7 +1039,11 @@ fn item_is_pub<'r>(ctx: &Ctx<'_, 'r>, item: ItemRef) -> bool {
 /// `top::note_builtin` reads the name of the definition, which is the name of
 /// the type; a constructor has no definition of its own, so the constructors
 /// of the type are found here by their names.
-fn builtins<'r>(ctx: &mut Ctx<'_, 'r>, type_con: TypeConId, ctors: &[CtorInfo]) -> Elab<'r, ()> {
+pub(crate) fn builtins<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    type_con: TypeConId,
+    ctors: &[CtorInfo],
+) -> Elab<'r, ()> {
     let Some(known) = top::note_builtin(ctx, Builtin::Type(type_con)) else {
         return Ok(());
     };

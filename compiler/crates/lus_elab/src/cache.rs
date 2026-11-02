@@ -115,6 +115,8 @@ pub(crate) struct Entry {
     edges: Vec<(Key, Key, bool)>,
     fuels: Vec<i64>,
     passes: Option<Passes>,
+    types: Vec<TypeOut>,
+    ctors: Vec<CtorOut>,
 }
 
 lus_image::image_struct!(Entry {
@@ -127,7 +129,60 @@ lus_image::image_struct!(Entry {
     levels,
     edges,
     fuels,
-    passes
+    passes,
+    types,
+    ctors
+});
+
+/// A type former a statement made, with the places in the piece of its
+/// telescopes.
+#[derive(Clone, Debug)]
+pub(crate) struct TypeOut {
+    name: String,
+    params: u32,
+    indices: u32,
+    level: Key,
+    class: Option<lus_core::ids::Class>,
+    tagged: Option<u32>,
+    of_item: bool,
+    is_pub: bool,
+}
+
+lus_image::image_struct!(TypeOut {
+    name,
+    params,
+    indices,
+    level,
+    class,
+    tagged,
+    of_item,
+    is_pub
+});
+
+/// A constructor a statement made: its type by its place among the types
+/// the statement made, and the places in the piece of its fields and of the
+/// indices of its result.
+#[derive(Clone, Debug)]
+pub(crate) struct CtorOut {
+    name: String,
+    sym: String,
+    type_con: u32,
+    fields: u32,
+    result: u32,
+    result_len: u32,
+    everywhere: bool,
+    is_pub: bool,
+}
+
+lus_image::image_struct!(CtorOut {
+    name,
+    sym,
+    type_con,
+    fields,
+    result,
+    result_len,
+    everywhere,
+    is_pub
 });
 
 /// What the passes found of a body: the kind of its global, whether it may
@@ -135,6 +190,10 @@ lus_image::image_struct!(Entry {
 /// loops, by the place of their ops in the piece.
 #[derive(Clone, Debug)]
 pub(crate) struct Passes {
+    /// Whether the passes ran over each part as the elaborator left it, or
+    /// over the run once it ended: the two may read a definition apart,
+    /// so what one found is taken only by the same.
+    per_part: bool,
     reads: Vec<(Target, u64)>,
     erased: lus_core::check::Kind,
     may_not_end: bool,
@@ -144,6 +203,7 @@ pub(crate) struct Passes {
 }
 
 lus_image::image_struct!(Passes {
+    per_part,
     reads,
     erased,
     may_not_end,
@@ -155,6 +215,7 @@ lus_image::image_struct!(Passes {
 /// What the passes found of a body taken from an entry, by the ids it has in
 /// this run.
 pub(crate) struct Taken {
+    per_part: bool,
     reads: Vec<(Target, u64)>,
     erased: lus_core::check::Kind,
     may_not_end: bool,
@@ -205,6 +266,9 @@ struct Recording {
 /// What a body read and made, kept until its statement ends: the terms are
 /// read off the global then, as the statement left them.
 struct Pending {
+    item: ItemRef,
+    type_cons: (u32, u32),
+    ctors: (u32, u32),
     fuels: Vec<i64>,
     file: lus_diag::span::FileId,
     span: (u32, u32),
@@ -258,6 +322,11 @@ pub(crate) struct State {
     taken_passes: BTreeMap<GlobalId, Taken>,
     loaded_passes: Option<Taken>,
     passes_skipped: u32,
+    /// Whether the passes running now run over a part as the elaborator
+    /// left it.
+    per_part: bool,
+    /// The same, for the passes that noted their reads for each global.
+    passed_per_part: BTreeMap<GlobalId, bool>,
     /// The modules each module reaches, once asked.
     reaches:
         std::cell::RefCell<BTreeMap<ModuleId, std::rc::Rc<std::collections::BTreeSet<ModuleId>>>>,
@@ -317,6 +386,12 @@ impl State {
         let index = start.checked_add(local)?;
         (index < end).then_some(index)
     }
+}
+
+/// A length as an id count. A run never makes `u32::MAX` of anything, so
+/// the saturation is never reached; it only keeps this total.
+fn count_of(len: usize) -> u32 {
+    u32::try_from(len).unwrap_or(u32::MAX)
 }
 
 fn hash_of(value: &impl Hash) -> u64 {
@@ -698,19 +773,7 @@ fn computed_value_of(
             if let Some(found) = state.builtins.borrow().get(&at) {
                 return *found;
             }
-            let known = Known::ALL.iter().find(|known| known.name() == name)?;
-            let was = read_set::pause();
-            let found = signature.builtins().found(*known);
-            read_set::resume(was);
-            let key = found.map(|found| match found {
-                Found::Global(id) => outside_key(ctx, state, Outside::Global(id)),
-                Found::Type(id) => outside_key(ctx, state, Outside::TypeCon(id)),
-                Found::Ctor(id) => outside_key(ctx, state, Outside::Ctor(id)),
-            });
-            // A name of a module the statement does not reach is one it
-            // cannot meet: the run that has it and the run that has not read
-            // the same for the statement.
-            let key = key.filter(|key| reached(ctx, state, key));
+            let key = builtin_key(ctx, state, name)?;
             let found = Some(hash_of(&key));
             state.builtins.borrow_mut().insert(at, found);
             found
@@ -782,6 +845,25 @@ fn reached(ctx: &Ctx<'_, '_>, state: &State, key: &Key) -> bool {
         made
     });
     reaches.contains(&target)
+}
+
+/// What a name of the table of builtins stands for from the statement
+/// being elaborated: `Some(None)` when the library declared nothing for it,
+/// or nothing the statement reaches.
+fn builtin_key(ctx: &Ctx<'_, '_>, state: &State, name: &str) -> Option<Option<Key>> {
+    let known = Known::ALL.iter().find(|known| known.name() == name)?;
+    let was = read_set::pause();
+    let found = ctx.cx().signature().builtins().found(*known);
+    read_set::resume(was);
+    let key = found.map(|found| match found {
+        Found::Global(id) => outside_key(ctx, state, Outside::Global(id)),
+        Found::Type(id) => outside_key(ctx, state, Outside::TypeCon(id)),
+        Found::Ctor(id) => outside_key(ctx, state, Outside::Ctor(id)),
+    });
+    // A name of a module the statement does not reach is one it cannot
+    // meet: the run that has it and the run that has not read the same for
+    // the statement.
+    Some(key.filter(|key| reached(ctx, state, key)))
 }
 
 fn answer_text(ctx: &Ctx<'_, '_>, answer: Option<Head>) -> String {
@@ -1185,11 +1267,13 @@ fn load(ctx: &mut Ctx<'_, '_>, entry: &Entry) -> Option<Loaded> {
     // it right after the piece is read back, at the next id: the body and
     // the type may name it.
     let global_limit = globals + u32::from(entry.ty.is_some());
+    let type_limit = type_cons + count_of(entry.types.len());
+    let ctor_limit = ctors + count_of(entry.ctors.len());
     for key in &entry.outside {
         let index = match key {
             Key::Global(stmt, local) => state.resolve(Kind::Global, stmt, *local, global_limit)?,
-            Key::TypeCon(stmt, local) => state.resolve(Kind::TypeCon, stmt, *local, type_cons)?,
-            Key::Ctor(stmt, local) => state.resolve(Kind::Ctor, stmt, *local, ctors)?,
+            Key::TypeCon(stmt, local) => state.resolve(Kind::TypeCon, stmt, *local, type_limit)?,
+            Key::Ctor(stmt, local) => state.resolve(Kind::Ctor, stmt, *local, ctor_limit)?,
             Key::Level(stmt, local) => level_index(state, stmt, *local, first_level, entry.levels)?,
             Key::Name(text) => {
                 names.push((outside.len(), text.clone()));
@@ -1249,9 +1333,15 @@ fn load(ctx: &mut Ctx<'_, '_>, entry: &Entry) -> Option<Loaded> {
             origins.get(&place).copied().unwrap_or(Origin::CHECKER)
         })
         .ok()?;
+    if !entry.types.is_empty()
+        && make_types(ctx, entry, &imported, (type_cons, ctors), first_level).is_none()
+    {
+        return None;
+    }
     if let Some(passes) = &entry.passes {
         let made = |op: u32| imported.made.get(op as usize).copied();
         let taken = Taken {
+            per_part: passes.per_part,
             reads: passes.reads.clone(),
             erased: passes.erased,
             may_not_end: passes.may_not_end,
@@ -1277,6 +1367,105 @@ fn load(ctx: &mut Ctx<'_, '_>, entry: &Entry) -> Option<Loaded> {
         body: imported.term(entry.body),
         ty: entry.ty.map(|ty| imported.term(ty)),
     })
+}
+
+/// Makes again the type formers and constructors of an entry, at the ids
+/// its piece named them by, and says what the elaborator knows of them, as
+/// a `type` does.
+fn make_types(
+    ctx: &mut Ctx<'_, '_>,
+    entry: &Entry,
+    imported: &lus_core::store::portable::Imported,
+    (first_type, first_ctor): (u32, u32),
+    first_level: u32,
+) -> Option<()> {
+    let state = ctx.cache()?;
+    let mut levels = Vec::with_capacity(entry.types.len());
+    for made in &entry.types {
+        let Key::Level(stmt, local) = &made.level else {
+            return None;
+        };
+        levels.push(level_index(state, stmt, *local, first_level, entry.levels)?);
+    }
+    let mut syms = Vec::with_capacity(entry.ctors.len());
+    for made in &entry.ctors {
+        syms.push(ctx.session().interner.find(&made.sym)?);
+    }
+    let module = ctx.module();
+    let item = state.current.as_ref()?.item;
+    for (at, (made, level)) in entry.types.iter().zip(&levels).enumerate() {
+        let name = ctx.made_name(&made.name);
+        let id = ctx
+            .cx_mut()
+            .signature_mut()
+            .add_type_con(lus_core::signature::TypeConDecl {
+                name,
+                params: imported.telescope(made.params),
+                indices: imported.telescope(made.indices),
+                level: LevelId::new(*level),
+                class: made.class,
+                ctors: Vec::new(),
+                tagged: None,
+            });
+        if id.index() != first_type + count_of(at) {
+            return None;
+        }
+        if let Some(width) = made.tagged {
+            ctx.cx_mut()
+                .signature_mut()
+                .set_type_con_tagged(id, width)
+                .ok()?;
+        }
+    }
+    for (at, made) in entry.ctors.iter().enumerate() {
+        let name = ctx.made_name(&made.name);
+        let visible = if made.everywhere {
+            lus_core::signature::Visible::Everywhere
+        } else {
+            lus_core::signature::Visible::Module(module.index())
+        };
+        let id = ctx
+            .cx_mut()
+            .signature_mut()
+            .add_ctor(lus_core::signature::CtorDecl {
+                name,
+                type_con: TypeConId::new(first_type + made.type_con),
+                fields: imported.telescope(made.fields),
+                result_indices: imported.list(made.result, made.result_len),
+                number: 0,
+                visible,
+            })
+            .ok()?;
+        if id.index() != first_ctor + count_of(at) {
+            return None;
+        }
+    }
+    for (at, made) in entry.types.iter().enumerate() {
+        let type_con = TypeConId::new(first_type + count_of(at));
+        let infos: Vec<crate::ctx::CtorInfo> = entry
+            .ctors
+            .iter()
+            .zip(&syms)
+            .enumerate()
+            .filter(|(_, (ctor, _))| ctor.type_con == count_of(at))
+            .map(|(number, (ctor, sym))| crate::ctx::CtorInfo {
+                sym: *sym,
+                ctor: CtorId::new(first_ctor + count_of(number)),
+                is_pub: ctor.is_pub,
+            })
+            .collect();
+        crate::inductive::builtins(ctx, type_con, &infos).ok()?;
+        ctx.declare_type(
+            type_con,
+            made.of_item.then_some(item),
+            crate::ctx::TypeInfo {
+                module,
+                is_pub: made.is_pub,
+                ctors: infos,
+            },
+        );
+    }
+    Some(())
 }
 
 /// The index of a level of an entry: one of the statement being elaborated
@@ -1315,10 +1504,6 @@ pub(crate) fn after_body(
         Some(state) => state,
         None => return,
     };
-    if type_cons != recording.type_cons || ctors != recording.ctors {
-        state.refuse("makes types");
-        return;
-    }
     if made_globals != u32::from(own_made) {
         state.refuse("makes globals");
         return;
@@ -1332,6 +1517,14 @@ pub(crate) fn after_body(
     };
     let mut values = Vec::with_capacity(targets.len());
     for target in targets {
+        // A name of the table the statement gave itself is read of what it
+        // made: no earlier statement answers for it.
+        if let Target::Builtin(name) = &target
+            && let Some(Some(key)) = builtin_key(ctx, state, name)
+            && made_here(state, &key)
+        {
+            continue;
+        }
         match value_of(ctx, closed, state, &target) {
             Some(value) => values.push((target, value)),
             None => {
@@ -1361,7 +1554,14 @@ pub(crate) fn after_body(
         .map_or((lus_diag::span::FileId::new(0), (0, 0)), |current| {
             (current.file, current.span)
         });
+    let item = match state.current.as_ref() {
+        Some(current) => current.item,
+        None => return,
+    };
     let pending = Pending {
+        item,
+        type_cons: (recording.type_cons, type_cons),
+        ctors: (recording.ctors, ctors),
         fuels: Vec::new(),
         file,
         span,
@@ -1440,10 +1640,61 @@ fn entry_of(
         }
         return None;
     };
+    // The type formers and constructors the statement made, with their
+    // telescopes in the piece.
+    let mut types = Vec::new();
+    let debug = std::env::var_os("LUS_CACHE_DEBUG").is_some();
+    for at in pending.type_cons.0..pending.type_cons.1 {
+        let id = TypeConId::new(at);
+        let decl = ctx.cx().signature().type_con(id)?.clone();
+        let Some(info) = ctx.type_info(id) else {
+            if debug {
+                eprintln!("cache: a type with no info");
+            }
+            return None;
+        };
+        types.push(TypeOut {
+            name: ctx.text_of(decl.name),
+            params: export.telescope(decl.params).ok()?,
+            indices: export.telescope(decl.indices).ok()?,
+            level: outside_key(ctx, state, Outside::Level(decl.level)),
+            class: decl.class,
+            tagged: decl.tagged,
+            of_item: ctx.type_of_item(pending.item) == Some(id),
+            is_pub: info.is_pub,
+        });
+    }
+    let mut ctors = Vec::new();
+    for at in pending.ctors.0..pending.ctors.1 {
+        let id = CtorId::new(at);
+        let decl = *ctx.cx().signature().ctor(id)?;
+        let type_con = decl.type_con.index().checked_sub(pending.type_cons.0);
+        let Some(type_con) = type_con.filter(|_| decl.type_con.index() < pending.type_cons.1)
+        else {
+            if debug {
+                eprintln!("cache: a constructor of a type made elsewhere");
+            }
+            return None;
+        };
+        let info = ctx.type_info(decl.type_con)?;
+        let found = info.ctors.iter().find(|found| found.ctor == id)?;
+        ctors.push(CtorOut {
+            name: ctx.text_of(decl.name),
+            sym: ctx.session().interner.get(found.sym).to_string(),
+            type_con,
+            fields: export.telescope(decl.fields).ok()?,
+            result: export.list(decl.result_indices).ok()?,
+            result_len: decl.result_indices.len,
+            everywhere: decl.visible == lus_core::signature::Visible::Everywhere,
+            is_pub: found.is_pub,
+        });
+    }
     // What the passes found of the body, when they found nothing wrong.
     let global = pending.global;
     let passes_reads = state.passed.get(&global).cloned();
+    let per_part = state.passed_per_part.get(&global).copied().unwrap_or(false);
     let passes = passes_reads.map(|reads| Passes {
+        per_part,
         reads,
         erased: info
             .erased
@@ -1475,6 +1726,20 @@ fn entry_of(
             })
             .collect(),
     });
+    if std::env::var_os("LUS_CACHE_DEBUG").is_some() {
+        let key = state.owners[Kind::Global as usize]
+            .get(global.index() as usize)
+            .and_then(|&(stmt, _)| state.keys.get(stmt as usize))
+            .cloned()
+            .unwrap_or_default();
+        eprintln!(
+            "cache: {key}: lets {:?} marks {:?}; let_marks has {}, erased {:?}",
+            export.let_places(),
+            passes.as_ref().map(|passes| passes.lets.clone()),
+            info.let_marks.len(),
+            info.erased.get(global.index() as usize)
+        );
+    }
     let piece = export.finish();
     let reads = pending.reads;
     if std::env::var_os("LUS_CACHE_DEBUG").is_some() {
@@ -1507,6 +1772,8 @@ fn entry_of(
         edges: pending.edges,
         fuels: pending.fuels,
         passes,
+        types,
+        ctors,
     })
 }
 
@@ -1554,6 +1821,16 @@ pub(crate) fn passes_end(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: Glob
     }
     if let Some(state) = ctx.cache_mut() {
         state.passed.insert(global, values);
+        let per_part = state.per_part;
+        state.passed_per_part.insert(global, per_part);
+    }
+}
+
+/// Says whether the passes about to run, and running until the next call,
+/// run over a part as the elaborator left it.
+pub(crate) fn passes_per_part(ctx: &mut Ctx<'_, '_>, per_part: bool) {
+    if let Some(state) = ctx.cache_mut() {
+        state.per_part = per_part;
     }
 }
 
@@ -1574,6 +1851,9 @@ pub(crate) fn passes_hold(ctx: &Ctx<'_, '_>, closed: &mut Table, taken: &Taken) 
     let Some(state) = ctx.cache() else {
         return false;
     };
+    if taken.per_part != state.per_part {
+        return false;
+    }
     taken
         .reads
         .iter()

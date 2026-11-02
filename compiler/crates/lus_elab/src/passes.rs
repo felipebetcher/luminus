@@ -94,7 +94,10 @@ pub fn part<'r>(
     if !whole && waits(run, part) {
         return None;
     }
-    piece(run, passed, part)
+    crate::cache::passes_per_part(run.ctx_mut(), true);
+    let made = piece(run, passed, part);
+    crate::cache::passes_per_part(run.ctx_mut(), false);
+    made
 }
 
 /// Runs the passes over the modules left, and gives every error they found
