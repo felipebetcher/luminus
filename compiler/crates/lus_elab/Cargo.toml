@@ -19,6 +19,7 @@ lus_decide = { workspace = true }
 lus_diag = { workspace = true }
 lus_syntax = { workspace = true }
 lus_testkit = { workspace = true, optional = true }
+libc = "0.2"
 
 [dev-dependencies]
 # The tests name the machine of `std.target` as the command does.

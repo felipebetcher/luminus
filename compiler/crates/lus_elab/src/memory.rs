@@ -268,7 +268,7 @@ pub fn has_the_length(
         eq,
         ThinRc::from(vec![nat.clone(), long.clone(), len.clone()]),
     );
-    Ok(match ctx.ask(&goal, origin)? {
+    Ok(match ctx.ask_ahead(&goal, origin, false)? {
         Asked::Proved(proof) => Length::Proved(proof),
         // The error states the length as it was read, which is what the
         // steps of the contents made of the list. Where that reading is the
@@ -2446,7 +2446,7 @@ fn erased_element(ctx: &mut Ctx, place: &Place, number: TermId, origin: Origin) 
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let goal = applied(ctx, lt, vec![index.clone(), parts.1.clone()])?;
-    match ctx.ask(&goal, origin)? {
+    match ctx.ask_ahead(&goal, origin, false)? {
         Asked::Proved(_) => {}
         Asked::Waits(_) => {
             ctx.hole(&goal, origin)?;
@@ -2890,7 +2890,7 @@ fn filled_proof(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let goal = applied(ctx, filled, vec![cell.clone(), value.clone()])?;
-    match ctx.ask(&goal, origin)? {
+    match ctx.ask_ahead(&goal, origin, false)? {
         crate::holes::Asked::Proved(proof) => Ok(proof),
         crate::holes::Asked::Waits(_) => Ok(ctx.hole(&goal, origin)?.0),
         crate::holes::Asked::Refuted(error) => {
@@ -3223,7 +3223,7 @@ fn full_in_hand(ctx: &mut Ctx, goal: &Value, origin: Origin, wait: bool) -> Elab
     // that is found at the end does, is a hole decided at the end of the
     // definition.
     let owed = |ctx: &mut Ctx, goal: &Value| -> Elab<Option<TermId>> {
-        Ok(match ctx.ask_quietly(goal, origin)? {
+        Ok(match ctx.ask_ahead(goal, origin, true)? {
             Asked::Proved(proof) => Some(proof),
             Asked::Waits(_) if wait => Some(ctx.hole(goal, origin)?.0),
             Asked::Waits(_) | Asked::Refuted(_) => None,

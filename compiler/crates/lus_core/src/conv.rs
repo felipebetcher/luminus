@@ -1226,6 +1226,7 @@ impl Conversion<'_> {
                 decided_goal(self.cx, *right_id, right_spine, at.rec)?,
             ) =>
             {
+                DECIDED_BY_GOAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 match self.values(at, &left_goal, &right_goal)? {
                     Conv::Different { .. } => Ok(self.different(left, right)),
                     answer => Ok(answer),
@@ -1348,7 +1349,10 @@ impl Conversion<'_> {
             // Two decided holes that come here have something else than their
             // arguments waiting on them, and the goals were not read off them:
             // what waits on each is compared.
-            (Head::Decided(_), Head::Decided(_)) => Ok(Conv::Equal),
+            (Head::Decided(_), Head::Decided(_)) => {
+                DECIDED_BY_HEAD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Ok(Conv::Equal)
+            }
             (Head::Form(left_form), Head::Form(right_form)) => {
                 let (bare_left, bare_right) = (bare(left), bare(right));
                 self.forms(at, (&bare_left, &bare_right), left_form, right_form)
@@ -1925,6 +1929,18 @@ impl Places {
             None => Conv::Equal,
         }
     }
+}
+
+static DECIDED_BY_GOAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DECIDED_BY_HEAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many times conversion compared two decided holes by their goals,
+/// and by their heads alone.
+pub fn decided_compared() -> (u64, u64) {
+    (
+        DECIDED_BY_GOAL.load(std::sync::atomic::Ordering::Relaxed),
+        DECIDED_BY_HEAD.load(std::sync::atomic::Ordering::Relaxed),
+    )
 }
 
 /// The goal of a decided hole at what it is applied to: what the term

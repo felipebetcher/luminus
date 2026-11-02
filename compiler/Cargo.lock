@@ -305,6 +305,7 @@ dependencies = [
 name = "lus_elab"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "lus_backend",
  "lus_core",
  "lus_decide",

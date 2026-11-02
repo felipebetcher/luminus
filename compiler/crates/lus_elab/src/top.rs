@@ -278,12 +278,14 @@ pub fn elaborate_with(session: &Session, prepare: impl Fn(&mut Ctx)) -> Elaborat
 ///
 /// The driver of the command line.
 pub fn elaborate_each<'s>(session: &'s Session, left: &mut Left<'_, 's>) -> Elaboration<'s> {
-    elaborate_all(
+    let made = elaborate_all(
         session,
         Fuels::default(),
         |ctx| ctx.compact_definitions(),
         left,
-    )
+    );
+    crate::census::report();
+    made
 }
 
 /// Elaborates every module of a session, each statement starting from the
@@ -688,7 +690,9 @@ fn attempts(run: &mut Elaboration, attempt: &Attempt, fuelled: &mut Vec<SourceEx
     // short, and a statement that fails after one was built is elaborated
     // again in full, so the error it reports says all it can.
     let was = run.ctx.set_errors_in_full(false);
+    let speculates = run.ctx.speculates();
     let outcome = attempts_short(run, attempt, fuelled);
+    run.ctx.set_speculates(speculates);
     run.ctx.set_errors_in_full(was);
     outcome
 }
@@ -706,7 +710,27 @@ fn attempts_short(
         let short = run.ctx.errors_short();
         run.ctx.set_fuelled(fuelled);
         let first_term = run.ctx.cx().store().term_count();
+        let speculated = run.ctx.speculated();
+        let work = run.ctx.cx().work_left();
         let outcome = once(run, attempt);
+        // A goal taken to hold that the end refuted, or anything else that
+        // failed after one was taken, is decided again where it is asked:
+        // the error is then the one the first goal that fails gives.
+        if outcome.is_err() && run.ctx.speculated() > speculated {
+            crate::census::note("redo", |stat| stat.calls += 1);
+            if crate::census::on() {
+                eprintln!("redo: {}", item_name(run, attempt.item));
+                eprintln!("redo: {}", shown_error(run, outcome.as_ref().err()));
+            }
+            run.ctx.rewind(start);
+            run.closed.clear();
+            start = run.ctx.checkpoint();
+            run.ctx.set_speculates(false);
+            // The work a definition may do is counted across its passes:
+            // the pass that took goals to hold gives back what it spent.
+            run.ctx.cx().set_work(work);
+            continue;
+        }
         let wanted = match &outcome {
             Ok(()) => unproved(&mut run.ctx, attempt, fuelled),
             Err(ElabError::Plain(diagnostic))
@@ -742,6 +766,31 @@ fn attempts_short(
         run.closed.clear();
         start = run.ctx.checkpoint();
         fuelled.extend(wanted);
+    }
+}
+
+/// An error in a few words, for the counts of `LUS_ASKS`.
+fn shown_error(run: &Elaboration, error: Option<&ElabError>) -> String {
+    match error {
+        Some(ElabError::Plain(diagnostic)) => {
+            format!("plain {} {}", diagnostic.code, diagnostic.message)
+        }
+        Some(ElabError::Mismatch(_)) => "mismatch".to_string(),
+        Some(ElabError::Unsolved(_)) => "unsolved".to_string(),
+        Some(ElabError::Hole(at)) => {
+            let hole = run.ctx.found_holes().get(*at as usize);
+            format!(
+                "hole {:?}",
+                hole.and_then(|hole| hole.error.as_ref())
+                    .map(|error| (error.code, error.message.clone()))
+            )
+        }
+        Some(ElabError::CastFailed(_)) => "cast".to_string(),
+        Some(ElabError::Core(error)) => format!("core {error:?}"),
+        Some(ElabError::NotChecked(_)) => "not checked".to_string(),
+        Some(ElabError::Move(_)) => "move".to_string(),
+        Some(ElabError::Bind(_)) => "bind".to_string(),
+        None => String::new(),
     }
 }
 

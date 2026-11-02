@@ -2344,6 +2344,11 @@ fn decided_now(ctx: &mut Ctx, given: &crate::call::Given, origin: Origin, place:
     // An erased field still open, at a type that holds no unknown, is a
     // binder that no hypothesis in scope answered (`lang.md` 2.3).
     for ((binder, value), ty) in given.binders.iter().zip(&given.values).zip(&given.types) {
+        // A hole taken to hold where it was made answers the field: it is
+        // decided here, where the record needs it.
+        if ctx.speculates() {
+            ctx.decide_holes_in(value)?;
+        }
         let (term, ty_term) = (ctx.quote(value)?, ctx.quote(ty)?);
         if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_none() {
             continue;
@@ -2578,7 +2583,7 @@ fn split(
         found.shared.and_then(|at| args.get(at)),
     ) {
         let goal = applied(ctx, splits, vec![cell.clone()])?;
-        match ctx.ask(&goal, origin)? {
+        match ctx.ask_ahead(&goal, origin, false)? {
             crate::holes::Asked::Proved(proof) => {
                 entries.push(("splits", Entry::Term(proof, goal)));
             }
@@ -2692,7 +2697,7 @@ fn thaw(
     let mut entries = vec![("frozen", Entry::Term(fact, ty.clone()))];
     if let Some(splits) = builtins.global(Known::PreludeSplits) {
         let goal = applied(ctx, splits, vec![cell.clone()])?;
-        match ctx.ask(&goal, origin)? {
+        match ctx.ask_ahead(&goal, origin, false)? {
             crate::holes::Asked::Proved(proof) => {
                 entries.push(("splits", Entry::Term(proof, goal)));
             }
@@ -3904,7 +3909,7 @@ fn sized_cells(ctx: &mut Ctx, block: &Block, cells: &Value) -> Elab<Value> {
     }
     let nat = Value::TypeCon(nat, ThinRc::from(Vec::new()));
     let goal = Value::TypeCon(eq, ThinRc::from(vec![nat, long, block.count.clone()]));
-    let crate::holes::Asked::Proved(proof) = ctx.ask_quietly(&goal, Origin::CHECKER)? else {
+    let crate::holes::Asked::Proved(proof) = ctx.ask_ahead(&goal, Origin::CHECKER, true)? else {
         return Ok(cells.clone());
     };
     let proof = ctx.eval(proof)?;
@@ -5949,7 +5954,8 @@ fn as_bytes(
                 let floor = ctx.request_floor();
                 let mut entries = vec![("access", Entry::Term(held_term, held_ty))];
                 if let Some(goal) = &filled {
-                    let crate::holes::Asked::Proved(proof) = ctx.ask(goal, origin)? else {
+                    let crate::holes::Asked::Proved(proof) = ctx.ask_ahead(goal, origin, false)?
+                    else {
                         return Err(made.error());
                     };
                     entries.push(("filled", Entry::Term(proof, goal.clone())));
@@ -6329,7 +6335,7 @@ fn owed_valid(ctx: &mut Ctx, cell: &Value, content: &Value, origin: Origin) -> E
             return Ok(Some(Entry::Term(term, ty)));
         }
     }
-    match ctx.ask(&goal, origin)? {
+    match ctx.ask_ahead(&goal, origin, false)? {
         crate::holes::Asked::Proved(proof) => Ok(Some(Entry::Term(proof, goal))),
         crate::holes::Asked::Waits(_) => Ok(None),
         crate::holes::Asked::Refuted(error) => {

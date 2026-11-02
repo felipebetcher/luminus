@@ -676,6 +676,17 @@ impl HoleSolver for Decide<'_> {
         levels: &mut LevelGraph,
         meta: MetaId,
     ) -> Result<bool, CoreError> {
+        crate::census::decision(|| self.solve_counted(cx, levels, meta))
+    }
+}
+
+impl Decide<'_> {
+    fn solve_counted(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        meta: MetaId,
+    ) -> Result<bool, CoreError> {
         if cx.metas().ty(meta).is_none() {
             return Ok(false);
         }
@@ -827,6 +838,16 @@ impl Decide<'_> {
     /// twice for a goal the goal alone does not prove: once with the goal alone and
     /// once with its scope.
     pub fn ask(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        closed: TermId,
+        site: &HoleSite,
+    ) -> Result<Answer, CoreError> {
+        crate::census::decision(|| self.ask_counted(cx, levels, closed, site))
+    }
+
+    fn ask_counted(
         &mut self,
         cx: &mut Cx,
         levels: &mut LevelGraph,

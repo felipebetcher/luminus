@@ -1077,6 +1077,12 @@ pub struct Ctx<'s> {
     /// True when the goal of every hole the checker decides is asked where
     /// the hole is made too. Only a test sets it.
     asks_holes_in_place: bool,
+    /// True when a goal that holds no unknown is taken to hold where it is
+    /// asked, and made a hole that the end of the definition decides. A
+    /// definition that then fails is elaborated again with it off.
+    speculates: bool,
+    /// How many goals were taken to hold so far.
+    speculated: u64,
     /// What each of those goals answered there.
     asked_in_place: Vec<(Origin, Asked)>,
     /// Whether each definition, once done, has the store cut back to where
@@ -1391,6 +1397,8 @@ impl<'s> Ctx<'s> {
             found_holes: Vec::new(),
             holes_decided: false,
             asks_holes_in_place: false,
+            speculates: std::env::var_os("LUS_SPECULATE").is_some_and(|value| value == "1"),
+            speculated: 0,
             asked_in_place: Vec::new(),
             compacts: false,
             decided_in_place: Vec::new(),
@@ -4086,6 +4094,13 @@ impl<'s> Ctx<'s> {
     ///
     /// [`Ctx::hole_asked_by`], [`Ctx::hole_for_left_out`].
     fn decide_in_place(&mut self, value: &Value, ty: &Value, origin: Origin) -> Elab<()> {
+        crate::census::within(
+            || "in_place".to_string(),
+            || self.decide_in_place_counted(value, ty, origin),
+        )
+    }
+
+    fn decide_in_place_counted(&mut self, value: &Value, ty: &Value, origin: Origin) -> Elab<()> {
         if self.asks_holes_in_place {
             let asked = self.ask(ty, origin)?;
             self.asked_in_place.push((origin, asked));
@@ -4095,6 +4110,15 @@ impl<'s> Ctx<'s> {
         };
         let depth = self.depth;
         if !lus_core::quote::unsolved_metas(&mut self.cx, depth, ty)?.is_empty() {
+            return Ok(());
+        }
+        // Taken to hold: the end of the definition decides it under the
+        // hypotheses its site read here, and a reader that needs its proof
+        // before (the token search, the indices of a `match`, a record
+        // asked whole, a goal whose hypothesis holds it) decides it there.
+        if self.speculates && std::env::var_os("LUS_SPEC_NO_PLACE").is_none() {
+            self.speculated = self.speculated.saturating_add(1);
+            crate::census::note("ahead in_place", |stat| stat.calls += 1);
             return Ok(());
         }
         // A list the goal gives for an array carries the proof of its
@@ -4109,7 +4133,17 @@ impl<'s> Ctx<'s> {
                 Err(other) => return Err(other),
             }
         }
-        match self.decide_hole_here(meta) {
+        let decided = self.decide_hole_here(meta);
+        crate::census::note("in_place", |stat| {
+            stat.calls += 1;
+            match &decided {
+                Ok(true) => stat.proved += 1,
+                Ok(false) => stat.waits += 1,
+                Err(ElabError::Hole(_)) => stat.refuted += 1,
+                Err(_) => stat.failed += 1,
+            }
+        });
+        match decided {
             Ok(true) => {
                 self.decided_in_place.push(origin);
                 // Its site is read again only for a hole still open, or one
@@ -4421,8 +4455,42 @@ impl<'s> Ctx<'s> {
     /// `crate::memory::has_the_length`, `crate::memory::erased_element`,
     /// `crate::moves::decided_now`, `crate::moves::split`,
     /// `crate::moves::thaw`.
+    #[track_caller]
     pub fn ask(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
-        self.ask_as(goal, origin, false)
+        let at = std::panic::Location::caller();
+        self.ask_counted(at, goal, origin, false)
+    }
+
+    fn ask_counted(
+        &mut self,
+        at: &'static std::panic::Location<'static>,
+        goal: &Value,
+        origin: Origin,
+        quiet: bool,
+    ) -> Elab<Asked> {
+        if !crate::census::on() {
+            return self.ask_as(goal, origin, quiet);
+        }
+        let place = format!(
+            "{} {}:{}",
+            if quiet { "quiet" } else { "ask" },
+            at.file().rsplit('/').next().unwrap_or(""),
+            at.line()
+        );
+        let kept = self.counts.asks_remembered;
+        let asked = crate::census::within(|| place.clone(), || self.ask_as(goal, origin, quiet));
+        let was_kept = self.counts.asks_remembered != kept;
+        crate::census::note(&place, |stat| {
+            stat.calls += 1;
+            stat.kept += u64::from(was_kept);
+            match &asked {
+                Ok(Asked::Proved(_)) => stat.proved += 1,
+                Ok(Asked::Refuted(_)) => stat.refuted += 1,
+                Ok(Asked::Waits(_)) => stat.waits += 1,
+                Err(_) => stat.failed += 1,
+            }
+        });
+        asked
     }
 
     /// [`Ctx::ask`], for a caller that only reads whether the goal holds: a
@@ -4441,12 +4509,10 @@ impl<'s> Ctx<'s> {
     /// `crate::facts::sized`, `crate::facts::decided`,
     /// `crate::memory::full_in_hand`, `crate::moves::proved`,
     /// `crate::moves::same_cell`.
+    #[track_caller]
     pub fn ask_quietly(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
-        self.ask_quietly_written(goal, origin)
-    }
-
-    fn ask_quietly_written(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
-        self.ask_as(goal, origin, true)
+        let at = std::panic::Location::caller();
+        self.ask_counted(at, goal, origin, true)
     }
 
     /// [`Ctx::ask`], quiet or not. A quiet answer is remembered apart, so a
@@ -4552,8 +4618,17 @@ impl<'s> Ctx<'s> {
     /// # Called by
     ///
     /// [`Ctx::ask_as`], [`Ctx::decide_holes_in`], [`Ctx::decide_in_place`].
+    #[track_caller]
     pub(crate) fn decide_hole_here(&mut self, meta: MetaId) -> Elab<bool> {
-        self.decide_hole_within(meta, 0)
+        let at = std::panic::Location::caller();
+        let place = || {
+            format!(
+                "here {}:{}",
+                at.file().rsplit('/').next().unwrap_or(""),
+                at.line()
+            )
+        };
+        crate::census::within(place, || self.decide_hole_within(meta, 0))
     }
 
     /// Decides here each hole of the program that `value` holds, the `_` of
@@ -4569,8 +4644,17 @@ impl<'s> Ctx<'s> {
     /// # Called by
     ///
     /// `crate::cases::scrutinee_term`, `crate::tokens::same_argument`.
+    #[track_caller]
     pub fn decide_holes_in(&mut self, value: &Value) -> Elab<bool> {
-        self.decide_holes_in_written(value)
+        let at = std::panic::Location::caller();
+        let place = || {
+            format!(
+                "holes_in {}:{}",
+                at.file().rsplit('/').next().unwrap_or(""),
+                at.line()
+            )
+        };
+        crate::census::within(place, || self.decide_holes_in_written(value))
     }
 
     fn decide_holes_in_written(&mut self, value: &Value) -> Elab<bool> {
@@ -4694,13 +4778,33 @@ impl<'s> Ctx<'s> {
         // goal that this does not prove (`lang.md` 3.1).
         let mut site = self.site_here(&abstraction, origin, false, Some(goal));
         site.defs_at = crate::hypotheses::refinements(self, &site);
+        let start = std::time::Instant::now();
         let (alone, binders) = self.ask_at(closed, &site, quiet, Stages::Alone, None)?;
+        let proved = matches!(alone, crate::holes::Answer::Proved(_));
+        let spent = start.elapsed();
+        crate::census::note("stage alone", |stat| {
+            stat.calls += 1;
+            stat.proved += u64::from(proved);
+            stat.time += spent;
+        });
         let answered = match alone {
             crate::holes::Answer::Proved(proof) => Ok(crate::holes::Answer::Proved(proof)),
             _ => {
+                let start = std::time::Instant::now();
                 self.read_site(&mut site, Some(goal));
-                self.ask_at(closed, &site, quiet, Stages::Scope, binders)
-                    .map(|(answer, _)| answer)
+                let read = start.elapsed();
+                let made = self
+                    .ask_at(closed, &site, quiet, Stages::Scope, binders)
+                    .map(|(answer, _)| answer);
+                let spent = start.elapsed();
+                let proved = matches!(made, Ok(crate::holes::Answer::Proved(_)));
+                crate::census::note("stage scope", |stat| {
+                    stat.calls += 1;
+                    stat.proved += u64::from(proved);
+                    stat.time += spent;
+                });
+                crate::census::note("stage scope read", |stat| stat.time += read);
+                made
             }
         };
         let proof = match answered? {
@@ -4796,6 +4900,50 @@ impl<'s> Ctx<'s> {
     /// Constant.
     pub fn ask_holes_in_place(&mut self) {
         self.asks_holes_in_place = true;
+    }
+
+    /// Takes every goal that holds no unknown to hold where it is asked,
+    /// or stops, and says whether it did before. Each such goal is a hole
+    /// the end of the definition decides; a definition that fails is
+    /// elaborated again with this off, so its error is the one deciding
+    /// each goal where it is asked gives.
+    pub fn set_speculates(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.speculates, on)
+    }
+
+    /// Whether goals are taken to hold where they are asked.
+    pub fn speculates(&self) -> bool {
+        self.speculates
+    }
+
+    /// How many goals were taken to hold so far.
+    pub fn speculated(&self) -> u64 {
+        self.speculated
+    }
+
+    /// [`Ctx::ask`] at a place where a goal that holds only lets the
+    /// elaboration go on and one that does not is an error of the
+    /// definition. While [`Ctx::set_speculates`] is on, a goal with no
+    /// unknown is taken to hold and its proof is a hole of that goal,
+    /// decided at the end of the definition.
+    #[track_caller]
+    pub fn ask_ahead(&mut self, goal: &Value, origin: Origin, quiet: bool) -> Elab<Asked> {
+        let at = std::panic::Location::caller();
+        if self.speculates && std::env::var_os("LUS_SPEC_ASKS").is_some() {
+            let depth = self.depth;
+            if lus_core::quote::unsolved_metas(&mut self.cx, depth, goal)?.is_empty() {
+                self.speculated = self.speculated.saturating_add(1);
+                let place = format!(
+                    "ahead {}:{}",
+                    at.file().rsplit('/').next().unwrap_or(""),
+                    at.line()
+                );
+                crate::census::note(&place, |stat| stat.calls += 1);
+                let (term, _) = self.hole(goal, origin)?;
+                return Ok(Asked::Proved(term));
+            }
+        }
+        self.ask_counted(at, goal, origin, quiet)
     }
 
     /// Lowers the work the search of one goal of `lang.md` 3.1 may do before
@@ -5482,6 +5630,13 @@ impl<'s> Ctx<'s> {
     ///
     /// `crate::measure_search::choose`.
     pub fn attempt_sites(&mut self, sites: &[usize]) -> Elab<Option<FoundHole>> {
+        crate::census::within(
+            || "attempt".to_string(),
+            || self.attempt_sites_counted(sites),
+        )
+    }
+
+    fn attempt_sites_counted(&mut self, sites: &[usize]) -> Elab<Option<FoundHole>> {
         let base = self.meta_base;
         let Ctx {
             cx,
@@ -5567,6 +5722,39 @@ impl<'s> Ctx<'s> {
     /// Decides every hole of the definition and reports the first error that
     /// is left.
     fn decide_holes(&mut self) -> Elab<()> {
+        crate::census::within(
+            || "end".to_string(),
+            || crate::census::batch(|| self.decide_holes_counted()),
+        )
+    }
+
+    fn decide_holes_counted(&mut self) -> Elab<()> {
+        if self.speculates && std::env::var_os("LUS_FORK_PROBE").is_some() {
+            let open = (self.meta_base..self.cx.metas().count())
+                .filter(|index| {
+                    let meta = MetaId::new(*index);
+                    !self.cx.metas().is_solved(meta)
+                        && self.cx.metas().mode(meta) == Some(MetaMode::Erased)
+                })
+                .count();
+            if open >= 8 {
+                crate::fork::reap();
+                let start = std::time::Instant::now();
+                let made = crate::fork::spawn(|| {
+                    let _ = self.decide_holes_inner();
+                    Vec::new()
+                });
+                let spent = start.elapsed();
+                crate::census::note("forks", |stat| {
+                    stat.calls += u64::from(made.is_some());
+                    stat.time += spent;
+                });
+            }
+        }
+        self.decide_holes_inner()
+    }
+
+    fn decide_holes_inner(&mut self) -> Elab<()> {
         self.holes_decided = true;
         let base = self.meta_base;
         let first_hole = self.found_holes.len();

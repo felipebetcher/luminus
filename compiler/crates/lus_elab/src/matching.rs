@@ -1440,6 +1440,11 @@ fn probe(
         Probed::No(left, right) => Ok(Fit::No(left, right)),
         // What the checker cannot decide is the unknown, not the constructor.
         Probed::Open(left, right, Some(meta)) => {
+            // A hole taken to hold where it was made is decided here, where
+            // the indices need its proof.
+            if ctx.speculates() && ctx.decide_hole_here(meta)? {
+                return probe(ctx, ctor, params, indices, origin);
+            }
             Err(cannot_infer_index(ctx, meta, left, right, origin))
         }
         // An equation no rule settles leaves the constructor in: its branch
@@ -2511,7 +2516,7 @@ fn stated_in_branch(
     let to = Value::Ctor(init, ThinRc::from(vec![cell.clone(), applied.clone()]));
     let held = Value::TypeCon(content_ty, ThinRc::from(vec![cell.clone()]));
     let goal = Value::TypeCon(eq, ThinRc::from(vec![held, content.clone(), to.clone()]));
-    let crate::holes::Asked::Proved(proof) = ctx.ask_quietly(&goal, origin)? else {
+    let crate::holes::Asked::Proved(proof) = ctx.ask_ahead(&goal, origin, true)? else {
         return body(ctx);
     };
     let Some((cast, cast_ty)) =

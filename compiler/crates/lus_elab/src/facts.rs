@@ -1089,7 +1089,7 @@ fn declined(ctx: &mut Ctx, function: GlobalId, of: &[Value]) -> Elab<bool> {
 
 /// The proof of a goal that the scope decides, as an entry of a call.
 fn decided(ctx: &mut Ctx, goal: Value, origin: Origin) -> Elab<Option<(TermId, Value)>> {
-    Ok(match ctx.ask_quietly(&goal, origin)? {
+    Ok(match ctx.ask_ahead(&goal, origin, true)? {
         Asked::Proved(proof) => Some((proof, goal)),
         Asked::Refuted(_) | Asked::Waits(_) => None,
     })
