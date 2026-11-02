@@ -4980,7 +4980,7 @@ fn is_local_constant<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> bool {
 fn local_constant_value<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, (TermId, TermId)> {
     if let Expr::Name(name) = ctx.expr(expr)
         && let Some(local) = ctx.lookup_local(name.sym).and_then(|at| ctx.local(at))
-        && let Some(written) = local.constant
+        && let Some(&written) = local.constant
     {
         let ty = local.ty;
         let depth = ctx.depth();
