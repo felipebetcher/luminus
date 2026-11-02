@@ -2058,7 +2058,8 @@ pub(crate) fn number_of<'r>(
 
 /// The type, the count and the copy of a call `replicate(T, n, item)` with
 /// `n` a closed number, read as it is written: the call is not unfolded, so
-/// a long repeat is never its cells (`lang.md` 2.11).
+/// a long repeat is never its cells (`lang.md` 2.11). [`cells_of`] reads a
+/// repeat the same way, off the value it forced for a write.
 ///
 /// # Cost
 ///
@@ -2068,7 +2069,8 @@ pub(crate) fn number_of<'r>(
 ///
 /// # Called by
 ///
-/// [`cells_of`], [`builtin_call`], [`crate::index_unify::occurs`].
+/// [`builtin_call`], [`crate::index_unify::occurs`],
+/// `crate::conv::Conversion::values`, `lus_decide::proof::closed_value`.
 pub fn repeat_of<'r>(
     cx: &Cx<'r>,
     value: &Value<'r>,
@@ -2131,36 +2133,32 @@ impl<'r> Cells<'r> {
 /// # Cost
 ///
 /// Walks the chain of `update` calls from the outermost write down to the
-/// repeat: one [`repeat_of`] and one [`force_at_with`] per write, one
-/// [`number_of`] per index, and one unit of the work budget per write. Linear
-/// in the number of writes over the repeat. It never builds a cell.
+/// repeat: one [`force_at_with`] per step, which reads both a write and the
+/// repeat, as [`repeat_of`] reads it, off the one forced value; one
+/// [`number_of`] per index and for the count, and one unit of the work
+/// budget per write. Linear in the number of writes over the repeat. It
+/// never builds a cell.
 ///
 /// # Called by
 ///
 /// [`builtin_call`], `lus_elab::memory::runs_apart`,
-/// `crate::check::atomic::Follow::admitted`.
+/// `crate::check::atomic::Follow::admitted`, `lus_decide::proof::computed`.
 pub fn cells_of<'r>(
     cx: &Cx<'r>,
     value: &Value<'r>,
     depth: u32,
 ) -> Result<Option<Cells<'r>>, CoreError> {
-    let Some(update) = cx.signature.builtins().global(Known::PreludeUpdate) else {
-        return Ok(repeat_of(cx, value, depth)?.map(|(_, count, item)| Cells {
-            count,
-            item,
-            writes: Vec::new(),
-        }));
-    };
+    let builtins = cx.signature.builtins();
+    let (replicate, update) = (
+        builtins.global(Known::PreludeReplicate),
+        builtins.global(Known::PreludeUpdate),
+    );
+    if replicate.is_none() && update.is_none() {
+        return Ok(None);
+    }
     let mut writes = Vec::new();
     let mut current = *value;
     loop {
-        if let Some((_, count, item)) = repeat_of(cx, &current, depth)? {
-            return Ok(Some(Cells {
-                count,
-                item,
-                writes,
-            }));
-        }
         let Value::Unfold(UnfoldHead::Global(id), spine, _) =
             force_at_with(cx, current, depth, Unfolding::No)?
         else {
@@ -2169,7 +2167,17 @@ pub fn cells_of<'r>(
         let [Elim::App(args)] = spine.as_slice() else {
             return Ok(None);
         };
-        let (true, [_, under, index, content]) = (id == update, args.as_ref()) else {
+        if Some(id) == replicate {
+            let [_, count, item] = args.as_ref() else {
+                return Ok(None);
+            };
+            return Ok(number_of(cx, *count, depth)?.map(|count| Cells {
+                count,
+                item: *item,
+                writes,
+            }));
+        }
+        let (true, [_, under, index, content]) = (Some(id) == update, args.as_ref()) else {
             return Ok(None);
         };
         let Some(index) = number_of(cx, *index, depth)? else {

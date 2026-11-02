@@ -1749,6 +1749,92 @@ fn a_repeat_literal_is_replicate() {
     ));
 }
 
+/// `replicate` and `update` with bodies, as the prelude has them: a call of
+/// either is glued, and the checker reads it as written. What the bodies
+/// compute is never read.
+fn writes_over_a_repeat(m: &mut Memory) -> (GlobalId, GlobalId) {
+    let sort = m.b.sort();
+    let t = m.b.implicit(Mark::Erased, "T", sort);
+    let count = m.b.binder(Mark::Many, "count", m.nat_ty);
+    let item_ty = m.b.var(1);
+    let item = m.b.binder(Mark::Many, "item", item_ty);
+    let list_head = m.b.type_con(m.list);
+    let elem = m.b.var(2);
+    let result = m.b.app(list_head, &[elem]);
+    let ty = m.b.pi(&[t, count, item], result);
+    let nil = m.b.ctor(m.nil);
+    let body = m.b.lam(&[t, count, item], nil);
+    let replicate = m.b.define("replicate_glued", ty, body);
+    let sort = m.b.sort();
+    let t = m.b.implicit(Mark::Erased, "T", sort);
+    let list_head = m.b.type_con(m.list);
+    let elem = m.b.var(0);
+    let items_ty = m.b.app(list_head, &[elem]);
+    let items = m.b.binder(Mark::Many, "items", items_ty);
+    let index = m.b.binder(Mark::Many, "index", m.nat_ty);
+    let item_ty = m.b.var(2);
+    let item = m.b.binder(Mark::Many, "item", item_ty);
+    let list_head = m.b.type_con(m.list);
+    let elem = m.b.var(3);
+    let result = m.b.app(list_head, &[elem]);
+    let ty = m.b.pi(&[t, items, index, item], result);
+    let given = m.b.var(2);
+    let body = m.b.lam(&[t, items, index, item], given);
+    let update = m.b.define("update_glued", ty, body);
+    let builtins = m.b.signature.builtins_mut();
+    builtins.set(Known::PreludeReplicate, Found::Global(replicate));
+    builtins.set(Known::PreludeUpdate, Found::Global(update));
+    (replicate, update)
+}
+
+#[test]
+fn the_cells_of_writes_over_a_repeat_are_read_as_written() {
+    let region = Region::new();
+    let mut m = Memory::new();
+    let (replicate, update) = writes_over_a_repeat(&mut m);
+    let call = |m: &mut Memory, global: GlobalId, args: &[TermId]| {
+        let head = m.b.global(global);
+        m.b.app(head, args)
+    };
+    let u64_ty = m.u64_ty;
+    let nine = m.b.u64_lit(9);
+    let four = m.b.nat_lit(4);
+    let repeat = call(&mut m, replicate, &[u64_ty, four, nine]);
+    let (one, five) = (m.b.nat_lit(1), m.b.u64_lit(5));
+    let first = call(&mut m, update, &[u64_ty, repeat, one, five]);
+    let (three, six) = (m.b.nat_lit(3), m.b.u64_lit(6));
+    let second = call(&mut m, update, &[u64_ty, first, three, six]);
+    // A write at an index that is a variable is no cell anyone can read.
+    let open = m.b.var(0);
+    let at_open = call(&mut m, update, &[u64_ty, repeat, open, six]);
+    let cx = memory_cx(&region, &mut m);
+    let value = ok(eval(&cx, &Env::empty(), second));
+    let Some(cells) = ok(lus_core::eval::cells_of(&cx, &value, 0)) else {
+        panic!("two writes over a repeat of a closed count have cells");
+    };
+    assert_eq!(cells.count, big(4));
+    assert!(matches!(cells.item, Value::Integer(IntegerType::U64, 9)));
+    let writes: Vec<_> = cells
+        .writes
+        .iter()
+        .map(|(at, content)| (at.clone(), literal_bits(content)))
+        .collect();
+    assert_eq!(writes, vec![(big(3), Some(6)), (big(1), Some(5))]);
+    let value = ok(eval(&cx, &Env::empty(), repeat));
+    let cells = ok(lus_core::eval::cells_of(&cx, &value, 0));
+    assert!(cells.is_some_and(|cells| cells.writes.is_empty() && cells.count == big(4)));
+    let value = ok(eval(&cx, &context(&region, 1), at_open));
+    assert!(ok(lus_core::eval::cells_of(&cx, &value, 0)).is_none());
+}
+
+/// The bits of an integer literal, or `None` for any other value.
+fn literal_bits(value: &Value) -> Option<u64> {
+    match value {
+        Value::Integer(_, bits) => Some(*bits),
+        _ => None,
+    }
+}
+
 #[test]
 fn a_const_is_its_value_form() {
     let region = Region::new();
