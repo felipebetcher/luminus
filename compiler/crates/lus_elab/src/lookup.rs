@@ -66,8 +66,24 @@ impl Session {
     /// no name, and a module that reaches one is itself not checked, so
     /// nothing asks.
     pub fn lookup(&self, module: ModuleId, at: u32, name: Symbol) -> Option<Head> {
-        self.in_file(module, at, name)
-            .or_else(|| self.silent(module, name))
+        let found = self
+            .in_file(module, at, name)
+            .or_else(|| self.silent(module, name));
+        self.note_name(module, name, found);
+        found
+    }
+
+    /// Notes that `name` was looked up from or in `module` and reached
+    /// `found`, when the run notes what each item reads.
+    fn note_name(&self, module: ModuleId, name: Symbol, found: Option<Head>) {
+        lus_core::read_set::note(|| lus_core::read_set::Read::Name {
+            module: module.index(),
+            name: self.interner.get(name).to_string(),
+            answer: found.map(|head| match head {
+                Head::Item(item) => (item.module.index(), item.index),
+                Head::Module(target) => (target.index(), u32::MAX),
+            }),
+        });
     }
 
     /// The name of the file that is in scope at the top-level statement `at`:
@@ -93,6 +109,13 @@ impl Session {
     /// `Ok` has no name, so it answers `NotChecked` and never that the name
     /// is unknown.
     pub fn member(&self, target: ModuleId, name: Symbol) -> Result<Head, MemberError> {
+        let found = self.member_of(target, name);
+        self.note_name(target, name, found.as_ref().ok().copied());
+        found
+    }
+
+    /// What [`Session::member`] answers, with nothing noted.
+    fn member_of(&self, target: ModuleId, name: Symbol) -> Result<Head, MemberError> {
         if self.module(target).map(|found| &found.state) != Some(&ModuleState::Ok) {
             return Err(MemberError::NotChecked);
         }

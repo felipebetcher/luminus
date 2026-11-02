@@ -25,6 +25,7 @@ pub mod objective;
 pub mod part;
 pub mod print;
 pub mod quote;
+pub mod read_set;
 pub mod region;
 pub mod signature;
 pub mod simd;

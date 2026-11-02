@@ -667,6 +667,7 @@ impl Signature {
     /// `crate::conv::Conversion::higher`, where two glued calls are compared: it asks the height of
     /// each of the two heads.
     pub fn height(&self, store: &TermStore, id: GlobalId) -> u32 {
+        crate::read_set::note(|| crate::read_set::Read::Body(id));
         let mut asking = Vec::new();
         self.height_asking(store, id, &mut asking).0
     }
@@ -730,7 +731,17 @@ impl Signature {
     }
 
     /// What is known about a global, or `None` when there is no such global.
+    ///
+    /// # Cost
+    ///
+    /// One lookup, and a note of the read with the place that asked when the
+    /// reads of a statement are noted.
+    #[track_caller]
     pub fn global(&self, id: GlobalId) -> Option<&GlobalDecl> {
+        if crate::read_set::on() {
+            let at = std::panic::Location::caller();
+            crate::read_set::note(|| crate::read_set::Read::DeclAt(id, at.file(), at.line()));
+        }
         self.globals.get(id.index() as usize)
     }
 
@@ -877,6 +888,7 @@ impl Signature {
 
     /// True when the global is a definition written `0 T`, a ghost constant.
     pub fn is_ghost(&self, id: GlobalId) -> bool {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.ghosts.contains(&id)
     }
 
@@ -900,6 +912,7 @@ impl Signature {
 
     /// The module the global is defined in, when the run said one.
     pub fn module(&self, id: GlobalId) -> Option<u32> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.modules.get(&id).copied()
     }
 
@@ -925,6 +938,7 @@ impl Signature {
 
     /// True when the global is a function whose result is `const U`.
     pub fn runs_in_checker(&self, id: GlobalId) -> bool {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.checker_runs.contains(&id)
     }
 
@@ -965,12 +979,14 @@ impl Signature {
     /// The C symbol a declaration names after `=`, or `None` when it names
     /// none and its symbol is its name.
     pub fn c_symbol(&self, id: GlobalId) -> Option<Name> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.c_symbols.get(&id).copied()
     }
 
     /// How many binders of a declared C function stand before its `...`, or
     /// `None` when it was written with none.
     pub fn variadic(&self, id: GlobalId) -> Option<u32> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.variadic.get(&id).copied()
     }
 
@@ -998,16 +1014,19 @@ impl Signature {
     /// What the cell of static memory `id` was made with. `None` when the
     /// global is no such cell.
     pub fn static_cell(&self, id: GlobalId) -> Option<&StaticCell> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.statics.get(&id)
     }
 
     /// The cell of static memory that the global `id` is the access to.
     pub fn static_of_access(&self, id: GlobalId) -> Option<GlobalId> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.static_accesses.get(&id).copied()
     }
 
     /// Every cell of static memory, in the order they were declared.
     pub fn statics(&self) -> impl Iterator<Item = (GlobalId, &StaticCell)> {
+        crate::read_set::note(|| crate::read_set::Read::Table("statics"));
         self.statics.iter().map(|(id, cell)| (*id, cell))
     }
 
@@ -1035,17 +1054,20 @@ impl Signature {
 
     /// The `Device` of the declared value `value`. `None` when it has none.
     pub fn device_of(&self, value: GlobalId) -> Option<GlobalId> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(value));
         self.devices.get(&value).copied()
     }
 
     /// The declared value that the global `device` is the `Device` of.
     pub fn value_of_device(&self, device: GlobalId) -> Option<GlobalId> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(device));
         self.device_values.get(&device).copied()
     }
 
     /// Every declared value that has a `Device`, with it, in the order the
     /// values were declared.
     pub fn devices(&self) -> impl Iterator<Item = (GlobalId, GlobalId)> {
+        crate::read_set::note(|| crate::read_set::Read::Table("devices"));
         self.devices.iter().map(|(value, device)| (*value, *device))
     }
 
@@ -1111,6 +1133,7 @@ impl Signature {
     ///
     /// Constant time: one index.
     pub fn compile(&self, id: GlobalId) -> Compile {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.compiles
             .get(id.index() as usize)
             .copied()
@@ -1126,6 +1149,7 @@ impl Signature {
     /// Whether a declared type is objective, when the library says it by
     /// name.
     pub fn objective_by_name(&self, id: GlobalId) -> Option<bool> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.objective.get(&id).copied()
     }
 
@@ -1135,6 +1159,7 @@ impl Signature {
     ///
     /// Constant time: one index.
     pub fn is_action(&self, id: GlobalId) -> bool {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.actions
             .get(id.index() as usize)
             .copied()
@@ -1149,6 +1174,7 @@ impl Signature {
     /// Scans the whole table of actions: linear in the number of globals, on every
     /// call.
     pub fn has_actions(&self) -> bool {
+        crate::read_set::note(|| crate::read_set::Read::Table("actions"));
         self.actions.contains(&true)
     }
 
@@ -1164,6 +1190,7 @@ impl Signature {
     ///
     /// `crate::eval::code_given_by`.
     pub fn code_binders(&self, id: GlobalId) -> Option<&[bool]> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         Some(
             self.code_binders
                 .get(id.index() as usize)?
@@ -1192,6 +1219,7 @@ impl Signature {
     ///
     /// [`crate::check::action::erased_part`].
     pub fn erased_binders(&self, id: GlobalId) -> Option<&[bool]> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         Some(
             self.erased_binders
                 .get(id.index() as usize)?
@@ -1236,6 +1264,7 @@ impl Signature {
 
     /// What is known about a type former.
     pub fn type_con(&self, id: TypeConId) -> Option<&TypeConDecl> {
+        crate::read_set::note(|| crate::read_set::Read::TypeCon(id));
         self.type_cons.get(id.index() as usize)
     }
 
@@ -1339,6 +1368,7 @@ impl Signature {
 
     /// What is known about a constructor.
     pub fn ctor(&self, id: CtorId) -> Option<&CtorDecl> {
+        crate::read_set::note(|| crate::read_set::Read::Ctor(id));
         self.ctors.get(id.index() as usize)
     }
 
@@ -1401,6 +1431,7 @@ impl Signature {
     /// The class formula of a type former, when one was computed since the
     /// last change to the formers.
     pub fn class_formula(&self, id: TypeConId) -> Option<&ClassFormula> {
+        crate::read_set::note(|| crate::read_set::Read::TypeCon(id));
         self.formulas.get(id.index() as usize)?.get()
     }
 
@@ -1416,6 +1447,7 @@ impl Signature {
     /// The class formula of a type former as a value held `tracked` reads
     /// it, when one was computed since the last change to the formers.
     pub fn held_formula(&self, id: TypeConId) -> Option<&ClassFormula> {
+        crate::read_set::note(|| crate::read_set::Read::TypeCon(id));
         self.held_formulas.get(id.index() as usize)?.get()
     }
 
@@ -1430,6 +1462,7 @@ impl Signature {
     /// The class formula of a type former with only what is known counted,
     /// when one was computed since the last change to the formers.
     pub fn known_formula(&self, id: TypeConId) -> Option<&ClassFormula> {
+        crate::read_set::note(|| crate::read_set::Read::TypeCon(id));
         self.known_formulas.get(id.index() as usize)?.get()
     }
 
@@ -1479,6 +1512,7 @@ impl Signature {
 
     /// The names the checker treats specially.
     pub fn builtins(&self) -> &Builtins {
+        crate::read_set::note(|| crate::read_set::Read::Table("builtins"));
         &self.builtins
     }
 

@@ -1421,6 +1421,7 @@ impl<'r> Lazy<'r> {
             // fills the cell and `new` gives the work.
             Work::Ready => Err(CoreError::Malformed),
             Work::Global(id, body) => {
+                crate::read_set::body(*id);
                 let value = eval::eval_at(cx, &Env::empty(), *body, depth)?;
                 crate::named::named_constant(cx, *id, value, depth)
             }
@@ -1471,6 +1472,9 @@ impl<'r> Lazy<'r> {
     ///
     /// [`Lazy::get`], [`crate::eval::force_at`].
     pub fn peek(&self, cx: &Cx<'r>) -> Option<Value<'r>> {
+        if let Work::Global(id, _) = &self.glued.work {
+            crate::read_set::body(*id);
+        }
         let cell = &self.glued.cell;
         let cache = cell.get()?;
         match cache.rests_on {
