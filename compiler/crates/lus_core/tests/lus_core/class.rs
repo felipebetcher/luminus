@@ -12,7 +12,7 @@ use lus_core::ids::{Class, FixId, GlobalId, LevelId, Lvl, Mark, Origin, TermId, 
 use lus_core::library::{Found, Known};
 use lus_core::meta::MetaMode;
 use lus_core::signature::GlobalKind;
-use lus_core::term::{PiClass, SortClass, Unfold, Written};
+use lus_core::term::{PiClass, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Builder, Tokens};
 use lus_core::value::{Env, Head, Spine, Value};
 
@@ -243,7 +243,190 @@ fn a_function_type_whose_result_is_a_variable_of_a_classed_sort_is_a_function() 
     }
 }
 
+/// The class of the written type `ty` read where the variable of index `0`
+/// stands for the closed term `stands`.
+fn class_where(cx: &Cx, stands: TermId, ty: TermId) -> Class4 {
+    let value = ok(eval(cx, &Env::empty(), stands));
+    let read = ok(eval(cx, &Env::empty().push(value), ty));
+    ok(class_of(cx, Locals::closed(), &read))
+}
+
+#[test]
+fn a_function_type_read_again_has_the_class_of_what_its_variable_stands_for() {
+    // `function (x: u64) -> T` and `function (1 n: u64) -> T`, with `T` a
+    // variable of the environment, each read at several values of `T` in
+    // turn, and again: the class of a type is read after substitution
+    // (rule 2 of `lang.md` 1.3), so the second reading of one written type
+    // at another value is no copy of the first.
+    let mut f = Fixture::new();
+    let x = f.b.binder(Mark::Many, "x", f.u64);
+    let result = f.b.var(1);
+    let plain = f.b.pi(&[x], result);
+    let n = f.b.written(Written::Once, "n", f.u64);
+    let result = f.b.var(1);
+    let taking = f.b.pi(&[n], result);
+    let sort = f.b.sort();
+    let (region, heap_ty) = (f.region, f.heap_ty);
+    let mut b = f.b;
+    let cx = b.take_cx();
+    for _ in 0..2 {
+        assert_eq!(class_where(&cx, region, plain), Class4::Zero);
+        assert_eq!(class_where(&cx, heap_ty, plain), Class4::Many);
+        // A function whose result is a type is `0` whatever it takes.
+        assert_eq!(class_where(&cx, sort, taking), Class4::Zero);
+        assert_eq!(class_where(&cx, region, taking), Class4::Many);
+    }
+}
+
 // ---- a tuple type --------------------------------------------------------------
+
+#[test]
+fn a_tuple_type_read_again_has_the_classes_of_what_its_variables_stand_for() {
+    // `(a: T, b: u64)`, with `T` a variable of the environment, read at
+    // several values of `T` in turn, and again.
+    let mut f = Fixture::new();
+    let t = f.b.var(0);
+    let a = f.b.binder(Mark::Many, "a", t);
+    let b_field = f.b.binder(Mark::Many, "b", f.u64);
+    let pair = f.b.tuple_ty(&[a, b_field]);
+    let (region, heap_ty, u64) = (f.region, f.heap_ty, f.u64);
+    let mut b = f.b;
+    let cx = b.take_cx();
+    for _ in 0..2 {
+        assert_eq!(class_where(&cx, heap_ty, pair), Class4::One);
+        assert_eq!(class_where(&cx, region, pair), Class4::Many);
+        assert_eq!(class_where(&cx, u64, pair), Class4::Many);
+    }
+}
+
+#[test]
+fn a_tuple_type_whose_class_reads_a_length_is_read_at_each_length() {
+    // `(a: [Heap; n])`, with `n` a variable of the environment: no element
+    // is copyable, and two hold a value used once (`lang.md` 2.10). The
+    // class reads `n` as a number, so no summary answers it.
+    let mut f = Fixture::new();
+    let n = f.b.var(0);
+    let array = f.b.array(f.heap_ty, n);
+    let a = f.b.binder(Mark::Many, "a", array);
+    let holder = f.b.tuple_ty(&[a]);
+    let none = f.b.nat_lit(0);
+    let two = f.b.nat_lit(2);
+    let mut b = f.b;
+    let cx = b.take_cx();
+    for _ in 0..2 {
+        assert_eq!(class_where(&cx, none, holder), Class4::Many);
+        assert_eq!(class_where(&cx, two, holder), Class4::One);
+    }
+}
+
+#[test]
+fn a_tuple_type_whose_class_applies_a_variable_is_read_at_each_value() {
+    // `(a: F(1))`, with `F` a variable of the environment: the field is a
+    // type only once `F` is given, and has the class of what it gives.
+    let mut f = Fixture::new();
+    let head = f.b.var(0);
+    let one = f.b.u64_lit(1);
+    let applied = f.b.app(head, &[one]);
+    let a = f.b.binder(Mark::Many, "a", applied);
+    let holder = f.b.tuple_ty(&[a]);
+    let n = f.b.binder(Mark::Many, "n", f.u64);
+    let to_heap = f.b.lam(&[n], f.heap_ty);
+    let n = f.b.binder(Mark::Many, "n", f.u64);
+    let to_word = f.b.lam(&[n], f.u64);
+    let mut b = f.b;
+    let cx = b.take_cx();
+    for _ in 0..2 {
+        assert_eq!(class_where(&cx, to_heap, holder), Class4::One);
+        assert_eq!(class_where(&cx, to_word, holder), Class4::Many);
+    }
+}
+
+#[test]
+fn a_tuple_type_that_names_a_far_variable_is_read_at_each_value() {
+    // `(a: T)` with `T` the variable of index 40, past what the store lists
+    // of the variables a term names: it is walked each time.
+    let mut f = Fixture::new();
+    let far = f.b.var(40);
+    let a = f.b.binder(Mark::Many, "a", far);
+    let holder = f.b.tuple_ty(&[a]);
+    let (heap_ty, u64) = (f.heap_ty, f.u64);
+    let mut b = f.b;
+    let cx = b.take_cx();
+    let read = |stands: TermId| {
+        let value = ok(eval(&cx, &Env::empty(), stands));
+        let nothing = (0..40).map(|_| Value::Nat(0u32.into()));
+        let env = Env::empty().push(value).extend(nothing);
+        let read = ok(eval(&cx, &env, holder));
+        ok(class_of(&cx, Locals::closed(), &read))
+    };
+    for _ in 0..2 {
+        assert_eq!(read(heap_ty), Class4::One);
+        assert_eq!(read(u64), Class4::Many);
+    }
+}
+
+#[test]
+fn a_tuple_type_of_an_unsolved_type_has_its_class_once_it_is_found() {
+    // `(a: ?0)`: the type of the field is not found yet, so its class is
+    // not known, and what was read of it is not kept.
+    let mut f = Fixture::new();
+    let unknown = f.b.meta(0);
+    let a = f.b.binder(Mark::Many, "a", unknown);
+    let holder = f.b.tuple_ty(&[a]);
+    let u64 = f.u64;
+    let mut b = f.b;
+    let mut cx = b.take_cx();
+    let sort = Value::Sort(LevelId::new(0), SortClass::Any);
+    let meta = cx
+        .metas_mut()
+        .fresh(sort, MetaMode::Erased, Origin::CHECKER);
+    assert_eq!(closed_class(&cx, holder), Class4::Unknown);
+    let solution = ok(eval(&cx, &Env::empty(), u64));
+    ok(lus_core::meta::solve_with_value(&mut cx, meta, solution));
+    assert_eq!(closed_class(&cx, holder), Class4::Many);
+}
+
+#[test]
+fn a_tuple_type_read_again_sees_a_name_the_checker_learns() {
+    // `(a: Text)` with `Text: Type`: not known, until `Text` is the string
+    // type the checker knows by name, which is `*`.
+    let mut f = Fixture::new();
+    let sort = f.b.sort();
+    let text = f.b.declare("Text", sort);
+    let text_ty = f.b.global(text);
+    let a = f.b.binder(Mark::Many, "a", text_ty);
+    let holder = f.b.tuple_ty(&[a]);
+    let mut b = f.b;
+    let mut cx = b.take_cx();
+    assert_eq!(closed_class(&cx, holder), Class4::Unknown);
+    cx.signature_mut()
+        .set_builtin(Known::EffectsStr, Found::Global(text));
+    assert_eq!(closed_class(&cx, holder), Class4::Many);
+}
+
+#[test]
+fn a_tuple_type_written_again_where_the_store_went_back_is_read_anew() {
+    // `(a: Heap)` is read, the store goes back to before it, and `(a: u64)`
+    // is written at the same place: it has its own class.
+    let mut f = Fixture::new();
+    let heap = f.b.binder(Mark::Many, "a", f.heap_ty);
+    let word = f.b.binder(Mark::Many, "a", f.u64);
+    let mut b = f.b;
+    let mut cx = b.take_cx();
+    let mark = cx.store().mark();
+    let telescope = cx.store_mut().add_telescope(&[heap]);
+    let first = cx
+        .store_mut()
+        .add(Term::TupleTy(telescope, None), Origin::CHECKER);
+    assert_eq!(closed_class(&cx, first), Class4::One);
+    cx.store_mut().rewind(mark);
+    let again = cx.store_mut().add_telescope(&[word]);
+    let second = cx
+        .store_mut()
+        .add(Term::TupleTy(again, None), Origin::CHECKER);
+    assert_eq!((again, second), (telescope, first));
+    assert_eq!(closed_class(&cx, second), Class4::Many);
+}
 
 #[test]
 fn a_tuple_type_is_the_largest_class_of_its_fields() {

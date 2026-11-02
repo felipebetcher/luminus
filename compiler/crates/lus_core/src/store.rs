@@ -967,6 +967,49 @@ impl TermStore {
         }
     }
 
+    /// A stamp for a read of the node `term` and the telescope `telescope`,
+    /// and of what they reach, but of nothing added after them: it stands
+    /// while no rewrite cuts the nodes or the telescopes back to them. What a
+    /// node reaches was added before it, and a rewrite cuts every list back
+    /// to one mark, so a cut above the node is above what it reaches. A node
+    /// made apart may be overwritten; the caller reads none.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    ///
+    /// # Called by
+    ///
+    /// `crate::class::summarize`.
+    pub fn stamp_of(&self, term: TermId, telescope: TelescopeId) -> StoreStamp {
+        StoreStamp {
+            rewrites: self.rewrites,
+            held: StoreMark {
+                terms: (term.index() as usize).saturating_add(1),
+                telescopes: (telescope.index() as usize).saturating_add(1),
+                ..StoreMark::default()
+            },
+        }
+    }
+
+    /// `stamp` with the rewrites counted up to now, when it stands: what it
+    /// says holds as long as the new one stands, and the new one is not
+    /// dropped for being older than the cuts kept.
+    ///
+    /// # Cost
+    ///
+    /// That of [`TermStore::stands`]: constant.
+    ///
+    /// # Called by
+    ///
+    /// `crate::class::Summaries::get`.
+    pub fn renew(&self, stamp: StoreStamp) -> Option<StoreStamp> {
+        self.stands(stamp).then_some(StoreStamp {
+            rewrites: self.rewrites,
+            held: stamp.held,
+        })
+    }
+
     /// Whether everything the store held at `stamp` is as it was there: no
     /// rewrite since cut a list below its length then, or changed a node
     /// it held. A value read from the store before `stamp` was taken still

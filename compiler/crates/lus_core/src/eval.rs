@@ -400,9 +400,12 @@ struct Knowns {
 /// memo tables: `globals` is emptied when the store is rewritten, the metas
 /// change or a layout is cut short ([`Cx::global_work`]), and all three are
 /// emptied by [`Cx::signature_mut`], since the signature is what they were
-/// computed from. The counters `forces`, `def_reads` and `def_asks` and the
-/// budget `work` are cells, so evaluation counts through `&Cx` and a read of
-/// a definition is a write the type does not show.
+/// computed from. `classes` is a memo table too: each entry stands while the
+/// nodes of its term stand and the signature changed nothing declared before
+/// it was made ([`crate::class::Summaries`]). The counters `forces`,
+/// `def_reads` and `def_asks` and the budget `work` are cells, so evaluation
+/// counts through `&Cx` and a read of a definition is a write the type does
+/// not show.
 #[derive(Default)]
 pub struct Cx {
     store: TermStore,
@@ -454,6 +457,9 @@ pub struct Cx {
     globals: RefCell<Globals>,
     /// The layout of each type laid out so far, by its shape.
     layouts: RefCell<Layouts>,
+    /// The class of each function and tuple type as written, as a summary
+    /// over the classes of the variables it names (`crate::class`).
+    pub(crate) classes: RefCell<crate::class::Summaries>,
     /// Each former laid out, in order, while a layout is being kept: what
     /// the kept layout read.
     pub(crate) laid: RefCell<Vec<TypeConId>>,
@@ -500,6 +506,7 @@ impl Cx {
             layout_cuts: Cell::new(0),
             globals: RefCell::new(Globals::default()),
             layouts: RefCell::new(Layouts::default()),
+            classes: RefCell::new(crate::class::Summaries::default()),
             laid: RefCell::new(Vec::new()),
             knowns: RefCell::new(Knowns::default()),
             here: None,

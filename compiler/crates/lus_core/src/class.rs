@@ -62,17 +62,32 @@
 //! type is computed after substitution (rule 2 of `lang.md` 1.3), so such a
 //! field is kept in the formula as [`ClassFormula::Field`] and read at each
 //! instance, with the arguments in place of the parameters.
+//!
+//! A function or tuple type as written is summarized the same way: its
+//! class is computed once with a parameter for each variable of its
+//! environment it names, and kept in the context by the written term. Each
+//! later question reads the summary and the classes of the values the
+//! environment holds for those variables, and does not walk the type again.
+//! A type whose class reads such a variable as a value, as the length of an
+//! array, a `match` on it or a call that waits on it, may have another class
+//! at each value: its summary says so, and it is walked each time. A summary
+//! stands while the nodes of the written term stand and the signature
+//! changes nothing declared before it was made.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use crate::check::typing::field_type_at;
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with};
-use crate::ids::{Class, CtorId, GlobalId, Lvl, MatchId, Name, TermId, TypeConId};
+use crate::ids::{
+    Class, CtorId, GlobalId, IdMap, Ix, Lvl, MatchId, Name, TelescopeId, TermId, TypeConId,
+};
 use crate::library::Known;
 use crate::nat::BigUint;
 use crate::signature::GlobalKind;
+use crate::store::StoreStamp;
 use crate::term::{Binder, BranchData, PiClass, SortClass, Written};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
@@ -285,9 +300,12 @@ fn no_local(_: Lvl) -> Option<Value> {
 /// # Cost
 ///
 /// One [`Walk::class`] of the type, which forces it and reads its head. A
-/// function type opens its binders and reads the result once, and each
-/// binder's type once when the result does not settle the class. A tuple type
-/// reads each field once. A type former reads its [`ClassFormula`], kept in
+/// function or tuple type is read off its summary, kept in the context: one
+/// hash lookup and one class of each value its variables stand for. The
+/// first time it is met, and where its class reads a variable as a value,
+/// a function type opens its binders and reads the result once, and each
+/// binder's type once when the result does not settle the class, and a tuple
+/// type reads each field once. A type former reads its [`ClassFormula`], kept in
 /// the signature, and applies it to the arguments it names, one class per
 /// argument used, and one [`Walk::field_at`] per field whose type waits on a
 /// parameter itself, which evaluates the types of the fields before it
@@ -825,6 +843,17 @@ impl Sym {
         sym
     }
 
+    /// Whether the class waits on no parameter: it is its base alone.
+    fn is_constant(&self) -> bool {
+        self.params.is_empty()
+            && self.tagged.is_empty()
+            && self.runs.is_empty()
+            && self.takes.is_empty()
+            && self.arrays.is_empty()
+            && self.fields.is_empty()
+            && !self.open
+    }
+
     fn param(index: u32) -> Sym {
         let mut sym = Sym::zero();
         sym.params.insert(index);
@@ -1000,6 +1029,241 @@ impl Sym {
     }
 }
 
+/// A written function or tuple type, which a [`Summary`] is of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    /// A function type with no written kind.
+    Function,
+    /// A tuple type.
+    Tuple,
+}
+
+/// What a [`Summary`] is kept by: the written type, and whether the walk
+/// reads it as a value held `tracked` does and counts only what is known.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct SummaryKey {
+    telescope: TelescopeId,
+    body: TermId,
+    function: bool,
+    held: bool,
+    known: bool,
+}
+
+/// The class of a written function or tuple type as a function of the
+/// classes of the variables of its environment it names, as a
+/// [`ClassFormula`] is the class of a former as a function of the classes
+/// of its arguments (rule 2 of `lang.md` 1.3). The class of a type is
+/// computed after substitution, and the class of a value put in for a
+/// variable that is read only by its class is what the class of the whole
+/// reads of it: so the class at any environment is `class` with the class
+/// of each value put in for its parameter.
+struct Summary {
+    /// The class, over a parameter for each variable named.
+    class: Sym,
+    /// The index in the environment of the variable of each parameter.
+    names: Vec<Ix>,
+    /// The parameter the result of a function type is, when it is one: a
+    /// function whose result is a sort is `0` whatever its binders are, so
+    /// where the value put in is a sort the class is `0`.
+    result: Option<u32>,
+    /// How deep the walk that made it started. A type read deeper may pass
+    /// the limit where this walk did not, so it is summarized again there.
+    depth: u32,
+}
+
+/// One summary kept, or `None` where the written type is read whole each
+/// time: it holds an unknown, names a variable the store cannot list, or
+/// reads a variable as a value.
+struct Kept {
+    summary: Option<Rc<Summary>>,
+    /// The nodes the written type is made of.
+    stamp: StoreStamp,
+    /// What the signature stood at when it was made: the count of its
+    /// changes, and how many globals and type formers it declared.
+    epoch: u64,
+    globals: u32,
+    type_cons: u32,
+}
+
+/// How many summaries are kept at most. A summary of a type that is gone is
+/// never asked again, so the table is emptied when it holds this many.
+const SUMMARIES_KEPT: usize = 1 << 16;
+
+/// The summaries of the written function and tuple types met so far.
+///
+/// # Invariants
+///
+/// An entry stands while the nodes its stamp holds stand and every change of
+/// the signature since it was made touched only globals and formers declared
+/// after it ([`Signature::class_stands`]). A summary that read an unknown of
+/// the elaborator or a global with no body is not kept, so a solution or a
+/// body given later changes none.
+///
+/// [`Signature::class_stands`]: crate::signature::Signature::class_stands
+#[derive(Default)]
+pub(crate) struct Summaries {
+    kept: IdMap<SummaryKey, Kept>,
+}
+
+impl Summaries {
+    /// The summary kept for `key`, when one stands: `Some(None)` says to
+    /// walk the written type.
+    ///
+    /// # Cost
+    ///
+    /// One hash lookup, one look at the cuts of the store and one at the
+    /// changes of the signature.
+    fn get(&mut self, cx: &Cx, key: SummaryKey) -> Option<Option<Rc<Summary>>> {
+        let kept = self.kept.get_mut(&key)?;
+        let signature = cx.signature();
+        let stands = signature.class_stands(kept.epoch, kept.globals, kept.type_cons);
+        match cx.store().renew(kept.stamp).filter(|_| stands) {
+            Some(stamp) => {
+                kept.stamp = stamp;
+                kept.epoch = signature.class_epoch();
+                Some(kept.summary.clone())
+            }
+            None => {
+                self.kept.remove(&key);
+                None
+            }
+        }
+    }
+
+    /// Keeps a summary for `key`, standing on the nodes `stamp` holds and on
+    /// the signature as it is now.
+    ///
+    /// # Cost
+    ///
+    /// One hash insert, and emptying the table when it is full.
+    fn keep(&mut self, cx: &Cx, key: SummaryKey, summary: Option<Rc<Summary>>, stamp: StoreStamp) {
+        if self.kept.len() >= SUMMARIES_KEPT {
+            self.kept.clear();
+        }
+        let signature = cx.signature();
+        self.kept.insert(
+            key,
+            Kept {
+                summary,
+                stamp,
+                epoch: signature.class_epoch(),
+                globals: signature.global_count(),
+                type_cons: signature.type_con_count(),
+            },
+        );
+    }
+}
+
+/// The summary of a written function or tuple type: its class read with a
+/// fresh variable for each variable of the environment it names, which the
+/// walk takes as a parameter. `None` for the summary when the type holds an
+/// unknown, names a variable the store does not list exactly, or reads such
+/// a variable as a value (`Walk::observed`): there the class is walked each
+/// time. `None` for the stamp when nothing is to be kept: the walk failed,
+/// or read an unknown of the elaborator or a global with no body. The walk
+/// starts at `depth`, where the walk that asks stands, so that it meets the
+/// limit of depth where that one would.
+///
+/// # Cost
+///
+/// One look at the summary of each node of the written type, then one walk
+/// of its class, as [`Walk::function`] or [`Walk::tuple`] does it, and a
+/// look through the values a stuck part of it holds.
+///
+/// # Called by
+///
+/// [`Walk::summarized`].
+fn summarize(
+    cx: &Cx,
+    closure: &Closure,
+    shape: Shape,
+    (held, known): (bool, bool),
+    depth: u32,
+) -> (Option<Rc<Summary>>, Option<StoreStamp>) {
+    let store = cx.store();
+    let Some(binders) = store.telescope(closure.telescope) else {
+        return (None, None);
+    };
+    // The indices the type names past its own binders, and the newest
+    // node it is made of.
+    let mut named: u32 = 0;
+    let mut exact = true;
+    let mut newest = closure.body;
+    let mut note = |term: TermId, under: usize| {
+        newest = newest.max(term);
+        match store.exact_variables(term) {
+            Some(bits) if store.holds_no_meta(term) => {
+                named |= bits.checked_shr(count(under)).unwrap_or(0);
+            }
+            _ => exact = false,
+        }
+    };
+    match shape {
+        Shape::Function => {
+            for (at, binder) in binders.iter().enumerate() {
+                note(binder.ty, at);
+            }
+            note(closure.body, binders.len());
+        }
+        // The node of a tuple type holds its binders.
+        Shape::Tuple => note(closure.body, 0),
+    }
+    let stamp = store.stamp_of(newest, closure.telescope);
+    if !exact {
+        return (None, Some(stamp));
+    }
+    let names: Vec<Ix> = (0..32u32)
+        .filter(|at| named & (1 << at) != 0)
+        .map(Ix)
+        .collect();
+    let mut walk = Walk::new(cx, Locals::closed_in(cx), None);
+    walk.summary = true;
+    walk.held = held;
+    walk.known = known;
+    walk.params = count(names.len());
+    let first = walk.level().0;
+    // The environment the type is read in: the variable of its parameter
+    // for each index it names, and a number for each one it does not, which
+    // nothing reads. The oldest value comes first.
+    let span = names.last().map_or(0, |ix| ix.0.saturating_add(1));
+    let mut values = Vec::with_capacity(span as usize);
+    for ix in (0..span).rev() {
+        values.push(match names.iter().position(|name| name.0 == ix) {
+            Some(at) => Value::var(Lvl(first.saturating_add(count(at)))),
+            None => Value::Nat(BigUint::from(0u32)),
+        });
+    }
+    walk.inner.extend(names.iter().map(|_| None));
+    let written = Closure {
+        env: Env::empty().extend(values),
+        telescope: closure.telescope,
+        body: closure.body,
+    };
+    let misses = cx.metas().misses();
+    walk.top = shape == Shape::Function;
+    let found = walk.written(&written, shape, depth);
+    let keep = (!walk.tainted && cx.metas().misses() == misses).then_some(stamp);
+    match found {
+        Ok(class)
+            if !walk.observed
+                && class.arrays.is_empty()
+                && class.fields.is_empty()
+                && !class.open =>
+        {
+            let result = walk.result;
+            let summary = Summary {
+                class,
+                names,
+                result,
+                depth,
+            };
+            (Some(Rc::new(summary)), keep)
+        }
+        Ok(_) => (None, keep),
+        Err(_) => (None, None),
+    }
+}
+
 /// One walk over a type. The variables below `outer.depth()` are the
 /// caller's; the ones above are what the walk opened, and `inner` holds
 /// their types. During a structural computation the first `params` of them
@@ -1030,6 +1294,27 @@ struct Walk<'a, 'f> {
     /// adds nothing to it, as a former met again inside its own fixed point
     /// starts at `0`.
     reading: Vec<(CtorId, u32)>,
+    /// Whether the walk makes a [`Summary`]: the first `params` variables it
+    /// opened stand for the variables the written type names, as the
+    /// parameters of a former do in a structural computation.
+    summary: bool,
+    /// Whether the walk read something that may change while the signature
+    /// and the store stand: an unknown of the elaborator, or a global with
+    /// no body yet.
+    tainted: bool,
+    /// Whether the class read, while a [`Summary`] is made, a variable it
+    /// stands for as a value and not only by its class: where it is put
+    /// back the class may be another, so the summary says to walk.
+    observed: bool,
+    /// Whether the next function type the walk reads is the one a summary
+    /// is made of.
+    top: bool,
+    /// The parameter the result of the function type a summary is made of
+    /// is, when it is one.
+    result: Option<u32>,
+    /// Whether the walk is checking that a summary gives what walking the
+    /// type gives, in a build with debug assertions.
+    checking: bool,
 }
 
 impl<'a, 'f> Walk<'a, 'f> {
@@ -1045,6 +1330,12 @@ impl<'a, 'f> Walk<'a, 'f> {
             known: false,
             matches: Vec::new(),
             reading: Vec::new(),
+            summary: false,
+            tainted: false,
+            observed: false,
+            top: false,
+            result: None,
+            checking: false,
         }
     }
 
@@ -1087,6 +1378,7 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// Marks the structural computation, when there is one, as having read
     /// something that may change without the signature knowing.
     fn taint(&mut self) {
+        self.tainted = true;
         if let Some(fixpoint) = self.fixpoint.as_deref_mut() {
             fixpoint.tainted = true;
         }
@@ -1094,10 +1386,84 @@ impl<'a, 'f> Walk<'a, 'f> {
 
     /// The parameter a variable stands for, when the walk computes the
     /// structural class of a former and the variable is one of its
-    /// parameters.
+    /// parameters, or makes a summary and the variable is one the written
+    /// type names.
     fn param_of(&self, level: Lvl) -> Option<u32> {
         let index = level.0.checked_sub(self.outer.depth())?;
-        (self.fixpoint.is_some() && index < self.params).then_some(index)
+        ((self.fixpoint.is_some() || self.summary) && index < self.params).then_some(index)
+    }
+
+    /// Notes, while a summary is made, that the class read the variables it
+    /// stands for as values where `read` mentions one of them.
+    fn observe(&mut self, read: &Value) {
+        if self.summary && !self.observed && self.mentions_param(read, 0) {
+            self.observed = true;
+        }
+    }
+
+    /// [`Walk::observe`], for a type read for the sort that ends it: one
+    /// that is no sort may be one once a variable is put back.
+    fn observe_unsorted(&mut self, ended: &Value) {
+        if !matches!(ended, Value::Sort(..)) {
+            self.observe(ended);
+        }
+    }
+
+    /// Whether a value mentions a variable a summary stands for. A part
+    /// that is not read through, an environment of a closure or a form of
+    /// memory, is taken to mention one when it may.
+    fn mentions_param(&self, value: &Value, rec: u32) -> bool {
+        if rec >= MAX_DEPTH {
+            return true;
+        }
+        let next = rec.saturating_add(1);
+        match value {
+            Value::Rigid(head, spine) => {
+                let head = match head {
+                    Head::Var(level) => self.param_of(*level).is_some(),
+                    Head::Global(_) | Head::Decided(_) => false,
+                    Head::Fix(_, env) | Head::Bound(_, env) => self.env_mentions(env, next),
+                    Head::Form(_) => true,
+                };
+                head || self.spine_mentions(spine, next)
+            }
+            Value::Flex(..) => true,
+            Value::Unfold(head, spine, _) => {
+                !matches!(head, UnfoldHead::Global(_)) || self.spine_mentions(spine, next)
+            }
+            Value::Pi(closure, _) | Value::Lam(closure) | Value::TupleTy(closure, _) => {
+                self.env_mentions(&closure.env, next)
+            }
+            Value::Tuple(_, fields) => fields.iter().any(|field| self.mentions_param(field, next)),
+            Value::TypeCon(_, args) | Value::Ctor(_, args) => {
+                args.iter().any(|arg| self.mentions_param(arg, next))
+            }
+            Value::Array(parts) => {
+                self.mentions_param(&parts.0, next) || self.mentions_param(&parts.1, next)
+            }
+            Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => false,
+        }
+    }
+
+    /// Whether an elimination of a spine mentions a variable a summary
+    /// stands for.
+    fn spine_mentions(&self, spine: &Spine, rec: u32) -> bool {
+        spine.iter().any(|elim| match elim {
+            Elim::App(args) | Elim::Scope(args) => {
+                args.iter().any(|arg| self.mentions_param(arg, rec))
+            }
+            Elim::Proj(..) => false,
+            Elim::Match(_, env) => self.env_mentions(env, rec),
+        })
+    }
+
+    /// Whether a value of an environment mentions a variable a summary
+    /// stands for.
+    fn env_mentions(&self, env: &Env, rec: u32) -> bool {
+        (0..env.len()).any(|ix| {
+            env.lookup(Ix(ix))
+                .is_none_or(|value| self.mentions_param(value, rec))
+        })
     }
 
     fn class(&mut self, ty: Value, rec: u32) -> Result<Sym, CoreError> {
@@ -1110,22 +1476,49 @@ impl<'a, 'f> Walk<'a, 'f> {
         let forced = force_at(self.cx, glued, rec)?;
         // A call of a definition that does not reduce has the class of the
         // sort its definition declares, and that comes before the class of
-        // the `match` it unfolds to.
+        // the `match` it unfolds to. What it waits on may reduce once a
+        // variable a summary stands for is put back.
         if let Some((id, spine)) = call
             && does_not_reduce(&forced)
-            && let Some(found) = self.declared(id, &spine, next)?
         {
-            return Ok(found);
+            self.observe(&forced);
+            if let Some(found) = self.declared(id, &spine, next)? {
+                return Ok(found);
+            }
         }
         match forced {
             Value::Sort(..) => Ok(Sym::zero()),
-            Value::Pi(closure, class) => self.function(&closure, class, next),
+            // A tracked or erased function type is `0` whatever it reads.
+            Value::Pi(_, PiClass::Zero | PiClass::Tracked) => Ok(Sym::zero()),
+            Value::Pi(closure, PiClass::Computed) => {
+                self.summarized(&closure, Shape::Function, next)
+            }
             // A tuple type written `0` is read as a `0 type` is.
-            Value::TupleTy(closure, Some(Class::Zero)) if self.held => self.tuple(&closure, next),
+            Value::TupleTy(closure, Some(Class::Zero)) if self.held => {
+                self.summarized(&closure, Shape::Tuple, next)
+            }
             Value::TupleTy(_, Some(class)) => Ok(Sym::constant(class.into())),
-            Value::TupleTy(closure, None) => self.tuple(&closure, next),
+            Value::TupleTy(closure, None) => self.summarized(&closure, Shape::Tuple, next),
             Value::TypeCon(id, args) => self.type_con(id, &args, next),
-            Value::Rigid(head, spine) => self.stuck(head, &spine, next),
+            // A variable a summary stands for, applied, projected or taken
+            // apart, may reduce once it is put back, and so may a loop, a
+            // binding or a form that holds one. A bare variable is read by
+            // its class. A global or another variable stays stuck whatever
+            // is put back, and what its type gives is read where it is.
+            Value::Rigid(head, spine) => {
+                if self.summary && !spine.is_empty() {
+                    let reduces = match &head {
+                        Head::Var(level) => self.param_of(*level).is_some(),
+                        Head::Fix(_, env) | Head::Bound(_, env) => {
+                            self.env_mentions(env, 0) || self.spine_mentions(&spine, 0)
+                        }
+                        Head::Form(_) => self.spine_mentions(&spine, 0),
+                        Head::Global(_) | Head::Decided(_) => false,
+                    };
+                    self.observed |= reduces;
+                }
+                self.stuck(head, &spine, next)
+            }
             // A type the elaborator has not found yet.
             Value::Flex(..) => {
                 self.taint();
@@ -1159,10 +1552,150 @@ impl<'a, 'f> Walk<'a, 'f> {
                     Value::Nat(len) if len == BigUint::from(0u32) => {
                         Ok(Sym::constant(Class4::Many))
                     }
-                    _ => self.class(elem.clone(), next),
+                    Value::Nat(_) => self.class(elem.clone(), next),
+                    // A length not known yet may be found `0`, and one that
+                    // mentions a variable a summary stands for may be `0`
+                    // once it is put back.
+                    other => {
+                        if matches!(other, Value::Flex(..)) {
+                            self.taint();
+                        }
+                        self.observe(&other);
+                        self.class(elem.clone(), next)
+                    }
                 }
             }
         }
+    }
+
+    /// Whether the walk may read the class of a written type off its
+    /// summary: it computes no structural class and no summary, reads no
+    /// branch or field whose own type it stands inside, where a part met
+    /// again adds nothing, and opens its variables past every local a branch
+    /// defined, as a summary is made: a variable opened at the level of such
+    /// a local would be read as the local (`lang.md` 2.6).
+    fn may_summarize(&self) -> bool {
+        self.fixpoint.is_none()
+            && !self.summary
+            && self.own.is_none()
+            && self.matches.is_empty()
+            && self.reading.is_empty()
+            && self.level().0 >= self.cx.past_defs().0
+    }
+
+    /// The class of a written function or tuple type, read off its
+    /// [`Summary`] with the classes of the values its environment holds for
+    /// the variables it names. The summary is made the first time the type
+    /// is met and kept while what it read stands.
+    fn summarized(&mut self, closure: &Closure, shape: Shape, rec: u32) -> Result<Sym, CoreError> {
+        if !self.may_summarize() {
+            return self.written(closure, shape, rec);
+        }
+        let key = SummaryKey {
+            telescope: closure.telescope,
+            body: closure.body,
+            function: shape == Shape::Function,
+            held: self.held,
+            known: self.known,
+        };
+        let kept = self.cx.classes.borrow_mut().get(self.cx, key);
+        // A summary made less deep says nothing of the limit here.
+        let kept = kept.filter(|kept| kept.as_ref().is_none_or(|summary| summary.depth >= rec));
+        let summary = match kept {
+            Some(summary) => summary,
+            None => {
+                let modes = (self.held, self.known);
+                let (summary, stamp) = summarize(self.cx, closure, shape, modes, rec);
+                if let Some(stamp) = stamp {
+                    let kept = summary.clone();
+                    self.cx.classes.borrow_mut().keep(self.cx, key, kept, stamp);
+                }
+                summary
+            }
+        };
+        match summary {
+            Some(summary) => match self.apply(&summary, &closure.env, rec)? {
+                Some(found) => {
+                    debug_assert!(
+                        self.walks_to(closure, shape, &found, rec),
+                        "the summary of a written type gives another class than its walk"
+                    );
+                    Ok(found)
+                }
+                None => self.written(closure, shape, rec),
+            },
+            None => self.written(closure, shape, rec),
+        }
+    }
+
+    /// Whether walking a written type gives `found`, as its summary did. A
+    /// walk that fails says nothing, and a walk inside such a check is not
+    /// checked again.
+    fn walks_to(&mut self, closure: &Closure, shape: Shape, found: &Sym, rec: u32) -> bool {
+        if self.checking {
+            return true;
+        }
+        self.checking = true;
+        let walked = self.written(closure, shape, rec);
+        self.checking = false;
+        walked.is_err() || walked.as_ref().ok() == Some(found)
+    }
+
+    /// The class of a written function or tuple type, walked.
+    fn written(&mut self, closure: &Closure, shape: Shape, rec: u32) -> Result<Sym, CoreError> {
+        match shape {
+            Shape::Function => self.function(closure, PiClass::Computed, rec),
+            Shape::Tuple => self.tuple(closure, rec),
+        }
+    }
+
+    /// A summary at the environment `env`: each parameter is the class of
+    /// the value `env` holds for its variable, read as the walk reads now,
+    /// and a `Takes` reads only what is known, as [`ClassFormula::Takes`]
+    /// does. `None` when `env` holds no value for one.
+    fn apply(&mut self, summary: &Summary, env: &Env, rec: u32) -> Result<Option<Sym>, CoreError> {
+        let class = &summary.class;
+        let value = |at: u32| {
+            summary
+                .names
+                .get(at as usize)
+                .and_then(|ix| env.lookup(*ix))
+                .cloned()
+        };
+        if let Some(at) = summary.result {
+            let Some(result) = value(at) else {
+                return Ok(None);
+            };
+            if let Value::Sort(..) = force_at(self.cx, result, rec)? {
+                return Ok(Some(Sym::zero()));
+            }
+        }
+        let mut found = Sym::constant(class.base);
+        for &at in &class.params {
+            let Some(arg) = value(at) else {
+                return Ok(None);
+            };
+            found = found.join(self.class(arg, rec)?);
+        }
+        for &at in &class.tagged {
+            let Some(arg) = value(at) else {
+                return Ok(None);
+            };
+            found = found.join(self.class(arg, rec)?.tag());
+        }
+        for &at in &class.runs {
+            let Some(arg) = value(at) else {
+                return Ok(None);
+            };
+            found = found.join(self.class(arg, rec)?.runs());
+        }
+        for &at in &class.takes {
+            let Some(arg) = value(at) else {
+                return Ok(None);
+            };
+            found = found.join(self.known_class(arg, rec)?.takes());
+        }
+        Ok(Some(found))
     }
 
     /// Whether a value of the type may hold a code address. `seen` are the
@@ -1295,6 +1828,19 @@ impl<'a, 'f> Walk<'a, 'f> {
         // a type, so it is erased whatever its binders are.
         if matches!(result, Value::Sort(..)) {
             return Ok(Sym::zero());
+        }
+        // A variable a summary stands for may be a sort once it is put back,
+        // and then the binders are not read. The function type the summary
+        // is of says so ([`Summary::result`]); one inside it cannot.
+        let top = std::mem::take(&mut self.top);
+        if let Value::Rigid(Head::Var(level), spine) = &result
+            && self.summary
+            && let Some(index) = self.param_of(*level)
+        {
+            match top && spine.is_empty() {
+                true => self.result = Some(index),
+                false => self.observed = true,
+            }
         }
         let mut found = self.class(result, rec)?.runs();
         if found == Sym::constant(Class4::Many) {
@@ -1483,6 +2029,11 @@ impl<'a, 'f> Walk<'a, 'f> {
         self.held = around;
         self.known = known;
         let found = found?;
+        // What waits on a variable a summary stands for is `0` or `*` at
+        // some values and not at others: the mark is read at each one.
+        if self.summary && !found.is_constant() {
+            self.observed = true;
+        }
         Ok(
             match found == Sym::zero() || found == Sym::constant(Class4::Many) {
                 true => Sym::zero(),
@@ -1575,6 +2126,12 @@ impl<'a, 'f> Walk<'a, 'f> {
         let Some(given) = args.get(..params) else {
             return Ok(true);
         };
+        // The result indices are unified as values, which a variable a
+        // summary stands for, or a definition given its body later, may
+        // change: a summary does not keep what they decide.
+        if self.summary && !self.observed && self.refines_an_index(id)? {
+            self.observed = true;
+        }
         let mut results: Vec<Vec<Value>> = Vec::with_capacity(ctors.len());
         // The fields of each constructor are variables of their own, above
         // every variable the walk has opened.
@@ -1808,7 +2365,14 @@ impl<'a, 'f> Walk<'a, 'f> {
                     Value::Nat(length) if length == BigUint::from(0u32) => {
                         Ok(Sym::constant(Class4::Many))
                     }
-                    _ => self.instance(inner, args, next),
+                    Value::Nat(_) => self.instance(inner, args, next),
+                    other => {
+                        if matches!(other, Value::Flex(..)) {
+                            self.taint();
+                        }
+                        self.observe(&other);
+                        self.instance(inner, args, next)
+                    }
                 }
             }
             ClassFormula::Field { ctor, place } => self.field_at(*ctor, *place, args, next),
@@ -1895,7 +2459,13 @@ impl<'a, 'f> Walk<'a, 'f> {
                 Elim::Scope(_) => return Ok(self.taken(Class4::One)),
                 Elim::App(args) => match force_at(self.cx, ty, rec)? {
                     Value::Pi(closure, _) => close_body(self.cx, &closure, args, rec)?,
-                    _ => return Ok(self.taken(Class4::One)),
+                    other => {
+                        if matches!(other, Value::Flex(..)) {
+                            self.taint();
+                        }
+                        self.observe(&other);
+                        return Ok(self.taken(Class4::One));
+                    }
                 },
                 Elim::Proj(field, _) => {
                     let before = Spine::from(spine.get(..at).unwrap_or_default().to_vec());
@@ -1903,7 +2473,10 @@ impl<'a, 'f> Walk<'a, 'f> {
                     match field_type_at(self.cx, &base, &ty, *field, rec) {
                         Ok((_, found)) => found,
                         // The base is no record the core reads a field of.
-                        Err(CoreError::Malformed) => return Ok(self.taken(Class4::One)),
+                        Err(CoreError::Malformed) => {
+                            self.observe(&ty);
+                            return Ok(self.taken(Class4::One));
+                        }
                         Err(other) => return Err(other),
                     }
                 }
@@ -1914,6 +2487,7 @@ impl<'a, 'f> Walk<'a, 'f> {
         if matches!(ended, Value::Flex(..)) {
             self.taint();
         }
+        self.observe_unsorted(&ended);
         Ok(match ended {
             Value::Sort(_, SortClass::Zero) => Sym::zero(),
             Value::Sort(_, SortClass::One) => Sym::constant(Class4::One),
@@ -1976,6 +2550,10 @@ impl<'a, 'f> Walk<'a, 'f> {
                 return Ok(self.taken(Class4::One));
             };
             let Value::Pi(closure, _) = &current else {
+                if matches!(current, Value::Flex(..)) {
+                    self.taint();
+                }
+                self.observe(&current);
                 return Ok(self.taken(Class4::One));
             };
             let result = close_body(self.cx, closure, args, rec)?;
@@ -1984,6 +2562,7 @@ impl<'a, 'f> Walk<'a, 'f> {
         if matches!(current, Value::Flex(..)) {
             self.taint();
         }
+        self.observe_unsorted(&current);
         Ok(match current {
             Value::Sort(_, SortClass::Any) => self.taken(Class4::Unknown),
             Value::Sort(_, SortClass::Zero) => Sym::zero(),
@@ -2010,11 +2589,13 @@ impl<'a, 'f> Walk<'a, 'f> {
         let mut current = force_at(self.cx, ty, rec)?;
         for elim in spine {
             let (Elim::App(args), Value::Pi(closure, _)) = (elim, &current) else {
+                self.observe(&current);
                 return Ok(None);
             };
             let result = close_body(self.cx, closure, args, rec)?;
             current = force_at(self.cx, result, rec)?;
         }
+        self.observe_unsorted(&current);
         Ok(match current {
             Value::Sort(_, SortClass::Any) => Some(self.taken(Class4::Unknown)),
             Value::Sort(_, SortClass::Zero) => Some(Sym::zero()),
@@ -2060,6 +2641,14 @@ impl<'a, 'f> Walk<'a, 'f> {
                 Err(error) => Err(error),
             };
             self.close(opened);
+            // Two branches that wait on a variable a summary stands for may
+            // share a class at one value and not at another.
+            if self.summary
+                && let Ok(Some(class)) = &found
+                && !class.is_constant()
+            {
+                self.observed = true;
+            }
             match found {
                 Ok(None) => {}
                 Ok(Some(class)) => match &shared {

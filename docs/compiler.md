@@ -573,7 +573,15 @@ it, and whether the function holds its cell from entry to exit; only the
 backend asks it.
 
 Classes (`lus_core::class`), objectivity (`objective`) and `depth` are
-judgments on a type that passes and holes ask. `usage` asks `objective` of
+judgments on a type that passes and holes ask. The class of a type former
+is a formula over the classes of its arguments, kept in the signature. The
+class of a function or tuple type as written is a summary of the same kind,
+over the classes of the variables of its environment that it names, kept in
+the context by its term and read again at each environment: a type is walked
+once, and then only where its class reads such a variable as a value. A
+summary stands while the store keeps the nodes of its term and every change
+to the signature since touched only what was declared after it.
+`usage` asks `objective` of
 what a lambda captures (LUS4028). `NoSize`, `depth`, `Splits`, `Objective`
 and `NoMask` read the formation of a type through one walk
 (`lus_core::walk`). `layout` computes the layout of a type (section 4.3);
