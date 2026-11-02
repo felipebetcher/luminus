@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::class::ClassFormula;
 use crate::count;
@@ -488,10 +489,12 @@ struct Watch {
 /// `undo` holds, oldest first, the entries below `watch` as they were before each
 /// change, so a rewind puts back what a change took.
 ///
-/// `formulas`, `held_formulas`, `code_binders` and `erased_binders` are caches
-/// with one cell for each type former or global, and any change to a former, a
-/// constructor, the type or the body of a global, or the builtins, empties them
-/// all. `heights` is emptied only when a body is replaced or put back.
+/// `formulas`, `held_formulas`, `known_formulas`, `code_binders` and
+/// `erased_binders` are caches with one cell for each type former or global.
+/// Any change to a former, a constructor, the type or the body of a global,
+/// or the builtins, empties the last two, and each formula computed while
+/// what the change touched was declared. `heights` is emptied only when a
+/// body is replaced or put back.
 ///
 /// # Called by
 ///
@@ -507,17 +510,18 @@ pub struct Signature {
     undo: Vec<Undo>,
     watch: Watch,
     /// The class formula of each type former, one for each, computed the
-    /// first time a class asks for it. Any change to a former, a constructor,
-    /// the type or the body of a global, or the builtins empties every one: a
-    /// formula reads all of those through the types of its fields.
-    formulas: Vec<OnceLock<ClassFormula>>,
+    /// first time a class asks for it. A formula reads formers, constructors,
+    /// the types and bodies of globals and the builtins through the types of
+    /// its fields, so a change to one of those forgets each formula computed
+    /// while what it touched was declared.
+    formulas: Vec<OnceLock<KeptFormula>>,
     /// The same, as a value held `tracked` reads its fields: there a
     /// `0 type` has the class its fields give (`lang.md` 2.4).
-    held_formulas: Vec<OnceLock<ClassFormula>>,
+    held_formulas: Vec<OnceLock<KeptFormula>>,
     /// The same, with only what is known counted: a field whose class only
     /// counts as one, by the sort of a variable or of a field, adds nothing
     /// (rule 2 of `lang.md` 1.3).
-    known_formulas: Vec<OnceLock<ClassFormula>>,
+    known_formulas: Vec<OnceLock<KeptFormula>>,
     /// How many times the class formulas were forgotten. A class computed
     /// from the formers, the constructors, the types and bodies of globals
     /// and the builtins stands while it stays the same.
@@ -576,6 +580,32 @@ pub struct Signature {
     /// of the signature, so it is kept until a body is replaced or put
     /// back.
     heights: Vec<OnceLock<u32>>,
+}
+
+/// A class formula kept, with what the signature declared when it was
+/// computed: a change that touched only globals and formers declared after
+/// it changes nothing it read.
+struct KeptFormula {
+    formula: ClassFormula,
+    globals: u32,
+    type_cons: u32,
+    /// The value of `class_epoch` it was kept at.
+    epoch: u64,
+    /// The last value of `class_epoch` a build with debug assertions
+    /// computed it again at.
+    checked: AtomicU64,
+}
+
+impl Clone for KeptFormula {
+    fn clone(&self) -> Self {
+        KeptFormula {
+            formula: self.formula.clone(),
+            globals: self.globals,
+            type_cons: self.type_cons,
+            epoch: self.epoch,
+            checked: AtomicU64::new(self.checked.load(Ordering::Relaxed)),
+        }
+    }
 }
 
 /// How many of the last changes [`Signature::class_stands`] looks back
@@ -755,7 +785,7 @@ impl Signature {
     /// One lookup and a write, then [`Signature::forget_binder_classes`] for a
     /// definition, which clears and allocates two vectors with a cell for
     /// each global, and [`Signature::forget_class_formulas`] for any other
-    /// global, which clears every class formula too. So it is linear in the
+    /// global, which forgets the class formulas that read it. So it is linear in the
     /// number of globals on every call, and the elaborator calls it once for
     /// each definition: a file of `n` definitions costs the square of `n` in
     /// these calls.
@@ -1456,50 +1486,83 @@ impl Signature {
     }
 
     /// The class formula of a type former, when one was computed since the
-    /// last change to the formers.
+    /// last change to what it reads.
     pub fn class_formula(&self, id: TypeConId) -> Option<&ClassFormula> {
-        self.formulas.get(id.index() as usize)?.get()
+        Some(&self.formulas.get(id.index() as usize)?.get()?.formula)
     }
 
     /// Keeps the class formula of a type former. It takes a shared borrow, so
     /// that a class can be asked for where evaluation only reads; a formula
     /// that is already there stays.
     pub fn keep_class_formula(&self, id: TypeConId, formula: ClassFormula) {
-        if let Some(cell) = self.formulas.get(id.index() as usize) {
-            let _ = cell.set(formula);
-        }
+        self.keep_formula(&self.formulas, id, formula);
     }
 
     /// The class formula of a type former as a value held `tracked` reads
-    /// it, when one was computed since the last change to the formers.
+    /// it, when one was computed since the last change to what it reads.
     pub fn held_formula(&self, id: TypeConId) -> Option<&ClassFormula> {
-        self.held_formulas.get(id.index() as usize)?.get()
+        Some(&self.held_formulas.get(id.index() as usize)?.get()?.formula)
     }
 
     /// Keeps the class formula of a type former as a value held `tracked`
     /// reads it, as [`Signature::keep_class_formula`] keeps the other.
     pub fn keep_held_formula(&self, id: TypeConId, formula: ClassFormula) {
-        if let Some(cell) = self.held_formulas.get(id.index() as usize) {
-            let _ = cell.set(formula);
-        }
+        self.keep_formula(&self.held_formulas, id, formula);
     }
 
     /// The class formula of a type former with only what is known counted,
-    /// when one was computed since the last change to the formers.
+    /// when one was computed since the last change to what it reads.
     pub fn known_formula(&self, id: TypeConId) -> Option<&ClassFormula> {
-        self.known_formulas.get(id.index() as usize)?.get()
+        Some(&self.known_formulas.get(id.index() as usize)?.get()?.formula)
     }
 
     /// Keeps the class formula of a type former with only what is known
     /// counted, as [`Signature::keep_class_formula`] keeps the other.
     pub fn keep_known_formula(&self, id: TypeConId, formula: ClassFormula) {
-        if let Some(cell) = self.known_formulas.get(id.index() as usize) {
-            let _ = cell.set(formula);
+        self.keep_formula(&self.known_formulas, id, formula);
+    }
+
+    /// Keeps a formula in `table`, with what the signature declares now.
+    fn keep_formula(&self, table: &[OnceLock<KeptFormula>], id: TypeConId, formula: ClassFormula) {
+        if let Some(cell) = table.get(id.index() as usize) {
+            let _ = cell.set(KeptFormula {
+                formula,
+                globals: self.global_count(),
+                type_cons: self.type_con_count(),
+                epoch: self.class_epoch,
+                checked: AtomicU64::new(self.class_epoch),
+            });
         }
     }
 
-    /// Empties every cached class formula, one cell for each type former,
-    /// and counts a change that touched nothing below `floor`.
+    /// Whether the formula kept for `id`, as a value held `tracked` reads
+    /// the fields when `held` is and with only what is known counted when
+    /// `known` is, outlived a change of the signature and was not computed
+    /// again since: a build with debug assertions computes it again then
+    /// and compares. It notes that it is.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    ///
+    /// # Called by
+    ///
+    /// `crate::class::kept_formula_holds`.
+    pub fn formula_to_check(&self, id: TypeConId, held: bool, known: bool) -> bool {
+        let table = match (held, known) {
+            (true, _) => &self.held_formulas,
+            (false, false) => &self.formulas,
+            (false, true) => &self.known_formulas,
+        };
+        let Some(kept) = table.get(id.index() as usize).and_then(OnceLock::get) else {
+            return false;
+        };
+        kept.epoch != self.class_epoch
+            && kept.checked.swap(self.class_epoch, Ordering::Relaxed) != self.class_epoch
+    }
+
+    /// Forgets every class formula computed while something `floor` says
+    /// the change touched was declared, and counts the change.
     fn forget_class_formulas(&mut self, floor: ClassFloor) {
         self.class_epoch = self.class_epoch.saturating_add(1);
         // Each entry holds the lowest floor of its change and of every later
@@ -1516,15 +1579,23 @@ impl Signature {
             self.class_changes.pop_front();
         }
         self.class_changes.push_back((self.class_epoch, floor));
-        self.formulas.clear();
-        self.formulas
-            .resize_with(self.type_cons.len(), OnceLock::new);
-        self.held_formulas.clear();
-        self.held_formulas
-            .resize_with(self.type_cons.len(), OnceLock::new);
-        self.known_formulas.clear();
-        self.known_formulas
-            .resize_with(self.type_cons.len(), OnceLock::new);
+        // A formula computed before what the change touched was declared
+        // read none of it.
+        let type_cons = self.type_cons.len();
+        for table in [
+            &mut self.formulas,
+            &mut self.held_formulas,
+            &mut self.known_formulas,
+        ] {
+            for cell in table.iter_mut() {
+                if cell.get().is_some_and(|kept| {
+                    kept.globals > floor.globals || kept.type_cons > floor.type_cons
+                }) {
+                    cell.take();
+                }
+            }
+            table.resize_with(type_cons, OnceLock::new);
+        }
         self.forget_binder_classes();
     }
 
@@ -1608,10 +1679,11 @@ impl Signature {
     }
 
     /// Says what the library declared for a name of the table, as
-    /// [`Builtins::set`] does. It empties every class formula, as
-    /// [`Signature::builtins_mut`] does, but a class read before what the name
-    /// stands for was declared stands: it read nothing the name changes, since
-    /// a rule the checker has for the name is about what it stands for.
+    /// [`Builtins::set`] does. A class read before what the name stands for
+    /// was declared stands, a formula or a summary: it read nothing the name
+    /// changes, since a rule the checker has for the name is about what it
+    /// stands for. Every other one is forgotten, as
+    /// [`Signature::builtins_mut`] forgets every one.
     ///
     /// # Cost
     ///
@@ -1706,8 +1778,9 @@ impl Signature {
     ///
     /// Pops one entry of `undo` for each change since `mark`. Then it runs `retain`
     /// over every table keyed by global, a walk of the whole table even when nothing
-    /// was added, and calls [`Signature::forget_class_formulas`], which allocates
-    /// four vectors with a cell for each global and type former. A rewind therefore
+    /// was added, and calls [`Signature::forget_class_formulas`], which walks the
+    /// formulas of every type former and allocates two vectors with a cell for each
+    /// global. A rewind therefore
     /// costs the size of the signature, not what was added since the mark, and it
     /// costs that on every call; the elaborator takes one at each backtrack. The
     /// heights are cut back, or all emptied if a body was put back.
@@ -2079,20 +2152,61 @@ mod tests {
     }
 
     #[test]
-    fn a_new_former_forgets_every_formula() {
+    fn a_new_former_keeps_every_formula_computed_before_it() {
+        // A formula is over the classes of the arguments: a former declared
+        // later is read only at an instance, never by the formula itself.
         let mut store = TermStore::new();
         let mut signature = Signature::new();
         let first = a_type(&mut signature, &mut store, 1);
         signature.keep_class_formula(first, ClassFormula::Constant(Class::Zero));
         let second = a_type(&mut signature, &mut store, 2);
-        // The first may mention the second through a parameter, and nothing
-        // tells the signature it does not.
-        assert_eq!(signature.class_formula(first), None);
+        assert_eq!(
+            signature.class_formula(first),
+            Some(&ClassFormula::Constant(Class::Zero))
+        );
         signature.keep_class_formula(second, ClassFormula::Constant(Class::One));
         assert_eq!(
             signature.class_formula(second),
             Some(&ClassFormula::Constant(Class::One))
         );
+    }
+
+    #[test]
+    fn a_constructor_forgets_the_formulas_computed_since_its_former_was_declared() {
+        // `first` was computed before `second` existed, and read nothing of
+        // it; `third` was computed after, and may have read it.
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let first = a_type(&mut signature, &mut store, 1);
+        signature.keep_class_formula(first, ClassFormula::Constant(Class::Zero));
+        let second = a_type(&mut signature, &mut store, 2);
+        let third = a_type(&mut signature, &mut store, 3);
+        signature.keep_class_formula(third, ClassFormula::Constant(Class::Many));
+        let epoch = signature.class_epoch();
+        let (globals, type_cons) = (signature.global_count(), signature.type_con_count());
+        assert!(signature.add_ctor(a_ctor(second, &mut store, 4)).is_ok());
+        assert_eq!(
+            signature.class_formula(first),
+            Some(&ClassFormula::Constant(Class::Zero))
+        );
+        assert_eq!(signature.class_formula(third), None);
+        // So does a class read then.
+        assert!(!signature.class_stands(epoch, globals, type_cons));
+        assert!(signature.class_stands(epoch, globals, 1));
+    }
+
+    #[test]
+    fn a_rewind_forgets_every_formula() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let first = a_type(&mut signature, &mut store, 1);
+        signature.keep_class_formula(first, ClassFormula::Constant(Class::Zero));
+        let mark = signature.mark();
+        let second = a_type(&mut signature, &mut store, 2);
+        assert!(signature.add_ctor(a_ctor(second, &mut store, 3)).is_ok());
+        assert!(signature.class_formula(first).is_some());
+        signature.rewind(mark);
+        assert_eq!(signature.class_formula(first), None);
     }
 
     #[test]
