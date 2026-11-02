@@ -34,7 +34,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, Unfolding, force_at_with};
 use lus_core::ids::{GlobalId, TypeConId};
 use lus_core::ids::{Lvl, Name, TermId};
-use lus_core::quote::{QuoteMode, quote};
+use lus_core::quote::{QuoteMode, quote, quote_onto};
 use lus_core::term::Term;
 use lus_core::value::{Elim, Env, Head, UnfoldHead, Value};
 use lus_diag::span::Loc;
@@ -1090,8 +1090,8 @@ fn moved<'r>(
     local: Option<(usize, &Local<'r>, &crate::tokens::Defs)>,
 ) -> Option<Hypothesis<'r>> {
     let Some((at, local, defs)) = local else {
-        let term = under_the_binders(ctx, site, value)?;
-        let ty = under_the_binders(ctx, site, ty)?;
+        let term = onto_the_binders(ctx, site, value)?;
+        let ty = onto_the_binders(ctx, site, ty)?;
         return Some(Hypothesis {
             text,
             term,
@@ -1235,8 +1235,8 @@ fn same_terms<'r>(
     let left = ctx.cx().work_left();
     let mark = ctx.cx().store().mark();
     let now = (
-        under_the_binders(ctx, site, value),
-        under_the_binders(ctx, site, ty),
+        written_as_kept(ctx, site, value),
+        written_as_kept(ctx, site, ty),
     );
     ctx.cx().set_work(left);
     let names = |name: Name| name.0.to_string();
@@ -1253,8 +1253,37 @@ fn same_terms<'r>(
 }
 
 /// A value of the scope of the hole, as a term of the binders of its
-/// metavariable.
-fn under_the_binders<'r>(
+/// metavariable. The environment of the site gives each local a binder of
+/// the metavariable, or a level no index reaches, so the value is written
+/// once with each variable put on its binder. No term written so is kept
+/// for another hole: what is kept is a value, and each hole writes it
+/// again as [`written_as_kept`] does.
+fn onto_the_binders<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    site: &HoleSite<'r>,
+    value: &Value<'r>,
+) -> Option<TermId> {
+    let here = site.depth;
+    let env = &site.env;
+    let onto = |level: Lvl| match env.lookup(level.to_index(here)?) {
+        Some(Value::Rigid(Head::Var(place), spine)) if spine.is_empty() => Some(*place),
+        _ => None,
+    };
+    quote_onto(
+        ctx.cx_mut(),
+        here,
+        value,
+        QuoteMode::Folded,
+        site.arity,
+        &onto,
+    )
+    .ok()
+}
+
+/// A value of the scope of the hole, as a term of the binders of its
+/// metavariable, written as a value kept for it is: read under those
+/// binders, then written.
+fn written_as_kept<'r>(
     ctx: &mut Ctx<'_, 'r>,
     site: &HoleSite<'r>,
     value: &Value<'r>,
@@ -1380,7 +1409,7 @@ pub fn refinements<'r>(ctx: &mut Ctx<'_, 'r>, site: &HoleSite<'r>) -> Vec<(Lvl, 
             continue;
         }
         let was = ctx.cx().hide_name(named.then_some(*level));
-        let term = under_the_binders(ctx, site, &value);
+        let term = onto_the_binders(ctx, site, &value);
         ctx.cx().hide_name(was);
         let Some(term) = term else {
             continue;
