@@ -1543,7 +1543,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // The core tells a some-type by the name of its value
         // (`lang.md` 2.13).
         let value = ctx.made_name(lus_core::term::SOME_VALUE);
-        ctx.cx.signature_mut().builtins_mut().some_value = Some(value);
+        ctx.cx.signature_mut().set_some_value(value);
         ctx
     }
 

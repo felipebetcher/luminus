@@ -54,7 +54,7 @@ impl Builder {
     pub fn new() -> Self {
         let mut builder = Builder::default();
         let value = builder.name(crate::term::SOME_VALUE);
-        builder.signature.builtins_mut().some_value = Some(value);
+        builder.signature.set_some_value(value);
         builder
     }
 

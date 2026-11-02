@@ -2,7 +2,7 @@
 //! fills it as it goes; evaluation only reads it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use crate::class::ClassFormula;
 use crate::count;
@@ -177,8 +177,9 @@ impl Visible {
 /// `version` goes up on every [`Builtins::set`] and [`Builtins::clear`], so a
 /// reader that keeps a table over this one reads it again when `version`
 /// moves. A name that is not set makes none of the rules that need it fire.
-/// It is `Copy`, and a [`SignatureMark`] holds a copy of it, one slot for each
-/// name of the table.
+/// The signature and every [`SignatureMark`] taken while it stays the same
+/// share one table, which a change copies first: the table is a slot for
+/// each name, and a context that a checkpoint copies would copy it too.
 ///
 /// # Called by
 ///
@@ -190,10 +191,6 @@ pub struct Builtins {
     /// How many times the table changed: a reader that keeps a table of its
     /// own over this one reads it again when this moves.
     version: u32,
-    /// The name of the value among the fields of a some-type, `self`
-    /// (`lang.md` 2.3 and 2.13): a tuple type is one when its last field has
-    /// this name.
-    pub some_value: Option<Name>,
     /// The proofs the equations of the machine externs give on literals,
     /// which no term of the program holds (`lang.md` 2.15).
     pub equations: Equations,
@@ -212,7 +209,6 @@ impl Default for Builtins {
         Builtins {
             found: [None; Known::COUNT],
             version: 0,
-            some_value: None,
             equations: Equations::default(),
             first_root: None,
             first_blocking: None,
@@ -460,13 +456,49 @@ enum Undo {
 /// # Called by
 ///
 /// [`Signature::mark`], [`Signature::rewind`].
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SignatureMark {
     globals: usize,
     type_cons: usize,
     ctors: usize,
-    builtins: Builtins,
+    builtins: Shared,
+    some_value: Option<Name>,
     undo: usize,
+}
+
+/// The table of builtins as a signature and its marks hold it: one table
+/// that each of them points to, copied by the first change while another
+/// holds it. A signature made empty, as every context starts and as a
+/// signature is taken out of its context for a moment, points to the one
+/// empty table of the run and allocates nothing.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Shared(Arc<Builtins>);
+
+impl Default for Shared {
+    fn default() -> Shared {
+        static EMPTY: OnceLock<Arc<Builtins>> = OnceLock::new();
+        Shared(Arc::clone(EMPTY.get_or_init(Arc::default)))
+    }
+}
+
+impl Shared {
+    /// The table, to be changed: copied first where another holds it.
+    fn make_mut(&mut self) -> &mut Builtins {
+        Arc::make_mut(&mut self.0)
+    }
+
+    /// True when the two point to one table, which then reads the same.
+    fn same(&self, other: &Shared) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::ops::Deref for Shared {
+    type Target = Builtins;
+
+    fn deref(&self) -> &Builtins {
+        &self.0
+    }
 }
 
 /// How many entries of each kind there were at the newest mark. A change to
@@ -501,7 +533,16 @@ pub struct Signature {
     globals: Vec<GlobalDecl>,
     type_cons: Vec<TypeConDecl>,
     ctors: Vec<CtorDecl>,
-    builtins: Builtins,
+    /// Shared with every mark taken while it stays the same. It changes only
+    /// where the library declares a name of the table, so a mark copies a
+    /// pointer and not the table.
+    builtins: Shared,
+    /// The name of the value among the fields of a some-type, `self`
+    /// (`lang.md` 2.3 and 2.13): a tuple type is one when its last field has
+    /// this name. It is a name of the run, not a declaration of the library,
+    /// so it sits beside the table: a context sets it where it is made, and
+    /// the table it starts with stays the one empty table.
+    some_value: Option<Name>,
     /// The entries older than the newest mark as they were before each change
     /// since, oldest change first.
     undo: Vec<Undo>,
@@ -1477,7 +1518,7 @@ impl Signature {
             decl.fields = tail.telescope(store, decl.fields)?;
             decl.result_indices = tail.list(store, decl.result_indices, 0)?;
         }
-        let equations = &mut self.builtins.equations;
+        let mut equations = self.builtins.equations;
         for decided in [
             &mut equations.lt_yes,
             &mut equations.lt_no,
@@ -1490,6 +1531,11 @@ impl Signature {
                 *decided = Some(tail.decided(store, id)?);
             }
         }
+        // Written back only where an id moved: a table a mark shares is
+        // copied by the write, and most definitions move none of these.
+        if equations != self.builtins.equations {
+            self.builtins.make_mut().equations = equations;
+        }
         Ok(())
     }
 
@@ -1501,13 +1547,38 @@ impl Signature {
     ///
     /// [`Signature::forget_class_formulas`] on every call, even if the caller
     /// changes nothing: linear in the number of globals and type formers.
+    /// A table a mark still shares is copied first, one slot for each name
+    /// of [`Known`].
     ///
     /// # Called by
     ///
     /// `lus_elab::top::note_known`, `lus_elab::top::declare_first_root`.
     pub fn builtins_mut(&mut self) -> &mut Builtins {
         self.forget_class_formulas();
-        &mut self.builtins
+        self.builtins.make_mut()
+    }
+
+    /// The name of the value among the fields of a some-type, `self`
+    /// (`lang.md` 2.3 and 2.13), once it is set.
+    pub fn some_value(&self) -> Option<Name> {
+        self.some_value
+    }
+
+    /// Sets the name of the value among the fields of a some-type. It
+    /// empties every class formula, as a change of the builtins does: a
+    /// tuple type is told a some-type by this name.
+    ///
+    /// # Cost
+    ///
+    /// [`Signature::forget_class_formulas`]: linear in the number of globals
+    /// and type formers.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::new`.
+    pub fn set_some_value(&mut self, name: Name) {
+        self.forget_class_formulas();
+        self.some_value = Some(name);
     }
 
     // ---- going back --------------------------------------------------------
@@ -1518,8 +1589,8 @@ impl Signature {
     ///
     /// # Cost
     ///
-    /// Copies the table of builtins, one slot for each name of [`Known`], and reads
-    /// a few lengths. Nothing else is copied and no table is walked.
+    /// Shares the table of builtins, one count up, and reads a few lengths.
+    /// Nothing is copied and no table is walked.
     ///
     /// # Called by
     ///
@@ -1529,7 +1600,8 @@ impl Signature {
             globals: self.globals.len(),
             type_cons: self.type_cons.len(),
             ctors: self.ctors.len(),
-            builtins: self.builtins,
+            builtins: self.builtins.clone(),
+            some_value: self.some_value,
             undo: self.undo.len(),
         };
         self.watch = Watch {
@@ -1544,7 +1616,8 @@ impl Signature {
     ///
     /// # Cost
     ///
-    /// Reads a few lengths and compares the table of builtins.
+    /// Reads a few lengths, and compares the table of builtins only where the
+    /// mark does not share it.
     ///
     /// # Called by
     ///
@@ -1554,7 +1627,8 @@ impl Signature {
             || self.globals.len() != mark.globals
             || self.type_cons.len() != mark.type_cons
             || self.ctors.len() != mark.ctors
-            || self.builtins != mark.builtins
+            || (!self.builtins.same(&mark.builtins) && self.builtins != mark.builtins)
+            || self.some_value != mark.some_value
     }
 
     /// Takes back every entry added since `mark` and every change to an older
@@ -1630,6 +1704,7 @@ impl Signature {
         self.type_cons.truncate(mark.type_cons);
         self.ctors.truncate(mark.ctors);
         self.builtins = mark.builtins;
+        self.some_value = mark.some_value;
         self.forget_class_formulas();
         // A global that stays has a body that names only globals that stay,
         // so its height holds unless a body was put back.
@@ -1667,7 +1742,7 @@ impl Signature {
             Found::Type(id) => id.index() as usize >= earlier.type_cons.len(),
             Found::Ctor(id) => id.index() as usize >= earlier.ctors.len(),
         };
-        let (mine, theirs) = (&self.builtins, &earlier.builtins);
+        let (mine, theirs) = (&*self.builtins, &*earlier.builtins);
         let builtins = mine
             .found
             .iter()
@@ -1677,7 +1752,7 @@ impl Signature {
             && set_since(mine.first_blocking, theirs.first_blocking, |id| {
                 !old_global(&id)
             })
-            && mine.some_value == theirs.some_value
+            && self.some_value == earlier.some_value
             && equations_extend(&mine.equations, &theirs.equations);
         builtins
             && self.globals.get(..globals) == Some(earlier.globals.as_slice())

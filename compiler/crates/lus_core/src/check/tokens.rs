@@ -753,7 +753,7 @@ struct Record<'r> {
 /// `lus_elab::moves::packed_as_asked`, `lus_elab::moves::constructed`,
 /// `lus_elab::names::some_type_former`.
 pub fn is_some_type<'r>(cx: &Cx<'r>, binders: &[Binder]) -> bool {
-    let Some(value) = cx.signature().builtins().some_value else {
+    let Some(value) = cx.signature().some_value() else {
         return false;
     };
     binders.last().is_some_and(|last| last.name == value) && leaves_out(binders)
@@ -1031,11 +1031,7 @@ fn cell_of<'r>(
         let ty = named.field(field)?.ty;
         return Ok(CellType { left_out, ty });
     }
-    let value = cx
-        .signature()
-        .builtins()
-        .some_value
-        .ok_or(CoreError::BadId)?;
+    let value = cx.signature().some_value().ok_or(CoreError::BadId)?;
     let mut binders = Vec::with_capacity(left_out.len().saturating_add(1));
     for (place, at) in left_out.iter().copied().chain([own]).enumerate() {
         let entry = named.entries.get(at).ok_or(CoreError::Malformed)?;
@@ -1722,7 +1718,7 @@ impl<'r> At<'_, 'r> {
             .telescope(closure.telescope)
             .ok_or(CoreError::BadId)?
             .to_vec();
-        let value_name = self.cx.signature().builtins().some_value;
+        let value_name = self.cx.signature().some_value();
         let Some((last, left)) = binders.split_last() else {
             return Err(CoreError::Malformed);
         };
