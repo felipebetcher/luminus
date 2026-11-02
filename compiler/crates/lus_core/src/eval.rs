@@ -1442,7 +1442,7 @@ pub fn eval_at<'r>(
             body,
         })),
         Term::App(fun, args) => {
-            let head = eval_at(cx, env, fun, next)?;
+            let head = eval_child(cx, env, fun, next)?;
             let values = eval_list(cx, env, cx.store.terms(args), next)?;
             apply_at(cx, head, values, next)
         }
@@ -1474,12 +1474,12 @@ pub fn eval_at<'r>(
             Ok(Value::Tuple(ty, values))
         }
         Term::Proj(base, field, name) => {
-            let value = eval_at(cx, env, base, next)?;
+            let value = eval_child(cx, env, base, next)?;
             project_at(cx, value, field, name, next)
         }
         Term::Match(id) => {
             let data = cx.store.match_data(id).ok_or(CoreError::BadId)?;
-            let scrutinee = eval_at(cx, env, data.scrutinee, next)?;
+            let scrutinee = eval_child(cx, env, data.scrutinee, next)?;
             match_value(cx, scrutinee, id, *env, next)
         }
         Term::Nat(id) => cx
@@ -1601,6 +1601,32 @@ fn list_value<'r>(
     Ok(list)
 }
 
+/// [`eval_at`] of a part of a term: the head or an argument of a call, the
+/// base of a projection, the scrutinee of a `match`. Such a part is often a
+/// name, so a variable and a global are read here, as [`eval_at`] reads them
+/// and with its errors at the same depth, without entering it.
+///
+/// # Cost
+///
+/// One read of the node, then one [`Env::lookup`] for a variable, one
+/// [`global_value`] for a global, and one [`eval_at`] for anything else.
+#[inline]
+fn eval_child<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
+    term: TermId,
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
+    if depth < MAX_DEPTH {
+        match cx.store.term(term) {
+            Some(Term::Var(ix)) => return env.lookup(ix).copied().ok_or(CoreError::BadId),
+            Some(Term::Global(id)) => return global_value(cx, id),
+            _ => {}
+        }
+    }
+    eval_at(cx, env, term, depth)
+}
+
 /// Every term of a list, in order, as one shared run of values.
 fn eval_list<'r>(
     cx: &Cx<'r>,
@@ -1626,7 +1652,7 @@ fn eval_list<'r>(
     }
     // A short list goes into its run straight from the stack: a `Vec` would
     // be allocated and copied into the run, which most calls do not need.
-    let one = |term: TermId| eval_at(cx, env, term, depth);
+    let one = |term: TermId| eval_child(cx, env, term, depth);
     Ok(match terms {
         [] => no_values(),
         [a] => cx.region().run([one(*a)?]),
@@ -1668,7 +1694,7 @@ fn no_values<'r>() -> Args<'r> {
 ///
 /// # Called by
 ///
-/// [`eval_at`], [`builtin_call`].
+/// [`eval_at`], [`eval_child`], [`builtin_call`].
 pub(crate) fn global_value<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Value<'r>, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
     match (decl.body, decl.unfold) {
@@ -4916,6 +4942,61 @@ mod tests {
             Ok(Value::Integer(IntegerType::U64, 7))
         ));
         assert_eq!(cx.forces(), 3);
+    }
+
+    /// A variable and a global that are parts of a call are read as
+    /// `eval_at` reads them on their own: the value the environment holds,
+    /// the cell every mention of the global shares, and the same errors.
+    #[test]
+    fn the_parts_of_a_call_are_read_as_terms_of_their_own() {
+        use crate::signature::{GlobalDecl, GlobalKind};
+
+        let origin = crate::ids::Origin::CHECKER;
+        let mut store = TermStore::new();
+        let seven = store.add(Term::Integer(IntegerType::U64, 7), origin);
+        let mut signature = Signature::new();
+        let decl = |body| GlobalDecl {
+            name: Name(0),
+            ty: seven,
+            body,
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Def,
+        };
+        // A global with no body is stuck, so its call keeps its arguments.
+        let stuck = signature.add_global(decl(None));
+        let glued = signature.add_global(decl(Some(seven)));
+        let head = store.add(Term::Global(stuck), origin);
+        let var = store.add(Term::Var(Ix(0)), origin);
+        let global = store.add(Term::Global(glued), origin);
+        let args = store.add_terms(&[var, global]);
+        let call = store.add(Term::App(head, args), origin);
+        let region = crate::region::Region::new();
+        let cx = Cx::new(&region, store, signature, MetaStore::new());
+        let env = Env::empty().push(&region, Value::Integer(IntegerType::U64, 3));
+
+        let Ok(Value::Rigid(Head::Global(id), spine)) = eval(&cx, &env, call) else {
+            panic!("a call of a global with no body is stuck");
+        };
+        assert_eq!(id, stuck);
+        let [Elim::App(given)] = spine.as_slice() else {
+            panic!("the call is the one elimination");
+        };
+        assert!(matches!(
+            given.as_slice(),
+            [Value::Integer(IntegerType::U64, 3), Value::Unfold(..)]
+        ));
+        let (Some(Value::Unfold(_, _, cell)), Ok(Value::Unfold(_, _, alone))) =
+            (given.get(1), eval(&cx, &env, global))
+        else {
+            panic!("a global with a body is glued");
+        };
+        assert_eq!(cell.address(), alone.address());
+
+        assert_eq!(eval(&cx, &Env::empty(), call).err(), Some(CoreError::BadId));
+        assert_eq!(
+            eval_at(&cx, &env, call, MAX_DEPTH - 1).err(),
+            Some(CoreError::TooDeep)
+        );
     }
 
     #[test]
