@@ -350,3 +350,50 @@ the goal before it (31,566 against 7,409 new), and 700 scopes repeat the
 one before whole, 503 of them at the same depth. Reading, translating and
 closing the facts a scope shares with the one before, once, is the
 largest piece of repeated work left in the decisions.
+
+## A local's name apart from its place
+
+Measured on `std/evented.lus` at `acb9048ed`, the elaboration thread throws
+away 16% of its work in attempts it rewinds. Of the whole check that is:
+
+| why the attempt is thrown away | evented | ring | driver |
+|---|--:|--:|--:|
+| a move written in front of the statement | 4.1% | 4.0% | 0.6% |
+| a fuel the structural check asks: the whole definition again | 3.1% | 2.6% | 2.9% |
+| the passes of `loop_term` | 1.2% | 0.9% | 0.4% |
+| the walk of `match_walk` | 1.0% | 1.0% | 1.6% |
+| the probe of `holds_every_piece` | 2.0% | 1.9% | 0 |
+
+The first four have one cause. What they learn is a binding that stands
+below locals already made: a move in front of a statement found inside a
+branch or a lambda, a fuel between the states of a loop and its body. A
+local is named by its de Bruijn level, which is also its place, so a
+binding put below shifts the level of every local after it, and every
+value, hole site and unknown that holds one. The elaborator goes back and
+elaborates again instead.
+
+Lean 4 names each local with a fresh `FVarId`, keeps the locals in an
+ordered `LocalContext`, and turns a name into a de Bruijn index only when
+a term is abstracted. Agda keeps indices and applies a weakening to every
+part of its state. A weakening is code for each kind of state, and a kind
+it misses is wrong with no error; a name needs none.
+
+Tried and set aside. Naming the locals apart in the values alone
+(`Cx::level_at`, `Cx::place_of`, with an audit that offset every name and
+stopped where a name was read as a place) showed what it does not reach:
+the elaborator writes core terms with de Bruijn indices as it goes, and
+the continuations of a statement hold them. A move written in front of the
+statement shifts those indices, and nothing reaches them to rename. Lean
+avoids this because its terms name their free variables too, and an index
+is made only where a binder is closed. Doing the same here means a free
+variable in the terms of the store, the scopes of unknowns by name, and
+the elaborator writing terms by name throughout: a rewrite of the core of
+the elaborator, for about 9% of a check of `evented` (5.5% of `driver`).
+
+Values alone would serve the fuel (3%): the body is one term, renamed
+under the new binders. They do not serve the moves. The rules that place a
+move in front of its statement are about the tokens one statement leaves
+to the next (`rationale.md` 4.6), so moving the binding into the
+expression is a change of the language, not of the compiler. The
+elaboration done again is what the design asks; it stays until the
+elaborator writes its terms by name.
