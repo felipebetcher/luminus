@@ -47,14 +47,16 @@
 //! the end. Otherwise the thread's answer is dropped and the kernel runs at
 //! the end, as it would with no thread.
 //!
-//! The kernel's thread starts helpers, one for each kernel past the first,
-//! and hands each piece the thread of the passes sends it to every one. Each copies it and checks the share of its
-//! globals that a `lus_kernel::Deal` gives it, the same deal in each. At the
-//! end the helpers hand over their levels and refusals, and the thread
-//! reads the levels of all as one graph.
+//! The kernel's thread starts helpers, one for each kernel past the first.
+//! The kernels share one copy of the store: the thread adds the terms of
+//! each piece the thread of the passes sends it, once no kernel reads the
+//! copy, and hands the rest of the piece to every helper. Each kernel
+//! checks the share of its globals that a `lus_kernel::Deal` gives it, the
+//! same deal in each. At the end the helpers hand over their levels and
+//! refusals, and the thread reads the levels of all as one graph.
 
 use std::panic;
-use std::sync::{Once, mpsc};
+use std::sync::{Arc, Once, PoisonError, RwLock, mpsc};
 use std::thread;
 
 use lus_core::check::CheckInfo;
@@ -149,7 +151,6 @@ enum Message {
 }
 
 /// One module and the core as it stood when the elaborator left it.
-#[derive(Clone)]
 struct Module {
     /// The terms the kernel reads that the copy does not hold yet, with no
     /// origins.
@@ -503,23 +504,26 @@ fn quiet_thread_panics() {
 /// `None` when its answer would not be the kernel's on the whole run.
 fn check_as_left(from_main: &mpsc::Receiver<Message>) -> Option<Answer> {
     let count = kernel_count();
+    let store = Arc::new(RwLock::new(StoreCopy::new()));
     let mut helpers = Vec::new();
     for index in 1..count {
-        let (to_helper, from_here) = mpsc::channel::<Box<Module>>();
+        let (to_helper, from_here) = mpsc::channel::<Arc<Shown>>();
+        let shared = Arc::clone(&store);
         let started = thread::Builder::new()
             .name(KERNEL_THREAD.to_string())
             .stack_size(BIG_STACK)
-            .spawn(move || help(&from_here, index, count));
+            .spawn(move || help(&from_here, shared, index, count));
         helpers.push((to_helper, started.ok()?));
     }
-    let mut copy = Copy::dealt(0, count);
+    let mut copy = Copy::dealt(store, 0, count);
     loop {
         match from_main.recv().ok()? {
             Message::Module(module) => {
+                let shown = Arc::new(copy.take_in(*module)?);
                 for (to_helper, _) in &helpers {
-                    to_helper.send(module.clone()).ok()?;
+                    to_helper.send(Arc::clone(&shown)).ok()?;
                 }
-                copy.module(*module)?;
+                copy.module(&shown)?;
             }
             Message::End(end) => {
                 let mut handed = Vec::new();
@@ -550,30 +554,51 @@ pub(crate) fn kernel_count() -> usize {
 /// A kernel beside the first: its share of each module, then what it hands
 /// over once the modules stop. `None` when its answer cannot count.
 fn help(
-    from: &mpsc::Receiver<Box<Module>>,
+    from: &mpsc::Receiver<Arc<Shown>>,
+    store: Arc<RwLock<StoreCopy>>,
     index: usize,
     count: usize,
 ) -> Option<lus_kernel::Handed> {
-    let mut copy = Copy::dealt(index, count);
-    while let Ok(module) = from.recv() {
-        copy.module(*module)?;
+    let mut copy = Copy::dealt(store, index, count);
+    while let Ok(shown) = from.recv() {
+        copy.module(&shown)?;
     }
     Some(copy.checking.hand_over())
 }
 
-/// What the thread holds.
+/// One module as every kernel reads it, once its terms are in the copy of
+/// the store they share: [`Module`] but its delta.
+struct Shown {
+    /// The signature, whole, with the table of actions the passes filled.
+    signature: Arc<Signature>,
+    /// The tables of the passes, whole.
+    info: Arc<CheckInfo>,
+    /// The globals and the type formers of the module.
+    declared: Declared,
+    /// The globals of the module that are `main` (`lang.md` 4.2).
+    mains: Vec<GlobalId>,
+}
+
+/// What a kernel holds.
+///
+/// The kernels share one copy of the store. The first kernel adds each
+/// module's terms to it, and waits to do so until no kernel reads it: a
+/// kernel holds the copy for reading while it checks its share of a module.
+/// A kernel that comes to a module late reads a copy that holds more than
+/// that module, which reads the same: a copy only ever grows, under the ids
+/// of the store.
 #[derive(Default)]
 struct Copy {
     /// Which of the kernels this is, and how many there are.
     dealt: (usize, usize),
     /// How the globals are dealt to the kernels, the same in each.
     deal: Option<lus_kernel::Deal>,
-    /// The copy of the store.
-    store: StoreCopy,
+    /// The copy of the store, one for every kernel.
+    store: Arc<RwLock<StoreCopy>>,
     /// The signature as last sent.
-    signature: Signature,
+    signature: Arc<Signature>,
     /// The tables of the passes as last sent.
-    info: CheckInfo,
+    info: Arc<CheckInfo>,
     /// What the kernel computed and refused so far.
     checking: Checking,
     /// The globals checked, in order.
@@ -583,19 +608,26 @@ struct Copy {
 }
 
 impl Copy {
-    /// The copy of kernel `index` of `count`.
-    fn dealt(index: usize, count: usize) -> Copy {
+    /// The copy of kernel `index` of `count`, over the copy of the store
+    /// the kernels share.
+    fn dealt(store: Arc<RwLock<StoreCopy>>, index: usize, count: usize) -> Copy {
         Copy {
             dealt: (index, count),
             deal: (count > 1).then(|| lus_kernel::Deal::new(count)),
+            store,
             ..Copy::default()
         }
     }
 
-    /// Copies one module and checks it. `None` when the copy is not a
-    /// prefix of the run, or the kernel refused a global: a refusal is
-    /// placed where the whole run is known.
-    fn module(&mut self, module: Module) -> Option<()> {
+    /// Adds the terms of one module to the copy of the store, and gives
+    /// what every kernel reads of it besides. `None` when the copy is not a
+    /// prefix of the run. Only the first kernel calls it.
+    ///
+    /// # Cost
+    ///
+    /// One [`Signature::extends`] and one [`StoreCopy::apply`], once
+    /// no kernel reads the copy.
+    fn take_in(&self, module: Module) -> Option<Shown> {
         let Module {
             delta,
             signature,
@@ -605,26 +637,41 @@ impl Copy {
         } = module;
         // Before the first global is checked, nothing read can have changed.
         let kept = self.globals.is_empty() || signature.extends(&self.signature);
-        if !kept || !self.store.apply(delta) {
+        let mut store = self.store.write().unwrap_or_else(PoisonError::into_inner);
+        if !kept || !store.apply(delta) {
             return None;
         }
-        self.signature = signature;
-        self.info = info;
-        self.mains.extend(mains);
+        Some(Shown {
+            signature: Arc::new(signature),
+            info: Arc::new(info),
+            declared,
+            mains,
+        })
+    }
+
+    /// Checks this kernel's share of one module. `None` when the kernel
+    /// refused a global, or asked the copy for what it does not hold: a
+    /// refusal is placed where the whole run is known.
+    fn module(&mut self, shown: &Shown) -> Option<()> {
+        self.signature = Arc::clone(&shown.signature);
+        self.info = Arc::clone(&shown.info);
+        self.mains.extend(shown.mains.iter().copied());
+        let declared = shown.declared;
         let globals: Vec<GlobalId> = (declared.globals.0..declared.globals.1)
             .map(GlobalId::new)
             .collect();
+        let store = self.store.read().unwrap_or_else(PoisonError::into_inner);
         let some_value = self.signature.builtins().some_value;
         let some_value = |name: Name| Some(name) == some_value;
         let mine = match self.deal.as_mut() {
             Some(deal) => {
-                let owners = deal.module(&self.store, &self.signature, &self.info, &globals);
+                let owners = deal.module(&*store, &self.signature, &self.info, &globals);
                 lus_kernel::share_of(&globals, &owners, self.dealt.0)
             }
             None => globals.clone(),
         };
         self.checking.module(
-            &self.store,
+            &*store,
             &self.signature,
             &self.info,
             &mine,
@@ -632,16 +679,18 @@ impl Copy {
             &self.mains,
         );
         self.globals.extend(globals);
-        (!self.checking.refused() && !self.store.missed()).then_some(())
+        (!self.checking.refused() && !store.missed()).then_some(())
     }
 
     /// The answer, when the run ended as the copy says and the kernel
     /// refused nothing.
     fn end(mut self, end: End, handed: Vec<lus_kernel::Handed>) -> Option<Answer> {
-        let agrees = !self.store.missed()
+        let store = Arc::clone(&self.store);
+        let store = store.read().unwrap_or_else(PoisonError::into_inner);
+        let agrees = !store.missed()
             && end.signature.extends(&self.signature)
             && self.signature.global_count() == end.signature.global_count()
-            && end.info == self.info
+            && end.info == *self.info
             && end.globals == self.globals
             && end.mains == self.mains;
         if !agrees {
@@ -656,7 +705,7 @@ impl Copy {
         let some_value = self.signature.builtins().some_value;
         let some_value = |name: Name| Some(name) == some_value;
         let answer = self.checking.finish(
-            &self.store,
+            &*store,
             &self.signature,
             &self.info,
             &some_value,

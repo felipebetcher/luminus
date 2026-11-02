@@ -747,8 +747,11 @@ elaborator's: the passes on their thread are not in it.
 
 Four kernels check a program at once by default, each on a thread of its
 own, and `LUS_X_THREADS` sets the count (`Deal`). Beside the elaborator
-each holds its own copy and is handed every piece; at the end they read
-the one store. The cycles of each piece are dealt from the costliest down,
+they share one copy, which only grows: the first kernel adds the terms of
+each piece once no kernel reads it, and each kernel holds it for reading
+while it checks its share, so a kernel that comes to a piece late reads
+the same nodes under more. At the end they read the one store. The
+cycles of each piece are dealt from the costliest down,
 each to the kernel given the least so far over the run, the first kernel
 on a tie. The cost of a cycle is, for each member, one more than the terms
 of its body that the walk finding the cycles reads, each once. So the deal is a function of the core and the
