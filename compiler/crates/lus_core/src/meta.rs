@@ -8,6 +8,7 @@
 
 use crate::region::Region;
 use std::cell::{Cell, OnceCell, RefCell};
+use std::num::NonZeroU32;
 use std::rc::Rc;
 
 use crate::count;
@@ -74,9 +75,29 @@ struct ScopeValues<'r> {
 /// was made in the region.
 type Undone<'r> = Option<(TermId, Option<Value<'r>>)>;
 
-/// A node of the tree of scopes, by its place in the store.
+/// A node of the tree of scopes, by its place in the store. The number is
+/// the place plus one, so an `Option` of one is four bytes, as for the ids
+/// of the core.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct ScopeId(u32);
+pub struct ScopeId(NonZeroU32);
+
+impl ScopeId {
+    /// The node at `index` in the store. A run never makes `u32::MAX` nodes,
+    /// so the saturation only keeps this total.
+    fn new(index: u32) -> ScopeId {
+        ScopeId(NonZeroU32::new(index.saturating_add(1)).unwrap_or(NonZeroU32::MAX))
+    }
+
+    /// The place of the node in the store.
+    fn place(self) -> u32 {
+        self.0.get() - 1
+    }
+
+    /// The place of the node in the store, as an index of its vector.
+    fn index(self) -> usize {
+        self.place() as usize
+    }
+}
 
 /// The scope a meta is made in: the node of its innermost binder, how many
 /// binders it has, and the values its variables had there.
@@ -326,7 +347,7 @@ impl<'r> MetaStore<'r> {
         // A transparent binding is in the environment as its value, so no
         // value holds its variable and no solution names it.
         let kept = value.is_none();
-        let above = parent.and_then(|parent| self.scopes.get(parent.0 as usize));
+        let above = parent.and_then(|parent| self.scopes.get(parent.index()));
         let level = above.map_or(Lvl(0), |node| Lvl(node.level.0.saturating_add(1)));
         let defined = above
             .map_or(0, |node| node.defined)
@@ -334,10 +355,10 @@ impl<'r> MetaStore<'r> {
         // The jump of a node goes twice as far as its parent's when the
         // parent's jump and that jump's jump cover equal stretches.
         let jump = above.and_then(|node| {
-            let first = node.jump.and_then(|id| self.scopes.get(id.0 as usize));
+            let first = node.jump.and_then(|id| self.scopes.get(id.index()));
             let second = first
                 .and_then(|one| one.jump)
-                .and_then(|id| self.scopes.get(id.0 as usize));
+                .and_then(|id| self.scopes.get(id.index()));
             match (first, second) {
                 (Some(one), Some(two))
                     if node.level.0 - one.level.0 == one.level.0 - two.level.0 =>
@@ -347,7 +368,7 @@ impl<'r> MetaStore<'r> {
                 _ => parent,
             }
         });
-        let id = ScopeId(count(self.scopes.len()));
+        let id = ScopeId::new(count(self.scopes.len()));
         self.scopes.push(ScopeNode {
             parent,
             level,
@@ -374,7 +395,7 @@ impl<'r> MetaStore<'r> {
     fn ancestor_at(&self, node: Option<ScopeId>, level: Lvl) -> Option<ScopeId> {
         let mut at = node?;
         loop {
-            let here = self.scopes.get(at.0 as usize)?;
+            let here = self.scopes.get(at.index())?;
             if here.level == level {
                 return Some(at);
             }
@@ -383,7 +404,7 @@ impl<'r> MetaStore<'r> {
             }
             let jumped = here.jump.filter(|jump| {
                 self.scopes
-                    .get(jump.0 as usize)
+                    .get(jump.index())
                     .is_some_and(|n| n.level.0 >= level.0)
             });
             at = jumped.or(here.parent)?;
@@ -398,7 +419,7 @@ impl<'r> MetaStore<'r> {
     /// Logarithmic in the depth of the scope ([`MetaStore::ancestor_at`]).
     pub fn scope_keeps(&self, node: Option<ScopeId>, level: Lvl, defined: bool) -> bool {
         self.ancestor_at(node, level)
-            .and_then(|node| self.scopes.get(node.0 as usize))
+            .and_then(|node| self.scopes.get(node.index()))
             .is_some_and(|node| node.kept || defined)
     }
 
@@ -420,7 +441,7 @@ impl<'r> MetaStore<'r> {
         level.0 < entry.depth.0
             && self
                 .ancestor_at(entry.node, level)
-                .and_then(|node| self.scopes.get(node.0 as usize))
+                .and_then(|node| self.scopes.get(node.index()))
                 .is_some_and(|node| node.kept || entry.defined)
     }
 
@@ -451,7 +472,7 @@ impl<'r> MetaStore<'r> {
         };
         let (mine, depth) = (entry.node, entry.depth);
         let known = top
-            .and_then(|top| self.scopes.get(top.0 as usize))
+            .and_then(|top| self.scopes.get(top.index()))
             .map_or(0, |node| node.level.0.saturating_add(1));
         if depth.0 <= known {
             // The scope of the meta is a part of the scope of `env`.
@@ -464,7 +485,7 @@ impl<'r> MetaStore<'r> {
         // any bound binder of that level has: the scope of the meta has no
         // transparent binding there, whose value is no variable.
         let defined = |node: Option<ScopeId>| {
-            node.and_then(|node| self.scopes.get(node.0 as usize))
+            node.and_then(|node| self.scopes.get(node.index()))
                 .map_or(0, |node| node.defined)
         };
         depth.0 <= known.saturating_add(vars)
@@ -489,7 +510,7 @@ impl<'r> MetaStore<'r> {
     ///
     /// `lus_elab::ctx::Ctx::mark_erased`, `lus_elab::ctx::Ctx::push_named`.
     pub fn amend_scope(&mut self, id: ScopeId, mark: Option<Mark>, kept: bool) {
-        if let Some(node) = self.scopes.get_mut(id.0 as usize) {
+        if let Some(node) = self.scopes.get_mut(id.index()) {
             if let Some(mark) = mark {
                 node.mark = mark;
             }
@@ -787,7 +808,7 @@ impl<'r> MetaStore<'r> {
 
     /// The values of a scope node made in the region.
     fn scope_values(&self, id: ScopeId) -> Option<&ScopeValues<'r>> {
-        let at = id.0.checked_sub(self.first_scope)?;
+        let at = id.place().checked_sub(self.first_scope)?;
         self.scope_values.get(at as usize)
     }
 
@@ -850,7 +871,7 @@ impl<'r> MetaStore<'r> {
         let mut at = entry.node;
         let mut env = Env::empty();
         while let Some(id) = at {
-            let node = self.scopes.get(id.0 as usize)?;
+            let node = self.scopes.get(id.index())?;
             let held = self.scope_values(id);
             if let Some(open) = held.and_then(|held| held.open.get()) {
                 env = *open;
@@ -916,20 +937,20 @@ impl<'r> MetaStore<'r> {
     /// The binders from `node` up, each with its id.
     fn binder_ids(&self, node: Option<ScopeId>) -> impl Iterator<Item = (ScopeId, &ScopeNode)> {
         std::iter::successors(
-            node.and_then(|id| Some((id, self.scopes.get(id.0 as usize)?))),
+            node.and_then(|id| Some((id, self.scopes.get(id.index())?))),
             |(_, node)| {
                 let parent = node.parent?;
-                Some((parent, self.scopes.get(parent.0 as usize)?))
+                Some((parent, self.scopes.get(parent.index())?))
             },
         )
     }
 
     fn binders(&self, node: Option<ScopeId>) -> impl Iterator<Item = &ScopeNode> {
         std::iter::successors(
-            node.and_then(|node| self.scopes.get(node.0 as usize)),
+            node.and_then(|node| self.scopes.get(node.index())),
             |node| {
                 node.parent
-                    .and_then(|parent| self.scopes.get(parent.0 as usize))
+                    .and_then(|parent| self.scopes.get(parent.index()))
             },
         )
     }
@@ -1239,6 +1260,13 @@ pub fn solve_with_value<'r>(
 mod tests {
     use super::*;
     use crate::ids::{LevelId, Lvl};
+
+    #[test]
+    fn a_node_of_the_tree_of_scopes_is_twenty_four_bytes() {
+        assert_eq!(size_of::<Option<ScopeId>>(), 4);
+        assert_eq!(size_of::<ScopeNode>(), 24);
+        assert_eq!(ScopeId::new(7).index(), 7);
+    }
 
     fn a_type<'r>() -> Value<'r> {
         Value::Sort(LevelId::new(0), crate::term::SortClass::Any)
