@@ -245,10 +245,17 @@ closed function of the locals in scope.
 a request. The search of `tokens` reads the scope as a set, never guesses
 and never goes back: exactly one candidate answers. It never changes a
 token. Where a request needs one cut, mended, split or joined, the search
-stops with a move. `moves` undoes the elaboration of the statement, writes
-the move in front of it, as a call of a `tracked function` of `memory.lus`
-or `device.lus` or as a built-in form, and elaborates the statement again.
-So the core and the kernel check a move as they check any call.
+stops with a move, written in front of the statement as a call of a
+`tracked function` of `memory.lus` or `device.lus` or as a built-in form.
+So the core and the kernel check a move as they check any call. Where the
+request stands in no `match` or loop of its statement,
+`moves::put_in_front` runs the writer with the scope as it stood where the
+statement opened, puts what it binds in front of the statement, and asks
+the request again; the statement writes those bindings around its term
+where it closes. A split by case, a mend, a fact of two tokens, a move
+under a read through a `Frozen`, and a writer whose scope lasts only while
+what follows is made are written as before: the statement is undone and
+elaborated again under the move.
 
 **The token search by an index** (`tokens::scope::Index`). A request does
 not read every local of the body. `Ctx` keeps the places of the locals that
@@ -438,22 +445,30 @@ the value read back from it, which would walk as a tree what the proof
 shares; the unknown is solved where it was made, under the rule a solution
 by comparison follows, and the waiting equations are tried again.
 
+**Locals by name** (`lus_core::abstraction`). A local of the elaborator is
+named by a `LocalId`, never by its place, as Lean 4 names a local by an
+`FVarId`. `Cx` declares each with its type and what it stands for, and a
+term the elaborator writes names it by `Term::Free`, a value by
+`Head::Free`. The elaborator stands at evaluator depth 0: a level only
+names a binder a quote, a conversion or a pass opened. Where a binder is
+closed around a term, `abstract_locals` makes its locals de Bruijn
+indices, as Lean's `abstractRange` does. A node made apart stays where it
+was made, the closed term holds a copy of it, and an overwrite reaches
+both. What leaves the elaborator holds no `Free`.
+
 **Unknowns by reference** (`lus_core::meta`). An unknown refers to its
-scope instead of copying it. The scope is a tree of nodes, one per binder
-the elaborator brings into scope (`Ctx::push`), each with its parent,
-level, name, type, mark, and whether a solution may name it; a jump
-pointer finds the ancestor at a level in logarithmic steps. An unknown
-keeps the node of its innermost binder, its depth, the environment as it
-stood, and its type written in its scope: making one is constant in the
-scope. `Term::Meta(m)` alone is `m` read in its own scope. `Term::MetaIn(m,
-args)` is `m` read elsewhere, with one value for each level a solution may
-name, and `Elim::Scope(args)` is the same on a value, only ever the first
-elimination of a `Flex`. An environment knows which scope it is, so
-evaluation tells in logarithmic steps whether an unknown reads its own
-scope (`MetaStore::reads_own_scope`). A solution is a term at the depth of
-the unknown's scope, and its value is that term evaluated where the unknown
-was made. A reader that wants a function type over the scope, a decided hole
-or `lus_decide::closed`, gets it from the tree (`meta::closed_type`).
+scope instead of copying it. The scope is a tree of nodes, one per local
+that binds (`Ctx::push`), each with its parent, its `LocalId`, name, type,
+mark, and whether a solution may name it. An unknown keeps the node of its
+innermost binder and its type: making one is constant in the scope. A
+binding put in front of a statement (`Ctx::push_in_front`) joins the scope
+of every unknown and hole site made since the statement opened.
+`Term::Meta(m)` is `m` with every local of its scope standing for itself.
+`Term::MetaIn(m, args)` gives some of those locals a term each, by id, and
+`Elim::Scope` is the same on a value. A solution is a term over the locals
+of the scope, by `Free`. A reader that wants a function type over the
+scope, a decided hole or `lus_decide::closed`, gets it from the tree
+(`meta::closed_type`).
 
 **Termination.** A statement is elaborated with no fuel first, and the
 structural check (`lus_core::check::recursion`) runs on what that made. Each
@@ -500,8 +515,9 @@ node that holds a list of its own, a call, a function, a tuple, a `let`, a
 overwrite writes later (`TermStore::add_apart`). Functions, calls
 and tuples are n-ary. Beside each node the store keeps a summary, made at
 the add from the summaries of its children (`store/summary.rs`), as Lean 4
-keeps one in each `Expr`: whether it holds an unknown, one more than the
-largest index it names, and the indices below 32 it names. `zonk`, the
+keeps one in each `Expr`: whether it holds an unknown, whether it holds a
+`Free` and the largest id it holds, one more than the largest index it
+names, and the indices below 32 it names. It is 12 bytes. `zonk`, the
 search for an unsolved unknown and `strict::free_variables` stop at a node
 whose summary answers. A node made apart may be overwritten, so its summary,
 and that of every node above it, says nothing. Evaluation (`eval`) is

@@ -397,3 +397,36 @@ to the next (`rationale.md` 4.6), so moving the binding into the
 expression is a change of the language, not of the compiler. The
 elaboration done again is what the design asks; it stays until the
 elaborator writes its terms by name.
+
+Built on `perf/named-locals`, measured, and not taken: it costs more than
+the rewinds it saves. The elaborator names its locals by `LocalId`, writes
+`Term::Free`, and closes each binder with `abstract_locals`; unknowns and
+hole sites keep their scope by id, and a binding put in front of a
+statement joins the scope of those made since it opened. A move whose
+writer runs the same in front of the statement is put there: 194 of 798
+moves of a check of `std/`. A split by case, a mend that asks a move first,
+a move under a read through a `Frozen`, and a request inside a `match` or a
+loop of its statement still rewind. Fuels and walks still rewind: the
+structural check reads the body with its holes decided, and a walk decides
+the type each branch end is checked against.
+
+| | `main` | `perf/named-locals` |
+|---|--:|--:|
+| `vec.lus`, instructions | 14.77G | 17.16G |
+| `arc.lus`, elaborating thread | 4.53G | 5.60G |
+| `std/`, types and holes | 29.4 s | 34.5 s |
+
+On `arc.lus` the 1.07G more are the closing of binders (0.45G, a tenth of
+the elaboration), the passes and `lus_decide::closed` asked through a scope
+read again at levels (0.4G: they read locals by level, and the scope is
+quoted and evaluated again for each question), and the closing of each
+hole over its scope (0.3G). On `main` the elaboration a move does again is
+0.79G of `arc.lus`, and putting the move in front saves only the part of
+the statement before the request. 60 of the 114 core and holes dumps of
+`std/` and `examples/` still differ from `main`'s.
+
+What would make it pay: a closing that costs a few percent of the
+elaboration, the passes and `closed` reading locals by id, and the fuel and
+the walk without a second elaboration (the structural check before the
+measures are searched, and the end of each branch kept as a node made apart
+with its scope). Each is larger than the 9% the rewinds cost.
