@@ -629,6 +629,69 @@ pub struct FixData {
     pub unfold: Unfold,
 }
 
+lus_image::image_enum!(Term { 0 = Var(a0), 1 = Global(a0), 2 = TypeCon(a0), 3 = Ctor(a0), 4 = Meta(a0), 5 = MetaIn(a0, a1), 6 = Sort(a0, a1), 7 = Pi(a0, a1, a2), 8 = Lam(a0, a1), 9 = App(a0, a1), 10 = Let(a0), 11 = TupleTy(a0, a1), 12 = Tuple(a0, a1), 13 = Proj(a0, a1, a2), 14 = Match(a0), 15 = Fix(a0), 16 = Nat(a0), 17 = Integer(a0, a1), 18 = Str(a0), 19 = Decided(a0), 20 = Array(a0, a1), 21 = List(a0, a1), 22 = Repeat(a0, a1, a2), 23 = Const(a0, a1), 24 = Form(a0) });
+lus_image::image_struct!(Binder {
+    name,
+    ty,
+    written,
+    implicit,
+    role,
+    key,
+    default
+});
+lus_image::image_enum!(Form { 0 = Cell(a0), 1 = Frame(a0), 2 = End(a0, a1), 3 = Field(a0, a1, a2), 4 = Arm(a0, a1, a2), 5 = View(a0, a1), 6 = Cut(a0), 7 = Mend(a0, a1), 8 = Empty(a0, a1), 9 = Bytes(a0), 10 = Frozen(a0), 11 = ConstantRef(a0), 12 = ConstantFrozen(a0), 13 = ValueRef(a0, a1), 14 = ValueFrozen(a0, a1), 15 = Sized(a0, a1) });
+lus_image::image_enum!(Unfold { 0 = Transparent, 1 = Opaque });
+lus_image::image_enum!(Written { 0 = None, 1 = Ghost, 2 = Once, 3 = Tracked });
+lus_image::image_enum!(PiClass { 0 = Computed, 1 = Zero, 2 = Tracked });
+lus_image::image_enum!(SortClass { 0 = Any, 1 = Zero, 2 = One, 3 = Many, 4 = Tracked });
+lus_image::image_enum!(FixKind { 0 = Function, 1 = Loop });
+
+lus_image::image_struct!(Range<T> { start, len, _of });
+
+lus_image::image_enum!(Role { 0 = Named, 1 = Implicit, 2 = Found, 3 = Positional, 4 = Defaulted });
+
+lus_image::image_struct!(BranchData {
+    ctor,
+    names,
+    hypotheses,
+    body
+});
+
+lus_image::image_struct!(DecidedData {
+    goal,
+    hypotheses,
+    certificate
+});
+
+lus_image::image_struct!(FixData {
+    name,
+    kind,
+    telescope,
+    result,
+    body,
+    unfold
+});
+
+lus_image::image_struct!(LetData {
+    name,
+    ty,
+    written,
+    value,
+    body
+});
+
+lus_image::image_struct!(MatchData {
+    scrutinee,
+    type_con,
+    motive_name,
+    motive,
+    branches,
+    default,
+    place
+});
+
+lus_image::image_struct!(InPlace { at, access });
+
 #[cfg(test)]
 mod tests {
     use super::*;

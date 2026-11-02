@@ -10055,6 +10055,43 @@ impl lus_core::valid_proof::Prover for Proves<'_, '_> {
     }
 }
 
+lus_image::image_enum!(Asked { 0 = Proved(a0), 1 = Refuted(a0), 2 = Waits(a0) });
+
+lus_image::image_enum!(AskedBy { 0 = Measure, 1 = Cast(a0) });
+
+lus_image::image_struct!(FoundHole {
+    origin,
+    kind,
+    goal,
+    hypotheses,
+    asked_by,
+    set_aside,
+    error
+});
+
+lus_image::image_enum!(GoalKind { 0 = Arithmetic, 1 = Equality, 2 = Layout, 3 = Objective, 4 = Depth, 5 = Parts, 6 = Masks, 7 = Bytes, 8 = Cells });
+
+lus_image::image_struct!(HoleError {
+    code,
+    message,
+    data,
+    notes
+});
+
+lus_image::image_struct!(SetAside {
+    hypothesis,
+    unknown,
+    shown
+});
+
+lus_image::image_struct!(Waits {
+    unknown,
+    shown,
+    mentioned_by
+});
+
+lus_image::image_enum!(MentionedBy { 0 = Goal, 1 = Hypothesis { set_aside, without } });
+
 #[cfg(test)]
 mod tests {
     use super::*;

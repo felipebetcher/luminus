@@ -1086,6 +1086,57 @@ pub fn solve_with_value(cx: &mut Cx, meta: MetaId, value: Value) -> Result<(), C
     cx.metas_mut().solve(meta, value, term)
 }
 
+lus_image::image_struct!(MetaStore {
+    metas,
+    released,
+    scopes,
+    undo,
+    watch,
+    taken_back,
+    changes,
+    removals,
+    misses,
+    reads,
+    fresh
+});
+
+lus_image::image_struct!(Entry {
+    ty,
+    mode,
+    origin,
+    scope,
+    kept,
+    closed,
+    released,
+    solution
+});
+
+lus_image::image_tuple!(ScopeId(0: f0));
+
+lus_image::image_struct!(ScopeNode {
+    parent,
+    level,
+    name,
+    ty,
+    mark,
+    kept,
+    defined,
+    jump,
+    value,
+    open
+});
+
+lus_image::image_struct!(Solution { value, term });
+
+lus_image::image_enum!(MetaMode { 0 = Erased, 1 = Runtime });
+
+lus_image::image_struct!(MetaScope {
+    node,
+    depth,
+    env,
+    defined
+});
+
 #[cfg(test)]
 mod tests {
     use super::*;

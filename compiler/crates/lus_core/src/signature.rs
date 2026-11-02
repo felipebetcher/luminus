@@ -1743,6 +1743,94 @@ fn same_keys_below<V: PartialEq>(
     now.iter().filter(|(id, _)| old(id)).eq(earlier.iter())
 }
 
+lus_image::image_struct!(Signature {
+    globals,
+    type_cons,
+    ctors,
+    builtins,
+    undo,
+    watch,
+    formulas,
+    held_formulas,
+    known_formulas,
+    ghosts,
+    modules,
+    checker_runs,
+    variadic,
+    c_symbols,
+    actions,
+    compiles,
+    statics,
+    static_accesses,
+    devices,
+    device_values,
+    objective,
+    code_binders,
+    erased_binders,
+    heights
+});
+
+lus_image::image_struct!(Builtins {
+    found,
+    version,
+    some_value,
+    equations,
+    first_root,
+    first_blocking
+});
+
+lus_image::image_struct!(Compile { inline, cold });
+
+lus_image::image_struct!(CtorDecl {
+    name,
+    type_con,
+    fields,
+    result_indices,
+    number,
+    visible
+});
+
+lus_image::image_struct!(GlobalDecl {
+    name,
+    ty,
+    body,
+    unfold,
+    kind
+});
+
+lus_image::image_struct!(StaticCell { ty, value, access });
+
+lus_image::image_struct!(TypeConDecl {
+    name,
+    params,
+    indices,
+    level,
+    class,
+    ctors,
+    tagged
+});
+
+lus_image::image_enum!(Undo { 0 = Global(a0, a1), 1 = TypeCon(a0, a1), 2 = Ctor(a0, a1) });
+
+lus_image::image_struct!(Watch {
+    globals,
+    type_cons,
+    ctors
+});
+
+lus_image::image_struct!(Equations {
+    lt_yes,
+    lt_no,
+    eq_no,
+    misses
+});
+
+lus_image::image_enum!(GlobalKind { 0 = Def, 1 = Extern });
+
+lus_image::image_enum!(Inlining { 0 = Default, 1 = Always, 2 = Never });
+
+lus_image::image_enum!(Visible { 0 = Everywhere, 1 = Module(a0) });
+
 #[cfg(test)]
 mod tests {
     use super::*;

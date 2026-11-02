@@ -1987,3 +1987,67 @@ fn universe_cycle(run: &mut Elaboration) {
     }
     run.diagnostics.push(diagnostic);
 }
+
+lus_image::image_struct!(NotChecked {
+    module,
+    name,
+    because
+});
+lus_image::image_struct!(Defined {
+    item,
+    module,
+    name,
+    global
+});
+lus_image::image_struct!(Declared {
+    module,
+    globals,
+    type_cons
+});
+lus_image::image_tuple!(Fuels(0: fuels));
+
+impl<'s> Elaboration<'s> {
+    /// Writes the run as it stands between two modules. A run with an error
+    /// is not written: an image holds a library that was checked.
+    pub fn put_image(&self, w: &mut lus_image::Writer) {
+        use lus_image::Image;
+        w.require(self.diagnostics.is_empty(), "an error");
+        self.ctx.put_image(w);
+        self.not_checked.put(w);
+        self.definitions.put(w);
+        self.declared.put(w);
+        self.failed.put(w);
+        self.check.put(w);
+        self.closed.put(w);
+        self.given.put(w);
+        self.fuels.put(w);
+        self.rewinds.put(w);
+        self.given_actions.put(w);
+        self.late_actions.put(w);
+    }
+
+    /// Reads a run as [`Elaboration::put_image`] wrote it, over `session`,
+    /// which holds its modules first, in the same order, with the same
+    /// files, symbols and items.
+    pub fn from_image(
+        session: &'s Session,
+        r: &mut lus_image::Reader,
+    ) -> lus_image::Read<Elaboration<'s>> {
+        use lus_image::Image;
+        Ok(Elaboration {
+            ctx: Ctx::from_image(session, r)?,
+            diagnostics: Vec::new(),
+            not_checked: Image::get(r)?,
+            definitions: Image::get(r)?,
+            declared: Image::get(r)?,
+            failed: Image::get(r)?,
+            check: Image::get(r)?,
+            closed: Image::get(r)?,
+            given: Image::get(r)?,
+            fuels: Image::get(r)?,
+            rewinds: Image::get(r)?,
+            given_actions: Image::get(r)?,
+            late_actions: Image::get(r)?,
+        })
+    }
+}

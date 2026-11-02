@@ -57,6 +57,8 @@ impl Interner {
     }
 }
 
+lus_image::image_tuple!(Symbol(0: symbol));
+
 #[cfg(test)]
 mod tests {
     use super::*;

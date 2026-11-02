@@ -2162,6 +2162,8 @@ fn with_scope(cx: &Cx, meta: MetaId, spine: &Spine, other: &Spine) -> Spine {
     Spine::from(elims)
 }
 
+lus_image::image_enum!(Step { 0 = Argument(a0), 1 = Field(a0), 2 = Result, 3 = Binder(a0), 4 = Motive, 5 = Branch(a0), 6 = Default, 7 = Scrutinee, 8 = Captured(a0) });
+
 #[cfg(test)]
 mod tests {
     use super::*;

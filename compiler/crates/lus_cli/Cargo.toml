@@ -13,6 +13,7 @@ name = "lus"
 path = "src/main.rs"
 
 [dependencies]
+lus_image = { workspace = true }
 lus_backend = { workspace = true }
 lus_core = { workspace = true }
 lus_diag = { workspace = true }

@@ -6629,3 +6629,261 @@ fn origin_index(origin: Origin) -> usize {
 fn index_of(index: usize) -> u32 {
     u32::try_from(index).unwrap_or(u32::MAX)
 }
+
+/// A site as it stands once its definition is over: the definition that
+/// follows lets go of what each site copied of its scope
+/// ([`HoleSite::forget_scope`]), so that part is not written.
+impl lus_image::Image for HoleSite {
+    fn put(&self, w: &mut lus_image::Writer) {
+        self.meta.put(w);
+        self.origin.put(w);
+        self.depth.put(w);
+        self.arity.put(w);
+        self.binders.put(w);
+        self.asked_by.put(w);
+        self.read.put(w);
+    }
+
+    fn get(r: &mut lus_image::Reader) -> lus_image::Read<Self> {
+        use lus_image::Image;
+        Ok(HoleSite {
+            meta: Image::get(r)?,
+            origin: Image::get(r)?,
+            locals: Vec::new(),
+            defs: SavedDefs::default(),
+            depth: Image::get(r)?,
+            arity: Image::get(r)?,
+            env: Env::empty(),
+            binders: Image::get(r)?,
+            defs_at: Vec::new(),
+            hypotheses: Vec::new(),
+            asked_by: Image::get(r)?,
+            limits: Vec::new(),
+            uses: Vec::new(),
+            read: Image::get(r)?,
+        })
+    }
+}
+
+impl<'s> Ctx<'s> {
+    /// Writes the context as it stands between two definitions: outside any
+    /// definition, statement, scope or async function. What the next
+    /// definition empties when it begins ([`Ctx::begin_definition`]) is
+    /// not written, nor the memo tables, which are filled again as they are
+    /// asked. A context in the middle of something is refused.
+    pub fn put_image(&self, w: &mut lus_image::Writer) {
+        use lus_image::Image;
+        w.require(self.locals.is_empty(), "a local in scope");
+        w.require(self.env.is_empty(), "a value in scope");
+        w.require(self.depth == Lvl(0), "a binder in scope");
+        w.require(self.definition.is_none(), "a definition open");
+        w.require(
+            !self.stopping && self.stopped.is_none(),
+            "a definition stopped",
+        );
+        w.require(self.inside_const == 0, "a const open");
+        w.require(self.requests.is_empty(), "a request for a token open");
+        w.require(self.tuple_frames.is_empty(), "a tuple open");
+        w.require(self.block_ends.is_empty(), "a block open");
+        w.require(self.exit_frames.is_empty(), "a loop open");
+        w.require(self.loop_types.is_empty(), "a loop open");
+        w.require(self.meets.is_empty(), "a match open");
+        w.require(self.rebinds.is_empty(), "a change waits");
+        w.require(self.stale.is_empty(), "a change waits");
+        w.require(self.opened.is_empty(), "a record opened");
+        w.require(self.lowered.is_none(), "an async function lowered");
+        w.require(self.machines.is_empty(), "an async function");
+        self.module.put(w);
+        self.statement.put(w);
+        self.cx.put(w);
+        self.levels.put(w);
+        self.unifier.put(w);
+        self.position.put(w);
+        self.origins.put(w);
+        self.origin_of.put(w);
+        self.definitions.put(w);
+        self.meta_base.put(w);
+        self.hole_sites.put(w);
+        self.asks_holes_in_place.put(w);
+        self.asked_in_place.put(w);
+        self.compacts.put(w);
+        self.decided_in_place.put(w);
+        self.hole_budget.put(w);
+        self.reports_holes.put(w);
+        self.moved_names.put(w);
+        self.scope_reads.put(w);
+        self.tries.count().put(w);
+        self.scope_edits.put(w);
+        self.holes_tried.put(w);
+        self.most_work.put(w);
+        self.counts.put(w);
+        self.errors_in_full.put(w);
+        self.errors_short.put(w);
+        self.pushes.put(w);
+        self.binder_types.put(w);
+        self.first_hole_site.put(w);
+        self.found_holes.put(w);
+        self.holes_decided.put(w);
+        self.casts.put(w);
+        self.fuelled.put(w);
+        self.kept_terms.put(w);
+        self.static_site.put(w);
+        self.erased_as.put(w);
+        self.body_tracked.put(w);
+        self.body_first.put(w);
+        self.trace_seen.put(w);
+        self.type_names.put(w);
+        self.token_uses.put(w);
+        self.builds.put(w);
+        self.building.put(w);
+        self.request_floor.put(w);
+        self.branch_uses.put(w);
+        self.read_facts.put(w);
+        self.token_facts.put(w);
+        self.left_out.put(w);
+        self.in_front.put(w);
+        self.wanted.put(w);
+        self.stood_for.put(w);
+        self.own_path.put(w);
+        self.tokens_made.put(w);
+        self.opened_roots.put(w);
+        self.types.put(w);
+        self.ctors_by_name.put(w);
+        self.globals.put(w);
+        self.items.put(w);
+        self.type_items.put(w);
+        self.absent.put(w);
+        self.replaced.put(w);
+        self.texts.put(w);
+        self.by_text.put(w);
+    }
+
+    /// Reads a context as [`Ctx::put_image`] wrote it, over `session`,
+    /// which holds the modules it elaborated, with the same files, symbols
+    /// and items.
+    pub fn from_image(session: &'s Session, r: &mut lus_image::Reader) -> lus_image::Read<Ctx<'s>> {
+        use lus_image::Image;
+        let mut ctx = Ctx::new(session);
+        ctx.module = Image::get(r)?;
+        ctx.statement = Image::get(r)?;
+        ctx.cx = Image::get(r)?;
+        ctx.levels = Image::get(r)?;
+        ctx.unifier = Image::get(r)?;
+        ctx.position = Image::get(r)?;
+        ctx.origins = Image::get(r)?;
+        ctx.origin_of = Image::get(r)?;
+        ctx.definitions = Image::get(r)?;
+        ctx.meta_base = Image::get(r)?;
+        ctx.hole_sites = Image::get(r)?;
+        ctx.asks_holes_in_place = Image::get(r)?;
+        ctx.asked_in_place = Image::get(r)?;
+        ctx.compacts = Image::get(r)?;
+        ctx.decided_in_place = Image::get(r)?;
+        ctx.hole_budget = Image::get(r)?;
+        ctx.reports_holes = Image::get(r)?;
+        ctx.moved_names = Image::get(r)?;
+        ctx.scope_reads = Image::get(r)?;
+        ctx.tries.go_back(Image::get(r)?);
+        ctx.scope_edits = Image::get(r)?;
+        ctx.holes_tried = Image::get(r)?;
+        ctx.most_work = Image::get(r)?;
+        ctx.counts = Image::get(r)?;
+        ctx.errors_in_full = Image::get(r)?;
+        ctx.errors_short = Image::get(r)?;
+        ctx.pushes = Image::get(r)?;
+        ctx.binder_types = Image::get(r)?;
+        ctx.first_hole_site = Image::get(r)?;
+        ctx.found_holes = Image::get(r)?;
+        ctx.holes_decided = Image::get(r)?;
+        ctx.casts = Image::get(r)?;
+        ctx.fuelled = Image::get(r)?;
+        ctx.kept_terms = Image::get(r)?;
+        ctx.static_site = Image::get(r)?;
+        ctx.erased_as = Image::get(r)?;
+        ctx.body_tracked = Image::get(r)?;
+        ctx.body_first = Image::get(r)?;
+        ctx.trace_seen = Image::get(r)?;
+        ctx.type_names = Image::get(r)?;
+        ctx.token_uses = Image::get(r)?;
+        ctx.builds = Image::get(r)?;
+        ctx.building = Image::get(r)?;
+        ctx.request_floor = Image::get(r)?;
+        ctx.branch_uses = Image::get(r)?;
+        ctx.read_facts = Image::get(r)?;
+        ctx.token_facts = Image::get(r)?;
+        ctx.left_out = Image::get(r)?;
+        ctx.in_front = Image::get(r)?;
+        ctx.wanted = Image::get(r)?;
+        ctx.stood_for = Image::get(r)?;
+        ctx.own_path = Image::get(r)?;
+        ctx.tokens_made = Image::get(r)?;
+        ctx.opened_roots = Image::get(r)?;
+        ctx.types = Image::get(r)?;
+        ctx.ctors_by_name = Image::get(r)?;
+        ctx.globals = Image::get(r)?;
+        ctx.items = Image::get(r)?;
+        ctx.type_items = Image::get(r)?;
+        ctx.absent = Image::get(r)?;
+        ctx.replaced = Image::get(r)?;
+        ctx.texts = Image::get(r)?;
+        ctx.by_text = Image::get(r)?;
+        Ok(ctx)
+    }
+}
+
+lus_image::image_struct!(Counts {
+    statements,
+    moves,
+    walks,
+    walks_kept,
+    requests,
+    candidates,
+    asks,
+    asks_remembered,
+    sites
+});
+
+lus_image::image_struct!(Definition {
+    item,
+    sym,
+    name,
+    loc,
+    global
+});
+
+lus_image::image_enum!(ErasedAs { 0 = Type, 1 = Binding, 2 = Argument, 3 = Key });
+
+lus_image::image_enum!(InFront { 0 = Operator(a0, a1), 1 = Block(a0, a1), 2 = Part(a0, a1), 3 = Made(a0, a1) });
+
+lus_image::image_struct!(LeftOut { name, write });
+
+lus_image::image_struct!(MovedNames { list, index });
+
+lus_image::image_struct!(OriginSite {
+    loc,
+    definition,
+    key
+});
+
+lus_image::image_enum!(Position { 0 = Runtime, 1 = Erased });
+
+lus_image::image_enum!(Replaced { 0 = Global(a0, a1), 1 = TypeItem(a0, a1), 2 = Type(a0, a1) });
+
+lus_image::image_struct!(SourceExpr { module, expr });
+
+lus_image::image_struct!(TokenUse {
+    root,
+    fields,
+    at,
+    by
+});
+
+lus_image::image_struct!(TypeInfo {
+    module,
+    is_pub,
+    ctors
+});
+
+lus_image::image_struct!(By { text, back });
+
+lus_image::image_struct!(CtorInfo { sym, ctor, is_pub });

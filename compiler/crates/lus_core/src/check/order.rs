@@ -581,6 +581,20 @@ fn key_form(cx: &Cx, value: &Value, rec: u32) -> Result<Option<KeyForm>, CoreErr
     })
 }
 
+lus_image::image_struct!(Orders { instances, open });
+
+lus_image::image_enum!(KeyForm { 0 = Ctor(a0, a1), 1 = TypeCon(a0, a1), 2 = Tuple(a0), 3 = Nat(a0), 4 = Integer(a0, a1), 5 = Str(a0), 6 = Global(a0) });
+
+lus_image::image_struct!(Refused {
+    instruction,
+    key,
+    order,
+    admitted,
+    at
+});
+
+lus_image::image_enum!(Order { 0 = Relaxed, 1 = Acquire, 2 = Release, 3 = AcquireRelease, 4 = Sequential });
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1187,6 +1187,27 @@ fn global_text(ctx: &Ctx, id: GlobalId) -> String {
     }
 }
 
+/// What the passes found, between two modules of a run with no error: a
+/// refusal is an error, so a state that holds one is not written.
+impl lus_image::Image for Passed {
+    fn put(&self, w: &mut lus_image::Writer) {
+        w.require(self.found.is_empty(), "a pass refused");
+        self.at.put(w);
+        self.globals.put(w);
+        self.type_cons.put(w);
+    }
+
+    fn get(r: &mut lus_image::Reader) -> lus_image::Read<Self> {
+        use lus_image::Image;
+        Ok(Passed {
+            at: Image::get(r)?,
+            globals: Image::get(r)?,
+            type_cons: Image::get(r)?,
+            found: Vec::new(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

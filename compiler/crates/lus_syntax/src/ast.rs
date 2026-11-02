@@ -41,6 +41,8 @@ macro_rules! define_id {
                     self.0.get() as usize - 1
                 }
             }
+
+            lus_image::image_tuple!($name(0: id));
         )+
     };
 }

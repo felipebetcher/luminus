@@ -700,6 +700,12 @@ fn width_of(builtins: &Builtins, value: &Value) -> Option<Width> {
         .map(|(width, _)| width)
 }
 
+lus_image::image_struct!(IntegerType { sign, width });
+
+lus_image::image_enum!(Sign { 0 = Unsigned, 1 = Signed });
+
+lus_image::image_enum!(Width { 0 = W8, 1 = W16, 2 = W32, 3 = W64 });
+
 #[cfg(test)]
 mod tests {
     use super::*;

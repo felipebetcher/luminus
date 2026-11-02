@@ -339,6 +339,8 @@ fn moved(moved_to: &[Option<ModuleId>], old: ModuleId) -> Option<ModuleId> {
     moved_to.get(old.index() as usize).copied().flatten()
 }
 
+lus_image::image_tuple!(ModuleId(0: f0));
+
 #[cfg(test)]
 mod tests {
     use super::*;

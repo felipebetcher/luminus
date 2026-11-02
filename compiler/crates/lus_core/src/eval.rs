@@ -4481,6 +4481,116 @@ pub fn apply_spine(cx: &Cx, value: Value, spine: Spine, depth: u32) -> Result<Va
     Ok(current)
 }
 
+lus_image::image_struct!(DefStamp { position, number });
+lus_image::image_struct!(Decisions {
+    holes_at_end,
+    hypotheses_read,
+    atoms_compared,
+    whole_scopes
+});
+lus_image::image_struct!(NameNode {
+    level,
+    value,
+    parent,
+    depth,
+    before
+});
+
+/// The nodes and the state in force. The two tables are those of the state
+/// in force and of the one parked, keyed by the identity of each value,
+/// which is where it is kept: they are made again by going to each state.
+impl lus_image::Image for Names {
+    fn put(&self, w: &mut lus_image::Writer) {
+        self.nodes.put(w);
+        self.at.put(w);
+        self.parked.as_ref().map(|parked| parked.at).put(w);
+    }
+
+    fn get(r: &mut lus_image::Reader) -> lus_image::Read<Self> {
+        use lus_image::Image;
+        let nodes: Vec<NameNode> = Image::get(r)?;
+        let at: Option<u32> = Image::get(r)?;
+        let parked: Option<Option<u32>> = Image::get(r)?;
+        let len = nodes.len();
+        let fits = |node: Option<u32>| node.is_none_or(|node| (node as usize) < len);
+        let parents_before = nodes
+            .iter()
+            .enumerate()
+            .all(|(place, node)| node.parent.is_none_or(|parent| (parent as usize) < place));
+        if !fits(at) || !parked.is_none_or(fits) || !parents_before {
+            return Err(lus_image::Bad);
+        }
+        let mut names = Names {
+            nodes,
+            ..Names::default()
+        };
+        if let Some(parked) = parked {
+            names.go_to(parked);
+            names.go_to(None);
+        }
+        names.go_to(at);
+        Ok(names)
+    }
+}
+
+/// The run's terms, top level, metavariables and counts. The memo tables
+/// (the shared values of the globals, the layouts, the names of the
+/// library's tables, the quoted terms, the spare nodes and the pairs found
+/// apart) are left out and filled again as they are asked. Outside a
+/// definition no local definition, name or program variable is in scope
+/// and no layout is being computed; a state that has one is not written.
+impl lus_image::Image for Cx {
+    fn put(&self, w: &mut lus_image::Writer) {
+        w.require(self.defs.is_empty(), "a local definition in force");
+        w.require(self.names_on.get() == 0, "names being written");
+        w.require(self.names_off.get() == 0, "names being left out");
+        w.require(self.hidden.get().is_none(), "a name hidden");
+        w.require(self.sizing.borrow().is_empty(), "a layout being computed");
+        self.store.put(w);
+        self.signature.put(w);
+        self.metas.put(w);
+        self.names.put(w);
+        self.forces.put(w);
+        self.def_reads.put(w);
+        self.def_asks.put(w);
+        self.work.put(w);
+        self.next_number.put(w);
+        self.program.put(w);
+        self.layout_cuts.put(w);
+        self.laid.put(w);
+        self.here.put(w);
+        self.decisions.put(w);
+    }
+
+    fn get(r: &mut lus_image::Reader) -> lus_image::Read<Self> {
+        use lus_image::Image;
+        Ok(Cx {
+            store: Image::get(r)?,
+            signature: Image::get(r)?,
+            metas: Image::get(r)?,
+            names: Image::get(r)?,
+            forces: Image::get(r)?,
+            def_reads: Image::get(r)?,
+            def_asks: Image::get(r)?,
+            work: Image::get(r)?,
+            next_number: Image::get(r)?,
+            program: Image::get(r)?,
+            layout_cuts: Image::get(r)?,
+            laid: Image::get(r)?,
+            here: Image::get(r)?,
+            decisions: Image::get(r)?,
+            ..Cx::default()
+        })
+    }
+}
+
+lus_image::image_struct!(SavedDefs { defs, names });
+lus_image::image_struct!(Def {
+    level,
+    value,
+    number
+});
+
 #[cfg(test)]
 mod tests {
     use super::*;

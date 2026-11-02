@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+lus_image = { workspace = true }
 
 [dev-dependencies]
 lus_testkit = { workspace = true }

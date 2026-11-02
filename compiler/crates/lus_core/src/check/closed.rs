@@ -1138,3 +1138,10 @@ impl Walk<'_> {
         info
     }
 }
+
+lus_image::image_struct!(Table { facts });
+
+lus_image::image_struct!(Facts {
+    may_not_end,
+    blocked
+});

@@ -1478,6 +1478,50 @@ fn spine_variable(cx: &Cx, value: &Value) -> Result<Option<Lvl>, CoreError> {
     }
 }
 
+/// The unifier between two definitions: the marks only. A definition
+/// starts by emptying the equations that wait, the announced metas and the
+/// reported ones ([`Unifier::begin_definition`]), so the announced metas of
+/// the definition before are not written. An equation that waits or is
+/// reported is an error of that definition, and a state with one is not
+/// written.
+impl lus_image::Image for Unifier {
+    fn put(&self, w: &mut lus_image::Writer) {
+        w.require(self.postponed.is_empty(), "an equation waits");
+        w.require(self.reported.is_empty(), "an equation reported");
+        self.next_mark.put(w);
+        self.made.put(w);
+        self.first_meta.put(w);
+    }
+
+    fn get(r: &mut lus_image::Reader) -> lus_image::Read<Self> {
+        use lus_image::Image;
+        Ok(Unifier {
+            next_mark: Image::get(r)?,
+            made: Image::get(r)?,
+            first_meta: Image::get(r)?,
+            ..Unifier::default()
+        })
+    }
+}
+
+lus_image::image_struct!(Mismatch {
+    at,
+    left,
+    right,
+    found,
+    defs,
+    notes
+});
+
+lus_image::image_struct!(Found {
+    left,
+    right,
+    path,
+    under
+});
+
+lus_image::image_struct!(UnifyAt { origin, names });
+
 #[cfg(test)]
 mod tests {
     use super::*;

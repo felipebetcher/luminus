@@ -327,6 +327,8 @@ pub fn title(code: Code) -> &'static str {
     }
 }
 
+lus_image::image_tuple!(Code(0: code));
+
 #[cfg(test)]
 mod tests {
     use super::*;

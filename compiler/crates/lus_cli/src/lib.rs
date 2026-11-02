@@ -301,6 +301,7 @@ enum OneFile {
 /// and prints the diagnostics to standard output in the order of the modules.
 fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let mut images = image::Images::default();
+    images.disk = image::Disk::from_env();
     let Some(each) = std::env::var_os("LUS_X_EACH") else {
         return check_with(check, &mut images, out, err);
     };
@@ -366,7 +367,7 @@ fn check_with(
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }
-    let (mut run, passed, pipeline) = elaborate_from_images(session, images);
+    let (mut run, passed, pipeline) = elaborate_from_images(session, images, &mut clock);
     clock.lap("types and holes");
     // A hole the checker could not decide is the error of the definition it
     // stands in (`lang.md` section 3), so it is already among the errors of
@@ -592,8 +593,9 @@ fn elaborate_beside_kernel(
 fn elaborate_from_images(
     session: &'static Session,
     images: &mut image::Images,
+    clock: &mut Clock,
 ) -> (Elaboration<'static>, lus_elab::passes::Passed, Pipeline) {
-    if !images.on {
+    if !images.on && images.disk.is_none() {
         return elaborate_beside_kernel(session);
     }
     let keys = image::keys_of(session);
@@ -602,14 +604,35 @@ fn elaborate_from_images(
         .iter()
         .find(|(name, _)| name == "std")
         .map(|(_, dir)| format!("{}/", dir.trim_end_matches('/')));
+    // The image a run writes to the directory: that of the modules of the
+    // library before the first that is not.
+    let last = library
+        .as_deref()
+        .and_then(|dir| image::last_of_library(&keys, dir));
     let mut pipeline = Pipeline::start();
+    let clean = session.diagnostics().is_empty();
+    let mut from = 0;
     let (start, mut passed) = match images.best(&keys) {
-        Some((image, _)) if session.diagnostics().is_empty() => {
+        Some((image, held)) if clean => {
+            from = held;
             let (run, passed) = image.start(session);
             (Some(run), passed)
         }
-        _ => (None, lus_elab::passes::Passed::default()),
+        _ => match (&images.disk, library.as_deref()) {
+            (Some(disk), Some(dir)) if clean => match disk.start(session, &keys, dir) {
+                Some((run, passed, held)) => {
+                    if std::env::var_os("LUS_IMAGE_SAY").is_some() {
+                        eprintln!("lus: image read: {held} modules");
+                    }
+                    from = held;
+                    (Some(run), passed)
+                }
+                None => (None, lus_elab::passes::Passed::default()),
+            },
+            _ => (None, lus_elab::passes::Passed::default()),
+        },
     };
+    clock.lap("image");
     let mut start = start;
     if let Some(run) = start.as_mut() {
         let signature = run.ctx().cx().signature();
@@ -642,7 +665,15 @@ fn elaborate_from_images(
             && run.diagnostics().is_empty()
             && let Some(prefix) = keys.get(..=at)
         {
-            images.keep(prefix, run, &passed);
+            if images.on {
+                images.keep(prefix, run, &passed);
+            }
+            if let Some(disk) = &images.disk
+                && last == Some(at)
+                && from <= at
+            {
+                disk.write(prefix, run, &passed);
+            }
         }
     });
     (run, passed, pipeline)

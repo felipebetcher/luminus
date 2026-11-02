@@ -77,6 +77,10 @@ impl Loc {
     }
 }
 
+lus_image::image_tuple!(FileId(0: file));
+lus_image::image_struct!(Span { start, end });
+lus_image::image_struct!(Loc { file, span });
+
 #[cfg(test)]
 mod tests {
     use super::*;

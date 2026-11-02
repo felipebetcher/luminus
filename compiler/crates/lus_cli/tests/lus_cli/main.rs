@@ -8,6 +8,7 @@ mod backend;
 mod check;
 mod cli;
 mod erased_states;
+mod image;
 mod model;
 mod modules;
 mod parity;

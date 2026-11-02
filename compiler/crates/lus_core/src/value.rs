@@ -1532,6 +1532,137 @@ impl fmt::Debug for Lazy {
     }
 }
 
+lus_image::image_enum!(Value {
+    0 = Rigid(head, spine),
+    1 = Flex(meta, spine),
+    2 = Unfold(head, spine, lazy),
+    3 = Sort(level, class),
+    4 = Pi(closure, class),
+    5 = Lam(closure),
+    6 = TupleTy(closure, class),
+    7 = Tuple(lazy, fields),
+    8 = TypeCon(id, args),
+    9 = Ctor(id, args),
+    10 = Nat(n),
+    11 = Integer(ty, bits),
+    12 = Str(id),
+    13 = Array(parts),
+});
+lus_image::image_enum!(Head { 0 = Var(a0), 1 = Global(a0), 2 = Fix(a0, a1), 3 = Decided(a0), 4 = Bound(a0, a1), 5 = Form(a0) });
+lus_image::image_enum!(FormValue {
+    0 = Cell(a0), 1 = Frame(a0), 2 = End(a0, a1), 3 = Field(a0, a1, a2), 4 = Arm(a0, a1, a2),
+    5 = Cut(a0), 6 = Mend(a0, a1), 7 = Empty(a0, a1), 8 = Bytes(a0), 9 = Frozen(a0),
+    10 = ConstantRef(a0), 11 = ConstantFrozen(a0), 12 = ValueRef(a0, a1), 13 = ValueFrozen(a0, a1),
+    14 = Sized(a0, a1),
+});
+lus_image::image_enum!(UnfoldHead { 0 = Global(a0), 1 = Fix(a0, a1), 2 = Local(a0) });
+lus_image::image_enum!(Elim { 0 = App(a0), 1 = Proj(a0, a1), 2 = Match(a0, a1), 3 = Scope(a0) });
+lus_image::image_tuple!(Spine(0: run));
+lus_image::image_enum!(Run { 0 = None, 1 = One(a0), 2 = Many(a0), 3 = Long(a0) });
+lus_image::image_struct!(Long {
+    rest,
+    last,
+    first,
+    len,
+    flat
+});
+lus_image::image_struct!(Closure {
+    env,
+    telescope,
+    body
+});
+lus_image::image_tuple!(Env(0: node));
+lus_image::image_struct!(Lineage { top, vars });
+lus_image::image_struct!(Node {
+    held,
+    len,
+    lineage,
+    count,
+    size,
+    prev,
+    next
+});
+lus_image::image_enum!(Held { 0 = One(a0, a1), 1 = Many(a0) });
+lus_image::image_struct!(Cache { value, rests_on });
+lus_image::image_struct!(Lazy { glued });
+
+/// The cell is written as it stands, with the work that fills it: a value
+/// that was computed is read back computed, and rests on the same stamp.
+impl lus_image::Image for Glued {
+    fn put(&self, w: &mut lus_image::Writer) {
+        let cache = self.cell.take();
+        cache.put(w);
+        self.cell.set(cache);
+        self.work.put(w);
+    }
+
+    fn get(r: &mut lus_image::Reader) -> lus_image::Read<Self> {
+        use lus_image::Image;
+        let cache: Option<Cache> = Image::get(r)?;
+        Ok(Glued {
+            cell: Cell::new(cache),
+            work: Image::get(r)?,
+        })
+    }
+}
+
+impl lus_image::Image for Work {
+    fn put(&self, w: &mut lus_image::Writer) {
+        match self {
+            Work::Ready => w.u8(0),
+            Work::Global(id, term) => {
+                w.u8(1);
+                id.put(w);
+                term.put(w);
+            }
+            Work::Eval(env, term) => {
+                w.u8(2);
+                env.put(w);
+                term.put(w);
+            }
+            Work::Fix(id, env, args) => {
+                w.u8(3);
+                id.put(w);
+                env.put(w);
+                args.put(w);
+            }
+            Work::Apply(lazy, args) => {
+                w.u8(4);
+                lazy.put(w);
+                args.put(w);
+            }
+            Work::Project(lazy, field, name) => {
+                w.u8(5);
+                lazy.put(w);
+                field.put(w);
+                name.put(w);
+            }
+            Work::Match(lazy, id, env) => {
+                w.u8(6);
+                lazy.put(w);
+                id.put(w);
+                env.put(w);
+            }
+            #[cfg(test)]
+            Work::Test(_) => w.refuse("the work of a test"),
+        }
+    }
+
+    fn get(r: &mut lus_image::Reader) -> lus_image::Read<Self> {
+        use lus_image::Image;
+        Ok(match r.u8()? {
+            0 => Work::Ready,
+            1 => Work::Global(Image::get(r)?, Image::get(r)?),
+            2 => Work::Eval(Image::get(r)?, Image::get(r)?),
+            3 => Work::Fix(Image::get(r)?, Image::get(r)?, Image::get(r)?),
+            4 => Work::Apply(Image::get(r)?, Image::get(r)?),
+            5 => Work::Project(Image::get(r)?, Image::get(r)?, Image::get(r)?),
+            6 => Work::Match(Image::get(r)?, Image::get(r)?, Image::get(r)?),
+            _ => return Err(lus_image::Bad),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

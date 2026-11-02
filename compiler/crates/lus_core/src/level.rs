@@ -456,6 +456,15 @@ fn raise(slot: &mut [bool], at: usize) {
     }
 }
 
+lus_image::image_struct!(LevelGraph { edges, out });
+
+lus_image::image_struct!(LevelEdge {
+    from,
+    to,
+    strict,
+    origin
+});
+
 #[cfg(test)]
 mod tests {
     use super::*;

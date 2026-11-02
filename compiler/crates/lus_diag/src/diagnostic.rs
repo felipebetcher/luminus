@@ -99,6 +99,8 @@ pub fn sort(diags: &mut [Diagnostic], file_order: &[FileId]) {
     });
 }
 
+lus_image::image_enum!(Data { 0 = Str(a0), 1 = List(a0), 2 = Map(a0) });
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1319,3 +1319,17 @@ pub fn state_pair(
         },
     )
 }
+
+lus_image::image_struct!(Declared {
+    stated,
+    declined,
+    quiet,
+    declined_pairs
+});
+
+lus_image::image_struct!(Stated {
+    level,
+    pushed,
+    function,
+    of
+});

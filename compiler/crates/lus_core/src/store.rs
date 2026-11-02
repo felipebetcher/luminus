@@ -1877,6 +1877,105 @@ fn slice<T>(side: &[T], range: Range<T>) -> &[T] {
     side.get(start..end).unwrap_or(&[])
 }
 
+/// The store as it stands. The table of shared nodes is written as the ids
+/// it holds and made again from their hashes; what each `match` reads is a
+/// memo and is read again when asked.
+impl lus_image::Image for TermStore {
+    fn put(&self, w: &mut lus_image::Writer) {
+        self.terms.put(w);
+        self.origins.put(w);
+        let shared: Vec<TermId> = self.shared.iter().copied().collect();
+        shared.put(w);
+        self.hashes.put(w);
+        self.leaves.put(w);
+        self.binders.put(w);
+        self.telescopes.put(w);
+        self.term_lists.put(w);
+        self.branch_lists.put(w);
+        self.name_lists.put(w);
+        self.lets.put(w);
+        self.matches.put(w);
+        self.fixes.put(w);
+        self.decided.put(w);
+        self.evidence.put(w);
+        self.forms.put(w);
+        self.nats.put(w);
+        self.strings.put(w);
+        self.string_ids.put(w);
+        self.zonked.put(w);
+        self.rewrites.put(w);
+        self.overwritten.put(w);
+        self.kept.put(w);
+    }
+
+    fn get(r: &mut lus_image::Reader) -> lus_image::Read<Self> {
+        use lus_image::Image;
+        let terms: Vec<Term> = Image::get(r)?;
+        let origins: Vec<Origin> = Image::get(r)?;
+        let shared_ids: Vec<TermId> = Image::get(r)?;
+        let hashes: Vec<u64> = Image::get(r)?;
+        if origins.len() != terms.len() || hashes.len() != terms.len() {
+            return Err(lus_image::Bad);
+        }
+        let mut shared = HashTable::with_capacity(shared_ids.len());
+        for id in shared_ids {
+            let hash = *hashes.get(id.index() as usize).ok_or(lus_image::Bad)?;
+            shared.insert_unique(hash, id, |id| stored_hash(&hashes, *id));
+        }
+        Ok(TermStore {
+            terms,
+            origins,
+            shared,
+            hashes,
+            leaves: Image::get(r)?,
+            binders: Image::get(r)?,
+            telescopes: Image::get(r)?,
+            term_lists: Image::get(r)?,
+            branch_lists: Image::get(r)?,
+            name_lists: Image::get(r)?,
+            lets: Image::get(r)?,
+            matches: Image::get(r)?,
+            fixes: Image::get(r)?,
+            decided: Image::get(r)?,
+            evidence: Image::get(r)?,
+            forms: Image::get(r)?,
+            nats: Image::get(r)?,
+            strings: Image::get(r)?,
+            string_ids: Image::get(r)?,
+            zonked: Image::get(r)?,
+            named: Named::default(),
+            rewrites: Image::get(r)?,
+            overwritten: Image::get(r)?,
+            kept: Image::get(r)?,
+        })
+    }
+}
+
+lus_image::image_enum!(Evidence { 0 = Refuted(a0), 1 = Splits, 2 = Objective, 3 = NoMask, 4 = Depth(a0), 5 = Term(a0) });
+
+lus_image::image_struct!(StoreMark {
+    terms,
+    binders,
+    telescopes,
+    term_lists,
+    branch_lists,
+    name_lists,
+    lets,
+    matches,
+    fixes,
+    decided,
+    evidence,
+    forms,
+    nats,
+    strings,
+    overwritten
+});
+
+lus_image::image_struct!(Refutation {
+    problem,
+    certificate
+});
+
 #[cfg(test)]
 mod tests {
     use super::*;

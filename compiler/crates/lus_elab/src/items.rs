@@ -1042,6 +1042,8 @@ impl<'a> Collector<'a> {
     }
 }
 
+lus_image::image_struct!(ItemRef { module, index });
+
 #[cfg(test)]
 mod tests {
     use super::*;

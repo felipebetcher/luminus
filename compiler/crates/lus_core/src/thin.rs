@@ -334,6 +334,29 @@ impl<T: fmt::Debug, H> fmt::Debug for ThinRc<T, H> {
     }
 }
 
+/// A shared run is written once, and every copy of it after as its number.
+impl<T: lus_image::Image + 'static, H: lus_image::Image + 'static> lus_image::Image
+    for ThinRc<T, H>
+{
+    fn put(&self, w: &mut lus_image::Writer) {
+        w.shared::<ThinRc<T, H>>(self.address(), |w| {
+            self.head().put(w);
+            w.length(self.len());
+            for item in self.iter() {
+                item.put(w);
+            }
+        });
+    }
+
+    fn get(r: &mut lus_image::Reader) -> lus_image::Read<Self> {
+        r.shared(|r| {
+            let head = H::get(r)?;
+            let items = Vec::<T>::get(r)?;
+            Ok(ThinRc::from_vec(head, items))
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;

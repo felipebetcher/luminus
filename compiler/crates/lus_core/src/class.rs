@@ -2309,6 +2309,8 @@ fn variable(value: &Value) -> Option<Lvl> {
     }
 }
 
+lus_image::image_enum!(ClassFormula { 0 = Constant(a0), 1 = Param(a0), 2 = Max(a0), 3 = Tag(a0), 4 = Takes(a0), 5 = Runs(a0), 6 = NonEmpty(a0, a1), 7 = Field { ctor, place } });
+
 #[cfg(test)]
 mod tests {
     use super::*;
