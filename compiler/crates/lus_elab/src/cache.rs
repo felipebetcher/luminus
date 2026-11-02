@@ -31,7 +31,7 @@ use lus_core::store::portable::{Export, Outside, Piece};
 use lus_image::{Image, Reader, Writer};
 use lus_syntax::ast::StmtId;
 
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, SourceExpr};
 use crate::items::ItemRef;
 use crate::lookup::Head;
 use crate::session::ModuleId;
@@ -113,6 +113,7 @@ pub(crate) struct Entry {
     ty: Option<u32>,
     levels: u32,
     edges: Vec<(Key, Key, bool)>,
+    fuels: Vec<i64>,
 }
 
 lus_image::image_struct!(Entry {
@@ -123,7 +124,8 @@ lus_image::image_struct!(Entry {
     body,
     ty,
     levels,
-    edges
+    edges,
+    fuels
 });
 
 /// The kinds of things a statement makes, in the order of [`Stmt::starts`].
@@ -150,6 +152,9 @@ struct Current {
     /// The file and the bytes of the statement.
     file: lus_diag::span::FileId,
     span: (u32, u32),
+    /// The tree of the statement and the place of its value in it, which
+    /// the fuels of an entry are counted from.
+    base: Option<(u32, u32)>,
 }
 
 /// A body being elaborated, with what the run held when it began.
@@ -165,6 +170,7 @@ struct Recording {
 /// What a body read and made, kept until its statement ends: the terms are
 /// read off the global then, as the statement left them.
 struct Pending {
+    fuels: Vec<i64>,
     file: lus_diag::span::FileId,
     span: (u32, u32),
     reads: Vec<(Target, u64)>,
@@ -193,6 +199,22 @@ pub(crate) struct State {
     taken: u32,
     elaborated: u32,
     written: u32,
+    /// Time spent reading entries, checking their reads, and reading them
+    /// back, for `LUS_CACHE_SAY`.
+    timing: [std::time::Duration; 6],
+    /// When the statement being elaborated began, and whether its body
+    /// was taken.
+    clock: Option<(std::time::Instant, bool)>,
+    /// What a target reads, kept once a statement has asked: what an ended
+    /// statement made stays as it is, but for the global of an item whose
+    /// definition comes later, which is forgotten when the definition ends.
+    values: std::cell::RefCell<BTreeMap<Target, Option<u64>>>,
+    /// Whether the attempts of the statement started from the fuels of an
+    /// entry, and whether those fuels turned out not to hold.
+    preset: bool,
+    wrong: bool,
+    /// The entries of the statement being elaborated, once read.
+    entries: Option<std::rc::Rc<Vec<Entry>>>,
     refused: BTreeMap<&'static str, u32>,
 }
 
@@ -299,6 +321,12 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
         })
         .unwrap_or_else(|| (String::new(), lus_diag::span::FileId::new(0), (0, 0)));
     let starts = counts(ctx);
+    let base = match ctx.stmt(stmt) {
+        lus_syntax::ast::Stmt::Def {
+            value: Some(value), ..
+        } => Some(ctx.written(value).parts()),
+        _ => None,
+    };
     let compiler = config().map_or(0, |config| config.compiler);
     let hash = hash_of(&(compiler, &key, &text));
     if let Some(state) = ctx.cache_mut() {
@@ -309,30 +337,73 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
             starts,
             file,
             span,
+            base,
         });
         state.pending = None;
         state.recording = None;
+        state.preset = false;
+        state.wrong = false;
+        state.entries = None;
+        state.clock = Some((std::time::Instant::now(), false));
     }
 }
 
 /// Ends the statement begun, and writes its entry when it holds one and the
 /// statement left nothing an entry cannot hold.
-pub(crate) fn end_statement(ctx: &mut Ctx<'_, '_>, clean: bool) {
+pub(crate) fn end_statement(ctx: &mut Ctx<'_, '_>, clean: bool, fuels: &[SourceExpr]) {
     let ends = counts(ctx);
+    let relative = ctx.cache().and_then(|state| relative_fuels(state, fuels));
     let Some(state) = ctx.cache_mut() else {
         return;
     };
     if state.recording.take().is_some() {
         read_set::finish();
     }
+    if let Some((began, taken)) = state.clock.take() {
+        state.timing[if taken { 4 } else { 5 }] += began.elapsed();
+        if !taken && std::env::var_os("LUS_CACHE_DEBUG").is_some() {
+            let key = state
+                .current
+                .as_ref()
+                .map_or("", |current| current.key.as_str());
+            eprintln!("cache time: {} {key}", began.elapsed().as_micros());
+        }
+    }
     let pending = state.pending.take();
     let Some(current) = state.current.take() else {
         return;
     };
-    match pending {
-        Some(pending) if clean => state.finished.push((current.hash, pending)),
-        Some(_) => state.refuse("not clean"),
-        None => {}
+    // The global of an item declared before its definition gets its body
+    // here: what was kept of it is read again.
+    let item_prefix = current
+        .key
+        .rsplit_once('/')
+        .map(|(head, _)| format!("{head}/"));
+    if let Some(prefix) = item_prefix {
+        state.values.borrow_mut().retain(|target, _| match target {
+            Target::TypeOf(key)
+            | Target::BodyOf(key)
+            | Target::Has(key)
+            | Target::TypeCon(key)
+            | Target::Ctor(key)
+            | Target::Derived(_, key) => match key {
+                Key::Global(stmt, _)
+                | Key::TypeCon(stmt, _)
+                | Key::Ctor(stmt, _)
+                | Key::Level(stmt, _) => !stmt.starts_with(&prefix),
+                Key::Name(_) | Key::Equation(_) => true,
+            },
+            _ => true,
+        });
+    }
+    match (pending, relative) {
+        (Some(mut pending), Some(fuels)) if clean => {
+            pending.fuels = fuels;
+            state.finished.push((current.hash, pending));
+        }
+        (Some(_), None) => state.refuse("fuels of another tree"),
+        (Some(_), _) => state.refuse("not clean"),
+        (None, _) => {}
     }
     let stmt = u32::try_from(state.keys.len()).unwrap_or(u32::MAX);
     for kind in [Kind::Global, Kind::TypeCon, Kind::Ctor, Kind::Level] {
@@ -440,8 +511,48 @@ fn global_of(state: &State, key: &Key, count: u32) -> Option<GlobalId> {
 }
 
 /// What a target reads in this run, as a hash, or `None` when the run has
-/// nothing for it.
+/// nothing for it. What a statement that ended made is kept.
 fn value_of(ctx: &Ctx<'_, '_>, closed: &mut Table, state: &State, target: &Target) -> Option<u64> {
+    let kept = match target {
+        Target::TypeOf(key)
+        | Target::BodyOf(key)
+        | Target::Has(key)
+        | Target::TypeCon(key)
+        | Target::Ctor(key)
+        | Target::Derived(_, key) => !made_here(state, key),
+        Target::Name(member, ..) => *member,
+        Target::Table(_) | Target::Builtin(_) => false,
+    };
+    if kept && let Some(found) = state.values.borrow().get(target) {
+        return *found;
+    }
+    let found = computed_value_of(ctx, closed, state, target);
+    if kept {
+        state.values.borrow_mut().insert(target.clone(), found);
+    }
+    found
+}
+
+/// Whether `key` names a thing of the statement being elaborated.
+fn made_here(state: &State, key: &Key) -> bool {
+    let stmt = match key {
+        Key::Global(stmt, _) | Key::TypeCon(stmt, _) | Key::Ctor(stmt, _) | Key::Level(stmt, _) => {
+            stmt
+        }
+        Key::Name(_) | Key::Equation(_) => return false,
+    };
+    state
+        .current
+        .as_ref()
+        .is_some_and(|current| &current.key == stmt)
+}
+
+fn computed_value_of(
+    ctx: &Ctx<'_, '_>,
+    closed: &mut Table,
+    state: &State,
+    target: &Target,
+) -> Option<u64> {
     let signature = ctx.cx().signature();
     let globals = signature.global_count();
     match target {
@@ -783,6 +894,74 @@ fn read_entries(hash: u64) -> Vec<Entry> {
         .collect()
 }
 
+/// The entries of the statement being elaborated, read once.
+fn entries_of(ctx: &mut Ctx<'_, '_>) -> Option<std::rc::Rc<Vec<Entry>>> {
+    let state = ctx.cache_mut()?;
+    if let Some(found) = &state.entries {
+        return Some(found.clone());
+    }
+    let hash = state.current.as_ref()?.hash;
+    let found = std::rc::Rc::new(read_entries(hash));
+    state.entries = Some(found.clone());
+    Some(found)
+}
+
+/// The fuels of a statement counted from the place of its value, or `None`
+/// for one of another tree.
+fn relative_fuels(state: &State, fuels: &[SourceExpr]) -> Option<Vec<i64>> {
+    let (tree, base) = state.current.as_ref()?.base?;
+    let mut found = Vec::with_capacity(fuels.len());
+    for fuel in fuels {
+        let (module, expr) = fuel.parts();
+        if module != tree {
+            return None;
+        }
+        found.push(i64::from(expr) - i64::from(base));
+    }
+    found.sort_unstable();
+    Some(found)
+}
+
+/// The fuels an entry of the statement being elaborated ended with, when
+/// it has fuels and all its reads hold: the attempts start from them.
+pub(crate) fn fuels_to_try(ctx: &mut Ctx<'_, '_>, closed: &mut Table) -> Option<Vec<SourceExpr>> {
+    let state = ctx.cache()?;
+    let current = state.current.as_ref()?;
+    let (tree, base) = current.base?;
+    let entries = entries_of(ctx)?;
+    let state = ctx.cache()?;
+    let found = entries.iter().find(|entry| {
+        !entry.fuels.is_empty()
+            && entry
+                .reads
+                .iter()
+                .all(|(target, value)| value_of(ctx, closed, state, target) == Some(*value))
+    })?;
+    let mut fuels = Vec::with_capacity(found.fuels.len());
+    for at in &found.fuels {
+        let expr = u32::try_from(i64::from(base) + at).ok()?;
+        fuels.push(SourceExpr::from_parts(tree, expr));
+    }
+    if let Some(state) = ctx.cache_mut() {
+        state.preset = true;
+    }
+    Some(fuels)
+}
+
+/// Whether the fuels an entry gave the attempts did not lead to a body,
+/// once: the attempts then start again as with no entry.
+pub(crate) fn fuels_were_wrong(ctx: &mut Ctx<'_, '_>) -> bool {
+    let Some(state) = ctx.cache_mut() else {
+        return false;
+    };
+    let wrong = state.wrong;
+    state.wrong = false;
+    if wrong {
+        state.preset = false;
+    }
+    wrong
+}
+
 /// What an entry gave a definition: its body and, when no type was written,
 /// its type.
 pub(crate) struct Loaded {
@@ -813,13 +992,25 @@ pub(crate) fn before_body(
         }
         None => None,
     };
-    let entries = read_entries(hash);
+    let clock = std::time::Instant::now();
+    let _ = hash;
+    let entries = entries_of(ctx)?;
+    let entries: Vec<Entry> = entries.iter().cloned().collect();
+    let read_time = clock.elapsed();
     let debug = std::env::var_os("LUS_CACHE_DEBUG").is_some();
     if debug && entries.is_empty() {
-        eprintln!("cache: {}: no entry", current.key);
+        let key = ctx
+            .cache()
+            .and_then(|state| state.current.as_ref())
+            .map_or("", |c| c.key.as_str());
+        eprintln!("cache: {key}: no entry");
     }
     let mut chosen = None;
+    let fuels_now = relative_fuels(ctx.cache()?, &ctx.fuelled_sites());
     for entry in entries {
+        if Some(&entry.fuels) != fuels_now.as_ref() {
+            continue;
+        }
         if entry.expected != expected_hash {
             if debug {
                 let key = ctx
@@ -848,11 +1039,24 @@ pub(crate) fn before_body(
             break;
         }
     }
+    let checked_time = clock.elapsed() - read_time;
+    if let Some(state) = ctx.cache_mut() {
+        state.timing[0] += read_time;
+        state.timing[1] += checked_time;
+    }
     if let Some(entry) = chosen {
-        match load(ctx, &entry) {
+        let clock = std::time::Instant::now();
+        let loaded = load(ctx, &entry);
+        if let Some(state) = ctx.cache_mut() {
+            state.timing[2] += clock.elapsed();
+        }
+        match loaded {
             Some(loaded) => {
                 if let Some(state) = ctx.cache_mut() {
                     state.taken += 1;
+                    if let Some((_, taken)) = &mut state.clock {
+                        *taken = true;
+                    }
                 }
                 return Some(loaded);
             }
@@ -869,6 +1073,11 @@ pub(crate) fn before_body(
     let [globals, type_cons, ctors, levels] = counts(ctx);
     let edges = ctx.levels().edge_count();
     let state = ctx.cache_mut()?;
+    if state.preset {
+        // The fuels came from an entry that is not taken.
+        state.wrong = true;
+        return None;
+    }
     state.recording = Some(Recording {
         levels,
         edges,
@@ -1049,6 +1258,7 @@ pub(crate) fn after_body(
             (current.file, current.span)
         });
     let pending = Pending {
+        fuels: Vec::new(),
         file,
         span,
         reads: values,
@@ -1067,6 +1277,14 @@ pub(crate) fn after_body(
 /// Writes the entries of the bodies the run elaborated, as the run leaves
 /// them.
 pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>) {
+    let clock = std::time::Instant::now();
+    finish_entries(ctx);
+    if let Some(state) = ctx.cache_mut() {
+        state.timing[3] += clock.elapsed();
+    }
+}
+
+fn finish_entries(ctx: &mut Ctx<'_, '_>) {
     let Some(state) = ctx.cache_mut() else {
         return;
     };
@@ -1143,6 +1361,7 @@ fn entry_of(ctx: &mut Ctx<'_, '_>, pending: Pending) -> Option<Entry> {
         ty: ty_at,
         levels: pending.levels,
         edges: pending.edges,
+        fuels: pending.fuels,
     })
 }
 
@@ -1155,8 +1374,17 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
         return;
     }
     eprintln!(
-        "lus: cache: {} bodies taken, {} elaborated, {} written, refused {:?}",
-        state.taken, state.elaborated, state.written, state.refused
+        "lus: cache: {} bodies taken, {} elaborated, {} written, refused {:?}; read {:?}, checked {:?}, taken in {:?}, written in {:?}; statements taken {:?}, others {:?}",
+        state.taken,
+        state.elaborated,
+        state.written,
+        state.refused,
+        state.timing[0],
+        state.timing[1],
+        state.timing[2],
+        state.timing[3],
+        state.timing[4],
+        state.timing[5]
     );
 }
 
