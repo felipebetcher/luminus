@@ -7,7 +7,7 @@
 //! it is made: the reads of the declarations, bodies, type formers and
 //! constructors are bits by id.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use crate::ids::{CtorId, GlobalId, TypeConId};
@@ -82,6 +82,8 @@ impl Bits {
 /// The reads noted since [`start`].
 #[derive(Default)]
 struct Noted {
+    /// True while [`pause`] holds the notes back.
+    paused: bool,
     decls: Bits,
     bodies: Bits,
     has: Bits,
@@ -93,14 +95,12 @@ struct Noted {
 }
 
 thread_local! {
-    static ON: Cell<bool> = const { Cell::new(false) };
     static NOTED: RefCell<Option<Noted>> = const { RefCell::new(None) };
 }
 
 /// Starts noting reads, with none noted yet.
 pub fn start() {
     NOTED.with(|noted| *noted.borrow_mut() = Some(Noted::default()));
-    ON.with(|on| on.set(true));
 }
 
 /// Stops noting reads and gives those noted since [`start`], each once, in
@@ -110,7 +110,6 @@ pub fn start() {
 ///
 /// Linear in the ids read and in the words of their sets.
 pub fn finish() -> Vec<Read> {
-    ON.with(|on| on.set(false));
     let Some(mut noted) = NOTED.with(|noted| noted.borrow_mut().take()) else {
         return Vec::new();
     };
@@ -166,7 +165,7 @@ pub fn finish() -> Vec<Read> {
 /// Whether reads are being noted.
 #[inline]
 pub fn on() -> bool {
-    ON.with(Cell::get)
+    NOTED.with(|noted| noted.borrow().as_ref().is_some_and(|noted| !noted.paused))
 }
 
 /// Notes one read, when reads are being noted.
@@ -177,11 +176,12 @@ pub fn on() -> bool {
 /// insert in an ordered set for a table or a name.
 #[inline]
 pub fn note(read: impl FnOnce() -> Read) {
-    if on() {
-        let read = read();
-        NOTED.with(|noted| {
-            if let Some(noted) = noted.borrow_mut().as_mut() {
-                match read {
+    NOTED.with(|noted| {
+        if let Some(noted) = noted.borrow_mut().as_mut()
+            && !noted.paused
+        {
+            {
+                match read() {
                     Read::Decl(id) => noted.decls.insert(id.index()),
                     Read::Body(id) => noted.bodies.insert(id.index()),
                     Read::HasBody(id) => noted.has.insert(id.index()),
@@ -194,8 +194,8 @@ pub fn note(read: impl FnOnce() -> Read) {
                     }
                 }
             }
-        });
-    }
+        }
+    });
 }
 
 /// Notes a read of the body of `id`.
@@ -213,10 +213,19 @@ pub fn has_body<T: Copy>(id: GlobalId, body: Option<T>) -> Option<T> {
 
 /// Stops noting reads for a while, and gives back whether they were noted.
 pub fn pause() -> bool {
-    ON.with(|on| on.replace(false))
+    NOTED.with(|noted| match noted.borrow_mut().as_mut() {
+        Some(noted) => !std::mem::replace(&mut noted.paused, true),
+        None => false,
+    })
 }
 
 /// Notes reads again if `was`, as [`pause`] gave it.
 pub fn resume(was: bool) {
-    ON.with(|on| on.set(was));
+    if was {
+        NOTED.with(|noted| {
+            if let Some(noted) = noted.borrow_mut().as_mut() {
+                noted.paused = false;
+            }
+        });
+    }
 }

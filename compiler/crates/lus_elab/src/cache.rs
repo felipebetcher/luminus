@@ -215,6 +215,12 @@ pub(crate) struct State {
     wrong: bool,
     /// The entries of the statement being elaborated, once read.
     entries: Option<std::rc::Rc<Vec<Entry>>>,
+    /// The modules each module reaches, once asked.
+    reaches:
+        std::cell::RefCell<BTreeMap<ModuleId, std::rc::Rc<std::collections::BTreeSet<ModuleId>>>>,
+    /// What a name of the table of builtins reads from a module, by the
+    /// version of the table it was read at.
+    builtins: std::cell::RefCell<BTreeMap<(String, ModuleId, u32), Option<u64>>>,
     refused: BTreeMap<&'static str, u32>,
 }
 
@@ -635,6 +641,10 @@ fn computed_value_of(
         Target::TypeCon(_) | Target::Ctor(_) => None,
         Target::Table(name) => Some(table_hash(ctx, state, name)),
         Target::Builtin(name) => {
+            let at = (name.clone(), ctx.module(), signature.builtins().version());
+            if let Some(found) = state.builtins.borrow().get(&at) {
+                return *found;
+            }
             let known = Known::ALL.iter().find(|known| known.name() == name)?;
             let was = read_set::pause();
             let found = signature.builtins().found(*known);
@@ -647,8 +657,10 @@ fn computed_value_of(
             // A name of a module the statement does not reach is one it
             // cannot meet: the run that has it and the run that has not read
             // the same for the statement.
-            let key = key.filter(|key| reached(ctx, key));
-            Some(hash_of(&key))
+            let key = key.filter(|key| reached(ctx, state, key));
+            let found = Some(hash_of(&key));
+            state.builtins.borrow_mut().insert(at, found);
+            found
         }
         Target::Derived(_, key) => {
             let id = global_of(state, key, globals)?;
@@ -681,7 +693,7 @@ fn computed_value_of(
 /// Whether the statement being elaborated reaches the module of what `key`
 /// names: its own module, the silent ones, and what they import, all the
 /// way down.
-fn reached(ctx: &Ctx<'_, '_>, key: &Key) -> bool {
+fn reached(ctx: &Ctx<'_, '_>, state: &State, key: &Key) -> bool {
     let stmt = match key {
         Key::Global(stmt, _) | Key::TypeCon(stmt, _) | Key::Ctor(stmt, _) | Key::Level(stmt, _) => {
             stmt
@@ -699,20 +711,24 @@ fn reached(ctx: &Ctx<'_, '_>, key: &Key) -> bool {
     let Some(target) = session.module_by_name(module) else {
         return false;
     };
-    let mut seen = std::collections::BTreeSet::new();
-    let mut todo = vec![ctx.module()];
-    while let Some(at) = todo.pop() {
-        if at == target {
-            return true;
+    let here = ctx.module();
+    let found = state.reaches.borrow().get(&here).cloned();
+    let reaches = found.unwrap_or_else(|| {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut todo = vec![here];
+        while let Some(at) = todo.pop() {
+            if !seen.insert(at) {
+                continue;
+            }
+            if let Some(found) = session.module(at) {
+                todo.extend(found.imports.iter().filter_map(|import| import.target));
+            }
         }
-        if !seen.insert(at) {
-            continue;
-        }
-        if let Some(found) = session.module(at) {
-            todo.extend(found.imports.iter().filter_map(|import| import.target));
-        }
-    }
-    false
+        let made = std::rc::Rc::new(seen);
+        state.reaches.borrow_mut().insert(here, made.clone());
+        made
+    });
+    reaches.contains(&target)
 }
 
 fn answer_text(ctx: &Ctx<'_, '_>, answer: Option<Head>) -> String {
