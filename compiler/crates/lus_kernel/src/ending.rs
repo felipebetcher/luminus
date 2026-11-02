@@ -492,6 +492,9 @@ struct Facts {
     origin: Origin,
     /// The body.
     body: Option<TermId>,
+    /// How many terms of the body the walk read, each once: what typing the
+    /// body costs grows with it.
+    read: u64,
 }
 
 /// Walks a body in pre-order, parts in the order they are written. A term met
@@ -609,6 +612,7 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
                 .map(|part| (part.term, inner.contains(&part.term))),
         );
     }
+    facts.read = seen_terms.len() as u64;
     Some(facts)
 }
 
@@ -999,6 +1003,24 @@ impl Cycles {
             })
             .collect();
         Ok(cycles)
+    }
+
+    /// How many terms of the body of `id` its walk read, each once: an
+    /// estimate of what checking it costs, read off the core alone. Zero
+    /// for a global with no body, or one not given.
+    ///
+    /// # Cost
+    ///
+    /// Logarithmic in the number of globals: a lookup in the map of positions.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::Deal::module`].
+    pub fn read(&self, id: GlobalId) -> u64 {
+        self.position
+            .get(&id)
+            .and_then(|at| self.facts.get(*at))
+            .map_or(0, |facts| facts.read)
     }
 
     /// The globals of the cycle of `id`, in the order they were given; `id`

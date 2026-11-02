@@ -194,6 +194,22 @@ fn read(library: &Path, file: &str) -> Read {
         &some_value,
         &mains,
     );
+    // Several kernels at once give the answer of one: each says yes on its
+    // share, or the program is checked again on one thread.
+    let named = cx.signature().builtins().some_value;
+    let dealt = lus_kernel::check_program_dealt(
+        cx.store(),
+        cx.signature(),
+        run.check_info(),
+        &asked,
+        &|name| Some(name) == named,
+        &mains,
+        lus_kernel::Threads {
+            count: 3,
+            stack: 1 << 30,
+        },
+    );
+    assert_eq!(dealt, answer, "{file}: several kernels answer otherwise");
     for refusal in answer.err().unwrap_or_default() {
         let declaration = cx
             .signature()
