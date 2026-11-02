@@ -391,6 +391,29 @@ fn map_form(
     Ok(())
 }
 
+/// Hashes an op with its ids set to zero: its kind and its own fields.
+fn hash_skeleton(op: &Op, hasher: &mut DefaultHasher) {
+    std::mem::discriminant(op).hash(hasher);
+    match op {
+        Op::Term(term) => term.hash(hasher),
+        Op::List(terms) => terms.hash(hasher),
+        Op::Telescope(binders) => binders.hash(hasher),
+        Op::Names(names) => names.hash(hasher),
+        Op::Branches(branches) => branches.hash(hasher),
+        Op::Let(data) => data.hash(hasher),
+        Op::Match(data) => data.hash(hasher),
+        Op::Fix(data) => data.hash(hasher),
+        Op::Decided(data) => data.hash(hasher),
+        // Evidence holds the numbers of a certificate, which hash by their
+        // text.
+        Op::Evidence(evidence) => format!("{evidence:?}").hash(hasher),
+        Op::Form(form) => form.hash(hasher),
+        Op::Nat(value) => value.hash(hasher),
+        Op::Str(bytes) => bytes.hash(hasher),
+        Op::Outside(place) => place.hash(hasher),
+    }
+}
+
 /// Writes the nodes some roots of a store reach into a [`Piece`].
 pub struct Export<'a> {
     store: &'a TermStore,
@@ -511,7 +534,7 @@ impl<'a> Export<'a> {
         let mut skeleton = op.clone();
         let _ = map_ids(&mut skeleton, &mut |_, _, _, _| Ok(0));
         let mut hasher = DefaultHasher::new();
-        format!("{skeleton:?}").hash(&mut hasher);
+        hash_skeleton(&skeleton, &mut hasher);
         children.hash(&mut hasher);
         self.hashes.push(hasher.finish());
         self.piece.ops.push(op);
