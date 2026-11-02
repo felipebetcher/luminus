@@ -350,3 +350,60 @@ the goal before it (31,566 against 7,409 new), and 700 scopes repeat the
 one before whole, 503 of them at the same depth. Reading, translating and
 closing the facts a scope shares with the one before, once, is the
 largest piece of repeated work left in the decisions.
+
+## Goals taken to hold, decided later: measured, not taken
+
+The idea: at a goal whose only effect is "it holds, go on", take it to
+hold, go on, and decide it later, off the elaborator's path; a definition
+whose guess was wrong is elaborated again as today. Kept on
+`perf/proto-speculative-holes`, behind `LUS_SPECULATE=1`; `LUS_ASKS=1`
+prints the counts below.
+
+Who decides, release, time of decisions at the outermost place that asks:
+
+| | vec | channel | evented |
+|--|--:|--:|--:|
+| elaboration | 1738 ms | 5030 ms | 8160 ms |
+| all decisions | 967 | 848 | 1947 |
+| holes decided where they are made | 197 (191, none refuted) | 558 (1049, 2 refuted) | 914 (1310, 2 refuted) |
+| holes at the end | 129 | 189 | 301 |
+| goals asked that only go on (`memory` 271, 2893, `moves` 3907, ...) | 141, all proved | 65, all proved | 190, all proved |
+| probes, whose answer picks a route (`moves` 3218, `memory` 5158, 5310, 5701, `facts`) | ~500 | ~35 | ~520 |
+
+The probes fail often (`memory` 5310: 258 of 282 refuted in evented), so
+they stay where they are. Conversion compares decided holes by their
+goals only (928, 1533, 1584 times), never by the evidence.
+
+Built: a hole made with a goal that holds no unknown is left to the end
+of the definition; the goals that only go on become holes; a reader that
+needs the proof (the token search, the indices of a `match`, a record
+asked whole) decides it there; a definition that fails after taking one
+goal to hold is rewound and elaborated again with every goal decided
+where it is asked, with the work budget it started with. The 314 failing
+cases of `check`, `elab` and `holes` give the same output byte for byte;
+`std` and `examples` check, kernel included, with no second pass.
+
+Why it does not pay:
+
+- On one thread. Elaborator instructions on `vec` (callgrind, by thread):
+  8.97G today, 9.52G with the holes left to the end (+6%). `Decide::ask`
+  goes from 3.43G to 4.08G and `tokens::ask` from 1.17G to 1.55G: the next
+  goal the checker asks reads the fact the open hole stands in, sets it
+  aside, fails, decides the hole and asks again. A hole is read soon after
+  it is made, so leaving it costs a failed attempt more. Wall time, best
+  of 3: within the noise (vec +4%, channel -1%, evented -3%).
+- The goals made holes cost more than as asks (channel +6%, vec +4%): a
+  hole is decided with its whole scope, an ask tries the goal alone first,
+  and most asks are proved alone (alone: 0.2 to 0.5 ms an ask; the scope:
+  1.6 to 3.8 ms). Both together also made the kernel refuse
+  `std.io.mend_back`: a binder type of its core holds `drop(nat(from),
+  content)` unfolded to its `match`, which the elaborator converts and the
+  kernel does not. That mismatch is worth a look on its own.
+- Off the path. A fork per definition, for the 72 definitions of
+  `evented` with 8 holes or more at the end: `fork` takes 2.7 ms, the
+  minor faults go from 46k to 528k, and the elaborator pays about 17 ms a
+  fork, more than such a batch takes (most are 5 to 40 ms; two pass 50 ms).
+  The end batches are 15% of the elaboration of `evented` and 20% of
+  `vec`. A decider on a thread needs its own copy of the store and the
+  sites as terms; the way back is cheap (`Tail` is plain data and
+  `Tail::term` relocates it), the way there is the scope of every site.
