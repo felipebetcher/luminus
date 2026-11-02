@@ -468,6 +468,8 @@ pub struct Cx<'r> {
     here: Option<u32>,
     /// The terms of the values quoted lately.
     quoted: crate::quote::Quoted<'r>,
+    /// The terms a walk for an unsolved meta found free of any meta.
+    meta_free: RefCell<crate::zonk::MetaFree>,
     /// The pairs of terms found not to convert lately.
     apart: RefCell<crate::conv::Apart>,
     /// The work of the decisions of holes, counted.
@@ -511,6 +513,7 @@ impl<'r> Cx<'r> {
             knowns: RefCell::new(Knowns::default()),
             here: None,
             quoted: crate::quote::Quoted::default(),
+            meta_free: RefCell::new(crate::zonk::MetaFree::default()),
             apart: RefCell::new(crate::conv::Apart::default()),
             decisions: Decisions::default(),
         }
@@ -574,6 +577,7 @@ impl<'r> Cx<'r> {
             knowns: self.knowns,
             here: self.here,
             quoted: crate::quote::Quoted::default(),
+            meta_free: self.meta_free,
             apart: RefCell::new(crate::conv::Apart::default()),
             decisions: self.decisions,
         }
@@ -632,6 +636,11 @@ impl<'r> Cx<'r> {
     /// The pairs of terms found not to convert lately.
     pub(crate) fn apart(&self) -> &RefCell<crate::conv::Apart> {
         &self.apart
+    }
+
+    /// The terms a walk for an unsolved meta found free of any meta.
+    pub(crate) fn meta_free(&self) -> &RefCell<crate::zonk::MetaFree> {
+        &self.meta_free
     }
 
     /// The terms of the values quoted lately.

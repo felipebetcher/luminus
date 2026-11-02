@@ -426,6 +426,46 @@ fn an_unsolved_meta_inside_a_solution_is_found_through_it() {
     assert_eq!(has_unsolved_meta(&cx, term), Some(open));
 }
 
+#[test]
+fn a_part_with_no_meta_beside_a_meta_is_read_again_after_a_solution() {
+    let region = Region::new();
+    let mut f = Fixture::new();
+    // succ(succ(succ(zero))) beside ?0, under a call of ?0's own.
+    let three = f.unary(3);
+    let meta = f.b.meta(0);
+    let pair = f.b.app(meta, &[three]);
+    let zero = f.b.ctor(f.zero);
+    let mut cx = f.b.take_cx(&region);
+    let open = fresh_next(&mut cx, 0);
+    assert_eq!(has_unsolved_meta(&cx, three), None);
+    assert_eq!(has_unsolved_meta(&cx, pair), Some(open));
+    assert_eq!(has_unsolved_meta(&cx, pair), Some(open));
+    let solution = f.value(&cx, zero);
+    assert!(lus_core::meta::solve_with_value(&mut cx, open, solution).is_ok());
+    assert_eq!(has_unsolved_meta(&cx, pair), None);
+    assert_eq!(has_unsolved_meta(&cx, three), None);
+}
+
+#[test]
+fn a_term_found_with_no_meta_is_read_again_where_a_rewind_gives_its_id_out() {
+    let region = Region::new();
+    let mut f = Fixture::new();
+    let mut cx = f.b.take_cx(&region);
+    let open = fresh_next(&mut cx, 0);
+    let succ = cx.store_mut().add(Term::Ctor(f.succ), Origin::CHECKER);
+    let zero = cx.store_mut().add(Term::Ctor(f.zero), Origin::CHECKER);
+    let hole = cx.store_mut().add(Term::Meta(open), Origin::CHECKER);
+    let mark = cx.store().mark();
+    let args = cx.store_mut().add_terms(&[zero]);
+    let free = cx.store_mut().add(Term::App(succ, args), Origin::CHECKER);
+    assert_eq!(has_unsolved_meta(&cx, free), None);
+    cx.store_mut().rewind(mark);
+    let args = cx.store_mut().add_terms(&[hole]);
+    let again = cx.store_mut().add(Term::App(succ, args), Origin::CHECKER);
+    assert_eq!(again, free, "the rewind hands the id out again");
+    assert_eq!(has_unsolved_meta(&cx, again), Some(open));
+}
+
 // ---- what the zonked term means --------------------------------------------
 
 #[test]

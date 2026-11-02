@@ -144,6 +144,22 @@ pub struct StoreStamp {
     held: StoreMark,
 }
 
+impl StoreStamp {
+    /// Whether the store held the node under `id` when the stamp was taken.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn holds(&self, id: TermId) -> bool {
+        (id.index() as usize) < self.held.terms
+    }
+
+    /// How many rewrites the store had made when the stamp was taken.
+    pub fn rewrites(&self) -> u64 {
+        self.rewrites
+    }
+}
+
 /// Holds every term of a run and the side lists they point into.
 ///
 /// # Invariants

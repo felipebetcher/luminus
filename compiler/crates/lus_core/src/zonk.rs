@@ -30,8 +30,9 @@ use crate::children::{Child, each_child, map_children};
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
-use crate::ids::{CtorId, DecidedId, FixId, Lvl, MetaId, TelescopeId, TermId, TypeConId};
+use crate::ids::{CtorId, DecidedId, FixId, IdSet, Lvl, MetaId, TelescopeId, TermId, TypeConId};
 use crate::quote::{QuoteMode, quote_at};
+use crate::store::StoreStamp;
 use crate::term::{Binder, DecidedData, Form, Range, Term};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
@@ -394,7 +395,9 @@ fn zonk_ctor<'r>(cx: &mut Cx<'r>, id: CtorId, under_params: Lvl) -> Result<(), C
 /// nothing is added to the store. The elaborator asks it of a goal and again of
 /// its body and of each binder type (`lus_elab::holes::Decide::not_fixed`), and
 /// of every hypothesis a hole reads, so a goal is walked a few times per
-/// attempt.
+/// attempt. A part found free of any meta, solved or not, is not walked
+/// again while the store reads it the same ([`MetaFree`]): what is walked
+/// again is the parts with a meta in them.
 ///
 /// # Called by
 ///
@@ -402,7 +405,74 @@ fn zonk_ctor<'r>(cx: &mut Cx<'r>, id: CtorId, under_params: Lvl) -> Result<(), C
 /// `lus_elab::constant::settle_now`, `lus_elab::top::define`,
 /// `lus_elab::matching::written`.
 pub fn has_unsolved_meta<'r>(cx: &Cx<'r>, term: TermId) -> Option<MetaId> {
+    cx.meta_free().borrow_mut().refresh(cx);
     unsolved_in_term(cx, term, 0)
+}
+
+/// The terms whose walk for an unsolved meta met no meta at all, solved or
+/// not, and stopped nowhere short. No solution changes what such a walk
+/// finds, so the term is not walked again while the nodes it reaches are
+/// the same.
+///
+/// # Invariants
+///
+/// Every term of `terms` is held at `stamp`, and the store stood at `stamp`
+/// when it was entered: [`MetaFree::refresh`] empties the table when the
+/// store no longer stands there, since a rewind may hand the id out again
+/// and an overwrite changes what it reaches. A walk reads a store it does
+/// not change, so every node it reached was held at `stamp` too, and a store
+/// that stands at `stamp` reads them the same. `open` only goes up. While `again` is above zero no term is read off the
+/// table: a check walks a term found here again.
+#[derive(Default)]
+pub(crate) struct MetaFree {
+    stamp: Option<StoreStamp>,
+    terms: IdSet<TermId>,
+    /// How many times a walk met a meta or stopped short. A walk that
+    /// leaves it as it was met neither.
+    open: u64,
+    /// How many checks that walk again are open.
+    again: u32,
+}
+
+impl MetaFree {
+    /// Brings the table up to the store as it stands: emptied when the store
+    /// does not stand at the stamp, and stamped again.
+    ///
+    /// # Cost
+    ///
+    /// Constant, but for emptying the table, linear in what it holds.
+    fn refresh<'r>(&mut self, cx: &Cx<'r>) {
+        let store = cx.store();
+        if !self.stamp.is_some_and(|stamp| store.stands(stamp)) {
+            self.terms.clear();
+        }
+        self.stamp = Some(store.stamp());
+    }
+
+    /// Whether a walk of `term` is known to meet no meta, with the store as
+    /// it stands.
+    fn is_free<'r>(&self, cx: &Cx<'r>, term: TermId) -> bool {
+        self.again == 0
+            && self
+                .stamp
+                .is_some_and(|stamp| stamp.rewrites() == cx.store().rewrites())
+            && self.terms.contains(&term)
+    }
+}
+
+/// Whether the walk of `term`, read again with nothing read off the table,
+/// finds no meta: what a term found in [`MetaFree`] stands for.
+fn free_again<'r>(cx: &Cx<'r>, term: TermId, rec: u32) -> bool {
+    cx.meta_free().borrow_mut().again += 1;
+    let found = unsolved_in_node(cx, term, rec);
+    cx.meta_free().borrow_mut().again -= 1;
+    found.is_none()
+}
+
+/// Notes that a walk met a meta or stopped short.
+fn note_open<'r>(cx: &Cx<'r>) {
+    let mut free = cx.meta_free().borrow_mut();
+    free.open = free.open.saturating_add(1);
 }
 
 /// The depth under every binder of a telescope. A telescope the store does not
@@ -504,10 +574,40 @@ fn one_more(depth: Lvl) -> Lvl {
 /// nested past `MAX_DEPTH` gives `None`: `zonk` reports `TooDeep` on it first.
 fn unsolved_in_term<'r>(cx: &Cx<'r>, term: TermId, rec: u32) -> Option<MetaId> {
     if rec >= MAX_DEPTH {
+        note_open(cx);
         return None;
     }
+    if cx.meta_free().borrow().is_free(cx, term) {
+        debug_assert!(
+            free_again(cx, term, rec),
+            "a term found free of metas holds an unsolved one"
+        );
+        return None;
+    }
+    let open = cx.meta_free().borrow().open;
+    let found = unsolved_in_node(cx, term, rec);
+    let mut free = cx.meta_free().borrow_mut();
+    if found.is_none()
+        && free.open == open
+        && free
+            .stamp
+            .is_some_and(|stamp| stamp.rewrites() == cx.store().rewrites() && stamp.holds(term))
+    {
+        free.terms.insert(term);
+    }
+    found
+}
+
+/// [`unsolved_in_term`] of the node under `term`, read again.
+fn unsolved_in_node<'r>(cx: &Cx<'r>, term: TermId, rec: u32) -> Option<MetaId> {
     let next = rec.saturating_add(1);
-    let node = cx.store().term(term)?;
+    let Some(node) = cx.store().term(term) else {
+        note_open(cx);
+        return None;
+    };
+    if matches!(node, Term::Meta(_) | Term::MetaIn(..)) {
+        note_open(cx);
+    }
     match node {
         // A solved meta stands for its solution, so what counts is what the
         // solution still leaves open.
@@ -547,12 +647,15 @@ fn unsolved_in_term<'r>(cx: &Cx<'r>, term: TermId, rec: u32) -> Option<MetaId> {
         }
         _ => {
             let mut found = None;
-            each_child(cx.store(), cx.signature(), node, &mut |child| {
+            let walked = each_child(cx.store(), cx.signature(), node, &mut |child| {
                 if found.is_none() {
                     found = unsolved_in_term(cx, child.term, next);
                 }
-            })
-            .ok()?;
+            });
+            if walked.is_err() {
+                note_open(cx);
+                return None;
+            }
             found
         }
     }
