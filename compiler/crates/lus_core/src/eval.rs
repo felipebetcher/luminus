@@ -385,6 +385,8 @@ struct Kept<'r> {
 struct Knowns {
     version: Option<u32>,
     by_global: Vec<Option<Known>>,
+    /// The rule of [`builtin_call`] about each global, by the global.
+    ruled: Vec<Option<Rule>>,
 }
 
 /// What evaluation reads: the terms, the top level, the metavariables, and the
@@ -590,24 +592,60 @@ impl<'r> Cx<'r> {
     ///
     /// # Called by
     ///
-    /// [`builtin_call`], [`force_borrowed`].
+    /// [`owes_what_fails`].
     pub fn known_of(&self, id: GlobalId) -> Option<Known> {
+        self.knowns()
+            .by_global
+            .get(id.index() as usize)
+            .copied()
+            .flatten()
+    }
+
+    /// The rule of [`builtin_call`] about a global, when one is: what
+    /// [`Rule::of`] says of the name [`Cx::known_of`] gives, kept by the
+    /// global, so that a call of any other global is left as it is at one
+    /// look.
+    ///
+    /// # Cost
+    ///
+    /// As [`Cx::known_of`].
+    ///
+    /// # Called by
+    ///
+    /// [`builtin_call`], [`force_borrowed`].
+    fn rule_of(&self, id: GlobalId) -> Option<Rule> {
+        self.knowns()
+            .ruled
+            .get(id.index() as usize)
+            .copied()
+            .flatten()
+    }
+
+    /// The tables of [`Cx::known_of`] and [`Cx::rule_of`], built again when
+    /// the builtins changed.
+    fn knowns(&self) -> std::cell::RefMut<'_, Knowns> {
         let builtins = self.signature.builtins();
         let mut knowns = self.knowns.borrow_mut();
         if knowns.version != Some(builtins.version()) {
-            knowns.by_global.clear();
+            let Knowns {
+                by_global, ruled, ..
+            } = &mut *knowns;
+            by_global.clear();
+            ruled.clear();
             for known in Known::ALL.iter().copied().rev() {
                 if let Some(global) = builtins.global(known) {
                     let at = global.index() as usize;
-                    if knowns.by_global.len() <= at {
-                        knowns.by_global.resize(at.saturating_add(1), None);
+                    if by_global.len() <= at {
+                        by_global.resize(at.saturating_add(1), None);
+                        ruled.resize(at.saturating_add(1), None);
                     }
-                    knowns.by_global[at] = Some(known);
+                    by_global[at] = Some(known);
+                    ruled[at] = Rule::of(known);
                 }
             }
             knowns.version = Some(builtins.version());
         }
-        knowns.by_global.get(id.index() as usize).copied().flatten()
+        knowns
     }
 
     /// Says which module the definition being checked is in, and gives the
@@ -2698,6 +2736,103 @@ pub fn reduce_builtin<'r>(
     builtin_call(cx, id, args, depth)
 }
 
+/// A rule of [`builtin_call`]: the globals it reads by name, and the externs
+/// of `machine.lus` and `floats.lus` it computes (`lang.md` 2.11, 2.15).
+/// Each variant but the last is the global of the name it is called after.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Rule {
+    /// The layout of a type, and the representation of a value of it.
+    LayoutOf,
+    Rep,
+    /// The arithmetic of the prelude on closed numbers, in binary.
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Half,
+    Pow2,
+    /// The length and the contents of an array.
+    Length,
+    ContentAt,
+    Contents,
+    /// The lowest byte of a closed number.
+    LowByte,
+    /// A machine integer literal as a `Nat` and as an `Int`.
+    MachineNat,
+    MachineInt,
+    /// The bits of a float literal.
+    BitsOf,
+    /// Any other extern the checker computes on literals.
+    Machine(Computed),
+}
+
+impl Rule {
+    /// The rule about the global a name of the table is, if one is.
+    /// [`builtin_call`] fires no rule this says nothing of, so a rule added
+    /// there is a variant here first.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one match on the name, and for an extern one look in the
+    /// table of what the checker computes.
+    ///
+    /// # Called by
+    ///
+    /// `Cx::knowns`.
+    fn of(known: Known) -> Option<Rule> {
+        Some(match known {
+            Known::PreludeLayoutOf => Rule::LayoutOf,
+            Known::PreludeRep => Rule::Rep,
+            Known::PreludeAdd => Rule::Add,
+            Known::PreludeSub => Rule::Sub,
+            Known::PreludeMul => Rule::Mul,
+            Known::PreludeDiv => Rule::Div,
+            Known::PreludeRem => Rule::Rem,
+            Known::PreludeHalf => Rule::Half,
+            Known::PreludePow2 => Rule::Pow2,
+            Known::PreludeLength => Rule::Length,
+            Known::PreludeContentAt => Rule::ContentAt,
+            Known::PreludeContents => Rule::Contents,
+            Known::BytesLowByte => Rule::LowByte,
+            Known::MachineNat => Rule::MachineNat,
+            Known::MachineInt => Rule::MachineInt,
+            Known::FloatsBitsOf => Rule::BitsOf,
+            _ => match Builtins::computed_of(known)? {
+                // `nat`, `int` and `bits_of` are the rules above.
+                Computed::Nat | Computed::Int | Computed::BitsOf => return None,
+                computed => Rule::Machine(computed),
+            },
+        })
+    }
+}
+
+/// The literal a call of `nat` or `int` of `machine.lus` reads, with its
+/// sign and its magnitude: the last argument, forced, when it is a literal.
+/// The keys of its type come before it, and the literal carries them itself.
+///
+/// # Cost
+///
+/// One [`force_at`] of the last argument.
+///
+/// # Called by
+///
+/// [`builtin_call`].
+fn machine_literal<'r>(
+    cx: &Cx<'r>,
+    args: &[Value<'r>],
+    depth: u32,
+) -> Result<Option<(IntegerType, bool, u64)>, CoreError> {
+    let Some(last) = args.last() else {
+        return Ok(None);
+    };
+    let forced = force_at(cx, *last, depth)?;
+    Ok(literal_of(&forced).map(|(ty, bits)| {
+        let (negative, magnitude) = ty.number_of(bits);
+        (ty, negative, magnitude)
+    }))
+}
+
 /// The rules of `lang.md` 2.11 for the globals the checker knows: on closed
 /// numbers they compute in binary.
 ///
@@ -2718,19 +2853,11 @@ fn builtin_call<'r>(
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = cx.signature.builtins();
-    let known = cx.known_of(id);
-    if known == Some(Known::PreludeLayoutOf) {
-        let [of] = args else {
-            return Ok(None);
-        };
-        return crate::layout::value(cx, of, depth);
-    }
-    if known == Some(Known::PreludeRep) {
-        let [of, value] = args else {
-            return Ok(None);
-        };
-        return crate::layout::rep(cx, of, value, depth);
-    }
+    // A global no rule is about is left as it is called, and that is most
+    // of the calls of a global the checker knows by name.
+    let Some(rule) = cx.rule_of(id) else {
+        return Ok(None);
+    };
     let two = |cx: &Cx<'r>| -> Result<Option<(BigUint, BigUint)>, CoreError> {
         let [left, right] = args else {
             return Ok(None);
@@ -2740,181 +2867,182 @@ fn builtin_call<'r>(
         };
         Ok(number_of(cx, *right, depth)?.map(|right| (left, right)))
     };
-    if known == Some(Known::PreludeAdd) {
-        return Ok(
-            two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::add(&left, &right))))
-        );
-    }
-    if known == Some(Known::PreludeSub) {
-        return Ok(
-            two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::sub(&left, &right))))
-        );
-    }
-    // `mul`, `div` and `rem` compute in binary on closed numbers as well
-    // (`lang.md` 2.11). Their bodies count in unary: `rem(13389, 65536)`
-    // would run one call for each unit of `13389`. Both divisions are
-    // total, `div(a, 0)` is `0` and `rem(a, 0)` is `a`.
-    if known == Some(Known::PreludeMul) {
-        return Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(left * right))));
-    }
-    if known == Some(Known::PreludeDiv) {
-        return Ok(
-            two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::div(&left, &right))))
-        );
-    }
-    if known == Some(Known::PreludeRem) {
-        return Ok(
-            two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::rem(&left, &right))))
-        );
-    }
-    if known == Some(Known::PreludeHalf) {
-        let [only] = args else {
-            return Ok(None);
-        };
-        return Ok(number_of(cx, *only, depth)?
-            .map(|value| Value::Nat(cx.region().nat(nat::half(&value)))));
-    }
-    if known == Some(Known::PreludePow2) {
-        let [only] = args else {
-            return Ok(None);
-        };
-        return Ok(number_of(cx, *only, depth)?
-            .and_then(|width| nat::pow2(&width))
-            .map(|number| Value::Nat(cx.region().nat(number))));
-    }
-    // A repeat of a closed count, and writes at closed indices over one,
-    // are kept as the calls, and `length`, `content_at` and `contents` read
-    // them as their bodies would, without one cell (`lang.md` 2.11).
-    if known == Some(Known::PreludeLength) {
-        let [_, items] = args else {
-            return Ok(None);
-        };
-        return Ok(
-            cells_of(cx, items, depth)?.map(|cells| Value::Nat(cx.region().nat(cells.count)))
-        );
-    }
-    if known == Some(Known::PreludeContentAt) {
-        let ([elem, cells, index], Some(uninit)) =
-            (args, builtins.ctor(Known::PreludeContentCtorUninit))
-        else {
-            return Ok(None);
-        };
-        let Some(cells) = cells_of(cx, cells, depth)? else {
-            return Ok(None);
-        };
-        let Some(index) = number_of(cx, *index, depth)? else {
-            return Ok(None);
-        };
-        return Ok(Some(match cells.at(&index) {
-            Some(content) => content,
-            None => Value::Ctor(uninit, cx.region().run([*elem])),
-        }));
-    }
-    if known == Some(Known::PreludeContents) {
-        let ([elem, items], Some(content), Some(init), Some(replicate)) = (
-            args,
-            builtins.type_con(Known::PreludeContent),
-            builtins.ctor(Known::PreludeContentCtorInit),
-            builtins.global(Known::PreludeReplicate),
-        ) else {
-            return Ok(None);
-        };
-        let Some((_, count, item)) = repeat_of(cx, items, depth)? else {
-            return Ok(None);
-        };
-        let cell = Value::TypeCon(content, cx.region().run([*elem]));
-        let full = Value::Ctor(init, cx.region().run([*elem, item]));
-        let head = global_value(cx, replicate)?;
-        return apply_at(
-            cx,
-            head,
-            cx.region()
-                .run([cell, Value::Nat(cx.region().nat(count)), full]),
-            depth,
-        )
-        .map(Some);
-    }
-    // `nat(x)` and `int(x)` of a literal are that literal as a `Nat` and as
-    // an `Int` (`lang.md` 2.11). The literal is the last argument: the keys
-    // of its type come before it, and it carries them itself.
-    // The lowest byte of a closed number is the `u8` of it modulo 256
-    // (`lang.md` 3.5).
-    if known == Some(Known::BytesLowByte) {
-        let [of] = args else {
-            return Ok(None);
-        };
-        // The number is read through every call: the place of a
-        // constructor, `choice(..)`, is a `.Succ` of a call (`lang.md` 3.5).
-        let mut layers = BigUint::ZERO;
-        let mut current = *of;
-        let number = loop {
-            match force_at(cx, current, depth)? {
-                Value::Nat(number) => break nat::add(number, &layers),
-                Value::Ctor(id, args)
-                    if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() =>
-                {
-                    break layers;
+    match rule {
+        Rule::LayoutOf => {
+            let [of] = args else {
+                return Ok(None);
+            };
+            crate::layout::value(cx, of, depth)
+        }
+        Rule::Rep => {
+            let [of, value] = args else {
+                return Ok(None);
+            };
+            crate::layout::rep(cx, of, value, depth)
+        }
+        Rule::Add => {
+            Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::add(&left, &right)))))
+        }
+        Rule::Sub => {
+            Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::sub(&left, &right)))))
+        }
+        // `mul`, `div` and `rem` compute in binary on closed numbers as well
+        // (`lang.md` 2.11). Their bodies count in unary: `rem(13389, 65536)`
+        // would run one call for each unit of `13389`. Both divisions are
+        // total, `div(a, 0)` is `0` and `rem(a, 0)` is `a`.
+        Rule::Mul => Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(left * right)))),
+        Rule::Div => {
+            Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::div(&left, &right)))))
+        }
+        Rule::Rem => {
+            Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::rem(&left, &right)))))
+        }
+        Rule::Half => {
+            let [only] = args else {
+                return Ok(None);
+            };
+            Ok(number_of(cx, *only, depth)?
+                .map(|value| Value::Nat(cx.region().nat(nat::half(&value)))))
+        }
+        Rule::Pow2 => {
+            let [only] = args else {
+                return Ok(None);
+            };
+            Ok(number_of(cx, *only, depth)?
+                .and_then(|width| nat::pow2(&width))
+                .map(|number| Value::Nat(cx.region().nat(number))))
+        }
+        // A repeat of a closed count, and writes at closed indices over one,
+        // are kept as the calls, and `length`, `content_at` and `contents` read
+        // them as their bodies would, without one cell (`lang.md` 2.11).
+        Rule::Length => {
+            let [_, items] = args else {
+                return Ok(None);
+            };
+            Ok(cells_of(cx, items, depth)?.map(|cells| Value::Nat(cx.region().nat(cells.count))))
+        }
+        Rule::ContentAt => {
+            let ([elem, cells, index], Some(uninit)) =
+                (args, builtins.ctor(Known::PreludeContentCtorUninit))
+            else {
+                return Ok(None);
+            };
+            let Some(cells) = cells_of(cx, cells, depth)? else {
+                return Ok(None);
+            };
+            let Some(index) = number_of(cx, *index, depth)? else {
+                return Ok(None);
+            };
+            Ok(Some(match cells.at(&index) {
+                Some(content) => content,
+                None => Value::Ctor(uninit, cx.region().run([*elem])),
+            }))
+        }
+        Rule::Contents => {
+            let ([elem, items], Some(content), Some(init), Some(replicate)) = (
+                args,
+                builtins.type_con(Known::PreludeContent),
+                builtins.ctor(Known::PreludeContentCtorInit),
+                builtins.global(Known::PreludeReplicate),
+            ) else {
+                return Ok(None);
+            };
+            let Some((_, count, item)) = repeat_of(cx, items, depth)? else {
+                return Ok(None);
+            };
+            let cell = Value::TypeCon(content, cx.region().run([*elem]));
+            let full = Value::Ctor(init, cx.region().run([*elem, item]));
+            let head = global_value(cx, replicate)?;
+            apply_at(
+                cx,
+                head,
+                cx.region()
+                    .run([cell, Value::Nat(cx.region().nat(count)), full]),
+                depth,
+            )
+            .map(Some)
+        }
+        // The lowest byte of a closed number is the `u8` of it modulo 256
+        // (`lang.md` 3.5).
+        Rule::LowByte => {
+            let [of] = args else {
+                return Ok(None);
+            };
+            // The number is read through every call: the place of a
+            // constructor, `choice(..)`, is a `.Succ` of a call (`lang.md` 3.5).
+            let mut layers = BigUint::ZERO;
+            let mut current = *of;
+            let number = loop {
+                match force_at(cx, current, depth)? {
+                    Value::Nat(number) => break nat::add(number, &layers),
+                    Value::Ctor(id, args)
+                        if builtins.ctor(Known::PreludeNatCtorZero) == Some(id)
+                            && args.is_empty() =>
+                    {
+                        break layers;
+                    }
+                    Value::Ctor(id, args)
+                        if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id)
+                            && args.len() == 1 =>
+                    {
+                        layers = nat::add(&layers, &BigUint::from(1u32));
+                        current = args[0];
+                    }
+                    _ => return Ok(None),
                 }
-                Value::Ctor(id, args)
-                    if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id) && args.len() == 1 =>
-                {
-                    layers = nat::add(&layers, &BigUint::from(1u32));
-                    current = args[0];
-                }
-                _ => return Ok(None),
-            }
-        };
-        let low = (number % BigUint::from(256u32))
-            .iter_u64_digits()
-            .next()
-            .unwrap_or(0);
-        let ty = crate::integer::IntegerType {
-            sign: crate::integer::Sign::Unsigned,
-            width: crate::integer::Width::W8,
-        };
-        return Ok(Some(Value::Integer(ty, low)));
-    }
-    if known == Some(Known::MachineNat) || known == Some(Known::MachineInt) {
-        let Some(last) = args.last() else {
-            return Ok(None);
-        };
-        let forced = force_at(cx, *last, depth)?;
-        let Some((ty, bits)) = literal_of(&forced) else {
-            return Ok(None);
-        };
-        let (negative, magnitude) = ty.number_of(bits);
-        if known == Some(Known::MachineNat) {
-            return Ok(match ty.sign {
+            };
+            let low = (number % BigUint::from(256u32))
+                .iter_u64_digits()
+                .next()
+                .unwrap_or(0);
+            let ty = crate::integer::IntegerType {
+                sign: crate::integer::Sign::Unsigned,
+                width: crate::integer::Width::W8,
+            };
+            Ok(Some(Value::Integer(ty, low)))
+        }
+        // `nat(x)` and `int(x)` of a literal are that literal as a `Nat` and as
+        // an `Int` (`lang.md` 2.11).
+        Rule::MachineNat => {
+            let Some((ty, _, magnitude)) = machine_literal(cx, args, depth)? else {
+                return Ok(None);
+            };
+            Ok(match ty.sign {
                 crate::integer::Sign::Unsigned => {
                     Some(Value::Nat(cx.region().nat(BigUint::from(magnitude))))
                 }
                 crate::integer::Sign::Signed => None,
-            });
+            })
         }
-        // Every integer has one spelling: `.NonNeg(n)`, and `.Neg(n - 1)`
-        // for `-n`.
-        let (Some(non_neg), Some(neg)) = (
-            builtins.ctor(Known::PreludeIntCtorNonNeg),
-            builtins.ctor(Known::PreludeIntCtorNeg),
-        ) else {
-            return Ok(None);
-        };
-        let (ctor, field) = match negative {
-            true => (neg, magnitude.saturating_sub(1)),
-            false => (non_neg, magnitude),
-        };
-        let field = Value::Nat(cx.region().nat(BigUint::from(field)));
-        return Ok(Some(Value::Ctor(ctor, cx.region().run([field]))));
+        Rule::MachineInt => {
+            let Some((_, negative, magnitude)) = machine_literal(cx, args, depth)? else {
+                return Ok(None);
+            };
+            // Every integer has one spelling: `.NonNeg(n)`, and `.Neg(n - 1)`
+            // for `-n`.
+            let (Some(non_neg), Some(neg)) = (
+                builtins.ctor(Known::PreludeIntCtorNonNeg),
+                builtins.ctor(Known::PreludeIntCtorNeg),
+            ) else {
+                return Ok(None);
+            };
+            let (ctor, field) = match negative {
+                true => (neg, magnitude.saturating_sub(1)),
+                false => (non_neg, magnitude),
+            };
+            let field = Value::Nat(cx.region().nat(BigUint::from(field)));
+            Ok(Some(Value::Ctor(ctor, cx.region().run([field]))))
+        }
+        // `bits_of` of a float literal is its bits as a `Nat` (`lang.md` 2.11).
+        Rule::BitsOf => {
+            let [_, x] = args else {
+                return Ok(None);
+            };
+            Ok(crate::float::literal_at(cx, x, depth)?
+                .map(|(_, bits)| Value::Nat(cx.region().nat(BigUint::from(bits)))))
+        }
+        Rule::Machine(computed) => machine_call(cx, id, computed, args, depth),
     }
-    // `bits_of` of a float literal is its bits as a `Nat` (`lang.md` 2.11).
-    if known == Some(Known::FloatsBitsOf) {
-        let [_, x] = args else {
-            return Ok(None);
-        };
-        return Ok(crate::float::literal_at(cx, x, depth)?
-            .map(|(_, bits)| Value::Nat(cx.region().nat(BigUint::from(bits)))));
-    }
-    machine_call(cx, id, args, depth)
 }
 
 // ---- the equations of the machine externs ----------------------------------
@@ -2937,19 +3065,20 @@ fn builtin_call<'r>(
 fn machine_call<'r>(
     cx: &Cx<'r>,
     id: GlobalId,
+    computed: Computed,
     args: &[Value<'r>],
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    match cx.known_of(id).and_then(Builtins::computed_of) {
-        Some(Computed::Operation(operation)) => operation_call(cx, id, operation, args, depth),
-        Some(Computed::Wrapping(form)) => wrapping_call(cx, id, form, args, depth),
-        Some(Computed::Checked(form)) => checked_call(cx, id, form, args, depth),
-        Some(Computed::Conversion(form)) => conversion_call(cx, id, form, args, depth),
-        Some(Computed::Named(named)) => named_call(cx, id, named, args, depth),
-        Some(Computed::Float(op)) => float_call(cx, id, op, args, depth),
-        // `nat`, `int` and `bits_of` are read above, with the functions of
-        // `Nat`.
-        Some(Computed::Nat | Computed::Int | Computed::BitsOf) | None => Ok(None),
+    match computed {
+        Computed::Operation(operation) => operation_call(cx, id, operation, args, depth),
+        Computed::Wrapping(form) => wrapping_call(cx, id, form, args, depth),
+        Computed::Checked(form) => checked_call(cx, id, form, args, depth),
+        Computed::Conversion(form) => conversion_call(cx, id, form, args, depth),
+        Computed::Named(named) => named_call(cx, id, named, args, depth),
+        Computed::Float(op) => float_call(cx, id, op, args, depth),
+        // `nat`, `int` and `bits_of` are read with the functions of `Nat`,
+        // and are no `Rule::Machine`.
+        Computed::Nat | Computed::Int | Computed::BitsOf => Ok(None),
     }
 }
 
@@ -4344,7 +4473,7 @@ pub fn force_borrowed<'a, 'r>(
         Value::Flex(meta, _) => cx.metas.lookup(*meta).is_none() && !cx.metas.has_solution(*meta),
         Value::Rigid(Head::Var(level), _) => cx.def_or_name(*level).is_none(),
         Value::Rigid(Head::Global(id), spine) => {
-            cx.known_of(*id).is_none() || !matches!(spine.first(), Some(Elim::App(_)))
+            cx.rule_of(*id).is_none() || !matches!(spine.first(), Some(Elim::App(_)))
         }
         Value::Rigid(Head::Form(form), _) => {
             !(through_lengths && matches!(&**form, FormValue::Sized(..)))
