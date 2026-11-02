@@ -2429,18 +2429,7 @@ fn code_given_by<'r, T>(
     value: impl Fn(&T) -> Result<Value<'r>, CoreError>,
     depth: u32,
 ) -> Result<Code, CoreError> {
-    // A function the checker runs is an action by its type only, and a call
-    // of it stands for the value form it gives, whatever its arguments hold:
-    // the machine of an async function at its keys is one (rule 6 of
-    // `lang.md` 1.3, 2.15).
-    if cx.signature.runs_in_checker(id) {
-        return Ok(Code::Closed);
-    }
-    if cx.signature.code_binders(id).is_none() {
-        let found = code_binders(cx, id, depth)?;
-        cx.signature.keep_code_binders(id, found);
-    }
-    let Some(flags) = cx.signature.code_binders(id) else {
+    let Some(flags) = code_flags(cx, id, depth)? else {
         return Ok(Code::Closed);
     };
     let mut worst = Code::Closed;
@@ -2450,6 +2439,43 @@ fn code_given_by<'r, T>(
         }
     }
     Ok(worst)
+}
+
+/// Whether a call of the global may be given code, whatever its arguments:
+/// [`code_given`] and [`code_given_written`] answer [`Code::Closed`] for every
+/// call of a global this says no of.
+///
+/// # Cost
+///
+/// That of [`code_given`] before it reads an argument: one read of the
+/// declared type of `id` the first time the run asks, and a lookup after.
+///
+/// # Called by
+///
+/// `crate::check::action::may_be_no_term_at`.
+pub fn may_be_given_code<'r>(cx: &Cx<'r>, id: GlobalId, depth: u32) -> Result<bool, CoreError> {
+    Ok(code_flags(cx, id, depth)?.is_some_and(|flags| flags.contains(&true)))
+}
+
+/// The binders of a global that may hold a code address, as the signature
+/// keeps them, read once; `None` for a global no call of which is given code.
+fn code_flags<'s>(
+    cx: &'s Cx<'_>,
+    id: GlobalId,
+    depth: u32,
+) -> Result<Option<&'s [bool]>, CoreError> {
+    // A function the checker runs is an action by its type only, and a call
+    // of it stands for the value form it gives, whatever its arguments hold:
+    // the machine of an async function at its keys is one (rule 6 of
+    // `lang.md` 1.3, 2.15).
+    if cx.signature.runs_in_checker(id) {
+        return Ok(None);
+    }
+    if cx.signature.code_binders(id).is_none() {
+        let found = code_binders(cx, id, depth)?;
+        cx.signature.keep_code_binders(id, found);
+    }
+    Ok(cx.signature.code_binders(id))
 }
 
 /// Which binders of a global may hold a code address, read off its declared
