@@ -350,3 +350,62 @@ the goal before it (31,566 against 7,409 new), and 700 scopes repeat the
 one before whole, 503 of them at the same depth. Reading, translating and
 closing the facts a scope shares with the one before, once, is the
 largest piece of repeated work left in the decisions.
+
+## Goals that do not hold
+
+Measured at `4b70ab38`, release, the kernel beside the elaborator. Best of
+three: `vec` 1.37 s, `channel` 5.63 s, `evented` 8.82 s; `vec` is 8.81G
+instructions. A goal that does not hold pays for a whole decision to learn
+"no". Measured, not taken: no exact "no" is much cheaper than the decision.
+
+Goals asked quietly (`Ctx::ask_once`, not remembered):
+
+| File | Refuted | Proved | Refuted, wall | Proved, wall |
+|---|--:|--:|--:|--:|
+| `vec` | 49 | 76 | 76 ms | 177 ms |
+| `channel` | 32 | 81 | 10 ms | 31 ms |
+| `evented` | 314 | 168 | 296 ms | 140 ms |
+
+- On `vec` the refuted ones are 0.34G instructions (3.9%), the proved ones
+  0.84G (9.5%). A third of the proved ones is the proof term
+  (`closing`, `decided_meta`, 0.31G), not the search; one ask of
+  `moves::sized_cells` alone takes 30 ms.
+- On `evented` 280 of the 314 refuted are an `Eq` between two addresses or
+  parts (`memory::same_or_refuted` 258, `memory::same_by_proof` 22): 1.39G
+  instructions, 0.83G of it in `equality_reading` (the closure, the
+  leaves, their model).
+- The first stage, the goal alone, is 17 ms of the 76 ms on `vec` and
+  25 ms of the 296 ms on `evented`.
+- 223 of the 314 on `evented` are asked in the scope of the refuted ask
+  before them, and take 66 ms: what is read of a scope is already shared.
+  The other 91 take 214 ms, reading their scope.
+
+**Why "no" costs a whole decision.** The answer under the whole scope
+depends on every fact: a contradiction anywhere proves the goal, and the
+steps of the contents, the steps of the constructors and the closure add
+facts made from the whole scope. A refuter that reads less can be wrong.
+The translation is weaker than the truth, so a model of the facts a goal
+reaches is no counterexample of the scope. A kept model can only stand in
+for the search, once the problem is built.
+
+**The search is the small part.** Omega is 5% of the refuted asks on
+`vec` (17.7M) and 14% on `evented` (196M): at most 0.2% and 0.35% of the
+check, whatever caches its counterexamples.
+
+- **Kept models before the search of `Models::tell_apart`: measured, a
+  loss.** Each kept model, with one unknown of the difference moved by
+  one, checked with `Problem::holds`: 5 of 42 searches skipped on `vec`,
+  25 of 123 on `evented`. The searches left cost 4.5 ms and 20 ms; trying
+  the kept models cost 56 ms on `evented`, since the problem is large and
+  the models many.
+- **Rings that fail.** 65 on `vec` for 57 ms, 102 on `channel` for 46 ms,
+  179 on `evented` for 74 ms. A ring with more than 80% of the facts fails
+  for 15 ms on each file and proves for 9 ms. Skipping such rings saves
+  about 1% on `vec` and nothing on the others, and changes proof terms.
+- **Content steps.** About 93 ms on `vec`, 68 ms on `channel`, 220 ms on
+  `evented`. Reads normalized: 228 on `vec` (65 ms), 1306 on `evented`
+  (134 ms). Read again in the same scope: 35 (9.7 ms) and 109 (8.9 ms).
+  The same read in any scope: 110 (35 ms) and 683 (65 ms), but a step's
+  conditions read the facts of its scope, so a step kept from another
+  scope is not the step that scope gives. The text of each fact the steps
+  add (`show_at`) is 46M on `vec`, 0.5%, read only by a report.
