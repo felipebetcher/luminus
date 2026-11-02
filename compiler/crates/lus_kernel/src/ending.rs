@@ -940,7 +940,7 @@ impl Cycles {
     ///
     /// # Mirrors
     ///
-    /// `lus_elab::passes::globals_of`, which splits the globals of a module
+    /// `lus_elab::passes::global_groups`, which splits the globals of a module
     /// into the strongly connected components of the relation "the body of one
     /// mentions the other" and runs the passes of recursion and ending on each,
     /// `lang.md` 2.8.

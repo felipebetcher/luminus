@@ -136,6 +136,24 @@ impl LevelGraph {
         LevelGraph::default()
     }
 
+    /// A graph with `count` levels and no constraint: what a checker that
+    /// only adds constraints, and asks none, needs of a graph it did not
+    /// make.
+    ///
+    /// # Cost
+    ///
+    /// Linear in `count`: one empty list of edges for each level.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::passes::Beside::piece`.
+    pub fn with_levels(count: u32) -> Self {
+        LevelGraph {
+            edges: Vec::new(),
+            out: vec![Vec::new(); count as usize],
+        }
+    }
+
     /// A new level, under no constraint yet.
     ///
     /// # Called by

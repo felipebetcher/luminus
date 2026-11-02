@@ -527,8 +527,9 @@ and answer with data: what they infer goes into `CheckInfo`, and what they
 refuse is a `CheckError` with its code and what it shows (`lang.md` 8).
 `lus_elab::passes::run` drives them a module at a time, in the order the
 modules resolved in; `lus check` and `lus build` run them on each closed
-piece of a module as the elaborator leaves it (`passes::part`, section
-3.5), so that the kernel can check it. Types are grouped by the mentions in
+piece of a module as the elaborator leaves it, on a thread of their own
+(`passes::hand`, `passes::Beside`, section 3.5), so that the kernel can
+check it. Types are grouped by the mentions in
 their fields, definitions by the mentions in their bodies. A group is a cycle of forward
 declarations, or one declaration, and groups run callees first: a mention
 outside the group is read from the tables as they stand.
@@ -589,7 +590,9 @@ the backend reads the kinds and what may not end. The classes are printed
 in the core that `lus dump` shows; the orders are read again by `order`
 alone, so that a function is walked once per values. The table of actions
 is kept in the signature, since evaluation reads it: a call of an action is
-no term and never unfolds. The kernel checks it too.
+no term and never unfolds. It is the one table the elaborator reads before
+the run ends, so the elaborator fills it for each group of a piece itself.
+The kernel checks it too.
 
 ### 3.5 The kernel
 
@@ -699,25 +702,39 @@ flag skips it. A refusal is LUS7001 and names the reason; it is a fault of
 the compiler, never an error of the program.
 
 It runs beside the elaborator, a few definitions behind
-(`lus_cli::pipeline`). What a top-level statement made is final when the
-elaborator leaves it, and only a forward declaration waits for its body. A
-module so far in which nothing waits is closed: nothing in it mentions what
-is not final, and no cycle reaches past it. On such a piece the passes run
-(`lus_elab::passes::part`), the terms added since the piece before are
-copied to the kernel's thread with the signature and the tables of the
-passes (`TermStore::delta_since`, `StoreCopy::apply`), and the kernel
-checks the piece there (`lus_kernel::Checking`). A piece is cut at the end
-of each module, and inside one once the store has grown by 32,768 nodes
-since the last: each costs a copy of the signature.
+(`lus_cli::pipeline`), after the passes, which run on a thread between the
+two. What a top-level statement made is final when the elaborator leaves
+it, and only a forward declaration waits for its body. A module so far in
+which nothing waits is closed: nothing in it mentions what is not final,
+and no cycle reaches past it. On such a piece the elaborator fills the
+table of actions of each group, which evaluation reads
+(`lus_elab::passes::hand`), and copies every term added since the piece
+before to the thread of the passes, which holds a whole copy of the store,
+under its ids and with its origins (`TermStore::added_since`,
+`TermStore::catch_up`). There the passes run on the piece as they would
+on the elaborator's thread, from the signature as it stood before the
+actions of the piece were filled, fill the same tables, and fill the
+actions again, which must agree (`lus_elab::passes::Beside`). The values
+of each piece are made in a region of their own, and what the passes add
+to the copy is taken back after the piece. Only the elaborator can
+place a refusal, so the thread says whether the passes refused anything;
+at the end of a run where they did, or where the copy could not follow,
+as when the run was made again from the start, every pass runs again on
+the elaborator's thread, and the errors are those of a run with no
+thread. Then the terms the kernel reads are copied on
+from that copy to the kernel's thread, with the signature and the tables
+of the passes (`TermStore::delta_since`, `StoreCopy::apply`), and the
+kernel checks the piece there (`lus_kernel::Checking`). A piece is cut at
+the end of each module, and inside one once the store has grown by 32,768
+nodes since the last: each costs a copy of the signature.
 What no global reaches and the levels are checked once, at the end. The
-copy, a `StoreCopy`, holds only what the kernel reads: the nodes, term
-lists and telescopes that the types, bodies, formers and constructors of
-the piece reach, under the ids of the store, and no origins, since a place
-is read only to report a refusal. The kernel reads it through `Terms`, so
-the store a run builds reads as it did before any copy. Most of the store is what elaboration tried and
-dropped, and a seventh of its nodes is reached. A node's list is read
-where the copy holds it, marked by the high bit of its first place; a
-copy asked for what it does not hold notes it.
+kernel's copy, a `StoreCopy`, holds only what the kernel reads: the
+nodes, term lists and telescopes that the types, bodies, formers and
+constructors of the piece reach, under the ids of the store, and no
+origins, since a place is read only to report a refusal. The kernel reads
+it through `Terms`, so the store a run builds reads as it did before any
+copy. A node's list is read where the copy holds it, marked by the high
+bit of its first place; a copy asked for what it does not hold notes it.
 The thread's answer counts only on a run with no error, when each copy was
 a prefix of the core at the end (no list cut back or node overwritten
 below it, each signature `extends` the one before), the signature and the
@@ -725,9 +742,8 @@ tables at the end are the last ones sent, the run was not made again from
 the start, and the kernel refused nothing there and asked the copy for
 nothing it does not hold. Otherwise the kernel runs
 on the whole run at the end, so the answer and the places of a refusal are
-the same either way. Run between pieces, the passes find fewer shared
-values of the globals ready than at the end, so the count of unfoldings of
-`--timings` is higher by those they compute again.
+the same either way. The count of unfoldings of `--timings` is the
+elaborator's: the passes on their thread are not in it.
 
 Four kernels check a program at once by default, each on a thread of its
 own, and `LUS_X_THREADS` sets the count (`Deal`). Beside the elaborator
