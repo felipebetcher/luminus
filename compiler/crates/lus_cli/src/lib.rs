@@ -470,14 +470,19 @@ fn kernel(
         None => {
             let ctx = run.ctx();
             let cx = ctx.cx();
-            let some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
-            lus_kernel::check_program(
+            let named = cx.signature().builtins().some_value;
+            let some_value = |name| Some(name) == named;
+            lus_kernel::check_program_dealt(
                 cx.store(),
                 cx.signature(),
                 run.check_info(),
                 &globals,
                 &some_value,
                 &mains,
+                lus_kernel::Threads {
+                    count: pipeline::kernel_count(),
+                    stack: BIG_STACK,
+                },
             )
         }
     };
