@@ -660,7 +660,8 @@ ask them; and the values that calls that are no term gave.
 For the whole run it keeps what never changes: what evaluation learned of
 each term it met (the variables it names, whether it makes a closure, and
 the value of a closed term that makes none), the declared type of each
-global and the value of its name, the class formula of each type former,
+global and the value of its name, which globals a rule of evaluation
+computes (a machine extern, a literal builtin, a primitive of layout), the class formula of each type former,
 the kind of each global's type, the height of each global, what the body
 of each loop says of it, what each decided hole names of its locals, and
 which holes had their evidence checked and their goal found a type. It has
