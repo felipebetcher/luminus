@@ -12,6 +12,7 @@
 //! that evaluation reads and quoting alone writes.
 
 use std::cell::{Cell, RefCell};
+use std::num::NonZeroU32;
 use std::rc::Rc;
 
 use crate::count;
@@ -53,10 +54,41 @@ struct Def<'r> {
 /// stack and the number it was pushed with. The stack cannot change
 /// below a place without changing what is at that place, so this pair stands
 /// for every definition that was in force.
+///
+/// A glued value keeps the stamp its value rests on beside the value, so the
+/// stamp is twelve bytes and its `Option` too: the place is kept plus one, and
+/// the number in two halves at the alignment of a `u32`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct DefStamp {
-    position: u32,
-    number: u64,
+    /// The place on the stack, plus one.
+    position: NonZeroU32,
+    /// The number, high half first, so that two stamps order as their
+    /// places and then their numbers do.
+    number: [u32; 2],
+}
+
+impl DefStamp {
+    /// The stamp of the definition at `position` of the stack, pushed with
+    /// `number`. The stack never holds `u32::MAX` definitions, so the place
+    /// plus one does not overflow.
+    fn new(position: u32, number: u64) -> DefStamp {
+        let high = u32::try_from(number >> 32).unwrap_or(u32::MAX);
+        let low = u32::try_from(number & u64::from(u32::MAX)).unwrap_or(u32::MAX);
+        DefStamp {
+            position: NonZeroU32::new(position.saturating_add(1)).unwrap_or(NonZeroU32::MAX),
+            number: [high, low],
+        }
+    }
+
+    /// The place on the stack.
+    fn position(self) -> u32 {
+        self.position.get() - 1
+    }
+
+    /// The number the definition was pushed with.
+    fn number(self) -> u64 {
+        (u64::from(self.number[0]) << 32) | u64::from(self.number[1])
+    }
 }
 
 /// The work the decisions of holes did, counted so that `--timings` reads a
@@ -1375,10 +1407,10 @@ impl<'r> Cx<'r> {
     /// Constant: it reads the innermost definition.
     pub(crate) fn def_stamp(&self) -> Option<DefStamp> {
         let last = self.defs.last()?;
-        Some(DefStamp {
-            position: count(self.defs.len()).saturating_sub(1),
-            number: last.number,
-        })
+        Some(DefStamp::new(
+            count(self.defs.len()).saturating_sub(1),
+            last.number,
+        ))
     }
 
     /// True while that very definition is still on the stack: the same number
@@ -1394,8 +1426,8 @@ impl<'r> Cx<'r> {
     pub fn def_is_live(&self, stamp: DefStamp) -> bool {
         self.ask_defs();
         self.defs
-            .get(stamp.position as usize)
-            .is_some_and(|def| def.number == stamp.number)
+            .get(stamp.position() as usize)
+            .is_some_and(|def| def.number == stamp.number())
     }
 
     /// How many glued values `force` has unfolded: the number of `Unfold`
@@ -5334,6 +5366,16 @@ pub fn apply_spine<'r>(
 mod tests {
     use super::*;
     use crate::ids::Ix;
+
+    #[test]
+    fn a_stamp_and_its_option_are_twelve_bytes_and_keep_their_parts() {
+        assert_eq!(size_of::<Option<DefStamp>>(), 12);
+        let stamp = DefStamp::new(3, (7 << 32) | 9);
+        assert_eq!((stamp.position(), stamp.number()), (3, (7 << 32) | 9));
+        // Stamps order by their place, then by their number.
+        assert!(DefStamp::new(3, 1 << 32) > DefStamp::new(3, u64::from(u32::MAX)));
+        assert!(DefStamp::new(4, 0) > DefStamp::new(3, u64::MAX));
+    }
 
     #[test]
     fn a_context_hands_its_parts_back() {
