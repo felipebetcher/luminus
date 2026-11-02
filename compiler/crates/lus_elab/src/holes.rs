@@ -7711,9 +7711,10 @@ fn mentions_one(cx: &mut Cx, depth: Lvl, term: TermId, level: Lvl) -> Result<boo
 ///
 /// # Cost
 ///
-/// A quote and a zonk of the value, an evaluation under the definitions
-/// reached and a second quote, besides what [`reach`] unfolds for the first
-/// time.
+/// A quote and a zonk of the value and a walk of what they write. Where
+/// the term names a definition, an evaluation under the definitions
+/// reached and a second quote, besides what [`reach`] unfolds for the
+/// first time.
 ///
 /// # Called by
 ///
@@ -7721,7 +7722,13 @@ fn mentions_one(cx: &mut Cx, depth: Lvl, term: TermId, level: Lvl) -> Result<boo
 fn unfolded(cx: &mut Cx, at: Lvl, read: &Unfolded, value: &Value) -> Result<TermId, CoreError> {
     let term = quote(cx, at, value, QuoteMode::Folded)?;
     let term = zonk(cx, at, term)?;
-    reach(cx, at, read, term)?;
+    let named = levels_named(cx, at, term)?;
+    // Under the definitions every other local reads as itself, so a term
+    // that names none is the one reading it again would write.
+    if !named.iter().any(|level| read.defs.contains_key(level)) {
+        return Ok(term);
+    }
+    reach(cx, read, named)?;
     let env = (read.depth.0..at.0).fold(read.unfold.borrow().clone(), |env, level| {
         env.push(Value::var(Lvl(level)))
     });
@@ -7759,26 +7766,25 @@ fn unfolding(cx: &Cx, depth: Lvl) -> Unfolded {
     }
 }
 
-/// Unfolds each definition the term, written at `at` with no solved unknown
-/// in it, names, and the definitions those name in turn, each after the
+/// Unfolds each definition of `named`, the levels a term with no solved
+/// unknown in it names, and the definitions those name in turn, each after the
 /// ones it names. A definition does not mention what it defines (`lang.md`
 /// 2.6); where the definitions still name each other in a ring, every one
 /// is unfolded as [`unfolding_env`] reads them all.
 ///
 /// # Cost
 ///
-/// One walk of the term, then for each definition reached for the first
-/// time a quote, a zonk, a walk, an evaluation and one environment of the
-/// scope. A definition reached before costs a lookup.
+/// For each definition reached for the first time a quote, a zonk, a
+/// walk, an evaluation and one environment of the scope. A definition
+/// reached before costs a lookup.
 ///
 /// # Called by
 ///
 /// [`unfolded`].
-fn reach(cx: &mut Cx, at: Lvl, read: &Unfolded, term: TermId) -> Result<(), CoreError> {
+fn reach(cx: &mut Cx, read: &Unfolded, named: BTreeSet<Lvl>) -> Result<(), CoreError> {
     if read.defs.len() == read.reached.borrow().len() {
         return Ok(());
     }
-    let named = levels_named(cx, at, term)?;
     let mut path = BTreeSet::new();
     for level in named {
         if read.defs.contains_key(&level) && !visit(cx, read, level, &mut path)? {
@@ -8090,6 +8096,12 @@ struct Moving<'a> {
 
 /// The closed goal over the kept locals and the proofs under them. The
 /// caller puts every definition of a branch away first.
+///
+/// Each term is one [`unfolded`] wrote, with every definition unfolded, or
+/// a proof held under its declared type by a binding of two such terms.
+/// Reading it with each local at its new place and writing it again would
+/// only rename its variables, and unfold the binding: it is renamed as it
+/// stands, with nothing evaluated.
 fn moved_onto(
     cx: &mut Cx,
     scope: &Scope,
@@ -8103,52 +8115,50 @@ fn moved_onto(
         goal: goal_term,
         proofs,
     } = *moving;
-    // Each term is read again with the locals kept at the places they now
-    // have; the others are never mentioned.
-    let mut places: Vec<Value> = (0..depth.0).map(|_| Value::var(Lvl(0))).collect();
+    // The place of each local kept; the others are never mentioned. The
+    // parameters of the goal past `depth` follow the kept locals.
+    let mut places: Vec<u32> = vec![0; depth.0 as usize];
     for (place, level) in kept.iter().enumerate() {
         if let Some(slot) = places.get_mut(level.0 as usize) {
-            *slot = Value::var(Lvl(u32::try_from(place).unwrap_or(u32::MAX)));
+            *slot = u32::try_from(place).unwrap_or(u32::MAX);
         }
     }
-    let places = env_of(&places);
+    let under = Lvl(u32::try_from(kept.len()).unwrap_or(u32::MAX));
+    let place_of = |level: u32| match places.get(level as usize) {
+        Some(&place) => Some(place),
+        None => level
+            .checked_sub(depth.0)
+            .and_then(|past| under.0.checked_add(past)),
+    };
+    // A term at `from` written at `to`: a variable goes to the place of
+    // its local, and one with no place under `to` cannot be written.
+    let moved = |cx: &mut Cx, term: TermId, from: Lvl, to: Lvl| {
+        let mut map = |Ix(ix): Ix| {
+            from.0
+                .checked_sub(ix.saturating_add(1))
+                .and_then(place_of)
+                .and_then(|place| to.0.checked_sub(place.saturating_add(1)))
+                .map(Ix)
+                .ok_or(CoreError::BadId)
+        };
+        lus_core::weaken::rename(cx, term, from, &mut map)
+    };
     let mut binders = Vec::with_capacity(kept.len());
     for (place, level) in kept.iter().enumerate() {
         let ty = types.get(level).copied().ok_or(CoreError::BadId)?;
         let here = Lvl(u32::try_from(place).unwrap_or(u32::MAX));
-        let moved = eval_at(cx, &places, ty, 0)?;
-        let ty = quote(cx, here, &moved, QuoteMode::Folded)?;
+        let ty = moved(cx, ty, depth, here)?;
         binders.push(binder_of(scope, level.0, ty));
     }
-    let under = Lvl(u32::try_from(kept.len()).unwrap_or(u32::MAX));
-    let moved = eval_at(cx, &places, goal_term, 0)?;
-    let goal = quote(cx, under, &moved, QuoteMode::Folded)?;
-    let places_inner = (depth.0..inner.0).fold(places.clone(), |env, at| {
-        env.push(Value::var(Lvl(under
-            .0
-            .saturating_add(at.saturating_sub(depth.0)))))
-    });
+    let goal = moved(cx, goal_term, depth, under)?;
     let under_inner = Lvl(under.0.saturating_add(inner.0.saturating_sub(depth.0)));
     let mut written = Vec::with_capacity(proofs.len());
     for &(proof, names_parameter) in proofs {
-        let (places, under) = match names_parameter {
-            true => (&places_inner, under_inner),
-            false => (&places, under),
+        let (from, to) = match names_parameter {
+            true => (inner, under_inner),
+            false => (depth, under),
         };
-        // A proof held under its declared type is moved part by part: the
-        // binding is transparent, and moving it whole would unfold it.
-        if let Some(Term::Let(id)) = cx.store().term(proof) {
-            let data = cx.store().let_data(id).ok_or(CoreError::BadId)?;
-            let ty = eval_at(cx, places, data.ty, 0)?;
-            let ty = quote(cx, under, &ty, QuoteMode::Folded)?;
-            let value = eval_at(cx, places, data.value, 0)?;
-            let value = quote(cx, under, &value, QuoteMode::Folded)?;
-            let id = cx.store_mut().add_let(LetData { ty, value, ..data });
-            written.push(cx.store_mut().add(Term::Let(id), Origin::CHECKER));
-            continue;
-        }
-        let moved = eval_at(cx, places, proof, 0)?;
-        written.push(quote(cx, under, &moved, QuoteMode::Folded)?);
+        written.push(moved(cx, proof, from, to)?);
     }
     let goal = if binders.is_empty() {
         goal
