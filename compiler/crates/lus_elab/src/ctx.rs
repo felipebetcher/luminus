@@ -371,8 +371,10 @@ pub struct Local<'r> {
     /// For a local of type `const T` (`lang.md` 2.15), a constant, which a
     /// write gives a new value in the checker: its value as written, before
     /// a literal where a type names it is the list of its full cells
-    /// (2.10). `.ref` of it is the address of that value.
-    pub constant: Option<Value<'r>>,
+    /// (2.10). `.ref` of it is the address of that value. Few locals are
+    /// constants, so the value sits in the region and the local holds a
+    /// reference to it.
+    pub constant: Option<&'r Value<'r>>,
     /// True for a variable of the program: a binder held at `1` or `*` and
     /// no key (`lang.md` 2.15). Evaluation is told of each, since a function
     /// value stuck on one is not closed (rule 6 of `lang.md` 1.3).
@@ -2051,6 +2053,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// the scope.
     pub fn mark_constant(&mut self, written: Value<'r>) {
         self.scope_edits += 1;
+        let written = self.cx.region().alloc(written);
         if let Some(local) = self.last_local_mut() {
             local.constant = Some(written);
         }
@@ -5309,7 +5312,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             .iter()
             .rev()
             .find(|local| local.level == level && local.kind.binds())
-            .and_then(|local| local.constant)
+            .and_then(|local| local.constant.copied())
     }
 
     /// Puts off a literal whose integer type is not fixed yet.
