@@ -4482,11 +4482,16 @@ fn force_loop(
                     return Ok(Value::Unfold(head, spine, work));
                 }
                 // A value that was unfolded once keeps its answer, so only the
-                // first time is work and only that is counted.
-                if work.peek(cx).is_none() {
-                    cx.count_force();
-                }
-                current = work.get(cx, step)?;
+                // first time is work and only that is counted. The cell is
+                // read once: a second look would copy the answer only to drop
+                // it.
+                current = match work.peek(cx) {
+                    Some(value) => value,
+                    None => {
+                        cx.count_force();
+                        work.get(cx, step)?
+                    }
+                };
             }
             Value::Flex(meta, spine) => match solved(cx, meta, &spine, step)? {
                 Some(value) => current = value,
