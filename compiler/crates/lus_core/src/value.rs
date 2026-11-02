@@ -1271,7 +1271,7 @@ impl<'r> Lazy<'r> {
         let rests_on = if cx.def_reads() == before {
             None
         } else {
-            match cx.innermost_def() {
+            match cx.innermost_def_of_work() {
                 Some(stamp) => Some(stamp),
                 // A read means a definition was in force, so this cannot
                 // happen. Keeping nothing is the safe answer if it ever does.
