@@ -1182,6 +1182,19 @@ pub struct Ctx<'s> {
     /// each: they are elaborated with a fuel the checker makes
     /// (`lang.md` 2.14).
     fuelled: BTreeMap<SourceExpr, ()>,
+    /// The `loop`s of the attempt given a fuel before the structural check
+    /// asked for one, because none of their states can be taken apart
+    /// (`crate::loops::needs_a_fuel`). The end of the attempt asks the check
+    /// whether each was owed one.
+    guessed: BTreeSet<SourceExpr>,
+    /// The `loop`s of the definition the check took another parameter of:
+    /// they are given no fuel before the check asks.
+    not_guessed: BTreeSet<SourceExpr>,
+    /// Whether a `loop` is given a fuel before the check asks.
+    guesses: bool,
+    /// Whether the statement being elaborated is an attempt whose end asks
+    /// the check about each guess: only there is one made.
+    confirmed: bool,
     /// The arguments given to a binder of type `c Type` in the definition
     /// being elaborated, checked by class once its holes are decided
     /// (`lang.md` 1.3).
@@ -1419,6 +1432,10 @@ impl<'s> Ctx<'s> {
             defaults: Vec::new(),
             searches: Vec::new(),
             fuelled: BTreeMap::new(),
+            guessed: BTreeSet::new(),
+            not_guessed: BTreeSet::new(),
+            guesses: true,
+            confirmed: false,
             class_checks: Vec::new(),
             const_sites: Vec::new(),
             key_sites: Vec::new(),
@@ -5406,6 +5423,49 @@ impl<'s> Ctx<'s> {
     /// One lookup in a map: logarithmic in the sites.
     pub fn is_fuelled(&self, expr: ExprId) -> bool {
         self.fuelled.contains_key(&self.written(expr))
+    }
+
+    /// Says which `loop`s of the definition are given no fuel before the
+    /// structural check asks for one, and forgets the ones given one so far.
+    /// With none, the statement is no attempt whose end asks the check about
+    /// a guess, and no `loop` is given one.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the sites.
+    pub fn set_not_guessed(&mut self, sites: Option<&[SourceExpr]>) {
+        self.confirmed = sites.is_some();
+        self.not_guessed = sites.unwrap_or_default().iter().copied().collect();
+        self.guessed.clear();
+    }
+
+    /// Whether the `loop` this expression writes may be given a fuel before
+    /// the check asks for one.
+    ///
+    /// # Cost
+    ///
+    /// One lookup in a set.
+    pub fn may_guess(&self, expr: ExprId) -> bool {
+        self.guesses && self.confirmed && !self.not_guessed.contains(&self.written(expr))
+    }
+
+    /// Notes that the `loop` this expression writes was given a fuel before
+    /// the check asked for one.
+    pub fn guess(&mut self, expr: ExprId) {
+        let site = self.written(expr);
+        self.guessed.insert(site);
+    }
+
+    /// The `loop`s given a fuel before the check asked, in the order of
+    /// their sites.
+    pub fn guessed(&self) -> Vec<SourceExpr> {
+        self.guessed.iter().copied().collect()
+    }
+
+    /// Whether any `loop` is given a fuel before the check asks for one. A
+    /// run that does not elaborates each such `loop` first with no fuel.
+    pub fn set_guesses(&mut self, guesses: bool) {
+        self.guesses = guesses;
     }
 
     /// The expression an origin was made for, when it was made for one. It is

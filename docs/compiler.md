@@ -459,8 +459,17 @@ or `lus_decide::closed`, gets it from the tree (`meta::closed_type`).
 structural check (`lus_core::check::recursion`) runs on what that made. Each
 recursion it refuses is given a fuel, the context goes back to a checkpoint
 taken before the statement, and the statement is elaborated again, until the
-check refuses nothing new. The fuel of a measure `m` is `Acc(Nat, Lt, m)`,
-started at `wf_nat(m)`. `measure_search` tries a fixed list of candidates
+check refuses nothing new. A `loop` that calls itself and has no state a
+pattern could take apart (each is of a type that is no `type`, or of one of
+class `0` other than `Acc`) is given its fuel in the first attempt
+(`loops::needs_a_fuel`): the check has no parameter to take but the fuel.
+That is a guess. At the end of the attempt the check says which parameter it
+took for each `Fix` (`recursion::unproved_and_chosen`); a guess holds where
+it took the fuel, the last binder. An attempt that failed, or where it took
+another parameter, is undone and made again with no guess on that `loop`, so
+the core is the one the attempts that wait for the check make. On `channel`
+and `evented` every guess holds. The fuel of a measure `m` is
+`Acc(Nat, Lt, m)`, started at `wf_nat(m)`. `measure_search` tries a fixed list of candidates
 and takes the first that goes down at every self call. No candidate is
 LUS5005.
 
