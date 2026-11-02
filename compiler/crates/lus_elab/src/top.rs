@@ -1871,10 +1871,7 @@ pub fn note_known<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, found: Found) -> bool
     if !of_its_kind {
         return false;
     }
-    ctx.cx_mut()
-        .signature_mut()
-        .builtins_mut()
-        .set(known, found);
+    ctx.cx_mut().signature_mut().set_builtin(known, found);
     let Found::Global(id) = found else {
         return true;
     };

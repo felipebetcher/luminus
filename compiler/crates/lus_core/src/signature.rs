@@ -1,7 +1,7 @@
 //! What the core knows about top-level things. The elaborator
 //! fills it as it goes; evaluation only reads it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::OnceLock;
 
 use crate::class::ClassFormula;
@@ -518,6 +518,14 @@ pub struct Signature {
     /// counts as one, by the sort of a variable or of a field, adds nothing
     /// (rule 2 of `lang.md` 1.3).
     known_formulas: Vec<OnceLock<ClassFormula>>,
+    /// How many times the class formulas were forgotten. A class computed
+    /// from the formers, the constructors, the types and bodies of globals
+    /// and the builtins stands while it stays the same.
+    class_epoch: u64,
+    /// For each of the last [`CHANGES_KEPT`] times, oldest first, the count
+    /// it brought `class_epoch` to and the lowest global and former that it
+    /// or any later one changed.
+    class_changes: VecDeque<(u64, ClassFloor)>,
     /// The top-level definitions written `0 T`: ghost constants, erased
     /// whatever the class of `T`, with no place in code (`lang.md` 1.2).
     ghosts: BTreeSet<GlobalId>,
@@ -568,6 +576,51 @@ pub struct Signature {
     /// of the signature, so it is kept until a body is replaced or put
     /// back.
     heights: Vec<OnceLock<u32>>,
+}
+
+/// How many of the last changes [`Signature::class_stands`] looks back
+/// over. A class read before them is read again.
+const CHANGES_KEPT: usize = 128;
+
+/// The lowest global and the lowest type former a change of the signature
+/// touched: what was read before either existed reads nothing it changed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct ClassFloor {
+    globals: u32,
+    type_cons: u32,
+}
+
+impl ClassFloor {
+    /// A change that may touch anything: the builtins, or a rewind.
+    const ALL: ClassFloor = ClassFloor {
+        globals: 0,
+        type_cons: 0,
+    };
+
+    /// A change to the global `id` alone.
+    fn global(id: GlobalId) -> ClassFloor {
+        ClassFloor {
+            globals: id.index(),
+            type_cons: u32::MAX,
+        }
+    }
+
+    /// A change to the type former `id` alone, or to one of its
+    /// constructors.
+    fn type_con(id: TypeConId) -> ClassFloor {
+        ClassFloor {
+            globals: u32::MAX,
+            type_cons: id.index(),
+        }
+    }
+
+    /// The lower of the two, part by part.
+    fn lowest(self, other: ClassFloor) -> ClassFloor {
+        ClassFloor {
+            globals: self.globals.min(other.globals),
+            type_cons: self.type_cons.min(other.type_cons),
+        }
+    }
 }
 
 impl Signature {
@@ -729,7 +782,7 @@ impl Signature {
         if decl.kind == GlobalKind::Def {
             self.forget_binder_classes();
         } else {
-            self.forget_class_formulas();
+            self.forget_class_formulas(ClassFloor::global(id));
         }
         Ok(())
     }
@@ -753,7 +806,7 @@ impl Signature {
             .get_mut(id.index() as usize)
             .ok_or(CoreError::BadId)?;
         decl.body = Some(body);
-        self.forget_class_formulas();
+        self.forget_class_formulas(ClassFloor::global(id));
         self.forget_heights();
         Ok(())
     }
@@ -782,7 +835,7 @@ impl Signature {
             self.undo.push(Undo::Global(id, *decl));
         }
         decl.kind = GlobalKind::Extern;
-        self.forget_class_formulas();
+        self.forget_class_formulas(ClassFloor::global(id));
         Ok(())
     }
 
@@ -810,7 +863,7 @@ impl Signature {
         }
         decl.ty = ty;
         // A declared former has the class of the sort that ends its type.
-        self.forget_class_formulas();
+        self.forget_class_formulas(ClassFloor::global(id));
         Ok(())
     }
 
@@ -1189,7 +1242,7 @@ impl Signature {
         decl.ctors.clear();
         let id = TypeConId::new(count(self.type_cons.len()));
         self.type_cons.push(decl);
-        self.forget_class_formulas();
+        self.forget_class_formulas(ClassFloor::type_con(id));
         id
     }
 
@@ -1232,7 +1285,7 @@ impl Signature {
         }
         decl.params = params;
         decl.indices = indices;
-        self.forget_class_formulas();
+        self.forget_class_formulas(ClassFloor::type_con(id));
         Ok(())
     }
 
@@ -1292,7 +1345,7 @@ impl Signature {
         let id = CtorId::new(count(self.ctors.len()));
         owner.ctors.push(id);
         self.ctors.push(decl);
-        self.forget_class_formulas();
+        self.forget_class_formulas(ClassFloor::type_con(decl.type_con));
         Ok(id)
     }
 
@@ -1329,7 +1382,8 @@ impl Signature {
         }
         decl.fields = fields;
         decl.result_indices = result_indices;
-        self.forget_class_formulas();
+        let owner = decl.type_con;
+        self.forget_class_formulas(ClassFloor::type_con(owner));
         Ok(())
     }
 
@@ -1356,6 +1410,50 @@ impl Signature {
     }
 
     // ---- class formulas ----------------------------------------------------
+
+    /// How many times the class formulas were forgotten: what a class reads
+    /// of the signature is as it was while this stays the same.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    ///
+    /// # Called by
+    ///
+    /// `crate::class::summarize`.
+    pub fn class_epoch(&self) -> u64 {
+        self.class_epoch
+    }
+
+    /// Whether a class read when [`Signature::class_epoch`] was `epoch`,
+    /// with `globals` globals and `type_cons` type formers declared, still
+    /// reads the same: every change since touched only globals and formers
+    /// declared after it. A global or a former that did not exist then was
+    /// not read. A read older than the last [`CHANGES_KEPT`] changes does
+    /// not stand.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one look at the floor of the first change after `epoch`.
+    ///
+    /// # Called by
+    ///
+    /// `crate::class::Summaries::get`.
+    pub fn class_stands(&self, epoch: u64, globals: u32, type_cons: u32) -> bool {
+        if epoch == self.class_epoch {
+            return true;
+        }
+        let Some((first, _)) = self.class_changes.front() else {
+            return false;
+        };
+        let after = epoch
+            .checked_add(1)
+            .and_then(|next| next.checked_sub(*first))
+            .and_then(|at| usize::try_from(at).ok());
+        after
+            .and_then(|at| self.class_changes.get(at))
+            .is_some_and(|(_, floor)| floor.globals >= globals && floor.type_cons >= type_cons)
+    }
 
     /// The class formula of a type former, when one was computed since the
     /// last change to the formers.
@@ -1400,8 +1498,24 @@ impl Signature {
         }
     }
 
-    /// Empties every cached class formula, one cell for each type former.
-    fn forget_class_formulas(&mut self) {
+    /// Empties every cached class formula, one cell for each type former,
+    /// and counts a change that touched nothing below `floor`.
+    fn forget_class_formulas(&mut self, floor: ClassFloor) {
+        self.class_epoch = self.class_epoch.saturating_add(1);
+        // Each entry holds the lowest floor of its change and of every later
+        // one, so an entry this floor does not lower has every older entry
+        // at or below it too.
+        for (_, held) in self.class_changes.iter_mut().rev() {
+            let both = held.lowest(floor);
+            if both == *held {
+                break;
+            }
+            *held = both;
+        }
+        if self.class_changes.len() >= CHANGES_KEPT {
+            self.class_changes.pop_front();
+        }
+        self.class_changes.push_back((self.class_epoch, floor));
         self.formulas.clear();
         self.formulas
             .resize_with(self.type_cons.len(), OnceLock::new);
@@ -1493,6 +1607,33 @@ impl Signature {
         Ok(())
     }
 
+    /// Says what the library declared for a name of the table, as
+    /// [`Builtins::set`] does. It empties every class formula, as
+    /// [`Signature::builtins_mut`] does, but a class read before what the name
+    /// stands for was declared stands: it read nothing the name changes, since
+    /// a rule the checker has for the name is about what it stands for.
+    ///
+    /// # Cost
+    ///
+    /// One write, then [`Signature::forget_class_formulas`]: linear in the
+    /// number of globals and type formers.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::note_known`.
+    pub fn set_builtin(&mut self, known: Known, found: Found) {
+        let floor = match found {
+            Found::Global(id) => ClassFloor::global(id),
+            Found::Type(id) => ClassFloor::type_con(id),
+            Found::Ctor(id) => match self.ctor(id) {
+                Some(decl) => ClassFloor::type_con(decl.type_con),
+                None => ClassFloor::ALL,
+            },
+        };
+        self.builtins.set(known, found);
+        self.forget_class_formulas(floor);
+    }
+
     /// The names the checker treats specially, to set them as the prelude and
     /// `machine.lus` are read. It empties every class formula: `Str`
     /// decides a class.
@@ -1506,7 +1647,7 @@ impl Signature {
     ///
     /// `lus_elab::top::note_known`, `lus_elab::top::declare_first_root`.
     pub fn builtins_mut(&mut self) -> &mut Builtins {
-        self.forget_class_formulas();
+        self.forget_class_formulas(ClassFloor::ALL);
         &mut self.builtins
     }
 
@@ -1630,7 +1771,7 @@ impl Signature {
         self.type_cons.truncate(mark.type_cons);
         self.ctors.truncate(mark.ctors);
         self.builtins = mark.builtins;
-        self.forget_class_formulas();
+        self.forget_class_formulas(ClassFloor::ALL);
         // A global that stays has a body that names only globals that stay,
         // so its height holds unless a body was put back.
         match bodies_changed {
