@@ -330,6 +330,8 @@ impl CheckError {
     }
 }
 
+lus_image::image_enum!(Kind { 0 = Runs, 1 = Tracked, 2 = Erased });
+
 #[cfg(test)]
 mod tests {
     use super::*;
