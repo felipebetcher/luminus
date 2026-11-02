@@ -412,6 +412,10 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// Whether each global is an action, by its index: the signature's
     /// table, which never changes, read at every call evaluation meets.
     actions: Vec<bool>,
+    /// The globals a rule of evaluation computes, with what it reads of
+    /// each, by the signature's table of the names of the library: read at
+    /// every call evaluation unfolds.
+    pub(crate) specials: fx::FxMap<GlobalId, eval::Special>,
     /// How many terms of the checker's evidence are being typed around the
     /// term at hand: the proof of the length of a list given for an array,
     /// and the hypotheses a decided hole holds. A decided hole mentions what
@@ -555,8 +559,9 @@ impl<'a, S: Terms> Kernel<'a, S> {
     ///
     /// Builds the table of actions with one
     /// [`lus_core::signature::Signature::is_action`] for each global of the
-    /// signature: linear in the number of globals. Everything else starts
-    /// empty.
+    /// signature, linear in the number of globals, and the table of the
+    /// globals a rule of evaluation computes ([`eval::specials`]), a few
+    /// thousand comparisons. Everything else starts empty.
     ///
     /// # Called by
     ///
@@ -576,6 +581,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
             actions: (0..signature.global_count())
                 .map(|at| signature.is_action(GlobalId::new(at)))
                 .collect(),
+            specials: eval::specials(signature.builtins()),
             some_value: &no_name,
             mains: &[],
             levels: kept.levels,
@@ -778,8 +784,9 @@ impl Checking {
     /// # Cost
     ///
     /// Builds a kernel with [`Kernel::resume`], whose table of actions costs
-    /// one lookup for every global of the signature: a program given in `m`
-    /// modules pays that `m` times. Then one [`check_types`] for each global,
+    /// one lookup for every global of the signature, and whose table of the
+    /// globals a rule of evaluation computes costs a few thousand
+    /// comparisons: a program given in `m` modules pays both `m` times. Then one [`check_types`] for each global,
     /// one [`cycles_of`] over the globals of the module, which is repeated,
     /// with one global left out, for each global it refuses, and one
     /// [`check_rest`] for each global. Before each of these it scans the
