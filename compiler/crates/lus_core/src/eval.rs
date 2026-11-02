@@ -1093,7 +1093,9 @@ impl<'r> Cx<'r> {
     /// # Cost
     ///
     /// Constant: one hash of the identity of the value, which reads no part
-    /// of it, and one look by level.
+    /// of it, and one look by level. Where no name is in force it reads
+    /// neither: quoting asks this at every node, and most quotes stand
+    /// where nothing is named.
     ///
     /// # Invariants
     ///
@@ -1106,7 +1108,7 @@ impl<'r> Cx<'r> {
     /// `lus_elab::unify::rename::rename`, `lus_elab::unify::spine_variable`,
     /// `lus_elab::indices::name_the_indices`.
     pub fn named(&self, value: &Value<'r>) -> Option<Lvl> {
-        if self.names_off.get() > 0 {
+        if self.names_off.get() > 0 || self.names.by_identity.is_empty() {
             return None;
         }
         let identity = value.identity()?;
