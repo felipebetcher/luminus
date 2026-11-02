@@ -208,6 +208,9 @@ pub struct MetaStore<'r> {
     /// read stays true while none of them is solved and nothing is taken
     /// back.
     reads: RefCell<Option<Vec<MetaId>>>,
+    /// The readings open around the one in `reads`, the innermost last.
+    /// What the inner one finds is found by each of them too.
+    outer_reads: RefCell<Vec<Option<Vec<MetaId>>>>,
     /// The environments of fresh variables made so far, by their depth:
     /// each holds the variable of every level below it, and shares all but
     /// its last block with the one before it.
@@ -684,7 +687,9 @@ impl<'r> MetaStore<'r> {
 
     /// True when the meta has a solution, whether its value is here or only
     /// its term, for a meta of a definition left behind. It does not count
-    /// as a look at the solution.
+    /// as a look at the solution, nor as a miss of a reading: a reading kept
+    /// with the metas it found unsolved asks it to tell whether it still
+    /// holds (`lus_elab::tokens::scope`).
     pub fn has_solution(&self, meta: MetaId) -> bool {
         self.metas
             .get(meta.index() as usize)
@@ -692,13 +697,21 @@ impl<'r> MetaStore<'r> {
     }
 
     /// Opens a reading: from here on each meta asked for and found with no
-    /// solution is written down, until [`MetaStore::end_reading`].
+    /// solution is written down, until [`MetaStore::end_reading`]. A reading
+    /// opened inside another hands what it found to the outer one when it
+    /// ends, since the outer one read it too.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it sets the open reading aside.
     ///
     /// # Called by
     ///
-    /// `lus_elab::unify::Read::begin`.
+    /// `lus_elab::unify::Read::begin`, `lus_elab::unify::Unifier::holes_in_goal`,
+    /// `lus_elab::tokens::scope::under`.
     pub fn begin_reading(&self) {
-        *self.reads.borrow_mut() = Some(Vec::new());
+        let outer = self.reads.replace(Some(Vec::new()));
+        self.outer_reads.borrow_mut().push(outer);
     }
 
     /// True while a reading is open.
@@ -707,18 +720,24 @@ impl<'r> MetaStore<'r> {
     }
 
     /// Closes the reading and gives the metas it found with no solution,
-    /// each once, oldest first.
+    /// each once, oldest first. The reading it was opened inside is open
+    /// again, with these metas added.
     ///
     /// # Cost
     ///
     /// Sorts the metas found with no solution and drops the repeats: linear in
-    /// the lookups that missed, times their logarithm.
+    /// the lookups that missed, times their logarithm, and one copy of them
+    /// into the outer reading when there is one.
     ///
     /// # Called by
     ///
     /// `lus_elab::unify::Read::end`.
     pub fn end_reading(&self) -> Vec<MetaId> {
-        let mut found = self.reads.borrow_mut().take().unwrap_or_default();
+        let outer = self.outer_reads.borrow_mut().pop().flatten();
+        let mut found = self.reads.replace(outer).unwrap_or_default();
+        if let Some(around) = self.reads.borrow_mut().as_mut() {
+            around.extend_from_slice(&found);
+        }
         found.sort();
         found.dedup();
         found
@@ -1064,6 +1083,7 @@ impl<'r> MetaStore<'r> {
             removals: self.removals,
             misses: self.misses,
             reads: RefCell::new(None),
+            outer_reads: RefCell::new(Vec::new()),
             fresh: RefCell::new(Vec::new()),
         }
     }
@@ -1382,5 +1402,39 @@ mod tests {
         // A closed reading gives nothing more.
         assert!(!store.is_solved(other));
         assert_eq!(store.end_reading(), Vec::new());
+    }
+
+    #[test]
+    fn a_reading_inside_another_gives_what_it_found_to_both() {
+        let mut store = MetaStore::new();
+        let first = store.fresh(a_type(), MetaMode::Erased, Origin::CHECKER);
+        let inner = store.fresh(a_type(), MetaMode::Erased, Origin::CHECKER);
+        let last = store.fresh(a_type(), MetaMode::Erased, Origin::CHECKER);
+        store.begin_reading();
+        assert!(store.lookup(first).is_none());
+        store.begin_reading();
+        assert!(store.lookup(inner).is_none());
+        assert_eq!(store.end_reading(), vec![inner]);
+        // The outer reading is open again, and holds what the inner found.
+        assert!(store.reading());
+        assert!(store.lookup(last).is_none());
+        assert_eq!(store.end_reading(), vec![first, inner, last]);
+        assert!(!store.reading());
+    }
+
+    #[test]
+    fn a_look_at_a_solution_outside_the_reading_is_no_miss() {
+        let mut store = MetaStore::new();
+        let open = store.fresh(a_type(), MetaMode::Erased, Origin::CHECKER);
+        let misses = store.misses();
+        store.begin_reading();
+        assert!(!store.has_solution(open));
+        assert_eq!(store.end_reading(), Vec::new());
+        assert_eq!(store.misses(), misses);
+        assert_eq!(
+            store.solve(open, Value::var(Lvl(0)), TermId::new(0)),
+            Ok(())
+        );
+        assert!(store.has_solution(open));
     }
 }

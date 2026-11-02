@@ -256,8 +256,11 @@ hold a token not used, by the former of each token, the places a fact of a
 former may stand in, and the uses by local. A local is read into it the
 first time a read meets it, and what was read is kept with the local. A
 place whose tokens are all used leaves it, a truncation cuts it, and an edit
-in place reads the local again. A local whose read stood on an unknown or a
-definition is read at every request. Where the scope goes back (a rewind,
+in place reads the local again. A read notes the definitions it asked for,
+by variable, and the unknowns it found unsolved, and stands on those and on
+the nodes of the store it could see: a branch that defines another
+variable, a solution of another unknown and an overwrite of a node made
+after it leave it as it was. Where the scope goes back (a rewind,
 a scope entered again, a new definition) or a use is taken back, the index
 is made again at the next read. A read for an error still goes over every
 local.
