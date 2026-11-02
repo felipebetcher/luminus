@@ -382,7 +382,7 @@ impl Copy {
         let globals: Vec<GlobalId> = (declared.globals.0..declared.globals.1)
             .map(GlobalId::new)
             .collect();
-        let some_value = self.signature.builtins().some_value;
+        let some_value = self.signature.some_value();
         let some_value = |name: Name| Some(name) == some_value;
         self.checking.module(
             &self.store,
@@ -408,7 +408,7 @@ impl Copy {
         if !agrees {
             return None;
         }
-        let some_value = self.signature.builtins().some_value;
+        let some_value = self.signature.some_value();
         let some_value = |name: Name| Some(name) == some_value;
         let answer = self.checking.finish(
             &self.store,
