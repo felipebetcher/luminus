@@ -1037,25 +1037,35 @@ fn check_unreached<S: Terms>(kernel: &mut Kernel<'_, S>, globals: &[GlobalId]) -
     if unbound.is_empty() {
         return Vec::new();
     }
+    // Each former is named by the first of `globals` that mentions it; one
+    // that only a global left out of them mentions is checked with that
+    // global, so not here; one that no global mentions is named by the
+    // first. What a global mentions is read only while some former has no
+    // answer yet.
+    let mut answers: BTreeMap<TypeConId, Option<GlobalId>> = BTreeMap::new();
+    let mut open: BTreeSet<TypeConId> = unbound.iter().copied().collect();
     let given: BTreeSet<GlobalId> = globals.iter().copied().collect();
-    let mentioned: Vec<(GlobalId, BTreeSet<TypeConId>)> = all
-        .iter()
-        .map(|id| (*id, mentions(kernel.store, signature, *id).formers))
-        .collect();
+    let others = all.iter().filter(|id| !given.contains(id));
+    let read = globals.iter().map(|id| (id, true));
+    for (id, named) in read.chain(others.map(|id| (id, false))) {
+        if open.is_empty() {
+            break;
+        }
+        let formers = mentions(kernel.store, signature, *id).formers;
+        open.retain(|type_con| {
+            let mentioned = formers.contains(type_con);
+            if mentioned {
+                answers.insert(*type_con, named.then_some(*id));
+            }
+            !mentioned
+        });
+    }
     let mut refusals = Vec::new();
     for type_con in unbound {
-        let by_given = globals.iter().find(|id| {
-            mentioned
-                .iter()
-                .any(|(other, formers)| other == *id && formers.contains(&type_con))
-        });
-        let by_other = mentioned
-            .iter()
-            .any(|(id, formers)| !given.contains(id) && formers.contains(&type_con));
-        let named = match (by_given, by_other) {
-            (Some(id), _) => *id,
-            (None, true) => continue,
-            (None, false) => first,
+        let named = match answers.get(&type_con) {
+            Some(Some(id)) => *id,
+            Some(None) => continue,
+            None => first,
         };
         if let Err(refusal) = check_former(kernel, named, type_con) {
             refusals.push(refusal);
