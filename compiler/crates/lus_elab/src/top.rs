@@ -396,6 +396,8 @@ fn elaborate_all<'s>(
         let mut run = elaborate_once(session, given, actions.clone(), &prepare, left);
         if run.late_actions.is_subset(&actions) {
             crate::read_log::write(&mut run);
+            crate::cache::finish_run(&mut run.ctx);
+            crate::cache::report(&run);
             return run;
         }
         actions.extend(run.late_actions.iter().copied());
@@ -483,7 +485,18 @@ fn module_items<'s>(
         };
         in_own_region(run, |run| {
             let mut begun = crate::read_log::begin(run, item, stmt);
+            let first_global = run.ctx.cx().signature().global_count();
+            let own = run.ctx.global_of_item(item);
+            let diagnostics = run.diagnostics.len();
+            crate::cache::begin_statement(&mut run.ctx, item, stmt);
             item_statement(run, item, stmt);
+            let clean = run.diagnostics.len() == diagnostics
+                && !run.failed.contains(&item)
+                && !run.fuels.0.contains_key(&item);
+            crate::cache::end_statement(&mut run.ctx, clean);
+            if crate::cache::self_test_on() {
+                crate::cache::self_test(run, first_global, own);
+            }
             crate::read_log::elaborated(&mut begun);
             let so_far = Declared {
                 module,
@@ -709,7 +722,10 @@ fn note_late_action<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef) {
     let mentioned = between.into_iter().any(|other| {
         signature
             .global(other)
-            .and_then(|decl| decl.body)
+            .and_then(|decl| {
+                lus_core::read_set::body(other);
+                decl.body
+            })
             .is_some_and(|body| mentions_global(&run.ctx, body, global))
     });
     if mentioned {
@@ -1358,6 +1374,31 @@ fn define<'r>(
         ctx.set_definition_global(global);
         expected = Some(crate::expr::global_type(ctx, global)?);
     }
+    // A body an earlier run made, where nothing it read has changed, is
+    // taken in place of elaborating the value again.
+    let declared_global = ctx.global_of_item(item);
+    if let Some(loaded) = crate::cache::before_body(ctx, closed, item, declared_global) {
+        let global = match declared_global {
+            Some(global) => global,
+            None => {
+                let ty = loaded
+                    .ty
+                    .ok_or(ElabError::Core(lus_core::error::CoreError::Malformed))?;
+                let expected = ctx.cx().signature().global_count();
+                let global = ctx.declare_item(item, name, ty, GlobalKind::Def);
+                ctx.set_definition_global(global);
+                // The piece named the global by the id it was to have.
+                if global.index() != expected {
+                    return Err(ElabError::Core(lus_core::error::CoreError::BadId));
+                }
+                global
+            }
+        };
+        ctx.cx_mut()
+            .signature_mut()
+            .set_global_body(global, loaded.body)?;
+        return finish_definition(ctx, global, declared, value);
+    }
     // A call that is the whole value may be the call of `memory.static`,
     // which stands here and nowhere else (`lang.md` 2.2).
     let site = matches!(ctx.expr(value), Expr::Call { .. }).then_some(value);
@@ -1406,12 +1447,14 @@ fn define<'r>(
         let loc = ctx.expr_loc(value);
         crate::constant::top_level_value(ctx, closed, term, loc)?;
     }
+    let mut inferred = None;
     let global = match ctx.global_of_item(item) {
         Some(global) => global,
         None => {
             // A definition with no declared type takes the type of its value.
             let ty = ctx.quote(&ty)?;
             let ty = zonked(ctx, ty)?;
+            inferred = Some(ty);
             let global = ctx.declare_item(item, name, ty, GlobalKind::Def);
             ctx.set_definition_global(global);
             global
@@ -1426,7 +1469,20 @@ fn define<'r>(
         .is_some_and(|decl| decl.body.is_some());
     if !has_body {
         ctx.cx_mut().signature_mut().set_global_body(global, term)?;
+        crate::cache::after_body(ctx, closed, global, term, inferred);
     }
+    finish_definition(ctx, global, declared, value)
+}
+
+/// The steps of a definition after its body: the type written out, the
+/// class of a top-level name, the marks of a function the checker runs, and
+/// the table of the library.
+fn finish_definition<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    global: GlobalId,
+    declared: Option<ExprId>,
+    value: ExprId,
+) -> Elab<'r, ()> {
     zonk_global_ty(ctx, global)?;
     // Every mention of a top-level name is its value, so a value of class
     // `1` there would be a resource from nothing (`lang.md` 2.2).

@@ -280,6 +280,7 @@ version = "0.0.0"
 dependencies = [
  "hashbrown",
  "lus_core",
+ "lus_image",
  "lus_testkit",
  "num-bigint",
 ]
@@ -309,9 +310,17 @@ dependencies = [
  "lus_core",
  "lus_decide",
  "lus_diag",
+ "lus_image",
  "lus_kernel",
  "lus_syntax",
  "lus_testkit",
+]
+
+[[package]]
+name = "lus_image"
+version = "0.0.0"
+dependencies = [
+ "num-bigint",
 ]
 
 [[package]]

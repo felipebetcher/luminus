@@ -37,6 +37,7 @@ pub(crate) struct Begun {
     start: Instant,
     elaborated: u128,
     diagnostics: usize,
+    reads: Vec<Read>,
 }
 
 /// What one statement read, with what it made.
@@ -105,15 +106,19 @@ pub(crate) fn begin(run: &Elaboration<'_, '_>, item: ItemRef, stmt: StmtId) -> O
         start: Instant::now(),
         elaborated: 0,
         diagnostics: run.diagnostics().len(),
+        reads: Vec::new(),
     };
     read_set::start();
     Some(begun)
 }
 
-/// Notes that the statement is elaborated, and the passes begin.
+/// Notes that the statement is elaborated, and the passes begin. What the
+/// passes read is not noted: they run again over what a later run takes
+/// from an entry.
 pub(crate) fn elaborated(begun: &mut Option<Begun>) {
     if let Some(begun) = begun {
         begun.elaborated = begun.start.elapsed().as_nanos();
+        begun.reads = read_set::finish();
     }
 }
 
@@ -123,7 +128,7 @@ pub(crate) fn end(run: &Elaboration<'_, '_>, begun: Option<Begun>) {
         return;
     };
     let left = begun.start.elapsed().as_nanos() - begun.elaborated;
-    let reads = read_set::finish();
+    let reads = begun.reads;
     let said: Vec<(String, String)> = run
         .diagnostics()
         .get(begun.diagnostics..)
@@ -345,16 +350,11 @@ fn write_record(run: &Elaboration<'_, '_>, names: &Names, record: &Record, out: 
             Read::Decl(id) if !own(*id) => {
                 format!("[\"decl\",{}]", quoted(of(&names.globals, id.index())))
             }
-            Read::DeclAt(id, file, line) if !own(*id) => format!(
-                "[\"decl\",{},{}]",
-                quoted(of(&names.globals, id.index())),
-                quoted(&format!("{file}:{line}"))
-            ),
             Read::Body(id) if !own(*id) => {
                 format!("[\"body\",{}]", quoted(of(&names.globals, id.index())))
             }
-            Read::HasBody(id, has) if !own(*id) => {
-                format!("[\"has\",{},{has}]", quoted(of(&names.globals, id.index())))
+            Read::HasBody(id) if !own(*id) => {
+                format!("[\"has\",{},true]", quoted(of(&names.globals, id.index())))
             }
             Read::TypeCon(id) if id.index() < record.type_cons => {
                 format!("[\"type\",{}]", quoted(of(&names.type_cons, id.index())))
@@ -372,6 +372,7 @@ fn write_record(run: &Elaboration<'_, '_>, names: &Names, record: &Record, out: 
                 module,
                 name,
                 answer,
+                ..
             } => {
                 let answer = match answer {
                     None => "null".to_string(),

@@ -1361,6 +1361,7 @@ impl<'a> Printer<'a> {
         match self.store.term(ty)? {
             Term::TupleTy(telescope, _) => Some(telescope),
             Term::Global(id) => {
+                crate::read_set::body(id);
                 let body = self.signature.global(id)?.body?;
                 self.tuple_binders(body, depth.saturating_add(1))
             }
@@ -1749,6 +1750,7 @@ impl<'a> Printer<'a> {
         // A chain of renamings is as long as the modules it crosses, and no
         // run holds a chain this long; the bound only keeps the walk total.
         for _ in 0..MAX_RENAMINGS {
+            crate::read_set::body(at);
             let Some(body) = self.signature.global(at).and_then(|decl| decl.body) else {
                 break;
             };

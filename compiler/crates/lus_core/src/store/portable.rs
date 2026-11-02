@@ -1,0 +1,732 @@
+//! A piece of the store that another run can read back: the nodes some
+//! roots reach, with each id local to the piece.
+//!
+//! Each entry of the piece is an [`Op`], in the order it was made, so what
+//! an entry refers to stands before it, and the ids inside an op are places
+//! in [`Piece::ops`]. What the piece names outside itself, a global, a type
+//! former, a constructor, a level or a name, is a place in
+//! [`Piece::outside`], which the reader maps to what stands for it in its
+//! own run. A piece holds no unknown: an unknown is of one run only.
+//!
+//! Each op has a hash that reads its own fields, the hashes of the ops it
+//! refers to, and what the writer gives for what it names outside, so two
+//! pieces that write the same term give its root the same hash whatever else
+//! they hold.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+use num_bigint::BigUint;
+
+use super::{Evidence, TermStore};
+use crate::error::{CoreError, MAX_DEPTH};
+use crate::ids::{
+    CertificateId, CtorId, DecidedId, FixId, FormId, GlobalId, IdMap, LetId, LevelId, MatchId,
+    Name, NatId, Origin, StrId, TelescopeId, TermId, TypeConId,
+};
+use crate::term::{
+    Binder, BranchData, DecidedData, FixData, Form, InPlace, LetData, MatchData, Range, Term,
+};
+
+/// What a piece names outside itself.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub enum Outside {
+    /// A global.
+    Global(GlobalId),
+    /// A type former.
+    TypeCon(TypeConId),
+    /// A constructor.
+    Ctor(CtorId),
+    /// A universe level.
+    Level(LevelId),
+    /// A name, for printing.
+    Name(Name),
+    /// A decided hole a table of the run holds by its id, such as an
+    /// equation of a machine extern: it is the same hole only by its id.
+    Decided(DecidedId),
+}
+
+lus_image::image_enum!(Outside { 0 = Global(a0), 1 = TypeCon(a0), 2 = Ctor(a0), 3 = Level(a0), 4 = Name(a0), 5 = Decided(a0) });
+
+/// One entry of a piece.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Op {
+    /// A node.
+    Term(Term),
+    /// A list of terms.
+    List(Vec<TermId>),
+    /// A telescope.
+    Telescope(Vec<Binder>),
+    /// A list of names, of the fields a branch binds.
+    Names(Vec<Name>),
+    /// The branches of a `match`.
+    Branches(Vec<BranchData>),
+    /// A binding.
+    Let(LetData),
+    /// A `match`.
+    Match(MatchData),
+    /// A local function or a loop.
+    Fix(FixData),
+    /// A decided hole.
+    Decided(DecidedData),
+    /// The evidence of a decided hole.
+    Evidence(Evidence),
+    /// A form of memory.
+    Form(Form),
+    /// A natural number.
+    Nat(BigUint),
+    /// The bytes of a string.
+    Str(Vec<u8>),
+    /// What stands at a place of [`Piece::outside`], where an op of the
+    /// piece is asked: a decided hole known by its id.
+    Outside(u32),
+}
+
+lus_image::image_enum!(Op { 0 = Term(a0), 1 = List(a0), 2 = Telescope(a0), 3 = Names(a0), 4 = Branches(a0), 5 = Let(a0), 6 = Match(a0), 7 = Fix(a0), 8 = Decided(a0), 9 = Evidence(a0), 10 = Form(a0), 11 = Nat(a0), 12 = Str(a0), 13 = Outside(a0) });
+
+/// The nodes some roots reach, with their ids local.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Piece {
+    /// The entries, each after what it refers to.
+    pub ops: Vec<Op>,
+    /// What the entries name outside the piece.
+    pub outside: Vec<Outside>,
+    /// For each op that is a node, where it came from as the writer gives
+    /// it, by the place of the op; a node with none came from no place the
+    /// writer can name.
+    pub places: Vec<(u32, (u32, u32))>,
+}
+
+lus_image::image_struct!(Piece {
+    ops,
+    outside,
+    places
+});
+
+/// The kind of an id inside an op.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Slot {
+    Term,
+    List,
+    Telescope,
+    Names,
+    Branches,
+    Let,
+    Match,
+    Fix,
+    Decided,
+    Evidence,
+    Form,
+    Nat,
+    Str,
+    Outside,
+}
+
+/// Gives each id of `op` to `f` with its kind and, for a list, its length,
+/// and writes back what `f` gives. A global, a type former, a constructor,
+/// a level and a name go to `f` as [`Slot::Outside`] with the kind in
+/// `outside`, which `f` reads off the id it is given.
+fn map_ids(
+    op: &mut Op,
+    f: &mut dyn FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>,
+) -> Result<(), CoreError> {
+    match op {
+        Op::Term(term) => map_term(term, f),
+        Op::List(terms) => {
+            for term in terms {
+                *term = TermId::new(f(Slot::Term, term.index(), 0, None)?);
+            }
+            Ok(())
+        }
+        Op::Telescope(binders) => {
+            for binder in binders {
+                map_binder(binder, f)?;
+            }
+            Ok(())
+        }
+        Op::Names(names) => {
+            for name in names {
+                *name = Name(f(Slot::Outside, name.0, 0, Some(Outside::Name(*name)))?);
+            }
+            Ok(())
+        }
+        Op::Branches(branches) => {
+            for branch in branches {
+                if let Some(ctor) = &mut branch.ctor {
+                    *ctor = CtorId::new(f(
+                        Slot::Outside,
+                        ctor.index(),
+                        0,
+                        Some(Outside::Ctor(*ctor)),
+                    )?);
+                }
+                branch.names.start = f(Slot::Names, branch.names.start, branch.names.len, None)?;
+                branch.hypotheses =
+                    TelescopeId::new(f(Slot::Telescope, branch.hypotheses.index(), 0, None)?);
+                branch.body = TermId::new(f(Slot::Term, branch.body.index(), 0, None)?);
+            }
+            Ok(())
+        }
+        Op::Let(data) => {
+            data.name = Name(f(
+                Slot::Outside,
+                data.name.0,
+                0,
+                Some(Outside::Name(data.name)),
+            )?);
+            data.ty = TermId::new(f(Slot::Term, data.ty.index(), 0, None)?);
+            data.value = TermId::new(f(Slot::Term, data.value.index(), 0, None)?);
+            data.body = TermId::new(f(Slot::Term, data.body.index(), 0, None)?);
+            Ok(())
+        }
+        Op::Match(data) => {
+            data.scrutinee = TermId::new(f(Slot::Term, data.scrutinee.index(), 0, None)?);
+            if let Some(ty) = &mut data.type_con {
+                *ty = TypeConId::new(f(
+                    Slot::Outside,
+                    ty.index(),
+                    0,
+                    Some(Outside::TypeCon(*ty)),
+                )?);
+            }
+            data.motive_name = Name(f(
+                Slot::Outside,
+                data.motive_name.0,
+                0,
+                Some(Outside::Name(data.motive_name)),
+            )?);
+            data.motive = TermId::new(f(Slot::Term, data.motive.index(), 0, None)?);
+            data.branches.start = f(Slot::Branches, data.branches.start, data.branches.len, None)?;
+            if let Some(default) = &mut data.default {
+                *default = TermId::new(f(Slot::Term, default.index(), 0, None)?);
+            }
+            if let Some(place) = &mut data.place {
+                *place = InPlace {
+                    at: TermId::new(f(Slot::Term, place.at.index(), 0, None)?),
+                    access: TermId::new(f(Slot::Term, place.access.index(), 0, None)?),
+                };
+            }
+            Ok(())
+        }
+        Op::Fix(data) => {
+            data.name = Name(f(
+                Slot::Outside,
+                data.name.0,
+                0,
+                Some(Outside::Name(data.name)),
+            )?);
+            data.telescope = TelescopeId::new(f(Slot::Telescope, data.telescope.index(), 0, None)?);
+            data.result = TermId::new(f(Slot::Term, data.result.index(), 0, None)?);
+            data.body = TermId::new(f(Slot::Term, data.body.index(), 0, None)?);
+            Ok(())
+        }
+        Op::Decided(data) => {
+            data.goal = TermId::new(f(Slot::Term, data.goal.index(), 0, None)?);
+            data.hypotheses.start =
+                f(Slot::List, data.hypotheses.start, data.hypotheses.len, None)?;
+            if let Some(certificate) = &mut data.certificate {
+                *certificate = CertificateId::new(f(Slot::Evidence, certificate.index(), 0, None)?);
+            }
+            Ok(())
+        }
+        Op::Evidence(evidence) => map_evidence(evidence, f),
+        Op::Form(form) => map_form(form, f),
+        Op::Nat(_) | Op::Str(_) | Op::Outside(_) => Ok(()),
+    }
+}
+
+fn map_term(
+    term: &mut Term,
+    f: &mut dyn FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>,
+) -> Result<(), CoreError> {
+    let t = |id: &mut TermId,
+             f: &mut dyn FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>|
+     -> Result<(), CoreError> {
+        *id = TermId::new(f(Slot::Term, id.index(), 0, None)?);
+        Ok(())
+    };
+    match term {
+        Term::Var(_) | Term::Integer(..) => {}
+        Term::Global(id) => {
+            *id = GlobalId::new(f(Slot::Outside, id.index(), 0, Some(Outside::Global(*id)))?)
+        }
+        Term::TypeCon(id) => {
+            *id = TypeConId::new(f(
+                Slot::Outside,
+                id.index(),
+                0,
+                Some(Outside::TypeCon(*id)),
+            )?)
+        }
+        Term::Ctor(id) => {
+            *id = CtorId::new(f(Slot::Outside, id.index(), 0, Some(Outside::Ctor(*id)))?)
+        }
+        Term::Meta(_) | Term::MetaIn(..) => return Err(CoreError::Malformed),
+        Term::Sort(level, _) => {
+            *level = LevelId::new(f(
+                Slot::Outside,
+                level.index(),
+                0,
+                Some(Outside::Level(*level)),
+            )?)
+        }
+        Term::Pi(telescope, body, _) | Term::Lam(telescope, body) => {
+            *telescope = TelescopeId::new(f(Slot::Telescope, telescope.index(), 0, None)?);
+            t(body, f)?;
+        }
+        Term::App(head, args) => {
+            t(head, f)?;
+            args.start = f(Slot::List, args.start, args.len, None)?;
+        }
+        Term::Let(id) => *id = LetId::new(f(Slot::Let, id.index(), 0, None)?),
+        Term::TupleTy(telescope, _) => {
+            *telescope = TelescopeId::new(f(Slot::Telescope, telescope.index(), 0, None)?);
+        }
+        Term::Tuple(ty, fields) => {
+            t(ty, f)?;
+            fields.start = f(Slot::List, fields.start, fields.len, None)?;
+        }
+        Term::Proj(base, _, name) => {
+            t(base, f)?;
+            *name = Name(f(Slot::Outside, name.0, 0, Some(Outside::Name(*name)))?);
+        }
+        Term::Match(id) => *id = MatchId::new(f(Slot::Match, id.index(), 0, None)?),
+        Term::Fix(id) => *id = FixId::new(f(Slot::Fix, id.index(), 0, None)?),
+        Term::Nat(id) => *id = NatId::new(f(Slot::Nat, id.index(), 0, None)?),
+        Term::Str(id) => *id = StrId::new(f(Slot::Str, id.index(), 0, None)?),
+        Term::Decided(id) => *id = DecidedId::new(f(Slot::Decided, id.index(), 0, None)?),
+        Term::Array(a, b) | Term::Const(a, b) => {
+            t(a, f)?;
+            t(b, f)?;
+        }
+        Term::List(elem, items) => {
+            t(elem, f)?;
+            items.start = f(Slot::List, items.start, items.len, None)?;
+        }
+        Term::Repeat(a, b, c) => {
+            t(a, f)?;
+            t(b, f)?;
+            t(c, f)?;
+        }
+        Term::Form(id) => *id = FormId::new(f(Slot::Form, id.index(), 0, None)?),
+    }
+    Ok(())
+}
+
+fn map_binder(
+    binder: &mut Binder,
+    f: &mut dyn FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>,
+) -> Result<(), CoreError> {
+    binder.name = Name(f(
+        Slot::Outside,
+        binder.name.0,
+        0,
+        Some(Outside::Name(binder.name)),
+    )?);
+    binder.ty = TermId::new(f(Slot::Term, binder.ty.index(), 0, None)?);
+    if let Some(default) = &mut binder.default {
+        *default = TermId::new(f(Slot::Term, default.index(), 0, None)?);
+    }
+    Ok(())
+}
+
+fn map_evidence(
+    evidence: &mut Evidence,
+    f: &mut dyn FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>,
+) -> Result<(), CoreError> {
+    match evidence {
+        Evidence::Term(proof) => *proof = TermId::new(f(Slot::Term, proof.index(), 0, None)?),
+        Evidence::Depth(parts) => {
+            for part in parts {
+                map_evidence(part, f)?;
+            }
+        }
+        Evidence::Refuted(_) | Evidence::Splits | Evidence::Objective | Evidence::NoMask => {}
+    }
+    Ok(())
+}
+
+fn map_form(
+    form: &mut Form,
+    f: &mut dyn FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>,
+) -> Result<(), CoreError> {
+    let t = |id: &mut TermId,
+             f: &mut dyn FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>|
+     -> Result<(), CoreError> {
+        *id = TermId::new(f(Slot::Term, id.index(), 0, None)?);
+        Ok(())
+    };
+    match form {
+        Form::Cell(a) | Form::Frame(a) | Form::Cut(a) => t(a, f)?,
+        Form::End(a, b)
+        | Form::View(a, b)
+        | Form::ValueRef(a, b)
+        | Form::ValueFrozen(a, b)
+        | Form::Sized(a, b) => {
+            t(a, f)?;
+            t(b, f)?;
+        }
+        Form::Field(a, _, name) => {
+            t(a, f)?;
+            *name = Name(f(Slot::Outside, name.0, 0, Some(Outside::Name(*name)))?);
+        }
+        Form::Arm(a, ctor, _) => {
+            t(a, f)?;
+            *ctor = CtorId::new(f(
+                Slot::Outside,
+                ctor.index(),
+                0,
+                Some(Outside::Ctor(*ctor)),
+            )?);
+        }
+        Form::Mend(a, rest) | Form::Empty(a, rest) => {
+            t(a, f)?;
+            rest.start = f(Slot::List, rest.start, rest.len, None)?;
+        }
+        Form::Bytes(id) | Form::Frozen(id) => *id = StrId::new(f(Slot::Str, id.index(), 0, None)?),
+        Form::ConstantRef(id) | Form::ConstantFrozen(id) => {
+            *id = GlobalId::new(f(Slot::Outside, id.index(), 0, Some(Outside::Global(*id)))?);
+        }
+    }
+    Ok(())
+}
+
+/// Writes the nodes some roots of a store reach into a [`Piece`].
+pub struct Export<'a> {
+    store: &'a TermStore,
+    piece: Piece,
+    hashes: Vec<u64>,
+    outside_hash: &'a dyn Fn(Outside) -> u64,
+    identified: &'a dyn Fn(DecidedId) -> bool,
+    place: Option<&'a dyn Fn(Origin) -> Option<(u32, u32)>>,
+    outside_at: std::collections::BTreeMap<Outside, u32>,
+    terms: IdMap<u32, u32>,
+    lists: std::collections::BTreeMap<(u32, u32), u32>,
+    telescopes: IdMap<u32, u32>,
+    names: std::collections::BTreeMap<(u32, u32), u32>,
+    branches: std::collections::BTreeMap<(u32, u32), u32>,
+    lets: IdMap<u32, u32>,
+    matches: IdMap<u32, u32>,
+    fixes: IdMap<u32, u32>,
+    decided: IdMap<u32, u32>,
+    evidence: IdMap<u32, u32>,
+    forms: IdMap<u32, u32>,
+    nats: IdMap<u32, u32>,
+    strs: IdMap<u32, u32>,
+    depth: u32,
+}
+
+impl<'a> Export<'a> {
+    /// An export of nothing yet from `store`. `outside_hash` gives the hash
+    /// of what stands outside the piece, the same in every run for the same
+    /// thing, and `identified` the decided holes a table of the run holds by
+    /// their id, which the piece names outside itself.
+    ///
+    /// # Cost
+    ///
+    /// Constant: empty tables.
+    pub fn new(
+        store: &'a TermStore,
+        outside_hash: &'a dyn Fn(Outside) -> u64,
+        identified: &'a dyn Fn(DecidedId) -> bool,
+    ) -> Export<'a> {
+        Export {
+            store,
+            piece: Piece::default(),
+            hashes: Vec::new(),
+            outside_hash,
+            identified,
+            place: None,
+            outside_at: Default::default(),
+            terms: IdMap::default(),
+            lists: Default::default(),
+            telescopes: IdMap::default(),
+            names: Default::default(),
+            branches: Default::default(),
+            lets: IdMap::default(),
+            matches: IdMap::default(),
+            fixes: IdMap::default(),
+            decided: IdMap::default(),
+            evidence: IdMap::default(),
+            forms: IdMap::default(),
+            nats: IdMap::default(),
+            strs: IdMap::default(),
+            depth: 0,
+        }
+    }
+
+    /// Writes, for each node, where it came from as `place` gives it from
+    /// the node's origin.
+    pub fn with_places(mut self, place: &'a dyn Fn(Origin) -> Option<(u32, u32)>) -> Export<'a> {
+        self.place = Some(place);
+        self
+    }
+
+    /// The piece written so far.
+    pub fn finish(self) -> Piece {
+        self.piece
+    }
+
+    /// The hash of the op at `at`.
+    pub fn hash_of(&self, at: u32) -> u64 {
+        self.hashes.get(at as usize).copied().unwrap_or(0)
+    }
+
+    /// Writes `term` and what it reaches, and gives its place.
+    ///
+    /// # Cost
+    ///
+    /// Each node it reaches that is not written yet is written once.
+    pub fn term(&mut self, term: TermId) -> Result<u32, CoreError> {
+        self.slot(Slot::Term, term.index(), 0, None)
+    }
+
+    /// Writes a list of terms, and gives its place.
+    pub fn list(&mut self, list: Range<TermId>) -> Result<u32, CoreError> {
+        self.slot(Slot::List, list.start, list.len, None)
+    }
+
+    /// Writes a telescope, and gives its place.
+    pub fn telescope(&mut self, telescope: TelescopeId) -> Result<u32, CoreError> {
+        self.slot(Slot::Telescope, telescope.index(), 0, None)
+    }
+
+    /// The place of a thing outside the piece.
+    ///
+    /// # Cost
+    ///
+    /// One lookup in an ordered map, and a push the first time.
+    pub fn outside(&mut self, outside: Outside) -> u32 {
+        if let Some(&at) = self.outside_at.get(&outside) {
+            return at;
+        }
+        let at = crate::count(self.piece.outside.len());
+        self.piece.outside.push(outside);
+        self.outside_at.insert(outside, at);
+        at
+    }
+
+    fn push(&mut self, op: Op, children: Vec<u64>) -> u32 {
+        let at = crate::count(self.piece.ops.len());
+        let mut skeleton = op.clone();
+        let _ = map_ids(&mut skeleton, &mut |_, _, _, _| Ok(0));
+        let mut hasher = DefaultHasher::new();
+        format!("{skeleton:?}").hash(&mut hasher);
+        children.hash(&mut hasher);
+        self.hashes.push(hasher.finish());
+        self.piece.ops.push(op);
+        at
+    }
+
+    fn slot(
+        &mut self,
+        slot: Slot,
+        id: u32,
+        len: u32,
+        outside: Option<Outside>,
+    ) -> Result<u32, CoreError> {
+        let memo = match slot {
+            Slot::Term => self.terms.get(&id).copied(),
+            Slot::List => self.lists.get(&(id, len)).copied(),
+            Slot::Telescope => self.telescopes.get(&id).copied(),
+            Slot::Names => self.names.get(&(id, len)).copied(),
+            Slot::Branches => self.branches.get(&(id, len)).copied(),
+            Slot::Let => self.lets.get(&id).copied(),
+            Slot::Match => self.matches.get(&id).copied(),
+            Slot::Fix => self.fixes.get(&id).copied(),
+            Slot::Decided => self.decided.get(&id).copied(),
+            Slot::Evidence => self.evidence.get(&id).copied(),
+            Slot::Form => self.forms.get(&id).copied(),
+            Slot::Nat => self.nats.get(&id).copied(),
+            Slot::Str => self.strs.get(&id).copied(),
+            Slot::Outside => {
+                let outside = outside.ok_or(CoreError::Malformed)?;
+                return Ok(self.outside(outside));
+            }
+        };
+        if let Some(at) = memo {
+            return Ok(at);
+        }
+        if self.depth >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        if slot == Slot::Decided && (self.identified)(DecidedId::new(id)) {
+            let outside = Outside::Decided(DecidedId::new(id));
+            let place = self.outside(outside);
+            let at = self.push(Op::Outside(place), vec![(self.outside_hash)(outside)]);
+            self.decided.insert(id, at);
+            return Ok(at);
+        }
+        let store = self.store;
+        let mut op = match slot {
+            Slot::Term => Op::Term(store.term(TermId::new(id)).ok_or(CoreError::BadId)?),
+            Slot::List => Op::List(store.terms(Range::new(id, len)).to_vec()),
+            Slot::Telescope => Op::Telescope(
+                store
+                    .telescope(TelescopeId::new(id))
+                    .ok_or(CoreError::BadId)?
+                    .to_vec(),
+            ),
+            Slot::Names => Op::Names(store.names(Range::new(id, len)).to_vec()),
+            Slot::Branches => Op::Branches(store.branches(Range::new(id, len)).to_vec()),
+            Slot::Let => Op::Let(store.let_data(LetId::new(id)).ok_or(CoreError::BadId)?),
+            Slot::Match => Op::Match(store.match_data(MatchId::new(id)).ok_or(CoreError::BadId)?),
+            Slot::Fix => Op::Fix(store.fix_data(FixId::new(id)).ok_or(CoreError::BadId)?),
+            Slot::Decided => {
+                Op::Decided(store.decided(DecidedId::new(id)).ok_or(CoreError::BadId)?)
+            }
+            Slot::Evidence => Op::Evidence(
+                store
+                    .evidence(CertificateId::new(id))
+                    .ok_or(CoreError::BadId)?
+                    .clone(),
+            ),
+            Slot::Form => Op::Form(store.form(FormId::new(id)).ok_or(CoreError::BadId)?),
+            Slot::Nat => Op::Nat(store.nat(NatId::new(id)).ok_or(CoreError::BadId)?.clone()),
+            Slot::Str => Op::Str(
+                store
+                    .str_bytes(StrId::new(id))
+                    .ok_or(CoreError::BadId)?
+                    .to_vec(),
+            ),
+            Slot::Outside => return Err(CoreError::Malformed),
+        };
+        self.depth += 1;
+        let mut children = Vec::new();
+        let mapped = map_ids(&mut op, &mut |slot, id, len, outside| {
+            let at = self.slot(slot, id, len, outside)?;
+            children.push(match slot {
+                Slot::Outside => (self.outside_hash)(self.piece.outside[at as usize]),
+                _ => self.hash_of(at),
+            });
+            Ok(at)
+        });
+        self.depth -= 1;
+        mapped?;
+        let at = self.push(op, children);
+        if slot == Slot::Term
+            && let Some(place) = self.place
+            && let Some(origin) = store.origin(TermId::new(id))
+            && let Some(found) = place(origin)
+        {
+            self.piece.places.push((at, found));
+        }
+        let memo = match slot {
+            Slot::Term => &mut self.terms,
+            Slot::Telescope => &mut self.telescopes,
+            Slot::Let => &mut self.lets,
+            Slot::Match => &mut self.matches,
+            Slot::Fix => &mut self.fixes,
+            Slot::Decided => &mut self.decided,
+            Slot::Evidence => &mut self.evidence,
+            Slot::Form => &mut self.forms,
+            Slot::Nat => &mut self.nats,
+            Slot::Str => &mut self.strs,
+            Slot::List => {
+                self.lists.insert((id, len), at);
+                return Ok(at);
+            }
+            Slot::Names => {
+                self.names.insert((id, len), at);
+                return Ok(at);
+            }
+            Slot::Branches => {
+                self.branches.insert((id, len), at);
+                return Ok(at);
+            }
+            Slot::Outside => return Err(CoreError::Malformed),
+        };
+        memo.insert(id, at);
+        Ok(at)
+    }
+}
+
+/// What reading a piece back made: for each op, the index of what stands
+/// for it in the store, a term, the start of a list, a telescope and so on.
+pub struct Imported {
+    /// By the place of the op.
+    pub made: Vec<u32>,
+}
+
+impl Imported {
+    /// The term the op at `at` was read back as.
+    pub fn term(&self, at: u32) -> TermId {
+        TermId::new(self.made.get(at as usize).copied().unwrap_or(0))
+    }
+
+    /// The telescope the op at `at` was read back as.
+    pub fn telescope(&self, at: u32) -> TelescopeId {
+        TelescopeId::new(self.made.get(at as usize).copied().unwrap_or(0))
+    }
+
+    /// The list the op at `at` was read back as, of `len` terms.
+    pub fn list(&self, at: u32, len: u32) -> Range<TermId> {
+        Range::new(self.made.get(at as usize).copied().unwrap_or(0), len)
+    }
+}
+
+impl TermStore {
+    /// Adds the ops of `piece`, in order, each with its ids read through
+    /// what came before it and through `outside`, which gives, for each
+    /// place of [`Piece::outside`], the index of what stands for it here.
+    ///
+    /// # Cost
+    ///
+    /// One add for each op, each linear in its fields.
+    pub fn import(&mut self, piece: &Piece, outside: &[u32]) -> Result<Imported, CoreError> {
+        self.import_placed(piece, outside, &mut |_| Origin::CHECKER)
+    }
+
+    /// The same, with each node that came from a place given the origin
+    /// `origin` makes of that place.
+    ///
+    /// # Cost
+    ///
+    /// The same as [`TermStore::import`], and one `origin` for each node with
+    /// a place.
+    pub fn import_placed(
+        &mut self,
+        piece: &Piece,
+        outside: &[u32],
+        origin: &mut dyn FnMut((u32, u32)) -> Origin,
+    ) -> Result<Imported, CoreError> {
+        let mut places = piece.places.iter().peekable();
+        let mut made: Vec<u32> = Vec::with_capacity(piece.ops.len());
+        for (at, op) in piece.ops.iter().enumerate() {
+            let here = crate::count(at);
+            let mut from = Origin::CHECKER;
+            if let Some(&&(place_at, place)) = places.peek()
+                && place_at == here
+            {
+                from = origin(place);
+                places.next();
+            }
+            let mut op = op.clone();
+            map_ids(&mut op, &mut |slot, at, _, _| match slot {
+                Slot::Outside => outside.get(at as usize).copied().ok_or(CoreError::BadId),
+                _ => made.get(at as usize).copied().ok_or(CoreError::BadId),
+            })?;
+            let index = match op {
+                Op::Term(term) => self.add(term, from).index(),
+                Op::List(terms) => self.add_terms(&terms).start,
+                Op::Telescope(binders) => self.add_telescope(&binders).index(),
+                Op::Names(names) => self.add_names(&names).start,
+                Op::Branches(branches) => self.add_branches(&branches).start,
+                Op::Let(data) => self.add_let(data).index(),
+                Op::Match(data) => self.add_match(data).index(),
+                Op::Fix(data) => self.add_fix(data).index(),
+                Op::Decided(data) => self.add_decided(data).index(),
+                Op::Evidence(evidence) => self.add_evidence(evidence).index(),
+                Op::Form(form) => self.add_form(form).index(),
+                Op::Nat(value) => self.add_nat(value).index(),
+                Op::Str(bytes) => self.add_str(&bytes).index(),
+                Op::Outside(place) => outside
+                    .get(place as usize)
+                    .copied()
+                    .ok_or(CoreError::BadId)?,
+            };
+            made.push(index);
+        }
+        Ok(Imported { made })
+    }
+}

@@ -12,6 +12,7 @@
 //! the compiler panic.
 
 mod compact;
+pub mod portable;
 mod summary;
 
 pub use compact::Tail;
@@ -2110,6 +2111,12 @@ fn slice<T>(side: &[T], range: Range<T>) -> &[T] {
     let end = start.saturating_add(range.len as usize);
     side.get(start..end).unwrap_or(&[])
 }
+
+lus_image::image_enum!(Evidence { 0 = Refuted(a0), 1 = Splits, 2 = Objective, 3 = NoMask, 4 = Depth(a0), 5 = Term(a0) });
+lus_image::image_struct!(Refutation {
+    problem,
+    certificate
+});
 
 #[cfg(test)]
 mod tests {

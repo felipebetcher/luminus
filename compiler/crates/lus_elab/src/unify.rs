@@ -1158,7 +1158,7 @@ fn waits_on_its_arguments<'r>(
     let has_body = cx
         .signature()
         .global(id)
-        .is_some_and(|decl| decl.body.is_some());
+        .is_some_and(|decl| lus_core::read_set::has_body(id, decl.body).is_some());
     if has_body {
         return Ok(false);
     }

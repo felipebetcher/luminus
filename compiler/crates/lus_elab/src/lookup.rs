@@ -69,14 +69,15 @@ impl Session {
         let found = self
             .in_file(module, at, name)
             .or_else(|| self.silent(module, name));
-        self.note_name(module, name, found);
+        self.note_name(false, module, name, found);
         found
     }
 
     /// Notes that `name` was looked up from or in `module` and reached
     /// `found`, when the run notes what each item reads.
-    fn note_name(&self, module: ModuleId, name: Symbol, found: Option<Head>) {
+    fn note_name(&self, member: bool, module: ModuleId, name: Symbol, found: Option<Head>) {
         lus_core::read_set::note(|| lus_core::read_set::Read::Name {
+            member,
             module: module.index(),
             name: self.interner.get(name).to_string(),
             answer: found.map(|head| match head {
@@ -110,7 +111,7 @@ impl Session {
     /// is unknown.
     pub fn member(&self, target: ModuleId, name: Symbol) -> Result<Head, MemberError> {
         let found = self.member_of(target, name);
-        self.note_name(target, name, found.as_ref().ok().copied());
+        self.note_name(true, target, name, found.as_ref().ok().copied());
         found
     }
 

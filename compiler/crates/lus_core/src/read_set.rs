@@ -3,9 +3,12 @@
 //! A run started with [`start`] notes every read of a global, a type former,
 //! a constructor, a builtin, a table of the signature or a name of the top
 //! level, until [`finish`]. A run that is not watched pays one read of a
-//! flag at each place a read is noted.
+//! flag at each place a read is noted. A read is noted once however often
+//! it is made: the reads of the declarations, bodies, type formers and
+//! constructors are bits by id.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 
 use crate::ids::{CtorId, GlobalId, TypeConId};
 
@@ -14,20 +17,19 @@ use crate::ids::{CtorId, GlobalId, TypeConId};
 pub enum Read {
     /// The declaration of a global: its type, its kind and its flags.
     Decl(GlobalId),
-    /// The declaration of a global read by `Signature::global`, with the
-    /// file and line that asked: a place that goes on to read the body is
-    /// told apart from one that reads the type alone.
-    DeclAt(GlobalId, &'static str, u32),
     /// The body of a global.
     Body(GlobalId),
-    /// Whether a global has a body, with the answer read.
-    HasBody(GlobalId, bool),
+    /// Whether a global has a body.
+    HasBody(GlobalId),
     /// A type former, with its parameters, indices and constructors.
     TypeCon(TypeConId),
     /// A constructor, with its fields.
     Ctor(CtorId),
     /// A whole table of the signature or of the run.
     Table(&'static str),
+    /// What the library declared for a name of the table of builtins, by
+    /// the place of the name in the table.
+    Builtin(u32),
     /// What a table of the run derives about a global, such as whether it
     /// may not end: the reader depends on the answer, not on what the table
     /// read to find it.
@@ -35,6 +37,9 @@ pub enum Read {
     /// A name of the top level looked up in a module: the module, the name,
     /// and what it reached as the module and place of an item, or a module.
     Name {
+        /// True for a name looked up among the `pub` names of `module`,
+        /// false for one looked up from a statement of `module`.
+        member: bool,
         /// The module the name was looked up from, or in.
         module: u32,
         /// The text of the name.
@@ -44,14 +49,57 @@ pub enum Read {
     },
 }
 
+/// A set of ids, one bit each.
+#[derive(Default)]
+struct Bits(Vec<u64>);
+
+impl Bits {
+    fn insert(&mut self, index: u32) {
+        let (word, bit) = ((index / 64) as usize, index % 64);
+        if self.0.len() <= word {
+            self.0.resize(word + 1, 0);
+        }
+        if let Some(found) = self.0.get_mut(word) {
+            *found |= 1 << bit;
+        }
+    }
+
+    fn take(&mut self) -> Vec<u32> {
+        let words = std::mem::take(&mut self.0);
+        let mut found = Vec::new();
+        for (word, bits) in words.into_iter().enumerate() {
+            let mut left = bits;
+            while left != 0 {
+                let bit = left.trailing_zeros();
+                found.push(crate::count(word) * 64 + bit);
+                left &= left - 1;
+            }
+        }
+        found
+    }
+}
+
+/// The reads noted since [`start`].
+#[derive(Default)]
+struct Noted {
+    decls: Bits,
+    bodies: Bits,
+    has: Bits,
+    type_cons: Bits,
+    ctors: Bits,
+    closed: Bits,
+    builtins: Bits,
+    rest: BTreeSet<Read>,
+}
+
 thread_local! {
     static ON: Cell<bool> = const { Cell::new(false) };
-    static READS: RefCell<Vec<Read>> = const { RefCell::new(Vec::new()) };
+    static NOTED: RefCell<Option<Noted>> = const { RefCell::new(None) };
 }
 
 /// Starts noting reads, with none noted yet.
 pub fn start() {
-    READS.with(|reads| reads.borrow_mut().clear());
+    NOTED.with(|noted| *noted.borrow_mut() = Some(Noted::default()));
     ON.with(|on| on.set(true));
 }
 
@@ -60,12 +108,58 @@ pub fn start() {
 ///
 /// # Cost
 ///
-/// A sort of the reads noted: `n log n` in their number.
+/// Linear in the ids read and in the words of their sets.
 pub fn finish() -> Vec<Read> {
     ON.with(|on| on.set(false));
-    let mut reads = READS.with(|reads| std::mem::take(&mut *reads.borrow_mut()));
+    let Some(mut noted) = NOTED.with(|noted| noted.borrow_mut().take()) else {
+        return Vec::new();
+    };
+    let mut reads: Vec<Read> = Vec::new();
+    reads.extend(
+        noted
+            .decls
+            .take()
+            .into_iter()
+            .map(|at| Read::Decl(GlobalId::new(at))),
+    );
+    reads.extend(
+        noted
+            .bodies
+            .take()
+            .into_iter()
+            .map(|at| Read::Body(GlobalId::new(at))),
+    );
+    reads.extend(
+        noted
+            .has
+            .take()
+            .into_iter()
+            .map(|at| Read::HasBody(GlobalId::new(at))),
+    );
+    reads.extend(
+        noted
+            .type_cons
+            .take()
+            .into_iter()
+            .map(|at| Read::TypeCon(TypeConId::new(at))),
+    );
+    reads.extend(
+        noted
+            .ctors
+            .take()
+            .into_iter()
+            .map(|at| Read::Ctor(CtorId::new(at))),
+    );
+    reads.extend(
+        noted
+            .closed
+            .take()
+            .into_iter()
+            .map(|at| Read::Derived("closed", GlobalId::new(at))),
+    );
+    reads.extend(noted.builtins.take().into_iter().map(Read::Builtin));
+    reads.extend(std::mem::take(&mut noted.rest));
     reads.sort();
-    reads.dedup();
     reads
 }
 
@@ -79,12 +173,28 @@ pub fn on() -> bool {
 ///
 /// # Cost
 ///
-/// One read of a flag; when reads are noted, `read` and a push.
+/// One read of a flag; when reads are noted, `read` and a bit set, or an
+/// insert in an ordered set for a table or a name.
 #[inline]
 pub fn note(read: impl FnOnce() -> Read) {
     if on() {
         let read = read();
-        READS.with(|reads| reads.borrow_mut().push(read));
+        NOTED.with(|noted| {
+            if let Some(noted) = noted.borrow_mut().as_mut() {
+                match read {
+                    Read::Decl(id) => noted.decls.insert(id.index()),
+                    Read::Body(id) => noted.bodies.insert(id.index()),
+                    Read::HasBody(id) => noted.has.insert(id.index()),
+                    Read::TypeCon(id) => noted.type_cons.insert(id.index()),
+                    Read::Ctor(id) => noted.ctors.insert(id.index()),
+                    Read::Derived("closed", id) => noted.closed.insert(id.index()),
+                    Read::Builtin(at) => noted.builtins.insert(at),
+                    other => {
+                        noted.rest.insert(other);
+                    }
+                }
+            }
+        });
     }
 }
 
@@ -97,7 +207,7 @@ pub fn body(id: GlobalId) {
 /// Notes a read of whether `id` has a body, and gives `body` back.
 #[inline]
 pub fn has_body<T: Copy>(id: GlobalId, body: Option<T>) -> Option<T> {
-    note(|| Read::HasBody(id, body.is_some()));
+    note(|| Read::HasBody(id));
     body
 }
 

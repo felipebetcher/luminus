@@ -16,6 +16,7 @@ testing = []
 
 [dependencies]
 hashbrown = { workspace = true }
+lus_image = { workspace = true }
 num-bigint = { workspace = true }
 
 [dev-dependencies]
