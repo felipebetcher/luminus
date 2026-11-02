@@ -75,7 +75,7 @@ struct Walk {
 ///
 /// # Called by
 ///
-/// `lus_decide::closed::scopes_written`.
+/// `lus_decide::closed::scopes_written`, `lus_elab::holes::moved_onto`.
 pub fn rename<'r>(
     cx: &mut Cx<'r>,
     term: TermId,
