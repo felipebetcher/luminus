@@ -30,7 +30,6 @@ pub mod signature;
 pub mod store;
 pub mod strict;
 pub mod term;
-pub mod thin;
 pub mod valid;
 pub mod valid_proof;
 pub mod value;

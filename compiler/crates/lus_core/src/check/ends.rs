@@ -86,8 +86,8 @@ enum Fields {
 /// # Called by
 ///
 /// `lus_elab::passes::one_group`.
-pub fn fill_may_not_end(
-    cx: &Cx,
+pub fn fill_may_not_end<'r>(
+    cx: &Cx<'r>,
     group: &[GlobalId],
     info: &mut CheckInfo,
 ) -> Result<(), CoreError> {
@@ -718,7 +718,11 @@ fn code_only(info: &CheckInfo, ctor: CtorId, field: usize) -> bool {
 /// # Called by
 ///
 /// `lus_elab::passes::types_of`.
-pub fn fill_code_only(cx: &Cx, group: &[TypeConId], info: &mut CheckInfo) -> Result<(), CoreError> {
+pub fn fill_code_only<'r>(
+    cx: &Cx<'r>,
+    group: &[TypeConId],
+    info: &mut CheckInfo,
+) -> Result<(), CoreError> {
     for &id in group {
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         let (params, ctors) = (decl.params, decl.ctors.clone());
@@ -727,12 +731,12 @@ pub fn fill_code_only(cx: &Cx, group: &[TypeConId], info: &mut CheckInfo) -> Res
         for ctor in ctors {
             let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
             let mut inner = types.clone();
-            open_types(cx, fields, env.clone(), &mut inner)?;
+            open_types(cx, fields, env, &mut inner)?;
             let lookup = |level: Lvl| inner.get(level.0 as usize).cloned();
             let mut answers = Vec::with_capacity(inner.len().saturating_sub(types.len()));
             for (place, ty) in inner.iter().enumerate().skip(types.len()) {
                 let depth = Lvl(u32::try_from(place).map_err(|_| CoreError::TooDeep)?);
-                let answer = first_call_counts(cx, depth, &lookup, ty.clone())?;
+                let answer = first_call_counts(cx, depth, &lookup, *ty)?;
                 answers.push(answer);
             }
             let at = ctor.index() as usize;
@@ -758,11 +762,11 @@ pub fn fill_code_only(cx: &Cx, group: &[TypeConId], info: &mut CheckInfo) -> Res
 ///
 /// One [`Reading::next`] of the first `Pi`, one force of its result, and one
 /// `used_once` of each binder until the first used once, then of the result.
-fn first_call_counts(
-    cx: &Cx,
+fn first_call_counts<'r>(
+    cx: &Cx<'r>,
     depth: Lvl,
-    outer: &dyn Fn(Lvl) -> Option<Value>,
-    ty: Value,
+    outer: &dyn Fn(Lvl) -> Option<Value<'r>>,
+    ty: Value<'r>,
 ) -> Result<bool, CoreError> {
     let mut reading = Reading::new(depth, outer, ty);
     let Step::Function {
@@ -795,12 +799,12 @@ fn first_call_counts(
 /// The types of the binders of a telescope pushed onto `types`, each
 /// evaluated under the ones before it as fresh variables, the first at the
 /// level `types` holds; and the environment after them.
-fn open_types(
-    cx: &Cx,
+fn open_types<'r>(
+    cx: &Cx<'r>,
     telescope: TelescopeId,
-    mut env: Env,
-    types: &mut Vec<Value>,
-) -> Result<Env, CoreError> {
+    mut env: Env<'r>,
+    types: &mut Vec<Value<'r>>,
+) -> Result<Env<'r>, CoreError> {
     let binders = cx
         .store()
         .telescope(telescope)
@@ -808,7 +812,7 @@ fn open_types(
         .to_vec();
     for binder in binders {
         types.push(eval_at(cx, &env, binder.ty, 0)?);
-        env = env.push(Value::var(env.level()));
+        env = env.push(cx.region(), Value::var(env.level()));
     }
     Ok(env)
 }

@@ -19,6 +19,7 @@ use lus_core::class::Class4;
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId};
 use lus_core::library::Known;
+use lus_core::nat::BigUint;
 use lus_core::term::{Form, Term, Written};
 use lus_core::value::{Closure, Former, Head, Lazy, UnfoldHead, Value};
 use lus_diag::codes;
@@ -33,7 +34,6 @@ use crate::memory::{
     is_whole, same_by_proof, with_tuple,
 };
 use crate::tokens::Unused;
-use lus_core::thin::ThinRc;
 
 /// How many moves one statement takes. A request that asks more is not
 /// decided: LUS9002, with the error it would be with no move.
@@ -43,7 +43,7 @@ const MAX_MOVES: u32 = 64;
 /// before their limit: the moves that would answer it may be past it, so it
 /// decides nothing, and it is LUS9002 with the error the request would be
 /// with no move and a note that says the limit was met (`lang.md` 4.6).
-fn at_the_most_moves(error: ElabError) -> ElabError {
+fn at_the_most_moves<'r>(error: ElabError<'r>) -> ElabError<'r> {
     at_a_limit(
         error,
         format!(
@@ -54,7 +54,7 @@ fn at_the_most_moves(error: ElabError) -> ElabError {
 }
 
 /// The same for a mend of an array that nests as many moves as it may.
-fn at_the_most_mends(error: ElabError) -> ElabError {
+fn at_the_most_mends<'r>(error: ElabError<'r>) -> ElabError<'r> {
     at_a_limit(
         error,
         format!(
@@ -66,7 +66,7 @@ fn at_the_most_mends(error: ElabError) -> ElabError {
 
 /// LUS9002 with the error a request would be, and a note that says which
 /// limit was met. A limit of its own, LUS9006, stays what it is.
-pub(crate) fn at_a_limit(error: ElabError, note: String) -> ElabError {
+pub(crate) fn at_a_limit<'r>(error: ElabError<'r>, note: String) -> ElabError<'r> {
     match error {
         ElabError::Plain(mut diagnostic) if diagnostic.code != codes::CONTENT_SPLIT_TOO_OFTEN => {
             let loc = diagnostic.loc;
@@ -115,7 +115,7 @@ pub struct Token {
 
 impl Token {
     /// The path of a token that nothing used.
-    pub fn of(unused: &Unused) -> Token {
+    pub fn of<'r>(unused: &Unused<'r>) -> Token {
         Token {
             root: unused.root,
             steps: unused.steps.clone(),
@@ -126,9 +126,9 @@ impl Token {
 /// One thing the checker does to the tokens in scope in front of a
 /// statement, so that a request of that statement is answered.
 #[derive(Clone)]
-pub struct Move {
+pub struct Move<'r> {
     /// What is done.
-    pub kind: Kind,
+    pub kind: Kind<'r>,
     /// The request that asks.
     pub at: Origin,
     /// The binder that asks.
@@ -139,7 +139,7 @@ pub struct Move {
 
 /// What a move does.
 #[derive(Clone)]
-pub enum Kind {
+pub enum Kind<'r> {
     /// A token in scope is taken apart with the one constructor its type
     /// leaves, as a pattern binding would: a field of it is what a request
     /// asks (`lang.md` 4.6).
@@ -167,7 +167,7 @@ pub enum Kind {
     /// scope, is answered under each case of the scrutinee (`lang.md` 4.6).
     Case {
         /// What the search under the cases found.
-        plan: std::rc::Rc<crate::cases::Plan>,
+        plan: std::rc::Rc<crate::cases::Plan<'r>>,
     },
     /// A token at a record is cut by field: an access into its shell and
     /// one access for each field in the program (`lang.md` 2.10), a
@@ -178,10 +178,10 @@ pub enum Kind {
         /// The token at the record.
         token: Token,
         /// The address of the record as the request writes it.
-        to: Option<Value>,
+        to: Option<Value<'r>>,
     },
     /// A token at a record is mended from the tokens of its fields.
-    Mend(Mended),
+    Mend(Mended<'r>),
     /// A token is split by part (`lang.md` 4.6): into the part that is
     /// asked and the rest, or, with no `parts`, into two halves of what it
     /// is, where two requests of any part of it, in one call, take a half
@@ -190,7 +190,7 @@ pub enum Kind {
         /// The token.
         token: Token,
         /// The part that is asked, and what is left.
-        parts: Option<(Value, Value)>,
+        parts: Option<(Value<'r>, Value<'r>)>,
     },
     /// Two parts of one address are joined into one.
     Join {
@@ -222,7 +222,7 @@ pub enum Kind {
         /// The token.
         token: Token,
         /// How many cells the first range has.
-        at: Value,
+        at: Value<'r>,
     },
     /// The token at one cell of an array is taken out of the token at the
     /// array, or at a range of it, as a token at a cell.
@@ -230,17 +230,17 @@ pub enum Kind {
         /// The token that covers the cell.
         token: Token,
         /// The index of the cell in what the token covers.
-        index: Value,
+        index: Value<'r>,
         /// The address of the cell in the outermost array, which the
         /// token at it is brought to.
-        to: Value,
+        to: Value<'r>,
     },
     /// The pieces of the array at an address are mended into one token.
     MendArray {
         /// The former of the pieces.
         taken: Taken,
         /// The address of the array.
-        at: Value,
+        at: Value<'r>,
     },
     /// A cell is read through its `Frozen` (`lang.md` 4.6): the fact gives
     /// an access of some part, which is frozen again after the read.
@@ -254,7 +254,7 @@ pub enum Kind {
         /// Which fact.
         fact: crate::facts::PairFact,
         /// What the fact speaks of.
-        of: Vec<Value>,
+        of: Vec<Value<'r>>,
         /// The two tokens.
         left: Token,
         /// The second.
@@ -273,43 +273,43 @@ pub enum Kind {
         /// The access to the cell.
         token: Token,
         /// The some-type.
-        some: Value,
+        some: Value<'r>,
         /// The values of the parameters it leaves out, in order.
-        params: Vec<Value>,
+        params: Vec<Value<'r>>,
     },
     /// The access to bytes is taken as the access to a cell over them.
     AsValue {
         /// The access to the bytes.
         token: Token,
         /// The type of the cell.
-        cell: Value,
+        cell: Value<'r>,
         /// The address of the cell where the bytes are at `bytes_of` of
         /// it: the access is brought to it.
-        to: Option<Value>,
+        to: Option<Value<'r>>,
         /// The address of the bytes as the request writes it, where the
         /// token is only proved to be at it.
-        raw: Option<Value>,
+        raw: Option<Value<'r>>,
     },
 }
 
 /// What a mend by field makes, and where it starts from.
 #[derive(Clone)]
-pub enum Mended {
+pub enum Mended<'r> {
     /// The access to a record, from its shell.
     Access {
         /// The shell.
         shell: Token,
         /// The content that is asked, where the request fixes it.
-        asked: Option<Value>,
+        asked: Option<Value<'r>>,
         /// Where it does not, the parameters the type of the cell leaves
         /// out that the request fixes, in order.
-        params: Vec<Option<Value>>,
+        params: Vec<Option<Value<'r>>>,
     },
     /// The `Device` of the record at an address. A `Device` has no content,
     /// so it has no shell.
     Device {
         /// The address of the record.
-        at: Value,
+        at: Value<'r>,
     },
 }
 
@@ -328,7 +328,7 @@ pub enum Taken {
 impl Taken {
     /// The former, when the library has it: `Access` is declared, and
     /// `Device` is a `type` (`lang.md` 4.2).
-    fn former(self, ctx: &Ctx) -> Option<Former> {
+    fn former<'r>(self, ctx: &Ctx<'_, 'r>) -> Option<Former> {
         let builtins = ctx.cx().signature().builtins();
         match self {
             Taken::Access => builtins.global(Known::MemoryAccess).map(Former::Global),
@@ -355,7 +355,10 @@ impl Taken {
 
     /// The former of a type, with its arguments, when it is an `Access` or
     /// a `Device`. The address is the second argument of either.
-    fn of_type(ctx: &mut Ctx, ty: &Value) -> Elab<Option<(Taken, Vec<Value>)>> {
+    fn of_type<'r>(
+        ctx: &mut Ctx<'_, 'r>,
+        ty: &Value<'r>,
+    ) -> Elab<'r, Option<(Taken, Vec<Value<'r>>)>> {
         for taken in [Taken::Access, Taken::Device] {
             let Some(former) = taken.former(ctx) else {
                 continue;
@@ -372,7 +375,7 @@ impl Taken {
     /// the four of `device.lus` that say the same with no content for a
     /// `Device` (`lang.md` 4.6). `None` where the library has not declared
     /// them.
-    fn by_range(self, ctx: &Ctx) -> Option<ByRange> {
+    fn by_range<'r>(self, ctx: &Ctx<'_, 'r>) -> Option<ByRange> {
         let builtins = ctx.cx().signature().builtins();
         Some(match self {
             Taken::Access => ByRange {
@@ -409,44 +412,44 @@ struct ByRange {
 
 /// A token at a record, read off its type: its former, the type of the
 /// record, its address, its content (none for a `Device`) and its part.
-pub struct AtRecord {
+pub struct AtRecord<'r> {
     /// The former.
     pub taken: Taken,
     /// The type of the record.
-    pub cell: Value,
+    pub cell: Value<'r>,
     /// The address of the record.
-    pub at: Value,
+    pub at: Value<'r>,
     /// The content, for an access.
-    pub content: Option<Value>,
+    pub content: Option<Value<'r>>,
     /// The part.
-    pub part: Value,
+    pub part: Value<'r>,
 }
 
 /// The token at a record a type is, when it is an `Access` or a `Device`.
-pub fn at_record(ctx: &mut Ctx, ty: &Value) -> Elab<Option<AtRecord>> {
+pub fn at_record<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<AtRecord<'r>>> {
     let Some((taken, args)) = Taken::of_type(ctx, ty)? else {
         return Ok(None);
     };
     Ok(match args.as_slice() {
         [cell, at, content, part] => Some(AtRecord {
             taken,
-            cell: cell.clone(),
-            at: at.clone(),
-            content: Some(content.clone()),
-            part: part.clone(),
+            cell: *cell,
+            at: *at,
+            content: Some(*content),
+            part: *part,
         }),
         [cell, at, part] => Some(AtRecord {
             taken,
-            cell: cell.clone(),
-            at: at.clone(),
+            cell: *cell,
+            at: *at,
             content: None,
-            part: part.clone(),
+            part: *part,
         }),
         _ => None,
     })
 }
 
-impl Move {
+impl<'r> Move<'r> {
     /// Whether the move holds a value made where the request was asked,
     /// whose terms the undo of the statement keeps: a scrutinee that is no
     /// local, which a split by case binds (`lang.md` 4.6).
@@ -487,7 +490,7 @@ impl Move {
     }
 
     /// The error of the request, as it is with no move.
-    fn error(&self) -> ElabError {
+    fn error(&self) -> ElabError<'r> {
         ElabError::of(self.otherwise.clone())
     }
 }
@@ -511,7 +514,11 @@ enum Retries {
 ///
 /// What a read through a `Frozen` gave back is in scope here, where the
 /// call that read is done: it is frozen again first.
-pub fn retried(ctx: &mut Ctx, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
+pub fn retried<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     frozen_again(ctx, expected, &mut |ctx| {
         retried_at(ctx, Some(expected), &mut *body, 0, Retries::Moves)
     })
@@ -523,7 +530,11 @@ pub fn retried(ctx: &mut Ctx, expected: &Value, body: Rest<'_>) -> Elab<TermId> 
 /// is undone and done again with the part bound in front (`lang.md` 2.7).
 /// A statement with no type to go by, the value of a definition at the top
 /// level, holds no token and writes no move.
-pub fn statement(ctx: &mut Ctx, expected: Option<&Value>, body: Rest<'_>) -> Elab<TermId> {
+pub fn statement<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expected: Option<&Value<'r>>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     ctx.counts_mut().statements += 1;
     let Some(expected) = expected else {
         return retried_at(ctx, None, body, 0, Retries::Statement);
@@ -533,13 +544,13 @@ pub fn statement(ctx: &mut Ctx, expected: Option<&Value>, body: Rest<'_>) -> Ela
     })
 }
 
-fn retried_at(
-    ctx: &mut Ctx,
-    expected: Option<&Value>,
-    body: Rest<'_>,
+fn retried_at<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expected: Option<&Value<'r>>,
+    body: Rest<'_, 'r>,
     moves: u32,
     retries: Retries,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     if retries == Retries::Moves
         && !crate::tokens::holds_any(ctx)
         && !crate::memory::addresses_are_values(ctx)
@@ -593,13 +604,13 @@ fn retried_at(
 /// `checkpoint` is undone first. The end of a scope asks its cells there,
 /// after every statement of the block, so no statement around it is where
 /// the move goes.
-pub(crate) fn write_here(
-    ctx: &mut Ctx,
-    checkpoint: crate::ctx::Checkpoint,
-    made: Box<Move>,
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+pub(crate) fn write_here<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    checkpoint: crate::ctx::Checkpoint<'r>,
+    made: Box<Move<'r>>,
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let mut made = made;
     let at = ctx.loc(made.at);
     undo(ctx, checkpoint, &made);
@@ -611,7 +622,7 @@ pub(crate) fn write_here(
 
 /// Undoes what was elaborated since `checkpoint` to write `made` in front of
 /// it. The terms stay where the move stands on them.
-fn undo(ctx: &mut Ctx, checkpoint: crate::ctx::Checkpoint, made: &Move) {
+fn undo<'r>(ctx: &mut Ctx<'_, 'r>, checkpoint: crate::ctx::Checkpoint<'r>, made: &Move<'r>) {
     match made.stands_on_terms() {
         true => ctx.rewind_keeping_terms(checkpoint),
         false => ctx.rewind(checkpoint),
@@ -626,11 +637,11 @@ fn undo(ctx: &mut Ctx, checkpoint: crate::ctx::Checkpoint, made: &Move) {
 /// is asked none and the first one is tried (`lang.md` 2.10). `.Uninit`
 /// still says which mend is meant, and the call fixes the type it leaves
 /// open.
-fn forget_undone(ctx: &mut Ctx, made: &mut Move) -> Elab<()> {
+fn forget_undone<'r>(ctx: &mut Ctx<'_, 'r>, made: &mut Move<'r>) -> Elab<'r, ()> {
     let Kind::Mend(Mended::Access { asked, .. }) = &mut made.kind else {
         return Ok(());
     };
-    let Some(content) = asked.clone() else {
+    let Some(content) = *asked else {
         return Ok(());
     };
     let init = ctx
@@ -667,19 +678,20 @@ fn forget_undone(ctx: &mut Ctx, made: &mut Move) -> Elab<()> {
 /// record is. Such a move is asked before `body` is reached, so it belongs
 /// to this scope and not to a statement around it: the mend is undone, the
 /// move is written first, and `body` asks the mend again under it.
-fn moved(
-    ctx: &mut Ctx,
-    made: Move,
-    expected: &Value,
-    body: Rest<'_>,
+fn moved<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: Move<'r>,
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
     (moves, retries): (u32, Retries),
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     ctx.counts_mut().moves += 1;
     // A token taken apart or a content forgotten is written as a pattern
     // binding or a call is, and the statement is elaborated again under
     // it as it stands.
     if let Kind::Open { .. } | Kind::Forget { .. } | Kind::OpenContent { .. } = made.kind {
-        let mut again = |ctx: &mut Ctx| retried_at(ctx, Some(expected), &mut *body, moves, retries);
+        let mut again =
+            |ctx: &mut Ctx<'_, 'r>| retried_at(ctx, Some(expected), &mut *body, moves, retries);
         return write_move(ctx, &made, expected, &mut again);
     }
     // A token that came into scope inside what was undone is gone: the
@@ -706,7 +718,8 @@ fn moved(
         }
     }
     crate::memory::pieces_changed(ctx, &cut);
-    let mut again = |ctx: &mut Ctx| retried_at(ctx, Some(expected), &mut *body, moves, retries);
+    let mut again =
+        |ctx: &mut Ctx<'_, 'r>| retried_at(ctx, Some(expected), &mut *body, moves, retries);
     if !matches!(made.kind, Kind::Mend(_) | Kind::MendArray { .. }) || moves >= MAX_MOVES {
         return make(ctx, &made, expected, &mut again);
     }
@@ -735,7 +748,12 @@ fn moved(
 /// Writes one move around what `body` makes. Nothing is frozen again
 /// between the steps of the move. Under it, the pieces of each read through
 /// a `Frozen` are looked at as the move left them, before `body` reads.
-fn make(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
+fn make<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let was = crate::memory::set_moving(ctx, 1);
     let made = write_move(ctx, made, expected, &mut |ctx| {
         let inside = crate::memory::set_moving(ctx, was);
@@ -748,7 +766,12 @@ fn make(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<Te
     made
 }
 
-fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
+fn write_move<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     match &made.kind {
         Kind::Open { token, ctor } => crate::tokens::open(ctx, made, token, *ctor, expected, body),
         Kind::Forget { token } => crate::memory::forget(ctx, made, token, body),
@@ -821,13 +844,13 @@ fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> E
 /// that the content is `.Init` of it are bound, and the access is cast along
 /// the last. The value is then a name, so a cut by field takes it apart, and
 /// the fact that it is filled is in scope for a read of a cell inside it.
-fn open_content(
-    ctx: &mut Ctx,
-    made: &Move,
+fn open_content<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     token: &Token,
-    expected: &Value,
-    then: &mut dyn FnMut(&mut Ctx, Token) -> Elab<TermId>,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+    then: &mut dyn FnMut(&mut Ctx<'_, 'r>, Token) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     let origin = made.at;
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(init), Some(parts), Some(content_ty), Some(full)) = (
@@ -850,8 +873,8 @@ fn open_content(
     let Some(proof) = crate::memory::opening(ctx, cell, content, origin)? else {
         return Err(made.error());
     };
-    let held = Value::TypeCon(content_ty, ThinRc::from(vec![cell.clone()]));
-    let full_ty = Value::TypeCon(full, ThinRc::from(vec![cell.clone(), content.clone()]));
+    let held = Value::TypeCon(content_ty, ctx.cx().region().run(vec![*cell]));
+    let full_ty = Value::TypeCon(full, ctx.cx().region().run(vec![*cell, *content]));
     let entries = [
         ("content", Entry::Term(ctx.quote(content)?, held)),
         ("full", Entry::Term(proof, full_ty)),
@@ -874,7 +897,7 @@ fn open_content(
                 return Err(ElabError::Core(CoreError::Malformed));
             };
             let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
-            let to = Value::Ctor(init, ThinRc::from(vec![cell.clone(), Value::var(*value)]));
+            let to = Value::Ctor(init, ctx.cx().region().run(vec![*cell, Value::var(*value)]));
             let proof = crate::memory::var(ctx, *same, origin)?;
             let Some((cast, cast_ty)) =
                 crate::equal_types::cast_along(ctx, origin, path, &ty, (2, &to), proof)?
@@ -884,8 +907,8 @@ fn open_content(
             let loc = ctx.loc(origin);
             crate::tokens::used_by(ctx, path, loc, OPEN_CONTENT);
             let opened = crate::memory::Opened {
-                cell: cell.clone(),
-                held: content.clone(),
+                cell: *cell,
+                held: *content,
                 now: to,
                 proof: Value::var(*same),
             };
@@ -917,7 +940,7 @@ fn open_content(
 /// of a local is written by the name of the local, as the source writes
 /// its address, `cell.ref`: the other locals of that name, its value and
 /// the token its write gave, are no part of an address.
-fn address_text(ctx: &mut Ctx, at: &Value) -> String {
+fn address_text<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> String {
     let mut names = ctx.names().to_vec();
     let hidden = ctx.no_name();
     for (_, cell) in crate::memory::cell_levels(ctx) {
@@ -940,11 +963,11 @@ fn address_text(ctx: &mut Ctx, at: &Value) -> String {
 /// of its type left out is the record its value is (`lang.md` 2.3 and
 /// 2.10). A variant is the record of the constructor its content states.
 /// `None` for a cell that holds no record.
-fn record_ctor(
-    ctx: &mut Ctx,
-    cell: &Value,
-    content: Option<&Value>,
-) -> Elab<Option<Option<(CtorId, bool)>>> {
+fn record_ctor<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    cell: &Value<'r>,
+    content: Option<&Value<'r>>,
+) -> Elab<'r, Option<Option<(CtorId, bool)>>> {
     if let Some(content) = content
         && lus_core::check::tokens::variant(ctx.cx(), cell, 0)?
     {
@@ -958,7 +981,7 @@ fn record_ctor(
         let visible = ctx.ctor_is_visible(type_con, ctor);
         return Ok(Some(Some((ctor, visible))));
     }
-    let mut current = cell.clone();
+    let mut current = *cell;
     for _ in 0..crate::path::MAX_PATH {
         match ctx.force(&current)? {
             Value::TupleTy(closure, _) => {
@@ -973,12 +996,12 @@ fn record_ctor(
                 }
                 // Which record the value is does not depend on what is left
                 // out: a variable no scope holds stands for each.
-                let mut env = closure.env.clone();
+                let mut env = closure.env;
                 let Some((last, left)) = binders.split_last() else {
                     return Ok(None);
                 };
                 for _ in left {
-                    env = env.push(Value::var(Lvl(u32::MAX)));
+                    env = env.push(ctx.cx().region(), Value::var(Lvl(u32::MAX)));
                 }
                 current = ctx.eval_in(&env, last.ty)?;
             }
@@ -1001,13 +1024,13 @@ fn record_ctor(
 /// LUS4022: the access to a record, or its `Device`, is cut and mended only
 /// where the constructor of the record is visible (`lang.md` 2.10, 2.9 and
 /// 4.6). The message names the token as it is.
-fn not_visible(
-    ctx: &mut Ctx,
-    made: &Move,
-    (taken, cell): (Taken, &Value),
-    at: &Value,
+fn not_visible<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    (taken, cell): (Taken, &Value<'r>),
+    at: &Value<'r>,
     what: &str,
-) -> ElabError {
+) -> ElabError<'r> {
     let names = ctx.names();
     let shown = ctx.show(cell, &names);
     let place = address_text(ctx, at);
@@ -1038,12 +1061,12 @@ fn not_visible(
 /// not visible here: its access is not cut, so the cell of the field is not
 /// reached (`lang.md` 2.10 and 2.9). `otherwise` is the error of a path to
 /// a field the record does not have.
-pub fn field_outside(
-    ctx: &mut Ctx,
-    cell: &Value,
+pub fn field_outside<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    cell: &Value<'r>,
     (place, field): (&str, lus_syntax::ast::Ident),
-    otherwise: ElabError,
-) -> ElabError {
+    otherwise: ElabError<'r>,
+) -> ElabError<'r> {
     let Ok(Some(Some((_, false)))) = record_ctor(ctx, cell, None) else {
         return otherwise;
     };
@@ -1071,7 +1094,10 @@ pub fn field_outside(
 /// The variable a content is, when it is `.Init(v)` with `v` a variable of
 /// a record type that nothing took apart yet: its level, its type and the
 /// one constructor of that type.
-fn content_variable(ctx: &mut Ctx, content: &Value) -> Elab<Option<(Lvl, Value, CtorId)>> {
+fn content_variable<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    content: &Value<'r>,
+) -> Elab<'r, Option<(Lvl, Value<'r>, CtorId)>> {
     let Some(value) = held_value(ctx, content)? else {
         return Ok(None);
     };
@@ -1090,7 +1116,7 @@ fn content_variable(ctx: &mut Ctx, content: &Value) -> Elab<Option<(Lvl, Value, 
     {
         return Ok(None);
     }
-    let Some(ty) = ctx.local_at(level).map(|local| local.ty.clone()) else {
+    let Some(ty) = ctx.local_at(level).map(|local| local.ty) else {
         return Ok(None);
     };
     let Value::TypeCon(type_con, _) = ctx.force(&ty)? else {
@@ -1115,14 +1141,14 @@ fn content_variable(ctx: &mut Ctx, content: &Value) -> Elab<Option<(Lvl, Value, 
 /// are what the cells hold. Of a `Device`, the `Device` of each field in
 /// the program, at the part of the one that is cut (4.6): it has no
 /// content, so there is no shell.
-fn cut(
-    ctx: &mut Ctx,
-    made: &Move,
+fn cut<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     token: &Token,
-    to: Option<&Value>,
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    to: Option<&Value<'r>>,
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let origin = made.at;
     let loc = ctx.loc(origin);
     let (path, _, mut ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
@@ -1171,7 +1197,7 @@ fn cut(
     }
     let mut term = path;
     if let Some(to) = to {
-        let at_ty = crate::memory::ref_of(ctx, record.cell.clone())?;
+        let at_ty = crate::memory::ref_of(ctx, record.cell)?;
         let crate::memory::Same::Proved(proof) =
             crate::memory::same_address(ctx, to, &record.at, &at_ty, origin)?
         else {
@@ -1238,24 +1264,25 @@ fn cut(
 
 /// Whether an unused `Device` in scope is at the address of a field of the
 /// record at `at`, at any depth: the record was cut.
-fn device_inside(ctx: &mut Ctx, at: &Value) -> Elab<bool> {
+fn device_inside<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, bool> {
     let Some(device) = Taken::Device.former(ctx) else {
         return Ok(false);
     };
-    let mut same = |ctx: &mut Ctx, base: &Value| crate::call::converts_as_is(ctx, base, at);
+    let mut same =
+        |ctx: &mut Ctx<'_, 'r>, base: &Value<'r>| crate::call::converts_as_is(ctx, base, at);
     Ok(cut_below(ctx, (device, 3), Through::Fields, &mut same)?.is_some())
 }
 
 /// LUS4019: a content that holds a token with no part is not cut below
 /// part 1 (`lang.md` 2.10).
-fn holds_no_part(
-    ctx: &mut Ctx,
-    made: &Move,
-    cell: &Value,
-    content: &Value,
+fn holds_no_part<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    cell: &Value<'r>,
+    content: &Value<'r>,
     field: u32,
     place: &str,
-) -> ElabError {
+) -> ElabError<'r> {
     // The token the content holds, by the type of its field.
     let held = held_value(ctx, content).ok().flatten();
     let token = held.and_then(|value| {
@@ -1287,21 +1314,21 @@ fn holds_no_part(
 /// not cut: `made` fails. `stated` is the content of the shell of a mend,
 /// which states the erased entries the cells are typed at (`lang.md` 2.10);
 /// `None` reads them off `content`.
-fn pieces_of(
-    ctx: &mut Ctx,
-    made: &Move,
-    (cell, at, part): (&Value, &Value, &Value),
-    content: Option<&Value>,
-    stated: Option<&Value>,
-) -> Elab<Result<Vec<CutPiece>, Refused>> {
+fn pieces_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    (cell, at, part): (&Value<'r>, &Value<'r>, &Value<'r>),
+    content: Option<&Value<'r>>,
+    stated: Option<&Value<'r>>,
+) -> Elab<'r, Result<Vec<CutPiece<'r>>, Refused>> {
     let taken = match content {
         Some(_) => Taken::Access,
         None => Taken::Device,
     };
     let former = taken.former(ctx).ok_or(ElabError::Core(CoreError::BadId))?;
     let args = match content {
-        Some(content) => vec![cell.clone(), at.clone(), content.clone(), part.clone()],
-        None => vec![cell.clone(), at.clone(), part.clone()],
+        Some(content) => vec![*cell, *at, *content, *part],
+        None => vec![*cell, *at, *part],
     };
     let whole = applied(ctx, former, args)?;
     let mut locals = ctx.scope_locals();
@@ -1332,15 +1359,15 @@ fn pieces_of(
 }
 
 /// What stands for one piece of a mend, or why nothing does.
-enum Part {
+enum Part<'r> {
     /// The token, as the mend takes it.
     Found(TermId, TermId),
     /// The cell of that field holds a record or an array that was cut: it
     /// is mended first.
-    Before(First),
+    Before(First<'r>),
     /// The cell of that field holds a content of class `*` where it is
     /// asked empty: it is forgotten first.
-    Forget(Unused),
+    Forget(Unused<'r>),
     /// No token in scope is the piece.
     Gone(String),
     /// The cell of that field holds another content than the record has
@@ -1350,11 +1377,11 @@ enum Part {
 
 /// The unused token of a declared former of `arity` arguments whose
 /// address is `at`, by conversion.
-fn token_at(
-    ctx: &mut Ctx,
+fn token_at<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     (former, arity): (Former, usize),
-    at: &Value,
-) -> Elab<Option<(Unused, Vec<Value>)>> {
+    at: &Value<'r>,
+) -> Elab<'r, Option<(Unused<'r>, Vec<Value<'r>>)>> {
     for token in crate::tokens::unused(ctx)? {
         let Some(args) = arguments_of(ctx, &token.ty, former, arity)? else {
             continue;
@@ -1374,14 +1401,14 @@ fn token_at(
 /// the record has there, by conversion and then by a proof the token is
 /// cast along; or the token a `tracked` field is, found as a request is
 /// (`lang.md` 2.10). `empty` is true where the record is asked `.Uninit`.
-fn piece(
-    ctx: &mut Ctx,
-    made: &Move,
-    (taken, piece): (Taken, &CutPiece),
+fn piece<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    (taken, piece): (Taken, &CutPiece<'r>),
     place: &str,
     empty: bool,
-    named: Option<&Value>,
-) -> Elab<Part> {
+    named: Option<&Value<'r>>,
+) -> Elab<'r, Part<'r>> {
     let Some(former) = taken.former(ctx) else {
         return Err(made.error());
     };
@@ -1463,21 +1490,22 @@ fn piece(
 /// range of it, at any depth. A record is mended from the cells of its
 /// fields, and the cell of a field that is an array whose access was cut is
 /// mended from its pieces first (`lang.md` 2.10 and 4.6).
-fn cut_from_array(ctx: &mut Ctx, taken: Taken, at: &Value) -> Elab<bool> {
+fn cut_from_array<'r>(ctx: &mut Ctx<'_, 'r>, taken: Taken, at: &Value<'r>) -> Elab<'r, bool> {
     let former = taken.former(ctx).ok_or(ElabError::Core(CoreError::BadId))?;
-    let mut same = |ctx: &mut Ctx, base: &Value| crate::call::converts_as_is(ctx, base, at);
+    let mut same =
+        |ctx: &mut Ctx<'_, 'r>, base: &Value<'r>| crate::call::converts_as_is(ctx, base, at);
     Ok(cut_below(ctx, (former, taken.arity()), Through::Arrays, &mut same)?.is_some())
 }
 
 /// The first address above an unused token of a former of `arity`
 /// arguments, through the steps `through` names, at which `here` holds:
 /// the record or the array a piece in scope was cut from (`lang.md` 4.6).
-fn cut_below(
-    ctx: &mut Ctx,
+fn cut_below<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     (former, arity): (Former, usize),
     through: Through,
-    here: &mut dyn FnMut(&mut Ctx, &Value) -> Elab<bool>,
-) -> Elab<Option<Value>> {
+    here: &mut dyn FnMut(&mut Ctx<'_, 'r>, &Value<'r>) -> Elab<'r, bool>,
+) -> Elab<'r, Option<Value<'r>>> {
     for token in crate::tokens::unused(ctx)? {
         let Some(args) = arguments_of(ctx, &token.ty, former, arity)? else {
             continue;
@@ -1497,13 +1525,13 @@ fn cut_below(
 /// it is there; or the array in its cell was cut, and a cell or a range of
 /// it is there. Each is mended first (`lang.md` 2.10 and 4.6). Otherwise,
 /// why nothing is there, for the error. `text` writes the field.
-fn not_held(
-    ctx: &mut Ctx,
-    made: &Move,
+fn not_held<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     taken: Taken,
-    at: &Value,
+    at: &Value<'r>,
     text: &str,
-) -> Elab<Result<First, String>> {
+) -> Elab<'r, Result<First<'r>, String>> {
     let inner = match taken {
         Taken::Access => {
             let Some(shell) = ctx.cx().signature().builtins().global(Known::MemoryShell) else {
@@ -1515,13 +1543,13 @@ fn not_held(
                 params: Vec::new(),
             })
         }
-        Taken::Device => device_inside(ctx, at)?.then(|| Mended::Device { at: at.clone() }),
+        Taken::Device => device_inside(ctx, at)?.then_some(Mended::Device { at: *at }),
     };
     if let Some(inner) = inner {
         return Ok(Ok(First::Mend(inner)));
     }
     if cut_from_array(ctx, taken, at)? {
-        return Ok(Ok(First::Cells(taken, at.clone())));
+        return Ok(Ok(First::Cells(taken, *at)));
     }
     let former = taken.former(ctx).ok_or(ElabError::Core(CoreError::BadId))?;
     let went = crate::tokens::went_at(ctx, former, at)?;
@@ -1534,7 +1562,11 @@ fn not_held(
 
 /// The unused token in scope that is `named`, a token a shell names, by
 /// conversion: the path to it.
-fn named_token(ctx: &mut Ctx, named: &Value, origin: Origin) -> Elab<Option<TermId>> {
+fn named_token<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    named: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, Option<TermId>> {
     for token in crate::tokens::unused(ctx)? {
         let (path, _, _) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
         let value = ctx.eval(path)?;
@@ -1550,13 +1582,13 @@ fn named_token(ctx: &mut Ctx, named: &Value, origin: Origin) -> Elab<Option<Term
 /// 2.10). A token does where any token of its type is, if its type is all
 /// there is of it, and otherwise where it is the one the shell names, in
 /// `named` by the order of such tokens. Nothing is taken.
-fn holds_every_piece(
-    ctx: &mut Ctx,
-    made: &Move,
-    pieces: &[CutPiece],
+fn holds_every_piece<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    pieces: &[CutPiece<'r>],
     place: &str,
-    named: &[Value],
-) -> Elab<bool> {
+    named: &[Value<'r>],
+) -> Elab<'r, bool> {
     ctx.probe(|ctx| {
         let mut tokens = named.iter();
         for one in pieces {
@@ -1593,14 +1625,14 @@ fn holds_every_piece(
 /// a `Device` from the `Device`s of its fields, each at one part, which is
 /// the part of what is mended (4.6). A field that is a record that was cut
 /// is mended first; `nested` counts how deep.
-fn mend(
-    ctx: &mut Ctx,
-    made: &Move,
-    mended: &Mended,
+fn mend<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    mended: &Mended<'r>,
     nested: u32,
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     if nested >= MAX_MENDS {
         return Err(at_the_most_mends(made.error()));
     }
@@ -1621,8 +1653,8 @@ fn mend(
                 return Err(made.error());
             };
             let named = lus_core::check::tokens::shell_taken(ctx.cx(), taken, 0)?;
-            let shell = Some((shell_term, held.clone(), named.unwrap_or_default()));
-            (Taken::Access, shell, cell.clone(), at.clone(), part.clone())
+            let shell = Some((shell_term, *held, named.unwrap_or_default()));
+            (Taken::Access, shell, *cell, *at, *part)
         }
         Mended::Device { at } => {
             let at_ty = type_of(ctx, at)?;
@@ -1631,7 +1663,7 @@ fn mend(
             };
             // The addresses of the fields do not depend on the part.
             let part = lus_core::check::tokens::whole(ctx.cx())?;
-            (Taken::Device, None, cell, at.clone(), part)
+            (Taken::Device, None, cell, *at, part)
         }
     };
     let place = address_text(ctx, &at);
@@ -1667,7 +1699,7 @@ fn mend(
     }
     // The shell states the erased entries the cells are typed at (`lang.md`
     // 2.10), whatever the content mended to.
-    let stated = shell.as_ref().map(|(_, held, _)| held.clone());
+    let stated = shell.as_ref().map(|(_, held, _)| *held);
     let named: Vec<Value> = shell
         .as_ref()
         .map(|(_, _, named)| named.clone())
@@ -1769,7 +1801,7 @@ fn mend(
 
 /// A content a record is mended to, with the tokens that building it took,
 /// or a move that comes first.
-type Content = Result<(Value, Vec<(u32, TermId)>), First>;
+type Content<'r> = Result<(Value<'r>, Vec<(u32, TermId)>), First<'r>>;
 
 /// The content the access to a record is mended to where the request does
 /// not fix it (`lang.md` 2.10): the content of the shell, `held`, where each
@@ -1779,13 +1811,13 @@ type Content = Result<(Value, Vec<(u32, TermId)>), First>;
 /// are the parameters the type of the cell leaves out, where the request
 /// fixes them and not the content: the constructor is applied at those. A
 /// mend to another content than the shell has asks part 1.
-fn mended_content(
-    ctx: &mut Ctx,
-    made: &Move,
-    (record, ctor): ((&Value, &Value, &Value), Option<CtorId>),
-    (held, named): (&Value, &[Value]),
-    (place, params): (&str, &[Option<Value>]),
-) -> Elab<Content> {
+fn mended_content<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    (record, ctor): ((&Value<'r>, &Value<'r>, &Value<'r>), Option<CtorId>),
+    (held, named): (&Value<'r>, &[Value<'r>]),
+    (place, params): (&str, &[Option<Value<'r>>]),
+) -> Elab<'r, Content<'r>> {
     let (cell, _, part) = record;
     // A request that fixes a parameter the type of the cell leaves out to
     // another value than the shell has asks another content.
@@ -1800,14 +1832,14 @@ fn mended_content(
         };
     if as_cut {
         let content = packed_as_asked(ctx, record, held, params)?;
-        return Ok(Ok((content.unwrap_or_else(|| held.clone()), Vec::new())));
+        return Ok(Ok((content.unwrap_or(*held), Vec::new())));
     }
     let empty = ctx
         .cx()
         .signature()
         .builtins()
         .ctor(Known::PreludeContentCtorUninit)
-        .map(|uninit| Value::Ctor(uninit, ThinRc::from(vec![cell.clone()])))
+        .map(|uninit| Value::Ctor(uninit, ctx.cx().region().run(vec![*cell])))
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let cells = match pieces_of(ctx, made, record, Some(&empty), Some(held))? {
         Ok(cells) => cells,
@@ -1835,12 +1867,12 @@ fn mended_content(
 /// of the shell, so this is the mend that asks part 1 (`lang.md` 2.10).
 /// `None` where the request spells no tuple, where the shell holds one
 /// already, or below part 1.
-fn packed_as_asked(
-    ctx: &mut Ctx,
-    (cell, _, part): (&Value, &Value, &Value),
-    held: &Value,
-    params: &[Option<Value>],
-) -> Elab<Option<Value>> {
+fn packed_as_asked<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (cell, _, part): (&Value<'r>, &Value<'r>, &Value<'r>),
+    held: &Value<'r>,
+    params: &[Option<Value<'r>>],
+) -> Elab<'r, Option<Value<'r>>> {
     let Some(init) = ctx
         .cx()
         .signature()
@@ -1867,7 +1899,7 @@ fn packed_as_asked(
     let mut values: Vec<Value> = Vec::with_capacity(binders.len());
     for asked in params {
         match asked {
-            Some(asked) => values.push(asked.clone()),
+            Some(asked) => values.push(*asked),
             None => return Ok(None),
         }
     }
@@ -1880,10 +1912,13 @@ fn packed_as_asked(
     }
     let number = u32::try_from(left.len()).unwrap_or(u32::MAX);
     values.push(lus_core::eval::project(ctx.cx(), value, number, last.name)?);
-    let packed = Value::Tuple(Lazy::ready(cell.clone()), values.into());
+    let packed = Value::Tuple(
+        Lazy::ready(ctx.cx().region(), *cell),
+        ctx.cx().region().run(values),
+    );
     Ok(Some(Value::Ctor(
         init,
-        ThinRc::from(vec![cell.clone(), packed]),
+        ctx.cx().region().run(vec![*cell, packed]),
     )))
 }
 
@@ -1894,25 +1929,34 @@ fn packed_as_asked(
 /// is undone, and nothing solves that unknown there. The content of a mend
 /// is one of the cell the shell is of (`lang.md` 2.10), and that type is
 /// known.
-fn at_cell_type(ctx: &mut Ctx, cell: &Value, content: &Value) -> Elab<Value> {
+fn at_cell_type<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    cell: &Value<'r>,
+    content: &Value<'r>,
+) -> Elab<'r, Value<'r>> {
     let builtins = *ctx.cx().signature().builtins();
     Ok(match ctx.force(content)? {
         Value::Ctor(id, _) if Some(id) == builtins.ctor(Known::PreludeContentCtorUninit) => {
-            Value::Ctor(id, ThinRc::from(vec![cell.clone()]))
+            Value::Ctor(id, ctx.cx().region().run(vec![*cell]))
         }
         Value::Ctor(id, args) if Some(id) == builtins.ctor(Known::PreludeContentCtorInit) => {
             match args.as_ref() {
-                [_, value] => Value::Ctor(id, ThinRc::from(vec![cell.clone(), value.clone()])),
-                _ => content.clone(),
+                [_, value] => Value::Ctor(id, ctx.cx().region().run(vec![*cell, *value])),
+                _ => *content,
             }
         }
-        _ => content.clone(),
+        _ => *content,
     })
 }
 
 /// LUS4019: below part 1 a record is mended to the content of its shell
 /// and to no other (`lang.md` 2.10).
-fn another_content(ctx: &mut Ctx, made: &Move, place: &str, part: &Value) -> ElabError {
+fn another_content<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    place: &str,
+    part: &Value<'r>,
+) -> ElabError<'r> {
     let names = ctx.names();
     let shown = ctx.show(part, &names);
     let binder = &made.binder;
@@ -1931,12 +1975,12 @@ fn another_content(ctx: &mut Ctx, made: &Move, place: &str, part: &Value) -> Ela
 
 /// Whether a request fixes a parameter that the type of the cell leaves
 /// out to another value than the content of the shell has there.
-fn asks_other_params(
-    ctx: &mut Ctx,
-    cell: &Value,
-    held: &Value,
-    params: &[Option<Value>],
-) -> Elab<bool> {
+fn asks_other_params<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    cell: &Value<'r>,
+    held: &Value<'r>,
+    params: &[Option<Value<'r>>],
+) -> Elab<'r, bool> {
     if params.iter().all(Option::is_none) {
         return Ok(false);
     }
@@ -1959,7 +2003,7 @@ fn asks_other_params(
             continue;
         };
         let number = u32::try_from(at).unwrap_or(u32::MAX);
-        let has = lus_core::eval::project(ctx.cx(), value.clone(), number, name)?;
+        let has = lus_core::eval::project(ctx.cx(), value, number, name)?;
         if !crate::call::converts_as_is(ctx, asked, &has)? {
             return Ok(true);
         }
@@ -1968,32 +2012,32 @@ fn asks_other_params(
 }
 
 /// What comes before a mend.
-enum First {
+enum First<'r> {
     /// The record in the cell of a field is mended.
-    Mend(Mended),
+    Mend(Mended<'r>),
     /// The array in the cell of a field is mended from its pieces.
-    Cells(Taken, Value),
+    Cells(Taken, Value<'r>),
     /// The content of the cell of a field is forgotten.
-    Forget(Unused),
+    Forget(Unused<'r>),
     /// The empty cell of a field is taken at the other of its two types:
     /// the access, the some-type and the values of what it leaves out.
-    Empty(Token, Value, Vec<Value>),
+    Empty(Token, Value<'r>, Vec<Value<'r>>),
 }
 
 /// A mend after another move: the record or the array a field holds is
 /// mended, or the content of a field is forgotten, and the mend is tried
 /// again under it.
-fn before(
-    ctx: &mut Ctx,
-    made: &Move,
-    first: First,
-    mended: &Mended,
+fn before<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    first: First<'r>,
+    mended: &Mended<'r>,
     nested: u32,
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let next = nested.saturating_add(1);
-    let mut again = |ctx: &mut Ctx| mend(ctx, made, mended, next, expected, &mut *body);
+    let mut again = |ctx: &mut Ctx<'_, 'r>| mend(ctx, made, mended, next, expected, &mut *body);
     match first {
         First::Mend(inner) => mend(ctx, made, &inner, next, expected, &mut again),
         First::Cells(taken, at) => restore(ctx, made, taken, &at, 0, expected, &mut again),
@@ -2003,14 +2047,14 @@ fn before(
 }
 
 /// What the fields of a record hold, as a content of the record.
-enum Built {
+enum Built<'r> {
     /// Every cell is `.Uninit`: so is the record.
     Empty,
     /// The constructor applied to the fields as they are: the content, and
     /// the token each `tracked` field took, by the number of its field.
-    Full(Value, Vec<(u32, TermId)>),
+    Full(Value<'r>, Vec<(u32, TermId)>),
     /// Another move comes first.
-    Before(First),
+    Before(First<'r>),
 }
 
 /// The content a record has when it is mended from its fields as they are
@@ -2018,14 +2062,14 @@ enum Built {
 /// each `tracked` field found and each erased field found or decided. A
 /// record whose cells are all `.Uninit` is `.Uninit`. One with a cell
 /// `.Uninit` beside a full one is no record: the error names the field.
-fn as_they_are(
-    ctx: &mut Ctx,
-    made: &Move,
-    (cell, ctor): (&Value, Option<CtorId>),
-    cells: &[CutPiece],
-    (place, params): (&str, &[Option<Value>]),
-    held: Option<&Value>,
-) -> Elab<Built> {
+fn as_they_are<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    (cell, ctor): (&Value<'r>, Option<CtorId>),
+    cells: &[CutPiece<'r>],
+    (place, params): (&str, &[Option<Value<'r>>]),
+    held: Option<&Value<'r>>,
+) -> Elab<'r, Built<'r>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(_)) = (
         builtins.global(Known::MemoryAccess),
@@ -2096,8 +2140,8 @@ fn as_they_are(
             continue;
         };
         let value = match one.left_out {
-            0 => value.clone(),
-            left => lus_core::eval::project(ctx.cx(), value.clone(), left, one.name)?,
+            0 => *value,
+            left => lus_core::eval::project(ctx.cx(), *value, left, one.name)?,
         };
         let term = ctx.quote(&value)?;
         let ty = crate::memory::type_of_value(ctx, &value)
@@ -2106,7 +2150,7 @@ fn as_they_are(
     }
     let entries: Vec<(&str, Entry)> = terms
         .iter()
-        .map(|(name, term, ty)| (name.as_str(), Entry::Term(*term, ty.clone())))
+        .map(|(name, term, ty)| (name.as_str(), Entry::Term(*term, *ty)))
         .collect();
     let kept = match held {
         Some(held) => held_value(ctx, held)?,
@@ -2123,7 +2167,7 @@ fn as_they_are(
     let init = builtins
         .ctor(Known::PreludeContentCtorInit)
         .ok_or(ElabError::Core(CoreError::BadId))?;
-    let content = Value::Ctor(init, ThinRc::from(vec![cell.clone(), value]));
+    let content = Value::Ctor(init, ctx.cx().region().run(vec![*cell, value]));
     Ok(Built::Full(content, tokens))
 }
 
@@ -2131,16 +2175,16 @@ fn as_they_are(
 /// and every other found: a constructor applied, a tuple, or a value with
 /// the parameters of its type left out, which are found too (`lang.md` 2.3
 /// and 4.6). It gives the value, and the token each `tracked` field took.
-fn constructed(
-    ctx: &mut Ctx,
-    (cell, ctor): (&Value, Option<CtorId>),
-    entries: &[(&str, Entry)],
+fn constructed<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (cell, ctor): (&Value<'r>, Option<CtorId>),
+    entries: &[(&str, Entry<'r>)],
     origin: Origin,
-    (place, params): (&str, &[Option<Value>]),
-    kept: Option<&Value>,
-) -> Elab<(Value, Vec<(u32, TermId)>)> {
+    (place, params): (&str, &[Option<Value<'r>>]),
+    kept: Option<&Value<'r>>,
+) -> Elab<'r, (Value<'r>, Vec<(u32, TermId)>)> {
     let what = format!("the mend of `{place}`");
-    let tokens_of = |ctx: &Ctx, given: &crate::call::Given| -> Vec<(u32, TermId)> {
+    let tokens_of = |ctx: &Ctx<'_, 'r>, given: &crate::call::Given| -> Vec<(u32, TermId)> {
         given
             .binders
             .iter()
@@ -2168,7 +2212,7 @@ fn constructed(
                 .ok_or(ElabError::Core(CoreError::BadId))?;
             let binders = Binders {
                 results: Vec::new(),
-                env: lus_core::value::Env::empty().extend(args.iter().cloned()),
+                env: lus_core::value::Env::empty().extend(ctx.cx().region(), args.iter().cloned()),
                 telescope: decl.fields,
             };
             debug_assert_eq!(decl.type_con, type_con);
@@ -2180,7 +2224,7 @@ fn constructed(
             let mut whole: Vec<Value> = args.to_vec();
             whole.extend(given.values.iter().cloned());
             let tokens = tokens_of(ctx, &given);
-            Ok((Value::Ctor(ctor, whole.into()), tokens))
+            Ok((Value::Ctor(ctor, ctx.cx().region().run(whole)), tokens))
         }
         Value::TupleTy(closure, _) => {
             let list = ctx
@@ -2196,20 +2240,23 @@ fn constructed(
                 crate::tokens::settle_statement(ctx, waiting)?;
                 decided_now(ctx, &given, origin, place)?;
                 let tokens = tokens_of(ctx, &given);
-                let ty = Lazy::ready(cell.clone());
-                return Ok((Value::Tuple(ty, given.values.into()), tokens));
+                let ty = Lazy::ready(ctx.cx().region(), *cell);
+                return Ok((
+                    Value::Tuple(ty, ctx.cx().region().run(given.values)),
+                    tokens,
+                ));
             }
             // The parameters left out are found from the fields.
             let Some((last, left)) = list.split_last() else {
                 return Err(ElabError::Core(CoreError::Malformed));
             };
-            let mut env = closure.env.clone();
+            let mut env = closure.env;
             let mut values = Vec::with_capacity(list.len());
             for (at, binder) in left.iter().enumerate() {
                 // One that the request fixes is that one: the type of the
                 // value that is asked says it.
                 let value = match params.get(at) {
-                    Some(Some(asked)) => asked.clone(),
+                    Some(Some(asked)) => *asked,
                     _ => {
                         let ty = ctx.eval_in(&env, binder.ty)?;
                         let was = ctx.set_erased(crate::ctx::ErasedAs::Argument);
@@ -2218,7 +2265,7 @@ fn constructed(
                         fresh?.1
                     }
                 };
-                env = env.push(value.clone());
+                env = env.push(ctx.cx().region(), value);
                 values.push(value);
             }
             let inner = ctx.eval_in(&env, last.ty)?;
@@ -2233,14 +2280,14 @@ fn constructed(
                         continue;
                     }
                     let number = u32::try_from(at).unwrap_or(u32::MAX);
-                    let was = lus_core::eval::project(ctx.cx(), kept.clone(), number, binder.name)?;
+                    let was = lus_core::eval::project(ctx.cx(), *kept, number, binder.name)?;
                     ctx.unify(origin, left, &was)?;
                 }
             }
             values.push(value);
-            let ty = Lazy::ready(cell.clone());
+            let ty = Lazy::ready(ctx.cx().region(), *cell);
             let _: &Closure = &closure;
-            Ok((Value::Tuple(ty, values.into()), tokens))
+            Ok((Value::Tuple(ty, ctx.cx().region().run(values)), tokens))
         }
         _ => Err(ElabError::Core(CoreError::Malformed)),
     }
@@ -2254,13 +2301,13 @@ fn constructed(
 /// already: any proof of the type stands where another did, and the shell's
 /// is the one the program named. A field that holds data keeps what fixed
 /// it.
-fn kept_by_the_shell(
-    ctx: &mut Ctx,
-    binders: &Binders,
-    given: &mut crate::call::Given,
-    kept: Option<&Value>,
+fn kept_by_the_shell<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
+    given: &mut crate::call::Given<'r>,
+    kept: Option<&Value<'r>>,
     origin: Origin,
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     let Some(kept) = kept else {
         return Ok(());
     };
@@ -2286,7 +2333,7 @@ fn kept_by_the_shell(
             continue;
         };
         let before = held.get(..first.saturating_add(at)).unwrap_or_default();
-        let env = lus_core::value::Env::empty().extend(before.iter().cloned());
+        let env = lus_core::value::Env::empty().extend(ctx.cx().region(), before.iter().cloned());
         let was_ty = ctx.eval_in(&env, binder.ty)?;
         if !crate::call::converts_as_is(ctx, &was_ty, &ty)? {
             continue;
@@ -2314,7 +2361,12 @@ fn kept_by_the_shell(
 /// asked, and a field that does not hold is the error there, by its name.
 /// A goal that still mentions an unknown is decided with the holes of the
 /// definition.
-fn decided_now(ctx: &mut Ctx, given: &crate::call::Given, origin: Origin, place: &str) -> Elab<()> {
+fn decided_now<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    given: &crate::call::Given<'r>,
+    origin: Origin,
+    place: &str,
+) -> Elab<'r, ()> {
     for ((binder, value), ty) in given.binders.iter().zip(&given.values).zip(&given.types) {
         if !matches!(ctx.force(value)?, Value::Flex(..)) {
             continue;
@@ -2377,18 +2429,29 @@ fn decided_now(ctx: &mut Ctx, given: &crate::call::Given, origin: Origin, place:
 /// a sum that `wanted` is one part of, or the other half where `wanted` is
 /// the half of `held` (`lang.md` 4.6). `None` when
 /// `held` is not known to be more.
-pub fn rest_of(ctx: &mut Ctx, wanted: &Value, held: &Value) -> Elab<Option<Value>> {
-    let literal = |ctx: &mut Ctx, value: &Value| -> Elab<Option<Rational>> {
+pub fn rest_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    wanted: &Value<'r>,
+    held: &Value<'r>,
+) -> Elab<'r, Option<Value<'r>>> {
+    let literal = |ctx: &mut Ctx<'_, 'r>, value: &Value<'r>| -> Elab<'r, Option<Rational>> {
         Ok(lus_core::part::value(ctx.cx(), value, 0)?)
     };
     if let (Some(asked), Some(here)) = (literal(ctx, wanted)?, literal(ctx, held)?) {
         let rest = here.add(&asked.negate());
         let builtins = *ctx.cx().signature().builtins();
-        return Ok(lus_core::part::of_rational(&builtins, &rest));
+        return Ok(lus_core::part::of_rational(
+            ctx.cx().region(),
+            &builtins,
+            &rest,
+        ));
     }
     // The functions of parts are read as they are called, before they
     // unfold.
-    let call = |ctx: &Ctx, value: &Value, id: Option<GlobalId>| -> Elab<Option<Vec<Value>>> {
+    let call = |ctx: &Ctx<'_, 'r>,
+                value: &Value<'r>,
+                id: Option<GlobalId>|
+     -> Elab<'r, Option<Vec<Value<'r>>>> {
         Ok(call_of(ctx, value)?
             .filter(|(found, _)| Some(*found) == id)
             .map(|(_, args)| args))
@@ -2398,10 +2461,10 @@ pub fn rest_of(ctx: &mut Ctx, wanted: &Value, held: &Value) -> Elab<Option<Value
         && let [one, other] = args.as_slice()
     {
         if crate::call::converts_as_is(ctx, wanted, one)? {
-            return Ok(Some(other.clone()));
+            return Ok(Some(*other));
         }
         if crate::call::converts_as_is(ctx, wanted, other)? {
-            return Ok(Some(one.clone()));
+            return Ok(Some(*one));
         }
     }
     // The half of what is held leaves the other half.
@@ -2414,7 +2477,7 @@ pub fn rest_of(ctx: &mut Ctx, wanted: &Value, held: &Value) -> Elab<Option<Value
         && let [whole] = args.as_slice()
         && crate::call::converts_as_is(ctx, whole, held)?
     {
-        return Ok(Some(wanted.clone()));
+        return Ok(Some(*wanted));
     }
     Ok(None)
 }
@@ -2443,7 +2506,7 @@ pub struct Parted {
 
 /// Whether this declared former is split and joined by part: an `Access`,
 /// an `Alloc`, a `Stake`, a `Device` or a `Seen`.
-fn by_part(ctx: &Ctx, former: Former) -> Option<Parted> {
+fn by_part<'r>(ctx: &Ctx<'_, 'r>, former: Former) -> Option<Parted> {
     let builtins = ctx.cx().signature().builtins();
     let found = |split, join, names: (&'static str, &'static str), binder, label| Parted {
         split,
@@ -2517,12 +2580,12 @@ fn by_part(ctx: &Ctx, former: Former) -> Option<Parted> {
 
 /// Whether this former is a token with a part and no content: an `Alloc`,
 /// a `Stake`, a `Device` or a `Seen`.
-pub fn parted(ctx: &Ctx, former: Former) -> Option<Parted> {
+pub fn parted<'r>(ctx: &Ctx<'_, 'r>, former: Former) -> Option<Parted> {
     by_part(ctx, former).filter(|found| found.shared.is_none())
 }
 
 /// The arguments of a type whose former is split and joined by part.
-fn parted_of(ctx: &Ctx, ty: &Value) -> Elab<Option<(Parted, Vec<Value>)>> {
+fn parted_of<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<(Parted, Vec<Value<'r>>)>> {
     let Some((former, args)) = Former::of(&ctx.force(ty)?) else {
         return Ok(None);
     };
@@ -2534,14 +2597,14 @@ fn parted_of(ctx: &Ctx, ty: &Value) -> Elab<Option<(Parted, Vec<Value>)>> {
 /// are the two parts, and with none the token is split in two halves. The
 /// split of an access asks `Splits(T)` (`lang.md` 3.7), decided here: a
 /// content that holds a token with no part is not shared (LUS4019).
-fn split(
-    ctx: &mut Ctx,
-    made: &Move,
+fn split<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     token: &Token,
-    parts: Option<&(Value, Value)>,
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    parts: Option<&(Value<'r>, Value<'r>)>,
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let builtins = *ctx.cx().signature().builtins();
     let origin = made.at;
     let loc = ctx.loc(origin);
@@ -2560,24 +2623,24 @@ fn split(
     };
     let place = address_text(ctx, label);
     let (first, second) = match parts {
-        Some((first, second)) => (first.clone(), second.clone()),
+        Some((first, second)) => (*first, *second),
         None => {
-            let half = applied(ctx, part_half, vec![held.clone()])?;
+            let half = applied(ctx, part_half, vec![*held])?;
             let half = lus_core::part::computed(ctx.cx(), half, 0)?;
-            (half.clone(), half)
+            (half, half)
         }
     };
-    let part_ty = Value::TypeCon(part, ThinRc::from(Vec::new()));
+    let part_ty = Value::TypeCon(part, ctx.cx().region().run(Vec::new()));
     let mut entries = vec![
-        ("p", Entry::Term(ctx.quote(&first)?, part_ty.clone())),
+        ("p", Entry::Term(ctx.quote(&first)?, part_ty)),
         ("q", Entry::Term(ctx.quote(&second)?, part_ty)),
-        (found.binder, Entry::Term(path, ty.clone())),
+        (found.binder, Entry::Term(path, ty)),
     ];
     if let (Some(splits), Some(cell)) = (
         builtins.global(Known::PreludeSplits),
         found.shared.and_then(|at| args.get(at)),
     ) {
-        let goal = applied(ctx, splits, vec![cell.clone()])?;
+        let goal = applied(ctx, splits, vec![*cell])?;
         match ctx.ask(&goal, origin)? {
             crate::holes::Asked::Proved(proof) => {
                 entries.push(("splits", Entry::Term(proof, goal)));
@@ -2614,14 +2677,14 @@ fn split(
 
 /// The join of two parts of one token, around what `body` makes: one token
 /// whose part is their sum (`lang.md` 4.6).
-fn join(
-    ctx: &mut Ctx,
-    made: &Move,
+fn join<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     left: &Token,
     right: &Token,
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let origin = made.at;
     let loc = ctx.loc(origin);
     let (left_path, _, left_ty) = crate::tokens::at_path(ctx, left.root, &left.steps, origin)?;
@@ -2665,13 +2728,13 @@ fn join(
 /// what its call gives back is frozen again by [`frozen_again`]. `thaw`
 /// asks `Splits(T)` (`lang.md` 3.7), decided here: a content that holds a
 /// token with no part is not read through its `Frozen` (LUS4019).
-fn thaw(
-    ctx: &mut Ctx,
-    made: &Move,
+fn thaw<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     frozen: &Token,
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(former), Some(thaw)) = (
         builtins.global(Known::MemoryFrozen),
@@ -2689,9 +2752,9 @@ fn thaw(
         return Err(made.error());
     };
     let place = address_text(ctx, at);
-    let mut entries = vec![("frozen", Entry::Term(fact, ty.clone()))];
+    let mut entries = vec![("frozen", Entry::Term(fact, ty))];
     if let Some(splits) = builtins.global(Known::PreludeSplits) {
-        let goal = applied(ctx, splits, vec![cell.clone()])?;
+        let goal = applied(ctx, splits, vec![*cell])?;
         match ctx.ask(&goal, origin)? {
             crate::holes::Asked::Proved(proof) => {
                 entries.push(("splits", Entry::Term(proof, goal)));
@@ -2745,7 +2808,11 @@ fn thaw(
 /// 4.6). Such an access is one of the part `thaw` gave, in scope and not
 /// used, once the request took the access `thaw` itself gave. What `freeze`
 /// gives is the fact, in scope with no name.
-fn frozen_again(ctx: &mut Ctx, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
+fn frozen_again<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let reads = crate::memory::thawed(ctx);
     if reads.is_empty() || crate::memory::is_moving(ctx) {
         return body(ctx);
@@ -2858,13 +2925,13 @@ fn frozen_again(ctx: &mut Ctx, expected: &Value, body: Rest<'_>) -> Elab<TermId>
 /// in front of the mend, under the statement whose read cut the piece, and
 /// the mend is asked again under it. Raised past the statement, it would be
 /// written in front of the read, which cuts the piece again.
-fn mended_first(
-    ctx: &mut Ctx,
-    made: &Move,
-    expected: &Value,
-    body: Rest<'_>,
+fn mended_first<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
     nested: u32,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     if nested >= MAX_MENDS {
         return Err(at_the_most_mends(made.error()));
     }
@@ -2886,7 +2953,7 @@ fn mended_first(
 
 /// The local that is the part of an `Access` or of a `Shell`, when its
 /// part is a variable: the part a `thaw` gave is one.
-fn part_variable(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Lvl>> {
+fn part_variable<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Lvl>> {
     let builtins = *ctx.cx().signature().builtins();
     // An access has four arguments, and a shell five.
     for (former, arity) in [
@@ -2912,7 +2979,7 @@ fn part_variable(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Lvl>> {
 }
 
 /// How many field steps an address is under: `at.f.g` is two.
-fn field_depth(ctx: &mut Ctx, at: &Value) -> Elab<usize> {
+fn field_depth<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, usize> {
     let mut depth = 0;
     let mut at = ctx.force(at)?;
     loop {
@@ -2935,15 +3002,15 @@ fn field_depth(ctx: &mut Ctx, at: &Value) -> Elab<usize> {
 /// function` of `memory.lus` with the token as its `access`, and these
 /// other entries, around what `body` makes. What it gives is in scope with
 /// no name, at the address it was at.
-fn one_token(
-    ctx: &mut Ctx,
-    made: &Move,
+fn one_token<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     token: &Token,
     (global, name): (Option<lus_core::ids::GlobalId>, &str),
-    entries: &[(&str, TermId, Value)],
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    entries: &[(&str, TermId, Value<'r>)],
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let (Some(global), Some(access)) = (
         global,
         ctx.cx().signature().builtins().global(Known::MemoryAccess),
@@ -2962,7 +3029,7 @@ fn one_token(
     };
     let mut given: Vec<(&str, Entry)> = entries
         .iter()
-        .map(|(name, term, ty)| (*name, Entry::Term(*term, ty.clone())))
+        .map(|(name, term, ty)| (*name, Entry::Term(*term, *ty)))
         .collect();
     given.push(("access", Entry::Term(path, ty)));
     let floor = ctx.request_floor();
@@ -2992,13 +3059,13 @@ fn one_token(
 /// (`lang.md` 2.10), where the cells are known one by one: the array has a
 /// closed number of them, and the content at each index computes. Where
 /// they are not, one call of `forget` for the array.
-fn forget_cells(
-    ctx: &mut Ctx,
-    made: &Move,
+fn forget_cells<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     token: &Token,
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(content_at), Some(nat)) = (
         builtins.global(Known::MemoryAccess),
@@ -3029,7 +3096,8 @@ fn forget_cells(
     // cells are not known one by one, its content is forgotten whole, and
     // the request then finds the array `.Uninit`, which is that many cells
     // that are.
-    let whole = |ctx: &mut Ctx, body: Rest<'_>| crate::memory::forget(ctx, made, token, body);
+    let whole =
+        |ctx: &mut Ctx<'_, 'r>, body: Rest<'_, 'r>| crate::memory::forget(ctx, made, token, body);
     let count = match ctx.force(&parts.1)? {
         Value::Nat(count) => u32::try_from(count).ok(),
         _ => None,
@@ -3040,12 +3108,8 @@ fn forget_cells(
     // The first full cell is forgotten, and the rest after it, in the
     // content the call left.
     for at in 0..count {
-        let index = Value::Nat(at.into());
-        let held = applied(
-            ctx,
-            content_at,
-            vec![parts.0.clone(), cells.clone(), index.clone()],
-        )?;
+        let index = Value::Nat(ctx.cx().region().nat(at.into()));
+        let held = applied(ctx, content_at, vec![parts.0, cells, index])?;
         let held = ctx.force(&held)?;
         if is_uninit(ctx, &held)? {
             continue;
@@ -3054,7 +3118,7 @@ fn forget_cells(
             return whole(ctx, body);
         }
         let index = ctx.quote(&index)?;
-        let nat_ty = Value::TypeCon(nat, ThinRc::from(Vec::new()));
+        let nat_ty = Value::TypeCon(nat, ctx.cx().region().run(Vec::new()));
         let forget_at = builtins.global(Known::MemoryForgetAt);
         return one_token(
             ctx,
@@ -3097,27 +3161,27 @@ pub const AS_ARRAY_DEVICE: &str = "as_array_device";
 
 /// Where an address stands in the array it is inside: the array, how many
 /// cells come before it, and how many cells it is. A cell is one.
-struct Inside {
+struct Inside<'r> {
     /// The address of the outermost array.
-    root: Value,
+    root: Value<'r>,
     /// The cells before it, as a sum.
-    start: Value,
+    start: Value<'r>,
     /// How many cells it has, when it is a range.
-    count: Option<Value>,
+    count: Option<Value<'r>>,
     /// How many steps lead to it from the root.
     steps: u32,
 }
 
 /// `add(a, b)` of the prelude, with a zero left out.
-fn sum(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<Value> {
-    let zero = |ctx: &Ctx, value: &Value| -> Elab<bool> {
-        Ok(matches!(ctx.force(value)?, Value::Nat(number) if number == 0u32.into()))
+fn sum<'r>(ctx: &mut Ctx<'_, 'r>, one: &Value<'r>, other: &Value<'r>) -> Elab<'r, Value<'r>> {
+    let zero = |ctx: &Ctx<'_, 'r>, value: &Value<'r>| -> Elab<'r, bool> {
+        Ok(matches!(ctx.force(value)?, Value::Nat(number) if *number == BigUint::from(0u32)))
     };
     if zero(ctx, one)? {
-        return Ok(other.clone());
+        return Ok(*other);
     }
     if zero(ctx, other)? {
-        return Ok(one.clone());
+        return Ok(*one);
     }
     let add = ctx
         .cx()
@@ -3125,13 +3189,13 @@ fn sum(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<Value> {
         .builtins()
         .global(Known::PreludeAdd)
         .ok_or(ElabError::Core(CoreError::BadId))?;
-    applied(ctx, add, vec![one.clone(), other.clone()])
+    applied(ctx, add, vec![*one, *other])
 }
 
 /// Where an address is inside the array it is in.
-fn inside(ctx: &mut Ctx, at: &Value) -> Elab<Inside> {
+fn inside<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, Inside<'r>> {
     let mut current = written(ctx, at)?;
-    let mut start = Value::Nat(0u32.into());
+    let mut start = Value::Nat(ctx.cx().region().nat(0u32.into()));
     let mut count = None;
     let mut steps = 0u32;
     for _ in 0..crate::path::MAX_PATH {
@@ -3176,7 +3240,7 @@ fn inside(ctx: &mut Ctx, at: &Value) -> Elab<Inside> {
 /// The outermost array an address is inside, as it is written or as the
 /// equations in scope say: `None` for an address that is no cell and no
 /// range of an array.
-pub(crate) fn array_root(ctx: &mut Ctx, at: &Value) -> Elab<Option<Value>> {
+pub(crate) fn array_root<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, Option<Value<'r>>> {
     let place = inside(ctx, at)?;
     Ok((place.steps > 0).then_some(place.root))
 }
@@ -3186,12 +3250,12 @@ pub(crate) fn array_root(ctx: &mut Ctx, at: &Value) -> Elab<Option<Value>> {
 /// one array, starts that 3.1 proves the same, and counts that do not
 /// convert. Such a range is named with the count its cut left (`lang.md`
 /// 3.2). `None` for any other two addresses.
-pub(crate) fn other_count(
-    ctx: &mut Ctx,
-    asked: &Value,
-    held: &Value,
+pub(crate) fn other_count<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    asked: &Value<'r>,
+    held: &Value<'r>,
     origin: Origin,
-) -> Elab<Option<(Value, Value)>> {
+) -> Elab<'r, Option<(Value<'r>, Value<'r>)>> {
     let (one, other) = (inside(ctx, asked)?, inside(ctx, held)?);
     let (Some(wanted), Some(found)) = (&one.count, &other.count) else {
         return Ok(None);
@@ -3209,11 +3273,11 @@ pub(crate) fn other_count(
             }
         }
     }
-    Ok(Some((wanted.clone(), found.clone())))
+    Ok(Some((*wanted, *found)))
 }
 
 /// Whether a goal of `lang.md` 3.1 is proved where the checker stands.
-fn proved(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<bool> {
+fn proved<'r>(ctx: &mut Ctx<'_, 'r>, goal: &Value<'r>, origin: Origin) -> Elab<'r, bool> {
     Ok(matches!(
         ctx.ask_quietly(goal, origin)?,
         crate::holes::Asked::Proved(_)
@@ -3221,7 +3285,12 @@ fn proved(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<bool> {
 }
 
 /// `Le(a, b)` and `Lt(a, b)` of the prelude.
-fn order(ctx: &mut Ctx, strict: bool, one: &Value, other: &Value) -> Elab<Value> {
+fn order<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    strict: bool,
+    one: &Value<'r>,
+    other: &Value<'r>,
+) -> Elab<'r, Value<'r>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(le), Some(lt)) = (
         builtins.type_con(Known::PreludeLe),
@@ -3230,19 +3299,19 @@ fn order(ctx: &mut Ctx, strict: bool, one: &Value, other: &Value) -> Elab<Value>
         return Err(ElabError::Core(CoreError::BadId));
     };
     match strict {
-        true => applied(ctx, lt, vec![one.clone(), other.clone()]),
+        true => applied(ctx, lt, vec![*one, *other]),
         false => Ok(Value::TypeCon(
             le,
-            ThinRc::from(vec![one.clone(), other.clone()]),
+            ctx.cx().region().run(vec![*one, *other]),
         )),
     }
 }
 
 /// The type of the cells and the number of them, when a type is that of an
 /// array.
-fn array_of(ctx: &Ctx, cell: &Value) -> Elab<Option<(Value, Value)>> {
+fn array_of<'r>(ctx: &Ctx<'_, 'r>, cell: &Value<'r>) -> Elab<'r, Option<(Value<'r>, Value<'r>)>> {
     Ok(match ctx.force(cell)? {
-        Value::Array(parts) => Some((parts.0.clone(), parts.1.clone())),
+        Value::Array(parts) => Some((parts.0, parts.1)),
         _ => None,
     })
 }
@@ -3251,20 +3320,24 @@ fn array_of(ctx: &Ctx, cell: &Value) -> Elab<Option<(Value, Value)>> {
 /// written as `base` under that many `.Succ`: the piece a cut leaves is
 /// then written with that count, as a request writes it. `None` where the
 /// two are not written so.
-fn cells_after(ctx: &mut Ctx, start: &Value, base: &Value) -> Elab<Option<Value>> {
+fn cells_after<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    start: &Value<'r>,
+    base: &Value<'r>,
+) -> Elab<'r, Option<Value<'r>>> {
     let succ = ctx
         .cx()
         .signature()
         .builtins()
         .ctor(Known::PreludeNatCtorSucc);
-    let mut current = start.clone();
+    let mut current = *start;
     for steps in 0..crate::path::MAX_PATH {
         if crate::call::converts_as_is(ctx, &current, base)? {
-            return Ok(Some(Value::Nat(steps.into())));
+            return Ok(Some(Value::Nat(ctx.cx().region().nat(steps.into()))));
         }
         current = match ctx.force(&current)? {
             Value::Ctor(id, args) if Some(id) == succ => match args.as_ref() {
-                [inner] => inner.clone(),
+                [inner] => *inner,
                 _ => return Ok(None),
             },
             _ => return Ok(None),
@@ -3279,13 +3352,13 @@ fn cells_after(ctx: &mut Ctx, start: &Value, base: &Value) -> Elab<Option<Value>
 /// cut, and where none covers it the pieces are mended. An access and a
 /// `Device` are cut and mended the same way. `Ok(None)` where no move
 /// answers.
-pub fn array_move(
-    ctx: &mut Ctx,
+pub fn array_move<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     taken: Taken,
-    at: &Value,
-    held: &[Unused],
+    at: &Value<'r>,
+    held: &[Unused<'r>],
     origin: Origin,
-) -> Elab<Option<Kind>> {
+) -> Elab<'r, Option<Kind<'r>>> {
     let builtins = *ctx.cx().signature().builtins();
     let Some(former) = taken.former(ctx) else {
         return Ok(None);
@@ -3313,8 +3386,8 @@ pub fn array_move(
             && crate::call::converts_as_is(ctx, &written(ctx, address)?, &asked.root)?
         {
             place = Inside {
-                root: asked.root.clone(),
-                start: Value::Nat(0u32.into()),
+                root: asked.root,
+                start: Value::Nat(ctx.cx().region().nat(0u32.into())),
                 count: None,
                 steps: 0,
             };
@@ -3322,7 +3395,7 @@ pub fn array_move(
         if !crate::call::converts_as_is(ctx, &place.root, &asked.root)? {
             continue;
         }
-        pieces.push((token, cell.clone(), place));
+        pieces.push((token, *cell, place));
     }
     if asked.steps == 0 {
         // The whole array is asked, and what is here is pieces of it: the
@@ -3330,9 +3403,9 @@ pub fn array_move(
         return Ok(pieces
             .iter()
             .any(|(_, _, place)| place.steps > 0)
-            .then(|| Kind::MendArray {
+            .then_some(Kind::MendArray {
                 taken,
-                at: asked.root.clone(),
+                at: asked.root,
             }));
     }
     let sub = builtins
@@ -3343,17 +3416,17 @@ pub fn array_move(
         let Some((_, cells)) = array_of(ctx, cell)? else {
             continue;
         };
-        let cells = place.count.clone().unwrap_or(cells);
+        let cells = place.count.unwrap_or(cells);
         let end = sum(ctx, &place.start, &cells)?;
         let after = order(ctx, false, &place.start, &asked.start)?;
         if !proved(ctx, &after, origin)? {
             continue;
         }
         let relative = match ctx.force(&place.start)? {
-            Value::Nat(number) if number == 0u32.into() => asked.start.clone(),
+            Value::Nat(number) if *number == BigUint::from(0u32) => asked.start,
             _ => match cells_after(ctx, &asked.start, &place.start)? {
                 Some(number) => number,
-                None => applied(ctx, sub, vec![asked.start.clone(), place.start.clone()])?,
+                None => applied(ctx, sub, vec![asked.start, place.start])?,
             },
         };
         match &asked.count {
@@ -3372,11 +3445,7 @@ pub fn array_move(
                     let at_cell = builtins
                         .global(Known::MemoryAtCell)
                         .ok_or(ElabError::Core(CoreError::BadId))?;
-                    let to = applied(
-                        ctx,
-                        at_cell,
-                        vec![elem, cells, asked.root.clone(), asked.start.clone()],
-                    )?;
+                    let to = applied(ctx, at_cell, vec![elem, cells, asked.root, asked.start])?;
                     if let Some(open) = opened_first(ctx, token, origin)? {
                         return Ok(Some(open));
                     }
@@ -3407,7 +3476,7 @@ pub fn array_move(
                 return Ok(Some(Kind::CutRange {
                     token: Token::of(token),
                     at: match starts {
-                        true => count.clone(),
+                        true => *count,
                         false => relative,
                     },
                 }));
@@ -3422,7 +3491,11 @@ pub fn array_move(
 /// no list of contents yet, a cell of an array of arrays that holds
 /// `content_at(cells, i)`: the content is opened to `.Init` first, as a
 /// read inside it opens it (`lang.md` 4.6). `None` where nothing is to open.
-fn opened_first(ctx: &mut Ctx, token: &Unused, origin: Origin) -> Elab<Option<Kind>> {
+fn opened_first<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    token: &Unused<'r>,
+    origin: Origin,
+) -> Elab<'r, Option<Kind<'r>>> {
     if block_in(ctx, &token.ty)?.is_some() {
         return Ok(None);
     }
@@ -3445,13 +3518,13 @@ fn opened_first(ctx: &mut Ctx, token: &Unused, origin: Origin) -> Elab<Option<Ki
 /// range that nobody here holds the array around, or the outermost array.
 /// A request that the token mended covers then cuts it down again.
 /// `Ok(None)` where no piece was cut from any of them.
-fn mend_above(
-    ctx: &mut Ctx,
+fn mend_above<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     taken: Taken,
     former: Former,
-    pieces: &[(&Unused, Value, Inside)],
-    at: &Value,
-) -> Elab<Option<Kind>> {
+    pieces: &[(&Unused<'r>, Value<'r>, Inside<'r>)],
+    at: &Value<'r>,
+) -> Elab<'r, Option<Kind<'r>>> {
     // A piece no step below its root is a whole array, which no cut made.
     if pieces.iter().all(|(_, _, place)| place.steps == 0) {
         return Ok(None);
@@ -3474,13 +3547,13 @@ fn mend_above(
 /// arguments, was cut from the array at `at`: `at` is a step above its
 /// address, as the address is written or as an equation in scope says it
 /// is.
-fn cut_from(
-    ctx: &mut Ctx,
+fn cut_from<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     former: Former,
     arity: usize,
-    pieces: &[(&Unused, Value, Inside)],
-    at: &Value,
-) -> Elab<bool> {
+    pieces: &[(&Unused<'r>, Value<'r>, Inside<'r>)],
+    at: &Value<'r>,
+) -> Elab<'r, bool> {
     for (token, _, _) in pieces {
         let Some(args) = arguments_of(ctx, &token.ty, former, arity)? else {
             continue;
@@ -3488,7 +3561,8 @@ fn cut_from(
         let Some(address) = args.get(1) else {
             continue;
         };
-        let mut same = |ctx: &mut Ctx, base: &Value| crate::call::converts_as_is(ctx, base, at);
+        let mut same =
+            |ctx: &mut Ctx<'_, 'r>, base: &Value<'r>| crate::call::converts_as_is(ctx, base, at);
         if crate::address::above(ctx, address, Through::Arrays, &mut same)?.is_some() {
             return Ok(true);
         }
@@ -3498,12 +3572,12 @@ fn cut_from(
 
 /// An erased binding of a fact the checker states, around what `body`
 /// makes: the fact is a hypothesis from there on (`lang.md` 4.6).
-fn with_fact(
-    ctx: &mut Ctx,
-    (term, ty): (TermId, Value),
+fn with_fact<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (term, ty): (TermId, Value<'r>),
     origin: Origin,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let here = ctx.locals_len();
     let name = ctx.no_name();
     let ty_term = ctx.quote(&ty)?;
@@ -3526,12 +3600,12 @@ fn with_fact(
 
 /// A call of an erased function of the library with these arguments, in
 /// order, and its type: a law of addresses, or the length of a content.
-fn stated(
-    ctx: &mut Ctx,
+fn stated<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     global: Option<lus_core::ids::GlobalId>,
-    args: &[Value],
+    args: &[Value<'r>],
     origin: Origin,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     let mut terms = Vec::with_capacity(args.len());
     for value in args {
         terms.push(ctx.quote(value)?);
@@ -3540,12 +3614,12 @@ fn stated(
 }
 
 /// The same, on arguments that are terms already.
-fn stated_terms(
-    ctx: &mut Ctx,
+fn stated_terms<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     global: Option<lus_core::ids::GlobalId>,
     terms: &[TermId],
     origin: Origin,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     let global = global.ok_or(ElabError::Core(CoreError::BadId))?;
     let head = ctx.add(Term::Global(global), origin);
     let range = ctx.cx_mut().store_mut().add_terms(terms);
@@ -3559,32 +3633,32 @@ fn stated_terms(
 /// The parts of the type of a token at an array: its former, the type of
 /// its cells, their number, the address, the list of the contents and the
 /// part. A `Device` has no content (`lang.md` 4.2), so it has no list.
-struct Block {
+struct Block<'r> {
     taken: Taken,
-    elem: Value,
-    count: Value,
-    at: Value,
-    cells: Option<Value>,
-    part: Value,
+    elem: Value<'r>,
+    count: Value<'r>,
+    at: Value<'r>,
+    cells: Option<Value<'r>>,
+    part: Value<'r>,
 }
 
-impl Block {
+impl<'r> Block<'r> {
     /// The list of the contents of an access. The steps that spell a
     /// content are taken for an access only.
-    fn cells(&self) -> Elab<&Value> {
+    fn cells(&self) -> Elab<'r, &Value<'r>> {
         self.cells
             .as_ref()
             .ok_or(ElabError::Core(CoreError::Malformed))
     }
 }
 
-fn block_of(ctx: &mut Ctx, made: &Move, ty: &Value) -> Elab<Block> {
+fn block_of<'r>(ctx: &mut Ctx<'_, 'r>, made: &Move<'r>, ty: &Value<'r>) -> Elab<'r, Block<'r>> {
     block_in(ctx, ty)?.ok_or_else(|| made.error())
 }
 
 /// The same, or `None` for a type that is neither an access to an array
 /// with a full content nor the `Device` of an array.
-fn block_in(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Block>> {
+fn block_in<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Block<'r>>> {
     let Some((taken, args)) = Taken::of_type(ctx, ty)? else {
         return Ok(None);
     };
@@ -3607,28 +3681,28 @@ fn block_in(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Block>> {
         taken,
         elem,
         count,
-        at: at.clone(),
+        at: *at,
         cells,
-        part: part.clone(),
+        part: *part,
     }))
 }
 
 /// What takes the accesses a cut gave, by their locals, and makes the rest.
-type Pieces<'a> = &'a mut dyn FnMut(&mut Ctx, &[Lvl]) -> Elab<TermId>;
+type Pieces<'a, 'r> = &'a mut dyn FnMut(&mut Ctx<'_, 'r>, &[Lvl]) -> Elab<'r, TermId>;
 
 /// The cut of a token at an array at `k`, around what `then` makes: the
 /// tokens at its first `k` cells and at the rest (`lang.md` 4.6), by `cut`
 /// of `memory.lus` for an access and `cut_device` of `device.lus` for a
 /// `Device`. The length of the content of an access is stated first, so
 /// that the bounds of the lemmas about its pieces are decided.
-fn cut_range(
-    ctx: &mut Ctx,
-    made: &Move,
+fn cut_range<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     source: &Token,
-    k: &Value,
-    expected: &Value,
-    then: Pieces<'_>,
-) -> Elab<TermId> {
+    k: &Value<'r>,
+    expected: &Value<'r>,
+    then: Pieces<'_, 'r>,
+) -> Elab<'r, TermId> {
     let builtins = *ctx.cx().signature().builtins();
     let origin = made.at;
     let loc = ctx.loc(origin);
@@ -3641,12 +3715,12 @@ fn cut_range(
     let nat = builtins
         .type_con(Known::PreludeNat)
         .ok_or(ElabError::Core(CoreError::BadId))?;
-    let nat_ty = Value::TypeCon(nat, ThinRc::from(Vec::new()));
-    let k = k.clone();
-    let mut cut = |ctx: &mut Ctx| {
+    let nat_ty = Value::TypeCon(nat, ctx.cx().region().run(Vec::new()));
+    let k = *k;
+    let mut cut = |ctx: &mut Ctx<'_, 'r>| {
         let (token, _, ty) = crate::tokens::at_path(ctx, source.root, &source.steps, origin)?;
         let entries = [
-            ("k", Entry::Term(ctx.quote(&k)?, nat_ty.clone())),
+            ("k", Entry::Term(ctx.quote(&k)?, nat_ty)),
             (moves.token, Entry::Term(token, ty)),
         ];
         let (global, name) = moves.cut;
@@ -3675,14 +3749,14 @@ fn cut_range(
     let length = stated(
         ctx,
         builtins.global(Known::PreludeArrayLen),
-        &[block.elem.clone(), block.count.clone(), cells.clone()],
+        &[block.elem, block.count, *cells],
         origin,
     )?;
     with_fact(ctx, length, origin, &mut cut)
 }
 
 /// A value as a message writes it.
-fn show(ctx: &mut Ctx, value: &Value) -> String {
+fn show<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>) -> String {
     let names = ctx.names();
     ctx.show(value, &names)
 }
@@ -3695,19 +3769,19 @@ fn show(ctx: &mut Ctx, value: &Value) -> String {
 /// `content_at(cells, k)`, and the cells after, by `take_one` and
 /// `drop_one` of the prelude. The laws of addresses are stated, so that the
 /// cell is known at its index in the array.
-fn cut_cell(
-    ctx: &mut Ctx,
-    made: &Move,
+fn cut_cell<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     token: &Token,
-    (index, to): (&Value, &Value),
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    (index, to): (&Value<'r>, &Value<'r>),
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let origin = made.at;
     let (_, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
     let outer = block_of(ctx, made, &ty)?;
-    let one = Value::Nat(1u32.into());
-    let index = index.clone();
+    let one = Value::Nat(ctx.cx().region().nat(1u32.into()));
+    let index = *index;
     // A range of one cell that a cut left is that cell: nothing is cut, and
     // no empty range is left beside it. A `Device` has no content to spell,
     // so any array of one cell is that cell.
@@ -3715,16 +3789,16 @@ fn cut_cell(
         let single = match &outer.cells {
             Some(_) => one_cell_range(ctx, &outer, &index)?.map(|(cells, at)| (Some(cells), at)),
             None => (is_number(ctx, &outer.count, 1)? && is_number(ctx, &index, 0)?)
-                .then(|| (None, index.clone())),
+                .then_some((None, index)),
         };
         if let Some((cells, at)) = single {
             let whole = Block {
                 taken: outer.taken,
-                elem: outer.elem.clone(),
-                count: outer.count.clone(),
+                elem: outer.elem,
+                count: outer.count,
                 at: inside(ctx, &outer.at)?.root,
                 cells,
-                part: outer.part.clone(),
+                part: outer.part,
             };
             return as_cell(ctx, made, token.root, (&whole, &at, to), expected, body);
         }
@@ -3760,7 +3834,11 @@ fn cut_cell(
 /// The content of the array and the index of the cell, for a range of one
 /// cell that holds what a cut left in it, `take(1, drop(i, cells))`
 /// (`lang.md` 2.10), where its cell 0 is asked. `None` for any other access.
-fn one_cell_range(ctx: &mut Ctx, block: &Block, index: &Value) -> Elab<Option<(Value, Value)>> {
+fn one_cell_range<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    block: &Block<'r>,
+    index: &Value<'r>,
+) -> Elab<'r, Option<(Value<'r>, Value<'r>)>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(take), Some(drop)) = (
         builtins.global(Known::PreludeTake),
@@ -3786,12 +3864,12 @@ fn one_cell_range(ctx: &mut Ctx, block: &Block, index: &Value) -> Elab<Option<(V
     let [_, at, cells] = dropped.as_slice() else {
         return Ok(None);
     };
-    Ok((id == drop).then(|| (cells.clone(), at.clone())))
+    Ok((id == drop).then_some((*cells, *at)))
 }
 
 /// Whether a value is the number `number`.
-fn is_number(ctx: &Ctx, value: &Value, number: u32) -> Elab<bool> {
-    Ok(matches!(ctx.force(value)?, Value::Nat(found) if found == number.into()))
+fn is_number<'r>(ctx: &Ctx<'_, 'r>, value: &Value<'r>, number: u32) -> Elab<'r, bool> {
+    Ok(matches!(ctx.force(value)?, Value::Nat(found) if *found == BigUint::from(number)))
 }
 
 /// The law that says where a range of a range is in the array the outer
@@ -3799,7 +3877,12 @@ fn is_number(ctx: &Ctx, value: &Value, number: u32) -> Elab<bool> {
 /// of a cut, around what `body` makes (`lang.md` 4.6): a piece of a piece
 /// is then known at an address inside the array. A piece of the array
 /// itself needs no law.
-fn inside_the_array(ctx: &mut Ctx, made: &Move, piece: Lvl, body: Rest<'_>) -> Elab<TermId> {
+fn inside_the_array<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    piece: Lvl,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let ty = local_type(ctx, piece)?;
     let block = block_of(ctx, made, &ty)?;
     range_in_the_array(ctx, made, &block.at, body)
@@ -3810,7 +3893,12 @@ fn inside_the_array(ctx: &mut Ctx, made: &Move, piece: Lvl, body: Rest<'_>) -> E
 /// `drop(count, drop(from, cells))` is `drop(add(from, count), cells)`, by
 /// `drop_drop` of the prelude. Any other piece stands as the cut gave it,
 /// and so does a `Device`, which has no content to spell.
-fn back_of_back(ctx: &mut Ctx, made: &Move, piece: Lvl, body: Rest<'_>) -> Elab<TermId> {
+fn back_of_back<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    piece: Lvl,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let builtins = *ctx.cx().signature().builtins();
     let Some(drop) = builtins.global(Known::PreludeDrop) else {
         return body(ctx);
@@ -3839,7 +3927,7 @@ fn back_of_back(ctx: &mut Ctx, made: &Move, piece: Lvl, body: Rest<'_>) -> Elab<
     let (lemma, lemma_ty) = stated(
         ctx,
         builtins.global(Known::PreludeDropDrop),
-        &[held.clone(), from.clone(), count.clone(), cells.clone()],
+        &[*held, *from, *count, *cells],
         origin,
     )?;
     // The spelling is the right side of the lemma.
@@ -3862,7 +3950,11 @@ fn back_of_back(ctx: &mut Ctx, made: &Move, piece: Lvl, body: Rest<'_>) -> Elab<
 
 /// The type of an access to an array with these cells, at the place and
 /// the part of another.
-fn with_cells(ctx: &mut Ctx, block: &Block, cells: &Value) -> Elab<Value> {
+fn with_cells<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    block: &Block<'r>,
+    cells: &Value<'r>,
+) -> Elab<'r, Value<'r>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(init)) = (
         builtins.global(Known::MemoryAccess),
@@ -3871,22 +3963,22 @@ fn with_cells(ctx: &mut Ctx, block: &Block, cells: &Value) -> Elab<Value> {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let cells = sized_cells(ctx, block, cells)?;
-    let cell = Value::Array(std::rc::Rc::new((block.elem.clone(), block.count.clone())));
-    let full = Value::Ctor(init, ThinRc::from(vec![cell.clone(), cells]));
-    applied(
-        ctx,
-        access,
-        vec![cell, block.at.clone(), full, block.part.clone()],
-    )
+    let cell = Value::Array(ctx.cx().region().alloc((block.elem, block.count)));
+    let full = Value::Ctor(init, ctx.cx().region().run(vec![cell, cells]));
+    applied(ctx, access, vec![cell, block.at, full, block.part])
 }
 
 /// The content of the array of `block` spelled as the list `cells`, with the
 /// proof of its length where `length(cells)` does not convert with the
 /// count of the block (`lang.md` 2.10): 3.1 proves it, and the list carries
 /// the proof. A variable is an array already, and is given as it is.
-fn sized_cells(ctx: &mut Ctx, block: &Block, cells: &Value) -> Elab<Value> {
+fn sized_cells<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    block: &Block<'r>,
+    cells: &Value<'r>,
+) -> Elab<'r, Value<'r>> {
     if matches!(ctx.force(cells)?, Value::Rigid(Head::Var(_), ref spine) if spine.is_empty()) {
-        return Ok(cells.clone());
+        return Ok(*cells);
     }
     let builtins = *ctx.cx().signature().builtins();
     let (Some(eq), Some(nat), Some(length), Some(content)) = (
@@ -3895,21 +3987,22 @@ fn sized_cells(ctx: &mut Ctx, block: &Block, cells: &Value) -> Elab<Value> {
         builtins.global(Known::PreludeLength),
         builtins.type_con(Known::PreludeContent),
     ) else {
-        return Ok(cells.clone());
+        return Ok(*cells);
     };
-    let cell = Value::TypeCon(content, ThinRc::from(vec![block.elem.clone()]));
-    let long = applied(ctx, length, vec![cell, cells.clone()])?;
+    let cell = Value::TypeCon(content, ctx.cx().region().run(vec![block.elem]));
+    let long = applied(ctx, length, vec![cell, *cells])?;
     if crate::call::converts_as_is(ctx, &long, &block.count)? {
-        return Ok(cells.clone());
+        return Ok(*cells);
     }
-    let nat = Value::TypeCon(nat, ThinRc::from(Vec::new()));
-    let goal = Value::TypeCon(eq, ThinRc::from(vec![nat, long, block.count.clone()]));
+    let nat = Value::TypeCon(nat, ctx.cx().region().run(Vec::new()));
+    let goal = Value::TypeCon(eq, ctx.cx().region().run(vec![nat, long, block.count]));
     let crate::holes::Asked::Proved(proof) = ctx.ask_quietly(&goal, Origin::CHECKER)? else {
-        return Ok(cells.clone());
+        return Ok(*cells);
     };
     let proof = ctx.eval(proof)?;
     Ok(lus_core::eval::form_value(
-        lus_core::value::FormValue::Sized(cells.clone(), proof),
+        ctx.cx().region(),
+        lus_core::value::FormValue::Sized(*cells, proof),
     ))
 }
 
@@ -3921,14 +4014,14 @@ fn sized_cells(ctx: &mut Ctx, block: &Block, cells: &Value) -> Elab<Value> {
 /// the one place that writes the cast of an access along an equation
 /// between two contents of an array. `None` where the prelude has no
 /// `cast`.
-fn cast_cells(
-    ctx: &mut Ctx,
+fn cast_cells<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
     term: TermId,
-    block: &Block,
-    to: &Value,
+    block: &Block<'r>,
+    to: &Value<'r>,
     lemma: TermId,
-) -> Elab<Option<TermId>> {
+) -> Elab<'r, Option<TermId>> {
     let array_eq = ctx
         .cx()
         .signature()
@@ -3945,8 +4038,8 @@ fn cast_cells(
     let head = ctx.add(Term::Global(array_eq), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let proof = ctx.add(Term::App(head, range), origin);
-    let array = Value::Array(std::rc::Rc::new((block.elem.clone(), block.count.clone())));
-    let family = |ctx: &mut Ctx, cells: &Value| with_cells(ctx, block, cells);
+    let array = Value::Array(ctx.cx().region().alloc((block.elem, block.count)));
+    let family = |ctx: &mut Ctx<'_, 'r>, cells: &Value<'r>| with_cells(ctx, block, cells);
     crate::equal_types::cast_over(ctx, origin, term, &array, (from, to), &family, proof)
 }
 
@@ -3955,14 +4048,14 @@ fn cast_cells(
 /// 4.6). It gives the term and its type. A proof between the lists of two
 /// contents of an array goes through `cast_cells`; any other is one step
 /// of 3.4 at the argument. `None` where the checker makes no cast.
-pub(crate) fn cast_token(
-    ctx: &mut Ctx,
+pub(crate) fn cast_token<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
     term: TermId,
-    found: &Value,
-    (place, to): (usize, &Value),
+    found: &Value<'r>,
+    (place, to): (usize, &Value<'r>),
     along: Along,
-) -> Elab<Option<(TermId, Value)>> {
+) -> Elab<'r, Option<(TermId, Value<'r>)>> {
     let lemma = match along {
         Along::Argument(proof) => {
             return crate::equal_types::cast_along(ctx, origin, term, found, (place, to), proof);
@@ -3984,7 +4077,7 @@ pub(crate) fn cast_token(
 
 /// The type of the contents of the cells of an array of `elem`, and of
 /// the list of them.
-fn cells_types(ctx: &Ctx, elem: &Value) -> Elab<(Value, Value)> {
+fn cells_types<'r>(ctx: &Ctx<'_, 'r>, elem: &Value<'r>) -> Elab<'r, (Value<'r>, Value<'r>)> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(content), Some(list)) = (
         builtins.type_con(Known::PreludeContent),
@@ -3992,26 +4085,26 @@ fn cells_types(ctx: &Ctx, elem: &Value) -> Elab<(Value, Value)> {
     ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let held = Value::TypeCon(content, ThinRc::from(vec![elem.clone()]));
-    let cells = Value::TypeCon(list, ThinRc::from(vec![held.clone()]));
+    let held = Value::TypeCon(content, ctx.cx().region().run(vec![*elem]));
+    let cells = Value::TypeCon(list, ctx.cx().region().run(vec![held]));
     Ok((held, cells))
 }
 
 /// The type of a local.
-pub(crate) fn local_type(ctx: &Ctx, level: Lvl) -> Elab<Value> {
+pub(crate) fn local_type<'r>(ctx: &Ctx<'_, 'r>, level: Lvl) -> Elab<'r, Value<'r>> {
     ctx.local_at(level)
-        .map(|local| local.ty.clone())
+        .map(|local| local.ty)
         .ok_or(ElabError::Core(CoreError::BadId))
 }
 
 /// A token bound to a name the checker makes, around what `body` makes.
-pub(crate) fn bound_token(
-    ctx: &mut Ctx,
+pub(crate) fn bound_token<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     text: &str,
-    (term, ty): (TermId, Value),
+    (term, ty): (TermId, Value<'r>),
     origin: Origin,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let here = ctx.locals_len();
     let name = ctx.made_name(text);
     let ty_term = ctx.quote(&ty)?;
@@ -4033,14 +4126,14 @@ pub(crate) fn bound_token(
 /// `drop(.Succ(k), cells)`, by `drop_one` of the prelude, and then the
 /// range of one cell is taken as the token at its cell. The pieces of a
 /// `Device` have no content to spell.
-fn after_cell(
-    ctx: &mut Ctx,
-    made: &Move,
+fn after_cell<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     (single, rest): (Lvl, Lvl),
-    (outer, index, to): (&Block, &Value, &Value),
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    (outer, index, to): (&Block<'r>, &Value<'r>, &Value<'r>),
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let Some(cells) = &outer.cells else {
         return as_cell(ctx, made, single, (outer, index, to), expected, body);
     };
@@ -4057,12 +4150,12 @@ fn after_cell(
     // drop(1, drop(k, cells)) is drop(.Succ(k), cells).
     let rest_ty = local_type(ctx, rest)?;
     let after = block_of(ctx, made, &rest_ty)?;
-    let next = Value::Ctor(succ, ThinRc::from(vec![index.clone()]));
-    let back = applied(ctx, drop, vec![held.clone(), next, cells.clone()])?;
+    let next = Value::Ctor(succ, ctx.cx().region().run(vec![*index]));
+    let back = applied(ctx, drop, vec![held, next, *cells])?;
     let lemma = stated(
         ctx,
         builtins.global(Known::PreludeDropOne),
-        &[held, index.clone(), cells.clone()],
+        &[held, *index, *cells],
         origin,
     )?;
     let rest_term = crate::memory::var(ctx, rest, origin)?;
@@ -4081,14 +4174,14 @@ fn after_cell(
 /// `memory.lus`, `as_cell_device` of `device.lus`), around what `body`
 /// makes. The content of an access is spelled `[content_at(cells, k)]`
 /// first, by `take_one` of the prelude. A `Device` has none to spell.
-fn as_cell(
-    ctx: &mut Ctx,
-    made: &Move,
+fn as_cell<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     single: Lvl,
-    (outer, index, to): (&Block, &Value, &Value),
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    (outer, index, to): (&Block<'r>, &Value<'r>, &Value<'r>),
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let Some(moves) = outer.taken.by_range(ctx) else {
         return Err(made.error());
     };
@@ -4134,13 +4227,13 @@ fn as_cell(
 /// The access to a range of one cell of the array whose content is
 /// `cells`, with its content spelled `[content_at(cells, k)]`, by
 /// `take_one` of the prelude (`lang.md` 2.10): the term and its type.
-fn one_content(
-    ctx: &mut Ctx,
-    made: &Move,
+fn one_content<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     (single, single_term): (Lvl, TermId),
-    (outer, cells): (&Block, &Value),
-    index: &Value,
-) -> Elab<(TermId, Value)> {
+    (outer, cells): (&Block<'r>, &Value<'r>),
+    index: &Value<'r>,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(cons), Some(nil), Some(content_at), Some(take_one)) = (
         builtins.ctor(Known::PreludeListCtorCons),
@@ -4151,18 +4244,14 @@ fn one_content(
         return Err(made.error());
     };
     let origin = made.at;
-    let elem = outer.elem.clone();
+    let elem = outer.elem;
     let (held, cells_ty) = cells_types(ctx, &elem)?;
     let single_ty = local_type(ctx, single)?;
     let range = block_of(ctx, made, &single_ty)?;
     // take(1, drop(k, cells)) is [content_at(cells, k)].
-    let at_index = applied(
-        ctx,
-        content_at,
-        vec![elem.clone(), cells.clone(), index.clone()],
-    )?;
-    let empty = Value::Ctor(nil, ThinRc::from(vec![held.clone()]));
-    let alone = Value::Ctor(cons, ThinRc::from(vec![held, at_index, empty]));
+    let at_index = applied(ctx, content_at, vec![elem, *cells, *index])?;
+    let empty = Value::Ctor(nil, ctx.cx().region().run(vec![held]));
+    let alone = Value::Ctor(cons, ctx.cx().region().run(vec![held, at_index, empty]));
     let elem_ty = type_of(ctx, &elem)?;
     let nat_ty = nat_type(ctx)?;
     let entries = [
@@ -4187,14 +4276,14 @@ fn one_content(
 /// `cell_of_offset` at each step. The equation between the two addresses
 /// is stated, so that the token is known at either, and it is cast along
 /// it. `by` names the move that took the cell out.
-fn at_its_index(
-    ctx: &mut Ctx,
-    made: &Move,
+fn at_its_index<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     cell: Lvl,
-    (to, by): (&Value, &str),
+    (to, by): (&Value<'r>, &str),
     text: &str,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(eq), Some(trans)) = (
         builtins.type_con(Known::PreludeEq),
@@ -4211,15 +4300,15 @@ fn at_its_index(
     let (Some(elem), Some(first)) = (args.first(), args.get(1)) else {
         return Err(made.error());
     };
-    let ref_ty = crate::memory::ref_of(ctx, elem.clone())?;
+    let ref_ty = crate::memory::ref_of(ctx, *elem)?;
     // The proof that the address the cut gave is `to`, one law at a time.
-    let mut current = first.clone();
+    let mut current = *first;
     let mut proof: Option<TermId> = None;
-    let join = |ctx: &mut Ctx,
+    let join = |ctx: &mut Ctx<'_, 'r>,
                 proof: Option<TermId>,
-                (from, next): (&Value, &Value),
+                (from, next): (&Value<'r>, &Value<'r>),
                 step: TermId|
-     -> Elab<TermId> {
+     -> Elab<'r, TermId> {
         let Some(before) = proof else {
             return Ok(step);
         };
@@ -4275,15 +4364,12 @@ fn at_its_index(
         && let Some(last) = same_cell(ctx, &current, to, &ref_ty, origin)?
     {
         proof = Some(join(ctx, proof, (&current, to), last)?);
-        current = to.clone();
+        current = *to;
     }
     let Some(proof) = proof else {
         return body(ctx);
     };
-    let fact = Value::TypeCon(
-        eq,
-        ThinRc::from(vec![ref_ty, first.clone(), current.clone()]),
-    );
+    let fact = Value::TypeCon(eq, ctx.cx().region().run(vec![ref_ty, *first, current]));
     with_fact(ctx, (proof, fact), origin, &mut |ctx| {
         let stated = Lvl(ctx.depth().0.saturating_sub(1));
         let proof = crate::memory::var(ctx, stated, origin)?;
@@ -4299,18 +4385,18 @@ fn at_its_index(
 }
 
 /// `Nat` of the prelude.
-fn nat_type(ctx: &mut Ctx) -> Elab<Value> {
+fn nat_type<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Value<'r>> {
     let nat = ctx
         .cx()
         .signature()
         .builtins()
         .type_con(Known::PreludeNat)
         .ok_or(ElabError::Core(CoreError::BadId))?;
-    Ok(Value::TypeCon(nat, ThinRc::from(Vec::new())))
+    Ok(Value::TypeCon(nat, ctx.cx().region().run(Vec::new())))
 }
 
 /// The type of a value, where the core reads it.
-fn type_of(ctx: &mut Ctx, value: &Value) -> Elab<Value> {
+fn type_of<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>) -> Elab<'r, Value<'r>> {
     crate::memory::type_of_value(ctx, value).ok_or(ElabError::Core(CoreError::Malformed))
 }
 
@@ -4320,12 +4406,12 @@ const MAX_MENDS: u32 = 64;
 
 /// The unused token of `taken` in scope at an address, by conversion, or by
 /// a proof that its address is the one asked, which is given with it.
-fn found_at(
-    ctx: &mut Ctx,
+fn found_at<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     taken: Taken,
-    at: &Value,
+    at: &Value<'r>,
     origin: Origin,
-) -> Elab<Option<(Unused, Option<TermId>)>> {
+) -> Elab<'r, Option<(Unused<'r>, Option<TermId>)>> {
     let former = taken.former(ctx).ok_or(ElabError::Core(CoreError::BadId))?;
     if let Some((token, _)) = token_at(ctx, (former, taken.arity()), at)? {
         return Ok(Some((token, None)));
@@ -4340,7 +4426,7 @@ fn found_at(
         let (Some(cell), Some(address)) = (args.first(), args.get(1)) else {
             continue;
         };
-        let held_ty = crate::memory::ref_of(ctx, cell.clone())?;
+        let held_ty = crate::memory::ref_of(ctx, *cell)?;
         if !crate::call::converts_as_is(ctx, &held_ty, &at_ty)? {
             continue;
         }
@@ -4356,12 +4442,12 @@ fn found_at(
 /// scope, and the term and the type it is given as, at the address `at`
 /// (`lang.md` 4.6). A piece that a call gave back at another spelling of
 /// its address is cast along the proof that the two are one.
-fn piece_at(
-    ctx: &mut Ctx,
-    made: &Move,
-    at: &Value,
-    (token, proof): &(Unused, Option<TermId>),
-) -> Elab<(TermId, TermId, Value)> {
+fn piece_at<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    at: &Value<'r>,
+    (token, proof): &(Unused<'r>, Option<TermId>),
+) -> Elab<'r, (TermId, TermId, Value<'r>)> {
     let origin = made.at;
     let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
     let Some(proof) = *proof else {
@@ -4379,7 +4465,11 @@ fn piece_at(
 /// scope: the piece, or one it was cut into, is a range of the array, and
 /// the range starts at 0 with as many cells as the cut left before it, or
 /// starts where the cut was.
-fn cut_point(ctx: &mut Ctx, taken: Taken, at: &Value) -> Elab<Option<Value>> {
+fn cut_point<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    taken: Taken,
+    at: &Value<'r>,
+) -> Elab<'r, Option<Value<'r>>> {
     let former = taken.former(ctx).ok_or(ElabError::Core(CoreError::BadId))?;
     // The front of the cut says where it was. The pieces of a back that was
     // cut again start further on, and are read only where no front is here.
@@ -4397,7 +4487,9 @@ fn cut_point(ctx: &mut Ctx, taken: Taken, at: &Value) -> Elab<Option<Value>> {
                 Some(Step::Range { base, from, count }) => {
                     if crate::call::converts_as_is(ctx, &base, at)? {
                         match ctx.force(&from)? {
-                            Value::Nat(number) if number == 0u32.into() => return Ok(Some(count)),
+                            Value::Nat(number) if *number == BigUint::from(0u32) => {
+                                return Ok(Some(count));
+                            }
                             _ => further = further.or(Some(from)),
                         }
                         break;
@@ -4421,12 +4513,12 @@ fn cut_point(ctx: &mut Ctx, taken: Taken, at: &Value) -> Elab<Option<Value>> {
 /// it, and a piece that starts further on and ends inside the range says
 /// where the cut was. `count` is how many cells the range has, and the
 /// pieces read are of `taken`.
-fn cut_inside(
-    ctx: &mut Ctx,
+fn cut_inside<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     taken: Taken,
-    (at, count): (&Value, &Value),
+    (at, count): (&Value<'r>, &Value<'r>),
     origin: Origin,
-) -> Elab<Option<Value>> {
+) -> Elab<'r, Option<Value<'r>>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(former), Some(sub)) = (taken.former(ctx), builtins.global(Known::PreludeSub)) else {
         return Ok(None);
@@ -4436,7 +4528,7 @@ fn cut_inside(
         return Ok(None);
     }
     let end = sum(ctx, &here.start, count)?;
-    let one = Value::Nat(1u32.into());
+    let one = Value::Nat(ctx.cx().region().nat(1u32.into()));
     // The piece that starts the range says how long the front is, as its
     // count is written. One that starts further on is read only where no
     // such piece is here.
@@ -4452,14 +4544,14 @@ fn cut_inside(
         if place.steps == 0 || !crate::call::converts_as_is(ctx, &place.root, &here.root)? {
             continue;
         }
-        let cells = place.count.clone().unwrap_or_else(|| one.clone());
+        let cells = place.count.unwrap_or(one);
         // A piece of no cell names no cut of this range: it is the front of
         // a cut at this start of an array that holds the range, and the
         // range starts after it as much as at it.
         let none = match ctx.force(&cells)? {
-            Value::Nat(number) => number == 0u32.into(),
+            Value::Nat(number) => *number == BigUint::from(0u32),
             _ => {
-                let zero = Value::Nat(0u32.into());
+                let zero = Value::Nat(ctx.cx().region().nat(0u32.into()));
                 let at_most = order(ctx, false, &cells, &zero)?;
                 proved(ctx, &at_most, origin)?
             }
@@ -4494,11 +4586,7 @@ fn cut_inside(
         let piece_end = sum(ctx, &place.start, &cells)?;
         let within = order(ctx, false, &piece_end, &end)?;
         if proved(ctx, &within, origin)? {
-            further = Some(applied(
-                ctx,
-                sub,
-                vec![place.start.clone(), here.start.clone()],
-            )?);
+            further = Some(applied(ctx, sub, vec![place.start, here.start])?);
         }
     }
     Ok(further)
@@ -4508,7 +4596,12 @@ fn cut_inside(
 /// range is of (`offset_of_offset` of `memory.lus`), stated for an address,
 /// around what `body` makes: a piece in scope that is written at an address
 /// of the array is then proved at this one (`lang.md` 3.2).
-fn range_in_the_array(ctx: &mut Ctx, made: &Move, at: &Value, body: Rest<'_>) -> Elab<TermId> {
+fn range_in_the_array<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    at: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let builtins = *ctx.cx().signature().builtins();
     let Some(Step::Range {
         base,
@@ -4548,7 +4641,12 @@ fn range_in_the_array(ctx: &mut Ctx, made: &Move, at: &Value, body: Rest<'_>) ->
 /// goes through, stated around what `body` makes: an access to that cell
 /// that is written at an index of the array is then proved at this address
 /// (`lang.md` 3.2).
-fn cell_in_the_array(ctx: &mut Ctx, made: &Move, at: &Value, body: Rest<'_>) -> Elab<TermId> {
+fn cell_in_the_array<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    at: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let builtins = *ctx.cx().signature().builtins();
     let Some(Step::Cell { base, index }) = written_step(ctx, at)? else {
         return body(ctx);
@@ -4594,15 +4692,15 @@ fn cell_in_the_array(ctx: &mut Ctx, made: &Move, at: &Value, body: Rest<'_>) -> 
 /// token at that cell again (`as_array`, `as_array_device`). The content of
 /// an access that is mended is spelled as `lang.md` 2.10 says, by the
 /// lemmas of the prelude.
-fn restore(
-    ctx: &mut Ctx,
-    made: &Move,
+fn restore<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     taken: Taken,
-    at: &Value,
+    at: &Value<'r>,
     depth: u32,
-    expected: &Value,
-    then: Rest<'_>,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+    then: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     if depth >= MAX_MENDS {
         return Err(at_the_most_mends(made.error()));
     }
@@ -4626,18 +4724,10 @@ fn restore(
         ) else {
             return Err(made.error());
         };
-        let zero = Value::Nat(0u32.into());
-        let left = applied(
-            ctx,
-            at_offset,
-            vec![elem.clone(), count.clone(), at.clone(), zero, k.clone()],
-        )?;
-        let after = applied(ctx, sub, vec![count.clone(), k.clone()])?;
-        let right = applied(
-            ctx,
-            at_offset,
-            vec![elem.clone(), count.clone(), at.clone(), k.clone(), after],
-        )?;
+        let zero = Value::Nat(ctx.cx().region().nat(0u32.into()));
+        let left = applied(ctx, at_offset, vec![elem, count, *at, zero, k])?;
+        let after = applied(ctx, sub, vec![count, k])?;
+        let right = applied(ctx, at_offset, vec![elem, count, *at, k, after])?;
         return restore(ctx, made, taken, &left, next, expected, &mut |ctx| {
             restore(ctx, made, taken, &right, next, expected, &mut |ctx| {
                 mend_two(
@@ -4661,18 +4751,10 @@ fn restore(
         ) else {
             return Err(made.error());
         };
-        let zero = Value::Nat(0u32.into());
-        let left = applied(
-            ctx,
-            at_offset,
-            vec![elem.clone(), count.clone(), at.clone(), zero, k.clone()],
-        )?;
-        let after = applied(ctx, sub, vec![count.clone(), k.clone()])?;
-        let right = applied(
-            ctx,
-            at_offset,
-            vec![elem.clone(), count.clone(), at.clone(), k.clone(), after],
-        )?;
+        let zero = Value::Nat(ctx.cx().region().nat(0u32.into()));
+        let left = applied(ctx, at_offset, vec![elem, count, *at, zero, k])?;
+        let after = applied(ctx, sub, vec![count, k])?;
+        let right = applied(ctx, at_offset, vec![elem, count, *at, k, after])?;
         return range_in_the_array(ctx, made, &left, &mut |ctx| {
             range_in_the_array(ctx, made, &right, &mut |ctx| {
                 restore(ctx, made, taken, &left, next, expected, &mut |ctx| {
@@ -4700,9 +4782,9 @@ fn restore(
         return Err(made.error());
     };
     let access = (former, taken.arity());
-    let zero = Value::Nat(0u32.into());
-    let cell_at = applied(ctx, at_cell, vec![elem.clone(), count, at.clone(), zero])?;
-    let cell_ty = crate::memory::ref_of(ctx, elem.clone())?;
+    let zero = Value::Nat(ctx.cx().region().nat(0u32.into()));
+    let cell_at = applied(ctx, at_cell, vec![elem, count, *at, zero])?;
+    let cell_ty = crate::memory::ref_of(ctx, elem)?;
     let cell = (&elem, &cell_at, &cell_ty);
     let globals = (moves, access);
     // A cell that a cut took out of this range is known at this address.
@@ -4736,40 +4818,41 @@ fn restore(
 /// The array in the cell at `cell_at`, as the pieces cut from it name it,
 /// where a token in scope is a cell or a range of it: by conversion, or by
 /// a proof that the two addresses are one.
-fn array_cut_at(
-    ctx: &mut Ctx,
+fn array_cut_at<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     taken: Taken,
-    (cell_at, cell_ty): (&Value, &Value),
+    (cell_at, cell_ty): (&Value<'r>, &Value<'r>),
     origin: Origin,
-) -> Elab<Option<Value>> {
+) -> Elab<'r, Option<Value<'r>>> {
     let Some(former) = taken.former(ctx) else {
         return Ok(None);
     };
-    let mut here =
-        |ctx: &mut Ctx, base: &Value| at_or_proved(ctx, base, (cell_at, cell_ty), origin);
+    let mut here = |ctx: &mut Ctx<'_, 'r>, base: &Value<'r>| {
+        at_or_proved(ctx, base, (cell_at, cell_ty), origin)
+    };
     cut_below(ctx, (former, taken.arity()), Through::Arrays, &mut here)
 }
 
 /// Whether `address` is the cell at `cell_at`: by conversion, or by a
 /// proof that the two addresses are one.
-fn at_or_proved(
-    ctx: &mut Ctx,
-    address: &Value,
-    (cell_at, cell_ty): (&Value, &Value),
+fn at_or_proved<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    address: &Value<'r>,
+    (cell_at, cell_ty): (&Value<'r>, &Value<'r>),
     origin: Origin,
-) -> Elab<bool> {
+) -> Elab<'r, bool> {
     Ok(crate::memory::same_or_proved(ctx, cell_at, address, cell_ty, origin)?.is_some())
 }
 
 /// The mend by field of the record in the cell at `cell_at`, where it was
 /// cut: the shell of its access, or the `Device` of a field of it, is in
 /// scope at that address, by conversion or by a proof.
-fn record_cut_at(
-    ctx: &mut Ctx,
+fn record_cut_at<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     taken: Taken,
-    (cell_at, cell_ty): (&Value, &Value),
+    (cell_at, cell_ty): (&Value<'r>, &Value<'r>),
     origin: Origin,
-) -> Elab<Option<Mended>> {
+) -> Elab<'r, Option<Mended<'r>>> {
     match taken {
         // The record is at the address the `Device`s of its fields name it
         // by, which may be another spelling of the cell.
@@ -4777,8 +4860,9 @@ fn record_cut_at(
             let Some(device) = taken.former(ctx) else {
                 return Ok(None);
             };
-            let mut here =
-                |ctx: &mut Ctx, base: &Value| at_or_proved(ctx, base, (cell_at, cell_ty), origin);
+            let mut here = |ctx: &mut Ctx<'_, 'r>, base: &Value<'r>| {
+                at_or_proved(ctx, base, (cell_at, cell_ty), origin)
+            };
             // The record as its fields name it, `at_cell` folded.
             match cut_below(ctx, (device, 3), Through::Fields, &mut here)? {
                 Some(at) => Ok(Some(Mended::Device {
@@ -4814,12 +4898,12 @@ fn record_cut_at(
 /// The unused token of a former of `arity` arguments in scope at the cell
 /// at `cell_at`, by conversion, or by a proof that its address is that
 /// one, which is given with it.
-fn cell_here(
-    ctx: &mut Ctx,
-    (elem, cell_at, cell_ty): (&Value, &Value, &Value),
+fn cell_here<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (elem, cell_at, cell_ty): (&Value<'r>, &Value<'r>, &Value<'r>),
     (former, arity): (Former, usize),
     origin: Origin,
-) -> Elab<Option<(Unused, Option<TermId>)>> {
+) -> Elab<'r, Option<(Unused<'r>, Option<TermId>)>> {
     for token in crate::tokens::unused(ctx)? {
         let Some(args) = arguments_of(ctx, &token.ty, former, arity)? else {
             continue;
@@ -4843,15 +4927,15 @@ fn cell_here(
 /// around what `then` makes. The cell is known at the address the
 /// outermost array gives it, or at the one a call gave back: the token is
 /// cast along the proof that it is cell 0 of this range.
-fn cell_as_array(
-    ctx: &mut Ctx,
-    made: &Move,
-    (at, at_ty): (&Value, &Value),
-    (elem, cell_at, cell_ty): (&Value, &Value, &Value),
+fn cell_as_array<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    (at, at_ty): (&Value<'r>, &Value<'r>),
+    (elem, cell_at, cell_ty): (&Value<'r>, &Value<'r>, &Value<'r>),
     (moves, access): (ByRange, (Former, usize)),
-    expected: &Value,
-    then: Rest<'_>,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+    then: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let origin = made.at;
     let loc = ctx.loc(origin);
     let Some((token, proof)) = cell_here(ctx, (elem, cell_at, cell_ty), access, origin)? else {
@@ -4870,7 +4954,7 @@ fn cell_as_array(
         }
     };
     let entries = [
-        ("at", Entry::Term(ctx.quote(at)?, at_ty.clone())),
+        ("at", Entry::Term(ctx.quote(at)?, *at_ty)),
         (moves.token, Entry::Term(given, given_ty)),
     ];
     let (as_array, name) = moves.as_array;
@@ -4893,9 +4977,11 @@ fn cell_as_array(
 }
 
 /// A call of a definition as it is written, when a value is one.
-fn folded_call(ctx: &Ctx, value: &Value) -> Elab<Option<(lus_core::ids::GlobalId, Vec<Value>)>> {
-    let folded =
-        lus_core::eval::force_at_with(ctx.cx(), value.clone(), 0, lus_core::eval::Unfolding::No)?;
+fn folded_call<'r>(
+    ctx: &Ctx<'_, 'r>,
+    value: &Value<'r>,
+) -> Elab<'r, Option<(lus_core::ids::GlobalId, Vec<Value<'r>>)>> {
+    let folded = lus_core::eval::force_at_with(ctx.cx(), *value, 0, lus_core::eval::Unfolding::No)?;
     let (id, spine) = match &folded {
         Value::Rigid(Head::Global(id), spine) => (*id, spine),
         Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) => (*id, spine),
@@ -4914,15 +5000,15 @@ fn folded_call(ctx: &Ctx, value: &Value) -> Elab<Option<(lus_core::ids::GlobalId
 /// cut from, by `append_take_drop`, `mend_range` and `mend_cell` of the
 /// prelude, and with one cell changed they give `update` of it, by
 /// `mend_update`.
-fn mend_two(
-    ctx: &mut Ctx,
-    made: &Move,
+fn mend_two<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     taken: Taken,
-    (at, k): (&Value, &Value),
-    (left, right): (&Value, &Value),
-    expected: &Value,
-    then: Rest<'_>,
-) -> Elab<TermId> {
+    (at, k): (&Value<'r>, &Value<'r>),
+    (left, right): (&Value<'r>, &Value<'r>),
+    expected: &Value<'r>,
+    then: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let Some(moves) = taken.by_range(ctx) else {
         return Err(made.error());
     };
@@ -4976,14 +5062,14 @@ fn mend_two(
 /// that says so. Where no lemma speaks of the two pieces, the content is
 /// the one the mend gave, the two contents one after the other. A `Device`
 /// has no content, and stands as the mend gave it.
-fn spelled(
-    ctx: &mut Ctx,
-    made: &Move,
+fn spelled<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     mended: Lvl,
-    (front, back): (&Block, &Block),
-    expected: &Value,
-    then: Rest<'_>,
-) -> Elab<TermId> {
+    (front, back): (&Block<'r>, &Block<'r>),
+    expected: &Value<'r>,
+    then: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let origin = made.at;
     let loc = ctx.loc(origin);
     let (Some(first), Some(second)) = (&front.cells, &back.cells) else {
@@ -5010,12 +5096,12 @@ fn spelled(
 /// cells)`, and the back the rest of the cells as they were cut, or a cell
 /// and then the rest, or a range and then the rest. `None` where no lemma
 /// speaks of the two.
-fn spelling(
-    ctx: &mut Ctx,
+fn spelling<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    elem: &Value,
-    (front, back): (&Value, &Value),
-) -> Elab<Option<(TermId, Value)>> {
+    elem: &Value<'r>,
+    (front, back): (&Value<'r>, &Value<'r>),
+) -> Elab<'r, Option<(TermId, Value<'r>)>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(take), Some(drop)) = (
         builtins.global(Known::PreludeTake),
@@ -5034,7 +5120,7 @@ fn spelling(
     if id != take {
         return Ok(None);
     }
-    let dropped = |ctx: &mut Ctx, value: &Value, from: &Value| -> Elab<bool> {
+    let dropped = |ctx: &mut Ctx<'_, 'r>, value: &Value<'r>, from: &Value<'r>| -> Elab<'r, bool> {
         let Some((id, args)) = folded_call(ctx, value)? else {
             return Ok(false);
         };
@@ -5051,10 +5137,10 @@ fn spelling(
         let lemma = stated(
             ctx,
             builtins.global(Known::PreludeAppendTakeDrop),
-            &[held.clone(), k.clone(), cells.clone()],
+            &[held, *k, *cells],
             origin,
         )?;
-        return Ok(Some((lemma.0, cells.clone())));
+        return Ok(Some((lemma.0, *cells)));
     }
     if let Value::Ctor(id, args) = ctx.force(back)?
         && Some(id) == builtins.ctor(Known::PreludeListCtorCons)
@@ -5079,19 +5165,14 @@ fn spelling(
         ) else {
             return Ok(None);
         };
-        let from_k = applied(ctx, drop, vec![held.clone(), k.clone(), cells.clone()])?;
-        let as_cut = applied(ctx, take, vec![held.clone(), count.clone(), from_k])?;
-        let end = applied(ctx, add, vec![k.clone(), count.clone()])?;
+        let from_k = applied(ctx, drop, vec![held, *k, *cells])?;
+        let as_cut = applied(ctx, take, vec![held, *count, from_k])?;
+        let end = applied(ctx, add, vec![*k, *count])?;
         if !crate::call::converts_as_is(ctx, middle, &as_cut)? || !dropped(ctx, tail, &end)? {
             return Ok(None);
         }
-        let lemma = stated(
-            ctx,
-            Some(lemma),
-            &[held.clone(), k.clone(), count.clone(), cells.clone()],
-            origin,
-        )?;
-        return Ok(Some((lemma.0, cells.clone())));
+        let lemma = stated(ctx, Some(lemma), &[held, *k, *count, *cells], origin)?;
+        return Ok(Some((lemma.0, *cells)));
     }
     Ok(None)
 }
@@ -5100,14 +5181,14 @@ fn spelling(
 /// `Eq(update(from, index, value), update(to, index, value))`. A lemma and
 /// no `cong`: a function over the list would capture `value`, which may
 /// hold facts of one thread (`lang.md` 2.5).
-fn under_update(
-    ctx: &mut Ctx,
+fn under_update<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    elem: &Value,
-    (from, to): (&Value, &Value),
-    (index, value): (&Value, &Value),
+    elem: &Value<'r>,
+    (from, to): (&Value<'r>, &Value<'r>),
+    (index, value): (&Value<'r>, &Value<'r>),
     proof: TermId,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     let lemma = ctx
         .cx()
         .signature()
@@ -5123,7 +5204,12 @@ fn under_update(
 }
 
 /// A call of a lemma of the prelude, with every argument.
-fn lemma_call(ctx: &mut Ctx, lemma: GlobalId, args: &[TermId], origin: Origin) -> TermId {
+fn lemma_call<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    lemma: GlobalId,
+    args: &[TermId],
+    origin: Origin,
+) -> TermId {
     let head = ctx.add(Term::Global(lemma), origin);
     let range = ctx.cx_mut().store_mut().add_terms(args);
     ctx.add(Term::App(head, range), origin)
@@ -5134,14 +5220,14 @@ fn lemma_call(ctx: &mut Ctx, lemma: GlobalId, args: &[TermId], origin: Origin) -
 /// .Cons(to, tail)))`, the pieces around a cell. A lemma and no `cong`: a
 /// function over the cell would capture the list, whose contents may hold
 /// facts of one thread (`lang.md` 2.5).
-fn over_cell(
-    ctx: &mut Ctx,
+fn over_cell<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    elem: &Value,
-    (front, tail): (&Value, &Value),
-    (from, to): (&Value, &Value),
+    elem: &Value<'r>,
+    (front, tail): (&Value<'r>, &Value<'r>),
+    (from, to): (&Value<'r>, &Value<'r>),
     proof: TermId,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     let lemma = ctx
         .cx()
         .signature()
@@ -5159,14 +5245,14 @@ fn over_cell(
 /// `trans` of the prelude between two proofs over lists of contents:
 /// `Eq(a, b)` and `Eq(b, c)` give `Eq(a, c)`. `None` where the prelude has
 /// no `trans`.
-fn joined(
-    ctx: &mut Ctx,
+fn joined<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    elem: &Value,
-    (a, b, c): (&Value, &Value, &Value),
+    elem: &Value<'r>,
+    (a, b, c): (&Value<'r>, &Value<'r>, &Value<'r>),
     ab: TermId,
     bc: TermId,
-) -> Elab<Option<TermId>> {
+) -> Elab<'r, Option<TermId>> {
     let Some(trans) = ctx.cx().signature().builtins().global(Known::PreludeTrans) else {
         return Ok(None);
     };
@@ -5196,14 +5282,14 @@ const MAX_LATER: u32 = 64;
 /// after it that was written, `update(rest, m, later)` in the tail, comes
 /// out of the mend, by `mend_update_after`, at its index in the list:
 /// `update(.., add(.Succ(k), m), later)`. `None` for any other tail.
-fn around_cell(
-    ctx: &mut Ctx,
+fn around_cell<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    (elem, cells, k): (&Value, &Value, &Value),
-    value: &Value,
-    tail: &Value,
+    (elem, cells, k): (&Value<'r>, &Value<'r>, &Value<'r>),
+    value: &Value<'r>,
+    tail: &Value<'r>,
     depth: u32,
-) -> Elab<Option<(TermId, Value)>> {
+) -> Elab<'r, Option<(TermId, Value<'r>)>> {
     if depth >= MAX_LATER {
         return Ok(None);
     }
@@ -5232,16 +5318,16 @@ fn around_cell(
     };
     let (held, cells_ty) = cells_types(ctx, elem)?;
     let nat_ty = nat_type(ctx)?;
-    let next = Value::Ctor(succ, ThinRc::from(vec![k.clone()]));
+    let next = Value::Ctor(succ, ctx.cx().region().run(vec![*k]));
     // `append([], rest)` is `rest`.
     let tail = match folded_call(ctx, tail)? {
         Some((id, args)) if id == append => match args.as_slice() {
             [_, left, right] if matches!(ctx.force(left)?, Value::Ctor(id, _) if id == nil) => {
-                right.clone()
+                *right
             }
-            _ => tail.clone(),
+            _ => *tail,
         },
-        _ => tail.clone(),
+        _ => *tail,
     };
     let called = folded_call(ctx, &tail)?;
     if let Some((id, args)) = &called
@@ -5250,11 +5336,7 @@ fn around_cell(
         && crate::call::converts_as_is(ctx, count, &next)?
         && crate::call::converts_as_is(ctx, items, cells)?
     {
-        let as_cut = applied(
-            ctx,
-            content_at,
-            vec![elem.clone(), cells.clone(), k.clone()],
-        )?;
+        let as_cut = applied(ctx, content_at, vec![*elem, *cells, *k])?;
         let unchanged = crate::call::converts_as_is(ctx, value, &as_cut)?;
         // A cell whose content an opening brought to `.Init` of a value,
         // and that holds it still, is mended as it was cut: the pieces are
@@ -5266,22 +5348,14 @@ fn around_cell(
         let unchanged = unchanged || back.is_some();
         let mut entries = vec![
             ("T", Entry::Term(ctx.quote(elem)?, type_of(ctx, elem)?)),
-            ("c", Entry::Term(ctx.quote(cells)?, cells_ty.clone())),
-            ("i", Entry::Term(ctx.quote(k)?, nat_ty.clone())),
+            ("c", Entry::Term(ctx.quote(cells)?, cells_ty)),
+            ("i", Entry::Term(ctx.quote(k)?, nat_ty)),
         ];
         let (global, name, to) = match unchanged {
-            true => (
-                builtins.global(Known::PreludeMendCell),
-                "mend_cell",
-                cells.clone(),
-            ),
+            true => (builtins.global(Known::PreludeMendCell), "mend_cell", *cells),
             false => {
-                entries.push(("value", Entry::Term(ctx.quote(value)?, held.clone())));
-                let written = applied(
-                    ctx,
-                    update,
-                    vec![elem.clone(), cells.clone(), k.clone(), value.clone()],
-                )?;
+                entries.push(("value", Entry::Term(ctx.quote(value)?, held)));
+                let written = applied(ctx, update, vec![*elem, *cells, *k, *value])?;
                 (
                     builtins.global(Known::PreludeMendUpdate),
                     "mend_update",
@@ -5301,20 +5375,17 @@ fn around_cell(
         let Some(back) = back else {
             return Ok(Some((lemma.term, to)));
         };
-        let pieces = |ctx: &mut Ctx, cell: &Value| -> Elab<Value> {
-            let front = applied(ctx, take, vec![held.clone(), k.clone(), cells.clone()])?;
+        let pieces = |ctx: &mut Ctx<'_, 'r>, cell: &Value<'r>| -> Elab<'r, Value<'r>> {
+            let front = applied(ctx, take, vec![held, *k, *cells])?;
             let cons = builtins
                 .ctor(Known::PreludeListCtorCons)
                 .ok_or(ElabError::Core(CoreError::BadId))?;
-            let with = Value::Ctor(
-                cons,
-                ThinRc::from(vec![held.clone(), cell.clone(), tail.clone()]),
-            );
-            applied(ctx, append, vec![held.clone(), front, with])
+            let with = Value::Ctor(cons, ctx.cx().region().run(vec![held, *cell, tail]));
+            applied(ctx, append, vec![held, front, with])
         };
         let found = pieces(ctx, value)?;
         let cut = pieces(ctx, &as_cut)?;
-        let front = applied(ctx, take, vec![held.clone(), k.clone(), cells.clone()])?;
+        let front = applied(ctx, take, vec![held, *k, *cells])?;
         let along = over_cell(ctx, origin, elem, (&front, &tail), (value, &as_cut), back)?;
         let proof = joined(ctx, origin, elem, (&found, &cut, &to), along, lemma.term)?;
         return Ok(proof.map(|proof| (proof, to)));
@@ -5339,31 +5410,25 @@ fn around_cell(
     // mend_update_after: the change after the cell comes out of the mend.
     let entries = [
         ("T", Entry::Term(ctx.quote(elem)?, type_of(ctx, elem)?)),
-        ("c", Entry::Term(ctx.quote(cells)?, cells_ty.clone())),
-        ("i", Entry::Term(ctx.quote(k)?, nat_ty.clone())),
-        ("value", Entry::Term(ctx.quote(value)?, held.clone())),
-        ("rest", Entry::Term(ctx.quote(rest)?, cells_ty.clone())),
-        ("m", Entry::Term(ctx.quote(m)?, nat_ty.clone())),
-        ("later", Entry::Term(ctx.quote(later)?, held.clone())),
+        ("c", Entry::Term(ctx.quote(cells)?, cells_ty)),
+        ("i", Entry::Term(ctx.quote(k)?, nat_ty)),
+        ("value", Entry::Term(ctx.quote(value)?, held)),
+        ("rest", Entry::Term(ctx.quote(rest)?, cells_ty)),
+        ("m", Entry::Term(ctx.quote(m)?, nat_ty)),
+        ("later", Entry::Term(ctx.quote(later)?, held)),
     ];
     let floor = ctx.request_floor();
     let outer = crate::call::apply_named(ctx, after, &entries, origin, "mend_update_after")?;
     crate::tokens::settle_statement(ctx, floor)?;
-    let index = applied(ctx, add, vec![next.clone(), m.clone()])?;
-    let front = applied(ctx, take, vec![held.clone(), k.clone(), cells.clone()])?;
+    let index = applied(ctx, add, vec![next, *m])?;
+    let front = applied(ctx, take, vec![held, *k, *cells])?;
     let cons = builtins
         .ctor(Known::PreludeListCtorCons)
         .ok_or(ElabError::Core(CoreError::BadId))?;
-    let with_rest = Value::Ctor(
-        cons,
-        ThinRc::from(vec![held.clone(), value.clone(), rest.clone()]),
-    );
-    let with_later = Value::Ctor(
-        cons,
-        ThinRc::from(vec![held.clone(), value.clone(), tail.clone()]),
-    );
-    let before = applied(ctx, append, vec![held.clone(), front.clone(), with_rest])?;
-    let whole = applied(ctx, append, vec![held.clone(), front, with_later])?;
+    let with_rest = Value::Ctor(cons, ctx.cx().region().run(vec![held, *value, *rest]));
+    let with_later = Value::Ctor(cons, ctx.cx().region().run(vec![held, *value, tail]));
+    let before = applied(ctx, append, vec![held, front, with_rest])?;
+    let whole = applied(ctx, append, vec![held, front, with_later])?;
     let lifted = under_update(
         ctx,
         origin,
@@ -5372,16 +5437,8 @@ fn around_cell(
         (&index, later),
         inner,
     )?;
-    let middle = applied(
-        ctx,
-        update,
-        vec![elem.clone(), before, index.clone(), later.clone()],
-    )?;
-    let to = applied(
-        ctx,
-        update,
-        vec![elem.clone(), to_inner, index, later.clone()],
-    )?;
+    let middle = applied(ctx, update, vec![*elem, before, index, *later])?;
+    let to = applied(ctx, update, vec![*elem, to_inner, index, *later])?;
     let proof = joined(
         ctx,
         origin,
@@ -5397,13 +5454,13 @@ fn around_cell(
 /// are the same number: `cong` of the prelude over the index, along the
 /// equation the arithmetic of `lang.md` 3.1 proves. `None` where the two
 /// are not cells of one array, or the indices are not proved the same.
-fn same_cell(
-    ctx: &mut Ctx,
-    from: &Value,
-    to: &Value,
-    ref_ty: &Value,
+fn same_cell<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    from: &Value<'r>,
+    to: &Value<'r>,
+    ref_ty: &Value<'r>,
     origin: Origin,
-) -> Elab<Option<TermId>> {
+) -> Elab<'r, Option<TermId>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(eq), Some(cong), Some(at_cell)) = (
         builtins.type_con(Known::PreludeEq),
@@ -5424,10 +5481,7 @@ fn same_cell(
         return Ok(None);
     }
     let nat_ty = nat_type(ctx)?;
-    let goal = Value::TypeCon(
-        eq,
-        ThinRc::from(vec![nat_ty.clone(), index.clone(), asked.clone()]),
-    );
+    let goal = Value::TypeCon(eq, ctx.cx().region().run(vec![nat_ty, *index, *asked]));
     let crate::holes::Asked::Proved(numbers) = ctx.ask_quietly(&goal, origin)? else {
         return Ok(None);
     };
@@ -5436,12 +5490,8 @@ fn same_cell(
     let before = ctx.locals_len();
     let name = ctx.no_name();
     let level = ctx.push_bound(None, name, nat_ty, Some(lus_core::ids::Mark::Erased));
-    let body = applied(
-        ctx,
-        at_cell,
-        vec![elem.clone(), cells.clone(), base.clone(), Value::var(level)],
-    )
-    .and_then(|value| ctx.quote(&value));
+    let body = applied(ctx, at_cell, vec![*elem, *cells, *base, Value::var(level)])
+        .and_then(|value| ctx.quote(&value));
     ctx.truncate_locals(before);
     let body = body?;
     let telescope = ctx
@@ -5470,14 +5520,14 @@ fn same_cell(
 /// The type of the cell and the argument of an address written as a call
 /// of this function of `bytes.lus`: `T` and `at` of `bytes_of(at)`, `T` and
 /// `raw` of `value_at(raw)`.
-fn address_under(
-    ctx: &Ctx,
+fn address_under<'r>(
+    ctx: &Ctx<'_, 'r>,
     global: Option<lus_core::ids::GlobalId>,
-    at: &Value,
-) -> Elab<Option<(Value, Value)>> {
+    at: &Value<'r>,
+) -> Elab<'r, Option<(Value<'r>, Value<'r>)>> {
     Ok(match call_of(ctx, at)? {
         Some((id, args)) if Some(id) == global => match args.as_slice() {
-            [cell, inner] => Some((cell.clone(), inner.clone())),
+            [cell, inner] => Some((*cell, *inner)),
             _ => None,
         },
         _ => None,
@@ -5485,7 +5535,7 @@ fn address_under(
 }
 
 /// The bytes a cell at `value_at(raw)` stands over: `raw`.
-pub fn bytes_under(ctx: &Ctx, at: &Value) -> Elab<Option<Value>> {
+pub fn bytes_under<'r>(ctx: &Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, Option<Value<'r>>> {
     let value_at = ctx.cx().signature().builtins().global(Known::BytesValueAt);
     Ok(address_under(ctx, value_at, at)?.map(|(_, raw)| raw))
 }
@@ -5494,7 +5544,7 @@ pub fn bytes_under(ctx: &Ctx, at: &Value) -> Elab<Option<Value>> {
 /// `at`, whole or as pieces: an access in the array at `bytes_of(at)`, or,
 /// where `at` is `value_at(raw)`, in the array that `raw` is or is a range
 /// of (`lang.md` 4.6). A write over such bytes reads none of them.
-pub fn bytes_held(ctx: &mut Ctx, cell: &Value, at: &Value) -> Elab<bool> {
+pub fn bytes_held<'r>(ctx: &mut Ctx<'_, 'r>, cell: &Value<'r>, at: &Value<'r>) -> Elab<'r, bool> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(bytes_of)) = (
         builtins.global(Known::MemoryAccess),
@@ -5502,7 +5552,7 @@ pub fn bytes_held(ctx: &mut Ctx, cell: &Value, at: &Value) -> Elab<bool> {
     ) else {
         return Ok(false);
     };
-    let bytes = applied(ctx, bytes_of, vec![cell.clone(), at.clone()])?;
+    let bytes = applied(ctx, bytes_of, vec![*cell, *at])?;
     let mut roots = vec![inside(ctx, &bytes)?.root];
     if let Some(raw) = bytes_under(ctx, at)? {
         roots.push(inside(ctx, &raw)?.root);
@@ -5534,13 +5584,13 @@ pub fn bytes_held(ctx: &mut Ctx, cell: &Value, at: &Value) -> Elab<bool> {
 /// empty or ends it: bytes that are full are forgotten first, as any
 /// content of class `*` is (`lang.md` 2.10), and owe no `Valid`.
 /// `Ok(None)` where no such move answers.
-pub fn bytes_move(
-    ctx: &mut Ctx,
-    at: &Value,
-    held: &[Unused],
+pub fn bytes_move<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &Value<'r>,
+    held: &[Unused<'r>],
     empties: bool,
     origin: Origin,
-) -> Elab<Option<Kind>> {
+) -> Elab<'r, Option<Kind<'r>>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(bytes_of)) = (
         builtins.global(Known::MemoryAccess),
@@ -5559,7 +5609,7 @@ pub fn bytes_move(
         };
         let place = inside(ctx, address)?;
         let whole = crate::memory::is_whole(ctx, part)?;
-        tokens.push((token, ctx.force(address)?, content.clone(), place, whole));
+        tokens.push((token, ctx.force(address)?, *content, place, whole));
     }
     if let Some(kind) = cell_over_bytes(ctx, at, &asked, &None, held)? {
         return Ok(Some(kind));
@@ -5601,24 +5651,24 @@ pub fn bytes_move(
             _ => None,
         };
         let (cell, to) = match (&over, address_under(ctx, Some(bytes_of), &place.root)?) {
-            (Some((cell, _)), _) if exact.is_some() => (cell.clone(), None),
+            (Some((cell, _)), _) if exact.is_some() => (*cell, None),
             (Some((cell, raw)), _) if crate::call::converts_as_is(ctx, &place.root, raw)? => {
-                (cell.clone(), None)
+                (*cell, None)
             }
             (_, Some((cell, of))) if crate::call::converts_as_is(ctx, &of, at)? => {
-                (cell, Some(at.clone()))
+                (cell, Some(*at))
             }
             _ => continue,
         };
         let raw = match (&over, exact) {
-            (Some((_, raw)), Some(true)) => Some(raw.clone()),
+            (Some((_, raw)), Some(true)) => Some(*raw),
             _ => None,
         };
         let exact = exact.is_some();
         if place.steps > 0 && !exact {
             return Ok(Some(Kind::MendArray {
                 taken: Taken::Access,
-                at: place.root.clone(),
+                at: place.root,
             }));
         }
         let uninit = crate::memory::is_uninit(ctx, content)?;
@@ -5665,13 +5715,13 @@ pub fn bytes_move(
 /// The access to the cell is taken as its bytes, and where the cell was cut
 /// by field its shell mends it first. `over` is the type and the bytes of a
 /// request at `value_at(raw)`.
-fn cell_over_bytes(
-    ctx: &mut Ctx,
-    at: &Value,
-    asked: &Inside,
-    over: &Option<(Value, Value)>,
-    held: &[Unused],
-) -> Elab<Option<Kind>> {
+fn cell_over_bytes<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &Value<'r>,
+    asked: &Inside<'r>,
+    over: &Option<(Value<'r>, Value<'r>)>,
+    held: &[Unused<'r>],
+) -> Elab<'r, Option<Kind<'r>>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(bytes_of)) = (
         builtins.global(Known::MemoryAccess),
@@ -5735,7 +5785,7 @@ fn cell_over_bytes(
 
 /// Whether the access to an array, of this type, holds `[.Uninit; n]`: no
 /// cell of it is full.
-fn no_byte_defined(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+fn no_byte_defined<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let Some(access) = ctx.cx().signature().builtins().global(Known::MemoryAccess) else {
         return Ok(false);
     };
@@ -5757,7 +5807,12 @@ fn no_byte_defined(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
 
 /// LUS4019: an empty cell and its bytes are one access to the other at part
 /// 1 only (`lang.md` 2.10).
-fn empty_below_whole(ctx: &mut Ctx, made: &Move, place: &str, part: &Value) -> ElabError {
+fn empty_below_whole<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    place: &str,
+    part: &Value<'r>,
+) -> ElabError<'r> {
     let names = ctx.names();
     let shown = ctx.show(part, &names);
     let binder = &made.binder;
@@ -5777,12 +5832,12 @@ fn empty_below_whole(ctx: &mut Ctx, made: &Move, place: &str, part: &Value) -> E
 
 /// LUS4019: what a cell holds is forgotten through its whole access only:
 /// below part 1 another holder reads it (`lang.md` 2.10 and 4.6).
-pub(crate) fn forgets_below_whole(
-    ctx: &mut Ctx,
-    made: &Move,
+pub(crate) fn forgets_below_whole<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     place: &str,
-    part: &Value,
-) -> ElabError {
+    part: &Value<'r>,
+) -> ElabError<'r> {
     let names = ctx.names();
     let shown = ctx.show(part, &names);
     let binder = &made.binder;
@@ -5804,7 +5859,12 @@ pub(crate) fn forgets_below_whole(
 /// LUS4019: a cell that is not known to be full all the way down is its
 /// bytes at part 1 only: an array inside it may have an empty cell
 /// (`lang.md` 4.6).
-fn array_cells_below_whole(ctx: &mut Ctx, made: &Move, place: &str, part: &Value) -> ElabError {
+fn array_cells_below_whole<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    place: &str,
+    part: &Value<'r>,
+) -> ElabError<'r> {
     let names = ctx.names();
     let shown = ctx.show(part, &names);
     let binder = &made.binder;
@@ -5834,13 +5894,13 @@ fn array_cells_below_whole(ctx: &mut Ctx, made: &Move, place: &str, part: &Value
 /// `Empty(access, some, params)` in front of `body`: the cell taken at the
 /// other of its two types (`lang.md` 2.10). The new access is bound
 /// under the name of the one it takes.
-fn empty(
-    ctx: &mut Ctx,
-    made: &Move,
+fn empty<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     token: &Token,
-    (some, params): (&Value, &[Value]),
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    (some, params): (&Value<'r>, &[Value<'r>]),
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let origin = made.at;
     let loc = ctx.loc(origin);
     let (path, _, _) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
@@ -5867,13 +5927,13 @@ fn empty(
     Ok(binding(ctx, name, ty, Written::None, value, rest?, origin))
 }
 
-fn as_bytes(
-    ctx: &mut Ctx,
-    made: &Move,
+fn as_bytes<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     token: &Token,
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(placed), Some(whole_bytes), Some(full_bytes), Some(aligned_bytes)) = (
         builtins.global(Known::MemoryAccess),
@@ -5903,7 +5963,7 @@ fn as_bytes(
         let Some(former) = builtins.global(Known::PreludeFilled) else {
             return Err(made.error());
         };
-        let goal = crate::memory::applied(ctx, former, vec![cell.clone(), item])?;
+        let goal = crate::memory::applied(ctx, former, vec![*cell, item])?;
         match ctx.ask_quietly(&goal, origin)? {
             // It is asked again where the call stands, under the binders
             // the facts below bring.
@@ -5919,12 +5979,12 @@ fn as_bytes(
     // What follows the fact: `held` is the access `placed` gave back here,
     // and none where the fact was stated already and the token stands as
     // it did.
-    let mut rest = |ctx: &mut Ctx, held: Option<Lvl>, aligned: Lvl| -> Elab<TermId> {
+    let mut rest = |ctx: &mut Ctx<'_, 'r>, held: Option<Lvl>, aligned: Lvl| -> Elab<'r, TermId> {
         {
             let aligned_term = crate::memory::var(ctx, aligned, origin)?;
             let aligned_ty = local_type(ctx, aligned)?;
             let cell_ty = type_of(ctx, cell)?;
-            let at_ty = crate::memory::ref_of(ctx, cell.clone())?;
+            let at_ty = crate::memory::ref_of(ctx, *cell)?;
             let entries = [
                 ("T", Entry::Term(ctx.quote(cell)?, cell_ty)),
                 ("at", Entry::Term(ctx.quote(at)?, at_ty)),
@@ -5952,7 +6012,7 @@ fn as_bytes(
                     let crate::holes::Asked::Proved(proof) = ctx.ask(goal, origin)? else {
                         return Err(made.error());
                     };
-                    entries.push(("filled", Entry::Term(proof, goal.clone())));
+                    entries.push(("filled", Entry::Term(proof, *goal)));
                 }
                 let called = crate::call::apply_named(ctx, as_bytes, &entries, origin, "as_bytes")?;
                 crate::tokens::settle_statement(ctx, floor)?;
@@ -5979,7 +6039,7 @@ fn as_bytes(
                         let law = stated(
                             ctx,
                             builtins.global(Known::BytesBytesOfValueAt),
-                            &[over, raw.clone()],
+                            &[over, raw],
                             origin,
                         )?;
                         let given_term = crate::memory::var(ctx, *given, origin)?;
@@ -6046,14 +6106,14 @@ fn as_bytes(
 /// `Kept` to its hole, which reads the part of the access (`lang.md` 3.5).
 /// Each owes that the address is aligned for it (`lang.md` 4.6). Where the bytes are those of the cell at `to`, the
 /// access is brought to that address by the law `value_at_bytes_of`.
-fn as_value(
-    ctx: &mut Ctx,
-    made: &Move,
+fn as_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
     token: &Token,
-    (cell, to, asked_raw): (&Value, Option<&Value>, Option<&Value>),
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    (cell, to, asked_raw): (&Value<'r>, Option<&Value<'r>>, Option<&Value<'r>>),
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(as_value), Some(as_uninit)) = (
         builtins.global(Known::MemoryAccess),
@@ -6109,7 +6169,7 @@ fn as_value(
     let cell_ty = type_of(ctx, cell)?;
     let mut entries = vec![
         ("T", Entry::Term(ctx.quote(cell)?, cell_ty)),
-        ("access", Entry::Term(given, ty.clone())),
+        ("access", Entry::Term(given, ty)),
     ];
     // The proof that the bytes are a value, where it was made here.
     let mut proved = None;
@@ -6121,7 +6181,7 @@ fn as_value(
         }
         entries.push(("valid", valid));
     }
-    let content = content.clone();
+    let content = *content;
     let floor = ctx.request_floor();
     let called = match crate::call::apply_named(ctx, global, &entries, origin, name) {
         Ok(called) => called,
@@ -6179,7 +6239,7 @@ fn as_value(
                 let law = stated(
                     ctx,
                     builtins.global(Known::BytesValueAtBytesOf),
-                    &[cell.clone(), to.clone()],
+                    &[*cell, *to],
                     origin,
                 )?;
                 let Some(cast) = cast_token(
@@ -6214,13 +6274,13 @@ const CONTENT: usize = 2;
 /// that one: `cong` of the prelude over the law `from_to_bytes` (`lang.md`
 /// 3.5). `None` for any other bytes, and where `item` is not known to be
 /// filled: a value with an empty cell in it may have the bytes of another.
-fn value_of_its_bytes(
-    ctx: &mut Ctx,
-    cell: &Value,
-    content: &Value,
-    valid: &Value,
+fn value_of_its_bytes<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    cell: &Value<'r>,
+    content: &Value<'r>,
+    valid: &Value<'r>,
     origin: Origin,
-) -> Elab<Option<(Value, TermId)>> {
+) -> Elab<'r, Option<(Value<'r>, TermId)>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(to_bytes), Some(law), Some(cong), Some(held), Some(init), Some(filled)) = (
         builtins.global(Known::BytesToBytes),
@@ -6251,7 +6311,7 @@ fn value_of_its_bytes(
     if *id != to_bytes || !crate::call::converts_as_is(ctx, of, cell)? {
         return Ok(None);
     }
-    let goal = applied(ctx, filled, vec![cell.clone(), item.clone()])?;
+    let goal = applied(ctx, filled, vec![*cell, *item])?;
     let crate::holes::Asked::Proved(filled) = ctx.ask_quietly(&goal, origin)? else {
         return Ok(None);
     };
@@ -6269,13 +6329,13 @@ fn value_of_its_bytes(
     let [_, from, _] = sides.as_ref() else {
         return Ok(None);
     };
-    let held_ty = Value::TypeCon(held, ThinRc::from(vec![cell.clone()]));
+    let held_ty = Value::TypeCon(held, ctx.cx().region().run(vec![*cell]));
     let cell_term = ctx.quote(cell)?;
     // function (item: T) { .Init(item) }
     let before = ctx.locals_len();
     let name = ctx.no_name();
-    let level = ctx.push_bound(None, name, cell.clone(), Some(lus_core::ids::Mark::Erased));
-    let full = Value::Ctor(init, ThinRc::from(vec![cell.clone(), Value::var(level)]));
+    let level = ctx.push_bound(None, name, *cell, Some(lus_core::ids::Mark::Erased));
+    let full = Value::Ctor(init, ctx.cx().region().run(vec![*cell, Value::var(level)]));
     let body = ctx.quote(&full);
     ctx.truncate_locals(before);
     let body = body?;
@@ -6298,7 +6358,7 @@ fn value_of_its_bytes(
         [cell_term, held_ty_term, family, from_term, item_term, law.0],
         origin,
     )?;
-    let to = Value::Ctor(init, ThinRc::from(vec![cell.clone(), item.clone()]));
+    let to = Value::Ctor(init, ctx.cx().region().run(vec![*cell, *item]));
     Ok(Some((to, proof)))
 }
 
@@ -6308,20 +6368,25 @@ fn value_of_its_bytes(
 /// content of the cell names the proof, so it is made before the call and
 /// not left to a hole. A goal that waits for an unknown is left out, and
 /// the hole the call makes for it is decided when the unknown is.
-fn owed_valid(ctx: &mut Ctx, cell: &Value, content: &Value, origin: Origin) -> Elab<Option<Entry>> {
+fn owed_valid<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    cell: &Value<'r>,
+    content: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, Option<Entry<'r>>> {
     let bytes = match held_value(ctx, content)? {
         Some(bytes) => bytes,
-        None => content.clone(),
+        None => *content,
     };
     let Some(valid) = ctx.cx().signature().builtins().type_con(Known::BytesValid) else {
         return Ok(None);
     };
-    let goal = Value::TypeCon(valid, ThinRc::from([cell.clone(), bytes]));
+    let goal = Value::TypeCon(valid, ctx.cx().region().run([*cell, bytes]));
     let locals: Vec<(Lvl, Value)> = ctx
         .locals()
         .iter()
         .filter(|local| local.kind.binds())
-        .map(|local| (local.level, local.ty.clone()))
+        .map(|local| (local.level, local.ty))
         .collect();
     for (level, ty) in locals.into_iter().rev() {
         if crate::call::converts_as_is(ctx, &ty, &goal)? {

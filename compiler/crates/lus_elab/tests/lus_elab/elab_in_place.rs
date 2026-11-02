@@ -10,6 +10,7 @@
 //!
 //! Every test runs against the real `std/`.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -273,14 +274,53 @@ fn run_with(text: &str, in_place: bool, budget: Option<u64>) -> Out {
             })
             .map(|module| module.file);
         let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
-        let mut elaboration = top::elaborate_with(&session, |ctx| {
-            if in_place {
-                ctx.ask_holes_in_place();
-            }
-            if let Some(budget) = budget {
-                ctx.set_hole_budget(budget);
-            }
-        });
+        // A hole reads as its unknown given the binders of its site as the
+        // values of its scope, and as its proof once the unknown is solved.
+        // The solution is read at the end of its statement, while the values
+        // of its definition stand. A run made again from the start reads it
+        // again, and the last reading stands.
+        let mut filled: BTreeMap<(u32, usize), Proof> = BTreeMap::new();
+        let mut elaboration = top::elaborate_with_each(
+            &session,
+            |ctx| {
+                if in_place {
+                    ctx.ask_holes_in_place();
+                }
+                if let Some(budget) = budget {
+                    ctx.set_hole_budget(budget);
+                }
+            },
+            &mut |run, _, whole| {
+                if whole {
+                    return;
+                }
+                let ctx = run.ctx_mut();
+                let sites: Vec<_> = ctx
+                    .hole_sites()
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(at, site)| Some((at, site.origin, site.meta?, site.arity)))
+                    .collect();
+                for (at, origin, meta, arity) in sites {
+                    let loc = ctx.loc(origin);
+                    if Some(loc.file) != file {
+                        continue;
+                    }
+                    let line = session.sources.position(loc.file, loc.span.start).line;
+                    let store = ctx.cx_mut().store_mut();
+                    let args: Vec<TermId> = (0..arity.0)
+                        .rev()
+                        .map(|ix| store.add(Term::Var(Ix(ix)), origin))
+                        .collect();
+                    let args = store.add_terms(&args);
+                    let term = store.add(Term::MetaIn(meta, args), origin);
+                    let Ok(term) = zonk(ctx.cx_mut(), arity, term) else {
+                        continue;
+                    };
+                    filled.insert((line, at), proof_of(ctx, term));
+                }
+            },
+        );
         diagnostics.extend(elaboration.diagnostics().iter().cloned());
         diagnostics.retain(|diagnostic| Some(diagnostic.loc.file) == file);
         let ctx = elaboration.ctx_mut();
@@ -315,30 +355,10 @@ fn run_with(text: &str, in_place: bool, budget: Option<u64>) -> Out {
             };
             asked.push((line, answer));
         }
-        // A hole reads as its unknown given the binders of its site as the
-        // values of its scope, and as its proof once the unknown is solved.
-        let mut filled = Vec::new();
-        let sites: Vec<_> = ctx
-            .hole_sites()
-            .iter()
-            .filter_map(|site| Some((site.origin, site.meta?, site.arity)))
+        let filled: Vec<(u32, Proof)> = filled
+            .into_iter()
+            .map(|((line, _), proof)| (line, proof))
             .collect();
-        for (origin, meta, arity) in sites {
-            let Some(line) = line_of(ctx, origin) else {
-                continue;
-            };
-            let store = ctx.cx_mut().store_mut();
-            let args: Vec<TermId> = (0..arity.0)
-                .rev()
-                .map(|ix| store.add(Term::Var(Ix(ix)), origin))
-                .collect();
-            let args = store.add_terms(&args);
-            let term = store.add(Term::MetaIn(meta, args), origin);
-            let Ok(term) = zonk(ctx.cx_mut(), arity, term) else {
-                continue;
-            };
-            filled.push((line, proof_of(ctx, term)));
-        }
         let in_place = ctx
             .decided_in_place()
             .to_vec()

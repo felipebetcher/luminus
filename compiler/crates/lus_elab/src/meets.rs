@@ -45,39 +45,38 @@ use crate::error::{Elab, ElabError};
 use crate::hypotheses::line_of;
 use crate::loops::{Ends, ExitFrame};
 use crate::tokens::{self, Met, Unused};
-use lus_core::thin::ThinRc;
 
 /// A token that every path leaves where the paths meet.
 #[derive(Clone)]
-pub struct Leaving {
+pub struct Leaving<'r> {
     /// The name its field or its state prints with.
     pub name: Name,
     /// The token as a message writes it.
     pub text: String,
     /// Its type, in the scope around the `match` or the loop.
-    pub ty: Value,
+    pub ty: Value<'r>,
     /// For a token a loop captures: its path in the scope around the loop.
     pub path: Option<(Lvl, Vec<(u32, Name)>)>,
     /// The contents in its type that the branches leave different: each is
     /// a field of the tuple too, which every branch gives as it left it
     /// (`lang.md` 2.6).
-    pub open: Vec<Open>,
+    pub open: Vec<Open<'r>>,
 }
 
 /// A content in the type of a token that the branches of a `match` leave
 /// different (`lang.md` 2.6).
 #[derive(Clone)]
-pub struct Open {
+pub struct Open<'r> {
     /// Which argument of the type former it is.
     pub arg: usize,
     /// The name of that argument.
     pub name: Name,
     /// Its type, in the scope around the `match`.
-    pub ty: Value,
+    pub ty: Value<'r>,
     /// The branches that left another content than the first one did, by
     /// their place among the branches, each with what it left. `None` for
     /// a content that names what only its branch has.
-    pub left: Vec<(usize, Option<Value>)>,
+    pub left: Vec<(usize, Option<Value<'r>>)>,
     /// Whether a branch ends twice with two contents: an exit inside it
     /// leaves another one than its last expression.
     pub mixed: bool,
@@ -85,15 +84,15 @@ pub struct Open {
     /// of the scrutinee: `.Init` and the type of the cell. The field of the
     /// tuple is then the value in the cell, and the content stays `.Init`
     /// of it (`lang.md` 2.6).
-    pub init: Option<(lus_core::ids::CtorId, Value)>,
+    pub init: Option<(lus_core::ids::CtorId, Value<'r>)>,
     /// For the trace of a `Host` that stays a field: `append` and the type
     /// of the events, and the trace in scope where the `match` starts. The
     /// field is then what the branch did, and the trace after the `match`
     /// is `append` of it and that one (`lang.md` 2.6, 4.2).
-    pub trace: Option<(Value, Value, Value)>,
+    pub trace: Option<(Value<'r>, Value<'r>, Value<'r>)>,
 }
 
-impl Leaving {
+impl<'r> Leaving<'r> {
     /// What the binder of the field or of the state writes: `tracked` on a
     /// type whose class alone does not say so (`lang.md` 1.2).
     ///
@@ -101,14 +100,14 @@ impl Leaving {
     ///
     /// One [`crate::roles::class_here`] of the type of the token: the class of
     /// a type, read under the types of the scope.
-    pub fn written(&self, ctx: &Ctx) -> Elab<Written> {
+    pub fn written(&self, ctx: &Ctx<'_, 'r>) -> Elab<'r, Written> {
         Ok(match crate::roles::class_here(ctx, &self.ty)? {
             Class4::Tracked => Written::None,
             _ => Written::Tracked,
         })
     }
 
-    fn of(ctx: &Ctx, token: &Unused, ty: Value) -> Leaving {
+    fn of(ctx: &Ctx<'_, 'r>, token: &Unused<'r>, ty: Value<'r>) -> Leaving<'r> {
         Leaving {
             name: token.name(ctx),
             text: token.text.clone(),
@@ -130,47 +129,42 @@ impl Leaving {
     /// # Called by
     ///
     /// `crate::loops::carried_tuple`, [`ask_leaving`].
-    pub fn with_contents(&self, ctx: &Ctx, contents: &[Value]) -> Elab<Value> {
+    pub fn with_contents(&self, ctx: &Ctx<'_, 'r>, contents: &[Value<'r>]) -> Elab<'r, Value<'r>> {
         let Value::Rigid(head, spine) = &self.ty else {
-            return Ok(self.ty.clone());
+            return Ok(self.ty);
         };
         let [Elim::App(args)] = spine.as_slice() else {
-            return Ok(self.ty.clone());
+            return Ok(self.ty);
         };
         let mut args = args.to_vec();
         for (open, content) in self.open.iter().zip(contents) {
             if let Some(slot) = args.get_mut(open.arg) {
                 *slot = match (&open.init, &open.trace) {
-                    (Some((init, elem)), _) => Value::Ctor(
-                        *init,
-                        lus_core::value::Args::from([elem.clone(), content.clone()]),
-                    ),
+                    (Some((init, elem)), _) => {
+                        Value::Ctor(*init, ctx.cx().region().run([*elem, *content]))
+                    }
                     (None, Some((append, item, before))) => lus_core::eval::apply(
                         ctx.cx(),
-                        append.clone(),
-                        lus_core::value::Args::from([
-                            item.clone(),
-                            content.clone(),
-                            before.clone(),
-                        ]),
+                        *append,
+                        ctx.cx().region().run([*item, *content, *before]),
                     )?,
-                    (None, None) => content.clone(),
+                    (None, None) => *content,
                 };
             }
         }
         Ok(Value::Rigid(
-            head.clone(),
-            Spine::one(Elim::App(args.into())),
+            *head,
+            Spine::one(Elim::App(ctx.cx().region().run(args))),
         ))
     }
 }
 
 /// One place where paths meet, while it is elaborated.
-pub enum Meet {
+pub enum Meet<'r> {
     /// A `match` elaborated once to find what its branches leave.
-    Probe(Probe),
+    Probe(Probe<'r>),
     /// A `match` whose branches are held to what the first one leaves.
-    Branches(Branches),
+    Branches(Branches<'r>),
     /// A loop that captures tokens.
     Turns(Turns),
 }
@@ -183,7 +177,7 @@ pub enum Meet {
 /// order. `ends_left` has one entry for each token of the first path's `left`
 /// once that path is found. `branch` is the place of the branch being
 /// elaborated among the `entered` ones.
-pub struct Probe {
+pub struct Probe<'r> {
     /// The bodies of its branches.
     bodies: Vec<ExprId>,
     /// The depth it stands at: a local at or past it is a branch's own.
@@ -191,13 +185,13 @@ pub struct Probe {
     /// How many uses were noted where it starts.
     from: usize,
     /// The tokens in scope and unused where it starts.
-    around: Vec<Unused>,
+    around: Vec<Unused<'r>>,
     /// What the first path that falls through used of the tokens around
     /// the `match`, and the tokens of its own it left.
-    first: Option<(Vec<TokenUse>, Vec<Leaving>)>,
+    first: Option<(Vec<TokenUse>, Vec<Leaving<'r>>)>,
     /// For each token around the `match`, the contents in its type that a
     /// later path left different.
-    open: Vec<Vec<Open>>,
+    open: Vec<Vec<Open<'r>>>,
     /// How many branches were entered, and which one is being elaborated.
     entered: usize,
     branch: usize,
@@ -213,15 +207,15 @@ pub struct Probe {
     /// what only its branch has.
     names_a_branch: bool,
     /// The trace of the one `Host` in scope where it starts.
-    trace: Option<Value>,
+    trace: Option<Value<'r>>,
 }
 
 /// What the first walk of a `match` found.
-pub struct Found {
+pub struct Found<'r> {
     /// The tokens every branch leaves, in the order of its tuple.
-    pub leaving: Vec<Leaving>,
+    pub leaving: Vec<Leaving<'r>>,
     /// The tokens around the `match` that some branch uses.
-    pub used: Vec<Unused>,
+    pub used: Vec<Unused<'r>>,
     /// How many branches it has.
     pub branches: usize,
     /// Whether the ends of the branches, held to what they leave, find
@@ -230,11 +224,11 @@ pub struct Found {
     /// around the `match` that a path used.
     pub quiet: bool,
     /// The trace of the one `Host` in scope where the `match` starts.
-    pub trace: Option<Value>,
+    pub trace: Option<Value<'r>>,
 }
 
 /// A `match` whose branches leave the same tokens.
-pub struct Branches {
+pub struct Branches<'r> {
     /// The bodies of its branches.
     bodies: Vec<ExprId>,
     /// The depth it stands at.
@@ -242,10 +236,10 @@ pub struct Branches {
     /// How many uses were noted where it starts.
     from: usize,
     /// What the first walk found.
-    found: Found,
+    found: Found<'r>,
     /// The locals its branches change, which leave in the same tuple
     /// (`lang.md` 2.7).
-    carried: Vec<crate::loops::Carried>,
+    carried: Vec<crate::loops::Carried<'r>>,
     /// Whether the branches give a tuple: there is something to leave in.
     wraps: bool,
     /// Where the first path that fell through ends, and what it used.
@@ -274,7 +268,7 @@ pub struct Turns {
 /// # Called by
 ///
 /// `crate::block::match_changes`.
-pub fn tokens_around(ctx: &mut Ctx) -> Elab<bool> {
+pub fn tokens_around<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, bool> {
     Ok(!tokens::unused(ctx)?.is_empty())
 }
 
@@ -288,7 +282,7 @@ pub fn tokens_around(ctx: &mut Ctx) -> Elab<bool> {
 /// # Called by
 ///
 /// `crate::block::match_walk`.
-pub fn start_probe(ctx: &mut Ctx, bodies: Vec<ExprId>) -> Elab<()> {
+pub fn start_probe<'r>(ctx: &mut Ctx<'_, 'r>, bodies: Vec<ExprId>) -> Elab<'r, ()> {
     let around = tokens::unused(ctx)?;
     let trace = match trace_of_host(ctx, &around)? {
         Some(trace) => Some(trace),
@@ -326,7 +320,7 @@ pub fn start_probe(ctx: &mut Ctx, bodies: Vec<ExprId>) -> Elab<()> {
 /// # Called by
 ///
 /// `crate::block::match_walk`.
-pub fn end_probe(ctx: &mut Ctx) -> Option<Found> {
+pub fn end_probe<'r>(ctx: &mut Ctx<'_, 'r>) -> Option<Found<'r>> {
     let Some(Meet::Probe(probe)) = ctx.meets().pop() else {
         return None;
     };
@@ -363,7 +357,7 @@ pub fn end_probe(ctx: &mut Ctx) -> Option<Found> {
         // leaves, while each branch has counted what it used (`lang.md`
         // 2.6). What no branch used stays in scope as it was.
         if first.is_some() && !by_first {
-            let mut one = Leaving::of(ctx, &token, token.ty.clone());
+            let mut one = Leaving::of(ctx, &token, token.ty);
             one.open = open;
             mark_mixed(&mut one.open, &ends);
             leaving.push(one);
@@ -394,11 +388,11 @@ pub fn end_probe(ctx: &mut Ctx) -> Option<Found> {
 /// # Called by
 ///
 /// `crate::block::in_front`.
-pub fn start_branches(
-    ctx: &mut Ctx,
+pub fn start_branches<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     bodies: Vec<ExprId>,
-    found: Found,
-    carried: Vec<crate::loops::Carried>,
+    found: Found<'r>,
+    carried: Vec<crate::loops::Carried<'r>>,
     wraps: bool,
 ) {
     let branches = Branches {
@@ -422,7 +416,7 @@ pub fn start_branches(
 /// # Called by
 ///
 /// `crate::block::in_front`.
-pub fn end_branches(ctx: &mut Ctx) {
+pub fn end_branches<'r>(ctx: &mut Ctx<'_, 'r>) {
     ctx.meets().pop();
 }
 
@@ -435,7 +429,7 @@ pub fn end_branches(ctx: &mut Ctx) {
 /// # Called by
 ///
 /// `crate::loops::fix_term`.
-pub fn start_turns(ctx: &mut Ctx, tokens: usize) -> usize {
+pub fn start_turns<'r>(ctx: &mut Ctx<'_, 'r>, tokens: usize) -> usize {
     ctx.meets().push(Meet::Turns(Turns {
         took: vec![None; tokens],
     }));
@@ -452,7 +446,7 @@ pub fn start_turns(ctx: &mut Ctx, tokens: usize) -> usize {
 /// # Called by
 ///
 /// `crate::loops::fix_term`.
-pub fn end_turns(ctx: &mut Ctx) -> Vec<Option<Loc>> {
+pub fn end_turns<'r>(ctx: &mut Ctx<'_, 'r>) -> Vec<Option<Loc>> {
     match ctx.meets().pop() {
         Some(Meet::Turns(turns)) => turns.took,
         _ => Vec::new(),
@@ -479,7 +473,11 @@ pub fn end_turns(ctx: &mut Ctx) -> Vec<Option<Loc>> {
 /// # Called by
 ///
 /// `crate::block::check_block`, `crate::matching::body_of`.
-pub fn enter_path(ctx: &mut Ctx, body: Option<ExprId>, expected: &Value) -> Elab<bool> {
+pub fn enter_path<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    body: Option<ExprId>,
+    expected: &Value<'r>,
+) -> Elab<'r, bool> {
     let Some(body) = body else {
         return Ok(false);
     };
@@ -515,7 +513,7 @@ pub fn enter_path(ctx: &mut Ctx, body: Option<ExprId>, expected: &Value) -> Elab
     };
     // The value of the branch is the first field of the tuple it gives.
     let result = match wraps {
-        false => expected.clone(),
+        false => *expected,
         true => {
             let Value::TupleTy(fields, _) = ctx.force(expected)? else {
                 return Err(ElabError::Core(CoreError::Malformed));
@@ -537,7 +535,7 @@ pub fn enter_path(ctx: &mut Ctx, body: Option<ExprId>, expected: &Value) -> Elab
             wraps,
             leaves,
             result,
-            tuple: expected.clone(),
+            tuple: *expected,
         },
         carried,
         (tokens, back),
@@ -555,7 +553,7 @@ pub fn enter_path(ctx: &mut Ctx, body: Option<ExprId>, expected: &Value) -> Elab
 /// # Called by
 ///
 /// `crate::block::check_block`, `crate::matching::body_of`.
-pub fn leave_path(ctx: &mut Ctx) {
+pub fn leave_path<'r>(ctx: &mut Ctx<'_, 'r>) {
     ctx.exit_frames().pop();
 }
 
@@ -576,7 +574,7 @@ pub fn leave_path(ctx: &mut Ctx) {
 /// # Called by
 ///
 /// `crate::loops::befores`.
-pub fn before_value(ctx: &mut Ctx, frame: &ExitFrame) -> Elab<Vec<bool>> {
+pub fn before_value<'r>(ctx: &mut Ctx<'_, 'r>, frame: &ExitFrame<'r>) -> Elab<'r, Vec<bool>> {
     let turns = matches!(
         frame.meet.and_then(|at| ctx.meets().get(at)),
         Some(Meet::Turns(_))
@@ -615,13 +613,13 @@ pub fn before_value(ctx: &mut Ctx, frame: &ExitFrame) -> Elab<Vec<bool>> {
 /// # Called by
 ///
 /// `crate::loops::ends`.
-pub fn after_value(
-    ctx: &mut Ctx,
-    frame: &ExitFrame,
+pub fn after_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    frame: &ExitFrame<'r>,
     (before, made): (&[bool], &[bool]),
     holds: bool,
     origin: Origin,
-) -> Elab<Vec<TermId>> {
+) -> Elab<'r, Vec<TermId>> {
     let Some(at) = frame.meet else {
         if frame.passes_on {
             passed_on_as_found(ctx, frame, (before, made), holds, origin)?;
@@ -641,7 +639,7 @@ pub fn after_value(
 
 /// The end of a path in the first walk of a `match`: the first one says
 /// what it used and what it left.
-fn end_of_probed_path(ctx: &mut Ctx, at: usize) -> Elab<()> {
+fn end_of_probed_path<'r>(ctx: &mut Ctx<'_, 'r>, at: usize) -> Elab<'r, ()> {
     let Some(Meet::Probe(probe)) = ctx.meets().get(at) else {
         return Ok(());
     };
@@ -650,15 +648,15 @@ fn end_of_probed_path(ctx: &mut Ctx, at: usize) -> Elab<()> {
     let Some(Meet::Probe(probe)) = ctx.meets().get(at) else {
         return Ok(());
     };
-    let trace = probe.trace.clone();
+    let trace = probe.trace;
     // A token that a path holds with another content than the first path
     // left is the same token, and the content is what differs
     // (`lang.md` 2.6).
-    let around: Vec<Value> = probe.around.iter().map(|one| one.ty.clone()).collect();
+    let around: Vec<Value> = probe.around.iter().map(|one| one.ty).collect();
     let left: Option<Vec<Value>> = probe
         .first
         .as_ref()
-        .map(|(_, left)| left.iter().map(|one| one.ty.clone()).collect());
+        .map(|(_, left)| left.iter().map(|one| one.ty).collect());
     for (number, ty) in around.iter().enumerate() {
         let Some((as_first, open)) = held_at_this_end(ctx, ty, depth, branch)? else {
             continue;
@@ -746,12 +744,12 @@ fn end_of_probed_path(ctx: &mut Ctx, at: usize) -> Elab<()> {
 /// How the end of a path holds a token of that type: as it is asked, or
 /// with other contents, which are given with the branch that left them.
 /// `None` when the path does not hold it.
-fn held_at_this_end(
-    ctx: &mut Ctx,
-    ty: &Value,
+fn held_at_this_end<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ty: &Value<'r>,
     depth: Lvl,
     branch: usize,
-) -> Elab<Option<(bool, Vec<Open>)>> {
+) -> Elab<'r, Option<(bool, Vec<Open<'r>>)>> {
     if tokens::holds(ctx, ty)? {
         return Ok(Some((true, Vec::new())));
     }
@@ -769,7 +767,7 @@ fn held_at_this_end(
 
 /// Says of the contents of a token whether a branch ended twice, once
 /// with another content than the first path left.
-fn mark_mixed(open: &mut [Open], ends: &[(usize, bool)]) {
+fn mark_mixed<'r>(open: &mut [Open<'r>], ends: &[(usize, bool)]) {
     let mixed = ends.iter().enumerate().any(|(at, (branch, as_first))| {
         ends.iter()
             .skip(at + 1)
@@ -803,7 +801,11 @@ fn mark_mixed(open: &mut [Open], ends: &[(usize, bool)]) {
 /// # Called by
 ///
 /// `crate::block::in_front`.
-pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> Elab<()> {
+pub fn contents_by_branch<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    block: ExprId,
+    found: &mut Found<'r>,
+) -> Elab<'r, ()> {
     let lus_syntax::ast::Expr::Match {
         scrutinee,
         branches,
@@ -821,7 +823,7 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
             lus_syntax::ast::Pat::Name(_) | lus_syntax::ast::Pat::Wildcard
         )
     });
-    let before = found.trace.clone();
+    let before = found.trace;
     for token in found.leaving.iter_mut() {
         let written = token
             .open
@@ -835,7 +837,7 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
             // no content of the type after the `match`: it stays a field,
             // what the branch did, behind the trace the `match` started
             // with (`lang.md` 2.6, 4.2).
-            let ty = token.ty.clone();
+            let ty = token.ty;
             for open in token.open.iter_mut() {
                 if open.trace.is_none() {
                     open.trace = trace_field(ctx, &ty, open, before.as_ref())?;
@@ -886,7 +888,7 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
                     ) {
                         Ok(Some(inner)) => Ok(Some(Value::Ctor(
                             *init,
-                            lus_core::value::Args::from([elem.clone(), inner]),
+                            ctx.cx().region().run([*elem, inner]),
                         ))),
                         other => other,
                     }
@@ -908,7 +910,7 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
                     // field, and the content stays `.Init` of it.
                     let field = match init {
                         Some((ctor, elem, _, _)) => Open {
-                            ty: elem.clone(),
+                            ty: elem,
                             init: Some((ctor, elem)),
                             ..open.clone()
                         },
@@ -937,7 +939,7 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
             }
         }
         if let Value::Rigid(head, _) = &token.ty {
-            token.ty = Value::Rigid(head.clone(), Spine::one(Elim::App(ty_args.into())));
+            token.ty = Value::Rigid(*head, Spine::one(Elim::App(ctx.cx().region().run(ty_args))));
         }
         token.open = open;
     }
@@ -947,12 +949,12 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
 /// A `Host` of a branch whose trace names what only the branch has, as it
 /// leaves the `match`: at the trace the `match` started with, behind what
 /// the branch did, which is a field of the branch's value.
-fn host_at_start(
-    ctx: &mut Ctx,
-    token: &Unused,
-    before: Option<&Value>,
+fn host_at_start<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    token: &Unused<'r>,
+    before: Option<&Value<'r>>,
     branch: usize,
-) -> Elab<Option<Leaving>> {
+) -> Elab<'r, Option<Leaving<'r>>> {
     let Some(before) = before else {
         return Ok(None);
     };
@@ -965,7 +967,10 @@ fn host_at_start(
     let [left] = &**args else {
         return Ok(None);
     };
-    let ty = Value::Rigid(head.clone(), Spine::one(Elim::App([before.clone()].into())));
+    let ty = Value::Rigid(
+        head,
+        Spine::one(Elim::App(ctx.cx().region().run([*before]))),
+    );
     let Some((mut open, _)) = contents_that_differ_from(ctx, &ty, &token.ty)?
         .into_iter()
         .next()
@@ -976,7 +981,7 @@ fn host_at_start(
     if open.trace.is_none() {
         return Ok(None);
     }
-    open.left.push((branch, Some(left.clone())));
+    open.left.push((branch, Some(*left)));
     let mut one = Leaving::of(ctx, token, ty);
     one.path = None;
     one.open = vec![open];
@@ -995,12 +1000,12 @@ fn host_at_start(
 /// # Called by
 ///
 /// `crate::loops::loop_pass`.
-pub(crate) fn host_of_state(
-    ctx: &mut Ctx,
+pub(crate) fn host_of_state<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     name: Name,
     text: String,
-    ty: &Value,
-) -> Elab<Option<Leaving>> {
+    ty: &Value<'r>,
+) -> Elab<'r, Option<Leaving<'r>>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(host), Some(append), Some(nil)) = (
         builtins.global(Known::EffectsHost),
@@ -1024,15 +1029,15 @@ pub(crate) fn host_of_state(
         Some((called, [_, front, rest]))
             if called == append && matches!(ctx.force(front)?, Value::Ctor(id, _) if id == nil) =>
         {
-            rest.clone()
+            *rest
         }
-        _ => trace.clone(),
+        _ => *trace,
     };
-    let at_start = Value::Rigid(head.clone(), Spine::one(Elim::App([before.clone()].into())));
+    let at_start = Value::Rigid(head, Spine::one(Elim::App(ctx.cx().region().run([before]))));
     // Any other trace says which argument is the trace, and its type.
     let elsewhere = Value::Rigid(
-        head.clone(),
-        Spine::one(Elim::App([Value::var(Lvl(1 << 30))].into())),
+        head,
+        Spine::one(Elim::App(ctx.cx().region().run([Value::var(Lvl(1 << 30))]))),
     );
     let Some((mut open, _)) = contents_that_differ_from(ctx, &at_start, &elsewhere)?
         .into_iter()
@@ -1056,7 +1061,7 @@ pub(crate) fn host_of_state(
 
 /// The trace of the one `Host` among the tokens in scope, where there is
 /// one.
-fn trace_of_host(ctx: &Ctx, around: &[Unused]) -> Elab<Option<Value>> {
+fn trace_of_host<'r>(ctx: &Ctx<'_, 'r>, around: &[Unused<'r>]) -> Elab<'r, Option<Value<'r>>> {
     let Some(host) = ctx.cx().signature().builtins().global(Known::EffectsHost) else {
         return Ok(None);
     };
@@ -1069,7 +1074,7 @@ fn trace_of_host(ctx: &Ctx, around: &[Unused]) -> Elab<Option<Value>> {
         if global != host {
             continue;
         }
-        let done = done.clone();
+        let done = *done;
         if found.is_some() {
             return Ok(None);
         }
@@ -1098,7 +1103,7 @@ const MAX_USES_BACK: usize = 64;
 /// # Called by
 ///
 /// [`start_probe`].
-fn trace_of_spent_host(ctx: &mut Ctx) -> Elab<Option<Value>> {
+fn trace_of_spent_host<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Option<Value<'r>>> {
     let Some(host) = ctx.cx().signature().builtins().global(Known::EffectsHost) else {
         return Ok(None);
     };
@@ -1116,10 +1121,10 @@ fn trace_of_spent_host(ctx: &mut Ctx) -> Elab<Option<Value>> {
         // A binding is transparent (`lang.md` 2.7): the fields of a local a
         // binding defines are read off its value.
         let mut value = match &local.kind {
-            crate::ctx::LocalKind::Defined(defined) if !used.fields.is_empty() => defined.clone(),
+            crate::ctx::LocalKind::Defined(defined) if !used.fields.is_empty() => *defined,
             _ => Value::var(used.root),
         };
-        let mut ty = local.ty.clone();
+        let mut ty = local.ty;
         let mut reached = true;
         for &number in &used.fields {
             let forced = ctx.force(&ty)?;
@@ -1139,7 +1144,7 @@ fn trace_of_spent_host(ctx: &mut Ctx) -> Elab<Option<Value>> {
         if let Some((global, [done])) = forced.call()
             && global == host
         {
-            return Ok(Some(done.clone()));
+            return Ok(Some(*done));
         }
     }
     Ok(None)
@@ -1149,12 +1154,12 @@ fn trace_of_spent_host(ctx: &mut Ctx) -> Elab<Option<Value>> {
 /// `append`, the type of the events and the trace where the `match` starts:
 /// the field is what the branch did, so the trace after the `match` is
 /// still the one before it behind events (`lang.md` 2.6, 4.2).
-fn trace_field(
-    ctx: &mut Ctx,
-    ty: &Value,
-    open: &Open,
-    before: Option<&Value>,
-) -> Elab<Option<(Value, Value, Value)>> {
+fn trace_field<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ty: &Value<'r>,
+    open: &Open<'r>,
+    before: Option<&Value<'r>>,
+) -> Elab<'r, Option<(Value<'r>, Value<'r>, Value<'r>)>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(host), Some(append), Some(list), Some(before)) = (
         builtins.global(Known::EffectsHost),
@@ -1175,17 +1180,17 @@ fn trace_field(
     };
     let global = ctx.add(lus_core::term::Term::Global(append), Origin::CHECKER);
     let append = ctx.eval(global)?;
-    Ok(Some((append, item.clone(), before.clone())))
+    Ok(Some((append, *item, *before)))
 }
 
 /// Where the content each branch left, and the one the first path left, is
 /// `.Init` of a value: the constructor, the type of the cell, and the
 /// values each branch left as an [`Open`] of that type with the first one.
-fn init_of_each(
-    ctx: &mut Ctx,
-    open: &Open,
-    first: &Value,
-) -> Elab<Option<(lus_core::ids::CtorId, Value, Open, Value)>> {
+fn init_of_each<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    open: &Open<'r>,
+    first: &Value<'r>,
+) -> Elab<'r, Option<(lus_core::ids::CtorId, Value<'r>, Open<'r>, Value<'r>)>> {
     let Some(init) = ctx
         .cx()
         .signature()
@@ -1194,14 +1199,15 @@ fn init_of_each(
     else {
         return Ok(None);
     };
-    let value_of = |ctx: &mut Ctx, content: &Value| -> Elab<Option<(Value, Value)>> {
-        match ctx.force(content)? {
-            Value::Ctor(ctor, args) if ctor == init && args.len() == 2 => {
-                Ok(Some((args[0].clone(), args[1].clone())))
+    let value_of =
+        |ctx: &mut Ctx<'_, 'r>, content: &Value<'r>| -> Elab<'r, Option<(Value<'r>, Value<'r>)>> {
+            match ctx.force(content)? {
+                Value::Ctor(ctor, args) if ctor == init && args.len() == 2 => {
+                    Ok(Some((args[0], args[1])))
+                }
+                _ => Ok(None),
             }
-            _ => Ok(None),
-        }
-    };
+        };
     let Some((elem, value)) = value_of(ctx, first)? else {
         return Ok(None);
     };
@@ -1218,7 +1224,7 @@ fn init_of_each(
     let values = Open {
         arg: open.arg,
         name: open.name,
-        ty: elem.clone(),
+        ty: elem,
         left,
         mixed: open.mixed,
         init: None,
@@ -1231,13 +1237,13 @@ fn init_of_each(
 /// of the `match` the source wrote, with its patterns, where the body of
 /// each branch is what that branch left. `first` is what the first path
 /// left, which is what a branch that left nothing else leaves.
-fn match_of_contents(
-    ctx: &mut Ctx,
+fn match_of_contents<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     (scrutinee, branches): (ExprId, lus_syntax::ast::Range<lus_syntax::ast::Branch>),
-    open: &Open,
-    first: &Value,
+    open: &Open<'r>,
+    first: &Value<'r>,
     count: usize,
-) -> Elab<Option<Value>> {
+) -> Elab<'r, Option<Value<'r>>> {
     let cases: Vec<crate::matching::Case> = crate::matching::cases_of(ctx, branches)
         .into_iter()
         .map(|case| crate::matching::Case {
@@ -1247,7 +1253,7 @@ fn match_of_contents(
         .collect();
     // A content is an erased value: nothing here runs or is counted.
     let was = ctx.set_erased(crate::ctx::ErasedAs::Argument);
-    let made = (|ctx: &mut Ctx| {
+    let made = (|ctx: &mut Ctx<'_, 'r>| {
         let origin = ctx.origin_of_expr(scrutinee);
         let (term, ty) = crate::expr::infer(ctx, scrutinee)?;
         let variable = match ctx.cx().store().term(term) {
@@ -1261,13 +1267,13 @@ fn match_of_contents(
             return Ok(None);
         }
         let mut entered = 0usize;
-        let mut body = |ctx: &mut Ctx| {
+        let mut body = |ctx: &mut Ctx<'_, 'r>| {
             let content = open
                 .left
                 .iter()
                 .find(|(branch, _)| *branch == entered)
-                .and_then(|(_, content)| content.clone())
-                .unwrap_or_else(|| first.clone());
+                .and_then(|(_, content)| *content)
+                .unwrap_or(*first);
             entered = entered.saturating_add(1);
             ctx.quote(&content)
         };
@@ -1297,7 +1303,7 @@ fn match_of_contents(
 }
 
 /// Adds the contents that differ on one more path to the ones known.
-fn add_open(known: &mut Vec<Open>, more: Vec<Open>) {
+fn add_open<'r>(known: &mut Vec<Open<'r>>, more: Vec<Open<'r>>) {
     for open in more {
         match known.iter_mut().find(|one| one.arg == open.arg) {
             Some(one) => one.left.extend(open.left),
@@ -1312,7 +1318,10 @@ fn add_open(known: &mut Vec<Open>, more: Vec<Open>) {
 /// nothing else differs: the arguments whose binder is a `Content`
 /// (`lang.md` 2.6), each with what the token in scope has there. Empty when
 /// the path holds none that a content alone tells from it.
-fn contents_that_differ(ctx: &mut Ctx, ty: &Value) -> Elab<Vec<(Open, Value)>> {
+fn contents_that_differ<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ty: &Value<'r>,
+) -> Elab<'r, Vec<(Open<'r>, Value<'r>)>> {
     let Some(former) = Former::of(ctx, ty)? else {
         return Ok(Vec::new());
     };
@@ -1332,7 +1341,11 @@ fn contents_that_differ(ctx: &mut Ctx, ty: &Value) -> Elab<Vec<(Open, Value)>> {
 
 /// The contents in which a type `held` differs from `ty`, where it differs
 /// in contents alone (`lang.md` 2.6).
-fn contents_that_differ_from(ctx: &mut Ctx, ty: &Value, held: &Value) -> Elab<Vec<(Open, Value)>> {
+fn contents_that_differ_from<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ty: &Value<'r>,
+    held: &Value<'r>,
+) -> Elab<'r, Vec<(Open<'r>, Value<'r>)>> {
     let Some(former) = Former::of(ctx, ty)? else {
         return Ok(Vec::new());
     };
@@ -1341,10 +1354,10 @@ fn contents_that_differ_from(ctx: &mut Ctx, ty: &Value, held: &Value) -> Elab<Ve
 
 /// A declared former applied to its arguments, read for the contents in
 /// which another type of it differs.
-struct Former {
+struct Former<'r> {
     global: lus_core::ids::GlobalId,
-    asked: Vec<Value>,
-    closure: lus_core::value::Closure,
+    asked: Vec<Value<'r>>,
+    closure: lus_core::value::Closure<'r>,
     binders: Vec<lus_core::term::Binder>,
     content: lus_core::ids::TypeConId,
     /// Whether it is the `Host`, whose trace merges as a content does
@@ -1353,8 +1366,8 @@ struct Former {
     host: bool,
 }
 
-impl Former {
-    fn of(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Former>> {
+impl<'r> Former<'r> {
+    fn of(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Former<'r>>> {
         let Value::Rigid(Head::Global(global), spine) = ctx.force(ty)? else {
             return Ok(None);
         };
@@ -1391,7 +1404,11 @@ impl Former {
 
     /// The contents of `held` that differ from the type, where nothing else
     /// does.
-    fn differ(&self, ctx: &mut Ctx, held: &Value) -> Elab<Option<Vec<(Open, Value)>>> {
+    fn differ(
+        &self,
+        ctx: &mut Ctx<'_, 'r>,
+        held: &Value<'r>,
+    ) -> Elab<'r, Option<Vec<(Open<'r>, Value<'r>)>>> {
         let (global, asked, closure, binders) =
             (self.global, &self.asked, &self.closure, &self.binders);
         let (content, host) = (self.content, self.host);
@@ -1413,7 +1430,9 @@ impl Former {
             let Some(binder) = binders.get(arg) else {
                 continue;
             };
-            let env = closure.env.extend(asked.iter().take(arg).cloned());
+            let env = closure
+                .env
+                .extend(ctx.cx().region(), asked.iter().take(arg).cloned());
             let binder_ty = ctx.eval_in(&env, binder.ty)?;
             match ctx.force(&binder_ty)? {
                 Value::TypeCon(id, _) if id == content || host => open.push((
@@ -1426,7 +1445,7 @@ impl Former {
                         init: None,
                         trace: None,
                     },
-                    other.clone(),
+                    *other,
                 )),
                 _ => only_contents = false,
             }
@@ -1442,12 +1461,12 @@ impl Former {
 /// that the branches leave different is found from the token, and given
 /// in front of it, as the field of the tuple that the type of the token
 /// names.
-fn ask_leaving(
-    ctx: &mut Ctx,
-    token: &Leaving,
+fn ask_leaving<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    token: &Leaving<'r>,
     depth: Lvl,
     origin: Origin,
-) -> Elab<Result<Vec<TermId>, Vec<String>>> {
+) -> Elab<'r, Result<Vec<TermId>, Vec<String>>> {
     let mut terms = Vec::with_capacity(token.open.len() + 1);
     let mut contents = Vec::with_capacity(token.open.len());
     let mut unknowns: Vec<MetaId> = Vec::with_capacity(token.open.len());
@@ -1497,13 +1516,13 @@ fn ask_leaving(
 /// 2.6). `None` anywhere else: the token is then asked as a call asks a
 /// found binder. A token of the branch is a local of that branch, and the
 /// same level in another branch is another local, so it is always asked.
-fn at_its_path(
-    ctx: &mut Ctx,
-    token: &Leaving,
-    asked: &Value,
+fn at_its_path<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    token: &Leaving<'r>,
+    asked: &Value<'r>,
     depth: Lvl,
     origin: Origin,
-) -> Elab<Option<TermId>> {
+) -> Elab<'r, Option<TermId>> {
     let Some((root, steps)) = &token.path else {
         return Ok(None);
     };
@@ -1531,7 +1550,7 @@ fn at_its_path(
 
 /// The end of a branch: each token the first branch left is asked here,
 /// and nothing else is left.
-fn end_of_branch(ctx: &mut Ctx, at: usize, origin: Origin) -> Elab<Vec<TermId>> {
+fn end_of_branch<'r>(ctx: &mut Ctx<'_, 'r>, at: usize, origin: Origin) -> Elab<'r, Vec<TermId>> {
     let Some(Meet::Branches(branches)) = ctx.meets().get(at) else {
         return Ok(Vec::new());
     };
@@ -1588,7 +1607,7 @@ fn end_of_branch(ctx: &mut Ctx, at: usize, origin: Origin) -> Elab<Vec<TermId>> 
 /// which names the scope around the branch. The mend is asked as any
 /// request at the address of the cell asks it, and is written in front of
 /// the end of the branch.
-fn mend_variants(ctx: &mut Ctx, depth: Lvl, origin: Origin) -> Elab<()> {
+fn mend_variants<'r>(ctx: &mut Ctx<'_, 'r>, depth: Lvl, origin: Origin) -> Elab<'r, ()> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(shell), Some(access), Some(part_ty)) = (
         builtins.global(Known::MemoryShell),
@@ -1616,14 +1635,13 @@ fn mend_variants(ctx: &mut Ctx, depth: Lvl, origin: Origin) -> Elab<()> {
             builtins
                 .type_con(Known::PreludeContent)
                 .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?,
-            ThinRc::from(vec![cell.clone()]),
+            ctx.cx().region().run(vec![*cell]),
         );
         let checkpoint = ctx.checkpoint();
         let (_, content) = ctx.fresh_meta(&content_ty, origin)?;
-        let part = Value::TypeCon(part_ty, ThinRc::from(Vec::new()));
+        let part = Value::TypeCon(part_ty, ctx.cx().region().run(Vec::new()));
         let (_, part) = ctx.fresh_meta(&part, origin)?;
-        let asked =
-            crate::memory::applied(ctx, access, vec![cell.clone(), at.clone(), content, part])?;
+        let asked = crate::memory::applied(ctx, access, vec![*cell, *at, content, part])?;
         let request = tokens::request_here(ctx, "the end of the branch", &asked, &[], origin)?;
         let held = tokens::unused(ctx)?;
         let loc = ctx.loc(origin);
@@ -1644,14 +1662,14 @@ fn mend_variants(ctx: &mut Ctx, depth: Lvl, origin: Origin) -> Elab<()> {
 /// An exit of a loop: a captured token that the value of the loop did not
 /// take has the type it had at the entry, and every exit takes the same
 /// ones (`lang.md` 2.14). It gives the tokens the exit gives back.
-fn exit_of_loop(
-    ctx: &mut Ctx,
-    frame: &ExitFrame,
+fn exit_of_loop<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    frame: &ExitFrame<'r>,
     at: usize,
     before: &[bool],
     holds: bool,
     origin: Origin,
-) -> Elab<Vec<TermId>> {
+) -> Elab<'r, Vec<TermId>> {
     let here = ctx.loc(origin);
     let mut terms = Vec::new();
     for (number, token) in frame.tokens.iter().enumerate() {
@@ -1725,7 +1743,7 @@ fn exit_of_loop(
 /// # Called by
 ///
 /// `crate::loops::ends`.
-pub fn may_hold(ctx: &mut Ctx, value: TermId) -> Elab<bool> {
+pub fn may_hold<'r>(ctx: &mut Ctx<'_, 'r>, value: TermId) -> Elab<'r, bool> {
     let made = ctx.eval(value)?;
     let Some(ty) = crate::memory::type_of_value(ctx, &made) else {
         return Ok(true);
@@ -1743,13 +1761,13 @@ pub fn may_hold(ctx: &mut Ctx, value: TermId) -> Elab<bool> {
 /// token it captured is held there as the loop found it before the value is
 /// made, as at any exit, and the path around asks what it leaves after
 /// (`lang.md` 2.14).
-fn passed_on_as_found(
-    ctx: &mut Ctx,
-    frame: &ExitFrame,
+fn passed_on_as_found<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    frame: &ExitFrame<'r>,
     (before, made): (&[bool], &[bool]),
     holds: bool,
     origin: Origin,
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     let here = ctx.loc(origin);
     for (number, token) in frame.tokens.iter().enumerate() {
         let held = before.get(number).copied().unwrap_or(true);
@@ -1779,7 +1797,7 @@ fn passed_on_as_found(
 /// # Called by
 ///
 /// `crate::loops::call_of_self`.
-pub fn at_self(ctx: &mut Ctx, token: &Leaving, origin: Origin) -> Elab<TermId> {
+pub fn at_self<'r>(ctx: &mut Ctx<'_, 'r>, token: &Leaving<'r>, origin: Origin) -> Elab<'r, TermId> {
     match tokens::meet(ctx, &token.text, &token.ty, &[], origin)? {
         Met::Found(term) => Ok(term),
         Met::Gone(went) => {
@@ -1792,7 +1810,13 @@ pub fn at_self(ctx: &mut Ctx, token: &Leaving, origin: Origin) -> Elab<TermId> {
 // ---- the errors ----------------------------------------------------------------
 
 /// LUS4023, with the token and its type.
-fn differ(ctx: &mut Ctx, at: Loc, message: String, text: &str, ty: &Value) -> Diagnostic {
+fn differ<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: Loc,
+    message: String,
+    text: &str,
+    ty: &Value<'r>,
+) -> Diagnostic {
     let ty = tokens::type_text(ctx, ty);
     Diagnostic::new(codes::TOKENS_DIFFER_WHERE_PATHS_MEET, at, message)
         .with_data("token", Data::str(text))
@@ -1800,7 +1824,7 @@ fn differ(ctx: &mut Ctx, at: Loc, message: String, text: &str, ty: &Value) -> Di
 }
 
 /// The line a branch ends on: its last expression, or its `}`.
-fn end_line(ctx: &Ctx, at: Loc) -> u32 {
+fn end_line<'r>(ctx: &Ctx<'_, 'r>, at: Loc) -> u32 {
     ctx.session()
         .sources
         .position(at.file, at.span.end.saturating_sub(1))
@@ -1816,13 +1840,13 @@ fn after_colon(went: &[String]) -> String {
 }
 
 /// A branch that does not leave a token the first branch leaves.
-fn branch_leaves_less(
-    ctx: &mut Ctx,
+fn branch_leaves_less<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     at: Loc,
-    token: &Leaving,
+    token: &Leaving<'r>,
     first: &Option<(Loc, Vec<TokenUse>)>,
     went: &[String],
-) -> ElabError {
+) -> ElabError<'r> {
     let ty = tokens::type_text(ctx, &token.ty);
     let text = &token.text;
     let tail = after_colon(went);
@@ -1846,13 +1870,13 @@ fn branch_leaves_less(
 }
 
 /// A branch that leaves a token the first branch does not leave.
-fn branch_leaves_more(
-    ctx: &mut Ctx,
+fn branch_leaves_more<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     at: Loc,
-    token: &Unused,
+    token: &Unused<'r>,
     first: Loc,
     went: &[String],
-) -> ElabError {
+) -> ElabError<'r> {
     let ty = tokens::type_text(ctx, &token.ty);
     let text = &token.text;
     let line = end_line(ctx, first);
@@ -1872,7 +1896,7 @@ fn branch_leaves_more(
 }
 
 /// A token whose type names what only its branch has.
-fn names_the_branch(ctx: &mut Ctx, at: Loc, token: &Unused) -> ElabError {
+fn names_the_branch<'r>(ctx: &mut Ctx<'_, 'r>, at: Loc, token: &Unused<'r>) -> ElabError<'r> {
     let ty = tokens::type_text(ctx, &token.ty);
     let text = &token.text;
     let message = format!(
@@ -1885,7 +1909,12 @@ fn names_the_branch(ctx: &mut Ctx, at: Loc, token: &Unused) -> ElabError {
 }
 
 /// A content a branch left that names what only the branch has.
-fn content_names_the_branch(ctx: &mut Ctx, at: Loc, token: &Leaving, content: &Value) -> ElabError {
+fn content_names_the_branch<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: Loc,
+    token: &Leaving<'r>,
+    content: &Value<'r>,
+) -> ElabError<'r> {
     let names = ctx.names();
     let shown = ctx.show(content, &names);
     let text = &token.text;
@@ -1901,7 +1930,13 @@ fn content_names_the_branch(ctx: &mut Ctx, at: Loc, token: &Leaving, content: &V
 
 /// A captured token that a `self` or an exit does not leave as the loop
 /// found it.
-fn not_as_found(ctx: &mut Ctx, at: Loc, token: &Leaving, what: &str, went: &[String]) -> ElabError {
+fn not_as_found<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: Loc,
+    token: &Leaving<'r>,
+    what: &str,
+    went: &[String],
+) -> ElabError<'r> {
     let ty = tokens::type_text(ctx, &token.ty);
     let text = &token.text;
     // That the loop took the token at its entry is no news.
@@ -1927,7 +1962,12 @@ fn not_as_found(ctx: &mut Ctx, at: Loc, token: &Leaving, what: &str, went: &[Str
 
 /// Two exits of a loop, of which one takes a captured token in the value
 /// of the loop and this one does not.
-fn exits_differ(ctx: &mut Ctx, at: Loc, token: &Leaving, took: Option<Loc>) -> ElabError {
+fn exits_differ<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: Loc,
+    token: &Leaving<'r>,
+    took: Option<Loc>,
+) -> ElabError<'r> {
     let ty = tokens::type_text(ctx, &token.ty);
     let text = &token.text;
     let Some(took) = took else {

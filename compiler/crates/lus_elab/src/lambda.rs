@@ -26,11 +26,11 @@ use crate::roles::Callee;
 
 /// One parameter of a lambda that is a pattern and not a name: the variable it
 /// binds, its type, and what to take it apart with.
-struct Opened {
+struct Opened<'r> {
     /// The variable the binder bound, as a term.
     scrutinee: TermId,
     /// Its type.
-    ty: Value,
+    ty: Value<'r>,
     /// The pattern the source wrote.
     pat: PatId,
 }
@@ -55,13 +55,13 @@ struct Opened {
 /// # Called by
 ///
 /// `crate::expr::check_form`.
-pub fn check_lambda(
-    ctx: &mut Ctx,
+pub fn check_lambda<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     params: Range<FieldPat>,
     body: ExprId,
-    expected: &Value,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     let origin = ctx.origin_of_expr(expr);
     let forced = ctx.force(expected)?;
     // The binders of a lambda for a function type that runs are variables
@@ -164,22 +164,24 @@ pub fn check_lambda(
 
 /// Brings every binder of the function type into scope, with the name the
 /// lambda gave it where it gave one, and elaborates the body under them.
-fn binders(
-    ctx: &mut Ctx,
-    closure: &Closure,
+fn binders<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    closure: &Closure<'r>,
     list: &[Binder],
     named: &[Option<PatId>],
     plain: &[PatId],
     body: ExprId,
     origin: Origin,
-) -> Elab<(TelescopeId, TermId)> {
+) -> Elab<'r, (TelescopeId, TermId)> {
     let mut values: Vec<Value> = Vec::with_capacity(list.len());
     let mut made: Vec<Binder> = Vec::with_capacity(list.len());
     let mut opened: Vec<Opened> = Vec::new();
     let mut next = 0;
     let first = ctx.locals_len();
     for (at, binder) in list.iter().enumerate() {
-        let env = closure.env.extend(values.iter().cloned());
+        let env = closure
+            .env
+            .extend(ctx.cx().region(), values.iter().cloned());
         let ty = ctx.eval_in(&env, binder.ty)?;
         // The binder types come from the expected type, which stands in the
         // environment of its own closure; under the lambda they are written
@@ -210,7 +212,7 @@ fn binders(
             None => (None, binder.name, false),
             Some(_) => (None, binder.name, true),
         };
-        let level = ctx.push_bound(sym, name, ty.clone(), Some(binder.mark_shim()));
+        let level = ctx.push_bound(sym, name, ty, Some(binder.mark_shim()));
         values.push(Value::var(level));
         // The binder keeps the name and the role the type gave it: a call
         // through the lambda writes its entries as a call through the type
@@ -232,14 +234,14 @@ fn binders(
 /// leftmost outermost. A parameter whose address the body takes, and a
 /// variable a pattern binds, is a cell from the start of the body
 /// (`lang.md` 2.10): `first` is where the parameters start among the locals.
-fn take_apart(
-    ctx: &mut Ctx,
-    opened: &[Opened],
+fn take_apart<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    opened: &[Opened<'r>],
     (at, first): (usize, usize),
     body: ExprId,
-    expected: &Value,
+    expected: &Value<'r>,
     origin: Origin,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     let Some(parameter) = opened.get(at) else {
         let nodes = [lus_syntax::ast::NodeId::Expr(body)];
         return crate::memory::with_cells(ctx, first, &nodes, body, origin, &mut |ctx| {
@@ -247,7 +249,7 @@ fn take_apart(
         });
     };
     let next = (at.saturating_add(1), first);
-    let mut rest = |ctx: &mut Ctx| take_apart(ctx, opened, next, body, expected, origin);
+    let mut rest = |ctx: &mut Ctx<'_, 'r>| take_apart(ctx, opened, next, body, expected, origin);
     pattern::bind_pattern(
         ctx,
         parameter.scrutinee,
@@ -270,7 +272,7 @@ fn left_out(binder: &Binder) -> bool {
 /// some out, the message names those: a binder the type leaves out is bound
 /// by name or not at all (`lang.md` 2.3), so a plain parameter never takes
 /// one, though the lambda means it to.
-fn wrong_count(ctx: &Ctx, at: Loc, list: &[Binder], found: usize) -> ElabError {
+fn wrong_count<'r>(ctx: &Ctx<'_, 'r>, at: Loc, list: &[Binder], found: usize) -> ElabError<'r> {
     let names = |leaves: bool| -> Vec<String> {
         list.iter()
             .filter(|binder| left_out(binder) == leaves)
@@ -305,7 +307,7 @@ fn wrong_count(ctx: &Ctx, at: Loc, list: &[Binder], found: usize) -> ElabError {
 
 /// LUS2009: a name that is no binder the lambda may bind by name, with the
 /// binders it may.
-fn no_left_out(ctx: &Ctx, at: Loc, name: &str, list: &[Binder]) -> ElabError {
+fn no_left_out<'r>(ctx: &Ctx<'_, 'r>, at: Loc, name: &str, list: &[Binder]) -> ElabError<'r> {
     let binders: Vec<Data> = list
         .iter()
         .filter(|binder| left_out(binder))
@@ -324,7 +326,7 @@ fn no_left_out(ctx: &Ctx, at: Loc, name: &str, list: &[Binder]) -> ElabError {
 
 /// LUS2020: one implicit binder bound twice: an entry is written once
 /// (`lang.md` 2.3 and section 8).
-fn given_twice(ctx: &Ctx, name: Ident) -> ElabError {
+fn given_twice<'r>(ctx: &Ctx<'_, 'r>, name: Ident) -> ElabError<'r> {
     let text = ctx.text(name.sym).to_string();
     let loc = ctx.loc_of_span(name.span);
     ElabError::of(

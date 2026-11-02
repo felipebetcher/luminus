@@ -80,8 +80,8 @@ use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 /// # Called by
 ///
 /// `lus_elab::passes::types_of`.
-pub fn check(
-    cx: &Cx,
+pub fn check<'r>(
+    cx: &Cx<'r>,
     group: &[TypeConId],
     info: &mut CheckInfo,
 ) -> Result<Vec<CheckError>, CoreError> {
@@ -206,9 +206,9 @@ enum Hit {
 
 /// What the walk knows of a variable in scope, for rule 8.
 #[derive(Clone)]
-enum Bound {
+enum Bound<'r> {
     /// A parameter, a field or a binder the walk opened, with its type.
-    Typed(Value),
+    Typed(Value<'r>),
     /// A field or a hypothesis of a branch of a stuck `match` whose
     /// scrutinee rule 8 accepted: its type is made of the type of the
     /// scrutinee, which holds nothing being defined.
@@ -305,15 +305,15 @@ impl At {
 /// What the walk reads: the terms and the top level, the table of what every
 /// type former uses positively, and what it looks for.
 #[derive(Clone, Copy)]
-struct Run<'a> {
-    cx: &'a Cx,
+struct Run<'a, 'r> {
+    cx: &'a Cx<'r>,
     info: &'a CheckInfo,
     look: Looking<'a>,
     /// The definitions the walk stands inside, so that one which opens to a
     /// call of itself is opened once and not for ever.
     opened: &'a RefCell<Vec<Opened>>,
     /// What `occurs` found in the shared parts it read.
-    read: &'a RefCell<Read>,
+    read: &'a RefCell<Read<'r>>,
     /// Whether the walk skips the parameters of a constructor. It does inside
     /// an argument of a declared former whose binder is not a `Type`: typing
     /// fixes them from what the walk reads where it stands (rule 6).
@@ -322,7 +322,7 @@ struct Run<'a> {
     /// parameters and the fields before the field, then what the rules
     /// opened on the path to where the walk stands. A level at or above the
     /// one the walk stands at holds what a path walked before left there.
-    scope: &'a RefCell<Vec<Option<Bound>>>,
+    scope: &'a RefCell<Vec<Option<Bound<'r>>>>,
     /// The stuck `match`es whose branches the walk stands in, so that one a
     /// branch reaches again is refused rather than opened for ever (rule 8).
     walking: &'a RefCell<Vec<MatchId>>,
@@ -341,12 +341,12 @@ struct Run<'a> {
 /// the same arguments opens to the same body. The key holds a copy of the
 /// pieces, so no other piece takes one of those addresses while it lives.
 #[derive(Clone)]
-enum Shared {
-    Call(UnfoldHead, Spine),
-    Match(MatchId, Env),
+enum Shared<'r> {
+    Call(UnfoldHead<'r>, Spine<'r>),
+    Match(MatchId, Env<'r>),
 }
 
-impl Shared {
+impl<'r> Shared<'r> {
     /// What tells this part from every other one alive.
     fn address(&self) -> Vec<usize> {
         match self {
@@ -371,15 +371,15 @@ impl Shared {
     }
 }
 
-impl PartialEq for Shared {
-    fn eq(&self, other: &Shared) -> bool {
+impl<'r> PartialEq for Shared<'r> {
+    fn eq(&self, other: &Shared<'r>) -> bool {
         self.address() == other.address()
     }
 }
 
-impl Eq for Shared {}
+impl<'r> Eq for Shared<'r> {}
 
-impl Hash for Shared {
+impl<'r> Hash for Shared<'r> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.address().hash(state);
     }
@@ -394,11 +394,11 @@ impl Hash for Shared {
 /// definitions: a type that holds a call twice, or a function called in
 /// many places, costs one reading.
 #[derive(Default)]
-struct Read {
+struct Read<'r> {
     /// What was found, by the part, the number of the stack of definitions
     /// it was read inside, and whether the parameters of a constructor were
     /// skipped.
-    found: IdMap<(Shared, u32, bool), Option<Hit>>,
+    found: IdMap<(Shared<'r>, u32, bool), Option<Hit>>,
     /// The number of each stack of definitions the walk has stood inside,
     /// by the stack under it and the definition on top. The empty stack is
     /// `0`.
@@ -412,7 +412,7 @@ struct Read {
     names: IdMap<GlobalId, (bool, Vec<GlobalId>)>,
 }
 
-impl Read {
+impl<'r> Read<'r> {
     /// The number of the stack the walk stands inside.
     fn stack(&self) -> u32 {
         self.path.last().copied().unwrap_or(0)
@@ -435,7 +435,7 @@ enum Opened {
 
 impl Opened {
     /// The definition a value with this head stands for.
-    fn of(head: &UnfoldHead) -> Opened {
+    fn of<'r>(head: &UnfoldHead<'r>) -> Opened {
         match head {
             UnfoldHead::Global(id) => Opened::Global(*id),
             UnfoldHead::Fix(id, _) => Opened::Fix(*id),
@@ -444,14 +444,14 @@ impl Opened {
     }
 }
 
-impl Run<'_> {
+impl<'r> Run<'_, 'r> {
     /// Whether a type is strictly positive in what the run looks for, and the
     /// rule that refused it when it is not (rules 1 to 8, below).
-    fn positive(&self, value: Value, at: At) -> Result<Option<Reason>, CoreError> {
+    fn positive(&self, value: Value<'r>, at: At) -> Result<Option<Reason>, CoreError> {
         let at = at.deeper()?;
         let value = self.head(value, at)?;
         // Rule 1: nothing the run looks for stands in this type.
-        let Some(hit) = self.occurs(value.clone(), at)? else {
+        let Some(hit) = self.occurs(value, at)? else {
             return Ok(None);
         };
         match &value {
@@ -488,10 +488,15 @@ impl Run<'_> {
 
     /// Rule 2: a type former of the group. It may stand applied to its own
     /// arguments, and no member of the group may occur in them.
-    fn in_self(&self, id: TypeConId, args: &[Value], at: At) -> Result<Option<Reason>, CoreError> {
+    fn in_self(
+        &self,
+        id: TypeConId,
+        args: &[Value<'r>],
+        at: At,
+    ) -> Result<Option<Reason>, CoreError> {
         let params = params_of(self.cx, id)?;
         for (place, arg) in args.iter().enumerate() {
-            let Some(hit) = self.occurs(arg.clone(), at)? else {
+            let Some(hit) = self.occurs(*arg, at)? else {
                 continue;
             };
             let reason = match params.get(place) {
@@ -509,7 +514,7 @@ impl Run<'_> {
     fn in_former(
         &self,
         id: TypeConId,
-        args: &[Value],
+        args: &[Value<'r>],
         at: At,
     ) -> Result<Option<Reason>, CoreError> {
         let params = params_of(self.cx, id)?;
@@ -517,12 +522,12 @@ impl Run<'_> {
         for (place, arg) in args.iter().enumerate() {
             match (params.get(place), flags.get(place)) {
                 (Some(_), Some(true)) => {
-                    if let Some(reason) = self.positive(arg.clone(), at)? {
+                    if let Some(reason) = self.positive(*arg, at)? {
                         return Ok(Some(reason));
                     }
                 }
                 (Some(binder), _) => {
-                    if let Some(hit) = self.occurs(arg.clone(), at)? {
+                    if let Some(hit) = self.occurs(*arg, at)? {
                         let reason = Reason::new(hit, IN_A_PARAMETER)
                             .by_type(id)
                             .at_parameter(binder.name);
@@ -531,7 +536,7 @@ impl Run<'_> {
                 }
                 // Past the parameters stand the indices.
                 (None, _) => {
-                    if let Some(hit) = self.occurs(arg.clone(), at)? {
+                    if let Some(hit) = self.occurs(*arg, at)? {
                         return Ok(Some(Reason::new(hit, IN_AN_INDEX).by_type(id)));
                     }
                 }
@@ -542,11 +547,11 @@ impl Run<'_> {
 
     /// Rule 3: a function type. Nothing may occur in the type of a binder, and
     /// the result is positive.
-    fn in_function(&self, closure: &Closure, at: At) -> Result<Option<Reason>, CoreError> {
+    fn in_function(&self, closure: &Closure<'r>, at: At) -> Result<Option<Reason>, CoreError> {
         let (binders, fresh) = self.open(closure, at)?;
         let inner = at.under(count(binders.len()));
         for binder in &binders {
-            if let Some(hit) = self.occurs(binder.ty.clone(), inner)? {
+            if let Some(hit) = self.occurs(binder.ty, inner)? {
                 return Ok(Some(Reason::new(hit, LEFT_OF_ARROW)));
             }
         }
@@ -556,12 +561,12 @@ impl Run<'_> {
     }
 
     /// Rule 4: a tuple type. Every field is positive.
-    fn in_tuple(&self, closure: &Closure, at: At) -> Result<Option<Reason>, CoreError> {
+    fn in_tuple(&self, closure: &Closure<'r>, at: At) -> Result<Option<Reason>, CoreError> {
         let (binders, _) = self.open(closure, at)?;
         let inner = at.under(count(binders.len()));
         self.bind_typed(at, &binders);
         for binder in &binders {
-            if let Some(reason) = self.positive(binder.ty.clone(), inner)? {
+            if let Some(reason) = self.positive(binder.ty, inner)? {
                 return Ok(Some(reason));
             }
         }
@@ -576,8 +581,8 @@ impl Run<'_> {
     /// rules (`lang.md` 2.4).
     fn in_match(
         &self,
-        head: &Head,
-        spine: &Spine,
+        head: &Head<'r>,
+        spine: &Spine<'r>,
         hit: Hit,
         at: At,
     ) -> Result<Option<Reason>, CoreError> {
@@ -607,16 +612,21 @@ impl Run<'_> {
         };
         // Each part is read for an occurrence first, so that what an error
         // names is the type former wherever there is one.
-        let chosen = |run: &Run, value: Value| match run.occurs(value.clone(), at)? {
+        let chosen = |run: &Run<'_, 'r>, value: Value<'r>| match run.occurs(value, at)? {
             Some(hit) => Ok(Some(hit)),
             None => strict.occurs(value, at),
         };
-        let scrutinee = Value::Rigid(head.clone(), Spine::from(before.to_vec()));
-        if let Some(found) = chosen(self, scrutinee.clone())? {
+        let scrutinee = Value::Rigid(*head, Spine::of(self.cx.region(), before));
+        if let Some(found) = chosen(self, scrutinee)? {
             return Ok(Some(under_match(found, IN_THE_SCRUTINEE)));
         }
         // The type of the `match` stands under one binder, the scrutinee.
-        let motive = eval_at(self.cx, &env.push(scrutinee), data.motive, at.depth)?;
+        let motive = eval_at(
+            self.cx,
+            &env.push(self.cx.region(), scrutinee),
+            data.motive,
+            at.depth,
+        )?;
         if let Some(found) = chosen(self, motive)? {
             return Ok(Some(under_match(found, IN_THE_MOTIVE)));
         }
@@ -637,8 +647,8 @@ impl Run<'_> {
     fn in_branches(
         &self,
         data: &MatchData,
-        env: &Env,
-        strict: &Run,
+        env: &Env<'r>,
+        strict: &Run<'_, 'r>,
         at: At,
     ) -> Result<Option<Reason>, CoreError> {
         let store = self.cx.store();
@@ -652,10 +662,10 @@ impl Run<'_> {
                 // its pattern wrote are what says how many there are.
                 None => count(store.names(branch.names).len()),
             };
-            let mut inner = env.clone();
+            let mut inner = *env;
             let mut level = at.level;
             for _ in 0..fields {
-                inner = inner.push(Value::var(level));
+                inner = inner.push(self.cx.region(), Value::var(level));
                 self.bind(level, Bound::Clean);
                 level = Lvl(level.0.saturating_add(1));
             }
@@ -670,7 +680,7 @@ impl Run<'_> {
                 if let Some(found) = strict.occurs(ty, here)? {
                     return Ok(Some(under_match(found, IN_THE_MOTIVE)));
                 }
-                inner = inner.push(Value::var(level));
+                inner = inner.push(self.cx.region(), Value::var(level));
                 self.bind(level, Bound::Clean);
                 level = Lvl(level.0.saturating_add(1));
             }
@@ -707,7 +717,7 @@ impl Run<'_> {
     }
 
     /// Says what the walk knows of the variable at `level`.
-    fn bind(&self, level: Lvl, bound: Bound) {
+    fn bind(&self, level: Lvl, bound: Bound<'r>) {
         let mut scope = self.scope.borrow_mut();
         let place = level.0 as usize;
         if scope.len() <= place {
@@ -719,10 +729,10 @@ impl Run<'_> {
     }
 
     /// Gives the binders a closure opened at `at`, in order, their types.
-    fn bind_typed(&self, at: At, binders: &[OpenBinder]) {
+    fn bind_typed(&self, at: At, binders: &[OpenBinder<'r>]) {
         for (step, binder) in binders.iter().enumerate() {
             let level = Lvl(at.level.0.saturating_add(count(step)));
-            self.bind(level, Bound::Typed(binder.ty.clone()));
+            self.bind(level, Bound::Typed(binder.ty));
         }
     }
 
@@ -735,7 +745,7 @@ impl Run<'_> {
     fn in_declared(
         &self,
         id: GlobalId,
-        spine: &Spine,
+        spine: &Spine<'r>,
         hit: Hit,
         at: At,
     ) -> Result<Option<Reason>, CoreError> {
@@ -759,19 +769,16 @@ impl Run<'_> {
         }
         let binders = open_telescope(self.cx, &closure, args, at.depth)?;
         for (place, (binder, arg)) in binders.iter().zip(args.iter()).enumerate() {
-            let is_type = matches!(
-                force_at(self.cx, binder.ty.clone(), at.depth)?,
-                Value::Sort(..)
-            );
+            let is_type = matches!(force_at(self.cx, binder.ty, at.depth)?, Value::Sort(..));
             if is_type && !self.reads_positively(id, place) {
-                if let Some(hit) = self.occurs(arg.clone(), at)? {
+                if let Some(hit) = self.occurs(*arg, at)? {
                     return Ok(Some(Reason::new(hit, NOT_READ_POSITIVELY).by_function(id)));
                 }
             } else if is_type {
-                if let Some(reason) = self.positive(arg.clone(), at)? {
+                if let Some(reason) = self.positive(*arg, at)? {
                     return Ok(Some(reason));
                 }
-            } else if let Some(hit) = self.skipping_params().occurs(arg.clone(), at)? {
+            } else if let Some(hit) = self.skipping_params().occurs(*arg, at)? {
                 return Ok(Some(Reason::new(hit, NOT_A_TYPE).by_function(id)));
             }
         }
@@ -797,16 +804,16 @@ impl Run<'_> {
     /// the length.
     fn in_memory(
         &self,
-        elem: &Value,
-        others: &[Value],
+        elem: &Value<'r>,
+        others: &[Value<'r>],
         at: At,
     ) -> Result<Option<Reason>, CoreError> {
         for other in others {
-            if let Some(hit) = self.occurs(other.clone(), at)? {
+            if let Some(hit) = self.occurs(*other, at)? {
                 return Ok(Some(Reason::new(hit, NOT_AN_ELEMENT)));
             }
         }
-        self.positive(elem.clone(), at)
+        self.positive(*elem, at)
     }
 
     /// The first thing the run looks for that occurs in a value. The check
@@ -818,7 +825,7 @@ impl Run<'_> {
     /// It does not look inside the body of a local function that waits for its
     /// arguments: the body needs the environment of the call that never came,
     /// and a loop is refused as a type by another check anyway.
-    fn occurs(&self, value: Value, at: At) -> Result<Option<Hit>, CoreError> {
+    fn occurs(&self, value: Value<'r>, at: At) -> Result<Option<Hit>, CoreError> {
         let at = at.deeper()?;
         let value = force_at_with(self.cx, value, at.depth, Unfolding::No)?;
         match value {
@@ -897,7 +904,7 @@ impl Run<'_> {
                 if !self.enter(Opened::of(&head)) {
                     return self.occurs_in_spine(&spine, at);
                 }
-                let shared = Shared::Call(head.clone(), spine.clone());
+                let shared = Shared::Call(head, spine);
                 let found = match self.read_before(&shared) {
                     Some(found) => Ok(found),
                     None => {
@@ -911,7 +918,7 @@ impl Run<'_> {
                 let (binders, fresh) = self.open(&closure, at)?;
                 let inner = at.under(count(binders.len()));
                 for binder in &binders {
-                    if let Some(hit) = self.occurs(binder.ty.clone(), inner)? {
+                    if let Some(hit) = self.occurs(binder.ty, inner)? {
                         return Ok(Some(hit));
                     }
                 }
@@ -924,14 +931,14 @@ impl Run<'_> {
                 let (binders, _) = self.open(&closure, at)?;
                 let inner = at.under(count(binders.len()));
                 for binder in &binders {
-                    if let Some(hit) = self.occurs(binder.ty.clone(), inner)? {
+                    if let Some(hit) = self.occurs(binder.ty, inner)? {
                         return Ok(Some(hit));
                     }
                 }
                 Ok(None)
             }
             Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Ok(None),
-            Value::Array(parts) => self.occurs_in_all(&[parts.0.clone(), parts.1.clone()], at),
+            Value::Array(parts) => self.occurs_in_all(&[parts.0, parts.1], at),
         }
     }
 
@@ -939,7 +946,7 @@ impl Run<'_> {
     /// stand (rule 8): a variable whose type holds it, a global whose type
     /// or body holds it, or a head whose type the walk does not read. Nothing
     /// outside rule 8.
-    fn strictly_at(&self, head: &Head) -> Result<Option<Hit>, CoreError> {
+    fn strictly_at(&self, head: &Head<'r>) -> Result<Option<Hit>, CoreError> {
         let Some(tainted) = self.strict else {
             return Ok(None);
         };
@@ -955,9 +962,9 @@ impl Run<'_> {
     }
 
     /// The first occurrence in a list of values.
-    fn occurs_in_all(&self, values: &[Value], at: At) -> Result<Option<Hit>, CoreError> {
+    fn occurs_in_all(&self, values: &[Value<'r>], at: At) -> Result<Option<Hit>, CoreError> {
         for value in values {
-            if let Some(hit) = self.occurs(value.clone(), at)? {
+            if let Some(hit) = self.occurs(*value, at)? {
                 return Ok(Some(hit));
             }
         }
@@ -965,7 +972,7 @@ impl Run<'_> {
     }
 
     /// The first occurrence in what waits on a stuck value.
-    fn occurs_in_spine(&self, spine: &Spine, at: At) -> Result<Option<Hit>, CoreError> {
+    fn occurs_in_spine(&self, spine: &Spine<'r>, at: At) -> Result<Option<Hit>, CoreError> {
         for elim in spine {
             let found = match elim {
                 Elim::App(args) | Elim::Scope(args) => self.occurs_in_all(args, at)?,
@@ -984,9 +991,14 @@ impl Run<'_> {
     /// then its hypotheses, so it is evaluated under a fresh variable for each
     /// of them. The motive is the type of the `match` and not part of what it
     /// stands for, so it is not read, and neither are the hypotheses' types.
-    fn occurs_in_match(&self, id: MatchId, env: &Env, at: At) -> Result<Option<Hit>, CoreError> {
+    fn occurs_in_match(
+        &self,
+        id: MatchId,
+        env: &Env<'r>,
+        at: At,
+    ) -> Result<Option<Hit>, CoreError> {
         let at = at.deeper()?;
-        let shared = Shared::Match(id, env.clone());
+        let shared = Shared::Match(id, *env);
         if let Some(found) = self.read_before(&shared) {
             return Ok(found);
         }
@@ -995,7 +1007,12 @@ impl Run<'_> {
 
     /// The same, read the first time under the definitions the walk stands
     /// inside.
-    fn occurs_in_branches(&self, id: MatchId, env: &Env, at: At) -> Result<Option<Hit>, CoreError> {
+    fn occurs_in_branches(
+        &self,
+        id: MatchId,
+        env: &Env<'r>,
+        at: At,
+    ) -> Result<Option<Hit>, CoreError> {
         let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
         let branches = self.cx.store().branches(data.branches).to_vec();
         for branch in branches {
@@ -1010,9 +1027,9 @@ impl Run<'_> {
             };
             // The hypotheses stand after the fields (`lang.md` 2.6).
             let bound = bound.saturating_add(self.cx.store().telescope_len(branch.hypotheses));
-            let mut inner = env.clone();
+            let mut inner = *env;
             for _ in 0..bound {
-                inner = inner.push(Value::var(inner.level()));
+                inner = inner.push(self.cx.region(), Value::var(inner.level()));
             }
             let body = eval_at(self.cx, &inner, branch.body, at.depth)?;
             if let Some(hit) = self.occurs(body, at.under(bound))? {
@@ -1034,7 +1051,7 @@ impl Run<'_> {
     /// name that stands for one opens to it and `Not(Self)` opens to an arrow.
     /// A definition that opens to a call of itself is opened once, and what
     /// comes out of that is what the rules below read.
-    fn head(&self, value: Value, at: At) -> Result<Value, CoreError> {
+    fn head(&self, value: Value<'r>, at: At) -> Result<Value<'r>, CoreError> {
         let mut value = value;
         let mut depth = at.depth;
         let mut opened: Vec<Opened> = Vec::new();
@@ -1129,7 +1146,7 @@ impl Run<'_> {
 
     /// What `occurs` found in a shared part when it read it before, under
     /// the definitions the walk stands inside now.
-    fn read_before(&self, shared: &Shared) -> Option<Option<Hit>> {
+    fn read_before(&self, shared: &Shared<'r>) -> Option<Option<Hit>> {
         let read = self.read.borrow();
         read.found
             .get(&(shared.clone(), read.stack(), self.skip_params))
@@ -1141,7 +1158,7 @@ impl Run<'_> {
     /// whole run.
     fn read_once(
         &self,
-        shared: Shared,
+        shared: Shared<'r>,
         read: impl FnOnce(&Self) -> Result<Option<Hit>, CoreError>,
     ) -> Result<Option<Hit>, CoreError> {
         let key = (shared, self.read.borrow().stack(), self.skip_params);
@@ -1176,7 +1193,7 @@ impl Run<'_> {
     }
 
     /// The same run, skipping the parameters of a constructor.
-    fn skipping_params(&self) -> Run<'_> {
+    fn skipping_params(&self) -> Run<'_, 'r> {
         Run {
             skip_params: true,
             ..*self
@@ -1186,7 +1203,11 @@ impl Run<'_> {
     /// The binders of a closure, with a fresh variable for each one. The
     /// variables stand above every variable in scope, so none of them is the
     /// parameter the run may be looking for.
-    fn open(&self, closure: &Closure, at: At) -> Result<(Vec<OpenBinder>, Vec<Value>), CoreError> {
+    fn open(
+        &self,
+        closure: &Closure<'r>,
+        at: At,
+    ) -> Result<(Vec<OpenBinder<'r>>, Vec<Value<'r>>), CoreError> {
         let binders = self.cx.store().telescope_len(closure.telescope);
         let fresh: Vec<Value> = (0..binders)
             .map(|step| Value::var(Lvl(at.level.0.saturating_add(step))))
@@ -1201,17 +1222,17 @@ impl Run<'_> {
 /// One field of one constructor: the binder it was declared with, its type as
 /// a value under fresh variables, where it stands, and the type of each
 /// variable in scope there, by level.
-struct Field {
+struct Field<'r> {
     binder: Binder,
-    ty: Value,
+    ty: Value<'r>,
     at: At,
-    scope: Vec<Option<Bound>>,
+    scope: Vec<Option<Bound<'r>>>,
 }
 
 /// Every field of every constructor of a type former, in declaration order.
 /// The parameters of the type and the fields before each one are fresh
 /// variables, the parameter of place `i` at level `i`.
-fn fields_of(cx: &Cx, id: TypeConId) -> Result<Vec<Field>, CoreError> {
+fn fields_of<'r>(cx: &Cx<'r>, id: TypeConId) -> Result<Vec<Field<'r>>, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     let (params, ctors) = (decl.params, decl.ctors.clone());
     let (opened, env) = open_binders(cx, params, &Env::empty(), 0)?;
@@ -1227,7 +1248,7 @@ fn fields_of(cx: &Cx, id: TypeConId) -> Result<Vec<Field>, CoreError> {
         for (place, (binder, ty)) in open.into_iter().enumerate() {
             fields.push(Field {
                 binder,
-                ty: ty.clone(),
+                ty,
                 at: At::field(env.len().saturating_add(count(place))),
                 scope: scope.clone(),
             });
@@ -1239,36 +1260,36 @@ fn fields_of(cx: &Cx, id: TypeConId) -> Result<Vec<Field>, CoreError> {
 
 /// Every binder of a telescope with its type evaluated, and the environment
 /// that gives each one a fresh variable.
-fn open_binders(
-    cx: &Cx,
+fn open_binders<'r>(
+    cx: &Cx<'r>,
     telescope: TelescopeId,
-    env: &Env,
+    env: &Env<'r>,
     depth: u32,
-) -> Result<(Vec<(Binder, Value)>, Env), CoreError> {
+) -> Result<(Vec<(Binder, Value<'r>)>, Env<'r>), CoreError> {
     let binders = cx
         .store()
         .telescope(telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    let mut env = env.clone();
+    let mut env = *env;
     let mut open = Vec::with_capacity(binders.len());
     for binder in binders {
         let ty = eval_at(cx, &env, binder.ty, depth)?;
         open.push((binder, ty));
-        env = env.push(Value::var(env.level()));
+        env = env.push(cx.region(), Value::var(env.level()));
     }
     Ok((open, env))
 }
 
 /// How many parameters of its type a constructor is applied to before its
 /// fields.
-fn ctor_params(cx: &Cx, id: CtorId) -> Result<usize, CoreError> {
+fn ctor_params<'r>(cx: &Cx<'r>, id: CtorId) -> Result<usize, CoreError> {
     let decl = cx.signature().ctor(id).ok_or(CoreError::BadId)?;
     Ok(params_of(cx, decl.type_con)?.len())
 }
 
 /// The parameters of a type former.
-fn params_of(cx: &Cx, id: TypeConId) -> Result<Vec<Binder>, CoreError> {
+fn params_of<'r>(cx: &Cx<'r>, id: TypeConId) -> Result<Vec<Binder>, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     Ok(cx
         .store()
@@ -1286,8 +1307,8 @@ fn params_of(cx: &Cx, id: TypeConId) -> Result<Vec<Binder>, CoreError> {
 /// when a field refuses it. A type former reads its own answer, since `List(T)`
 /// holds a `List(T)`, so the answers are taken again until none changes; a
 /// parameter only ever goes from positive to not, so that ends.
-fn fill_positive_params(
-    cx: &Cx,
+fn fill_positive_params<'r>(
+    cx: &Cx<'r>,
     group: &[TypeConId],
     info: &mut CheckInfo,
 ) -> Result<(), CoreError> {
@@ -1332,7 +1353,7 @@ fn fill_positive_params(
 
 /// True when every field of every constructor is positive in what the run
 /// looks for.
-fn uses_positively(run: &Run, id: TypeConId) -> Result<bool, CoreError> {
+fn uses_positively<'r>(run: &Run<'_, 'r>, id: TypeConId) -> Result<bool, CoreError> {
     for field in fields_of(run.cx, id)? {
         *run.scope.borrow_mut() = field.scope;
         if run.positive(field.ty, field.at)?.is_some() {
@@ -1403,7 +1424,7 @@ fn under_match(hit: Hit, rule: &'static str) -> Reason {
 
 /// LUS5004 where the type of the field stands: the field, what occurred in it,
 /// the rule that refused it, and what that rule names.
-fn error_at(cx: &Cx, binder: &Binder, reason: Reason) -> Result<CheckError, CoreError> {
+fn error_at<'r>(cx: &Cx<'r>, binder: &Binder, reason: Reason) -> Result<CheckError, CoreError> {
     let origin = cx.store().origin(binder.ty).ok_or(CoreError::BadId)?;
     let mut error = CheckError::new(origin, CheckCode::NotStrictlyPositive)
         .with("field", Datum::Name(binder.name));

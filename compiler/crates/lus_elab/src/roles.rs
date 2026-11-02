@@ -50,7 +50,7 @@ impl Callee {
     /// The callee a function of this type is: a tracked function is a
     /// counted callee though its type is of class `0`, and any other is what
     /// the class of its type says (`lang.md` 2.3 and 2.5).
-    pub fn of_function(ctx: &Ctx, ty: &Value) -> Elab<Callee> {
+    pub fn of_function<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Callee> {
         if let Value::Pi(_, PiClass::Tracked) = ty {
             return Ok(Callee::Runtime);
         }
@@ -59,17 +59,17 @@ impl Callee {
 }
 
 /// What a telescope's roles are read from, one entry for each binder.
-pub struct Entry {
+pub struct Entry<'r> {
     /// The class of the binder's type, with a written `0` as `0`.
     pub class: Class4,
     /// Where its default is written, when it has one.
     pub default_at: Option<Loc>,
     /// Its type, for the message of a default that runs.
-    pub ty: Value,
+    pub ty: Value<'r>,
 }
 
 /// The class of a type that stands in the scope of the context.
-pub fn class_here(ctx: &Ctx, ty: &Value) -> Elab<Class4> {
+pub fn class_here<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Class4> {
     let types = ctx.types_in_scope();
     Ok(class_of(ctx.cx(), Locals::Types(&types), ty)?)
 }
@@ -77,7 +77,7 @@ pub fn class_here(ctx: &Ctx, ty: &Value) -> Elab<Class4> {
 /// Whether a type that stands in the scope of the context is known to be
 /// used once: its class is `1` or `tracked` whatever its type variables
 /// stand for, or a field of it is of such a type (rule 2 of `lang.md` 1.3).
-pub fn known_once(ctx: &Ctx, ty: &Value) -> Elab<bool> {
+pub fn known_once<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let types = ctx.types_in_scope();
     let known = lus_core::class::known_class_of(ctx.cx(), Locals::Types(&types), ty)?;
     Ok(known.used_once())
@@ -86,7 +86,7 @@ pub fn known_once(ctx: &Ctx, ty: &Value) -> Elab<bool> {
 /// Whether a type of class `0` holds something used once when a binder
 /// holds it `tracked`: a `0 type` whose fields may be used once
 /// (`lang.md` 1.2 and 2.4).
-pub fn held_once(ctx: &Ctx, ty: &Value) -> Elab<bool> {
+pub fn held_once<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let types = ctx.types_in_scope();
     let held = class_held_tracked(ctx.cx(), Locals::Types(&types), ty)?;
     Ok(matches!(
@@ -109,13 +109,13 @@ pub fn effective(written: Written, class: Class4) -> Class4 {
 
 /// Gives every binder its role and its implicit flag, by the class of the
 /// callee. A default on a binder that a call has to write is LUS2022.
-pub fn assign(
-    ctx: &mut Ctx,
+pub fn assign<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     callee: Callee,
     binders: &mut [Binder],
-    entries: &[Entry],
+    entries: &[Entry<'r>],
     findable: &[bool],
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     for (at, binder) in binders.iter_mut().enumerate() {
         let Some(entry) = entries.get(at) else {
             continue;
@@ -152,18 +152,18 @@ pub fn assign(
 /// binder named, an erased one found (`lang.md` 2.3). A definition that may
 /// not end runs whatever its result (`lang.md` 2.2), so its call reads its
 /// binders so.
-pub fn runtime_roles(
-    ctx: &mut Ctx,
-    env: &Env,
+pub fn runtime_roles<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    env: &Env<'r>,
     telescope: lus_core::ids::TelescopeId,
-) -> Elab<lus_core::ids::TelescopeId> {
+) -> Elab<'r, lus_core::ids::TelescopeId> {
     let mut binders = ctx
         .cx()
         .store()
         .telescope(telescope)
         .ok_or(lus_core::error::CoreError::BadId)?
         .to_vec();
-    let mut env = env.clone();
+    let mut env = *env;
     let mut entries = Vec::with_capacity(binders.len());
     let depth = ctx.depth().0;
     for (at, binder) in binders.iter().enumerate() {
@@ -174,9 +174,10 @@ pub fn runtime_roles(
             default_at: None,
             ty,
         });
-        env = env.push(Value::var(lus_core::ids::Lvl(
-            depth.saturating_add(to_u32(at)),
-        )));
+        env = env.push(
+            ctx.cx().region(),
+            Value::var(lus_core::ids::Lvl(depth.saturating_add(to_u32(at)))),
+        );
     }
     let found = vec![true; binders.len()];
     assign(ctx, Callee::Runtime, &mut binders, &entries, &found)?;
@@ -184,13 +185,13 @@ pub fn runtime_roles(
 }
 
 /// LUS2022: a default on a binder the call cannot leave out (`lang.md` 2.3).
-fn default_that_runs(
-    ctx: &mut Ctx,
+fn default_that_runs<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     loc: Loc,
     binder: &Binder,
-    ty: &Value,
+    ty: &Value<'r>,
     token: bool,
-) -> ElabError {
+) -> ElabError<'r> {
     let names = ctx.names();
     let text = ctx.show(ty, &names);
     let name = ctx.text_of(binder.name);
@@ -211,7 +212,7 @@ fn default_that_runs(
 /// the type of a later binder or in one of the results, which stand under
 /// every binder (`lang.md` 2.3). The walk reads the terms as they were
 /// written: an unknown the elaborator put in is never looked into.
-pub fn findable(ctx: &Ctx, binders: &[Binder], results: &[TermId]) -> Vec<bool> {
+pub fn findable<'r>(ctx: &Ctx<'_, 'r>, binders: &[Binder], results: &[TermId]) -> Vec<bool> {
     let count = binders.len();
     let mut found = vec![false; count];
     for (at, flag) in found.iter_mut().enumerate() {
@@ -234,7 +235,7 @@ pub fn findable(ctx: &Ctx, binders: &[Binder], results: &[TermId]) -> Vec<bool> 
 /// the walk opened, occurs where unification can find it: bare, or as an
 /// argument of a constructor, a `type` or a declared former, or inside a
 /// function type, a tuple type or an array, through any depth of those.
-fn occurs(ctx: &Ctx, term: TermId, target: u32, depth: u32) -> bool {
+fn occurs<'r>(ctx: &Ctx<'_, 'r>, term: TermId, target: u32, depth: u32) -> bool {
     if depth >= MAX_WALK {
         return false;
     }
@@ -277,7 +278,12 @@ fn occurs(ctx: &Ctx, term: TermId, target: u32, depth: u32) -> bool {
 
 /// The same walk over the binder types of a telescope, each under the ones
 /// before it.
-fn telescope_occurs(ctx: &Ctx, telescope: TelescopeId, target: u32, depth: u32) -> bool {
+fn telescope_occurs<'r>(
+    ctx: &Ctx<'_, 'r>,
+    telescope: TelescopeId,
+    target: u32,
+    depth: u32,
+) -> bool {
     let Some(binders) = ctx.cx().store().telescope(telescope) else {
         return false;
     };
@@ -292,7 +298,7 @@ fn telescope_occurs(ctx: &Ctx, telescope: TelescopeId, target: u32, depth: u32) 
 /// result type, which stands under every binder. A binder that nothing
 /// mentions gives the call the same type whatever its value is
 /// (`lang.md` 2.3).
-pub fn mentioned(ctx: &Ctx, binders: &[Binder], results: &[TermId], at: usize) -> bool {
+pub fn mentioned<'r>(ctx: &Ctx<'_, 'r>, binders: &[Binder], results: &[TermId], at: usize) -> bool {
     let later = binders.iter().enumerate().skip(at.saturating_add(1));
     for (other, binder) in later {
         // The type of binder `other` stands under the binders before it.
@@ -315,7 +321,7 @@ pub fn mentioned(ctx: &Ctx, binders: &[Binder], results: &[TermId], at: usize) -
 /// takes a value, applied; a `type` with no constructor; or a function type
 /// to one of these (`lang.md` 2.3). A type that takes no value, `Nat` or
 /// `List(T)`, is data, and so is a type that does not compute to a former.
-pub fn states_a_fact(ctx: &Ctx, ty: &Value, rec: u32) -> Elab<bool> {
+pub fn states_a_fact<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r, bool> {
     if rec >= MAX_WALK {
         return Ok(false);
     }
@@ -358,7 +364,7 @@ pub fn states_a_fact(ctx: &Ctx, ty: &Value, rec: u32) -> Elab<bool> {
 /// Whether the variable of index `target`, counted outside `depth` binders
 /// the walk opened, occurs anywhere in a term. A form the walk does not
 /// open, a `match`, a binding or a loop, counts as a mention.
-fn mentions(ctx: &Ctx, term: TermId, target: u32, depth: u32) -> bool {
+fn mentions<'r>(ctx: &Ctx<'_, 'r>, term: TermId, target: u32, depth: u32) -> bool {
     if depth >= MAX_WALK {
         return true;
     }
@@ -385,7 +391,7 @@ fn mentions(ctx: &Ctx, term: TermId, target: u32, depth: u32) -> bool {
 /// declaration with no body whose type ends in a sort, or a definition whose
 /// body is a `type` (`lang.md` 2.3). A declared function that gives a value,
 /// `nat(k)`, is no former, whether its body is to come or never comes.
-pub(crate) fn is_former(ctx: &Ctx, global: lus_core::ids::GlobalId, rec: u32) -> bool {
+pub(crate) fn is_former<'r>(ctx: &Ctx<'_, 'r>, global: lus_core::ids::GlobalId, rec: u32) -> bool {
     if rec >= MAX_WALK {
         return false;
     }
@@ -410,7 +416,7 @@ pub(crate) fn is_former(ctx: &Ctx, global: lus_core::ids::GlobalId, rec: u32) ->
 
 /// Whether a type, read through the results of its function types, ends in
 /// a sort: the type of a type or of a type former.
-pub(crate) fn ends_in_sort(ctx: &Ctx, ty: TermId) -> bool {
+pub(crate) fn ends_in_sort<'r>(ctx: &Ctx<'_, 'r>, ty: TermId) -> bool {
     let store = ctx.cx().store();
     let mut at = ty;
     for _ in 0..MAX_WALK {
@@ -426,7 +432,7 @@ pub(crate) fn ends_in_sort(ctx: &Ctx, ty: TermId) -> bool {
 /// The class of a type former at its own parameters: its declared class, or
 /// the structural one with each parameter standing for itself, so a
 /// parameter of `Type` is not known and counts as `1` (`lang.md` 2.4).
-pub fn former_class(ctx: &Ctx, type_con: TypeConId) -> Elab<Class4> {
+pub fn former_class<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId) -> Elab<'r, Class4> {
     let Some(decl) = ctx.cx().signature().type_con(type_con) else {
         return Err(ElabError::Core(lus_core::error::CoreError::BadId));
     };
@@ -438,7 +444,7 @@ pub fn former_class(ctx: &Ctx, type_con: TypeConId) -> Elab<Class4> {
 
 /// The structural class of a type former at its own parameters, whatever
 /// class it declares.
-pub fn structural_class(ctx: &Ctx, type_con: TypeConId) -> Elab<Class4> {
+pub fn structural_class<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId) -> Elab<'r, Class4> {
     let Some(decl) = ctx.cx().signature().type_con(type_con) else {
         return Err(ElabError::Core(lus_core::error::CoreError::BadId));
     };
@@ -452,13 +458,13 @@ pub fn structural_class(ctx: &Ctx, type_con: TypeConId) -> Elab<Class4> {
 }
 
 /// A class formula at the given arguments, which stand under `types`.
-fn formula_at(
-    ctx: &Ctx,
+fn formula_at<'r>(
+    ctx: &Ctx<'_, 'r>,
     formula: &lus_core::class::ClassFormula,
-    args: &[Value],
-    types: &[Value],
+    args: &[Value<'r>],
+    types: &[Value<'r>],
     rec: u32,
-) -> Elab<Class4> {
+) -> Elab<'r, Class4> {
     use lus_core::class::ClassFormula;
     if rec >= MAX_WALK {
         return Ok(Class4::Unknown);
@@ -489,7 +495,7 @@ fn formula_at(
         ClassFormula::NonEmpty(at, inner) => {
             let empty = match args.get(*at as usize) {
                 Some(length) => {
-                    matches!(ctx.force(length)?, Value::Nat(zero) if zero == BigUint::from(0u32))
+                    matches!(ctx.force(length)?, Value::Nat(zero) if *zero == BigUint::from(0u32))
                 }
                 None => false,
             };
@@ -508,23 +514,26 @@ fn formula_at(
 
 /// Opens a telescope under `env`, each binder a fresh variable after the
 /// ones `types` holds, and gives the environment and the types by level.
-pub fn open(
-    ctx: &Ctx,
-    env: &Env,
+pub fn open<'r>(
+    ctx: &Ctx<'_, 'r>,
+    env: &Env<'r>,
     telescope: TelescopeId,
-    types: &[Value],
-) -> Elab<(Env, Vec<Value>)> {
+    types: &[Value<'r>],
+) -> Elab<'r, (Env<'r>, Vec<Value<'r>>)> {
     let binders = ctx
         .cx()
         .store()
         .telescope(telescope)
         .ok_or(lus_core::error::CoreError::BadId)?
         .to_vec();
-    let mut env = env.clone();
+    let mut env = *env;
     let mut types = types.to_vec();
     for binder in &binders {
         let ty = ctx.eval_in(&env, binder.ty)?;
-        env = env.push(Value::var(lus_core::ids::Lvl(to_u32(types.len()))));
+        env = env.push(
+            ctx.cx().region(),
+            Value::var(lus_core::ids::Lvl(to_u32(types.len()))),
+        );
         types.push(ty);
     }
     Ok((env, types))
@@ -537,11 +546,11 @@ pub fn open(
 /// `defaults` gives, for each constructor in order, where each field's
 /// default is written, so that a default on a field a constructor has to be
 /// given is reported there.
-pub fn constructor_roles(
-    ctx: &mut Ctx,
+pub fn constructor_roles<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     type_con: TypeConId,
     defaults: &[Vec<Option<Loc>>],
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     let callee = Callee::of_class(former_class(ctx, type_con)?);
     let Some(decl) = ctx.cx().signature().type_con(type_con) else {
         return Err(ElabError::Core(lus_core::error::CoreError::BadId));
@@ -561,7 +570,7 @@ pub fn constructor_roles(
             .ok_or(lus_core::error::CoreError::BadId)?
             .to_vec();
         let mut entries = Vec::with_capacity(fields.len());
-        let mut here_env = env.clone();
+        let mut here_env = env;
         let mut here_types = types.clone();
         for (at, field) in fields.iter_mut().enumerate() {
             // A function type in a field was read while its `Self` had no
@@ -572,9 +581,12 @@ pub fn constructor_roles(
             entries.push(Entry {
                 class: effective(field.written, class),
                 default_at: written.and_then(|list| list.get(at).copied().flatten()),
-                ty: ty.clone(),
+                ty,
             });
-            here_env = here_env.push(Value::var(lus_core::ids::Lvl(to_u32(here_types.len()))));
+            here_env = here_env.push(
+                ctx.cx().region(),
+                Value::var(lus_core::ids::Lvl(to_u32(here_types.len()))),
+            );
             here_types.push(ty);
         }
         let results = ctx.cx().store().terms(ctor_decl.result_indices).to_vec();
@@ -596,13 +608,13 @@ pub fn constructor_roles(
 /// stuck and counted as `1`; here the former has its declared class, or its
 /// structural one with each recursive occurrence starting at `0`
 /// (`lang.md` 2.3 and 2.4). Any other type is given back as it is.
-fn function_type_again(
-    ctx: &mut Ctx,
+fn function_type_again<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     term: TermId,
-    env: &Env,
-    types: &[Value],
+    env: &Env<'r>,
+    types: &[Value<'r>],
     rec: u32,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     if rec >= MAX_WALK {
         return Ok(term);
     }
@@ -617,7 +629,7 @@ fn function_type_again(
         .to_vec();
     let whole = ctx.eval_in(env, term)?;
     let around = types;
-    let mut env = env.clone();
+    let mut env = *env;
     let mut types = types.to_vec();
     let mut entries = Vec::with_capacity(binders.len());
     for binder in &mut binders {
@@ -631,9 +643,12 @@ fn function_type_again(
         entries.push(Entry {
             class: effective(binder.written, of_binder),
             default_at,
-            ty: ty.clone(),
+            ty,
         });
-        env = env.push(Value::var(lus_core::ids::Lvl(to_u32(types.len()))));
+        env = env.push(
+            ctx.cx().region(),
+            Value::var(lus_core::ids::Lvl(to_u32(types.len()))),
+        );
         types.push(ty);
     }
     let callee = match class {
@@ -677,7 +692,10 @@ fn to_u32(value: usize) -> u32 {
 /// of each definition that is a function type, and the fields of each
 /// constructor, as `name(binder role, ...)`. It shows what a call of each
 /// callee writes.
-pub fn print_roles(run: &crate::top::Elaboration, module: crate::session::ModuleId) -> String {
+pub fn print_roles<'r>(
+    run: &crate::top::Elaboration<'_, 'r>,
+    module: crate::session::ModuleId,
+) -> String {
     let ctx = run.ctx();
     let mut out = String::new();
     for defined in run.definitions().iter().filter(|one| one.module == module) {
@@ -692,7 +710,7 @@ pub fn print_roles(run: &crate::top::Elaboration, module: crate::session::Module
 
 /// The roles of the binders of a type, as one line of [`print_roles`], when
 /// the type is a function type; nothing otherwise.
-pub fn type_roles(ctx: &Ctx, name: &str, ty: TermId) -> String {
+pub fn type_roles<'r>(ctx: &Ctx<'_, 'r>, name: &str, ty: TermId) -> String {
     let mut out = String::new();
     if let Some(Term::Pi(telescope, _, _)) = ctx.cx().store().term(ty) {
         line(ctx, &mut out, name, telescope);
@@ -702,7 +720,10 @@ pub fn type_roles(ctx: &Ctx, name: &str, ty: TermId) -> String {
 
 /// The roles of the fields of every constructor a module declares, one line
 /// each, as `Type.Ctor(field role, ...)`.
-pub fn ctor_roles(run: &crate::top::Elaboration, module: crate::session::ModuleId) -> String {
+pub fn ctor_roles<'r>(
+    run: &crate::top::Elaboration<'_, 'r>,
+    module: crate::session::ModuleId,
+) -> String {
     let ctx = run.ctx();
     let mut out = String::new();
     for declared in run.declared().iter().filter(|one| one.module == module) {
@@ -724,7 +745,7 @@ pub fn ctor_roles(run: &crate::top::Elaboration, module: crate::session::ModuleI
 }
 
 /// One line of [`print_roles`].
-fn line(ctx: &Ctx, out: &mut String, name: &str, telescope: TelescopeId) {
+fn line<'r>(ctx: &Ctx<'_, 'r>, out: &mut String, name: &str, telescope: TelescopeId) {
     let Some(binders) = ctx.cx().store().telescope(telescope) else {
         return;
     };

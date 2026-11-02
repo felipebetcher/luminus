@@ -36,19 +36,18 @@ use crate::ids::{GlobalId, Name};
 use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::objective::Part;
-use crate::thin::ThinRc;
 use crate::value::{Args, Elim, Head, Spine, Value};
 use crate::walk::{Rules, SelfAt, Walk, argument_of};
 
 /// One thing a type reaches.
 #[derive(Clone, Debug)]
-pub struct Reach {
+pub struct Reach<'r> {
     /// The bound, a `Nat`: that of a `Mask` or of a `Trade`, or `depth(X)`
     /// for a part `X` that nothing computes.
-    pub bound: Value,
+    pub bound: Value<'r>,
     /// The part of the type that reaches it: the `Mask`, the `Trade`, or
     /// the part that is not computed.
-    pub ty: Value,
+    pub ty: Value<'r>,
     /// Whether the bound was read off the type. It is `depth` of the part
     /// otherwise, an atom of `lang.md` 3.1.
     pub computed: bool,
@@ -87,20 +86,20 @@ pub struct Reach {
 ///
 /// `lus_elab::holes::Decide::depth_hole`,
 /// `crate::arith::translate::Translation::depth_bounds`.
-pub fn reaches(
-    cx: &mut Cx,
+pub fn reaches<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: Locals<'_>,
-    ty: &Value,
-    known: &[Value],
-) -> Result<(Vec<Reach>, Vec<usize>), CoreError> {
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
+    known: &[Value<'r>],
+) -> Result<(Vec<Reach<'r>>, Vec<usize>), CoreError> {
     let depth = Depth {
         found: Vec::new(),
         known: known.to_vec(),
         used: Vec::new(),
     };
     let mut walk = Walk::new(cx, levels, locals, depth);
-    walk.judge(ty.clone(), 0)?;
+    walk.judge(*ty, 0)?;
     Ok((walk.rules.found, walk.rules.used))
 }
 
@@ -128,20 +127,20 @@ pub fn reaches(
 /// # Called by
 ///
 /// `lus_elab::top::never_stored`.
-pub fn stored(
-    cx: &mut Cx,
+pub fn stored<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: Locals<'_>,
-    ty: &Value,
-) -> Result<Option<Reach>, CoreError> {
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
+) -> Result<Option<Reach<'r>>, CoreError> {
     let rules = Mentions {
         known: &[],
         open: false,
     };
     let mut walk = Walk::new(cx, levels, locals, rules);
-    let mut ty = ty.clone();
+    let mut ty = *ty;
     for rec in 0..MAX_DEPTH {
-        let Value::Lam(closure) = force_at(walk.cx, ty.clone(), rec)? else {
+        let Value::Lam(closure) = force_at(walk.cx, ty, rec)? else {
             break;
         };
         let binders = walk.cx.store().telescope(closure.telescope);
@@ -165,7 +164,7 @@ pub fn stored(
     };
     Ok(match answer {
         NoMask::No(part) => Some(Reach {
-            bound: part.ty.clone(),
+            bound: part.ty,
             ty: part.ty,
             computed: true,
             under: part.under,
@@ -177,18 +176,18 @@ pub fn stored(
 
 /// What `NoMask` says of a type (`lang.md` 4.8).
 #[derive(Clone, Debug)]
-pub enum NoMask {
+pub enum NoMask<'r> {
     /// The type mentions no `Mask` or `Opened`.
     Yes,
     /// It mentions this one.
-    No(Part),
+    No(Part<'r>),
     /// It is not decided: this part of it is a type variable, an
     /// application of a variable or a call that does not reduce, and the
     /// fact `NoMask` of that part decides it.
-    Open(Part),
+    Open(Part<'r>),
 }
 
-impl NoMask {
+impl<'r> NoMask<'r> {
     /// Whether the type mentions none.
     pub fn is_yes(&self) -> bool {
         matches!(self, NoMask::Yes)
@@ -222,16 +221,16 @@ impl NoMask {
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::no_mask_hole`.
-pub fn no_mask(
-    cx: &mut Cx,
+pub fn no_mask<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: Locals<'_>,
-    ty: &Value,
-    known: &[Value],
-) -> Result<NoMask, CoreError> {
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
+    known: &[Value<'r>],
+) -> Result<NoMask<'r>, CoreError> {
     let rules = Mentions { known, open: true };
     let mut walk = Walk::new(cx, levels, locals, rules);
-    walk.judge(ty.clone(), 0)
+    walk.judge(*ty, 0)
 }
 
 /// The `S` of a type that is `NoMask(S)`.
@@ -248,7 +247,11 @@ pub fn no_mask(
 /// # Called by
 ///
 /// `lus_elab::holes::shape_of`.
-pub fn no_mask_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+pub fn no_mask_of<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    rec: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
     argument_of(
         cx,
         cx.signature().builtins().global(Known::PreludeNoMask),
@@ -267,7 +270,11 @@ pub fn no_mask_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreEr
 ///
 /// `lus_elab::holes::shape_of`,
 /// `crate::arith::translate::Translation::depth_bounds`.
-pub fn depth_of(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+pub fn depth_of<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
+    rec: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
     argument_of(
         cx,
         cx.signature().builtins().global(Known::PreludeDepth),
@@ -277,19 +284,19 @@ pub fn depth_of(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Value>, CoreE
 }
 
 /// The rules of `depth`.
-struct Depth {
+struct Depth<'r> {
     /// What was reached so far.
-    found: Vec<Reach>,
+    found: Vec<Reach<'r>>,
     /// The type of each fact on a depth in scope, `Le(depth(P), e)` or a
     /// function type that ends in one.
-    known: Vec<Value>,
+    known: Vec<Value<'r>>,
     /// The places in `known` of the facts that bounded a part, in the order
     /// first used.
     used: Vec<usize>,
 }
 
 /// Records one thing the type reaches, where the walk stands.
-fn reach(walk: &mut Walk<'_, Depth>, bound: Value, ty: Value, computed: bool) {
+fn reach<'r>(walk: &mut Walk<'_, 'r, Depth<'r>>, bound: Value<'r>, ty: Value<'r>, computed: bool) {
     let (under, path) = (walk.under(), walk.path());
     walk.rules.found.push(Reach {
         bound,
@@ -304,7 +311,11 @@ fn reach(walk: &mut Walk<'_, Depth>, bound: Value, ty: Value, computed: bool) {
 /// bounds it by, `depth(Q)`, read where it stands: the walk of `Q` there
 /// (`lang.md` 3.6). With no such fact it reaches `depth` of itself. A fact
 /// whose bound is no `depth(Q)` is no bound of a part: it is a fact of 3.1.
-fn bounded(walk: &mut Walk<'_, Depth>, ty: Value, rec: u32) -> Result<(), CoreError> {
+fn bounded<'r>(
+    walk: &mut Walk<'_, 'r, Depth<'r>>,
+    ty: Value<'r>,
+    rec: u32,
+) -> Result<(), CoreError> {
     let depth = walk.level();
     let known = walk.rules.known.clone();
     for (number, fact) in known.iter().enumerate() {
@@ -325,16 +336,16 @@ fn bounded(walk: &mut Walk<'_, Depth>, ty: Value, rec: u32) -> Result<(), CoreEr
 }
 
 /// A part that nothing computes reaches `depth` of itself.
-fn atom(walk: &mut Walk<'_, Depth>, ty: Value) -> Result<(), CoreError> {
+fn atom<'r>(walk: &mut Walk<'_, 'r, Depth<'r>>, ty: Value<'r>) -> Result<(), CoreError> {
     let depth = walk.cx.signature().builtins().global(Known::PreludeDepth);
     let depth = depth.ok_or(CoreError::Malformed)?;
-    let args: Args = ThinRc::from(vec![ty.clone()]);
+    let args: Args = walk.cx.region().run(vec![ty]);
     let bound = Value::Rigid(Head::Global(depth), Spine::one(Elim::App(args)));
     reach(walk, bound, ty, false);
     Ok(())
 }
 
-impl Rules for Depth {
+impl<'r> Rules<'r> for Depth<'r> {
     type Answer = ();
 
     const SELF_AT: SelfAt = SelfAt::All;
@@ -342,15 +353,15 @@ impl Rules for Depth {
     fn neutral() {}
 
     /// Every bound is collected.
-    fn goes_on(_: &Walk<'_, Depth>, _: &()) -> bool {
+    fn goes_on(_: &Walk<'_, 'r, Depth<'r>>, _: &()) -> bool {
         true
     }
 
     fn declared(
-        walk: &mut Walk<'_, Depth>,
+        walk: &mut Walk<'_, 'r, Depth<'r>>,
         id: GlobalId,
-        args: &[Value],
-        whole: Value,
+        args: &[Value<'r>],
+        whole: Value<'r>,
         rec: u32,
     ) -> Result<(), CoreError> {
         let builtins = *walk.cx.signature().builtins();
@@ -375,12 +386,12 @@ impl Rules for Depth {
         // it may be `.Top` (`lang.md` 3.6).
         if builtins.global(Known::InvariantMask) == Some(id) {
             if let [_, bound] = args {
-                match force_at(walk.cx, bound.clone(), rec)? {
+                match force_at(walk.cx, *bound, rec)? {
                     Value::Ctor(ctor, fields)
                         if Some(ctor) == builtins.ctor(Known::InvariantBoundCtorAt) =>
                     {
                         if let [level] = &fields[..] {
-                            reach(walk, level.clone(), whole, true);
+                            reach(walk, *level, whole, true);
                         }
                     }
                     _ => atom(walk, whole)?,
@@ -392,7 +403,7 @@ impl Rules for Depth {
         if builtins.global(Known::TradeTrade) == Some(id)
             && let [_, _, bound] = args
         {
-            reach(walk, bound.clone(), whole, true);
+            reach(walk, *bound, whole, true);
         }
         Ok(())
     }
@@ -400,8 +411,8 @@ impl Rules for Depth {
     /// A function type of class `0`, erased or tracked, is read. One that
     /// runs holds a code address and no token.
     fn function(
-        walk: &mut Walk<'_, Depth>,
-        whole: &Value,
+        walk: &mut Walk<'_, 'r, Depth<'r>>,
+        whole: &Value<'r>,
         _: u32,
     ) -> Result<Option<()>, CoreError> {
         if walk.class(whole)? != Class4::Zero {
@@ -412,7 +423,11 @@ impl Rules for Depth {
 
     /// A type variable, an application of a variable, and a field of a
     /// declared value are atoms. Any other type reaches nothing.
-    fn leaf(walk: &mut Walk<'_, Depth>, whole: Value, rec: u32) -> Result<(), CoreError> {
+    fn leaf(
+        walk: &mut Walk<'_, 'r, Depth<'r>>,
+        whole: Value<'r>,
+        rec: u32,
+    ) -> Result<(), CoreError> {
         match whole {
             Value::Rigid(Head::Var(_) | Head::Global(_), _) => bounded(walk, whole, rec),
             _ => Ok(()),
@@ -421,16 +436,16 @@ impl Rules for Depth {
 }
 
 /// The rules of what a type mentions (`lang.md` 4.8).
-struct Mentions<'k> {
+struct Mentions<'k, 'r> {
     /// The type of each fact of the form `NoMask(S)` in scope.
-    known: &'k [Value],
+    known: &'k [Value<'r>],
     /// Whether a part that nothing computes is not decided. When it is not,
     /// it mentions nothing that is known.
     open: bool,
 }
 
 /// A part of the type where the walk stands.
-fn part(walk: &Walk<'_, Mentions<'_>>, ty: Value) -> Part {
+fn part<'r>(walk: &Walk<'_, 'r, Mentions<'_, 'r>>, ty: Value<'r>) -> Part<'r> {
     Part {
         ty,
         under: walk.under(),
@@ -439,25 +454,25 @@ fn part(walk: &Walk<'_, Mentions<'_>>, ty: Value) -> Part {
 }
 
 /// A part that nothing computes.
-fn unread(walk: &Walk<'_, Mentions<'_>>, ty: Value) -> NoMask {
+fn unread<'r>(walk: &Walk<'_, 'r, Mentions<'_, 'r>>, ty: Value<'r>) -> NoMask<'r> {
     match walk.rules.open {
         true => NoMask::Open(part(walk, ty)),
         false => NoMask::Yes,
     }
 }
 
-impl Rules for Mentions<'_> {
-    type Answer = NoMask;
+impl<'r> Rules<'r> for Mentions<'_, 'r> {
+    type Answer = NoMask<'r>;
 
     const SELF_AT: SelfAt = SelfAt::All;
 
     const ENDLESS_MATCH_ADDS_NOTHING: bool = true;
 
-    fn neutral() -> NoMask {
+    fn neutral() -> NoMask<'r> {
         NoMask::Yes
     }
 
-    fn goes_on(_: &Walk<'_, Self>, answer: &NoMask) -> bool {
+    fn goes_on(_: &Walk<'_, 'r, Self>, answer: &NoMask<'r>) -> bool {
         answer.is_yes()
     }
 
@@ -465,7 +480,7 @@ impl Rules for Mentions<'_> {
     /// so it mentions none (`lang.md` 4.8): a fact such as `Filled(state)`
     /// is not read through. Otherwise a fact in scope says it of the whole
     /// type, whatever it is made of.
-    fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    fn fact(walk: &mut Walk<'_, 'r, Self>, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
         if walk.class_of_whole(ty, rec)? == Some(Class4::Zero) {
             return Ok(true);
         }
@@ -475,12 +490,12 @@ impl Rules for Mentions<'_> {
     }
 
     fn declared(
-        walk: &mut Walk<'_, Self>,
+        walk: &mut Walk<'_, 'r, Self>,
         id: GlobalId,
-        args: &[Value],
-        whole: Value,
+        args: &[Value<'r>],
+        whole: Value<'r>,
         rec: u32,
-    ) -> Result<NoMask, CoreError> {
+    ) -> Result<NoMask<'r>, CoreError> {
         let builtins = *walk.cx.signature().builtins();
         if walk
             .cx
@@ -515,13 +530,21 @@ impl Rules for Mentions<'_> {
 
     /// The binders and the result of a function type are where the two
     /// stand.
-    fn function(_: &mut Walk<'_, Self>, _: &Value, _: u32) -> Result<Option<NoMask>, CoreError> {
+    fn function(
+        _: &mut Walk<'_, 'r, Self>,
+        _: &Value<'r>,
+        _: u32,
+    ) -> Result<Option<NoMask<'r>>, CoreError> {
         Ok(Some(NoMask::Yes))
     }
 
     /// A type variable, an application of a variable, and a field of a
     /// declared value are not read. Any other type mentions nothing.
-    fn leaf(walk: &mut Walk<'_, Self>, whole: Value, _: u32) -> Result<NoMask, CoreError> {
+    fn leaf(
+        walk: &mut Walk<'_, 'r, Self>,
+        whole: Value<'r>,
+        _: u32,
+    ) -> Result<NoMask<'r>, CoreError> {
         Ok(match whole {
             Value::Rigid(Head::Var(_) | Head::Global(_), _) => unread(walk, whole),
             _ => NoMask::Yes,

@@ -16,6 +16,7 @@ use lus_core::class::{Class4, Locals};
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::library::{Found, Kind, Known};
+use lus_core::region::Region;
 use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{PiClass, SortClass, Term, Unfold, Written};
 use lus_core::value::{Env, Head, Value};
@@ -128,8 +129,8 @@ impl Fuels {
 /// one entry for each module that was checked, in the order of the modules, and
 /// its ranges cover the ids of `definitions`. `failed` holds the items that
 /// gave an error, and each item gives at most one (`lang.md` section 8).
-pub struct Elaboration<'s> {
-    ctx: Ctx<'s>,
+pub struct Elaboration<'s, 'r> {
+    ctx: Ctx<'s, 'r>,
     diagnostics: Vec<Diagnostic>,
     not_checked: Vec<NotChecked>,
     pub(crate) definitions: Vec<Defined>,
@@ -153,7 +154,52 @@ pub struct Elaboration<'s> {
     late_actions: BTreeSet<ItemRef>,
 }
 
-impl<'s> Elaboration<'s> {
+impl<'s> Elaboration<'s, 'static> {
+    /// A run that has elaborated nothing yet, over the region that lasts.
+    fn empty(session: &'s Session) -> Elaboration<'s, 'static> {
+        Elaboration {
+            ctx: Ctx::new(session, Region::leaked()),
+            diagnostics: Vec::new(),
+            not_checked: Vec::new(),
+            definitions: Vec::new(),
+            declared: Vec::new(),
+            failed: BTreeSet::new(),
+            check: CheckInfo::default(),
+            closed: Table::new(),
+            given: Fuels::default(),
+            fuels: Fuels::default(),
+            rewinds: 0,
+            given_actions: BTreeSet::new(),
+            late_actions: BTreeSet::new(),
+        }
+    }
+}
+
+impl<'s, 'r> Elaboration<'s, 'r> {
+    /// The run over `region`: the context moves over as
+    /// [`Ctx::rebrand`] says, and the rest, which holds no value, as it is.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::rebrand`].
+    fn rebrand<'q>(self, region: &'q Region) -> Elaboration<'s, 'q> {
+        Elaboration {
+            ctx: self.ctx.rebrand(region),
+            diagnostics: self.diagnostics,
+            not_checked: self.not_checked,
+            definitions: self.definitions,
+            declared: self.declared,
+            failed: self.failed,
+            check: self.check,
+            closed: self.closed,
+            given: self.given,
+            fuels: self.fuels,
+            rewinds: self.rewinds,
+            given_actions: self.given_actions,
+            late_actions: self.late_actions,
+        }
+    }
+
     /// The errors of the run, in the order a run reports them.
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
@@ -171,12 +217,12 @@ impl<'s> Elaboration<'s> {
     }
 
     /// The context, with the terms and the top level the run built.
-    pub fn ctx(&self) -> &Ctx<'s> {
+    pub fn ctx(&self) -> &Ctx<'s, 'r> {
         &self.ctx
     }
 
     /// The same, to write a dump: printing replaces the solved unknowns first.
-    pub fn ctx_mut(&mut self) -> &mut Ctx<'s> {
+    pub fn ctx_mut(&mut self) -> &mut Ctx<'s, 'r> {
         &mut self.ctx
     }
 
@@ -211,14 +257,14 @@ impl<'s> Elaboration<'s> {
 
     /// The context and the table of the passes at once, which the driver of
     /// the passes writes into while it reads the terms.
-    pub fn checking(&mut self) -> (&mut Ctx<'s>, &mut CheckInfo) {
+    pub fn checking(&mut self) -> (&mut Ctx<'s, 'r>, &mut CheckInfo) {
         (&mut self.ctx, &mut self.check)
     }
 }
 
 /// What [`elaborate_each`] hands the run to: the run, the module so far, and
 /// whether the module is whole.
-pub type Left<'a, 's> = dyn FnMut(&mut Elaboration<'s>, &Declared, bool) + 'a;
+pub type Left<'a, 's> = dyn for<'r> FnMut(&mut Elaboration<'s, 'r>, &Declared, bool) + 'a;
 
 /// Elaborates every module of a session that is checked.
 ///
@@ -226,7 +272,7 @@ pub type Left<'a, 's> = dyn FnMut(&mut Elaboration<'s>, &Declared, bool) + 'a;
 ///
 /// One [`elaborate_with`] with nothing to prepare: the cost of elaborating the
 /// whole program.
-pub fn elaborate(session: &Session) -> Elaboration<'_> {
+pub fn elaborate(session: &Session) -> Elaboration<'_, 'static> {
     elaborate_with(session, |_| {})
 }
 
@@ -255,8 +301,26 @@ pub fn elaborate(session: &Session) -> Elaboration<'_> {
 /// # Called by
 ///
 /// [`elaborate`], and the driver of the command line.
-pub fn elaborate_with(session: &Session, prepare: impl Fn(&mut Ctx)) -> Elaboration<'_> {
+pub fn elaborate_with(
+    session: &Session,
+    prepare: impl Fn(&mut Ctx<'_, 'static>),
+) -> Elaboration<'_, 'static> {
     elaborate_all(session, Fuels::default(), prepare, &mut |_, _, _| {})
+}
+
+/// [`elaborate_with`], handing each statement to `left` as
+/// [`elaborate_each`] does, inside the region of the statement: what the
+/// statement made as values is there to read only then.
+///
+/// # Cost
+///
+/// As [`elaborate_with`], and the cost of `left` for each statement.
+pub fn elaborate_with_each<'s>(
+    session: &'s Session,
+    prepare: impl Fn(&mut Ctx<'_, 'static>),
+    left: &mut Left<'_, 's>,
+) -> Elaboration<'s, 'static> {
+    elaborate_all(session, Fuels::default(), prepare, left)
 }
 
 /// [`elaborate`], handing the run to `left` each time a top-level statement
@@ -277,7 +341,10 @@ pub fn elaborate_with(session: &Session, prepare: impl Fn(&mut Ctx)) -> Elaborat
 /// # Called by
 ///
 /// The driver of the command line.
-pub fn elaborate_each<'s>(session: &'s Session, left: &mut Left<'_, 's>) -> Elaboration<'s> {
+pub fn elaborate_each<'s>(
+    session: &'s Session,
+    left: &mut Left<'_, 's>,
+) -> Elaboration<'s, 'static> {
     elaborate_all(
         session,
         Fuels::default(),
@@ -300,8 +367,8 @@ pub fn elaborate_each<'s>(session: &'s Session, left: &mut Left<'_, 's>) -> Elab
 pub fn elaborate_from_with<'s>(
     session: &'s Session,
     fuels: &Fuels,
-    prepare: impl Fn(&mut Ctx),
-) -> Elaboration<'s> {
+    prepare: impl Fn(&mut Ctx<'_, 'static>),
+) -> Elaboration<'s, 'static> {
     elaborate_all(session, fuels.clone(), prepare, &mut |_, _, _| {})
 }
 
@@ -313,9 +380,9 @@ pub fn elaborate_from_with<'s>(
 fn elaborate_all<'s>(
     session: &'s Session,
     given: Fuels,
-    prepare: impl Fn(&mut Ctx),
+    prepare: impl Fn(&mut Ctx<'_, 'static>),
     left: &mut Left<'_, 's>,
-) -> Elaboration<'s> {
+) -> Elaboration<'s, 'static> {
     let mut given = given;
     let mut actions = BTreeSet::new();
     loop {
@@ -333,11 +400,11 @@ fn elaborate_once<'s>(
     session: &'s Session,
     given: Fuels,
     given_actions: BTreeSet<ItemRef>,
-    prepare: &impl Fn(&mut Ctx),
+    prepare: &impl Fn(&mut Ctx<'_, 'static>),
     left: &mut Left<'_, 's>,
-) -> Elaboration<'s> {
+) -> Elaboration<'s, 'static> {
     let mut run = Elaboration {
-        ctx: Ctx::new(session),
+        ctx: Ctx::new(session, Region::leaked()),
         diagnostics: Vec::new(),
         not_checked: Vec::new(),
         definitions: Vec::new(),
@@ -368,9 +435,9 @@ fn elaborate_once<'s>(
             type_cons: (first_type_con, last_type_con),
         };
         run.declared.push(whole);
-        left(&mut run, &whole, true);
+        in_own_region(&mut run, |run| left(run, &whole, true));
     }
-    universe_cycle(&mut run);
+    in_own_region(&mut run, universe_cycle);
     // A `pub` signature names `pub` things, which only the whole run can say
     // (`lang.md` 2.9).
     let refused = crate::pub_signature::check(&run.ctx, &|item| run.failed.contains(&item));
@@ -387,7 +454,7 @@ fn elaborate_once<'s>(
 /// and the first type former of the module; each statement left is handed
 /// to `left` with the module so far.
 fn module_items<'s>(
-    run: &mut Elaboration<'s>,
+    run: &mut Elaboration<'s, 'static>,
     module: ModuleId,
     first: (u32, u32),
     left: &mut Left<'_, 's>,
@@ -406,18 +473,41 @@ fn module_items<'s>(
             // reported already.
             continue;
         };
-        item_statement(run, item, stmt);
-        let so_far = Declared {
-            module,
-            globals: (first.0, run.ctx.cx().signature().global_count()),
-            type_cons: (first.1, run.ctx.cx().signature().type_con_count()),
-        };
-        left(run, &so_far, false);
+        in_own_region(run, |run| {
+            item_statement(run, item, stmt);
+            let so_far = Declared {
+                module,
+                globals: (first.0, run.ctx.cx().signature().global_count()),
+                type_cons: (first.1, run.ctx.cx().signature().type_con_count()),
+            };
+            left(run, &so_far, false);
+        });
     }
 }
 
+/// Runs `work` on the run in a region of its own: every value it makes is
+/// given back when it ends. A statement runs so, with what the run does with
+/// it once it is elaborated. Between two of them the run holds values of
+/// none, so the run keeps its context over a region that lasts.
+///
+/// # Cost
+///
+/// One [`Elaboration::rebrand`] into the region and one out of it, and the
+/// cost of `work`.
+fn in_own_region<'s>(
+    run: &mut Elaboration<'s, 'static>,
+    work: impl for<'r> FnOnce(&mut Elaboration<'s, 'r>),
+) {
+    let region = Region::new();
+    let session = run.ctx.session();
+    let outside = std::mem::replace(run, Elaboration::empty(session));
+    let mut inside = outside.rebrand(&region);
+    work(&mut inside);
+    *run = inside.rebrand(Region::leaked());
+}
+
 /// One top-level statement that declares an item.
-fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
+fn item_statement<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef, stmt: StmtId) {
     let (name, made) = match run.ctx.stmt(stmt) {
         Stmt::Extern { name, ty, .. } => (name, Made::Declared(ty, GlobalKind::Extern)),
         Stmt::Def {
@@ -563,7 +653,7 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
 /// The async function and the part a definition's value stands for: a part
 /// the parser wrote a definition of, or the program's own definition, which
 /// is the record of the parts (`lang.md` 2.5).
-fn machine_part(ctx: &Ctx, value: ExprId) -> Option<(ExprId, crate::machine::Part)> {
+fn machine_part<'r>(ctx: &Ctx<'_, 'r>, value: ExprId) -> Option<(ExprId, crate::machine::Part)> {
     match ctx.expr(value) {
         Expr::Machine { function, part } => Some((function, crate::machine::Part::Of(part))),
         Expr::Async(_) => Some((value, crate::machine::Part::Record)),
@@ -575,7 +665,7 @@ fn machine_part(ctx: &Ctx, value: ExprId) -> Option<(ExprId, crate::machine::Par
 /// action, while a definition elaborated in between mentions it: that one
 /// read it as no action, so the run is made again (rule 6 of `lang.md`
 /// 1.3).
-fn note_late_action(run: &mut Elaboration, item: ItemRef) {
+fn note_late_action<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef) {
     if run.given_actions.contains(&item) {
         return;
     }
@@ -617,7 +707,7 @@ fn note_late_action(run: &mut Elaboration, item: ItemRef) {
 }
 
 /// Whether a term mentions the global, at any depth.
-fn mentions_global(ctx: &Ctx, term: TermId, global: GlobalId) -> bool {
+fn mentions_global<'r>(ctx: &Ctx<'_, 'r>, term: TermId, global: GlobalId) -> bool {
     let store = ctx.cx().store();
     let mut todo = vec![term];
     let mut seen = BTreeSet::new();
@@ -671,7 +761,7 @@ struct Attempt {
 /// any other does (`lang.md` section 8): it keeps the type it declared, with
 /// no body, so that it never unfolds. A type that the failure left unfinished
 /// is no type, and the statement is then absent.
-fn until_it_ends(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
+fn until_it_ends<'r>(run: &mut Elaboration<'_, 'r>, attempt: &Attempt) -> Elab<'r, ()> {
     let mut fuelled = run.given.0.get(&attempt.item).cloned().unwrap_or_default();
     let outcome = attempts(run, attempt, &mut fuelled);
     run.ctx.set_fuelled(&[]);
@@ -683,7 +773,11 @@ fn until_it_ends(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
 
 /// The attempts at one statement, from the fuels it starts with. `fuelled`
 /// ends as the fuels of the last one.
-fn attempts(run: &mut Elaboration, attempt: &Attempt, fuelled: &mut Vec<SourceExpr>) -> Elab<()> {
+fn attempts<'r>(
+    run: &mut Elaboration<'_, 'r>,
+    attempt: &Attempt,
+    fuelled: &mut Vec<SourceExpr>,
+) -> Elab<'r, ()> {
     // An error that most often rides on a move that succeeds is built
     // short, and a statement that fails after one was built is elaborated
     // again in full, so the error it reports says all it can.
@@ -694,11 +788,11 @@ fn attempts(run: &mut Elaboration, attempt: &Attempt, fuelled: &mut Vec<SourceEx
 }
 
 /// [`attempts`], with the errors built short until one fails.
-fn attempts_short(
-    run: &mut Elaboration,
+fn attempts_short<'r>(
+    run: &mut Elaboration<'_, 'r>,
     attempt: &Attempt,
     fuelled: &mut Vec<SourceExpr>,
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     // Nothing of the statement is made yet, so going back here leaves no
     // trace of an attempt.
     let mut start = run.ctx.checkpoint();
@@ -746,7 +840,7 @@ fn attempts_short(
 }
 
 /// One elaboration of a statement, with the fuels the context holds.
-fn once(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
+fn once<'r>(run: &mut Elaboration<'_, 'r>, attempt: &Attempt) -> Elab<'r, ()> {
     // The type and the value the item writes are its own: a result `const U`
     // stands on them and on no other function (`lang.md` 2.15).
     let written: Vec<ExprId> = match attempt.made {
@@ -786,7 +880,7 @@ fn once(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
 /// definition elaborated after this one has to know. A definition of a cycle
 /// of forward declarations is asked alone here, with the others as they
 /// stand; the passes over the core ask the cycle as a whole.
-fn actions_of(run: &mut Elaboration, item: ItemRef) -> Elab<()> {
+fn actions_of<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef) -> Elab<'r, ()> {
     let Some(global) = run.ctx.global_of_item(item) else {
         return Ok(());
     };
@@ -795,7 +889,7 @@ fn actions_of(run: &mut Elaboration, item: ItemRef) -> Elab<()> {
 }
 
 /// Whether an error is a limit of the checker and no verdict on the program.
-fn hit_a_limit(error: &ElabError) -> bool {
+fn hit_a_limit<'r>(error: &ElabError<'r>) -> bool {
     match error {
         ElabError::Core(CoreError::TooDeep) => true,
         ElabError::Plain(diagnostic) => diagnostic.code == codes::CONST_EVALUATION_CUT_SHORT,
@@ -806,7 +900,7 @@ fn hit_a_limit(error: &ElabError) -> bool {
 /// Whether a statement that failed keeps the global it declared: it has one,
 /// and its type holds no unknown the failure left. The type is then written
 /// with every solution in, as the type of a definition that passed is.
-fn keeps_its_type(ctx: &mut Ctx, item: ItemRef) -> bool {
+fn keeps_its_type<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef) -> bool {
     let Some(global) = ctx.global_of_item(item) else {
         return false;
     };
@@ -822,7 +916,11 @@ fn keeps_its_type(ctx: &mut Ctx, item: ItemRef) -> bool {
 /// The recursions of a statement the structural check refuses and that have
 /// no fuel yet, by the expression that writes each (`lang.md` 2.8 and 2.14).
 /// A fault of the check is left to the passes over the core, which report it.
-fn unproved(ctx: &mut Ctx, attempt: &Attempt, fuelled: &[SourceExpr]) -> Vec<SourceExpr> {
+fn unproved<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    attempt: &Attempt,
+    fuelled: &[SourceExpr],
+) -> Vec<SourceExpr> {
     if !can_fuel(ctx) {
         return Vec::new();
     }
@@ -862,7 +960,11 @@ fn unproved(ctx: &mut Ctx, attempt: &Attempt, fuelled: &[SourceExpr]) -> Vec<Sou
 /// every `loop` it made, each read alone (`recursion::fix_unproved`). Only a
 /// recursion the attempt wrote, and not one the checker copied, names the
 /// expression that writes it.
-fn made_unproved(ctx: &mut Ctx, first_term: u32, fuelled: &[SourceExpr]) -> Vec<SourceExpr> {
+fn made_unproved<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    first_term: u32,
+    fuelled: &[SourceExpr],
+) -> Vec<SourceExpr> {
     if !can_fuel(ctx) {
         return Vec::new();
     }
@@ -907,7 +1009,7 @@ fn made_unproved(ctx: &mut Ctx, first_term: u32, fuelled: &[SourceExpr]) -> Vec<
 /// A fuel is built from `Nat`, `Lt`, `Acc` and `wf_nat` of the prelude
 /// (`lang.md` 2.8). A run whose prelude has not got them makes none, and the
 /// structural check reports what it refused.
-fn can_fuel(ctx: &Ctx) -> bool {
+fn can_fuel<'r>(ctx: &Ctx<'_, 'r>) -> bool {
     let builtins = ctx.cx().signature().builtins();
     builtins.type_con(Known::PreludeNat).is_some()
         && builtins.global(Known::PreludeLt).is_some()
@@ -919,7 +1021,7 @@ fn can_fuel(ctx: &Ctx) -> bool {
 /// LUS2017: a declaration writes bare `Type` where its class goes, as the
 /// type it declares or as the result of the former it declares: a
 /// declaration has no body to read the class off (`lang.md` 2.2).
-fn bare_type(ctx: &Ctx, ty: ExprId) -> Elab<()> {
+fn bare_type<'r>(ctx: &Ctx<'_, 'r>, ty: ExprId) -> Elab<'r, ()> {
     let Some(ast) = ctx.ast() else {
         return Ok(());
     };
@@ -959,7 +1061,12 @@ const MAX_RESULTS: u32 = 512;
 /// resource from nothing, and for a value of type `Empty`, which is always
 /// false. A declared type or function keeps its kind: its
 /// class says whether it produces code.
-fn value_kind(ctx: &mut Ctx, ty: TermId, kind: GlobalKind, loc: Loc) -> Elab<GlobalKind> {
+fn value_kind<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ty: TermId,
+    kind: GlobalKind,
+    loc: Loc,
+) -> Elab<'r, GlobalKind> {
     let value = ctx.eval(ty)?;
     let forced = ctx.force(&value)?;
     if matches!(forced, Value::Sort(..) | Value::Pi(..)) {
@@ -1002,7 +1109,7 @@ fn value_kind(ctx: &mut Ctx, ty: TermId, kind: GlobalKind, loc: Loc) -> Elab<Glo
 
 /// LUS2031: a declared value in the program whose type is no `Ref(T)`
 /// (`lang.md` 2.2).
-fn value_from_a_symbol(ctx: &mut Ctx, ty: &Value, loc: Loc) -> ElabError {
+fn value_from_a_symbol<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, loc: Loc) -> ElabError<'r> {
     let names = ctx.names();
     let text = ctx.show(ty, &names);
     ElabError::of(
@@ -1019,7 +1126,12 @@ fn value_from_a_symbol(ctx: &mut Ctx, ty: &Value, loc: Loc) -> ElabError {
 
 /// LUS2031: a declared or top-level value of a class that is used once, `1`
 /// or `tracked` (`lang.md` 2.2).
-fn value_used_once(ctx: &mut Ctx, ty: &Value, class: Class4, loc: Loc) -> ElabError {
+fn value_used_once<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ty: &Value<'r>,
+    class: Class4,
+    loc: Loc,
+) -> ElabError<'r> {
     let names = ctx.names();
     let text = ctx.show(ty, &names);
     let class = roles::class_text(class);
@@ -1046,7 +1158,12 @@ enum Made {
 
 /// An item that failed: its error is reported, or it is listed as not
 /// checked, and it is absent when it left no type behind.
-fn failed(run: &mut Elaboration, item: ItemRef, error: &ElabError, loc: lus_diag::span::Loc) {
+fn failed<'r>(
+    run: &mut Elaboration<'_, 'r>,
+    item: ItemRef,
+    error: &ElabError<'r>,
+    loc: lus_diag::span::Loc,
+) {
     if run.ctx.global_of_item(item).is_none() {
         run.ctx.set_absent(item);
     }
@@ -1087,7 +1204,7 @@ fn failed(run: &mut Elaboration, item: ItemRef, error: &ElabError, loc: lus_diag
 }
 
 /// The name of an item as the source writes it.
-fn item_name(run: &Elaboration, item: ItemRef) -> String {
+fn item_name<'r>(run: &Elaboration<'_, 'r>, item: ItemRef) -> String {
     let session = run.ctx.session();
     session
         .items(item.module)
@@ -1098,7 +1215,13 @@ fn item_name(run: &Elaboration, item: ItemRef) -> String {
 
 /// `extern name: T;`, `axiom name: T;` and a forward declaration: the type is
 /// checked to be a type, and the global has no body.
-fn declare(ctx: &mut Ctx, item: ItemRef, name: Name, ty: ExprId, kind: GlobalKind) -> Elab<()> {
+fn declare<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    item: ItemRef,
+    name: Name,
+    ty: ExprId,
+    kind: GlobalKind,
+) -> Elab<'r, ()> {
     // A forward declaration is a `Def` with no body yet; an `extern` is not.
     let is_extern = kind != GlobalKind::Def;
     if is_extern {
@@ -1140,7 +1263,11 @@ fn declare(ctx: &mut Ctx, item: ItemRef, name: Name, ty: ExprId, kind: GlobalKin
 /// A function whose result is written `const U` runs in the checker at every
 /// call (`lang.md` 2.15): its global says so, and a call of it is refused
 /// until the checker's memory is built.
-fn mark_checker_function(ctx: &mut Ctx, global: GlobalId, written: ExprId) -> Elab<()> {
+fn mark_checker_function<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    global: GlobalId,
+    written: ExprId,
+) -> Elab<'r, ()> {
     let runs = ctx
         .ast()
         .is_some_and(|ast| function::result_is_const(ast, written));
@@ -1158,7 +1285,7 @@ fn mark_checker_function(ctx: &mut Ctx, global: GlobalId, written: ExprId) -> El
 /// type the checker made, or after every binder when none is written after
 /// it; an implicit binder added for a binder after `...` stands before that
 /// one and is erased.
-fn mark_variadic(ctx: &mut Ctx, global: GlobalId, written: ExprId) -> Elab<()> {
+fn mark_variadic<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, written: ExprId) -> Elab<'r, ()> {
     let written = ctx.ast().and_then(|ast| {
         let Expr::Function(id) = ast.expr(written) else {
             return None;
@@ -1194,13 +1321,13 @@ fn mark_variadic(ctx: &mut Ctx, global: GlobalId, written: ExprId) -> Elab<()> {
 }
 
 /// `name [: T] = value;`.
-fn define(
-    ctx: &mut Ctx,
+fn define<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     closed: &mut Table,
     attempt: &Attempt,
     declared: Option<ExprId>,
     value: ExprId,
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     let (item, name) = (attempt.item, attempt.name);
     // A forward declaration gave the global its type already, and inside its
     // own cycle its name is read as the self name (`lang.md` 2.2).
@@ -1310,7 +1437,7 @@ fn define(
 /// tokens it starts with a second time, and a name of it as a value could be
 /// called. Every definition named `main` is the `main` of its program, as
 /// the body of one holds those tokens by its name (`lang.md` 4.2).
-fn no_mention_of_main(ctx: &mut Ctx, term: TermId) -> Elab<()> {
+fn no_mention_of_main<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, ()> {
     let mut seen = BTreeSet::new();
     let mut todo = vec![term];
     while let Some(id) = todo.pop() {
@@ -1349,13 +1476,16 @@ fn no_mention_of_main(ctx: &mut Ctx, term: TermId) -> Elab<()> {
 /// place, now that its holes are decided: `* Type` takes a type of class `*`,
 /// `1 Type` one of class `1` or `*` or not known, `0 Type` one of class `0`
 /// (`lang.md` 1.3). A mismatch is LUS2019.
-fn check_classes(ctx: &mut Ctx) -> Elab<()> {
+fn check_classes<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
     for mut check in ctx.take_class_checks() {
         // The argument may have been an unknown where it was noted; it is
         // read again with every solution written in, under the variables of
         // that scope.
         let depth = Lvl(u32::try_from(check.types.len()).unwrap_or(u32::MAX));
-        let env = Env::empty().extend((0..depth.0).map(|level| Value::var(Lvl(level))));
+        let env = Env::empty().extend(
+            ctx.cx().region(),
+            (0..depth.0).map(|level| Value::var(Lvl(level))),
+        );
         let term = zonk(ctx.cx_mut(), depth, check.arg)?;
         let arg = ctx.eval_in(&env, term)?;
         // A `match` that does not reduce is checked branch by branch, and
@@ -1422,13 +1552,13 @@ const NEVER_STORED: &str = "a mask, an open invariant or a `Blocking` is a binde
 /// # Called by
 ///
 /// `crate::inductive::constructor`.
-pub fn never_stored(
-    ctx: &mut Ctx,
-    scope: (&[Value], &[Name]),
-    ty: &Value,
+pub fn never_stored<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    scope: (&[Value<'r>], &[Name]),
+    ty: &Value<'r>,
     loc: Loc,
     kept: &str,
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     let (types, names) = scope;
     let (cx, levels) = ctx.core_mut();
     let Some(found) = lus_core::depth::stored(cx, levels, Locals::Types(types), ty)? else {
@@ -1459,7 +1589,7 @@ pub fn never_stored(
 /// Replaces every solved unknown in the declared type of a global. A hole in
 /// a declared type (`x: Vec(_, n)`) is solved by the body, so a stored type
 /// only holds what the definition settled.
-fn zonk_global_ty(ctx: &mut Ctx, global: GlobalId) -> Elab<()> {
+fn zonk_global_ty<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId) -> Elab<'r, ()> {
     let Some(ty) = ctx.cx().signature().global(global).map(|decl| decl.ty) else {
         return Ok(());
     };
@@ -1478,7 +1608,7 @@ fn zonk_global_ty(ctx: &mut Ctx, global: GlobalId) -> Elab<()> {
 ///
 /// Every type former the signature gained since the definition started is one
 /// the definition declared, so a `type` inside a body is zonked as well.
-fn zonk_new_types(ctx: &mut Ctx, first: u32) -> Elab<()> {
+fn zonk_new_types<'r>(ctx: &mut Ctx<'_, 'r>, first: u32) -> Elab<'r, ()> {
     let last = ctx.cx().signature().type_con_count();
     for index in first..last {
         zonk_type_con(ctx.cx_mut(), TypeConId::new(index))?;
@@ -1495,14 +1625,14 @@ fn zonk_new_types(ctx: &mut Ctx, first: u32) -> Elab<()> {
 /// is elaborated, and a binding hoisted in front of it is written out with the
 /// type of what follows it, so an unknown stands for that type and the value
 /// settles it.
-fn value_of_definition(
-    ctx: &mut Ctx,
+fn value_of_definition<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     value: ExprId,
-    expected: Option<&Value>,
+    expected: Option<&Value<'r>>,
     forward: Option<Symbol>,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     let goal = match expected {
-        Some(expected) => Some(expected.clone()),
+        Some(expected) => Some(*expected),
         None if crate::hoist::has_operator(ctx, value) => {
             let origin = ctx.origin_of_expr(value);
             Some(ctx.fresh_type_meta(origin)?.1)
@@ -1510,7 +1640,7 @@ fn value_of_definition(
         None => None,
     };
     let mut found: Option<Value> = None;
-    let mut body = |ctx: &mut Ctx| {
+    let mut body = |ctx: &mut Ctx<'_, 'r>| {
         let (term, ty) = elaborate_value(ctx, value, expected, forward)?;
         if expected.is_none()
             && let Some(goal) = &goal
@@ -1535,12 +1665,12 @@ fn value_of_definition(
 /// The value of a definition. A `function` that is the whole value takes the
 /// definition itself as its self name. `forward` is the name of a definition
 /// that a forward declaration put in scope before it.
-fn elaborate_value(
-    ctx: &mut Ctx,
+fn elaborate_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     value: ExprId,
-    expected: Option<&Value>,
+    expected: Option<&Value<'r>>,
     forward: Option<Symbol>,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     let function = match ctx.expr(value) {
         Expr::Function(id) => Some((id, PiClass::Computed)),
         Expr::Marked {
@@ -1572,7 +1702,7 @@ fn elaborate_value(
     match expected {
         Some(expected) => {
             let term = check(ctx, value, expected)?;
-            Ok((term, expected.clone()))
+            Ok((term, *expected))
         }
         None => infer(ctx, value),
     }
@@ -1582,7 +1712,7 @@ fn elaborate_value(
 /// `0` (`lang.md` 1.2): `1` makes a value of class `1`, which the top level
 /// has none of (LUS2031, `lang.md` 2.2), and `0` makes a ghost constant,
 /// erased, with no place in code.
-fn definition_type(ctx: &mut Ctx, written: ExprId) -> Elab<(TermId, bool)> {
+fn definition_type<'r>(ctx: &mut Ctx<'_, 'r>, written: ExprId) -> Elab<'r, (TermId, bool)> {
     let (ty, mark) = function::binding_type(ctx, written)?;
     match mark {
         Written::None => Ok((ty, false)),
@@ -1602,7 +1732,7 @@ fn definition_type(ctx: &mut Ctx, written: ExprId) -> Elab<(TermId, bool)> {
 
 /// An expression that has to be a type: its own type is `Type` at a level of
 /// its own.
-fn a_type(ctx: &mut Ctx, ty: ExprId) -> Elab<TermId> {
+fn a_type<'r>(ctx: &mut Ctx<'_, 'r>, ty: ExprId) -> Elab<'r, TermId> {
     let level = ctx.fresh_level();
     let was = ctx.set_position(Position::Erased);
     let made = check(ctx, ty, &Value::Sort(level, SortClass::Any));
@@ -1611,7 +1741,7 @@ fn a_type(ctx: &mut Ctx, ty: ExprId) -> Elab<TermId> {
 }
 
 /// A term with every solved unknown replaced by its solution.
-fn zonked(ctx: &mut Ctx, term: TermId) -> Elab<TermId> {
+fn zonked<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, TermId> {
     let depth = ctx.depth();
     Ok(zonk(ctx.cx_mut(), depth, term)?)
 }
@@ -1621,7 +1751,7 @@ fn zonked(ctx: &mut Ctx, term: TermId) -> Elab<TermId> {
 /// program reaches it: it is bound around the body of `main`, and nowhere
 /// else (`lang.md` 4.2 and 4.8). It is a token, so nothing of it is in the
 /// program.
-fn declare_first_root(ctx: &mut Ctx, mask: GlobalId) {
+fn declare_first_root<'r>(ctx: &mut Ctx<'_, 'r>, mask: GlobalId) {
     let builtins = ctx.cx().signature().builtins();
     let (Some(first), Some(top)) = (
         builtins.global(Known::InvariantFirst),
@@ -1661,7 +1791,7 @@ fn declare_first_root(ctx: &mut Ctx, mask: GlobalId) {
 /// # Called by
 ///
 /// [`note_known`].
-fn declare_first_blocking(ctx: &mut Ctx, blocking: GlobalId) {
+fn declare_first_blocking<'r>(ctx: &mut Ctx<'_, 'r>, blocking: GlobalId) {
     let ty = ctx.add(Term::Global(blocking), Origin::CHECKER);
     let name = ctx.made_name("Blocking");
     let global = ctx.declare_global(
@@ -1702,7 +1832,7 @@ pub enum Builtin {
 ///
 /// [`crate::top::declare`], [`crate::top::define`],
 /// `crate::inductive::builtins`.
-pub fn note_builtin(ctx: &mut Ctx, what: Builtin) -> Option<Known> {
+pub fn note_builtin<'r>(ctx: &mut Ctx<'_, 'r>, what: Builtin) -> Option<Known> {
     let definition = ctx.definition().copied()?;
     let known = {
         let module = ctx.session().name_of(ctx.module());
@@ -1731,7 +1861,7 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) -> Option<Known> {
 /// # Called by
 ///
 /// [`note_builtin`], `crate::inductive::builtins`.
-pub fn note_known(ctx: &mut Ctx, known: Known, found: Found) -> bool {
+pub fn note_known<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, found: Found) -> bool {
     let of_its_kind = matches!(
         (known.kind(), found),
         (Kind::Global, Found::Global(_))
@@ -1775,7 +1905,7 @@ pub fn note_known(ctx: &mut Ctx, known: Known, found: Found) -> bool {
 /// negation, and for each checked form the refutation its `.Error` carries.
 /// Each goal is the extern's own parameters over that part of its result
 /// type, so it is read off the declaration and never written twice.
-fn note_equations(ctx: &mut Ctx, known: Known, id: GlobalId) -> Elab<()> {
+fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab<'r, ()> {
     if known.module() != "machine" {
         return Ok(());
     }
@@ -1792,21 +1922,21 @@ fn note_equations(ctx: &mut Ctx, known: Known, id: GlobalId) -> Elab<()> {
     };
     let parts = ctx.cx().store().terms(parts).to_vec();
     let origin = lus_core::ids::Origin::CHECKER;
-    let negated = |ctx: &mut Ctx, body: TermId| -> Option<TermId> {
+    let negated = |ctx: &mut Ctx<'_, 'r>, body: TermId| -> Option<TermId> {
         let not = not?;
         let store = ctx.cx_mut().store_mut();
         let head = store.add(Term::Global(not), origin);
         let args = store.add_terms(&[body]);
         Some(store.add(Term::App(head, args), origin))
     };
-    let decided = |ctx: &mut Ctx, goal: TermId| {
+    let decided = |ctx: &mut Ctx<'_, 'r>, goal: TermId| {
         ctx.cx_mut().store_mut().add_decided(DecidedData {
             goal,
             hypotheses: Range::empty(),
             certificate: None,
         })
     };
-    let pi = |ctx: &mut Ctx, body: TermId| {
+    let pi = |ctx: &mut Ctx<'_, 'r>, body: TermId| {
         ctx.cx_mut()
             .store_mut()
             .add(Term::Pi(telescope, body, PiClass::Computed), origin)
@@ -1865,7 +1995,7 @@ fn item_of(session: &Session, module: ModuleId, stmt: StmtId) -> Option<ItemRef>
 /// LUS2006: the universe levels of the run go around a cycle (`lang.md` 1.4).
 /// The types the checker wrote in the bodies join the graph first: they are
 /// types of the program as much as the ones the source wrote.
-fn universe_cycle(run: &mut Elaboration) {
+fn universe_cycle<'r>(run: &mut Elaboration<'_, 'r>) {
     let count = run.ctx.cx().signature().global_count();
     let globals: Vec<GlobalId> = (0..count).map(GlobalId::new).collect();
     let (cx, levels) = run.ctx.core_mut();

@@ -48,7 +48,7 @@ use crate::top::{Declared, Elaboration};
 /// Runs every pass over the core on what the elaborator built, and gives the
 /// errors in the order a run reports them. What the passes inferred stays in
 /// the run, where the dump reads it.
-pub fn run(run: &mut Elaboration) -> Vec<Diagnostic> {
+pub fn run<'r>(run: &mut Elaboration<'_, 'r>) -> Vec<Diagnostic> {
     finish(run, Passed::default())
 }
 
@@ -80,8 +80,8 @@ pub struct Passed {
 /// What the passes constrain between universe levels is taken back: the
 /// elaborator judges its levels before the passes, and only the kernel
 /// judges them after, on a graph of its own (`lang.md` 1.4).
-pub fn part(
-    run: &mut Elaboration,
+pub fn part<'r>(
+    run: &mut Elaboration<'_, 'r>,
     passed: &mut Passed,
     part: &Declared,
     whole: bool,
@@ -99,7 +99,7 @@ pub fn part(
 
 /// Runs the passes over the modules left, and gives every error they found
 /// in the order a run reports them.
-pub fn finish(run: &mut Elaboration, passed: Passed) -> Vec<Diagnostic> {
+pub fn finish<'r>(run: &mut Elaboration<'_, 'r>, passed: Passed) -> Vec<Diagnostic> {
     let mut passed = passed;
     let declared: Vec<Declared> = run.declared().to_vec();
     for module in &declared {
@@ -110,7 +110,7 @@ pub fn finish(run: &mut Elaboration, passed: Passed) -> Vec<Diagnostic> {
 
 /// Whether a definition of `part` waits for its body: a forward declaration
 /// whose definition comes later.
-fn waits(run: &Elaboration, part: &Declared) -> bool {
+fn waits<'r>(run: &Elaboration<'_, 'r>, part: &Declared) -> bool {
     let signature = run.ctx().cx().signature();
     (part.globals.0..part.globals.1).any(|at| {
         signature
@@ -121,7 +121,11 @@ fn waits(run: &Elaboration, part: &Declared) -> bool {
 
 /// The passes over what `part` holds below its ends and above what was
 /// passed, and that piece, or `None` when it holds nothing new.
-fn piece(run: &mut Elaboration, passed: &mut Passed, part: &Declared) -> Option<Declared> {
+fn piece<'r>(
+    run: &mut Elaboration<'_, 'r>,
+    passed: &mut Passed,
+    part: &Declared,
+) -> Option<Declared> {
     let piece = Declared {
         module: part.module,
         globals: (passed.globals.max(part.globals.0), part.globals.1),
@@ -166,7 +170,12 @@ enum Refused {
 /// A pass that had no node to point at gives the origin of the checker, which
 /// names no place and no definition: such an error stands at the definition
 /// the group is about.
-fn placed(ctx: &Ctx, origin: Origin, whose: Option<ItemRef>, at: Loc) -> (Option<ItemRef>, Loc) {
+fn placed<'r>(
+    ctx: &Ctx<'_, 'r>,
+    origin: Origin,
+    whose: Option<ItemRef>,
+    at: Loc,
+) -> (Option<ItemRef>, Loc) {
     if origin.is_checker() {
         return (whose, at);
     }
@@ -186,7 +195,7 @@ fn placed(ctx: &Ctx, origin: Origin, whose: Option<ItemRef>, at: Loc) -> (Option
 /// The groups come callees first, so a former that another one mentions is
 /// checked before it: the rule for a parameter of a former outside the group
 /// reads what an earlier group settled.
-fn types_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) {
+fn types_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut Vec<Found>) {
     let ids: Vec<TypeConId> = (module.type_cons.0..module.type_cons.1)
         .map(TypeConId::new)
         .collect();
@@ -227,7 +236,7 @@ fn types_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) {
 ///
 /// `lus_kernel::ending::Cycles::of` checks this again: the globals split into
 /// cycles of mutual mention (`lang.md` 2.8).
-fn globals_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) {
+fn globals_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut Vec<Found>) {
     let ids: Vec<GlobalId> = (module.globals.0..module.globals.1)
         .map(GlobalId::new)
         .collect();
@@ -247,7 +256,7 @@ fn globals_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) 
 /// The passes of one group, in the order they need each other: what a
 /// recursive call is allowed to be, then the table of what may not end and
 /// the table of actions, then the count of the uses, which reads both.
-fn one_group(run: &mut Elaboration, group: &[GlobalId], found: &mut Vec<Found>) {
+fn one_group<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut Vec<Found>) {
     let member = group.first().and_then(|id| run.ctx().item_of_global(*id));
     let at = item_loc(run.ctx(), member);
     // Each group is counted apart, as each definition was.
@@ -293,11 +302,13 @@ fn one_group(run: &mut Elaboration, group: &[GlobalId], found: &mut Vec<Found>) 
     // Whether a type holds nothing at runtime is the judgment of `lang.md`
     // 3.3, asked with no cycle of type formers assumed: the formers of the
     // run are all declared by now.
-    let no_size =
-        |cx: &mut Cx, levels: &mut LevelGraph, depth: Lvl, value: &Value, known: &[Value]| {
-            nosize::no_size(cx, levels, depth, value, &[], known)
-                .map(|answer| answer.reason().cloned())
-        };
+    let no_size = |cx: &mut Cx<'r>,
+                   levels: &mut LevelGraph,
+                   depth: Lvl,
+                   value: &Value<'r>,
+                   known: &[Value<'r>]| {
+        nosize::no_size(cx, levels, depth, value, &[], known).map(|answer| answer.reason().cloned())
+    };
     let counted = {
         let (ctx, info) = run.checking();
         let (cx, levels) = ctx.core_mut();
@@ -322,8 +333,8 @@ fn one_group(run: &mut Elaboration, group: &[GlobalId], found: &mut Vec<Found>) 
 /// Files the errors of one pass under the definitions they belong to.
 /// `whose` and `at` are the definition of the group and its name, which an
 /// error that points at no node of its own takes.
-fn push(
-    run: &Elaboration,
+fn push<'r>(
+    run: &Elaboration<'_, 'r>,
     errors: Vec<CheckError>,
     whose: Option<ItemRef>,
     at: Loc,
@@ -341,7 +352,7 @@ fn push(
 
 /// Where a definition writes its name, which is where an error with no place
 /// of its own points (`lang.md` section 8).
-fn item_loc(ctx: &Ctx, item: Option<ItemRef>) -> Loc {
+fn item_loc<'r>(ctx: &Ctx<'_, 'r>, item: Option<ItemRef>) -> Loc {
     let Some(item) = item else {
         return ctx.definition_loc();
     };
@@ -360,7 +371,7 @@ fn item_loc(ctx: &Ctx, item: Option<ItemRef>) -> Loc {
 /// Where an error of a group of type formers points when it has no place of
 /// its own: the first field of the first of them, which is written inside the
 /// `type` that declares it.
-fn type_loc(ctx: &Ctx, id: Option<TypeConId>) -> Loc {
+fn type_loc<'r>(ctx: &Ctx<'_, 'r>, id: Option<TypeConId>) -> Loc {
     let first = id
         .map(|id| field_types(ctx, id))
         .unwrap_or_default()
@@ -375,7 +386,7 @@ fn type_loc(ctx: &Ctx, id: Option<TypeConId>) -> Loc {
 // ---- what mentions what ------------------------------------------------------
 
 /// For each global of the module, the globals of the module its body mentions.
-fn global_edges(ctx: &Ctx, ids: &[GlobalId]) -> Vec<Vec<usize>> {
+fn global_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[GlobalId]) -> Vec<Vec<usize>> {
     let places: BTreeMap<u32, usize> = ids
         .iter()
         .enumerate()
@@ -406,7 +417,7 @@ fn global_edges(ctx: &Ctx, ids: &[GlobalId]) -> Vec<Vec<usize>> {
 /// global with no body while the fields of the other type are elaborated, and
 /// only later does that global become the type former. So the walk follows
 /// the body of every global it meets.
-fn type_edges(ctx: &Ctx, ids: &[TypeConId]) -> Vec<Vec<usize>> {
+fn type_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[TypeConId]) -> Vec<Vec<usize>> {
     let places: BTreeMap<u32, usize> = ids
         .iter()
         .enumerate()
@@ -428,7 +439,7 @@ fn type_edges(ctx: &Ctx, ids: &[TypeConId]) -> Vec<Vec<usize>> {
 }
 
 /// The declared type of every field of every constructor of a type former.
-fn field_types(ctx: &Ctx, id: TypeConId) -> Vec<TermId> {
+fn field_types<'r>(ctx: &Ctx<'_, 'r>, id: TypeConId) -> Vec<TermId> {
     let signature = ctx.cx().signature();
     let Some(decl) = signature.type_con(id) else {
         return Vec::new();
@@ -447,7 +458,7 @@ fn field_types(ctx: &Ctx, id: TypeConId) -> Vec<TermId> {
 }
 
 /// Every type former a term mentions, through the body of any name it meets.
-fn type_cons_in(ctx: &Ctx, term: TermId) -> BTreeSet<TypeConId> {
+fn type_cons_in<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> BTreeSet<TypeConId> {
     let mut out = BTreeSet::new();
     let mut seen: BTreeSet<u32> = BTreeSet::new();
     let mut todo = vec![term];
@@ -475,7 +486,7 @@ fn type_cons_in(ctx: &Ctx, term: TermId) -> BTreeSet<TypeConId> {
 /// Every node of a term, each one once. A term is a graph: one subterm stands
 /// under many parents, so the walk remembers what it has read. The goal of a
 /// decided hole is read too; the default of a binder is not.
-fn nodes(cx: &Cx, root: TermId) -> Vec<Term> {
+fn nodes<'r>(cx: &Cx<'r>, root: TermId) -> Vec<Term> {
     let store = cx.store();
     let mut seen: BTreeSet<u32> = BTreeSet::new();
     let mut todo = vec![root];
@@ -508,7 +519,7 @@ fn nodes(cx: &Cx, root: TermId) -> Vec<Term> {
 
 /// One error for each definition, the first in source order, as diagnostics in
 /// the order a run reports them (`lang.md` section 8).
-fn reported(run: &mut Elaboration, found: Vec<Found>) -> Vec<Diagnostic> {
+fn reported<'r>(run: &mut Elaboration<'_, 'r>, found: Vec<Found>) -> Vec<Diagnostic> {
     let mut kept: Vec<Found> = Vec::new();
     let mut first: BTreeMap<ItemRef, usize> = BTreeMap::new();
     for one in found {
@@ -569,7 +580,7 @@ fn reported(run: &mut Elaboration, found: Vec<Found>) -> Vec<Diagnostic> {
 /// The usage pass meets a value used no time where its scope ends, past
 /// the last place the source wrote in it, and its other errors where they
 /// stand.
-fn before(ctx: &Ctx, one: &Found, other: &Found) -> bool {
+fn before<'r>(ctx: &Ctx<'_, 'r>, one: &Found, other: &Found) -> bool {
     match (usage_met(ctx, one), usage_met(ctx, other)) {
         (Some(first), Some(second)) => first < second,
         _ => order(one) < order(other),
@@ -586,7 +597,7 @@ fn order(one: &Found) -> (u32, u32, u16) {
 }
 
 /// Where the usage pass met an error of its own, then where it stands.
-fn usage_met(ctx: &Ctx, one: &Found) -> Option<(u32, u32, u32)> {
+fn usage_met<'r>(ctx: &Ctx<'_, 'r>, one: &Found) -> Option<(u32, u32, u32)> {
     let Refused::Check(error) = &one.what else {
         return None;
     };
@@ -604,7 +615,7 @@ fn usage_met(ctx: &Ctx, one: &Found) -> Option<(u32, u32, u32)> {
 /// Where the last place the source wrote in `term` ends, in the file of
 /// `at`, or `0` when it wrote none there. A node that stands in two places
 /// is read once.
-fn furthest(ctx: &Ctx, term: TermId, at: Loc) -> u32 {
+fn furthest<'r>(ctx: &Ctx<'_, 'r>, term: TermId, at: Loc) -> u32 {
     let store = ctx.cx().store();
     let signature = ctx.cx().signature();
     let mut seen: BTreeSet<TermId> = BTreeSet::new();
@@ -636,7 +647,7 @@ fn furthest(ctx: &Ctx, term: TermId, at: Loc) -> u32 {
 /// One error of a pass as a reader sees it: its place, its message, what its
 /// row of `lang.md` section 8 says it shows, and every other place it points
 /// at.
-fn diagnostic(ctx: &mut Ctx, error: &CheckError, loc: Loc) -> Diagnostic {
+fn diagnostic<'r>(ctx: &mut Ctx<'_, 'r>, error: &CheckError, loc: Loc) -> Diagnostic {
     let mut made = Diagnostic::new(code_of(error.code), loc, message(ctx, error));
     let names = names_around(ctx, error);
     // A future used no time is a call of an async function that ran
@@ -685,7 +696,7 @@ fn diagnostic(ctx: &mut Ctx, error: &CheckError, loc: Loc) -> Diagnostic {
 /// A recursion the checker gave a fuel takes one argument more at each call,
 /// and the fuel is no part of the program (`lang.md` 2.8 and 2.14): a call
 /// printed from its term would show it, and the text never does.
-fn as_written(ctx: &Ctx, term: TermId) -> Option<String> {
+fn as_written<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> Option<String> {
     let origin = ctx.cx().store().origin(term)?;
     if origin.is_checker() {
         return None;
@@ -742,7 +753,7 @@ fn code_of(code: CheckCode) -> Code {
 /// LUS4021 says what is called, and LUS2018 of a pass which binder of a
 /// `0 function` is used once. The other rows say the whole of it already, so
 /// their data and their notes are all there is to add.
-fn message(ctx: &Ctx, error: &CheckError) -> String {
+fn message<'r>(ctx: &Ctx<'_, 'r>, error: &CheckError) -> String {
     let value = |key: &str| {
         error
             .data
@@ -865,7 +876,7 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
 /// Whether a name is one a program writes: an identifier. A binding the
 /// checker made is written as the text of what it holds, a call or a path,
 /// which is none.
-fn is_written_name(ctx: &Ctx, name: Name) -> bool {
+fn is_written_name<'r>(ctx: &Ctx<'_, 'r>, name: Name) -> bool {
     let text = ctx.text_of(name);
     text != "_"
         && !text.is_empty()
@@ -877,7 +888,7 @@ fn is_written_name(ctx: &Ctx, name: Name) -> bool {
 /// One thing an error shows, as text. A term is written under the names of
 /// the binders it stands under, so that a reader sees the names the source
 /// wrote and not `#0`.
-fn shown(ctx: &mut Ctx, datum: &Datum, names: &[Name]) -> String {
+fn shown<'r>(ctx: &mut Ctx<'_, 'r>, datum: &Datum, names: &[Name]) -> String {
     match datum {
         Datum::Term(term) => ctx.print_with(*term, names, PrintOptions::default()),
         other => shown_plainly(ctx, other),
@@ -898,7 +909,7 @@ fn shown(ctx: &mut Ctx, datum: &Datum, names: &[Name]) -> String {
 /// nested in one another, so they stand under one scope, and the error says
 /// how deep it is when the pass knows: the place at that depth is taken,
 /// and else the first place in the order of the walk.
-fn names_around(ctx: &Ctx, error: &CheckError) -> Vec<Name> {
+fn names_around<'r>(ctx: &Ctx<'_, 'r>, error: &CheckError) -> Vec<Name> {
     let terms: Vec<TermId> = error
         .data
         .iter()
@@ -956,8 +967,8 @@ struct Place {
 
 /// Walks a term for one of `wanted`, carrying the names of the binders it
 /// stands under. True once one is found, with `found` holding that scope.
-fn in_scope(
-    ctx: &Ctx,
+fn in_scope<'r>(
+    ctx: &Ctx<'_, 'r>,
     term: TermId,
     wanted: &Wanted<'_>,
     scope: &mut Vec<Name>,
@@ -1037,8 +1048,8 @@ fn in_scope(
 
 /// The binders of a telescope and then what stands under them, which is what
 /// a `Pi` and a `Lam` are. A tuple type has the binders and nothing else.
-fn telescope_scope(
-    ctx: &Ctx,
+fn telescope_scope<'r>(
+    ctx: &Ctx<'_, 'r>,
     telescope: TelescopeId,
     body: Option<TermId>,
     wanted: &Wanted<'_>,
@@ -1067,8 +1078,8 @@ fn telescope_scope(
 
 /// The parts of a `match`: the scrutinee and the motive, and each branch under
 /// the fields it binds and then its hypotheses.
-fn match_scope(
-    ctx: &Ctx,
+fn match_scope<'r>(
+    ctx: &Ctx<'_, 'r>,
     id: lus_core::ids::MatchId,
     wanted: &Wanted<'_>,
     scope: &mut Vec<Name>,
@@ -1111,7 +1122,7 @@ fn match_scope(
 }
 
 /// The names of the binders of a telescope, in order.
-fn binder_names(ctx: &Ctx, telescope: TelescopeId) -> Vec<Name> {
+fn binder_names<'r>(ctx: &Ctx<'_, 'r>, telescope: TelescopeId) -> Vec<Name> {
     ctx.cx()
         .store()
         .telescope(telescope)
@@ -1121,7 +1132,7 @@ fn binder_names(ctx: &Ctx, telescope: TelescopeId) -> Vec<Name> {
 
 /// The names a branch binds: what its pattern wrote, and the declared name of
 /// every field it left out (`lang.md` 2.6).
-fn field_names(ctx: &Ctx, branch: &BranchData) -> Vec<Name> {
+fn field_names<'r>(ctx: &Ctx<'_, 'r>, branch: &BranchData) -> Vec<Name> {
     let store = ctx.cx().store();
     let written = store.names(branch.names).to_vec();
     let Some(ctor) = branch.ctor else {
@@ -1139,7 +1150,7 @@ fn field_names(ctx: &Ctx, branch: &BranchData) -> Vec<Name> {
 }
 
 /// The same for everything but a term, which needs the printer.
-fn shown_plainly(ctx: &Ctx, datum: &Datum) -> String {
+fn shown_plainly<'r>(ctx: &Ctx<'_, 'r>, datum: &Datum) -> String {
     match datum {
         Datum::Text(words) => (*words).to_string(),
         Datum::Count(count) => count.to_string(),
@@ -1178,7 +1189,7 @@ fn mark_text(mark: Mark) -> &'static str {
 }
 
 /// The name of a definition.
-fn global_text(ctx: &Ctx, id: GlobalId) -> String {
+fn global_text<'r>(ctx: &Ctx<'_, 'r>, id: GlobalId) -> String {
     match ctx.cx().signature().global(id) {
         Some(decl) => ctx.text_of(decl.name),
         None => String::new(),

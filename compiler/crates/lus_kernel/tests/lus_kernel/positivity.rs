@@ -6,6 +6,7 @@ use lus_core::check::CheckInfo;
 use lus_core::eval::Cx;
 use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
 use lus_core::meta::MetaStore;
+use lus_core::region::Region;
 use lus_core::term::{PiClass, Term};
 use lus_core::testing::{Arm, Builder};
 use lus_kernel::positivity::check_positivity;
@@ -405,7 +406,9 @@ impl Types {
     /// that the table of positive parameters holds each one before a field
     /// reads it.
     fn core_refuses(&self, id: TypeConId) -> bool {
+        let region = Region::new();
         let cx = Cx::new(
+            &region,
             self.b.store.clone(),
             self.b.signature.clone(),
             MetaStore::new(),

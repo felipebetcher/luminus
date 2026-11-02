@@ -13,9 +13,10 @@ use lus_core::ids::{CtorId, Ix, LevelId, Lvl, Mark, MetaId, Origin};
 use lus_core::ids::{Name, TelescopeId, TermId, TypeConId};
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::region::Region;
 use lus_core::term::{Range, SortClass, Term, Unfold};
 use lus_core::testing::{Arm, Builder};
-use lus_core::value::{Args, Elim, Env, Head, Spine, Value};
+use lus_core::value::{Elim, Env, Head, Spine, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk, zonk_telescope, zonk_terms, zonk_type_con};
 
 /// The value, or a test that fails saying why.
@@ -27,8 +28,10 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 }
 
 /// An environment of `depth` variables: the context a term stands in.
-fn context(depth: u32) -> Env {
-    (0..depth).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))))
+fn context(region: &Region, depth: u32) -> Env<'_> {
+    (0..depth).fold(Env::empty(), |env, level| {
+        env.push(region, Value::var(Lvl(level)))
+    })
 }
 
 /// A meta with a solution. Metas are made in order, so the one made first is
@@ -36,7 +39,7 @@ fn context(depth: u32) -> Env {
 /// test that builds its terms in another order fails at once. Its scope is
 /// the fewest binders the solution can be written under: a meta alone reads
 /// the levels of its scope as those where it stands.
-fn solve_next(cx: &mut Cx, number: u32, solution: Value) -> MetaId {
+fn solve_next<'r>(cx: &mut Cx<'r>, number: u32, solution: Value<'r>) -> MetaId {
     let depth = (0..64)
         .find(|depth| lus_core::quote::quotable(cx, Lvl(*depth), &solution).is_ok())
         .unwrap_or(0);
@@ -57,13 +60,13 @@ fn fresh_in(cx: &mut Cx, number: u32, depth: u32) -> MetaId {
     for _ in 0..depth {
         node = Some(
             cx.metas_mut()
-                .push_scope(node, Name(0), ty.clone(), Mark::Many, None),
+                .push_scope(node, Name(0), ty, Mark::Many, None),
         );
     }
     let scope = lus_core::meta::MetaScope {
         node,
         depth: Lvl(depth),
-        env: context(depth),
+        env: context(cx.region(), depth),
         defined: false,
     };
     let meta = cx
@@ -113,7 +116,7 @@ impl Fixture {
     }
 
     /// The value of a closed term.
-    fn value(&self, cx: &Cx, term: TermId) -> Value {
+    fn value<'r>(&self, cx: &Cx<'r>, term: TermId) -> Value<'r> {
         ok(eval(cx, &Env::empty(), term))
     }
 
@@ -129,6 +132,7 @@ impl Fixture {
 
 #[test]
 fn a_term_with_no_meta_comes_back_as_the_same_id() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // function (* n: Nat) { match n { zero => zero, succ(pred) => pred, }; }
     let n = f.b.binder(Mark::Many, "n", f.nat_ty);
@@ -142,7 +146,7 @@ fn a_term_with_no_meta_comes_back_as_the_same_id() {
         &[(f.zero, zero_body), (f.succ, pred)],
     );
     let term = f.b.lam(&[n], body);
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     let before = cx.store().term_count();
     assert_eq!(zonk(&mut cx, Lvl(0), term), Ok(term));
     // Nothing was copied: most of a definition has no meta in it.
@@ -151,6 +155,7 @@ fn a_term_with_no_meta_comes_back_as_the_same_id() {
 
 #[test]
 fn a_node_that_is_copied_keeps_the_origin_it_had() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // `succ(?0)`, with the call itself at a place in the source.
     let head = f.b.ctor(f.succ);
@@ -158,7 +163,7 @@ fn a_node_that_is_copied_keeps_the_origin_it_had() {
     let range = f.b.store.add_terms(&[meta]);
     let term = f.b.add_at(Term::App(head, range), Origin(12));
     let zero = f.b.ctor(f.zero);
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     let solution = f.value(&cx, zero);
     solve_next(&mut cx, 0, solution);
     let zonked = ok(zonk(&mut cx, Lvl(0), term));
@@ -171,6 +176,7 @@ fn a_node_that_is_copied_keeps_the_origin_it_had() {
 
 #[test]
 fn a_let_is_still_a_let_after_its_value_is_replaced() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // { x: Nat = ?0; succ(x); }
     let value = f.b.meta(0);
@@ -179,7 +185,7 @@ fn a_let_is_still_a_let_after_its_value_is_replaced() {
     let body = f.b.app(head, &[x]);
     let term = f.b.let_in("x", f.nat_ty, value, body);
     let zero = f.b.ctor(f.zero);
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     let solution = f.value(&cx, zero);
     solve_next(&mut cx, 0, solution);
     let text = f.zonked(&mut cx, 0, term);
@@ -188,6 +194,7 @@ fn a_let_is_still_a_let_after_its_value_is_replaced() {
 
 #[test]
 fn a_let_whose_value_is_a_constructor_keeps_the_match_on_it() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // { x: Nat = succ(zero); match x { zero => ?0, succ(pred) => pred, }; }
     // Evaluating this term would run the `match`; zonking leaves it standing,
@@ -204,7 +211,7 @@ fn a_let_whose_value_is_a_constructor_keeps_the_match_on_it() {
     );
     let term = f.b.let_in("x", f.nat_ty, one, inside);
     let zero = f.b.ctor(f.zero);
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     let solution = f.value(&cx, zero);
     solve_next(&mut cx, 0, solution);
     let text = f.zonked(&mut cx, 0, term);
@@ -216,6 +223,7 @@ fn a_let_whose_value_is_a_constructor_keeps_the_match_on_it() {
 
 #[test]
 fn a_branch_of_a_constructor_nobody_declared_is_a_bad_id() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // match x { <constructor 99> => x, }, under one variable. With no fields
     // counted for it, the body would be read under too few binders.
@@ -234,11 +242,11 @@ fn a_branch_of_a_constructor_nobody_declared_is_a_bad_id() {
         }],
         None,
     );
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     assert!(cx.signature().ctor(unknown).is_none());
     assert_eq!(zonk(&mut cx, Lvl(1), term).err(), Some(CoreError::BadId));
     // Quoting the stuck `match` reads the branches the same way.
-    let value = ok(eval(&cx, &context(1), term));
+    let value = ok(eval(&cx, &context(&region, 1), term));
     assert_eq!(
         quote(&mut cx, Lvl(1), &value, QuoteMode::Folded).err(),
         Some(CoreError::BadId)
@@ -247,6 +255,7 @@ fn a_branch_of_a_constructor_nobody_declared_is_a_bad_id() {
 
 #[test]
 fn the_branch_of_a_tuple_binds_the_fields_its_pattern_names() {
+    let region = Region::new();
     // A tuple branch names no constructor, so the count of fields it binds can
     // only come from the names the pattern wrote. It is the rule quoting
     // follows as well.
@@ -273,7 +282,7 @@ fn the_branch_of_a_tuple_binds_the_fields_its_pattern_names() {
         None,
     );
     let term = f.b.lam(&[p], inside);
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     // The binder is level 0 and the two fields are levels 1 and 2.
     solve_next(&mut cx, 0, Value::var(Lvl(2)));
     assert_eq!(
@@ -285,6 +294,7 @@ fn the_branch_of_a_tuple_binds_the_fields_its_pattern_names() {
 
 #[test]
 fn the_solution_of_a_spine_is_read_where_the_meta_stood() {
+    let region = Region::new();
     // The de Bruijn case that goes wrong first: the solution is a function of
     // the meta's context, and what it gives back is a variable of the spine,
     // two binders in.
@@ -303,7 +313,7 @@ fn the_solution_of_a_spine_is_read_where_the_meta_stood() {
     let first = f.b.var(1);
     let identity = f.b.lam(&[u, v], first);
 
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     let solution = f.value(&cx, identity);
     solve_next(&mut cx, 0, solution);
     assert_eq!(
@@ -314,6 +324,7 @@ fn the_solution_of_a_spine_is_read_where_the_meta_stood() {
 
 #[test]
 fn a_meta_at_the_head_of_a_call_takes_the_arguments_with_it() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // ?0(?1), with ?0 = function (* k: Nat) { succ(k); } and ?1 = zero.
     let fun = f.b.meta(0);
@@ -325,7 +336,7 @@ fn a_meta_at_the_head_of_a_call_takes_the_arguments_with_it() {
     let next_body = f.b.app(head, &[k_use]);
     let next = f.b.lam(&[k], next_body);
     let zero = f.b.ctor(f.zero);
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     let function = f.value(&cx, next);
     let nothing = f.value(&cx, zero);
     solve_next(&mut cx, 0, function);
@@ -335,10 +346,11 @@ fn a_meta_at_the_head_of_a_call_takes_the_arguments_with_it() {
 
 #[test]
 fn a_meta_solved_by_another_solved_meta_comes_out_solved() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let term = f.b.meta(0);
     let one = f.unary(1);
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     let inner = fresh_next(&mut cx, 0);
     // `?0 = ?1` and `?1 = succ(zero)`: quoting writes a solved meta as its
     // solution, however many of them stand in a row.
@@ -355,6 +367,7 @@ fn a_meta_solved_by_another_solved_meta_comes_out_solved() {
 
 #[test]
 fn an_unsolved_meta_is_kept_and_found() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // function (* n: Nat) { ?0(n); }
     let n = f.b.binder(Mark::Many, "n", f.nat_ty);
@@ -362,7 +375,7 @@ fn an_unsolved_meta_is_kept_and_found() {
     let n_use = f.b.var(0);
     let call = f.b.app(meta, &[n_use]);
     let term = f.b.lam(&[n], call);
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     let unsolved = fresh_next(&mut cx, 0);
     // Nothing changed, so nothing was copied.
     assert_eq!(zonk(&mut cx, Lvl(0), term), Ok(term));
@@ -372,13 +385,14 @@ fn an_unsolved_meta_is_kept_and_found() {
 
 #[test]
 fn an_unsolved_meta_keeps_its_arguments_zonked() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // ?0(?1), with ?1 alone solved.
     let fun = f.b.meta(0);
     let argument = f.b.meta(1);
     let term = f.b.app(fun, &[argument]);
     let zero = f.b.ctor(f.zero);
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     let unsolved = fresh_next(&mut cx, 0);
     let solution = f.value(&cx, zero);
     solve_next(&mut cx, 1, solution);
@@ -388,10 +402,11 @@ fn an_unsolved_meta_keeps_its_arguments_zonked() {
 
 #[test]
 fn a_term_whose_metas_are_all_solved_has_none_left() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let term = f.b.meta(0);
     let zero = f.b.ctor(f.zero);
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     let solution = f.value(&cx, zero);
     solve_next(&mut cx, 0, solution);
     assert_eq!(has_unsolved_meta(&cx, term), None);
@@ -399,13 +414,14 @@ fn a_term_whose_metas_are_all_solved_has_none_left() {
 
 #[test]
 fn an_unsolved_meta_inside_a_solution_is_found_through_it() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let term = f.b.meta(0);
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     // `?0 = succ(?1)` with `?1` open: the hole is still there, one step in.
     let solved = fresh_next(&mut cx, 0);
     let open = fresh_next(&mut cx, 1);
-    let inside = Value::Ctor(f.succ, Args::from(vec![Value::Flex(open, Spine::new())]));
+    let inside = Value::Ctor(f.succ, region.run(vec![Value::Flex(open, Spine::new())]));
     assert!(lus_core::meta::solve_with_value(&mut cx, solved, inside).is_ok());
     assert_eq!(has_unsolved_meta(&cx, term), Some(open));
 }
@@ -414,6 +430,7 @@ fn an_unsolved_meta_inside_a_solution_is_found_through_it() {
 
 #[test]
 fn a_zonked_term_means_what_the_term_it_came_from_meant() {
+    let region = Region::new();
     // The two are compared as the full normal form each one evaluates to, so
     // the test reads evaluation alone and no conversion.
     let mut f = Fixture::new();
@@ -462,15 +479,15 @@ fn a_zonked_term_means_what_the_term_it_came_from_meant() {
     let first = f.b.var(1);
     let left = f.b.lam(&[u, v], first);
 
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     let one = f.value(&cx, one);
     let next = f.value(&cx, next);
     let left = f.value(&cx, left);
-    solve_next(&mut cx, 0, one.clone());
-    solve_next(&mut cx, 1, one.clone());
+    solve_next(&mut cx, 0, one);
+    solve_next(&mut cx, 1, one);
     solve_next(&mut cx, 2, one);
     solve_next(&mut cx, 3, next);
-    solve_next(&mut cx, 4, Value::Ctor(f.zero, Args::from(Vec::new())));
+    solve_next(&mut cx, 4, Value::Ctor(f.zero, region.run(Vec::new())));
     solve_next(&mut cx, 5, left);
 
     for (depth, term) in [
@@ -492,7 +509,7 @@ fn a_zonked_term_means_what_the_term_it_came_from_meant() {
 /// The full normal form of a term that stands under `depth` variables, written
 /// in the surface syntax.
 fn normal_form(f: &Fixture, cx: &mut Cx, depth: u32, term: TermId) -> String {
-    let value = ok(eval(cx, &context(depth), term));
+    let value = ok(eval(cx, &context(cx.region(), depth), term));
     let quoted = ok(quote(cx, Lvl(depth), &value, QuoteMode::Unfolded));
     f.b.print_in(cx, quoted)
 }
@@ -528,6 +545,7 @@ impl Cases {
 
 #[test]
 fn what_zonking_writes_where_binders_stand() {
+    let region = Region::new();
     use lus_core::print::PrintOptions;
 
     let mut f = Fixture::new();
@@ -589,7 +607,7 @@ fn what_zonking_writes_where_binders_stand() {
     let right = f.unary(1);
     let tuple_case = f.b.tuple(meta_tuple_ty, &[left, right]);
 
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     let tuple_ty = f.value(&cx, tuple_ty);
     let nat = f.value(&cx, f.nat_ty);
 
@@ -607,7 +625,7 @@ fn what_zonking_writes_where_binders_stand() {
     // 1, so this is `again(m)`.
     let itself = Value::Rigid(
         Head::Var(Lvl(1)),
-        Spine::from(vec![Elim::App(Args::from(vec![Value::var(Lvl(0))]))]),
+        Spine::of(&region, &[Elim::App(region.run([Value::var(Lvl(0))]))]),
     );
     solve_next(&mut cx, 5, itself);
     solve_next(&mut cx, 6, tuple_ty);
@@ -653,6 +671,7 @@ fn what_zonking_writes_where_binders_stand() {
 
 #[test]
 fn the_type_of_a_binder_is_read_under_the_binders_before_it() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // (T: Type, * x: ?0) with ?0 solved by the first binder of the telescope.
     let sort = f.b.sort();
@@ -660,7 +679,7 @@ fn the_type_of_a_binder_is_read_under_the_binders_before_it() {
     let meta = f.b.meta(0);
     let x = f.b.binder(Mark::Many, "x", meta);
     let telescope = f.b.telescope(&[t, x]);
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     solve_next(&mut cx, 0, Value::var(Lvl(0)));
 
     let zonked = ok(zonk_telescope(&mut cx, Lvl(0), telescope));
@@ -686,6 +705,7 @@ fn the_type_of_a_binder_is_read_under_the_binders_before_it() {
 
 #[test]
 fn a_telescope_that_stands_deeper_reads_its_own_binders_the_same_way() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // The same telescope under two binders of a caller: its first binder is
     // level 2, so a solution that is that binder is still the index 0 in the
@@ -695,7 +715,7 @@ fn a_telescope_that_stands_deeper_reads_its_own_binders_the_same_way() {
     let meta = f.b.meta(0);
     let x = f.b.binder(Mark::Many, "x", meta);
     let telescope = f.b.telescope(&[t, x]);
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     solve_next(&mut cx, 0, Value::var(Lvl(2)));
 
     let zonked = ok(zonk_telescope(&mut cx, Lvl(2), telescope));
@@ -708,11 +728,12 @@ fn a_telescope_that_stands_deeper_reads_its_own_binders_the_same_way() {
 
 #[test]
 fn a_telescope_with_nothing_solved_is_the_id_it_was() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let n = f.b.binder(Mark::Many, "n", f.nat_ty);
     let m = f.b.binder(Mark::Many, "m", f.nat_ty);
     let telescope = f.b.telescope(&[n, m]);
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     let before = cx.store().term_count();
     assert_eq!(zonk_telescope(&mut cx, Lvl(0), telescope), Ok(telescope));
     assert_eq!(cx.store().term_count(), before);
@@ -720,11 +741,12 @@ fn a_telescope_with_nothing_solved_is_the_id_it_was() {
 
 #[test]
 fn an_unsolved_meta_in_a_telescope_stays_and_is_found() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let meta = f.b.meta(0);
     let x = f.b.binder(Mark::Many, "x", meta);
     let telescope = f.b.telescope(&[x]);
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     let open = fresh_next(&mut cx, 0);
     assert_eq!(zonk_telescope(&mut cx, Lvl(0), telescope), Ok(telescope));
     assert_eq!(cx.store().term(meta), Some(Term::Meta(open)));
@@ -738,6 +760,7 @@ fn an_unsolved_meta_in_a_telescope_stays_and_is_found() {
 
 #[test]
 fn a_list_of_terms_is_read_at_one_depth() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // The result indices of a constructor: `zero` and `succ(?0)`, both under
     // the same binders.
@@ -747,7 +770,7 @@ fn a_list_of_terms_is_read_at_one_depth() {
     let one = f.b.app(head, &[meta]);
     let terms = f.b.store.add_terms(&[zero, one]);
     let untouched = f.b.store.add_terms(&[zero, zero]);
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     solve_next(&mut cx, 0, Value::var(Lvl(1)));
 
     // Nothing to replace: the range that was given comes back.
@@ -769,6 +792,7 @@ fn a_list_of_terms_is_read_at_one_depth() {
 
 #[test]
 fn a_type_former_holds_no_solved_meta_once_it_is_zonked() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // type Vec(T: Type)(n: Nat) {
     //     nil: Vec(T, zero);
@@ -811,7 +835,7 @@ fn a_type_former_holds_no_solved_meta_once_it_is_zonked() {
     let head_arg = f.b.ctor(f.zero);
     let call = f.b.app(cons_head, &[nat_arg, k_arg, head_arg, empty]);
 
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     solve_next(&mut cx, 0, Value::var(Lvl(1)));
     solve_next(&mut cx, 1, Value::var(Lvl(1)));
 
@@ -878,9 +902,10 @@ fn a_type_former_holds_no_solved_meta_once_it_is_zonked() {
 
 #[test]
 fn a_type_former_with_nothing_solved_is_left_as_it_stands() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let nat = f.nat;
-    let mut cx = f.b.take_cx();
+    let mut cx = f.b.take_cx(&region);
     let before = cx.signature().type_con(nat).map(|decl| decl.params);
     let count = cx.store().term_count();
     ok(zonk_type_con(&mut cx, nat));

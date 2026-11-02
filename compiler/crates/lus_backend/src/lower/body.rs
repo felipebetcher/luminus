@@ -164,8 +164,8 @@ use memory::{Block, Fields, HeldParts, LeafPaths, Part, Repeat, SlotPlan};
 /// a global, `module.name`, which name the functions of the program. Beside
 /// the program come the `dereferenceable` facts that wait for the target,
 /// and the constant of each of `constants`, in order.
-pub fn lower_program(
-    cx: &mut Cx,
+pub fn lower_program<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &CheckInfo,
     names: &dyn Fn(Name) -> String,
@@ -203,8 +203,8 @@ struct Setting {
 /// One walk over the program. Beside what it lowered, it gives what it
 /// found of the instances of the cycles with a `Type` binder or a key, when
 /// a call in tail position between two of them found no slot.
-fn lower_walk(
-    cx: &mut Cx,
+fn lower_walk<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &CheckInfo,
     names: &dyn Fn(Name) -> String,
@@ -230,6 +230,7 @@ fn lower_walk(
     leaves.declare_types(cx);
     leaves.set_target(target);
     let first = main.or_else(|| roots.first().copied());
+    let region = cx.region();
     let mut lowering = Lowering {
         cx,
         levels,
@@ -238,7 +239,7 @@ fn lower_walk(
         global_name,
         instances,
         externs,
-        scope: Scope::new(),
+        scope: Scope::new(region),
         origins: BTreeMap::new(),
         binder_names: BTreeMap::new(),
         refused: BTreeMap::new(),
@@ -298,7 +299,7 @@ fn lower_walk(
             Ok(None) => {}
             Err(error) => errors.push(error),
         }
-        lowering.scope = Scope::new();
+        lowering.scope = Scope::new(lowering.cx.region());
     }
     // A constant may hold the address of a function, whose instance joins
     // the ones lowered below.
@@ -308,7 +309,7 @@ fn lower_walk(
             Ok(id) => data.push(id),
             Err(error) => errors.push(error),
         }
-        lowering.scope = Scope::new();
+        lowering.scope = Scope::new(lowering.cx.region());
         lowering.consts.clear();
     }
     while let Some(instance) = lowering.instances.next() {
@@ -650,8 +651,8 @@ struct LocalSelf {
 
 /// The walk over the body of one function: the blocks being written, and the
 /// table of leaves, which owns the program they are checked against.
-struct Walk<'b> {
-    leaves: &'b mut Leaves,
+struct Walk<'b, 'r> {
+    leaves: &'b mut Leaves<'r>,
     body: Body,
     /// False once the block ends: nothing after it runs, and nothing after
     /// it is walked.
@@ -724,19 +725,19 @@ enum Latch {
     Made(BlockId),
 }
 
-impl<'b> Walk<'b> {
+impl<'b, 'r> Walk<'b, 'r> {
     /// A walk that writes `body`, of a function in the recursion cycle
     /// `cycle`, and the parameters of its entry block, which takes `params`
     /// and is open.
     fn new(
-        leaves: &'b mut Leaves,
+        leaves: &'b mut Leaves<'r>,
         mut body: Body,
         params: &[Ty],
         base: Lvl,
         results: Vec<Ty>,
         cycle: Option<u32>,
         origin: Origin,
-    ) -> Result<(Walk<'b>, Vec<ValueId>), LowerError> {
+    ) -> Result<(Walk<'b, 'r>, Vec<ValueId>), LowerError> {
         if let Some(cycle) = cycle {
             body.set_cycle(cycle);
         }
@@ -1116,15 +1117,15 @@ impl<'b> Walk<'b> {
 
 /// The walk of the whole program: the core, the instances, the externs, and
 /// the scope of the term being lowered.
-struct Lowering<'a> {
-    cx: &'a mut Cx,
+struct Lowering<'a, 'r> {
+    cx: &'a mut Cx<'r>,
     levels: &'a mut LevelGraph,
     info: &'a CheckInfo,
     names: &'a dyn Fn(Name) -> String,
     global_name: &'a dyn Fn(GlobalId) -> String,
-    instances: Instances,
+    instances: Instances<'r>,
     externs: Externs,
-    scope: Scope,
+    scope: Scope<'r>,
     /// Where the variable at each level was bound, for the errors.
     origins: BTreeMap<u32, Origin>,
     /// The name of the variable at each level, for the errors.
@@ -1205,7 +1206,7 @@ struct Lowering<'a> {
     unbounded: bool,
 }
 
-impl<'a> Lowering<'a> {
+impl<'a, 'r> Lowering<'a, 'r> {
     // ---- jobs ------------------------------------------------------------------
 
     /// The instance a root is lowered at: the one that fixes nothing. A
@@ -1221,9 +1222,13 @@ impl<'a> Lowering<'a> {
         };
         let arity = self.cx.store().telescope_len(pi.telescope);
         let fresh: Vec<Value> = (0..arity).map(|place| Value::var(Lvl(place))).collect();
-        let instance =
-            self.instances
-                .instance_of(self.cx, self.levels, &Scope::new(), root, &fresh)?;
+        let instance = self.instances.instance_of(
+            self.cx,
+            self.levels,
+            &Scope::new(self.cx.region()),
+            root,
+            &fresh,
+        )?;
         if instance.args.iter().any(|arg| *arg != InstanceArg::Plain) {
             return Err(internal(origin, "a root with a `Type` binder or a key"));
         }
@@ -1242,7 +1247,7 @@ impl<'a> Lowering<'a> {
     /// plain convention, which the entry calls it with.
     fn export(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         main: Option<GlobalId>,
         export: &Exported<'_>,
     ) -> Result<Option<Export>, LowerError> {
@@ -1273,9 +1278,13 @@ impl<'a> Lowering<'a> {
         }
         let arity = self.cx.store().telescope_len(pi.telescope);
         let fresh: Vec<Value> = (0..arity).map(|place| Value::var(Lvl(place))).collect();
-        let instance =
-            self.instances
-                .instance_of(self.cx, self.levels, &Scope::new(), global, &fresh)?;
+        let instance = self.instances.instance_of(
+            self.cx,
+            self.levels,
+            &Scope::new(self.cx.region()),
+            global,
+            &fresh,
+        )?;
         let (scope, result) =
             Scope::of_instance(self.cx, self.levels, self.instances.keys(), &instance)?;
         let presences = scope.binder_presences();
@@ -1338,7 +1347,7 @@ impl<'a> Lowering<'a> {
     /// Lowers one instance of a definition into its function.
     fn instance_job(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         number: u32,
         instance: &Instance,
     ) -> Result<(), LowerError> {
@@ -1346,14 +1355,14 @@ impl<'a> Lowering<'a> {
         self.cx.truncate_defs(0);
         let done = self.instance_body(leaves, number, instance);
         self.cx.swap_defs(saved);
-        self.scope = Scope::new();
+        self.scope = Scope::new(self.cx.region());
         self.consts.clear();
         done
     }
 
     fn instance_body(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         number: u32,
         instance: &Instance,
     ) -> Result<(), LowerError> {
@@ -1485,7 +1494,7 @@ impl<'a> Lowering<'a> {
     /// global of a cycle.
     fn closed_job(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         term: TermId,
         rec: u32,
     ) -> Result<Closed, LowerError> {
@@ -1507,7 +1516,7 @@ impl<'a> Lowering<'a> {
                         internal(origin, "a local function the store does not hold")
                     })?;
                 let ty = self.fix_type(id, origin)?;
-                let Value::Pi(pi, _) = ty.clone() else {
+                let Value::Pi(pi, _) = ty else {
                     return Err(internal(origin, "a local function of no binder"));
                 };
                 (data.telescope, data.body, Some((ty, data.name)), pi)
@@ -1587,7 +1596,7 @@ impl<'a> Lowering<'a> {
         };
         let own_self = fix.as_ref().map(|(ty, name)| {
             (
-                ty.clone(),
+                *ty,
                 *name,
                 SelfCall::Function {
                     func,
@@ -1654,8 +1663,8 @@ impl<'a> Lowering<'a> {
 
     /// Brings the name of a local function into scope inside its body. Its
     /// value is its address, one code leaf.
-    fn bind_self(&mut self, ty: &Value, origin: Origin) -> Lvl {
-        let level = self.scope.bind(ty.clone(), Mark::Many, Presence::Leaves);
+    fn bind_self(&mut self, ty: &Value<'r>, origin: Origin) -> Lvl {
+        let level = self.scope.bind(*ty, Mark::Many, Presence::Leaves);
         self.origins.insert(level.0, origin);
         level
     }
@@ -1664,12 +1673,12 @@ impl<'a> Lowering<'a> {
     /// no leaves bound yet.
     fn bind_binders(
         &mut self,
-        binders: &[(Value, Mark, Presence)],
+        binders: &[(Value<'r>, Mark, Presence)],
         names: &[Name],
         origin: Origin,
     ) {
         for (place, (ty, mark, presence)) in binders.iter().enumerate() {
-            let level = self.scope.bind(ty.clone(), *mark, *presence);
+            let level = self.scope.bind(*ty, *mark, *presence);
             self.origins.insert(level.0, origin);
             if let Some(name) = names.get(place) {
                 self.binder_names.insert(level.0, *name);
@@ -1714,7 +1723,7 @@ impl<'a> Lowering<'a> {
     /// of its binders and of its result read under the instance.
     fn declare(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         number: u32,
         instance: &Instance,
     ) -> Result<Declared, LowerError> {
@@ -1779,7 +1788,7 @@ impl<'a> Lowering<'a> {
 
     fn declare_new(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         instance: &Instance,
     ) -> Result<Declared, LowerError> {
         let origin = self.origin_of_global(instance.global);
@@ -1822,7 +1831,7 @@ impl<'a> Lowering<'a> {
             let Some(ty) = scope.locals().ty(level) else {
                 continue;
             };
-            let forced = force(self.cx, ty.clone())
+            let forced = force(self.cx, *ty)
                 .map_err(|_| internal(origin, "a binder whose type does not evaluate"))?;
             let Some(word) = power_of_two(self.cx, &forced) else {
                 continue;
@@ -1994,7 +2003,7 @@ impl<'a> Lowering<'a> {
     /// has a `Type` binder or a key.
     fn cycle_slots(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         group: u32,
     ) -> Result<Option<Hidden>, LowerError> {
         if let Some(found) = self.cycle_slots.get(&group) {
@@ -2038,7 +2047,7 @@ impl<'a> Lowering<'a> {
     /// takes none.
     fn hidden_of(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         group: u32,
         instance: &Instance,
         origin: Origin,
@@ -2084,7 +2093,7 @@ impl<'a> Lowering<'a> {
     /// with a slot of its own frame, which nothing runs, and is done again.
     fn uncollected(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         lay: &Lay,
         origin: Origin,
     ) -> Result<ValueId, LowerError> {
@@ -2103,7 +2112,7 @@ impl<'a> Lowering<'a> {
     /// only where one is held.
     fn held_binders(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         instance: &Instance,
         origin: Origin,
     ) -> Result<Vec<Outs>, LowerError> {
@@ -2164,17 +2173,17 @@ impl<'a> Lowering<'a> {
     /// name stands for, and a field names one binder at most.
     fn given_back(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         global: GlobalId,
-        scope: &Scope,
-        result: &Value,
+        scope: &Scope<'r>,
+        result: &Value<'r>,
         plain: &[Vec<Ty>],
         whole: &[Ty],
     ) -> Result<Vec<Option<Given>>, LowerError> {
         let origin = self.origin_of_global(global);
         let mut given = vec![None; plain.len()];
         let fail = |error| core_error(origin, error);
-        let forced = force(self.cx, result.clone()).map_err(fail)?;
+        let forced = force(self.cx, *result).map_err(fail)?;
         let Value::TupleTy(closure, _) = forced else {
             return Ok(given);
         };
@@ -2188,7 +2197,7 @@ impl<'a> Lowering<'a> {
             self.levels,
             scope.locals(),
             closure.telescope,
-            closure.env.clone(),
+            closure.env,
         )
         .map_err(fail)?;
         let depth = scope.depth();
@@ -2273,7 +2282,7 @@ impl<'a> Lowering<'a> {
     /// True when a value of this layout takes more than two words on the
     /// target: it is then given back through its address, and in registers
     /// otherwise (`lang.md` 5).
-    fn over_two_words(&self, leaves: &Leaves, lay: &Lay) -> bool {
+    fn over_two_words(&self, leaves: &Leaves<'r>, lay: &Lay) -> bool {
         let two = self.target.word().size.saturating_mul(2);
         Layouts::new(leaves.builder().program(), self.target)
             .ok()
@@ -2338,7 +2347,7 @@ impl<'a> Lowering<'a> {
     /// it.
     fn address_of(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         declared: &Declared,
         origin: Origin,
     ) -> Result<FuncId, LowerError> {
@@ -2364,7 +2373,7 @@ impl<'a> Lowering<'a> {
     /// does (`lang.md` 5).
     fn wrapper(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         func: FuncId,
         convention: &Plain<'_>,
         origin: Origin,
@@ -2473,7 +2482,7 @@ impl<'a> Lowering<'a> {
     /// tail position.
     fn lower(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         term: TermId,
         tail: Tail,
         rec: u32,
@@ -2589,7 +2598,7 @@ impl<'a> Lowering<'a> {
                     .unwrap_or(Value::Integer(IntegerType::U64, 0))
             })
             .collect();
-        let env = self.scope.env().clone();
+        let env = *self.scope.env();
         let table = RefCell::new(std::mem::take(&mut self.ending));
         let outcome = {
             let cx: &Cx = self.cx;
@@ -2639,8 +2648,8 @@ impl<'a> Lowering<'a> {
     /// `None` where it holds no array to write as a literal.
     fn literal(
         &mut self,
-        ty: &Value,
-        value: &Value,
+        ty: &Value<'r>,
+        value: &Value<'r>,
         origin: Origin,
         rec: u32,
     ) -> Result<Option<TermId>, LowerError> {
@@ -2650,10 +2659,10 @@ impl<'a> Lowering<'a> {
         let next = rec.saturating_add(1);
         let fail = |error| core_error(origin, error);
         let depth = self.scope.depth();
-        match force(self.cx, ty.clone()).map_err(fail)? {
+        match force(self.cx, *ty).map_err(fail)? {
             Value::Array(pair) => self.array_literal(&pair.0, value, origin, next),
             Value::TypeCon(id, args) => {
-                let Value::Ctor(ctor, values) = force(self.cx, value.clone()).map_err(fail)? else {
+                let Value::Ctor(ctor, values) = force(self.cx, *value).map_err(fail)? else {
                     return Ok(None);
                 };
                 let decl =
@@ -2672,7 +2681,7 @@ impl<'a> Lowering<'a> {
                     self.levels,
                     self.scope.locals(),
                     decl.fields,
-                    Env::empty().extend(args.iter().take(arity).cloned()),
+                    Env::empty().extend(self.cx.region(), args.iter().take(arity).cloned()),
                 )
                 .map_err(fail)?;
                 let mut terms = Vec::with_capacity(values.len());
@@ -2695,7 +2704,7 @@ impl<'a> Lowering<'a> {
                 Ok(Some(store.add(Term::App(head, range), origin)))
             }
             Value::TupleTy(closure, _) => {
-                let Value::Tuple(own, values) = force(self.cx, value.clone()).map_err(fail)? else {
+                let Value::Tuple(own, values) = force(self.cx, *value).map_err(fail)? else {
                     return Ok(None);
                 };
                 let fields = open_fields_in(
@@ -2703,7 +2712,7 @@ impl<'a> Lowering<'a> {
                     self.levels,
                     self.scope.locals(),
                     closure.telescope,
-                    closure.env.clone(),
+                    closure.env,
                 )
                 .map_err(fail)?;
                 let mut terms = Vec::with_capacity(values.len());
@@ -2728,8 +2737,8 @@ impl<'a> Lowering<'a> {
     /// of its elements or of their full cells, or `[e; n]` as written.
     fn array_literal(
         &mut self,
-        elem: &Value,
-        value: &Value,
+        elem: &Value<'r>,
+        value: &Value<'r>,
         origin: Origin,
         rec: u32,
     ) -> Result<Option<TermId>, LowerError> {
@@ -2746,7 +2755,7 @@ impl<'a> Lowering<'a> {
         let elem_term = quote(self.cx, depth, elem, QuoteMode::Folded).map_err(fail)?;
         // A repeat is read as it is written, before it unfolds, so that
         // `[e; n]` stays one element and a count (`lang.md` 2.10).
-        let seen = force_at_with(self.cx, value.clone(), 0, Unfolding::No).map_err(fail)?;
+        let seen = force_at_with(self.cx, *value, 0, Unfolding::No).map_err(fail)?;
         if let Value::Rigid(Head::Global(id), spine)
         | Value::Unfold(UnfoldHead::Global(id), spine, _) = &seen
             && builtins.global(Known::PreludeReplicate) == Some(*id)
@@ -2765,7 +2774,7 @@ impl<'a> Lowering<'a> {
             ));
         }
         let mut items = Vec::new();
-        let mut at = value.clone();
+        let mut at = *value;
         for _ in 0..MAX_DEPTH {
             let (ctor, args) = match force(self.cx, at).map_err(fail)? {
                 Value::Ctor(ctor, args) => (ctor, args),
@@ -2788,19 +2797,19 @@ impl<'a> Lowering<'a> {
                 [_, item, rest] | [item, rest] => (item, rest),
                 _ => return Ok(None),
             };
-            let item = match force(self.cx, item.clone()).map_err(fail)? {
+            let item = match force(self.cx, *item).map_err(fail)? {
                 Value::Ctor(found, held) if found == init => match held.as_ref() {
-                    [_, element] => element.clone(),
+                    [_, element] => *element,
                     _ => return Ok(None),
                 },
-                _ => item.clone(),
+                _ => *item,
             };
             let item = match self.literal(elem, &item, origin, rec)? {
                 Some(term) => term,
                 None => quote(self.cx, depth, &item, QuoteMode::Folded).map_err(fail)?,
             };
             items.push(item);
-            at = rest.clone();
+            at = *rest;
         }
         Err(LowerError::TooDeep { origin })
     }
@@ -2896,7 +2905,7 @@ impl<'a> Lowering<'a> {
     /// Hands a value back, or sends it to the exit in tail position.
     fn finish_value(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         tail: Tail,
         leaves: Vec<ValueId>,
         origin: Origin,
@@ -2913,7 +2922,7 @@ impl<'a> Lowering<'a> {
     /// A variable: the leaves its binder holds.
     fn var(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         ix: Ix,
         origin: Origin,
     ) -> Result<Vec<ValueId>, LowerError> {
@@ -2954,7 +2963,7 @@ impl<'a> Lowering<'a> {
     /// operands and never a call, or nothing for what has no runtime form.
     fn mention_global(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         term: TermId,
         global: GlobalId,
         tail: Tail,
@@ -3017,7 +3026,7 @@ impl<'a> Lowering<'a> {
                 let [held] = args.as_ref() else {
                     return Err(internal(origin, "a `Ref` that is not applied to one type"));
                 };
-                let held = held.clone();
+                let held = *held;
                 let symbol = self.cx.signature().c_symbol(global);
                 let name = (self.names)(symbol.unwrap_or(decl.name));
                 if !crate::rir::build::is_name(&name) {
@@ -3045,7 +3054,7 @@ impl<'a> Lowering<'a> {
                 "a definition that names itself through its aliases",
             )),
             (GlobalKind::Def, Value::Pi(pi, _), Some((_, Term::Lam(..)))) => {
-                let pi = pi.clone();
+                let pi = *pi;
                 self.function_address(w, global, &pi, origin, tail)
             }
             // A value form that holds an array held in memory is in
@@ -3074,9 +3083,9 @@ impl<'a> Lowering<'a> {
     /// The address of a named function, one code leaf (`lang.md` 5).
     fn function_address(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         global: GlobalId,
-        pi: &Closure,
+        pi: &Closure<'r>,
         origin: Origin,
         tail: Tail,
     ) -> Result<Vec<ValueId>, LowerError> {
@@ -3102,7 +3111,7 @@ impl<'a> Lowering<'a> {
     /// function, of the name of one, or through a function value.
     fn app(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         term: TermId,
         head: TermId,
         args: Range<TermId>,
@@ -3149,7 +3158,7 @@ impl<'a> Lowering<'a> {
     /// it is an indirect call of the value's address.
     fn call_value(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         term: TermId,
         head: TermId,
         args: Range<TermId>,
@@ -3190,7 +3199,7 @@ impl<'a> Lowering<'a> {
     /// produce nothing.
     fn call_global(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         term: TermId,
         global: GlobalId,
         args: Range<TermId>,
@@ -3244,7 +3253,7 @@ impl<'a> Lowering<'a> {
     /// arguments are lowered for what they do.
     fn call_nothing(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         global: GlobalId,
         args: Range<TermId>,
         origin: Origin,
@@ -3274,7 +3283,7 @@ impl<'a> Lowering<'a> {
     /// tail position when the callee is of the caller's cycle (`lang.md` 5).
     fn call_instance(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         global: GlobalId,
         args: Range<TermId>,
         origin: Origin,
@@ -3543,7 +3552,7 @@ impl<'a> Lowering<'a> {
     /// first time it is asked for.
     fn build_closed(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         term: TermId,
         rec: u32,
     ) -> Result<Closed, LowerError> {
@@ -3571,7 +3580,7 @@ impl<'a> Lowering<'a> {
     /// (`lang.md` 5).
     fn closure_value(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         term: TermId,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
@@ -3583,7 +3592,7 @@ impl<'a> Lowering<'a> {
     /// A call of an extern: an instruction of the table, or a C symbol.
     fn call_extern(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         global: GlobalId,
         args: Range<TermId>,
         origin: Origin,
@@ -3608,7 +3617,7 @@ impl<'a> Lowering<'a> {
                     .map(|((binder, presence), value)| ExternArg {
                         presence: *presence,
                         ty: binder.ty,
-                        value: Some(value.clone()),
+                        value: Some(*value),
                     })
                     .collect();
                 let result = close_body(self.cx, pi, &values, 0)
@@ -3659,8 +3668,8 @@ impl<'a> Lowering<'a> {
     #[allow(clippy::too_many_arguments)]
     fn write_repeat(
         &mut self,
-        w: &mut Walk<'_>,
-        call: &ExternCall<'_>,
+        w: &mut Walk<'_, 'r>,
+        call: &ExternCall<'_, 'r>,
         args: Range<TermId>,
         presences: &[Presence],
         origin: Origin,
@@ -3719,7 +3728,7 @@ impl<'a> Lowering<'a> {
     /// no leaf.
     fn lower_args(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         args: Range<TermId>,
         presences: &[Presence],
         origin: Origin,
@@ -3745,7 +3754,7 @@ impl<'a> Lowering<'a> {
     /// One argument of a call, by what its binder is.
     fn lower_arg(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         term: TermId,
         presence: Presence,
         rec: u32,
@@ -3767,7 +3776,7 @@ impl<'a> Lowering<'a> {
     /// 5).
     fn lower_parts(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         args: Range<TermId>,
         presences: &[Presence],
         whole: bool,
@@ -3807,7 +3816,7 @@ impl<'a> Lowering<'a> {
     /// value is anywhere.
     fn repeat_part(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         term: TermId,
         origin: Origin,
         rec: u32,
@@ -3832,7 +3841,7 @@ impl<'a> Lowering<'a> {
     /// the arguments (`lang.md` 5).
     fn call_code(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         term: TermId,
         head: TermId,
         args: Range<TermId>,
@@ -3859,7 +3868,7 @@ impl<'a> Lowering<'a> {
             self.levels,
             self.scope.locals(),
             pi.telescope,
-            pi.env.clone(),
+            pi.env,
         )
         .map_err(|error| core_error(origin, error))?;
         let above = fields
@@ -3910,7 +3919,7 @@ impl<'a> Lowering<'a> {
     /// body: a jump to the loop's header, or a call of the function.
     fn call_self(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         call: SelfCall,
         args: Range<TermId>,
         origin: Origin,
@@ -3992,7 +4001,7 @@ impl<'a> Lowering<'a> {
     /// the leaves of the fields that exist, or a `Make` of its variant.
     fn ctor(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         term: TermId,
         ctor: lus_core::ids::CtorId,
         args: Range<TermId>,
@@ -4020,7 +4029,7 @@ impl<'a> Lowering<'a> {
         // one that is, alone: that one is a record, and any other is code
         // that never runs (`lang.md` 5).
         let ty = self.type_here(term, origin)?;
-        let alone = match (several, force(self.cx, ty.clone())) {
+        let alone = match (several, force(self.cx, ty)) {
             (true, Ok(Value::TypeCon(id, type_args))) => {
                 lus_core::layout::built_alone(self.cx, id, &type_args, self.scope.depth().0)
                     .map_err(|error| core_error(origin, error))?
@@ -4041,7 +4050,7 @@ impl<'a> Lowering<'a> {
             self.levels,
             self.scope.locals(),
             decl.fields,
-            Env::empty().extend(params),
+            Env::empty().extend(self.cx.region(), params),
         )
         .map_err(|error| core_error(origin, error))?;
         let presences: Vec<Presence> = fields.iter().map(|field| field.presence).collect();
@@ -4102,8 +4111,8 @@ impl<'a> Lowering<'a> {
     /// type: its fields have more leaves than a value lists (`lang.md` 5).
     fn held_record(
         &mut self,
-        leaves: &mut Leaves,
-        ty: &Value,
+        leaves: &mut Leaves<'r>,
+        ty: &Value<'r>,
         origin: Origin,
     ) -> Result<Option<LayoutId>, LowerError> {
         let depth = self.scope.depth();
@@ -4128,8 +4137,8 @@ impl<'a> Lowering<'a> {
     /// into static data, where it is its leaves however many.
     fn whole_record(
         &mut self,
-        leaves: &mut Leaves,
-        ty: &Value,
+        leaves: &mut Leaves<'r>,
+        ty: &Value<'r>,
         origin: Origin,
     ) -> Result<Option<LayoutId>, LowerError> {
         match self.unbounded {
@@ -4143,7 +4152,7 @@ impl<'a> Lowering<'a> {
     /// its address the value (`lang.md` 5).
     fn fold_record(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         id: LayoutId,
         fields: &[Part],
         origin: Origin,
@@ -4160,8 +4169,8 @@ impl<'a> Lowering<'a> {
     /// lies in its block, or `None` for any other type (`lang.md` 5).
     fn record_paths(
         &mut self,
-        leaves: &mut Leaves,
-        ty: &Value,
+        leaves: &mut Leaves<'r>,
+        ty: &Value<'r>,
         origin: Origin,
     ) -> Result<Option<(LayoutId, LeafPaths)>, LowerError> {
         let Some(id) = self.held_record(leaves, ty, origin)? else {
@@ -4177,7 +4186,7 @@ impl<'a> Lowering<'a> {
     /// data, it is the constructor of its variant in memory over every leaf.
     fn held_make(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         parts: &HeldParts,
         number: u32,
         fields: Vec<Part>,
@@ -4236,9 +4245,9 @@ impl<'a> Lowering<'a> {
     /// other type ([`memory::held_parts`]).
     fn held_parts(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         depth: Lvl,
-        ty: &Value,
+        ty: &Value<'r>,
         origin: Origin,
     ) -> Result<Option<HeldParts>, LowerError> {
         let closed = self.close_erased(depth, ty, origin)?;
@@ -4249,7 +4258,7 @@ impl<'a> Lowering<'a> {
     /// A tuple: the leaves of its fields that exist.
     fn tuple(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         ty: TermId,
         fields: Range<TermId>,
         origin: Origin,
@@ -4258,7 +4267,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<Vec<ValueId>, LowerError> {
         let value = self.value_here(ty, origin)?;
         let forced = force(self.cx, value).map_err(|error| core_error(origin, error))?;
-        let value_of_tuple = forced.clone();
+        let value_of_tuple = forced;
         let Value::TupleTy(closure, _) = forced else {
             return Err(internal(origin, "a tuple whose type is no tuple type"));
         };
@@ -4268,7 +4277,7 @@ impl<'a> Lowering<'a> {
             self.levels,
             self.scope.locals(),
             closure.telescope,
-            closure.env.clone(),
+            closure.env,
         )
         .map_err(|error| core_error(origin, error))?;
         let mut presences: Vec<Presence> = opened.iter().map(|field| field.presence).collect();
@@ -4320,7 +4329,7 @@ impl<'a> Lowering<'a> {
     /// A field: its leaves among the record's (`lang.md` 5).
     fn proj(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         base: TermId,
         field: u32,
         origin: Origin,
@@ -4376,7 +4385,7 @@ impl<'a> Lowering<'a> {
     /// many it has.
     fn field_place(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         base: TermId,
         field: u32,
         origin: Origin,
@@ -4413,8 +4422,8 @@ impl<'a> Lowering<'a> {
     /// type: none for a field that does not exist.
     fn field_sizes(
         &mut self,
-        leaves: &mut Leaves,
-        fields: &[super::erase::Field],
+        leaves: &mut Leaves<'r>,
+        fields: &[super::erase::Field<'r>],
         depth: Lvl,
         origin: Origin,
     ) -> Result<Vec<usize>, LowerError> {
@@ -4443,9 +4452,9 @@ impl<'a> Lowering<'a> {
     /// constructor, opened over fresh variables above the scope.
     fn record_fields(
         &mut self,
-        ty: &Value,
+        ty: &Value<'r>,
         origin: Origin,
-    ) -> Result<Vec<super::erase::Field>, LowerError> {
+    ) -> Result<Vec<super::erase::Field<'r>>, LowerError> {
         let fail = |error| core_error(origin, error);
         match ty {
             Value::TupleTy(closure, _) => open_fields_in(
@@ -4453,7 +4462,7 @@ impl<'a> Lowering<'a> {
                 self.levels,
                 self.scope.locals(),
                 closure.telescope,
-                closure.env.clone(),
+                closure.env,
             )
             .map_err(fail),
             Value::TypeCon(id, args) => {
@@ -4481,7 +4490,7 @@ impl<'a> Lowering<'a> {
                     self.levels,
                     self.scope.locals(),
                     fields,
-                    Env::empty().extend(params),
+                    Env::empty().extend(self.cx.region(), params),
                 )
                 .map_err(fail)
             }
@@ -4496,7 +4505,7 @@ impl<'a> Lowering<'a> {
     /// of `lang.md` 1.3).
     fn lower_let(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         id: LetId,
         origin: Origin,
         tail: Tail,
@@ -4571,7 +4580,7 @@ impl<'a> Lowering<'a> {
     /// A `match`, by its kind (`lang.md` 5 and 1.3 rule 5).
     fn lower_match(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         id: MatchId,
         origin: Origin,
         tail: Tail,
@@ -4687,7 +4696,7 @@ impl<'a> Lowering<'a> {
         data: &lus_core::term::MatchData,
         ctor: lus_core::ids::CtorId,
         leaves: Vec<ValueId>,
-        table: &mut Leaves,
+        table: &mut Leaves<'r>,
         origin: Origin,
     ) -> Result<Option<(ValueId, HeldParts, u32)>, LowerError> {
         if leaves.is_empty() {
@@ -4720,7 +4729,7 @@ impl<'a> Lowering<'a> {
     /// scrutinee is read at runtime.
     fn decided_match(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         data: &lus_core::term::MatchData,
         origin: Origin,
         tail: Tail,
@@ -4758,11 +4767,12 @@ impl<'a> Lowering<'a> {
                 if binders.len() != fields.len() {
                     return Err(internal(origin, "a constructor short of its fields"));
                 }
-                let mut env = Env::empty().extend(args.iter().take(params).cloned());
+                let mut env =
+                    Env::empty().extend(self.cx.region(), args.iter().take(params).cloned());
                 let mut types = Vec::with_capacity(binders.len());
                 for (binder, field) in binders.iter().zip(fields.iter()) {
                     types.push(eval(self.cx, &env, binder.ty).map_err(fail)?);
-                    env = env.push(field.clone());
+                    env = env.push(self.cx.region(), *field);
                 }
                 (*branch, fields, types)
             }
@@ -4831,7 +4841,7 @@ impl<'a> Lowering<'a> {
     /// (`lang.md` 1.3 rule 5).
     fn scrutinee(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         term: TermId,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
@@ -4846,7 +4856,7 @@ impl<'a> Lowering<'a> {
     #[allow(clippy::too_many_arguments)]
     fn branch(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         data: &lus_core::term::MatchData,
         branch: &lus_core::term::BranchData,
         given: Fields<'_>,
@@ -4912,7 +4922,7 @@ impl<'a> Lowering<'a> {
     #[allow(clippy::too_many_arguments)]
     fn branch_body(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         fields: &[(Lvl, Class)],
         given: Fields<'_>,
         body: TermId,
@@ -4963,7 +4973,7 @@ impl<'a> Lowering<'a> {
     /// The leaves of each field of the branch the scope is in.
     fn field_leaves(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         fields: &[(Lvl, Class)],
         origin: Origin,
     ) -> Result<Vec<Vec<Ty>>, LowerError> {
@@ -4984,7 +4994,7 @@ impl<'a> Lowering<'a> {
     /// tail position.
     fn switch(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         data: &lus_core::term::MatchData,
         origin: Origin,
         tail: Tail,
@@ -5093,9 +5103,9 @@ impl<'a> Lowering<'a> {
     #[allow(clippy::too_many_arguments)]
     fn held_switch(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         data: &lus_core::term::MatchData,
-        ty: &Value,
+        ty: &Value<'r>,
         parts: &HeldParts,
         origin: Origin,
         tail: Tail,
@@ -5125,7 +5135,7 @@ impl<'a> Lowering<'a> {
         let depth = self.scope.depth();
         let join = if tail == Tail::No {
             let scrutinee = self.value_here(data.scrutinee, origin)?;
-            let env = self.scope.env().push(scrutinee);
+            let env = self.scope.env().push(self.cx.region(), scrutinee);
             let motive =
                 eval(self.cx, &env, data.motive).map_err(|error| core_error(origin, error))?;
             Some(self.leaves_of(w.leaves, depth, &motive, origin)?)
@@ -5216,7 +5226,7 @@ impl<'a> Lowering<'a> {
     /// in its body, so no field is read here.
     fn place_match(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         data: &lus_core::term::MatchData,
         place: InPlace,
         origin: Origin,
@@ -5262,7 +5272,7 @@ impl<'a> Lowering<'a> {
     /// alone ([`Leaves::tag_variant`]), so no field of the cell is read.
     fn place_switch(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         data: &lus_core::term::MatchData,
         place: InPlace,
         origin: Origin,
@@ -5337,7 +5347,7 @@ impl<'a> Lowering<'a> {
         }
         let join = if tail == Tail::No {
             let scrutinee = self.value_here(data.scrutinee, origin)?;
-            let env = self.scope.env().push(scrutinee);
+            let env = self.scope.env().push(self.cx.region(), scrutinee);
             let motive =
                 eval(self.cx, &env, data.motive).map_err(|error| core_error(origin, error))?;
             Some(self.leaves_of(w.leaves, depth, &motive, origin)?)
@@ -5444,7 +5454,7 @@ impl<'a> Lowering<'a> {
     /// constructors, the one held and the niche.
     fn niche_switch(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         at: ValueId,
         niche: memory::NicheAt,
         table: &[(u32, BlockId)],
@@ -5528,7 +5538,7 @@ impl<'a> Lowering<'a> {
     /// the result when the branches meet in a block.
     fn arms(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         data: &lus_core::term::MatchData,
         origin: Origin,
         tail: Tail,
@@ -5537,7 +5547,7 @@ impl<'a> Lowering<'a> {
         let depth = self.scope.depth();
         let motive = if tail == Tail::No {
             let scrutinee = self.value_here(data.scrutinee, origin)?;
-            let env = self.scope.env().push(scrutinee);
+            let env = self.scope.env().push(self.cx.region(), scrutinee);
             Some(eval(self.cx, &env, data.motive).map_err(|error| core_error(origin, error))?)
         } else {
             None
@@ -5605,7 +5615,7 @@ impl<'a> Lowering<'a> {
     /// is a function of its own, called directly or taken as a value.
     fn fix(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         term: TermId,
         id: FixId,
         args: Option<Range<TermId>>,
@@ -5657,7 +5667,7 @@ impl<'a> Lowering<'a> {
             .store()
             .fix_data(id)
             .ok_or_else(|| internal(origin, "a local function the store does not hold"))?;
-        let env = self.scope.env().clone();
+        let env = *self.scope.env();
         let binders = self.open_binders(data.telescope, &env, origin)?;
         Ok(binders
             .into_iter()
@@ -5670,7 +5680,7 @@ impl<'a> Lowering<'a> {
     /// and a value in tail position leaves the loop.
     fn lower_loop(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         id: FixId,
         args: Range<TermId>,
         origin: Origin,
@@ -5682,7 +5692,7 @@ impl<'a> Lowering<'a> {
             .store()
             .fix_data(id)
             .ok_or_else(|| internal(origin, "a loop the store does not hold"))?;
-        let env = self.scope.env().clone();
+        let env = *self.scope.env();
         let binders = self.open_binders(data.telescope, &env, origin)?;
         let presences: Vec<Presence> = binders.iter().map(|(_, _, presence)| *presence).collect();
         let depth = self.scope.depth();
@@ -5690,7 +5700,7 @@ impl<'a> Lowering<'a> {
         let result = if tail == Tail::No {
             let terms = self.cx.store().terms(args).to_vec();
             let values = self.values_here(&terms, origin)?;
-            let result = eval(self.cx, &env.extend(values), data.result)
+            let result = eval(self.cx, &env.extend(self.cx.region(), values), data.result)
                 .map_err(|error| core_error(origin, error))?;
             Some(result)
         } else {
@@ -5751,7 +5761,7 @@ impl<'a> Lowering<'a> {
         let names = self.telescope_names(data.telescope, origin)?;
         let mut rest = values.as_slice();
         for (place, ((ty, mark, presence), tys)) in binders.iter().zip(states.iter()).enumerate() {
-            let level = self.scope.bind(ty.clone(), *mark, *presence);
+            let level = self.scope.bind(*ty, *mark, *presence);
             self.origins.insert(level.0, origin);
             if let Some(name) = names.get(place) {
                 self.binder_names.insert(level.0, *name);
@@ -5794,9 +5804,9 @@ impl<'a> Lowering<'a> {
     fn open_binders(
         &mut self,
         telescope: lus_core::ids::TelescopeId,
-        env: &Env,
+        env: &Env<'r>,
         origin: Origin,
-    ) -> Result<Vec<(Value, Mark, Presence)>, LowerError> {
+    ) -> Result<Vec<(Value<'r>, Mark, Presence)>, LowerError> {
         let binders = self
             .cx
             .store()
@@ -5804,13 +5814,16 @@ impl<'a> Lowering<'a> {
             .ok_or_else(|| internal(origin, "a telescope the store does not hold"))?
             .to_vec();
         let depth = self.scope.depth();
-        let mut env = env.clone();
+        let mut env = *env;
         let mut types = Vec::with_capacity(binders.len());
         for (place, binder) in binders.iter().enumerate() {
             let ty = eval(self.cx, &env, binder.ty).map_err(|error| core_error(origin, error))?;
             let ty = force(self.cx, ty).map_err(|error| core_error(origin, error))?;
             types.push(ty);
-            env = env.push(Value::var(Lvl(depth.0.saturating_add(count(place)))));
+            env = env.push(
+                self.cx.region(),
+                Value::var(Lvl(depth.0.saturating_add(count(place)))),
+            );
         }
         let mut out = Vec::with_capacity(binders.len());
         for (binder, ty) in binders.iter().zip(types.iter()) {
@@ -5824,14 +5837,14 @@ impl<'a> Lowering<'a> {
                 binder.written,
                 ty,
             )?;
-            out.push((ty.clone(), mark_of(class), found));
+            out.push((*ty, mark_of(class), found));
         }
         Ok(out)
     }
 
     /// The function type of a local function, in the scope where it is
     /// written: what its name has in its own body.
-    fn fix_type(&mut self, id: FixId, origin: Origin) -> Result<Value, LowerError> {
+    fn fix_type(&mut self, id: FixId, origin: Origin) -> Result<Value<'r>, LowerError> {
         let term = match self.self_types.get(&id) {
             Some(term) => *term,
             None => {
@@ -5854,7 +5867,7 @@ impl<'a> Lowering<'a> {
     /// The leaves of the variable at a level: those of its type.
     fn level_leaves(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         level: Lvl,
         depth: Lvl,
         origin: Origin,
@@ -5873,9 +5886,9 @@ impl<'a> Lowering<'a> {
     /// closed type of that class (`types.rs`).
     fn leaves_of(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         depth: Lvl,
-        ty: &Value,
+        ty: &Value<'r>,
         origin: Origin,
     ) -> Result<Vec<Ty>, LowerError> {
         let ty = self.close_erased(depth, ty, origin)?;
@@ -5887,9 +5900,9 @@ impl<'a> Lowering<'a> {
     fn close_erased(
         &mut self,
         depth: Lvl,
-        ty: &Value,
+        ty: &Value<'r>,
         origin: Origin,
-    ) -> Result<Value, LowerError> {
+    ) -> Result<Value<'r>, LowerError> {
         self.instances
             .keys_mut()
             .close_erased(self.cx, self.levels, self.scope.locals(), depth, ty)
@@ -5900,9 +5913,9 @@ impl<'a> Lowering<'a> {
     /// of a scope other than the walk's.
     fn leaves_raw(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         depth: Lvl,
-        ty: &Value,
+        ty: &Value<'r>,
         origin: Origin,
     ) -> Result<Vec<Ty>, LowerError> {
         leaves
@@ -5915,9 +5928,9 @@ impl<'a> Lowering<'a> {
     /// layout of the array (`lang.md` 5).
     fn outs_raw(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         depth: Lvl,
-        ty: &Value,
+        ty: &Value<'r>,
         origin: Origin,
     ) -> Result<Outs, LowerError> {
         let held = self.held_raw(leaves, depth, ty, origin)?;
@@ -5942,9 +5955,9 @@ impl<'a> Lowering<'a> {
     /// The same of a type of the scope, under variables up to `depth`.
     fn outs_of(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         depth: Lvl,
-        ty: &Value,
+        ty: &Value<'r>,
         origin: Origin,
     ) -> Result<Outs, LowerError> {
         let ty = self.close_erased(depth, ty, origin)?;
@@ -5956,7 +5969,7 @@ impl<'a> Lowering<'a> {
     /// writes them.
     fn take_outs(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         outs: &Outs,
         values: &[ValueId],
         origin: Origin,
@@ -5983,7 +5996,7 @@ impl<'a> Lowering<'a> {
     /// slot of this frame: the callee may write that slot (`lang.md` 5).
     fn owned_slots(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         leaves: &[ValueId],
         slots: &[(usize, Lay)],
         origin: Origin,
@@ -6007,7 +6020,7 @@ impl<'a> Lowering<'a> {
     /// the states written into their slots and left out.
     fn write_states(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         flat: &[ValueId],
         slots: &[(usize, ValueId, Lay)],
         origin: Origin,
@@ -6028,7 +6041,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// Declares `memcpy` for the function.
-    fn ready_memcpy(&mut self, w: &mut Walk<'_>, origin: Origin) -> Result<(), LowerError> {
+    fn ready_memcpy(&mut self, w: &mut Walk<'_, 'r>, origin: Origin) -> Result<(), LowerError> {
         if w.copy.is_none() {
             w.copy = Some(self.externs.memcpy(w.leaves, origin, self.current)?);
         }
@@ -6040,7 +6053,7 @@ impl<'a> Lowering<'a> {
     /// tail call the slot this function was given for the same place.
     fn out_slots(
         &mut self,
-        w: &mut Walk<'_>,
+        w: &mut Walk<'_, 'r>,
         outs: &Outs,
         tail_call: bool,
         origin: Origin,
@@ -6066,9 +6079,9 @@ impl<'a> Lowering<'a> {
     /// the address of an array held in memory (`lang.md` 5).
     fn held_raw(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         depth: Lvl,
-        ty: &Value,
+        ty: &Value<'r>,
         origin: Origin,
     ) -> Result<Vec<bool>, LowerError> {
         leaves
@@ -6080,9 +6093,9 @@ impl<'a> Lowering<'a> {
     /// `depth`, holds an array held in memory (`lang.md` 5).
     fn holds_held(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         depth: Lvl,
-        ty: &Value,
+        ty: &Value<'r>,
         origin: Origin,
     ) -> Result<bool, LowerError> {
         let ty = self.close_erased(depth, ty, origin)?;
@@ -6096,7 +6109,7 @@ impl<'a> Lowering<'a> {
         error: LeafError,
         origin: Origin,
         depth: Lvl,
-        ty: &Value,
+        ty: &Value<'r>,
     ) -> LowerError {
         match error {
             LeafError::NoLayout(why) => {
@@ -6124,7 +6137,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// The type of a term in the scope, forced.
-    fn type_here(&mut self, term: TermId, origin: Origin) -> Result<Value, LowerError> {
+    fn type_here(&mut self, term: TermId, origin: Origin) -> Result<Value<'r>, LowerError> {
         let mut locals = self.scope.locals().clone();
         let ty = type_of_at(self.cx, self.levels, &mut locals, term, 0)
             .map_err(|error| core_error(origin, error))?;
@@ -6132,18 +6145,18 @@ impl<'a> Lowering<'a> {
     }
 
     /// The value of a term in the scope.
-    fn value_here(&self, term: TermId, origin: Origin) -> Result<Value, LowerError> {
+    fn value_here(&self, term: TermId, origin: Origin) -> Result<Value<'r>, LowerError> {
         eval(self.cx, self.scope.env(), term).map_err(|error| core_error(origin, error))
     }
 
-    fn values_here(&self, terms: &[TermId], origin: Origin) -> Result<Vec<Value>, LowerError> {
+    fn values_here(&self, terms: &[TermId], origin: Origin) -> Result<Vec<Value<'r>>, LowerError> {
         terms
             .iter()
             .map(|term| self.value_here(*term, origin))
             .collect()
     }
 
-    fn eval_closed(&self, term: TermId, origin: Origin) -> Result<Value, LowerError> {
+    fn eval_closed(&self, term: TermId, origin: Origin) -> Result<Value<'r>, LowerError> {
         let value =
             eval(self.cx, &Env::empty(), term).map_err(|error| core_error(origin, error))?;
         force(self.cx, value).map_err(|error| core_error(origin, error))
@@ -6154,7 +6167,7 @@ impl<'a> Lowering<'a> {
         &self,
         global: GlobalId,
         origin: Origin,
-    ) -> Result<(Option<Closure>, Value), LowerError> {
+    ) -> Result<(Option<Closure<'r>>, Value<'r>), LowerError> {
         let ty = self
             .cx
             .signature()
@@ -6163,7 +6176,7 @@ impl<'a> Lowering<'a> {
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
         let value = self.eval_closed(ty, origin)?;
         match &value {
-            Value::Pi(pi, _) => Ok((Some(pi.clone()), value)),
+            Value::Pi(pi, _) => Ok((Some(*pi), value)),
             _ => Ok((None, value)),
         }
     }
@@ -6207,7 +6220,7 @@ impl<'a> Lowering<'a> {
 /// (`lang.md` 5). A mention of a re-export is a mention of what it names, so
 /// it gets no function of its own and no call. A chain longer than the walk
 /// goes is left where it stops, which only a malformed signature can make.
-fn alias_target(cx: &Cx, global: GlobalId) -> GlobalId {
+fn alias_target<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
     let mut at = global;
     for _ in 0..MAX_DEPTH {
         let Some(decl) = cx.signature().global(at) else {
@@ -6226,7 +6239,7 @@ fn alias_target(cx: &Cx, global: GlobalId) -> GlobalId {
 
 /// The definition one step along the aliases of `global`: the global its
 /// value names, or `global` itself when its value is anything else.
-fn alias_target_once(cx: &Cx, global: GlobalId) -> GlobalId {
+fn alias_target_once<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
     let Some(decl) = cx.signature().global(global) else {
         return global;
     };
@@ -6250,7 +6263,7 @@ fn alias_target_once(cx: &Cx, global: GlobalId) -> GlobalId {
 /// # Cost
 ///
 /// One read of each field of the two tuples.
-fn gives_back(cx: &Cx, bound: TermId, body: TermId) -> bool {
+fn gives_back<'r>(cx: &Cx<'r>, bound: TermId, body: TermId) -> bool {
     let store = cx.store();
     let (asked, fields) = match store.term(body) {
         Some(Term::Var(Ix(0))) => return true,
@@ -6290,7 +6303,7 @@ fn gives_back(cx: &Cx, bound: TermId, body: TermId) -> bool {
 /// The number of the field of the innermost binding a term gives: that
 /// field, or a cast of it (`cast` of the prelude, whose fifth argument is
 /// the value).
-fn field_of_bound(cx: &Cx, cast: Option<GlobalId>, term: TermId) -> Option<usize> {
+fn field_of_bound<'r>(cx: &Cx<'r>, cast: Option<GlobalId>, term: TermId) -> Option<usize> {
     let store = cx.store();
     match store.term(term)? {
         Term::Proj(base, number, _) if store.term(base) == Some(Term::Var(Ix(0))) => {
@@ -6457,8 +6470,8 @@ fn kin_of(calls: &BTreeSet<(Instance, Instance)>) -> Kin {
 
 /// Binds the slot the caller owns of each held array of each binder, from
 /// the leaves each binder was bound to.
-fn take_owned(
-    w: &mut Walk<'_>,
+fn take_owned<'r>(
+    w: &mut Walk<'_, 'r>,
     owned: &[Outs],
     bound: &[Option<Vec<ValueId>>],
     origin: Origin,

@@ -26,22 +26,22 @@ use crate::function::{elab_binder, elab_binder_naming};
 use crate::roles::{self, Callee, Entry};
 
 /// `(fields)`: a telescope.
-pub fn infer_tuple_type(
-    ctx: &mut Ctx,
+pub fn infer_tuple_type<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     binders: Range<AstBinder>,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     infer_tuple_type_of_class(ctx, expr, binders, None)
 }
 
 /// The same, with the class written in front of it: `0 (a: T, ...)` is
 /// erased whatever its fields are (`lang.md` 2.13).
-pub fn infer_tuple_type_of_class(
-    ctx: &mut Ctx,
+pub fn infer_tuple_type_of_class<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     binders: Range<AstBinder>,
     class: Option<Class>,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     let origin = ctx.origin_of_expr(expr);
     let written = ctx.binders(binders);
     let outer = ctx.locals_len();
@@ -87,11 +87,11 @@ pub fn infer_tuple_type_of_class(
 
 /// The fields of a tuple type, left to right. Every field's level is at most
 /// the level of the whole (`lang.md` 1.4).
-fn fields(
-    ctx: &mut Ctx,
+fn fields<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     written: &[AstBinder],
     level: LevelId,
-) -> Elab<(Vec<Binder>, Vec<Entry>, Vec<usize>)> {
+) -> Elab<'r, (Vec<Binder>, Vec<Entry<'r>>, Vec<usize>)> {
     let mut binders: Vec<Binder> = Vec::with_capacity(written.len());
     let mut entries = Vec::with_capacity(written.len());
     let mut hidden = Vec::new();
@@ -125,7 +125,7 @@ fn fields(
         ctx.push_bound(
             Some(field.name.sym),
             made.binder.name,
-            made.value.clone(),
+            made.value,
             Some(mark),
         );
         binders.push(made.binder);
@@ -136,12 +136,12 @@ fn fields(
 
 /// `(a, b)` against a tuple type: the fields are matched to the telescope as
 /// the arguments of a call are.
-pub fn check_tuple(
-    ctx: &mut Ctx,
+pub fn check_tuple<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     elems: Range<Arg>,
-    expected: &Value,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     let origin = ctx.origin_of_expr(expr);
     let forced = ctx.force(expected)?;
     let mut written = ctx.args(elems);
@@ -234,12 +234,12 @@ pub fn check_tuple(
 /// One field of a tuple that makes its own type: its name, the term and the
 /// type of its value, the level of the local when the value is a bare one,
 /// and whether that local is held erased.
-struct Synthesized {
+struct Synthesized<'r> {
     name: Ident,
     term: TermId,
     /// The value as a later type would name it.
     shown: TermId,
-    ty: Value,
+    ty: Value<'r>,
     bare: Option<lus_core::ids::Lvl>,
     erased: bool,
 }
@@ -258,12 +258,12 @@ struct Synthesized {
 /// value that is no bare local, and, for each pair of a field and a later
 /// one, a print of each part of the later type when the earlier value is no
 /// bare local.
-pub fn synthesize(
-    ctx: &mut Ctx,
+pub fn synthesize<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     written: &[Arg],
     origin: lus_core::ids::Origin,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     let loc = ctx.expr_loc(expr);
     let fields = synthesized_fields(ctx, expr, written)?;
     synthesized_type(ctx, loc, &fields, origin)
@@ -271,7 +271,11 @@ pub fn synthesize(
 
 /// Each field of a tuple with no type to take, elaborated, with what a
 /// later type would name of it.
-fn synthesized_fields(ctx: &mut Ctx, expr: ExprId, written: &[Arg]) -> Elab<Vec<Synthesized>> {
+fn synthesized_fields<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    written: &[Arg],
+) -> Elab<'r, Vec<Synthesized<'r>>> {
     let loc = ctx.expr_loc(expr);
     let mut fields: Vec<Synthesized> = Vec::with_capacity(written.len());
     for arg in written {
@@ -348,12 +352,12 @@ fn synthesized_fields(ctx: &mut Ctx, expr: ExprId, written: &[Arg]) -> Elab<Vec<
 }
 
 /// The tuple type the fields make, and the tuple of their values.
-fn synthesized_type(
-    ctx: &mut Ctx,
+fn synthesized_type<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     loc: lus_diag::span::Loc,
-    fields: &[Synthesized],
+    fields: &[Synthesized<'r>],
     origin: lus_core::ids::Origin,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     let depth = ctx.depth().0;
     let mut binders: Vec<Binder> = Vec::with_capacity(fields.len());
     let mut entries = Vec::with_capacity(fields.len());
@@ -412,7 +416,7 @@ fn synthesized_type(
         entries.push(Entry {
             class,
             default_at: None,
-            ty: field.ty.clone(),
+            ty: field.ty,
         });
     }
     let callee = Callee::of_class(
@@ -438,7 +442,10 @@ fn synthesized_type(
 /// The mark of a field a tuple makes its own type with: `0` where the field
 /// is erased and its type is not of class `0` already, where the mark says
 /// nothing (`lang.md` 1.2, 2.13).
-fn field_mark(ctx: &mut Ctx, field: &Synthesized) -> Elab<lus_core::term::Written> {
+fn field_mark<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    field: &Synthesized<'r>,
+) -> Elab<'r, lus_core::term::Written> {
     Ok(
         match field.erased && roles::class_here(ctx, &field.ty)? != Class4::Zero {
             true => lus_core::term::Written::Ghost,
@@ -451,15 +458,15 @@ fn field_mark(ctx: &mut Ctx, field: &Synthesized) -> Elab<lus_core::term::Writte
 /// type names an earlier field where it names the value that field holds,
 /// so that the type checks where it is written in front of the tuple
 /// (`lang.md` 2.13).
-fn annotation(
-    ctx: &mut Ctx,
-    fields: &[Synthesized],
+fn annotation<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    fields: &[Synthesized<'r>],
     at: Option<lus_core::ids::Lvl>,
-) -> Elab<String> {
+) -> Elab<'r, String> {
     let outer = ctx.locals_len();
-    let base = ctx.env().clone();
+    let base = *ctx.env();
     let mut binders: Vec<Binder> = Vec::with_capacity(fields.len());
-    let made = (|| -> Elab<()> {
+    let made = (|| -> Elab<'r, ()> {
         for (place, field) in fields.iter().enumerate() {
             let mut ty = ctx.quote(&field.ty)?;
             for (at, other) in fields.iter().enumerate().take(place) {
@@ -470,7 +477,7 @@ fn annotation(
             let name = ctx.name(field.name.sym);
             let mark = field_mark(ctx, field)?;
             binders.push(Binder::new(name, ty, mark, false));
-            ctx.push_bound(Some(field.name.sym), name, field.ty.clone(), None);
+            ctx.push_bound(Some(field.name.sym), name, field.ty, None);
         }
         Ok(())
     })();
@@ -501,7 +508,7 @@ fn annotation(
 
 /// Whether the local at `level` is a state of a `loop` around: one of the
 /// variables its name starts a turn from.
-fn is_loop_state(ctx: &Ctx, level: lus_core::ids::Lvl) -> bool {
+fn is_loop_state<'r>(ctx: &Ctx<'_, 'r>, level: lus_core::ids::Lvl) -> bool {
     ctx.locals().iter().any(|local| match &local.kind {
         crate::ctx::LocalKind::SelfLoop(data) => data
             .entry
@@ -513,7 +520,7 @@ fn is_loop_state(ctx: &Ctx, level: lus_core::ids::Lvl) -> bool {
 
 /// Whether the type `ty` holds, as one of its parts, what the term `value`
 /// is: the two are compared as an error writes them.
-fn mentions_value(ctx: &mut Ctx, ty: TermId, value: TermId) -> bool {
+fn mentions_value<'r>(ctx: &mut Ctx<'_, 'r>, ty: TermId, value: TermId) -> bool {
     let names = ctx.names();
     let wanted = ctx.print(value, &names);
     let mut todo = vec![ty];
@@ -544,13 +551,13 @@ fn mentions_value(ctx: &mut Ctx, ty: TermId, value: TermId) -> bool {
 /// field that holds it, first, and writes out the type the tuple then
 /// makes, which names that field: the type checks where it is written in
 /// front of the loop (`lang.md` 2.13).
-fn names_the_loop(
-    ctx: &mut Ctx,
+fn names_the_loop<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     written: &[Arg],
     inside: lus_core::ids::Lvl,
-    ty: &Value,
-) -> ElabError {
+    ty: &Value<'r>,
+) -> ElabError<'r> {
     let reason = "the loop's type is the type of an exit that names nothing bound inside the loop, and each exit's type names a value bound there".to_string();
     let fields = ctx
         .attempt(|ctx| synthesized_fields(ctx, expr, written))
@@ -610,7 +617,7 @@ fn names_the_loop(
                 },
                 term: var,
                 shown: var,
-                ty: local.ty.clone(),
+                ty: local.ty,
                 bare: Some(at),
                 erased: !local.in_program && !local.tracked,
             });
@@ -656,13 +663,13 @@ fn names_the_loop(
 
 /// LUS2002 for a tuple whose type is not one the fields give: the tuple type
 /// they would make, each field at the type of its value, to write in front.
-fn written_out(
-    ctx: &mut Ctx,
+fn written_out<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     loc: lus_diag::span::Loc,
-    fields: &[Synthesized],
+    fields: &[Synthesized<'r>],
     field: Ident,
     shared: Option<(Ident, Ident)>,
-) -> ElabError {
+) -> ElabError<'r> {
     let annotation = match annotation(ctx, fields, None) {
         Ok(written) => written,
         Err(error) => return error,
@@ -690,7 +697,7 @@ fn written_out(
 
 /// The name of a tuple value written `(name)`: one entry, bare, that is a
 /// name.
-pub fn one_bare_name(ctx: &Ctx, written: &[Arg]) -> Option<Ident> {
+pub fn one_bare_name<'r>(ctx: &Ctx<'_, 'r>, written: &[Arg]) -> Option<Ident> {
     let [only] = written else {
         return None;
     };
@@ -705,7 +712,7 @@ pub fn one_bare_name(ctx: &Ctx, written: &[Arg]) -> Option<Ident> {
 
 /// LUS0001: `(name)` where no tuple with a field of that name is expected.
 /// Parentheses never group (`lang.md` 2.1).
-pub fn grouping(ctx: &Ctx, expr: ExprId, name: Ident) -> ElabError {
+pub fn grouping<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, name: Ident) -> ElabError<'r> {
     let text = ctx.text(name.sym);
     ElabError::of(
         Diagnostic::new(
@@ -723,12 +730,12 @@ pub fn grouping(ctx: &Ctx, expr: ExprId, name: Ident) -> ElabError {
 /// a tuple type whatever the place wants, so where a value is asked for it is
 /// LUS2023: the fields of a tuple value are written `name = value`
 /// (`lang.md` 2.13).
-pub fn check_tuple_type(
-    ctx: &mut Ctx,
+pub fn check_tuple_type<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     binders: Range<AstBinder>,
-    expected: &Value,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     if !matches!(ctx.force(expected)?, Value::Sort(..) | Value::Flex(..)) {
         let loc = ctx.expr_loc(expr);
         let why = "a tuple value writes a field as `name = value`";

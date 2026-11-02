@@ -14,18 +14,18 @@ use crate::value::Value;
 use super::erased::used_once_under;
 
 /// One step of a reading.
-pub(crate) enum Step {
+pub(crate) enum Step<'r> {
     /// A `Pi`: its binders as they are written, their types opened under
     /// fresh variables, the term of its result, and its class.
     Function {
         binders: Vec<Binder>,
-        open: Vec<OpenBinder>,
+        open: Vec<OpenBinder<'r>>,
         result: TermId,
         class: PiClass,
     },
     /// What the last `Pi` gives, or the whole type when it is no function
     /// type, forced.
-    Done(Value),
+    Done(Value<'r>),
 }
 
 /// A reading of a function type. Its binders are opened past `base`
@@ -39,25 +39,29 @@ pub(crate) enum Step {
 /// opened a `Pi`, and is the depth every evaluation of the reading counts from.
 /// `rest` is the result of the last `Pi` opened, as a closure that has not been
 /// forced since.
-pub(crate) struct Reading<'a> {
+pub(crate) struct Reading<'a, 'r> {
     base: Lvl,
-    outer: &'a dyn Fn(Lvl) -> Option<Value>,
+    outer: &'a dyn Fn(Lvl) -> Option<Value<'r>>,
     /// The types of the binders entered so far.
-    types: Vec<Value>,
+    types: Vec<Value<'r>>,
     /// What is left to read: the result of the last `Pi` opened.
-    rest: Value,
+    rest: Value<'r>,
     /// How many `Pi`s were opened.
     steps: u32,
 }
 
-impl<'a> Reading<'a> {
+impl<'a, 'r> Reading<'a, 'r> {
     /// A reading of the type `ty`, which stands under `base` variables.
     ///
     /// # Cost
     ///
     /// Constant: it stores its arguments and allocates nothing.
     ///
-    pub(crate) fn new(base: Lvl, outer: &'a dyn Fn(Lvl) -> Option<Value>, ty: Value) -> Self {
+    pub(crate) fn new(
+        base: Lvl,
+        outer: &'a dyn Fn(Lvl) -> Option<Value<'r>>,
+        ty: Value<'r>,
+    ) -> Self {
         Reading {
             base,
             outer,
@@ -70,7 +74,7 @@ impl<'a> Reading<'a> {
     /// A reading of the closed type `ty`, whose binders are opened past
     /// `base` variables that have no type.
     ///
-    pub(crate) fn closed(base: Lvl, ty: Value) -> Self {
+    pub(crate) fn closed(base: Lvl, ty: Value<'r>) -> Self {
         Reading::new(base, &no_local, ty)
     }
 
@@ -104,15 +108,15 @@ impl<'a> Reading<'a> {
     /// `crate::check::erased::unmarked`,
     /// `crate::check::erased::result_runs`,
     /// `crate::check::erased::declared_size`.
-    pub(crate) fn next(&mut self, cx: &Cx) -> Result<Step, CoreError> {
+    pub(crate) fn next(&mut self, cx: &Cx<'r>) -> Result<Step<'r>, CoreError> {
         if self.steps >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
         let depth = self.steps;
         self.steps = self.steps.saturating_add(1);
-        let forced = force_at(cx, self.rest.clone(), depth)?;
+        let forced = force_at(cx, self.rest, depth)?;
         let Value::Pi(closure, class) = forced else {
-            self.rest = forced.clone();
+            self.rest = forced;
             return Ok(Step::Done(forced));
         };
         let binders = cx
@@ -145,16 +149,16 @@ impl<'a> Reading<'a> {
     ///
     /// [`crate::check::action::acts_by_type`],
     /// `crate::check::ends::first_call_counts`.
-    pub(crate) fn result(&mut self, cx: &Cx) -> Result<Value, CoreError> {
-        self.rest = force_at(cx, self.rest.clone(), self.steps)?;
-        Ok(self.rest.clone())
+    pub(crate) fn result(&mut self, cx: &Cx<'r>) -> Result<Value<'r>, CoreError> {
+        self.rest = force_at(cx, self.rest, self.steps)?;
+        Ok(self.rest)
     }
 
     /// Enters one binder of the last `Pi` opened, of that type. The binders
     /// of a `Pi` are entered in order, and all of them before the next one
     /// is opened.
     ///
-    pub(crate) fn enter(&mut self, ty: Value) {
+    pub(crate) fn enter(&mut self, ty: Value<'r>) {
         self.types.push(ty);
     }
 
@@ -182,9 +186,9 @@ impl<'a> Reading<'a> {
     /// `crate::check::erased::unmarked`.
     pub(crate) fn used_once(
         &self,
-        cx: &Cx,
+        cx: &Cx<'r>,
         written: Written,
-        ty: &Value,
+        ty: &Value<'r>,
     ) -> Result<Option<Mark>, CoreError> {
         let lookup = |level: Lvl| self.type_at(level);
         used_once_under(
@@ -209,14 +213,14 @@ impl<'a> Reading<'a> {
     /// `crate::check::erased::by_type_written`,
     /// `crate::check::erased::result_runs`,
     /// `crate::check::erased::declared_size`.
-    pub(crate) fn class_of(&self, cx: &Cx, ty: &Value) -> Result<Class4, CoreError> {
+    pub(crate) fn class_of(&self, cx: &Cx<'r>, ty: &Value<'r>) -> Result<Class4, CoreError> {
         let lookup = |level: Lvl| self.type_at(level);
         class_of(cx, class::Locals::Lookup(self.level(), &lookup), ty)
     }
 
     /// The type of the variable at a level: a binder entered, or one of the
     /// variables the type stands under.
-    fn type_at(&self, level: Lvl) -> Option<Value> {
+    fn type_at(&self, level: Lvl) -> Option<Value<'r>> {
         match level.0.checked_sub(self.base.0) {
             Some(inner) => self.types.get(inner as usize).cloned(),
             None => (self.outer)(level),
@@ -225,6 +229,6 @@ impl<'a> Reading<'a> {
 }
 
 /// The type of no variable: a closed type stands under none.
-fn no_local(_: Lvl) -> Option<Value> {
+fn no_local<'r>(_: Lvl) -> Option<Value<'r>> {
     None
 }

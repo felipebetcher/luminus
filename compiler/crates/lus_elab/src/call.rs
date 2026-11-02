@@ -32,7 +32,7 @@ use crate::roles::Callee;
 
 /// What runs between binder allocation and argument checking: it is where the expected
 /// type of a call meets the result type, before the arguments are checked.
-pub type Between<'a> = &'a mut dyn FnMut(&mut Ctx, &[Value]) -> Elab<()>;
+pub type Between<'a, 'r> = &'a mut dyn FnMut(&mut Ctx<'_, 'r>, &[Value<'r>]) -> Elab<'r, ()>;
 
 /// A list of binders and the environment their types are read in: what a
 /// call, a lambda, a tuple value or a constructor matches its arguments to.
@@ -43,9 +43,9 @@ pub type Between<'a> = &'a mut dyn FnMut(&mut Ctx, &[Value]) -> Elab<()>;
 /// before them. `results` is empty for a tuple, and for a function holds the one
 /// result term, under every binder.
 #[derive(Clone)]
-pub struct Binders {
+pub struct Binders<'r> {
     /// What the types of the binders stand on.
-    pub env: Env,
+    pub env: Env<'r>,
     /// The binders.
     pub telescope: TelescopeId,
     /// What the binders give, under every binder: the result type of a
@@ -54,7 +54,7 @@ pub struct Binders {
     pub results: Vec<TermId>,
 }
 
-impl Binders {
+impl<'r> Binders<'r> {
     /// The environment under the first binders, given these values. An
     /// unknown that was solved to a variable is that variable.
     ///
@@ -70,21 +70,21 @@ impl Binders {
     /// `crate::call::match_with`, `crate::call::binder_type`,
     /// `crate::call::apply_binders`, `crate::cases::scrutinee_types`,
     /// `crate::tuple::check_tuple`.
-    pub fn under(&self, ctx: &Ctx, values: &[Value]) -> Elab<Env> {
+    pub fn under(&self, ctx: &Ctx<'_, 'r>, values: &[Value<'r>]) -> Elab<'r, Env<'r>> {
         let mut forced = Vec::with_capacity(values.len());
         for value in values {
             let seen = match value {
                 Value::Flex(..) => ctx.force(value)?,
-                other => other.clone(),
+                other => *other,
             };
             forced.push(match seen {
                 Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
                     Value::Rigid(Head::Var(level), spine)
                 }
-                _ => value.clone(),
+                _ => *value,
             });
         }
-        Ok(self.env.extend(forced))
+        Ok(self.env.extend(ctx.cx().region(), forced))
     }
 
     /// The binders of a function type or of a tuple type.
@@ -97,9 +97,9 @@ impl Binders {
     ///
     /// [`Binders::of_function`], `crate::cases::match_types`,
     /// `crate::tokens::found_result`, `crate::tuple::check_tuple`.
-    pub fn of(closure: &Closure) -> Binders {
+    pub fn of(closure: &Closure<'r>) -> Binders<'r> {
         Binders {
-            env: closure.env.clone(),
+            env: closure.env,
             telescope: closure.telescope,
             results: Vec::new(),
         }
@@ -115,7 +115,7 @@ impl Binders {
     ///
     /// `crate::cases::scrutinee_types`, `crate::cases::match_types`,
     /// [`call`], [`apply_named`].
-    pub fn of_function(closure: &Closure) -> Binders {
+    pub fn of_function(closure: &Closure<'r>) -> Binders<'r> {
         Binders {
             results: vec![closure.body],
             ..Binders::of(closure)
@@ -130,11 +130,11 @@ impl Binders {
 ///
 /// `terms`, `values` and `given` have one entry for each binder of the telescope,
 /// in declaration order; `given` is `None` where the call left the binder out.
-pub struct Matched {
+pub struct Matched<'r> {
     /// The argument terms, the implicit ones too.
     pub terms: Vec<TermId>,
     /// The argument values, in the same order.
-    pub values: Vec<Value>,
+    pub values: Vec<Value<'r>>,
     /// The expression each binder was given, when the call wrote one.
     pub given: Vec<Option<ExprId>>,
 }
@@ -153,12 +153,12 @@ pub struct Matched {
 /// # Called by
 ///
 /// [`crate::expr::infer`].
-pub fn infer_call(
-    ctx: &mut Ctx,
+pub fn infer_call<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     callee: ExprId,
     args: Range<Arg>,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     call(ctx, expr, callee, args, None)
 }
 
@@ -173,24 +173,24 @@ pub fn infer_call(
 /// # Called by
 ///
 /// `crate::expr::check_form`.
-pub fn check_call(
-    ctx: &mut Ctx,
+pub fn check_call<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     callee: ExprId,
     args: Range<Arg>,
-    expected: &Value,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     let (term, _) = call(ctx, expr, callee, args, Some(expected))?;
     Ok(term)
 }
 
-fn call(
-    ctx: &mut Ctx,
+fn call<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     callee: ExprId,
     args: Range<Arg>,
-    expected: Option<&Value>,
-) -> Elab<(TermId, Value)> {
+    expected: Option<&Value<'r>>,
+) -> Elab<'r, (TermId, Value<'r>)> {
     // 1. `.Name(args)`: a constructor of the type the place asks for, and
     // nothing else (`lang.md` 2.3).
     if let Expr::Ctor(name) = ctx.expr(callee) {
@@ -199,14 +199,14 @@ fn call(
         };
         // A some-type is the one tuple type a constructor goes through.
         if let Some(term) = crate::some::constructor(ctx, expr, name, args, expected, true)? {
-            return Ok((term, expected.clone()));
+            return Ok((term, *expected));
         }
         let Some(ctor) = constructor_of(ctx, expected, name.sym)? else {
             return Err(crate::names::no_constructor(ctx, name, expected));
         };
         bare_constructor(ctx, ctor, name, args)?;
         let term = inductive::check_constructor(ctx, expr, ctor, args, expected)?;
-        return Ok((term, expected.clone()));
+        return Ok((term, *expected));
     }
     // 1a. `Type.name(args)`: that constructor of that type (`lang.md` 2.3).
     if let Some(made) = crate::names::type_constructor(ctx, expr, callee, args, expected)? {
@@ -309,9 +309,8 @@ fn call(
     let matched = match expected {
         // 3. The result type under the arguments, against the expected type.
         Some(expected) => {
-            let expected = expected.clone();
-            let closure = closure.clone();
-            let mut between = |ctx: &mut Ctx, values: &[Value]| {
+            let expected = *expected;
+            let mut between = |ctx: &mut Ctx<'_, 'r>, values: &[Value<'r>]| {
                 let result = ctx.close(&closure, values)?;
                 // 3.4 puts no condition on the form of the value, and the
                 // whole call is what a cast wraps, so a result type that does
@@ -344,7 +343,7 @@ fn call(
                 let found = ctx.close(&closure, &matched.values)?;
                 term = owed_cast(ctx, differs.get(), term, &found, expected, origin)?;
             }
-            expected.clone()
+            *expected
         }
         None => ctx.close(&closure, &matched.values)?,
     };
@@ -357,13 +356,13 @@ fn call(
 /// function is called with a closed key, by the pass over the core, which
 /// follows the key through the definitions that pass it on. A call that
 /// stands erased runs nothing and is not judged.
-fn orders_admitted(
-    ctx: &mut Ctx,
+fn orders_admitted<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     fun: TermId,
-    binders: &Binders,
-    matched: &Matched,
-) -> Elab<()> {
+    binders: &Binders<'r>,
+    matched: &Matched<'r>,
+) -> Elab<'r, ()> {
     if ctx.stands_erased() {
         return Ok(());
     }
@@ -447,7 +446,7 @@ fn orders_admitted(
 /// under the value of a definition, which says LUS4021 itself, so a call no
 /// statement binds is the compiler's own fault. In an erased position such
 /// a call is LUS4021.
-fn in_code(ctx: &mut Ctx, expr: ExprId, term: TermId) -> Elab<()> {
+fn in_code<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, term: TermId) -> Elab<'r, ()> {
     let erased = ctx.position() == Position::Erased;
     if !erased && ctx.stands_in_code(expr) {
         return Ok(());
@@ -478,7 +477,7 @@ fn in_code(ctx: &mut Ctx, expr: ExprId, term: TermId) -> Elab<()> {
 /// # Called by
 ///
 /// [`in_code`], `crate::block::bound_part_use`.
-pub(crate) fn action_not_in_code(ctx: &mut Ctx, expr: ExprId) -> ElabError {
+pub(crate) fn action_not_in_code<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> ElabError<'r> {
     let loc = ctx.expr_loc(expr);
     let call = source_of(ctx, expr).unwrap_or_default();
     let call = call.split_whitespace().collect::<Vec<&str>>().join(" ");
@@ -508,7 +507,7 @@ pub(crate) fn action_not_in_code(ctx: &mut Ctx, expr: ExprId) -> ElabError {
 /// # Called by
 ///
 /// `crate::hoist::once`.
-pub(crate) fn action_at_top_level(ctx: &mut Ctx, expr: ExprId) -> ElabError {
+pub(crate) fn action_at_top_level<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> ElabError<'r> {
     let loc = ctx.expr_loc(expr);
     let call = source_of(ctx, expr).unwrap_or_default();
     let call = call.split_whitespace().collect::<Vec<&str>>().join(" ");
@@ -537,12 +536,12 @@ pub(crate) fn action_at_top_level(ctx: &mut Ctx, expr: ExprId) -> ElabError {
 /// # Called by
 ///
 /// `crate::some::constructor`, [`call`].
-pub(crate) fn bare_constructor(
-    ctx: &mut Ctx,
+pub(crate) fn bare_constructor<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     ctor: lus_core::ids::CtorId,
     name: lus_syntax::ast::Ident,
     args: Range<Arg>,
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     if !ctx.args(args).is_empty() {
         return Ok(());
     }
@@ -568,7 +567,7 @@ pub(crate) fn bare_constructor(
 
 /// The name of what is called, for the messages: a name, the last field of
 /// a path, or `self`.
-fn callee_name(ctx: &Ctx, callee: ExprId) -> Option<String> {
+fn callee_name<'r>(ctx: &Ctx<'_, 'r>, callee: ExprId) -> Option<String> {
     match ctx.expr(callee) {
         Expr::Name(name) => Some(ctx.text(name.sym).to_string()),
         Expr::Path { field, .. } => Some(ctx.text(field.sym).to_string()),
@@ -581,7 +580,7 @@ fn callee_name(ctx: &Ctx, callee: ExprId) -> Option<String> {
 /// a label, or a name of the definition's cycle of forward declarations
 /// (`lang.md` 2.2 and 2.3). Such a call asks the checker for a default it
 /// leaves out.
-fn from_inside(ctx: &Ctx, callee: ExprId, fun: TermId) -> bool {
+fn from_inside<'r>(ctx: &Ctx<'_, 'r>, callee: ExprId, fun: TermId) -> bool {
     let local = match ctx.expr(callee) {
         Expr::SelfFn => return true,
         Expr::Name(name) => ctx.lookup_local(name.sym),
@@ -623,7 +622,7 @@ fn from_inside(ctx: &Ctx, callee: ExprId, fun: TermId) -> bool {
 /// again, and the unknown that stood for the value is solved with the cast, or
 /// with the value as it was written. One whose two types are still not known
 /// waits for a call outside this one.
-fn drain_casts(ctx: &mut Ctx, from: usize) -> Elab<()> {
+fn drain_casts<'r>(ctx: &mut Ctx<'_, 'r>, from: usize) -> Elab<'r, ()> {
     let mut again = Vec::new();
     let mut owed = None;
     for waiting in ctx.take_deferred_casts(from) {
@@ -646,7 +645,7 @@ fn drain_casts(ctx: &mut Ctx, from: usize) -> Elab<()> {
 
 /// True when the callee is the name of the enclosing `loop`, which is the one
 /// place that name may stand (`lang.md` 2.14).
-fn calls_a_loop(ctx: &Ctx, callee: ExprId) -> bool {
+fn calls_a_loop<'r>(ctx: &Ctx<'_, 'r>, callee: ExprId) -> bool {
     let found = match ctx.expr(callee) {
         Expr::Name(name) => ctx.lookup_local(name.sym),
         Expr::SelfFn => ctx.lookup_self(),
@@ -718,14 +717,14 @@ pub enum OneEntry {
 /// # Called by
 ///
 /// `crate::inductive::apply_constructor`.
-pub fn match_constructor(
-    ctx: &mut Ctx,
+pub fn match_constructor<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     type_con: lus_core::ids::TypeConId,
-    binders: &Binders,
+    binders: &Binders<'r>,
     args: &[Arg],
     origin: Origin,
-    between: Option<Between<'_>>,
-) -> Elab<Matched> {
+    between: Option<Between<'_, 'r>>,
+) -> Elab<'r, Matched<'r>> {
     let call = Call {
         callee: Some(Callee::of_class(crate::roles::former_class(ctx, type_con)?)),
         constructor: true,
@@ -755,14 +754,14 @@ pub fn match_constructor(
 ///
 /// `crate::tuple::check_tuple`, `crate::tokens::found_result`,
 /// `crate::tokens::build`.
-pub fn match_tuple(
-    ctx: &mut Ctx,
+pub fn match_tuple<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     class: Option<lus_core::ids::Class>,
-    binders: &Binders,
+    binders: &Binders<'r>,
     args: &[Arg],
     origin: Origin,
     bare: bool,
-) -> Elab<Matched> {
+) -> Elab<'r, Matched<'r>> {
     let call = Call {
         callee: class.map(|class| Callee::of_class(class.into())),
         one_entry: match (args.len() == 1, bare) {
@@ -809,15 +808,15 @@ pub fn match_tuple(
 ///
 /// [`match_leaving_out`], [`match_constructor`], [`match_tuple`],
 /// `crate::loops::state_arguments`, [`call`].
-pub fn match_entries(
-    ctx: &mut Ctx,
-    binders: &Binders,
+pub fn match_entries<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
     args: &[Arg],
     origin: Origin,
     what: &str,
     call: &Call,
-    between: Option<Between<'_>>,
-) -> Elab<Matched> {
+    between: Option<Between<'_, 'r>>,
+) -> Elab<'r, Matched<'r>> {
     match_with(ctx, binders, args, origin, what, call, between, false)
 }
 
@@ -834,28 +833,28 @@ pub fn match_entries(
 /// # Called by
 ///
 /// `crate::some::former`.
-pub fn match_leaving_out(
-    ctx: &mut Ctx,
-    binders: &Binders,
+pub fn match_leaving_out<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
     args: &[Arg],
     origin: Origin,
     call: &Call,
-) -> Elab<Matched> {
+) -> Elab<'r, Matched<'r>> {
     match_with(ctx, binders, args, origin, "this call", call, None, true)
 }
 
 /// [`match_entries`], and [`match_leaving_out`] when `leaving_out` is set.
 #[allow(clippy::too_many_arguments)]
-fn match_with(
-    ctx: &mut Ctx,
-    binders: &Binders,
+fn match_with<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
     args: &[Arg],
     origin: Origin,
     what: &str,
     call: &Call,
-    between: Option<Between<'_>>,
+    between: Option<Between<'_, 'r>>,
     leaving_out: bool,
-) -> Elab<Matched> {
+) -> Elab<'r, Matched<'r>> {
     let list = ctx
         .cx()
         .store()
@@ -922,7 +921,7 @@ fn match_with(
             ctx.note_left_out(*meta, slot);
         }
         terms.push(Some(term));
-        metas.push(value.clone());
+        metas.push(value);
         // An array written out where the program runs is named in the types
         // after it as the list of the contents of its cells (`lang.md` 2.10).
         let named = crate::content::as_named(ctx, &ty, value)?;
@@ -1101,7 +1100,7 @@ fn match_with(
             && spine.is_empty()
             && matches!(&**form, lus_core::value::FormValue::Sized(..))
         {
-            *value = carried.clone();
+            *value = *carried;
         }
     }
     // The default of an implicit binder is what the call gets where nothing
@@ -1163,7 +1162,7 @@ fn match_with(
                 }
                 let made = Applied {
                     term: terms.get(at).copied().flatten().ok_or(CoreError::BadId)?,
-                    result: ty.clone(),
+                    result: ty,
                     binders: list.clone(),
                     values: metas.clone(),
                     types,
@@ -1274,14 +1273,14 @@ fn kind_of(list: &[Binder], call: &Call) -> Callee {
 /// Builds each binder the call leaves out whose type is `Unit` at this
 /// call: the checker gives it `.Unit`, the one value of `Unit`, an implicit
 /// binder and one that a mark holds `tracked` alike (`lang.md` 2.3).
-fn build_units(
-    ctx: &mut Ctx,
-    binders: &Binders,
+fn build_units<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
     list: &[Binder],
-    metas: &[Value],
+    metas: &[Value<'r>],
     left_out: &[bool],
     origin: Origin,
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     let Some(unit) = ctx.cx().signature().builtins().type_con(Known::PreludeUnit) else {
         return Ok(());
     };
@@ -1309,13 +1308,13 @@ fn build_units(
             Value::TypeCon(id, ref args) if id == unit && args.is_empty()
         );
         if is_unit {
-            let value = Value::Ctor(ctor, Vec::new().into());
+            let value = Value::Ctor(ctor, ctx.cx().region().run(Vec::new()));
             ctx.unify(origin, &value, meta)?;
         } else if !crate::equal_types::is_known(ctx, &ty)? {
             // The type waits for an unknown, as the sign of an operation
             // on literals does: it may be `Unit` once the definition fixed
             // it.
-            ctx.note_pending_unit(meta.clone(), ty, origin);
+            ctx.note_pending_unit(*meta, ty, origin);
         }
     }
     Ok(())
@@ -1330,15 +1329,15 @@ fn build_units(
 /// indexes both; `scope` is the scope the call stood in, which
 /// [`put_in_defaults`] enters again before it reads the default.
 #[derive(Clone)]
-pub struct DeferredDefault {
+pub struct DeferredDefault<'r> {
     /// The scope the call stands in.
-    scope: crate::ctx::Scope,
+    scope: crate::ctx::Scope<'r>,
     /// The binders of the callee.
-    binders: Binders,
+    binders: Binders<'r>,
     /// Each binder.
     list: Vec<Binder>,
     /// What stands for each argument of the call.
-    metas: Vec<Value>,
+    metas: Vec<Value<'r>>,
     /// The binder whose default it is.
     at: usize,
     /// The default, under the binders before it.
@@ -1360,7 +1359,7 @@ pub struct DeferredDefault {
 /// # Called by
 ///
 /// `crate::tokens::settle`.
-pub fn defaults_wait(ctx: &Ctx, from: usize) -> bool {
+pub fn defaults_wait<'r>(ctx: &Ctx<'_, 'r>, from: usize) -> bool {
     ctx.deferred_defaults().iter().any(|one| one.floor >= from)
 }
 
@@ -1377,7 +1376,7 @@ pub fn defaults_wait(ctx: &Ctx, from: usize) -> bool {
 /// # Called by
 ///
 /// `crate::tokens::settle`.
-pub fn put_in_defaults(ctx: &mut Ctx, from: usize) -> Elab<()> {
+pub fn put_in_defaults<'r>(ctx: &mut Ctx<'_, 'r>, from: usize) -> Elab<'r, ()> {
     let (now, later): (Vec<DeferredDefault>, Vec<DeferredDefault>) = ctx
         .take_deferred_defaults()
         .into_iter()
@@ -1420,7 +1419,7 @@ pub fn put_in_defaults(ctx: &mut Ctx, from: usize) -> Elab<()> {
 /// # Called by
 ///
 /// `crate::literal::settle`.
-pub fn settle_units(ctx: &mut Ctx) -> Elab<()> {
+pub fn settle_units<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
     let Some(unit) = ctx.cx().signature().builtins().type_con(Known::PreludeUnit) else {
         return Ok(());
     };
@@ -1438,7 +1437,7 @@ pub fn settle_units(ctx: &mut Ctx) -> Elab<()> {
         }
         if matches!(ctx.force(&ty)?, Value::TypeCon(id, ref args) if id == unit && args.is_empty())
         {
-            let value = Value::Ctor(ctor, Vec::new().into());
+            let value = Value::Ctor(ctor, ctx.cx().region().run(Vec::new()));
             ctx.unify(origin, &value, &meta)?;
         }
     }
@@ -1448,14 +1447,14 @@ pub fn settle_units(ctx: &mut Ctx) -> Elab<()> {
 /// The requests of one call: each binder declared `tracked` that the call
 /// leaves out, with the type it asks where the call stands, and each
 /// implicit binder of a fact that the search reads (`lang.md` 4.6).
-fn requests(
-    ctx: &mut Ctx,
-    binders: &Binders,
+fn requests<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
     list: &[Binder],
-    (metas, terms, left): (&[Value], &[Option<TermId>], &[bool]),
+    (metas, terms, left): (&[Value<'r>], &[Option<TermId>], &[bool]),
     origin: Origin,
     call: &Call,
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     let left_out = |at: usize| left.get(at).copied().unwrap_or(true);
     // A token is taken where the program runs or is tracked. A call that
     // asks one in an erased position stands where nothing is counted, which
@@ -1506,7 +1505,7 @@ fn requests(
                 .global
                 .is_some_and(|global| crate::memory::gives_back_global(ctx, global)),
             ty,
-            stands_for: stands_for.clone(),
+            stands_for: *stands_for,
             node: *node,
             origin,
             limit: ctx.locals_len(),
@@ -1527,14 +1526,14 @@ fn requests(
 /// which takes tokens leaves out, before the call asks them (`lang.md` 4.6).
 /// Only a goal that no unknown stands in is read here: one with an unknown
 /// waits for what the tokens found fix, and is read where it is decided.
-fn pairs_before_requests(
-    ctx: &mut Ctx,
-    binders: &Binders,
+fn pairs_before_requests<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
     list: &[Binder],
-    (metas, given): (&[Value], &[Option<Written>]),
+    (metas, given): (&[Value<'r>], &[Option<Written>]),
     origin: Origin,
     call: &Call,
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     let left_out = |at: usize| given.get(at).copied().flatten().is_none();
     let takes_tokens = list
         .iter()
@@ -1578,13 +1577,13 @@ fn pairs_before_requests(
 /// One [`crate::roles::ends_in_sort`] of the binder's type, one
 /// [`crate::roles::mentioned`] over the binders of the call and its results,
 /// and one [`crate::roles::states_a_fact`] of `ty`.
-pub(crate) fn is_proposition(
-    ctx: &mut Ctx,
-    binders: &Binders,
+pub(crate) fn is_proposition<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
     list: &[Binder],
     at: usize,
-    ty: &Value,
-) -> Elab<bool> {
+    ty: &Value<'r>,
+) -> Elab<'r, bool> {
     let Some(binder) = list.get(at) else {
         return Ok(false);
     };
@@ -1602,9 +1601,9 @@ pub(crate) fn is_proposition(
 
 /// An entry of a call that the checker writes itself: the binder it gives,
 /// by its name, and what it gives it.
-pub enum Entry {
+pub enum Entry<'r> {
     /// A term that is elaborated already, with its type.
-    Term(TermId, Value),
+    Term(TermId, Value<'r>),
     /// An expression of the source, checked against the type of the binder.
     Expr(ExprId),
 }
@@ -1615,20 +1614,20 @@ pub enum Entry {
 ///
 /// `binders`, `values` and `types` have one entry for each binder, in order.
 #[derive(Clone)]
-pub struct Applied {
+pub struct Applied<'r> {
     /// The call, with every argument.
     pub term: TermId,
     /// Its type.
-    pub result: Value,
+    pub result: Value<'r>,
     /// The binders, in order.
     pub binders: Vec<Binder>,
     /// The argument of each binder.
-    pub values: Vec<Value>,
+    pub values: Vec<Value<'r>>,
     /// The type of each binder at this call.
-    pub types: Vec<Value>,
+    pub types: Vec<Value<'r>>,
 }
 
-impl Applied {
+impl<'r> Applied<'r> {
     /// The argument of the binder of that name, and its type at this call.
     ///
     /// # Cost
@@ -1640,12 +1639,12 @@ impl Applied {
     ///
     /// `crate::memory::full`, `crate::memory::pending_full`,
     /// `crate::memory::length_of_cells`.
-    pub fn argument(&self, ctx: &Ctx, name: &str) -> Option<(Value, Value)> {
+    pub fn argument(&self, ctx: &Ctx<'_, 'r>, name: &str) -> Option<(Value<'r>, Value<'r>)> {
         let at = self
             .binders
             .iter()
             .position(|binder| ctx.text_of(binder.name) == name)?;
-        Some((self.values.get(at)?.clone(), self.types.get(at)?.clone()))
+        Some((*self.values.get(at)?, *self.types.get(at)?))
     }
 }
 
@@ -1665,13 +1664,13 @@ impl Applied {
 ///
 /// `crate::moves::as_bytes`, `crate::moves::around_cell`, `crate::moves::thaw`,
 /// `crate::moves::split`.
-pub fn apply_named(
-    ctx: &mut Ctx,
+pub fn apply_named<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     global: lus_core::ids::GlobalId,
-    entries: &[(&str, Entry)],
+    entries: &[(&str, Entry<'r>)],
     origin: Origin,
     name: &str,
-) -> Elab<Applied> {
+) -> Elab<'r, Applied<'r>> {
     let fun_ty = crate::expr::global_type(ctx, global)?;
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
@@ -1696,15 +1695,15 @@ pub fn apply_named(
 /// # Invariants
 ///
 /// `binders`, `terms`, `values` and `types` have one entry for each binder.
-pub struct Given {
+pub struct Given<'r> {
     /// The binders, in order.
     pub binders: Vec<Binder>,
     /// The argument of each binder, as a term.
     pub terms: Vec<TermId>,
     /// The argument of each binder.
-    pub values: Vec<Value>,
+    pub values: Vec<Value<'r>>,
     /// The type of each binder under the arguments before it.
-    pub types: Vec<Value>,
+    pub types: Vec<Value<'r>>,
 }
 
 /// The arguments of a telescope that the checker fills itself: the binders
@@ -1725,13 +1724,13 @@ pub struct Given {
 /// # Called by
 ///
 /// [`apply_named`], `crate::moves::constructed`.
-pub fn apply_binders(
-    ctx: &mut Ctx,
-    binders: &Binders,
-    entries: &[(&str, Entry)],
+pub fn apply_binders<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
+    entries: &[(&str, Entry<'r>)],
     origin: Origin,
     (name, global): (&str, Option<lus_core::ids::GlobalId>),
-) -> Elab<Given> {
+) -> Elab<'r, Given<'r>> {
     let list = ctx
         .cx()
         .store()
@@ -1803,7 +1802,7 @@ pub fn apply_binders(
         terms.push(Some(term));
         // An array written out where the program runs is named in the types
         // after it as the list of the contents of its cells (`lang.md` 2.10).
-        let named = crate::content::as_named(ctx, &ty, value.clone())?;
+        let named = crate::content::as_named(ctx, &ty, value)?;
         values.push(named);
         given_values.push(value);
         types.push(ty);
@@ -1880,12 +1879,13 @@ pub fn apply_binders(
 
 /// The list a value stands for: the list of a list that carries its length,
 /// and the value itself otherwise.
-fn list_of_sized(value: &Value) -> &Value {
+fn list_of_sized<'a, 'r>(value: &'a Value<'r>) -> &'a Value<'r> {
     match value {
-        Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
-            lus_core::value::FormValue::Sized(list, _) => list,
-            _ => value,
-        },
+        Value::Rigid(Head::Form(lus_core::value::FormValue::Sized(list, _)), spine)
+            if spine.is_empty() =>
+        {
+            list
+        }
         _ => value,
     }
 }
@@ -1895,16 +1895,16 @@ fn list_of_sized(value: &Value) -> &Value {
 /// (`lang.md` 2.10). A key is left out for its default, which runs, and
 /// owes nothing here.
 #[allow(clippy::too_many_arguments)]
-fn left_out_lengths(
-    ctx: &mut Ctx,
-    binders: &Binders,
+fn left_out_lengths<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
     list: &[Binder],
-    values: &mut [Value],
+    values: &mut [Value<'r>],
     terms: &mut [Option<TermId>],
     left_out: &[bool],
     origin: Origin,
     call: &Call,
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     for (at, binder) in list.iter().enumerate() {
         if !left_out.get(at).copied().unwrap_or(false) || binder.key {
             continue;
@@ -1972,7 +1972,7 @@ fn is_asked(binder: &Binder, call: &Call) -> bool {
 /// # Called by
 ///
 /// `read_entries`, for a binder a call leaves out, and `requests`.
-fn former_of_a_key(ctx: &Ctx, list: &[Binder], at: usize) -> bool {
+fn former_of_a_key<'r>(ctx: &Ctx<'_, 'r>, list: &[Binder], at: usize) -> bool {
     let Some(binder) = list.get(at) else {
         return false;
     };
@@ -2004,7 +2004,11 @@ fn former_of_a_key(ctx: &Ctx, list: &[Binder], at: usize) -> bool {
 ///
 /// `crate::moves::bytes_move`, `crate::facts::reading`,
 /// `crate::moves::cell_over_bytes`, `crate::moves::spelling`.
-pub(crate) fn converts_as_is(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<bool> {
+pub(crate) fn converts_as_is<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    one: &Value<'r>,
+    other: &Value<'r>,
+) -> Elab<'r, bool> {
     let at = lus_core::conv::ConvAt {
         depth: ctx.depth(),
         mode: lus_core::conv::ConvMode::Full,
@@ -2019,7 +2023,7 @@ pub(crate) fn converts_as_is(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<
 /// True when a term is a value form as the core writes it: a literal, a
 /// string, a lambda, a constructor or the name of a top-level definition
 /// (`lang.md` 2.15). A key is given it as it stands.
-fn is_written_value_form(ctx: &Ctx, term: TermId) -> bool {
+fn is_written_value_form<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
     matches!(
         ctx.cx().store().term(term),
         Some(
@@ -2050,15 +2054,15 @@ struct Plan {
 /// Reads the entries of a call against the roles of the binders, and
 /// reports the first one that is not written as the callee asks
 /// (`lang.md` 2.3).
-fn read_entries(
-    ctx: &mut Ctx,
+fn read_entries<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     list: &[Binder],
     args: &[Arg],
     origin: Origin,
     what: &str,
     call: &Call,
     leaving_out: bool,
-) -> Elab<Plan> {
+) -> Elab<'r, Plan> {
     let kind = kind_of(list, call);
     let callee = match &call.name {
         Some(name) => format!("`{name}`"),
@@ -2315,7 +2319,12 @@ fn read_entries(
 /// The order of the entries (`lang.md` 2.3): the named or positional ones
 /// first, in the order of the declaration, then the ones a call may leave
 /// out, in the order of the declaration too.
-fn check_order(ctx: &Ctx, list: &[Binder], order: &[(usize, bool, Loc)], kind: Callee) -> Elab<()> {
+fn check_order<'r>(
+    ctx: &Ctx<'_, 'r>,
+    list: &[Binder],
+    order: &[(usize, bool, Loc)],
+    kind: Callee,
+) -> Elab<'r, ()> {
     let may_leave_out = |at: usize| {
         list.get(at).is_some_and(|binder| match kind {
             Callee::Runtime => binder.role != Role::Named,
@@ -2374,7 +2383,7 @@ fn check_order(ctx: &Ctx, list: &[Binder], order: &[(usize, bool, Loc)], kind: C
 
 /// The name an entry with no name fills: `x` is the pun on the binder
 /// named `x` (`lang.md` 2.3).
-fn pun_of(ctx: &Ctx, expr: ExprId) -> Option<Symbol> {
+fn pun_of<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<Symbol> {
     match ctx.expr(expr) {
         Expr::Name(name) => Some(name.sym),
         _ => None,
@@ -2383,7 +2392,7 @@ fn pun_of(ctx: &Ctx, expr: ExprId) -> Option<Symbol> {
 
 /// The text of an expression as the source wrote it, for a message that
 /// says how to write it again.
-fn source_of(ctx: &Ctx, expr: ExprId) -> Option<String> {
+fn source_of<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<String> {
     let loc = ctx.expr_loc(expr);
     let text = ctx.session().sources.text(loc.file);
     let found = text.get(loc.span.start as usize..loc.span.end as usize)?;
@@ -2393,7 +2402,12 @@ fn source_of(ctx: &Ctx, expr: ExprId) -> Option<String> {
 /// What "cannot infer" says of a binder a call left out: its name, and what
 /// to write. A fuel asked of the checker inside its own definition is a
 /// piece of the fuel there (`lang.md` 2.3).
-fn left_out_slot(ctx: &Ctx, binder: &Binder, ty: &Value, inside: bool) -> Elab<LeftOut> {
+fn left_out_slot<'r>(
+    ctx: &Ctx<'_, 'r>,
+    binder: &Binder,
+    ty: &Value<'r>,
+    inside: bool,
+) -> Elab<'r, LeftOut> {
     let name = ctx.text_of(binder.name);
     let acc = ctx.cx().signature().builtins().type_con(Known::PreludeAcc);
     let fuel = inside
@@ -2409,15 +2423,15 @@ fn left_out_slot(ctx: &Ctx, binder: &Binder, ty: &Value, inside: bool) -> Elab<L
 /// The default of a binder the call left out, under the arguments before
 /// it, checked against the binder's type at this call (`lang.md` 2.3). One
 /// that does not fit is LUS2022, which names the binder and the value.
-fn default_here(
-    ctx: &mut Ctx,
-    binders: &Binders,
+fn default_here<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
     list: &[Binder],
-    metas: &[Value],
+    metas: &[Value<'r>],
     at: usize,
     default: TermId,
     origin: Origin,
-) -> Elab<Value> {
+) -> Elab<'r, Value<'r>> {
     let env = binders.under(ctx, metas.get(..at).unwrap_or_default())?;
     let value = ctx.eval_in(&env, default)?;
     let Some(binder) = list.get(at).copied() else {
@@ -2460,14 +2474,14 @@ fn default_here(
 /// default of a telescope that stands on nothing is typed under those
 /// binders; one that stands on the scope, a local function type's, is typed
 /// at its value in the scope of the call (`lang.md` 2.3).
-fn type_of_default(
-    ctx: &mut Ctx,
-    binders: &Binders,
+fn type_of_default<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
     list: &[Binder],
-    metas: &[Value],
+    metas: &[Value<'r>],
     at: usize,
     default: TermId,
-) -> Elab<Option<Value>> {
+) -> Elab<'r, Option<Value<'r>>> {
     if !binders.env.is_empty() {
         let env = binders.under(ctx, metas.get(..at).unwrap_or_default())?;
         let value = ctx.eval_in(&env, default)?;
@@ -2482,13 +2496,13 @@ fn type_of_default(
         };
         return Ok(type_of(cx, levels, &mut locals, term).ok());
     }
-    let mut locals = Locals::new();
+    let mut locals = Locals::new(ctx.cx().region());
     for (before, binder) in list.iter().enumerate().take(at) {
         let ty = binder_type(ctx, binders, metas, before, *binder)?;
         let Some(value) = metas.get(before) else {
             return Ok(None);
         };
-        locals.push_defined(ty, value.clone());
+        locals.push_defined(ty, *value);
     }
     let depth = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
     let (cx, levels) = ctx.core_mut();
@@ -2500,13 +2514,13 @@ fn type_of_default(
 
 /// LUS2021: a `_` given to a binder that runs, with the value unification
 /// gave it (`lang.md` 2.3): a value that runs is always written.
-fn runtime_hole(
-    ctx: &mut Ctx,
+fn runtime_hole<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     list: &[Binder],
-    metas: &[Value],
+    metas: &[Value<'r>],
     at: usize,
     hole: ExprId,
-) -> ElabError {
+) -> ElabError<'r> {
     let names = ctx.names();
     let name = list
         .get(at)
@@ -2542,7 +2556,7 @@ fn runtime_hole(
 ///
 /// `crate::names::module_entry`, `crate::matching::write_the_name`,
 /// `crate::matching::write_it_out`, [`bare_constructor`].
-pub(crate) fn entry_error(loc: Loc, entry: &str, message: String, rule: &str) -> ElabError {
+pub(crate) fn entry_error<'r>(loc: Loc, entry: &str, message: String, rule: &str) -> ElabError<'r> {
     ElabError::of(
         Diagnostic::new(codes::ENTRY_NOT_WRITTEN_AS_ASKED, loc, message)
             .with_data("entry", Data::str(entry))
@@ -2559,13 +2573,13 @@ pub(crate) fn entry_error(loc: Loc, entry: &str, message: String, rule: &str) ->
 /// # Called by
 ///
 /// [`read_entries`].
-pub(crate) fn no_binder(
-    ctx: &Ctx,
+pub(crate) fn no_binder<'r>(
+    ctx: &Ctx<'_, 'r>,
     at: Loc,
     name: &str,
     list: &[Binder],
     callee: &str,
-) -> ElabError {
+) -> ElabError<'r> {
     let binders: Vec<Data> = list
         .iter()
         .map(|binder| Data::Str(ctx.text_of(binder.name)))
@@ -2584,15 +2598,15 @@ pub(crate) fn no_binder(
 /// Notes every argument given to a binder of type `c Type` with a class, to
 /// be checked by class once the holes of the definition are decided
 /// (`lang.md` 1.3): until then the argument may be an unknown.
-fn note_class_checks(
-    ctx: &mut Ctx,
-    binders: &Binders,
+fn note_class_checks<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
     list: &[Binder],
-    metas: &[Value],
+    metas: &[Value<'r>],
     terms: &[Option<TermId>],
     given_at: &[Option<ExprId>],
     origin: Origin,
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     for (at, binder) in list.iter().enumerate() {
         let ty = binder_type(ctx, binders, metas, at, *binder)?;
         // `1` on a type whose class is not known is read at each instance:
@@ -2674,7 +2688,11 @@ fn note_class_checks(
 /// The element type and the length of `Array(T, n)`: the prelude's former is
 /// the checker's own term (`lang.md` 2.10). The head
 /// is read through what it stands for, so `Array = prelude.Array;` is `Array`.
-fn array_parts(ctx: &mut Ctx, fun: TermId, matched: &Matched) -> Option<(TermId, TermId)> {
+fn array_parts<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    fun: TermId,
+    matched: &Matched<'r>,
+) -> Option<(TermId, TermId)> {
     let array = ctx
         .cx()
         .signature()
@@ -2693,11 +2711,11 @@ fn array_parts(ctx: &mut Ctx, fun: TermId, matched: &Matched) -> Option<(TermId,
 
 /// The types of the variables in scope, by level, as the class of a type
 /// reads them.
-fn scope_types(ctx: &Ctx) -> Vec<Value> {
+fn scope_types<'r>(ctx: &Ctx<'_, 'r>) -> Vec<Value<'r>> {
     ctx.locals()
         .iter()
         .filter(|local| local.kind.binds())
-        .map(|local| local.ty.clone())
+        .map(|local| local.ty)
         .collect()
 }
 
@@ -2717,14 +2735,14 @@ struct Written {
 /// The order in which a writer gives the arguments by name must not decide
 /// whether a call checks (`lang.md` 2.3), so `f(item: uninit, T: CellState(T))`
 /// and `f(T: CellState(T), item: uninit)` are one program.
-fn waits(
-    ctx: &mut Ctx,
-    binders: &Binders,
-    metas: &[Value],
+fn waits<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
+    metas: &[Value<'r>],
     at: usize,
     arg: ExprId,
     binder: Binder,
-) -> Elab<bool> {
+) -> Elab<'r, bool> {
     if !takes_its_type(ctx, arg) {
         return Ok(false);
     }
@@ -2737,14 +2755,14 @@ fn waits(
 /// such a lambda are its binders, so its body finds nothing in a binder
 /// whose type is not known, and a token that the call finds may be what
 /// fixes it (`lang.md` 2.3).
-fn waits_for_tokens(
-    ctx: &mut Ctx,
-    binders: &Binders,
-    metas: &[Value],
+fn waits_for_tokens<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
+    metas: &[Value<'r>],
     at: usize,
     arg: ExprId,
     binder: Binder,
-) -> Elab<bool> {
+) -> Elab<'r, bool> {
     if !matches!(ctx.expr(arg), Expr::Lambda { .. }) {
         return Ok(false);
     }
@@ -2768,7 +2786,7 @@ fn waits_for_tokens(
 /// type would let the order of the arguments decide which of the two the
 /// writer gets, and say nothing (`lang.md` 2.3, and `half` of 2.3 is the
 /// name that has both readings).
-fn takes_its_type(ctx: &Ctx, expr: ExprId) -> bool {
+fn takes_its_type<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
     match ctx.expr(expr) {
         Expr::Number(_)
         | Expr::Negative(_)
@@ -2787,13 +2805,13 @@ fn takes_its_type(ctx: &Ctx, expr: ExprId) -> bool {
 }
 
 /// The type of one binder, under the values of the binders before it.
-fn binder_type(
-    ctx: &mut Ctx,
-    binders: &Binders,
-    metas: &[Value],
+fn binder_type<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
+    metas: &[Value<'r>],
     at: usize,
     binder: Binder,
-) -> Elab<Value> {
+) -> Elab<'r, Value<'r>> {
     let env = binders.under(ctx, metas.get(..at).unwrap_or_default())?;
     ctx.eval_in(&env, binder.ty)
 }
@@ -2802,16 +2820,16 @@ fn binder_type(
 /// binder that is found went to this callee, which LUS4018 says of it later
 /// (`lang.md` 4.6).
 #[allow(clippy::too_many_arguments)]
-fn given_by(
-    ctx: &mut Ctx,
-    binders: &Binders,
-    metas: &[Value],
+fn given_by<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
+    metas: &[Value<'r>],
     at: usize,
     arg: ExprId,
     terms: &mut [Option<TermId>],
     binder: Binder,
     call: &Call,
-) -> Elab<Value> {
+) -> Elab<'r, Value<'r>> {
     let used = ctx.token_uses_len();
     let value = given(ctx, binders, metas, at, arg, terms, binder, call)?;
     if binder.role == Role::Found
@@ -2832,16 +2850,16 @@ fn given_by(
 /// its binder, under the values of the binders before it, and made equal to
 /// the metavariable that stood for it.
 #[allow(clippy::too_many_arguments)]
-fn given(
-    ctx: &mut Ctx,
-    binders: &Binders,
-    metas: &[Value],
+fn given<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
+    metas: &[Value<'r>],
     at: usize,
     arg: ExprId,
     terms: &mut [Option<TermId>],
     binder: Binder,
     call: &Call,
-) -> Elab<Value> {
+) -> Elab<'r, Value<'r>> {
     let ty = binder_type(ctx, binders, metas, at, binder)?;
     let was = position_of(ctx, binder, &ty, call)?;
     let term = argument(ctx, arg, &ty, binder, was)?;
@@ -2866,13 +2884,13 @@ fn given(
 /// of a key at a call that runs is computed by the checker as a `const` is:
 /// it is elaborated as the term the checker runs, and an operator in it is
 /// bound inside it (`lang.md` 2.12, 2.15).
-fn argument(
-    ctx: &mut Ctx,
+fn argument<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     arg: ExprId,
-    ty: &Value,
+    ty: &Value<'r>,
     binder: Binder,
     around: Position,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     if !binder.key || around != Position::Runtime {
         return check(ctx, arg, ty);
     }
@@ -2891,7 +2909,12 @@ fn argument(
 /// and there a field with no mark whose type is a `0 type` that may hold
 /// tokens is held `tracked` in its turn: its argument is counted
 /// (`lang.md` 2.4).
-fn position_of(ctx: &mut Ctx, binder: Binder, ty: &Value, call: &Call) -> Elab<Position> {
+fn position_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binder: Binder,
+    ty: &Value<'r>,
+    call: &Call,
+) -> Elab<'r, Position> {
     // A binder written `tracked` holds a token, and its argument is counted.
     // The mark is read at each instance: where the type is of class `0`
     // here the binder holds a fact, as one with nothing written does
@@ -2919,12 +2942,12 @@ fn position_of(ctx: &mut Ctx, binder: Binder, ty: &Value, call: &Call) -> Elab<P
 }
 
 /// True when the term being elaborated is the argument of a key.
-fn position_is_key(ctx: &Ctx) -> bool {
+fn position_is_key<'r>(ctx: &Ctx<'_, 'r>) -> bool {
     ctx.position() == Position::Erased && ctx.erased_as() == ErasedAs::Key
 }
 
 /// LUS2010: what is called is no function.
-fn not_a_function(ctx: &mut Ctx, callee: ExprId, ty: &Value) -> ElabError {
+fn not_a_function<'r>(ctx: &mut Ctx<'_, 'r>, callee: ExprId, ty: &Value<'r>) -> ElabError<'r> {
     let names = ctx.names();
     let text = ctx.show(ty, &names);
     let loc = ctx.expr_loc(callee);
@@ -2949,7 +2972,12 @@ fn not_a_function(ctx: &mut Ctx, callee: ExprId, ty: &Value) -> ElabError {
 ///
 /// `crate::matching::match_fields`, `crate::lambda::check_lambda`,
 /// [`read_entries`].
-pub(crate) fn given_twice(ctx: &Ctx, at: Loc, name: &str, list: &[Binder]) -> ElabError {
+pub(crate) fn given_twice<'r>(
+    ctx: &Ctx<'_, 'r>,
+    at: Loc,
+    name: &str,
+    list: &[Binder],
+) -> ElabError<'r> {
     ElabError::of(
         Diagnostic::new(
             codes::ENTRY_NOT_WRITTEN_AS_ASKED,
@@ -2963,7 +2991,7 @@ pub(crate) fn given_twice(ctx: &Ctx, at: Loc, name: &str, list: &[Binder]) -> El
 }
 
 /// The names of the implicit binders of a telescope, in order.
-fn implicit_names(ctx: &Ctx, list: &[Binder]) -> Vec<Data> {
+fn implicit_names<'r>(ctx: &Ctx<'_, 'r>, list: &[Binder]) -> Vec<Data> {
     list.iter()
         .filter(|binder| binder.implicit)
         .map(|binder| Data::Str(ctx.text_of(binder.name)))
@@ -2982,14 +3010,14 @@ fn implicit_names(ctx: &Ctx, list: &[Binder]) -> Vec<Data> {
 ///
 /// `crate::matching::match_fields`, `crate::lambda::check_lambda`,
 /// [`read_entries`].
-pub(crate) fn wrong_count(
-    ctx: &Ctx,
+pub(crate) fn wrong_count<'r>(
+    ctx: &Ctx<'_, 'r>,
     at: Loc,
     list: &[Binder],
     found: usize,
     what: &str,
     places: &str,
-) -> ElabError {
+) -> ElabError<'r> {
     let explicit: Vec<Data> = list
         .iter()
         .filter(|binder| !binder.implicit)
@@ -3010,7 +3038,7 @@ pub(crate) fn wrong_count(
 /// LUS2029: a call of `memory.static` that is not the value of a definition
 /// at the top level. The checker runs the call, and there it makes no cell
 /// (`lang.md` 2.2 and 2.15).
-fn static_is_stuck(ctx: &Ctx, expr: ExprId, callee: ExprId) -> ElabError {
+fn static_is_stuck<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, callee: ExprId) -> ElabError<'r> {
     let head = callee_name(ctx, callee).unwrap_or_else(|| "static".to_string());
     let what =
         "which makes a cell of static memory only as the value of a definition at the top level";

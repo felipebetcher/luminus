@@ -13,6 +13,7 @@ use lus_core::level::LevelGraph;
 use lus_core::library::Known;
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::Term;
 use lus_core::value::Value;
@@ -88,8 +89,8 @@ pub struct Exported<'a> {
 /// and what code a value holds (`lang.md` 2.15 and rule 6 of 1.3). The
 /// lowering asks neither, and evaluation unfolds a definition by whether
 /// it is an action alone, not by that set.
-pub fn lower_entries(
-    cx: &mut Cx,
+pub fn lower_entries<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &CheckInfo,
     names: &dyn Fn(Name) -> String,
@@ -107,8 +108,8 @@ pub type Laid = Vec<(TermId, Lay)>;
 
 /// The same, with every type the lowering laid out. The layout the checker
 /// computes is compared with these (`lang.md` section 5).
-pub fn lower_entries_laid(
-    cx: &mut Cx,
+pub fn lower_entries_laid<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &CheckInfo,
     names: &dyn Fn(Name) -> String,
@@ -117,7 +118,22 @@ pub fn lower_entries_laid(
     target: Target,
 ) -> Result<(Program, Vec<DataId>, Laid), Vec<LowerError>> {
     unkinded(cx, info)?;
-    let lowered = body::lower_program(cx, levels, info, names, global_name, entries, target)?;
+    // The values the lowering makes live in a region of its own, given back
+    // when it ends: the context moves into it and back out.
+    let outer = cx.region();
+    let region = Region::new();
+    let mut inner = std::mem::replace(cx, Cx::empty(outer)).rebrand(&region);
+    let lowered = body::lower_program(
+        &mut inner,
+        levels,
+        info,
+        names,
+        global_name,
+        entries,
+        target,
+    );
+    *cx = inner.rebrand(outer);
+    let lowered = lowered?;
     let mut program = lowered.program;
     let mut sized = lowered.sized;
     elide::elide(&mut program, &lowered.roles);
@@ -131,7 +147,7 @@ pub fn lower_entries_laid(
 /// (`lang.md` 1.2), and the lowering has no other: lowering one it was not
 /// given as code could run a ghost. So the lowering takes no step until every
 /// definition has its kind, whoever calls it.
-fn unkinded(cx: &Cx, info: &CheckInfo) -> Result<(), Vec<LowerError>> {
+fn unkinded<'r>(cx: &Cx<'r>, info: &CheckInfo) -> Result<(), Vec<LowerError>> {
     let signature = cx.signature();
     let missing: Vec<LowerError> = (0..signature.global_count())
         .map(GlobalId::new)
@@ -396,12 +412,12 @@ impl ErasedUse {
 /// are `scope`, outermost first, that has no layout for the reason `why`.
 /// The type is written as it stands, not unfolded, so the message shows
 /// `Slot(n)` where the source writes it and not the `match` it unfolds to.
-pub(crate) fn no_layout(
-    cx: &mut Cx,
+pub(crate) fn no_layout<'r>(
+    cx: &mut Cx<'r>,
     names: &dyn Fn(Name) -> String,
     (depth, scope): (Lvl, &[Name]),
     origin: Origin,
-    ty: &Value,
+    ty: &Value<'r>,
     why: NoLayout,
 ) -> LowerError {
     let Ok(term) = quote(cx, depth, ty, QuoteMode::Folded) else {
@@ -410,7 +426,7 @@ pub(crate) fn no_layout(
             what: "a type with no layout could not be written",
         };
     };
-    let shown = |cx: &Cx, term: TermId| {
+    let shown = |cx: &Cx<'r>, term: TermId| {
         print_open_term(
             cx.store(),
             cx.signature(),
@@ -438,7 +454,7 @@ pub(crate) fn no_layout(
 
 /// What runs in the length of an array: the integer inside `nat(count)`, or
 /// the length itself when it is written another way (`lang.md` 2.10).
-fn what_runs(cx: &Cx, length: TermId) -> TermId {
+fn what_runs<'r>(cx: &Cx<'r>, length: TermId) -> TermId {
     let store = cx.store();
     let nat = cx.signature().builtins().global(Known::MachineNat);
     let Some(Term::App(head, args)) = store.term(length) else {
@@ -531,7 +547,8 @@ mod tests {
 
     #[test]
     fn a_main_the_signature_does_not_hold_is_a_defect() {
-        let mut cx = Cx::default();
+        let region = Region::new();
+        let mut cx = Cx::empty(&region);
         let mut levels = LevelGraph::new();
         let info = CheckInfo::default();
         let entries = Entries {

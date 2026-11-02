@@ -16,6 +16,7 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
+use lus_core::region::Region;
 use lus_core::term::{DecidedData, Range, Term};
 use lus_core::testing::Builder;
 use lus_core::value::Value;
@@ -88,10 +89,10 @@ mod why {
 }
 
 /// The declarations, the scope and the context every test runs in.
-struct Fixture {
-    cx: Cx,
+struct Fixture<'r> {
+    cx: Cx<'r>,
     levels: LevelGraph,
-    locals: Locals,
+    locals: Locals<'r>,
     nat: TermId,
     eq: TypeConId,
     f: GlobalId,
@@ -105,8 +106,8 @@ struct Fixture {
     reasons: Reasons,
 }
 
-impl Fixture {
-    fn new() -> Fixture {
+impl<'r> Fixture<'r> {
+    fn new(region: &'r Region) -> Fixture<'r> {
         let mut b = Builder::new();
 
         // Nat = type Nat { zero; succ(* pred: Nat); };
@@ -209,8 +210,8 @@ impl Fixture {
         }
 
         let levels = b.level_graph();
-        let cx = b.take_cx();
-        let mut locals = Locals::new();
+        let cx = b.take_cx(region);
+        let mut locals = Locals::new(region);
         for ty in types {
             let value = eval(&cx, locals.env(), ty).expect("the type of a local");
             locals.push_bound(value);
@@ -271,12 +272,12 @@ impl Fixture {
     }
 
     /// The value of a term of the scope of the fixture.
-    fn value(&mut self, term: TermId) -> Value {
+    fn value(&mut self, term: TermId) -> Value<'r> {
         eval(&self.cx, self.locals.env(), term).expect("a value")
     }
 
     /// The value of a local.
-    fn local(&self, level: u32) -> Value {
+    fn local(&self, level: u32) -> Value<'r> {
         Value::var(Lvl(level))
     }
 
@@ -312,7 +313,7 @@ impl Fixture {
 
     /// What decided arithmetic would hand the closure for two closed terms: a
     /// decided term whose goal is the equation itself (`lang.md` 3.1).
-    fn decide(&mut self, terms: &Terms, left: Node, right: Node) -> Reason {
+    fn decide(&mut self, terms: &Terms<'r>, left: Node, right: Node) -> Reason {
         let (Some(from), Some(to), Some(ty)) = (
             self.term(terms, left),
             self.term(terms, right),
@@ -337,7 +338,7 @@ impl Fixture {
         self.add(Term::Decided(id))
     }
 
-    fn curry(&mut self, closure: &mut Closure, terms: &mut Terms, value: &Value) -> Node {
+    fn curry(&mut self, closure: &mut Closure, terms: &mut Terms<'r>, value: &Value<'r>) -> Node {
         let depth = self.depth();
         curry(
             &mut self.cx,
@@ -352,20 +353,20 @@ impl Fixture {
     }
 
     /// The node of a term of the scope.
-    fn node(&mut self, closure: &mut Closure, terms: &mut Terms, term: TermId) -> Node {
+    fn node(&mut self, closure: &mut Closure, terms: &mut Terms<'r>, term: TermId) -> Node {
         let value = self.value(term);
         self.curry(closure, terms, &value)
     }
 
     /// The term a node of the table stands for, written as a proof reads it.
-    fn term(&mut self, terms: &Terms, node: Node) -> Option<TermId> {
+    fn term(&mut self, terms: &Terms<'r>, node: Node) -> Option<TermId> {
         terms
             .term(&mut self.cx, node)
             .expect("the term of a node is written")
     }
 
     /// The type of the term a node of the table stands for.
-    fn ty(&mut self, terms: &Terms, node: Node) -> Option<TermId> {
+    fn ty(&mut self, terms: &Terms<'r>, node: Node) -> Option<TermId> {
         terms
             .ty(&mut self.cx, &mut self.levels, &mut self.locals, node)
             .expect("the type of a node is written")
@@ -374,7 +375,7 @@ impl Fixture {
     fn proof(
         &mut self,
         closure: &mut Closure,
-        terms: &Terms,
+        terms: &Terms<'r>,
         from: Node,
         to: Node,
     ) -> Result<Option<TermId>, CoreError> {
@@ -422,7 +423,7 @@ impl Fixture {
     }
 
     /// The proof of two nodes being equal, checked against `Eq(Nat, a, b)`.
-    fn proved(&mut self, closure: &mut Closure, terms: &Terms, from: Node, to: Node) -> TermId {
+    fn proved(&mut self, closure: &mut Closure, terms: &Terms<'r>, from: Node, to: Node) -> TermId {
         let term = self
             .proof(closure, terms, from, to)
             .expect("the proof is built")
@@ -589,7 +590,8 @@ fn call_f(b: &mut Builder, f: GlobalId, zero: CtorId, succ: CtorId, times: u32) 
 
 #[test]
 fn a_node_is_written_out_once_when_it_is_first_read() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     let a = fixture.var(local::A);
@@ -608,7 +610,8 @@ fn a_node_is_written_out_once_when_it_is_first_read() {
 
 #[test]
 fn the_same_value_twice_is_one_node() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     let a = fixture.var(local::A);
@@ -625,7 +628,8 @@ fn the_same_value_twice_is_one_node() {
 
 #[test]
 fn two_calls_of_one_function_share_the_arguments_before_the_one_that_differs() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     let (a, b) = (fixture.var(local::A), fixture.var(local::B));
@@ -648,12 +652,13 @@ fn two_calls_of_one_function_share_the_arguments_before_the_one_that_differs() {
 
 #[test]
 fn a_variable_and_a_number_are_each_a_leaf_of_their_own() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     let a = fixture.local(local::A);
     let variable = fixture.curry(&mut closure, &mut terms, &a);
-    let number = Value::Nat(1u32.into());
+    let number = Value::Nat(region.nat(1u32.into()));
     let literal = fixture.curry(&mut closure, &mut terms, &number);
     assert_ne!(variable, literal);
     assert!(matches!(closure.shape(variable), Some(Shape::Const(_))));
@@ -672,16 +677,17 @@ fn a_constant_read_as_written_is_the_constructor_it_is_defined_as() {
     let nat = b.type_con(nat_con);
     let body = b.add(Term::Ctor(zero));
     let nothing = b.define("nothing", nat, body);
-    let mut cx = b.take_cx();
+    let region = Region::new();
+    let mut cx = b.take_cx(&region);
     let mut levels = LevelGraph::new();
-    let mut locals = Locals::new();
+    let mut locals = Locals::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::folded();
-    let mut node = |cx: &mut Cx, term: Term| {
+    let mut node = |term: Term| {
         let term = cx.store_mut().add(term, Origin::CHECKER);
-        let value = eval(cx, locals.env(), term).expect("a value");
+        let value = eval(&cx, locals.env(), term).expect("a value");
         curry(
-            cx,
+            &mut cx,
             &mut levels,
             &mut locals,
             &mut closure,
@@ -691,14 +697,15 @@ fn a_constant_read_as_written_is_the_constructor_it_is_defined_as() {
         )
         .expect("the value goes into the table")
     };
-    let written = node(&mut cx, Term::Ctor(zero));
-    let constant = node(&mut cx, Term::Global(nothing));
+    let written = node(Term::Ctor(zero));
+    let constant = node(Term::Global(nothing));
     assert_eq!(written, constant);
 }
 
 #[test]
 fn a_successor_of_zero_and_the_number_one_are_one_node() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     // A value is brought to normal form before it is numbered (`lang.md` 3.2),
@@ -706,13 +713,18 @@ fn a_successor_of_zero_and_the_number_one_are_one_node() {
     let zero = fixture.add(Term::Ctor(fixture.zero));
     let one = fixture.app(Term::Ctor(fixture.succ), &[zero]);
     let written = fixture.node(&mut closure, &mut terms, one);
-    let literal = fixture.curry(&mut closure, &mut terms, &Value::Nat(1u32.into()));
+    let literal = fixture.curry(
+        &mut closure,
+        &mut terms,
+        &Value::Nat(region.nat(1u32.into())),
+    );
     assert_eq!(written, literal);
 }
 
 #[test]
 fn congruence_is_taken_only_where_nothing_depends_on_the_argument() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
 
@@ -767,7 +779,8 @@ fn flags(closure: &Closure, node: Node) -> Vec<bool> {
 
 #[test]
 fn one_hypothesis_is_its_own_proof() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     let (a, b) = (fixture.local(local::A), fixture.local(local::B));
@@ -785,7 +798,8 @@ fn one_hypothesis_is_its_own_proof() {
 
 #[test]
 fn a_hypothesis_read_backwards_is_turned_with_sym() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     let (a, b) = (fixture.local(local::A), fixture.local(local::B));
@@ -801,7 +815,8 @@ fn a_hypothesis_read_backwards_is_turned_with_sym() {
 
 #[test]
 fn two_hypotheses_are_joined_with_trans() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     let values = [
@@ -826,7 +841,8 @@ fn two_hypotheses_are_joined_with_trans() {
 
 #[test]
 fn a_function_of_two_equal_arguments_is_proved_with_cong() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     let (a, b) = (fixture.var(local::A), fixture.var(local::B));
@@ -849,7 +865,8 @@ fn a_function_of_two_equal_arguments_is_proved_with_cong() {
 
 #[test]
 fn a_call_of_two_arguments_is_proved_one_argument_at_a_time() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     let (a, b) = (fixture.var(local::A), fixture.var(local::B));
@@ -876,7 +893,8 @@ fn a_call_of_two_arguments_is_proved_one_argument_at_a_time() {
 
 #[test]
 fn two_calls_of_equal_functions_are_proved_at_the_function() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     let a = fixture.var(local::A);
@@ -901,7 +919,8 @@ fn two_calls_of_equal_functions_are_proved_at_the_function() {
 
 #[test]
 fn a_free_position_before_a_dependent_one_is_still_proved() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     // hold(b, a, p) and hold(c, a, p): only the first argument differs, and
@@ -930,7 +949,8 @@ fn a_free_position_before_a_dependent_one_is_still_proved() {
 /// equal.
 #[test]
 fn two_calls_of_an_action_with_equal_arguments_merge_nothing() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let f = fixture.f;
     assert_eq!(fixture.cx.signature_mut().set_action(f), Ok(()));
     let mut closure = Closure::new();
@@ -953,7 +973,8 @@ fn two_calls_of_an_action_with_equal_arguments_merge_nothing() {
 
     // The same function, no action, is one of its arguments: the two calls
     // merge.
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     let (b, c) = (fixture.var(local::B), fixture.var(local::C));
@@ -972,7 +993,8 @@ fn two_calls_of_an_action_with_equal_arguments_merge_nothing() {
 
 #[test]
 fn a_step_in_the_middle_read_backwards_is_turned_with_sym() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     let mut nodes = Vec::new();
@@ -997,7 +1019,8 @@ fn a_step_in_the_middle_read_backwards_is_turned_with_sym() {
 
 #[test]
 fn a_call_of_two_calls_is_proved_through_both() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     // g(f(a), f(b)) = g(f(c), f(d)) from a = c and b = d.
@@ -1022,7 +1045,8 @@ fn a_call_of_two_calls_is_proved_through_both() {
 
 #[test]
 fn an_argument_something_depends_on_merges_nothing() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     // `pick(a, p)` and `pick(b, p)` with `a = b`: congruence at the first
@@ -1147,7 +1171,8 @@ impl Slow {
 
 #[test]
 fn many_problems_agree_with_the_slow_closure_and_every_proof_is_well_typed() {
-    let mut fixture = Fixture::new();
+    let region = Region::new();
+    let mut fixture = Fixture::new(&region);
     let mut rolls = Rolls { state: 0x1ea5_5eed };
     let mut proved = 0_u32;
     for problem in 0..500 {

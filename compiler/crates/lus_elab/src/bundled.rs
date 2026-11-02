@@ -10,11 +10,11 @@ use crate::ctx::Ctx;
 use crate::error::Elab;
 
 /// The scope of the locals where the checker stands.
-fn scope_here(ctx: &mut Ctx) -> Scope {
+fn scope_here<'r>(ctx: &mut Ctx<'_, 'r>) -> Scope<'r> {
     Scope {
         depth: ctx.depth(),
         types: std::rc::Rc::from(ctx.types_in_scope().as_slice()),
-        values: ctx.env().clone(),
+        values: *ctx.env(),
         names: ctx.names(),
         locals: ctx.scope_locals(),
         held: ctx.made_name("held"),
@@ -25,7 +25,12 @@ fn scope_here(ctx: &mut Ctx) -> Scope {
 
 /// `cast(T, from, to, family, value, eq)` of the prelude, as `cast_with`
 /// over the family closed where it names a value the rule keeps out.
-pub fn cast_call(ctx: &mut Ctx, cast: GlobalId, args: [TermId; 6], origin: Origin) -> Elab<TermId> {
+pub fn cast_call<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    cast: GlobalId,
+    args: [TermId; 6],
+    origin: Origin,
+) -> Elab<'r, TermId> {
     let scope = scope_here(ctx);
     let (cx, levels) = ctx.core_mut();
     Ok(closed::cast(cx, levels, &scope, cast, args, origin)?)
@@ -33,7 +38,12 @@ pub fn cast_call(ctx: &mut Ctx, cast: GlobalId, args: [TermId; 6], origin: Origi
 
 /// `cong(A, B, f, a, b, eq)` of the prelude, as `cong_with` over the
 /// function closed where it names a value the rule keeps out.
-pub fn cong_call(ctx: &mut Ctx, cong: GlobalId, args: [TermId; 6], origin: Origin) -> Elab<TermId> {
+pub fn cong_call<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    cong: GlobalId,
+    args: [TermId; 6],
+    origin: Origin,
+) -> Elab<'r, TermId> {
     let scope = scope_here(ctx);
     let (cx, levels) = ctx.core_mut();
     Ok(closed::cong(cx, levels, &scope, cong, args, origin)?)

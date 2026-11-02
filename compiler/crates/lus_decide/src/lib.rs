@@ -23,13 +23,13 @@ use lus_core::ids::{Origin, TermId};
 use lus_core::term::Term;
 
 /// A head applied to every argument (`lang.md` 2.3).
-fn app(cx: &mut Cx, head: Term, args: &[TermId]) -> TermId {
+fn app<'r>(cx: &mut Cx<'r>, head: Term, args: &[TermId]) -> TermId {
     let head = cx.store_mut().add(head, Origin::CHECKER);
     apply(cx, head, args)
 }
 
 /// A head already made applied to every argument.
-fn apply(cx: &mut Cx, head: TermId, args: &[TermId]) -> TermId {
+fn apply<'r>(cx: &mut Cx<'r>, head: TermId, args: &[TermId]) -> TermId {
     let range = cx.store_mut().add_terms(args);
     cx.store_mut().add(Term::App(head, range), Origin::CHECKER)
 }

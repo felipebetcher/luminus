@@ -42,7 +42,7 @@ pub struct Built {
 /// stands: `Acc(Nat, Lt, value)` under `wf_nat`. It is what a measure the
 /// checker is asked for gets, whose value is an unknown until one of the
 /// candidates of `lang.md` 2.14 is taken.
-pub fn one(ctx: &mut Ctx, value: TermId, loc: Loc, origin: Origin) -> Elab<Built> {
+pub fn one<'r>(ctx: &mut Ctx<'_, 'r>, value: TermId, loc: Loc, origin: Origin) -> Elab<'r, Built> {
     let nat = nat_type(ctx, loc)?;
     let ty = ctx.add(Term::TypeCon(nat), origin);
     let less = ctx.add(Term::Global(lt(ctx, loc)?), origin);
@@ -59,18 +59,21 @@ pub fn one(ctx: &mut Ctx, value: TermId, loc: Loc, origin: Origin) -> Elab<Built
 
 /// `Nat` of the prelude as a value, the type every measure the checker tries
 /// has (`lang.md` 2.14).
-pub fn nat_value(ctx: &Ctx, loc: Loc) -> Elab<Value> {
-    Ok(Value::TypeCon(nat_type(ctx, loc)?, [].into()))
+pub fn nat_value<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, Value<'r>> {
+    Ok(Value::TypeCon(
+        nat_type(ctx, loc)?,
+        ctx.cx().region().run([]),
+    ))
 }
 
 /// The fuel the recursion starts from, and its type: `wf_nat(m)`, with the
 /// measure read at the first values.
-pub fn first_fuel(
-    ctx: &mut Ctx,
+pub fn first_fuel<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     at_firsts: TermId,
     loc: Loc,
     origin: Origin,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     // The core writes every argument, the implicit ones too (`lang.md` 2.3).
     let global = wf_nat(ctx, loc)?;
     let args = [at_firsts];
@@ -81,7 +84,7 @@ pub fn first_fuel(
 }
 
 /// The type of a call of a global at its arguments, where the caller stands.
-fn result_of(ctx: &mut Ctx, global: GlobalId, args: &[TermId]) -> Elab<Value> {
+fn result_of<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, args: &[TermId]) -> Elab<'r, Value<'r>> {
     let declared = global_type(ctx, global)?;
     let Value::Pi(closure, _) = ctx.force(&declared)? else {
         return Err(ElabError::Core(CoreError::Malformed));
@@ -94,14 +97,14 @@ fn result_of(ctx: &mut Ctx, global: GlobalId, args: &[TermId]) -> Elab<Value> {
 }
 
 /// `Acc(T, less, x)`: the type of the fuel of a measure (`lang.md` 2.8).
-fn accessible(
-    ctx: &mut Ctx,
+fn accessible<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     ty: TermId,
     less: TermId,
     value: TermId,
     loc: Loc,
     origin: Origin,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     let acc = acc_type(ctx, loc)?;
     let head = ctx.add(Term::TypeCon(acc), origin);
     Ok(applied(ctx, head, &[ty, less, value], origin))
@@ -109,7 +112,7 @@ fn accessible(
 
 /// A head applied to its arguments. A call of the core carries every
 /// argument, the implicit ones too (`lang.md` 2.3).
-fn applied(ctx: &mut Ctx, head: TermId, args: &[TermId], origin: Origin) -> TermId {
+fn applied<'r>(ctx: &mut Ctx<'_, 'r>, head: TermId, args: &[TermId], origin: Origin) -> TermId {
     if args.is_empty() {
         return head;
     }
@@ -120,7 +123,7 @@ fn applied(ctx: &mut Ctx, head: TermId, args: &[TermId], origin: Origin) -> Term
 // ---- the names a fuel needs --------------------------------------------------
 
 /// `Nat` of the prelude, the type of one measure.
-fn nat_type(ctx: &Ctx, loc: Loc) -> Elab<TypeConId> {
+fn nat_type<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, TypeConId> {
     ctx.cx()
         .signature()
         .builtins()
@@ -129,7 +132,7 @@ fn nat_type(ctx: &Ctx, loc: Loc) -> Elab<TypeConId> {
 }
 
 /// `Acc` of the prelude, the type of the fuel.
-pub fn acc_type(ctx: &Ctx, loc: Loc) -> Elab<TypeConId> {
+pub fn acc_type<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, TypeConId> {
     ctx.cx()
         .signature()
         .builtins()
@@ -139,7 +142,7 @@ pub fn acc_type(ctx: &Ctx, loc: Loc) -> Elab<TypeConId> {
 
 /// The `acc` constructor, which the body of a loop takes apart to reach
 /// `below`.
-pub fn acc_ctor(ctx: &Ctx, loc: Loc) -> Elab<CtorId> {
+pub fn acc_ctor<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, CtorId> {
     ctx.cx()
         .signature()
         .builtins()
@@ -148,7 +151,7 @@ pub fn acc_ctor(ctx: &Ctx, loc: Loc) -> Elab<CtorId> {
 }
 
 /// `Lt` of the prelude, the order one measure goes down in.
-fn lt(ctx: &Ctx, loc: Loc) -> Elab<GlobalId> {
+fn lt<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, GlobalId> {
     ctx.cx()
         .signature()
         .builtins()
@@ -157,7 +160,7 @@ fn lt(ctx: &Ctx, loc: Loc) -> Elab<GlobalId> {
 }
 
 /// `wf_nat` of the prelude: every `Nat` is accessible.
-fn wf_nat(ctx: &Ctx, loc: Loc) -> Elab<GlobalId> {
+fn wf_nat<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, GlobalId> {
     ctx.cx()
         .signature()
         .builtins()
@@ -167,7 +170,7 @@ fn wf_nat(ctx: &Ctx, loc: Loc) -> Elab<GlobalId> {
 
 /// LUS1004: a name the fuel of a recursion is made of that the prelude of the
 /// run does not define.
-fn missing(loc: Loc, name: &str) -> ElabError {
+fn missing<'r>(loc: Loc, name: &str) -> ElabError<'r> {
     ElabError::of(
         Diagnostic::new(
             codes::UNKNOWN_NAME,

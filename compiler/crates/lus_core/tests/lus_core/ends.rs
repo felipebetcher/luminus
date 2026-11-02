@@ -15,6 +15,7 @@ use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::Cx;
 use lus_core::ids::{GlobalId, Mark, Origin, TermId};
 use lus_core::meta::MetaStore;
+use lus_core::region::Region;
 use lus_core::signature::{GlobalKind, Signature};
 use lus_core::store::TermStore;
 use lus_core::term::{FixData, FixKind, Term, Unfold};
@@ -31,7 +32,8 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 /// The table after the groups were run, in the order the driver gives them:
 /// callees first, a cycle as one group.
 fn run(store: &TermStore, signature: &Signature, groups: &[&[GlobalId]]) -> CheckInfo {
-    let cx = cx_of(store, signature);
+    let region = Region::new();
+    let cx = cx_of(&region, store, signature);
     let mut info = CheckInfo::default();
     for group in groups {
         ok(fill_may_not_end(&cx, group, &mut info));
@@ -41,8 +43,8 @@ fn run(store: &TermStore, signature: &Signature, groups: &[&[GlobalId]]) -> Chec
 
 /// A context over a copy of the builder's terms, for the pass that reads the
 /// kind of each definition from its type.
-fn cx_of(store: &TermStore, signature: &Signature) -> Cx {
-    Cx::new(store.clone(), signature.clone(), MetaStore::new())
+fn cx_of<'r>(region: &'r Region, store: &TermStore, signature: &Signature) -> Cx<'r> {
+    Cx::new(region, store.clone(), signature.clone(), MetaStore::new())
 }
 
 /// What the table says about each of `ids`.
@@ -175,17 +177,23 @@ fn a_global_with_no_body_ends() {
 
 #[test]
 fn a_global_the_signature_does_not_hold_is_a_fault_of_the_compiler() {
+    let region = Region::new();
     let p = Prelude::new(false);
     let mut info = CheckInfo::default();
     let missing = GlobalId::new(p.b.signature.global_count());
     assert_eq!(
-        fill_may_not_end(&cx_of(&p.b.store, &p.b.signature), &[missing], &mut info),
+        fill_may_not_end(
+            &cx_of(&region, &p.b.store, &p.b.signature),
+            &[missing],
+            &mut info
+        ),
         Err(CoreError::BadId)
     );
 }
 
 #[test]
 fn the_table_grows_to_the_ids_it_is_asked_about() {
+    let region = Region::new();
     let mut p = Prelude::new(false);
     let spin = define_spinner(&mut p.b, "spin", p.nat_ty, Origin(10));
     let mut info = CheckInfo::default();
@@ -193,7 +201,7 @@ fn the_table_grows_to_the_ids_it_is_asked_about() {
     assert!(info.may_not_end.is_empty());
     assert!(!global_may_not_end(&info, spin));
     ok(fill_may_not_end(
-        &cx_of(&p.b.store, &p.b.signature),
+        &cx_of(&region, &p.b.store, &p.b.signature),
         &[spin],
         &mut info,
     ));

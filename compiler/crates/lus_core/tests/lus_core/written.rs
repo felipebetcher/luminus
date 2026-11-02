@@ -12,6 +12,7 @@ use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::region::Region;
 use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Written};
 use lus_core::testing::{Builder, Prelude};
 use lus_core::value::{Env, Value};
@@ -26,15 +27,18 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 }
 
 /// A context of `depth` fresh variables.
-fn context(depth: u32) -> Env {
-    (0..depth).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))))
+fn context(region: &Region, depth: u32) -> Env<'_> {
+    (0..depth).fold(Env::empty(), |env, level| {
+        env.push(region, Value::var(Lvl(level)))
+    })
 }
 
 /// Whether two closed terms convert, asked both ways; the two must agree.
 fn converts(p: Prelude, left: TermId, right: TermId) -> bool {
     let mut p = p;
     let mut levels: LevelGraph = p.b.level_graph();
-    let mut cx = p.b.take_cx();
+    let region = Region::new();
+    let mut cx = p.b.take_cx(&region);
     let left = ok(eval(&cx, &Env::empty(), left));
     let right = ok(eval(&cx, &Env::empty(), right));
     let at = ConvAt {
@@ -68,8 +72,8 @@ fn converts(p: Prelude, left: TermId, right: TermId) -> bool {
 }
 
 /// A term quoted back from its value, printed.
-fn requoted(b: &mut Builder, term: TermId) -> (Cx, TermId) {
-    let mut cx = b.take_cx();
+fn requoted<'r>(region: &'r Region, b: &mut Builder, term: TermId) -> (Cx<'r>, TermId) {
+    let mut cx = b.take_cx(region);
     let value = ok(eval(&cx, &Env::empty(), term));
     let quoted = ok(quote(&mut cx, Lvl(0), &value, QuoteMode::Folded));
     (cx, quoted)
@@ -173,6 +177,7 @@ fn a_written_mark_is_compared() {
 
 #[test]
 fn quoting_keeps_every_class_and_every_part_of_a_binder() {
+    let region = Region::new();
     let mut b = Builder::new();
     let sort = b.sort_of(SortClass::One);
     let t = b.erased("T", sort);
@@ -191,7 +196,7 @@ fn quoting_keeps_every_class_and_every_part_of_a_binder() {
     let pair = b.tuple_ty_of(&[y], Some(Class::Zero));
     let ty = b.pi_of(&[t, n, x], pair, PiClass::Zero);
     let before = b.print(ty);
-    let (cx, quoted) = requoted(&mut b, ty);
+    let (cx, quoted) = requoted(&region, &mut b, ty);
     assert_eq!(b.print_in(&cx, quoted), before);
     assert_eq!(
         before,
@@ -340,7 +345,8 @@ fn quoting_and_zonking_keep_the_hypotheses_of_a_stuck_branch() {
     let mut p = Prelude::new(true);
     let term = with_hypothesis(&mut p);
     let n = p.b.name("n");
-    let mut cx = p.b.take_cx();
+    let region = Region::new();
+    let mut cx = p.b.take_cx(&region);
     let print = |cx: &Cx, term: TermId| {
         lus_core::print::print_open_term(
             cx.store(),
@@ -352,7 +358,7 @@ fn quoting_and_zonking_keep_the_hypotheses_of_a_stuck_branch() {
         )
     };
     let before = print(&cx, term);
-    let value = ok(eval(&cx, &context(1), term));
+    let value = ok(eval(&cx, &context(&region, 1), term));
     let quoted = ok(quote(&mut cx, Lvl(1), &value, QuoteMode::Folded));
     assert_eq!(print(&cx, quoted), before);
     let zonked = ok(zonk(&mut cx, Lvl(1), term));
@@ -384,7 +390,8 @@ fn zonking_reaches_a_meta_in_a_hypothesis_and_in_a_default() {
     };
     let ty = p.b.pi(&[x], p.nat_ty);
     let n = p.b.name("n");
-    let mut cx = p.b.take_cx();
+    let region = Region::new();
+    let mut cx = p.b.take_cx(&region);
     let meta = cx.metas_mut().fresh(
         Value::Sort(lus_core::ids::LevelId::new(0), SortClass::Any),
         MetaMode::Erased,
@@ -420,17 +427,18 @@ fn a_branch_with_hypotheses_is_taken_by_evaluation() {
     let term = with_hypothesis(&mut p);
     let three = p.b.nat_lit(3);
     let zero = p.b.nat_lit(0);
-    let cx = p.b.take_cx();
+    let region = Region::new();
+    let cx = p.b.take_cx(&region);
     let taken = ok(eval(
         &cx,
-        &Env::empty().push(ok(eval(&cx, &Env::empty(), three))),
+        &Env::empty().push(&region, ok(eval(&cx, &Env::empty(), three))),
         term,
     ));
-    assert!(matches!(taken, Value::Nat(value) if value == 2u32.into()));
+    assert!(matches!(taken, Value::Nat(value) if *value == 2u32.into()));
     // The branch with none is taken as before.
     let taken = ok(eval(
         &cx,
-        &Env::empty().push(ok(eval(&cx, &Env::empty(), zero))),
+        &Env::empty().push(&region, ok(eval(&cx, &Env::empty(), zero))),
         term,
     ));
     assert!(matches!(taken, Value::Nat(_)));

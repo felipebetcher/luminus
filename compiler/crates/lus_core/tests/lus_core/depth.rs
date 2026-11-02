@@ -21,12 +21,15 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 }
 
 /// What a type reaches, under variables of the given types.
-fn reached(cx: &mut Cx, types: &[TermId], ty: TermId) -> Vec<Reach> {
+fn reached<'r>(cx: &mut Cx<'r>, types: &[TermId], ty: TermId) -> Vec<Reach<'r>> {
     let mut env = Env::empty();
     let mut values = Vec::new();
     for (level, &written) in types.iter().enumerate() {
         values.push(ok(eval(cx, &env, written)));
-        env = env.push(Value::var(Lvl(u32::try_from(level).unwrap_or(u32::MAX))));
+        env = env.push(
+            cx.region(),
+            Value::var(Lvl(u32::try_from(level).unwrap_or(u32::MAX))),
+        );
     }
     let value = ok(eval(cx, &env, ty));
     ok(reaches(
@@ -107,7 +110,8 @@ fn a_mask_reaches_its_bound_and_a_token_nothing() {
     let lib = library(&mut b);
     let two = b.nat_lit(2);
     let mask = lib.mask_at(&mut b, two);
-    let mut cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
     let found = reached(&mut cx, &[], mask);
     assert_eq!(found.len(), 1);
     assert!(found.iter().all(|reach| reach.computed));
@@ -123,7 +127,8 @@ fn a_tuple_type_reaches_what_its_fields_reach() {
     let first = b.binder(Mark::Many, "token", lib.token);
     let second = b.binder(Mark::Many, "mask", mask);
     let both = b.tuple_ty(&[first, second]);
-    let mut cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
     let found = reached(&mut cx, &[], both);
     assert_eq!(found.len(), 1);
     let reach = found.first().expect("one reach");
@@ -138,7 +143,8 @@ fn the_fact_of_an_invariant_reaches_nothing() {
     let two = b.nat_lit(2);
     let mask = lib.mask_at(&mut b, two);
     let fact = b.app(lib.invariant, &[mask]);
-    let mut cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
     assert!(reached(&mut cx, &[], fact).is_empty());
 }
 
@@ -148,7 +154,8 @@ fn a_type_variable_reaches_depth_of_itself() {
     library(&mut b);
     let tracked = b.sort_of(SortClass::Tracked);
     let variable = b.var(0);
-    let mut cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
     let found = reached(&mut cx, &[tracked], variable);
     assert_eq!(found.len(), 1);
     assert!(found.iter().all(|reach| !reach.computed));
@@ -162,6 +169,7 @@ fn a_tracked_function_type_reaches_what_its_binders_reach() {
     let mask = lib.mask_at(&mut b, two);
     let taken = b.binder(Mark::Many, "mask", mask);
     let kept = b.tracked_pi(&[taken], lib.token);
-    let mut cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
     assert_eq!(reached(&mut cx, &[], kept).len(), 1);
 }

@@ -70,13 +70,13 @@ use crate::operator;
 /// is `(mid, e3) = add_exact(lower, t2);`, so the value of that operator is
 /// the binding of the source and there is no second one. Every other operator
 /// keeps the name its extern gives the field.
-pub fn point(
-    ctx: &mut Ctx,
+pub fn point<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     roots: &[ExprId],
     names: Option<(ExprId, Ident)>,
-    expected: Option<&Value>,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    expected: Option<&Value<'r>>,
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     point_of(ctx, roots, (names, Root::Expected), None, expected, body)
 }
 
@@ -88,22 +88,22 @@ pub fn point(
 /// (`lang.md` 2.10, 2.14). What `body` makes need not be the value of the
 /// tail alone: `made` is the type of what it makes, and `value` the type of
 /// the value, which an operator of two literals that is the value takes.
-pub fn tail_point_of(
-    ctx: &mut Ctx,
+pub fn tail_point_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     tail: ExprId,
-    (made, value): (Option<&Value>, &Value),
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    (made, value): (Option<&Value<'r>>, &Value<'r>),
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     tail_point_with(ctx, tail, (made, Root::Given(value)), body)
 }
 
 /// [`tail_point_of`], and the same where what `body` makes is the value.
-fn tail_point_with(
-    ctx: &mut Ctx,
+fn tail_point_with<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     tail: ExprId,
-    (expected, root): (Option<&Value>, Root<'_>),
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    (expected, root): (Option<&Value<'r>>, Root<'_, 'r>),
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     let mut own = tail;
     for _ in 0..lus_core::error::MAX_DEPTH {
         match ctx.expr(own) {
@@ -121,11 +121,11 @@ fn tail_point_with(
 /// that is that value, or an operand of one that is, is expected to have
 /// (`lang.md` 2.12).
 #[derive(Clone, Copy)]
-pub enum Root<'a> {
+pub enum Root<'a, 'r> {
     /// The type the point is checked against.
     Expected,
     /// This type, where the point makes more than the value.
-    Given(&'a Value),
+    Given(&'a Value<'r>),
     /// The type a binding declares, written here.
     Declared(ExprId),
     /// Nothing: the point is a statement whose value has no type of its own.
@@ -135,14 +135,14 @@ pub enum Root<'a> {
 /// The same for a statement. `own` is the value the statement binds itself,
 /// the whole value of `x = e;` or of `e;`: a call of an action there is the
 /// binding of the source, so it stays where it is (`lang.md` 2.7).
-pub fn point_of(
-    ctx: &mut Ctx,
+pub fn point_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     roots: &[ExprId],
-    (names, root): (Option<(ExprId, Ident)>, Root<'_>),
+    (names, root): (Option<(ExprId, Ident)>, Root<'_, 'r>),
     own: Option<ExprId>,
-    expected: Option<&Value>,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    expected: Option<&Value<'r>>,
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     // A point is a statement, or the last expression of a block, wherever
     // it stands: one inside a block that is erased binds in front of it as
     // any does (`lang.md` 2.7). An operator is bound there too, and is the
@@ -181,15 +181,15 @@ pub fn point_of(
 
 /// One reading of a point: the operators and the calls known to be no term
 /// are bound in front of what `body` makes.
-fn once(
-    ctx: &mut Ctx,
+fn once<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     ast: &Ast,
     roots: &[ExprId],
-    (names, root): (Option<(ExprId, Ident)>, Root<'_>),
+    (names, root): (Option<(ExprId, Ident)>, Root<'_, 'r>),
     own: Option<ExprId>,
-    expected: Option<&Value>,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    expected: Option<&Value<'r>>,
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     let mut found = bound_by(ctx, ast, roots);
     // The call the statement binds itself is in code where it stands, but
     // for `alloca`, whose cell is bound in front of it (`lang.md` 4.2).
@@ -227,7 +227,7 @@ fn once(
     let defs = ctx.cx().def_count();
     // A move that what follows the bindings asks is written after them,
     // where the tokens they gave back are in scope (`lang.md` 4.6).
-    let mut after = |ctx: &mut Ctx| match expected {
+    let mut after = |ctx: &mut Ctx<'_, 'r>| match expected {
         Some(expected) => crate::moves::retried(ctx, expected, &mut *body),
         None => body(ctx),
     };
@@ -253,7 +253,7 @@ fn once(
 
 /// What the point made of `roots` binds in front of its statement, as it
 /// stands now: its operators and the reads that run before a construct.
-fn bound_by(ctx: &mut Ctx, ast: &Ast, roots: &[ExprId]) -> Vec<ExprId> {
+fn bound_by<'r>(ctx: &mut Ctx<'_, 'r>, ast: &Ast, roots: &[ExprId]) -> Vec<ExprId> {
     let mut found: Vec<ExprId> = Vec::new();
     for root in roots {
         operators(ctx, ast, *root, Walk::Actions, &mut found);
@@ -286,7 +286,7 @@ fn bound_by(ctx: &mut Ctx, ast: &Ast, roots: &[ExprId]) -> Vec<ExprId> {
 
 /// Whether the point of a statement whose value is `value` binds anything
 /// in front of it, as it stands now.
-pub fn binds_before(ctx: &mut Ctx, value: ExprId) -> bool {
+pub fn binds_before<'r>(ctx: &mut Ctx<'_, 'r>, value: ExprId) -> bool {
     let Some(ast) = ctx.ast() else {
         return false;
     };
@@ -318,7 +318,7 @@ fn is_a_call(ast: &Ast, expr: ExprId) -> bool {
 /// reaches a definition the table of actions holds, or the self name of one
 /// (rule 6 of `lang.md` 1.3). The callee is read as a call reads it, and
 /// what it does not reach is the call's own error.
-fn calls_an_action(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> bool {
+fn calls_an_action<'r>(ctx: &mut Ctx<'_, 'r>, ast: &Ast, call: ExprId) -> bool {
     let Expr::Call { head, .. } = *ast.expr(call) else {
         return false;
     };
@@ -340,7 +340,7 @@ fn calls_an_action(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> bool {
 /// Whether a call stands in code only: it names an action, or it was found
 /// to be no term where it stood, and it is no call of a function whose
 /// result is `const`, which the checker runs (`lang.md` 2.15).
-fn runs_as_code(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> bool {
+fn runs_as_code<'r>(ctx: &mut Ctx<'_, 'r>, ast: &Ast, call: ExprId) -> bool {
     if !is_a_call(ast, call) {
         return false;
     }
@@ -354,7 +354,7 @@ fn runs_as_code(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> bool {
 
 /// The definition a call names as its callee: by a name or a path, or as the
 /// self name of one.
-fn callee_global(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> Option<GlobalId> {
+fn callee_global<'r>(ctx: &mut Ctx<'_, 'r>, ast: &Ast, call: ExprId) -> Option<GlobalId> {
     let Expr::Call { head, .. } = *ast.expr(call) else {
         return None;
     };
@@ -376,7 +376,7 @@ fn callee_global(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> Option<GlobalId> {
 /// of its binders written `0`, bare or through a module (`lang.md` 1.2 and
 /// 2.15), each with whether it is a key. A callee of any other form has
 /// none here.
-fn key_names(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> Vec<(String, bool)> {
+fn key_names<'r>(ctx: &mut Ctx<'_, 'r>, ast: &Ast, call: ExprId) -> Vec<(String, bool)> {
     let Expr::Call { head, .. } = *ast.expr(call) else {
         return Vec::new();
     };
@@ -403,13 +403,17 @@ fn key_names(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> Vec<(String, bool)> {
 /// definition, or a path of fields on one: a parameter, a field of a key,
 /// a field of an instance. `None` for any other callee, and for a path
 /// with no such field, which is the call's own error.
-fn variable_path(ctx: &mut Ctx, ast: &Ast, expr: ExprId) -> Option<(Value, Value)> {
+fn variable_path<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ast: &Ast,
+    expr: ExprId,
+) -> Option<(Value<'r>, Value<'r>)> {
     match *ast.expr(expr) {
         Expr::Name(name) => match crate::names::resolve(ctx, name).ok()? {
             Resolved::Local(at) => {
                 let local = ctx.local(at)?;
                 match local.kind {
-                    LocalKind::Bound => Some((Value::var(local.level), local.ty.clone())),
+                    LocalKind::Bound => Some((Value::var(local.level), local.ty)),
                     _ => None,
                 }
             }
@@ -435,8 +439,8 @@ fn variable_path(ctx: &mut Ctx, ast: &Ast, expr: ExprId) -> Option<(Value, Value
 
 /// Whether a type is a function type that acts, under the variables in
 /// scope (rule 6 of `lang.md` 1.3).
-fn acts_by_type(ctx: &Ctx, ty: &Value) -> bool {
-    let types = |level: Lvl| ctx.local_at(level).map(|local| local.ty.clone());
+fn acts_by_type<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> bool {
+    let types = |level: Lvl| ctx.local_at(level).map(|local| local.ty);
     lus_core::check::action::acts_by_type(ctx.cx(), ctx.depth(), &types, ty).unwrap_or(false)
 }
 
@@ -444,7 +448,7 @@ fn acts_by_type(ctx: &Ctx, ty: &Value) -> bool {
 /// with no type for the point needs one when it has, because the binding of
 /// an operator that gives an equation is a `match`, whose type is written
 /// out.
-pub fn has_operator(ctx: &mut Ctx, root: ExprId) -> bool {
+pub fn has_operator<'r>(ctx: &mut Ctx<'_, 'r>, root: ExprId) -> bool {
     let Some(ast) = ctx.ast() else {
         return false;
     };
@@ -465,7 +469,13 @@ pub fn has_operator(ctx: &mut Ctx, root: ExprId) -> bool {
 ///
 /// With [`Walk::Actions`], a call that is no term is one of them, after its
 /// arguments (`lang.md` 2.7).
-fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut Vec<ExprId>) {
+fn operators<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ast: &Ast,
+    expr: ExprId,
+    actions: Walk,
+    found: &mut Vec<ExprId>,
+) {
     // A read through an address is a call of `memory.lus` that takes the
     // access to the cell, so it is bound in front as an operator is, after
     // what its path runs (`lang.md` 2.10). So is an address that a call or
@@ -576,7 +586,7 @@ fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut 
 /// A block with statements, a `match` or a loop, which a point binds in
 /// front of its statement once it is found to need it (`lang.md` 2.7): every
 /// one is the point's own, and one found so is bound.
-fn nested_part(ctx: &Ctx, expr: ExprId, actions: Walk, found: &mut Vec<ExprId>) {
+fn nested_part<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, actions: Walk, found: &mut Vec<ExprId>) {
     let listed = match actions {
         Walk::Operators => false,
         Walk::Actions => ctx.binds_first(expr),
@@ -599,7 +609,7 @@ pub(crate) fn is_nested(ast: &Ast, expr: ExprId) -> bool {
 /// Whether a part of a point only reads: a name, or a call that the point
 /// does not have to bind. It is bound in front only before a construct that
 /// is.
-fn is_read(ctx: &mut Ctx, ast: &Ast, expr: ExprId) -> bool {
+fn is_read<'r>(ctx: &mut Ctx<'_, 'r>, ast: &Ast, expr: ExprId) -> bool {
     // A read through an address takes the access to the cell, and is bound
     // as an operator is.
     if crate::memory::binds(ctx, expr) {
@@ -613,7 +623,7 @@ fn is_read(ctx: &mut Ctx, ast: &Ast, expr: ExprId) -> bool {
 }
 
 /// Whether a name is a local of the program in scope: a read of it runs.
-fn runs_here(ctx: &Ctx, ast: &Ast, expr: ExprId) -> bool {
+fn runs_here<'r>(ctx: &Ctx<'_, 'r>, ast: &Ast, expr: ExprId) -> bool {
     let Expr::Name(name) = *ast.expr(expr) else {
         return false;
     };
@@ -629,7 +639,13 @@ fn runs_here(ctx: &Ctx, ast: &Ast, expr: ExprId) -> bool {
 /// What a path that names a cell in memory runs before the cell is reached:
 /// its indices, and the value its first address is. A read on the way, of
 /// an address held in memory, is bound with the path itself.
-fn place_parts(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut Vec<ExprId>) {
+fn place_parts<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ast: &Ast,
+    expr: ExprId,
+    actions: Walk,
+    found: &mut Vec<ExprId>,
+) {
     let base = match *ast.expr(expr) {
         Expr::Deref(base) | Expr::Path { base, .. } => base,
         Expr::Index { base, index } => {
@@ -646,21 +662,21 @@ fn place_parts(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mu
 
 /// The bindings of the point, in order, around what the rest of it makes.
 /// `at` is the tree and the expressions the point is made of.
-fn bindings(
-    ctx: &mut Ctx,
+fn bindings<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     at: (&Ast, &[ExprId]),
     found: &[ExprId],
-    (names, root): (Option<(ExprId, Ident)>, Root<'_>),
-    expected: Option<&Value>,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    (names, root): (Option<(ExprId, Ident)>, Root<'_, 'r>),
+    expected: Option<&Value<'r>>,
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     let Some((&first, rest)) = found.split_first() else {
         return body(ctx);
     };
     let from = ctx.locals_len();
     if crate::memory::binds(ctx, first) {
         let whole = match expected {
-            Some(value) => value.clone(),
+            Some(value) => *value,
             None => {
                 let origin = ctx.origin_of_expr(first);
                 ctx.fresh_type_meta(origin)?.1
@@ -703,7 +719,7 @@ fn bindings(
     let whole = match (&binding.how, expected) {
         (How::Tuple { .. }, _) => None,
         (How::One, _) if !reads_a_copied_field(ctx, at, first)? => None,
-        (How::One, Some(value)) => Some(value.clone()),
+        (How::One, Some(value)) => Some(*value),
         (How::One, None) => {
             let origin = ctx.origin_of_expr(first);
             Some(ctx.fresh_type_meta(origin)?.1)
@@ -728,12 +744,12 @@ fn bindings(
 /// an address, a cell from its binding to the end of its scope, as the local
 /// of any other binding is (`lang.md` 2.10 and 2.12). `from` is where the
 /// locals of the binding start.
-fn cells_of_binding(
-    ctx: &mut Ctx,
+fn cells_of_binding<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     from: usize,
     value: ExprId,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     let Some(block) = crate::block::innermost_block(ctx) else {
         return body(ctx);
     };
@@ -765,14 +781,14 @@ fn cells_of_binding(
 /// would be written in turn until the limit of moves. A binding that gave
 /// no token, an address or a number, changes nothing a move reads, so a
 /// move is written in front of it.
-fn after_one(
-    ctx: &mut Ctx,
+fn after_one<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     from: usize,
     (at, rest): ((&Ast, &[ExprId]), &[ExprId]),
-    (names, root): (Option<(ExprId, Ident)>, Root<'_>),
-    expected: Option<&Value>,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    (names, root): (Option<(ExprId, Ident)>, Root<'_, 'r>),
+    expected: Option<&Value<'r>>,
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     match expected {
         // What follows the last binding is retried already, by the point.
         Some(expected) if !rest.is_empty() && crate::tokens::holds_any_from(ctx, from) => {
@@ -789,11 +805,11 @@ fn after_one(
 /// scope with no name, and no path of the statement reaches them. Where the
 /// statement binds the result itself or reads a token of it, a call that
 /// states a fact would take that token from under the path (`lang.md` 4.6).
-fn reads_a_copied_field(
-    ctx: &mut Ctx,
+fn reads_a_copied_field<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     (ast, roots): (&Ast, &[ExprId]),
     call: ExprId,
-) -> Elab<bool> {
+) -> Elab<'r, bool> {
     let Some(field) = roots
         .iter()
         .find_map(|root| field_read(ast, *root, call, 0))
@@ -876,7 +892,7 @@ enum How {
 }
 
 /// Wraps the rest of the point in one binding.
-fn wrap(ctx: &mut Ctx, binding: &Binding, rest: TermId) -> Elab<TermId> {
+fn wrap<'r>(ctx: &mut Ctx<'_, 'r>, binding: &Binding, rest: TermId) -> Elab<'r, TermId> {
     let body = match &binding.how {
         How::One => rest,
         How::Tuple {
@@ -923,7 +939,7 @@ fn wrap(ctx: &mut Ctx, binding: &Binding, rest: TermId) -> Elab<TermId> {
 /// starts, and what it gives is brought into scope for the rest of the
 /// point as a new value, with no definition, under the text of the call,
 /// which no program can write as a name (`lang.md` 2.7).
-fn one_call(ctx: &mut Ctx, expr: ExprId) -> Elab<Binding> {
+fn one_call<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, Binding> {
     let origin = ctx.origin_of_expr(expr);
     ctx.stand_in_code(expr);
     let (value, result) = crate::expr::infer(ctx, expr)?;
@@ -931,7 +947,7 @@ fn one_call(ctx: &mut Ctx, expr: ExprId) -> Elab<Binding> {
     // index built over many statements is one name here (`lang.md` 4.2).
     let ty = ctx.quote_named(&result)?;
     let name = crate::tokens::name_of_call(ctx, expr, value);
-    let level = ctx.push_bound(None, name, result.clone(), None);
+    let level = ctx.push_bound(None, name, result, None);
     ctx.set_in_front(expr, Some(InFront::Part(level, result)));
     Ok(Binding {
         origin,
@@ -945,13 +961,13 @@ fn one_call(ctx: &mut Ctx, expr: ExprId) -> Elab<Binding> {
 /// One operator: the extern it stands for is called on its operands, and
 /// the value it gives is brought into scope for the rest of the point under
 /// a name no program can write.
-fn one_operator(
-    ctx: &mut Ctx,
+fn one_operator<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     bound: Option<Ident>,
-    expected: Option<&Value>,
-    (ast, roots, root): (&Ast, &[ExprId], Root<'_>),
-) -> Elab<Binding> {
+    expected: Option<&Value<'r>>,
+    (ast, roots, root): (&Ast, &[ExprId], Root<'_, 'r>),
+) -> Elab<'r, Binding> {
     let Expr::Binary { op, lhs, rhs } = ctx.expr(expr) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -964,7 +980,7 @@ fn one_operator(
         false => None,
         true => match root {
             Root::Expected => expected.cloned(),
-            Root::Given(value) => Some(value.clone()),
+            Root::Given(value) => Some(*value),
             Root::Declared(declared) => {
                 let (ty, _) = crate::function::binding_type(ctx, declared)?;
                 Some(ctx.eval(ty)?)
@@ -1014,10 +1030,15 @@ fn reached(ast: &Ast, roots: &[ExprId], operator: ExprId) -> bool {
 
 /// `t = lt(a, b);`: the value is a transparent binding, as `x = e;` in a
 /// block is.
-fn one_value(ctx: &mut Ctx, expr: ExprId, result: &Value, value: TermId) -> Elab<How> {
+fn one_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    result: &Value<'r>,
+    value: TermId,
+) -> Elab<'r, How> {
     let made = ctx.eval(value)?;
     let name = ctx.no_name();
-    let level = ctx.push_defined(None, name, result.clone(), made);
+    let level = ctx.push_defined(None, name, *result, made);
     let erased = ctx.position() == Position::Erased;
     ctx.set_in_front(expr, Some(InFront::Operator(level, erased)));
     Ok(How::One)
@@ -1030,14 +1051,14 @@ fn one_value(ctx: &mut Ctx, expr: ExprId, result: &Value, value: TermId) -> Elab
 /// tuple, as an operator on two literals does (2.15), each field is that
 /// field of the tuple: the branch defines it so, and `4000 + 96` is `4096`
 /// wherever its name stands.
-fn tuple_of_value_and_equation(
-    ctx: &mut Ctx,
+fn tuple_of_value_and_equation<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     (expr, call): (ExprId, TermId),
     written_as: Option<Ident>,
-    result: &Value,
+    result: &Value<'r>,
     origin: Origin,
-    expected: Option<&Value>,
-) -> Elab<How> {
+    expected: Option<&Value<'r>>,
+) -> Elab<'r, How> {
     let made = ctx.eval(call)?;
     let given = match ctx.force(&made)? {
         Value::Tuple(_, elements) => Some(elements),
@@ -1046,11 +1067,11 @@ fn tuple_of_value_and_equation(
     // The type of the whole binding is the type of what comes after it. A
     // point with no type to go by leaves an unknown, which its caller settles.
     let whole = match expected {
-        Some(value) => value.clone(),
+        Some(value) => *value,
         None => ctx.fresh_type_meta(origin)?.1,
     };
     let name = ctx.no_name();
-    let bound = ctx.push_bound(None, name, result.clone(), None);
+    let bound = ctx.push_bound(None, name, *result, None);
     let Some(ix) = bound.to_index(ctx.depth()) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -1059,7 +1080,7 @@ fn tuple_of_value_and_equation(
     // about it: what follows the binding is no function of the tuple.
     let motive_name = ctx.no_name();
     let before = ctx.locals_len();
-    ctx.push_bound(None, motive_name, result.clone(), None);
+    ctx.push_bound(None, motive_name, *result, None);
     let motive = ctx.quote(&whole);
     ctx.truncate_locals(before);
     let motive = motive?;
@@ -1069,7 +1090,7 @@ fn tuple_of_value_and_equation(
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let list = binders_of(ctx, &fields)?;
-    let mut env = fields.env.clone();
+    let mut env = fields.env;
     let mut names: Vec<Name> = Vec::with_capacity(list.len());
     let mut fields: Vec<Value> = Vec::with_capacity(list.len());
     let mut value: Option<Lvl> = None;
@@ -1099,9 +1120,9 @@ fn tuple_of_value_and_equation(
             });
         }
         if let Some(element) = given.as_ref().and_then(|given| given.get(fields.len())) {
-            ctx.cx_mut().push_def(level, element.clone());
+            ctx.cx_mut().push_def(level, *element);
         }
-        env = env.push(Value::var(level));
+        env = env.push(ctx.cx().region(), Value::var(level));
         fields.push(Value::var(level));
         names.push(name);
         if value.is_none() {
@@ -1119,9 +1140,12 @@ fn tuple_of_value_and_equation(
     // is no fact a hole lists.
     let hypotheses = match ctx.cx().signature().builtins().type_con(Known::PreludeEq) {
         Some(eq) => {
-            let tuple = Value::Tuple(Lazy::ready(result.clone()), fields.into());
-            let args = vec![result.clone(), Value::var(bound), tuple.clone()];
-            let ty = Value::TypeCon(eq, args.into());
+            let tuple = Value::Tuple(
+                Lazy::ready(ctx.cx().region(), *result),
+                ctx.cx().region().run(fields),
+            );
+            let args = vec![*result, Value::var(bound), tuple];
+            let ty = Value::TypeCon(eq, ctx.cx().region().run(args));
             let term = ctx.quote(&ty)?;
             let name = ctx.no_name();
             ctx.push_bound(None, name, ty, Some(Mark::Erased));
@@ -1147,7 +1171,7 @@ fn tuple_of_value_and_equation(
 }
 
 /// The binders of a function type or of a tuple type.
-fn binders_of(ctx: &Ctx, closure: &Closure) -> Elab<Vec<Binder>> {
+fn binders_of<'r>(ctx: &Ctx<'_, 'r>, closure: &Closure<'r>) -> Elab<'r, Vec<Binder>> {
     let list = ctx
         .cx()
         .store()
@@ -1185,13 +1209,13 @@ fn operation_of(op: BinOp) -> Operation {
 ///
 /// `==` on two addresses is `eq_ref` of `memory.lus`, which takes the type
 /// they point to and no key.
-fn operation_call(
-    ctx: &mut Ctx,
+fn operation_call<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     operation: Operation,
     operands: (ExprId, ExprId),
-    asked: Option<&Value>,
-) -> Elab<Applied> {
+    asked: Option<&Value<'r>>,
+) -> Elab<'r, Applied<'r>> {
     let origin = ctx.origin_of_expr(expr);
     let at = ctx.expr_loc(expr);
     let (lhs, rhs) = operands;
@@ -1246,7 +1270,11 @@ fn operation_call(
 /// The sign and the width of an integer type, each as the value form it
 /// computes to, as the two entries a call of an operation gives its keys by. A type that is no `Integer(sign, width)`
 /// gives none, and the call says what it expected of the operand.
-fn key_entries(ctx: &mut Ctx, ty: &Value, entries: &mut Vec<(&str, Entry)>) -> Elab<()> {
+fn key_entries<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ty: &Value<'r>,
+    entries: &mut Vec<(&str, Entry<'r>)>,
+) -> Elab<'r, ()> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(sign_type), Some(width_type)) = (
         builtins.type_con(Known::MachineSign),
@@ -1257,7 +1285,7 @@ fn key_entries(ctx: &mut Ctx, ty: &Value, entries: &mut Vec<(&str, Entry)>) -> E
     let Some((sign, width)) = keys_at(ctx.cx(), ty, 0)? else {
         return Ok(());
     };
-    let none = || lus_core::value::Args::from(Vec::new());
+    let none = lus_core::region::Thin::empty;
     // A key is given its value form: a type may name it by a call that
     // computes to one, as `Integer(.Unsigned, width_of(.Double))` of
     // `floats.lus` does (`lang.md` 2.15).
@@ -1274,7 +1302,12 @@ fn key_entries(ctx: &mut Ctx, ty: &Value, entries: &mut Vec<(&str, Entry)>) -> E
 
 /// LUS2001: an operand of a type that is no integer type, and for `==` no
 /// address either (`lang.md` 2.12).
-fn no_integer(ctx: &mut Ctx, operand: ExprId, operation: Operation, ty: &Value) -> ElabError {
+fn no_integer<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    operand: ExprId,
+    operation: Operation,
+    ty: &Value<'r>,
+) -> ElabError<'r> {
     let names = ctx.names();
     let found = ctx.show(ty, &names);
     let expected = match operation {
@@ -1298,7 +1331,7 @@ fn no_integer(ctx: &mut Ctx, operand: ExprId, operation: Operation, ty: &Value) 
 }
 
 /// Whether a type is `Ref(T)`, the type of an address.
-fn is_address(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+fn is_address<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let ref_type = ctx.cx().signature().builtins().global(Known::MemoryRef);
     Ok(match ctx.force(ty)? {
         Value::Rigid(lus_core::value::Head::Global(id), _) => Some(id) == ref_type,
@@ -1308,14 +1341,14 @@ fn is_address(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
 
 /// Whether an operand is a decimal literal, which has no type of its own
 /// (`lang.md` 2.11).
-fn is_literal(ctx: &Ctx, expr: ExprId) -> bool {
+fn is_literal<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
     matches!(ctx.expr(expr), Expr::Number(_) | Expr::Negative(_))
 }
 
 /// Whether an operand has no type of its own (`lang.md` 2.12): a literal,
 /// or a block or a `match` whose value is one in some branch, where nothing
 /// gives the value a type.
-fn no_type_of_its_own(ctx: &Ctx, expr: ExprId) -> bool {
+fn no_type_of_its_own<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
     match ctx.expr(expr) {
         Expr::Number(_) | Expr::Negative(_) => true,
         Expr::Block {
@@ -1334,11 +1367,11 @@ fn no_type_of_its_own(ctx: &Ctx, expr: ExprId) -> bool {
 /// the first field of the call of `div_exact`, at the sign and the width of
 /// the type the place asks for. Both operands are literals, so its equation
 /// is no hypothesis that a hole would miss.
-pub fn literal_quotient(
-    ctx: &mut Ctx,
+pub fn literal_quotient<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
-    expected: Option<&Value>,
-) -> Elab<(TermId, Value)> {
+    expected: Option<&Value<'r>>,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let Expr::Binary { lhs, rhs, .. } = ctx.expr(expr) else {
         return Err(ElabError::Core(CoreError::BadId));
     };

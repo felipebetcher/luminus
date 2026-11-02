@@ -30,7 +30,7 @@ pub struct ModulePrefixes<'c> {
 
 impl<'c> ModulePrefixes<'c> {
     /// The paths as the module being elaborated reads them.
-    pub fn new(ctx: &'c Ctx<'_>) -> Self {
+    pub fn new<'r>(ctx: &'c Ctx<'_, 'r>) -> Self {
         let (items, types) = ctx.module_tables();
         ModulePrefixes::of(ctx.session(), ctx.module(), items, types)
     }

@@ -17,6 +17,7 @@ use crate::library::Found;
 use crate::library::Known;
 use crate::meta::MetaStore;
 use crate::print::{PrintOptions, print_term_with};
+use crate::region::Region;
 use crate::signature::{CtorDecl, GlobalDecl, GlobalKind, Signature, TypeConDecl};
 use crate::store::TermStore;
 use crate::term::{
@@ -806,19 +807,19 @@ impl Builder {
     /// no metavariable yet. The builder keeps its names, so a term of that
     /// context is printed with `print_in`. It makes no more terms afterwards:
     /// a test adds them through `Cx::store_mut`.
-    pub fn take_cx(&mut self) -> Cx {
+    pub fn take_cx<'r>(&mut self, region: &'r Region) -> Cx<'r> {
         let store = std::mem::take(&mut self.store);
         let signature = std::mem::take(&mut self.signature);
-        Cx::new(store, signature, MetaStore::new())
+        Cx::new(region, store, signature, MetaStore::new())
     }
 
     /// A term of a context the builder handed out, in the surface syntax.
-    pub fn print_in(&self, cx: &Cx, term: TermId) -> String {
+    pub fn print_in<'r>(&self, cx: &Cx<'r>, term: TermId) -> String {
         self.print_in_with(cx, term, PrintOptions::default())
     }
 
     /// The same, showing as much as `options` asks for.
-    pub fn print_in_with(&self, cx: &Cx, term: TermId, options: PrintOptions) -> String {
+    pub fn print_in_with<'r>(&self, cx: &Cx<'r>, term: TermId, options: PrintOptions) -> String {
         print_term_with(
             cx.store(),
             cx.signature(),

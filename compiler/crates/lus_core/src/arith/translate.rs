@@ -46,6 +46,7 @@
 //! anything. A metavariable that is still unsolved therefore stands for a
 //! number nobody knows yet, which is an atom like any other.
 
+use crate::region::Region;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::arith::certificate::{Certificate, EndAt, FactRef};
@@ -79,12 +80,12 @@ use crate::value::{Args, Elim, Head, Identity, UnfoldHead, Value};
 /// `problem.guarded`. Every index in `goal` is a fact of `problem`. The problem
 /// has been through [`Problem::check`].
 #[derive(Clone, Debug)]
-pub struct Translated {
+pub struct Translated<'r> {
     /// The hypotheses and the negated goal.
     pub problem: Problem,
     /// The value `Unknown(i)` stands for: an atom, or the `sub`, the `half`
     /// or the `part_of` call the unknown names.
-    pub unknowns: Vec<Value>,
+    pub unknowns: Vec<Value<'r>>,
     /// Which rule made each unknown, in the same order. A counterexample is
     /// read out as one line for each atom, so what is an atom is said here
     /// and not worked out again outside.
@@ -109,7 +110,7 @@ pub struct Translated {
     pub goal: Vec<u32>,
 }
 
-impl Translated {
+impl<'r> Translated<'r> {
     /// The hypotheses a certificate names: those that stated a fact or a
     /// difference a step or an end of it reads, each by its place in the list
     /// the problem was read from (`lang.md` 3.1).
@@ -255,13 +256,13 @@ pub enum NotInFragment {
 /// # Called by
 ///
 /// `lus_elab::holes::translate_goal`.
-pub fn translate(
-    cx: &mut Cx,
+pub fn translate<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    goal: &Value,
-    hypotheses: &[(TermId, Value)],
-) -> Result<Result<Translated, NotInFragment>, CoreError> {
+    goal: &Value<'r>,
+    hypotheses: &[(TermId, Value<'r>)],
+) -> Result<Result<Translated<'r>, NotInFragment>, CoreError> {
     translate_kept(
         cx,
         levels,
@@ -308,14 +309,14 @@ pub fn translate(
 /// # Called by
 ///
 /// [`translate`], `lus_elab::holes::translate_goal`.
-pub fn translate_kept(
-    cx: &mut Cx,
+pub fn translate_kept<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    goal: &Value,
-    hypotheses: &[(TermId, Value)],
-    (kept, keep): (&mut Kept, usize),
-) -> Result<Result<Translated, NotInFragment>, CoreError> {
+    goal: &Value<'r>,
+    hypotheses: &[(TermId, Value<'r>)],
+    (kept, keep): (&mut Kept<'r>, usize),
+) -> Result<Result<Translated<'r>, NotInFragment>, CoreError> {
     let mut run = Translation::resume(cx, levels, depth, kept, keep);
     // The hypotheses come first so that the facts of the problem are read in
     // the order the scope was written, and the negated goal is what is left.
@@ -345,12 +346,12 @@ pub fn translate_kept(
 /// # Cost
 ///
 /// [`translate_empty_kept`] with nothing kept: every hypothesis is read.
-pub fn translate_empty(
-    cx: &mut Cx,
+pub fn translate_empty<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    hypotheses: &[(TermId, Value)],
-) -> Result<Translated, CoreError> {
+    hypotheses: &[(TermId, Value<'r>)],
+) -> Result<Translated<'r>, CoreError> {
     translate_empty_kept(cx, levels, depth, hypotheses, (&mut Kept::default(), 0))
 }
 
@@ -366,13 +367,13 @@ pub fn translate_empty(
 /// # Called by
 ///
 /// [`translate_empty`], `lus_elab::holes::translate_goal`.
-pub fn translate_empty_kept(
-    cx: &mut Cx,
+pub fn translate_empty_kept<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    hypotheses: &[(TermId, Value)],
-    (kept, keep): (&mut Kept, usize),
-) -> Result<Translated, CoreError> {
+    hypotheses: &[(TermId, Value<'r>)],
+    (kept, keep): (&mut Kept<'r>, usize),
+) -> Result<Translated<'r>, CoreError> {
     let mut run = Translation::resume(cx, levels, depth, kept, keep);
     run.read_hypotheses(cx, hypotheses, keep)?;
     *kept = run.kept();
@@ -396,10 +397,10 @@ pub fn translate_empty_kept(
 /// `from_each` are as long as each other, and so are `differ` and
 /// `differ_from`.
 #[derive(Clone, Default)]
-pub struct Kept {
+pub struct Kept<'r> {
     /// How many binders every value stands under, once something is read.
     depth: Option<Lvl>,
-    named: Vec<Named>,
+    named: Vec<Named<'r>>,
     facts: Vec<Linear>,
     strict: BTreeSet<u32>,
     from_each: Vec<Option<u32>>,
@@ -424,7 +425,7 @@ struct Mark {
     narrowed: usize,
 }
 
-impl Kept {
+impl<'r> Kept<'r> {
     /// How many hypotheses it read.
     pub fn read(&self) -> usize {
         self.marks.len()
@@ -486,13 +487,13 @@ impl Kept {
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::leaves_read`.
-pub fn translate_terms(
-    cx: &mut Cx,
+pub fn translate_terms<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    hypotheses: &[(TermId, Value)],
-    terms: &[Value],
-) -> Result<Option<(Translated, Vec<Reading>)>, CoreError> {
+    hypotheses: &[(TermId, Value<'r>)],
+    terms: &[Value<'r>],
+) -> Result<Option<(Translated<'r>, Vec<Reading>)>, CoreError> {
     let mut run = Translation::new(cx, levels, depth);
     run.read_hypotheses(cx, hypotheses, hypotheses.len())?;
     let mut readings = Vec::with_capacity(terms.len());
@@ -552,9 +553,9 @@ impl Reading {
 /// What a proposition of the fragment compares, and whether a `Not` stands in
 /// front of it.
 #[derive(Clone, Debug)]
-struct Read {
+struct Read<'r> {
     /// The two terms and how they are compared.
-    prop: Prop,
+    prop: Prop<'r>,
     /// True when the source wrote `Not` around it.
     negated: bool,
 }
@@ -562,29 +563,29 @@ struct Read {
 /// How two terms of type `Nat`, two of type `Int` or two of type `Part` are
 /// compared.
 #[derive(Clone, Debug)]
-enum Prop {
+enum Prop<'r> {
     /// `Le(a, b)`, which is `a <= b`.
-    Le(Value, Value),
+    Le(Value<'r>, Value<'r>),
     /// `Eq(Nat, a, b)`.
-    Eq(Value, Value),
+    Eq(Value<'r>, Value<'r>),
     /// `IntLe(x, y)`, which is `x <= y` between two integers.
-    IntLe(Value, Value),
+    IntLe(Value<'r>, Value<'r>),
     /// `IntLt(x, y)`, which is `x < y` between two integers.
-    IntLt(Value, Value),
+    IntLt(Value<'r>, Value<'r>),
     /// `Eq(Int, x, y)`.
-    IntEq(Value, Value),
+    IntEq(Value<'r>, Value<'r>),
     /// `PartLe(p, q)`, which is `p <= q`.
-    PartLe(Value, Value),
+    PartLe(Value<'r>, Value<'r>),
     /// `PartLt(p, q)`, which is `p < q`.
-    PartLt(Value, Value),
+    PartLt(Value<'r>, Value<'r>),
     /// `Eq(Part, p, q)`.
-    PartEq(Value, Value),
+    PartEq(Value<'r>, Value<'r>),
 }
 
-impl Read {
+impl<'r> Read<'r> {
     /// The proposition with the `Not` put on or taken off. This is what makes
     /// the problem hold the negated goal.
-    fn negated(&self) -> Read {
+    fn negated(&self) -> Read<'r> {
         Read {
             prop: self.prop.clone(),
             negated: !self.negated,
@@ -651,14 +652,14 @@ impl Kind {
 
 /// One unknown: what it names, and what says two of them are the same.
 #[derive(Clone)]
-struct Named {
+struct Named<'r> {
     /// Which rule made it.
     kind: Kind,
     /// The arguments compared to decide that two of them are one. For an
     /// atom it is the atom itself.
-    args: Vec<Value>,
+    args: Vec<Value<'r>>,
     /// The value the unknown stands for, as it was written.
-    value: Value,
+    value: Value<'r>,
     /// The [`print_of`] of each argument, which tells most arguments that
     /// cannot convert apart without comparing them.
     prints: Prints,
@@ -671,13 +672,13 @@ struct Named {
 }
 
 /// The problem as it is being built.
-struct Translation<'a> {
+struct Translation<'a, 'r> {
     /// How many binders every value stands under.
     depth: Lvl,
     /// The names the checker knows (`lang.md` 2.11).
     builtins: Builtins,
     /// The unknowns, in the order they were first met.
-    named: Vec<Named>,
+    named: Vec<Named<'r>>,
     /// The facts so far.
     facts: Vec<Linear>,
     /// The facts that are strict, each by its index in `facts`.
@@ -707,8 +708,8 @@ struct Translation<'a> {
     by_identity: IdMap<(Kind, Vec<Identity>), usize>,
 }
 
-impl<'a> Translation<'a> {
-    fn new(cx: &Cx, levels: &'a mut LevelGraph, depth: Lvl) -> Translation<'a> {
+impl<'a, 'r> Translation<'a, 'r> {
+    fn new(cx: &Cx<'r>, levels: &'a mut LevelGraph, depth: Lvl) -> Translation<'a, 'r> {
         Translation {
             depth,
             builtins: *cx.signature().builtins(),
@@ -731,12 +732,12 @@ impl<'a> Translation<'a> {
     /// A reading that goes on from a kept one, which it takes. A reading
     /// at another depth is not taken, and nothing past `keep` hypotheses is.
     fn resume(
-        cx: &Cx,
+        cx: &Cx<'r>,
         levels: &'a mut LevelGraph,
         depth: Lvl,
-        kept: &mut Kept,
+        kept: &mut Kept<'r>,
         keep: usize,
-    ) -> Translation<'a> {
+    ) -> Translation<'a, 'r> {
         let mut run = Translation::new(cx, levels, depth);
         let mut kept = std::mem::take(kept);
         if kept.depth != Some(depth) {
@@ -775,7 +776,7 @@ impl<'a> Translation<'a> {
     }
 
     /// The reading so far, to go on from.
-    fn kept(&self) -> Kept {
+    fn kept(&self) -> Kept<'r> {
         Kept {
             depth: Some(self.depth),
             named: self.named.clone(),
@@ -797,7 +798,7 @@ impl<'a> Translation<'a> {
     /// outside has to: a term out of normal form, or one over an unknown the
     /// problem does not have, could only be a defect of the reading above,
     /// and is a failure of the checker and not a problem to search.
-    fn finish(self) -> Result<Translated, CoreError> {
+    fn finish(self) -> Result<Translated<'r>, CoreError> {
         let unknowns = u32::try_from(self.named.len()).map_err(|_| CoreError::TooDeep)?;
         let mut rational = BTreeSet::new();
         for (at, named) in self.named.iter().enumerate() {
@@ -842,8 +843,8 @@ impl<'a> Translation<'a> {
     /// the hypothesis it came from.
     fn read_hypotheses(
         &mut self,
-        cx: &mut Cx,
-        hypotheses: &[(TermId, Value)],
+        cx: &mut Cx<'r>,
+        hypotheses: &[(TermId, Value<'r>)],
         upto: usize,
     ) -> Result<(), CoreError> {
         let from = self.marks.len();
@@ -878,8 +879,13 @@ impl<'a> Translation<'a> {
     /// `g`. The unknowns of `G` are made first, then those of `R`, and the
     /// guarded fact takes the next number of its list after what a `sub` or
     /// a quotient met on the way stated. Any other type states nothing.
-    fn read_guarded(&mut self, cx: &mut Cx, ty: &Value, from: u32) -> Result<(), CoreError> {
-        let Value::Pi(closure, _) = force_at(cx, ty.clone(), 0)? else {
+    fn read_guarded(
+        &mut self,
+        cx: &mut Cx<'r>,
+        ty: &Value<'r>,
+        from: u32,
+    ) -> Result<(), CoreError> {
+        let Value::Pi(closure, _) = force_at(cx, *ty, 0)? else {
             return Ok(());
         };
         if cx.store().telescope_len(closure.telescope) != 1 {
@@ -887,7 +893,7 @@ impl<'a> Translation<'a> {
         }
         let proof = [Value::var(self.depth)];
         let binders = open_telescope(cx, &closure, &proof, 0)?;
-        let Some(guard) = binders.first().map(|binder| binder.ty.clone()) else {
+        let Some(guard) = binders.first().map(|binder| binder.ty) else {
             return Ok(());
         };
         let result = close_body(cx, &closure, &proof, 0)?;
@@ -972,16 +978,20 @@ impl<'a> Translation<'a> {
     /// definition whose body is a function type, so it is gone once anything
     /// is unfolded, while `Le`, `Lt` and `Eq` are definitions whose body is
     /// the type former, so only the forced head names them.
-    fn read_prop(&mut self, cx: &mut Cx, ty: &Value) -> Result<Option<Read>, CoreError> {
-        let folded = force_at_with(cx, ty.clone(), 0, Unfolding::No)?;
+    fn read_prop(
+        &mut self,
+        cx: &mut Cx<'r>,
+        ty: &Value<'r>,
+    ) -> Result<Option<Read<'r>>, CoreError> {
+        let folded = force_at_with(cx, *ty, 0, Unfolding::No)?;
         let mut negated = false;
-        let mut inner = ty.clone();
-        if let Some((id, args)) = global_call(&folded)
+        let mut inner = *ty;
+        if let Some((id, args)) = global_call(cx.region(), &folded)
             && self.builtins.global(Known::PreludeNot) == Some(id)
             && let [only] = args.as_ref()
         {
             negated = true;
-            inner = only.clone();
+            inner = *only;
         }
         // The orders of `Int` are definitions by cases on their arguments,
         // so they are read before anything unfolds them.
@@ -1009,22 +1019,22 @@ impl<'a> Translation<'a> {
         if self.builtins.type_con(Known::PreludeLe) == Some(id)
             && let [left, right] = args.as_ref()
         {
-            let prop = Prop::Le(left.clone(), right.clone());
+            let prop = Prop::Le(*left, *right);
             return Ok(Some(Read { prop, negated }));
         }
         if self.builtins.type_con(Known::PreludeEq) == Some(id)
             && let [ty, left, right] = args.as_ref()
         {
             if is_nat(cx, &self.builtins, ty)? {
-                let prop = Prop::Eq(left.clone(), right.clone());
+                let prop = Prop::Eq(*left, *right);
                 return Ok(Some(Read { prop, negated }));
             }
             if is_int(cx, &self.builtins, ty)? {
-                let prop = Prop::IntEq(left.clone(), right.clone());
+                let prop = Prop::IntEq(*left, *right);
                 return Ok(Some(Read { prop, negated }));
             }
             if is_part(cx, &self.builtins, ty)? {
-                let prop = Prop::PartEq(left.clone(), right.clone());
+                let prop = Prop::PartEq(*left, *right);
                 return Ok(Some(Read { prop, negated }));
             }
         }
@@ -1043,7 +1053,7 @@ impl<'a> Translation<'a> {
     ///
     /// Over parts nothing is added to turn an order around: the `Not` of
     /// `PartLe(p, q)` is `p - q > 0`, and `PartLt(p, q)` is `q - p > 0`.
-    fn assert(&mut self, cx: &mut Cx, read: &Read) -> Result<(), CoreError> {
+    fn assert(&mut self, cx: &mut Cx<'r>, read: &Read<'r>) -> Result<(), CoreError> {
         match (&read.prop, read.negated) {
             (Prop::Le(left, right), false) => {
                 let (left, right) = self.two(cx, left, right)?;
@@ -1123,9 +1133,9 @@ impl<'a> Translation<'a> {
     /// Both sides of a proposition, read as linear terms.
     fn two(
         &mut self,
-        cx: &mut Cx,
-        left: &Value,
-        right: &Value,
+        cx: &mut Cx<'r>,
+        left: &Value<'r>,
+        right: &Value<'r>,
     ) -> Result<(Linear, Linear), CoreError> {
         let left = self.term(cx, left)?;
         let right = self.term(cx, right)?;
@@ -1135,9 +1145,9 @@ impl<'a> Translation<'a> {
     /// Both sides of a proposition over `Int`, read as linear terms.
     fn two_ints(
         &mut self,
-        cx: &mut Cx,
-        left: &Value,
-        right: &Value,
+        cx: &mut Cx<'r>,
+        left: &Value<'r>,
+        right: &Value<'r>,
     ) -> Result<(Linear, Linear), CoreError> {
         let left = self.int_term(cx, left)?;
         let right = self.int_term(cx, right)?;
@@ -1147,9 +1157,9 @@ impl<'a> Translation<'a> {
     /// Both sides of a proposition over parts, the left one read first.
     fn two_parts(
         &mut self,
-        cx: &mut Cx,
-        left: &Value,
-        right: &Value,
+        cx: &mut Cx<'r>,
+        left: &Value<'r>,
+        right: &Value<'r>,
     ) -> Result<(Mix, Mix), CoreError> {
         let left = self.part_term(cx, left)?;
         let right = self.part_term(cx, right)?;
@@ -1183,19 +1193,19 @@ impl<'a> Translation<'a> {
     /// runs the machine out of stack. How far the walk has come is no part of
     /// how far evaluation may go: the reading of a subterm is the same
     /// wherever it stands.
-    fn term(&mut self, cx: &mut Cx, value: &Value) -> Result<Linear, CoreError> {
-        self.walk(cx, Job::Read(value.clone()))
+    fn term(&mut self, cx: &mut Cx<'r>, value: &Value<'r>) -> Result<Linear, CoreError> {
+        self.walk(cx, Job::Read(*value))
     }
 
     /// A term of type `Int` as a linear term (`lang.md` 3.1).
-    fn int_term(&mut self, cx: &mut Cx, value: &Value) -> Result<Linear, CoreError> {
-        self.walk(cx, Job::ReadInt(value.clone()))
+    fn int_term(&mut self, cx: &mut Cx<'r>, value: &Value<'r>) -> Result<Linear, CoreError> {
+        self.walk(cx, Job::ReadInt(*value))
     }
 
     /// The one walk over terms of both types: a term of type `Int` holds
     /// terms of type `Nat`, as `.NonNeg(n)` does, and the other way round,
     /// as `int_mod(x, m)` does.
-    fn walk(&mut self, cx: &mut Cx, first: Job) -> Result<Linear, CoreError> {
+    fn walk(&mut self, cx: &mut Cx<'r>, first: Job<'r>) -> Result<Linear, CoreError> {
         let mut jobs = vec![first];
         let mut done: Vec<Linear> = Vec::new();
         while let Some(job) = jobs.pop() {
@@ -1227,13 +1237,13 @@ impl<'a> Translation<'a> {
                         jobs.push(Job::Read(left));
                     }
                     Shape::Sub(left, right) => {
-                        let args = vec![left.clone(), right.clone()];
+                        let args = vec![left, right];
                         jobs.push(Job::Sub(value, args));
                         jobs.push(Job::Read(right));
                         jobs.push(Job::Read(left));
                     }
                     Shape::Half(inner) => {
-                        let args = vec![inner.clone()];
+                        let args = vec![inner];
                         jobs.push(Job::Half(value, args));
                         jobs.push(Job::Read(inner));
                     }
@@ -1242,7 +1252,8 @@ impl<'a> Translation<'a> {
                             .builtins
                             .global(Known::MemorySize)
                             .ok_or(CoreError::Malformed)?;
-                        let of_one = apply_at(cx, global_value(cx, size)?, Args::from([elem]), 0)?;
+                        let of_one =
+                            apply_at(cx, global_value(cx, size)?, cx.region().run([elem]), 0)?;
                         jobs.push(Job::Sized(call));
                         jobs.push(Job::Read(length));
                         jobs.push(Job::Read(of_one));
@@ -1252,17 +1263,17 @@ impl<'a> Translation<'a> {
                         jobs.push(Job::Read(inner));
                     }
                     Shape::Div(call, of, by) => {
-                        let args = vec![of.clone(), Value::Nat(by.clone())];
+                        let args = vec![of, Value::Nat(cx.region().nat(by.clone()))];
                         jobs.push(Job::Div(call, args, by, Which::Quotient));
                         jobs.push(Job::Read(of));
                     }
                     Shape::Rem(call, of, by) => {
-                        let args = vec![of.clone(), Value::Nat(by.clone())];
+                        let args = vec![of, Value::Nat(cx.region().nat(by.clone()))];
                         jobs.push(Job::Div(call, args, by, Which::Remainder));
                         jobs.push(Job::Read(of));
                     }
                     Shape::IntMod(call, of, by) => {
-                        let args = vec![of.clone(), Value::Nat(by.clone())];
+                        let args = vec![of, Value::Nat(cx.region().nat(by.clone()))];
                         jobs.push(Job::Floor(call, args, by, Which::Remainder));
                         jobs.push(Job::ReadInt(of));
                     }
@@ -1279,7 +1290,7 @@ impl<'a> Translation<'a> {
                             }
                         }
                         None => {
-                            let args = vec![atom.clone()];
+                            let args = vec![atom];
                             let (unknown, _) = self.name(cx, Kind::Atom, &args, atom)?;
                             done.push(Linear::unknown(unknown));
                         }
@@ -1308,17 +1319,17 @@ impl<'a> Translation<'a> {
                         jobs.push(Job::ReadInt(inner));
                     }
                     IntShape::Floor(call, of, by) => {
-                        let args = vec![of.clone(), Value::Nat(by.clone())];
+                        let args = vec![of, Value::Nat(cx.region().nat(by.clone()))];
                         jobs.push(Job::Floor(call, args, by, Which::Quotient));
                         jobs.push(Job::ReadInt(of));
                     }
                     IntShape::Div(call, of, by) => {
-                        let args = vec![of.clone(), Value::Nat(by.magnitude().clone())];
+                        let args = vec![of, Value::Nat(cx.region().nat(by.magnitude().clone()))];
                         jobs.push(Job::Towards(call, args, by, Which::Quotient));
                         jobs.push(Job::ReadInt(of));
                     }
                     IntShape::Rem(call, of, by) => {
-                        let args = vec![of.clone(), Value::Nat(by.magnitude().clone())];
+                        let args = vec![of, Value::Nat(cx.region().nat(by.magnitude().clone()))];
                         jobs.push(Job::Towards(call, args, by, Which::Remainder));
                         jobs.push(Job::ReadInt(of));
                     }
@@ -1327,7 +1338,7 @@ impl<'a> Translation<'a> {
                             sign: Sign::Signed,
                             width,
                         };
-                        let args = vec![call.clone()];
+                        let args = vec![call];
                         let (unknown, _) = self.name(cx, Kind::IntOf(width), &args, call)?;
                         let lowest = BigInt::from(ty.below_zero());
                         done.push(Linear::new(-lowest, vec![(unknown, BigInt::from(1))]));
@@ -1381,7 +1392,7 @@ impl<'a> Translation<'a> {
                 Job::Sized(call) => {
                     let length = done.pop().ok_or(CoreError::Malformed)?;
                     let of_one = done.pop().ok_or(CoreError::Malformed)?;
-                    let args = vec![call.clone()];
+                    let args = vec![call];
                     let (unknown, fresh) = self.name(cx, Kind::Atom, &args, call)?;
                     if fresh {
                         self.sized(unknown, &length, &of_one);
@@ -1419,7 +1430,7 @@ impl<'a> Translation<'a> {
                     // that reach the same bounds read as one.
                     for (k, term) in (2..).zip(terms) {
                         let args = bounds.get(..k).ok_or(CoreError::Malformed)?.to_vec();
-                        let (unknown, fresh) = self.name(cx, Kind::Max, &args, call.clone())?;
+                        let (unknown, fresh) = self.name(cx, Kind::Max, &args, call)?;
                         if fresh {
                             self.larger(unknown, &larger, &term);
                         }
@@ -1478,9 +1489,9 @@ impl<'a> Translation<'a> {
     /// level is above.
     fn depth_bounds(
         &mut self,
-        cx: &mut Cx,
-        value: &Value,
-    ) -> Result<Option<Vec<Value>>, CoreError> {
+        cx: &mut Cx<'r>,
+        value: &Value<'r>,
+    ) -> Result<Option<Vec<Value<'r>>>, CoreError> {
         let Some(of) = crate::depth::depth_of(cx, value, 0)? else {
             return Ok(None);
         };
@@ -1563,8 +1574,8 @@ impl<'a> Translation<'a> {
     /// A term of type `Part` as a sum of unknowns with fractions as
     /// coefficients (`lang.md` 3.1). The walk is a stack, as the walk over a
     /// term of type `Nat` is.
-    fn part_term(&mut self, cx: &mut Cx, value: &Value) -> Result<Mix, CoreError> {
-        let mut jobs = vec![PartJob::Read(value.clone())];
+    fn part_term(&mut self, cx: &mut Cx<'r>, value: &Value<'r>) -> Result<Mix, CoreError> {
+        let mut jobs = vec![PartJob::Read(*value)];
         let mut done: Vec<Mix> = Vec::new();
         while let Some(job) = jobs.pop() {
             if jobs.len() >= MAX_DEPTH as usize {
@@ -1590,7 +1601,7 @@ impl<'a> Translation<'a> {
                         done.push(Mix::unknown(unknown));
                     }
                     PartShape::Atom(atom) => {
-                        let args = vec![atom.clone()];
+                        let args = vec![atom];
                         let (unknown, _) = self.name(cx, Kind::Part, &args, atom)?;
                         done.push(Mix::unknown(unknown));
                     }
@@ -1620,9 +1631,9 @@ impl<'a> Translation<'a> {
     /// Whether two lists of arguments are convertible place by place.
     fn all_convertible(
         &mut self,
-        cx: &mut Cx,
-        ours: &[Value],
-        theirs: &[Value],
+        cx: &mut Cx<'r>,
+        ours: &[Value<'r>],
+        theirs: &[Value<'r>],
     ) -> Result<bool, CoreError> {
         for (one, other) in ours.iter().zip(theirs.iter()) {
             if !self.convertible(cx, one, other)? {
@@ -1637,10 +1648,10 @@ impl<'a> Translation<'a> {
     /// already named is that same unknown (`lang.md` 3.1).
     fn name(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         kind: Kind,
-        args: &[Value],
-        value: Value,
+        args: &[Value<'r>],
+        value: Value<'r>,
     ) -> Result<(Unknown, bool), CoreError> {
         let prints = prints_of(cx, args);
         let Some(at) = self.named_before(cx, kind, args, &prints)? else {
@@ -1699,9 +1710,9 @@ impl<'a> Translation<'a> {
     /// [`Translation::name`].
     fn named_before(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         kind: Kind,
-        args: &[Value],
+        args: &[Value<'r>],
         prints: &Prints,
     ) -> Result<Option<usize>, CoreError> {
         if let Some(mut key) = identities(args) {
@@ -1754,12 +1765,12 @@ impl<'a> Translation<'a> {
     /// any integer, and that is all it says (`lang.md` 3.1).
     fn free(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         kind: Kind,
-        args: &[Value],
-        value: Value,
+        args: &[Value<'r>],
+        value: Value<'r>,
     ) -> Result<(Linear, bool), CoreError> {
-        let (above, fresh) = self.name(cx, kind, args, value.clone())?;
+        let (above, fresh) = self.name(cx, kind, args, value)?;
         if fresh {
             self.named.push(Named {
                 kind: Kind::Below,
@@ -1775,8 +1786,8 @@ impl<'a> Translation<'a> {
     }
 
     /// The term for a term of type `Int` that no rule interprets.
-    fn free_atom(&mut self, cx: &mut Cx, atom: Value) -> Result<Linear, CoreError> {
-        let args = vec![atom.clone()];
+    fn free_atom(&mut self, cx: &mut Cx<'r>, atom: Value<'r>) -> Result<Linear, CoreError> {
+        let args = vec![atom];
         Ok(self.free(cx, Kind::Int, &args, atom)?.0)
     }
 
@@ -1788,9 +1799,9 @@ impl<'a> Translation<'a> {
     /// The head is read in normal form, the very form that says two atoms are
     /// one unknown: a definition whose body is `nat(x)` is `nat(x)` and is
     /// bounded like it. `nat` is an axiom, so no unfolding loses it.
-    fn nat_width(&self, cx: &Cx, value: &Value) -> Result<Option<Width>, CoreError> {
-        let forced = force_at(cx, value.clone(), 0)?;
-        let Some((id, args)) = global_call(&forced) else {
+    fn nat_width(&self, cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Width>, CoreError> {
+        let forced = force_at(cx, *value, 0)?;
+        let Some((id, args)) = global_call(cx.region(), &forced) else {
             return Ok(None);
         };
         if self.builtins.global(Known::MachineNat) != Some(id) {
@@ -1809,7 +1820,12 @@ impl<'a> Translation<'a> {
     /// splits one unknown in two: the problem then says less and is harder to
     /// refute, so a goal may be lost but none is invented. Running out of
     /// depth is still reported, because that is a term the checker refuses.
-    fn convertible(&mut self, cx: &mut Cx, left: &Value, right: &Value) -> Result<bool, CoreError> {
+    fn convertible(
+        &mut self,
+        cx: &mut Cx<'r>,
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<bool, CoreError> {
         converts_unsolved(cx, self.levels, self.depth, left, right)
     }
 
@@ -1877,43 +1893,43 @@ impl Which {
 }
 
 /// One step of the walk over a term of type `Nat` or of type `Int`.
-enum Job {
+enum Job<'r> {
     /// Read this value of type `Nat` and leave what it stands for.
-    Read(Value),
+    Read(Value<'r>),
     /// Read this value of type `Int` and leave what it stands for.
-    ReadInt(Value),
+    ReadInt(Value<'r>),
     /// Take two terms and leave the first less the second, not truncated.
     Minus,
     /// Take one term and multiply it by this number.
     Scale(BigInt),
     /// Take what this `div` or `rem` call divides, name the quotient by
     /// this literal above zero, and leave that part of the division.
-    Div(Value, Vec<Value>, BigUint, Which),
+    Div(Value<'r>, Vec<Value<'r>>, BigUint, Which),
     /// The same for an `int_floor` or an `int_mod` call.
-    Floor(Value, Vec<Value>, BigUint, Which),
+    Floor(Value<'r>, Vec<Value<'r>>, BigUint, Which),
     /// The same for an `int_div` or an `int_rem` call, by a literal that is
     /// not zero.
-    Towards(Value, Vec<Value>, BigInt, Which),
+    Towards(Value<'r>, Vec<Value<'r>>, BigInt, Which),
     /// Take one term and add this many ones.
     Succ(u64),
     /// Take two terms and add them.
     Add,
     /// Take the two arguments of this `sub` call and name its result.
-    Sub(Value, Vec<Value>),
+    Sub(Value<'r>, Vec<Value<'r>>),
     /// Take the argument of this `half` call and name its result.
-    Half(Value, Vec<Value>),
+    Half(Value<'r>, Vec<Value<'r>>),
     /// Take the terms of the bounds this `depth` call is the largest of,
     /// and leave the larger of them.
-    Max(Value, Vec<Value>),
+    Max(Value<'r>, Vec<Value<'r>>),
     /// Take the size of a cell and the length of the array this `size` call
     /// is of, and name its result.
-    Sized(Value),
+    Sized(Value<'r>),
 }
 
 /// One step of the walk over a term of type `Part`.
-enum PartJob {
+enum PartJob<'r> {
     /// Read this value and leave what it stands for.
-    Read(Value),
+    Read(Value<'r>),
     /// Take two terms and add them.
     Sum,
     /// Take one term and multiply it by this number.
@@ -1922,19 +1938,19 @@ enum PartJob {
 
 /// What a term of type `Part` is, by the table of interpreted heads
 /// (`lang.md` 3.1).
-enum PartShape {
+enum PartShape<'r> {
     /// A literal, `1` or `m/n`.
     Literal(Rational),
     /// `part_sum(p, q)`.
-    Sum(Value, Value),
+    Sum(Value<'r>, Value<'r>),
     /// `part_half(p)`, or `part_of` with a literal on one side: the other
     /// side times a number.
-    Scaled(Rational, Value),
+    Scaled(Rational, Value<'r>),
     /// `part_of(p, q)` of two parts that are not literals: the call, and its
     /// two arguments.
-    Product(Value, Value, Value),
+    Product(Value<'r>, Value<'r>, Value<'r>),
     /// Anything else, which is one unknown.
-    Atom(Value),
+    Atom(Value<'r>),
 }
 
 /// Which row of the table a term of type `Part` falls in.
@@ -1943,38 +1959,38 @@ enum PartShape {
 /// one, as for a term of type `Nat`, and a call of the functions of parts on
 /// literals computes to one (`lang.md` 2.10). Any other call is read as it
 /// was written, before its body unfolds.
-fn part_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<PartShape, CoreError> {
-    let folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
+fn part_shape<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    value: &Value<'r>,
+) -> Result<PartShape<'r>, CoreError> {
+    let folded = force_at_with(cx, *value, 0, Unfolding::No)?;
     if let Some(part) = crate::part::value(cx, &folded, 0)? {
         return Ok(PartShape::Literal(part));
     }
-    if let Some((id, args)) = global_call(&folded) {
+    if let Some((id, args)) = global_call(cx.region(), &folded) {
         if builtins.global(Known::MemoryPartSum) == Some(id)
             && let [left, right] = args.as_ref()
         {
-            return Ok(PartShape::Sum(left.clone(), right.clone()));
+            return Ok(PartShape::Sum(*left, *right));
         }
         if builtins.global(Known::MemoryPartHalf) == Some(id)
             && let [only] = args.as_ref()
         {
             let half =
                 Rational::new(BigInt::from(1), BigInt::from(2)).ok_or(CoreError::Malformed)?;
-            return Ok(PartShape::Scaled(half, only.clone()));
+            return Ok(PartShape::Scaled(half, *only));
         }
         if builtins.global(Known::MemoryPartOf) == Some(id)
             && let [left, right] = args.as_ref()
         {
             if let Some(by) = crate::part::value(cx, left, 0)? {
-                return Ok(PartShape::Scaled(by, right.clone()));
+                return Ok(PartShape::Scaled(by, *right));
             }
             if let Some(by) = crate::part::value(cx, right, 0)? {
-                return Ok(PartShape::Scaled(by, left.clone()));
+                return Ok(PartShape::Scaled(by, *left));
             }
-            return Ok(PartShape::Product(
-                folded.clone(),
-                left.clone(),
-                right.clone(),
-            ));
+            return Ok(PartShape::Product(folded, *left, *right));
         }
     }
     // The atom is kept as it was written, so that a counterexample shows the
@@ -2076,58 +2092,58 @@ impl Mix {
 
 /// What a term of type `Nat` is, by the table of interpreted heads
 /// (`lang.md` 3.1).
-enum Shape {
+enum Shape<'r> {
     /// A closed number.
     Number(BigUint),
     /// `succ(t)`.
-    Succ(Value),
+    Succ(Value<'r>),
     /// `add(a, b)`.
-    Add(Value, Value),
+    Add(Value<'r>, Value<'r>),
     /// `sub(a, b)`, which truncates at zero.
-    Sub(Value, Value),
+    Sub(Value<'r>, Value<'r>),
     /// `half(t)`.
-    Half(Value),
+    Half(Value<'r>),
     /// `size(Array(T, n))`: the call, then `T` and `n`.
-    Sized(Value, Value, Value),
+    Sized(Value<'r>, Value<'r>, Value<'r>),
     /// `mul` with a literal on one side: the literal and the other side.
     /// It is also what a term that is another term unchanged is read as.
-    Scaled(BigUint, Value),
+    Scaled(BigUint, Value<'r>),
     /// `div(a, k)` by a literal above zero: the call, `a` and `k`.
-    Div(Value, Value, BigUint),
+    Div(Value<'r>, Value<'r>, BigUint),
     /// `rem(a, k)` by a literal above zero: the call, `a` and `k`.
-    Rem(Value, Value, BigUint),
+    Rem(Value<'r>, Value<'r>, BigUint),
     /// `int_mod(x, m)` by a literal above zero: the call, `x` and `m`.
-    IntMod(Value, Value, BigUint),
+    IntMod(Value<'r>, Value<'r>, BigUint),
     /// Anything else, which is one unknown.
-    Atom(Value),
+    Atom(Value<'r>),
 }
 
 /// What a term of type `Int` is, by the table of interpreted heads
 /// (`lang.md` 3.1).
-enum IntShape {
+enum IntShape<'r> {
     /// `.NonNeg(n)`: the `Nat` it holds. It is also what a term of type
     /// `Int` that is a term of type `Nat` unchanged is read as.
-    NonNeg(Value),
+    NonNeg(Value<'r>),
     /// `.Neg(pred)`, which is `-(pred + 1)`.
-    Neg(Value),
+    Neg(Value<'r>),
     /// `int_diff(a, b)` of two `Nat`.
-    Diff(Value, Value),
+    Diff(Value<'r>, Value<'r>),
     /// `int_add(x, y)`.
-    Add(Value, Value),
+    Add(Value<'r>, Value<'r>),
     /// `int_neg(x)`, or `int_mul` with a literal on one side: the literal
     /// and the other side.
-    Scaled(BigInt, Value),
+    Scaled(BigInt, Value<'r>),
     /// `int_floor(x, m)` by a literal above zero: the call, `x` and `m`.
-    Floor(Value, Value, BigUint),
+    Floor(Value<'r>, Value<'r>, BigUint),
     /// `int_div(x, k)` by a literal that is not zero: the call, `x` and `k`.
-    Div(Value, Value, BigInt),
+    Div(Value<'r>, Value<'r>, BigInt),
     /// `int_rem(x, k)` by a literal that is not zero: the call, `x` and `k`.
-    Rem(Value, Value, BigInt),
+    Rem(Value<'r>, Value<'r>, BigInt),
     /// `int(x)` of an `x` of a signed type of a closed width: the call and
     /// the width.
-    Of(Value, Width),
+    Of(Value<'r>, Width),
     /// Anything else, which is one integer of either sign.
-    Atom(Value),
+    Atom(Value<'r>),
 }
 
 /// A term as it was written, with no glued call unfolded, or the body of
@@ -2138,13 +2154,17 @@ enum IntShape {
 /// no call of a global, at an `op` that is not closed, stays as it was. A
 /// body that is one of them in turn, `int_op` at `.Sub`, is read through
 /// as well.
-fn through_body(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Value, CoreError> {
+fn through_body<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    value: &Value<'r>,
+) -> Result<Value<'r>, CoreError> {
     let read = [
         builtins.global(Known::MachineNatOp),
         builtins.global(Known::MachineIntOp),
         builtins.global(Known::PreludeIntSub),
     ];
-    let mut folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
+    let mut folded = force_at_with(cx, *value, 0, Unfolding::No)?;
     // Each step goes through one of them, so a longer chain is a cycle.
     for _ in 0..read.len() {
         let Value::Unfold(UnfoldHead::Global(id), _, work) = &folded else {
@@ -2154,7 +2174,7 @@ fn through_body(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Value, Co
             break;
         }
         let named = force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?;
-        if global_call(&named).is_none() {
+        if global_call(cx.region(), &named).is_none() {
             break;
         }
         folded = named;
@@ -2173,20 +2193,24 @@ fn through_body(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Value, Co
 /// and `mul(a, b)` of two terms that are not literals stays the call. So
 /// its body is the step only when it is no `match` that waits. `bitwise`
 /// is never computed: it is an atom wherever it is not closed.
-fn unfolded_once(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Option<Value>, CoreError> {
-    if let Some((id, _)) = global_call(value)
+fn unfolded_once<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    value: &Value<'r>,
+) -> Result<Option<Value<'r>>, CoreError> {
+    if let Some((id, _)) = global_call(cx.region(), value)
         && named_in_the_table(builtins, id)
     {
         if builtins.global(Known::PreludeBitwise) == Some(id) {
             return Ok(None);
         }
-        let Value::Unfold(_, _, work) = force_at_with(cx, value.clone(), 0, Unfolding::No)? else {
+        let Value::Unfold(_, _, work) = force_at_with(cx, *value, 0, Unfolding::No)? else {
             return Ok(None);
         };
         let body = force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?;
         return Ok((!is_stuck(&body)).then_some(body));
     }
-    match force_at_with(cx, value.clone(), 0, Unfolding::No)? {
+    match force_at_with(cx, *value, 0, Unfolding::No)? {
         Value::Unfold(_, _, work) => {
             let body = work.get(cx, 0)?;
             Ok(Some(force_at_with(cx, body, 0, Unfolding::No)?))
@@ -2198,7 +2222,7 @@ fn unfolded_once(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Option<V
 /// Whether one step of computation left a value that waits: a `match` on
 /// what is no constructor, or an unknown. Conversion reduces such a value no
 /// further.
-fn is_stuck(value: &Value) -> bool {
+fn is_stuck<'r>(value: &Value<'r>) -> bool {
     match value {
         Value::Rigid(_, spine) => spine.iter().any(|elim| matches!(elim, Elim::Match(..))),
         Value::Flex(..) => true,
@@ -2247,12 +2271,16 @@ fn named_in_the_table(builtins: &Builtins, id: GlobalId) -> bool {
 /// table names, as `pattern(x)` of a signed `x` is `int_mod(int(x),
 /// pow2(bits(width)))` (`lang.md` 2.11 and 3.1). A term that computes to
 /// neither is an atom, kept as it was written.
-fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreError> {
+fn shape_of<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    value: &Value<'r>,
+) -> Result<Shape<'r>, CoreError> {
     let written = shape_written(cx, builtins, value)?;
     let Shape::Atom(atom) = written else {
         return Ok(written);
     };
-    let mut at = atom.clone();
+    let mut at = atom;
     for _ in 0..MAX_DEPTH {
         let Some(body) = one_step(cx, &at)? else {
             break;
@@ -2272,8 +2300,8 @@ fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreEr
 /// literal, a constructor or a call of a function the rows name (`lang.md`
 /// 3.1): `double(a)` of a program whose body is `add(n, n)` is `add(a, a)`.
 /// Otherwise the term stays the atom it was written as.
-fn one_step(cx: &Cx, value: &Value) -> Result<Option<Value>, CoreError> {
-    let folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
+fn one_step<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
+    let folded = force_at_with(cx, *value, 0, Unfolding::No)?;
     let Value::Unfold(UnfoldHead::Global(id), _, work) = &folded else {
         return Ok(None);
     };
@@ -2314,9 +2342,13 @@ fn one_step(cx: &Cx, value: &Value) -> Result<Option<Value>, CoreError> {
 }
 
 /// The row of the table a term falls in as it is written, or an atom.
-fn shape_written(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreError> {
+fn shape_written<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    value: &Value<'r>,
+) -> Result<Shape<'r>, CoreError> {
     let folded = through_body(cx, builtins, value)?;
-    let mut current = folded.clone();
+    let mut current = folded;
     for _ in 0..MAX_DEPTH {
         if let Some(shape) = shape_by_head(cx, builtins, &current)? {
             return Ok(shape);
@@ -2337,18 +2369,22 @@ fn shape_written(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, C
 
 /// The row of the table the head of a term falls in as it stands, or `None`
 /// when no row fires on it.
-fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<Shape>, CoreError> {
+fn shape_by_head<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    folded: &Value<'r>,
+) -> Result<Option<Shape<'r>>, CoreError> {
     if let Some(shape) = number_shape(builtins, folded) {
         return Ok(Some(shape));
     }
     // The size and the alignment of a closed type are the numbers its
     // layout gives (`lang.md` 2.10 and 3.1).
-    if let Some((id, _)) = global_call(folded)
+    if let Some((id, _)) = global_call(cx.region(), folded)
         && (builtins.global(Known::MemorySize) == Some(id)
             || builtins.global(Known::MemoryAlign) == Some(id))
-        && let Value::Nat(number) = force_at(cx, folded.clone(), 0)?
+        && let Value::Nat(number) = force_at(cx, *folded, 0)?
     {
-        return Ok(Some(Shape::Number(number)));
+        return Ok(Some(Shape::Number(number.clone())));
     }
     // A call of closed numbers is the number it computes to, before any
     // rule below reads it (`lang.md` 3.1): `sub(3, 5)` is `0` and no
@@ -2358,21 +2394,21 @@ fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<
     {
         return Ok(Some(Shape::Number(number)));
     }
-    if let Some((id, args)) = global_call(folded) {
+    if let Some((id, args)) = global_call(cx.region(), folded) {
         if builtins.global(Known::PreludeAdd) == Some(id)
             && let [left, right] = args.as_ref()
         {
-            return Ok(Some(Shape::Add(left.clone(), right.clone())));
+            return Ok(Some(Shape::Add(*left, *right)));
         }
         if builtins.global(Known::PreludeSub) == Some(id)
             && let [left, right] = args.as_ref()
         {
-            return Ok(Some(Shape::Sub(left.clone(), right.clone())));
+            return Ok(Some(Shape::Sub(*left, *right)));
         }
         if builtins.global(Known::PreludeHalf) == Some(id)
             && let [only] = args.as_ref()
         {
-            return Ok(Some(Shape::Half(only.clone())));
+            return Ok(Some(Shape::Half(*only)));
         }
         // A product by a literal is a multiple. A product of two terms that
         // are not literals is an atom (`lang.md` 3.1).
@@ -2380,10 +2416,10 @@ fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<
             && let [left, right] = args.as_ref()
         {
             if let Some(by) = closed_nat(cx, builtins, left)? {
-                return Ok(Some(Shape::Scaled(by, right.clone())));
+                return Ok(Some(Shape::Scaled(by, *right)));
             }
             if let Some(by) = closed_nat(cx, builtins, right)? {
-                return Ok(Some(Shape::Scaled(by, left.clone())));
+                return Ok(Some(Shape::Scaled(by, *left)));
             }
         }
         // A division by a literal. Both functions are total: `div(a, 0)` is
@@ -2396,9 +2432,9 @@ fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<
             let quotient = builtins.global(Known::PreludeDiv) == Some(id);
             return Ok(Some(match (quotient, by == BigUint::ZERO) {
                 (true, true) => Shape::Number(BigUint::ZERO),
-                (false, true) => Shape::Scaled(BigUint::from(1u8), of.clone()),
-                (true, false) => Shape::Div(folded.clone(), of.clone(), by),
-                (false, false) => Shape::Rem(folded.clone(), of.clone(), by),
+                (false, true) => Shape::Scaled(BigUint::from(1u8), *of),
+                (true, false) => Shape::Div(*folded, *of, by),
+                (false, false) => Shape::Rem(*folded, *of, by),
             }));
         }
         // By zero `int_mod` is not what is left of `int_floor`, so no row
@@ -2409,7 +2445,7 @@ fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<
             && let Some(by) = closed_nat(cx, builtins, by)?
             && by != BigUint::ZERO
         {
-            return Ok(Some(Shape::IntMod(folded.clone(), of.clone(), by)));
+            return Ok(Some(Shape::IntMod(*folded, *of, by)));
         }
         // The size of an array whose element has a closed size is that size
         // times the length (section 5). The size of any other array that is
@@ -2419,12 +2455,11 @@ fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<
             && let [ty] = args.as_ref()
             && let Some((elem, length)) = array_parts(cx, builtins, ty)?
         {
-            let forced =
-                crate::eval::force_at_with(cx, elem.clone(), 0, crate::eval::Unfolding::Yes)?;
+            let forced = crate::eval::force_at_with(cx, elem, 0, crate::eval::Unfolding::Yes)?;
             if let Some(laid) = crate::layout::closed_laid(cx, &forced)? {
                 return Ok(Some(Shape::Scaled(laid.size(), length)));
             }
-            return Ok(Some(Shape::Sized(folded.clone(), elem, length)));
+            return Ok(Some(Shape::Sized(*folded, elem, length)));
         }
     }
     Ok(None)
@@ -2438,12 +2473,16 @@ fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<
 /// computed, one unfolding at a time, as [`shape_of`] computes a term of
 /// type `Nat`: a name can hide a number, as `int_low(.W8)` of `machine.lus`
 /// hides `-128`, or a call of a function the table names.
-fn int_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, CoreError> {
+fn int_shape<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    value: &Value<'r>,
+) -> Result<IntShape<'r>, CoreError> {
     let written = int_shape_written(cx, builtins, value)?;
     let IntShape::Atom(atom) = written else {
         return Ok(written);
     };
-    let mut at = atom.clone();
+    let mut at = atom;
     for _ in 0..MAX_DEPTH {
         let Some(body) = one_step(cx, &at)? else {
             break;
@@ -2458,9 +2497,13 @@ fn int_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, Co
 
 /// The row of the table of `Int` a term falls in as it is written, or an
 /// atom.
-fn int_shape_written(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, CoreError> {
+fn int_shape_written<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    value: &Value<'r>,
+) -> Result<IntShape<'r>, CoreError> {
     let folded = through_body(cx, builtins, value)?;
-    let mut current = folded.clone();
+    let mut current = folded;
     for _ in 0..MAX_DEPTH {
         if let Some(shape) = int_shape_by_head(cx, builtins, &current)? {
             return Ok(shape);
@@ -2479,11 +2522,11 @@ fn int_shape_written(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntS
 
 /// The row of the table the head of a term of type `Int` falls in as it
 /// stands, or `None` when no row fires on it.
-fn int_shape_by_head(
-    cx: &Cx,
+fn int_shape_by_head<'r>(
+    cx: &Cx<'r>,
     builtins: &Builtins,
-    folded: &Value,
-) -> Result<Option<IntShape>, CoreError> {
+    folded: &Value<'r>,
+) -> Result<Option<IntShape<'r>>, CoreError> {
     if let Some(shape) = int_literal_shape(builtins, folded) {
         return Ok(Some(shape));
     }
@@ -2491,29 +2534,29 @@ fn int_shape_by_head(
     // rule below reads it (`lang.md` 3.1): `int_floor(5, 0)` is the number
     // the function gives, and no atom.
     if of_closed_numbers(cx, builtins, folded)? {
-        let forced = force_at(cx, folded.clone(), 0)?;
+        let forced = force_at(cx, *folded, 0)?;
         if closed_int(cx, builtins, &forced)?.is_some()
             && let Some(shape) = int_literal_shape(builtins, &forced)
         {
             return Ok(Some(shape));
         }
     }
-    if let Some((id, args)) = global_call(folded) {
+    if let Some((id, args)) = global_call(cx.region(), folded) {
         if let [left, right] = args.as_ref() {
             if builtins.global(Known::PreludeIntDiff) == Some(id) {
-                return Ok(Some(IntShape::Diff(left.clone(), right.clone())));
+                return Ok(Some(IntShape::Diff(*left, *right)));
             }
             if builtins.global(Known::PreludeIntAdd) == Some(id) {
-                return Ok(Some(IntShape::Add(left.clone(), right.clone())));
+                return Ok(Some(IntShape::Add(*left, *right)));
             }
             // A product by a literal is a multiple, and a product of two
             // terms that are not literals is an atom.
             if builtins.global(Known::PreludeIntMul) == Some(id) {
                 if let Some(by) = closed_int(cx, builtins, left)? {
-                    return Ok(Some(IntShape::Scaled(by, right.clone())));
+                    return Ok(Some(IntShape::Scaled(by, *right)));
                 }
                 if let Some(by) = closed_int(cx, builtins, right)? {
-                    return Ok(Some(IntShape::Scaled(by, left.clone())));
+                    return Ok(Some(IntShape::Scaled(by, *left)));
                 }
             }
             // By zero the quotient is `0`, and what was divided is not read.
@@ -2525,10 +2568,10 @@ fn int_shape_by_head(
             {
                 let quotient = builtins.global(Known::PreludeIntDiv) == Some(id);
                 return Ok(Some(match (quotient, by == BigInt::ZERO) {
-                    (true, true) => IntShape::NonNeg(Value::Nat(BigUint::ZERO)),
-                    (false, true) => IntShape::Scaled(BigInt::from(1), left.clone()),
-                    (true, false) => IntShape::Div(folded.clone(), left.clone(), by),
-                    (false, false) => IntShape::Rem(folded.clone(), left.clone(), by),
+                    (true, true) => IntShape::NonNeg(Value::Nat(cx.region().nat(BigUint::ZERO))),
+                    (false, true) => IntShape::Scaled(BigInt::from(1), *left),
+                    (true, false) => IntShape::Div(*folded, *left, by),
+                    (false, false) => IntShape::Rem(*folded, *left, by),
                 }));
             }
             // By zero `int_floor` of a number below zero is `-1`, which is
@@ -2538,13 +2581,13 @@ fn int_shape_by_head(
                 && let Some(by) = closed_nat(cx, builtins, right)?
                 && by != BigUint::ZERO
             {
-                return Ok(Some(IntShape::Floor(folded.clone(), left.clone(), by)));
+                return Ok(Some(IntShape::Floor(*folded, *left, by)));
             }
         }
         if builtins.global(Known::PreludeIntNeg) == Some(id)
             && let [only] = args.as_ref()
         {
-            return Ok(Some(IntShape::Scaled(BigInt::from(-1), only.clone())));
+            return Ok(Some(IntShape::Scaled(BigInt::from(-1), *only)));
         }
         // `int(x)` is read by the keys of the type of `x` (`lang.md` 3.1).
         // At an unsigned sign it is the term of `nat(x)`, whether the width
@@ -2554,7 +2597,7 @@ fn int_shape_by_head(
         // an atom. On a literal it reduces to that literal, which is read
         // below.
         if builtins.global(Known::MachineInt) == Some(id)
-            && int_literal_shape(builtins, &force_at(cx, folded.clone(), 0)?).is_none()
+            && int_literal_shape(builtins, &force_at(cx, *folded, 0)?).is_none()
             && let [sign, width, of] = args.as_ref()
             && let Some(sign) = sign_at(cx, sign, 0)?
         {
@@ -2566,7 +2609,7 @@ fn int_shape_by_head(
                     }
                 }
                 (Sign::Signed, Some(width)) => {
-                    return Ok(Some(IntShape::Of(folded.clone(), width)));
+                    return Ok(Some(IntShape::Of(*folded, width)));
                 }
                 (Sign::Signed, None) => {}
             }
@@ -2580,13 +2623,13 @@ fn int_shape_by_head(
 /// `nat` of the library takes for that type. At a width that is not closed
 /// it is `nat(width, x)` with the width as it was written, which has no
 /// bound. `None` where the library has no such `nat`.
-fn nat_of_unsigned(
-    cx: &Cx,
+fn nat_of_unsigned<'r>(
+    cx: &Cx<'r>,
     builtins: &Builtins,
     closed: Option<Width>,
-    width: &Value,
-    of: &Value,
-) -> Result<Option<Value>, CoreError> {
+    width: &Value<'r>,
+    of: &Value<'r>,
+) -> Result<Option<Value<'r>>, CoreError> {
     if let Some(width) = closed {
         let ty = IntegerType {
             sign: Sign::Unsigned,
@@ -2597,14 +2640,18 @@ fn nat_of_unsigned(
     let Some(nat) = builtins.global(Known::MachineNat) else {
         return Ok(None);
     };
-    let args = Args::from([width.clone(), of.clone()]);
+    let args = cx.region().run([*width, *of]);
     Ok(Some(apply_at(cx, global_value(cx, nat)?, args, 0)?))
 }
 
 /// True when the value is a call and every argument of it computes to a
 /// closed number, of type `Nat` or of type `Int`.
-fn of_closed_numbers(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<bool, CoreError> {
-    let Some((_, args)) = global_call(value) else {
+fn of_closed_numbers<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    value: &Value<'r>,
+) -> Result<bool, CoreError> {
+    let Some((_, args)) = global_call(cx.region(), value) else {
         return Ok(false);
     };
     if args.is_empty() {
@@ -2620,7 +2667,7 @@ fn of_closed_numbers(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<bool
 
 /// One of the two constructors of `Int` applied to its `Nat`, and `None` for
 /// the rest. A closed integer is one of the two with a closed number.
-fn int_literal_shape(builtins: &Builtins, value: &Value) -> Option<IntShape> {
+fn int_literal_shape<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<IntShape<'r>> {
     let Value::Ctor(id, args) = value else {
         return None;
     };
@@ -2628,32 +2675,36 @@ fn int_literal_shape(builtins: &Builtins, value: &Value) -> Option<IntShape> {
         return None;
     };
     if builtins.ctor(Known::PreludeIntCtorNonNeg) == Some(*id) {
-        return Some(IntShape::NonNeg(only.clone()));
+        return Some(IntShape::NonNeg(*only));
     }
     if builtins.ctor(Known::PreludeIntCtorNeg) == Some(*id) {
-        return Some(IntShape::Neg(only.clone()));
+        return Some(IntShape::Neg(*only));
     }
     None
 }
 
 /// The number a term of type `Nat` computes to, when it is closed.
-fn closed_nat(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Option<BigUint>, CoreError> {
+fn closed_nat<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    value: &Value<'r>,
+) -> Result<Option<BigUint>, CoreError> {
     closed_nat_at(cx, builtins, value, 0)
 }
 
-fn closed_nat_at(
-    cx: &Cx,
+fn closed_nat_at<'r>(
+    cx: &Cx<'r>,
     builtins: &Builtins,
-    value: &Value,
+    value: &Value<'r>,
     rec: u32,
 ) -> Result<Option<BigUint>, CoreError> {
     if rec >= MAX_DEPTH {
         return Ok(None);
     }
     let next = rec.saturating_add(1);
-    let forced = force_at(cx, value.clone(), 0)?;
+    let forced = force_at(cx, *value, 0)?;
     match &forced {
-        Value::Nat(number) => return Ok(Some(number.clone())),
+        Value::Nat(number) => return Ok(Some((*number).clone())),
         Value::Ctor(id, args)
             if builtins.ctor(Known::PreludeNatCtorZero) == Some(*id) && args.is_empty() =>
         {
@@ -2669,7 +2720,7 @@ fn closed_nat_at(
     }
     // A function of numbers on closed numbers is the number it computes to:
     // `rem(a, align(u64))` is a remainder by 8.
-    let Some((id, args)) = global_call(&forced) else {
+    let Some((id, args)) = global_call(cx.region(), &forced) else {
         return Ok(None);
     };
     let id = Some(id);
@@ -2694,8 +2745,12 @@ fn closed_nat_at(
 
 /// The number a term of type `Int` computes to, when it is closed:
 /// `.NonNeg(n)` is `n` and `.Neg(pred)` is `-(pred + 1)`.
-fn closed_int(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Option<BigInt>, CoreError> {
-    let Value::Ctor(id, args) = force_at(cx, value.clone(), 0)? else {
+fn closed_int<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    value: &Value<'r>,
+) -> Result<Option<BigInt>, CoreError> {
+    let Value::Ctor(id, args) = force_at(cx, *value, 0)? else {
         return Ok(None);
     };
     let [only] = args.as_ref() else {
@@ -2718,9 +2773,9 @@ fn closed_int(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Option<BigI
 /// With the builtins set, evaluation already turns `zero` and `succ` of a
 /// closed number into a binary number (`lang.md` 2.11); the constructors are
 /// read here as well, for a value that was built without going through it.
-fn number_shape(builtins: &Builtins, value: &Value) -> Option<Shape> {
+fn number_shape<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Shape<'r>> {
     match value {
-        Value::Nat(number) => Some(Shape::Number(number.clone())),
+        Value::Nat(number) => Some(Shape::Number((*number).clone())),
         Value::Ctor(id, args)
             if builtins.ctor(Known::PreludeNatCtorZero) == Some(*id) && args.is_empty() =>
         {
@@ -2728,7 +2783,7 @@ fn number_shape(builtins: &Builtins, value: &Value) -> Option<Shape> {
         }
         Value::Ctor(id, args) if builtins.ctor(Known::PreludeNatCtorSucc) == Some(*id) => {
             match args.as_ref() {
-                [only] => Some(Shape::Succ(only.clone())),
+                [only] => Some(Shape::Succ(*only)),
                 _ => None,
             }
         }
@@ -2738,8 +2793,8 @@ fn number_shape(builtins: &Builtins, value: &Value) -> Option<Shape> {
 
 /// True when this type is `Nat`. `Eq` at anything else is not read here:
 /// `lang.md` 3.1 gives it to decided equality instead.
-fn is_nat(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
-    Ok(match force_at(cx, ty.clone(), 0)? {
+fn is_nat<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, CoreError> {
+    Ok(match force_at(cx, *ty, 0)? {
         Value::TypeCon(id, args) => {
             builtins.type_con(Known::PreludeNat) == Some(id) && args.is_empty()
         }
@@ -2767,7 +2822,10 @@ fn is_nat(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
 /// # Called by
 ///
 /// [`Translation::read_prop`], `lus_elab::holes::shape_of`.
-pub fn int_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, CoreError> {
+pub fn int_order<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+) -> Result<Option<(bool, Value<'r>, Value<'r>)>, CoreError> {
     let builtins = *cx.signature().builtins();
     let orders = (
         builtins.global(Known::PreludeIntLe),
@@ -2790,7 +2848,10 @@ pub fn int_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, Co
 /// # Called by
 ///
 /// [`Translation::read_prop`].
-pub fn part_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, CoreError> {
+pub fn part_order<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+) -> Result<Option<(bool, Value<'r>, Value<'r>)>, CoreError> {
     let builtins = *cx.signature().builtins();
     let orders = (
         builtins.global(Known::MemoryPartLe),
@@ -2810,24 +2871,24 @@ pub fn part_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, C
 /// # Called by
 ///
 /// [`int_order`], [`part_order`].
-fn order_call(
-    cx: &Cx,
-    ty: &Value,
+fn order_call<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
     (le, lt): (Option<GlobalId>, Option<GlobalId>),
-) -> Result<Option<(bool, Value, Value)>, CoreError> {
+) -> Result<Option<(bool, Value<'r>, Value<'r>)>, CoreError> {
     if le.is_none() && lt.is_none() {
         return Ok(None);
     }
-    let mut at = force_at_with(cx, ty.clone(), 0, Unfolding::No)?;
+    let mut at = force_at_with(cx, *ty, 0, Unfolding::No)?;
     for _ in 0..MAX_DEPTH {
-        if let Some((id, args)) = global_call(&at)
+        if let Some((id, args)) = global_call(cx.region(), &at)
             && let [left, right] = args.as_ref()
         {
             if le == Some(id) {
-                return Ok(Some((false, left.clone(), right.clone())));
+                return Ok(Some((false, *left, *right)));
             }
             if lt == Some(id) {
-                return Ok(Some((true, left.clone(), right.clone())));
+                return Ok(Some((true, *left, *right)));
             }
         }
         let Value::Unfold(_, _, work) = &at else {
@@ -2848,8 +2909,8 @@ fn order_call(
 /// # Called by
 ///
 /// [`Translation::read_prop`], `lus_elab::holes::shape_of`.
-pub fn is_int(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
-    Ok(match force_at(cx, ty.clone(), 0)? {
+pub fn is_int<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, CoreError> {
+    Ok(match force_at(cx, *ty, 0)? {
         Value::TypeCon(id, args) => {
             builtins.type_con(Known::PreludeInt) == Some(id) && args.is_empty()
         }
@@ -2867,8 +2928,8 @@ pub fn is_int(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreErro
 /// # Called by
 ///
 /// [`Translation::read_prop`], `lus_elab::holes::shape_of`.
-pub fn is_part(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
-    Ok(match force_at(cx, ty.clone(), 0)? {
+pub fn is_part<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, CoreError> {
+    Ok(match force_at(cx, *ty, 0)? {
         Value::TypeCon(id, args) => {
             builtins.type_con(Known::MemoryPart) == Some(id) && args.is_empty()
         }
@@ -2878,19 +2939,19 @@ pub fn is_part(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreErr
 
 /// The type of the cells and the length of an array type, in either of the
 /// two forms it has: the form `[T; n]` and the former `Array` applied.
-fn array_parts(
-    cx: &Cx,
+fn array_parts<'r>(
+    cx: &Cx<'r>,
     builtins: &Builtins,
-    ty: &Value,
-) -> Result<Option<(Value, Value)>, CoreError> {
-    Ok(match force_at(cx, ty.clone(), 0)? {
-        Value::Array(parts) => Some((parts.0.clone(), parts.1.clone())),
+    ty: &Value<'r>,
+) -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
+    Ok(match force_at(cx, *ty, 0)? {
+        Value::Array(parts) => Some((parts.0, parts.1)),
         Value::Rigid(Head::Global(former), spine)
             if builtins.global(Known::PreludeArray) == Some(former) =>
         {
             match spine.as_slice() {
                 [Elim::App(parts)] => match parts.as_ref() {
-                    [elem, length] => Some((elem.clone(), length.clone())),
+                    [elem, length] => Some((*elem, *length)),
                     _ => None,
                 },
                 _ => None,
@@ -2902,14 +2963,14 @@ fn array_parts(
 
 /// A global applied to its arguments, whether it has a body to unfold or not.
 /// A global applied to nothing gives an empty list.
-fn global_call(value: &Value) -> Option<(GlobalId, Args)> {
+fn global_call<'r>(region: &'r Region, value: &Value<'r>) -> Option<(GlobalId, Args<'r>)> {
     let (id, spine) = match value {
         Value::Rigid(Head::Global(id), spine) => (*id, spine),
         Value::Unfold(UnfoldHead::Global(id), spine, _) => (*id, spine),
         _ => return None,
     };
     let args = match spine.as_slice() {
-        [] => Args::from(Vec::new()),
+        [] => region.run(Vec::new()),
         [Elim::App(args)] => Args::clone(args),
         // A projection or a `match` on the result is another term, and the
         // rule is about the call alone.
@@ -2919,16 +2980,16 @@ fn global_call(value: &Value) -> Option<(GlobalId, Args)> {
 }
 
 /// Why a type is not of a goal form, in a sentence that needs no name.
-fn why_not(cx: &mut Cx, builtins: &Builtins, ty: &Value) -> Result<String, CoreError> {
-    let folded = force_at_with(cx, ty.clone(), 0, Unfolding::No)?;
+fn why_not<'r>(cx: &mut Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<String, CoreError> {
+    let folded = force_at_with(cx, *ty, 0, Unfolding::No)?;
     let mut negated = false;
-    let mut inner = ty.clone();
-    if let Some((id, args)) = global_call(&folded)
+    let mut inner = *ty;
+    if let Some((id, args)) = global_call(cx.region(), &folded)
         && builtins.global(Known::PreludeNot) == Some(id)
         && let [only] = args.as_ref()
     {
         negated = true;
-        inner = only.clone();
+        inner = *only;
     }
     let forced = force_at(cx, inner, 0)?;
     let at_another_type = matches!(
@@ -2986,7 +3047,7 @@ const PRINT_FORMS: u32 = 16;
 /// # Cost
 ///
 /// Two [`print_of`] at most.
-fn prints_of(cx: &Cx, args: &[Value]) -> Prints {
+fn prints_of<'r>(cx: &Cx<'r>, args: &[Value<'r>]) -> Prints {
     match args {
         [one] => [print_of(cx, one), None],
         [one, other] => [print_of(cx, one), print_of(cx, other)],
@@ -3024,7 +3085,7 @@ fn swapped(prints: &Prints) -> Prints {
 /// # Cost
 ///
 /// One [`force_at`] of each form read, at most [`PRINT_FORMS`] of them.
-fn print_of(cx: &Cx, value: &Value) -> Option<u64> {
+fn print_of<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Option<u64> {
     let mut left = PRINT_FORMS;
     let mut hasher = crate::ids::IdHasher::default();
     print_into(cx, value, &mut left, &mut hasher)?;
@@ -3037,15 +3098,15 @@ fn print_of(cx: &Cx, value: &Value) -> Option<u64> {
 ///
 /// One [`force_at`] of `value` and of each argument it prints, while `left`
 /// lasts.
-fn print_into(
-    cx: &Cx,
-    value: &Value,
+fn print_into<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
     left: &mut u32,
     hasher: &mut crate::ids::IdHasher,
 ) -> Option<()> {
     use std::hash::Hasher;
     *left = left.checked_sub(1)?;
-    let forced = force_at(cx, value.clone(), 0).ok()?;
+    let forced = force_at(cx, *value, 0).ok()?;
     let (head, spine) = match &forced {
         Value::Nat(number) => {
             hasher.write_u64(0);
@@ -3128,7 +3189,7 @@ fn print_into(
 /// # Called by
 ///
 /// `Translation::know`, `Translation::named_before`.
-fn identities(args: &[Value]) -> Option<Vec<Identity>> {
+fn identities<'r>(args: &[Value<'r>]) -> Option<Vec<Identity>> {
     args.iter()
         .map(|arg| {
             arg.identity().or(match arg {
@@ -3155,7 +3216,8 @@ mod tests {
     fn empty_under_hypotheses_of_no_goal_form_is_a_problem_of_no_fact() {
         // `Empty` states nothing of its own, and a hypothesis of no goal form
         // states nothing either (`lang.md` 3.1).
-        let mut cx = Cx::default();
+        let region = Region::new();
+        let mut cx = Cx::empty(&region);
         let mut levels = LevelGraph::new();
         let hypotheses = [(TermId::new(0), Value::Integer(IntegerType::U64, 1))];
         let translated = translate_empty(&mut cx, &mut levels, Lvl(0), &hypotheses);
@@ -3169,9 +3231,10 @@ mod tests {
     }
 
     /// A context over the fixture of the prelude, with `Nat` known by name.
-    fn prelude_cx() -> (Cx, crate::testing::Prelude) {
+    fn prelude_cx(region: &Region) -> (Cx<'_>, crate::testing::Prelude) {
         let prelude = crate::testing::Prelude::new(true);
         let cx = Cx::new(
+            region,
             prelude.b.store.clone(),
             prelude.b.signature.clone(),
             crate::meta::MetaStore::new(),
@@ -3179,13 +3242,14 @@ mod tests {
         (cx, prelude)
     }
 
-    fn local(level: u32) -> Value {
-        Value::Rigid(Head::Var(Lvl(level)), crate::value::Spine::default())
+    fn local<'r>(level: u32) -> Value<'r> {
+        Value::Rigid(Head::Var(Lvl(level)), crate::value::Spine::new())
     }
 
     #[test]
     fn two_locals_are_told_apart_and_one_local_is_not_told_from_itself() {
-        let (cx, _) = prelude_cx();
+        let region = Region::new();
+        let (cx, _) = prelude_cx(&region);
         let (one, other) = (print_of(&cx, &local(0)), print_of(&cx, &local(1)));
         assert!(one.is_some() && other.is_some());
         assert!(prints_apart(&[one, None], &[other, None]));
@@ -3197,10 +3261,11 @@ mod tests {
 
     #[test]
     fn a_number_is_never_told_apart_from_the_constructors_of_nat_it_converts_with() {
-        let (mut cx, prelude) = prelude_cx();
-        let one = Value::Nat(BigUint::from(1u32));
-        let zero = Value::Nat(BigUint::ZERO);
-        let written = Value::Ctor(prelude.succ, crate::value::Args::from(vec![zero]));
+        let region = Region::new();
+        let (mut cx, prelude) = prelude_cx(&region);
+        let one = Value::Nat(region.nat(BigUint::from(1u32)));
+        let zero = Value::Nat(region.nat(BigUint::ZERO));
+        let written = Value::Ctor(prelude.succ, region.run(vec![zero]));
         let mut levels = LevelGraph::new();
         assert_eq!(
             converts_unsolved(&mut cx, &mut levels, Lvl(0), &one, &written),

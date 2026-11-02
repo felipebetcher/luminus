@@ -20,8 +20,10 @@ use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, Name, Origin, TermId, Ty
 use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
+use lus_core::nat::BigUint;
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::Written;
 use lus_core::term::{Binder, BranchData, FixKind, MatchData, Range, SortClass, Term, Unfold};
@@ -38,34 +40,34 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 
 /// The prelude moved into a context, with a scope that typing and the printer
 /// read together: one name for each binder.
-struct Run {
+struct Run<'r> {
     p: Prelude,
-    cx: Cx,
+    cx: Cx<'r>,
     levels: LevelGraph,
-    locals: Locals,
+    locals: Locals<'r>,
     scope: Vec<Name>,
 }
 
-impl Run {
-    fn of(mut p: Prelude) -> Run {
+impl<'r> Run<'r> {
+    fn of(mut p: Prelude, region: &'r Region) -> Run<'r> {
         let levels = p.b.level_graph();
-        let cx = p.b.take_cx();
+        let cx = p.b.take_cx(region);
         Run {
             p,
             cx,
             levels,
-            locals: Locals::new(),
+            locals: Locals::new(region),
             scope: Vec::new(),
         }
     }
 
     /// The type of a term, or a test that fails.
-    fn ty(&mut self, term: TermId) -> Value {
+    fn ty(&mut self, term: TermId) -> Value<'r> {
         ok(self.try_ty(term))
     }
 
     /// The type of a term, whatever the answer.
-    fn try_ty(&mut self, term: TermId) -> Result<Value, CoreError> {
+    fn try_ty(&mut self, term: TermId) -> Result<Value<'r>, CoreError> {
         type_of(&mut self.cx, &mut self.levels, &mut self.locals, term)
     }
 
@@ -83,11 +85,11 @@ impl Run {
         self.show_with(&value, QuoteMode::Unfolded)
     }
 
-    fn show(&mut self, value: &Value) -> String {
+    fn show(&mut self, value: &Value<'r>) -> String {
         self.show_with(value, QuoteMode::Folded)
     }
 
-    fn show_with(&mut self, value: &Value, mode: QuoteMode) -> String {
+    fn show_with(&mut self, value: &Value<'r>, mode: QuoteMode) -> String {
         let depth = self.locals.depth();
         let term = ok(quote(&mut self.cx, depth, value, mode));
         self.print(term)
@@ -107,19 +109,19 @@ impl Run {
 
     /// Brings a variable into scope, with the type that term stands for.
     fn bind(&mut self, text: &str, ty: TermId) -> Lvl {
-        let env = self.locals.env().clone();
+        let env = *self.locals.env();
         let value = ok(eval(&self.cx, &env, ty));
         self.bind_value(text, value)
     }
 
     /// The same, with the type as a value.
-    fn bind_value(&mut self, text: &str, ty: Value) -> Lvl {
+    fn bind_value(&mut self, text: &str, ty: Value<'r>) -> Lvl {
         let name = self.p.b.name(text);
         self.push(name, ty)
     }
 
     /// The same, with the name as the core carries it.
-    fn push(&mut self, name: Name, ty: Value) -> Lvl {
+    fn push(&mut self, name: Name, ty: Value<'r>) -> Lvl {
         self.scope.push(name);
         self.locals.push_bound(ty)
     }
@@ -141,8 +143,8 @@ impl Run {
     }
 
     /// The value of a term where the scope stands.
-    fn value(&mut self, term: TermId) -> Value {
-        let env = self.locals.env().clone();
+    fn value(&mut self, term: TermId) -> Value<'r> {
+        let env = *self.locals.env();
         ok(eval(&self.cx, &env, term))
     }
 
@@ -279,6 +281,7 @@ fn vector_tuple(p: &mut Prelude, vect: &Vect) -> TermId {
 /// decide (`lang.md` 2.15, 3.4), so `[1, 2]` stands for an `Array(Nat, n)`.
 #[test]
 fn the_value_form_of_a_const_array_is_read_by_its_items() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let nat_ty = p.nat_ty;
     let n_var = p.b.var(0);
@@ -286,7 +289,7 @@ fn the_value_form_of_a_const_array_is_read_by_its_items() {
     let one = p.b.nat_lit(1);
     let two = p.b.nat_lit(2);
     let form = p.b.list(nat_ty, &[one, two]);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     run.bind("n", nat_ty);
     let table = run.bind("table", array_ty);
     let written = run.at(table);
@@ -299,8 +302,9 @@ fn the_value_form_of_a_const_array_is_read_by_its_items() {
 
 #[test]
 fn a_variable_that_no_binder_holds_is_an_error() {
+    let region = Region::new();
     let p = Prelude::new(true);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let term = run
         .cx
         .store_mut()
@@ -310,11 +314,12 @@ fn a_variable_that_no_binder_holds_is_an_error() {
 
 #[test]
 fn a_type_former_is_a_function_of_its_parameters_and_its_indices() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
     let nat = p.b.type_con(p.nat);
     let term = p.b.type_con(vect.type_con);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     // `Nat` takes neither, so it is a sort on its own.
     assert_eq!(run.type_text(nat), "Type");
     assert_eq!(run.type_text(term), "function (A: 0 Type, n: Nat) -> Type");
@@ -322,12 +327,13 @@ fn a_type_former_is_a_function_of_its_parameters_and_its_indices() {
 
 #[test]
 fn a_constructor_takes_the_parameters_of_its_type_and_then_its_fields() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
     let vnil = p.b.ctor(vect.vnil);
     let vcons = p.b.ctor(vect.vcons);
     let zero = p.b.ctor(p.zero);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     // The parameters are erased and implicit, and the result is the type
     // applied to them and to the constructor's own indices.
     assert_eq!(run.type_text(vnil), "function (A: 0 Type) -> Vect(A, 0)");
@@ -341,6 +347,7 @@ fn a_constructor_takes_the_parameters_of_its_type_and_then_its_fields() {
 
 #[test]
 fn the_indices_of_a_constructor_may_repeat_a_parameter() {
+    let region = Region::new();
     // Eq(A: Type, a: A) indexed by an A, with refl : Eq(A, a, a).
     let mut p = Prelude::new(true);
     let sort = p.b.sort();
@@ -355,7 +362,7 @@ fn the_indices_of_a_constructor_may_repeat_a_parameter() {
     let a_in_result = p.b.var(0);
     let refl = p.b.declare_ctor(eq, "refl", &[], &[a_in_result]);
     let term = p.b.ctor(refl);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     assert_eq!(
         run.type_text(term),
         "function (A: 0 Type, a: 0 A) -> Eq(A, a, a)"
@@ -364,8 +371,9 @@ fn the_indices_of_a_constructor_may_repeat_a_parameter() {
 
 #[test]
 fn a_constructor_the_signature_does_not_hold_is_an_error() {
+    let region = Region::new();
     let p = Prelude::new(true);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let term = run
         .cx
         .store_mut()
@@ -375,6 +383,7 @@ fn a_constructor_the_signature_does_not_hold_is_an_error() {
 
 #[test]
 fn a_call_gives_the_result_under_the_arguments_it_was_given() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
     // replicate: function (A: Type, * n: Nat, * value: A) -> Vect(A, n)
@@ -395,32 +404,35 @@ fn a_call_gives_the_result_under_the_arguments_it_was_given() {
     let three = p.b.nat_lit(3);
     let zero = p.b.ctor(p.zero);
     let call = p.call(replicate, &[nat, three, zero]);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     // The result mentions `n`, so it is the argument that was passed.
     assert_eq!(run.type_text(call), "Vect(Nat, 3)");
 }
 
 #[test]
 fn a_call_of_something_that_is_no_function_is_malformed() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let zero = p.b.ctor(p.zero);
     let one = p.b.nat_lit(1);
     let call = p.b.app(zero, &[one]);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     assert_eq!(run.try_ty(call).err(), Some(CoreError::Malformed));
 }
 
 #[test]
 fn a_call_with_the_wrong_number_of_arguments_is_an_arity_error() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let one = p.b.nat_lit(1);
     let call = p.call(p.add, &[one]);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     assert_eq!(run.try_ty(call).err(), Some(CoreError::Arity));
 }
 
 #[test]
 fn a_lambda_is_the_function_type_of_its_telescope() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let nat_ty = p.nat_ty;
     let a = p.b.written(Written::None, "a", nat_ty);
@@ -428,12 +440,13 @@ fn a_lambda_is_the_function_type_of_its_telescope() {
     // The body is the second parameter, so the result type is `Nat`.
     let body = p.b.var(0);
     let lam = p.b.lam(&[a, b], body);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     assert_eq!(run.type_text(lam), "function (a: Nat, b: 1 Nat) -> Nat");
 }
 
 #[test]
 fn the_result_of_a_lambda_may_mention_its_own_parameters() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
     let sort = p.b.sort();
@@ -448,7 +461,7 @@ fn the_result_of_a_lambda_may_mention_its_own_parameters() {
     let items = p.b.written(Written::None, "items", vect_ty);
     let body = p.b.var(0);
     let lam = p.b.lam(&[a, n, items], body);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     assert_eq!(
         run.type_text(lam),
         "function (A: 0 Type, n: Nat, items: Vect(A, n)) -> Vect(A, n)"
@@ -457,6 +470,7 @@ fn the_result_of_a_lambda_may_mention_its_own_parameters() {
 
 #[test]
 fn a_let_is_transparent_in_its_body() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
     let nat_ty = p.nat_ty;
@@ -474,13 +488,14 @@ fn a_let_is_transparent_in_its_body() {
     let use_items = p.b.var(0);
     let inner = p.b.let_in("items", items_ty, empty, use_items);
     let term = p.b.let_in("n", nat_ty, three, inner);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     // The type of the body is the declared type of `items`, with `n` in force.
     assert_eq!(run.type_text(term), "Vect(Nat, 3)");
 }
 
 #[test]
 fn a_tuple_carries_the_type_it_was_written_with() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
     let tuple_ty = vector_tuple(&mut p, &vect);
@@ -489,7 +504,7 @@ fn a_tuple_carries_the_type_it_was_written_with() {
     let nat = p.b.type_con(p.nat);
     let empty = p.b.app(vnil, &[nat]);
     let tuple = p.b.tuple(tuple_ty, &[zero, empty]);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     // The printer names the tuple so that the type it writes is valid
     // Luminus: the second field is read through that name.
     assert_eq!(run.type_text(tuple), "(len: Nat, data: 1 Vect(Nat, len))");
@@ -499,10 +514,11 @@ fn a_tuple_carries_the_type_it_was_written_with() {
 
 #[test]
 fn a_projection_reads_a_field_under_the_fields_before_it() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
     let tuple_ty = vector_tuple(&mut p, &vect);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let level = run.bind("v", tuple_ty);
     let base = run.at(level);
     let len = run.p.b.name("len");
@@ -529,12 +545,13 @@ fn a_projection_reads_a_field_under_the_fields_before_it() {
 
 #[test]
 fn a_projection_of_a_type_with_one_constructor_stands_under_its_parameters() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let pair = p.b.type_con(p.pair);
     let nat = p.b.type_con(p.nat);
     let sort = p.b.sort();
     let pair_ty = p.b.app(pair, &[nat, sort]);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let level = run.bind("small", pair_ty);
     let base = run.at(level);
     let first_name = run.p.b.name("first");
@@ -553,16 +570,18 @@ fn a_projection_of_a_type_with_one_constructor_stands_under_its_parameters() {
 
 #[test]
 fn a_projection_of_a_type_with_more_than_one_constructor_is_malformed() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let three = p.b.nat_lit(3);
     let name = p.b.name("first");
     let term = p.b.add(Term::Proj(three, 0, name));
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     assert_eq!(run.try_ty(term).err(), Some(CoreError::Malformed));
 }
 
 #[test]
 fn a_local_function_is_the_function_type_of_its_telescope() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let nat_ty = p.nat_ty;
     let a = p.b.written(Written::None, "a", nat_ty);
@@ -573,7 +592,7 @@ fn a_local_function_is_the_function_type_of_its_telescope() {
     let one = p.b.nat_lit(1);
     let two = p.b.nat_lit(2);
     let call = p.b.app(fix, &[one, two]);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     assert_eq!(run.type_text(fix), "function (a: Nat, b: Nat) -> Nat");
     assert_eq!(run.type_text(call), "Nat");
 
@@ -589,6 +608,7 @@ fn a_local_function_is_the_function_type_of_its_telescope() {
 
 #[test]
 fn a_function_of_no_parameter_has_a_function_type_and_its_call_the_result() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let nat_ty = p.nat_ty;
     let body = p.b.nat_lit(1);
@@ -603,7 +623,7 @@ fn a_function_of_no_parameter_has_a_function_type_and_its_call_the_result() {
     // written (`lang.md` 2.14), so it is a value of its result type.
     let looped =
         p.b.fix_of_kind("now", FixKind::Loop, &[], nat_ty, body, Unfold::Transparent);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     assert_eq!(run.type_text(lam), "function () -> Nat");
     assert_eq!(run.type_text(call), "Nat");
     assert_eq!(run.type_text(fix), "function () -> Nat");
@@ -613,6 +633,7 @@ fn a_function_of_no_parameter_has_a_function_type_and_its_call_the_result() {
 
 #[test]
 fn a_literal_has_the_type_it_carries_or_the_checker_knows() {
+    let region = Region::new();
     // `Integer` of `machine.lus` and `extern Str: Type;` of `effects.lus`:
     // a literal of an integer type is of `Integer` at its keys, and a string
     // is of `Str` behind `Ref` of `memory.lus`.
@@ -635,7 +656,7 @@ fn a_literal_has_the_type_it_carries_or_the_checker_knows() {
     let three = p.b.nat_lit(3);
     let word = p.b.u64_lit(7);
     let text = p.b.str_lit("hello");
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     assert_eq!(run.type_text(three), "Nat");
     assert_eq!(run.type_text(word), "Integer(Unsigned, W64)");
     // A string literal is the address of its bytes (`lang.md` 2.11).
@@ -644,11 +665,12 @@ fn a_literal_has_the_type_it_carries_or_the_checker_knows() {
 
 #[test]
 fn a_literal_whose_type_the_checker_does_not_know_is_an_error() {
+    let region = Region::new();
     let mut p = Prelude::new(false);
     let three = p.b.nat_lit(3);
     let word = p.b.u64_lit(7);
     let text = p.b.str_lit("hello");
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     assert_eq!(run.try_ty(three).err(), Some(CoreError::BadId));
     assert_eq!(run.try_ty(word).err(), Some(CoreError::BadId));
     assert_eq!(run.try_ty(text).err(), Some(CoreError::BadId));
@@ -656,9 +678,10 @@ fn a_literal_whose_type_the_checker_does_not_know_is_an_error() {
 
 #[test]
 fn a_metavariable_has_no_type_in_core() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let meta = p.b.meta(0);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     assert_eq!(run.try_ty(meta).err(), Some(CoreError::BadId));
 }
 
@@ -666,8 +689,8 @@ fn a_metavariable_has_no_type_in_core() {
 
 /// `match n { zero => 0; succ(k) => k; }` on a variable `n: Nat`, with
 /// `T: Type` and `v: Vect(T, n)` in scope around it. The scope is [T, n, v].
-struct OnNat {
-    run: Run,
+struct OnNat<'r> {
+    run: Run<'r>,
     /// The `match`, whose motive is `Nat`.
     term: TermId,
     /// The level of `v`.
@@ -676,7 +699,7 @@ struct OnNat {
     n: Lvl,
 }
 
-fn on_nat() -> OnNat {
+fn on_nat(region: &Region) -> OnNat<'_> {
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
     let nat_ty = p.nat_ty;
@@ -698,7 +721,7 @@ fn on_nat() -> OnNat {
         &[(p.zero, zero_body), (p.succ, succ_body)],
     );
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, region);
     run.bind("T", sort);
     let n = run.bind("n", nat_ty);
     let v = run.bind("v", v_ty);
@@ -707,13 +730,15 @@ fn on_nat() -> OnNat {
 
 #[test]
 fn a_match_has_the_type_of_its_motive_at_the_scrutinee() {
-    let mut on = on_nat();
+    let region = Region::new();
+    let mut on = on_nat(&region);
     assert_eq!(on.run.type_text(on.term), "Nat");
 }
 
 #[test]
 fn a_branch_reads_a_variable_at_the_type_the_refinement_gives_it() {
-    let mut on = on_nat();
+    let region = Region::new();
+    let mut on = on_nat(&region);
     // Outside the branch the type of `v` mentions `n`.
     let outside = on.run.at(on.v);
     assert_eq!(on.run.type_text(outside), "Vect(T, n)");
@@ -739,7 +764,8 @@ fn a_branch_reads_a_variable_at_the_type_the_refinement_gives_it() {
 
 #[test]
 fn the_branch_of_a_constructor_with_no_field_still_tells_the_scrutinee() {
-    let mut on = on_nat();
+    let region = Region::new();
+    let mut on = on_nat(&region);
     let entered = on.run.enter(on.term, 0, &[]);
     assert!(entered.fields.is_empty());
     let inside = on.run.at(on.v);
@@ -752,7 +778,8 @@ fn the_branch_of_a_constructor_with_no_field_still_tells_the_scrutinee() {
 
 #[test]
 fn entering_and_leaving_a_branch_leaves_everything_as_it_was() {
-    let mut on = on_nat();
+    let region = Region::new();
+    let mut on = on_nat(&region);
     let locals = on.run.locals.len();
     let defs = on.run.cx.def_count();
     let before = {
@@ -829,15 +856,15 @@ fn match_on_nat(run: &mut Run, level: Lvl) -> TermId {
 
 /// `match v { vnil => 0; vcons(k, head, tail) => 0; }` on `v: Vect(T, n)`,
 /// with `T: Type` and `n: Nat` in scope around it. The scope is [T, n, v].
-struct OnVect {
-    run: Run,
+struct OnVect<'r> {
+    run: Run<'r>,
     /// The `match`, whose motive is `Nat`.
     term: TermId,
     /// The level of `n`, which the branch of `vcons` refines.
     n: Lvl,
 }
 
-fn on_vect() -> OnVect {
+fn on_vect(region: &Region) -> OnVect<'_> {
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
     let nat_ty = p.nat_ty;
@@ -857,7 +884,7 @@ fn on_vect() -> OnVect {
         &[(vect.vnil, body), (vect.vcons, body)],
     );
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, region);
     run.bind("T", sort);
     let n = run.bind("n", nat_ty);
     run.bind("v", v_ty);
@@ -866,8 +893,9 @@ fn on_vect() -> OnVect {
 
 #[test]
 fn a_branch_learns_what_index_unification_says() {
+    let region = Region::new();
     // The equation between the result index and `n` is what gives `n` a value.
-    let OnVect { mut run, term, n } = on_vect();
+    let OnVect { mut run, term, n } = on_vect(&region);
 
     let entered = run.enter(term, 1, &["k", "head", "tail"]);
     assert_eq!(entered.fields.len(), 3);
@@ -894,6 +922,7 @@ fn a_branch_learns_what_index_unification_says() {
 
 #[test]
 fn a_branch_that_index_unification_rules_out_cannot_be_reached() {
+    let region = Region::new();
     // match v { vnil => 0; } on v: Vect(T, succ(m)): `zero = succ(m)` is `No`.
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
@@ -912,7 +941,7 @@ fn a_branch_that_index_unification_rules_out_cannot_be_reached() {
     let term =
         p.b.match_on(scrutinee, vect.type_con, nat_ty, &[(vect.vnil, body)]);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     run.bind("T", sort);
     run.bind("m", nat_ty);
     run.bind("v", v_ty);
@@ -934,6 +963,7 @@ fn copy_of_vect(
     at: usize,
     make: impl FnOnce(&mut WithEq, &Vect) -> Vec<Binder>,
 ) -> Result<Option<Lvl>, CoreError> {
+    let region = Region::new();
     let mut w = with_eq();
     let vect = declare_vect(&mut w.p);
     let nat_ty = w.p.nat_ty;
@@ -952,7 +982,7 @@ fn copy_of_vect(
         &[(vect.vnil, nil_body), (vect.vcons, cons_body)],
     );
     let term = w.p.b.with_hypotheses(term, 1, &hypotheses);
-    let mut run = Run::of(w.p);
+    let mut run = Run::of(w.p, &region);
     run.bind("T", sort);
     run.bind("v", v_ty);
     let (locals, defs) = (run.locals.len(), run.cx.def_count());
@@ -1104,6 +1134,7 @@ fn copy_of_pair(
     first: impl FnOnce(&mut WithEq) -> TermId,
     make: impl FnOnce(&mut WithEq, &Paired) -> Vec<Binder>,
 ) -> Result<Option<Lvl>, CoreError> {
+    let region = Region::new();
     let mut w = with_eq();
     let nat_ty = w.p.nat_ty;
     let x_field = w.p.b.written(Written::None, "x", nat_ty);
@@ -1140,7 +1171,7 @@ fn copy_of_pair(
     let body = w.p.b.nat_lit(0);
     let term = w.p.b.match_on(scrutinee, p_type, nat_ty, &[(mk, body)]);
     let term = w.p.b.with_hypotheses(term, 0, &hypotheses);
-    let mut run = Run::of(w.p);
+    let mut run = Run::of(w.p, &region);
     run.bind("c", nat_ty);
     run.bind("d", nat_ty);
     run.bind("x", x_ty);
@@ -1278,17 +1309,19 @@ fn a_copy_whose_index_rules_out_one_part_cannot_reach_the_branch() {
 
 #[test]
 fn a_branch_that_index_unification_cannot_settle_is_malformed() {
+    let region = Region::new();
     // match v { vnil => 0; } on v: Vect(T, add(a, b)): the equation is open,
     // and the branch owes it as a hypothesis, which it does not have.
-    let (mut run, term) = stuck_on_vect(true);
+    let (mut run, term) = stuck_on_vect(&region, true);
     assert_eq!(run.try_enter(term, 0).err(), Some(CoreError::Malformed));
 }
 
 #[test]
 fn a_branch_of_a_program_with_no_eq_owes_no_hypothesis() {
+    let region = Region::new();
     // The same `match` where the program has no `Eq`: no hypothesis can be
     // stated, so the branch owes none and opens with its equation left open.
-    let (mut run, term) = stuck_on_vect(false);
+    let (mut run, term) = stuck_on_vect(&region, false);
     let entered = run.enter(term, 0, &[]);
     assert!(entered.hypotheses.is_empty());
     assert_eq!(entered.scrutinee, None);
@@ -1298,7 +1331,7 @@ fn a_branch_of_a_program_with_no_eq_owes_no_hypothesis() {
 /// `match v { vnil => 0; }` with no hypothesis on the branch, under
 /// `[T, a, b, v]` with `v: Vect(T, add(a, b))`, in a prelude with or without
 /// `Eq`.
-fn stuck_on_vect(eq: bool) -> (Run, TermId) {
+fn stuck_on_vect(region: &Region, eq: bool) -> (Run<'_>, TermId) {
     let mut p = if eq { with_eq().p } else { Prelude::new(true) };
     let vect = declare_vect(&mut p);
     let nat_ty = p.nat_ty;
@@ -1315,7 +1348,7 @@ fn stuck_on_vect(eq: bool) -> (Run, TermId) {
     let term =
         p.b.match_on(scrutinee, vect.type_con, nat_ty, &[(vect.vnil, body)]);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, region);
     run.bind("T", sort);
     run.bind("a", nat_ty);
     run.bind("b", nat_ty);
@@ -1325,6 +1358,7 @@ fn stuck_on_vect(eq: bool) -> (Run, TermId) {
 
 #[test]
 fn a_branch_that_index_unification_cannot_settle_opens_with_its_hypothesis() {
+    let region = Region::new();
     // match v { vnil with (h: Eq(Nat, add(a, b), zero)) => 0; } on
     // v: Vect(T, add(a, b)): the open equation is what the hypothesis holds,
     // and the scrutinee is not refined to `vnil`.
@@ -1352,7 +1386,7 @@ fn a_branch_that_index_unification_cannot_settle_opens_with_its_hypothesis() {
     let h = w.p.b.erased("h", h_ty);
     let term = w.p.b.with_hypotheses(term, 0, &[h]);
 
-    let mut run = Run::of(w.p);
+    let mut run = Run::of(w.p, &region);
     run.bind("T", sort);
     run.bind("a", nat_ty);
     run.bind("b", nat_ty);
@@ -1375,6 +1409,7 @@ fn a_branch_that_index_unification_cannot_settle_opens_with_its_hypothesis() {
 /// has two sides of one type. Each hypothesis is made under
 /// `[a, b, c, x, k]` and the ones before it. Whether the branch opens.
 fn two_indices_open(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Result<(), CoreError> {
+    let region = Region::new();
     let mut w = with_eq();
     let nat_ty = w.p.nat_ty;
     let i = w.p.b.written(Written::None, "i", nat_ty);
@@ -1397,7 +1432,7 @@ fn two_indices_open(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Result<(),
     let body = w.p.b.nat_lit(0);
     let term = w.p.b.match_on(scrutinee, two, nat_ty, &[(mk, body)]);
     let term = w.p.b.with_hypotheses(term, 0, &hypotheses);
-    let mut run = Run::of(w.p);
+    let mut run = Run::of(w.p, &region);
     run.bind("a", nat_ty);
     run.bind("b", nat_ty);
     run.bind("c", nat_ty);
@@ -1482,6 +1517,7 @@ fn a_stuck_branch_owes_the_open_equation_and_every_one_after_it() {
 /// `t: Tag(add(a, b))`, under `[a, b, t, x]`. Each hypothesis is made under
 /// `[a, b, t, x, m]` and the ones before it. Whether the branch opens.
 fn dependent_indices_open(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Result<(), CoreError> {
+    let region = Region::new();
     let mut w = with_eq();
     let nat_ty = w.p.nat_ty;
     let n = w.p.b.written(Written::None, "n", nat_ty);
@@ -1521,7 +1557,7 @@ fn dependent_indices_open(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Resu
     let body = w.p.b.nat_lit(0);
     let term = w.p.b.match_on(scrutinee, pair, nat_ty, &[(mk, body)]);
     let term = w.p.b.with_hypotheses(term, 0, &hypotheses);
-    let mut run = Run::of(w.p);
+    let mut run = Run::of(w.p, &region);
     run.bind("a", nat_ty);
     run.bind("b", nat_ty);
     run.bind("t", t_ty);
@@ -1574,6 +1610,7 @@ fn a_later_equation_of_two_types_is_dropped_with_every_one_after_it() {
 /// Vect(Nat, len))`, each hypothesis made under `[v, len, data]` and the ones
 /// before it, given the tuple type. Whether the branch opens.
 fn tuple_opens(make: impl FnOnce(&mut WithEq, TermId) -> Vec<Binder>) -> Result<(), CoreError> {
+    let region = Region::new();
     let mut w = with_eq();
     let vect = declare_vect(&mut w.p);
     let tuple_ty = vector_tuple(&mut w.p, &vect);
@@ -1590,7 +1627,7 @@ fn tuple_opens(make: impl FnOnce(&mut WithEq, TermId) -> Vec<Binder>) -> Result<
         w.p.b
             .match_full(scrutinee, None, "scrutinee", nat_ty, &arms, None);
     let term = w.p.b.with_hypotheses(term, 0, &hypotheses);
-    let mut run = Run::of(w.p);
+    let mut run = Run::of(w.p, &region);
     run.bind("v", tuple_ty);
     let entered = run.try_enter(term, 0)?;
     run.leave(entered);
@@ -1631,6 +1668,7 @@ fn a_tuple_branch_owes_the_eq_of_its_tuple() {
 
 #[test]
 fn the_branch_of_a_tuple_binds_every_field_and_tells_the_scrutinee() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
     let tuple_ty = vector_tuple(&mut p, &vect);
@@ -1646,7 +1684,7 @@ fn the_branch_of_a_tuple_binds_every_field_and_tells_the_scrutinee() {
     let term =
         p.b.match_full(scrutinee, None, "scrutinee", nat_ty, &arms, None);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let v = run.bind("v", tuple_ty);
     assert_eq!(run.type_text(term), "Nat");
 
@@ -1677,7 +1715,10 @@ fn the_branch_of_a_tuple_binds_every_field_and_tells_the_scrutinee() {
 /// `b = f(x); y = b; match b { zero => 0; succ(k) with (h) => 0 }` under
 /// `[f, x]`: the branch `succ(k)` with the hypothesis `h` that `left` makes,
 /// under `[f, x, b, y, k]`. The run stands under `[f, x, b, y]`.
-fn on_a_binding(left: impl FnOnce(&mut WithEq) -> TermId) -> (Run, TermId, Lvl, Lvl) {
+fn on_a_binding(
+    region: &Region,
+    left: impl FnOnce(&mut WithEq) -> TermId,
+) -> (Run<'_>, TermId, Lvl, Lvl) {
     let mut w = with_eq();
     let nat_ty = w.p.nat_ty;
     let a = w.p.b.written(Written::None, "a", nat_ty);
@@ -1705,14 +1746,14 @@ fn on_a_binding(left: impl FnOnce(&mut WithEq) -> TermId) -> (Run, TermId, Lvl, 
     let h_ty = w.eq_of(nat_ty, left, succ_k);
     let h = w.p.b.erased("h", h_ty);
     let term = w.p.b.with_hypotheses(term, 1, &[h]);
-    let mut run = Run::of(w.p);
+    let mut run = Run::of(w.p, region);
     run.bind("f", fun_ty);
     run.bind("x", nat_ty);
     let ty = run.value(nat_ty);
     let value = run.value(call);
     let name = run.p.b.name("b");
     run.scope.push(name);
-    let b = run.locals.push_defined(ty.clone(), value);
+    let b = run.locals.push_defined(ty, value);
     let value = run.value(b_for_y);
     let name = run.p.b.name("y");
     run.scope.push(name);
@@ -1726,7 +1767,8 @@ fn on_a_binding(left: impl FnOnce(&mut WithEq) -> TermId) -> (Run, TermId, Lvl, 
 /// hypothesis speaks of the value `b` had.
 #[test]
 fn a_binding_taken_apart_is_its_constructor_in_the_whole_branch() {
-    let (mut run, term, b, y) = on_a_binding(|w| {
+    let region = Region::new();
+    let (mut run, term, b, y) = on_a_binding(&region, |w| {
         // Under [f, x, b, y, k]: `f` is index 4 and `x` index 3.
         let f = w.p.b.var(4);
         let x = w.p.b.var(3);
@@ -1754,6 +1796,7 @@ fn a_binding_taken_apart_is_its_constructor_in_the_whole_branch() {
 /// (`lang.md` 2.6).
 #[test]
 fn a_hypothesis_is_checked_before_the_refinement_and_read_through_it() {
+    let region = Region::new();
     // Under [f, x, b, y, k]: `f` is index 4, `x` index 3, `b` index 2 and
     // `y` index 1.
     for (index, read) in [
@@ -1761,7 +1804,7 @@ fn a_hypothesis_is_checked_before_the_refinement_and_read_through_it() {
         (Some(2), "Eq(Nat, succ(k), succ(k))"),
         (Some(1), "Eq(Nat, succ(k), succ(k))"),
     ] {
-        let (mut run, term, b, y) = on_a_binding(|w| match index {
+        let (mut run, term, b, y) = on_a_binding(&region, |w| match index {
             Some(index) => w.p.b.var(index),
             None => {
                 let f = w.p.b.var(4);
@@ -1786,6 +1829,7 @@ fn a_hypothesis_is_checked_before_the_refinement_and_read_through_it() {
 
 #[test]
 fn a_match_on_something_with_no_constructors_is_malformed() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let nat_ty = p.nat_ty;
     let a = p.b.written(Written::None, "a", nat_ty);
@@ -1794,13 +1838,14 @@ fn a_match_on_something_with_no_constructors_is_malformed() {
     let body = p.b.ctor(p.zero);
     let term =
         p.b.match_on(scrutinee, p.nat, nat_ty, &[(p.zero, body), (p.succ, body)]);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     run.bind("f", fun_ty);
     assert_eq!(run.try_ty(term).err(), Some(CoreError::Malformed));
 }
 
 #[test]
 fn a_match_that_names_another_type_than_the_scrutinee_is_malformed() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
     let nat_ty = p.nat_ty;
@@ -1809,13 +1854,14 @@ fn a_match_that_names_another_type_than_the_scrutinee_is_malformed() {
     // The scrutinee is a `Nat` and the `match` says it is a `Vect`.
     let term =
         p.b.match_on(scrutinee, vect.type_con, nat_ty, &[(vect.vnil, body)]);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     run.bind("n", nat_ty);
     assert_eq!(run.try_ty(term).err(), Some(CoreError::Malformed));
 }
 
 #[test]
 fn a_match_that_names_a_type_for_a_tuple_is_refused_by_both_entry_points() {
+    let region = Region::new();
     // A tuple scrutinee, a tuple branch, and a `match` that says the scrutinee
     // belongs to `Nat`. Typing the `match` and going into its branch have to
     // agree, so both are `Malformed`.
@@ -1832,7 +1878,7 @@ fn a_match_that_names_a_type_for_a_tuple_is_refused_by_both_entry_points() {
     }];
     let term =
         p.b.match_full(scrutinee, Some(p.nat), "scrutinee", nat_ty, &arms, None);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     run.bind("v", tuple_ty);
     assert_eq!(run.try_ty(term).err(), Some(CoreError::Malformed));
     assert_eq!(run.try_enter(term, 0).err(), Some(CoreError::Malformed));
@@ -1840,6 +1886,7 @@ fn a_match_that_names_a_type_for_a_tuple_is_refused_by_both_entry_points() {
 
 #[test]
 fn the_names_of_a_tuple_branch_have_to_agree_with_the_telescope() {
+    let region = Region::new();
     // For a tuple branch the names are the count, so a branch that
     // names one field of a tuple of two would be read under one binder.
     let mut p = Prelude::new(true);
@@ -1862,7 +1909,7 @@ fn the_names_of_a_tuple_branch_have_to_agree_with_the_telescope() {
     }];
     let too_many =
         p.b.match_full(scrutinee, None, "scrutinee", nat_ty, &long, None);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     run.bind("v", tuple_ty);
     assert_eq!(run.try_enter(too_few, 0).err(), Some(CoreError::Malformed));
     assert_eq!(run.try_enter(too_many, 0).err(), Some(CoreError::Malformed));
@@ -1870,10 +1917,11 @@ fn the_names_of_a_tuple_branch_have_to_agree_with_the_telescope() {
 
 #[test]
 fn a_constructor_branch_may_name_fewer_fields_but_never_more() {
+    let region = Region::new();
     // The body of a constructor's branch stands under the fields the
     // constructor declares, whatever the names say, so a term the checker made
     // may name fewer and the declared name stands in.
-    let mut on = on_nat();
+    let mut on = on_nat(&region);
     let entered = on.run.enter(on.term, 1, &["k"]);
     assert_eq!(entered.fields.len(), 1);
     on.run.leave(entered);
@@ -1897,7 +1945,7 @@ fn a_constructor_branch_may_name_fewer_fields_but_never_more() {
     }];
     let term =
         p.b.match_full(scrutinee, Some(vect.type_con), "s", nat_ty, &arms, None);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     run.bind("T", sort);
     run.bind("n", nat_ty);
     run.bind("v", v_ty);
@@ -1906,7 +1954,8 @@ fn a_constructor_branch_may_name_fewer_fields_but_never_more() {
 
 #[test]
 fn going_into_a_branch_stops_at_the_depth_limit() {
-    let OnVect { mut run, term, .. } = on_vect();
+    let region = Region::new();
+    let OnVect { mut run, term, .. } = on_vect(&region);
     let locals = run.locals.len();
     let defs = run.cx.def_count();
     // At the limit it gives up at the door.
@@ -2000,6 +2049,7 @@ impl WithEq {
 
 #[test]
 fn a_hypothesis_is_bound_after_the_fields_at_its_eq() {
+    let region = Region::new();
     let mut w = with_eq();
     let nat_ty = w.p.nat_ty;
     // `h: Eq(Nat, n, succ(m))` under [n, m]: the one hypothesis the branch
@@ -2012,7 +2062,7 @@ fn a_hypothesis_is_bound_after_the_fields_at_its_eq() {
     let motive = w.n_is_succ_m(0);
     let term = w.on_n(motive, Some(zero_body), body, &[h]);
 
-    let mut run = Run::of(w.p);
+    let mut run = Run::of(w.p, &region);
     run.bind("n", nat_ty);
     let entered = run.enter(term, 1, &["m", "h"]);
     assert_eq!(entered.fields.len(), 1);
@@ -2039,13 +2089,14 @@ fn a_hypothesis_is_bound_after_the_fields_at_its_eq() {
 /// under `[n]` opens with these hypotheses, each made under `[n, m]` and the
 /// ones before it.
 fn succ_branch_opens(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Result<(), CoreError> {
+    let region = Region::new();
     let mut w = with_eq();
     let nat_ty = w.p.nat_ty;
     let hypotheses = make(&mut w);
     let body = w.p.b.var(u32::try_from(hypotheses.len()).unwrap_or(0));
     let zero_body = w.p.b.nat_lit(0);
     let term = w.on_n(nat_ty, Some(zero_body), body, &hypotheses);
-    let mut run = Run::of(w.p);
+    let mut run = Run::of(w.p, &region);
     run.bind("n", nat_ty);
     let (locals, defs) = (run.locals.len(), run.cx.def_count());
     let entered = run.try_enter(term, 1);
@@ -2119,6 +2170,7 @@ fn body_of(run: &Run, term: TermId, at: usize) -> TermId {
 
 #[test]
 fn a_hypothesis_whose_type_is_not_a_type_or_not_an_eq_is_refused() {
+    let region = Region::new();
     for which in 0..2 {
         let mut w = with_eq();
         let nat_ty = w.p.nat_ty;
@@ -2131,7 +2183,7 @@ fn a_hypothesis_whose_type_is_not_a_type_or_not_an_eq_is_refused() {
         let body = w.p.b.var(1);
         let zero_body = w.p.b.nat_lit(0);
         let term = w.on_n(nat_ty, Some(zero_body), body, &[h]);
-        let mut run = Run::of(w.p);
+        let mut run = Run::of(w.p, &region);
         run.bind("n", nat_ty);
         let (locals, defs) = (run.locals.len(), run.cx.def_count());
         assert_eq!(run.try_enter(term, 1).err(), Some(CoreError::Malformed));
@@ -2143,6 +2195,7 @@ fn a_hypothesis_whose_type_is_not_a_type_or_not_an_eq_is_refused() {
 
 #[test]
 fn a_constructor_that_reaches_a_branch_gives_each_hypothesis_refl() {
+    let region = Region::new();
     let mut w = with_eq();
     let nat_ty = w.p.nat_ty;
     let h_ty = w.n_is_succ_m(0);
@@ -2153,9 +2206,13 @@ fn a_constructor_that_reaches_a_branch_gives_each_hypothesis_refl() {
     let term = w.on_n(nat_ty, Some(zero_body), body, &[h]);
     let three = w.p.b.nat_lit(3);
     let (refl, nat) = (w.refl, w.p.nat);
-    let cx = w.p.b.take_cx();
+    let cx = w.p.b.take_cx(&region);
     let n = ok(eval(&cx, &lus_core::value::Env::empty(), three));
-    let taken = ok(eval(&cx, &lus_core::value::Env::empty().push(n), term));
+    let taken = ok(eval(
+        &cx,
+        &lus_core::value::Env::empty().push(&region, n),
+        term,
+    ));
     // `refl(Nat, 3)`: the constructor applied to the two parameters of the
     // `Eq`, its type and its left side.
     let Value::Ctor(ctor, args) = taken else {
@@ -2164,11 +2221,12 @@ fn a_constructor_that_reaches_a_branch_gives_each_hypothesis_refl() {
     assert_eq!(ctor, refl);
     assert_eq!(args.len(), 2);
     assert!(matches!(args.first(), Some(Value::TypeCon(id, _)) if *id == nat));
-    assert!(matches!(args.get(1), Some(Value::Nat(value)) if *value == 3u32.into()));
+    assert!(matches!(args.get(1), Some(Value::Nat(value)) if **value == BigUint::from(3u32)));
 }
 
 #[test]
 fn a_branch_whose_hypothesis_is_no_eq_is_not_taken_by_evaluation() {
+    let region = Region::new();
     let mut w = with_eq();
     let nat_ty = w.p.nat_ty;
     let h = w.p.b.erased("h", nat_ty);
@@ -2176,9 +2234,9 @@ fn a_branch_whose_hypothesis_is_no_eq_is_not_taken_by_evaluation() {
     let zero_body = w.p.b.nat_lit(0);
     let term = w.on_n(nat_ty, Some(zero_body), body, &[h]);
     let three = w.p.b.nat_lit(3);
-    let cx = w.p.b.take_cx();
+    let cx = w.p.b.take_cx(&region);
     let n = ok(eval(&cx, &lus_core::value::Env::empty(), three));
-    let taken = eval(&cx, &lus_core::value::Env::empty().push(n), term);
+    let taken = eval(&cx, &lus_core::value::Env::empty().push(&region, n), term);
     assert_eq!(taken.err(), Some(CoreError::Malformed));
 }
 
@@ -2187,6 +2245,7 @@ fn a_branch_whose_hypothesis_is_no_eq_is_not_taken_by_evaluation() {
 /// branch takes the erased `n` apart where one constructor is written, which
 /// reads nothing (`lang.md` 1.3, rule 5).
 fn usage_of(make_body: impl FnOnce(&mut WithEq) -> TermId) -> Vec<CheckCode> {
+    let region = Region::new();
     let mut w = with_eq();
     let word_ty = w.p.b.type_con(w.word);
     let nat_ty = w.p.nat_ty;
@@ -2198,7 +2257,7 @@ fn usage_of(make_body: impl FnOnce(&mut WithEq) -> TermId) -> Vec<CheckCode> {
     let w_binder = w.p.b.binder(Mark::Many, "w", word_ty);
     let n_binder = w.p.b.erased("n", nat_ty);
     let lam = w.p.b.lam(&[w_binder, n_binder], term);
-    let mut run = Run::of(w.p);
+    let mut run = Run::of(w.p, &region);
     let mut info = CheckInfo::default();
     let errors = ok(check_body(&mut run.cx, &mut run.levels, &mut info, lam));
     errors.iter().map(|error| error.error.code).collect()
@@ -2274,8 +2333,21 @@ fn machine(p: &mut Prelude) -> Machine {
     Machine { num, heap, pick }
 }
 
+/// The classes of the binders of a callee of type `ty`, called with `first`
+/// and then `any` for each argument after it.
+fn callee_classes<'r>(
+    run: &Run<'r>,
+    ty: &Value<'r>,
+    first: Value<'r>,
+    any: Value<'r>,
+) -> Vec<Class> {
+    let args = [first, any, any, any];
+    ok(callee_binders(&run.cx, &run.locals, ty, &args))
+}
+
 #[test]
 fn the_binders_of_a_callee_have_the_class_of_their_instance() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let m = machine(&mut p);
     let vect = declare_vect(&mut p);
@@ -2285,7 +2357,7 @@ fn the_binders_of_a_callee_have_the_class_of_their_instance() {
     let zero = p.b.ctor(p.zero);
     let nat_ty = p.nat_ty;
     let sort = p.b.sort();
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let num = run.value(m.num);
     let heap = run.value(m.heap);
     let nat = run.value(nat_ty);
@@ -2294,39 +2366,30 @@ fn the_binders_of_a_callee_have_the_class_of_their_instance() {
     // `x: T` is the class of what `T` is at the call; `y` is written `0` and
     // `z` is written `1`, whatever the call gives.
     let ty = run.ty(pick);
-    let at = |run: &Run, first: &Value| {
-        let args = [first.clone(), any.clone(), any.clone(), any.clone()];
-        ok(callee_binders(&run.cx, &run.locals, &ty, &args))
-    };
     assert_eq!(
-        at(&run, &num),
+        callee_classes(&run, &ty, num, any),
         vec![Class::Zero, Class::Many, Class::Zero, Class::One]
     );
     assert_eq!(
-        at(&run, &heap),
+        callee_classes(&run, &ty, heap, any),
         vec![Class::Zero, Class::One, Class::Zero, Class::One]
     );
     assert_eq!(
-        at(&run, &nat),
+        callee_classes(&run, &ty, nat, any),
         vec![Class::Zero, Class::Zero, Class::Zero, Class::One]
     );
     // A type variable of bare `Type` is not known, and counts as `1`.
     let s = run.bind("S", sort);
     let s_value = Value::var(s);
     assert_eq!(
-        at(&run, &s_value),
+        callee_classes(&run, &ty, s_value, any),
         vec![Class::Zero, Class::One, Class::Zero, Class::One]
     );
 
     // `add` takes two `Nat`, which are of class `0`.
     let ty = run.ty(add);
     assert_eq!(
-        ok(callee_binders(
-            &run.cx,
-            &run.locals,
-            &ty,
-            &[any.clone(), any.clone()]
-        )),
+        ok(callee_binders(&run.cx, &run.locals, &ty, &[any, any])),
         vec![Class::Zero, Class::Zero]
     );
 
@@ -2334,7 +2397,7 @@ fn the_binders_of_a_callee_have_the_class_of_their_instance() {
     // `head: A` is the class of `A` at the call, and so is `tail`, whose
     // type holds `A`.
     let ty = run.ty(vcons);
-    let args = [num.clone(), any.clone(), any.clone(), any.clone()];
+    let args = [num, any, any, any];
     assert_eq!(
         ok(callee_binders(&run.cx, &run.locals, &ty, &args)),
         vec![Class::Zero, Class::Zero, Class::Many, Class::Many]
@@ -2356,12 +2419,13 @@ fn the_binders_of_a_callee_have_the_class_of_their_instance() {
 
 #[test]
 fn a_type_variable_has_the_class_its_sort_says() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let any = p.b.sort();
     let many = p.b.sort_of(SortClass::Many);
     let one = p.b.sort_of(SortClass::One);
     let zero = p.b.sort_of(SortClass::Zero);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let classes: Vec<Class> = [any, many, one, zero]
         .iter()
         .enumerate()
@@ -2379,11 +2443,12 @@ fn a_type_variable_has_the_class_its_sort_says() {
 
 #[test]
 fn what_is_written_on_a_binder_comes_before_the_class_of_its_type() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let m = machine(&mut p);
     let nat_ty = p.nat_ty;
     let sort = p.b.sort();
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     assert_eq!(run.class(Written::None, m.num), Class::Many);
     assert_eq!(run.class(Written::Ghost, m.num), Class::Zero);
     assert_eq!(run.class(Written::Once, m.num), Class::One);
@@ -2396,9 +2461,10 @@ fn what_is_written_on_a_binder_comes_before_the_class_of_its_type() {
 
 #[test]
 fn a_variable_above_the_scope_is_read_with_the_type_given_for_it() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let many = p.b.sort_of(SortClass::Many);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let sort = run.value(many);
     let above = Value::var(run.locals.depth());
     assert_eq!(
@@ -2420,13 +2486,14 @@ fn a_variable_above_the_scope_is_read_with_the_type_given_for_it() {
 
 #[test]
 fn the_type_of_a_field_comes_with_what_is_written_on_it() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
     let tuple_ty = vector_tuple(&mut p, &vect);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let level = run.bind("v", tuple_ty);
     let base = Value::var(level);
-    let Some(ty) = run.locals.ty(level).cloned() else {
+    let Some(ty) = run.locals.ty(level).copied() else {
         panic!("the binder lost its type");
     };
 
@@ -2458,6 +2525,7 @@ fn the_type_of_a_field_comes_with_what_is_written_on_it() {
 /// `match q { pair(first, second) => zero; }` on `q: Pair(A, B)` for the two
 /// types a test gives, and the classes of the fields the branch binds.
 fn pair_fields(pick: fn(&Machine, &Prelude) -> (TermId, TermId)) -> Vec<Class> {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let m = machine(&mut p);
     let (first, second) = pick(&m, &p);
@@ -2468,7 +2536,7 @@ fn pair_fields(pick: fn(&Machine, &Prelude) -> (TermId, TermId)) -> Vec<Class> {
     let nat_ty = p.nat_ty;
     let term =
         p.b.match_on(scrutinee, p.pair, nat_ty, &[(p.pair_of, body)]);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     run.bind("q", q_ty);
     let entered = run.enter(term, 0, &["first", "second"]);
     let classes = entered.fields.iter().map(|field| field.1).collect();
@@ -2492,6 +2560,7 @@ fn the_fields_of_a_branch_have_the_class_of_the_instance() {
 /// `type` of the class `class` written in front, with a field `token` of a
 /// declared `tracked Type` and a field `n: u64`.
 fn holds_fields(class: Class) -> Vec<Class> {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let m = machine(&mut p);
     let tracked = p.b.sort_of(SortClass::Tracked);
@@ -2513,7 +2582,7 @@ fn holds_fields(class: Class) -> Vec<Class> {
     let body = p.b.ctor(p.zero);
     let nat_ty = p.nat_ty;
     let term = p.b.match_on(scrutinee, holds, nat_ty, &[(make, body)]);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     run.bind("h", h_ty);
     let entered = run.enter(term, 0, &["token", "n"]);
     let classes = entered.fields.iter().map(|field| field.1).collect();
@@ -2535,10 +2604,11 @@ fn the_fields_of_a_branch_on_a_value_out_of_the_program_are_held_lower() {
 
 #[test]
 fn a_field_whose_type_holds_an_unknown_parameter_counts_as_owned() {
+    let region = Region::new();
     // `vcons(k: Nat, head: A, tail: Vect(A, k))` at `Vect(T, n)` with
     // `T: Type`: `k` is `0`, and `head` and `tail` are what `T` is, which is
     // not known.
-    let OnVect { mut run, term, .. } = on_vect();
+    let OnVect { mut run, term, .. } = on_vect(&region);
     let entered = run.enter(term, 1, &["k", "head", "tail"]);
     let classes: Vec<Class> = entered.fields.iter().map(|field| field.1).collect();
     assert_eq!(classes, vec![Class::Zero, Class::One, Class::One]);
@@ -2568,7 +2638,7 @@ fn open_function(run: &mut Run, term: TermId) -> (Vec<Lvl>, Vec<Class>) {
     let mut levels = Vec::with_capacity(binders.len());
     let mut classes = Vec::with_capacity(binders.len());
     for binder in &binders {
-        let env = run.locals.env().clone();
+        let env = *run.locals.env();
         let ty = ok(eval(&run.cx, &env, binder.ty));
         classes.push(ok(class_at(&run.cx, &run.locals, binder.written, &ty)));
         levels.push(run.push(binder.name, ty));
@@ -2583,6 +2653,7 @@ fn open_function(run: &mut Run, term: TermId) -> (Vec<Lvl>, Vec<Class>) {
 
 #[test]
 fn each_binder_of_a_lambda_has_the_class_of_its_type() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let m = machine(&mut p);
     let nat_ty = p.nat_ty;
@@ -2593,7 +2664,7 @@ fn each_binder_of_a_lambda_has_the_class_of_its_type() {
     let d = p.b.written(Written::None, "d", nat_ty);
     let body = p.b.var(0);
     let lam = p.b.lam(&[a, b, c, d], body);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (levels, classes) = open_function(&mut run, lam);
     assert_eq!(levels.len(), 4);
     assert_eq!(
@@ -2604,6 +2675,7 @@ fn each_binder_of_a_lambda_has_the_class_of_its_type() {
 
 #[test]
 fn each_binder_of_a_local_function_has_the_class_of_its_type() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let m = machine(&mut p);
     let nat_ty = p.nat_ty;
@@ -2619,7 +2691,7 @@ fn each_binder_of_a_local_function_has_the_class_of_its_type() {
         body,
         Unfold::Transparent,
     );
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (levels, classes) = open_function(&mut run, fix);
     // The self name comes after the binders.
     assert_eq!(levels, vec![Lvl(0), Lvl(1), Lvl(2)]);
@@ -2630,9 +2702,10 @@ fn each_binder_of_a_local_function_has_the_class_of_its_type() {
 
 #[test]
 fn the_scope_keeps_the_type_of_each_field_of_a_branch() {
+    let region = Region::new();
     // The fields of `vcons` are in the scope with the types the branch gives
     // them, and the scrutinee took a local definition, not a binder.
-    let OnVect { mut run, term, n } = on_vect();
+    let OnVect { mut run, term, n } = on_vect(&region);
     let entered = run.enter(term, 1, &["k", "head", "tail"]);
     let texts: Vec<String> = entered
         .fields
@@ -2650,6 +2723,7 @@ fn the_scope_keeps_the_type_of_each_field_of_a_branch() {
 
 #[test]
 fn a_path_asks_for_a_constructor_that_refines_no_index() {
+    let region = Region::new();
     // type Weird(A: Type)(n: Nat) { wrap(* x: A) -> Weird(A, zero); }
     // It has one constructor, and that constructor says `n` is `zero`, which a
     // projection cannot give back. The elaborator declines the same
@@ -2670,10 +2744,10 @@ fn a_path_asks_for_a_constructor_that_refines_no_index() {
     let nat = p.b.type_con(p.nat);
     let five = p.b.nat_lit(5);
     let w_ty = p.b.app(head, &[nat, five]);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let level = run.bind("w", w_ty);
     let base = Value::var(level);
-    let Some(ty) = run.locals.ty(level).cloned() else {
+    let Some(ty) = run.locals.ty(level).copied() else {
         panic!("the binder lost its type");
     };
     assert_eq!(
@@ -2694,6 +2768,7 @@ fn a_path_asks_for_a_constructor_that_refines_no_index() {
 #[test]
 fn a_term_nested_past_the_limit_is_too_deep_and_not_a_crash() {
     let answer = lus_testkit::with_big_stack(|| {
+        let region = Region::new();
         let mut p = Prelude::new(true);
         let nat_ty = p.nat_ty;
         let value = p.b.nat_lit(1);
@@ -2701,7 +2776,7 @@ fn a_term_nested_past_the_limit_is_too_deep_and_not_a_crash() {
         for _ in 0..MAX_DEPTH.saturating_add(20) {
             term = p.b.let_in("x", nat_ty, value, term);
         }
-        let mut run = Run::of(p);
+        let mut run = Run::of(p, &region);
         run.try_ty(term).err()
     });
     assert_eq!(answer, Some(CoreError::TooDeep));
@@ -2737,13 +2812,17 @@ fn cells() -> Cells {
 }
 
 /// The context of `scope`, as a function brings its parameters in.
-fn scope_of(c: Cells, scope: &[TermId]) -> (Cx, LevelGraph, Locals) {
+fn scope_of<'r>(
+    region: &'r Region,
+    c: Cells,
+    scope: &[TermId],
+) -> (Cx<'r>, LevelGraph, Locals<'r>) {
     let mut m = c.m;
     let levels = m.b.level_graph();
-    let cx = m.b.take_cx();
-    let mut locals = Locals::new();
+    let cx = m.b.take_cx(region);
+    let mut locals = Locals::new(region);
     for ty in scope {
-        let value = ok(eval(&cx, &locals.env().clone(), *ty));
+        let value = ok(eval(&cx, locals.env(), *ty));
         locals.push_bound(value);
     }
     (cx, levels, locals)
@@ -2758,7 +2837,10 @@ fn empty_cells(c: &mut Cells, count: usize) -> TermId {
 /// The type of the list of the one item `item`, written at the element
 /// type `Array(u64, 2)`, under one variable of type `List(Content(u64))`:
 /// the item is checked against the array.
-fn as_an_array_of_two(item: impl FnOnce(&mut Cells) -> TermId) -> Result<Value, CoreError> {
+fn as_an_array_of_two(
+    region: &Region,
+    item: impl FnOnce(&mut Cells) -> TermId,
+) -> Result<Value<'_>, CoreError> {
     let mut c = cells();
     let two = c.m.b.nat_lit(2);
     let array = c.m.b.array(c.m.u64_ty, two);
@@ -2766,18 +2848,22 @@ fn as_an_array_of_two(item: impl FnOnce(&mut Cells) -> TermId) -> Result<Value, 
     let cells = c.m.list_of(cell);
     let item = item(&mut c);
     let list = c.m.b.list(array, &[item]);
-    let (mut cx, mut levels, mut locals) = scope_of(c, &[cells]);
+    let (mut cx, mut levels, mut locals) = scope_of(region, c, &[cells]);
     type_of(&mut cx, &mut levels, &mut locals, list)
 }
 
 #[test]
 fn a_list_of_contents_is_an_array_only_at_its_length() {
+    let region = Region::new();
     // `lang.md` 2.10: an erased `Array(T, n)` is a `List(Content(T))` of
     // length `n`.
-    assert_eq!(as_an_array_of_two(|c| empty_cells(c, 2)).err(), None);
-    let found = as_an_array_of_two(|c| empty_cells(c, 3));
+    assert_eq!(
+        as_an_array_of_two(&region, |c| empty_cells(c, 2)).err(),
+        None
+    );
+    let found = as_an_array_of_two(&region, |c| empty_cells(c, 3));
     assert_eq!(found.err(), Some(CoreError::Malformed));
-    let found = as_an_array_of_two(|c| empty_cells(c, 0));
+    let found = as_an_array_of_two(&region, |c| empty_cells(c, 0));
     assert_eq!(found.err(), Some(CoreError::Malformed));
     // The items written out are counted, whatever they end in.
     let two_more = |c: &mut Cells, tail: TermId| {
@@ -2788,7 +2874,7 @@ fn a_list_of_contents_is_an_array_only_at_its_length() {
         let cons = c.m.b.ctor(c.m.cons);
         c.m.b.app(cons, &[cell, empty, one])
     };
-    let found = as_an_array_of_two(|c| {
+    let found = as_an_array_of_two(&region, |c| {
         let cell = c.m.cell_of(c.m.u64_ty);
         let nil = c.m.b.ctor(c.m.nil);
         let nil = c.m.b.app(nil, &[cell]);
@@ -2797,9 +2883,9 @@ fn a_list_of_contents_is_an_array_only_at_its_length() {
     assert_eq!(found.err(), None);
     // A list whose length nothing decides is no array, and neither is one
     // that is two items longer.
-    let found = as_an_array_of_two(|c| c.m.b.var(0));
+    let found = as_an_array_of_two(&region, |c| c.m.b.var(0));
     assert_eq!(found.err(), Some(CoreError::Malformed));
-    let found = as_an_array_of_two(|c| {
+    let found = as_an_array_of_two(&region, |c| {
         let tail = c.m.b.var(0);
         two_more(c, tail)
     });
@@ -2808,10 +2894,11 @@ fn a_list_of_contents_is_an_array_only_at_its_length() {
 
 /// Whether the two tuple types, each closed, have one layout.
 fn one_layout(build: impl FnOnce(&mut Cells) -> (TermId, TermId)) -> bool {
+    let region = Region::new();
     let mut c = cells();
     let (one, other) = build(&mut c);
-    let (mut cx, mut levels, mut locals) = scope_of(c, &[]);
-    let env = locals.env().clone();
+    let (mut cx, mut levels, mut locals) = scope_of(&region, c, &[]);
+    let env = *locals.env();
     let one = ok(eval(&cx, &env, one));
     let other = ok(eval(&cx, &env, other));
     ok(lus_core::check::typing::same_layout(

@@ -14,6 +14,7 @@
 //! computation of a layout the checker has: conversion, 3.1 and `Valid`
 //! read it.
 
+use crate::region::Region;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -28,7 +29,6 @@ use crate::library::Known;
 use crate::nat::BigUint;
 use crate::signature::GlobalKind;
 use crate::term::{Binder, Written};
-use crate::thin::ThinRc;
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
 /// What the bits of a scalar are, as `Scalar` of the prelude names them.
@@ -305,7 +305,7 @@ pub enum Declared {
 /// # Called by
 ///
 /// [`crate::check::nosize::in_table`], `crate::valid::Walk::layout`.
-pub fn declared(cx: &Cx, id: GlobalId) -> Option<Declared> {
+pub fn declared<'r>(cx: &Cx<'r>, id: GlobalId) -> Option<Declared> {
     let builtins = cx.signature().builtins();
     [
         (builtins.global(Known::MachineInteger), Declared::Integer),
@@ -348,8 +348,8 @@ pub fn declared(cx: &Cx, id: GlobalId) -> Option<Declared> {
 /// # Called by
 ///
 /// `crate::eval::builtin_call`.
-pub fn value(cx: &Cx, of: &Value, depth: u32) -> Result<Option<Value>, CoreError> {
-    let forced = force_at(cx, of.clone(), depth)?;
+pub fn value<'r>(cx: &Cx<'r>, of: &Value<'r>, depth: u32) -> Result<Option<Value<'r>>, CoreError> {
+    let forced = force_at(cx, *of, depth)?;
     // A local has no type in a closed layout, so its class is not known
     // and the call is stuck. Evaluation asks this of a `layout(T)` of a
     // type parameter each time it forces the call, so it is answered
@@ -365,7 +365,9 @@ pub fn value(cx: &Cx, of: &Value, depth: u32) -> Result<Option<Value>, CoreError
     // What an array and an `Unaligned` hold is laid out where it is asked.
     match &forced {
         Value::Array(parts) => {
-            return Ok(Some(writer.array(writer.call(&parts.0), parts.1.clone())));
+            return Ok(Some(
+                writer.array(writer.call(cx.region(), &parts.0), parts.1),
+            ));
         }
         Value::Rigid(Head::Global(id), spine) => {
             let args: &[Value] = match spine.as_slice() {
@@ -374,10 +376,10 @@ pub fn value(cx: &Cx, of: &Value, depth: u32) -> Result<Option<Value>, CoreError
             };
             match (declared(cx, *id), args) {
                 (Some(Declared::Array), [elem, length]) => {
-                    return Ok(Some(writer.array(writer.call(elem), length.clone())));
+                    return Ok(Some(writer.array(writer.call(cx.region(), elem), *length)));
                 }
                 (Some(Declared::Unaligned), [inner]) => {
-                    return Ok(Some(writer.unaligned(writer.call(inner))));
+                    return Ok(Some(writer.unaligned(writer.call(cx.region(), inner))));
                 }
                 _ => {}
             }
@@ -418,15 +420,19 @@ pub(crate) enum Piece {
 ///
 /// One [`force_at`] of each argument, and a walk over the type. A tuple type
 /// is one piece, whatever it holds.
-fn shape_of(cx: &Cx, forced: &Value, depth: u32) -> Result<Option<Vec<Piece>>, CoreError> {
+fn shape_of<'r>(
+    cx: &Cx<'r>,
+    forced: &Value<'r>,
+    depth: u32,
+) -> Result<Option<Vec<Piece>>, CoreError> {
     let mut shape = vec![Piece::Past(cx.past_defs().0)];
     Ok(shape_into(cx, forced, depth, &mut shape)?.then_some(shape))
 }
 
 /// Writes the shape of `forced` after `shape`: false where it has none.
-fn shape_into(
-    cx: &Cx,
-    forced: &Value,
+fn shape_into<'r>(
+    cx: &Cx<'r>,
+    forced: &Value<'r>,
     depth: u32,
     shape: &mut Vec<Piece>,
 ) -> Result<bool, CoreError> {
@@ -457,7 +463,7 @@ fn shape_into(
         Value::Array(parts) => {
             shape.push(Piece::Array);
             for part in [&parts.0, &parts.1] {
-                let part = force_at(cx, part.clone(), next)?;
+                let part = force_at(cx, *part, next)?;
                 if !shape_into(cx, &part, next, shape)? {
                     return Ok(false);
                 }
@@ -465,7 +471,7 @@ fn shape_into(
             return Ok(true);
         }
         Value::Nat(n) => {
-            shape.push(Piece::Nat(n.clone()));
+            shape.push(Piece::Nat((*n).clone()));
             return Ok(true);
         }
         Value::Integer(ty, n) => {
@@ -480,7 +486,7 @@ fn shape_into(
                     Elim::App(args) => {
                         shape.push(Piece::Applied(args.len()));
                         for arg in args.iter() {
-                            let arg = force_at(cx, arg.clone(), next)?;
+                            let arg = force_at(cx, *arg, next)?;
                             if !shape_into(cx, &arg, next, shape)? {
                                 return Ok(false);
                             }
@@ -499,7 +505,7 @@ fn shape_into(
         _ => return Ok(false),
     };
     for arg in args {
-        let arg = force_at(cx, arg.clone(), next)?;
+        let arg = force_at(cx, *arg, next)?;
         if !shape_into(cx, &arg, next, shape)? {
             return Ok(false);
         }
@@ -541,7 +547,7 @@ fn shape_into(
 /// # Called by
 ///
 /// [`value`], [`rep`].
-pub(crate) fn closed_laid(cx: &Cx, forced: &Value) -> Result<Option<Laid>, CoreError> {
+pub(crate) fn closed_laid<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Result<Option<Laid>, CoreError> {
     // The layout of a type is the same at each mention, and conversion and
     // a reading of the facts ask it of the same types again and again. Under
     // another layout a type that reads a former being laid out holds itself
@@ -569,13 +575,13 @@ pub(crate) fn closed_laid(cx: &Cx, forced: &Value) -> Result<Option<Laid>, CoreE
     if cx.layout_cuts() == cuts {
         read.sort_unstable();
         read.dedup();
-        cx.keep_layout(shape, (found.clone(), forced.clone()), Rc::from(read));
+        cx.keep_layout(shape, (found.clone(), *forced), Rc::from(read));
     }
     Ok(found)
 }
 
 /// [`closed_laid`] of a type not kept.
-fn laid_now(cx: &Cx, forced: &Value) -> Result<Option<Laid>, CoreError> {
+fn laid_now<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Result<Option<Laid>, CoreError> {
     let former = match forced {
         Value::TypeCon(id, _) => Some(*id),
         _ => None,
@@ -626,11 +632,16 @@ fn laid_now(cx: &Cx, forced: &Value) -> Result<Option<Laid>, CoreError> {
 /// # Called by
 ///
 /// `crate::eval::builtin_call`.
-pub fn rep(cx: &Cx, of: &Value, value: &Value, depth: u32) -> Result<Option<Value>, CoreError> {
+pub fn rep<'r>(
+    cx: &Cx<'r>,
+    of: &Value<'r>,
+    value: &Value<'r>,
+    depth: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
     let (Some(writer), Some(reps)) = (Writer::new(cx), Reps::new(cx)) else {
         return Ok(None);
     };
-    let forced = force_at(cx, of.clone(), depth)?;
+    let forced = force_at(cx, *of, depth)?;
     match &forced {
         Value::Array(parts) => return Ok(Some(reps.cells(cx, &parts.0, value)?)),
         Value::Rigid(Head::Global(id), spine) => {
@@ -644,7 +655,7 @@ pub fn rep(cx: &Cx, of: &Value, value: &Value, depth: u32) -> Result<Option<Valu
                 }
                 (Some(Declared::Unaligned), [inner]) => {
                     let pack = cx.signature().builtins().global(Known::BytesPack);
-                    return Ok(match force_at(cx, value.clone(), depth)? {
+                    return Ok(match force_at(cx, *value, depth)? {
                         Value::Rigid(Head::Global(id), spine) if Some(id) == pack => {
                             match spine.as_slice() {
                                 [Elim::App(args)] => match args.as_ref() {
@@ -682,7 +693,7 @@ pub fn rep(cx: &Cx, of: &Value, value: &Value, depth: u32) -> Result<Option<Valu
                 return Ok(None);
             };
             let mut chosen = reps.record(cx, &writer, fields, &types, &values)?;
-            let side = |from: usize| -> Result<Option<(Value, Value)>, CoreError> {
+            let side = |from: usize| -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
                 let Some(one) = records.get(from) else {
                     return Ok(None);
                 };
@@ -694,13 +705,13 @@ pub fn rep(cx: &Cx, of: &Value, value: &Value, depth: u32) -> Result<Option<Valu
                 let Some((one, rest)) = side(at)? else {
                     return Ok(None);
                 };
-                chosen = reps.ctor(reps.results[0], vec![one, rest, chosen]);
+                chosen = reps.ctor(cx.region(), reps.results[0], vec![one, rest, chosen]);
             }
             for before in (0..at).rev() {
                 let Some((one, rest)) = side(before)? else {
                     return Ok(None);
                 };
-                chosen = reps.ctor(reps.results[1], vec![one, rest, chosen]);
+                chosen = reps.ctor(cx.region(), reps.results[1], vec![one, rest, chosen]);
             }
             Ok(Some(chosen))
         }
@@ -710,7 +721,11 @@ pub fn rep(cx: &Cx, of: &Value, value: &Value, depth: u32) -> Result<Option<Valu
 /// A scalar seen through its layout (`lang.md` 2.10): `integer_bytes` of an
 /// integer, `digits` of the bits of a float, the one byte of a `Byte`, and
 /// `address_rep` of an address `Ref(T)`. Any other scalar is stuck.
-fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>, CoreError> {
+fn scalar_bytes<'r>(
+    cx: &Cx<'r>,
+    forced: &Value<'r>,
+    value: &Value<'r>,
+) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = cx.signature().builtins();
     let Value::Rigid(Head::Global(id), spine) = forced else {
         return Ok(None);
@@ -727,17 +742,17 @@ fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>,
         return Ok(None);
     };
     let byte = crate::eval::global_value(cx, byte)?;
-    let list = |bytes: Vec<Value>| {
-        let nil = Value::Ctor(nil, ThinRc::from([byte.clone()]));
+    let list = |bytes: Vec<Value<'r>>| {
+        let nil = Value::Ctor(nil, cx.region().run([byte]));
         bytes.into_iter().rev().fold(nil, |tail, head| {
-            Value::Ctor(cons, ThinRc::from([byte.clone(), head, tail]))
+            Value::Ctor(cons, cx.region().run([byte, head, tail]))
         })
     };
     Ok(match (declared(cx, *id), args) {
         (Some(Declared::Integer), [sign, width]) => match builtins.global(Known::BytesIntegerBytes)
         {
             Some(bytes) => {
-                let args = vec![sign.clone(), width.clone(), value.clone()];
+                let args = vec![*sign, *width, *value];
                 Some(Reps::defined(cx, bytes, args)?)
             }
             None => None,
@@ -750,15 +765,15 @@ fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>,
             builtins.global(Known::FloatsBitsOf),
         ) {
             (Some(closed), Some(digits), Some(bits_of)) => {
-                let bits = Reps::defined(cx, bits_of, vec![precision.clone(), value.clone()])?;
-                let count = Value::Nat(BigUint::from(closed.width().bytes()));
+                let bits = Reps::defined(cx, bits_of, vec![*precision, *value])?;
+                let count = Value::Nat(cx.region().nat(BigUint::from(closed.width().bytes())));
                 Some(Reps::defined(cx, digits, vec![bits, count])?)
             }
             _ => None,
         },
-        (Some(Declared::Byte), []) => Some(list(vec![value.clone()])),
+        (Some(Declared::Byte), []) => Some(list(vec![*value])),
         (Some(Declared::Ref), [of]) => match builtins.global(Known::BytesAddressRep) {
-            Some(view) => Some(Reps::defined(cx, view, vec![of.clone(), value.clone()])?),
+            Some(view) => Some(Reps::defined(cx, view, vec![*of, *value])?),
             None => None,
         },
         _ => None,
@@ -767,24 +782,21 @@ fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>,
 
 /// The types of some fields, each read under the fields before it, and the
 /// fields.
-type Fields = (Vec<Value>, Vec<Value>);
+type Fields<'r> = (Vec<Value<'r>>, Vec<Value<'r>>);
 
 /// The types of the fields of a record type, a tuple type or a type of one
 /// constructor, each read under the projections of `value` before it, and
 /// those projections.
-fn record_fields(
-    cx: &Cx,
-    forced: &Value,
-    value: &Value,
+fn record_fields<'r>(
+    cx: &Cx<'r>,
+    forced: &Value<'r>,
+    value: &Value<'r>,
     depth: u32,
-) -> Result<Option<Fields>, CoreError> {
+) -> Result<Option<Fields<'r>>, CoreError> {
     let (binders, env) = match forced {
         Value::TupleTy(closure, _) => {
             let binders = cx.store().telescope(closure.telescope);
-            (
-                binders.ok_or(CoreError::BadId)?.to_vec(),
-                closure.env.clone(),
-            )
+            (binders.ok_or(CoreError::BadId)?.to_vec(), closure.env)
         }
         Value::TypeCon(id, args) => {
             let decl = cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
@@ -797,7 +809,7 @@ fn record_fields(
             };
             (
                 ctor_fields(cx, *ctor)?,
-                Env::empty().extend(given.iter().cloned()),
+                Env::empty().extend(cx.region(), given.iter().cloned()),
             )
         }
         _ => return Ok(None),
@@ -808,8 +820,8 @@ fn record_fields(
     for (at, binder) in binders.iter().enumerate() {
         types.push(eval_at(cx, &env, binder.ty, depth)?);
         let at = u32::try_from(at).map_err(|_| CoreError::Malformed)?;
-        let field = crate::eval::project(cx, value.clone(), at, binder.name)?;
-        env = env.push(field.clone());
+        let field = crate::eval::project(cx, *value, at, binder.name)?;
+        env = env.push(cx.region(), field);
         values.push(field);
     }
     Ok(Some((types, values)))
@@ -817,16 +829,16 @@ fn record_fields(
 
 /// Which constructor of the `type` `forced` the value is, by its place, the
 /// types of its fields and the fields. `None` where it is no constructor.
-fn ctor_fields_of(
-    cx: &Cx,
-    forced: &Value,
-    value: &Value,
+fn ctor_fields_of<'r>(
+    cx: &Cx<'r>,
+    forced: &Value<'r>,
+    value: &Value<'r>,
     depth: u32,
-) -> Result<Option<(usize, Fields)>, CoreError> {
+) -> Result<Option<(usize, Fields<'r>)>, CoreError> {
     let Value::TypeCon(id, args) = forced else {
         return Ok(None);
     };
-    let Value::Ctor(ctor, written) = force_at(cx, value.clone(), depth)? else {
+    let Value::Ctor(ctor, written) = force_at(cx, *value, depth)? else {
         return Ok(None);
     };
     let decl = cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
@@ -841,18 +853,19 @@ fn ctor_fields_of(
     if fields.len() != binders.len() {
         return Ok(None);
     }
-    let mut env = Env::empty().extend(given.iter().cloned());
+    let mut env = Env::empty().extend(cx.region(), given.iter().cloned());
     let mut types = Vec::with_capacity(binders.len());
     for (binder, field) in binders.iter().zip(fields) {
         types.push(eval_at(cx, &env, binder.ty, depth)?);
-        env = env.push(field.clone());
+        env = env.push(cx.region(), *field);
     }
     Ok(Some((at, (types, fields.to_vec()))))
 }
 
 /// What writes a value seen through a layout: the names of the prelude it
 /// is written with.
-struct Reps {
+struct Reps<'r> {
+    region: &'r Region,
     rep: GlobalId,
     rep_type: GlobalId,
     rep_cells: GlobalId,
@@ -860,11 +873,12 @@ struct Reps {
     results: [CtorId; 2],
 }
 
-impl Reps {
-    fn new(cx: &Cx) -> Option<Reps> {
+impl<'r> Reps<'r> {
+    fn new(cx: &Cx<'r>) -> Option<Reps<'r>> {
         let builtins = cx.signature().builtins();
         let [ok, error] = builtins.ctors(Known::RESULTS);
         Some(Reps {
+            region: cx.region(),
             rep: builtins.global(Known::PreludeRep)?,
             rep_type: builtins.global(Known::PreludeRepOf)?,
             rep_cells: builtins.global(Known::PreludeRepCells)?,
@@ -873,32 +887,37 @@ impl Reps {
         })
     }
 
-    fn global(id: GlobalId, args: Vec<Value>) -> Value {
-        Value::Rigid(Head::Global(id), Spine::one(Elim::App(ThinRc::from(args))))
+    fn global(region: &'r Region, id: GlobalId, args: Vec<Value<'r>>) -> Value<'r> {
+        Value::Rigid(Head::Global(id), Spine::one(Elim::App(region.run(args))))
     }
 
     /// A call of a definition, which unfolds where it is forced.
-    fn defined(cx: &Cx, id: GlobalId, args: Vec<Value>) -> Result<Value, CoreError> {
+    fn defined(cx: &Cx<'r>, id: GlobalId, args: Vec<Value<'r>>) -> Result<Value<'r>, CoreError> {
         let head = crate::eval::global_value(cx, id)?;
-        crate::eval::apply(cx, head, crate::value::Args::from(args))
+        crate::eval::apply(cx, head, cx.region().run(args))
     }
 
-    fn ctor(&self, ctor: CtorId, args: Vec<Value>) -> Value {
-        Value::Ctor(ctor, ThinRc::from(args))
+    fn ctor(&self, region: &'r Region, ctor: CtorId, args: Vec<Value<'r>>) -> Value<'r> {
+        Value::Ctor(ctor, region.run(args))
     }
 
     /// The call `rep(of, value)`, which computes where it is forced.
-    fn call(&self, of: &Value, value: &Value) -> Value {
-        Reps::global(self.rep, vec![of.clone(), value.clone()])
+    fn call(&self, of: &Value<'r>, value: &Value<'r>) -> Value<'r> {
+        Reps::global(self.region, self.rep, vec![*of, *value])
     }
 
     /// `Rep(layout)`, the type of a value seen through `layout`.
-    fn of(&self, cx: &Cx, layout: &Value) -> Result<Value, CoreError> {
-        Reps::defined(cx, self.rep_type, vec![layout.clone()])
+    fn of(&self, cx: &Cx<'r>, layout: &Value<'r>) -> Result<Value<'r>, CoreError> {
+        Reps::defined(cx, self.rep_type, vec![*layout])
     }
 
-    fn cells(&self, cx: &Cx, elem: &Value, cells: &Value) -> Result<Value, CoreError> {
-        Reps::defined(cx, self.rep_cells, vec![elem.clone(), cells.clone()])
+    fn cells(
+        &self,
+        cx: &Cx<'r>,
+        elem: &Value<'r>,
+        cells: &Value<'r>,
+    ) -> Result<Value<'r>, CoreError> {
+        Reps::defined(cx, self.rep_cells, vec![*elem, *cells])
     }
 
     /// The chain of the fields in the program of a record, each `rep` of its
@@ -906,19 +925,19 @@ impl Reps {
     /// chain from its field on.
     fn record(
         &self,
-        cx: &Cx,
-        writer: &Writer,
+        cx: &Cx<'r>,
+        writer: &Writer<'r>,
         fields: &[Option<(BigUint, Laid)>],
-        types: &[Value],
-        values: &[Value],
-    ) -> Result<Value, CoreError> {
-        let mut chain = self.ctor(self.unit, Vec::new());
+        types: &[Value<'r>],
+        values: &[Value<'r>],
+    ) -> Result<Value<'r>, CoreError> {
+        let mut chain = self.ctor(cx.region(), self.unit, Vec::new());
         for (at, ((field, ty), value)) in fields.iter().zip(types).zip(values).enumerate().rev() {
             if field.is_some() {
                 let of = self.of(cx, &writer.fields(fields.get(at..).unwrap_or(&[])))?;
                 chain = Value::Tuple(
-                    crate::value::Lazy::ready(of),
-                    ThinRc::from(vec![self.call(ty, value), chain]),
+                    crate::value::Lazy::ready(cx.region(), of),
+                    cx.region().run(vec![self.call(ty, value), chain]),
                 );
             }
         }
@@ -966,10 +985,10 @@ const FIELDS: u32 = 1 << 30;
 /// # Called by
 ///
 /// [`Walk::former`].
-pub(crate) fn decided(
-    cx: &Cx,
+pub(crate) fn decided<'r>(
+    cx: &Cx<'r>,
     id: TypeConId,
-    args: &[Value],
+    args: &[Value<'r>],
     level: Lvl,
     rec: u32,
 ) -> Result<bool, CoreError> {
@@ -986,23 +1005,26 @@ pub(crate) fn decided(
     let none = BTreeMap::new();
     for &ctor in &ctors {
         let binders = ctor_fields(cx, ctor)?;
-        let mut env = Env::empty().extend(given.iter().cloned());
+        let mut env = Env::empty().extend(cx.region(), given.iter().cloned());
         for (at, binder) in binders.iter().enumerate() {
             let ty = eval_at(cx, &env, binder.ty, rec)?;
             let ty = force_at(cx, ty, rec)?;
             if !former_at_head(cx, &ty)? && names_below(cx, &ty, first, &none, rec)? {
                 return Ok(false);
             }
-            env = env.push(Value::var(Lvl(first.saturating_add(count(at)))));
+            env = env.push(
+                cx.region(),
+                Value::var(Lvl(first.saturating_add(count(at)))),
+            );
         }
     }
     let mut next = first;
     let mut results: Vec<Vec<Value>> = Vec::with_capacity(ctors.len());
     for &ctor in &ctors {
         let decl = *cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-        let mut env = Env::empty().extend(given.iter().cloned());
+        let mut env = Env::empty().extend(cx.region(), given.iter().cloned());
         for _ in 0..cx.store().telescope_len(decl.fields) {
-            env = env.push(Value::var(Lvl(next)));
+            env = env.push(cx.region(), Value::var(Lvl(next)));
             next = next.saturating_add(1);
         }
         let mut found = Vec::new();
@@ -1032,7 +1054,7 @@ pub(crate) fn decided(
 /// variable changes (`lang.md` 2.10): a `type`, a declared type, an array, a
 /// function type, a tuple type or a sort. A variable, applied or not, a
 /// definition that does not reduce, and any other neutral have none.
-fn former_at_head(cx: &Cx, forced: &Value) -> Result<bool, CoreError> {
+fn former_at_head<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Result<bool, CoreError> {
     Ok(match forced {
         Value::TypeCon(..)
         | Value::Array(_)
@@ -1062,18 +1084,18 @@ fn former_at_head(cx: &Cx, forced: &Value) -> Result<bool, CoreError> {
 /// table of what was seen is kept. A closure costs a walk of its whole
 /// environment. The walk is bounded by `MAX_DEPTH`, past which it counts as
 /// naming one.
-fn names_below(
-    cx: &Cx,
-    value: &Value,
+fn names_below<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
     below: u32,
-    made: &BTreeMap<Lvl, Value>,
+    made: &BTreeMap<Lvl, Value<'r>>,
     rec: u32,
 ) -> Result<bool, CoreError> {
     if rec >= MAX_DEPTH {
         return Ok(true);
     }
     let next = rec.saturating_add(1);
-    let any = |list: &[Value]| -> Result<bool, CoreError> {
+    let any = |list: &[Value<'r>]| -> Result<bool, CoreError> {
         for one in list {
             if names_below(cx, one, below, made, next)? {
                 return Ok(true);
@@ -1081,7 +1103,7 @@ fn names_below(
         }
         Ok(false)
     };
-    let in_env = |env: &Env| -> Result<bool, CoreError> {
+    let in_env = |env: &Env<'r>| -> Result<bool, CoreError> {
         for at in 0..env.len() {
             if let Some(one) = env.lookup(Ix(at))
                 && names_below(cx, one, below, made, next)?
@@ -1091,7 +1113,7 @@ fn names_below(
         }
         Ok(false)
     };
-    let in_spine = |spine: &Spine| -> Result<bool, CoreError> {
+    let in_spine = |spine: &Spine<'r>| -> Result<bool, CoreError> {
         for elim in spine {
             let named = match elim {
                 // The values a meta's scope is read at are read as its
@@ -1109,7 +1131,7 @@ fn names_below(
         }
         Ok(false)
     };
-    Ok(match force_at(cx, value.clone(), next)? {
+    Ok(match force_at(cx, *value, next)? {
         Value::Nat(_) | Value::Integer(..) | Value::Str(_) | Value::Sort(..) => false,
         Value::Rigid(Head::Var(level), spine) => {
             let head = match made.get(&level) {
@@ -1127,7 +1149,7 @@ fn names_below(
         // An index counts here: a value of it may make an equation that
         // stopped equal, and the unification go on (`lang.md` 2.10).
         Value::Ctor(_, list) | Value::Tuple(_, list) | Value::TypeCon(_, list) => any(&list)?,
-        Value::Array(parts) => any(&[parts.0.clone(), parts.1.clone()])?,
+        Value::Array(parts) => any(&[parts.0, parts.1])?,
         // A function, a function type and a tuple type are read by what
         // they were made under, not opened.
         Value::Pi(closure, _) | Value::Lam(closure) | Value::TupleTy(closure, _) => {
@@ -1145,19 +1167,19 @@ fn names_below(
 ///
 /// One step for each part, reached once for each way to reach it, with each
 /// environment read whole. The walk is bounded by `MAX_DEPTH`.
-fn highest(value: &Value, rec: u32) -> Result<u32, CoreError> {
+fn highest<'r>(value: &Value<'r>, rec: u32) -> Result<u32, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
     let next = rec.saturating_add(1);
-    let all = |list: &[Value]| -> Result<u32, CoreError> {
+    let all = |list: &[Value<'r>]| -> Result<u32, CoreError> {
         let mut found = 0;
         for one in list {
             found = found.max(highest(one, next)?);
         }
         Ok(found)
     };
-    let env = |env: &Env| -> Result<u32, CoreError> {
+    let env = |env: &Env<'r>| -> Result<u32, CoreError> {
         let mut found = 0;
         for at in 0..env.len() {
             if let Some(one) = env.lookup(Ix(at)) {
@@ -1166,7 +1188,7 @@ fn highest(value: &Value, rec: u32) -> Result<u32, CoreError> {
         }
         Ok(found)
     };
-    let spine = |spine: &Spine| -> Result<u32, CoreError> {
+    let spine = |spine: &Spine<'r>| -> Result<u32, CoreError> {
         let mut found = 0;
         for elim in spine {
             found = found.max(match elim {
@@ -1224,7 +1246,11 @@ fn highest(value: &Value, rec: u32) -> Result<u32, CoreError> {
 /// # Called by
 ///
 /// [`no_byte`], [`size_align`], `crate::valid::Walk::former`.
-pub fn laid(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Option<Laid>, CoreError> {
+pub fn laid<'r>(
+    cx: &Cx<'r>,
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
+) -> Result<Option<Laid>, CoreError> {
     let mut walk = Walk {
         outer: locals,
         inner: Vec::new(),
@@ -1251,7 +1277,7 @@ pub fn laid(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Option<Laid>, Cor
 /// # Called by
 ///
 /// `crate::check::usage::Walk::no_tag`.
-pub fn no_byte(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<bool, CoreError> {
+pub fn no_byte<'r>(cx: &Cx<'r>, locals: Locals<'_, 'r>, ty: &Value<'r>) -> Result<bool, CoreError> {
     Ok(laid(cx, locals, ty)?.is_some_and(|laid| laid.size() == BigUint::ZERO))
 }
 
@@ -1265,10 +1291,10 @@ pub fn no_byte(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<bool, CoreErro
 /// # Called by
 ///
 /// `crate::valid::Walk::target`, `crate::valid::Judge::bound`.
-pub fn size_align(
-    cx: &Cx,
-    locals: Locals<'_>,
-    ty: &Value,
+pub fn size_align<'r>(
+    cx: &Cx<'r>,
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
 ) -> Result<Option<(BigUint, BigUint)>, CoreError> {
     Ok(laid(cx, locals, ty)?.map(|laid| (laid.size(), laid.align())))
 }
@@ -1276,10 +1302,10 @@ pub fn size_align(
 /// One reading of a layout: the fields it opened, each with its type, the
 /// formers whose fields it is reading, each with its parameters, and how
 /// many more times a former may be read inside itself.
-struct Walk<'a> {
-    outer: Locals<'a>,
-    inner: Vec<Value>,
-    formers: Vec<(TypeConId, Vec<Value>)>,
+struct Walk<'a, 'r> {
+    outer: Locals<'a, 'r>,
+    inner: Vec<Value<'r>>,
+    formers: Vec<(TypeConId, Vec<Value<'r>>)>,
     again: u32,
 }
 
@@ -1313,11 +1339,11 @@ const NESTED: usize = 64;
 /// # Called by
 ///
 /// [`Walk::former`].
-fn holds_itself(
-    cx: &Cx,
-    formers: &[(TypeConId, Vec<Value>)],
+fn holds_itself<'r>(
+    cx: &Cx<'r>,
+    formers: &[(TypeConId, Vec<Value<'r>>)],
     id: TypeConId,
-    given: &[Value],
+    given: &[Value<'r>],
     rec: u32,
 ) -> Result<bool, CoreError> {
     for (former, before) in formers {
@@ -1346,12 +1372,12 @@ fn holds_itself(
 /// are alike, or the same function, function type or tuple type made under
 /// values that are alike. Anything else is not known to be alike, and the
 /// walk goes on, bounded by [`AGAIN`], [`NESTED`] and its depth.
-fn alike(cx: &Cx, one: &Value, other: &Value, rec: u32) -> Result<bool, CoreError> {
+fn alike<'r>(cx: &Cx<'r>, one: &Value<'r>, other: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
     if rec >= MAX_DEPTH {
         return Ok(false);
     }
     let next = rec.saturating_add(1);
-    let all = |one: &[Value], other: &[Value]| -> Result<bool, CoreError> {
+    let all = |one: &[Value<'r>], other: &[Value<'r>]| -> Result<bool, CoreError> {
         if one.len() != other.len() {
             return Ok(false);
         }
@@ -1362,18 +1388,15 @@ fn alike(cx: &Cx, one: &Value, other: &Value, rec: u32) -> Result<bool, CoreErro
         }
         Ok(true)
     };
-    let one = force_at(cx, one.clone(), next)?;
-    let other = force_at(cx, other.clone(), next)?;
+    let one = force_at(cx, *one, next)?;
+    let other = force_at(cx, *other, next)?;
     Ok(match (&one, &other) {
         (Value::Nat(one), Value::Nat(other)) => one == other,
         (Value::Integer(ty, one), Value::Integer(same, other)) => ty == same && one == other,
         (Value::Str(one), Value::Str(other)) => one == other,
         (Value::TypeCon(id, one), Value::TypeCon(same, other)) => id == same && all(one, other)?,
         (Value::Ctor(id, one), Value::Ctor(same, other)) => id == same && all(one, other)?,
-        (Value::Array(one), Value::Array(other)) => all(
-            &[one.0.clone(), one.1.clone()],
-            &[other.0.clone(), other.1.clone()],
-        )?,
+        (Value::Array(one), Value::Array(other)) => all(&[one.0, one.1], &[other.0, other.1])?,
         (Value::Sort(level, class), Value::Sort(same, other)) => level == same && class == other,
         (Value::Pi(one, class), Value::Pi(other, same)) => {
             class == same && closures(cx, one, other, next)?
@@ -1407,7 +1430,12 @@ fn alike(cx: &Cx, one: &Value, other: &Value, rec: u32) -> Result<bool, CoreErro
 }
 
 /// Whether two closures are one term under environments that are alike.
-fn closures(cx: &Cx, one: &Closure, other: &Closure, rec: u32) -> Result<bool, CoreError> {
+fn closures<'r>(
+    cx: &Cx<'r>,
+    one: &Closure<'r>,
+    other: &Closure<'r>,
+    rec: u32,
+) -> Result<bool, CoreError> {
     if one.telescope != other.telescope
         || one.body != other.body
         || one.env.len() != other.env.len()
@@ -1426,14 +1454,19 @@ fn closures(cx: &Cx, one: &Closure, other: &Closure, rec: u32) -> Result<bool, C
 /// Whether `small` is alike to a part strictly inside `big`: an argument of
 /// a type former, a constructor or an applied variable or global, or the
 /// element or the length of an array.
-fn inside(cx: &Cx, big: &Value, small: &Value, rec: u32) -> Result<bool, CoreError> {
+fn inside<'r>(
+    cx: &Cx<'r>,
+    big: &Value<'r>,
+    small: &Value<'r>,
+    rec: u32,
+) -> Result<bool, CoreError> {
     if rec >= MAX_DEPTH {
         return Ok(false);
     }
     let next = rec.saturating_add(1);
-    let parts: Vec<Value> = match force_at(cx, big.clone(), next)? {
+    let parts: Vec<Value> = match force_at(cx, *big, next)? {
         Value::TypeCon(_, parts) | Value::Ctor(_, parts) => parts.to_vec(),
-        Value::Array(parts) => vec![parts.0.clone(), parts.1.clone()],
+        Value::Array(parts) => vec![parts.0, parts.1],
         Value::Rigid(Head::Var(_) | Head::Global(_), spine) => spine
             .iter()
             .filter_map(|elim| match elim {
@@ -1452,13 +1485,13 @@ fn inside(cx: &Cx, big: &Value, small: &Value, rec: u32) -> Result<bool, CoreErr
     Ok(false)
 }
 
-impl Walk<'_> {
+impl<'r> Walk<'_, 'r> {
     fn level(&self) -> Lvl {
         let opened = count(self.inner.len());
         Lvl(self.outer.depth().saturating_add(opened))
     }
 
-    fn class(&self, cx: &Cx, ty: &Value) -> Result<Class4, CoreError> {
+    fn class(&self, cx: &Cx<'r>, ty: &Value<'r>) -> Result<Class4, CoreError> {
         let depth = self.outer.depth();
         let lookup = |level: Lvl| match level.0.checked_sub(depth) {
             None => self.outer.type_of(level),
@@ -1469,7 +1502,7 @@ impl Walk<'_> {
 
     /// Whether a type is in the program, or `None` where its class is not
     /// known (`lang.md` 3.3, section 5).
-    fn in_program(&self, cx: &Cx, ty: &Value) -> Result<Option<bool>, CoreError> {
+    fn in_program(&self, cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<bool>, CoreError> {
         Ok(match self.class(cx, ty)? {
             Class4::One | Class4::Many => Some(true),
             Class4::Zero | Class4::Tracked => Some(false),
@@ -1477,12 +1510,12 @@ impl Walk<'_> {
         })
     }
 
-    fn lay(&mut self, cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Laid>, CoreError> {
+    fn lay(&mut self, cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Laid>, CoreError> {
         if rec >= MAX_DEPTH {
             return Ok(None);
         }
         let next = rec.saturating_add(1);
-        let forced = force_at(cx, ty.clone(), next)?;
+        let forced = force_at(cx, *ty, next)?;
         match integer_at(cx, &forced, next)? {
             Integer::Closed(integer) => {
                 let signed = integer.sign == Sign::Signed;
@@ -1539,9 +1572,7 @@ impl Walk<'_> {
                     _ => Ok(None),
                 }
             }
-            Value::Rigid(Head::Form(form), _) if matches!(form.as_ref(), FormValue::Frame(_)) => {
-                Ok(Some(Laid::erased()))
-            }
+            Value::Rigid(Head::Form(FormValue::Frame(_)), _) => Ok(Some(Laid::erased())),
             Value::Sort(..) => Ok(Some(Laid::erased())),
             // A type variable of a sort of class `0` or `tracked` holds types
             // that have no byte (`lang.md` 3.3, section 5).
@@ -1570,7 +1601,7 @@ impl Walk<'_> {
                 // A tuple type takes no niche from its proofs: two terms
                 // conversion makes one, a numeral and a parameter that
                 // computes to it, would lay it out two ways (`lang.md` 5).
-                self.record(cx, &binders, closure.env.clone(), next, false)
+                self.record(cx, &binders, closure.env, next, false)
             }
             Value::TypeCon(id, args) => self.former(cx, *id, args, &forced, next),
             _ => Ok(None),
@@ -1580,12 +1611,12 @@ impl Walk<'_> {
     /// `Array(T, n)`: `n` times the layout of `T`, at its alignment.
     fn array(
         &mut self,
-        cx: &Cx,
-        elem: &Value,
-        length: &Value,
+        cx: &Cx<'r>,
+        elem: &Value<'r>,
+        length: &Value<'r>,
         rec: u32,
     ) -> Result<Option<Laid>, CoreError> {
-        let Some(count) = number_of(cx, length.clone(), rec)? else {
+        let Some(count) = number_of(cx, *length, rec)? else {
             return Ok(None);
         };
         Ok(self
@@ -1599,10 +1630,10 @@ impl Walk<'_> {
     /// variables.
     fn former(
         &mut self,
-        cx: &Cx,
+        cx: &Cx<'r>,
         id: TypeConId,
-        args: &[Value],
-        whole: &Value,
+        args: &[Value<'r>],
+        whole: &Value<'r>,
         rec: u32,
     ) -> Result<Option<Laid>, CoreError> {
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
@@ -1646,12 +1677,12 @@ impl Walk<'_> {
         if ctors.len() > 1 && !decided(cx, id, args, self.level(), rec)? {
             return Ok(None);
         }
-        let env = Env::empty().extend(given.iter().cloned());
+        let env = Env::empty().extend(cx.region(), given.iter().cloned());
         self.formers.push((id, given.to_vec()));
         let mut records = Vec::with_capacity(ctors.len());
         for ctor in &ctors {
             let fields = ctor_fields(cx, *ctor)?;
-            match self.record(cx, &fields, env.clone(), rec, true)? {
+            match self.record(cx, &fields, env, rec, true)? {
                 Some(record) => records.push(record),
                 None => {
                     self.formers.pop();
@@ -1690,9 +1721,9 @@ impl Walk<'_> {
     /// 5).
     fn record(
         &mut self,
-        cx: &Cx,
+        cx: &Cx<'r>,
         binders: &[Binder],
-        env: Env,
+        env: Env<'r>,
         rec: u32,
         proofs: bool,
     ) -> Result<Option<Laid>, CoreError> {
@@ -1704,9 +1735,9 @@ impl Walk<'_> {
 
     fn record_in(
         &mut self,
-        cx: &Cx,
+        cx: &Cx<'r>,
         binders: &[Binder],
-        mut env: Env,
+        mut env: Env<'r>,
         rec: u32,
         proofs: bool,
     ) -> Result<Option<Laid>, CoreError> {
@@ -1735,7 +1766,7 @@ impl Walk<'_> {
                 }
             };
             fields.push(field);
-            env = env.push(Value::var(self.level()));
+            env = env.push(cx.region(), Value::var(self.level()));
             self.inner.push(ty);
         }
         let size = round_up(&end, &largest);
@@ -1783,10 +1814,10 @@ impl Walk<'_> {
 /// # Called by
 ///
 /// [`Walk::former`], `crate::check::usage::Walk::no_tag`.
-pub fn built_alone(
-    cx: &Cx,
+pub fn built_alone<'r>(
+    cx: &Cx<'r>,
     id: TypeConId,
-    args: &[Value],
+    args: &[Value<'r>],
     depth: u32,
 ) -> Result<Option<CtorId>, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
@@ -1797,7 +1828,7 @@ pub fn built_alone(
     let given = args.get(..params).ok_or(CoreError::Malformed)?;
     let mut alone = None;
     for &ctor in &decl.ctors {
-        let mut env = Env::empty().extend(given.iter().cloned());
+        let mut env = Env::empty().extend(cx.region(), given.iter().cloned());
         let mut built = true;
         for (at, binder) in ctor_fields(cx, ctor)?.iter().enumerate() {
             let ty = eval_at(cx, &env, binder.ty, depth)?;
@@ -1811,7 +1842,7 @@ pub fn built_alone(
                 break;
             }
             let at = u32::try_from(at).map_err(|_| CoreError::Malformed)?;
-            env = env.push(Value::var(Lvl(depth.saturating_add(at))));
+            env = env.push(cx.region(), Value::var(Lvl(depth.saturating_add(at))));
         }
         match (built, alone) {
             (false, _) => {}
@@ -1931,7 +1962,7 @@ fn niche_shape(records: &[Laid], among: &BigUint) -> Option<Laid> {
 /// # Called by
 ///
 /// [`Walk::former`], `crate::valid::Walk::former`.
-pub(crate) fn ctor_fields(cx: &Cx, ctor: CtorId) -> Result<Vec<Binder>, CoreError> {
+pub(crate) fn ctor_fields<'r>(cx: &Cx<'r>, ctor: CtorId) -> Result<Vec<Binder>, CoreError> {
     let fields = cx
         .signature()
         .ctor(ctor)
@@ -1961,8 +1992,8 @@ pub(crate) fn ctor_fields(cx: &Cx, ctor: CtorId) -> Result<Vec<Binder>, CoreErro
 /// # Called by
 ///
 /// [`Walk::record_in`], `lus_backend::lower::leaves::Leaves::narrowed`.
-pub fn proven(
-    cx: &Cx,
+pub fn proven<'r>(
+    cx: &Cx<'r>,
     binders: &[Binder],
     zero: &[bool],
 ) -> Vec<(Option<BigUint>, Option<BigUint>)> {
@@ -1990,8 +2021,8 @@ pub fn proven(
 /// The field a proof of the type `term`, held at `0` at `place` among the
 /// fields, bounds, and the lowest and the highest value it leaves it. The
 /// field is named by its index under the fields before `place`.
-fn bound(
-    cx: &Cx,
+fn bound<'r>(
+    cx: &Cx<'r>,
     term: crate::ids::TermId,
     place: usize,
 ) -> Option<(usize, Option<BigUint>, Option<BigUint>)> {
@@ -2067,7 +2098,8 @@ fn bound(
 }
 
 /// What writes a layout as a value of `Layout` of the prelude.
-struct Writer {
+struct Writer<'r> {
+    region: &'r Region,
     layout: GlobalId,
     layouts: [CtorId; 12],
     scalars: [CtorId; 4],
@@ -2075,13 +2107,14 @@ struct Writer {
     no: CtorId,
 }
 
-impl Writer {
+impl<'r> Writer<'r> {
     /// `None` when the prelude declares no `Layout`, and `layout` never
     /// computes.
-    fn new(cx: &Cx) -> Option<Writer> {
+    fn new(cx: &Cx<'r>) -> Option<Writer<'r>> {
         let builtins = cx.signature().builtins();
         let all = |list: &[Option<CtorId>]| list.iter().copied().collect::<Option<Vec<_>>>();
         Some(Writer {
+            region: cx.region(),
             layout: builtins.global(Known::PreludeLayoutOf)?,
             layouts: all(&builtins.ctors(Known::LAYOUTS))?.try_into().ok()?,
             scalars: all(&builtins.ctors(Known::SCALARS))?.try_into().ok()?,
@@ -2090,104 +2123,125 @@ impl Writer {
         })
     }
 
-    fn ctor(&self, ctor: CtorId, args: Vec<Value>) -> Value {
-        Value::Ctor(ctor, ThinRc::from(args))
+    fn ctor(&self, region: &'r Region, ctor: CtorId, args: Vec<Value<'r>>) -> Value<'r> {
+        Value::Ctor(ctor, region.run(args))
     }
 
-    fn number(&self, n: &BigUint) -> Value {
-        Value::Nat(n.clone())
+    fn number(&self, region: &'r Region, n: &BigUint) -> Value<'r> {
+        Value::Nat(region.nat(n.clone()))
     }
 
     /// The call `layout(of)`, which computes where it is forced.
-    fn call(&self, of: &Value) -> Value {
+    fn call(&self, region: &'r Region, of: &Value<'r>) -> Value<'r> {
         Value::Rigid(
             Head::Global(self.layout),
-            Spine::one(Elim::App(ThinRc::from([of.clone()]))),
+            Spine::one(Elim::App(region.run([*of]))),
         )
     }
 
-    fn array(&self, element: Value, count: Value) -> Value {
-        self.ctor(self.layouts[1], vec![element, count])
+    fn array(&self, element: Value<'r>, count: Value<'r>) -> Value<'r> {
+        self.ctor(self.region, self.layouts[1], vec![element, count])
     }
 
-    fn unaligned(&self, inner: Value) -> Value {
-        self.ctor(self.layouts[2], vec![inner])
+    fn unaligned(&self, inner: Value<'r>) -> Value<'r> {
+        self.ctor(self.region, self.layouts[2], vec![inner])
     }
 
     /// The records of several constructors, `.Choice` to `.Last`.
-    fn choices(&self, ctors: &[Laid]) -> Value {
+    fn choices(&self, ctors: &[Laid]) -> Value<'r> {
         let mut written: Vec<Value> = ctors.iter().map(|laid| self.write(laid)).collect();
         let Some(last) = written.pop() else {
-            return self.ctor(self.layouts[6], Vec::new());
+            return self.ctor(self.region, self.layouts[6], Vec::new());
         };
-        let mut chain = self.ctor(self.layouts[10], vec![last]);
+        let mut chain = self.ctor(self.region, self.layouts[10], vec![last]);
         while let Some(record) = written.pop() {
-            chain = self.ctor(self.layouts[9], vec![record, chain]);
+            chain = self.ctor(self.region, self.layouts[9], vec![record, chain]);
         }
         chain
     }
 
     /// The chain of the fields of a record, `.Field` and `.Erased` to `.End`.
-    fn fields(&self, fields: &[Option<(BigUint, Laid)>]) -> Value {
-        let mut chain = self.ctor(self.layouts[6], Vec::new());
+    fn fields(&self, fields: &[Option<(BigUint, Laid)>]) -> Value<'r> {
+        let mut chain = self.ctor(self.region, self.layouts[6], Vec::new());
         for field in fields.iter().rev() {
             chain = match field {
                 Some((offset, laid)) => self.ctor(
+                    self.region,
                     self.layouts[4],
-                    vec![self.number(offset), self.write(laid), chain],
+                    vec![self.number(self.region, offset), self.write(laid), chain],
                 ),
-                None => self.ctor(self.layouts[5], vec![chain]),
+                None => self.ctor(self.region, self.layouts[5], vec![chain]),
             };
         }
         chain
     }
 
-    fn write(&self, laid: &Laid) -> Value {
+    fn write(&self, laid: &Laid) -> Value<'r> {
         match laid {
             Laid::Bounded(bytes, _, _) => self.write(&Laid::Scalar(Scalar::Number(false), *bytes)),
             Laid::Scalar(kind, bytes) => {
                 let kind = match kind {
                     Scalar::Number(signed) => {
-                        let sign = self.ctor(if *signed { self.yes } else { self.no }, Vec::new());
-                        self.ctor(self.scalars[0], vec![sign])
+                        let sign = self.ctor(
+                            self.region,
+                            if *signed { self.yes } else { self.no },
+                            Vec::new(),
+                        );
+                        self.ctor(self.region, self.scalars[0], vec![sign])
                     }
-                    Scalar::Byte => self.ctor(self.scalars[1], Vec::new()),
-                    Scalar::Address | Scalar::Handle => self.ctor(self.scalars[2], Vec::new()),
-                    Scalar::Code => self.ctor(self.scalars[3], Vec::new()),
+                    Scalar::Byte => self.ctor(self.region, self.scalars[1], Vec::new()),
+                    Scalar::Address | Scalar::Handle => {
+                        self.ctor(self.region, self.scalars[2], Vec::new())
+                    }
+                    Scalar::Code => self.ctor(self.region, self.scalars[3], Vec::new()),
                 };
-                let bytes = self.number(&BigUint::from(*bytes));
-                self.ctor(self.layouts[0], vec![kind, bytes.clone(), bytes])
+                let bytes = self.number(self.region, &BigUint::from(*bytes));
+                self.ctor(self.region, self.layouts[0], vec![kind, bytes, bytes])
             }
-            Laid::Array(element, count) => self.array(self.write(element), self.number(count)),
+            Laid::Array(element, count) => {
+                self.array(self.write(element), self.number(self.region, count))
+            }
             Laid::Unaligned(inner) => self.unaligned(self.write(inner)),
             Laid::Record(fields, size, align) => self.ctor(
+                self.region,
                 self.layouts[3],
-                vec![self.fields(fields), self.number(size), self.number(align)],
+                vec![
+                    self.fields(fields),
+                    self.number(self.region, size),
+                    self.number(self.region, align),
+                ],
             ),
             Laid::Tagged(ctors, tag, start, size, align) => self.ctor(
+                self.region,
                 self.layouts[7],
                 vec![
                     self.choices(ctors),
-                    self.number(&BigUint::from(*tag)),
-                    self.number(start),
-                    self.number(size),
-                    self.number(align),
+                    self.number(self.region, &BigUint::from(*tag)),
+                    self.number(self.region, start),
+                    self.number(self.region, size),
+                    self.number(self.region, align),
                 ],
             ),
             Laid::Untagged(ctors, size, align) => self.ctor(
+                self.region,
                 self.layouts[8],
-                vec![self.choices(ctors), self.number(size), self.number(align)],
+                vec![
+                    self.choices(ctors),
+                    self.number(self.region, size),
+                    self.number(self.region, align),
+                ],
             ),
             Laid::Niche(ctors, held, free, size, align) => self.ctor(
+                self.region,
                 self.layouts[11],
                 vec![
                     self.choices(ctors),
-                    self.number(&BigUint::from(*held)),
-                    self.number(&free.at),
-                    self.number(&BigUint::from(free.width)),
-                    self.number(&free.lo),
-                    self.number(size),
-                    self.number(align),
+                    self.number(self.region, &BigUint::from(*held)),
+                    self.number(self.region, &free.at),
+                    self.number(self.region, &BigUint::from(free.width)),
+                    self.number(self.region, &free.lo),
+                    self.number(self.region, size),
+                    self.number(self.region, align),
                 ],
             ),
         }

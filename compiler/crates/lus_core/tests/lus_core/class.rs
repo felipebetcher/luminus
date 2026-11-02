@@ -11,6 +11,7 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, FixId, GlobalId, LevelId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::library::{Found, Known};
 use lus_core::meta::MetaMode;
+use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{PiClass, SortClass, Unfold, Written};
 use lus_core::testing::{Builder, Tokens};
@@ -78,7 +79,8 @@ impl Fixture {
     /// The class of a closed type.
     fn class(self, ty: TermId) -> Class4 {
         let mut b = self.b;
-        let cx = b.take_cx();
+        let region = Region::new();
+        let cx = b.take_cx(&region);
         closed_class(&cx, ty)
     }
 }
@@ -96,7 +98,10 @@ fn open_class(cx: &Cx, types: &[TermId], ty: TermId) -> Class4 {
     let mut values = Vec::new();
     for (level, &written) in types.iter().enumerate() {
         values.push(ok(eval(cx, &env, written)));
-        env = env.push(Value::var(Lvl(u32::try_from(level).unwrap_or(u32::MAX))));
+        env = env.push(
+            cx.region(),
+            Value::var(Lvl(u32::try_from(level).unwrap_or(u32::MAX))),
+        );
     }
     let value = ok(eval(cx, &env, ty));
     ok(class_of(cx, Locals::Types(&values), &value))
@@ -151,7 +156,8 @@ fn a_function_type_to_a_proof_or_a_type_is_zero() {
     let sort = f.b.sort();
     let family = f.b.pi(&[x], sort);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(closed_class(&cx, lemma), Class4::Zero);
     assert_eq!(closed_class(&cx, family), Class4::Zero);
 }
@@ -177,7 +183,8 @@ fn a_function_type_to_a_type_is_zero_whatever_it_takes() {
     let inner = f.b.pi(&[x], sort);
     let curried = f.b.pi(&[h], inner);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(closed_class(&cx, family), Class4::Zero);
     assert_eq!(closed_class(&cx, marked), Class4::Zero);
     assert_eq!(closed_class(&cx, lemma), Class4::Many);
@@ -197,7 +204,8 @@ fn a_closed_type_is_read_past_what_a_branch_defined() {
     let ty = f.b.pi(&[t, x], f.region);
     let heap_ty = f.heap_ty;
     let mut b = f.b;
-    let mut cx = b.take_cx();
+    let region = Region::new();
+    let mut cx = b.take_cx(&region);
     let heap = ok(eval(&cx, &Env::empty(), heap_ty));
     let value = ok(eval(&cx, &Env::empty(), ty));
     assert_eq!(
@@ -260,7 +268,8 @@ fn a_tuple_type_is_the_largest_class_of_its_fields() {
     let proof = f.b.tuple_ty(&[p]);
     let empty = f.b.tuple_ty(&[]);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(closed_class(&cx, data), Class4::Many);
     assert_eq!(closed_class(&cx, owned), Class4::One);
     assert_eq!(closed_class(&cx, proof), Class4::Zero);
@@ -283,7 +292,8 @@ fn a_tuple_type_takes_the_classes_of_unmarked_fields_from_their_types() {
     let p = f.b.binder(Mark::Many, "p", fact);
     let proof = f.b.tuple_ty(&[p]);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(closed_class(&cx, owned), Class4::One);
     assert_eq!(closed_class(&cx, data), Class4::Many);
     assert_eq!(closed_class(&cx, proof), Class4::Zero);
@@ -305,7 +315,8 @@ fn a_field_written_zero_adds_nothing_and_one_written_one_adds_one() {
     let once = f.b.written(Written::Once, "a", f.u64);
     let used_once = f.b.tuple_ty(&[once]);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(closed_class(&cx, ghostly), Class4::Zero);
     assert_eq!(closed_class(&cx, used_once), Class4::One);
 }
@@ -327,7 +338,8 @@ fn a_field_written_tracked_adds_tracked_only_where_its_type_is_counted() {
     let x = f.b.written(Written::Tracked, "x", f.u64);
     let data = f.b.tuple_ty(&[a, x]);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(closed_class(&cx, copyable), Class4::Zero);
     assert_eq!(closed_class(&cx, fact), Class4::Zero);
     assert_eq!(closed_class(&cx, owned), Class4::Tracked);
@@ -370,7 +382,8 @@ fn option_has_the_class_of_its_argument() {
     let head = f.b.type_con(option);
     let of_fact = f.b.app(head, &[fact]);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(ok(formula(&cx, option)), ClassFormula::Param(0));
     assert_eq!(closed_class(&cx, of_u64), Class4::Many);
     assert_eq!(closed_class(&cx, of_heap), Class4::One);
@@ -396,7 +409,8 @@ fn a_field_written_one_makes_the_former_one_whatever_its_type() {
     let w_ty = f.b.type_con(w);
     let ty = f.b.app(head, &[w_ty]);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(ok(formula(&cx, w)), ClassFormula::Constant(Class::One));
     assert_eq!(closed_class(&cx, ty), Class4::One);
 }
@@ -414,7 +428,8 @@ fn a_field_written_zero_adds_nothing_even_of_an_owned_type() {
     let g_ty = f.b.type_con(g);
     let ty = f.b.app(head, &[g_ty]);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(ok(formula(&cx, g)), ClassFormula::Constant(Class::Zero));
     assert_eq!(closed_class(&cx, ty), Class4::Zero);
 }
@@ -452,7 +467,8 @@ fn a_function_field_whose_result_is_a_parameter_runs_only_when_the_argument_does
     let many = f.b.sort_of(SortClass::Many);
     let any = f.b.sort();
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(
         ok(formula(&cx, boxed)),
         ClassFormula::Runs(Box::new(ClassFormula::Param(0)))
@@ -476,7 +492,8 @@ fn a_function_field_whose_result_is_a_parameter_of_zero_type_is_zero() {
     let head = f.b.type_con(p);
     let of_region = f.b.app(head, &[f.region]);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(ok(formula(&cx, p)), ClassFormula::Constant(Class::Zero));
     assert_eq!(closed_class(&cx, of_region), Class4::Zero);
 }
@@ -499,7 +516,8 @@ fn a_parameter_of_a_classed_sort_has_the_class_of_the_sort() {
         let value = f.b.binder(Mark::Many, "value", t_var);
         f.b.declare_ctor(cell, "cell", &[value], &[]);
         let mut b = f.b;
-        let cx = b.take_cx();
+        let region = Region::new();
+        let cx = b.take_cx(&region);
         assert_eq!(ok(formula(&cx, cell)), expected, "{sort:?}");
     }
 }
@@ -523,7 +541,8 @@ fn a_formula_waits_on_a_parameter_through_another_former() {
     let head = f.b.type_con(wrap);
     let wrap_u64 = f.b.app(head, &[f.u64]);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(
         ok(formula(&cx, wrap)),
         ClassFormula::Runs(Box::new(ClassFormula::Param(0)))
@@ -542,12 +561,13 @@ fn nat_has_no_runtime_field_and_is_zero() {
     let nat_ty = b.type_con(nat);
     let pred = b.binder(Mark::Many, "pred", nat_ty);
     b.declare_ctor(nat, "succ", &[pred], &[]);
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(
         ok(structural(&cx, nat)),
         ClassFormula::Constant(Class::Zero)
     );
-    let ty = Value::TypeCon(nat, Vec::new().into());
+    let ty = Value::TypeCon(nat, region.run(Vec::new()));
     assert_eq!(ok(class_of(&cx, Locals::closed(), &ty)), Class4::Zero);
 }
 
@@ -570,7 +590,8 @@ fn a_list_is_the_class_of_its_items_unless_it_declares_zero() {
         let list_head = f.b.type_con(list);
         let of_heap = f.b.app(list_head, &[f.heap_ty]);
         let mut b = f.b;
-        let cx = b.take_cx();
+        let region = Region::new();
+        let cx = b.take_cx(&region);
         assert_eq!(ok(structural(&cx, list)), ClassFormula::Param(0));
         let expected = match declared {
             None => Class4::One,
@@ -620,7 +641,8 @@ fn a_vector_indexed_by_its_length_is_the_class_of_its_items() {
     let one = f.b.nat_lit(1);
     let of_region = f.b.app(vec_head, &[f.region, one]);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(ok(formula(&cx, vec)), ClassFormula::Param(0));
     assert_eq!(closed_class(&cx, of_u64), Class4::Many);
     assert_eq!(closed_class(&cx, of_region), Class4::Zero);
@@ -659,7 +681,8 @@ fn mutually_recursive_formers_are_computed_together() {
     let forest_head = f.b.type_con(forest);
     let of_heap = f.b.app(forest_head, &[f.heap_ty]);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     // `Forest` holds a `T` only through `Tree`.
     assert_eq!(closed_class(&cx, of_heap), Class4::One);
     // `Forest` tells its two constructors apart by a tag, so a `Tree` of
@@ -694,7 +717,8 @@ fn a_recursive_occurrence_at_other_arguments_is_followed_to_the_fixed_point() {
     let swap_head = f.b.type_con(swap);
     let ty = f.b.app(swap_head, &[fact, f.heap_ty]);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(
         ok(formula(&cx, swap)),
         ClassFormula::Max(vec![ClassFormula::Param(0), ClassFormula::Param(1)])
@@ -716,7 +740,8 @@ fn a_variable_has_the_class_of_the_sort_that_ends_its_type() {
         let mut b = Builder::new();
         let sort = b.sort_of(class);
         let t = b.var(0);
-        let cx = b.take_cx();
+        let region = Region::new();
+        let cx = b.take_cx(&region);
         assert_eq!(open_class(&cx, &[sort], t), expected, "{class:?}");
     }
 }
@@ -739,7 +764,8 @@ fn an_applied_variable_has_the_class_of_the_sort_its_type_ends_in() {
     let one_more = f.b.u64_lit(1);
     let stuck = f.b.app(less, &[one_more]);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(open_class(&cx, &[family], applied), Class4::One);
     assert_eq!(open_class(&cx, &[relation], stuck), Class4::Unknown);
 }
@@ -749,7 +775,8 @@ fn a_bare_type_variable_is_unknown_and_counts_as_one() {
     let mut b = Builder::new();
     let sort = b.sort();
     let t = b.var(0);
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     let class = open_class(&cx, &[sort], t);
     assert_eq!(class, Class4::Unknown);
     assert_eq!(class.counts_as(), Class::One);
@@ -759,8 +786,13 @@ fn a_bare_type_variable_is_unknown_and_counts_as_one() {
 fn a_variable_whose_type_is_not_known_here_is_unknown() {
     let mut b = Builder::new();
     let t = b.var(0);
-    let cx = b.take_cx();
-    let value = ok(eval(&cx, &Env::empty().push(Value::var(Lvl(0))), t));
+    let region = Region::new();
+    let cx = b.take_cx(&region);
+    let value = ok(eval(
+        &cx,
+        &Env::empty().push(&region, Value::var(Lvl(0))),
+        t,
+    ));
     let lookup = |_: Lvl| None;
     let locals = Locals::Lookup(Lvl(1), &lookup);
     assert_eq!(ok(class_of(&cx, locals, &value)), Class4::Unknown);
@@ -782,7 +814,8 @@ fn a_declared_former_has_the_class_of_its_result_sort() {
     let bare = f.b.declare("Bare", sort);
     let bare_ty = f.b.global(bare);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(closed_class(&cx, applied), Class4::Many);
     assert_eq!(closed_class(&cx, bare_ty), Class4::Unknown);
 }
@@ -790,12 +823,13 @@ fn a_declared_former_has_the_class_of_its_result_sort() {
 #[test]
 fn a_declared_type_constant_has_the_class_its_sort_says() {
     let f = Fixture::new();
-    let (u64, heap_ty, region) = (f.u64, f.heap_ty, f.region);
+    let (u64, heap_ty, region_ty) = (f.u64, f.heap_ty, f.region);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(closed_class(&cx, u64), Class4::Many);
     assert_eq!(closed_class(&cx, heap_ty), Class4::One);
-    assert_eq!(closed_class(&cx, region), Class4::Zero);
+    assert_eq!(closed_class(&cx, region_ty), Class4::Zero);
 }
 
 // ---- what does not reduce --------------------------------------------------------
@@ -810,12 +844,15 @@ fn a_definition_that_returns_a_type_has_the_class_of_what_it_returns() {
 }
 
 /// The type under variables of the given types, with those types evaluated.
-fn open_value(cx: &Cx, types: &[TermId], ty: TermId) -> (Vec<Value>, Value) {
+fn open_value<'r>(cx: &Cx<'r>, types: &[TermId], ty: TermId) -> (Vec<Value<'r>>, Value<'r>) {
     let mut env = Env::empty();
     let mut values = Vec::new();
     for (level, &written) in types.iter().enumerate() {
         values.push(ok(eval(cx, &env, written)));
-        env = env.push(Value::var(Lvl(u32::try_from(level).unwrap_or(u32::MAX))));
+        env = env.push(
+            cx.region(),
+            Value::var(Lvl(u32::try_from(level).unwrap_or(u32::MAX))),
+        );
     }
     let value = ok(eval(cx, &env, ty));
     (values, value)
@@ -854,7 +891,8 @@ fn a_definition_that_does_not_unfold_has_the_class_of_its_declared_sort() {
         declared.push(f.b.global(hidden));
     }
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     let classes: Vec<Class4> = declared.iter().map(|ty| closed_class(&cx, *ty)).collect();
     assert_eq!(
         classes,
@@ -907,7 +945,8 @@ fn a_call_that_unfolds_to_a_stuck_match_has_the_class_of_its_declared_sort() {
     let arg = f.b.var(0);
     let call = f.b.app(head, &[arg]);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(open_class(&cx, &[flag_ty], call), Class4::Tracked);
     assert_eq!(open_class(&cx, &[flag_ty], stuck), Class4::Unknown);
     let (types, value) = open_value(&cx, &[flag_ty], call);
@@ -934,19 +973,22 @@ fn a_stuck_match_has_the_class_its_branches_share() {
     let mut f = Fixture::new();
     let word = f.u64;
     let (flag_ty, same) = stuck_match(&mut f, word, word);
-    let cx = f.b.take_cx();
+    let region = Region::new();
+    let cx = f.b.take_cx(&region);
     assert_eq!(open_class(&cx, &[flag_ty], same), Class4::Many);
     let mut f = Fixture::new();
     let fact = f.fact();
     let other = f.fact();
     let (flag_ty, facts) = stuck_match(&mut f, fact, other);
-    let cx = f.b.take_cx();
+    let region = Region::new();
+    let cx = f.b.take_cx(&region);
     assert_eq!(open_class(&cx, &[flag_ty], facts), Class4::Zero);
     // Where the branches differ the class is not known, and counts as `1`.
     let mut f = Fixture::new();
     let (word, heap) = (f.u64, f.heap_ty);
     let (flag_ty, differ) = stuck_match(&mut f, word, heap);
-    let cx = f.b.take_cx();
+    let region = Region::new();
+    let cx = f.b.take_cx(&region);
     assert_eq!(open_class(&cx, &[flag_ty], differ), Class4::Unknown);
     let (types, value) = open_value(&cx, &[flag_ty], differ);
     assert_eq!(
@@ -964,7 +1006,8 @@ fn a_stuck_match_belongs_to_a_sort_when_each_branch_does() {
     let heap = f.heap_ty;
     let (flag_ty, stuck) = stuck_match(&mut f, fact, heap);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     let (types, value) = open_value(&cx, &[flag_ty], stuck);
     let found = ok(misfit(&cx, Locals::Types(&types), &value, SortClass::Zero));
     let found = found.expect("a branch of class `1` is no member of `0 Type`");
@@ -988,7 +1031,8 @@ fn a_projection_to_a_field_of_bare_type_is_one() {
     let pair = f.b.var(0);
     let field = f.b.proj(pair, 0, "A");
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(open_class(&cx, &[pair_ty], field), Class4::One);
 }
 
@@ -998,7 +1042,8 @@ fn a_stuck_loop_or_a_decided_hole_is_one() {
     let fact = f.fact();
     let hole = f.b.decided(fact);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     let fix = Value::Rigid(Head::Fix(FixId::new(0), Env::empty()), Spine::new());
     assert_eq!(ok(class_of(&cx, Locals::closed(), &fix)), Class4::One);
     let decided = ok(eval(&cx, &Env::empty(), hole));
@@ -1026,7 +1071,8 @@ fn a_member_of_a_classed_sort_is_decided_by_its_class() {
     let head = f.b.type_con(option);
     let of_heap = f.b.app(head, &[f.heap_ty]);
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     let of_u64 = closed_class(&cx, of_u64);
     let of_heap = closed_class(&cx, of_heap);
     // `Option(u64)` has type `Type` and is a member of `* Type`.
@@ -1048,7 +1094,8 @@ fn a_type_nested_past_the_limit_is_an_error_and_not_a_crash() {
             let x = b.binder(Mark::Many, "x", ty);
             ty = b.tuple_ty(&[x]);
         }
-        let cx = b.take_cx();
+        let region = Region::new();
+        let cx = b.take_cx(&region);
         let value = ok(eval(&cx, &Env::empty(), ty));
         class_of(&cx, Locals::closed(), &value).err()
     });
@@ -1077,7 +1124,8 @@ fn a_body_given_later_changes_the_class_of_a_former_that_names_it() {
     let (holder, ty) = holder(&mut f.b, later_ty);
     let body = f.u64;
     let mut b = f.b;
-    let mut cx = b.take_cx();
+    let region = Region::new();
+    let mut cx = b.take_cx(&region);
     assert_eq!(closed_class(&cx, ty), Class4::One);
     // A global waiting for its body may change: nothing is kept.
     assert_eq!(cx.signature().class_formula(holder), None);
@@ -1100,7 +1148,8 @@ fn a_body_given_to_a_global_forgets_a_kept_formula() {
     let (holder, ty) = holder(&mut f.b, later_ty);
     let body = f.u64;
     let mut b = f.b;
-    let mut cx = b.take_cx();
+    let region = Region::new();
+    let mut cx = b.take_cx(&region);
     assert_eq!(closed_class(&cx, ty), Class4::One);
     assert_eq!(
         cx.signature().class_formula(holder),
@@ -1121,7 +1170,8 @@ fn a_new_type_of_a_global_changes_the_class_of_a_former_that_names_it() {
     let (holder, ty) = holder(&mut f.b, later_ty);
     let many = f.b.sort_of(SortClass::Many);
     let mut b = f.b;
-    let mut cx = b.take_cx();
+    let region = Region::new();
+    let mut cx = b.take_cx(&region);
     assert_eq!(closed_class(&cx, ty), Class4::One);
     assert!(cx.signature().class_formula(holder).is_some());
     ok(cx.signature_mut().set_global_ty(later, many));
@@ -1139,7 +1189,8 @@ fn a_field_of_an_unsolved_type_is_not_kept() {
     let word_ty = b.global(word);
     let unknown = b.meta(0);
     let (holder, ty) = holder(&mut b, unknown);
-    let mut cx = b.take_cx();
+    let region = Region::new();
+    let mut cx = b.take_cx(&region);
     let sort = Value::Sort(LevelId::new(0), SortClass::Any);
     let meta = cx
         .metas_mut()
@@ -1169,7 +1220,8 @@ fn one_of_each(t: &Tokens) -> [(TermId, Class); 4] {
 fn a_declared_type_of_each_sort_has_the_class_of_that_sort() {
     let mut t = Tokens::new();
     let types = one_of_each(&t);
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     for (ty, class) in types {
         assert_eq!(closed_class(&cx, ty), Class4::from(class));
     }
@@ -1193,7 +1245,8 @@ fn a_record_has_the_class_its_fields_give_answer_by_answer() {
             records.push((ty, left_class, right_class));
         }
     }
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     for (ty, left, right) in records {
         let expected = Class::of(
             left.in_program() || right.in_program(),
@@ -1211,7 +1264,8 @@ fn a_record_has_the_class_its_fields_give_answer_by_answer() {
 fn one_constructor_over_tokens_and_facts_is_tracked() {
     let mut t = Tokens::new();
     let (holds, entry) = (t.holds_ty, t.entry_ty);
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     assert_eq!(closed_class(&cx, holds), Class4::Tracked);
     // Bytes beside the token: three words and the tokens of a buffer are `1`.
     assert_eq!(closed_class(&cx, entry), Class4::One);
@@ -1226,7 +1280,8 @@ fn a_token_under_two_constructors_needs_a_tag_and_is_one() {
     let types = one_of_each(&t);
     let options: Vec<TermId> = types.iter().map(|(ty, _)| t.option_of(*ty)).collect();
     let option = t.option;
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     for (ty, expected) in options.iter().zip(expected) {
         assert_eq!(closed_class(&cx, *ty), expected);
     }
@@ -1270,7 +1325,8 @@ fn slot(t: &mut Tokens, apart: bool) -> TermId {
 fn two_constructors_that_an_index_tells_apart_need_no_tag() {
     let mut t = Tokens::new();
     let ty = slot(&mut t, true);
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     assert_eq!(closed_class(&cx, ty), Class4::Tracked);
 }
 
@@ -1278,7 +1334,8 @@ fn two_constructors_that_an_index_tells_apart_need_no_tag() {
 fn two_constructors_whose_results_may_unify_need_a_tag() {
     let mut t = Tokens::new();
     let ty = slot(&mut t, false);
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     assert_eq!(closed_class(&cx, ty), Class4::One);
 }
 
@@ -1339,7 +1396,8 @@ fn pair(t: &mut Tokens, stuck: bool) -> (TermId, TermId) {
 fn a_variable_solved_by_one_index_tells_two_constructors_apart_at_the_next() {
     let mut t = Tokens::new();
     let (ty, nat) = pair(&mut t, false);
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     assert_eq!(open_class(&cx, &[nat, nat], ty), Class4::Tracked);
 }
 
@@ -1349,7 +1407,8 @@ fn a_variable_solved_by_one_index_tells_two_constructors_apart_at_the_next() {
 fn an_equation_no_rule_fits_stops_before_an_index_that_differs() {
     let mut t = Tokens::new();
     let (ty, nat) = pair(&mut t, true);
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     assert_eq!(open_class(&cx, &[nat, nat], ty), Class4::One);
 }
 
@@ -1364,7 +1423,8 @@ fn a_tuple_type_has_the_class_its_fields_give_and_needs_no_tag() {
     let mixed = t.b.tuple_ty(&[heap, at]);
     let at = t.b.written(Written::None, "at", t.u64_ty);
     let stated = t.b.tuple_ty_of(&[at], Some(Class::Tracked));
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     assert_eq!(closed_class(&cx, tokens), Class4::Tracked);
     assert_eq!(closed_class(&cx, mixed), Class4::One);
     assert_eq!(closed_class(&cx, stated), Class4::Tracked);
@@ -1377,7 +1437,8 @@ fn a_type_former_declared_tracked_is_tracked_whatever_its_fields() {
     let at = t.b.written(Written::None, "at", t.u64_ty);
     t.b.declare_ctor(token, "token", &[at], &[]);
     let ty = t.b.type_con(token);
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     assert_eq!(closed_class(&cx, ty), Class4::Tracked);
 }
 
@@ -1402,7 +1463,8 @@ fn a_function_type_is_zero_when_it_is_erased_or_tracked_and_many_when_it_runs() 
     // A function that gives a token runs.
     let x = t.b.written(Written::None, "x", t.u64_ty);
     let gives = t.b.pi(&[x], t.heap_ty);
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     assert_eq!(closed_class(&cx, tracked), Class4::Zero);
     assert_eq!(closed_class(&cx, lemma), Class4::Zero);
     assert_eq!(closed_class(&cx, takes), Class4::Many);
@@ -1430,7 +1492,8 @@ fn a_binder_of_a_class_that_is_not_known_does_not_make_a_function_run() {
         let generic = t.b.pi(&[param, a, made], t.fact_ty);
         assert_eq!(
             {
-                let cx = t.b.take_cx();
+                let region = Region::new();
+                let cx = t.b.take_cx(&region);
                 closed_class(&cx, generic)
             },
             Class4::Zero,
@@ -1448,7 +1511,8 @@ fn a_binder_of_a_class_that_is_not_known_does_not_make_a_function_run() {
     let pair = t.b.tuple_ty(&[first, heap]);
     let both = t.b.written(Written::None, "both", pair);
     let takes = t.b.pi(&[param, both], t.fact_ty);
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     assert_eq!(closed_class(&cx, takes), Class4::Many);
 }
 
@@ -1461,7 +1525,8 @@ fn a_binder_declared_one_makes_a_function_run() {
     let takes = t.b.pi(&[thread], t.fact_ty);
     let once = t.b.written(Written::Once, "n", t.u64_ty);
     let marked = t.b.pi(&[once], t.fact_ty);
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     assert_eq!(closed_class(&cx, takes), Class4::Many);
     assert_eq!(closed_class(&cx, marked), Class4::Many);
 }
@@ -1487,7 +1552,8 @@ fn a_function_field_runs_where_its_binder_is_used_once() {
             t.b.app(head, &[*ty])
         })
         .collect();
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     assert_eq!(
         ok(formula(&cx, taker)),
         ClassFormula::Takes(Box::new(ClassFormula::Param(0)))
@@ -1516,7 +1582,8 @@ fn a_function_field_at_a_variable_takes_nothing_that_is_known() {
     let applied = t.b.app(head, &[variable]);
     let tracked = t.b.sort_of(SortClass::Tracked);
     let one = t.b.sort_of(SortClass::One);
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     assert_eq!(open_class(&cx, &[tracked], applied), Class4::Zero);
     assert_eq!(open_class(&cx, &[one], applied), Class4::Zero);
 }
@@ -1533,7 +1600,8 @@ fn a_variable_of_a_tracked_sort_counts_as_tracked() {
     let head = t.b.var(0);
     let one = t.b.u64_lit(1);
     let applied = t.b.app(head, &[one]);
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     assert_eq!(open_class(&cx, &[sort], ty), Class4::Tracked);
     assert_eq!(open_class(&cx, &[family], applied), Class4::Tracked);
 }
@@ -1553,7 +1621,8 @@ fn a_parameter_of_a_tracked_sort_waits_on_its_argument() {
     let of_heap = t.b.app(head, &[t.heap_ty]);
     let head = t.b.type_con(cell);
     let of_fact = t.b.app(head, &[t.fact_ty]);
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     assert_eq!(ok(formula(&cx, cell)), ClassFormula::Param(0));
     assert_eq!(closed_class(&cx, of_heap), Class4::Tracked);
     assert_eq!(closed_class(&cx, of_fact), Class4::Zero);
@@ -1564,7 +1633,8 @@ fn a_tracked_sort_holds_tokens_and_facts_and_nothing_in_the_program() {
     let mut t = Tokens::new();
     let types = one_of_each(&t);
     let option = t.option_of(t.heap_ty);
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     let fitting = [false, false, true, true];
     for ((ty, _), fitting) in types.iter().zip(fitting) {
         assert_eq!(fits(closed_class(&cx, *ty), SortClass::Tracked), fitting);
@@ -1584,7 +1654,8 @@ fn a_zero_type_is_what_its_fields_give_to_a_value_held_tracked() {
     let tokens = t.list_of(t.heap_ty);
     let nested = t.option_of(tokens);
     let list = t.list;
-    let cx = t.b.take_cx();
+    let region = Region::new();
+    let cx = t.b.take_cx(&region);
     let held = |ty: TermId| {
         let value = ok(eval(&cx, &Env::empty(), ty));
         ok(class_held_tracked(&cx, Locals::closed(), &value))
@@ -1629,7 +1700,8 @@ fn a_projection_to_a_field_of_a_marked_sort_has_the_class_the_sort_says() {
     let key = f.b.var(0);
     let state = f.b.proj(key, 0, "State");
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(open_class(&cx, &[keeper], state), Class4::Tracked);
 }
 
@@ -1640,7 +1712,8 @@ fn a_projection_to_a_field_of_bare_type_counts_as_one() {
     let key = f.b.var(0);
     let plain = f.b.proj(key, 1, "Plain");
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     assert_eq!(open_class(&cx, &[keeper], plain), Class4::One);
 }
 
@@ -1653,9 +1726,10 @@ fn the_class_a_projection_counts_as_is_not_known() {
     let key = f.b.var(0);
     let state = f.b.proj(key, 0, "State");
     let mut b = f.b;
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     let of_key = ok(eval(&cx, &Env::empty(), keeper));
-    let env = Env::empty().push(Value::var(Lvl(0)));
+    let env = Env::empty().push(&region, Value::var(Lvl(0)));
     let value = ok(eval(&cx, &env, state));
     let types = [of_key];
     assert_eq!(

@@ -65,11 +65,11 @@ impl UnifyAt {
 /// `left` and `right` stand under the binders of the comparison, `under`, which
 /// `path` went through; they are read at the depth of the equation plus those.
 #[derive(Clone, Debug)]
-pub struct Found {
+pub struct Found<'r> {
     /// What was found there.
-    pub left: Value,
+    pub left: Value<'r>,
     /// What was expected there.
-    pub right: Value,
+    pub right: Value<'r>,
     /// The steps from the top of the comparison to the place.
     pub path: Vec<Step>,
     /// The binders between the top and the place, in order.
@@ -84,23 +84,23 @@ pub struct Found {
 /// set, is a place inside them; `defs` are the local definitions in force where
 /// the equation was made, which printing and forcing must be done under.
 #[derive(Clone)]
-pub struct Mismatch {
+pub struct Mismatch<'r> {
     /// Where the equation was made.
     pub at: UnifyAt,
     /// What was found.
-    pub left: Value,
+    pub left: Value<'r>,
     /// What was expected.
-    pub right: Value,
+    pub right: Value<'r>,
     /// The sub-values where the difference is, the path to them, and the
     /// binders they stand under, when the comparison got that far.
-    pub found: Option<Found>,
+    pub found: Option<Found<'r>>,
     /// The local definitions the values are to be forced and printed under.
-    pub defs: SavedDefs,
+    pub defs: SavedDefs<'r>,
     /// What the place the equation stands at adds to the error.
     pub notes: Vec<String>,
 }
 
-impl Mismatch {
+impl<'r> Mismatch<'r> {
     /// The equation between two values as it was made, with no difference
     /// found in it yet. A cast of `lang.md` 3.4 keeps one so that the value it
     /// stands at reports it when the equation of an argument does not hold.
@@ -112,7 +112,12 @@ impl Mismatch {
     /// # Called by
     ///
     /// `crate::ctx::Ctx::equation_at`.
-    pub fn between(at: UnifyAt, left: Value, right: Value, defs: SavedDefs) -> Mismatch {
+    pub fn between(
+        at: UnifyAt,
+        left: Value<'r>,
+        right: Value<'r>,
+        defs: SavedDefs<'r>,
+    ) -> Mismatch<'r> {
         Mismatch {
             at,
             left,
@@ -125,18 +130,18 @@ impl Mismatch {
 }
 
 /// What `unify` fails with.
-pub enum UnifyError {
+pub enum UnifyError<'r> {
     /// The two values are different.
-    Mismatch(Box<Mismatch>),
+    Mismatch(Box<Mismatch<'r>>),
     /// The core gave up: a term too deep, or an id nobody holds.
     Core(CoreError),
 }
 
 /// What the end of a definition fails with. Only the first is reported.
-pub enum EndError {
+pub enum EndError<'r> {
     /// An equation that was tried again and found different: LUS2001. An
     /// equation that only waits is not one of these (`lang.md` 2.3).
-    Mismatch(Box<Mismatch>),
+    Mismatch(Box<Mismatch<'r>>),
     /// A meta nothing solved: LUS2002, with the equations that wait on it
     /// ([`Unifier::waiting_on`]).
     Unsolved(MetaId),
@@ -144,13 +149,13 @@ pub enum EndError {
     Core(CoreError),
 }
 
-impl From<CoreError> for UnifyError {
+impl<'r> From<CoreError> for UnifyError<'r> {
     fn from(error: CoreError) -> Self {
         UnifyError::Core(error)
     }
 }
 
-impl From<CoreError> for EndError {
+impl<'r> From<CoreError> for EndError<'r> {
     fn from(error: CoreError) -> Self {
         EndError::Core(error)
     }
@@ -158,11 +163,11 @@ impl From<CoreError> for EndError {
 
 /// What decides a hole that unification left open (`lang.md` section 3); a
 /// real proof search has the real one.
-pub trait HoleSolver {
+pub trait HoleSolver<'r> {
     /// Tries to solve this meta, and says whether it did.
     fn solve(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
         meta: MetaId,
     ) -> Result<bool, CoreError>;
@@ -171,10 +176,10 @@ pub trait HoleSolver {
 /// The solver that decides nothing.
 pub struct NoHoles;
 
-impl HoleSolver for NoHoles {
+impl<'r> HoleSolver<'r> for NoHoles {
     fn solve(
         &mut self,
-        _cx: &mut Cx,
+        _cx: &mut Cx<'r>,
         _levels: &mut LevelGraph,
         _meta: MetaId,
     ) -> Result<bool, CoreError> {
@@ -184,7 +189,7 @@ impl HoleSolver for NoHoles {
 
 /// An equation that waits for a meta to be solved.
 #[derive(Clone)]
-struct Postponed {
+struct Postponed<'r> {
     /// What the equation is called while it waits, so that a caller that
     /// covered it another way can take it back (`lang.md` 3.4).
     mark: u32,
@@ -194,9 +199,9 @@ struct Postponed {
     /// again.
     held: bool,
     at: UnifyAt,
-    left: Value,
-    right: Value,
-    defs: SavedDefs,
+    left: Value<'r>,
+    right: Value<'r>,
+    defs: SavedDefs<'r>,
     /// The unsolved metas the two sides mention, oldest first. It is what
     /// [`Unifier::waiting_on`] answers with, and it is filled once, at the end
     /// of the definition, because only there is it asked for and only there is
@@ -222,12 +227,12 @@ struct Read {
 
 impl Read {
     /// Opens the reading of one try.
-    fn begin(cx: &Cx) {
+    fn begin<'r>(cx: &Cx<'r>) {
         cx.metas().begin_reading();
     }
 
     /// Closes it, with what it read.
-    fn end(cx: &Cx, levels: &LevelGraph) -> Read {
+    fn end<'r>(cx: &Cx<'r>, levels: &LevelGraph) -> Read {
         Read {
             metas: cx.metas().end_reading(),
             edges: levels.edge_count(),
@@ -236,10 +241,10 @@ impl Read {
     }
 }
 
-impl Postponed {
+impl<'r> Postponed<'r> {
     /// Whether a try could answer otherwise than the last one: something it
     /// read has changed since, or it was never tried.
-    fn may_answer_otherwise(&self, cx: &Cx, levels: &LevelGraph) -> bool {
+    fn may_answer_otherwise(&self, cx: &Cx<'r>, levels: &LevelGraph) -> bool {
         let Some(read) = &self.read else {
             return true;
         };
@@ -260,11 +265,11 @@ impl Postponed {
 
     /// The error this equation reports, with the sub-values a comparison found
     /// when one got that far.
-    fn mismatch(&self, found: Option<Found>) -> Box<Mismatch> {
+    fn mismatch(&self, found: Option<Found<'r>>) -> Box<Mismatch<'r>> {
         Box::new(Mismatch {
             at: self.at.clone(),
-            left: self.left.clone(),
-            right: self.right.clone(),
+            left: self.left,
+            right: self.right,
             found,
             defs: self.defs.clone(),
             notes: Vec::new(),
@@ -274,21 +279,21 @@ impl Postponed {
 
 /// What a fixed-point pass over the waiting equations fails with. It is what `unify` and
 /// the end of a definition each turn into their own error.
-enum Failed {
+enum Failed<'r> {
     /// An equation that was tried again and cannot hold.
-    Mismatch(Box<Mismatch>),
+    Mismatch(Box<Mismatch<'r>>),
     /// The core gave up.
     Core(CoreError),
 }
 
-impl From<CoreError> for Failed {
+impl<'r> From<CoreError> for Failed<'r> {
     fn from(error: CoreError) -> Self {
         Failed::Core(error)
     }
 }
 
-impl From<Failed> for UnifyError {
-    fn from(failed: Failed) -> Self {
+impl<'r> From<Failed<'r>> for UnifyError<'r> {
+    fn from(failed: Failed<'r>) -> Self {
         match failed {
             Failed::Mismatch(mismatch) => UnifyError::Mismatch(mismatch),
             Failed::Core(error) => UnifyError::Core(error),
@@ -296,8 +301,8 @@ impl From<Failed> for UnifyError {
     }
 }
 
-impl From<Failed> for EndError {
-    fn from(failed: Failed) -> Self {
+impl<'r> From<Failed<'r>> for EndError<'r> {
+    fn from(failed: Failed<'r>) -> Self {
         match failed {
             Failed::Mismatch(mismatch) => EndError::Mismatch(mismatch),
             Failed::Core(error) => EndError::Core(error),
@@ -316,8 +321,8 @@ impl From<Failed> for EndError {
 /// definition, by `record_waiting`. The whole unifier is `Clone`, and a
 /// [`crate::ctx::Ctx::checkpoint`] copies it with its waiting equations.
 #[derive(Clone, Default)]
-pub struct Unifier {
-    postponed: Vec<Postponed>,
+pub struct Unifier<'r> {
+    postponed: Vec<Postponed<'r>>,
     /// The mark the next equation that waits takes.
     next_mark: u32,
     /// The mark of the equation the last [`Unifier::unify`] left waiting.
@@ -328,16 +333,38 @@ pub struct Unifier {
     /// that were in force where it was made. It is shared with the copies a
     /// checkpoint takes, and copied only where a meta is announced while one
     /// holds it.
-    runtime: Rc<BTreeMap<MetaId, SavedDefs>>,
+    runtime: Rc<BTreeMap<MetaId, SavedDefs<'r>>>,
     /// The equations that wait at the end of the definition, as LUS2002
     /// lists them, each with the metas it mentions.
-    reported: Vec<Postponed>,
+    reported: Vec<Postponed<'r>>,
 }
 
-impl Unifier {
+impl<'r> Unifier<'r> {
     /// A unifier with nothing waiting.
-    pub fn new() -> Unifier {
+    pub fn new() -> Unifier<'r> {
         Unifier::default()
+    }
+
+    /// The unifier over another region: what it waits on and what it kept
+    /// of the stack of local definitions is left behind, as
+    /// [`Unifier::begin_definition`] leaves it; the count of marks stays.
+    ///
+    /// # Cost
+    ///
+    /// Constant: each part is moved or started empty.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::rebrand`.
+    pub fn rebrand<'q>(self) -> Unifier<'q> {
+        Unifier {
+            postponed: Vec::new(),
+            next_mark: self.next_mark,
+            made: self.made,
+            first_meta: self.first_meta,
+            runtime: Rc::default(),
+            reported: Vec::new(),
+        }
     }
 
     /// Marks the start of a definition: the metas made from here on are its
@@ -351,7 +378,7 @@ impl Unifier {
     /// # Called by
     ///
     /// `crate::ctx::Ctx::begin_definition`, `crate::top::item_statement`.
-    pub fn begin_definition(&mut self, cx: &Cx) {
+    pub fn begin_definition(&mut self, cx: &Cx<'r>) {
         self.first_meta = cx.metas().count();
         self.postponed.clear();
         self.runtime = Rc::default();
@@ -375,7 +402,7 @@ impl Unifier {
     /// # Called by
     ///
     /// `crate::ctx::Ctx::meta_in_scope`.
-    pub fn made_runtime(&mut self, cx: &Cx, meta: MetaId) {
+    pub fn made_runtime(&mut self, cx: &Cx<'r>, meta: MetaId) {
         Rc::make_mut(&mut self.runtime).insert(meta, cx.save_defs());
     }
 
@@ -403,18 +430,18 @@ impl Unifier {
     /// [`crate::ctx::Ctx::unify`].
     pub fn unify(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
         at: UnifyAt,
-        left: &Value,
-        right: &Value,
-    ) -> Result<(), UnifyError> {
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<(), UnifyError<'r>> {
         let equation = Postponed {
             mark: self.fresh_mark(),
             held: false,
             at,
-            left: left.clone(),
-            right: right.clone(),
+            left: *left,
+            right: *right,
             defs: cx.save_defs(),
             metas: Vec::new(),
             read: None,
@@ -488,17 +515,18 @@ impl Unifier {
     /// [`crate::ctx::Ctx::solve_written`].
     pub fn solve_written(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
-        unknown: &Value,
+        unknown: &Value<'r>,
         term: TermId,
-    ) -> Result<bool, UnifyError> {
+    ) -> Result<bool, UnifyError<'r>> {
         let Value::Flex(meta, spine) = unknown else {
             return Ok(false);
         };
         let meta = *meta;
         if !spine.is_empty()
             || cx.metas().lookup(meta).is_some()
+            || cx.metas().has_solution(meta)
             || !Solver::new(&self.runtime).may_solve(cx, meta)
         {
             return Ok(false);
@@ -517,7 +545,7 @@ impl Unifier {
         }
         // The value is what the term reads where the unknown was made, as
         // a solution by comparison is.
-        let env = cx.metas().scope(meta).ok_or(CoreError::BadId)?.env.clone();
+        let env = cx.metas().scope(meta).ok_or(CoreError::BadId)?.env;
         let solution = lus_core::eval::eval(cx, &env, term)?;
         cx.metas_mut().solve(meta, solution, term)?;
         self.round(cx, levels)?;
@@ -537,10 +565,10 @@ impl Unifier {
     /// [`crate::ctx::Ctx::end_of_definition`].
     pub fn end_of_definition(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
-        holes: &mut dyn HoleSolver,
-    ) -> Result<(), EndError> {
+        holes: &mut dyn HoleSolver<'r>,
+    ) -> Result<(), EndError<'r>> {
         self.settle(cx, levels)?;
         self.decide(cx, levels, holes)
     }
@@ -566,7 +594,7 @@ impl Unifier {
     ///
     /// [`Unifier::end_of_definition`], `crate::ctx::Ctx::settle_equations`,
     /// `crate::holes::Decide::refute_with`, `crate::holes::Decide::refute_under`.
-    pub fn settle(&mut self, cx: &mut Cx, levels: &mut LevelGraph) -> Result<(), EndError> {
+    pub fn settle(&mut self, cx: &mut Cx<'r>, levels: &mut LevelGraph) -> Result<(), EndError<'r>> {
         // A meta may have been solved after the last equation was tried, so
         // an equation that became true is found true here and never reported.
         self.round(cx, levels)?;
@@ -594,10 +622,10 @@ impl Unifier {
     /// `crate::holes::Decide::ask`.
     pub fn decide(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
-        holes: &mut dyn HoleSolver,
-    ) -> Result<(), EndError> {
+        holes: &mut dyn HoleSolver<'r>,
+    ) -> Result<(), EndError<'r>> {
         // A cast settled before this solved the unknown that stood for its
         // value and let go of the equation it held, so both are taken in
         // first.
@@ -664,7 +692,7 @@ impl Unifier {
 
     /// The unknowns of this definition that the type of `meta` holds and
     /// that are not solved, other than `meta` itself.
-    fn holes_in_goal(&self, cx: &mut Cx, meta: MetaId) -> Vec<MetaId> {
+    fn holes_in_goal(&self, cx: &mut Cx<'r>, meta: MetaId) -> Vec<MetaId> {
         let Some(ty) = cx.metas().ty(meta).cloned() else {
             return Vec::new();
         };
@@ -790,7 +818,7 @@ impl Unifier {
     /// # Called by
     ///
     /// `crate::error::Ctx::unsolved`.
-    pub fn waiting_on(&self, meta: MetaId) -> Vec<Mismatch> {
+    pub fn waiting_on(&self, meta: MetaId) -> Vec<Mismatch<'r>> {
         self.reported
             .iter()
             .filter(|equation| equation.metas.contains(&meta))
@@ -813,11 +841,11 @@ impl Unifier {
     /// as those, and each one that waits on the meta is listed: the two sides
     /// of an `Eq` are two equations. A declared function is not taken apart,
     /// since two calls of it may be equal at different arguments.
-    fn record_waiting(&mut self, cx: &mut Cx) {
+    fn record_waiting(&mut self, cx: &mut Cx<'r>) {
         let mut out = Vec::with_capacity(self.postponed.len());
         for equation in &self.postponed {
             let saved = cx.swap_defs(equation.defs.clone());
-            let mut todo = vec![(equation.left.clone(), equation.right.clone())];
+            let mut todo = vec![(equation.left, equation.right)];
             while let Some((left, right)) = todo.pop() {
                 if let Some(parts) = former_parts(cx, &left, &right) {
                     // The parts are taken from the end, so they go in reversed
@@ -847,7 +875,7 @@ impl Unifier {
     /// Tries every waiting equation again, oldest first, until a whole pass
     /// solves nothing. Each one is tried under the local definitions that were
     /// in force where it was made.
-    fn round(&mut self, cx: &mut Cx, levels: &mut LevelGraph) -> Result<(), Failed> {
+    fn round(&mut self, cx: &mut Cx<'r>, levels: &mut LevelGraph) -> Result<(), Failed<'r>> {
         loop {
             let mut solved = false;
             let mut failure = None;
@@ -940,7 +968,11 @@ impl Unifier {
     /// equation the step started from instead would print an equation that the
     /// solutions found since have made true, which is two texts that read the
     /// same and no difference at all.
-    fn pinned_steps(&mut self, cx: &mut Cx, levels: &mut LevelGraph) -> Result<(), EndError> {
+    fn pinned_steps(
+        &mut self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+    ) -> Result<(), EndError<'r>> {
         loop {
             let Some((place, parts)) = self.pinned_candidate(cx)? else {
                 return Ok(());
@@ -980,7 +1012,7 @@ impl Unifier {
 
     /// The oldest waiting equation the step applies to, with the equations of
     /// its arguments.
-    fn pinned_candidate(&self, cx: &mut Cx) -> Result<Option<(usize, Parts)>, CoreError> {
+    fn pinned_candidate(&self, cx: &mut Cx<'r>) -> Result<Option<(usize, Parts<'r>)>, CoreError> {
         for (place, equation) in self.postponed.iter().enumerate() {
             let saved = cx.swap_defs(equation.defs.clone());
             let found = pinned_parts(cx, equation);
@@ -995,7 +1027,7 @@ impl Unifier {
 
 /// The equations the pinned step makes out of one: a pair for each pair of
 /// arguments, left to right.
-type Parts = Vec<(Value, Value)>;
+type Parts<'r> = Vec<(Value<'r>, Value<'r>)>;
 
 /// The equations of the arguments of one waiting equation, when the pinned
 /// step applies to it.
@@ -1005,10 +1037,13 @@ type Parts = Vec<(Value, Value)>;
 /// calls of one global as the two `Unfold` values the step is about. Forcing
 /// all the way would run the two calls and there would be no call left to
 /// compare.
-fn pinned_parts(cx: &mut Cx, equation: &Postponed) -> Result<Option<Parts>, CoreError> {
+fn pinned_parts<'r>(
+    cx: &mut Cx<'r>,
+    equation: &Postponed<'r>,
+) -> Result<Option<Parts<'r>>, CoreError> {
     let depth = equation.at.depth();
-    let left = force_at_with(cx, equation.left.clone(), 0, Unfolding::No)?;
-    let right = force_at_with(cx, equation.right.clone(), 0, Unfolding::No)?;
+    let left = force_at_with(cx, equation.left, 0, Unfolding::No)?;
+    let right = force_at_with(cx, equation.right, 0, Unfolding::No)?;
     let (Some((left_head, left_spine)), Some((right_head, right_spine))) =
         (global_call(&left), global_call(&right))
     else {
@@ -1038,11 +1073,11 @@ fn pinned_parts(cx: &mut Cx, equation: &Postponed) -> Result<Option<Parts>, Core
 
 /// The pairs of arguments of two instances of one `type` former, left to
 /// right, or `None` when the two values are not that.
-fn former_parts(cx: &mut Cx, left: &Value, right: &Value) -> Option<Parts> {
+fn former_parts<'r>(cx: &mut Cx<'r>, left: &Value<'r>, right: &Value<'r>) -> Option<Parts<'r>> {
     // `Eq(a, b)` is a call of the definition whose value is the `type`, so
     // the two are forced all the way to the former.
-    let left = force(cx, left.clone()).ok()?;
-    let right = force(cx, right.clone()).ok()?;
+    let left = force(cx, *left).ok()?;
+    let right = force(cx, *right).ok()?;
     match (left, right) {
         (Value::TypeCon(left, left_args), Value::TypeCon(right, right_args))
             if left == right && left_args.len() == right_args.len() =>
@@ -1060,7 +1095,7 @@ fn former_parts(cx: &mut Cx, left: &Value, right: &Value) -> Option<Parts> {
 }
 
 /// The global a stuck or glued call is a call of, with what waits on it.
-fn global_call(value: &Value) -> Option<(GlobalId, &Spine)> {
+fn global_call<'a, 'r>(value: &'a Value<'r>) -> Option<(GlobalId, &'a Spine<'r>)> {
     match value {
         Value::Unfold(UnfoldHead::Global(id), spine, _) => Some((*id, spine)),
         Value::Rigid(Head::Global(id), spine) => Some((*id, spine)),
@@ -1069,7 +1104,7 @@ fn global_call(value: &Value) -> Option<(GlobalId, &Spine)> {
 }
 
 /// The arguments of two spines, pairwise, or `None` when they do not pair up.
-fn spine_parts(left: &Spine, right: &Spine) -> Option<Parts> {
+fn spine_parts<'r>(left: &Spine<'r>, right: &Spine<'r>) -> Option<Parts<'r>> {
     if left.len() != right.len() {
         return None;
     }
@@ -1090,7 +1125,11 @@ fn spine_parts(left: &Spine, right: &Spine) -> Option<Parts> {
 ///
 /// The sub-values stand under the binders the comparison went through, so they
 /// are read at that depth.
-fn waits_on_an_argument(cx: &mut Cx, at: &UnifyAt, found: &Found) -> Result<bool, CoreError> {
+fn waits_on_an_argument<'r>(
+    cx: &mut Cx<'r>,
+    at: &UnifyAt,
+    found: &Found<'r>,
+) -> Result<bool, CoreError> {
     let under = u32::try_from(found.under.len()).unwrap_or(u32::MAX);
     let depth = Lvl(at.depth().0.saturating_add(under));
     Ok(waits_on_its_arguments(cx, depth, &found.left)?
@@ -1107,8 +1146,12 @@ fn waits_on_an_argument(cx: &mut Cx, at: &UnifyAt, found: &Found) -> Result<bool
 /// that meets a stuck `match` does (`lang.md` 2.3), and is tried again when the
 /// unknown is solved. Once every unknown of the call is solved the call is what
 /// it is, and a difference is a mismatch.
-fn waits_on_its_arguments(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<bool, CoreError> {
-    let forced = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
+fn waits_on_its_arguments<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    value: &Value<'r>,
+) -> Result<bool, CoreError> {
+    let forced = force_at_with(cx, *value, 0, Unfolding::No)?;
     let Value::Rigid(Head::Global(id), spine) = forced else {
         return Ok(false);
     };
@@ -1155,7 +1198,11 @@ fn waits_on_its_arguments(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<bool
 /// `crate::tokens::mentions_an_unknown`, `crate::equal_types::is_known`,
 /// `crate::ctx::Ctx::decide_holes_in`, `crate::call::waits_for_tokens`,
 /// `crate::call::pairs_before_requests`.
-pub fn mentioned_metas(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<Vec<MetaId>, CoreError> {
+pub fn mentioned_metas<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    value: &Value<'r>,
+) -> Result<Vec<MetaId>, CoreError> {
     lus_core::quote::unsolved_metas(cx, depth, value)
 }
 
@@ -1163,17 +1210,17 @@ pub fn mentioned_metas(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<Vec<Met
 
 /// The handler: higher-order pattern unification. It solves and never
 /// compares, so it never calls `convert`.
-struct Solver<'a> {
+struct Solver<'a, 'r> {
     /// True once this run solved a meta, which is what asks for a new pass over
     /// the waiting equations.
     solved: bool,
     /// Where each `Runtime` meta of the definition was made.
-    runtime: &'a BTreeMap<MetaId, SavedDefs>,
+    runtime: &'a BTreeMap<MetaId, SavedDefs<'r>>,
 }
 
-impl<'a> Solver<'a> {
+impl<'a, 'r> Solver<'a, 'r> {
     /// A handler that has solved nothing yet.
-    fn new(runtime: &'a BTreeMap<MetaId, SavedDefs>) -> Solver<'a> {
+    fn new(runtime: &'a BTreeMap<MetaId, SavedDefs<'r>>) -> Solver<'a, 'r> {
         Solver {
             solved: false,
             runtime,
@@ -1187,7 +1234,7 @@ impl<'a> Solver<'a> {
     /// definitions that were in force where it was made (`lang.md` 2.3), so
     /// leaving a branch is fine and entering one is not. One nobody announced
     /// may only when no definition is in force at all.
-    fn may_solve(&self, cx: &Cx, meta: MetaId) -> bool {
+    fn may_solve(&self, cx: &Cx<'r>, meta: MetaId) -> bool {
         if cx.metas().mode(meta) != Some(MetaMode::Runtime) {
             return true;
         }
@@ -1218,11 +1265,11 @@ impl<'a> Solver<'a> {
     /// wrote where the value could not stand as it is.
     fn solve(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         at: ConvAt,
         meta: MetaId,
         pattern: &Pattern,
-        value: &Value,
+        value: &Value<'r>,
     ) -> Result<bool, CoreError> {
         if !self.may_solve(cx, meta) {
             return Ok(false);
@@ -1257,7 +1304,7 @@ impl<'a> Solver<'a> {
         // variable a `match` defined is its definition there, a call the
         // checks unfolded is unfolded, and a binding a meta that stands for
         // a term of the source names is what the binding was given.
-        let env = cx.metas().scope(meta).ok_or(CoreError::BadId)?.env.clone();
+        let env = cx.metas().scope(meta).ok_or(CoreError::BadId)?.env;
         debug_assert_eq!(env.level(), depth);
         let solution = lus_core::eval::eval(cx, &env, term)?;
         cx.metas_mut().solve(meta, solution, term)?;
@@ -1266,14 +1313,14 @@ impl<'a> Solver<'a> {
     }
 }
 
-impl FlexHandler for Solver<'_> {
+impl<'r> FlexHandler<'r> for Solver<'_, 'r> {
     fn flex(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         at: ConvAt,
-        flexible: (MetaId, &Spine),
-        other: &Value,
-    ) -> Result<Option<Conv>, CoreError> {
+        flexible: (MetaId, &Spine<'r>),
+        other: &Value<'r>,
+    ) -> Result<Option<Conv<'r>>, CoreError> {
         // The speculative attempt may be thrown away, so nothing is solved and
         // nothing is recorded there.
         if at.mode == ConvMode::Rigid {
@@ -1283,7 +1330,7 @@ impl FlexHandler for Solver<'_> {
         let Some(pattern) = pattern_of(cx, meta, spine)? else {
             return Ok(None);
         };
-        let mut order = vec![(meta, pattern, other.clone())];
+        let mut order = vec![(meta, pattern, *other)];
         // Two metas that are both patterns: the one made later is solved with
         // the one made earlier, and the other way when the scope check
         // refuses.
@@ -1291,7 +1338,7 @@ impl FlexHandler for Solver<'_> {
             && *other_meta != meta
             && let Some(other_pattern) = pattern_of(cx, *other_meta, other_spine)?
         {
-            let theirs = (*other_meta, other_pattern, Value::Flex(meta, spine.clone()));
+            let theirs = (*other_meta, other_pattern, Value::Flex(meta, *spine));
             if other_meta.index() > meta.index() {
                 order.insert(0, theirs);
             } else {
@@ -1319,18 +1366,18 @@ impl FlexHandler for Solver<'_> {
 /// # Called by
 ///
 /// `crate::ctx::Ctx::solution_here`.
-pub(crate) fn written_in_scope(
-    cx: &mut Cx,
+pub(crate) fn written_in_scope<'r>(
+    cx: &mut Cx<'r>,
     meta: MetaId,
     depth: Lvl,
-    value: &Value,
-) -> Result<Option<(Value, TermId)>, CoreError> {
+    value: &Value<'r>,
+) -> Result<Option<(Value<'r>, TermId)>, CoreError> {
     let term = match rename(cx, meta, depth, &Scope::Own, &[], value) {
         Ok(term) => term,
         Err(RenameError::Blocked(_)) => return Ok(None),
         Err(RenameError::Core(error)) => return Err(error),
     };
-    let env = cx.metas().scope(meta).ok_or(CoreError::BadId)?.env.clone();
+    let env = cx.metas().scope(meta).ok_or(CoreError::BadId)?.env;
     let solution = lus_core::eval::eval(cx, &env, term)?;
     Ok(Some((solution, term)))
 }
@@ -1368,7 +1415,11 @@ pub enum Scope {
 /// when they are distinct variables, none of the scope: its one solution
 /// is a function of them (`lang.md` 2.3). A call with no argument and its
 /// head are two values, so `?m()` is never solved as `?m`.
-fn pattern_of(cx: &Cx, meta: MetaId, spine: &Spine) -> Result<Option<Pattern>, CoreError> {
+fn pattern_of<'r>(
+    cx: &Cx<'r>,
+    meta: MetaId,
+    spine: &Spine<'r>,
+) -> Result<Option<Pattern>, CoreError> {
     let none: &[Value] = &[];
     let (given, called, then): (Option<&[Value]>, bool, &[Value]) = match spine.as_slice() {
         [] => (None, false, none),
@@ -1435,8 +1486,8 @@ fn pattern_of(cx: &Cx, meta: MetaId, spine: &Spine) -> Result<Option<Pattern>, C
 /// The binders of the function a meta stands for, written in its scope:
 /// the telescope of the lambda its solution is. `None` when the type of the
 /// meta is not known to be a function of `count` binders.
-fn inner_telescope(
-    cx: &mut Cx,
+fn inner_telescope<'r>(
+    cx: &mut Cx<'r>,
     meta: MetaId,
     count: usize,
 ) -> Result<Option<TelescopeId>, CoreError> {
@@ -1462,7 +1513,7 @@ fn inner_telescope(
 /// variable here *even when a `match` defined it*: a meta made outside a
 /// branch is still solved inside it, as a function of `n`, where `n` is
 /// `succ(k)`. Only something else is forced.
-fn spine_variable(cx: &Cx, value: &Value) -> Result<Option<Lvl>, CoreError> {
+fn spine_variable<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Lvl>, CoreError> {
     if let Value::Rigid(Head::Var(level), spine) = value
         && spine.is_empty()
     {
@@ -1472,7 +1523,7 @@ fn spine_variable(cx: &Cx, value: &Value) -> Result<Option<Lvl>, CoreError> {
     if let Some(level) = cx.named(value) {
         return Ok(Some(level));
     }
-    match force(cx, value.clone())? {
+    match force(cx, *value)? {
         Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Ok(Some(level)),
         _ => Ok(None),
     }
@@ -1485,6 +1536,7 @@ mod tests {
     use lus_core::ids::Mark;
     use lus_core::integer::IntegerType;
     use lus_core::meta::MetaMode;
+    use lus_core::region::{Region, Thin};
     use lus_core::testing::Prelude;
     use lus_core::value::{Args, Env};
 
@@ -1492,11 +1544,12 @@ mod tests {
     /// function of no parameter that gives 5, and not with 5.
     #[test]
     fn a_meta_called_with_no_argument_is_solved_with_a_function() {
+        let region = Region::new();
         let p = Prelude::new(true);
         let mut b = p.b;
         let u64_ty = b.sort();
         let fun_ty = b.pi(&[], u64_ty);
-        let mut cx = b.take_cx();
+        let mut cx = b.take_cx(&region);
         let ty = eval(&cx, &Env::empty(), fun_ty).unwrap_or(Value::Integer(IntegerType::U64, 0));
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let nowhere = BTreeMap::new();
@@ -1506,7 +1559,7 @@ mod tests {
             mode: ConvMode::Full,
             origin: Origin::CHECKER,
         };
-        let spine = Spine::one(Elim::App(Args::from(Vec::new())));
+        let spine = Spine::one(Elim::App(Thin::empty()));
         let answer = solver.flex(
             &mut cx,
             at,
@@ -1519,7 +1572,7 @@ mod tests {
             panic!("the solution is a function: {solution:?}");
         };
         assert_eq!(cx.store().telescope_len(closure.telescope), 0);
-        let called = lus_core::eval::apply(&cx, Value::Lam(closure), Args::from(Vec::new()));
+        let called = lus_core::eval::apply(&cx, Value::Lam(closure), Thin::empty());
         assert!(
             matches!(called, Ok(Value::Integer(IntegerType::U64, 5))),
             "{called:?}"
@@ -1530,9 +1583,10 @@ mod tests {
     /// type says nothing of the binders its solution would have.
     #[test]
     fn a_meta_whose_type_is_no_function_waits_when_called() {
+        let region = Region::new();
         let mut p = Prelude::new(true);
-        let mut cx = p.b.take_cx();
-        let ty = Value::TypeCon(p.nat, Args::from(Vec::new()));
+        let mut cx = p.b.take_cx(&region);
+        let ty = Value::TypeCon(p.nat, Thin::empty());
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let nowhere = BTreeMap::new();
         let mut solver = Solver::new(&nowhere);
@@ -1541,7 +1595,7 @@ mod tests {
             mode: ConvMode::Full,
             origin: Origin::CHECKER,
         };
-        let spine = Spine::one(Elim::App(Args::from([Value::var(Lvl(0))])));
+        let spine = Spine::one(Elim::App(region.run([Value::var(Lvl(0))])));
         let answer = solver.flex(&mut cx, at, (meta, &spine), &Value::var(Lvl(0)));
         assert!(matches!(answer, Ok(None)), "{answer:?}");
         assert!(!cx.metas().is_solved(meta));
@@ -1552,27 +1606,28 @@ mod tests {
     /// that is made with distinct variables of no scope.
     #[test]
     fn a_spine_is_a_pattern_only_when_it_is_distinct_variables() {
+        let region = Region::new();
         let mut p = Prelude::new(true);
         let nat_ty = p.nat_ty;
-        let mut cx = p.b.take_cx();
+        let mut cx = p.b.take_cx(&region);
         let nat = eval(&cx, &Env::empty(), nat_ty).unwrap_or(Value::Integer(IntegerType::U64, 0));
         let first = cx
             .metas_mut()
-            .push_scope(None, Name(0), nat.clone(), Mark::Many, None);
+            .push_scope(None, Name(0), nat, Mark::Many, None);
         let second = cx
             .metas_mut()
-            .push_scope(Some(first), Name(0), nat.clone(), Mark::Many, None);
+            .push_scope(Some(first), Name(0), nat, Mark::Many, None);
         let scope = lus_core::meta::MetaScope {
             node: Some(second),
             depth: Lvl(2),
-            env: Env::empty().extend([Value::var(Lvl(0)), Value::var(Lvl(1))]),
+            env: Env::empty().extend(&region, [Value::var(Lvl(0)), Value::var(Lvl(1))]),
             defined: false,
         };
         let meta = cx
             .metas_mut()
             .fresh_in(nat, MetaMode::Erased, Origin::CHECKER, scope);
         let args =
-            |levels: &[u32]| -> Args { levels.iter().map(|&l| Value::var(Lvl(l))).collect() };
+            |levels: &[u32]| -> Args<'_> { region.run(levels.iter().map(|&l| Value::var(Lvl(l)))) };
         let given = |pairs: &[(u32, u32)]| {
             Scope::Given(pairs.iter().map(|&(l, p)| (Lvl(l), Lvl(p))).collect())
         };
@@ -1581,46 +1636,46 @@ mod tests {
             called,
             more: more.iter().map(|&l| Lvl(l)).collect(),
         };
-        let of = |cx: &Cx, elims: Vec<Elim>| pattern_of(cx, meta, &Spine::from(elims));
+        let of = |elims: Vec<_>| pattern_of(&cx, meta, &Spine::of(&region, &elims));
         // Nothing applied: the meta reads its own scope.
-        assert_eq!(of(&cx, vec![]), Ok(Some(pattern(Scope::Own, false, &[]))));
+        assert_eq!(of(vec![]), Ok(Some(pattern(Scope::Own, false, &[]))));
         // The values of its scope, distinct variables.
         assert_eq!(
-            of(&cx, vec![Elim::Scope(args(&[1, 0]))]),
+            of(vec![Elim::Scope(args(&[1, 0]))]),
             Ok(Some(pattern(given(&[(1, 0), (0, 1)]), false, &[])))
         );
         // The same variable twice is no pattern.
-        assert_eq!(of(&cx, vec![Elim::Scope(args(&[0, 0]))]), Ok(None));
+        assert_eq!(of(vec![Elim::Scope(args(&[0, 0]))]), Ok(None));
         // A call with no argument is a call, and not the meta alone.
         assert_eq!(
-            of(&cx, vec![Elim::App(args(&[]))]),
+            of(vec![Elim::App(args(&[]))]),
             Ok(Some(pattern(Scope::Own, true, &[])))
         );
         // A call with a variable of no scope is the pattern of a function.
         assert_eq!(
-            of(&cx, vec![Elim::App(args(&[2]))]),
+            of(vec![Elim::App(args(&[2]))]),
             Ok(Some(pattern(Scope::Own, true, &[2])))
         );
         // A variable of its own scope given again is no pattern.
-        assert_eq!(of(&cx, vec![Elim::App(args(&[0]))]), Ok(None));
+        assert_eq!(of(vec![Elim::App(args(&[0]))]), Ok(None));
         // The same after values of its scope.
         assert_eq!(
-            of(&cx, vec![Elim::Scope(args(&[1, 0])), Elim::App(args(&[2]))]),
+            of(vec![Elim::Scope(args(&[1, 0])), Elim::App(args(&[2]))]),
             Ok(Some(pattern(given(&[(1, 0), (0, 1)]), true, &[2])))
         );
         assert_eq!(
-            of(&cx, vec![Elim::Scope(args(&[1, 0])), Elim::App(args(&[0]))]),
+            of(vec![Elim::Scope(args(&[1, 0])), Elim::App(args(&[0]))]),
             Ok(None)
         );
         // Two calls are no pattern.
         assert_eq!(
-            of(&cx, vec![Elim::App(args(&[])), Elim::App(args(&[]))]),
+            of(vec![Elim::App(args(&[])), Elim::App(args(&[]))]),
             Ok(None)
         );
         // A projection on a meta is no pattern.
-        assert_eq!(of(&cx, vec![Elim::Proj(0, Name(0))]), Ok(None));
+        assert_eq!(of(vec![Elim::Proj(0, Name(0))]), Ok(None));
         // An argument that is not a variable is no pattern.
-        let literal = Args::from([Value::Integer(IntegerType::U64, 1)]);
-        assert_eq!(of(&cx, vec![Elim::App(literal)]), Ok(None));
+        let literal = region.run([Value::Integer(IntegerType::U64, 1)]);
+        assert_eq!(of(vec![Elim::App(literal)]), Ok(None));
     }
 }

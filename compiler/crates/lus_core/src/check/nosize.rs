@@ -47,13 +47,13 @@ use crate::conv::{Conv, ConvAt, ConvMode, NoSolving, convert_at};
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with};
-use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TelescopeId, TypeConId};
+use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TelescopeId, TermId, TypeConId};
 use crate::index_unify::{Indices, Occurs, as_constructor, occurs, unify_indices_at};
 use crate::integer::closed_width_at;
 use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::nat::BigUint;
-use crate::quote::{QuoteMode, quote_at};
+use crate::quote::{QuoteMode, quote, quote_at};
 use crate::signature::GlobalKind;
 use crate::term::{Binder, Written};
 use crate::value::{Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
@@ -128,8 +128,11 @@ pub struct UnifyingCtors {
     /// The one declared after it.
     pub second: CtorId,
     /// The equation that was left open, when the answer was "may unify"
-    /// (`lang.md` 3.3). `None` when the two results unify outright.
-    pub equation: Option<(Value, Value)>,
+    /// (`lang.md` 3.3), its two sides as terms over the fields of both
+    /// constructors, quoted where the question was asked: an error outlives
+    /// the values of its definition. `None` when the two results unify
+    /// outright.
+    pub equation: Option<(TermId, TermId)>,
 }
 
 /// Two answers are the same when they name the same two constructors and
@@ -166,13 +169,13 @@ impl Eq for UnifyingCtors {}
 /// # Called by
 ///
 /// `lus_elab::passes::one_group`, [`no_size_at`].
-pub fn no_size(
-    cx: &mut Cx,
+pub fn no_size<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    ty: &Value,
+    ty: &Value<'r>,
     assume: &[TypeConId],
-    known: &[Value],
+    known: &[Value<'r>],
 ) -> Result<NoSize, CoreError> {
     no_size_at(cx, levels, depth, ty, assume, known, 0)
 }
@@ -188,35 +191,35 @@ pub fn no_size(
 /// # Called by
 ///
 /// [`no_size`].
-pub fn no_size_at(
-    cx: &mut Cx,
+pub fn no_size_at<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    ty: &Value,
+    ty: &Value<'r>,
     assume: &[TypeConId],
-    known: &[Value],
+    known: &[Value<'r>],
     rec: u32,
 ) -> Result<NoSize, CoreError> {
     // The variables in scope have no type this judgment sees, so one of
     // them has a class that is not known.
     let outer = Locals::Lookup(depth, &no_local);
     let mut walk = Walk::new(cx, levels, outer, Size { assume, known });
-    walk.judge(ty.clone(), rec)
+    walk.judge(*ty, rec)
 }
 
 /// The type of no variable.
-fn no_local(_: Lvl) -> Option<Value> {
+fn no_local<'r>(_: Lvl) -> Option<Value<'r>> {
     None
 }
 
 /// The rules of `NoSize`: the type formers of a cycle that count as having
 /// none, and the hypotheses in scope.
-struct Size<'k> {
+struct Size<'k, 'r> {
     assume: &'k [TypeConId],
-    known: &'k [Value],
+    known: &'k [Value<'r>],
 }
 
-impl Rules for Size<'_> {
+impl<'r> Rules<'r> for Size<'_, 'r> {
     type Answer = NoSize;
 
     // Only a parameter that is a type, or a family of types, can change the
@@ -234,13 +237,13 @@ impl Rules for Size<'_> {
         NoSize::Yes
     }
 
-    fn goes_on(_: &Walk<'_, Self>, answer: &NoSize) -> bool {
+    fn goes_on(_: &Walk<'_, 'r, Self>, answer: &NoSize) -> bool {
         answer.is_yes()
     }
 
     /// The last rule of `lang.md` 3.3: a hypothesis in scope settles the
     /// type it speaks of, and the rules are not read at all.
-    fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    fn fact(walk: &mut Walk<'_, 'r, Self>, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
         let depth = walk.level();
         for hypothesis in walk.rules.known {
             if covers(walk.cx, walk.levels, depth, hypothesis, ty, rec)? {
@@ -253,10 +256,10 @@ impl Rules for Size<'_> {
     /// A declared type has the size the backend's table gives it, and none
     /// when it is not in the table.
     fn declared(
-        walk: &mut Walk<'_, Self>,
+        walk: &mut Walk<'_, 'r, Self>,
         id: GlobalId,
-        args: &[Value],
-        whole: Value,
+        args: &[Value<'r>],
+        whole: Value<'r>,
         rec: u32,
     ) -> Result<NoSize, CoreError> {
         let builtins = *walk.cx.signature().builtins();
@@ -268,7 +271,7 @@ impl Rules for Size<'_> {
         if builtins.global(Known::BytesUnaligned) == Some(id)
             && let [of] = args
         {
-            return walk.judge(of.clone(), rec);
+            return walk.judge(*of, rec);
         }
         declared(walk.cx, id)
     }
@@ -276,18 +279,22 @@ impl Rules for Size<'_> {
     /// An array of no cell has no byte, whatever its cells would hold
     /// (`lang.md` 3.3).
     fn array(
-        walk: &mut Walk<'_, Self>,
-        length: &Value,
+        walk: &mut Walk<'_, 'r, Self>,
+        length: &Value<'r>,
         rec: u32,
     ) -> Result<Option<NoSize>, CoreError> {
-        let count = crate::eval::number_of(walk.cx, length.clone(), rec)?;
+        let count = crate::eval::number_of(walk.cx, *length, rec)?;
         Ok(count
             .is_some_and(|count| count == BigUint::ZERO)
             .then_some(NoSize::Yes))
     }
 
     /// A function type is a code address.
-    fn function(_: &mut Walk<'_, Self>, _: &Value, _: u32) -> Result<Option<NoSize>, CoreError> {
+    fn function(
+        _: &mut Walk<'_, 'r, Self>,
+        _: &Value<'r>,
+        _: u32,
+    ) -> Result<Option<NoSize>, CoreError> {
         Ok(Some(NoSize::No(SizeReason::FunctionType)))
     }
 
@@ -295,10 +302,10 @@ impl Rules for Size<'_> {
     /// (`lang.md` 2.10). Anything else is a type the rules cannot read: a
     /// variable, a stuck term, a metavariable. A hypothesis `NoSize(T)` is
     /// what answers those.
-    fn leaf(_: &mut Walk<'_, Self>, whole: Value, _: u32) -> Result<NoSize, CoreError> {
+    fn leaf(_: &mut Walk<'_, 'r, Self>, whole: Value<'r>, _: u32) -> Result<NoSize, CoreError> {
         Ok(match whole {
             Value::Rigid(Head::Form(form), spine)
-                if spine.is_empty() && matches!(&*form, FormValue::Frame(_)) =>
+                if spine.is_empty() && matches!(form, FormValue::Frame(_)) =>
             {
                 NoSize::Yes
             }
@@ -307,11 +314,15 @@ impl Rules for Size<'_> {
     }
 
     /// Only a field in the program occupies anything.
-    fn counts(walk: &Walk<'_, Self>, binder: &Binder, ty: &Value) -> Result<bool, CoreError> {
+    fn counts(
+        walk: &Walk<'_, 'r, Self>,
+        binder: &Binder,
+        ty: &Value<'r>,
+    ) -> Result<bool, CoreError> {
         is_runtime(walk, binder.written, ty)
     }
 
-    fn field(_: &Walk<'_, Self>, answer: NoSize, field: Field<'_>) -> NoSize {
+    fn field(_: &Walk<'_, 'r, Self>, answer: NoSize, field: Field<'_>) -> NoSize {
         match answer {
             NoSize::Yes => NoSize::Yes,
             NoSize::No(why) => {
@@ -321,9 +332,9 @@ impl Rules for Size<'_> {
     }
 
     fn former(
-        walk: &mut Walk<'_, Self>,
+        walk: &mut Walk<'_, 'r, Self>,
         id: TypeConId,
-        args: &[Value],
+        args: &[Value<'r>],
         _: u32,
     ) -> Result<Option<NoSize>, CoreError> {
         let decl = walk.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
@@ -349,9 +360,9 @@ impl Rules for Size<'_> {
     /// but one is never built: it is laid out as that one, with no tag
     /// (`lang.md` 3.3, section 5).
     fn formed(
-        walk: &mut Walk<'_, Self>,
+        walk: &mut Walk<'_, 'r, Self>,
         id: TypeConId,
-        given: &[Value],
+        given: &[Value<'r>],
         rec: u32,
     ) -> Result<NoSize, CoreError> {
         let ctors = walk.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
@@ -388,12 +399,12 @@ impl Rules for Size<'_> {
 /// # Cost
 ///
 /// One [`matched`], which see.
-pub fn covers(
-    cx: &mut Cx,
+pub fn covers<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    hypothesis: &Value,
-    ty: &Value,
+    hypothesis: &Value<'r>,
+    ty: &Value<'r>,
     rec: u32,
 ) -> Result<bool, CoreError> {
     let former = cx.signature().builtins().global(Known::PreludeNoSize);
@@ -420,12 +431,12 @@ pub fn covers(
 /// # Called by
 ///
 /// `crate::walk::Walk::said`.
-pub fn covers_with(
-    cx: &mut Cx,
+pub fn covers_with<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
     former: Option<GlobalId>,
-    (hypothesis, ty): (&Value, &Value),
+    (hypothesis, ty): (&Value<'r>, &Value<'r>),
     rec: u32,
 ) -> Result<bool, CoreError> {
     Ok(matched(
@@ -452,24 +463,24 @@ pub fn covers_with(
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::no_size_hole`.
-pub fn covered_by(
-    cx: &mut Cx,
+pub fn covered_by<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    (hypothesis, proof): (&Value, &Value),
-    ty: &Value,
-) -> Result<Option<Value>, CoreError> {
+    (hypothesis, proof): (&Value<'r>, &Value<'r>),
+    ty: &Value<'r>,
+) -> Result<Option<Value<'r>>, CoreError> {
     let former = cx.signature().builtins().global(Known::PreludeNoSize);
     let Some((arities, solutions)) =
         matched(cx, levels, depth, Subject::Of(former), (hypothesis, ty), 0)?
     else {
         return Ok(None);
     };
-    let mut proof = proof.clone();
+    let mut proof = *proof;
     let mut rest = solutions.as_slice();
     for arity in arities {
         let (now, later) = rest.split_at(rest.len().min(arity as usize));
-        let args = crate::value::Args::from(now.to_vec());
+        let args = cx.region().run(now.to_vec());
         proof = crate::eval::apply(cx, proof, args)?;
         rest = later;
     }
@@ -478,7 +489,7 @@ pub fn covered_by(
 
 /// The lengths of the parameter lists of a hypothesis, and the arguments
 /// that make it cover a type.
-type Matched = (Vec<u32>, Vec<Value>);
+type Matched<'r> = (Vec<u32>, Vec<Value<'r>>);
 
 /// The arguments at which a hypothesis of the judgment `former` covers `ty`,
 /// with the lengths of its parameter lists, as [`covers`] finds them.
@@ -494,14 +505,14 @@ type Matched = (Vec<u32>, Vec<Value>);
 /// one [`instance`]. It ends with one conversion, [`equal`], of the type
 /// with what the solutions build. The level graph is rewound after the
 /// match, so what the match recorded is lost on purpose.
-fn matched(
-    cx: &mut Cx,
+fn matched<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
     former: Subject,
-    (hypothesis, ty): (&Value, &Value),
+    (hypothesis, ty): (&Value<'r>, &Value<'r>),
     rec: u32,
-) -> Result<Option<Matched>, CoreError> {
+) -> Result<Option<Matched<'r>>, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
@@ -565,7 +576,7 @@ fn matched(
 /// `crate::check::erased::declared_size`,
 /// `lus_elab::holes::Decide::no_size_hole`,
 /// `lus_elab::holes::Decide::no_size_facts`.
-pub fn is_hypothesis(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+pub fn is_hypothesis<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
     is_fact_of(
         cx,
         cx.signature().builtins().global(Known::PreludeNoSize),
@@ -590,10 +601,10 @@ pub fn is_hypothesis(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
 /// `lus_elab::holes::Decide::objective_hole`,
 /// `lus_elab::holes::Decide::no_mask_hole`,
 /// `lus_elab::holes::Decide::splits_hole`.
-pub fn is_fact_of(
-    cx: &Cx,
+pub fn is_fact_of<'r>(
+    cx: &Cx<'r>,
     former: Option<GlobalId>,
-    ty: &Value,
+    ty: &Value<'r>,
     rec: u32,
 ) -> Result<bool, CoreError> {
     // A closed type is read inside a branch too: its binders are opened
@@ -604,10 +615,10 @@ pub fn is_fact_of(
 /// A hypothesis with its parameters opened: the level of the first unknown,
 /// how many each parameter list has, and the `S` of the `NoSize(S)` it ends
 /// in.
-struct OpenHypothesis {
+struct OpenHypothesis<'r> {
     base: Lvl,
     arities: Vec<u32>,
-    subject: Value,
+    subject: Value<'r>,
 }
 
 /// Opens every parameter list of a hypothesis under fresh variables, down to
@@ -617,14 +628,14 @@ struct OpenHypothesis {
 /// question stands in and above the environment the hypothesis was written
 /// in, whichever reaches further, so that no unknown can be taken for a
 /// variable of the program.
-fn open_hypothesis(
-    cx: &Cx,
+fn open_hypothesis<'r>(
+    cx: &Cx<'r>,
     depth: Lvl,
     former: Subject,
-    hypothesis: &Value,
+    hypothesis: &Value<'r>,
     rec: u32,
-) -> Result<Option<OpenHypothesis>, CoreError> {
-    let mut value = hypothesis.clone();
+) -> Result<Option<OpenHypothesis<'r>>, CoreError> {
+    let mut value = *hypothesis;
     let mut base: Option<Lvl> = None;
     let mut next = depth;
     let mut arities = Vec::new();
@@ -675,14 +686,14 @@ fn open_hypothesis(
 
 /// The hypothesis at the arguments the matcher found: each parameter list
 /// closed with its share of them, down to the fact it ends in.
-fn instance(
-    cx: &Cx,
-    hypothesis: &Value,
+fn instance<'r>(
+    cx: &Cx<'r>,
+    hypothesis: &Value<'r>,
     arities: &[u32],
-    solutions: &[Value],
+    solutions: &[Value<'r>],
     rec: u32,
-) -> Result<Option<Value>, CoreError> {
-    let mut value = hypothesis.clone();
+) -> Result<Option<Value<'r>>, CoreError> {
+    let mut value = *hypothesis;
     let mut rest = solutions;
     for &arity in arities {
         let Value::Pi(closure, _) = force_at(cx, value, rec)? else {
@@ -714,12 +725,12 @@ enum Subject {
 
 /// The subject of a fact as `subject` reads it, or `None` when the fact is
 /// of another form.
-fn subject_of(
-    cx: &Cx,
+fn subject_of<'r>(
+    cx: &Cx<'r>,
     subject: Subject,
-    value: &Value,
+    value: &Value<'r>,
     rec: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     match subject {
         Subject::Of(former) => argument_of(cx, former, value, rec),
         Subject::DepthAtMost => Ok(depth_at_most(cx, value, rec)?.map(|(of, _)| of)),
@@ -727,7 +738,11 @@ fn subject_of(
 }
 
 /// `P` and `e` when `value` is `Le(depth(P), e)` or `Lt(depth(P), .Succ(e))`.
-fn depth_at_most(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Value, Value)>, CoreError> {
+fn depth_at_most<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
+    rec: u32,
+) -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
     let builtins = cx.signature().builtins();
     let (Some(le), Some(depth)) = (
         builtins.type_con(Known::PreludeLe),
@@ -735,7 +750,7 @@ fn depth_at_most(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Value, Valu
     ) else {
         return Ok(None);
     };
-    let Value::TypeCon(id, args) = force_at(cx, value.clone(), rec)? else {
+    let Value::TypeCon(id, args) = force_at(cx, *value, rec)? else {
         return Ok(None);
     };
     let [left, bound] = args.as_ref() else {
@@ -744,8 +759,8 @@ fn depth_at_most(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Value, Valu
     if id != le {
         return Ok(None);
     }
-    let of_depth = |cx: &Cx, value: &Value| -> Result<Option<Value>, CoreError> {
-        Ok(match force_at(cx, value.clone(), rec)? {
+    let of_depth = |cx: &Cx<'r>, value: &Value<'r>| -> Result<Option<Value<'r>>, CoreError> {
+        Ok(match force_at(cx, *value, rec)? {
             Value::Rigid(Head::Global(id), spine) if id == depth => match spine.as_slice() {
                 [Elim::App(of)] if of.len() == 1 => of.first().cloned(),
                 _ => None,
@@ -754,7 +769,7 @@ fn depth_at_most(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Value, Valu
         })
     };
     if let Some(of) = of_depth(cx, left)? {
-        return Ok(Some((of, bound.clone())));
+        return Ok(Some((of, *bound)));
     }
     // `Lt(depth(P), .Succ(e))` is `Le(.Succ(depth(P)), .Succ(e))`: the goal
     // form of a depth (`lang.md` 3.6), which says `P` reaches no more than `e`.
@@ -765,8 +780,8 @@ fn depth_at_most(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Value, Valu
 }
 
 /// `n` when `value` is `.Succ(n)`, a constructor or a number above zero.
-fn succ_of(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
-    let forced = force_at(cx, value.clone(), rec)?;
+fn succ_of<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<Value<'r>>, CoreError> {
+    let forced = force_at(cx, *value, rec)?;
     let Some(found) = as_constructor(cx, &forced) else {
         return Ok(None);
     };
@@ -794,13 +809,13 @@ fn succ_of(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Value>, CoreError>
 /// # Called by
 ///
 /// `crate::depth::bounded`, for the depth walk.
-pub fn depth_bound_by(
-    cx: &mut Cx,
+pub fn depth_bound_by<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    (hypothesis, ty): (&Value, &Value),
+    (hypothesis, ty): (&Value<'r>, &Value<'r>),
     rec: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     let Some((arities, solutions)) = matched(
         cx,
         levels,
@@ -828,7 +843,7 @@ pub fn depth_bound_by(
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::depth_hole`.
-pub fn is_depth_fact(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+pub fn is_depth_fact<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
     Ok(open_hypothesis(cx, cx.past_defs(), Subject::DepthAtMost, ty, rec)?.is_some())
 }
 
@@ -845,19 +860,19 @@ pub fn is_depth_fact(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::no_size_hole`.
-pub fn by_computation(cx: &Cx, ty: &Value) -> Result<Option<Value>, CoreError> {
+pub fn by_computation<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
     let Some(no_size) = cx.signature().builtins().global(Known::PreludeNoSize) else {
         return Ok(None);
     };
     let head = crate::eval::global_value(cx, no_size)?;
-    let goal = crate::eval::apply(cx, head, crate::value::Args::from([ty.clone()]))?;
-    let Value::TypeCon(_, args) = force_at(cx, goal.clone(), 0)? else {
+    let goal = crate::eval::apply(cx, head, cx.region().run([*ty]))?;
+    let Value::TypeCon(_, args) = force_at(cx, goal, 0)? else {
         return Ok(None);
     };
     let [_, size, _] = args.as_ref() else {
         return Ok(None);
     };
-    let zero = matches!(force_at(cx, size.clone(), 0)?, Value::Nat(n) if n == 0u8.into());
+    let zero = matches!(force_at(cx, *size, 0)?, Value::Nat(n) if *n == BigUint::from(0u8));
     if !zero {
         return Ok(None);
     }
@@ -865,12 +880,12 @@ pub fn by_computation(cx: &Cx, ty: &Value) -> Result<Option<Value>, CoreError> {
 }
 
 /// Whether two values are the same by conversion, with nothing solved.
-fn equal(
-    cx: &mut Cx,
+fn equal<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    one: &Value,
-    other: &Value,
+    one: &Value<'r>,
+    other: &Value<'r>,
     rec: u32,
 ) -> Result<bool, CoreError> {
     let at = ConvAt {
@@ -885,13 +900,13 @@ fn equal(
 /// First-order matching of the subject of a hypothesis against a type. The
 /// unknowns are the levels from `base` up to `top`, one for each parameter
 /// of the hypothesis.
-struct Matcher {
+struct Matcher<'r> {
     base: Lvl,
     top: Lvl,
-    solutions: Vec<Option<Value>>,
+    solutions: Vec<Option<Value<'r>>>,
 }
 
-impl Matcher {
+impl<'r> Matcher<'r> {
     /// The place of an unknown among the solutions, when the level is one.
     fn unknown(&self, level: Lvl) -> Option<usize> {
         if level.0 >= self.base.0 && level.0 < self.top.0 {
@@ -902,7 +917,12 @@ impl Matcher {
     }
 
     /// Whether any unknown stands in a value.
-    fn mentions_an_unknown(&self, cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
+    fn mentions_an_unknown(
+        &self,
+        cx: &Cx<'r>,
+        value: &Value<'r>,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
         for level in self.base.0..self.top.0 {
             if occurs(cx, Lvl(level), self.top, value, false, rec)? != Occurs::Absent {
                 return Ok(true);
@@ -915,10 +935,10 @@ impl Matcher {
     /// forced without unfolding: what is matched is what was written.
     fn pattern(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
-        pattern: &Value,
-        target: &Value,
+        pattern: &Value<'r>,
+        target: &Value<'r>,
         rec: u32,
     ) -> Result<bool, CoreError> {
         if rec >= MAX_DEPTH {
@@ -930,8 +950,8 @@ impl Matcher {
         if !self.mentions_an_unknown(cx, pattern, rec)? {
             return equal(cx, levels, self.top, pattern, target, rec);
         }
-        let pattern = force_at_with(cx, pattern.clone(), rec, Unfolding::No)?;
-        let forced = force_at_with(cx, target.clone(), rec, Unfolding::No)?;
+        let pattern = force_at_with(cx, *pattern, rec, Unfolding::No)?;
+        let forced = force_at_with(cx, *target, rec, Unfolding::No)?;
         match (&pattern, &forced) {
             (Value::Rigid(Head::Var(level), spine), _) => match self.unknown(*level) {
                 // An unknown applied to arguments asks for a function, which
@@ -968,8 +988,8 @@ impl Matcher {
             }
             // An array type, at its element and its length.
             (Value::Array(one), Value::Array(other)) => {
-                let first = [one.0.clone(), one.1.clone()];
-                let second = [other.0.clone(), other.1.clone()];
+                let first = [one.0, one.1];
+                let second = [other.0, other.1];
                 self.all(cx, levels, &first, &second, rec)
             }
             // A closed number counts as `zero` or `succ` of the one before it
@@ -995,20 +1015,20 @@ impl Matcher {
     /// what it was bound to every time after.
     fn bind(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
         place: usize,
-        target: &Value,
+        target: &Value<'r>,
         rec: u32,
     ) -> Result<bool, CoreError> {
         let top = self.top;
         match self.solutions.get_mut(place) {
             Some(Some(before)) => {
-                let before = before.clone();
+                let before = *before;
                 equal(cx, levels, top, &before, target, rec)
             }
             Some(slot) => {
-                *slot = Some(target.clone());
+                *slot = Some(*target);
                 Ok(true)
             }
             None => Ok(false),
@@ -1018,10 +1038,10 @@ impl Matcher {
     /// Two lists of values, place by place.
     fn all(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
-        patterns: &[Value],
-        targets: &[Value],
+        patterns: &[Value<'r>],
+        targets: &[Value<'r>],
         rec: u32,
     ) -> Result<bool, CoreError> {
         if patterns.len() != targets.len() {
@@ -1040,10 +1060,10 @@ impl Matcher {
     /// shape.
     fn spines(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
-        first: &Spine,
-        second: &Spine,
+        first: &Spine<'r>,
+        second: &Spine<'r>,
         rec: u32,
     ) -> Result<bool, CoreError> {
         if first.len() != second.len() {
@@ -1066,7 +1086,7 @@ impl Matcher {
     /// level at or above the base. A solution comes from the type, which
     /// stands below the base; one that reached that high would name an
     /// unknown, or a variable the type does not have.
-    fn solved(&self, cx: &mut Cx, rec: u32) -> Result<Option<Vec<Value>>, CoreError> {
+    fn solved(&self, cx: &mut Cx<'r>, rec: u32) -> Result<Option<Vec<Value<'r>>>, CoreError> {
         let mut out = Vec::with_capacity(self.solutions.len());
         for solution in &self.solutions {
             let Some(solution) = solution else {
@@ -1075,7 +1095,7 @@ impl Matcher {
             // Writing the value out under the binders below the base is what
             // says that it needs none above: a level there has no index.
             match quote_at(cx, self.base, solution, QuoteMode::Folded, rec) {
-                Ok(_) => out.push(solution.clone()),
+                Ok(_) => out.push(*solution),
                 Err(CoreError::BadId) => return Ok(None),
                 Err(error) => return Err(error),
             }
@@ -1089,7 +1109,7 @@ impl Matcher {
 /// in it: it has no size of its own, and its bytes are held behind a `Ref`.
 /// A definition that is stuck never unfolds, so nothing of it can be
 /// read.
-fn declared(cx: &Cx, id: GlobalId) -> Result<NoSize, CoreError> {
+fn declared<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<NoSize, CoreError> {
     let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
     Ok(match decl.kind {
         GlobalKind::Extern if in_table(cx, id) => NoSize::No(SizeReason::Extern(id)),
@@ -1103,7 +1123,7 @@ fn declared(cx: &Cx, id: GlobalId) -> Result<NoSize, CoreError> {
 /// width the backend's table gives it a layout. A width that is not closed
 /// names no row of the table: the type is not known, and counts as having a
 /// size.
-fn integer(cx: &Cx, ty: &Value, id: GlobalId, rec: u32) -> Result<NoSize, CoreError> {
+fn integer<'r>(cx: &Cx<'r>, ty: &Value<'r>, id: GlobalId, rec: u32) -> Result<NoSize, CoreError> {
     Ok(match closed_width_at(cx, ty, rec)? {
         Some(_) => NoSize::No(SizeReason::Extern(id)),
         None => NoSize::No(SizeReason::Unknown),
@@ -1117,7 +1137,7 @@ fn integer(cx: &Cx, ty: &Value, id: GlobalId, rec: u32) -> Result<NoSize, CoreEr
 /// # Cost
 ///
 /// Constant: one call of [`crate::layout::declared`].
-pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
+pub fn in_table<'r>(cx: &Cx<'r>, id: GlobalId) -> bool {
     use crate::layout::Declared;
     matches!(
         crate::layout::declared(cx, id),
@@ -1136,7 +1156,11 @@ pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
 ///
 /// `lus_kernel::size::is_erased` checks this again: a field held at 0 or
 /// tracked is not in the program that runs (`lang.md` 1.3).
-fn is_runtime(walk: &Walk<'_, Size<'_>>, written: Written, ty: &Value) -> Result<bool, CoreError> {
+fn is_runtime<'r>(
+    walk: &Walk<'_, 'r, Size<'_, 'r>>,
+    written: Written,
+    ty: &Value<'r>,
+) -> Result<bool, CoreError> {
     match written {
         Written::Ghost | Written::Tracked => Ok(false),
         // `1` stands only on a type of class `*` (`lang.md` 1.2).
@@ -1148,16 +1172,16 @@ fn is_runtime(walk: &Walk<'_, Size<'_>>, written: Written, ty: &Value) -> Result
 /// Whether the result types of two constructors unify or may unify, asked as
 /// in `lang.md` 2.6 with the fields of both constructors as variables. `None`
 /// means they cannot, which is what rule 3 wants.
-fn results_unify(
-    cx: &mut Cx,
+fn results_unify<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    given: &[Value],
+    given: &[Value<'r>],
     pair: (CtorId, CtorId),
     rec: u32,
 ) -> Result<Option<SizeReason>, CoreError> {
     let (first, second) = pair;
-    let under_params = Env::empty().extend(given.iter().cloned());
+    let under_params = Env::empty().extend(cx.region(), given.iter().cloned());
     let left = cx.signature().ctor(first).ok_or(CoreError::BadId)?;
     let (left_fields, left_results) = (left.fields, left.result_indices);
     let right = cx.signature().ctor(second).ok_or(CoreError::BadId)?;
@@ -1197,7 +1221,10 @@ fn results_unify(
         Indices::Yes(_) => None,
         // An equation left open counts as "may unify", and the reason shows it
         // (`lang.md` 3.3).
-        Indices::Open { left, right } => Some((left, right)),
+        Indices::Open { left, right } => Some((
+            quote(cx, above, &left, QuoteMode::Folded)?,
+            quote(cx, above, &right, QuoteMode::Folded)?,
+        )),
     };
     Ok(Some(SizeReason::TwoCtors(Box::new(UnifyingCtors {
         first,
@@ -1211,24 +1238,27 @@ fn results_unify(
 ///
 /// A constructor's fields are a telescope with no body, so `open_telescope`,
 /// which wants a closure, does not fit.
-fn open_binders(
-    cx: &Cx,
+fn open_binders<'r>(
+    cx: &Cx<'r>,
     telescope: TelescopeId,
-    env: &Env,
+    env: &Env<'r>,
     base: Lvl,
     rec: u32,
-) -> Result<(Vec<(Binder, Value)>, Env), CoreError> {
+) -> Result<(Vec<(Binder, Value<'r>)>, Env<'r>), CoreError> {
     let binders = cx
         .store()
         .telescope(telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    let mut env = env.clone();
+    let mut env = *env;
     let mut open = Vec::with_capacity(binders.len());
     for (place, binder) in binders.into_iter().enumerate() {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
         open.push((binder, ty));
-        env = env.push(Value::var(Lvl(base.0.saturating_add(count(place)))));
+        env = env.push(
+            cx.region(),
+            Value::var(Lvl(base.0.saturating_add(count(place)))),
+        );
     }
     Ok((open, env))
 }
@@ -1304,27 +1334,27 @@ pub enum NoPart {
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::splits_hole`.
-pub fn splits(
-    cx: &mut Cx,
+pub fn splits<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: Locals<'_>,
-    ty: &Value,
-    known: &[Value],
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
+    known: &[Value<'r>],
 ) -> Result<Splits, CoreError> {
     let rules = Parts {
         known: known.to_vec(),
     };
     let mut walk = Walk::new(cx, levels, locals, rules);
-    walk.judge(ty.clone(), 0)
+    walk.judge(*ty, 0)
 }
 
 /// The rules of `Splits`: the type of each fact `Splits(X)` in scope, or of
 /// a family of them.
-struct Parts {
-    known: Vec<Value>,
+struct Parts<'r> {
+    known: Vec<Value<'r>>,
 }
 
-impl Rules for Parts {
+impl<'r> Rules<'r> for Parts<'r> {
     type Answer = Splits;
 
     const SELF_AT: SelfAt = SelfAt::All;
@@ -1333,29 +1363,29 @@ impl Rules for Parts {
         Splits::Yes
     }
 
-    fn goes_on(_: &Walk<'_, Self>, answer: &Splits) -> bool {
+    fn goes_on(_: &Walk<'_, 'r, Self>, answer: &Splits) -> bool {
         answer.is_yes()
     }
 
     /// A hypothesis in scope settles the type it speaks of.
-    fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    fn fact(walk: &mut Walk<'_, 'r, Self>, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
         let former = walk.cx.signature().builtins().global(Known::PreludeSplits);
         let known = walk.rules.known.clone();
         walk.said(former, &known, ty, rec)
     }
 
     fn declared(
-        walk: &mut Walk<'_, Self>,
+        walk: &mut Walk<'_, 'r, Self>,
         id: GlobalId,
-        args: &[Value],
-        whole: Value,
+        args: &[Value<'r>],
+        whole: Value<'r>,
         rec: u32,
     ) -> Result<Splits, CoreError> {
         let builtins = *walk.cx.signature().builtins();
         // An access holds what the content of its cell holds.
         if builtins.global(Known::MemoryAccess) == Some(id) {
             return match args.first() {
-                Some(held) => walk.judge(held.clone(), rec),
+                Some(held) => walk.judge(*held, rec),
                 None => Ok(Splits::No(NoPart::Unknown)),
             };
         }
@@ -1380,14 +1410,22 @@ impl Rules for Parts {
     }
 
     /// A function is code or nothing: it holds no token.
-    fn function(_: &mut Walk<'_, Self>, _: &Value, _: u32) -> Result<Option<Splits>, CoreError> {
+    fn function(
+        _: &mut Walk<'_, 'r, Self>,
+        _: &Value<'r>,
+        _: u32,
+    ) -> Result<Option<Splits>, CoreError> {
         Ok(Some(Splits::Yes))
     }
 
     /// A type variable of `* Type` or of `0 Type` stands for types that hold
     /// no token. The token of an allocator has a part, as an `Alloc` has
     /// (`lang.md` 3.7, 4.7). Any other waits for a hypothesis.
-    fn leaf(walk: &mut Walk<'_, Self>, whole: Value, rec: u32) -> Result<Splits, CoreError> {
+    fn leaf(
+        walk: &mut Walk<'_, 'r, Self>,
+        whole: Value<'r>,
+        rec: u32,
+    ) -> Result<Splits, CoreError> {
         let lookup = |level: Lvl| walk.type_at(level);
         if crate::check::tokens::allocator_token(walk.cx, &lookup, &whole, rec)?.is_some() {
             return Ok(Splits::Yes);
@@ -1399,7 +1437,7 @@ impl Rules for Parts {
     }
 
     /// A field written `0` is only mentioned: it holds no token.
-    fn counts(_: &Walk<'_, Self>, binder: &Binder, _: &Value) -> Result<bool, CoreError> {
+    fn counts(_: &Walk<'_, 'r, Self>, binder: &Binder, _: &Value<'r>) -> Result<bool, CoreError> {
         Ok(binder.written != Written::Ghost)
     }
 }

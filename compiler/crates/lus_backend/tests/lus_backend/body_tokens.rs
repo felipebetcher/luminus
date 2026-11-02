@@ -43,6 +43,7 @@ use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::Written;
 use lus_core::term::{
@@ -791,9 +792,10 @@ impl World {
     /// Runs `work` on a context that holds what the builder holds, and puts
     /// it back.
     fn with_cx<R>(&mut self, work: impl FnOnce(&mut Cx, &mut LevelGraph) -> R) -> R {
+        let region = Region::new();
         let mut levels = self.c.b.level_graph();
         let before = levels.level_count();
-        let mut cx = self.c.b.take_cx();
+        let mut cx = self.c.b.take_cx(&region);
         let out = work(&mut cx, &mut levels);
         let (store, signature, _) = cx.into_parts();
         self.c.b.store = store;
@@ -844,9 +846,9 @@ impl World {
     fn type_in(&mut self, body: &Body, term: TermId) -> TermId {
         let types = body.types.clone();
         ok(self.with_cx(|cx, levels| {
-            let mut locals = Locals::new();
+            let mut locals = Locals::new(cx.region());
             for ty in &types {
-                let env = locals.env().clone();
+                let env = *locals.env();
                 locals.push_bound(eval(cx, &env, *ty)?);
             }
             let found = type_of(cx, levels, &mut locals, term)?;
@@ -1004,6 +1006,7 @@ impl World {
     /// Counts every global as the checker does, which has to accept each,
     /// then lowers what the entries name, for the target of this machine.
     fn lowered(mut self, entries: Entries<'_>) -> Result<(Program, Vec<DataId>), Vec<LowerError>> {
+        let region = Region::new();
         // A declaration is one of the library, in the module that declares
         // it there, and is that name of the table of the library.
         let b = &mut self.c.b;
@@ -1016,7 +1019,7 @@ impl World {
             b.note_known(*id, name);
         }
         let mut levels = self.c.b.level_graph();
-        let mut cx = self.c.b.take_cx();
+        let mut cx = self.c.b.take_cx(&region);
         let mut info = CheckInfo::default();
         let mut errors: Vec<(GlobalId, Vec<CheckError>)> = Vec::new();
         let no_size =
@@ -3412,6 +3415,7 @@ fn main_calls_exit_with_a_status() {
 #[test]
 fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
     with_big_stack(|| {
+        let region = Region::new();
         // main = function (host: Host(.Nil), status: u64) -> (host: Host(.Nil)) { exit(status) }
         let mut w = World::new();
         let (host_ty, u64_ty) = (w.host_ty, w.c.u64_ty);
@@ -3469,7 +3473,7 @@ fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
         // is what the lowering reads.
         let lowered = {
             let mut levels = w.c.b.level_graph();
-            let mut cx = w.c.b.take_cx();
+            let mut cx = w.c.b.take_cx(&region);
             // `main` runs by its type, which is what the checker gives.
             let info = CheckInfo {
                 erased: vec![Kind::Runs; main.index() as usize + 1],
@@ -3498,6 +3502,7 @@ fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
 #[test]
 fn a_definition_the_checker_gave_no_kind_stops_the_lowering_before_it_starts() {
     with_big_stack(|| {
+        let region = Region::new();
         // The same `main`, with a `CheckInfo` that says nothing of it: the
         // lowering cannot tell code from a ghost, so it lowers nothing.
         let mut w = World::new();
@@ -3512,7 +3517,7 @@ fn a_definition_the_checker_gave_no_kind_stops_the_lowering_before_it_starts() {
         };
         let lowered = {
             let mut levels = w.c.b.level_graph();
-            let mut cx = w.c.b.take_cx();
+            let mut cx = w.c.b.take_cx(&region);
             lower_entries(
                 &mut cx,
                 &mut levels,

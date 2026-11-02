@@ -30,36 +30,36 @@ use crate::term::Term;
 use crate::value::{Elim, Env, Head, Lazy, UnfoldHead, Value};
 
 /// What proves the goals that are not the builder's own.
-pub trait Prover {
+pub trait Prover<'r> {
     /// A proof of a goal of 3.1, under the binders of the hole, that may
     /// read `lemmas` as hypotheses too: terms under those binders, and
     /// their types.
     fn arithmetic_with(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
-        goal: &Value,
-        lemmas: Vec<(TermId, Value)>,
+        goal: &Value<'r>,
+        lemmas: Vec<(TermId, Value<'r>)>,
     ) -> Result<Option<TermId>, CoreError>;
     /// A proof of a goal of 3.1, under the binders of the hole.
     fn arithmetic(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
-        goal: &Value,
+        goal: &Value<'r>,
     ) -> Result<Option<TermId>, CoreError> {
         self.arithmetic_with(cx, levels, goal, Vec::new())
     }
     /// A proof of `Filled(value)` with `value: ty`.
     fn filled(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
-        ty: &Value,
-        value: &Value,
+        ty: &Value<'r>,
+        value: &Value<'r>,
     ) -> Result<Option<TermId>, CoreError>;
     /// Whether the program has `value` in hand.
-    fn in_hand(&mut self, cx: &mut Cx, value: &Value) -> Result<bool, CoreError>;
+    fn in_hand(&mut self, cx: &mut Cx<'r>, value: &Value<'r>) -> Result<bool, CoreError>;
 }
 
 /// The names of the library a proof is written with.
@@ -96,7 +96,7 @@ struct Names {
 }
 
 impl Names {
-    fn new(cx: &Cx) -> Option<Names> {
+    fn new<'r>(cx: &Cx<'r>) -> Option<Names> {
         let builtins = cx.signature().builtins();
         let eq = builtins.type_con(Known::PreludeEq)?;
         let refl = *cx.signature().type_con(eq)?.ctors.first()?;
@@ -135,44 +135,44 @@ impl Names {
 
 /// Why no proof is written.
 #[derive(Clone, Debug)]
-pub enum Unread {
+pub enum Unread<'r> {
     /// An address read at a type whose cell is not known to end below `2^64`
     /// there, or not known not to be null: the address and the type.
-    Bound(Value, Value),
+    Bound(Value<'r>, Value<'r>),
     /// No value of the type is read off the bytes.
     Value,
     /// A field of the proof is not read off its type: that type.
-    Proof(Value),
+    Proof(Value<'r>),
     /// The layout of the type keeps a part that no byte holds.
     NotWhole,
 }
 
 /// The bytes as far as they are read: the entries written out, then the
 /// numbers of a list, when the rest is `contents(numbers(values))`.
-struct Bytes {
-    entries: Vec<Value>,
-    numbers: Option<Value>,
+struct Bytes<'r> {
+    entries: Vec<Value<'r>>,
+    numbers: Option<Value<'r>>,
 }
 
 /// The builder: the context, the hole it writes for, and what proves the
 /// rest.
-struct Build<'a> {
-    cx: &'a mut Cx,
+struct Build<'a, 'r> {
+    cx: &'a mut Cx<'r>,
     levels: &'a mut LevelGraph,
-    prover: &'a mut dyn Prover,
+    prover: &'a mut dyn Prover<'r>,
     names: Names,
     /// How many locals the values stand under.
     depth: u32,
     /// How many binders the hole has: terms are written under them.
     arity: Lvl,
     /// The first bound of an address that was not proved.
-    unbounded: Option<(Value, Value)>,
+    unbounded: Option<(Value<'r>, Value<'r>)>,
     /// The type and the value, where the bytes are `to_bytes` of a value at
     /// its own type.
-    own: Option<(Value, Value)>,
+    own: Option<(Value<'r>, Value<'r>)>,
     /// The first field of the proof that was not proved, and whether it is
     /// `whole`, the first.
-    missing: Option<(Value, bool)>,
+    missing: Option<(Value<'r>, bool)>,
 }
 
 /// A proof of `Valid(ty, bytes)`, as a term under the `arity` binders of the
@@ -200,14 +200,14 @@ struct Build<'a> {
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::valid_body`.
-pub fn valid_proof(
-    cx: &mut Cx,
+pub fn valid_proof<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    prover: &mut dyn Prover,
+    prover: &mut dyn Prover<'r>,
     (depth, arity): (u32, Lvl),
-    ty: &Value,
-    bytes: &Value,
-) -> Result<Result<TermId, Unread>, CoreError> {
+    ty: &Value<'r>,
+    bytes: &Value<'r>,
+) -> Result<Result<TermId, Unread<'r>>, CoreError> {
     let Some(names) = Names::new(cx) else {
         return Ok(Err(Unread::Value));
     };
@@ -226,7 +226,7 @@ pub fn valid_proof(
         return Ok(Err(Unread::Value));
     };
     let valid = build.names.valid_ctor;
-    let found = build.made(valid, &[ty.clone(), bytes.clone()], Some(&value), 1)?;
+    let found = build.made(valid, &[*ty, *bytes], Some(&value), 1)?;
     build.answer(found)
 }
 
@@ -243,13 +243,13 @@ pub fn valid_proof(
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::kept_hole`.
-pub fn kept_proof(
-    cx: &mut Cx,
+pub fn kept_proof<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    prover: &mut dyn Prover,
+    prover: &mut dyn Prover<'r>,
     (depth, arity): (u32, Lvl),
-    (ty, bytes, part): (&Value, &Value, &Value),
-) -> Result<Result<TermId, Unread>, CoreError> {
+    (ty, bytes, part): (&Value<'r>, &Value<'r>, &Value<'r>),
+) -> Result<Result<TermId, Unread<'r>>, CoreError> {
     let Some(names) = Names::new(cx) else {
         return Ok(Err(Unread::Value));
     };
@@ -264,7 +264,7 @@ pub fn kept_proof(
         own: None,
         missing: None,
     };
-    let params = [ty.clone(), bytes.clone(), part.clone()];
+    let params = [*ty, *bytes, *part];
     let (alone, exact) = (build.names.kept_alone, build.names.kept_exact);
     if let Some(proof) = build.made(alone, &params, None, 0)? {
         return Ok(Ok(proof));
@@ -278,12 +278,12 @@ pub fn kept_proof(
     build.answer(found)
 }
 
-impl Build<'_> {
-    fn force(&self, value: &Value, unfolding: Unfolding) -> Result<Value, CoreError> {
-        force_at_with(self.cx, value.clone(), 0, unfolding)
+impl<'r> Build<'_, 'r> {
+    fn force(&self, value: &Value<'r>, unfolding: Unfolding) -> Result<Value<'r>, CoreError> {
+        force_at_with(self.cx, *value, 0, unfolding)
     }
 
-    fn same(&mut self, one: &Value, other: &Value) -> Result<bool, CoreError> {
+    fn same(&mut self, one: &Value<'r>, other: &Value<'r>) -> Result<bool, CoreError> {
         let at = ConvAt {
             depth: Lvl(self.depth),
             mode: ConvMode::Full,
@@ -292,12 +292,12 @@ impl Build<'_> {
         Ok(convert(self.cx, self.levels, at, one, other, &mut NoSolving)?.is_equal())
     }
 
-    fn global(&self, id: GlobalId, args: Vec<Value>) -> Result<Value, CoreError> {
+    fn global(&self, id: GlobalId, args: Vec<Value<'r>>) -> Result<Value<'r>, CoreError> {
         let head = global_value(self.cx, id)?;
-        apply(self.cx, head, crate::value::Args::from(args))
+        apply(self.cx, head, self.cx.region().run(args))
     }
 
-    fn quote(&mut self, value: &Value) -> Result<TermId, CoreError> {
+    fn quote(&mut self, value: &Value<'r>) -> Result<TermId, CoreError> {
         quote(self.cx, self.arity, value, QuoteMode::Folded)
     }
 
@@ -313,7 +313,12 @@ impl Build<'_> {
     }
 
     /// `head(args)` with the arguments quoted, then `more`.
-    fn call(&mut self, head: Term, args: &[Value], more: Vec<TermId>) -> Result<TermId, CoreError> {
+    fn call(
+        &mut self,
+        head: Term,
+        args: &[Value<'r>],
+        more: Vec<TermId>,
+    ) -> Result<TermId, CoreError> {
         let mut terms = Vec::with_capacity(args.len() + more.len());
         for arg in args {
             terms.push(self.quote(arg)?);
@@ -326,15 +331,19 @@ impl Build<'_> {
 
     /// The value of `ty` the bytes are: `item` where they are `to_bytes(item)`
     /// at its type, and otherwise the value read off them by the layout.
-    fn value_of(&mut self, ty: &Value, bytes: &Value) -> Result<Option<Value>, CoreError> {
+    fn value_of(
+        &mut self,
+        ty: &Value<'r>,
+        bytes: &Value<'r>,
+    ) -> Result<Option<Value<'r>>, CoreError> {
         let to_bytes = self.cx.signature().builtins().global(Known::BytesToBytes);
         let written = self.force(bytes, Unfolding::Yes)?;
         if let Some((id, [of, item])) = written.call()
             && Some(id) == to_bytes
             && self.same(of, ty)?
         {
-            self.own = Some((ty.clone(), item.clone()));
-            return Ok(Some(item.clone()));
+            self.own = Some((*ty, *item));
+            return Ok(Some(*item));
         }
         let forced = self.force(ty, Unfolding::Yes)?;
         let Some(laid) = closed_laid(self.cx, &forced)? else {
@@ -348,7 +357,7 @@ impl Build<'_> {
 
     /// The bytes as far as `count` of them are written out, and the numbers
     /// they go on with.
-    fn read(&mut self, bytes: &Value, count: BigUint) -> Result<Option<Bytes>, CoreError> {
+    fn read(&mut self, bytes: &Value<'r>, count: BigUint) -> Result<Option<Bytes<'r>>, CoreError> {
         let Ok(count) = usize::try_from(&count) else {
             return Ok(None);
         };
@@ -356,7 +365,7 @@ impl Build<'_> {
             entries: Vec::new(),
             numbers: None,
         };
-        let mut list = bytes.clone();
+        let mut list = *bytes;
         let mut steps = 0u32;
         while read.entries.len() < count {
             steps = steps.saturating_add(1);
@@ -374,7 +383,7 @@ impl Build<'_> {
                         return Err(CoreError::Malformed);
                     };
                     read.entries.push(self.force(head, Unfolding::All)?);
-                    list = tail.clone();
+                    list = *tail;
                 }
                 _ => return Ok(None),
             }
@@ -383,12 +392,12 @@ impl Build<'_> {
     }
 
     /// `values` where `list` is `contents(numbers(values))`.
-    fn numbers_of(&mut self, list: &Value) -> Result<Option<Value>, CoreError> {
+    fn numbers_of(&mut self, list: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
         numbers_of(self.cx, list)
     }
 
     /// The byte at `at`, where it is written out and full.
-    fn byte_at(&mut self, read: &Bytes, at: u64) -> Result<Option<Value>, CoreError> {
+    fn byte_at(&mut self, read: &Bytes<'r>, at: u64) -> Result<Option<Value<'r>>, CoreError> {
         let Some(entry) = usize::try_from(at).ok().and_then(|at| read.entries.get(at)) else {
             return Ok(None);
         };
@@ -402,7 +411,7 @@ impl Build<'_> {
     }
 
     /// The number `n` where the byte at `at` is `number(n)`.
-    fn number_at(&mut self, read: &Bytes, at: u64) -> Result<Option<Value>, CoreError> {
+    fn number_at(&mut self, read: &Bytes<'r>, at: u64) -> Result<Option<Value<'r>>, CoreError> {
         Ok(match self.byte_at(read, at)? {
             Some(byte) => match byte.call() {
                 // A number that computes to a literal is written as one, so
@@ -410,7 +419,7 @@ impl Build<'_> {
                 Some((id, [n])) if id == self.names.number => {
                     match self.force(n, Unfolding::All)? {
                         literal @ Value::Integer(..) => Some(literal),
-                        _ => Some(n.clone()),
+                        _ => Some(*n),
                     }
                 }
                 _ => None,
@@ -423,12 +432,12 @@ impl Build<'_> {
     /// counts how deep the walk is.
     fn value(
         &mut self,
-        read: &Bytes,
-        ty: &Value,
+        read: &Bytes<'r>,
+        ty: &Value<'r>,
         laid: &Laid,
         at: u64,
         rec: u32,
-    ) -> Result<Option<Value>, CoreError> {
+    ) -> Result<Option<Value<'r>>, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -458,11 +467,12 @@ impl Build<'_> {
                     };
                     cells.push(cell);
                 }
-                let content = Value::TypeCon(self.names.content, [elem_ty.clone()].into());
-                let mut list = Value::Ctor(self.names.nil, [content.clone()].into());
+                let content = Value::TypeCon(self.names.content, self.cx.region().run([elem_ty]));
+                let mut list = Value::Ctor(self.names.nil, self.cx.region().run([content]));
                 for cell in cells.into_iter().rev() {
-                    let full = Value::Ctor(self.names.init, [elem_ty.clone(), cell].into());
-                    list = Value::Ctor(self.names.cons, [content.clone(), full, list].into());
+                    let full = Value::Ctor(self.names.init, self.cx.region().run([elem_ty, cell]));
+                    list =
+                        Value::Ctor(self.names.cons, self.cx.region().run([content, full, list]));
                 }
                 Ok(Some(list))
             }
@@ -479,7 +489,7 @@ impl Build<'_> {
                 let Some(value) = self.value(read, of, inner, at, next)? else {
                     return Ok(None);
                 };
-                Ok(Some(self.global(self.names.pack, vec![of.clone(), value])?))
+                Ok(Some(self.global(self.names.pack, vec![*of, value])?))
             }
             Laid::Record(fields, _, _) => self.record(read, &forced, None, fields, at, next),
             Laid::Tagged(records, tag, start, _, _) => {
@@ -534,12 +544,12 @@ impl Build<'_> {
     /// An integer, a `Byte` or an address from the bytes at `at`.
     fn scalar(
         &mut self,
-        read: &Bytes,
-        forced: &Value,
+        read: &Bytes<'r>,
+        forced: &Value<'r>,
         kind: Scalar,
         size: u32,
         at: u64,
-    ) -> Result<Option<Value>, CoreError> {
+    ) -> Result<Option<Value<'r>>, CoreError> {
         let builtins = *self.cx.signature().builtins();
         match kind {
             Scalar::Number(_) => {
@@ -562,34 +572,39 @@ impl Build<'_> {
                 } else {
                     // Past what is written out, the numbers of a list.
                     let (Some(values), true) = (
-                        read.numbers.clone(),
+                        read.numbers,
                         numbers.is_empty() && at >= read.entries.len() as u64,
                     ) else {
                         return Ok(None);
                     };
-                    let from = Value::Nat(BigUint::from(at - read.entries.len() as u64));
-                    let count = Value::Nat(BigUint::from(size));
+                    let from = Value::Nat(
+                        self.cx
+                            .region()
+                            .nat(BigUint::from(at - read.entries.len() as u64)),
+                    );
+                    let count = Value::Nat(self.cx.region().nat(BigUint::from(size)));
                     let u8_ty = self.u8_type()?;
-                    let dropped =
-                        self.global(self.names.drop, vec![u8_ty.clone(), from, values])?;
+                    let dropped = self.global(self.names.drop, vec![u8_ty, from, values])?;
                     self.global(self.names.take, vec![u8_ty, count, dropped])?
                 };
                 let from_numbers = self.names.steps[0];
-                Ok(Some(self.global(
-                    from_numbers,
-                    vec![sign.clone(), width.clone(), values],
-                )?))
+                Ok(Some(
+                    self.global(from_numbers, vec![*sign, *width, values])?,
+                ))
             }
             Scalar::Byte => {
                 if let Some(byte) = self.byte_at(read, at)? {
                     return Ok(Some(byte));
                 }
                 // Past what is written out, the number of a list there.
-                let (Some(values), true) = (read.numbers.clone(), at >= read.entries.len() as u64)
-                else {
+                let (Some(values), true) = (read.numbers, at >= read.entries.len() as u64) else {
                     return Ok(None);
                 };
-                let from = Value::Nat(BigUint::from(at - read.entries.len() as u64));
+                let from = Value::Nat(
+                    self.cx
+                        .region()
+                        .nat(BigUint::from(at - read.entries.len() as u64)),
+                );
                 Ok(Some(self.global(self.names.steps[11], vec![values, from])?))
             }
             Scalar::Address => {
@@ -609,7 +624,7 @@ impl Build<'_> {
                         return Ok(None);
                     };
                     if id != self.names.piece
-                        || !matches!(self.force(index, Unfolding::Yes)?, Value::Nat(ref n) if *n == BigUint::from(k))
+                        || !matches!(self.force(index, Unfolding::Yes)?, Value::Nat(n) if *n == BigUint::from(k))
                     {
                         return Ok(None);
                     }
@@ -619,7 +634,7 @@ impl Build<'_> {
                                 return Ok(None);
                             }
                         }
-                        None => of = Some((points.clone(), address.clone())),
+                        None => of = Some((*points, *address)),
                     }
                 }
                 let Some((from, address)) = of else {
@@ -629,9 +644,7 @@ impl Build<'_> {
                     return Ok(Some(address));
                 }
                 let address_as = self.names.steps[1];
-                Ok(Some(
-                    self.global(address_as, vec![from, to.clone(), address])?,
-                ))
+                Ok(Some(self.global(address_as, vec![from, *to, address])?))
             }
             Scalar::Handle | Scalar::Code => Ok(None),
         }
@@ -639,7 +652,7 @@ impl Build<'_> {
 
     /// The number that `width` bytes of closed numbers at `at` hold, the
     /// lowest first, or `None` where one of them is no closed number.
-    fn tag(&mut self, read: &Bytes, at: u64, width: u32) -> Result<Option<u128>, CoreError> {
+    fn tag(&mut self, read: &Bytes<'r>, at: u64, width: u32) -> Result<Option<u128>, CoreError> {
         let mut number: u128 = 0;
         for k in (0..u64::from(width)).rev() {
             let Some(n) = self.number_at(read, at.saturating_add(k))? else {
@@ -658,13 +671,13 @@ impl Build<'_> {
     /// read at its type under the fields before it.
     fn record(
         &mut self,
-        read: &Bytes,
-        forced: &Value,
+        read: &Bytes<'r>,
+        forced: &Value<'r>,
         ctor_at: Option<usize>,
         fields: &[Option<(BigUint, Laid)>],
         at: u64,
         rec: u32,
-    ) -> Result<Option<Value>, CoreError> {
+    ) -> Result<Option<Value<'r>>, CoreError> {
         let (binders, mut env, made): (_, _, Option<(CtorId, Vec<Value>)>) = match forced {
             Value::TupleTy(closure, _) => (
                 self.cx
@@ -672,7 +685,7 @@ impl Build<'_> {
                     .telescope(closure.telescope)
                     .ok_or(CoreError::BadId)?
                     .to_vec(),
-                closure.env.clone(),
+                closure.env,
                 None,
             ),
             Value::TypeCon(id, args) => {
@@ -690,7 +703,7 @@ impl Build<'_> {
                 };
                 (
                     ctor_fields(self.cx, ctor)?,
-                    Env::empty().extend(given.iter().cloned()),
+                    Env::empty().extend(self.cx.region(), given.iter().cloned()),
                     Some((ctor, given.to_vec())),
                 )
             }
@@ -718,20 +731,23 @@ impl Build<'_> {
             let Some(value) = self.value(read, &ty, laid, place, rec)? else {
                 return Ok(None);
             };
-            env = env.push(value.clone());
+            env = env.push(self.cx.region(), value);
             values.push(value);
         }
         Ok(Some(match made {
             Some((ctor, mut args)) => {
                 args.extend(values);
-                Value::Ctor(ctor, args.into())
+                Value::Ctor(ctor, self.cx.region().run(args))
             }
-            None => Value::Tuple(Lazy::ready(forced.clone()), values.into()),
+            None => Value::Tuple(
+                Lazy::ready(self.cx.region(), *forced),
+                self.cx.region().run(values),
+            ),
         }))
     }
 
     /// The arguments of a declared type former `id`.
-    fn declared_args(&self, forced: &Value, id: Option<GlobalId>) -> Option<Vec<Value>> {
+    fn declared_args(&self, forced: &Value<'r>, id: Option<GlobalId>) -> Option<Vec<Value<'r>>> {
         match forced {
             Value::Rigid(Head::Global(found), spine) if Some(*found) == id => {
                 match spine.as_slice() {
@@ -745,12 +761,12 @@ impl Build<'_> {
     }
 
     /// The element type and the length of an array type.
-    fn array_of(&self, forced: &Value) -> Result<Option<(Value, Value)>, CoreError> {
+    fn array_of(&self, forced: &Value<'r>) -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
         Ok(array_of(self.cx, forced))
     }
 
     /// `u8`, the type of the numbers of bytes.
-    fn u8_type(&mut self) -> Result<Value, CoreError> {
+    fn u8_type(&mut self) -> Result<Value<'r>, CoreError> {
         crate::integer::integer_type_value(
             self.cx,
             crate::integer::IntegerType {
@@ -762,11 +778,11 @@ impl Build<'_> {
     }
 
     /// A list of `u8` written out.
-    fn list_of_u8(&mut self, numbers: Vec<Value>) -> Result<Value, CoreError> {
+    fn list_of_u8(&mut self, numbers: Vec<Value<'r>>) -> Result<Value<'r>, CoreError> {
         let u8_ty = self.u8_type()?;
-        let mut list = Value::Ctor(self.names.nil, [u8_ty.clone()].into());
+        let mut list = Value::Ctor(self.names.nil, self.cx.region().run([u8_ty]));
         for n in numbers.into_iter().rev() {
-            list = Value::Ctor(self.names.cons, [u8_ty.clone(), n, list].into());
+            list = Value::Ctor(self.names.cons, self.cx.region().run([u8_ty, n, list]));
         }
         Ok(list)
     }
@@ -779,19 +795,19 @@ impl Build<'_> {
     fn made(
         &mut self,
         ctor: CtorId,
-        params: &[Value],
-        value: Option<&Value>,
+        params: &[Value<'r>],
+        value: Option<&Value<'r>>,
         whole_at: usize,
     ) -> Result<Option<TermId>, CoreError> {
         let binders = ctor_fields(self.cx, ctor)?;
-        let mut env = Env::empty().extend(params.iter().cloned());
+        let mut env = Env::empty().extend(self.cx.region(), params.iter().cloned());
         let mut args = Vec::with_capacity(params.len() + binders.len());
         for param in params {
             args.push(self.quote(param)?);
         }
         let skip = match value {
             Some(value) => {
-                env = env.push(value.clone());
+                env = env.push(self.cx.region(), *value);
                 args.push(self.quote(value)?);
                 1
             }
@@ -805,14 +821,17 @@ impl Build<'_> {
             };
             args.push(proof);
             // No later field reads a proof.
-            env = env.push(Value::Ctor(self.names.unit, [].into()));
+            env = env.push(
+                self.cx.region(),
+                Value::Ctor(self.names.unit, self.cx.region().run([])),
+            );
         }
         Ok(Some(self.term(Term::Ctor(ctor), args)))
     }
 
     /// The proof, or why there is none: the first bound not proved, the
     /// layout that keeps a part no byte holds, or the first field not proved.
-    fn answer(&mut self, found: Option<TermId>) -> Result<Result<TermId, Unread>, CoreError> {
+    fn answer(&mut self, found: Option<TermId>) -> Result<Result<TermId, Unread<'r>>, CoreError> {
         Ok(match found {
             Some(proof) => Ok(proof),
             None => match (self.unbounded.take(), self.missing.take()) {
@@ -825,7 +844,7 @@ impl Build<'_> {
     }
 
     /// A proof of `goal`, read off it.
-    fn prove(&mut self, goal: &Value, rec: u32) -> Result<Option<TermId>, CoreError> {
+    fn prove(&mut self, goal: &Value<'r>, rec: u32) -> Result<Option<TermId>, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -833,20 +852,20 @@ impl Build<'_> {
         if let Some(proof) = self.own_lemma(goal)? {
             return Ok(Some(proof));
         }
-        let mut current = goal.clone();
+        let mut current = *goal;
         for _ in 0..MAX_DEPTH {
             let folded = self.force(&current, Unfolding::No)?;
             if let Some((id, args)) = folded.call() {
                 if id == self.names.filled
                     && let [ty, value] = args
                 {
-                    let (ty, value) = (ty.clone(), value.clone());
+                    let (ty, value) = (*ty, *value);
                     return self.prover.filled(self.cx, self.levels, &ty, &value);
                 }
                 if id == self.names.steps[7]
                     && let [ty, value] = args
                 {
-                    let (ty, value) = (ty.clone(), value.clone());
+                    let (ty, value) = (*ty, *value);
                     if self.prover.in_hand(self.cx, &value)? {
                         return Ok(Some(self.call(
                             Term::Global(self.names.held_bounded),
@@ -893,7 +912,7 @@ impl Build<'_> {
                     .telescope(closure.telescope)
                     .ok_or(CoreError::BadId)?
                     .to_vec();
-                let mut env = closure.env.clone();
+                let mut env = closure.env;
                 let mut parts = Vec::with_capacity(binders.len());
                 for binder in &binders {
                     let part = eval_at(self.cx, &env, binder.ty, self.depth)?;
@@ -901,7 +920,10 @@ impl Build<'_> {
                         return Ok(None);
                     };
                     parts.push(proof);
-                    env = env.push(Value::Ctor(self.names.unit, [].into()));
+                    env = env.push(
+                        self.cx.region(),
+                        Value::Ctor(self.names.unit, self.cx.region().run([])),
+                    );
                 }
                 let ty = self.quote(&forced)?;
                 let range = self.cx.store_mut().add_terms(&parts);
@@ -919,12 +941,12 @@ impl Build<'_> {
     /// the lemma that reads the scalar its right side is the bytes of.
     fn equation(
         &mut self,
-        (of, left, right): (&Value, &Value, &Value),
+        (of, left, right): (&Value<'r>, &Value<'r>, &Value<'r>),
     ) -> Result<Option<TermId>, CoreError> {
         if self.same(left, right)? {
             return Ok(Some(self.call(
                 Term::Ctor(self.names.refl),
-                &[of.clone(), left.clone()],
+                &[*of, *left],
                 Vec::new(),
             )?));
         }
@@ -937,9 +959,9 @@ impl Build<'_> {
             // A size that computes is asked as its number: 3.1 reads no layout.
             let right = match self.force(right, Unfolding::All)? {
                 number @ Value::Nat(_) => number,
-                _ => right.clone(),
+                _ => *right,
             };
-            let goal = Value::TypeCon(self.names.eq, [of.clone(), left.clone(), right].into());
+            let goal = Value::TypeCon(self.names.eq, self.cx.region().run([*of, *left, right]));
             let lemmas = self.length_lemmas(left)?;
             return self
                 .prover
@@ -965,14 +987,14 @@ impl Build<'_> {
         ] = self.names.steps;
         match made.call() {
             Some((id, [sign, width, values])) if id == from_numbers => {
-                let (sign, width, values) = (sign.clone(), width.clone(), values.clone());
+                let (sign, width, values) = (*sign, *width, *values);
                 let folded = self.force(&values, Unfolding::No)?;
                 if let Some((take, [_, _, dropped])) = folded.call()
                     && take == self.names.take
                     && let Some((drop, [_, at, all])) = self.force(dropped, Unfolding::No)?.call()
                     && drop == self.names.drop
                 {
-                    let (at, all) = (at.clone(), all.clone());
+                    let (at, all) = (*at, *all);
                     let args = [sign, width, all, at];
                     let inside = self.param_type(read_numbers_at, &args, 4)?;
                     let Some(inside) = self.prover.arithmetic(self.cx, self.levels, &inside)?
@@ -998,7 +1020,7 @@ impl Build<'_> {
             }
             Some((id, [from, to, address])) if id == address_as => Ok(Some(self.call(
                 Term::Global(read_address),
-                &[from.clone(), to.clone(), address.clone()],
+                &[*from, *to, *address],
                 Vec::new(),
             )?)),
             _ => Ok(None),
@@ -1009,7 +1031,7 @@ impl Build<'_> {
     /// each `append`, `replicate` and `contents` in it, the lemma that gives
     /// the length of that part, `length_append`, `length_replicate` and
     /// `length_contents` of the prelude.
-    fn length_lemmas(&mut self, left: &Value) -> Result<Vec<(TermId, Value)>, CoreError> {
+    fn length_lemmas(&mut self, left: &Value<'r>) -> Result<Vec<(TermId, Value<'r>)>, CoreError> {
         let builtins = *self.cx.signature().builtins();
         let mut lemmas = Vec::new();
         let (Some(length), Some(append), Some(replicate)) = (
@@ -1033,7 +1055,7 @@ impl Build<'_> {
         if id != length {
             return Ok(lemmas);
         }
-        let mut parts = vec![list.clone()];
+        let mut parts = vec![*list];
         let mut steps = 0u32;
         while let Some(part) = parts.pop() {
             steps = steps.saturating_add(1);
@@ -1045,7 +1067,7 @@ impl Build<'_> {
                 && *id == self.names.cons
                 && let [_, _, tail] = args.as_ref()
             {
-                parts.push(tail.clone());
+                parts.push(*tail);
                 continue;
             }
             let Some((id, args)) = folded.call() else {
@@ -1054,8 +1076,8 @@ impl Build<'_> {
             let args = args.to_vec();
             let lemma = if id == append {
                 if let [_, first, second] = args.as_slice() {
-                    parts.push(first.clone());
-                    parts.push(second.clone());
+                    parts.push(*first);
+                    parts.push(*second);
                 }
                 length_append
             } else if id == replicate {
@@ -1073,17 +1095,17 @@ impl Build<'_> {
     }
 
     /// `word` where `value` is `contents(word)` as it is written.
-    fn contents_of(&mut self, value: &Value) -> Result<Option<Value>, CoreError> {
+    fn contents_of(&mut self, value: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
         let folded = self.force(value, Unfolding::No)?;
         Ok(match folded.call() {
-            Some((id, [_, word])) if id == self.names.contents => Some(word.clone()),
+            Some((id, [_, word])) if id == self.names.contents => Some(*word),
             _ => None,
         })
     }
 
     /// `Eq(to_bytes(item), bytes)`, where the bytes read as `item` and are
     /// `.Uninit` where its layout leaves a byte free: `exact_to_bytes`.
-    fn exact(&mut self, left: &Value, right: &Value) -> Result<Option<TermId>, CoreError> {
+    fn exact(&mut self, left: &Value<'r>, right: &Value<'r>) -> Result<Option<TermId>, CoreError> {
         let Some(to_bytes) = self.cx.signature().builtins().global(Known::BytesToBytes) else {
             return Ok(None);
         };
@@ -1095,7 +1117,7 @@ impl Build<'_> {
             return Ok(None);
         }
         let exact_to_bytes = self.names.steps[13];
-        let args = [of.clone(), item.clone(), right.clone()];
+        let args = [*of, *item, *right];
         let mut proofs = Vec::new();
         for index in 3..7 {
             let goal = self.param_type(exact_to_bytes, &args, index)?;
@@ -1113,7 +1135,7 @@ impl Build<'_> {
 
     /// The word of a `Byte` made from the numbers of a list,
     /// `[number_at(values, at)]`, read back by `read_number_at`.
-    fn number_read(&mut self, word: &Value) -> Result<Option<TermId>, CoreError> {
+    fn number_read(&mut self, word: &Value<'r>) -> Result<Option<TermId>, CoreError> {
         let Value::Ctor(id, args) = self.force(word, Unfolding::Yes)? else {
             return Ok(None);
         };
@@ -1128,7 +1150,7 @@ impl Build<'_> {
         if id != number_at {
             return Ok(None);
         }
-        let args = [values.clone(), at.clone()];
+        let args = [*values, *at];
         let inside = self.param_type(read_number_at, &args, 2)?;
         let Some(inside) = self.prover.arithmetic(self.cx, self.levels, &inside)? else {
             return Ok(None);
@@ -1142,8 +1164,8 @@ impl Build<'_> {
 
     /// The scalar whose bytes `word` is: `X` in `integer_bytes(.., X)` and in
     /// the word of `address_rep(.., X)`, read through `scalar_word`.
-    fn scalar_made(&mut self, word: &Value) -> Result<Option<Value>, CoreError> {
-        let mut current = word.clone();
+    fn scalar_made(&mut self, word: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
+        let mut current = *word;
         for _ in 0..MAX_DEPTH {
             let folded = self.force(&current, Unfolding::No)?;
             let (id, spine) = match &folded {
@@ -1175,9 +1197,9 @@ impl Build<'_> {
     fn param_type(
         &mut self,
         id: GlobalId,
-        args: &[Value],
+        args: &[Value<'r>],
         index: usize,
-    ) -> Result<Value, CoreError> {
+    ) -> Result<Value<'r>, CoreError> {
         let ty = self.cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
         let ty = eval_at(self.cx, &Env::empty(), ty, 0)?;
         let Value::Pi(closure, _) = self.force(&ty, Unfolding::Yes)? else {
@@ -1189,20 +1211,20 @@ impl Build<'_> {
             .telescope(closure.telescope)
             .ok_or(CoreError::BadId)?
             .to_vec();
-        let mut env = closure.env.clone();
+        let mut env = closure.env;
         for (at, binder) in binders.iter().enumerate() {
             if at == index {
                 return eval_at(self.cx, &env, binder.ty, self.depth);
             }
-            let unit = Value::Ctor(self.names.unit, [].into());
-            env = env.push(args.get(at).cloned().unwrap_or(unit));
+            let unit = Value::Ctor(self.names.unit, self.cx.region().run([]));
+            env = env.push(self.cx.region(), args.get(at).cloned().unwrap_or(unit));
         }
         eval_at(self.cx, &env, closure.body, self.depth)
     }
 
     /// Whether `goal`, an `Eq(b, .Yes)`, has a `b` that computes to a
     /// constructor, which is then `.No`.
-    fn computes_to_no(&mut self, goal: &Value) -> Result<bool, CoreError> {
+    fn computes_to_no(&mut self, goal: &Value<'r>) -> Result<bool, CoreError> {
         let Value::TypeCon(_, args) = self.force(goal, Unfolding::Yes)? else {
             return Ok(false);
         };
@@ -1214,8 +1236,8 @@ impl Build<'_> {
 
     /// The bytes of a value at its own type: their length by `bytes_len`,
     /// and their reading by `reads_to_bytes`, where the type is whole.
-    fn own_lemma(&mut self, goal: &Value) -> Result<Option<TermId>, CoreError> {
-        let Some((ty, item)) = self.own.clone() else {
+    fn own_lemma(&mut self, goal: &Value<'r>) -> Result<Option<TermId>, CoreError> {
+        let Some((ty, item)) = self.own else {
             return Ok(None);
         };
         let (bytes_len, reads_to_bytes) = (self.names.steps[9], self.names.steps[10]);
@@ -1239,7 +1261,7 @@ impl Build<'_> {
 
     /// Whether two types are made by the same type former or the same call,
     /// as they are written.
-    fn same_head(&mut self, one: &Value, other: &Value) -> Result<bool, CoreError> {
+    fn same_head(&mut self, one: &Value<'r>, other: &Value<'r>) -> Result<bool, CoreError> {
         let one = self.force(one, Unfolding::No)?;
         let other = self.force(other, Unfolding::No)?;
         Ok(match (&one, &other) {
@@ -1251,7 +1273,7 @@ impl Build<'_> {
     /// The bound of an address made here: the address the pieces were of,
     /// with its own bound where the program has it in hand and the type it
     /// is read at is no larger, and by 3.1 otherwise.
-    fn address_bound(&mut self, view: &Value) -> Result<Option<TermId>, CoreError> {
+    fn address_bound(&mut self, view: &Value<'r>) -> Result<Option<TermId>, CoreError> {
         let folded = self.force(view, Unfolding::No)?;
         let Some((id, [to, made])) = folded.call() else {
             return Ok(None);
@@ -1259,7 +1281,7 @@ impl Build<'_> {
         if id != self.names.address_rep {
             return Ok(None);
         }
-        let (to, made) = (to.clone(), made.clone());
+        let (to, made) = (*to, *made);
         let [_, address_as, _, _, _, bounded_as, bounded_smaller, ..] = self.names.steps;
         let made_forced = self.force(&made, Unfolding::No)?;
         let Some((as_id, [from, _, of])) = made_forced.call() else {
@@ -1278,14 +1300,14 @@ impl Build<'_> {
         if as_id != address_as {
             return Ok(None);
         }
-        let (from, of) = (from.clone(), of.clone());
-        let args = [from.clone(), to.clone(), of.clone()];
+        let (from, of) = (*from, *of);
+        let args = [from, to, of];
         let high = self.param_type(bounded_as, &args, 4)?;
         if self.prover.in_hand(self.cx, &of)? {
             let ref_ty = self.ref_of(&from)?;
             let bound = self.call(
                 Term::Global(self.names.held_bounded),
-                &[ref_ty.clone(), of.clone()],
+                &[ref_ty, of],
                 Vec::new(),
             )?;
             let fits = self.param_type(bounded_smaller, &args, 4)?;
@@ -1299,7 +1321,7 @@ impl Build<'_> {
             // At a larger type the address keeps its low bound, and the
             // high one is asked at the type it is read at.
             if let Some(high) = self.prover.arithmetic(self.cx, self.levels, &high)? {
-                let held = self.global(self.names.steps[7], vec![ref_ty, of.clone()])?;
+                let held = self.global(self.names.steps[7], vec![ref_ty, of])?;
                 let Value::TupleTy(closure, _) = self.force(&held, Unfolding::Yes)? else {
                     return Ok(None);
                 };
@@ -1333,11 +1355,11 @@ impl Build<'_> {
     }
 
     /// `Ref(to)`.
-    fn ref_of(&mut self, to: &Value) -> Result<Value, CoreError> {
+    fn ref_of(&mut self, to: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let Some(id) = self.cx.signature().builtins().global(Known::MemoryRef) else {
             return Err(CoreError::BadId);
         };
-        self.global(id, vec![to.clone()])
+        self.global(id, vec![*to])
     }
 }
 
@@ -1355,12 +1377,12 @@ impl Build<'_> {
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::plain_array`.
-pub fn array_over_numbers(
-    cx: &Cx,
-    ty: &Value,
-    bytes: &Value,
-) -> Result<Option<(Value, Value, Value)>, CoreError> {
-    let forced = force_at_with(cx, ty.clone(), 0, Unfolding::Yes)?;
+pub fn array_over_numbers<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    bytes: &Value<'r>,
+) -> Result<Option<(Value<'r>, Value<'r>, Value<'r>)>, CoreError> {
+    let forced = force_at_with(cx, *ty, 0, Unfolding::Yes)?;
     let Some((element, count)) = array_of(cx, &forced) else {
         return Ok(None);
     };
@@ -1369,7 +1391,7 @@ pub fn array_over_numbers(
 
 /// `values` where `list` is `contents(numbers(values))`, as it is written
 /// or once the calls that hold it, as `append` of no entry, unfold.
-fn numbers_of(cx: &Cx, list: &Value) -> Result<Option<Value>, CoreError> {
+fn numbers_of<'r>(cx: &Cx<'r>, list: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = cx.signature().builtins();
     let (Some(contents), Some(numbers)) = (
         builtins.global(Known::PreludeContents),
@@ -1377,15 +1399,15 @@ fn numbers_of(cx: &Cx, list: &Value) -> Result<Option<Value>, CoreError> {
     ) else {
         return Ok(None);
     };
-    let mut current = list.clone();
+    let mut current = *list;
     for _ in 0..MAX_DEPTH {
         let folded = force_at_with(cx, current, 0, Unfolding::No)?;
         if let Some((id, [_, of])) = folded.call()
             && id == contents
-            && let Some((made, [values])) = force_at_with(cx, of.clone(), 0, Unfolding::No)?.call()
+            && let Some((made, [values])) = force_at_with(cx, *of, 0, Unfolding::No)?.call()
             && made == numbers
         {
-            return Ok(Some(values.clone()));
+            return Ok(Some(*values));
         }
         match folded {
             Value::Unfold(_, _, work) => current = work.get(cx, 0)?,
@@ -1396,9 +1418,9 @@ fn numbers_of(cx: &Cx, list: &Value) -> Result<Option<Value>, CoreError> {
 }
 
 /// The element type and the length of a forced array type.
-fn array_of(cx: &Cx, forced: &Value) -> Option<(Value, Value)> {
+fn array_of<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Option<(Value<'r>, Value<'r>)> {
     if let Value::Array(parts) = forced {
-        return Some((parts.0.clone(), parts.1.clone()));
+        return Some((parts.0, parts.1));
     }
     let Value::Rigid(Head::Global(found), spine) = forced else {
         return None;
@@ -1408,7 +1430,7 @@ fn array_of(cx: &Cx, forced: &Value) -> Option<(Value, Value)> {
     }
     match spine.as_slice() {
         [Elim::App(args)] => match args.as_ref() {
-            [elem, length] => Some((elem.clone(), length.clone())),
+            [elem, length] => Some((*elem, *length)),
             _ => None,
         },
         _ => None,

@@ -34,26 +34,26 @@ use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value
 
 /// What index unification says about one constructor.
 #[derive(Clone, Debug)]
-pub enum Indices {
+pub enum Indices<'r> {
     /// Every equation held. The definitions it made are in force, in the
     /// order it made them, and the caller pops them when the branch ends.
-    Yes(Vec<(Lvl, Value)>),
+    Yes(Vec<(Lvl, Value<'r>)>),
     /// An equation cannot hold, so the constructor has no branch. The two
     /// values are the ones that clash, which LUS2003 shows.
     No {
         /// The left side of the equation that failed.
-        left: Value,
+        left: Value<'r>,
         /// Its right side.
-        right: Value,
+        right: Value<'r>,
     },
     /// No rule of `lang.md` 2.6 fits, so the answer is neither yes nor no.
     /// The two values are the equation that stops the unification, which the
     /// branch keeps as a hypothesis.
     Open {
         /// The left side of the equation that no rule fits.
-        left: Value,
+        left: Value<'r>,
         /// Its right side.
-        right: Value,
+        right: Value<'r>,
     },
 }
 
@@ -70,13 +70,13 @@ pub enum Indices {
 /// # Called by
 ///
 /// `lus_elab::matching::unify_in`.
-pub fn unify_indices(
-    cx: &mut Cx,
+pub fn unify_indices<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
     origin: Origin,
-    equations: &[(Value, Value)],
-) -> Result<Indices, CoreError> {
+    equations: &[(Value<'r>, Value<'r>)],
+) -> Result<Indices<'r>, CoreError> {
     unify_indices_at(cx, levels, depth, origin, equations, 0)
 }
 
@@ -109,14 +109,14 @@ pub fn unify_indices(
 ///
 /// [`unify_indices`], `crate::check::typing::ctor_branch`,
 /// `crate::check::nosize::results_unify`.
-pub fn unify_indices_at(
-    cx: &mut Cx,
+pub fn unify_indices_at<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
     origin: Origin,
-    equations: &[(Value, Value)],
+    equations: &[(Value<'r>, Value<'r>)],
     rec: u32,
-) -> Result<Indices, CoreError> {
+) -> Result<Indices<'r>, CoreError> {
     let before = cx.def_count();
     let mut made: Vec<(Lvl, Value)> = Vec::new();
     let mut queue: VecDeque<(Value, Value)> = equations.iter().cloned().collect();
@@ -143,7 +143,7 @@ pub fn unify_indices_at(
         match step {
             Step::Drop => {}
             Step::Define(level, value) => {
-                cx.push_def(level, value.clone());
+                cx.push_def(level, value);
                 made.push((level, value));
             }
             Step::Fields(pairs) => {
@@ -171,15 +171,15 @@ pub fn unify_indices_at(
 
 /// What one equation does to the list. `No` and `Open` carry nothing: the
 /// caller has the two values as the queue held them.
-enum Step {
+enum Step<'r> {
     /// The two sides are already equal: the K rule of `lang.md` 2.6.
     Drop,
     /// A variable takes a definition, at once, so the equations after it see
     /// it.
-    Define(Lvl, Value),
+    Define(Lvl, Value<'r>),
     /// Two applications of one constructor: one equation for each field, the
     /// parameters left out.
-    Fields(Vec<(Value, Value)>),
+    Fields(Vec<(Value<'r>, Value<'r>)>),
     /// The equation cannot hold.
     No,
     /// No rule fits.
@@ -187,21 +187,21 @@ enum Step {
 }
 
 /// One equation, with both sides forced first.
-fn one(
-    cx: &mut Cx,
+fn one<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
     origin: Origin,
-    left: &Value,
-    right: &Value,
+    left: &Value<'r>,
+    right: &Value<'r>,
     rec: u32,
-) -> Result<Step, CoreError> {
+) -> Result<Step<'r>, CoreError> {
     // Each side as it was written: a call that does not compute is the
     // value a variable is defined as, and not the `match` it unfolds to.
-    let left_written = force_keeping_lengths_with(cx, left.clone(), rec, Unfolding::No)?;
-    let right_written = force_keeping_lengths_with(cx, right.clone(), rec, Unfolding::No)?;
-    let left = force_at(cx, left_written.clone(), rec)?;
-    let right = force_at(cx, right_written.clone(), rec)?;
+    let left_written = force_keeping_lengths_with(cx, *left, rec, Unfolding::No)?;
+    let right_written = force_keeping_lengths_with(cx, *right, rec, Unfolding::No)?;
+    let left = force_at(cx, left_written, rec)?;
+    let right = force_at(cx, right_written, rec)?;
     let at = ConvAt {
         depth,
         mode: ConvMode::Full,
@@ -225,7 +225,7 @@ fn one(
 /// The level of a variable, or `None` when the value is something else. A
 /// variable that has a local definition is not one: `force` replaced it
 /// already.
-fn variable(value: &Value) -> Option<Lvl> {
+fn variable<'r>(value: &Value<'r>) -> Option<Lvl> {
     match value {
         Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(*level),
         _ => None,
@@ -239,18 +239,18 @@ fn variable(value: &Value) -> Option<Lvl> {
 /// written one, so that a call that does not compute stays the call
 /// (`lang.md` 3.2), unless what it wrote mentions the variable where what it
 /// computes to does not.
-fn against_variable(
-    cx: &Cx,
+fn against_variable<'r>(
+    cx: &Cx<'r>,
     level: Lvl,
-    (other, written): (&Value, &Value),
+    (other, written): (&Value<'r>, &Value<'r>),
     depth: Lvl,
     rec: u32,
-) -> Result<Step, CoreError> {
+) -> Result<Step<'r>, CoreError> {
     // Two variables: the one bound later takes the definition, so that what a
     // branch learns is written in terms of what was in scope before it.
     if let Some(theirs) = variable(other) {
         return Ok(if level.0 >= theirs.0 {
-            Step::Define(level, other.clone())
+            Step::Define(level, *other)
         } else {
             Step::Define(theirs, Value::var(level))
         });
@@ -275,7 +275,7 @@ fn against_variable(
                 }
                 _ => other,
             };
-            Ok(Step::Define(level, kept.clone()))
+            Ok(Step::Define(level, *kept))
         }
         Occurs::UnderCtor => Ok(Step::No),
         Occurs::Elsewhere => Ok(Step::Open),
@@ -286,12 +286,17 @@ fn against_variable(
 /// a definition is read by its arguments and never unfolded. Only variables,
 /// calls, constructors, type formers and literals are read. Anything else
 /// counts as naming it, which keeps the computed value as the definition.
-fn written_without(cx: &Cx, level: Lvl, value: &Value, rec: u32) -> Result<bool, CoreError> {
+fn written_without<'r>(
+    cx: &Cx<'r>,
+    level: Lvl,
+    value: &Value<'r>,
+    rec: u32,
+) -> Result<bool, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
     let next = rec.saturating_add(1);
-    let all = |values: &[Value]| -> Result<bool, CoreError> {
+    let all = |values: &[Value<'r>]| -> Result<bool, CoreError> {
         for value in values {
             if !written_without(cx, level, value, next)? {
                 return Ok(false);
@@ -299,7 +304,7 @@ fn written_without(cx: &Cx, level: Lvl, value: &Value, rec: u32) -> Result<bool,
         }
         Ok(true)
     };
-    let spine_without = |spine: &Spine| -> Result<bool, CoreError> {
+    let spine_without = |spine: &Spine<'r>| -> Result<bool, CoreError> {
         for elim in spine {
             let clear = match elim {
                 Elim::App(args) | Elim::Scope(args) => all(args)?,
@@ -312,7 +317,7 @@ fn written_without(cx: &Cx, level: Lvl, value: &Value, rec: u32) -> Result<bool,
         }
         Ok(true)
     };
-    match force_at_with(cx, value.clone(), next, Unfolding::No)? {
+    match force_at_with(cx, *value, next, Unfolding::No)? {
         Value::Rigid(Head::Var(found), spine) => Ok(found != level && spine_without(&spine)?),
         Value::Rigid(Head::Global(_), spine) | Value::Unfold(UnfoldHead::Global(_), spine, _) => {
             spine_without(&spine)
@@ -325,7 +330,11 @@ fn written_without(cx: &Cx, level: Lvl, value: &Value, rec: u32) -> Result<bool,
 
 /// Two values that are neither convertible nor a variable: the rule for
 /// constructors, and `Open` for anything else.
-fn constructors(cx: &Cx, left: &Value, right: &Value) -> Result<Step, CoreError> {
+fn constructors<'r>(
+    cx: &Cx<'r>,
+    left: &Value<'r>,
+    right: &Value<'r>,
+) -> Result<Step<'r>, CoreError> {
     // Two closed numbers are compared as numbers, in one step. Peeling them
     // one `succ` at a time would count `20000` against `10001` down until the
     // depth ran out.
@@ -363,11 +372,11 @@ fn constructors(cx: &Cx, left: &Value, right: &Value) -> Result<Step, CoreError>
 /// # Called by
 ///
 /// [`as_constructor`].
-pub(crate) struct Applied {
+pub(crate) struct Applied<'r> {
     /// The constructor.
     pub(crate) ctor: CtorId,
     /// Its fields, with the parameters of its type left out.
-    pub(crate) fields: Vec<Value>,
+    pub(crate) fields: Vec<Value<'r>>,
 }
 
 /// The constructor a value is, if it is one. A closed number counts as `zero`
@@ -388,7 +397,7 @@ pub(crate) struct Applied {
 ///
 /// `crate::class::Walk::may_unify`, `crate::class::Walk::equal`,
 /// `crate::check::nosize::Matcher::pattern`.
-pub(crate) fn as_constructor(cx: &Cx, value: &Value) -> Option<Applied> {
+pub(crate) fn as_constructor<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Option<Applied<'r>> {
     match value {
         Value::Ctor(ctor, args) => {
             let decl = cx.signature().ctor(*ctor)?;
@@ -409,7 +418,7 @@ pub(crate) fn as_constructor(cx: &Cx, value: &Value) -> Option<Applied> {
 }
 
 /// `zero` or `succ(n - 1)` for a closed number.
-fn nat_constructor(cx: &Cx, number: &BigUint) -> Option<Applied> {
+fn nat_constructor<'r>(cx: &Cx<'r>, number: &BigUint) -> Option<Applied<'r>> {
     let builtins = cx.signature().builtins();
     match nat::pred(number) {
         None => Some(Applied {
@@ -418,7 +427,7 @@ fn nat_constructor(cx: &Cx, number: &BigUint) -> Option<Applied> {
         }),
         Some(before) => Some(Applied {
             ctor: builtins.ctor(Known::PreludeNatCtorSucc)?,
-            fields: vec![Value::Nat(before)],
+            fields: vec![Value::Nat(cx.region().nat(before))],
         }),
     }
 }
@@ -477,11 +486,11 @@ impl Occurs {
 ///
 /// [`unify_indices_at`], `crate::class::Walk::may_unify`,
 /// `crate::check::nosize::Matcher::mentions_an_unknown`.
-pub(crate) fn occurs(
-    cx: &Cx,
+pub(crate) fn occurs<'r>(
+    cx: &Cx<'r>,
     level: Lvl,
     depth: Lvl,
-    value: &Value,
+    value: &Value<'r>,
     rigid: bool,
     rec: u32,
 ) -> Result<Occurs, CoreError> {
@@ -499,7 +508,7 @@ pub(crate) fn occurs(
         };
         return in_values(cx, level, depth, &held, rigid, next);
     }
-    match force_at(cx, value.clone(), next)? {
+    match force_at(cx, *value, next)? {
         Value::Rigid(Head::Var(found), spine) => {
             if found == level {
                 // The variable applied to something is no longer the variable
@@ -571,19 +580,19 @@ pub(crate) fn occurs(
         // its cells or in its length is one nothing reads back out, and a
         // variable that is in neither is not in it (`lang.md` 2.6).
         Value::Array(parts) => {
-            let parts = [parts.0.clone(), parts.1.clone()];
+            let parts = [parts.0, parts.1];
             in_values(cx, level, depth, &parts, false, next)
         }
     }
 }
 
 /// The types of the binders of a closure, under fresh variables.
-fn in_closure(
-    cx: &Cx,
+fn in_closure<'r>(
+    cx: &Cx<'r>,
     level: Lvl,
     depth: Lvl,
-    closure: &Closure,
-    fresh: &[Value],
+    closure: &Closure<'r>,
+    fresh: &[Value<'r>],
     rec: u32,
 ) -> Result<Occurs, CoreError> {
     let mut answer = Occurs::Absent;
@@ -597,7 +606,11 @@ fn in_closure(
 
 /// One fresh variable for each binder of a closure, so that its body can be
 /// looked at.
-fn fresh_variables(cx: &Cx, closure: &Closure, depth: Lvl) -> Result<Vec<Value>, CoreError> {
+fn fresh_variables<'r>(
+    cx: &Cx<'r>,
+    closure: &Closure<'r>,
+    depth: Lvl,
+) -> Result<Vec<Value<'r>>, CoreError> {
     let arity = cx
         .store()
         .telescope(closure.telescope)
@@ -609,11 +622,11 @@ fn fresh_variables(cx: &Cx, closure: &Closure, depth: Lvl) -> Result<Vec<Value>,
 }
 
 /// Where the variable stands in a list of values.
-fn in_values(
-    cx: &Cx,
+fn in_values<'r>(
+    cx: &Cx<'r>,
     level: Lvl,
     depth: Lvl,
-    values: &[Value],
+    values: &[Value<'r>],
     rigid: bool,
     rec: u32,
 ) -> Result<Occurs, CoreError> {
@@ -626,7 +639,13 @@ fn in_values(
 
 /// Where the variable stands in what waits on a stuck value. Nothing on a
 /// spine is under a constructor.
-fn in_spine(cx: &Cx, level: Lvl, depth: Lvl, spine: &Spine, rec: u32) -> Result<Occurs, CoreError> {
+fn in_spine<'r>(
+    cx: &Cx<'r>,
+    level: Lvl,
+    depth: Lvl,
+    spine: &Spine<'r>,
+    rec: u32,
+) -> Result<Occurs, CoreError> {
     let mut answer = Occurs::Absent;
     for elim in spine {
         answer = match elim {
@@ -651,11 +670,11 @@ fn in_spine(cx: &Cx, level: Lvl, depth: Lvl, spine: &Spine, rec: u32) -> Result<
 }
 
 /// The values of an environment, outermost first.
-fn values_of(env: &Env) -> Vec<Value> {
+fn values_of<'r>(env: &Env<'r>) -> Vec<Value<'r>> {
     let mut found = Vec::new();
     for at in 0..env.len() {
         if let Some(value) = env.lookup(Ix(at)) {
-            found.push(value.clone());
+            found.push(*value);
         }
     }
     found.reverse();

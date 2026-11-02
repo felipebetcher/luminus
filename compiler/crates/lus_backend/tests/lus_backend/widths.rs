@@ -37,6 +37,7 @@ use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
 use lus_core::integer::{IntegerType, Sign, Width};
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
+use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Builder as Core};
@@ -383,11 +384,12 @@ impl Lib {
     /// Counts every global as the checker does, which has to accept each,
     /// then lowers what the entries name, for the target of this machine.
     fn lowered(mut self, entries: Entries<'_>) -> Result<(Program, Vec<DataId>), Vec<LowerError>> {
+        let region = Region::new();
         for (id, name) in &self.named {
             self.b.note_known(*id, name);
         }
         let mut levels = self.b.level_graph();
-        let mut cx = self.b.take_cx();
+        let mut cx = self.b.take_cx(&region);
         let mut info = CheckInfo::default();
         let mut errors: Vec<(GlobalId, Vec<CheckError>)> = Vec::new();
         let no_size =

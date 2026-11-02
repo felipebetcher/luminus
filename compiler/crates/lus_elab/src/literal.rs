@@ -20,13 +20,13 @@ use crate::error::{Elab, ElabError};
 use crate::matching::{CheckerBranch, checker_branch};
 
 /// A number where a type is expected. `negative` is set for `-digits`.
-pub(crate) fn check(
-    ctx: &mut Ctx,
+pub(crate) fn check<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     digits: Symbol,
     negative: bool,
-    expected: &Value,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     typed(ctx, (expr, digits, negative), expected, Waits::May)
 }
 
@@ -42,7 +42,7 @@ enum Waits {
 
 /// The literals whose integer type waited, each typed by what the rest of
 /// its definition fixed, or LUS2002 where nothing did (`lang.md` 2.3).
-pub(crate) fn settle(ctx: &mut Ctx) -> Elab<()> {
+pub(crate) fn settle<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
     for literal in ctx.take_deferred_literals() {
         let was = ctx.enter_scope(literal.scope.clone());
         let origin = ctx.origin_of_expr(literal.expr);
@@ -74,7 +74,7 @@ pub(crate) fn settle(ctx: &mut Ctx) -> Elab<()> {
 /// # Called by
 ///
 /// `crate::expr::array_of_length`.
-pub(crate) fn settle_known(ctx: &mut Ctx) -> Elab<()> {
+pub(crate) fn settle_known<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
     for literal in ctx.take_deferred_literals() {
         let forced = ctx.force(&literal.expected)?;
         if matches!(forced, Value::Flex(..)) || waits_on_unknown(ctx, &forced)? {
@@ -97,12 +97,12 @@ pub(crate) fn settle_known(ctx: &mut Ctx) -> Elab<()> {
 }
 
 /// The literal at the type it is expected at.
-fn typed(
-    ctx: &mut Ctx,
+fn typed<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     (expr, digits, negative): (ExprId, Symbol, bool),
-    expected: &Value,
+    expected: &Value<'r>,
     waits: Waits,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     let text = ctx.text(digits).to_string();
     let Ok(number) = text.parse::<BigUint>() else {
         return Err(ElabError::Core(CoreError::Malformed));
@@ -180,26 +180,26 @@ fn typed(
 
 /// An unknown that stands for the literal until the end of its definition,
 /// where it is typed by what the rest of the definition fixed.
-fn deferred(
-    ctx: &mut Ctx,
+fn deferred<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     (expr, digits, negative): (ExprId, Symbol, bool),
-    expected: &Value,
+    expected: &Value<'r>,
     origin: Origin,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     let (node, value) = ctx.fresh_term_meta(expected, origin)?;
     ctx.defer_literal(DeferredLiteral {
         scope: ctx.scope(),
         expr,
         digits,
         negative,
-        expected: expected.clone(),
+        expected: *expected,
         stands_for: value,
     });
     Ok(node)
 }
 
 /// Whether the sign or the width of an integer type is an unknown.
-fn waits_on_unknown(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+fn waits_on_unknown<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let Some((sign, width)) = keys_at(ctx.cx(), ty, 0)? else {
         return Ok(false);
     };
@@ -214,7 +214,7 @@ fn waits_on_unknown(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
 /// The first of the sign and the width of an integer type that is no
 /// constructor, where it is a key of the definition. `None` where one is
 /// neither, or is not yet known.
-fn open_key(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Lvl>> {
+fn open_key<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Lvl>> {
     let Some((sign, width)) = keys_at(ctx.cx(), ty, 0)? else {
         return Ok(None);
     };
@@ -235,13 +235,13 @@ fn open_key(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Lvl>> {
 /// A `match` on the key at `level`, with what `inside` makes in each case
 /// at the type `expected`. A key is closed in each copy, so the `match` is
 /// decided there and compiles to the branch taken (`lang.md` 2.15).
-fn by_case(
-    ctx: &mut Ctx,
+fn by_case<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     level: Lvl,
     origin: Origin,
-    expected: &Value,
-    inside: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+    inside: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     let depth = ctx.depth();
     let ix = level
         .to_index(depth)
@@ -249,7 +249,7 @@ fn by_case(
     let scrutinee = ctx.add(Term::Var(ix), origin);
     let ty = ctx
         .local_at(level)
-        .map(|local| local.ty.clone())
+        .map(|local| local.ty)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let Value::TypeCon(type_con, _) = ctx.force(&ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
@@ -298,13 +298,13 @@ fn by_case(
 }
 
 /// A closed `Nat`, in binary.
-fn nat_term(ctx: &mut Ctx, number: BigUint, origin: Origin) -> TermId {
+fn nat_term<'r>(ctx: &mut Ctx<'_, 'r>, number: BigUint, origin: Origin) -> TermId {
     let nat = ctx.cx_mut().store_mut().add_nat(number);
     ctx.add(Term::Nat(nat), origin)
 }
 
 /// A constructor of `Int` on a closed `Nat`.
-fn applied(ctx: &mut Ctx, ctor: CtorId, number: BigUint, origin: Origin) -> TermId {
+fn applied<'r>(ctx: &mut Ctx<'_, 'r>, ctor: CtorId, number: BigUint, origin: Origin) -> TermId {
     let field = nat_term(ctx, number, origin);
     let head = ctx.add(Term::Ctor(ctor), origin);
     let args = ctx.cx_mut().store_mut().add_terms(&[field]);
@@ -312,18 +312,18 @@ fn applied(ctx: &mut Ctx, ctor: CtorId, number: BigUint, origin: Origin) -> Term
 }
 
 /// A literal of an integer type, from its bits: it carries its type.
-fn machine(ctx: &mut Ctx, ty: IntegerType, bits: u64, origin: Origin) -> TermId {
+fn machine<'r>(ctx: &mut Ctx<'_, 'r>, ty: IntegerType, bits: u64, origin: Origin) -> TermId {
     ctx.add(Term::Integer(ty, bits), origin)
 }
 
 /// LUS2015: the literal, the type, and the range the type holds.
-fn does_not_fit(
-    ctx: &Ctx,
+fn does_not_fit<'r>(
+    ctx: &Ctx<'_, 'r>,
     expr: ExprId,
     ty: IntegerType,
     negative: bool,
     digits: &str,
-) -> ElabError {
+) -> ElabError<'r> {
     let literal = match negative {
         true => format!("-{digits}"),
         false => digits.to_string(),

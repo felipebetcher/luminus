@@ -52,7 +52,7 @@ use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value
 /// `lus_elab::top::zonked`, `lus_elab::constant::settle_one`,
 /// `lus_elab::inductive::type_body`, `lus_elab::holes::Decide::solved_proof`,
 /// `lus_elab::function::infer_function_of_class`.
-pub fn zonk(cx: &mut Cx, depth: Lvl, term: TermId) -> Result<TermId, CoreError> {
+pub fn zonk<'r>(cx: &mut Cx<'r>, depth: Lvl, term: TermId) -> Result<TermId, CoreError> {
     zonk_at(cx, depth, term, 0)
 }
 
@@ -83,7 +83,12 @@ pub fn zonk(cx: &mut Cx, depth: Lvl, term: TermId) -> Result<TermId, CoreError> 
 ///
 /// [`zonk`], [`zonk_telescope_at`], [`zonk_terms_at`], [`solution_of`],
 /// [`zonk_decided`].
-pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId, CoreError> {
+pub fn zonk_at<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    term: TermId,
+    rec: u32,
+) -> Result<TermId, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
@@ -128,7 +133,7 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
             add_like(cx, term, Term::Decided(made))
         }
         _ => {
-            let mut one = |cx: &mut Cx, child: Child| {
+            let mut one = |cx: &mut Cx<'r>, child: Child| {
                 let under = Lvl(depth.0.saturating_add(child.binders));
                 zonk_at(cx, under, child.term, next)
             };
@@ -142,7 +147,7 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
 
 /// The decided hole `id` with its goal and its hypotheses zonked, or `id`
 /// itself when neither changes.
-fn zonk_decided(cx: &mut Cx, id: DecidedId, rec: u32) -> Result<DecidedId, CoreError> {
+fn zonk_decided<'r>(cx: &mut Cx<'r>, id: DecidedId, rec: u32) -> Result<DecidedId, CoreError> {
     let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
     let goal = zonk_at(cx, Lvl(0), data.goal, rec)?;
     // The hypotheses are part of what the term holds, as the goal is: one
@@ -185,8 +190,8 @@ fn zonk_decided(cx: &mut Cx, id: DecidedId, rec: u32) -> Result<DecidedId, CoreE
 /// # Called by
 ///
 /// [`zonk_type_con`], [`zonk_ctor`].
-pub fn zonk_telescope(
-    cx: &mut Cx,
+pub fn zonk_telescope<'r>(
+    cx: &mut Cx<'r>,
     depth: Lvl,
     telescope: TelescopeId,
 ) -> Result<TelescopeId, CoreError> {
@@ -205,8 +210,8 @@ pub fn zonk_telescope(
 /// # Called by
 ///
 /// [`zonk_telescope`].
-pub fn zonk_telescope_at(
-    cx: &mut Cx,
+pub fn zonk_telescope_at<'r>(
+    cx: &mut Cx<'r>,
     depth: Lvl,
     telescope: TelescopeId,
     rec: u32,
@@ -242,7 +247,7 @@ pub fn zonk_telescope_at(
 /// How many binders the hypotheses of a decided hole stand under: the locals
 /// its goal is closed over, which are the binders of the goal when there is a
 /// hypothesis at all, since a hypothesis is a local or is read off one.
-fn decided_binders(cx: &Cx, goal: TermId, hypotheses: Range<TermId>) -> Lvl {
+fn decided_binders<'r>(cx: &Cx<'r>, goal: TermId, hypotheses: Range<TermId>) -> Lvl {
     if hypotheses.is_empty() {
         return Lvl(0);
     }
@@ -254,7 +259,7 @@ fn decided_binders(cx: &Cx, goal: TermId, hypotheses: Range<TermId>) -> Lvl {
 
 /// How many binders a proof of a decided hole may stand under: every binder
 /// of the goal, the locals and the parameters of a goal of function type.
-fn proof_binders(cx: &Cx, goal: TermId) -> Lvl {
+fn proof_binders<'r>(cx: &Cx<'r>, goal: TermId) -> Lvl {
     let mut count = 0u32;
     let mut at = goal;
     while let Some(Term::Pi(telescope, body, _)) = cx.store().term(at) {
@@ -277,8 +282,8 @@ fn proof_binders(cx: &Cx, goal: TermId) -> Lvl {
 /// # Called by
 ///
 /// [`zonk_type_con`], [`zonk_ctor`].
-pub fn zonk_terms(
-    cx: &mut Cx,
+pub fn zonk_terms<'r>(
+    cx: &mut Cx<'r>,
     depth: Lvl,
     terms: Range<TermId>,
 ) -> Result<Range<TermId>, CoreError> {
@@ -295,8 +300,8 @@ pub fn zonk_terms(
 /// # Called by
 ///
 /// [`zonk_terms`], [`zonk_decided`].
-pub fn zonk_terms_at(
-    cx: &mut Cx,
+pub fn zonk_terms_at<'r>(
+    cx: &mut Cx<'r>,
     depth: Lvl,
     terms: Range<TermId>,
     rec: u32,
@@ -340,7 +345,7 @@ pub fn zonk_terms_at(
 /// # Called by
 ///
 /// `lus_elab::top::zonk_new_types`.
-pub fn zonk_type_con(cx: &mut Cx, id: TypeConId) -> Result<(), CoreError> {
+pub fn zonk_type_con<'r>(cx: &mut Cx<'r>, id: TypeConId) -> Result<(), CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     let (params, indices) = (decl.params, decl.indices);
     let ctors = decl.ctors.clone();
@@ -361,7 +366,7 @@ pub fn zonk_type_con(cx: &mut Cx, id: TypeConId) -> Result<(), CoreError> {
 
 /// The fields and the result indices of one constructor, under the parameters
 /// of its type.
-fn zonk_ctor(cx: &mut Cx, id: CtorId, under_params: Lvl) -> Result<(), CoreError> {
+fn zonk_ctor<'r>(cx: &mut Cx<'r>, id: CtorId, under_params: Lvl) -> Result<(), CoreError> {
     let decl = cx.signature().ctor(id).ok_or(CoreError::BadId)?;
     let (fields, result_indices) = (decl.fields, decl.result_indices);
     let zonked_fields = zonk_telescope(cx, under_params, fields)?;
@@ -396,20 +401,20 @@ fn zonk_ctor(cx: &mut Cx, id: CtorId, under_params: Lvl) -> Result<(), CoreError
 /// `lus_elab::holes::Decide::not_fixed`, `lus_elab::holes::unknown_read`,
 /// `lus_elab::constant::settle_now`, `lus_elab::top::define`,
 /// `lus_elab::matching::written`.
-pub fn has_unsolved_meta(cx: &Cx, term: TermId) -> Option<MetaId> {
+pub fn has_unsolved_meta<'r>(cx: &Cx<'r>, term: TermId) -> Option<MetaId> {
     unsolved_in_term(cx, term, 0)
 }
 
 /// The depth under every binder of a telescope. A telescope the store does not
 /// hold has no binder; the walk that reads it answers `BadId` first.
-fn under_telescope(cx: &Cx, depth: Lvl, telescope: TelescopeId) -> Lvl {
+fn under_telescope<'r>(cx: &Cx<'r>, depth: Lvl, telescope: TelescopeId) -> Lvl {
     Lvl(depth.0.saturating_add(cx.store().telescope_len(telescope)))
 }
 
 /// Says that a zonked telescope binds as many names as the one it came from.
 /// `Signature` cannot read the store, so the count is checked here, where both
 /// are at hand, before a declaration is written back.
-fn same_count(cx: &Cx, old: TelescopeId, new: TelescopeId) -> Result<(), CoreError> {
+fn same_count<'r>(cx: &Cx<'r>, old: TelescopeId, new: TelescopeId) -> Result<(), CoreError> {
     if cx.store().telescope_len(old) == cx.store().telescope_len(new) {
         return Ok(());
     }
@@ -420,7 +425,12 @@ fn same_count(cx: &Cx, old: TelescopeId, new: TelescopeId) -> Result<(), CoreErr
 /// the node is evaluated under a fresh variable for each binder it stands
 /// under, and written back out with no glued call unfolded and no solved
 /// unknown left in it.
-fn solution_of(cx: &mut Cx, depth: Lvl, node: TermId, rec: u32) -> Result<TermId, CoreError> {
+fn solution_of<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    node: TermId,
+    rec: u32,
+) -> Result<TermId, CoreError> {
     let alone = match cx.store().term(node) {
         Some(Term::Meta(meta)) => read_open(cx, meta, rec)?,
         _ => None,
@@ -428,7 +438,7 @@ fn solution_of(cx: &mut Cx, depth: Lvl, node: TermId, rec: u32) -> Result<TermId
     let value = match alone {
         Some(value) => value,
         None => {
-            let env = cx.metas().fresh_env(depth);
+            let env = cx.metas().fresh_env(cx.region(), depth);
             eval_at(cx, &env, node, rec)?
         }
     };
@@ -449,7 +459,7 @@ fn solution_of(cx: &mut Cx, depth: Lvl, node: TermId, rec: u32) -> Result<TermId
 /// of the scope, as the reading of [`eval_at`] under fresh variables does,
 /// so a definition's metas are written back in the size of their solutions
 /// and not in that times the depth of the body.
-fn read_open(cx: &Cx, meta: MetaId, rec: u32) -> Result<Option<Value>, CoreError> {
+fn read_open<'r>(cx: &Cx<'r>, meta: MetaId, rec: u32) -> Result<Option<Value<'r>>, CoreError> {
     let metas = cx.metas();
     let (Some(depth), Some(term)) = (
         metas.scope(meta).map(|scope| scope.depth),
@@ -457,10 +467,20 @@ fn read_open(cx: &Cx, meta: MetaId, rec: u32) -> Result<Option<Value>, CoreError
     ) else {
         return Ok(None);
     };
-    if metas.reads_own_scope(meta, &metas.fresh_env(depth)) {
-        return Ok(metas.lookup(meta).cloned());
+    if metas.reads_own_scope(meta, &metas.fresh_env(cx.region(), depth)) {
+        return match metas.lookup(meta) {
+            Some(value) => Ok(Some(*value)),
+            // A meta of a definition left behind kept its solution as a term
+            // only, which its own variables read as the value was written.
+            None => Ok(Some(eval_at(
+                cx,
+                &metas.fresh_env(cx.region(), depth),
+                term,
+                rec,
+            )?)),
+        };
     }
-    match metas.open_env(meta) {
+    match metas.open_env(cx.region(), meta) {
         Some(env) => Ok(Some(eval_at(cx, &env, term, rec)?)),
         None => Ok(None),
     }
@@ -468,7 +488,7 @@ fn read_open(cx: &Cx, meta: MetaId, rec: u32) -> Result<Option<Value>, CoreError
 
 /// Adds a node in the place of another one, with the origin that one had. A
 /// zonked term stands where the term it was copied from stood.
-fn add_like(cx: &mut Cx, old: TermId, node: Term) -> Result<TermId, CoreError> {
+fn add_like<'r>(cx: &mut Cx<'r>, old: TermId, node: Term) -> Result<TermId, CoreError> {
     let origin = cx.store().origin(old).ok_or(CoreError::BadId)?;
     Ok(cx.store_mut().add(node, origin))
 }
@@ -482,7 +502,7 @@ fn one_more(depth: Lvl) -> Lvl {
 
 /// The first unsolved meta of a term, in the order the term is written. A term
 /// nested past `MAX_DEPTH` gives `None`: `zonk` reports `TooDeep` on it first.
-fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
+fn unsolved_in_term<'r>(cx: &Cx<'r>, term: TermId, rec: u32) -> Option<MetaId> {
     if rec >= MAX_DEPTH {
         return None;
     }
@@ -493,12 +513,20 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
         // solution still leaves open.
         Term::Meta(meta) => match cx.metas().lookup(meta) {
             Some(solution) => unsolved_in_value(cx, solution, next),
-            None => Some(meta),
+            // A meta of a definition left behind: its solution as a term.
+            None => match cx.metas().solution_term(meta) {
+                Some(solution) => unsolved_in_term(cx, solution, next),
+                None => Some(meta),
+            },
         },
         Term::MetaIn(meta, args) => match cx.metas().lookup(meta) {
             Some(solution) => unsolved_in_value(cx, solution, next)
                 .or_else(|| unsolved_in_terms(cx, cx.store().terms(args), next)),
-            None => Some(meta),
+            None => match cx.metas().solution_term(meta) {
+                Some(solution) => unsolved_in_term(cx, solution, next)
+                    .or_else(|| unsolved_in_terms(cx, cx.store().terms(args), next)),
+                None => Some(meta),
+            },
         },
         // The goal of a decided hole is part of the term: a goal with an
         // unknown left in it is a hole nothing settled.
@@ -531,7 +559,7 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
 }
 
 /// The first unsolved meta of a list of terms.
-fn unsolved_in_terms(cx: &Cx, terms: &[TermId], rec: u32) -> Option<MetaId> {
+fn unsolved_in_terms<'r>(cx: &Cx<'r>, terms: &[TermId], rec: u32) -> Option<MetaId> {
     terms
         .iter()
         .find_map(|&term| unsolved_in_term(cx, term, rec))
@@ -539,7 +567,7 @@ fn unsolved_in_terms(cx: &Cx, terms: &[TermId], rec: u32) -> Option<MetaId> {
 
 /// The first unsolved meta in the types and the defaults of a telescope's
 /// binders.
-fn unsolved_in_telescope(cx: &Cx, id: TelescopeId, rec: u32) -> Option<MetaId> {
+fn unsolved_in_telescope<'r>(cx: &Cx<'r>, id: TelescopeId, rec: u32) -> Option<MetaId> {
     cx.store().telescope(id)?.iter().find_map(|binder| {
         unsolved_in_term(cx, binder.ty, rec).or_else(|| {
             binder
@@ -550,7 +578,7 @@ fn unsolved_in_telescope(cx: &Cx, id: TelescopeId, rec: u32) -> Option<MetaId> {
 }
 
 /// The first unsolved meta in the parts of a local function.
-fn unsolved_in_fix(cx: &Cx, id: FixId, rec: u32) -> Option<MetaId> {
+fn unsolved_in_fix<'r>(cx: &Cx<'r>, id: FixId, rec: u32) -> Option<MetaId> {
     let data = cx.store().fix_data(id)?;
     unsolved_in_telescope(cx, data.telescope, rec)
         .or_else(|| unsolved_in_term(cx, data.result, rec))
@@ -564,7 +592,7 @@ fn unsolved_in_fix(cx: &Cx, id: FixId, rec: u32) -> Option<MetaId> {
 /// elaborator zonks when it sets it. The type a `Tuple` value carries is not
 /// entered either; it is a lazy cell, and forcing it here would run work that
 /// only quoting asks for.
-fn unsolved_in_value(cx: &Cx, value: &Value, rec: u32) -> Option<MetaId> {
+fn unsolved_in_value<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Option<MetaId> {
     if rec >= MAX_DEPTH {
         return None;
     }
@@ -592,7 +620,12 @@ fn unsolved_in_value(cx: &Cx, value: &Value, rec: u32) -> Option<MetaId> {
             Some(solution) => {
                 unsolved_in_value(cx, solution, next).or_else(|| unsolved_in_spine(cx, spine, next))
             }
-            None => Some(*meta),
+            // A meta of a definition left behind: its solution as a term.
+            None => match cx.metas().solution_term(*meta) {
+                Some(solution) => unsolved_in_term(cx, solution, next)
+                    .or_else(|| unsolved_in_spine(cx, spine, next)),
+                None => Some(*meta),
+            },
         },
         Value::Unfold(head, spine, work) => {
             let inside = match head {
@@ -610,12 +643,12 @@ fn unsolved_in_value(cx: &Cx, value: &Value, rec: u32) -> Option<MetaId> {
         }
         Value::Tuple(_, fields) => unsolved_in_values(cx, fields, next),
         Value::TypeCon(_, args) | Value::Ctor(_, args) => unsolved_in_values(cx, args, next),
-        Value::Array(parts) => unsolved_in_values(cx, &[parts.0.clone(), parts.1.clone()], next),
+        Value::Array(parts) => unsolved_in_values(cx, &[parts.0, parts.1], next),
     }
 }
 
 /// The first unsolved meta of a list of values.
-fn unsolved_in_values(cx: &Cx, values: &[Value], rec: u32) -> Option<MetaId> {
+fn unsolved_in_values<'r>(cx: &Cx<'r>, values: &[Value<'r>], rec: u32) -> Option<MetaId> {
     values
         .iter()
         .find_map(|value| unsolved_in_value(cx, value, rec))
@@ -623,7 +656,7 @@ fn unsolved_in_values(cx: &Cx, values: &[Value], rec: u32) -> Option<MetaId> {
 
 /// The first unsolved meta of a closure: the terms it points at, and the values
 /// its free variables stand for.
-fn unsolved_in_closure(cx: &Cx, closure: &Closure, rec: u32) -> Option<MetaId> {
+fn unsolved_in_closure<'r>(cx: &Cx<'r>, closure: &Closure<'r>, rec: u32) -> Option<MetaId> {
     unsolved_in_telescope(cx, closure.telescope, rec)
         .or_else(|| unsolved_in_term(cx, closure.body, rec))
         .or_else(|| unsolved_in_env(cx, &closure.env, rec))
@@ -631,19 +664,19 @@ fn unsolved_in_closure(cx: &Cx, closure: &Closure, rec: u32) -> Option<MetaId> {
 
 /// The same for a local function that a value carries with the environment it
 /// was made in.
-fn unsolved_in_closed_fix(cx: &Cx, id: FixId, env: &Env, rec: u32) -> Option<MetaId> {
+fn unsolved_in_closed_fix<'r>(cx: &Cx<'r>, id: FixId, env: &Env<'r>, rec: u32) -> Option<MetaId> {
     unsolved_in_fix(cx, id, rec).or_else(|| unsolved_in_env(cx, env, rec))
 }
 
 /// The first unsolved meta in what an environment holds, innermost first.
-fn unsolved_in_env(cx: &Cx, env: &Env, rec: u32) -> Option<MetaId> {
+fn unsolved_in_env<'r>(cx: &Cx<'r>, env: &Env<'r>, rec: u32) -> Option<MetaId> {
     (0..env.len())
         .filter_map(|index| env.lookup(crate::ids::Ix(index)))
         .find_map(|value| unsolved_in_value(cx, value, rec))
 }
 
 /// The first unsolved meta in the eliminations that wait on a stuck value.
-fn unsolved_in_spine(cx: &Cx, spine: &Spine, rec: u32) -> Option<MetaId> {
+fn unsolved_in_spine<'r>(cx: &Cx<'r>, spine: &Spine<'r>, rec: u32) -> Option<MetaId> {
     spine.iter().find_map(|elim| match elim {
         Elim::App(args) | Elim::Scope(args) => unsolved_in_values(cx, args, rec),
         Elim::Proj(_, _) => None,
@@ -680,7 +713,8 @@ mod tests {
 
     #[test]
     fn a_term_the_store_does_not_hold_is_an_error_and_not_a_panic() {
-        let mut cx = Cx::default();
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
         assert_eq!(
             zonk(&mut cx, Lvl(0), TermId::new(0)).err(),
             Some(CoreError::BadId)
@@ -690,7 +724,8 @@ mod tests {
 
     #[test]
     fn zonking_stops_at_the_depth_limit() {
-        let mut cx = Cx::default();
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
         let term = cx
             .store_mut()
             .add(Term::Integer(IntegerType::U64, 1), Origin::CHECKER);
@@ -702,7 +737,8 @@ mod tests {
 
     #[test]
     fn a_declaration_or_a_list_that_is_not_there_is_an_error() {
-        let mut cx = Cx::default();
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
         assert_eq!(
             zonk_type_con(&mut cx, TypeConId::new(0)).err(),
             Some(CoreError::BadId)

@@ -15,6 +15,7 @@ use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, FixKind, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Memory, Prelude};
@@ -34,13 +35,15 @@ fn big(value: u64) -> BigUint {
 }
 
 /// An environment of `depth` variables: the context a term is read in.
-fn context(depth: u32) -> Env {
-    (0..depth).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))))
+fn context(region: &Region, depth: u32) -> Env<'_> {
+    (0..depth).fold(Env::empty(), |env, level| {
+        env.push(region, Value::var(Lvl(level)))
+    })
 }
 
 /// A run of values, as one shared list.
-fn args(values: Vec<Value>) -> Args {
-    Args::from(values)
+fn args<'r>(region: &'r Region, values: Vec<Value<'r>>) -> Args<'r> {
+    region.run(values)
 }
 
 /// A length as a `u32`. A test never makes more of anything than that.
@@ -58,7 +61,7 @@ fn at(depth: u32) -> ConvAt {
 }
 
 /// What kind of answer a comparison gave, which is what symmetry is about.
-fn kind(answer: &Conv) -> &'static str {
+fn kind(answer: &Conv<'_>) -> &'static str {
     match answer {
         Conv::Equal => "equal",
         Conv::Different { .. } => "different",
@@ -68,30 +71,40 @@ fn kind(answer: &Conv) -> &'static str {
 
 /// The prelude, moved into a context, with a level graph that holds the levels
 /// it handed out. Terms are built before this and compared after.
-struct Run {
+struct Run<'r> {
     p: Prelude,
-    cx: Cx,
+    cx: Cx<'r>,
     levels: LevelGraph,
 }
 
-impl Run {
-    fn of(mut p: Prelude) -> Run {
+impl<'r> Run<'r> {
+    fn of(mut p: Prelude, region: &'r Region) -> Run<'r> {
         let levels = p.b.level_graph();
-        let cx = p.b.take_cx();
+        let cx = p.b.take_cx(region);
         Run { p, cx, levels }
     }
 
+    /// The region the values of the run live in.
+    fn region(&self) -> &'r Region {
+        self.cx.region()
+    }
+
     /// The value of a term under `depth` fresh variables.
-    fn value(&mut self, term: TermId, depth: u32) -> Value {
-        ok(eval(&self.cx, &context(depth), term))
+    fn value(&mut self, term: TermId, depth: u32) -> Value<'r> {
+        ok(eval(&self.cx, &context(self.region(), depth), term))
     }
 
     /// Whether two values are the same, with nothing solving metas.
-    fn convert(&mut self, depth: u32, left: &Value, right: &Value) -> Conv {
+    fn convert(&mut self, depth: u32, left: &Value<'r>, right: &Value<'r>) -> Conv<'r> {
         ok(self.try_convert(depth, left, right))
     }
 
-    fn try_convert(&mut self, depth: u32, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+    fn try_convert(
+        &mut self,
+        depth: u32,
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         convert(
             &mut self.cx,
             &mut self.levels,
@@ -104,7 +117,7 @@ impl Run {
 
     /// The two directions of one comparison. They must agree, which is what
     /// makes conversion a relation and not a procedure.
-    fn both_ways(&mut self, depth: u32, left: &Value, right: &Value) -> &'static str {
+    fn both_ways(&mut self, depth: u32, left: &Value<'r>, right: &Value<'r>) -> &'static str {
         let there = self.convert(depth, left, right);
         let back = self.convert(depth, right, left);
         assert_eq!(kind(&there), kind(&back), "the two directions do not agree");
@@ -112,13 +125,13 @@ impl Run {
     }
 
     /// A value in the surface syntax, under `depth` binders.
-    fn show(&mut self, value: &Value, depth: u32) -> String {
+    fn show(&mut self, value: &Value<'r>, depth: u32) -> String {
         let term = ok(quote(&mut self.cx, Lvl(depth), value, QuoteMode::Folded));
         self.p.b.print_in(&self.cx, term)
     }
 
     /// A difference written out: where it is, and the two values there.
-    fn difference(&mut self, answer: &Conv, depth: u32) -> String {
+    fn difference(&mut self, answer: &Conv<'r>, depth: u32) -> String {
         match answer {
             Conv::Different {
                 left,
@@ -127,7 +140,7 @@ impl Run {
                 under,
             } => {
                 let steps: Vec<String> = path.iter().map(Step::to_string).collect();
-                let (left, right) = (left.clone(), right.clone());
+                let (left, right) = (*left, *right);
                 // The two sub-values stand under the binders the comparison
                 // went under, so they are quoted there and nowhere else.
                 let deeper = depth + index(under.len());
@@ -162,14 +175,14 @@ struct SolveIdentity {
     solved: Vec<MetaId>,
 }
 
-impl FlexHandler for SolveIdentity {
+impl<'r> FlexHandler<'r> for SolveIdentity {
     fn flex(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         at: ConvAt,
-        flexible: (MetaId, &Spine),
-        other: &Value,
-    ) -> Result<Option<Conv>, CoreError> {
+        flexible: (MetaId, &Spine<'r>),
+        other: &Value<'r>,
+    ) -> Result<Option<Conv<'r>>, CoreError> {
         // The speculative attempt may be thrown away, so nothing is solved in
         // it.
         if at.mode == ConvMode::Rigid {
@@ -184,7 +197,7 @@ impl FlexHandler for SolveIdentity {
         }
         for (place, argument) in spine.iter().enumerate() {
             let level = Lvl(place as u32);
-            match force(cx, argument.clone())? {
+            match force(cx, *argument)? {
                 Value::Rigid(Head::Var(found), rest) if rest.is_empty() && found == level => {}
                 _ => return Ok(None),
             }
@@ -222,19 +235,19 @@ impl SolveBare {
     }
 }
 
-impl FlexHandler for SolveBare {
+impl<'r> FlexHandler<'r> for SolveBare {
     fn flex(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         at: ConvAt,
-        flexible: (MetaId, &Spine),
-        other: &Value,
-    ) -> Result<Option<Conv>, CoreError> {
+        flexible: (MetaId, &Spine<'r>),
+        other: &Value<'r>,
+    ) -> Result<Option<Conv<'r>>, CoreError> {
         self.calls.push((flexible.0, at.mode));
         if at.mode == ConvMode::Rigid || !flexible.1.is_empty() {
             return Ok(None);
         }
-        lus_core::meta::solve_with_value(cx, flexible.0, other.clone())?;
+        lus_core::meta::solve_with_value(cx, flexible.0, *other)?;
         Ok(Some(Conv::Equal))
     }
 }
@@ -243,6 +256,7 @@ impl FlexHandler for SolveBare {
 
 #[test]
 fn terms_that_differ_only_in_their_names_are_equal() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     // function (x: Nat, y: Nat) { x; } against the same with other names.
     let x = p.b.binder(Mark::Many, "x", p.nat_ty);
@@ -253,13 +267,14 @@ fn terms_that_differ_only_in_their_names_are_equal() {
     let second = p.b.binder(Mark::Many, "second", p.nat_ty);
     let body = p.b.var(1);
     let right = p.b.lam(&[first, second], body);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (left, right) = (run.value(left, 0), run.value(right, 0));
     assert_eq!(run.both_ways(0, &left, &right), "equal");
 }
 
 #[test]
 fn a_function_is_equal_to_its_eta_expansion_both_ways() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     // axiom f: function (x: Nat) -> Nat;
     let x = p.b.binder(Mark::Many, "x", p.nat_ty);
@@ -278,7 +293,7 @@ fn a_function_is_equal_to_its_eta_expansion_both_ways() {
     let call = p.b.app(bare, &[bigger]);
     let other = p.b.lam(&[x], call);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (bare, expanded, other) = (
         run.value(bare, 0),
         run.value(expanded, 0),
@@ -290,6 +305,7 @@ fn a_function_is_equal_to_its_eta_expansion_both_ways() {
 
 #[test]
 fn an_unapplied_local_function_is_a_function() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     // function again(m: Nat) -> Nat { m; }, never applied. Its body stands
     // under [m, again], so `m` is index 1.
@@ -306,7 +322,7 @@ fn an_unapplied_local_function_is_a_function() {
     let body = p.successor(body);
     let bigger = p.b.lam(&[m], body);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (again, identity, bigger) = (
         run.value(again, 0),
         run.value(identity, 0),
@@ -324,6 +340,7 @@ fn an_unapplied_local_function_is_a_function() {
 
 #[test]
 fn two_opaque_local_functions_compare_what_they_captured() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     // function spin(n: Nat) -> Nat unbounded { spin(m); }, where `m` comes
     // from outside. Its body stands under [m, n, spin], so `m` is index 2. An
@@ -334,9 +351,17 @@ fn two_opaque_local_functions_compare_what_they_captured() {
     let body = p.b.app(itself, &[captured]);
     let spin = p.b.fix("spin", &[n], p.nat_ty, body, Unfold::Opaque);
 
-    let mut run = Run::of(p);
-    let here = ok(eval(&run.cx, &Env::empty().push(Value::var(Lvl(0))), spin));
-    let there = ok(eval(&run.cx, &Env::empty().push(Value::Nat(big(7))), spin));
+    let mut run = Run::of(p, &region);
+    let here = ok(eval(
+        &run.cx,
+        &Env::empty().push(&region, Value::var(Lvl(0))),
+        spin,
+    ));
+    let there = ok(eval(
+        &run.cx,
+        &Env::empty().push(&region, Value::Nat(region.nat(big(7)))),
+        spin,
+    ));
     assert!(
         matches!(here, Value::Rigid(Head::Fix(..), _)),
         "an unbounded loop stays rigid: {here:?}"
@@ -391,7 +416,7 @@ fn local(p: &mut Prelude, it: Local<'_>) -> TermId {
 }
 
 /// The id of a local function value, glued or stuck.
-fn fix_id(value: &Value) -> Option<FixId> {
+fn fix_id(value: &Value<'_>) -> Option<FixId> {
     match value {
         Value::Unfold(UnfoldHead::Fix(id, _), _, _) => Some(*id),
         Value::Rigid(Head::Fix(id, _), _) => Some(*id),
@@ -401,6 +426,7 @@ fn fix_id(value: &Value) -> Option<FixId> {
 
 #[test]
 fn a_local_function_is_equal_to_its_own_quotation() {
+    let region = Region::new();
     for unfold in [Unfold::Transparent, Unfold::Opaque] {
         let mut p = Prelude::new(true);
         // function go(n: Nat) -> Nat { go(k); }: it calls itself, and `k` is
@@ -415,11 +441,11 @@ fn a_local_function_is_equal_to_its_own_quotation() {
         };
         let term = local(&mut p, it);
 
-        let mut run = Run::of(p);
+        let mut run = Run::of(p, &region);
         // One variable stands in the context: `k`.
         let value = run.value(term, 1);
         let quoted = ok(quote(&mut run.cx, Lvl(1), &value, QuoteMode::Folded));
-        let again = ok(eval(&run.cx, &context(1), quoted));
+        let again = ok(eval(&run.cx, &context(&region, 1), quoted));
         // The copy is another term, so an id is no answer by itself.
         assert!(fix_id(&value).is_some(), "{value:?}");
         assert_ne!(fix_id(&value), fix_id(&again), "the copy kept the id");
@@ -433,6 +459,7 @@ fn a_local_function_is_equal_to_its_own_quotation() {
 
 #[test]
 fn two_local_functions_that_differ_in_what_they_hold_are_different() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let nat_ty = p.nat_ty;
     let sort = p.b.sort();
@@ -477,7 +504,7 @@ fn two_local_functions_that_differ_in_what_they_hold_are_different() {
     let it = Local::new(nat_ty, body);
     let by_unfold = local(&mut p, it);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let plain = run.value(plain, 0);
     for (label, term) in [
         ("the same parts under another id", same),
@@ -501,6 +528,7 @@ fn two_local_functions_that_differ_in_what_they_hold_are_different() {
 
 #[test]
 fn two_local_functions_that_captured_other_values_are_different() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let nat_ty = p.nat_ty;
     // function go(n: Nat) -> Nat unbounded { succ(k); }: it reads `k` from
@@ -518,10 +546,14 @@ fn two_local_functions_that_captured_other_values_are_different() {
     };
     let two = local(&mut p, it);
 
-    let mut run = Run::of(p);
-    let here = ok(eval(&run.cx, &context(1), one));
-    let same = ok(eval(&run.cx, &context(1), two));
-    let there = ok(eval(&run.cx, &Env::empty().push(Value::Nat(big(7))), two));
+    let mut run = Run::of(p, &region);
+    let here = ok(eval(&run.cx, &context(&region, 1), one));
+    let same = ok(eval(&run.cx, &context(&region, 1), two));
+    let there = ok(eval(
+        &run.cx,
+        &Env::empty().push(&region, Value::Nat(region.nat(big(7)))),
+        two,
+    ));
     assert_ne!(fix_id(&here), fix_id(&same));
     assert_eq!(run.both_ways(1, &here, &same), "equal");
     assert_eq!(run.both_ways(1, &here, &there), "different");
@@ -529,6 +561,7 @@ fn two_local_functions_that_captured_other_values_are_different() {
 
 #[test]
 fn two_local_functions_that_are_equal_only_after_unfolding_still_are() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let nat_ty = p.nat_ty;
     // function go(n) { succ(n); } against function go(n) { add(1, n); }.
@@ -542,7 +575,7 @@ fn two_local_functions_that_are_equal_only_after_unfolding_still_are() {
     let it = Local::new(nat_ty, add_body);
     let right = local(&mut p, it);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (left, right) = (run.value(left, 0), run.value(right, 0));
     let before = run.cx.forces();
     assert_eq!(run.both_ways(0, &left, &right), "equal");
@@ -562,7 +595,7 @@ fn lam_of(p: &mut Prelude, binder: Binder, body: impl FnOnce(&mut Prelude) -> Te
 }
 
 /// The path of a difference.
-fn path_of(answer: &Conv) -> Vec<Step> {
+fn path_of(answer: &Conv<'_>) -> Vec<Step> {
     match answer {
         Conv::Different { path, .. } => path.clone(),
         other => panic!("{}", kind(other)),
@@ -571,6 +604,7 @@ fn path_of(answer: &Conv) -> Vec<Step> {
 
 #[test]
 fn two_lambdas_whose_binders_differ_only_in_a_mark_are_different() {
+    let region = Region::new();
     // `lang.md` 2.3: "A binder carries its mark (1.1), so `function (1 x:
     // Nat) { x }` and `function (* x: Nat) { x }` are two functions."
     let mut p = Prelude::new(true);
@@ -581,7 +615,7 @@ fn two_lambdas_whose_binders_differ_only_in_a_mark_are_different() {
     let erased = p.b.binder(Mark::Erased, "x", p.nat_ty);
     let erased = lam_of(&mut p, erased, |p| p.b.var(0));
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (owned, copied, erased) = (
         run.value(owned, 0),
         run.value(copied, 0),
@@ -596,6 +630,7 @@ fn two_lambdas_whose_binders_differ_only_in_a_mark_are_different() {
 
 #[test]
 fn two_lambdas_whose_binders_differ_only_in_a_type_are_different() {
+    let region = Region::new();
     // `lang.md` 2.3: "Two lambdas are the same function when their binders
     // are the same, mark for mark, type for type, implicit for implicit".
     // Every body throws its binders away, so only the types tell them apart.
@@ -622,7 +657,7 @@ fn two_lambdas_whose_binders_differ_only_in_a_type_are_different() {
     let body = p.b.nat_lit(0);
     let renamed = p.b.lam(&[a, b], body);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (of_nat, of_type) = (run.value(of_nat, 0), run.value(of_type, 0));
     assert_eq!(run.both_ways(0, &of_nat, &of_type), "different");
     let answer = run.convert(0, &of_nat, &of_type);
@@ -645,6 +680,7 @@ fn two_lambdas_whose_binders_differ_only_in_a_type_are_different() {
 
 #[test]
 fn two_lambdas_with_the_same_binders_and_convertible_bodies_are_equal() {
+    let region = Region::new();
     // `lang.md` 2.3: "and their bodies are the same under the same
     // variables". `add(zero, x)` is `x` once it runs; the names are not
     // compared.
@@ -665,7 +701,7 @@ fn two_lambdas_with_the_same_binders_and_convertible_bodies_are_equal() {
         p.successor(z)
     });
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (sum, bare, bigger) = (run.value(sum, 0), run.value(bare, 0), run.value(bigger, 0));
     assert_eq!(run.both_ways(0, &sum, &bare), "equal");
     assert_eq!(run.both_ways(0, &bare, &bigger), "different");
@@ -675,6 +711,7 @@ fn two_lambdas_with_the_same_binders_and_convertible_bodies_are_equal() {
 
 #[test]
 fn a_lambda_against_a_stuck_function_goes_by_eta() {
+    let region = Region::new();
     // `lang.md` 2.3: "A lambda and a value that is not one are compared
     // applied to the same fresh variables." The stuck value has no binders to
     // compare, so the lambda's mark is not looked at.
@@ -697,7 +734,7 @@ fn a_lambda_against_a_stuck_function_goes_by_eta() {
         p.b.app(f, &[x])
     });
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     // `f`, the one variable of the context, stands for a function.
     let f = Value::var(Lvl(0));
     let (copied, owned, other) = (
@@ -715,6 +752,7 @@ fn a_lambda_against_a_stuck_function_goes_by_eta() {
 
 #[test]
 fn a_binder_type_that_waits_on_a_meta_is_stuck_and_a_difference_wins() {
+    let region = Region::new();
     // A binder type that is an unsolved meta makes two lambdas wait on it,
     // unless their bodies differ: a difference wins over a meta.
     let mut p = Prelude::new(true);
@@ -729,7 +767,7 @@ fn a_binder_type_that_waits_on_a_meta_is_stuck_and_a_difference_wins() {
         p.successor(x)
     });
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let ty = Value::Sort(run.levels.fresh(), SortClass::Any);
     let meta = run
         .cx
@@ -751,6 +789,7 @@ fn a_binder_type_that_waits_on_a_meta_is_stuck_and_a_difference_wins() {
 
 #[test]
 fn a_binder_that_differs_in_its_mark_or_its_flag_is_not_the_same_binder() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let many = p.b.binder(Mark::Many, "a", p.nat_ty);
     let once = p.b.binder(Mark::One, "a", p.nat_ty);
@@ -761,7 +800,7 @@ fn a_binder_that_differs_in_its_mark_or_its_flag_is_not_the_same_binder() {
     let implicit = p.b.pi(&[implicit], p.nat_ty);
     let named = p.b.pi(&[named], p.nat_ty);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (many, once, implicit, named) = (
         run.value(many, 0),
         run.value(once, 0),
@@ -776,6 +815,7 @@ fn a_binder_that_differs_in_its_mark_or_its_flag_is_not_the_same_binder() {
 
 #[test]
 fn a_tuple_type_ignores_its_names_and_not_its_marks() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let first = p.b.binder(Mark::Many, "first", p.nat_ty);
     let second = p.b.binder(Mark::Many, "second", p.nat_ty);
@@ -792,7 +832,7 @@ fn a_tuple_type_ignores_its_names_and_not_its_marks() {
     let first = p.b.binder(Mark::Many, "first", p.nat_ty);
     let shorter = p.b.tuple_ty(&[first]);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (plain, renamed, marked, shorter) = (
         run.value(plain, 0),
         run.value(renamed, 0),
@@ -806,6 +846,7 @@ fn a_tuple_type_ignores_its_names_and_not_its_marks() {
 
 #[test]
 fn a_tuple_compares_its_fields_and_not_its_type() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let first = p.b.binder(Mark::Many, "first", p.nat_ty);
     let second = p.b.binder(Mark::Many, "second", p.nat_ty);
@@ -819,7 +860,7 @@ fn a_tuple_compares_its_fields_and_not_its_type() {
     let right = p.b.tuple(broken, &[one, two]);
     let other = p.b.tuple(ty, &[two, one]);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (left, right, other) = (run.value(left, 0), run.value(right, 0), run.value(other, 0));
     assert_eq!(run.both_ways(0, &left, &right), "equal");
     assert_eq!(run.both_ways(0, &left, &other), "different");
@@ -829,6 +870,7 @@ fn a_tuple_compares_its_fields_and_not_its_type() {
 
 #[test]
 fn add_of_zero_on_the_left_is_the_number_and_on_the_right_is_not() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let zero = p.b.ctor(p.zero);
     let n = p.b.var(0);
@@ -836,7 +878,7 @@ fn add_of_zero_on_the_left_is_the_number_and_on_the_right_is_not() {
     let n = p.b.var(0);
     let right = p.call(p.add, &[n, zero]);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     // One variable in the context: `n`.
     let (left, right) = (run.value(left, 1), run.value(right, 1));
     let n = Value::var(Lvl(0));
@@ -846,6 +888,7 @@ fn add_of_zero_on_the_left_is_the_number_and_on_the_right_is_not() {
 
 #[test]
 fn two_calls_with_convertible_arguments_are_decided_without_unfolding() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let three = p.b.nat_lit(3);
     let n = p.b.var(0);
@@ -856,7 +899,7 @@ fn two_calls_with_convertible_arguments_are_decided_without_unfolding() {
     let n = p.b.var(0);
     let right = p.call(p.add, &[three, n]);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (left, right) = (run.value(left, 1), run.value(right, 1));
     let before = run.cx.forces();
     assert_eq!(run.both_ways(1, &left, &right), "equal");
@@ -865,6 +908,7 @@ fn two_calls_with_convertible_arguments_are_decided_without_unfolding() {
 
 #[test]
 fn two_calls_of_one_constant_compare_their_arguments_as_far_as_each_takes() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     // add(add(zero, a), b) against add(a, b): the arguments are not the same
     // until the inner call is unfolded, which the comparison of the
@@ -878,13 +922,14 @@ fn two_calls_of_one_constant_compare_their_arguments_as_far_as_each_takes() {
     let b = p.b.var(0);
     let right = p.call(p.add, &[a, b]);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (left, right) = (run.value(left, 2), run.value(right, 2));
     assert_eq!(run.both_ways(2, &left, &right), "equal");
 }
 
 #[test]
 fn an_opaque_global_is_only_itself() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let body = p.b.nat_lit(3);
     let opaque = p.b.declare_global(
@@ -896,7 +941,7 @@ fn an_opaque_global_is_only_itself() {
     );
     let call = p.b.global(opaque);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (call, body) = (run.value(call, 0), run.value(body, 0));
     assert!(
         matches!(call, Value::Rigid(Head::Global(_), _)),
@@ -910,15 +955,16 @@ fn an_opaque_global_is_only_itself() {
 
 #[test]
 fn a_definition_of_a_branch_holds_inside_it_and_not_outside() {
+    let region = Region::new();
     let p = Prelude::new(true);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     // In the branch for `succ(k)`, the variable `n` is `succ(k)`
     // (`lang.md` 2.6). `n` is level 0 and `k` is level 1.
     let n = Value::var(Lvl(0));
-    let successor = Value::Ctor(run.p.succ, args(vec![Value::var(Lvl(1))]));
+    let successor = Value::Ctor(run.p.succ, args(&region, vec![Value::var(Lvl(1))]));
     assert_eq!(run.both_ways(2, &n, &successor), "different");
 
-    run.cx.push_def(Lvl(0), successor.clone());
+    run.cx.push_def(Lvl(0), successor);
     assert_eq!(run.both_ways(2, &n, &successor), "equal");
 
     assert!(run.cx.pop_def());
@@ -929,31 +975,56 @@ fn a_definition_of_a_branch_holds_inside_it_and_not_outside() {
 
 #[test]
 fn a_closed_number_is_the_constructors_it_stands_for() {
+    let region = Region::new();
     let p = Prelude::new(true);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (zero, succ) = (run.p.zero, run.p.succ);
 
     // A number past 2^64, which no chain of `succ` could be written out.
     let huge = big(u64::MAX) + 5u32;
-    let before = Value::Nat(&huge - 1u32);
-    let chain = Value::Ctor(succ, args(vec![before.clone()]));
-    assert_eq!(run.both_ways(0, &Value::Nat(huge.clone()), &chain), "equal");
+    let before = Value::Nat(region.nat(&huge - 1u32));
+    let chain = Value::Ctor(succ, args(&region, vec![before]));
+    assert_eq!(
+        run.both_ways(0, &Value::Nat(region.nat(huge.clone())), &chain),
+        "equal"
+    );
 
-    let smaller = Value::Ctor(succ, args(vec![Value::Nat(&huge - 2u32)]));
-    assert_eq!(run.both_ways(0, &Value::Nat(huge), &smaller), "different");
+    let smaller = Value::Ctor(
+        succ,
+        args(&region, vec![Value::Nat(region.nat(&huge - 2u32))]),
+    );
+    assert_eq!(
+        run.both_ways(0, &Value::Nat(region.nat(huge)), &smaller),
+        "different"
+    );
 
     // Zero on both sides, and zero against a `succ`.
-    let nothing = Value::Ctor(zero, args(Vec::new()));
-    assert_eq!(run.both_ways(0, &Value::Nat(big(0)), &nothing), "equal");
-    assert_eq!(run.both_ways(0, &Value::Nat(big(1)), &nothing), "different");
-    let one = Value::Ctor(succ, args(vec![nothing.clone()]));
-    assert_eq!(run.both_ways(0, &Value::Nat(big(0)), &one), "different");
+    let nothing = Value::Ctor(zero, args(&region, Vec::new()));
+    assert_eq!(
+        run.both_ways(0, &Value::Nat(region.nat(big(0))), &nothing),
+        "equal"
+    );
+    assert_eq!(
+        run.both_ways(0, &Value::Nat(region.nat(big(1))), &nothing),
+        "different"
+    );
+    let one = Value::Ctor(succ, args(&region, vec![nothing]));
+    assert_eq!(
+        run.both_ways(0, &Value::Nat(region.nat(big(0))), &one),
+        "different"
+    );
 
     // `succ` of a variable is a number only once the variable is one.
-    let stuck = Value::Ctor(succ, args(vec![Value::var(Lvl(0))]));
-    assert_eq!(run.both_ways(1, &Value::Nat(big(3)), &stuck), "different");
-    run.cx.push_def(Lvl(0), Value::Nat(big(2)));
-    assert_eq!(run.both_ways(1, &Value::Nat(big(3)), &stuck), "equal");
+    let stuck = Value::Ctor(succ, args(&region, vec![Value::var(Lvl(0))]));
+    assert_eq!(
+        run.both_ways(1, &Value::Nat(region.nat(big(3))), &stuck),
+        "different"
+    );
+    run.cx.push_def(Lvl(0), Value::Nat(region.nat(big(2))));
+    assert_eq!(
+        run.both_ways(1, &Value::Nat(region.nat(big(3))), &stuck),
+        "equal"
+    );
 }
 
 // ---- stuck matches ----------------------------------------------------------
@@ -977,6 +1048,7 @@ fn stuck_match(p: &mut Prelude) -> TermId {
 
 #[test]
 fn two_stuck_matches_are_equal_by_their_id_or_by_their_branches() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let one = stuck_match(&mut p);
     // The same `match`, written a second time: another `MatchId`, the same
@@ -1007,7 +1079,7 @@ fn two_stuck_matches_are_equal_by_their_id_or_by_their_branches() {
         None,
     );
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     // The environment is [n, m], so `n` is level 0 and `m` is level 1.
     let first = run.value(one, 2);
     let same_id = run.value(one, 2);
@@ -1027,8 +1099,8 @@ fn two_stuck_matches_are_equal_by_their_id_or_by_their_branches() {
     let in_another_env = ok(eval(
         &run.cx,
         &Env::empty()
-            .push(Value::var(Lvl(0)))
-            .push(Value::Nat(big(7))),
+            .push(&region, Value::var(Lvl(0)))
+            .push(&region, Value::Nat(region.nat(big(7)))),
         one,
     ));
     assert_eq!(run.both_ways(2, &first, &in_another_env), "different");
@@ -1041,8 +1113,8 @@ fn two_stuck_matches_are_equal_by_their_id_or_by_their_branches() {
 
 /// A call of `add` with every argument, where `add` is the one of the
 /// prelude: it is stuck when its first argument is.
-fn sum(run: &mut Run, head: &Value, left: Value, right: Value) -> Value {
-    ok(apply(&run.cx, head.clone(), args(vec![left, right])))
+fn sum<'r>(run: &mut Run<'r>, head: &Value<'r>, left: Value<'r>, right: Value<'r>) -> Value<'r> {
+    ok(apply(&run.cx, *head, args(run.region(), vec![left, right])))
 }
 
 #[test]
@@ -1053,11 +1125,12 @@ fn two_calls_stuck_on_one_variable_end_on_an_unknown() {
 }
 
 fn two_calls_on_one_variable() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let head = p.b.global(p.add);
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let head = run.value(head, 0);
-    let ty = Value::TypeCon(run.p.nat, args(Vec::new()));
+    let ty = Value::TypeCon(run.p.nat, args(&region, Vec::new()));
     let meta = run
         .cx
         .metas_mut()
@@ -1069,7 +1142,7 @@ fn two_calls_on_one_variable() {
     let n = Value::var(Lvl(0));
     let b = Value::var(Lvl(1));
     let unknown = Value::Flex(meta, Spine::new());
-    let left = sum(&mut run, &head, n.clone(), unknown);
+    let left = sum(&mut run, &head, n, unknown);
     let right = sum(&mut run, &head, n, b);
 
     let answer = run.try_convert(2, &left, &right);
@@ -1088,6 +1161,7 @@ fn two_calls_that_differ_in_what_every_branch_throws_away() {
 }
 
 fn two_calls_that_throw_it_away() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     // f = function f(n: Nat, a: Nat) -> Nat {
     //     match n { zero => zero; succ(k) => f(k, a); };
@@ -1116,11 +1190,11 @@ fn two_calls_that_throw_it_away() {
     let ignores = p.b.define("f", ty, value);
     let head = p.b.global(ignores);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let head = run.value(head, 0);
     let scrutinee = Value::var(Lvl(0));
     let (first, second) = (Value::var(Lvl(1)), Value::var(Lvl(2)));
-    let left = sum(&mut run, &head, scrutinee.clone(), first);
+    let left = sum(&mut run, &head, scrutinee, first);
     let right = sum(&mut run, &head, scrutinee, second);
 
     let answer = run.try_convert(3, &left, &right);
@@ -1137,10 +1211,11 @@ fn two_calls_that_throw_it_away() {
 
 #[test]
 fn a_meta_the_handler_does_not_solve_is_stuck_and_one_it_solves_is_equal() {
+    let region = Region::new();
     let p = Prelude::new(true);
     let nat_ty = p.nat_ty;
-    let mut run = Run::of(p);
-    let ty = Value::TypeCon(run.p.nat, args(Vec::new()));
+    let mut run = Run::of(p, &region);
+    let ty = Value::TypeCon(run.p.nat, args(&region, Vec::new()));
     let meta = run
         .cx
         .metas_mut()
@@ -1148,10 +1223,13 @@ fn a_meta_the_handler_does_not_solve_is_stuck_and_one_it_solves_is_equal() {
     // `?m(x, y)` in a context of two variables, against `x`.
     let applied = Value::Flex(
         meta,
-        Spine::from(vec![Elim::App(args(vec![
-            Value::var(Lvl(0)),
-            Value::var(Lvl(1)),
-        ]))]),
+        Spine::of(
+            &region,
+            &[Elim::App(args(
+                &region,
+                vec![Value::var(Lvl(0)), Value::var(Lvl(1))],
+            ))],
+        ),
     );
     let target = Value::var(Lvl(0));
 
@@ -1174,7 +1252,7 @@ fn a_meta_the_handler_does_not_solve_is_stuck_and_one_it_solves_is_equal() {
     assert_eq!(handler.solved, vec![meta]);
     // The solution stands: the meta now is that very function.
     assert!(run.cx.metas().is_solved(meta));
-    let forced = ok(force(&run.cx, applied.clone()));
+    let forced = ok(force(&run.cx, applied));
     assert!(
         matches!(forced, Value::Rigid(Head::Var(Lvl(0)), _)),
         "{forced:?}"
@@ -1185,20 +1263,27 @@ fn a_meta_the_handler_does_not_solve_is_stuck_and_one_it_solves_is_equal() {
 
 #[test]
 fn the_same_meta_with_the_same_spine_needs_no_handler() {
+    let region = Region::new();
     let p = Prelude::new(true);
-    let mut run = Run::of(p);
-    let ty = Value::TypeCon(run.p.nat, args(Vec::new()));
+    let mut run = Run::of(p, &region);
+    let ty = Value::TypeCon(run.p.nat, args(&region, Vec::new()));
     let meta = run
         .cx
         .metas_mut()
         .fresh(ty, MetaMode::Erased, Origin::CHECKER);
     let one = Value::Flex(
         meta,
-        Spine::from(vec![Elim::App(args(vec![Value::var(Lvl(0))]))]),
+        Spine::of(
+            &region,
+            &[Elim::App(args(&region, vec![Value::var(Lvl(0))]))],
+        ),
     );
     let other = Value::Flex(
         meta,
-        Spine::from(vec![Elim::App(args(vec![Value::var(Lvl(1))]))]),
+        Spine::of(
+            &region,
+            &[Elim::App(args(&region, vec![Value::var(Lvl(1))]))],
+        ),
     );
     assert_eq!(run.both_ways(2, &one, &one), "equal");
     // The same meta on two spines that differ is not decided here.
@@ -1219,13 +1304,14 @@ fn identity(p: &mut Prelude, name: &str) -> GlobalId {
 
 #[test]
 fn two_calls_that_unfold_to_the_same_meta_compare_the_meta_with_itself() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let one = identity(&mut p, "one");
     let other = identity(&mut p, "other");
     let (one, other) = (p.b.global(one), p.b.global(other));
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (one, other) = (run.value(one, 0), run.value(other, 0));
-    let ty = Value::TypeCon(run.p.nat, args(Vec::new()));
+    let ty = Value::TypeCon(run.p.nat, args(&region, Vec::new()));
     let meta = run
         .cx
         .metas_mut()
@@ -1233,8 +1319,8 @@ fn two_calls_that_unfold_to_the_same_meta_compare_the_meta_with_itself() {
     let unknown = Value::Flex(meta, Spine::new());
     // `one(?m)` against `other(?m)`: two glued calls of different heads, so
     // both are unfolded, and each is `?m`.
-    let left = ok(apply(&run.cx, one, args(vec![unknown.clone()])));
-    let right = ok(apply(&run.cx, other, args(vec![unknown])));
+    let left = ok(apply(&run.cx, one, args(&region, vec![unknown])));
+    let right = ok(apply(&run.cx, other, args(&region, vec![unknown])));
     assert!(matches!(left, Value::Unfold(..)), "{left:?}");
     assert!(matches!(right, Value::Unfold(..)), "{right:?}");
     assert_eq!(run.both_ways(0, &left, &right), "equal");
@@ -1256,31 +1342,32 @@ fn two_calls_that_unfold_to_the_same_meta_compare_the_meta_with_itself() {
 
 /// `f(left, right)`, where `f` is the variable at level 0: a stuck call, so
 /// that the two arguments are compared one after the other.
-fn call_of(left: Value, right: Value) -> Value {
+fn call_of<'r>(region: &'r Region, left: Value<'r>, right: Value<'r>) -> Value<'r> {
     Value::Rigid(
         Head::Var(Lvl(0)),
-        Spine::from(vec![Elim::App(args(vec![left, right]))]),
+        Spine::of(region, &[Elim::App(args(region, vec![left, right]))]),
     )
 }
 
 #[test]
 fn a_difference_in_a_later_argument_wins_over_a_meta_in_an_earlier_one() {
+    let region = Region::new();
     let p = Prelude::new(true);
-    let mut run = Run::of(p);
-    let ty = Value::TypeCon(run.p.nat, args(Vec::new()));
+    let mut run = Run::of(p, &region);
+    let ty = Value::TypeCon(run.p.nat, args(&region, Vec::new()));
     let meta = run
         .cx
         .metas_mut()
         .fresh(ty, MetaMode::Erased, Origin::CHECKER);
     let unknown = Value::Flex(meta, Spine::new());
-    let a = Value::Nat(big(1));
+    let a = Value::Nat(region.nat(big(1)));
     let b = Value::var(Lvl(1));
-    let left = call_of(unknown, a.clone());
+    let left = call_of(&region, unknown, a);
 
     // `f(?m, 1)` against `f(b, 2)` cannot hold, whatever `?m` is, so the
     // answer is the difference and not the meta: the elaborator reports it
     // now instead of postponing an equation that never moves.
-    let right = call_of(b.clone(), Value::Nat(big(2)));
+    let right = call_of(&region, b, Value::Nat(region.nat(big(2))));
     let answer = run.convert(2, &left, &right);
     match &answer {
         Conv::Different { path, .. } => assert_eq!(path.as_slice(), [Step::Argument(1)]),
@@ -1289,7 +1376,7 @@ fn a_difference_in_a_later_argument_wins_over_a_meta_in_an_earlier_one() {
     assert_eq!(run.both_ways(2, &left, &right), "different");
 
     // With that argument equal, the meta is the only thing in the way.
-    let right = call_of(b, a);
+    let right = call_of(&region, b, a);
     let answer = run.convert(2, &left, &right);
     assert!(
         matches!(answer, Conv::Stuck(found) if found == meta),
@@ -1301,14 +1388,15 @@ fn a_difference_in_a_later_argument_wins_over_a_meta_in_an_earlier_one() {
 
 #[test]
 fn a_later_argument_is_solved_although_an_earlier_one_was_stuck() {
+    let region = Region::new();
     let p = Prelude::new(true);
     let nat_ty = p.nat_ty;
-    let mut run = Run::of(p);
-    let ty = Value::TypeCon(run.p.nat, args(Vec::new()));
+    let mut run = Run::of(p, &region);
+    let ty = Value::TypeCon(run.p.nat, args(&region, Vec::new()));
     let first = run
         .cx
         .metas_mut()
-        .fresh(ty.clone(), MetaMode::Erased, Origin::CHECKER);
+        .fresh(ty, MetaMode::Erased, Origin::CHECKER);
     let second = run
         .cx
         .metas_mut()
@@ -1317,13 +1405,16 @@ fn a_later_argument_is_solved_although_an_earlier_one_was_stuck() {
     // first, whose spine is not a list of variables, and solves the second.
     let applied = Value::Flex(
         second,
-        Spine::from(vec![Elim::App(args(vec![
-            Value::var(Lvl(0)),
-            Value::var(Lvl(1)),
-        ]))]),
+        Spine::of(
+            &region,
+            &[Elim::App(args(
+                &region,
+                vec![Value::var(Lvl(0)), Value::var(Lvl(1))],
+            ))],
+        ),
     );
-    let left = call_of(Value::Flex(first, Spine::new()), applied);
-    let right = call_of(Value::var(Lvl(0)), Value::Nat(big(5)));
+    let left = call_of(&region, Value::Flex(first, Spine::new()), applied);
+    let right = call_of(&region, Value::var(Lvl(0)), Value::Nat(region.nat(big(5))));
 
     let mut handler = SolveIdentity {
         ty: nat_ty,
@@ -1351,13 +1442,14 @@ fn a_later_argument_is_solved_although_an_earlier_one_was_stuck() {
 
 #[test]
 fn the_probe_of_one_meta_against_itself_commits_nothing() {
+    let region = Region::new();
     let p = Prelude::new(true);
-    let mut run = Run::of(p);
-    let ty = Value::TypeCon(run.p.nat, args(Vec::new()));
+    let mut run = Run::of(p, &region);
+    let ty = Value::TypeCon(run.p.nat, args(&region, Vec::new()));
     let outer = run
         .cx
         .metas_mut()
-        .fresh(ty.clone(), MetaMode::Erased, Origin::CHECKER);
+        .fresh(ty, MetaMode::Erased, Origin::CHECKER);
     let inner = run
         .cx
         .metas_mut()
@@ -1367,17 +1459,29 @@ fn the_probe_of_one_meta_against_itself_commits_nothing() {
     // of the spines is a speculative attempt and nothing it does may stand.
     let left = Value::Flex(
         outer,
-        Spine::from(vec![Elim::App(args(vec![
-            Value::Flex(inner, Spine::new()),
-            Value::Nat(big(1)),
-        ]))]),
+        Spine::of(
+            &region,
+            &[Elim::App(args(
+                &region,
+                vec![
+                    Value::Flex(inner, Spine::new()),
+                    Value::Nat(region.nat(big(1))),
+                ],
+            ))],
+        ),
     );
     let right = Value::Flex(
         outer,
-        Spine::from(vec![Elim::App(args(vec![
-            Value::Nat(big(7)),
-            Value::Nat(big(2)),
-        ]))]),
+        Spine::of(
+            &region,
+            &[Elim::App(args(
+                &region,
+                vec![
+                    Value::Nat(region.nat(big(7))),
+                    Value::Nat(region.nat(big(2))),
+                ],
+            ))],
+        ),
     );
 
     let mut handler = SolveBare { calls: Vec::new() };
@@ -1419,6 +1523,7 @@ fn define_dropper(p: &mut Prelude) -> GlobalId {
 
 #[test]
 fn a_thrown_away_attempt_leaves_no_level_equality() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let g = define_dropper(&mut p);
     let level_a = p.b.level();
@@ -1430,7 +1535,7 @@ fn a_thrown_away_attempt_leaves_no_level_equality() {
     let left = p.call(g, &[type_a, one]);
     let right = p.call(g, &[type_b, two]);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     // One level is above the other, so `a = b` would close a cycle through a
     // `<` and the program would fail LUS2006 (`lang.md` 1.4).
     ok(run.levels.add_lt(level_a, level_b, Origin(1)));
@@ -1447,6 +1552,7 @@ fn a_thrown_away_attempt_leaves_no_level_equality() {
 
 #[test]
 fn an_attempt_that_holds_keeps_the_equalities_it_rests_on() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let g = define_dropper(&mut p);
     let level_a = p.b.level();
@@ -1457,7 +1563,7 @@ fn an_attempt_that_holds_keeps_the_equalities_it_rests_on() {
     let left = p.call(g, &[type_a, one]);
     let right = p.call(g, &[type_b, one]);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (left, right) = (run.value(left, 0), run.value(right, 0));
     let answer = ok(convert(
         &mut run.cx,
@@ -1486,11 +1592,12 @@ fn an_attempt_that_holds_keeps_the_equalities_it_rests_on() {
 
 #[test]
 fn an_answer_that_is_not_equal_records_no_level_equality() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let level_a = p.b.level();
     let level_b = p.b.level();
-    let mut run = Run::of(p);
-    let ty = Value::TypeCon(run.p.nat, args(Vec::new()));
+    let mut run = Run::of(p, &region);
+    let ty = Value::TypeCon(run.p.nat, args(&region, Vec::new()));
     let meta = run
         .cx
         .metas_mut()
@@ -1499,20 +1606,29 @@ fn an_answer_that_is_not_equal_records_no_level_equality() {
     // `pair(Type_a, Type_a, Type_a, x)` against
     // `pair(Type_a, Type_a, Type_b, y)`: the third argument gathers `a = b`
     // and the fourth settles the answer.
-    let of = |third: Value, fourth: Value| {
+    let of = |third, fourth| {
         Value::Ctor(
             pair,
-            args(vec![
-                Value::Sort(level_a, SortClass::Any),
-                Value::Sort(level_a, SortClass::Any),
-                third,
-                fourth,
-            ]),
+            args(
+                &region,
+                vec![
+                    Value::Sort(level_a, SortClass::Any),
+                    Value::Sort(level_a, SortClass::Any),
+                    third,
+                    fourth,
+                ],
+            ),
         )
     };
 
-    let left = of(Value::Sort(level_a, SortClass::Any), Value::Nat(big(1)));
-    let right = of(Value::Sort(level_b, SortClass::Any), Value::Nat(big(2)));
+    let left = of(
+        Value::Sort(level_a, SortClass::Any),
+        Value::Nat(region.nat(big(1))),
+    );
+    let right = of(
+        Value::Sort(level_b, SortClass::Any),
+        Value::Nat(region.nat(big(2))),
+    );
     assert_eq!(run.both_ways(0, &left, &right), "different");
     assert_eq!(run.levels.edge_count(), 0);
 
@@ -1520,7 +1636,10 @@ fn an_answer_that_is_not_equal_records_no_level_equality() {
         Value::Sort(level_a, SortClass::Any),
         Value::Flex(meta, Spine::new()),
     );
-    let right = of(Value::Sort(level_b, SortClass::Any), Value::Nat(big(1)));
+    let right = of(
+        Value::Sort(level_b, SortClass::Any),
+        Value::Nat(region.nat(big(1))),
+    );
     assert_eq!(run.both_ways(0, &left, &right), "stuck");
     assert_eq!(run.levels.edge_count(), 0);
 }
@@ -1529,6 +1648,7 @@ fn an_answer_that_is_not_equal_records_no_level_equality() {
 
 #[test]
 fn a_branch_of_a_constructor_the_signature_does_not_hold_is_a_bad_id() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     // Two `match`es on the same variable, with a branch for a constructor
     // that was never declared. They are two ids, so the branches are what
@@ -1564,7 +1684,7 @@ fn a_branch_of_a_constructor_the_signature_does_not_hold_is_a_bad_id() {
         None,
     );
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     assert!(run.cx.signature().ctor(unknown).is_none());
     let (one, two) = (run.value(one, 1), run.value(two, 1));
     // A branch of no fields would read both bodies under an environment that
@@ -1576,6 +1696,7 @@ fn a_branch_of_a_constructor_the_signature_does_not_hold_is_a_bad_id() {
 
 #[test]
 fn a_difference_says_where_it_is() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     // pair(Nat, Nat, pair(Nat, Nat, succ(a), b), b) against the same with
     // `succ(b)` inside: the difference is three levels down.
@@ -1596,7 +1717,7 @@ fn a_difference_says_where_it_is() {
     let left = inner(&mut p, left_inner);
     let right = inner(&mut p, right_inner);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (left, right) = (run.value(left, 2), run.value(right, 2));
     let answer = run.convert(2, &left, &right);
     match &answer {
@@ -1620,8 +1741,8 @@ fn a_difference_says_where_it_is() {
     cases.add("no step", &text);
 
     // A difference under a binder: the result of a function type.
-    let nothing = Value::Nat(big(0));
-    let one = Value::Nat(big(1));
+    let nothing = Value::Nat(region.nat(big(0)));
+    let one = Value::Nat(region.nat(big(1)));
     let answer = run.convert(2, &nothing, &one);
     let text = run.difference(&answer, 2);
     cases.add("two numbers", &text);
@@ -1630,7 +1751,7 @@ fn a_difference_says_where_it_is() {
 }
 
 /// The binders a difference stands under, by their text.
-fn under_of(run: &Run, answer: &Conv) -> Vec<String> {
+fn under_of(run: &Run<'_>, answer: &Conv<'_>) -> Vec<String> {
     match answer {
         Conv::Different { under, .. } => under.iter().map(|name| run.p.b.text(*name)).collect(),
         other => panic!("{}", kind(other)),
@@ -1638,15 +1759,16 @@ fn under_of(run: &Run, answer: &Conv) -> Vec<String> {
 }
 
 /// The two sub-values of a difference.
-fn parts_of(answer: &Conv) -> (Value, Value) {
+fn parts_of<'r>(answer: &Conv<'r>) -> (Value<'r>, Value<'r>) {
     match answer {
-        Conv::Different { left, right, .. } => (left.clone(), right.clone()),
+        Conv::Different { left, right, .. } => (*left, *right),
         other => panic!("{}", kind(other)),
     }
 }
 
 #[test]
 fn a_difference_under_a_binder_says_which_binders_it_stands_under() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     // function (* n: Nat) { n; } against function (* n: Nat) { succ(n); }.
     let n = p.b.binder(Mark::Many, "n", p.nat_ty);
@@ -1657,7 +1779,7 @@ fn a_difference_under_a_binder_says_which_binders_it_stands_under() {
     let body = p.successor(body);
     let right = p.b.lam(&[n], body);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (left, right) = (run.value(left, 0), run.value(right, 0));
     let answer = run.convert(0, &left, &right);
     match &answer {
@@ -1680,6 +1802,7 @@ fn a_difference_under_a_binder_says_which_binders_it_stands_under() {
 
 #[test]
 fn a_difference_in_a_branch_stands_under_the_fields_it_binds() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     // match pair { pair(first, second) => first; } against the same `match`
     // written again with `second` as its body. The scrutinee is a variable,
@@ -1706,7 +1829,7 @@ fn a_difference_in_a_branch_stands_under_the_fields_it_binds() {
     let one = written(&mut p, 1);
     let two = written(&mut p, 0);
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let (one, two) = (run.value(one, 1), run.value(two, 1));
     let answer = run.convert(1, &one, &two);
     match &answer {
@@ -1742,13 +1865,14 @@ fn a_comparison_that_goes_too_deep_stops() {
     // The two values are nested deeper than `MAX_DEPTH`, so the comparison
     // runs out of depth before it runs out of values.
     let answer = lus_testkit::with_big_stack(|| {
+        let region = Region::new();
         let p = Prelude::new(false);
-        let mut run = Run::of(p);
+        let mut run = Run::of(p, &region);
         let (zero, succ) = (run.p.zero, run.p.succ);
         let deep = |count: u32| {
-            let mut value = Value::Ctor(zero, args(Vec::new()));
+            let mut value = Value::Ctor(zero, args(&region, Vec::new()));
             for _ in 0..count {
-                value = Value::Ctor(succ, args(vec![value]));
+                value = Value::Ctor(succ, args(&region, vec![value]));
             }
             value
         };
@@ -1762,6 +1886,7 @@ fn a_comparison_that_goes_too_deep_stops() {
 
 #[test]
 fn every_pair_answers_the_same_in_both_directions() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     // A suite of pairs of terms, each with the answer it should give.
     let x = p.b.binder(Mark::Many, "x", p.nat_ty);
@@ -1831,7 +1956,7 @@ fn every_pair_answers_the_same_in_both_directions() {
         ("a number against a function", three, identity),
     ];
 
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, &region);
     let mut cases = Cases::new();
     for (label, left, right) in pairs {
         // Two variables stand in the context: `n` and one for the `match`.
@@ -1875,23 +2000,25 @@ impl Cases {
 /// Pairs of terms of the memory fixture under `depth` variables, each
 /// compared both ways: what each comparison gave.
 fn compare_memory(m: Memory, depth: u32, pairs: &[(TermId, TermId)]) -> Vec<&'static str> {
-    compare_memory_in(m, &context(depth), depth, pairs)
+    let region = Region::new();
+    compare_memory_in(&region, m, &context(&region, depth), depth, pairs)
 }
 
 /// The same, with the values the `depth` variables stand for given.
-fn compare_memory_in(
+fn compare_memory_in<'r>(
+    region: &'r Region,
     mut m: Memory,
-    env: &Env,
+    env: &Env<'r>,
     depth: u32,
     pairs: &[(TermId, TermId)],
 ) -> Vec<&'static str> {
     let mut levels = m.b.level_graph();
-    let mut cx = m.b.take_cx();
+    let mut cx = m.b.take_cx(region);
     let mut found = Vec::new();
     for &(left, right) in pairs {
         let left = ok(eval(&cx, env, left));
         let right = ok(eval(&cx, env, right));
-        let mut once = |one: &Value, other: &Value| {
+        let mut once = |one: &Value<'r>, other: &Value<'r>| {
             ok(convert(
                 &mut cx,
                 &mut levels,
@@ -1947,13 +2074,14 @@ fn arrays_lists_repeats_and_consts_convert_by_what_they_stand_for() {
 
 #[test]
 fn an_equation_on_literals_converts_with_the_value_it_names() {
+    let region = Region::new();
     let mut fx = machine::Fx::new();
     let call = fx.call3(fx.add_exact, 4000, 96);
     let sum = fx.first(call);
     let (right, wrong) = (fx.lit(4096), fx.lit(4097));
     let number = fx.nat_of(sum);
     let closed = fx.p.b.nat_lit(4096);
-    let mut run = Run::of(fx.p);
+    let mut run = Run::of(fx.p, &region);
     let sum = run.value(sum, 0);
     let (right, wrong) = (run.value(right, 0), run.value(wrong, 0));
     let (number, closed) = (run.value(number, 0), run.value(closed, 0));
@@ -1964,6 +2092,7 @@ fn an_equation_on_literals_converts_with_the_value_it_names() {
 
 #[test]
 fn a_decision_on_literals_converts_with_the_branch_it_takes() {
+    let region = Region::new();
     // match 3 < 4 { .Yes(_) { 1 } .No(_) { 2 } } is 1.
     let mut fx = machine::Fx::new();
     let test = fx.call2(fx.lt_op, 3, 4);
@@ -1973,7 +2102,7 @@ fn a_decision_on_literals_converts_with_the_branch_it_takes() {
     let taken = fx.p.b.match_on(test, dec, motive, &[(yes, one), (no, two)]);
     let other = fx.call2(fx.lt_op, 4, 3);
     let test_again = fx.call2(fx.lt_op, 3, 4);
-    let mut run = Run::of(fx.p);
+    let mut run = Run::of(fx.p, &region);
     let taken = run.value(taken, 0);
     let one = run.value(one, 0);
     let (other, test_again) = (run.value(other, 0), run.value(test_again, 0));
@@ -1983,6 +2112,7 @@ fn a_decision_on_literals_converts_with_the_branch_it_takes() {
 
 #[test]
 fn eq_on_equal_literals_is_yes_of_refl() {
+    let region = Region::new();
     // `5 == 5` is `.Yes(Eq(u64, 5, 5), .Refl(u64, 5))`.
     let mut fx = machine::Fx::new();
     let call = fx.call2(fx.eq_op, 5, 5);
@@ -1994,7 +2124,7 @@ fn eq_on_equal_literals_is_yes_of_refl() {
     let proof = fx.p.b.app(refl, &[word, five]);
     let yes = fx.p.b.ctor(fx.yes);
     let written = fx.p.b.app(yes, &[fact, proof]);
-    let mut run = Run::of(fx.p);
+    let mut run = Run::of(fx.p, &region);
     let call = run.value(call, 0);
     let written = run.value(written, 0);
     assert_eq!(run.both_ways(0, &call, &written), "equal");
@@ -2002,6 +2132,7 @@ fn eq_on_equal_literals_is_yes_of_refl() {
 
 #[test]
 fn an_equation_past_its_edge_is_no_value() {
+    let region = Region::new();
     // `(MAX + 1).sum` and `(3 - 4).diff` compute nothing, so neither is `0`.
     let mut fx = machine::Fx::new();
     let over = fx.call3(fx.add_exact, u64::MAX, 1);
@@ -2009,7 +2140,7 @@ fn an_equation_past_its_edge_is_no_value() {
     let under = fx.call3(fx.sub_exact, 3, 4);
     let under = fx.first(under);
     let zero = fx.lit(0);
-    let mut run = Run::of(fx.p);
+    let mut run = Run::of(fx.p, &region);
     let (over, under, zero) = (run.value(over, 0), run.value(under, 0), run.value(zero, 0));
     assert_ne!(run.both_ways(0, &over, &zero), "equal");
     assert_ne!(run.both_ways(0, &under, &zero), "equal");
@@ -2373,7 +2504,7 @@ mod machine {
 
 /// `twice(n) = add(n, n)` and `same(n) = n`, and the two values `twice`
 /// nested `depth` times around `a` and around `same(a)`.
-fn nested_twice(depth: u32) -> (Run, Value, Value, GlobalId) {
+fn nested_twice(region: &Region, depth: u32) -> (Run<'_>, Value<'_>, Value<'_>, GlobalId) {
     let mut p = Prelude::new(true);
     let nat = p.nat_ty;
     let n = p.b.binder(Mark::Many, "n", nat);
@@ -2398,7 +2529,7 @@ fn nested_twice(depth: u32) -> (Run, Value, Value, GlobalId) {
         left = p.call(twice, &[left]);
         right = p.call(twice, &[right]);
     }
-    let mut run = Run::of(p);
+    let mut run = Run::of(p, region);
     let (left, right) = (run.value(left, 1), run.value(right, 1));
     (run, left, right, twice)
 }
@@ -2410,7 +2541,8 @@ fn nested_twice(depth: u32) -> (Run, Value, Value, GlobalId) {
 /// bodies, the work doubled at each call.
 #[test]
 fn nested_calls_that_differ_by_unfolding_are_decided_by_their_arguments() {
-    let (mut run, left, right, _) = nested_twice(16);
+    let region = Region::new();
+    let (mut run, left, right, _) = nested_twice(&region, 16);
     run.cx.set_work(10_000);
     assert_eq!(kind(&run.convert(1, &left, &right)), "equal");
     assert_eq!(kind(&run.convert(1, &right, &left)), "equal");
@@ -2420,7 +2552,8 @@ fn nested_calls_that_differ_by_unfolding_are_decided_by_their_arguments() {
 /// against `add(a, a)` unfolds `twice`, and meets `add` as it is.
 #[test]
 fn the_higher_of_two_constants_unfolds_first() {
-    let (run, _, _, twice) = nested_twice(0);
+    let region = Region::new();
+    let (run, _, _, twice) = nested_twice(&region, 0);
     let store = run.cx.store();
     let signature = run.cx.signature();
     assert!(signature.height(store, twice) > signature.height(store, run.p.add));

@@ -60,6 +60,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
 use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::region::Region;
 use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
 use lus_core::value::{Elim, Env, Head, Spine, Value};
 use lus_diag::codes;
@@ -83,8 +84,8 @@ const MAX_READ: u32 = 16;
 
 /// What the search under the cases found: where it split, and the token of
 /// each case. It names locals by level and tokens by path.
-pub struct Plan {
-    node: Node,
+pub struct Plan<'r> {
+    node: Node<'r>,
     /// The tokens of the set, in the order the cases first find them.
     pub tokens: Vec<Token>,
     /// For each token of the set, whether the cases read it at the address
@@ -92,18 +93,18 @@ pub struct Plan {
     tied: Vec<bool>,
     /// The address asked, where it names nothing the statement made: a
     /// token that a case found at it by a proof is cast to it.
-    at: Option<Value>,
+    at: Option<Value<'r>>,
     /// Where the address stands among the arguments of the token.
     place: usize,
     /// The type of the address, as a token in scope has it.
-    ty: Value,
+    ty: Value<'r>,
 }
 
 /// How far the cases go: the token a case found, by its place in the set,
 /// or a split on a scrutinee.
-enum Node {
+enum Node<'r> {
     Leaf(Leaf),
-    Split(Split),
+    Split(Split<'r>),
 }
 
 /// The token a case found.
@@ -116,33 +117,33 @@ struct Leaf {
 }
 
 /// A split on one scrutinee.
-struct Split {
+struct Split<'r> {
     /// What is split on.
-    on: On,
+    on: On<'r>,
     /// Each constructor that index unification lets through, and what is
     /// found under it.
-    cases: Vec<(CtorId, Node)>,
+    cases: Vec<(CtorId, Node<'r>)>,
 }
 
 /// What a split takes apart.
 #[derive(Clone)]
-enum On {
+enum On<'r> {
     /// A local that nothing defined, which each branch defines.
     Local(Lvl),
     /// Any other value of a `type`, with its type: the checker binds it
     /// with no name, and the split is on that binding.
-    Bound(Value, Value),
+    Bound(Value<'r>, Value<'r>),
 }
 
 /// A scrutinee the checker bound with no name, where a case of the split
 /// on it stands: what the case reads names the binding where it names the
 /// scrutinee.
 #[derive(Clone)]
-struct Bound {
+struct Bound<'r> {
     /// The scrutinee, in the scope of the split.
-    value: Value,
+    value: Value<'r>,
     /// Its type.
-    ty: Value,
+    ty: Value<'r>,
     /// The binding.
     level: Lvl,
     /// The hypothesis of the case, `Eq(value, .C(fields))`, where index
@@ -152,27 +153,27 @@ struct Bound {
 
 /// A token in scope that may answer.
 #[derive(Clone)]
-struct Held {
+struct Held<'r> {
     root: Lvl,
     steps: Vec<(u32, Name)>,
     /// Its type as the cases read it: at the address it is tied to, where
     /// it is.
-    ty: Value,
+    ty: Value<'r>,
     /// Whether it is read at the address an equation ties its own to.
     tied: bool,
 }
 
 /// What a request asks, as the search under the cases reads it.
 #[derive(Clone)]
-struct Asked {
+struct Asked<'r> {
     /// The former of the token asked.
     former: GlobalId,
     /// Where its address stands among its arguments.
     place: usize,
     /// The address asked.
-    at: Value,
+    at: Value<'r>,
     /// Its type, a `Ref`.
-    ty: Value,
+    ty: Value<'r>,
     /// Where the request stands.
     origin: Origin,
 }
@@ -188,7 +189,7 @@ enum Stop {
 /// What the search splits on where a stuck `match` waits on `scrutinee`: a
 /// local that nothing defined, or any other value of a `type` with no
 /// unknown left to solve, which is bound with no name first.
-fn split_on(ctx: &mut Ctx, scrutinee: &Value) -> Elab<Option<On>> {
+fn split_on<'r>(ctx: &mut Ctx<'_, 'r>, scrutinee: &Value<'r>) -> Elab<'r, Option<On<'r>>> {
     let scrutinee = ctx.force(scrutinee)?;
     if let Value::Rigid(Head::Var(level), spine) = &scrutinee
         && spine.is_empty()
@@ -226,13 +227,17 @@ fn split_on(ctx: &mut Ctx, scrutinee: &Value) -> Elab<Option<On>> {
 /// its value too, and a body that binds a value comes out with a `match`
 /// on the value it bound, which no binding stands for: such a scrutinee
 /// has no binding (`lang.md` 2.6 and 4.6).
-fn scrutinee_term(ctx: &mut Ctx, scrutinee: &Value, origin: Origin) -> Elab<Option<TermId>> {
+fn scrutinee_term<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    scrutinee: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, Option<TermId>> {
     let defined: Vec<(Lvl, Value)> = ctx
         .locals()
         .iter()
         .rev()
         .filter_map(|local| match &local.kind {
-            crate::ctx::LocalKind::Defined(value) => Some((local.level, value.clone())),
+            crate::ctx::LocalKind::Defined(value) => Some((local.level, *value)),
             _ => None,
         })
         .collect();
@@ -262,10 +267,10 @@ fn scrutinee_term(ctx: &mut Ctx, scrutinee: &Value, origin: Origin) -> Elab<Opti
 /// of a function it holds on a binding of its scrutinee, as the program
 /// writes one (`lang.md` 2.6). Computing the body inlined the binding the
 /// program had, and a `match` that runs is on a path.
-fn rebound(ctx: &mut Ctx, written: TermId) -> Elab<TermId> {
+fn rebound<'r>(ctx: &mut Ctx<'_, 'r>, written: TermId) -> Elab<'r, TermId> {
     let mut types = BTreeMap::new();
     let scope = Inside {
-        env: ctx.env().clone(),
+        env: *ctx.env(),
         depth: ctx.depth(),
         types: Vec::new(),
     };
@@ -282,19 +287,19 @@ fn rebound(ctx: &mut Ctx, written: TermId) -> Elab<TermId> {
 /// scope, a variable for each one the term itself binds, and the type of
 /// each of those where it is known.
 #[derive(Clone)]
-struct Inside {
-    env: Env,
+struct Inside<'r> {
+    env: Env<'r>,
     depth: Lvl,
-    types: Vec<Option<Value>>,
+    types: Vec<Option<Value<'r>>>,
 }
 
-impl Inside {
+impl<'r> Inside<'r> {
     /// The same under one more binder of the term, of that type.
-    fn under(&self, ty: Option<Value>) -> Inside {
+    fn under(&self, region: &'r Region, ty: Option<Value<'r>>) -> Inside<'r> {
         let mut types = self.types.clone();
         types.push(ty);
         Inside {
-            env: self.env.push(Value::var(self.depth)),
+            env: self.env.push(region, Value::var(self.depth)),
             depth: Lvl(self.depth.0.saturating_add(1)),
             types,
         }
@@ -304,14 +309,14 @@ impl Inside {
 /// The type of the scrutinee of each `match` in the body of a function that
 /// is no path, by the `match`, as a term where the `match` stands. A type
 /// never runs, so a `match` in one is left as it is.
-fn scrutinee_types(
-    ctx: &mut Ctx,
+fn scrutinee_types<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     term: TermId,
-    inside: &Inside,
+    inside: &Inside<'r>,
     in_body: bool,
     types: &mut BTreeMap<MatchId, TermId>,
     rec: u32,
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     if rec >= MAX_READ * MAX_READ {
         return Err(ElabError::Core(CoreError::TooDeep));
     }
@@ -355,7 +360,7 @@ fn scrutinee_types(
         for binder in binders {
             scrutinee_types(ctx, binder.ty, &here, false, types, next)?;
             let ty = ctx.eval_in(&here.env, binder.ty)?;
-            here = here.under(Some(ty));
+            here = here.under(ctx.cx().region(), Some(ty));
         }
         // The result of a function type is a type, which never runs.
         let in_body = matches!(node, Term::Lam(..));
@@ -376,18 +381,25 @@ fn scrutinee_types(
         for binder in binders {
             scrutinee_types(ctx, binder.ty, &here, false, types, next)?;
             let ty = ctx.eval_in(&here.env, binder.ty)?;
-            here = here.under(Some(ty));
+            here = here.under(ctx.cx().region(), Some(ty));
         }
         scrutinee_types(ctx, data.result, &here, false, types, next)?;
         let itself = Value::Pi(
             lus_core::value::Closure {
-                env: inside.env.clone(),
+                env: inside.env,
                 telescope: data.telescope,
                 body: data.result,
             },
             lus_core::term::PiClass::Computed,
         );
-        return scrutinee_types(ctx, data.body, &here.under(Some(itself)), true, types, next);
+        return scrutinee_types(
+            ctx,
+            data.body,
+            &here.under(ctx.cx().region(), Some(itself)),
+            true,
+            types,
+            next,
+        );
     }
     if let Term::Let(id) = node
         && let Some(data) = ctx.cx().store().let_data(id)
@@ -398,7 +410,7 @@ fn scrutinee_types(
         return scrutinee_types(
             ctx,
             data.body,
-            &inside.under(Some(ty)),
+            &inside.under(ctx.cx().region(), Some(ty)),
             in_body,
             types,
             next,
@@ -408,7 +420,7 @@ fn scrutinee_types(
     for child in held {
         let mut here = inside.clone();
         for _ in 0..child.binders {
-            here = here.under(None);
+            here = here.under(ctx.cx().region(), None);
         }
         scrutinee_types(ctx, child.term, &here, in_body, types, next)?;
     }
@@ -419,19 +431,19 @@ fn scrutinee_types(
 /// where it is known: the motive stands under the scrutinee, and a branch
 /// under its fields, of the types its constructor gives them there, then
 /// under its hypotheses.
-fn match_types(
-    ctx: &mut Ctx,
-    (data, ty): (&MatchData, Option<Value>),
-    inside: &Inside,
+fn match_types<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (data, ty): (&MatchData, Option<Value<'r>>),
+    inside: &Inside<'r>,
     in_body: bool,
     types: &mut BTreeMap<MatchId, TermId>,
     rec: u32,
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     scrutinee_types(ctx, data.scrutinee, inside, in_body, types, rec)?;
     scrutinee_types(
         ctx,
         data.motive,
-        &inside.under(ty.clone()),
+        &inside.under(ctx.cx().region(), ty),
         false,
         types,
         rec,
@@ -443,7 +455,7 @@ fn match_types(
     for branch in branches {
         let mut here = inside.clone();
         for field in field_types(ctx, ty.as_ref(), &branch, inside)? {
-            here = here.under(field);
+            here = here.under(ctx.cx().region(), field);
         }
         let hypotheses = ctx
             .cx()
@@ -454,7 +466,7 @@ fn match_types(
         for hypothesis in hypotheses {
             scrutinee_types(ctx, hypothesis.ty, &here, false, types, rec)?;
             let stated = ctx.eval_in(&here.env, hypothesis.ty)?;
-            here = here.under(Some(stated));
+            here = here.under(ctx.cx().region(), Some(stated));
         }
         scrutinee_types(ctx, branch.body, &here, in_body, types, rec)?;
     }
@@ -464,12 +476,12 @@ fn match_types(
 /// The type of each field a branch binds, where the type of the scrutinee
 /// is known: the fields of its constructor at the parameters of the type,
 /// or the fields of a tuple type.
-fn field_types(
-    ctx: &mut Ctx,
-    ty: Option<&Value>,
+fn field_types<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ty: Option<&Value<'r>>,
     branch: &BranchData,
-    inside: &Inside,
-) -> Elab<Vec<Option<Value>>> {
+    inside: &Inside<'r>,
+) -> Elab<'r, Vec<Option<Value<'r>>>> {
     let count = lus_core::children::branch_fields(ctx.cx().store(), ctx.cx().signature(), branch)?;
     let unknown = vec![None; count as usize];
     let Some(ty) = ty else {
@@ -485,11 +497,11 @@ fn field_types(
             let params = ctx.cx().store().telescope_len(decl.params) as usize;
             let mut env = Env::empty();
             for arg in args.iter().take(params) {
-                env = env.push(arg.clone());
+                env = env.push(ctx.cx().region(), *arg);
             }
             (env, made.fields)
         }
-        (Value::TupleTy(closure, _), None) => (closure.env.clone(), closure.telescope),
+        (Value::TupleTy(closure, _), None) => (closure.env, closure.telescope),
         _ => return Ok(unknown),
     };
     let binders = ctx
@@ -505,7 +517,10 @@ fn field_types(
     for (step, binder) in binders.iter().enumerate() {
         out.push(Some(ctx.eval_in(&env, binder.ty)?));
         let step = u32::try_from(step).unwrap_or(u32::MAX);
-        env = env.push(Value::var(Lvl(inside.depth.0.saturating_add(step))));
+        env = env.push(
+            ctx.cx().region(),
+            Value::var(Lvl(inside.depth.0.saturating_add(step))),
+        );
     }
     Ok(out)
 }
@@ -514,11 +529,15 @@ fn field_types(
 /// core reads it as it reads any term's, where every binder of the term on
 /// the way has its type, and otherwise the hypothesis of a branch states
 /// it, `Eq(T, scrutinee, .C(fields))`.
-fn scrutinee_type(ctx: &mut Ctx, inside: &Inside, data: &MatchData) -> Elab<Option<TermId>> {
+fn scrutinee_type<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    inside: &Inside<'r>,
+    data: &MatchData,
+) -> Elab<'r, Option<TermId>> {
     if inside.types.iter().all(Option::is_some) {
         let mut locals = ctx.scope_locals();
         for ty in inside.types.iter().flatten() {
-            locals.push_bound(ty.clone());
+            locals.push_bound(*ty);
         }
         let (cx, levels) = ctx.core_mut();
         if let Ok(ty) = lus_core::check::typing::type_of(cx, levels, &mut locals, data.scrutinee)
@@ -544,7 +563,7 @@ fn scrutinee_type(ctx: &mut Ctx, inside: &Inside, data: &MatchData) -> Elab<Opti
         };
         let mut here = inside.clone();
         for _ in 0..fields {
-            here = here.under(None);
+            here = here.under(ctx.cx().region(), None);
         }
         let stated = ctx.eval_in(&here.env, first.ty)?;
         let Value::TypeCon(id, sides) = ctx.force(&stated)? else {
@@ -564,8 +583,8 @@ fn scrutinee_type(ctx: &mut Ctx, inside: &Inside, data: &MatchData) -> Elab<Opti
 /// on a binding of its scrutinee, `let s: T = e; match s`: the `match` moves
 /// under the binding, and its scrutinee is the binding. Inner ones first, so
 /// an outer binding moves them with the rest.
-fn rebind(
-    cx: &mut lus_core::eval::Cx,
+fn rebind<'r>(
+    cx: &mut lus_core::eval::Cx<'r>,
     term: TermId,
     (types, name): (&BTreeMap<MatchId, TermId>, Name),
     depth: Lvl,
@@ -620,7 +639,7 @@ fn rebind(
 }
 
 /// Whether a term is a path: a local or a global, and fields of it.
-fn is_path(ctx: &Ctx, term: TermId) -> bool {
+fn is_path<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
     match ctx.cx().store().term(term) {
         Some(Term::Var(_) | Term::Global(_)) => true,
         Some(Term::Proj(base, ..)) => is_path(ctx, base),
@@ -632,12 +651,12 @@ fn is_path(ctx: &Ctx, term: TermId) -> bool {
 /// `question` could not decide, where the search under the cases does
 /// (`lang.md` 4.6). `question` is `Eq(ty, held, at)`, of the address of a
 /// candidate and the address asked. More than eight scrutinees is LUS9006.
-pub fn by_case(
-    ctx: &mut Ctx,
-    asked: &Value,
-    question: &Value,
+pub fn by_case<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    asked: &Value<'r>,
+    question: &Value<'r>,
     made: (Origin, &str),
-) -> Elab<Option<Kind>> {
+) -> Elab<'r, Option<Kind<'r>>> {
     let Value::TypeCon(_, sides) = ctx.force(question)? else {
         return Ok(None);
     };
@@ -659,12 +678,12 @@ pub fn by_case(
     };
     // The cases answer the address asked, or the address an equation
     // ties it to, which reduces under them.
-    let at = tied_to_bound(ctx, ty, at)?.unwrap_or_else(|| at.clone());
+    let at = tied_to_bound(ctx, ty, at)?.unwrap_or(*at);
     let wanted = Asked {
         former,
         place,
         at,
-        ty: ty.clone(),
+        ty: *ty,
         origin: made.0,
     };
     let held = held(ctx, &wanted)?;
@@ -689,7 +708,7 @@ pub fn by_case(
     }
     // A token found by a proof is cast to the address asked, which the
     // binding names: it has to stand where the binding does.
-    let at = stable(&wanted.at, 0).then(|| wanted.at.clone());
+    let at = stable(&wanted.at, 0).then_some(wanted.at);
     if at.is_none() && casts(&node) {
         return Ok(None);
     }
@@ -723,7 +742,7 @@ pub fn by_case(
     }))
 }
 
-impl Plan {
+impl<'r> Plan<'r> {
     /// Whether the plan binds a scrutinee that is no local: its value
     /// stands on terms made where the request was asked, which the undo of
     /// the statement keeps.
@@ -735,7 +754,7 @@ impl Plan {
 }
 
 /// Whether a case found its token by a proof.
-fn casts(node: &Node) -> bool {
+fn casts<'r>(node: &Node<'r>) -> bool {
     match node {
         Node::Leaf(leaf) => leaf.cast,
         Node::Split(split) => split.cases.iter().any(|(_, under)| casts(under)),
@@ -745,13 +764,13 @@ fn casts(node: &Node) -> bool {
 /// Whether a value names nothing but locals, globals, constructors,
 /// literals and forms over them: nothing the store holds for the statement
 /// that made it, which is undone before the binding is written.
-fn stable(value: &Value, rec: u32) -> bool {
+fn stable<'r>(value: &Value<'r>, rec: u32) -> bool {
     if rec >= MAX_READ {
         return false;
     }
     let next = rec.saturating_add(1);
-    let all = |values: &[Value]| values.iter().all(|value| stable(value, next));
-    let spine_stable = |spine: &[Elim]| {
+    let all = |values: &[Value<'r>]| values.iter().all(|value| stable(value, next));
+    let spine_stable = |spine: &[Elim<'r>]| {
         spine.iter().all(|elim| match elim {
             Elim::App(args) | Elim::Scope(args) => all(args),
             Elim::Proj(..) => true,
@@ -770,7 +789,7 @@ fn stable(value: &Value, rec: u32) -> bool {
 
 /// The same node with each leaf numbered by its place in the set, which
 /// `order` collects in the order the cases first find each token.
-fn renumber(node: Node, order: &mut Vec<usize>) -> Node {
+fn renumber<'r>(node: Node<'r>, order: &mut Vec<usize>) -> Node<'r> {
     match node {
         Node::Leaf(leaf) => {
             let place = match order.iter().position(|one| *one == leaf.found) {
@@ -797,7 +816,10 @@ fn renumber(node: Node, order: &mut Vec<usize>) -> Node {
 }
 
 /// The former of a token type and its arguments.
-fn former_of(ctx: &Ctx, ty: &Value) -> Elab<Option<(GlobalId, Vec<Value>)>> {
+fn former_of<'r>(
+    ctx: &Ctx<'_, 'r>,
+    ty: &Value<'r>,
+) -> Elab<'r, Option<(GlobalId, Vec<Value<'r>>)>> {
     Ok(match ctx.force(ty)? {
         Value::Rigid(Head::Global(id), spine) => match spine.as_slice() {
             [Elim::App(args)] => Some((id, args.to_vec())),
@@ -809,7 +831,7 @@ fn former_of(ctx: &Ctx, ty: &Value) -> Elab<Option<(GlobalId, Vec<Value>)>> {
 
 /// The tokens in scope of the former asked, whose address is of the type
 /// asked.
-fn held(ctx: &mut Ctx, asked: &Asked) -> Elab<Vec<Held>> {
+fn held<'r>(ctx: &mut Ctx<'_, 'r>, asked: &Asked<'r>) -> Elab<'r, Vec<Held<'r>>> {
     let mut out = Vec::new();
     for one in crate::tokens::unspent(ctx)? {
         let Some((former, _)) = former_of(ctx, &one.ty)? else {
@@ -841,11 +863,11 @@ fn held(ctx: &mut Ctx, asked: &Asked) -> Elab<Vec<Held>> {
 /// The type of a token whose address stands at `place` among its arguments
 /// and is of type `ty`, read at the address an equation ties its own to,
 /// and that address: `None` where [`tied_to_bound`] gives none.
-fn read_tied(
-    ctx: &mut Ctx,
-    (token, place): (&Value, usize),
-    ty: &Value,
-) -> Elab<Option<(Value, Value)>> {
+fn read_tied<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (token, place): (&Value<'r>, usize),
+    ty: &Value<'r>,
+) -> Elab<'r, Option<(Value<'r>, Value<'r>)>> {
     let Some((former, mut args)) = former_of(ctx, token)? else {
         return Ok(None);
     };
@@ -855,7 +877,7 @@ fn read_tied(
     let Some(tied) = tied_to_bound(ctx, ty, slot)? else {
         return Ok(None);
     };
-    *slot = tied.clone();
+    *slot = tied;
     Ok(Some((crate::memory::applied(ctx, former, args)?, tied)))
 }
 
@@ -864,7 +886,11 @@ fn read_tied(
 /// on a scrutinee that is no local. No branch defines such a scrutinee, so
 /// the equation would not reduce under the cases: they read `at` as that
 /// address, which does (`lang.md` 4.6).
-fn tied_to_bound(ctx: &mut Ctx, ty: &Value, at: &Value) -> Elab<Option<Value>> {
+fn tied_to_bound<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ty: &Value<'r>,
+    at: &Value<'r>,
+) -> Elab<'r, Option<Value<'r>>> {
     if stuck_on(ctx, at, 0)?.is_some() {
         return Ok(None);
     }
@@ -877,15 +903,23 @@ fn tied_to_bound(ctx: &mut Ctx, ty: &Value, at: &Value) -> Elab<Option<Value>> {
 }
 
 /// The address of a token of the former asked.
-fn address(ctx: &Ctx, asked: &Asked, ty: &Value) -> Elab<Option<Value>> {
+fn address<'r>(
+    ctx: &Ctx<'_, 'r>,
+    asked: &Asked<'r>,
+    ty: &Value<'r>,
+) -> Elab<'r, Option<Value<'r>>> {
     Ok(former_of(ctx, ty)?.and_then(|(_, args)| args.get(asked.place).cloned()))
 }
 
 /// What to split on where the search stands: what the address asked is
 /// stuck on, then what an address an equation ties it to is stuck on, then
 /// the same for the address of each token in scope.
-fn scrutinee(ctx: &mut Ctx, asked: &Asked, held: &[Held]) -> Elab<Option<On>> {
-    let mut addresses = vec![asked.at.clone()];
+fn scrutinee<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    asked: &Asked<'r>,
+    held: &[Held<'r>],
+) -> Elab<'r, Option<On<'r>>> {
+    let mut addresses = vec![asked.at];
     for one in held {
         if let Some(at) = address(ctx, asked, &one.ty)? {
             addresses.push(at);
@@ -906,7 +940,7 @@ fn scrutinee(ctx: &mut Ctx, asked: &Asked, held: &[Held]) -> Elab<Option<On>> {
 
 /// The first scrutinee of a `match` inside a value that the search splits
 /// on, the innermost first.
-fn stuck_on(ctx: &mut Ctx, value: &Value, rec: u32) -> Elab<Option<On>> {
+fn stuck_on<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>, rec: u32) -> Elab<'r, Option<On<'r>>> {
     if rec >= MAX_READ {
         return Ok(None);
     }
@@ -916,7 +950,7 @@ fn stuck_on(ctx: &mut Ctx, value: &Value, rec: u32) -> Elab<Option<On>> {
             for (number, elim) in spine.iter().enumerate() {
                 if let Elim::Match(..) = elim {
                     let before = spine.get(..number).unwrap_or_default().to_vec();
-                    let scrutinee = Value::Rigid(head.clone(), Spine::from(before));
+                    let scrutinee = Value::Rigid(head, Spine::of(ctx.cx().region(), &before));
                     if let Some(on) = stuck_on(ctx, &scrutinee, next)? {
                         return Ok(Some(on));
                     }
@@ -946,11 +980,11 @@ fn stuck_on(ctx: &mut Ctx, value: &Value, rec: u32) -> Elab<Option<On>> {
 
 /// The other side of each equation in scope, at `ty`, the type of the
 /// address, whose one side is `at`.
-fn tied_to(ctx: &mut Ctx, ty: &Value, at: &Value) -> Elab<Vec<Value>> {
+fn tied_to<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, at: &Value<'r>) -> Elab<'r, Vec<Value<'r>>> {
     let Some(eq) = ctx.cx().signature().builtins().type_con(Known::PreludeEq) else {
         return Ok(Vec::new());
     };
-    let types: Vec<Value> = ctx.locals().iter().map(|local| local.ty.clone()).collect();
+    let types: Vec<Value> = ctx.locals().iter().map(|local| local.ty).collect();
     let mut out = Vec::new();
     for local in types {
         let Value::TypeCon(id, args) = ctx.force(&local)? else {
@@ -963,9 +997,9 @@ fn tied_to(ctx: &mut Ctx, ty: &Value, at: &Value) -> Elab<Vec<Value>> {
             continue;
         }
         if crate::call::converts_as_is(ctx, left, at)? {
-            out.push(right.clone());
+            out.push(*right);
         } else if crate::call::converts_as_is(ctx, right, at)? {
-            out.push(left.clone());
+            out.push(*left);
         }
     }
     Ok(out)
@@ -974,13 +1008,13 @@ fn tied_to(ctx: &mut Ctx, ty: &Value, at: &Value) -> Elab<Vec<Value>> {
 /// Finds under each case the token at the address asked, by its place in
 /// `held`. `top` is the scope of the request, where no token is proved
 /// there.
-fn plan(
-    ctx: &mut Ctx,
-    asked: &Asked,
-    held: &[Held],
+fn plan<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    asked: &Asked<'r>,
+    held: &[Held<'r>],
     count: &mut usize,
     top: bool,
-) -> Elab<Result<Node, Stop>> {
+) -> Elab<'r, Result<Node<'r>, Stop>> {
     if !top {
         let mut same = Vec::new();
         for (number, one) in held.iter().enumerate() {
@@ -1067,8 +1101,8 @@ fn plan(
 }
 
 /// The type the local at `level` is of, and its constructors.
-fn constructors_of(ctx: &mut Ctx, level: Lvl) -> Elab<(TypeConId, Vec<CtorId>)> {
-    let Some(ty) = ctx.local_at(level).map(|local| local.ty.clone()) else {
+fn constructors_of<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, (TypeConId, Vec<CtorId>)> {
+    let Some(ty) = ctx.local_at(level).map(|local| local.ty) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let Value::TypeCon(type_con, _) = ctx.force(&ty)? else {
@@ -1083,17 +1117,17 @@ fn constructors_of(ctx: &mut Ctx, level: Lvl) -> Elab<(TypeConId, Vec<CtorId>)> 
 /// Runs `body` with the local the split takes apart in scope: the local
 /// itself, or the binding with no name of a scrutinee that is no local,
 /// which this pushes and drops.
-fn with_split_local<T>(
-    ctx: &mut Ctx,
-    split: &Split,
-    body: &mut dyn FnMut(&mut Ctx, Lvl) -> Elab<T>,
-) -> Elab<T> {
+fn with_split_local<'r, T>(
+    ctx: &mut Ctx<'_, 'r>,
+    split: &Split<'r>,
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>, Lvl) -> Elab<'r, T>,
+) -> Elab<'r, T> {
     match &split.on {
         On::Local(level) => body(ctx, *level),
         On::Bound(_, ty) => {
             let here = ctx.locals_len();
             let name = ctx.no_name();
-            let level = ctx.push_bound(None, name, ty.clone(), None);
+            let level = ctx.push_bound(None, name, *ty, None);
             let made = body(ctx, level);
             ctx.truncate_locals(here);
             made
@@ -1104,17 +1138,17 @@ fn with_split_local<T>(
 /// Runs `inside` in the case `ctor` of the split, whose local stands at
 /// `level`, with the scrutinees bound with no name around it: `bound`, and
 /// the one of this split where it is no local.
-fn case_of<T>(
-    ctx: &mut Ctx,
-    split: &Split,
+fn case_of<'r, T>(
+    ctx: &mut Ctx<'_, 'r>,
+    split: &Split<'r>,
     level: Lvl,
     (ctor, origin): (CtorId, Origin),
-    bound: &[Bound],
-    inside: &mut dyn FnMut(&mut Ctx, &[Bound]) -> Elab<T>,
-) -> Elab<Option<CheckerBranch<T>>> {
+    bound: &[Bound<'r>],
+    inside: &mut dyn FnMut(&mut Ctx<'_, 'r>, &[Bound<'r>]) -> Elab<'r, T>,
+) -> Elab<'r, Option<CheckerBranch<T>>> {
     let said = match &split.on {
         On::Local(_) => Value::var(level),
-        On::Bound(value, _) => value.clone(),
+        On::Bound(value, _) => *value,
     };
     checker_branch_of(ctx, (level, &said), ctor, origin, &mut |ctx| {
         let mut around = bound.to_vec();
@@ -1127,8 +1161,8 @@ fn case_of<T>(
                 .is_some()
                 .then(|| Lvl(ctx.depth().0.saturating_sub(1)));
             around.push(Bound {
-                value: value.clone(),
-                ty: ty.clone(),
+                value: *value,
+                ty: *ty,
                 level,
                 hypothesis,
             });
@@ -1139,19 +1173,28 @@ fn case_of<T>(
 
 /// `value` with the scrutinee `target` read as the local at `to`, which the
 /// checker bound it to, and whether it mentions it (`lang.md` 2.6).
-fn read_as_binding(ctx: &mut Ctx, value: &Value, target: &Value, to: Lvl) -> Elab<(Value, bool)> {
+fn read_as_binding<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    value: &Value<'r>,
+    target: &Value<'r>,
+    to: Lvl,
+) -> Elab<'r, (Value<'r>, bool)> {
     Ok(
         match crate::matching::read_as_local(ctx, value, target, to)? {
             Some(read) => (read, true),
-            None => (value.clone(), false),
+            None => (*value, false),
         },
     )
 }
 
 /// A type as a case reads it: each scrutinee bound around the case read as
 /// its binding, which the case defines.
-fn read_in_case(ctx: &mut Ctx, ty: &Value, bound: &[Bound]) -> Elab<Value> {
-    let mut ty = ty.clone();
+fn read_in_case<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ty: &Value<'r>,
+    bound: &[Bound<'r>],
+) -> Elab<'r, Value<'r>> {
+    let mut ty = *ty;
     for one in bound {
         ty = read_as_binding(ctx, &ty, &one.value, one.level)?.0;
     }
@@ -1163,12 +1206,12 @@ fn read_in_case(ctx: &mut Ctx, ty: &Value, bound: &[Bound]) -> Elab<Value> {
 /// hypothesis of the case, `Eq(s, .C(fields))`. Where index unification
 /// stopped, the binding is not defined and stands for the scrutinee, so
 /// the type read so is the same and nothing is cast (`lang.md` 2.6).
-fn token_in_case(
-    ctx: &mut Ctx,
-    (mut term, mut ty): (TermId, Value),
-    bound: &[Bound],
+fn token_in_case<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (mut term, mut ty): (TermId, Value<'r>),
+    bound: &[Bound<'r>],
     origin: Origin,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     for one in bound {
         let (read, changed) = read_as_binding(ctx, &ty, &one.value, one.level)?;
         if !changed {
@@ -1182,8 +1225,8 @@ fn token_in_case(
                 return Err(ElabError::Core(CoreError::BadId));
             };
             let proof = ctx.add(Term::Var(ix), origin);
-            let before = ty.clone();
-            let family = |ctx: &mut Ctx, at: &Value| -> Elab<Value> {
+            let before = ty;
+            let family = |ctx: &mut Ctx<'_, 'r>, at: &Value<'r>| -> Elab<'r, Value<'r>> {
                 let Value::Rigid(Head::Var(level), _) = at else {
                     return Err(ElabError::Core(CoreError::Malformed));
                 };
@@ -1207,7 +1250,7 @@ fn token_in_case(
 }
 
 /// Every scrutinee the plan splits on.
-fn scrutinees(node: &Node, out: &mut Vec<On>) {
+fn scrutinees<'r>(node: &Node<'r>, out: &mut Vec<On<'r>>) {
     if let Node::Split(split) = node {
         out.push(split.on.clone());
         for (_, under) in &split.cases {
@@ -1218,13 +1261,13 @@ fn scrutinees(node: &Node, out: &mut Vec<On>) {
 
 /// The binding in front of the statement that takes the tokens of the
 /// plan apart by case, around what `body` makes (`lang.md` 4.6).
-pub fn split_by_case(
-    ctx: &mut Ctx,
-    made: &Move,
-    plan: &Plan,
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+pub fn split_by_case<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    made: &Move<'r>,
+    plan: &Plan<'r>,
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     // A scrutinee that came into scope inside what was undone is gone: the
     // binding stands further in.
     let depth = ctx.depth();
@@ -1258,10 +1301,10 @@ pub fn split_by_case(
         held.push(read);
         ties.push(Some(at));
     }
-    let outer = ctx.env().clone();
+    let outer = *ctx.env();
     let mut types = Vec::with_capacity(held.len());
     for field in 0..held.len() {
-        let mut each = |ctx: &mut Ctx, leaf: Leaf, bound: &[Bound]| {
+        let mut each = |ctx: &mut Ctx<'_, 'r>, leaf: Leaf, bound: &[Bound<'r>]| {
             field_type(ctx, plan, &held, (leaf, field), bound)
         };
         let joined = join(ctx, &plan.node, origin, (&outer, depth), &[], &mut each, 0)?;
@@ -1303,13 +1346,13 @@ fn arrangement(found: usize, count: usize) -> Vec<usize> {
 /// The type of field `field` of the tuple in the case of `leaf`, with the
 /// scrutinees `bound` around it: the token found is at the address asked
 /// where a proof put it there.
-fn field_type(
-    ctx: &mut Ctx,
-    plan: &Plan,
-    held: &[Value],
+fn field_type<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    plan: &Plan<'r>,
+    held: &[Value<'r>],
     (leaf, field): (Leaf, usize),
-    bound: &[Bound],
-) -> Elab<Value> {
+    bound: &[Bound<'r>],
+) -> Elab<'r, Value<'r>> {
     let Some(ty) = arrangement(leaf.found, held.len())
         .get(field)
         .and_then(|at| held.get(*at))
@@ -1333,17 +1376,17 @@ fn field_type(
 }
 
 /// What a leaf reads: the leaf and the scrutinees bound around it.
-type Each<'a, T> = &'a mut dyn FnMut(&mut Ctx, Leaf, &[Bound]) -> Elab<T>;
+type Each<'a, 'r, T> = &'a mut dyn FnMut(&mut Ctx<'_, 'r>, Leaf, &[Bound<'r>]) -> Elab<'r, T>;
 
 /// Runs `each` in the scope of every leaf under `node`, in order, and says
 /// whether it held at all of them.
-fn every_leaf(
-    ctx: &mut Ctx,
-    node: &Node,
+fn every_leaf<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    node: &Node<'r>,
     origin: Origin,
-    bound: &[Bound],
-    each: Each<'_, bool>,
-) -> Elab<bool> {
+    bound: &[Bound<'r>],
+    each: Each<'_, 'r, bool>,
+) -> Elab<'r, bool> {
     match node {
         Node::Leaf(leaf) => each(ctx, *leaf, bound),
         Node::Split(split) => with_split_local(ctx, split, &mut |ctx, level| {
@@ -1368,13 +1411,13 @@ fn every_leaf(
 }
 
 /// What `read` gives in the scope of the first leaf under `node`.
-fn first_leaf<T>(
-    ctx: &mut Ctx,
-    node: &Node,
+fn first_leaf<'r, T>(
+    ctx: &mut Ctx<'_, 'r>,
+    node: &Node<'r>,
     origin: Origin,
-    bound: &[Bound],
-    read: Each<'_, T>,
-) -> Elab<T> {
+    bound: &[Bound<'r>],
+    read: Each<'_, 'r, T>,
+) -> Elab<'r, T> {
     match node {
         Node::Leaf(leaf) => read(ctx, *leaf, bound),
         Node::Split(split) => {
@@ -1401,15 +1444,15 @@ fn first_leaf<T>(
 /// stands, with the scrutinees `bound` around it: the value every case
 /// gives, the head the cases share with each argument joined, and otherwise
 /// a `match` on the scrutinee of `node` over what each case gives.
-fn join(
-    ctx: &mut Ctx,
-    node: &Node,
+fn join<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    node: &Node<'r>,
     origin: Origin,
-    (env, depth): (&Env, Lvl),
-    bound: &[Bound],
-    each: Each<'_, Value>,
+    (env, depth): (&Env<'r>, Lvl),
+    bound: &[Bound<'r>],
+    each: Each<'_, 'r, Value<'r>>,
     rec: u32,
-) -> Elab<Value> {
+) -> Elab<'r, Value<'r>> {
     // The value as the first case gives it, as it is and then computed,
     // where it stands in the scope of `node`.
     for computed in [true, false] {
@@ -1449,7 +1492,7 @@ fn join(
             if every {
                 let mut args = Vec::with_capacity(shape.arity);
                 for number in 0..shape.arity {
-                    let mut arg = |ctx: &mut Ctx, found: Leaf, bound: &[Bound]| {
+                    let mut arg = |ctx: &mut Ctx<'_, 'r>, found: Leaf, bound: &[Bound<'r>]| {
                         let value = each(ctx, found, bound)?;
                         arguments(&ctx.force(&value)?)
                             .and_then(|args| args.get(number).cloned())
@@ -1466,12 +1509,12 @@ fn join(
                         next,
                     )?);
                 }
-                return Ok(shape.with(args));
+                return Ok(shape.with(ctx.cx().region(), args));
             }
         }
     }
     let term = case_match(ctx, split, origin, bound, None, &mut |ctx, under, bound| {
-        let env = ctx.env().clone();
+        let env = *ctx.env();
         let depth = ctx.depth();
         let value = join(ctx, under, origin, (&env, depth), bound, each, rec)?;
         let ty = crate::memory::type_of_value(ctx, &value)
@@ -1497,12 +1540,12 @@ enum ShapeHead {
 
 impl Shape {
     /// The value of this head over `args`.
-    fn with(&self, args: Vec<Value>) -> Value {
+    fn with<'r>(&self, region: &'r Region, args: Vec<Value<'r>>) -> Value<'r> {
         match self.head {
-            ShapeHead::TypeCon(id) => Value::TypeCon(id, args.into()),
-            ShapeHead::Ctor(id) => Value::Ctor(id, args.into()),
+            ShapeHead::TypeCon(id) => Value::TypeCon(id, region.run(args)),
+            ShapeHead::Ctor(id) => Value::Ctor(id, region.run(args)),
             ShapeHead::Global(id) => {
-                Value::Rigid(Head::Global(id), Spine::one(Elim::App(args.into())))
+                Value::Rigid(Head::Global(id), Spine::one(Elim::App(region.run(args))))
             }
         }
     }
@@ -1510,7 +1553,7 @@ impl Shape {
 
 /// The head of a value a join goes inside: a type former, a constructor, or
 /// a declared global applied once, which nothing unfolds.
-fn shape_of(value: &Value) -> Option<Shape> {
+fn shape_of<'r>(value: &Value<'r>) -> Option<Shape> {
     let (head, arity) = match value {
         Value::TypeCon(id, args) => (ShapeHead::TypeCon(*id), args.len()),
         Value::Ctor(id, args) => (ShapeHead::Ctor(*id), args.len()),
@@ -1524,7 +1567,7 @@ fn shape_of(value: &Value) -> Option<Shape> {
 }
 
 /// The arguments under the head of a value.
-fn arguments(value: &Value) -> Option<Vec<Value>> {
+fn arguments<'r>(value: &Value<'r>) -> Option<Vec<Value<'r>>> {
     match value {
         Value::TypeCon(_, args) | Value::Ctor(_, args) => Some(args.to_vec()),
         Value::Rigid(Head::Global(_), spine) => match spine.as_slice() {
@@ -1537,11 +1580,12 @@ fn arguments(value: &Value) -> Option<Vec<Value>> {
 
 /// What makes the body of each branch of a `match` the checker writes, with
 /// its type, under the scrutinees bound around the branch.
-type Branch<'a> = &'a mut dyn FnMut(&mut Ctx, &Node, &[Bound]) -> Elab<(TermId, Value)>;
+type Branch<'a, 'r> =
+    &'a mut dyn FnMut(&mut Ctx<'_, 'r>, &Node<'r>, &[Bound<'r>]) -> Elab<'r, (TermId, Value<'r>)>;
 
 /// What gives the motive of a `match` the checker writes, where the
 /// `match` stands, under the scrutinees bound around it.
-type Motive<'a> = &'a mut dyn FnMut(&mut Ctx, &[Bound]) -> Elab<Value>;
+type Motive<'a, 'r> = &'a mut dyn FnMut(&mut Ctx<'_, 'r>, &[Bound<'r>]) -> Elab<'r, Value<'r>>;
 
 /// The `match` on the scrutinee of `split`, in the scope where it stands
 /// with the scrutinees `bound` around it, with what `branch` makes in each
@@ -1549,14 +1593,14 @@ type Motive<'a> = &'a mut dyn FnMut(&mut Ctx, &[Bound]) -> Elab<Value>;
 /// and otherwise the type the first case gives, which mentions nothing of
 /// the case. A scrutinee that is no local is bound with no name around
 /// the `match`, which is on that binding (`lang.md` 2.6).
-fn case_match(
-    ctx: &mut Ctx,
-    split: &Split,
+fn case_match<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    split: &Split<'r>,
     origin: Origin,
-    bound: &[Bound],
-    mut motive: Option<Motive<'_>>,
-    branch: Branch<'_>,
-) -> Elab<TermId> {
+    bound: &[Bound<'r>],
+    mut motive: Option<Motive<'_, 'r>>,
+    branch: Branch<'_, 'r>,
+) -> Elab<'r, TermId> {
     let made = with_split_local(ctx, split, &mut |ctx, level| {
         let depth = ctx.depth();
         let Some(ix) = level.to_index(depth) else {
@@ -1569,8 +1613,8 @@ fn case_match(
         let mut at_match = bound.to_vec();
         if let On::Bound(value, ty) = &split.on {
             at_match.push(Bound {
-                value: value.clone(),
-                ty: ty.clone(),
+                value: *value,
+                ty: *ty,
                 level,
                 hypothesis: None,
             });
@@ -1651,7 +1695,7 @@ fn case_match(
 
 /// `(found: T0, rest: T1, ...)`, the tuple type of the binding, from the
 /// type of each field, which mentions no field before it.
-fn tuple_type(ctx: &mut Ctx, types: &[Value], origin: Origin) -> Elab<TermId> {
+fn tuple_type<'r>(ctx: &mut Ctx<'_, 'r>, types: &[Value<'r>], origin: Origin) -> Elab<'r, TermId> {
     let depth = ctx.depth();
     let mut binders = Vec::with_capacity(types.len());
     for (number, ty) in types.iter().enumerate() {
@@ -1670,21 +1714,26 @@ fn tuple_type(ctx: &mut Ctx, types: &[Value], origin: Origin) -> Elab<TermId> {
 }
 
 /// The tokens of the set as the binding gives them, where it stands.
-struct Set<'a> {
+struct Set<'a, 'r> {
     /// The tuple type of the binding.
-    tuple: &'a Value,
+    tuple: &'a Value<'r>,
     /// The type of each field of the tuple.
-    types: &'a [Value],
+    types: &'a [Value<'r>],
     /// For each token of the set, the address an equation ties its own to,
     /// where the cases read it there.
-    ties: &'a [Option<Value>],
+    ties: &'a [Option<Value<'r>>],
 }
 
 /// The tuple type of the binding as a case reads it, with the scrutinees
 /// `bound` around it read as their bindings.
-fn tuple_in_case(ctx: &mut Ctx, set: &Set<'_>, bound: &[Bound], origin: Origin) -> Elab<Value> {
+fn tuple_in_case<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    set: &Set<'_, 'r>,
+    bound: &[Bound<'r>],
+    origin: Origin,
+) -> Elab<'r, Value<'r>> {
     if bound.is_empty() {
-        return Ok(set.tuple.clone());
+        return Ok(*set.tuple);
     }
     let mut read = Vec::with_capacity(set.types.len());
     for ty in set.types {
@@ -1698,18 +1747,18 @@ fn tuple_in_case(ctx: &mut Ctx, set: &Set<'_>, bound: &[Bound], origin: Origin) 
 /// the set in the order each case gives it, the token found first. A token
 /// is cast to the address its own is tied to where the cases read it there,
 /// and the token found to the address asked where a proof put it there.
-fn binding_term(
-    ctx: &mut Ctx,
-    node: &Node,
+fn binding_term<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    node: &Node<'r>,
     origin: Origin,
-    (plan, set): (&Plan, &Set<'_>),
-    bound: &[Bound],
-) -> Elab<TermId> {
+    (plan, set): (&Plan<'r>, &Set<'_, 'r>),
+    bound: &[Bound<'r>],
+) -> Elab<'r, TermId> {
     let leaf = match node {
         Node::Leaf(leaf) => *leaf,
         Node::Split(split) => {
             let mut motive =
-                |ctx: &mut Ctx, bound: &[Bound]| tuple_in_case(ctx, set, bound, origin);
+                |ctx: &mut Ctx<'_, 'r>, bound: &[Bound<'r>]| tuple_in_case(ctx, set, bound, origin);
             return case_match(
                 ctx,
                 split,
@@ -1754,13 +1803,13 @@ fn binding_term(
 
 /// A token of type `ty` cast to the address `to` along the proof that 3.2
 /// gives where the checker stands, with its type there.
-fn cast_to(
-    ctx: &mut Ctx,
-    plan: &Plan,
-    (term, ty): (TermId, &Value),
-    to: &Value,
+fn cast_to<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    plan: &Plan<'r>,
+    (term, ty): (TermId, &Value<'r>),
+    to: &Value<'r>,
     origin: Origin,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     let Some(address) = former_of(ctx, ty)?.and_then(|(_, args)| args.get(plan.place).cloned())
     else {
         return Err(ElabError::Core(CoreError::Malformed));
@@ -1774,7 +1823,7 @@ fn cast_to(
 
 /// LUS9006: a request whose address is stuck on more scrutinees than the
 /// checker splits on (`lang.md` 4.6).
-fn too_many(ctx: &mut Ctx, (at, binder): (Origin, &str)) -> ElabError {
+fn too_many<'r>(ctx: &mut Ctx<'_, 'r>, (at, binder): (Origin, &str)) -> ElabError<'r> {
     ElabError::of(
         Diagnostic::new(
             codes::CONTENT_SPLIT_TOO_OFTEN,

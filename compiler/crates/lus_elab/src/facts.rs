@@ -16,6 +16,7 @@ use lus_core::class::Class4;
 use lus_core::ids::Mark;
 use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::library::Known;
+use lus_core::nat::BigUint;
 use lus_core::signature::Builtins;
 use lus_core::strict::variables_named;
 use lus_core::value::{Head, Value};
@@ -30,7 +31,6 @@ use crate::holes::Asked;
 use crate::hypotheses::{Anonymous, Spoken};
 use crate::memory::{Rest, applied, arguments_of, with_tuple};
 use crate::tokens::{at_path, path_text, settle_statement, unspent_of, used_by, used_by_kept};
-use lus_core::thin::ThinRc;
 
 /// Which declared function states a fact.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -68,10 +68,10 @@ impl Fact {
 /// The facts in scope. The functions of `memory.lus` that state them are
 /// read from the builtins.
 #[derive(Clone, Default)]
-pub struct Declared {
+pub struct Declared<'r> {
     /// The facts stated so far. One whose local is gone is dropped where
     /// the list is read.
-    stated: Vec<Stated>,
+    stated: Vec<Stated<'r>>,
     /// The tokens a fact was not stated of, since the cell is not known to
     /// have a size there: the question is not asked of one twice.
     declined: Vec<(u64, GlobalId)>,
@@ -82,13 +82,35 @@ pub struct Declared {
     /// not decided: the body they stand in, the function and what the fact
     /// speaks of. A statement that is elaborated again brings its tokens
     /// into scope as new locals, so a pair is known by what it speaks of.
-    declined_pairs: Vec<(Option<u64>, GlobalId, Vec<Value>)>,
+    declined_pairs: Vec<(Option<u64>, GlobalId, Vec<Value<'r>>)>,
+}
+
+impl Declared<'_> {
+    /// What was declared, over another region: a fact stated of a local is
+    /// left behind with the local, and so is a pair that was declined,
+    /// which is known by its values; what was declined of a token stays.
+    ///
+    /// # Cost
+    ///
+    /// Constant: each part is moved or started empty.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::rebrand`.
+    pub(crate) fn rebrand<'q>(self) -> Declared<'q> {
+        Declared {
+            stated: Vec::new(),
+            declined: self.declined,
+            quiet: self.quiet,
+            declined_pairs: Vec::new(),
+        }
+    }
 }
 
 /// One fact that was stated: the token its call gave back, which is in
 /// scope exactly where the fact is, and what the fact speaks of.
 #[derive(Clone)]
-struct Stated {
+struct Stated<'r> {
     /// The level of the token.
     level: Lvl,
     /// Which local of the run it is.
@@ -96,15 +118,15 @@ struct Stated {
     /// The function that was called.
     function: GlobalId,
     /// The arguments the fact depends on.
-    of: Vec<Value>,
+    of: Vec<Value<'r>>,
 }
 
-impl Declared {
+impl<'r> Declared<'r> {
     /// The names that a stated fact speaks of (`lang.md` 4.6): the number of
     /// an address and the size and the alignment of a type, or a part. A
     /// goal and a scope that mention none of them share no unknown with
     /// such a fact, so it decides nothing there (`lang.md` 3.1).
-    pub fn spoken_of(cx: &lus_core::eval::Cx, spoken: Spoken) -> Vec<GlobalId> {
+    pub fn spoken_of(cx: &lus_core::eval::Cx<'r>, spoken: Spoken) -> Vec<GlobalId> {
         let builtins = cx.signature().builtins();
         let names = match spoken {
             Spoken::Layout => vec![
@@ -126,7 +148,7 @@ impl Declared {
     }
 
     /// The types that a stated fact speaks of: `Part`, for a fact over parts.
-    pub fn types_spoken_of(cx: &lus_core::eval::Cx, spoken: Spoken) -> Vec<TypeConId> {
+    pub fn types_spoken_of(cx: &lus_core::eval::Cx<'r>, spoken: Spoken) -> Vec<TypeConId> {
         match spoken {
             Spoken::Part => cx
                 .signature()
@@ -139,7 +161,7 @@ impl Declared {
     }
 
     /// Whether the library declares none of the functions.
-    fn none(cx: &lus_core::eval::Cx) -> bool {
+    fn none(cx: &lus_core::eval::Cx<'r>) -> bool {
         let builtins = cx.signature().builtins();
         builtins.global(Known::MemoryPlaced).is_none()
             && builtins.global(Known::MemoryBounded).is_none()
@@ -148,7 +170,7 @@ impl Declared {
 }
 
 /// An access in scope that a fact is not stated of yet.
-struct Pending {
+struct Pending<'r> {
     /// The fact, and the function that states it.
     fact: Fact,
     function: GlobalId,
@@ -157,16 +179,21 @@ struct Pending {
     /// The fields of the path, from the local inwards.
     steps: Vec<(u32, Name)>,
     /// What the fact speaks of.
-    of: Vec<Value>,
+    of: Vec<Value<'r>>,
     /// The entries of the call beside the access: the proof that the cell
     /// has a size, and the `Frozen`.
-    entries: Vec<(&'static str, TermId, Value)>,
+    entries: Vec<(&'static str, TermId, Value<'r>)>,
 }
 
 /// What `body` makes, with every fact of the tokens in scope that is not
 /// stated yet written in front of it (`lang.md` 4.6). `origin` is where the
 /// calls stand and `expected` the type of what `body` makes.
-pub fn stated(ctx: &mut Ctx, origin: Origin, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
+pub fn stated<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    origin: Origin,
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     stated_but(
         ctx,
         origin,
@@ -181,36 +208,36 @@ pub fn stated(ctx: &mut Ctx, origin: Origin, expected: &Value, body: Rest<'_>) -
 /// locals `fields`. A call that states a fact takes a token and gives it
 /// back as a new local, so `body` is given the fields as they stand after
 /// the calls.
-pub fn stated_of(
-    ctx: &mut Ctx,
+pub fn stated_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    expected: &Value,
+    expected: &Value<'r>,
     fields: &[Lvl],
-    body: &mut dyn FnMut(&mut Ctx, &[Lvl]) -> Elab<TermId>,
-) -> Elab<TermId> {
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>, &[Lvl]) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     let mut fields = fields.to_vec();
     stated_but(ctx, origin, expected, &mut fields, body, &mut Vec::new())
 }
 
 /// Says that the next tuple taken apart states nothing, and
 /// [`take_quiet`] reads it once.
-pub fn quiet(ctx: &mut Ctx) {
+pub fn quiet<'r>(ctx: &mut Ctx<'_, 'r>) {
     ctx.token_facts_mut().quiet = true;
 }
 
 /// Whether the tuple that is taken apart here states nothing.
-pub fn take_quiet(ctx: &mut Ctx) -> bool {
+pub fn take_quiet<'r>(ctx: &mut Ctx<'_, 'r>) -> bool {
     std::mem::take(&mut ctx.token_facts_mut().quiet)
 }
 
-fn stated_but(
-    ctx: &mut Ctx,
+fn stated_but<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    expected: &Value,
+    expected: &Value<'r>,
     follow: &mut Vec<Lvl>,
-    body: &mut dyn FnMut(&mut Ctx, &[Lvl]) -> Elab<TermId>,
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>, &[Lvl]) -> Elab<'r, TermId>,
     left: &mut Vec<(Lvl, Vec<u32>)>,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     if Declared::none(ctx.cx()) {
         return body(ctx, follow);
     }
@@ -232,9 +259,9 @@ fn stated_but(
         let mut entries: Vec<(&str, Entry)> = pending
             .entries
             .iter()
-            .map(|(name, term, ty)| (*name, Entry::Term(*term, ty.clone())))
+            .map(|(name, term, ty)| (*name, Entry::Term(*term, *ty)))
             .collect();
-        entries.push(("access", Entry::Term(path, ty.clone())));
+        entries.push(("access", Entry::Term(path, ty)));
         let called = apply_named(ctx, pending.function, &entries, origin, callee)?;
         settle_statement(ctx, floor)?;
         let loc = ctx.loc(origin);
@@ -270,7 +297,7 @@ fn stated_but(
     quiet(ctx);
     with_tuple(
         ctx,
-        (called.term, called.result.clone()),
+        (called.term, called.result),
         name,
         taken_apart_at,
         expected,
@@ -325,7 +352,12 @@ fn stated_but(
 /// Invariants: none.
 /// Mirrors: none.
 /// Called by: [`pending`].
-fn inside_a_value(ctx: &mut Ctx, root: Lvl, steps: &[(u32, Name)], origin: Origin) -> Elab<bool> {
+fn inside_a_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    root: Lvl,
+    steps: &[(u32, Name)],
+    origin: Origin,
+) -> Elab<'r, bool> {
     for end in 0..steps.len() {
         let Some(prefix) = steps.get(..end) else {
             break;
@@ -343,7 +375,11 @@ fn inside_a_value(ctx: &mut Ctx, root: Lvl, steps: &[(u32, Name)], origin: Origi
     Ok(false)
 }
 
-fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Option<Pending>> {
+fn pending<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    origin: Origin,
+    left: &[(Lvl, Vec<u32>)],
+) -> Elab<'r, Option<Pending<'r>>> {
     let Some(access) = ctx.cx().signature().builtins().global(Known::MemoryAccess) else {
         return Ok(None);
     };
@@ -428,13 +464,13 @@ fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Opti
             let (of, frozen) = match fact {
                 // A fact of `placed` speaks of the size and the alignment of
                 // the type: the numbers they compute to, or atoms.
-                Fact::Placed => (vec![cell.clone(), at.clone()], None),
+                Fact::Placed => (vec![*cell, *at], None),
                 Fact::Bounded => {
                     // The whole access says nothing: 1 is at most 1.
                     if is_one(ctx.cx(), &part_forced) {
                         continue;
                     }
-                    (vec![part.clone()], None)
+                    (vec![*part], None)
                 }
                 Fact::BelowFrozen => {
                     if frozen.is_none() {
@@ -444,10 +480,7 @@ fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Opti
                     let Some(frozen) = frozen_at(ctx, known, at, origin)? else {
                         continue;
                     };
-                    (
-                        vec![at.clone(), part.clone(), content.clone()],
-                        Some(frozen),
-                    )
+                    (vec![*at, *part, *content], Some(frozen))
                 }
             };
             if ctx.token_facts().declined.contains(&(pushed, function))
@@ -484,7 +517,7 @@ fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Opti
 /// The variables that a value built by a constructor or as a tuple holds as
 /// its fields, at any depth. A value that is a path holds none: it is
 /// another name of what it names.
-fn fields_of(value: &Value, into: &mut Vec<Lvl>, rec: u32) {
+fn fields_of<'r>(value: &Value<'r>, into: &mut Vec<Lvl>, rec: u32) {
     if rec >= crate::path::MAX_PATH {
         return;
     }
@@ -501,11 +534,11 @@ fn fields_of(value: &Value, into: &mut Vec<Lvl>, rec: u32) {
 }
 
 /// Whether a part is the literal `1`, `.Whole(0)`.
-fn is_one(cx: &lus_core::eval::Cx, part: &Value) -> bool {
+fn is_one<'r>(cx: &lus_core::eval::Cx<'r>, part: &Value<'r>) -> bool {
     let whole = cx.signature().builtins().ctor(Known::MemoryPartCtorWhole);
     match part {
         Value::Ctor(id, fields) if Some(*id) == whole => {
-            matches!(fields.as_ref(), [Value::Nat(n)] if *n == 0u32.into())
+            matches!(fields.as_ref(), [Value::Nat(n)] if **n == BigUint::from(0u32))
         }
         _ => false,
     }
@@ -513,7 +546,11 @@ fn is_one(cx: &lus_core::eval::Cx, part: &Value) -> bool {
 
 /// The proof that a cell of this type has a size, `Lt(0, size(T))`, and
 /// that type, where 3.1 decides it from the scope.
-fn sized(ctx: &mut Ctx, cell: &Value, origin: Origin) -> Elab<Option<(TermId, Value)>> {
+fn sized<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    cell: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, Option<(TermId, Value<'r>)>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(lt), Some(size)) = (
         builtins.global(Known::PreludeLt),
@@ -521,8 +558,12 @@ fn sized(ctx: &mut Ctx, cell: &Value, origin: Origin) -> Elab<Option<(TermId, Va
     ) else {
         return Ok(None);
     };
-    let of_cell = applied(ctx, size, vec![cell.clone()])?;
-    let goal = applied(ctx, lt, vec![Value::Nat(0u8.into()), of_cell])?;
+    let of_cell = applied(ctx, size, vec![*cell])?;
+    let goal = applied(
+        ctx,
+        lt,
+        vec![Value::Nat(ctx.cx().region().nat(0u8.into())), of_cell],
+    )?;
     Ok(match ctx.ask_quietly(&goal, origin)? {
         Asked::Proved(proof) => Some((proof, goal)),
         Asked::Refuted(_) | Asked::Waits(_) => None,
@@ -530,16 +571,16 @@ fn sized(ctx: &mut Ctx, cell: &Value, origin: Origin) -> Elab<Option<(TermId, Va
 }
 
 /// A `Frozen` in scope: where it stands, its type and the address it is of.
-struct FrozenFact {
+struct FrozenFact<'r> {
     root: Lvl,
     steps: Vec<(u32, Name)>,
-    ty: Value,
-    at: Value,
+    ty: Value<'r>,
+    at: Value<'r>,
 }
 
 /// Every `Frozen` in scope: an erased variable, or a field of a record in
 /// scope at any depth, as the search reads them (`lang.md` 4.6).
-fn frozen_in_scope(ctx: &mut Ctx) -> Elab<Vec<FrozenFact>> {
+fn frozen_in_scope<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Vec<FrozenFact<'r>>> {
     let Some(frozen) = ctx.cx().signature().builtins().global(Known::MemoryFrozen) else {
         return Ok(Vec::new());
     };
@@ -565,30 +606,34 @@ fn frozen_in_scope(ctx: &mut Ctx) -> Elab<Vec<FrozenFact>> {
 
 /// The `Frozen` of the cell at an address, when one is in scope: the path
 /// to it as a term, and its type.
-fn frozen_at(
-    ctx: &mut Ctx,
-    known: &[FrozenFact],
-    at: &Value,
+fn frozen_at<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    known: &[FrozenFact<'r>],
+    at: &Value<'r>,
     origin: Origin,
-) -> Elab<Option<(TermId, Value)>> {
+) -> Elab<'r, Option<(TermId, Value<'r>)>> {
     for one in known {
         if !converts_as_is(ctx, &one.at, at)? {
             continue;
         }
         let (term, _, _) = at_path(ctx, one.root, &one.steps, origin)?;
-        return Ok(Some((term, one.ty.clone())));
+        return Ok(Some((term, one.ty)));
     }
     Ok(None)
 }
 
 /// Whether a fact of this function is in scope for these arguments.
-fn in_scope(ctx: &mut Ctx, function: GlobalId, of: &[Value]) -> Elab<bool> {
+fn in_scope<'r>(ctx: &mut Ctx<'_, 'r>, function: GlobalId, of: &[Value<'r>]) -> Elab<'r, bool> {
     Ok(in_scope_at(ctx, function, of)?.is_some())
 }
 
 /// The token that the call of this function gave back for these arguments,
 /// when its fact is in scope.
-fn in_scope_at(ctx: &mut Ctx, function: GlobalId, of: &[Value]) -> Elab<Option<Lvl>> {
+fn in_scope_at<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    function: GlobalId,
+    of: &[Value<'r>],
+) -> Elab<'r, Option<Lvl>> {
     let stated = std::mem::take(&mut ctx.token_facts_mut().stated);
     let live: Vec<Stated> = stated
         .into_iter()
@@ -620,11 +665,15 @@ fn in_scope_at(ctx: &mut Ctx, function: GlobalId, of: &[Value]) -> Elab<Option<L
 
 /// The `Aligned` that `placed` gave of the cell of this type at this
 /// address, when the fact is in scope: the local that holds it.
-pub fn aligned_in_scope(ctx: &mut Ctx, cell: &Value, at: &Value) -> Elab<Option<Lvl>> {
+pub fn aligned_in_scope<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    cell: &Value<'r>,
+    at: &Value<'r>,
+) -> Elab<'r, Option<Lvl>> {
     let Some(placed) = ctx.cx().signature().builtins().global(Known::MemoryPlaced) else {
         return Ok(None);
     };
-    let of = [cell.clone(), at.clone()];
+    let of = [*cell, *at];
     let Some(token) = in_scope_at(ctx, placed, &of)? else {
         return Ok(None);
     };
@@ -635,7 +684,7 @@ pub fn aligned_in_scope(ctx: &mut Ctx, cell: &Value, at: &Value) -> Elab<Option<
 
 /// Says that `placed` was called outside this module, and gave back
 /// `token`: the fact is in scope, and is not stated again.
-pub fn placed_here(ctx: &mut Ctx, token: Lvl, cell: &Value, at: &Value) {
+pub fn placed_here<'r>(ctx: &mut Ctx<'_, 'r>, token: Lvl, cell: &Value<'r>, at: &Value<'r>) {
     let (Some(function), Some(pushed)) = (
         ctx.cx().signature().builtins().global(Known::MemoryPlaced),
         ctx.local_at(token).map(|local| local.pushed()),
@@ -646,7 +695,7 @@ pub fn placed_here(ctx: &mut Ctx, token: Lvl, cell: &Value, at: &Value) {
         level: token,
         pushed,
         function,
-        of: vec![cell.clone(), at.clone()],
+        of: vec![*cell, *at],
     });
 }
 
@@ -685,19 +734,19 @@ impl PairFact {
 }
 
 /// An access in scope that a fact of two tokens may take.
-struct Held {
+struct Held<'r> {
     root: Lvl,
     steps: Vec<(u32, Name)>,
-    cell: Value,
-    at: Value,
-    content: Value,
-    part: Value,
+    cell: Value<'r>,
+    at: Value<'r>,
+    content: Value<'r>,
+    part: Value<'r>,
 }
 
 /// The accesses in scope that nothing used and that a call may take: one
 /// the source reaches only by a path through a name stays under that path,
 /// and what `thaw` gave is frozen again as it is.
-fn accesses(ctx: &mut Ctx) -> Elab<Vec<Held>> {
+fn accesses<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Vec<Held<'r>>> {
     let Some(access) = ctx.cx().signature().builtins().global(Known::MemoryAccess) else {
         return Ok(Vec::new());
     };
@@ -736,10 +785,10 @@ fn accesses(ctx: &mut Ctx) -> Elab<Vec<Held>> {
         found.push(Held {
             root: token.root,
             steps: token.steps,
-            cell: cell.clone(),
-            at: at.clone(),
-            content: content.clone(),
-            part: part.clone(),
+            cell: *cell,
+            at: *at,
+            content: *content,
+            part: *part,
         });
     }
     Ok(found)
@@ -747,7 +796,7 @@ fn accesses(ctx: &mut Ctx) -> Elab<Vec<Held>> {
 
 /// The type of the cells, the array, the start and the count of an address
 /// written as a range, `at_offset(at, from, count)`.
-fn range_of(ctx: &mut Ctx, at: &Value) -> Elab<Option<[Value; 4]>> {
+fn range_of<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, Option<[Value<'r>; 4]>> {
     let Some(at_offset) = ctx
         .cx()
         .signature()
@@ -760,9 +809,7 @@ fn range_of(ctx: &mut Ctx, at: &Value) -> Elab<Option<[Value; 4]>> {
         return Ok(None);
     };
     Ok(match args.as_slice() {
-        [cell, _, array, from, count] => {
-            Some([cell.clone(), array.clone(), from.clone(), count.clone()])
-        }
+        [cell, _, array, from, count] => Some([*cell, *array, *from, *count]),
         _ => None,
     })
 }
@@ -770,9 +817,13 @@ fn range_of(ctx: &mut Ctx, at: &Value) -> Elab<Option<[Value; 4]>> {
 /// Which fact holds of two accesses, what it speaks of, and what a problem
 /// names to read it: for each token, the values whose variables it has to
 /// mention.
-type Reading = (PairFact, Vec<Value>, Vec<Value>, Vec<Value>);
+type Reading<'r> = (PairFact, Vec<Value<'r>>, Vec<Value<'r>>, Vec<Value<'r>>);
 
-fn reading(ctx: &mut Ctx, left: &Held, right: &Held) -> Elab<Option<Reading>> {
+fn reading<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    left: &Held<'r>,
+    right: &Held<'r>,
+) -> Elab<'r, Option<Reading<'r>>> {
     if converts_as_is(ctx, &left.at, &right.at)? {
         // Two accesses at one address: the fact is of their contents, and
         // says nothing where they are one already.
@@ -783,9 +834,9 @@ fn reading(ctx: &mut Ctx, left: &Held, right: &Held) -> Elab<Option<Reading>> {
         }
         return Ok(Some((
             PairFact::Agree,
-            vec![left.at.clone(), left.content.clone(), right.content.clone()],
-            vec![left.content.clone()],
-            vec![right.content.clone()],
+            vec![left.at, left.content, right.content],
+            vec![left.content],
+            vec![right.content],
         )));
     }
     if let (Some(one), Some(other)) = (range_of(ctx, &left.at)?, range_of(ctx, &right.at)?)
@@ -793,17 +844,17 @@ fn reading(ctx: &mut Ctx, left: &Held, right: &Held) -> Elab<Option<Reading>> {
     {
         // A range is named by its start and its count, and by its array
         // where both are numbers written out.
-        let names = |ctx: &mut Ctx, range: &[Value; 4]| -> Elab<Vec<Value>> {
-            let numbers = vec![range[2].clone(), range[3].clone()];
+        let names = |ctx: &mut Ctx<'_, 'r>, range: &[Value<'r>; 4]| -> Elab<'r, Vec<Value<'r>>> {
+            let numbers = vec![range[2], range[3]];
             Ok(match levels_of(ctx, &numbers)?.is_empty() {
-                true => vec![range[1].clone()],
+                true => vec![range[1]],
                 false => numbers,
             })
         };
         let (first, second) = (names(ctx, &one)?, names(ctx, &other)?);
         return Ok(Some((
             PairFact::ApartRanges,
-            vec![left.at.clone(), right.at.clone()],
+            vec![left.at, right.at],
             first,
             second,
         )));
@@ -818,15 +869,15 @@ fn reading(ctx: &mut Ctx, left: &Held, right: &Held) -> Elab<Option<Reading>> {
     }
     Ok(Some((
         PairFact::Apart,
-        vec![left.at.clone(), right.at.clone()],
-        vec![left.at.clone()],
-        vec![right.at.clone()],
+        vec![left.at, right.at],
+        vec![left.at],
+        vec![right.at],
     )))
 }
 
 /// The values of a fact of two tokens, with the two tokens the other way
 /// round.
-fn turned(fact: PairFact, of: &[Value]) -> Vec<Value> {
+fn turned<'r>(fact: PairFact, of: &[Value<'r>]) -> Vec<Value<'r>> {
     let mut turned = of.to_vec();
     match (fact, turned.as_mut_slice()) {
         (PairFact::Apart | PairFact::ApartRanges, [left, right]) => std::mem::swap(left, right),
@@ -837,7 +888,7 @@ fn turned(fact: PairFact, of: &[Value]) -> Vec<Value> {
 }
 
 /// Whether an address is the address of a field, `p.f.ref`.
-fn is_field_address(ctx: &mut Ctx, at: &Value) -> Elab<bool> {
+fn is_field_address<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, bool> {
     let term = ctx.quote(at)?;
     let store = ctx.cx().store();
     Ok(match store.term(term) {
@@ -849,7 +900,7 @@ fn is_field_address(ctx: &mut Ctx, at: &Value) -> Elab<bool> {
 }
 
 /// The variables that these values name.
-pub(crate) fn levels_of(ctx: &mut Ctx, values: &[Value]) -> Elab<Vec<Lvl>> {
+pub(crate) fn levels_of<'r>(ctx: &mut Ctx<'_, 'r>, values: &[Value<'r>]) -> Elab<'r, Vec<Lvl>> {
     let depth = ctx.depth();
     let mut found = Vec::new();
     for value in values {
@@ -868,7 +919,7 @@ pub(crate) fn levels_of(ctx: &mut Ctx, values: &[Value]) -> Elab<Vec<Lvl>> {
 /// The variables that a problem with this goal names (`lang.md` 4.6): the
 /// ones of the goal, and the ones of each hypothesis in scope that the
 /// checker did not state of a token.
-fn named_by(ctx: &mut Ctx, goal: &Value) -> Elab<Vec<Lvl>> {
+fn named_by<'r>(ctx: &mut Ctx<'_, 'r>, goal: &Value<'r>) -> Elab<'r, Vec<Lvl>> {
     let mut found = levels_of(ctx, std::slice::from_ref(goal))?;
     let locals: Vec<Value> = ctx
         .locals()
@@ -883,7 +934,7 @@ fn named_by(ctx: &mut Ctx, goal: &Value) -> Elab<Vec<Lvl>> {
                 || local.mark == Some(Mark::Erased)
                 || matches!(crate::roles::class_here(ctx, &local.ty), Ok(Class4::Zero))
         })
-        .map(|local| local.ty.clone())
+        .map(|local| local.ty)
         .collect();
     for ty in locals {
         let levels = levels_of(ctx, std::slice::from_ref(&ty))?;
@@ -903,12 +954,12 @@ fn named_by(ctx: &mut Ctx, goal: &Value) -> Elab<Vec<Lvl>> {
 /// question of the search for a token: the pair is of the token at that
 /// address and a second one. The request that asks waits, and is asked
 /// again under the call.
-pub fn pairs_read(
-    ctx: &mut Ctx,
-    goal: &Value,
+pub fn pairs_read<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    goal: &Value<'r>,
     origin: Origin,
-    candidate: Option<&Value>,
-) -> Elab<()> {
+    candidate: Option<&Value<'r>>,
+) -> Elab<'r, ()> {
     let of_a_request = candidate.is_some();
     // Only a problem of 3.1 or 3.2 reads a pair (`lang.md` 4.6). A judgment
     // read off a type, `Objective` or `NoMask` among them, reads no fact of
@@ -1012,7 +1063,7 @@ pub fn pairs_read(
 /// # Called by
 ///
 /// [`pairs_read`].
-fn reads_pairs(ctx: &Ctx, goal: &Value) -> bool {
+fn reads_pairs<'r>(ctx: &Ctx<'_, 'r>, goal: &Value<'r>) -> bool {
     use crate::holes::GoalKind;
     matches!(
         crate::holes::decides_a_hole(ctx.cx(), goal, 0),
@@ -1023,7 +1074,7 @@ fn reads_pairs(ctx: &Ctx, goal: &Value) -> bool {
 /// Whether a goal that mentions no variable holds by its own terms: 3.1
 /// decides it with no hypothesis (`lang.md` 3.1). No fact of two tokens
 /// changes what such a goal is, so it reads none (`lang.md` 4.6).
-fn holds_by_itself(ctx: &mut Ctx, goal: &Value) -> Elab<bool> {
+fn holds_by_itself<'r>(ctx: &mut Ctx<'_, 'r>, goal: &Value<'r>) -> Elab<'r, bool> {
     if !levels_of(ctx, std::slice::from_ref(goal))?.is_empty() {
         return Ok(false);
     }
@@ -1039,7 +1090,7 @@ fn holds_by_itself(ctx: &mut Ctx, goal: &Value) -> Elab<bool> {
 }
 
 /// Which function body the checker stands in, by its first local.
-fn body_here(ctx: &Ctx) -> Option<u64> {
+fn body_here<'r>(ctx: &Ctx<'_, 'r>) -> Option<u64> {
     ctx.locals()
         .get(ctx.body_first())
         .map(|local| local.pushed())
@@ -1047,7 +1098,7 @@ fn body_here(ctx: &Ctx) -> Option<u64> {
 
 /// Says that a fact of two tokens is not stated of these values in the
 /// body the checker stands in.
-pub fn decline(ctx: &mut Ctx, fact: PairFact, of: &[Value]) {
+pub fn decline<'r>(ctx: &mut Ctx<'_, 'r>, fact: PairFact, of: &[Value<'r>]) {
     let Some(function) = fact.function(ctx.cx().signature().builtins()) else {
         return;
     };
@@ -1059,7 +1110,7 @@ pub fn decline(ctx: &mut Ctx, fact: PairFact, of: &[Value]) {
 
 /// Whether a fact of this function was not stated of these values in the
 /// body the checker stands in.
-fn declined(ctx: &mut Ctx, function: GlobalId, of: &[Value]) -> Elab<bool> {
+fn declined<'r>(ctx: &mut Ctx<'_, 'r>, function: GlobalId, of: &[Value<'r>]) -> Elab<'r, bool> {
     let here = body_here(ctx);
     let known: Vec<Vec<Value>> = ctx
         .token_facts()
@@ -1088,7 +1139,11 @@ fn declined(ctx: &mut Ctx, function: GlobalId, of: &[Value]) -> Elab<bool> {
 }
 
 /// The proof of a goal that the scope decides, as an entry of a call.
-fn decided(ctx: &mut Ctx, goal: Value, origin: Origin) -> Elab<Option<(TermId, Value)>> {
+fn decided<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    goal: Value<'r>,
+    origin: Origin,
+) -> Elab<'r, Option<(TermId, Value<'r>)>> {
     Ok(match ctx.ask_quietly(&goal, origin)? {
         Asked::Proved(proof) => Some((proof, goal)),
         Asked::Refuted(_) | Asked::Waits(_) => None,
@@ -1103,12 +1158,12 @@ fn decided(ctx: &mut Ctx, goal: Value, origin: Origin) -> Elab<Option<(TermId, V
 /// second by its address and its part. `None` where the library lacks a
 /// name the goals are written with, or where an address of
 /// `apart_ranges` is no range.
-fn asked_of_pair(
-    ctx: &mut Ctx,
+fn asked_of_pair<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     fact: PairFact,
-    (cell, at, p): (&Value, &Value, &Value),
-    (to, q): (&Value, &Value),
-) -> Elab<Option<Vec<(&'static str, Value)>>> {
+    (cell, at, p): (&Value<'r>, &Value<'r>, &Value<'r>),
+    (to, q): (&Value<'r>, &Value<'r>),
+) -> Elab<'r, Option<Vec<(&'static str, Value<'r>)>>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(lt), Some(size)) = (
         builtins.global(Known::PreludeLt),
@@ -1117,14 +1172,18 @@ fn asked_of_pair(
         return Ok(None);
     };
     let mut goals = Vec::new();
-    let mut sized_cell = cell.clone();
+    let mut sized_cell = *cell;
     if fact == PairFact::ApartRanges {
         let (Some(first), Some(second)) = (range_of(ctx, at)?, range_of(ctx, to)?) else {
             return Ok(None);
         };
-        sized_cell = first[0].clone();
+        sized_cell = first[0];
         for (name, range) in [("first", &first), ("second", &second)] {
-            let goal = applied(ctx, lt, vec![Value::Nat(0u8.into()), range[3].clone()])?;
+            let goal = applied(
+                ctx,
+                lt,
+                vec![Value::Nat(ctx.cx().region().nat(0u8.into())), range[3]],
+            )?;
             goals.push((name, goal));
         }
     }
@@ -1135,14 +1194,18 @@ fn asked_of_pair(
         ) else {
             return Ok(None);
         };
-        let sum = applied(ctx, part_sum, vec![p.clone(), q.clone()])?;
+        let sum = applied(ctx, part_sum, vec![*p, *q])?;
         let one = lus_core::check::tokens::whole(ctx.cx())?;
         goals.push(("above", applied(ctx, part_lt, vec![one, sum])?));
     }
     let of_cell = applied(ctx, size, vec![sized_cell])?;
     goals.push((
         "sized",
-        applied(ctx, lt, vec![Value::Nat(0u8.into()), of_cell])?,
+        applied(
+            ctx,
+            lt,
+            vec![Value::Nat(ctx.cx().region().nat(0u8.into())), of_cell],
+        )?,
     ));
     Ok(Some(goals))
 }
@@ -1153,12 +1216,12 @@ fn asked_of_pair(
 /// more facts is one to fewer: such a fact is not stated there either
 /// (`lang.md` 4.6). A goal that is proved here, that waits for an unknown,
 /// or that meets a limit says nothing of what is decided there.
-fn refuted_here(
-    ctx: &mut Ctx,
+fn refuted_here<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     fact: PairFact,
-    (left, right): (&Held, &Held),
+    (left, right): (&Held<'r>, &Held<'r>),
     origin: Origin,
-) -> Elab<bool> {
+) -> Elab<'r, bool> {
     let first = (&left.cell, &left.at, &left.part);
     let Some(goals) = asked_of_pair(ctx, fact, first, (&right.at, &right.part))? else {
         return Ok(false);
@@ -1177,15 +1240,15 @@ fn refuted_here(
 /// the call takes both and gives both back under their names, with the
 /// fact. Where what the call asks is not decided, nothing is stated, and
 /// the pair is not asked again.
-pub fn state_pair(
-    ctx: &mut Ctx,
+pub fn state_pair<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
     fact: PairFact,
     (left, right): (&crate::moves::Token, &crate::moves::Token),
-    spoken_of: &[Value],
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
+    spoken_of: &[Value<'r>],
+    expected: &Value<'r>,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let Some(function) = fact.function(ctx.cx().signature().builtins()) else {
         return body(ctx);
     };
@@ -1194,7 +1257,7 @@ pub fn state_pair(
         return body(ctx);
     };
     let checkpoint = ctx.checkpoint();
-    let called = (|ctx: &mut Ctx| {
+    let called = (|ctx: &mut Ctx<'_, 'r>| {
         let (left_path, _, left_ty) = at_path(ctx, left.root, &left.steps, origin)?;
         let (right_path, _, right_ty) = at_path(ctx, right.root, &right.steps, origin)?;
         let (Some(one), Some(other)) = (
@@ -1206,9 +1269,9 @@ pub fn state_pair(
         let ([cell, at, x, p], [other_cell, to, y, q]) = (one.as_slice(), other.as_slice()) else {
             return Ok(None);
         };
-        let mut of = vec![at.clone(), to.clone()];
+        let mut of = vec![*at, *to];
         if fact == PairFact::Agree {
-            of = vec![at.clone(), x.clone(), y.clone()];
+            of = vec![*at, *x, *y];
         }
         // `apart` is of two cells of one type, by conversion (`lang.md`
         // 4.6). The address of a field is at the values its type leaves out
@@ -1234,7 +1297,7 @@ pub fn state_pair(
         }
         let part_ty = builtins
             .type_con(Known::MemoryPart)
-            .map(|part| Value::TypeCon(part, ThinRc::from(Vec::new())));
+            .map(|part| Value::TypeCon(part, ctx.cx().region().run(Vec::new())));
         for (name, goal) in goals {
             // The two parts are written before the proof of their sum,
             // which no unknown stands in.
@@ -1243,7 +1306,7 @@ pub fn state_pair(
                     return Ok(None);
                 };
                 for (name, value) in [("p", p), ("q", q)] {
-                    entries.push((name, Entry::Term(ctx.quote(value)?, part_ty.clone())));
+                    entries.push((name, Entry::Term(ctx.quote(value)?, *part_ty)));
                 }
             }
             let Some((proof, goal)) = decided(ctx, goal, origin)? else {
@@ -1286,7 +1349,7 @@ pub fn state_pair(
     quiet(ctx);
     with_tuple(
         ctx,
-        (called.term, called.result.clone()),
+        (called.term, called.result),
         name,
         origin,
         expected,

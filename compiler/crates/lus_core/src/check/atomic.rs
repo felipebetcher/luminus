@@ -112,18 +112,18 @@ pub enum Runs {
 
 /// One call in a position that is not erased, in a function that runs.
 #[derive(Clone, Debug)]
-pub struct Call {
+pub struct Call<'r> {
     /// Where it stands.
     pub origin: Origin,
     /// What it is at runtime.
     pub runs: Runs,
     /// The type of each `Opened` it takes, with the depth it is read at.
-    pub takes: Vec<(Value, Lvl)>,
+    pub takes: Vec<(Value<'r>, Lvl)>,
     /// The type of each `Opened` it gives.
-    pub gives: Vec<Value>,
+    pub gives: Vec<Value<'r>>,
     /// The address of its cell, with the depth it is read at, when it is an
     /// instruction over a sequential cell (`lang.md` 4.10).
-    pub sequential: Option<(Value, Lvl)>,
+    pub sequential: Option<(Value<'r>, Lvl)>,
 }
 
 /// One `match` in a position that is not erased, in a function that runs.
@@ -139,18 +139,18 @@ pub struct Taken {
 
 /// An `Opened` a binder of a function brings in.
 #[derive(Clone, Debug)]
-pub struct Binder {
+pub struct Binder<'r> {
     /// Its type.
-    pub ty: Value,
+    pub ty: Value<'r>,
     /// Where the binder stands.
     pub origin: Origin,
 }
 
 /// A function that runs, as the walk of usage saw it.
 #[derive(Clone, Debug, Default)]
-pub struct Function {
+pub struct Function<'r> {
     /// The `Opened` its binders bring in.
-    pub binders: Vec<Binder>,
+    pub binders: Vec<Binder<'r>>,
     /// Where the function stands, when its result gives an `Opened`.
     pub gives: Option<Origin>,
 }
@@ -176,9 +176,9 @@ pub enum FunctionAt {
 /// not there. `any` is true only when an `Opened` that the rule holds was
 /// met; when it is false [`check`] reads nothing.
 #[derive(Clone, Debug, Default)]
-pub struct Seen {
+pub struct Seen<'r> {
     /// Each call, by its node.
-    pub calls: BTreeMap<TermId, Call>,
+    pub calls: BTreeMap<TermId, Call<'r>>,
     /// Each `match`.
     pub matches: BTreeMap<MatchId, Taken>,
     /// Each loop and each local function, with where it stands.
@@ -188,7 +188,7 @@ pub struct Seen {
     /// and what LUS4024 says of it.
     pub cells: BTreeMap<TermId, (Origin, &'static str)>,
     /// Each function that runs.
-    pub functions: BTreeMap<FunctionAt, Function>,
+    pub functions: BTreeMap<FunctionAt, Function<'r>>,
     /// The branches that control never gets past, by their `match` and
     /// their place in it, the catch-all after every written branch. A body
     /// alone does not name a branch, since two branches may hold one body.
@@ -214,12 +214,12 @@ pub struct Seen {
 ///
 /// `crate::check::usage::Walk::see_call`, `crate::check::usage::Walk::opened_in`,
 /// `crate::check::usage::Walk::see_function`.
-pub fn is_opened(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+pub fn is_opened<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
     let builtins = *cx.signature().builtins();
     let Some(opened) = builtins.global(Known::InvariantOpened) else {
         return Ok(false);
     };
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
+    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
         return Ok(false);
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -228,7 +228,7 @@ pub fn is_opened(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
     let Some(kind) = args.get(1).filter(|_| id == opened) else {
         return Ok(false);
     };
-    Ok(match force_at(cx, kind.clone(), rec)? {
+    Ok(match force_at(cx, *kind, rec)? {
         Value::Ctor(ctor, _) => {
             Some(ctor) == builtins.ctor(Known::InvariantKindCtorAtomic)
                 || Some(ctor) == builtins.ctor(Known::InvariantKindCtorSequential)
@@ -261,10 +261,10 @@ pub fn is_opened(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
 /// # Called by
 ///
 /// `crate::check::usage::check_typed`.
-pub fn check(
-    cx: &mut Cx,
+pub fn check<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    seen: &Seen,
+    seen: &Seen<'r>,
     body: TermId,
 ) -> Result<Vec<CheckError>, CoreError> {
     if !seen.any {
@@ -282,9 +282,9 @@ pub fn check(
 
 /// One `Opened` that is held where the walk stands.
 #[derive(Clone, Debug)]
-struct Open {
+struct Open<'r> {
     /// Its type, which says which invariant it is of.
-    ty: Value,
+    ty: Value<'r>,
     /// Where it was given.
     origin: Origin,
     /// What the error calls that place.
@@ -294,9 +294,9 @@ struct Open {
 /// What is held where the walk stands, with the one count that every
 /// `Opened` held shares (`lang.md` 4.8).
 #[derive(Clone, Debug, Default)]
-struct Held {
+struct Held<'r> {
     /// Each `Opened` held, in the order they were given.
-    open: Vec<Open>,
+    open: Vec<Open<'r>>,
     /// Whether the one instruction has run since the first was held.
     instruction: bool,
     /// Whether a statement has broken the rule since the first was held.
@@ -304,7 +304,7 @@ struct Held {
     refused: bool,
 }
 
-impl Held {
+impl<'r> Held<'r> {
     /// The count starts again when no `Opened` is held.
     fn settle(&mut self) {
         if self.open.is_empty() {
@@ -315,16 +315,16 @@ impl Held {
 }
 
 /// The walk in the order of the program.
-struct Follow<'a> {
-    cx: &'a mut Cx,
+struct Follow<'a, 'r> {
+    cx: &'a mut Cx<'r>,
     levels: &'a mut LevelGraph,
-    seen: &'a Seen,
+    seen: &'a Seen<'r>,
     errors: Vec<CheckError>,
 }
 
-impl Follow<'_> {
+impl<'r> Follow<'_, 'r> {
     /// One term, with what is open before it. It leaves what is open after.
-    fn term(&mut self, term: TermId, open: &mut Held, rec: u32) -> Result<(), CoreError> {
+    fn term(&mut self, term: TermId, open: &mut Held<'r>, rec: u32) -> Result<(), CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -377,7 +377,7 @@ impl Follow<'_> {
     fn each(
         &mut self,
         terms: crate::term::Range<TermId>,
-        open: &mut Held,
+        open: &mut Held<'r>,
         rec: u32,
     ) -> Result<(), CoreError> {
         for term in self.cx.store().terms(terms).to_vec() {
@@ -389,7 +389,7 @@ impl Follow<'_> {
     /// A call, once its arguments have run: what it takes is closed, the
     /// call is judged against what is still open, and what it gives is open
     /// after it.
-    fn call(&mut self, call: &Call, open: &mut Held, rec: u32) -> Result<(), CoreError> {
+    fn call(&mut self, call: &Call<'r>, open: &mut Held<'r>, rec: u32) -> Result<(), CoreError> {
         let passes = !call.takes.is_empty() || !call.gives.is_empty();
         let before = open.open.first().cloned();
         for (ty, depth) in &call.takes {
@@ -414,7 +414,7 @@ impl Follow<'_> {
         }
         for ty in &call.gives {
             open.open.push(Open {
-                ty: ty.clone(),
+                ty: *ty,
                 origin: call.origin,
                 what: OPENED_HERE,
             });
@@ -428,7 +428,12 @@ impl Follow<'_> {
     /// The one instruction, against each `.Sequential(cells)` invariant that
     /// is open around it: it is over a sequential cell, at an address that
     /// `cells` lists (`lang.md` 4.8, LUS4029).
-    fn admitted(&mut self, open: &mut Held, call: &Call, rec: u32) -> Result<(), CoreError> {
+    fn admitted(
+        &mut self,
+        open: &mut Held<'r>,
+        call: &Call<'r>,
+        rec: u32,
+    ) -> Result<(), CoreError> {
         if open.refused {
             return Ok(());
         }
@@ -459,9 +464,9 @@ impl Follow<'_> {
 
     /// The `cells` of the type of an `Opened` whose kind is written
     /// `.Sequential(cells)`.
-    fn cells_of(&mut self, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+    fn cells_of(&mut self, ty: &Value<'r>, rec: u32) -> Result<Option<Value<'r>>, CoreError> {
         let builtins = *self.cx.signature().builtins();
-        let Value::Rigid(Head::Global(id), spine) = force_at(self.cx, ty.clone(), rec)? else {
+        let Value::Rigid(Head::Global(id), spine) = force_at(self.cx, *ty, rec)? else {
             return Ok(None);
         };
         let [Elim::App(args)] = spine.as_slice() else {
@@ -473,7 +478,7 @@ impl Follow<'_> {
         else {
             return Ok(None);
         };
-        Ok(match force_at(self.cx, kind.clone(), rec)? {
+        Ok(match force_at(self.cx, *kind, rec)? {
             Value::Ctor(ctor, fields)
                 if Some(ctor) == builtins.ctor(Known::InvariantKindCtorSequential) =>
             {
@@ -488,8 +493,8 @@ impl Follow<'_> {
     /// of a constructor with fields are an element and the rest.
     fn lists(
         &mut self,
-        mut cells: Value,
-        at: &Value,
+        mut cells: Value<'r>,
+        at: &Value<'r>,
         depth: Lvl,
         rec: u32,
     ) -> Result<bool, CoreError> {
@@ -509,14 +514,14 @@ impl Follow<'_> {
             if same.is_equal() {
                 return Ok(true);
             }
-            cells = rest.clone();
+            cells = *rest;
         }
         Ok(false)
     }
 
     /// A call that runs and takes or gives an `Opened`. It is refused under
     /// the `Opened` that was held before it, or else where it stands.
-    fn passed(&mut self, open: &mut Held, before: Option<Open>, call: &Call) {
+    fn passed(&mut self, open: &mut Held<'r>, before: Option<Open<'r>>, call: &Call<'r>) {
         if open.refused {
             return;
         }
@@ -537,9 +542,9 @@ impl Follow<'_> {
     /// is found to be the same it is the last one.
     fn close(
         &mut self,
-        ty: &Value,
+        ty: &Value<'r>,
         depth: Lvl,
-        open: &mut Vec<Open>,
+        open: &mut Vec<Open<'r>>,
         rec: u32,
     ) -> Result<(), CoreError> {
         let at = ConvAt {
@@ -568,7 +573,7 @@ impl Follow<'_> {
 
     /// A read or a write of a cell, or an instruction on the frame of a
     /// local cell: it runs, and is no instruction of `lang.md` 4.10.
-    fn cell(&mut self, term: TermId, open: &mut Held) {
+    fn cell(&mut self, term: TermId, open: &mut Held<'r>) {
         if let Some((origin, what)) = self.seen.cells.get(&term).copied() {
             self.refuse(open, origin, what);
         }
@@ -576,7 +581,7 @@ impl Follow<'_> {
 
     /// A statement that breaks the rule while an invariant is open: the
     /// first one is an error, with where the first `Opened` held was given.
-    fn refuse(&mut self, open: &mut Held, origin: Origin, statement: &'static str) {
+    fn refuse(&mut self, open: &mut Held<'r>, origin: Origin, statement: &'static str) {
         let Some(held) = open.open.first() else {
             return;
         };
@@ -595,7 +600,7 @@ impl Follow<'_> {
     /// A `match`: each branch starts with what is open before it, and what
     /// is open after is what a branch that control gets past leaves, with
     /// the instruction that any such branch ran.
-    fn match_on(&mut self, id: MatchId, open: &mut Held, rec: u32) -> Result<(), CoreError> {
+    fn match_on(&mut self, id: MatchId, open: &mut Held<'r>, rec: u32) -> Result<(), CoreError> {
         let seen = self.seen;
         let Some(taken) = seen.matches.get(&id) else {
             return Ok(());
@@ -639,7 +644,7 @@ impl Follow<'_> {
     /// A loop runs where it is written (`lang.md` 2.14). A local function is
     /// a function value, of no binder too: it waits for its `()` (`lang.md`
     /// 2.3), and its body runs where it is called.
-    fn fix(&mut self, id: FixId, open: &mut Held, rec: u32) -> Result<(), CoreError> {
+    fn fix(&mut self, id: FixId, open: &mut Held<'r>, rec: u32) -> Result<(), CoreError> {
         let seen = self.seen;
         let Some(origin) = seen.fixes.get(&id).copied() else {
             return Ok(());

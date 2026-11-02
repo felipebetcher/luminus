@@ -36,10 +36,11 @@ use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TypeConId};
 use crate::integer::{Integer, integer_at};
 use crate::level::LevelGraph;
 use crate::library;
+use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote};
+use crate::region::Region;
 use crate::signature::GlobalKind;
 use crate::term::{Binder, PiClass, Unfold, Written};
-use crate::thin::ThinRc;
 use crate::value::{Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
 
 /// The most cells one list is read as.
@@ -47,11 +48,11 @@ const MAX_CELLS: usize = 1 << 16;
 
 /// What `Filled` says of a type and a value.
 #[derive(Clone, Debug)]
-pub enum Filled {
+pub enum Filled<'r> {
     /// Every cell of every array in the value is full: the proof of it.
-    Yes(Value),
+    Yes(Value<'r>),
     /// It is not known, or a cell is empty.
-    No(Stops),
+    No(Stops<'r>),
 }
 
 /// Where a reading stopped, and why.
@@ -65,40 +66,40 @@ pub enum Filled {
 ///
 /// [`filled`].
 #[derive(Clone, Debug)]
-pub struct Stops {
+pub struct Stops<'r> {
     /// The fields the reading went into, the outermost first.
     pub path: Vec<Name>,
     /// The cell of the array it stopped at, when its place is known.
     pub cell: Option<u64>,
     /// Why.
-    pub why: Why,
+    pub why: Why<'r>,
 }
 
 /// Why a reading stopped.
 #[derive(Clone, Debug)]
-pub enum Why {
+pub enum Why<'r> {
     /// A cell is `.Uninit`.
     Uninit,
     /// This part of the value is not written out, and its type holds an
     /// array: nothing says its cells are full.
-    NotWritten(Value, Value),
+    NotWritten(Value<'r>, Value<'r>),
     /// The layout of this type is not known: it may hold an array, or it is
     /// a tuple type or a `type` whose layout does not compute, which a value
     /// written out is not read through (`lang.md` 3.1).
-    Layout(Value),
+    Layout(Value<'r>),
     /// These cells of an array are not written out: nothing says they are
     /// full.
-    Cells(Value),
+    Cells(Value<'r>),
 }
 
 /// A fact in scope that answers for a value that is not written, with its
 /// proof.
 #[derive(Clone, Debug)]
-pub enum Known {
+pub enum Known<'r> {
     /// `Filled(T, value)`.
-    Value(Value, Value, Value),
+    Value(Value<'r>, Value<'r>, Value<'r>),
     /// `function (value: T) -> Filled(T, value)`: every value of `T`.
-    Every(Value, Value),
+    Every(Value<'r>, Value<'r>),
 }
 
 /// The `T` and the `value` of a type that is `Filled(T, value)`.
@@ -111,7 +112,11 @@ pub enum Known {
 /// # Called by
 ///
 /// [`known_of`], `lus_elab::holes::shape_of`.
-pub fn filled_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, CoreError> {
+pub fn filled_of<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    rec: u32,
+) -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
     let Some(former) = cx
         .signature()
         .builtins()
@@ -120,7 +125,7 @@ pub fn filled_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>
         return Ok(None);
     };
     // `Filled` is a definition, so the goal is read as it is written.
-    let (id, spine) = match force_at_with(cx, ty.clone(), rec, Unfolding::No)? {
+    let (id, spine) = match force_at_with(cx, *ty, rec, Unfolding::No)? {
         Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
             (id, spine)
         }
@@ -133,7 +138,7 @@ pub fn filled_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>
         return Ok(None);
     };
     Ok(match &args[..] {
-        [of, value] => Some((of.clone(), value.clone())),
+        [of, value] => Some((*of, *value)),
         _ => None,
     })
 }
@@ -152,17 +157,17 @@ pub fn filled_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>
 ///
 /// `lus_elab::holes::Decide::filled_hole`, `lus_elab::holes::Decide::kept_hole`:
 /// once for each fact in scope.
-pub fn known_of(
-    cx: &Cx,
+pub fn known_of<'r>(
+    cx: &Cx<'r>,
     depth: Lvl,
-    ty: &Value,
-    proof: &Value,
+    ty: &Value<'r>,
+    proof: &Value<'r>,
     rec: u32,
-) -> Result<Option<Known>, CoreError> {
+) -> Result<Option<Known<'r>>, CoreError> {
     if let Some((of, value)) = filled_of(cx, ty, rec)? {
-        return Ok(Some(Known::Value(of, value, proof.clone())));
+        return Ok(Some(Known::Value(of, value, *proof)));
     }
-    let Value::Pi(closure, _) = force_at(cx, ty.clone(), rec)? else {
+    let Value::Pi(closure, _) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
     let binders = cx.store().telescope(closure.telescope);
@@ -186,7 +191,7 @@ pub fn known_of(
     // The type the fact names is the one of its binder: it is compared
     // where the fact is read.
     let _ = said;
-    Ok(Some(Known::Every(of, proof.clone())))
+    Ok(Some(Known::Every(of, *proof)))
 }
 
 /// Whether `value`, of the type `ty`, is filled. Both stand under `locals`,
@@ -210,15 +215,15 @@ pub fn known_of(
 /// # Called by
 ///
 /// [`crate::valid::kept`], `lus_elab::holes::Decide::filled_hole`.
-pub fn filled(
-    cx: &mut Cx,
+pub fn filled<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: Locals<'_>,
+    locals: Locals<'_, 'r>,
     held: &[bool],
-    ty: &Value,
-    value: &Value,
-    known: &[Known],
-) -> Result<Filled, CoreError> {
+    ty: &Value<'r>,
+    value: &Value<'r>,
+    known: &[Known<'r>],
+) -> Result<Filled<'r>, CoreError> {
     if let Some(proof) = by_computation(cx, ty, value)? {
         return Ok(Filled::Yes(proof));
     }
@@ -226,7 +231,7 @@ pub fn filled(
         return Ok(Filled::No(Stops {
             path: Vec::new(),
             cell: None,
-            why: Why::Layout(ty.clone()),
+            why: Why::Layout(*ty),
         }));
     };
     let mut read = Read {
@@ -247,7 +252,11 @@ pub fn filled(
 /// The proof of `Filled(ty, value)` where it computes to a type of one
 /// constructor with no field, as `Filled` of a scalar computes to `Unit`:
 /// that constructor.
-fn by_computation(cx: &Cx, ty: &Value, value: &Value) -> Result<Option<Value>, CoreError> {
+fn by_computation<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    value: &Value<'r>,
+) -> Result<Option<Value<'r>>, CoreError> {
     let Some(filled) = cx
         .signature()
         .builtins()
@@ -256,11 +265,7 @@ fn by_computation(cx: &Cx, ty: &Value, value: &Value) -> Result<Option<Value>, C
         return Ok(None);
     };
     let head = crate::eval::global_value(cx, filled)?;
-    let goal = crate::eval::apply(
-        cx,
-        head,
-        crate::value::Args::from([ty.clone(), value.clone()]),
-    )?;
+    let goal = crate::eval::apply(cx, head, cx.region().run([*ty, *value]))?;
     let Value::TypeCon(id, args) = force_at(cx, goal, 0)? else {
         return Ok(None);
     };
@@ -276,7 +281,7 @@ fn by_computation(cx: &Cx, ty: &Value, value: &Value) -> Result<Option<Value>, C
         return Ok(None);
     }
     let given = args.get(..params).unwrap_or(&[]).to_vec();
-    Ok(Some(Value::Ctor(*ctor, ThinRc::from(given))))
+    Ok(Some(Value::Ctor(*ctor, cx.region().run(given))))
 }
 
 /// Whether a type that stands under `locals` holds an array at any depth,
@@ -295,11 +300,11 @@ fn by_computation(cx: &Cx, ty: &Value, value: &Value) -> Result<Option<Value>, C
 /// # Called by
 ///
 /// [`filled`], for every part of the value it reads.
-pub fn holds_array(
-    cx: &mut Cx,
+pub fn holds_array<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: Locals<'_>,
-    ty: &Value,
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
 ) -> Result<Option<bool>, CoreError> {
     let mut walk = Types {
         outer: locals,
@@ -307,40 +312,45 @@ pub fn holds_array(
         formers: Vec::new(),
         levels,
     };
-    walk.holds(cx, ty.clone(), 0)
+    walk.holds(cx, *ty, 0)
 }
 
 /// A walk over a type, through the fields in the program.
-struct Types<'a> {
-    outer: Locals<'a>,
+struct Types<'a, 'r> {
+    outer: Locals<'a, 'r>,
     /// The type of each field the walk opened.
-    inner: Vec<Option<Value>>,
+    inner: Vec<Option<Value<'r>>>,
     /// The formers whose fields the walk is reading, with their arguments.
-    formers: Vec<(TypeConId, Vec<Value>)>,
+    formers: Vec<(TypeConId, Vec<Value<'r>>)>,
     levels: &'a mut LevelGraph,
 }
 
-impl Types<'_> {
+impl<'r> Types<'_, 'r> {
     fn level(&self) -> Lvl {
         let opened = count(self.inner.len());
         Lvl(self.outer.depth().saturating_add(opened))
     }
 
-    fn type_of(&self, level: Lvl) -> Option<Value> {
+    fn type_of(&self, level: Lvl) -> Option<Value<'r>> {
         match level.0.checked_sub(self.outer.depth()) {
             None => self.outer.type_of(level),
             Some(at) => self.inner.get(at as usize).cloned().flatten(),
         }
     }
 
-    fn class(&self, cx: &Cx, ty: &Value) -> Result<Class4, CoreError> {
+    fn class(&self, cx: &Cx<'r>, ty: &Value<'r>) -> Result<Class4, CoreError> {
         let lookup = |level: Lvl| self.type_of(level);
         let seen = Locals::Lookup(self.level(), &lookup);
         class_of(cx, seen, ty)
     }
 
     /// Whether two arguments of a former are the same.
-    fn same(&mut self, cx: &mut Cx, one: &Value, other: &Value) -> Result<bool, CoreError> {
+    fn same(
+        &mut self,
+        cx: &mut Cx<'r>,
+        one: &Value<'r>,
+        other: &Value<'r>,
+    ) -> Result<bool, CoreError> {
         let at = ConvAt {
             depth: self.level(),
             mode: ConvMode::Full,
@@ -350,7 +360,12 @@ impl Types<'_> {
         Ok(same.is_equal())
     }
 
-    fn holds(&mut self, cx: &mut Cx, ty: Value, rec: u32) -> Result<Option<bool>, CoreError> {
+    fn holds(
+        &mut self,
+        cx: &mut Cx<'r>,
+        ty: Value<'r>,
+        rec: u32,
+    ) -> Result<Option<bool>, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -369,7 +384,7 @@ impl Types<'_> {
             Value::TupleTy(closure, _) => {
                 let binders = cx.store().telescope(closure.telescope);
                 let binders = binders.ok_or(CoreError::BadId)?.to_vec();
-                self.fields(cx, &binders, closure.env.clone(), next)
+                self.fields(cx, &binders, closure.env, next)
             }
             Value::TypeCon(id, args) => {
                 // The former met again at the same arguments adds nothing
@@ -393,7 +408,7 @@ impl Types<'_> {
                 let Some(given) = args.get(..params) else {
                     return Ok(None);
                 };
-                let env = Env::empty().extend(given.iter().cloned());
+                let env = Env::empty().extend(cx.region(), given.iter().cloned());
                 self.formers.push((*id, args.to_vec()));
                 let mut found = Some(false);
                 for ctor in &ctors {
@@ -403,7 +418,7 @@ impl Types<'_> {
                         .and_then(|decl| cx.store().telescope(decl.fields))
                         .ok_or(CoreError::BadId)?
                         .to_vec();
-                    match self.fields(cx, &fields, env.clone(), next)? {
+                    match self.fields(cx, &fields, env, next)? {
                         Some(false) => {}
                         Some(true) => {
                             found = Some(true);
@@ -426,7 +441,7 @@ impl Types<'_> {
                         Ok(Some(true))
                     }
                     [of] if builtins.global(library::Known::BytesUnaligned) == Some(*id) => {
-                        self.holds(cx, of.clone(), next)
+                        self.holds(cx, *of, next)
                     }
                     // A declared type: a word, a byte, an address, or a
                     // type with no bytes. A definition that stays a name
@@ -443,9 +458,9 @@ impl Types<'_> {
 
     fn fields(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         binders: &[Binder],
-        mut env: Env,
+        mut env: Env<'r>,
         rec: u32,
     ) -> Result<Option<bool>, CoreError> {
         let before = self.inner.len();
@@ -458,7 +473,7 @@ impl Types<'_> {
                 Written::Once | Written::None => self.class(cx, &ty)?,
             };
             if !matches!(class, Class4::Zero | Class4::Tracked) {
-                match self.holds(cx, ty.clone(), rec)? {
+                match self.holds(cx, ty, rec)? {
                     Some(false) => {}
                     Some(true) => {
                         found = Some(true);
@@ -467,7 +482,7 @@ impl Types<'_> {
                     None => found = None,
                 }
             }
-            env = env.push(Value::var(self.level()));
+            env = env.push(cx.region(), Value::var(self.level()));
             self.inner.push(Some(ty));
         }
         self.inner.truncate(before);
@@ -478,7 +493,7 @@ impl Types<'_> {
 /// The type of the top-level constant `id`: a definition with a body that
 /// unfolds, whose type is no function type and is of class `1` or `*`
 /// (`lang.md` 2.15). `None` for any other global.
-fn constant_type(cx: &Cx, id: GlobalId, rec: u32) -> Result<Option<Value>, CoreError> {
+fn constant_type<'r>(cx: &Cx<'r>, id: GlobalId, rec: u32) -> Result<Option<Value<'r>>, CoreError> {
     let Some(decl) = cx.signature().global(id) else {
         return Ok(None);
     };
@@ -490,7 +505,7 @@ fn constant_type(cx: &Cx, id: GlobalId, rec: u32) -> Result<Option<Value>, CoreE
         return Ok(None);
     }
     let ty = eval_at(cx, &Env::empty(), decl.ty, rec)?;
-    if matches!(force_at(cx, ty.clone(), rec)?, Value::Pi(..)) {
+    if matches!(force_at(cx, ty, rec)?, Value::Pi(..)) {
         return Ok(None);
     }
     let class = class_of(cx, crate::class::Locals::Types(&[]), &ty)?;
@@ -522,14 +537,14 @@ fn constant_type(cx: &Cx, id: GlobalId, rec: u32) -> Result<Option<Value>, CoreE
 /// # Called by
 ///
 /// [`filled`], `crate::valid::Judge::value_runs`.
-pub fn in_hand(
-    cx: &Cx,
-    locals: Locals<'_>,
+pub fn in_hand<'r>(
+    cx: &Cx<'r>,
+    locals: Locals<'_, 'r>,
     held: &dyn Fn(Lvl) -> bool,
-    value: &Value,
+    value: &Value<'r>,
     rec: u32,
 ) -> Result<bool, CoreError> {
-    let (mut base, spine, mut ty) = match force_at_with(cx, value.clone(), rec, Unfolding::No)? {
+    let (mut base, spine, mut ty) = match force_at_with(cx, *value, rec, Unfolding::No)? {
         Value::Rigid(Head::Var(level), spine) => {
             if !held(level) {
                 return Ok(false);
@@ -550,11 +565,11 @@ pub fn in_hand(
             let Some(ty) = given_values(cx, locals, held, id, args, rec)? else {
                 return Ok(false);
             };
-            let call = Spine::one(Elim::App(args.clone()));
+            let call = Spine::one(Elim::App(*args));
             let base = crate::eval::apply_spine(cx, crate::eval::global_value(cx, id)?, call, rec)?;
             (
                 base,
-                spine.get(1..).unwrap_or_default().iter().cloned().collect(),
+                Spine::of(cx.region(), spine.get(1..).unwrap_or_default()),
                 ty,
             )
         }
@@ -573,13 +588,10 @@ pub fn in_hand(
             return Ok(false);
         };
         let at = *field as usize;
-        let (binders, env) = match force_at(cx, ty.clone(), rec)? {
+        let (binders, env) = match force_at(cx, ty, rec)? {
             Value::TupleTy(closure, _) => {
                 let binders = cx.store().telescope(closure.telescope);
-                (
-                    binders.ok_or(CoreError::BadId)?.to_vec(),
-                    closure.env.clone(),
-                )
+                (binders.ok_or(CoreError::BadId)?.to_vec(), closure.env)
             }
             Value::TypeCon(id, args) => {
                 let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
@@ -596,7 +608,10 @@ pub fn in_hand(
                 let Some(given) = args.get(..params) else {
                     return Ok(false);
                 };
-                (fields, Env::empty().extend(given.iter().cloned()))
+                (
+                    fields,
+                    Env::empty().extend(cx.region(), given.iter().cloned()),
+                )
             }
             _ => return Ok(false),
         };
@@ -606,12 +621,10 @@ pub fn in_hand(
         let mut env = env;
         for (number, earlier) in binders.iter().take(at).enumerate() {
             let number = u32::try_from(number).map_err(|_| CoreError::Malformed)?;
-            env = env.push(crate::eval::project(
-                cx,
-                base.clone(),
-                number,
-                earlier.name,
-            )?);
+            env = env.push(
+                cx.region(),
+                crate::eval::project(cx, base, number, earlier.name)?,
+            );
         }
         let field_ty = eval_at(cx, &env, binder.ty, rec)?;
         let class = match binder.written {
@@ -650,12 +663,12 @@ pub fn in_hand(
 ///
 /// `crate::filled::Read::value`,
 /// `crate::valid::Judge::value_runs`.
-pub fn in_hand_typed(
-    cx: &Cx,
-    locals: Locals<'_>,
+pub fn in_hand_typed<'r>(
+    cx: &Cx<'r>,
+    locals: Locals<'_, 'r>,
     held: &dyn Fn(Lvl) -> bool,
-    value: &Value,
-    ty: &Value,
+    value: &Value<'r>,
+    ty: &Value<'r>,
     rec: u32,
 ) -> Result<bool, CoreError> {
     if rec >= MAX_DEPTH {
@@ -664,12 +677,12 @@ pub fn in_hand_typed(
     if in_hand(cx, locals, held, value, rec)? {
         return Ok(true);
     }
-    let shape = force_at(cx, ty.clone(), rec)?;
-    let (binders, env, parts) = match (force_at(cx, value.clone(), rec)?, shape) {
+    let shape = force_at(cx, *ty, rec)?;
+    let (binders, env, parts) = match (force_at(cx, *value, rec)?, shape) {
         (Value::Tuple(_, fields), Value::TupleTy(closure, _)) => {
             let binders = cx.store().telescope(closure.telescope);
             let binders = binders.ok_or(CoreError::BadId)?.to_vec();
-            (binders, closure.env.clone(), fields.to_vec())
+            (binders, closure.env, fields.to_vec())
         }
         (Value::Ctor(id, args), Value::TypeCon(former, given)) => {
             let decl = cx.signature().ctor(id).ok_or(CoreError::BadId)?;
@@ -683,7 +696,7 @@ pub fn in_hand_typed(
             let (Some(given), Some(fields)) = (given.get(..params), args.get(params..)) else {
                 return Ok(false);
             };
-            let env = Env::empty().extend(given.iter().cloned());
+            let env = Env::empty().extend(cx.region(), given.iter().cloned());
             (binders, env, fields.to_vec())
         }
         _ => return Ok(false),
@@ -694,7 +707,7 @@ pub fn in_hand_typed(
     let mut env = env;
     for (binder, part) in binders.iter().zip(&parts) {
         let part_ty = eval_at(cx, &env, binder.ty, rec)?;
-        env = env.push(part.clone());
+        env = env.push(cx.region(), *part);
         let class = match binder.written {
             Written::Ghost => Class4::Zero,
             Written::Tracked => Class4::Tracked,
@@ -702,7 +715,7 @@ pub fn in_hand_typed(
         };
         if matches!(class, Class4::Zero | Class4::Tracked)
             || !matches!(integer_at(cx, &part_ty, rec)?, Integer::Other)
-            || matches!(force_at(cx, part_ty.clone(), rec)?, Value::Pi(..))
+            || matches!(force_at(cx, part_ty, rec)?, Value::Pi(..))
         {
             continue;
         }
@@ -718,14 +731,14 @@ pub fn in_hand_typed(
 /// `0` or `tracked` function, what it gives is held in the program, and
 /// each argument for a binder held in the program is in hand or a number.
 /// `None` for any other call.
-fn given_values(
-    cx: &Cx,
-    locals: Locals<'_>,
+fn given_values<'r>(
+    cx: &Cx<'r>,
+    locals: Locals<'_, 'r>,
     held: &dyn Fn(Lvl) -> bool,
     id: GlobalId,
-    args: &[Value],
+    args: &[Value<'r>],
     rec: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     let Some(decl) = cx.signature().global(id) else {
         return Ok(None);
     };
@@ -741,10 +754,10 @@ fn given_values(
     if binders.len() != args.len() {
         return Ok(None);
     }
-    let mut env = closure.env.clone();
+    let mut env = closure.env;
     for (binder, arg) in binders.iter().zip(args) {
         let binder_ty = eval_at(cx, &env, binder.ty, rec)?;
-        env = env.push(arg.clone());
+        env = env.push(cx.region(), *arg);
         let class = match binder.written {
             Written::Ghost => Class4::Zero,
             Written::Tracked => Class4::Tracked,
@@ -771,23 +784,23 @@ fn given_values(
 /// at `1` or `*`, read under its binders and not at the arguments of one
 /// call: a result `T` is of a class not known, whatever `T` a call gives
 /// (`lang.md` 2.10).
-fn declared_held(
-    cx: &Cx,
-    closure: &Closure,
+fn declared_held<'r>(
+    cx: &Cx<'r>,
+    closure: &Closure<'r>,
     binders: &[Binder],
     rec: u32,
 ) -> Result<bool, CoreError> {
     // The type is closed, so its binders are opened past every local a
     // branch defined (`lang.md` 2.6).
     let base = cx.past_defs().0;
-    let mut env = closure.env.clone();
+    let mut env = closure.env;
     let mut types = Vec::with_capacity(binders.len());
     let mut opened = Vec::with_capacity(binders.len());
     for (at, binder) in binders.iter().enumerate() {
         types.push(eval_at(cx, &env, binder.ty, rec)?);
         let at = u32::try_from(at).map_err(|_| CoreError::Malformed)?;
         let variable = Value::var(Lvl(base.saturating_add(at)));
-        env = env.push(variable.clone());
+        env = env.push(cx.region(), variable);
         opened.push(variable);
     }
     let result = crate::eval::close_body(cx, closure, &opened, rec)?;
@@ -806,7 +819,7 @@ fn declared_held(
 }
 
 /// Where a reading proved `Filled`, the proof; where it stopped, why.
-type Proved = Result<Value, Box<Stops>>;
+type Proved<'r> = Result<Value<'r>, Box<Stops<'r>>>;
 
 /// The names of the prelude a proof of `Filled` is written with.
 struct Steps {
@@ -828,7 +841,7 @@ struct Steps {
 }
 
 impl Steps {
-    fn new(cx: &Cx) -> Option<Steps> {
+    fn new<'r>(cx: &Cx<'r>) -> Option<Steps> {
         let builtins = cx.signature().builtins();
         let [
             no_array,
@@ -861,36 +874,36 @@ impl Steps {
         })
     }
 
-    fn call(id: GlobalId, args: Vec<Value>) -> Value {
-        Value::Rigid(Head::Global(id), Spine::one(Elim::App(ThinRc::from(args))))
+    fn call<'r>(region: &'r Region, id: GlobalId, args: Vec<Value<'r>>) -> Value<'r> {
+        Value::Rigid(Head::Global(id), Spine::one(Elim::App(region.run(args))))
     }
 
     /// `.Unit`, the proof where nothing is asked.
-    fn unit(&self) -> Value {
-        Value::Ctor(self.unit, ThinRc::from(Vec::new()))
+    fn unit<'r>(&self, region: &'r Region) -> Value<'r> {
+        Value::Ctor(self.unit, region.run(Vec::new()))
     }
 
     /// `has_array(layout(ty))`, which computes where it is forced.
-    fn has_array(&self, cx: &Cx, ty: &Value) -> Result<Value, CoreError> {
-        let layout = Steps::call(self.layout, vec![ty.clone()]);
+    fn has_array<'r>(&self, cx: &Cx<'r>, ty: &Value<'r>) -> Result<Value<'r>, CoreError> {
+        let layout = Steps::call(cx.region(), self.layout, vec![*ty]);
         let has_array = crate::eval::global_value(cx, self.has_array)?;
-        crate::eval::apply(cx, has_array, crate::value::Args::from([layout]))
+        crate::eval::apply(cx, has_array, cx.region().run([layout]))
     }
 }
 
 /// One reading of a value at a type.
-struct Read<'a> {
-    cx: &'a mut Cx,
+struct Read<'a, 'r> {
+    cx: &'a mut Cx<'r>,
     levels: &'a mut LevelGraph,
-    outer: Locals<'a>,
+    outer: Locals<'a, 'r>,
     held: &'a [bool],
-    known: &'a [Known],
+    known: &'a [Known<'r>],
     path: Vec<Name>,
     steps: Steps,
 }
 
-impl Read<'_> {
-    fn same(&mut self, one: &Value, other: &Value) -> Result<bool, CoreError> {
+impl<'r> Read<'_, 'r> {
+    fn same(&mut self, one: &Value<'r>, other: &Value<'r>) -> Result<bool, CoreError> {
         let at = ConvAt {
             depth: Lvl(self.outer.depth()),
             mode: ConvMode::Full,
@@ -900,7 +913,7 @@ impl Read<'_> {
         Ok(same.is_equal())
     }
 
-    fn stops(&self, why: Why) -> Proved {
+    fn stops(&self, why: Why<'r>) -> Proved<'r> {
         Err(Box::new(Stops {
             path: self.path.clone(),
             cell: None,
@@ -909,18 +922,22 @@ impl Read<'_> {
     }
 
     /// The proof a fact in scope gives of this value, when one says it.
-    fn assumed(&mut self, ty: &Value, value: &Value) -> Result<Option<Value>, CoreError> {
+    fn assumed(
+        &mut self,
+        ty: &Value<'r>,
+        value: &Value<'r>,
+    ) -> Result<Option<Value<'r>>, CoreError> {
         for fact in self.known {
             match fact {
                 Known::Value(of, held, proof) => {
                     if self.same(of, ty)? && self.same(held, value)? {
-                        return Ok(Some(proof.clone()));
+                        return Ok(Some(*proof));
                     }
                 }
                 Known::Every(of, proof) => {
                     if self.same(of, ty)? {
-                        let args = crate::value::Args::from([value.clone()]);
-                        return Ok(Some(crate::eval::apply(self.cx, proof.clone(), args)?));
+                        let args = self.cx.region().run([*value]);
+                        return Ok(Some(crate::eval::apply(self.cx, *proof, args)?));
                     }
                 }
             }
@@ -931,7 +948,11 @@ impl Read<'_> {
     /// The proof a fact in scope gives of an array that is this list of
     /// cells of `elem`. It is stated at an array of `elem`: at another type
     /// it says nothing of these cells.
-    fn assumed_cells(&mut self, elem: &Value, list: &Value) -> Result<Option<Value>, CoreError> {
+    fn assumed_cells(
+        &mut self,
+        elem: &Value<'r>,
+        list: &Value<'r>,
+    ) -> Result<Option<Value<'r>>, CoreError> {
         let array = self
             .cx
             .signature()
@@ -941,12 +962,12 @@ impl Read<'_> {
             let Known::Value(of, held, proof) = fact else {
                 continue;
             };
-            let of = match force_at(self.cx, of.clone(), 0)? {
-                Value::Array(parts) => parts.0.clone(),
+            let of = match force_at(self.cx, *of, 0)? {
+                Value::Array(parts) => parts.0,
                 Value::Rigid(Head::Global(id), spine) if array == Some(id) => {
                     match spine.as_slice() {
                         [Elim::App(args)] => match &args[..] {
-                            [of, _] => of.clone(),
+                            [of, _] => *of,
                             _ => continue,
                         },
                         _ => continue,
@@ -955,7 +976,7 @@ impl Read<'_> {
                 _ => continue,
             };
             if self.same(held, list)? && self.same(&of, elem)? {
-                return Ok(Some(proof.clone()));
+                return Ok(Some(*proof));
             }
         }
         Ok(None)
@@ -965,9 +986,9 @@ impl Read<'_> {
     /// no array: `.Refl` of `has_array(layout(ty))`, which the checker
     /// computes here as the kernel will. `None` where it does not compute
     /// to `.No`.
-    fn no_array(&mut self, ty: &Value) -> Result<Option<Value>, CoreError> {
+    fn no_array(&mut self, ty: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
         let has_array = self.steps.has_array(self.cx, ty)?;
-        let answer = force_at(self.cx, has_array.clone(), 0)?;
+        let answer = force_at(self.cx, has_array, 0)?;
         if !matches!(&answer, Value::Ctor(id, args) if *id == self.steps.no && args.is_empty()) {
             return Ok(None);
         }
@@ -989,8 +1010,8 @@ impl Read<'_> {
         };
         let goal = Value::TypeCon(
             eq,
-            ThinRc::from(vec![
-                Value::TypeCon(bool_type, ThinRc::from(Vec::new())),
+            self.cx.region().run(vec![
+                Value::TypeCon(bool_type, self.cx.region().run(Vec::new())),
                 has_array,
                 answer,
             ]),
@@ -999,18 +1020,27 @@ impl Read<'_> {
     }
 
     /// The proof of `Filled(ty, value)` where the type holds no array.
-    fn every(&mut self, ty: &Value, value: &Value) -> Result<Option<Value>, CoreError> {
-        Ok(self
-            .no_array(ty)?
-            .map(|none| Steps::call(self.steps.no_array, vec![ty.clone(), value.clone(), none])))
+    fn every(&mut self, ty: &Value<'r>, value: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
+        Ok(self.no_array(ty)?.map(|none| {
+            Steps::call(
+                self.cx.region(),
+                self.steps.no_array,
+                vec![*ty, *value, none],
+            )
+        }))
     }
 
-    fn class(&self, ty: &Value) -> Result<Class4, CoreError> {
+    fn class(&self, ty: &Value<'r>) -> Result<Class4, CoreError> {
         class_of(self.cx, self.outer, ty)
     }
 
     /// The proof of `Filled(ty, value)`, or where the reading stops.
-    fn value(&mut self, ty: &Value, value: &Value, rec: u32) -> Result<Proved, CoreError> {
+    fn value(
+        &mut self,
+        ty: &Value<'r>,
+        value: &Value<'r>,
+        rec: u32,
+    ) -> Result<Proved<'r>, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -1035,42 +1065,43 @@ impl Read<'_> {
             rec,
         )?;
         if in_hand {
-            let held = Steps::call(self.steps.held, vec![ty.clone(), value.clone()]);
+            let held = Steps::call(self.cx.region(), self.steps.held, vec![*ty, *value]);
             return Ok(Ok(held));
         }
         if holds.is_none() {
-            return Ok(self.stops(Why::Layout(ty.clone())));
+            return Ok(self.stops(Why::Layout(*ty)));
         }
         let builtins = *self.cx.signature().builtins();
         // An element of a list at an index that is not known: every value
         // of the list is filled, as `contents` of it reads them.
-        let made = force_at_with(self.cx, value.clone(), rec, Unfolding::No)?;
+        let made = force_at_with(self.cx, *value, rec, Unfolding::No)?;
         if let (Some(nth), Some(filled_nth)) = (
             builtins.global(library::Known::PreludeNth),
             builtins.global(library::Known::PreludeFilledNth),
         ) && let Some((head, [_, items, index, in_bounds])) = made.call()
             && head == nth
         {
-            let (items, index, in_bounds) = (items.clone(), index.clone(), in_bounds.clone());
-            return Ok(match self.items(ty, items.clone(), next)? {
+            let (items, index, in_bounds) = (*items, *index, *in_bounds);
+            return Ok(match self.items(ty, items, next)? {
                 Ok(all) => Ok(Steps::call(
+                    self.cx.region(),
                     filled_nth,
-                    vec![ty.clone(), items, index, in_bounds, all],
+                    vec![*ty, items, index, in_bounds, all],
                 )),
                 Err(stops) => Err(stops),
             });
         }
-        let forced = force_at(self.cx, ty.clone(), rec)?;
+        let forced = force_at(self.cx, *ty, rec)?;
         // A type that holds no array but whose layout does not compute has
         // no proof but by its fields.
         let unwritten = |read: &Self| match holds {
-            Some(false) => Ok(read.stops(Why::Layout(ty.clone()))),
-            _ => Ok(read.stops(Why::NotWritten(value.clone(), ty.clone()))),
+            Some(false) => Ok(read.stops(Why::Layout(*ty))),
+            _ => Ok(read.stops(Why::NotWritten(*value, *ty))),
         };
         match &forced {
             Value::Array(parts) => {
-                let elem = parts.0.clone();
-                self.cells(&elem, value.clone(), Some(ty), &mut 0, next)
+                let elem = parts.0;
+                self.cells(&elem, *value, Some(ty), &mut 0, next)
             }
             Value::Rigid(Head::Global(id), spine) => {
                 let args: &[Value] = match spine.as_slice() {
@@ -1079,11 +1110,11 @@ impl Read<'_> {
                 };
                 match args {
                     [elem, _] if builtins.global(library::Known::PreludeArray) == Some(*id) => {
-                        self.cells(&elem.clone(), value.clone(), Some(ty), &mut 0, next)
+                        self.cells(&elem.clone(), *value, Some(ty), &mut 0, next)
                     }
                     // `Filled` of `pack(item)` is `Filled` of `item`.
                     [of] if builtins.global(library::Known::BytesUnaligned) == Some(*id) => {
-                        let made = force_at_with(self.cx, value.clone(), rec, Unfolding::No)?;
+                        let made = force_at_with(self.cx, *value, rec, Unfolding::No)?;
                         match made.call() {
                             Some((pack, [_, item]))
                                 if builtins.global(library::Known::BytesPack) == Some(pack) =>
@@ -1099,10 +1130,10 @@ impl Read<'_> {
             Value::TupleTy(..) | Value::TypeCon(..)
                 if crate::layout::closed_laid(self.cx, &forced)?.is_none() =>
             {
-                Ok(self.stops(Why::Layout(ty.clone())))
+                Ok(self.stops(Why::Layout(*ty)))
             }
             Value::TupleTy(closure, _) => {
-                let Value::Tuple(_, values) = force_at(self.cx, value.clone(), rec)? else {
+                let Value::Tuple(_, values) = force_at(self.cx, *value, rec)? else {
                     return unwritten(self);
                 };
                 let binders = self.cx.store().telescope(closure.telescope);
@@ -1110,10 +1141,10 @@ impl Read<'_> {
                 if binders.len() != values.len() {
                     return unwritten(self);
                 }
-                self.fields(&binders, closure.env.clone(), &values, next)
+                self.fields(&binders, closure.env, &values, next)
             }
             Value::TypeCon(id, args) => {
-                let Value::Ctor(ctor, values) = force_at(self.cx, value.clone(), rec)? else {
+                let Value::Ctor(ctor, values) = force_at(self.cx, *value, rec)? else {
                     return unwritten(self);
                 };
                 let decl = self.cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
@@ -1131,7 +1162,7 @@ impl Read<'_> {
                 if values.len() != fields.len() {
                     return unwritten(self);
                 }
-                let env = Env::empty().extend(given.iter().cloned());
+                let env = Env::empty().extend(self.cx.region(), given.iter().cloned());
                 self.fields(&fields, env, values, next)
             }
             _ => unwritten(self),
@@ -1144,14 +1175,14 @@ impl Read<'_> {
     fn fields(
         &mut self,
         binders: &[Binder],
-        mut env: Env,
-        values: &[Value],
+        mut env: Env<'r>,
+        values: &[Value<'r>],
         rec: u32,
-    ) -> Result<Proved, CoreError> {
+    ) -> Result<Proved<'r>, CoreError> {
         let mut proved = Vec::new();
         for (binder, value) in binders.iter().zip(values) {
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
-            env = env.push(value.clone());
+            env = env.push(self.cx.region(), *value);
             let class = match binder.written {
                 Written::Ghost => Class4::Zero,
                 Written::Tracked => Class4::Tracked,
@@ -1164,7 +1195,7 @@ impl Read<'_> {
             let read = self.value(&ty, value, rec)?;
             self.path.pop();
             match read {
-                Ok(proof) => proved.push((binder.name, ty, value.clone(), proof)),
+                Ok(proof) => proved.push((binder.name, ty, *value, proof)),
                 Err(stops) => return Ok(Err(stops)),
             }
         }
@@ -1174,9 +1205,14 @@ impl Read<'_> {
     /// The tuple of the proofs of the fields, `(head, tail)` to `.Unit`. Each
     /// link is written with its type, the tuple type of `Filled` of each
     /// field from it on.
-    fn chain(&mut self, proved: Vec<(Name, Value, Value, Value)>) -> Result<Value, CoreError> {
+    fn chain(
+        &mut self,
+        proved: Vec<(Name, Value<'r>, Value<'r>, Value<'r>)>,
+    ) -> Result<Value<'r>, CoreError> {
         let depth = self.outer.depth();
-        let identity = (0..depth).fold(Env::empty(), |env, at| env.push(Value::var(Lvl(at))));
+        let identity = (0..depth).fold(Env::empty(), |env, at| {
+            env.push(self.cx.region(), Value::var(Lvl(at)))
+        });
         let Some(unit_type) = self
             .cx
             .signature()
@@ -1185,10 +1221,10 @@ impl Read<'_> {
         else {
             return Err(CoreError::BadId);
         };
-        let mut proof = self.steps.unit();
-        let mut tail_type = Value::TypeCon(unit_type, ThinRc::from(Vec::new()));
+        let mut proof = self.steps.unit(self.cx.region());
+        let mut tail_type = Value::TypeCon(unit_type, self.cx.region().run(Vec::new()));
         for (name, ty, value, here) in proved.into_iter().rev() {
-            let said = Steps::call(self.steps.filled, vec![ty, value]);
+            let said = Steps::call(self.cx.region(), self.steps.filled, vec![ty, value]);
             let head = quote(self.cx, Lvl(depth), &said, QuoteMode::Folded)?;
             let tail = quote(self.cx, Lvl(depth + 1), &tail_type, QuoteMode::Folded)?;
             let binders = [
@@ -1202,13 +1238,16 @@ impl Read<'_> {
                 .add(crate::term::Term::TupleTy(telescope, None), Origin::CHECKER);
             let link = Value::TupleTy(
                 Closure {
-                    env: identity.clone(),
+                    env: identity,
                     telescope,
                     body: term,
                 },
                 None,
             );
-            proof = Value::Tuple(Lazy::ready(link.clone()), ThinRc::from(vec![here, proof]));
+            proof = Value::Tuple(
+                Lazy::ready(self.cx.region(), link),
+                self.cx.region().run(vec![here, proof]),
+            );
             tail_type = link;
         }
         Ok(proof)
@@ -1221,12 +1260,12 @@ impl Read<'_> {
     /// known.
     fn cells(
         &mut self,
-        elem: &Value,
-        list: Value,
-        array: Option<&Value>,
+        elem: &Value<'r>,
+        list: Value<'r>,
+        array: Option<&Value<'r>>,
         at: &mut u64,
         rec: u32,
-    ) -> Result<Proved, CoreError> {
+    ) -> Result<Proved<'r>, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -1235,8 +1274,10 @@ impl Read<'_> {
         // What wraps the proof of the cells read last: the steps are read
         // from the front of the list, and their lemmas take the proof of
         // what follows.
-        let mut wraps: Vec<Box<dyn FnOnce(Value) -> Value>> = Vec::new();
-        let finish = |wraps: Vec<Box<dyn FnOnce(Value) -> Value>>, proof: Value| {
+        let region = self.cx.region();
+        let mut wraps: Vec<Box<dyn FnOnce(Value<'r>) -> Value<'r> + 'r>> = Vec::new();
+        let finish = |wraps: Vec<Box<dyn FnOnce(Value<'r>) -> Value<'r> + 'r>>,
+                      proof: Value<'r>| {
             wraps
                 .into_iter()
                 .rev()
@@ -1250,47 +1291,47 @@ impl Read<'_> {
             if steps > MAX_CELLS {
                 return Ok(self.stops(Why::Cells(list)));
             }
-            let folded = force_at_with(self.cx, list.clone(), 0, Unfolding::No)?;
+            let folded = force_at_with(self.cx, list, 0, Unfolding::No)?;
             if let Some((id, args)) = folded.call() {
                 let id = Some(id);
                 match args {
                     // Every cell is full, of a value of the list.
                     [_, items] if id == builtins.global(library::Known::PreludeContents) => {
-                        let proof = match self.items(elem, items.clone(), next)? {
+                        let proof = match self.items(elem, *items, next)? {
                             Ok(proof) => proof,
                             Err(stops) => return Ok(Err(stops)),
                         };
                         return Ok(Ok(finish(wraps, proof)));
                     }
                     [_, left, right] if id == builtins.global(library::Known::PreludeAppend) => {
-                        let first = match self.cells(elem, left.clone(), None, at, next)? {
+                        let first = match self.cells(elem, *left, None, at, next)? {
                             Ok(proof) => proof,
                             Err(stops) => return Ok(Err(stops)),
                         };
-                        let (lemma, elem, left, right) =
-                            (self.steps.append, elem.clone(), left.clone(), right.clone());
-                        list = right.clone();
+                        let (lemma, elem, left, right) = (self.steps.append, *elem, *left, *right);
+                        list = right;
                         array = None;
                         wraps.push(Box::new(move |second| {
-                            Steps::call(lemma, vec![elem, left, right, first, second])
+                            Steps::call(region, lemma, vec![elem, left, right, first, second])
                         }));
                         continue;
                     }
                     [_, times, item] if id == builtins.global(library::Known::PreludeReplicate) => {
                         let none = matches!(
-                            force_at(self.cx, times.clone(), 0)?,
-                            Value::Nat(number) if number == 0u8.into()
+                            force_at(self.cx, *times, 0)?,
+                            Value::Nat(number) if *number == BigUint::from(0u8)
                         );
                         if none {
-                            return Ok(Ok(finish(wraps, self.steps.unit())));
+                            return Ok(Ok(finish(wraps, self.steps.unit(self.cx.region()))));
                         }
                         let (value, here) = match self.content(elem, &item.clone(), *at, next)? {
                             Ok(read) => read,
                             Err(stops) => return Ok(Err(stops)),
                         };
                         let proof = Steps::call(
+                            self.cx.region(),
                             self.steps.replicate,
-                            vec![elem.clone(), times.clone(), value, here],
+                            vec![*elem, *times, value, here],
                         );
                         return Ok(Ok(finish(wraps, proof)));
                     }
@@ -1302,11 +1343,11 @@ impl Read<'_> {
                             true => self.steps.take,
                             false => self.steps.drop,
                         };
-                        let (elem, count, inner) = (elem.clone(), count.clone(), cells.clone());
-                        list = cells.clone();
+                        let (elem, count, inner) = (*elem, *count, *cells);
+                        list = *cells;
                         array = None;
                         wraps.push(Box::new(move |all| {
-                            Steps::call(lemma, vec![elem, count, inner, all])
+                            Steps::call(region, lemma, vec![elem, count, inner, all])
                         }));
                         continue;
                     }
@@ -1317,15 +1358,11 @@ impl Read<'_> {
                             Ok(read) => read,
                             Err(stops) => return Ok(Err(stops)),
                         };
-                        let (lemma, elem, inner, index) = (
-                            self.steps.update,
-                            elem.clone(),
-                            cells.clone(),
-                            index.clone(),
-                        );
-                        list = cells.clone();
+                        let (lemma, elem, inner, index) =
+                            (self.steps.update, *elem, *cells, *index);
+                        list = *cells;
                         wraps.push(Box::new(move |all| {
-                            Steps::call(lemma, vec![elem, inner, index, value, all, here])
+                            Steps::call(region, lemma, vec![elem, inner, index, value, all, here])
                         }));
                         continue;
                     }
@@ -1349,19 +1386,19 @@ impl Read<'_> {
                     rec,
                 )?
             {
-                let held = Steps::call(self.steps.held, vec![array.clone(), folded.clone()]);
+                let held = Steps::call(self.cx.region(), self.steps.held, vec![*array, folded]);
                 return Ok(Ok(finish(wraps, held)));
             }
             if let Value::Unfold(_, _, work) = &folded {
                 list = work.get(self.cx, 0)?;
                 continue;
             }
-            match force_at(self.cx, folded.clone(), 0)? {
+            match force_at(self.cx, folded, 0)? {
                 Value::Ctor(id, args)
                     if builtins.ctor(library::Known::PreludeListCtorNil) == Some(id)
                         && args.len() <= 1 =>
                 {
-                    return Ok(Ok(finish(wraps, self.steps.unit())));
+                    return Ok(Ok(finish(wraps, self.steps.unit(self.cx.region()))));
                 }
                 Value::Ctor(id, args)
                     if builtins.ctor(library::Known::PreludeListCtorCons) == Some(id) =>
@@ -1374,11 +1411,11 @@ impl Read<'_> {
                         Err(stops) => return Ok(Err(stops)),
                     };
                     *at = at.saturating_add(1);
-                    let (lemma, elem, rest) = (self.steps.cons, elem.clone(), tail.clone());
-                    list = tail.clone();
+                    let (lemma, elem, rest) = (self.steps.cons, *elem, *tail);
+                    list = *tail;
                     array = None;
                     wraps.push(Box::new(move |others| {
-                        Steps::call(lemma, vec![elem, value, rest, here, others])
+                        Steps::call(region, lemma, vec![elem, value, rest, here, others])
                     }));
                 }
                 _ => return Ok(self.stops(Why::Cells(folded))),
@@ -1389,13 +1426,13 @@ impl Read<'_> {
     /// One cell: `.Init(x)` with `x` filled. The value and its proof.
     fn content(
         &mut self,
-        elem: &Value,
-        content: &Value,
+        elem: &Value<'r>,
+        content: &Value<'r>,
         at: u64,
         rec: u32,
-    ) -> Result<Result<(Value, Value), Box<Stops>>, CoreError> {
+    ) -> Result<Result<(Value<'r>, Value<'r>), Box<Stops<'r>>>, CoreError> {
         let builtins = *self.cx.signature().builtins();
-        match force_at(self.cx, content.clone(), 0)? {
+        match force_at(self.cx, *content, 0)? {
             Value::Ctor(id, _)
                 if builtins.ctor(library::Known::PreludeContentCtorUninit) == Some(id) =>
             {
@@ -1409,20 +1446,18 @@ impl Read<'_> {
                 if builtins.ctor(library::Known::PreludeContentCtorInit) == Some(id) =>
             {
                 match args.last() {
-                    Some(item) => Ok(self
-                        .value(elem, item, rec)?
-                        .map(|proof| (item.clone(), proof))),
+                    Some(item) => Ok(self.value(elem, item, rec)?.map(|proof| (*item, proof))),
                     None => Ok(Err(Box::new(Stops {
                         path: self.path.clone(),
                         cell: Some(at),
-                        why: Why::Cells(content.clone()),
+                        why: Why::Cells(*content),
                     }))),
                 }
             }
             _ => Ok(Err(Box::new(Stops {
                 path: self.path.clone(),
                 cell: Some(at),
-                why: Why::Cells(content.clone()),
+                why: Why::Cells(*content),
             }))),
         }
     }
@@ -1430,21 +1465,38 @@ impl Read<'_> {
     /// The cells of an array full of a list of values of `elem`: each value
     /// is filled. Where `elem` holds no array every value is, and so where a
     /// fact says it of every value of `elem`.
-    fn items(&mut self, elem: &Value, items: Value, rec: u32) -> Result<Proved, CoreError> {
+    fn items(
+        &mut self,
+        elem: &Value<'r>,
+        items: Value<'r>,
+        rec: u32,
+    ) -> Result<Proved<'r>, CoreError> {
         let contents = self.steps.contents;
         if holds_array(self.cx, self.levels, self.outer, elem)? == Some(false)
             && let Some(none) = self.no_array(elem)?
         {
-            let every = Steps::call(self.steps.solid_no_array, vec![elem.clone(), none]);
-            return Ok(Ok(Steps::call(contents, vec![elem.clone(), items, every])));
+            let every = Steps::call(
+                self.cx.region(),
+                self.steps.solid_no_array,
+                vec![*elem, none],
+            );
+            return Ok(Ok(Steps::call(
+                self.cx.region(),
+                contents,
+                vec![*elem, items, every],
+            )));
         }
         // A fact says it of every value of the type, written out or not.
         for fact in self.known {
             if let Known::Every(of, proof) = fact
                 && self.same(of, elem)?
             {
-                let every = proof.clone();
-                return Ok(Ok(Steps::call(contents, vec![elem.clone(), items, every])));
+                let every = *proof;
+                return Ok(Ok(Steps::call(
+                    self.cx.region(),
+                    contents,
+                    vec![*elem, items, every],
+                )));
             }
         }
         let builtins = *self.cx.signature().builtins();
@@ -1454,9 +1506,9 @@ impl Read<'_> {
         loop {
             steps = steps.saturating_add(1);
             if steps > MAX_CELLS {
-                return Ok(self.stops(Why::NotWritten(items, elem.clone())));
+                return Ok(self.stops(Why::NotWritten(items, *elem)));
             }
-            match force_at(self.cx, items.clone(), 0)? {
+            match force_at(self.cx, items, 0)? {
                 Value::Ctor(id, args)
                     if builtins.ctor(library::Known::PreludeListCtorNil) == Some(id)
                         && args.len() <= 1 =>
@@ -1473,24 +1525,28 @@ impl Read<'_> {
                         Ok(proof) => proof,
                         Err(stops) => return Ok(Err(stops)),
                     };
-                    read.push((head.clone(), tail.clone(), here));
-                    items = tail.clone();
+                    read.push((*head, *tail, here));
+                    items = *tail;
                 }
-                _ => return Ok(self.stops(Why::NotWritten(items, elem.clone()))),
+                _ => return Ok(self.stops(Why::NotWritten(items, *elem))),
             }
         }
         // `contents` of a list written out is the cells written out.
-        let mut proof = self.steps.unit();
+        let mut proof = self.steps.unit(self.cx.region());
         for (head, tail, here) in read.into_iter().rev() {
-            let rest = Steps::call(contents_of(self.cx)?, vec![elem.clone(), tail]);
-            proof = Steps::call(self.steps.cons, vec![elem.clone(), head, rest, here, proof]);
+            let rest = Steps::call(self.cx.region(), contents_of(self.cx)?, vec![*elem, tail]);
+            proof = Steps::call(
+                self.cx.region(),
+                self.steps.cons,
+                vec![*elem, head, rest, here, proof],
+            );
         }
         Ok(Ok(proof))
     }
 }
 
 /// `contents` of the prelude.
-fn contents_of(cx: &Cx) -> Result<GlobalId, CoreError> {
+fn contents_of<'r>(cx: &Cx<'r>) -> Result<GlobalId, CoreError> {
     cx.signature()
         .builtins()
         .global(library::Known::PreludeContents)

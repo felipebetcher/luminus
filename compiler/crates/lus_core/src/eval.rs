@@ -24,19 +24,19 @@ use crate::integer::{IntegerType, Named, Operation, Width, literal_of};
 use crate::library::Known;
 use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
+use crate::region::{Region, Thin};
 use crate::signature::{Builtins, Computed, Signature};
 use crate::store::TermStore;
 use crate::term::{FixKind, Form, MatchData, Range, Role, Term};
 use crate::term::{Unfold, Written};
-use crate::thin::ThinRc;
 use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Lazy, Spine};
 use crate::value::{UnfoldHead, Value, Work};
 
 /// A variable that a `match` gave a definition.
 #[derive(Clone)]
-struct Def {
+struct Def<'r> {
     level: Lvl,
-    value: Value,
+    value: Value<'r>,
     /// The number this definition was pushed with. No two pushes of a run
     /// share one, so it tells this definition from another at the same place.
     number: u64,
@@ -92,8 +92,8 @@ impl Decisions {
 /// no name, or for one parked so, are kept aside, and going back to it puts
 /// them back whole: a decision puts every name aside and back.
 #[derive(Clone, Default)]
-pub struct Names {
-    nodes: Vec<NameNode>,
+pub struct Names<'r> {
+    nodes: Vec<NameNode<'r>>,
     at: Option<u32>,
     by_level: Vec<Option<u32>>,
     by_identity: IdMap<crate::value::Identity, Lvl>,
@@ -112,22 +112,22 @@ struct Parked {
 /// `None`, over the state `parent`, which is `depth - 1` nodes long. `before`
 /// is the node of that variable in force in `parent`.
 #[derive(Clone)]
-struct NameNode {
+struct NameNode<'r> {
     level: Lvl,
-    value: Option<Value>,
+    value: Option<Value<'r>>,
     parent: Option<u32>,
     depth: u32,
     before: Option<u32>,
 }
 
-impl Names {
+impl<'r> Names<'r> {
     /// The node of the name in force for the variable at `level`.
     fn in_force(&self, level: Lvl) -> Option<u32> {
         *self.by_level.get(level.0 as usize)?
     }
 
     /// The value of a node, when it gives one.
-    fn value(&self, node: Option<u32>) -> Option<&Value> {
+    fn value(&self, node: Option<u32>) -> Option<&Value<'r>> {
         self.nodes.get(node? as usize)?.value.as_ref()
     }
 
@@ -198,7 +198,7 @@ impl Names {
     /// # Called by
     ///
     /// [`Cx::set_name`], [`Cx::drop_names_from`].
-    fn push(&mut self, level: Lvl, value: Option<Value>) {
+    fn push(&mut self, level: Lvl, value: Option<Value<'r>>) {
         let node = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
         let before = self.in_force(level);
         self.nodes.push(NameNode {
@@ -307,15 +307,15 @@ impl Names {
 /// was pushed with, and no two numbers equal. [`Cx::swap_defs`] puts it back
 /// whole, so a [`DefStamp`] still names one stack only.
 #[derive(Clone, Default)]
-pub struct SavedDefs {
-    defs: Vec<Def>,
+pub struct SavedDefs<'r> {
+    defs: Vec<Def<'r>>,
     /// The state of the names in force with them: a scope that is left and
     /// entered again has its names back, and a level a later local takes
     /// has none.
     names: Option<u32>,
 }
 
-impl SavedDefs {
+impl<'r> SavedDefs<'r> {
     /// How many definitions it holds.
     pub fn len(&self) -> u32 {
         count(self.defs.len())
@@ -335,7 +335,7 @@ impl SavedDefs {
     ///
     /// Linear in the smaller of the two stacks: one comparison of numbers per
     /// definition, and no value is read.
-    pub fn is_prefix_of(&self, other: &SavedDefs) -> bool {
+    pub fn is_prefix_of(&self, other: &SavedDefs<'r>) -> bool {
         self.defs.len() <= other.defs.len()
             && self
                 .defs
@@ -356,26 +356,26 @@ struct Stands {
 /// The shared values of the globals, by the index of the global, each with
 /// the body it unfolds.
 #[derive(Default)]
-struct Globals {
+struct Globals<'r> {
     stands: Stands,
-    values: Vec<Option<(TermId, Lazy)>>,
+    values: Vec<Option<(TermId, Lazy<'r>)>>,
 }
 
 /// The layouts of types computed so far, by the shape of the type, each
 /// standing while what the globals' values stand on stands.
 #[derive(Default)]
-struct Layouts {
+struct Layouts<'r> {
     stands: Stands,
-    values: IdMap<Vec<crate::layout::Piece>, Kept>,
+    values: IdMap<Vec<crate::layout::Piece>, Kept<'r>>,
 }
 
 /// One layout kept.
-struct Kept {
+struct Kept<'r> {
     /// The layout, or `None` where it is stuck.
     found: Option<crate::layout::Laid>,
     /// The type, held so that what its shape names by address is not freed
     /// and its address given to another.
-    _ty: Value,
+    _ty: Value<'r>,
     /// The formers its layout read.
     read: Rc<[TypeConId]>,
 }
@@ -400,15 +400,20 @@ struct Knowns {
 /// computed from. The counters `forces`, `def_reads` and `def_asks` and the
 /// budget `work` are cells, so evaluation counts through `&Cx` and a read of
 /// a definition is a write the type does not show.
-#[derive(Default)]
-pub struct Cx {
+///
+/// Every value it makes lives in `region`, the region of the definition being
+/// checked. [`Cx::rebrand`] moves what outlasts a definition into a context
+/// over the next region and leaves the values behind.
+pub struct Cx<'r> {
+    /// Where the values are made.
+    region: &'r Region,
     store: TermStore,
     signature: Signature,
-    metas: MetaStore,
-    defs: Vec<Def>,
+    metas: MetaStore<'r>,
+    defs: Vec<Def<'r>>,
     /// The value each variable is a name for, in every state the saved
     /// definitions keep.
-    names: Names,
+    names: Names<'r>,
     /// How many runs of [`Cx::with_names`] are open.
     names_on: Cell<u32>,
     /// The name not written while its own definition is: a definition is
@@ -448,9 +453,9 @@ pub struct Cx {
     /// missing elsewhere.
     layout_cuts: Cell<u64>,
     /// The value of each transparent global, shared by every mention of it.
-    globals: RefCell<Globals>,
+    globals: RefCell<Globals<'r>>,
     /// The layout of each type laid out so far, by its shape.
-    layouts: RefCell<Layouts>,
+    layouts: RefCell<Layouts<'r>>,
     /// Each former laid out, in order, while a layout is being kept: what
     /// the kept layout read.
     pub(crate) laid: RefCell<Vec<TypeConId>>,
@@ -462,23 +467,28 @@ pub struct Cx {
     /// ones (`lang.md` 2.9). `None` sees every constructor.
     here: Option<u32>,
     /// The terms of the values quoted lately.
-    quoted: crate::quote::Quoted,
-    /// The nodes of environments that calls left behind, for later calls.
-    spares: crate::value::Spares,
+    quoted: crate::quote::Quoted<'r>,
     /// The pairs of terms found not to convert lately.
     apart: RefCell<crate::conv::Apart>,
     /// The work of the decisions of holes, counted.
     decisions: Decisions,
 }
 
-impl Cx {
-    /// A context over what a run has built so far.
+impl<'r> Cx<'r> {
+    /// A context over what a run has built so far, making its values in
+    /// `region`.
     ///
     /// # Cost
     ///
     /// Constant: it moves the three parts in and starts every table empty.
-    pub fn new(store: TermStore, signature: Signature, metas: MetaStore) -> Cx {
+    pub fn new(
+        region: &'r Region,
+        store: TermStore,
+        signature: Signature,
+        metas: MetaStore<'r>,
+    ) -> Cx<'r> {
         Cx {
+            region,
             store,
             signature,
             metas,
@@ -501,9 +511,71 @@ impl Cx {
             knowns: RefCell::new(Knowns::default()),
             here: None,
             quoted: crate::quote::Quoted::default(),
-            spares: crate::value::Spares::default(),
             apart: RefCell::new(crate::conv::Apart::default()),
             decisions: Decisions::default(),
+        }
+    }
+
+    /// A context over nothing yet, making its values in `region`.
+    ///
+    /// # Cost
+    ///
+    /// Constant: every part and table starts empty.
+    pub fn empty(region: &'r Region) -> Cx<'r> {
+        Cx::new(
+            region,
+            TermStore::default(),
+            Signature::default(),
+            MetaStore::default(),
+        )
+    }
+
+    /// The region the values of this context are made in.
+    pub fn region(&self) -> &'r Region {
+        self.region
+    }
+
+    /// This context over `region`: the store, the signature, the metas with
+    /// their solutions as terms, and the counters move over; every value of
+    /// the old region is left behind, and with them every table that holds
+    /// one. A definition starts this way, with no local definition in force,
+    /// so nothing of what is left behind was in force.
+    ///
+    /// # Cost
+    ///
+    /// One [`MetaStore::rebrand`], linear in the metas whose values are let
+    /// go; the rest is moved or started empty.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::rebrand`, `lus_backend::lower::lower_entries_laid`.
+    pub fn rebrand<'q>(self, region: &'q Region) -> Cx<'q> {
+        Cx {
+            region,
+            store: self.store,
+            signature: self.signature,
+            metas: self.metas.rebrand(),
+            defs: Vec::new(),
+            names: Names::default(),
+            names_on: self.names_on,
+            hidden: self.hidden,
+            names_off: self.names_off,
+            forces: self.forces,
+            def_reads: self.def_reads,
+            def_asks: self.def_asks,
+            work: self.work,
+            next_number: self.next_number,
+            program: self.program,
+            sizing: self.sizing,
+            layout_cuts: self.layout_cuts,
+            globals: RefCell::new(Globals::default()),
+            layouts: RefCell::new(Layouts::default()),
+            laid: self.laid,
+            knowns: self.knowns,
+            here: self.here,
+            quoted: crate::quote::Quoted::default(),
+            apart: RefCell::new(crate::conv::Apart::default()),
+            decisions: self.decisions,
         }
     }
 
@@ -563,12 +635,12 @@ impl Cx {
     }
 
     /// The terms of the values quoted lately.
-    pub(crate) fn quoted(&self) -> &crate::quote::Quoted {
+    pub(crate) fn quoted(&self) -> &crate::quote::Quoted<'r> {
         &self.quoted
     }
 
     /// The same, to keep more.
-    pub(crate) fn quoted_mut(&mut self) -> &mut crate::quote::Quoted {
+    pub(crate) fn quoted_mut(&mut self) -> &mut crate::quote::Quoted<'r> {
         &mut self.quoted
     }
 
@@ -712,12 +784,12 @@ impl Cx {
     }
 
     /// The metavariables.
-    pub fn metas(&self) -> &MetaStore {
+    pub fn metas(&self) -> &MetaStore<'r> {
         &self.metas
     }
 
     /// The metavariables, to make and to solve them.
-    pub fn metas_mut(&mut self) -> &mut MetaStore {
+    pub fn metas_mut(&mut self) -> &mut MetaStore<'r> {
         &mut self.metas
     }
 
@@ -728,7 +800,7 @@ impl Cx {
     /// # Cost
     ///
     /// Constant (amortised): it takes the next number and pushes one entry.
-    pub fn push_def(&mut self, level: Lvl, value: Value) {
+    pub fn push_def(&mut self, level: Lvl, value: Value<'r>) {
         let number = self.next_number.get();
         self.next_number.set(number.saturating_add(1));
         self.defs.push(Def {
@@ -756,7 +828,7 @@ impl Cx {
     /// # Called by
     ///
     /// `lus_elab::ctx::Ctx::push_named`.
-    pub fn set_name(&mut self, level: Lvl, value: Value) {
+    pub fn set_name(&mut self, level: Lvl, value: Value<'r>) {
         self.names.push(level, Some(value));
     }
 
@@ -787,7 +859,7 @@ impl Cx {
     }
 
     /// The value a variable is a name for.
-    pub fn name_of(&self, level: Lvl) -> Option<&Value> {
+    pub fn name_of(&self, level: Lvl) -> Option<&Value<'r>> {
         self.names.value(self.names.in_force(level))
     }
 
@@ -801,7 +873,7 @@ impl Cx {
     /// # Called by
     ///
     /// `lus_elab::ctx::Ctx::quote_named`, `lus_elab::unify::rename::rename`.
-    pub fn with_names<T>(&mut self, body: impl FnOnce(&mut Cx) -> T) -> T {
+    pub fn with_names<T>(&mut self, body: impl FnOnce(&mut Cx<'r>) -> T) -> T {
         self.names_on.set(self.names_on.get().saturating_add(1));
         let made = body(self);
         self.names_on.set(self.names_on.get().saturating_sub(1));
@@ -840,7 +912,7 @@ impl Cx {
     /// # Called by
     ///
     /// `lus_elab::error::Ctx::written_term`, where an error writes a value.
-    pub fn without_names<T>(&mut self, body: impl FnOnce(&mut Cx) -> T) -> T {
+    pub fn without_names<T>(&mut self, body: impl FnOnce(&mut Cx<'r>) -> T) -> T {
         self.names_off.set(self.names_off.get().saturating_add(1));
         let made = body(self);
         self.names_off.set(self.names_off.get().saturating_sub(1));
@@ -899,7 +971,7 @@ impl Cx {
     /// [`crate::quote::quote`], [`crate::conv::convert`],
     /// `lus_elab::unify::rename::rename`, `lus_elab::unify::spine_variable`,
     /// `lus_elab::indices::name_the_indices`.
-    pub fn named(&self, value: &Value) -> Option<Lvl> {
+    pub fn named(&self, value: &Value<'r>) -> Option<Lvl> {
         if self.names_off.get() > 0 {
             return None;
         }
@@ -923,7 +995,7 @@ impl Cx {
     /// # Called by
     ///
     /// [`local_value`], [`force_loop`], and the strict evaluator.
-    pub fn def_or_name(&self, level: Lvl) -> Option<&Value> {
+    pub fn def_or_name(&self, level: Lvl) -> Option<&Value<'r>> {
         match self.def(level) {
             Some(value) => Some(value),
             None => self.name_of(level),
@@ -953,7 +1025,7 @@ impl Cx {
     ///
     /// Clones the whole stack of local definitions: linear in the number in
     /// force, one pointer copy for each value. Counts as a look at the stack.
-    pub fn save_defs(&self) -> SavedDefs {
+    pub fn save_defs(&self) -> SavedDefs<'r> {
         self.ask_defs();
         SavedDefs {
             defs: self.defs.clone(),
@@ -972,7 +1044,7 @@ impl Cx {
     /// It swaps two vectors, and goes from one state of the names to the
     /// other: one step for each name given or taken back between the two
     /// and the state both come from.
-    pub fn swap_defs(&mut self, saved: SavedDefs) -> SavedDefs {
+    pub fn swap_defs(&mut self, saved: SavedDefs<'r>) -> SavedDefs<'r> {
         let names = self.names.at;
         self.names.go_to(saved.names);
         SavedDefs {
@@ -989,7 +1061,7 @@ impl Cx {
     /// # Cost
     ///
     /// Constant: it swaps two vectors.
-    pub fn swap_defs_only(&mut self, defs: SavedDefs) -> SavedDefs {
+    pub fn swap_defs_only(&mut self, defs: SavedDefs<'r>) -> SavedDefs<'r> {
         SavedDefs {
             defs: std::mem::replace(&mut self.defs, defs.defs),
             names: self.names.at,
@@ -1006,7 +1078,7 @@ impl Cx {
     /// in force, at worst. It counts a look at the stack, and one read when it
     /// finds one, which is what tells a cache that its value rests on a
     /// definition. [`force_loop`] calls it for every variable it forces.
-    pub fn def(&self, level: Lvl) -> Option<&Value> {
+    pub fn def(&self, level: Lvl) -> Option<&Value<'r>> {
         self.ask_defs();
         let found = self.defs.iter().rev().find(|def| def.level == level)?;
         self.count_def_read();
@@ -1103,12 +1175,12 @@ impl Cx {
     /// # Called by
     ///
     /// `lus_elab::holes::unfolding`.
-    pub fn defs_below(&self, depth: Lvl) -> std::collections::BTreeMap<Lvl, Value> {
+    pub fn defs_below(&self, depth: Lvl) -> std::collections::BTreeMap<Lvl, Value<'r>> {
         self.ask_defs();
         let mut found = std::collections::BTreeMap::new();
         for def in &self.defs {
             if def.level < depth {
-                found.insert(def.level, def.value.clone());
+                found.insert(def.level, def.value);
             }
         }
         found
@@ -1229,7 +1301,7 @@ impl Cx {
     pub(crate) fn keep_layout(
         &self,
         shape: Vec<crate::layout::Piece>,
-        (found, ty): (Option<crate::layout::Laid>, Value),
+        (found, ty): (Option<crate::layout::Laid>, Value<'r>),
         read: Rc<[TypeConId]>,
     ) {
         let stands = self.stands();
@@ -1261,7 +1333,7 @@ impl Cx {
     /// cut short. A change to any of these drops every shared cell. The cell
     /// itself still knows when its value rests on a local definition, and
     /// computes it again where that one is gone.
-    fn global_work(&self, id: GlobalId, body: TermId) -> Lazy {
+    fn global_work(&self, id: GlobalId, body: TermId) -> Lazy<'r> {
         let stands = self.stands();
         let mut globals = self.globals.borrow_mut();
         if globals.stands != stands {
@@ -1272,20 +1344,20 @@ impl Cx {
         if let Some(Some((kept, work))) = globals.values.get(at)
             && *kept == body
         {
-            return work.clone();
+            return *work;
         }
-        let work = Lazy::new(Work::Global(id, body));
+        let work = Lazy::new(self.region, Work::Global(id, body));
         if globals.values.len() <= at {
             globals.values.resize_with(at.saturating_add(1), || None);
         }
         if let Some(slot) = globals.values.get_mut(at) {
-            *slot = Some((body, work.clone()));
+            *slot = Some((body, work));
         }
         work
     }
 
     /// The store, the signature and the metavariables back.
-    pub fn into_parts(self) -> (TermStore, Signature, MetaStore) {
+    pub fn into_parts(self) -> (TermStore, Signature, MetaStore<'r>) {
         (self.store, self.signature, self.metas)
     }
 }
@@ -1297,7 +1369,7 @@ impl Cx {
 /// # Cost
 ///
 /// One [`eval_at`] from depth 0: see there.
-pub fn eval(cx: &Cx, env: &Env, term: TermId) -> Result<Value, CoreError> {
+pub fn eval<'r>(cx: &Cx<'r>, env: &Env<'r>, term: TermId) -> Result<Value<'r>, CoreError> {
     eval_at(cx, env, term, 0)
 }
 
@@ -1332,7 +1404,12 @@ pub fn eval(cx: &Cx, env: &Env, term: TermId) -> Result<Value, CoreError> {
 ///
 /// [`eval`], [`apply_at`], [`close_body`], [`open_telescope`],
 /// [`crate::check::action::runs_an_action`].
-pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, CoreError> {
+pub fn eval_at<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
+    term: TermId,
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
@@ -1353,14 +1430,14 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         Term::Sort(level, class) => Ok(Value::Sort(level, class)),
         Term::Pi(telescope, body, class) => Ok(Value::Pi(
             Closure {
-                env: env.clone(),
+                env: *env,
                 telescope,
                 body,
             },
             class,
         )),
         Term::Lam(telescope, body) => Ok(Value::Lam(Closure {
-            env: env.clone(),
+            env: *env,
             telescope,
             body,
         })),
@@ -1376,14 +1453,14 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         Term::Let(id) => {
             let data = cx.store.let_data(id).ok_or(CoreError::BadId)?;
             let value = match gives_a_new_value(cx, env, data.value, next)? {
-                true => Value::Rigid(Head::Bound(id, env.clone()), Spine::new()),
+                true => Value::Rigid(Head::Bound(id, *env), Spine::new()),
                 false => eval_at(cx, env, data.value, next)?,
             };
-            eval_at(cx, &env.push(value), data.body, next)
+            eval_at(cx, &env.push(cx.region(), value), data.body, next)
         }
         Term::TupleTy(telescope, class) => Ok(Value::TupleTy(
             Closure {
-                env: env.clone(),
+                env: *env,
                 telescope,
                 // Nothing reads this as a body; it points back at the term the
                 // value came from.
@@ -1393,7 +1470,7 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         )),
         Term::Tuple(ty, fields) => {
             let values = eval_list(cx, env, cx.store.terms(fields), next)?;
-            let ty = Lazy::new(Work::Eval(env.clone(), ty));
+            let ty = Lazy::new(cx.region(), Work::Eval(*env, ty));
             Ok(Value::Tuple(ty, values))
         }
         Term::Proj(base, field, name) => {
@@ -1403,23 +1480,23 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         Term::Match(id) => {
             let data = cx.store.match_data(id).ok_or(CoreError::BadId)?;
             let scrutinee = eval_at(cx, env, data.scrutinee, next)?;
-            match_value(cx, scrutinee, id, env.clone(), next)
+            match_value(cx, scrutinee, id, *env, next)
         }
         Term::Nat(id) => cx
             .store
             .nat(id)
             .cloned()
-            .map(Value::Nat)
+            .map(|number| Value::Nat(cx.region().nat(number)))
             .ok_or(CoreError::BadId),
         Term::Integer(ty, bits) => Ok(Value::Integer(ty, bits)),
         Term::Str(id) => Ok(Value::Str(id)),
         // A decided hole has nothing to compute: it is a rigid head with no
         // spine, and a `match` on it is stuck.
         Term::Decided(id) => Ok(Value::Rigid(Head::Decided(id), Spine::new())),
-        Term::Array(elem, len) => Ok(Value::Array(Rc::new((
-            eval_at(cx, env, elem, next)?,
-            eval_at(cx, env, len, next)?,
-        )))),
+        Term::Array(elem, len) => Ok(Value::Array(
+            cx.region()
+                .alloc((eval_at(cx, env, elem, next)?, eval_at(cx, env, len, next)?)),
+        )),
         Term::List(elem, items) => list_value(cx, env, elem, items, next),
         // The value form is what the written term computes to.
         Term::Const(_, value) => eval_at(cx, env, value, next),
@@ -1439,14 +1516,19 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
             if let Form::View(at, _) = form {
                 return eval_at(cx, env, at, next);
             }
-            Ok(form_value(form_parts(cx, env, form, next)?))
+            Ok(form_value(cx.region(), form_parts(cx, env, form, next)?))
         }
     }
 }
 
 /// A built-in form of memory with its parts evaluated. Nothing computes on
 /// one: every form stays as it is written (`lang.md` 2.10).
-fn form_parts(cx: &Cx, env: &Env, form: Form, depth: u32) -> Result<FormValue, CoreError> {
+fn form_parts<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
+    form: Form,
+    depth: u32,
+) -> Result<FormValue<'r>, CoreError> {
     Ok(match form {
         Form::Cell(ty) => FormValue::Cell(eval_at(cx, env, ty, depth)?),
         Form::Frame(at) => FormValue::Frame(eval_at(cx, env, at, depth)?),
@@ -1491,18 +1573,18 @@ fn form_parts(cx: &Cx, env: &Env, form: Form, depth: u32) -> Result<FormValue, C
 /// # Cost
 ///
 /// Constant: one allocation of the form.
-pub fn form_value(form: FormValue) -> Value {
-    Value::Rigid(Head::Form(Rc::new(form)), Spine::new())
+pub fn form_value<'r>(region: &'r Region, form: FormValue<'r>) -> Value<'r> {
+    Value::Rigid(Head::Form(region.alloc(form)), Spine::new())
 }
 
 /// `[a, b]` as the prelude's list of its elements.
-fn list_value(
-    cx: &Cx,
-    env: &Env,
+fn list_value<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
     elem: TermId,
     items: Range<TermId>,
     depth: u32,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     let builtins = cx.signature.builtins();
     let (Some(nil), Some(cons)) = (
         builtins.ctor(Known::PreludeListCtorNil),
@@ -1512,15 +1594,20 @@ fn list_value(
     };
     let elem = eval_at(cx, env, elem, depth)?;
     let items = eval_list(cx, env, cx.store.terms(items), depth)?;
-    let mut list = Value::Ctor(nil, Args::from([elem.clone()]));
+    let mut list = Value::Ctor(nil, cx.region().run([elem]));
     for item in items.iter().rev() {
-        list = Value::Ctor(cons, Args::from([elem.clone(), item.clone(), list]));
+        list = Value::Ctor(cons, cx.region().run([elem, *item, list]));
     }
     Ok(list)
 }
 
 /// Every term of a list, in order, as one shared run of values.
-fn eval_list(cx: &Cx, env: &Env, terms: &[TermId], depth: u32) -> Result<Args, CoreError> {
+fn eval_list<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
+    terms: &[TermId],
+    depth: u32,
+) -> Result<Args<'r>, CoreError> {
     // Arguments that are the whole run of a block of the environment, in
     // order, are that run: a call that passes on what it was given shares it.
     let var = |term: &TermId| match cx.store.term(*term) {
@@ -1542,26 +1629,23 @@ fn eval_list(cx: &Cx, env: &Env, terms: &[TermId], depth: u32) -> Result<Args, C
     let one = |term: TermId| eval_at(cx, env, term, depth);
     Ok(match terms {
         [] => no_values(),
-        [a] => Args::from([one(*a)?]),
-        [a, b] => Args::from([one(*a)?, one(*b)?]),
-        [a, b, c] => Args::from([one(*a)?, one(*b)?, one(*c)?]),
-        [a, b, c, d] => Args::from([one(*a)?, one(*b)?, one(*c)?, one(*d)?]),
+        [a] => cx.region().run([one(*a)?]),
+        [a, b] => cx.region().run([one(*a)?, one(*b)?]),
+        [a, b, c] => cx.region().run([one(*a)?, one(*b)?, one(*c)?]),
+        [a, b, c, d] => cx.region().run([one(*a)?, one(*b)?, one(*c)?, one(*d)?]),
         _ => {
             let mut values = Vec::with_capacity(terms.len());
             for term in terms {
                 values.push(one(*term)?);
             }
-            Args::from(values)
+            cx.region().run(values)
         }
     })
 }
 
 /// A shared run of no values.
-fn no_values() -> Args {
-    thread_local! {
-        static NONE: Args = Args::from([]);
-    }
-    NONE.with(Args::clone)
+fn no_values<'r>() -> Args<'r> {
+    Thin::empty()
 }
 
 /// A global: glued when it has a body and may be unfolded, stuck otherwise.
@@ -1585,7 +1669,7 @@ fn no_values() -> Args {
 /// # Called by
 ///
 /// [`eval_at`], [`builtin_call`].
-pub(crate) fn global_value(cx: &Cx, id: GlobalId) -> Result<Value, CoreError> {
+pub(crate) fn global_value<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Value<'r>, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
     match (decl.body, decl.unfold) {
         (Some(body), Unfold::Transparent) if !cx.signature.is_action(id) => Ok(Value::Unfold(
@@ -1605,23 +1689,24 @@ pub(crate) fn global_value(cx: &Cx, id: GlobalId) -> Result<Value, CoreError> {
 /// This is what the order of its binders asks for: the body stands under the
 /// binders and then the function itself, and no closure can extend
 /// an environment with the arguments and then one value more.
-fn fix_value(cx: &Cx, id: FixId, env: &Env, depth: u32) -> Result<Value, CoreError> {
+fn fix_value<'r>(
+    cx: &Cx<'r>,
+    id: FixId,
+    env: &Env<'r>,
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
     let data = cx.store.fix_data(id).ok_or(CoreError::BadId)?;
     if data.unfold == Unfold::Opaque {
-        return Ok(Value::Rigid(Head::Fix(id, env.clone()), Spine::new()));
+        return Ok(Value::Rigid(Head::Fix(id, *env), Spine::new()));
     }
     // A loop of no state is called as soon as it is written (`lang.md` 2.14),
     // so its work is its body. A function waits for `apply`, even one of no
     // parameter (`lang.md` 2.3), and `force` leaves it.
-    let work = Lazy::new(Work::Fix(id, env.clone(), no_values()));
-    Ok(Value::Unfold(
-        UnfoldHead::Fix(id, env.clone()),
-        Spine::new(),
-        work,
-    ))
+    let work = Lazy::new(cx.region(), Work::Fix(id, *env, no_values()));
+    Ok(Value::Unfold(UnfoldHead::Fix(id, *env), Spine::new(), work))
 }
 
 /// The body of a transparent local function with its arguments. The
@@ -1637,13 +1722,13 @@ fn fix_value(cx: &Cx, id: FixId, env: &Env, depth: u32) -> Result<Value, CoreErr
 /// # Called by
 ///
 /// `crate::value::Lazy::run`.
-pub(crate) fn apply_fix(
-    cx: &Cx,
+pub(crate) fn apply_fix<'r>(
+    cx: &Cx<'r>,
     id: FixId,
-    made_in: &Env,
-    args: Args,
+    made_in: &Env<'r>,
+    args: Args<'r>,
     depth: u32,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
@@ -1653,7 +1738,9 @@ pub(crate) fn apply_fix(
         return Err(CoreError::Arity);
     }
     let itself = fix_value(cx, id, made_in, next)?;
-    let env = made_in.extend_shared(&args).push(itself);
+    let env = made_in
+        .extend_shared(cx.region(), &args)
+        .push(cx.region(), itself);
     eval_at(cx, &env, data.body, next)
 }
 
@@ -1661,7 +1748,7 @@ pub(crate) fn apply_fix(
 /// would be calling a function that was not called. Only a loop of no state
 /// is called where it is written (`lang.md` 2.14); a function of no parameter
 /// waits for its `()` (`lang.md` 2.3).
-fn fix_is_waiting(cx: &Cx, id: FixId, spine: &Spine) -> bool {
+fn fix_is_waiting<'r>(cx: &Cx<'r>, id: FixId, spine: &Spine<'r>) -> bool {
     let Some(data) = cx.store.fix_data(id) else {
         return false;
     };
@@ -1679,7 +1766,12 @@ fn fix_is_waiting(cx: &Cx, id: FixId, spine: &Spine) -> bool {
 /// `add(2000, b)` into two thousand nested `succ` at once. When what it holds
 /// is no number now, the value inside the constructor stays the one that was
 /// written, so nothing is unfolded in what a reader sees.
-fn ctor_value(cx: &Cx, id: CtorId, args: Args, depth: u32) -> Result<Value, CoreError> {
+fn ctor_value<'r>(
+    cx: &Cx<'r>,
+    id: CtorId,
+    args: Args<'r>,
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
     let (params, fields) = ctor_arity(cx, id)?;
     // A constructor that was given more than it takes is a term that cannot
     // be: the value of the field after the last one would be anybody's guess.
@@ -1688,13 +1780,15 @@ fn ctor_value(cx: &Cx, id: CtorId, args: Args, depth: u32) -> Result<Value, Core
     }
     let builtins = cx.signature.builtins();
     if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() {
-        return Ok(Value::Nat(BigUint::ZERO));
+        return Ok(Value::Nat(cx.region().nat(BigUint::ZERO)));
     }
     if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id)
         && let [only] = args.as_ref()
-        && let Some(value) = closed_number(cx, only.clone(), depth)?
+        && let Some(value) = closed_number(cx, *only, depth)?
     {
-        return Ok(Value::Nat(nat::add(&value, &BigUint::from(1u32))));
+        return Ok(Value::Nat(
+            cx.region().nat(nat::add(&value, &BigUint::from(1u32))),
+        ));
     }
     Ok(Value::Ctor(id, args))
 }
@@ -1714,7 +1808,11 @@ fn ctor_value(cx: &Cx, id: CtorId, args: Args, depth: u32) -> Result<Value, Core
 ///
 /// `lus_kernel::eval::closed_number` checks this again: the closed number a
 /// value reads as (`lang.md` 2.11).
-fn closed_number(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, CoreError> {
+fn closed_number<'r>(
+    cx: &Cx<'r>,
+    value: Value<'r>,
+    depth: u32,
+) -> Result<Option<BigUint>, CoreError> {
     let mut layers = BigUint::ZERO;
     let mut current = value;
     let mut step = depth;
@@ -1735,7 +1833,7 @@ fn closed_number(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, C
         }
         let builtins = cx.signature.builtins();
         match force_at_with(cx, current, step, Unfolding::No)? {
-            Value::Nat(number) => return Ok(Some(nat::add(&number, &layers))),
+            Value::Nat(number) => return Ok(Some(nat::add(number, &layers))),
             Value::Ctor(id, args)
                 if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() =>
             {
@@ -1745,7 +1843,7 @@ fn closed_number(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, C
                 match args.as_ref() {
                     [only] => {
                         layers = nat::add(&layers, &BigUint::from(1u32));
-                        current = only.clone();
+                        current = *only;
                     }
                     _ => return Ok(None),
                 }
@@ -1759,7 +1857,7 @@ fn closed_number(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, C
                     return Ok(None);
                 };
                 return Ok(match builtin_call(cx, id, args, step)? {
-                    Some(Value::Nat(number)) => Some(nat::add(&number, &layers)),
+                    Some(Value::Nat(number)) => Some(nat::add(number, &layers)),
                     _ => None,
                 });
             }
@@ -1769,7 +1867,7 @@ fn closed_number(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, C
 }
 
 /// True for a glued global with nothing applied to it.
-fn glued_constant(value: &Value) -> bool {
+fn glued_constant<'r>(value: &Value<'r>) -> bool {
     matches!(value, Value::Unfold(UnfoldHead::Global(_), spine, _) if spine.is_empty())
 }
 
@@ -1785,7 +1883,11 @@ fn glued_constant(value: &Value) -> bool {
 /// # Called by
 ///
 /// [`repeat_of`], [`cells_of`], [`builtin_call`].
-pub(crate) fn number_of(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, CoreError> {
+pub(crate) fn number_of<'r>(
+    cx: &Cx<'r>,
+    value: Value<'r>,
+    depth: u32,
+) -> Result<Option<BigUint>, CoreError> {
     let forced = force_at(cx, value, depth)?;
     closed_number(cx, forced, depth)
 }
@@ -1803,16 +1905,16 @@ pub(crate) fn number_of(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigU
 /// # Called by
 ///
 /// [`cells_of`], [`builtin_call`], [`crate::index_unify::occurs`].
-pub fn repeat_of(
-    cx: &Cx,
-    value: &Value,
+pub fn repeat_of<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
     depth: u32,
-) -> Result<Option<(Value, BigUint, Value)>, CoreError> {
+) -> Result<Option<(Value<'r>, BigUint, Value<'r>)>, CoreError> {
     let Some(replicate) = cx.signature.builtins().global(Known::PreludeReplicate) else {
         return Ok(None);
     };
     let Value::Unfold(UnfoldHead::Global(id), spine, _) =
-        force_at_with(cx, value.clone(), depth, Unfolding::No)?
+        force_at_with(cx, *value, depth, Unfolding::No)?
     else {
         return Ok(None);
     };
@@ -1822,7 +1924,7 @@ pub fn repeat_of(
     let (true, [elem, count, item]) = (id == replicate, args.as_ref()) else {
         return Ok(None);
     };
-    Ok(number_of(cx, count.clone(), depth)?.map(|count| (elem.clone(), count, item.clone())))
+    Ok(number_of(cx, *count, depth)?.map(|count| (*elem, count, *item)))
 }
 
 /// A list read as it is written: a repeat of a closed count, with the
@@ -1832,28 +1934,28 @@ pub fn repeat_of(
 ///
 /// `writes` holds each write in the order it was found, the last made first,
 /// so [`Cells::at`] takes the first match as the current content.
-pub struct Cells {
+pub struct Cells<'r> {
     /// How many cells the list has.
     pub count: BigUint,
     /// What each cell holds that no write reached.
-    pub item: Value,
+    pub item: Value<'r>,
     /// Each write, its index and the content written, the last first.
-    pub writes: Vec<(BigUint, Value)>,
+    pub writes: Vec<(BigUint, Value<'r>)>,
 }
 
-impl Cells {
+impl<'r> Cells<'r> {
     /// The content at a closed index: the last write there, or the copy,
     /// and `None` past the end, where `content_at` gives `.Uninit`.
     ///
     /// # Cost
     ///
     /// Linear in the number of writes: it scans them for the index.
-    pub fn at(&self, index: &BigUint) -> Option<Value> {
+    pub fn at(&self, index: &BigUint) -> Option<Value<'r>> {
         if *index >= self.count {
             return None;
         }
         let written = self.writes.iter().find(|(at, _)| at == index);
-        Some(written.map_or_else(|| self.item.clone(), |(_, content)| content.clone()))
+        Some(written.map_or_else(|| self.item, |(_, content)| *content))
     }
 }
 
@@ -1873,7 +1975,11 @@ impl Cells {
 ///
 /// [`builtin_call`], `lus_elab::memory::runs_apart`,
 /// `crate::check::atomic::Follow::admitted`.
-pub fn cells_of(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Cells>, CoreError> {
+pub fn cells_of<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
+    depth: u32,
+) -> Result<Option<Cells<'r>>, CoreError> {
     let Some(update) = cx.signature.builtins().global(Known::PreludeUpdate) else {
         return Ok(repeat_of(cx, value, depth)?.map(|(_, count, item)| Cells {
             count,
@@ -1882,7 +1988,7 @@ pub fn cells_of(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Cells>, Cor
         }));
     };
     let mut writes = Vec::new();
-    let mut current = value.clone();
+    let mut current = *value;
     loop {
         if let Some((_, count, item)) = repeat_of(cx, &current, depth)? {
             return Ok(Some(Cells {
@@ -1902,12 +2008,12 @@ pub fn cells_of(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Cells>, Cor
         let (true, [_, under, index, content]) = (id == update, args.as_ref()) else {
             return Ok(None);
         };
-        let Some(index) = number_of(cx, index.clone(), depth)? else {
+        let Some(index) = number_of(cx, *index, depth)? else {
             return Ok(None);
         };
         cx.spend()?;
-        writes.push((index, content.clone()));
-        current = under.clone();
+        writes.push((index, *content));
+        current = *under;
     }
 }
 
@@ -1919,7 +2025,7 @@ pub fn cells_of(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Cells>, Cor
 /// # Cost
 ///
 /// One [`apply_at`] from depth 0: see there.
-pub fn apply(cx: &Cx, fun: Value, args: Args) -> Result<Value, CoreError> {
+pub fn apply<'r>(cx: &Cx<'r>, fun: Value<'r>, args: Args<'r>) -> Result<Value<'r>, CoreError> {
     apply_at(cx, fun, args, 0)
 }
 
@@ -1945,7 +2051,12 @@ pub fn apply(cx: &Cx, fun: Value, args: Args) -> Result<Value, CoreError> {
 /// # Called by
 ///
 /// [`apply`], [`apply_spine`], [`eval_at`].
-pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, CoreError> {
+pub fn apply_at<'r>(
+    cx: &Cx<'r>,
+    fun: Value<'r>,
+    args: Args<'r>,
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
@@ -1963,10 +2074,8 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
             if binders != args.len() {
                 return Err(CoreError::Arity);
             }
-            let env = cx.spares.extend_shared(&closure.env, &args);
-            let value = eval_at(cx, &env, closure.body, next);
-            cx.spares.keep(env);
-            value
+            let env = closure.env.extend_shared(cx.region, &args);
+            eval_at(cx, &env, closure.body, next)
         }
         Value::Rigid(head, mut spine) => {
             if args.is_empty() && is_call_already(cx, &head_fix(&head), &spine) {
@@ -1978,11 +2087,11 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
             {
                 return Ok(value);
             }
-            spine.push(Elim::App(args));
+            spine.push(cx.region(), Elim::App(args));
             Ok(Value::Rigid(head, spine))
         }
         Value::Flex(meta, mut spine) => {
-            spine.push(Elim::App(args));
+            spine.push(cx.region(), Elim::App(args));
             Ok(Value::Flex(meta, spine))
         }
         Value::Unfold(head, mut spine, work) => {
@@ -2012,16 +2121,16 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
             if spine.is_empty()
                 && let UnfoldHead::Fix(id, made_in) = &head
             {
-                let glued = Lazy::new(Work::Fix(*id, made_in.clone(), args.clone()));
-                spine.push(Elim::App(args));
+                let glued = Lazy::new(cx.region(), Work::Fix(*id, *made_in, args));
+                spine.push(cx.region(), Elim::App(args));
                 return Ok(Value::Unfold(head, spine, glued));
             }
-            let glued = Lazy::new(Work::Apply(work, args.clone()));
-            spine.push(Elim::App(args));
+            let glued = Lazy::new(cx.region(), Work::Apply(work, args));
+            spine.push(cx.region(), Elim::App(args));
             Ok(Value::Unfold(head, spine, glued))
         }
-        Value::Ctor(id, held) => ctor_value(cx, id, joined(&held, &args), next),
-        Value::TypeCon(id, held) => Ok(Value::TypeCon(id, joined(&held, &args))),
+        Value::Ctor(id, held) => ctor_value(cx, id, joined(cx.region, &held, &args), next),
+        Value::TypeCon(id, held) => Ok(Value::TypeCon(id, joined(cx.region, &held, &args))),
         other => {
             if args.is_empty() {
                 Ok(other)
@@ -2053,7 +2162,12 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
 /// `lus_kernel::action::is_term` checks this again: a call is a term when its
 /// callee is no action and its code-holding arguments are closed and hold no
 /// action (`lang.md` 1.3).
-pub fn call_is_term(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<bool, CoreError> {
+pub fn call_is_term<'r>(
+    cx: &Cx<'r>,
+    id: GlobalId,
+    args: &[Value<'r>],
+    depth: u32,
+) -> Result<bool, CoreError> {
     if cx.signature.is_action(id) {
         return Ok(false);
     }
@@ -2062,10 +2176,10 @@ pub fn call_is_term(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result
 
 /// The second half of [`call_is_term`]: what the arguments of a call of a
 /// global that is no action hold.
-fn arguments_are_known(
-    cx: &Cx,
+fn arguments_are_known<'r>(
+    cx: &Cx<'r>,
     id: GlobalId,
-    args: &[Value],
+    args: &[Value<'r>],
     depth: u32,
 ) -> Result<bool, CoreError> {
     Ok(code_given(cx, id, args, depth)? == Code::Closed)
@@ -2100,12 +2214,17 @@ fn arguments_are_known(
 ///
 /// [`eval_at`], `lus_elab::block::nested`, `lus_elab::block::bring`,
 /// `lus_elab::matching::walk`.
-pub fn gives_a_new_value(cx: &Cx, env: &Env, value: TermId, depth: u32) -> Result<bool, CoreError> {
+pub fn gives_a_new_value<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
+    value: TermId,
+    depth: u32,
+) -> Result<bool, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
     let next = depth.saturating_add(1);
-    let any = |parts: &[TermId], env: &Env| -> Result<bool, CoreError> {
+    let any = |parts: &[TermId], env: &Env<'r>| -> Result<bool, CoreError> {
         for &part in parts {
             if gives_a_new_value(cx, env, part, next)? {
                 return Ok(true);
@@ -2120,7 +2239,7 @@ pub fn gives_a_new_value(cx: &Cx, env: &Env, value: TermId, depth: u32) -> Resul
                 return Ok(true);
             }
             let bound = eval_at(cx, env, data.value, next)?;
-            return gives_a_new_value(cx, &env.push(bound), data.body, next);
+            return gives_a_new_value(cx, &env.push(cx.region(), bound), data.body, next);
         }
         Term::Tuple(_, fields) => return any(cx.store.terms(fields), env),
         Term::App(fun, args) if matches!(cx.store.term(fun), Some(Term::Ctor(_))) => {
@@ -2134,9 +2253,9 @@ pub fn gives_a_new_value(cx: &Cx, env: &Env, value: TermId, depth: u32) -> Resul
             for branch in cx.store.branches(data.branches) {
                 let fields = crate::children::branch_fields(&cx.store, &cx.signature, branch)?;
                 let under = fields.saturating_add(cx.store.telescope_len(branch.hypotheses));
-                let mut inner = env.clone();
+                let mut inner = *env;
                 for _ in 0..under {
-                    inner = inner.push(Value::var(inner.level()));
+                    inner = inner.push(cx.region(), Value::var(inner.level()));
                 }
                 if gives_a_new_value(cx, &inner, branch.body, next)? {
                     return Ok(true);
@@ -2154,9 +2273,9 @@ pub fn gives_a_new_value(cx: &Cx, env: &Env, value: TermId, depth: u32) -> Resul
 
 /// The head of [`gives_a_new_value`]: the value runs an action on its way,
 /// or it is itself a call that is no term.
-fn call_gives_a_new_value(
-    cx: &Cx,
-    env: &Env,
+fn call_gives_a_new_value<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
     value: TermId,
     depth: u32,
 ) -> Result<bool, CoreError> {
@@ -2234,7 +2353,11 @@ fn call_gives_a_new_value(
 /// `lus_elab::hoist::calls_an_action`, `lus_elab::hoist::runs_as_code`,
 /// `crate::check::action::Scan::call`, `crate::check::closed::Walk::app`,
 /// `crate::check::order::Walk::call`.
-pub fn callee_global(cx: &Cx, callee: Value, depth: u32) -> Result<Option<GlobalId>, CoreError> {
+pub fn callee_global<'r>(
+    cx: &Cx<'r>,
+    callee: Value<'r>,
+    depth: u32,
+) -> Result<Option<GlobalId>, CoreError> {
     let mut current = callee;
     for step in 0..MAX_DEPTH {
         let at = depth.saturating_add(step);
@@ -2266,8 +2389,13 @@ pub fn callee_global(cx: &Cx, callee: Value, depth: u32) -> Result<Option<Global
 /// lookup. Then one [`code_in`] per argument in such a binder, which forces the
 /// argument and may walk the body of a function value
 /// ([`crate::check::action::runs_an_action`]).
-pub fn code_given(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<Code, CoreError> {
-    code_given_by(cx, id, args, |arg| Ok(arg.clone()), depth)
+pub fn code_given<'r>(
+    cx: &Cx<'r>,
+    id: GlobalId,
+    args: &[Value<'r>],
+    depth: u32,
+) -> Result<Code, CoreError> {
+    code_given_by(cx, id, args, |arg| Ok(*arg), depth)
 }
 
 /// The same for the arguments of a call as it is written, terms of `env`.
@@ -2282,10 +2410,10 @@ pub fn code_given(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<C
 /// # Called by
 ///
 /// `crate::check::action::Scan::call`.
-pub fn code_given_written(
-    cx: &Cx,
+pub fn code_given_written<'r>(
+    cx: &Cx<'r>,
     id: GlobalId,
-    env: &Env,
+    env: &Env<'r>,
     args: &[TermId],
     depth: u32,
 ) -> Result<Code, CoreError> {
@@ -2294,11 +2422,11 @@ pub fn code_given_written(
 
 /// What the arguments hold of code, each made a value by `value` when its
 /// binder may hold a code address, and not otherwise.
-fn code_given_by<T>(
-    cx: &Cx,
+fn code_given_by<'r, T>(
+    cx: &Cx<'r>,
     id: GlobalId,
     args: &[T],
-    value: impl Fn(&T) -> Result<Value, CoreError>,
+    value: impl Fn(&T) -> Result<Value<'r>, CoreError>,
     depth: u32,
 ) -> Result<Code, CoreError> {
     // A function the checker runs is an action by its type only, and a call
@@ -2333,7 +2461,7 @@ fn code_given_by<T>(
 /// class `0`: a type former, an erased function and a tracked one hold
 /// every binder out of the program (`lang.md` 1.2), and a function value
 /// held so is closed.
-fn code_binders(cx: &Cx, id: GlobalId, depth: u32) -> Result<Vec<bool>, CoreError> {
+fn code_binders<'r>(cx: &Cx<'r>, id: GlobalId, depth: u32) -> Result<Vec<bool>, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
     let ty = eval_at(cx, &Env::empty(), decl.ty, depth)?;
     let forced = force_at(cx, ty, depth)?;
@@ -2393,7 +2521,7 @@ pub enum Code {
 /// a declared function is a function value that is not known; one stuck on
 /// any other variable mentions no variable of the program, and is closed
 /// (`lang.md` 2.15). A tuple and a constructor hold what their fields hold.
-fn code_in(cx: &Cx, value: &Value, depth: u32) -> Result<Code, CoreError> {
+fn code_in<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<Code, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
@@ -2404,7 +2532,7 @@ fn code_in(cx: &Cx, value: &Value, depth: u32) -> Result<Code, CoreError> {
     // its value form holds: the name of a record of functions stands for
     // the record, and holds the actions it holds.
     if matches!(value, Value::Unfold(UnfoldHead::Global(_), spine, _) if spine.is_empty()) {
-        let forced = force_at(cx, value.clone(), next)?;
+        let forced = force_at(cx, *value, next)?;
         if matches!(
             forced,
             Value::Lam(_) | Value::Unfold(UnfoldHead::Fix(..), ..)
@@ -2418,11 +2546,11 @@ fn code_in(cx: &Cx, value: &Value, depth: u32) -> Result<Code, CoreError> {
     }
     // The body stands under the environment the function was made in and
     // `binders` more variables.
-    let runs = |made_in: &Env, binders: u32, body: TermId| -> Result<Code, CoreError> {
+    let runs = |made_in: &Env<'r>, binders: u32, body: TermId| -> Result<Code, CoreError> {
         let acts = |id: GlobalId| cx.signature.is_action(id);
-        let mut env = made_in.clone();
+        let mut env = *made_in;
         for _ in 0..binders {
-            env = env.push(Value::var(env.level()));
+            env = env.push(cx.region(), Value::var(env.level()));
         }
         let found = crate::check::action::runs_an_action(cx, &env, &acts, body, next)?;
         Ok(match found {
@@ -2430,7 +2558,7 @@ fn code_in(cx: &Cx, value: &Value, depth: u32) -> Result<Code, CoreError> {
             None => Code::Closed,
         })
     };
-    match force_at(cx, value.clone(), next)? {
+    match force_at(cx, *value, next)? {
         // A lambda captures erased variables only (`lang.md` 2.5), so its
         // code is closed.
         Value::Lam(closure) => {
@@ -2464,7 +2592,7 @@ fn code_in(cx: &Cx, value: &Value, depth: u32) -> Result<Code, CoreError> {
 }
 
 /// The local function a stuck head stands for, when it is one.
-fn head_fix(head: &Head) -> Option<FixId> {
+fn head_fix<'r>(head: &Head<'r>) -> Option<FixId> {
     match head {
         Head::Fix(id, _) => Some(*id),
         _ => None,
@@ -2476,7 +2604,7 @@ fn head_fix(head: &Head) -> Option<FixId> {
 /// one more `()` adds nothing. Every other head applied to no argument,
 /// a local function of no parameter among them, is a call of a function of no
 /// parameter (`lang.md` 2.3), and its body runs.
-fn is_call_already(cx: &Cx, fix: &Option<FixId>, spine: &Spine) -> bool {
+fn is_call_already<'r>(cx: &Cx<'r>, fix: &Option<FixId>, spine: &Spine<'r>) -> bool {
     let Some(id) = fix else {
         return false;
     };
@@ -2492,19 +2620,19 @@ fn is_call_already(cx: &Cx, fix: &Option<FixId>, spine: &Spine) -> bool {
 /// Only the first application is the call: what follows it stands on the
 /// value the rule gives, as a `match` on `half(nat(n))` does, and the caller
 /// runs it on that value.
-fn numbers_now(
-    cx: &Cx,
+fn numbers_now<'r>(
+    cx: &Cx<'r>,
     id: GlobalId,
-    spine: &Spine,
+    spine: &Spine<'r>,
     depth: u32,
-) -> Result<Option<(Value, Spine)>, CoreError> {
+) -> Result<Option<(Value<'r>, Spine<'r>)>, CoreError> {
     let Some((Elim::App(args), rest)) = spine.split_first() else {
         return Ok(None);
     };
     let Some(value) = builtin_call(cx, id, args, depth)? else {
         return Ok(None);
     };
-    Ok(Some((value, Spine::from(rest.to_vec()))))
+    Ok(Some((value, Spine::of(cx.region(), rest))))
 }
 
 /// The value of a call of a global the checker knows, when a rule of
@@ -2527,12 +2655,12 @@ fn numbers_now(
 /// # Called by
 ///
 /// `crate::strict::Run::call_global`.
-pub fn reduce_builtin(
-    cx: &Cx,
+pub fn reduce_builtin<'r>(
+    cx: &Cx<'r>,
     id: GlobalId,
-    args: &[Value],
+    args: &[Value<'r>],
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     builtin_call(cx, id, args, depth)
 }
 
@@ -2549,12 +2677,12 @@ pub fn reduce_builtin(
 ///
 /// `lus_kernel::integers::int_value` checks this again: int of a literal has
 /// one spelling, .NonNeg(n) or .Neg(n - 1) (`lang.md` 2.11).
-fn builtin_call(
-    cx: &Cx,
+fn builtin_call<'r>(
+    cx: &Cx<'r>,
     id: GlobalId,
-    args: &[Value],
+    args: &[Value<'r>],
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = cx.signature.builtins();
     let known = cx.known_of(id);
     if known == Some(Known::PreludeLayoutOf) {
@@ -2569,47 +2697,56 @@ fn builtin_call(
         };
         return crate::layout::rep(cx, of, value, depth);
     }
-    let two = |cx: &Cx| -> Result<Option<(BigUint, BigUint)>, CoreError> {
+    let two = |cx: &Cx<'r>| -> Result<Option<(BigUint, BigUint)>, CoreError> {
         let [left, right] = args else {
             return Ok(None);
         };
-        let Some(left) = number_of(cx, left.clone(), depth)? else {
+        let Some(left) = number_of(cx, *left, depth)? else {
             return Ok(None);
         };
-        Ok(number_of(cx, right.clone(), depth)?.map(|right| (left, right)))
+        Ok(number_of(cx, *right, depth)?.map(|right| (left, right)))
     };
     if known == Some(Known::PreludeAdd) {
-        return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::add(&left, &right))));
+        return Ok(
+            two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::add(&left, &right))))
+        );
     }
     if known == Some(Known::PreludeSub) {
-        return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::sub(&left, &right))));
+        return Ok(
+            two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::sub(&left, &right))))
+        );
     }
     // `mul`, `div` and `rem` compute in binary on closed numbers as well
     // (`lang.md` 2.11). Their bodies count in unary: `rem(13389, 65536)`
     // would run one call for each unit of `13389`. Both divisions are
     // total, `div(a, 0)` is `0` and `rem(a, 0)` is `a`.
     if known == Some(Known::PreludeMul) {
-        return Ok(two(cx)?.map(|(left, right)| Value::Nat(left * right)));
+        return Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(left * right))));
     }
     if known == Some(Known::PreludeDiv) {
-        return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::div(&left, &right))));
+        return Ok(
+            two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::div(&left, &right))))
+        );
     }
     if known == Some(Known::PreludeRem) {
-        return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::rem(&left, &right))));
+        return Ok(
+            two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::rem(&left, &right))))
+        );
     }
     if known == Some(Known::PreludeHalf) {
         let [only] = args else {
             return Ok(None);
         };
-        return Ok(number_of(cx, only.clone(), depth)?.map(|value| Value::Nat(nat::half(&value))));
+        return Ok(number_of(cx, *only, depth)?
+            .map(|value| Value::Nat(cx.region().nat(nat::half(&value)))));
     }
     if known == Some(Known::PreludePow2) {
         let [only] = args else {
             return Ok(None);
         };
-        return Ok(number_of(cx, only.clone(), depth)?
+        return Ok(number_of(cx, *only, depth)?
             .and_then(|width| nat::pow2(&width))
-            .map(Value::Nat));
+            .map(|number| Value::Nat(cx.region().nat(number))));
     }
     // A repeat of a closed count, and writes at closed indices over one,
     // are kept as the calls, and `length`, `content_at` and `contents` read
@@ -2618,7 +2755,9 @@ fn builtin_call(
         let [_, items] = args else {
             return Ok(None);
         };
-        return Ok(cells_of(cx, items, depth)?.map(|cells| Value::Nat(cells.count)));
+        return Ok(
+            cells_of(cx, items, depth)?.map(|cells| Value::Nat(cx.region().nat(cells.count)))
+        );
     }
     if known == Some(Known::PreludeContentAt) {
         let ([elem, cells, index], Some(uninit)) =
@@ -2629,12 +2768,12 @@ fn builtin_call(
         let Some(cells) = cells_of(cx, cells, depth)? else {
             return Ok(None);
         };
-        let Some(index) = number_of(cx, index.clone(), depth)? else {
+        let Some(index) = number_of(cx, *index, depth)? else {
             return Ok(None);
         };
         return Ok(Some(match cells.at(&index) {
             Some(content) => content,
-            None => Value::Ctor(uninit, Args::from([elem.clone()])),
+            None => Value::Ctor(uninit, cx.region().run([*elem])),
         }));
     }
     if known == Some(Known::PreludeContents) {
@@ -2649,10 +2788,17 @@ fn builtin_call(
         let Some((_, count, item)) = repeat_of(cx, items, depth)? else {
             return Ok(None);
         };
-        let cell = Value::TypeCon(content, Args::from([elem.clone()]));
-        let full = Value::Ctor(init, Args::from([elem.clone(), item]));
+        let cell = Value::TypeCon(content, cx.region().run([*elem]));
+        let full = Value::Ctor(init, cx.region().run([*elem, item]));
         let head = global_value(cx, replicate)?;
-        return apply_at(cx, head, Args::from([cell, Value::Nat(count), full]), depth).map(Some);
+        return apply_at(
+            cx,
+            head,
+            cx.region()
+                .run([cell, Value::Nat(cx.region().nat(count)), full]),
+            depth,
+        )
+        .map(Some);
     }
     // `nat(x)` and `int(x)` of a literal are that literal as a `Nat` and as
     // an `Int` (`lang.md` 2.11). The literal is the last argument: the keys
@@ -2666,10 +2812,10 @@ fn builtin_call(
         // The number is read through every call: the place of a
         // constructor, `choice(..)`, is a `.Succ` of a call (`lang.md` 3.5).
         let mut layers = BigUint::ZERO;
-        let mut current = of.clone();
+        let mut current = *of;
         let number = loop {
             match force_at(cx, current, depth)? {
-                Value::Nat(number) => break nat::add(&number, &layers),
+                Value::Nat(number) => break nat::add(number, &layers),
                 Value::Ctor(id, args)
                     if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() =>
                 {
@@ -2679,7 +2825,7 @@ fn builtin_call(
                     if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id) && args.len() == 1 =>
                 {
                     layers = nat::add(&layers, &BigUint::from(1u32));
-                    current = args[0].clone();
+                    current = args[0];
                 }
                 _ => return Ok(None),
             }
@@ -2698,14 +2844,16 @@ fn builtin_call(
         let Some(last) = args.last() else {
             return Ok(None);
         };
-        let forced = force_at(cx, last.clone(), depth)?;
+        let forced = force_at(cx, *last, depth)?;
         let Some((ty, bits)) = literal_of(&forced) else {
             return Ok(None);
         };
         let (negative, magnitude) = ty.number_of(bits);
         if known == Some(Known::MachineNat) {
             return Ok(match ty.sign {
-                crate::integer::Sign::Unsigned => Some(Value::Nat(BigUint::from(magnitude))),
+                crate::integer::Sign::Unsigned => {
+                    Some(Value::Nat(cx.region().nat(BigUint::from(magnitude))))
+                }
                 crate::integer::Sign::Signed => None,
             });
         }
@@ -2721,8 +2869,8 @@ fn builtin_call(
             true => (neg, magnitude.saturating_sub(1)),
             false => (non_neg, magnitude),
         };
-        let field = Value::Nat(BigUint::from(field));
-        return Ok(Some(Value::Ctor(ctor, Args::from([field]))));
+        let field = Value::Nat(cx.region().nat(BigUint::from(field)));
+        return Ok(Some(Value::Ctor(ctor, cx.region().run([field]))));
     }
     // `bits_of` of a float literal is its bits as a `Nat` (`lang.md` 2.11).
     if known == Some(Known::FloatsBitsOf) {
@@ -2730,7 +2878,7 @@ fn builtin_call(
             return Ok(None);
         };
         return Ok(crate::float::literal_at(cx, x, depth)?
-            .map(|(_, bits)| Value::Nat(BigUint::from(bits))));
+            .map(|(_, bits)| Value::Nat(cx.region().nat(BigUint::from(bits)))));
     }
     machine_call(cx, id, args, depth)
 }
@@ -2752,12 +2900,12 @@ fn builtin_call(
 ///
 /// `lus_kernel::eval::equation` checks this again: the equation of a machine
 /// extern on literals (`lang.md` 2.15).
-fn machine_call(
-    cx: &Cx,
+fn machine_call<'r>(
+    cx: &Cx<'r>,
     id: GlobalId,
-    args: &[Value],
+    args: &[Value<'r>],
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     match cx.known_of(id).and_then(Builtins::computed_of) {
         Some(Computed::Operation(operation)) => operation_call(cx, id, operation, args, depth),
         Some(Computed::Wrapping(form)) => wrapping_call(cx, id, form, args, depth),
@@ -2782,15 +2930,15 @@ fn machine_call(
 ///
 /// `lus_kernel::floats::float` checks this again: the equation of an operation
 /// of floats.lus on literals, with .Refl (`lang.md` 2.15).
-fn float_call(
-    cx: &Cx,
+fn float_call<'r>(
+    cx: &Cx<'r>,
     id: GlobalId,
     op: FloatOp,
-    args: &[Value],
+    args: &[Value<'r>],
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     let operands = || args.get(op.keys()..op.keys() + op.operands());
-    let floats = |cx: &Cx| -> Result<Option<(Precision, Vec<u64>)>, CoreError> {
+    let floats = |cx: &Cx<'r>| -> Result<Option<(Precision, Vec<u64>)>, CoreError> {
         let Some(written) = operands() else {
             return Ok(None);
         };
@@ -2861,7 +3009,7 @@ fn float_call(
             let Some(precision) = crate::float::precision_at(cx, key, depth)? else {
                 return Ok(None);
             };
-            let Some((ty, bits)) = literal_of(&force_at(cx, n.clone(), depth)?) else {
+            let Some((ty, bits)) = literal_of(&force_at(cx, *n, depth)?) else {
                 return Ok(None);
             };
             let value = crate::float::from_integer(number(ty, bits), precision);
@@ -2876,19 +3024,19 @@ fn float_call(
 
 /// The float literal of these bits: the field `x` of `from_bits` of the
 /// precision `key` and the integer literal of the bits.
-fn float_literal(
-    cx: &Cx,
+fn float_literal<'r>(
+    cx: &Cx<'r>,
     precision: Precision,
-    key: Option<&Value>,
+    key: Option<&Value<'r>>,
     bits: u64,
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     let (Some(key), Some(from_bits)) = (key, cx.signature.builtins().global(Known::FloatsFromBits))
     else {
         return Ok(None);
     };
     let integer = literal_value(precision.bits_type(), bits);
-    let args = Args::from([key.clone(), integer]);
+    let args = cx.region().run([*key, integer]);
     // The name of the field is the one `from_bits` gives its float.
     let Value::TupleTy(closure, _) = result_type(cx, from_bits, &args, depth)? else {
         return Ok(None);
@@ -2918,13 +3066,13 @@ fn float_literal(
 ///
 /// `lus_kernel::integers::operation` checks this again: the equation of an
 /// operation an operator stands for (`lang.md` 2.12).
-fn operation_call(
-    cx: &Cx,
+fn operation_call<'r>(
+    cx: &Cx<'r>,
     id: GlobalId,
     operation: Operation,
-    args: &[Value],
+    args: &[Value<'r>],
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     let Some((ty, a_bits, b_bits)) = two_literals(cx, args, depth)? else {
         return Ok(None);
     };
@@ -2963,16 +3111,16 @@ fn operation_call(
 ///
 /// `lus_kernel::integers::operands` checks this again: the two literals of one
 /// type an operation takes (`lang.md` 2.12).
-fn two_literals(
-    cx: &Cx,
-    args: &[Value],
+fn two_literals<'r>(
+    cx: &Cx<'r>,
+    args: &[Value<'r>],
     depth: u32,
 ) -> Result<Option<(IntegerType, u64, u64)>, CoreError> {
     let (Some(a), Some(b)) = (args.get(2), args.get(3)) else {
         return Ok(None);
     };
-    let a = force_at(cx, a.clone(), depth)?;
-    let b = force_at(cx, b.clone(), depth)?;
+    let a = force_at(cx, *a, depth)?;
+    let b = force_at(cx, *b, depth)?;
     let (Some((ty, a_bits)), Some((other, b_bits))) = (literal_of(&a), literal_of(&b)) else {
         return Ok(None);
     };
@@ -2997,7 +3145,7 @@ fn mask_of(ty: IntegerType) -> u64 {
 }
 
 /// A literal of the type with these bits, as a value.
-fn literal_value(ty: IntegerType, bits: u64) -> Value {
+fn literal_value<'r>(ty: IntegerType, bits: u64) -> Value<'r> {
     Value::Integer(ty, bits)
 }
 
@@ -3060,10 +3208,10 @@ fn exact(ty: IntegerType, operation: Operation, a_bits: u64, b_bits: u64) -> Opt
 /// # Called by
 ///
 /// `crate::strict::Run::call_global`.
-pub fn owes_what_fails(
-    cx: &Cx,
+pub fn owes_what_fails<'r>(
+    cx: &Cx<'r>,
     id: GlobalId,
-    args: &[Value],
+    args: &[Value<'r>],
     depth: u32,
 ) -> Result<bool, CoreError> {
     match cx.known_of(id).and_then(Builtins::computed_of) {
@@ -3096,13 +3244,13 @@ pub fn owes_what_fails(
 ///
 /// `lus_kernel::integers::wrapping` checks this again: the equation of a
 /// wrapping form (`lang.md` 2.11).
-fn wrapping_call(
-    cx: &Cx,
+fn wrapping_call<'r>(
+    cx: &Cx<'r>,
     id: GlobalId,
     form: usize,
-    args: &[Value],
+    args: &[Value<'r>],
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     let Some((ty, a_bits, b_bits)) = two_literals(cx, args, depth)? else {
         return Ok(None);
     };
@@ -3127,13 +3275,13 @@ fn wrapping_call(
 ///
 /// `lus_kernel::integers::checked` checks this again: the equation of a checked
 /// form (`lang.md` 2.11).
-fn checked_call(
-    cx: &Cx,
+fn checked_call<'r>(
+    cx: &Cx<'r>,
     id: GlobalId,
     form: usize,
-    args: &[Value],
+    args: &[Value<'r>],
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     const OPERATIONS: [Operation; 7] = [
         Operation::Add,
         Operation::Sub,
@@ -3165,7 +3313,7 @@ fn checked_call(
             let misses = cx.signature.builtins().equations.misses;
             (
                 error,
-                decided_proof(misses.get(form).copied().flatten(), args),
+                decided_proof(cx.region(), misses.get(form).copied().flatten(), args),
             )
         }
     };
@@ -3174,16 +3322,16 @@ fn checked_call(
     };
     Ok(Some(Value::Ctor(
         ctor,
-        Args::from([held.clone(), reason.clone(), field]),
+        cx.region().run([*held, *reason, field]),
     )))
 }
 
 /// The operands of a named operation (`lang.md` 2.11), after its keys, when
 /// all are literals of one integer type: the type and the bits of each.
-fn named_literals(
-    cx: &Cx,
+fn named_literals<'r>(
+    cx: &Cx<'r>,
     named: Named,
-    args: &[Value],
+    args: &[Value<'r>],
     depth: u32,
 ) -> Result<Option<(IntegerType, Vec<u64>)>, CoreError> {
     let Some(written) = args.get(named.keys()..named.keys() + named.operands()) else {
@@ -3192,7 +3340,7 @@ fn named_literals(
     let mut found: Option<IntegerType> = None;
     let mut operands = Vec::with_capacity(written.len());
     for operand in written {
-        let operand = force_at(cx, operand.clone(), depth)?;
+        let operand = force_at(cx, *operand, depth)?;
         let Some((ty, bits)) = literal_of(&operand) else {
             return Ok(None);
         };
@@ -3274,13 +3422,13 @@ fn named_bits(ty: IntegerType, named: Named, operands: &[u64]) -> Option<Vec<u64
 ///
 /// `lus_kernel::integers::named` checks this again: the equation of a named
 /// operation (`lang.md` 2.11).
-fn named_call(
-    cx: &Cx,
+fn named_call<'r>(
+    cx: &Cx<'r>,
     id: GlobalId,
     named: Named,
-    args: &[Value],
+    args: &[Value<'r>],
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     let Some((ty, operands)) = named_literals(cx, named, args, depth)? else {
         return Ok(None);
     };
@@ -3300,9 +3448,9 @@ fn named_call(
 /// target holds it. `None` when the operand is no literal or the target is
 /// not closed. The arguments are the sign and the width of the source, those
 /// of the target, and the operand.
-fn converted(
-    cx: &Cx,
-    args: &[Value],
+fn converted<'r>(
+    cx: &Cx<'r>,
+    args: &[Value<'r>],
     depth: u32,
 ) -> Result<Option<(IntegerType, Option<u64>)>, CoreError> {
     let (Some(sign), Some(width), Some(x)) = (args.get(2), args.get(3), args.get(4)) else {
@@ -3315,7 +3463,7 @@ fn converted(
         return Ok(None);
     };
     let target = IntegerType { sign, width };
-    let x = force_at(cx, x.clone(), depth)?;
+    let x = force_at(cx, *x, depth)?;
     let Some((source, bits)) = literal_of(&x) else {
         return Ok(None);
     };
@@ -3336,13 +3484,13 @@ fn converted(
 ///
 /// `lus_kernel::integers::conversion` checks this again: the equation of a
 /// conversion (`lang.md` 2.11).
-fn conversion_call(
-    cx: &Cx,
+fn conversion_call<'r>(
+    cx: &Cx<'r>,
     id: GlobalId,
     form: usize,
-    args: &[Value],
+    args: &[Value<'r>],
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     let Some((target, kept)) = converted(cx, args, depth)? else {
         return Ok(None);
     };
@@ -3366,16 +3514,16 @@ fn conversion_call(
                     else {
                         return Ok(None);
                     };
-                    Ok(Some(Value::Ctor(some, Args::from([held.clone(), pair]))))
+                    Ok(Some(Value::Ctor(some, cx.region().run([*held, pair]))))
                 }
-                None => Ok(Some(Value::Ctor(none, Args::from([held.clone()])))),
+                None => Ok(Some(Value::Ctor(none, cx.region().run([*held])))),
             }
         }
         _ => {
             let Some(x) = args.get(4) else {
                 return Ok(None);
             };
-            let x = force_at(cx, x.clone(), depth)?;
+            let x = force_at(cx, *x, depth)?;
             let Some((source, bits)) = literal_of(&x) else {
                 return Ok(None);
             };
@@ -3409,7 +3557,12 @@ enum Proof {
 ///
 /// `lus_kernel::eval::result_type` checks this again: the result type of an
 /// extern at its arguments (`lang.md` 2.15).
-fn result_type(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<Value, CoreError> {
+fn result_type<'r>(
+    cx: &Cx<'r>,
+    id: GlobalId,
+    args: &[Value<'r>],
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
     let ty = force_at(cx, eval_at(cx, &Env::empty(), decl.ty, depth)?, depth)?;
     let Value::Pi(closure, _) = ty else {
@@ -3420,11 +3573,15 @@ fn result_type(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<Valu
 }
 
 /// A proof of the decided hole `id` of an equation at these arguments.
-fn decided_proof(id: Option<DecidedId>, args: &[Value]) -> Option<Value> {
+fn decided_proof<'r>(
+    region: &'r Region,
+    id: Option<DecidedId>,
+    args: &[Value<'r>],
+) -> Option<Value<'r>> {
     let id = id?;
     Some(Value::Rigid(
         Head::Decided(id),
-        Spine::one(Elim::App(Args::from(args.to_vec()))),
+        Spine::one(Elim::App(region.run(args.to_vec()))),
     ))
 }
 
@@ -3443,9 +3600,13 @@ fn decided_proof(id: Option<DecidedId>, args: &[Value]) -> Option<Value> {
 /// # Called by
 ///
 /// [`branch_proofs`], [`crate::check::nosize::by_computation`].
-pub(crate) fn refl_of(cx: &Cx, ty: &Value, depth: u32) -> Result<Option<Value>, CoreError> {
+pub(crate) fn refl_of<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    depth: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = cx.signature.builtins();
-    let Value::TypeCon(id, applied) = force_at(cx, ty.clone(), depth)? else {
+    let Value::TypeCon(id, applied) = force_at(cx, *ty, depth)? else {
         return Ok(None);
     };
     if builtins.type_con(Known::PreludeEq) != Some(id) {
@@ -3460,31 +3621,31 @@ pub(crate) fn refl_of(cx: &Cx, ty: &Value, depth: u32) -> Result<Option<Value>, 
     if held.len() != params {
         return Ok(None);
     }
-    Ok(Some(Value::Ctor(refl, Args::from(held))))
+    Ok(Some(Value::Ctor(refl, cx.region().run(held))))
 }
 
 /// A pair of a value and the `.Refl` its second field asks for, of this tuple
 /// type: `(sum, .Refl)` of `(sum: u64, eq: Eq(nat(sum), ...))`. The equality
 /// holds by computation once the value is a literal, which is what the
 /// equation says.
-fn pair_with_refl(
-    cx: &Cx,
-    ty: &Value,
-    value: Value,
+fn pair_with_refl<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    value: Value<'r>,
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     tuple_with_refl(cx, ty, vec![value], depth)
 }
 
 /// The same of a tuple type of several values and the equation last:
 /// `(low, high, .Refl)` of `mul_wide`.
-fn tuple_with_refl(
-    cx: &Cx,
-    ty: &Value,
-    values: Vec<Value>,
+fn tuple_with_refl<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    values: Vec<Value<'r>>,
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
-    let Value::TupleTy(closure, _) = force_at(cx, ty.clone(), depth)? else {
+) -> Result<Option<Value<'r>>, CoreError> {
+    let Value::TupleTy(closure, _) = force_at(cx, *ty, depth)? else {
         return Ok(None);
     };
     let binders = cx
@@ -3506,7 +3667,7 @@ fn tuple_with_refl(
     {
         let env = values
             .iter()
-            .fold(closure.env.clone(), |env, value| env.push(value.clone()));
+            .fold(closure.env, |env, value| env.push(cx.region(), *value));
         if let Value::TypeCon(id, applied) = force_at(cx, eval_at(cx, &env, head, depth)?, depth)?
             && applied.is_empty()
             && cx.signature.builtins().type_con(Known::PreludeEq) == Some(id)
@@ -3521,10 +3682,10 @@ fn tuple_with_refl(
                     .map(|&param| eval_at(cx, &env, param, depth))
                     .collect::<Result<Vec<_>, _>>()?;
                 let mut fields = values;
-                fields.push(Value::Ctor(refl, Args::from(held)));
+                fields.push(Value::Ctor(refl, cx.region().run(held)));
                 return Ok(Some(Value::Tuple(
-                    Lazy::ready(ty.clone()),
-                    Args::from(fields),
+                    Lazy::ready(cx.region(), *ty),
+                    cx.region().run(fields),
                 )));
             }
         }
@@ -3542,32 +3703,32 @@ fn tuple_with_refl(
     let mut fields = values;
     fields.push(refl);
     Ok(Some(Value::Tuple(
-        Lazy::ready(ty.clone()),
-        Args::from(fields),
+        Lazy::ready(cx.region(), *ty),
+        cx.region().run(fields),
     )))
 }
 
 /// The two constructors of a type of two, in declaration order, with the
 /// arguments of the type: `Dec` and `Result` of the prelude.
-fn two_ctors(cx: &Cx, ty: &Value) -> Option<(CtorId, CtorId, Args)> {
+fn two_ctors<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Option<(CtorId, CtorId, Args<'r>)> {
     let Value::TypeCon(id, applied) = ty else {
         return None;
     };
     let decl = cx.signature.type_con(*id)?;
     match decl.ctors.as_slice() {
-        [first, second] => Some((*first, *second, applied.clone())),
+        [first, second] => Some((*first, *second, *applied)),
         _ => None,
     }
 }
 
 /// `.Yes` or `.No` of the `Dec` the extern returns.
-fn decision(
-    cx: &Cx,
+fn decision<'r>(
+    cx: &Cx<'r>,
     id: GlobalId,
-    args: &[Value],
+    args: &[Value<'r>],
     proof: Proof,
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     let ty = result_type(cx, id, args, depth)?;
     let Some((yes, no, applied)) = two_ctors(cx, &ty) else {
         return Ok(None);
@@ -3576,14 +3737,17 @@ fn decision(
         return Ok(None);
     };
     let (ctor, field) = match proof {
-        Proof::Held(hole) => (yes, decided_proof(hole, args)),
+        Proof::Held(hole) => (yes, decided_proof(cx.region(), hole, args)),
         Proof::Same => (yes, refl_of(cx, &proposition, depth)?),
-        Proof::Refuted(hole) => (no, decided_proof(hole, args)),
+        Proof::Refuted(hole) => (no, decided_proof(cx.region(), hole, args)),
     };
     let Some(field) = field else {
         return Ok(None);
     };
-    Ok(Some(Value::Ctor(ctor, Args::from([proposition, field]))))
+    Ok(Some(Value::Ctor(
+        ctor,
+        cx.region().run([proposition, field]),
+    )))
 }
 
 /// One field of a tuple or of a one-constructor value, by its number. The name
@@ -3592,7 +3756,12 @@ fn decision(
 /// # Cost
 ///
 /// One [`project_at`] from depth 0.
-pub fn project(cx: &Cx, value: Value, field: u32, name: Name) -> Result<Value, CoreError> {
+pub fn project<'r>(
+    cx: &Cx<'r>,
+    value: Value<'r>,
+    field: u32,
+    name: Name,
+) -> Result<Value<'r>, CoreError> {
     project_at(cx, value, field, name, 0)
 }
 
@@ -3616,13 +3785,13 @@ pub fn project(cx: &Cx, value: Value, field: u32, name: Name) -> Result<Value, C
 /// [`project`], [`eval_at`], [`apply_spine`],
 /// `crate::check::typing::field_under`,
 /// `crate::check::usage::Walk::path_class`.
-pub fn project_at(
-    cx: &Cx,
-    value: Value,
+pub fn project_at<'r>(
+    cx: &Cx<'r>,
+    value: Value<'r>,
     field: u32,
     name: Name,
     depth: u32,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
@@ -3634,16 +3803,16 @@ pub fn project_at(
             at(&args, params.saturating_add(field as usize))
         }
         Value::Rigid(head, mut spine) => {
-            spine.push(Elim::Proj(field, name));
+            spine.push(cx.region(), Elim::Proj(field, name));
             Ok(Value::Rigid(head, spine))
         }
         Value::Flex(meta, mut spine) => {
-            spine.push(Elim::Proj(field, name));
+            spine.push(cx.region(), Elim::Proj(field, name));
             Ok(Value::Flex(meta, spine))
         }
         Value::Unfold(head, mut spine, work) => {
-            let glued = Lazy::new(Work::Project(work, field, name));
-            spine.push(Elim::Proj(field, name));
+            let glued = Lazy::new(cx.region(), Work::Project(work, field, name));
+            spine.push(cx.region(), Elim::Proj(field, name));
             Ok(Value::Unfold(head, spine, glued))
         }
         // A projection of anything else is a term that cannot be: `Proj` is
@@ -3660,7 +3829,7 @@ pub fn project_at(
 ///
 /// `lus_kernel::eval::ctor_shape` checks this again: how many parameters and
 /// fields a constructor has (`lang.md` 2.4).
-fn ctor_arity(cx: &Cx, id: CtorId) -> Result<(usize, usize), CoreError> {
+fn ctor_arity<'r>(cx: &Cx<'r>, id: CtorId) -> Result<(usize, usize), CoreError> {
     let decl = cx.signature.ctor(id).ok_or(CoreError::BadId)?;
     let owner = cx
         .signature
@@ -3673,21 +3842,21 @@ fn ctor_arity(cx: &Cx, id: CtorId) -> Result<(usize, usize), CoreError> {
 
 /// The value at a place of a list, which a well typed term always holds. A
 /// field number past the end is a term that cannot be.
-fn at(values: &[Value], place: usize) -> Result<Value, CoreError> {
+fn at<'r>(values: &[Value<'r>], place: usize) -> Result<Value<'r>, CoreError> {
     values.get(place).cloned().ok_or(CoreError::Malformed)
 }
 
 /// Two runs of values, one after the other. When one is empty the other is
 /// the answer and is shared, not copied: a constructor or a type former is
 /// evaluated with no argument and then applied to all of them.
-fn joined(first: &Args, second: &Args) -> Args {
+fn joined<'r>(region: &'r Region, first: &Args<'r>, second: &Args<'r>) -> Args<'r> {
     if first.is_empty() {
-        return ThinRc::clone(second);
+        return *second;
     }
     if second.is_empty() {
-        return ThinRc::clone(first);
+        return *first;
     }
-    first.iter().chain(second.iter()).cloned().collect()
+    region.run(first.iter().chain(second.iter()).copied())
 }
 
 /// What a `match` does when its scrutinee arrives. A scrutinee that is stuck
@@ -3710,13 +3879,13 @@ fn joined(first: &Args, second: &Args) -> Args {
 /// # Called by
 ///
 /// [`eval_at`], [`apply_spine`], `crate::value::Lazy::run`.
-pub fn match_value(
-    cx: &Cx,
-    scrutinee: Value,
+pub fn match_value<'r>(
+    cx: &Cx<'r>,
+    scrutinee: Value<'r>,
     id: MatchId,
-    env: Env,
+    env: Env<'r>,
     depth: u32,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
@@ -3736,11 +3905,11 @@ pub fn match_value(
         // A closed number is `zero` or `succ` of the number before it.
         Value::Nat(value) => {
             let builtins = cx.signature.builtins();
-            let (ctor, fields) = match nat::pred(&value) {
+            let (ctor, fields) = match nat::pred(value) {
                 None => (builtins.ctor(Known::PreludeNatCtorZero), Vec::new()),
                 Some(before) => (
                     builtins.ctor(Known::PreludeNatCtorSucc),
-                    vec![Value::Nat(before)],
+                    vec![Value::Nat(cx.region().nat(before))],
                 ),
             };
             match ctor {
@@ -3756,16 +3925,16 @@ pub fn match_value(
         // A tuple has one branch, which binds every field.
         Value::Tuple(_, fields) => take_branch(cx, &data, None, fields.to_vec(), &env, next),
         Value::Rigid(head, mut spine) => {
-            spine.push(Elim::Match(id, env));
+            spine.push(cx.region(), Elim::Match(id, env));
             Ok(Value::Rigid(head, spine))
         }
         Value::Flex(meta, mut spine) => {
-            spine.push(Elim::Match(id, env));
+            spine.push(cx.region(), Elim::Match(id, env));
             Ok(Value::Flex(meta, spine))
         }
         Value::Unfold(head, mut spine, work) => {
-            let glued = Lazy::new(Work::Match(work, id, env.clone()));
-            spine.push(Elim::Match(id, env));
+            let glued = Lazy::new(cx.region(), Work::Match(work, id, env));
+            spine.push(cx.region(), Elim::Match(id, env));
             Ok(Value::Unfold(head, spine, glued))
         }
         // A `match` on a function or on a sort is a term that cannot be.
@@ -3776,14 +3945,14 @@ pub fn match_value(
 /// The branch of this constructor, or the catch-all when it has none. The body
 /// stands under the fields of the constructor, not under the parameters of its
 /// type.
-fn take_branch(
-    cx: &Cx,
+fn take_branch<'r>(
+    cx: &Cx<'r>,
     data: &MatchData,
     ctor: Option<CtorId>,
-    fields: Vec<Value>,
-    env: &Env,
+    fields: Vec<Value<'r>>,
+    env: &Env<'r>,
     depth: u32,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     match cx
         .store
         .branches(data.branches)
@@ -3793,7 +3962,7 @@ fn take_branch(
         // The body stands under the fields and then the hypotheses of its
         // branch (`lang.md` 2.6).
         Some(branch) => {
-            let env = env.extend(fields);
+            let env = env.extend(cx.region(), fields);
             let env = branch_proofs(cx, &env, branch.hypotheses, depth)?;
             eval_at(cx, &env, branch.body, depth)
         }
@@ -3826,12 +3995,12 @@ fn take_branch(
 /// # Called by
 ///
 /// [`take_branch`].
-pub(crate) fn branch_proofs(
-    cx: &Cx,
-    env: &Env,
+pub(crate) fn branch_proofs<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
     hypotheses: TelescopeId,
     depth: u32,
-) -> Result<Env, CoreError> {
+) -> Result<Env<'r>, CoreError> {
     let binders: Vec<TermId> = cx
         .store
         .telescope(hypotheses)
@@ -3839,12 +4008,12 @@ pub(crate) fn branch_proofs(
         .iter()
         .map(|binder| binder.ty)
         .collect();
-    let mut env = env.clone();
+    let mut env = *env;
     for ty in binders {
         // Each hypothesis's type stands under the ones before it.
         let ty = eval_at(cx, &env, ty, depth)?;
         let proof = refl_of(cx, &ty, depth)?.ok_or(CoreError::Malformed)?;
-        env = env.push(proof);
+        env = env.push(cx.region(), proof);
     }
     Ok(env)
 }
@@ -3880,7 +4049,11 @@ pub enum Unfolding {
 ///
 /// [`written_call`], `lus_elab::address::written`,
 /// `lus_elab::content::written`.
-pub fn force_written(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
+pub fn force_written<'r>(
+    cx: &Cx<'r>,
+    value: Value<'r>,
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
     let mut current = value;
     for _ in 0..MAX_DEPTH {
         match force_at_with(cx, current, depth, Unfolding::No)? {
@@ -3905,15 +4078,15 @@ pub fn force_written(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreErr
 /// # Called by
 ///
 /// `lus_elab::address::call_of`.
-pub fn written_call(
-    cx: &Cx,
-    value: &Value,
+pub fn written_call<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
     depth: u32,
-) -> Result<Option<(GlobalId, Args)>, CoreError> {
-    Ok(match force_written(cx, value.clone(), depth)? {
+) -> Result<Option<(GlobalId, Args<'r>)>, CoreError> {
+    Ok(match force_written(cx, *value, depth)? {
         Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
             match spine.as_slice() {
-                [Elim::App(args)] => Some((id, args.clone())),
+                [Elim::App(args)] => Some((id, *args)),
                 _ => None,
             }
         }
@@ -3928,7 +4101,7 @@ pub fn written_call(
 /// # Cost
 ///
 /// One [`force_at`] from depth 0.
-pub fn force(cx: &Cx, value: Value) -> Result<Value, CoreError> {
+pub fn force<'r>(cx: &Cx<'r>, value: Value<'r>) -> Result<Value<'r>, CoreError> {
     force_at(cx, value, 0)
 }
 
@@ -3949,7 +4122,7 @@ pub fn force(cx: &Cx, value: Value) -> Result<Value, CoreError> {
 ///
 /// [`crate::walk::Walk::judge`], [`crate::quote::quote_constant`],
 /// [`number_of`], [`crate::conv::full_cells`], [`crate::walk::argument_of`].
-pub fn force_at(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
+pub fn force_at<'r>(cx: &Cx<'r>, value: Value<'r>, depth: u32) -> Result<Value<'r>, CoreError> {
     force_at_with(cx, value, depth, Unfolding::Yes)
 }
 
@@ -3966,9 +4139,14 @@ pub fn force_at(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
 /// # Called by
 ///
 /// [`see_through_local`], [`force_loop`], `lus_elab::expr::value_of`.
-pub fn local_value(cx: &Cx, level: Lvl, value: &Lazy, depth: u32) -> Result<Value, CoreError> {
+pub fn local_value<'r>(
+    cx: &Cx<'r>,
+    level: Lvl,
+    value: &Lazy<'r>,
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
     match cx.def_or_name(level) {
-        Some(defined) => Ok(defined.clone()),
+        Some(defined) => Ok(*defined),
         None => value.get(cx, depth),
     }
 }
@@ -3985,7 +4163,11 @@ pub fn local_value(cx: &Cx, level: Lvl, value: &Lazy, depth: u32) -> Result<Valu
 /// # Called by
 ///
 /// [`apply_at`], [`project_at`], [`match_value`], `crate::quote::quote_in`.
-pub fn see_through_local(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
+pub fn see_through_local<'r>(
+    cx: &Cx<'r>,
+    value: Value<'r>,
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
     match value {
         Value::Unfold(UnfoldHead::Local(level), spine, work) => {
             let found = local_value(cx, level, &work, depth)?;
@@ -4003,12 +4185,12 @@ pub fn see_through_local(cx: &Cx, value: Value, depth: u32) -> Result<Value, Cor
 /// [`Unfolding::No`] it does not run any glued call, so it stops at the first
 /// one and costs only the steps that see through metas, variables and
 /// builtin rules.
-pub fn force_at_with(
-    cx: &Cx,
-    value: Value,
+pub fn force_at_with<'r>(
+    cx: &Cx<'r>,
+    value: Value<'r>,
     depth: u32,
     unfolding: Unfolding,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     force_loop(cx, value, depth, unfolding, true)
 }
 
@@ -4023,7 +4205,11 @@ pub fn force_at_with(
 /// # Called by
 ///
 /// `crate::quote::quote_in`.
-pub fn force_keeping_lengths(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
+pub fn force_keeping_lengths<'r>(
+    cx: &Cx<'r>,
+    value: Value<'r>,
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
     force_loop(cx, value, depth, Unfolding::Yes, false)
 }
 
@@ -4032,12 +4218,12 @@ pub fn force_keeping_lengths(cx: &Cx, value: Value, depth: u32) -> Result<Value,
 /// # Cost
 ///
 /// One [`force_loop`], as [`force_at_with`].
-pub fn force_keeping_lengths_with(
-    cx: &Cx,
-    value: Value,
+pub fn force_keeping_lengths_with<'r>(
+    cx: &Cx<'r>,
+    value: Value<'r>,
     depth: u32,
     unfolding: Unfolding,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     force_loop(cx, value, depth, unfolding, false)
 }
 
@@ -4054,10 +4240,10 @@ pub fn force_keeping_lengths_with(
 ///
 /// Constant but for `bitwise`: one [`number_of`] of each of its three
 /// numbers.
-fn read_as_written(
-    cx: &Cx,
-    head: &UnfoldHead,
-    spine: &Spine,
+fn read_as_written<'r>(
+    cx: &Cx<'r>,
+    head: &UnfoldHead<'r>,
+    spine: &Spine<'r>,
     unfolding: Unfolding,
     depth: u32,
 ) -> Result<bool, CoreError> {
@@ -4080,10 +4266,10 @@ fn read_as_written(
     let [_, width, a, b] = &args[..] else {
         return Ok(false);
     };
-    if number_of(cx, width.clone(), depth)?.is_none() {
+    if number_of(cx, *width, depth)?.is_none() {
         return Ok(false);
     }
-    Ok(number_of(cx, a.clone(), depth)?.is_none() || number_of(cx, b.clone(), depth)?.is_none())
+    Ok(number_of(cx, *a, depth)?.is_none() || number_of(cx, *b, depth)?.is_none())
 }
 
 /// [`force_loop`] on a borrowed value: the value itself when forcing would
@@ -4100,13 +4286,13 @@ fn read_as_written(
 /// # Called by
 ///
 /// `crate::conv::Conversion::values`.
-pub fn force_borrowed<'a>(
-    cx: &Cx,
-    value: &'a Value,
+pub fn force_borrowed<'a, 'r>(
+    cx: &Cx<'r>,
+    value: &'a Value<'r>,
     depth: u32,
     unfolding: Unfolding,
     through_lengths: bool,
-) -> Result<std::borrow::Cow<'a, Value>, CoreError> {
+) -> Result<std::borrow::Cow<'a, Value<'r>>, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
@@ -4120,7 +4306,8 @@ pub fn force_borrowed<'a>(
             let written = read_as_written(cx, head, spine, unfolding, depth)?;
             waiting || written || unfolding == Unfolding::No
         }
-        Value::Flex(meta, _) => cx.metas.lookup(*meta).is_none(),
+        // A meta of a definition left behind finds no value but is solved.
+        Value::Flex(meta, _) => cx.metas.lookup(*meta).is_none() && !cx.metas.has_solution(*meta),
         Value::Rigid(Head::Var(level), _) => cx.def_or_name(*level).is_none(),
         Value::Rigid(Head::Global(id), spine) => {
             cx.known_of(*id).is_none() || !matches!(spine.first(), Some(Elim::App(_)))
@@ -4133,17 +4320,17 @@ pub fn force_borrowed<'a>(
     if forced {
         return Ok(std::borrow::Cow::Borrowed(value));
     }
-    let forced = force_loop(cx, value.clone(), depth, unfolding, through_lengths)?;
+    let forced = force_loop(cx, *value, depth, unfolding, through_lengths)?;
     Ok(std::borrow::Cow::Owned(forced))
 }
 
-fn force_loop(
-    cx: &Cx,
-    value: Value,
+fn force_loop<'r>(
+    cx: &Cx<'r>,
+    value: Value<'r>,
     depth: u32,
     unfolding: Unfolding,
     through_lengths: bool,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     let mut current = value;
     let mut step = depth;
     loop {
@@ -4205,12 +4392,12 @@ fn force_loop(
             // A list with the proof of its length is the list (`lang.md`
             // 2.10): the proof is carried for the types that name it.
             Value::Rigid(Head::Form(form), spine)
-                if through_lengths && matches!(&*form, FormValue::Sized(..)) =>
+                if through_lengths && matches!(form, FormValue::Sized(..)) =>
             {
-                let FormValue::Sized(list, _) = &*form else {
+                let FormValue::Sized(list, _) = form else {
                     return Err(CoreError::Malformed);
                 };
-                current = apply_spine(cx, list.clone(), spine, step)?;
+                current = apply_spine(cx, *list, spine, step)?;
             }
             other => return Ok(other),
         }
@@ -4231,7 +4418,7 @@ fn force_loop(
 /// # Called by
 ///
 /// [`eval_at`].
-fn meta_value(cx: &Cx, env: &Env, meta: MetaId) -> Result<Value, CoreError> {
+fn meta_value<'r>(cx: &Cx<'r>, env: &Env<'r>, meta: MetaId) -> Result<Value<'r>, CoreError> {
     // A meta the store does not hold has no scope to read: it is itself.
     let Some(scope) = cx.metas.scope(meta) else {
         return Ok(Value::Flex(meta, Spine::new()));
@@ -4258,7 +4445,7 @@ fn meta_value(cx: &Cx, env: &Env, meta: MetaId) -> Result<Value, CoreError> {
             }
             _ => false,
         };
-        values.push(value.clone());
+        values.push(*value);
     }
     // Each level a solution may name stands for itself, so the meta reads
     // its scope as it was; but for one whose solution names a binding,
@@ -4266,7 +4453,10 @@ fn meta_value(cx: &Cx, env: &Env, meta: MetaId) -> Result<Value, CoreError> {
     if same && !cx.metas.names_definitions(meta) {
         return Ok(Value::Flex(meta, Spine::new()));
     }
-    Ok(Value::Flex(meta, Spine::one(Elim::Scope(values.into()))))
+    Ok(Value::Flex(
+        meta,
+        Spine::one(Elim::Scope(cx.region().run(values))),
+    ))
 }
 
 /// What a meta and the eliminations that wait on it stand for, once the
@@ -4285,14 +4475,23 @@ fn meta_value(cx: &Cx, env: &Env, meta: MetaId) -> Result<Value, CoreError> {
 ///
 /// [`force_loop`], `crate::quote::quote_in`, [`crate::zonk::zonk_at`],
 /// `crate::strict::Run::whnf`, `lus_elab::unify::rename::rename`.
-pub fn solved(
-    cx: &Cx,
+pub fn solved<'r>(
+    cx: &Cx<'r>,
     meta: MetaId,
-    spine: &Spine,
+    spine: &Spine<'r>,
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
-    let Some(solution) = cx.metas.lookup(meta).cloned() else {
-        return Ok(None);
+) -> Result<Option<Value<'r>>, CoreError> {
+    let solution = match cx.metas.lookup(meta) {
+        Some(solution) => *solution,
+        // A meta of a definition left behind kept its solution as a term
+        // only: it is read at the depth of its scope, each level its own
+        // variable, which is what the value was written over.
+        None if cx.metas.has_solution(meta) => {
+            let term = cx.metas.solution_term(meta).ok_or(CoreError::BadId)?;
+            let env = cx.metas.fresh_env(cx.region, cx.metas.depth(meta));
+            eval_at(cx, &env, term, depth)?
+        }
+        None => return Ok(None),
     };
     let (value, rest) = match spine.as_slice() {
         [Elim::Scope(args), rest @ ..] => (substitute(cx, meta, args, depth)?, rest),
@@ -4304,7 +4503,7 @@ pub fn solved(
     Ok(Some(apply_spine(
         cx,
         value,
-        Spine::from(rest.to_vec()),
+        Spine::of(cx.region, rest),
         depth,
     )?))
 }
@@ -4318,7 +4517,12 @@ pub fn solved(
 ///
 /// One environment of the depth of the scope, built from the one the meta
 /// was made in, and one [`eval_at`] of the term of the solution under it.
-fn substitute(cx: &Cx, meta: MetaId, args: &Args, depth: u32) -> Result<Value, CoreError> {
+fn substitute<'r>(
+    cx: &Cx<'r>,
+    meta: MetaId,
+    args: &Args<'r>,
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
     let term = cx.metas.solution_term(meta).ok_or(CoreError::BadId)?;
     let scope = cx.metas.scope(meta).ok_or(CoreError::BadId)?;
     let kept = cx.metas.kept(meta);
@@ -4330,7 +4534,7 @@ fn substitute(cx: &Cx, meta: MetaId, args: &Args, depth: u32) -> Result<Value, C
     for level in 0..scope.depth.0 {
         let value = match given.peek() {
             Some((at, value)) if at.0 == level => {
-                let value = (*value).clone();
+                let value = *(*value);
                 given.next();
                 value
             }
@@ -4342,7 +4546,7 @@ fn substitute(cx: &Cx, meta: MetaId, args: &Args, depth: u32) -> Result<Value, C
         };
         values.push(value);
     }
-    eval_at(cx, &Env::empty().extend(values), term, depth)
+    eval_at(cx, &Env::empty().extend(cx.region(), values), term, depth)
 }
 
 /// One binder of a telescope, opened: its type is a value, under the values
@@ -4354,7 +4558,7 @@ fn substitute(cx: &Cx, meta: MetaId, args: &Args, depth: u32) -> Result<Value, C
 /// the values of the binders before this one, so the values the telescope was
 /// opened with decide them.
 #[derive(Clone, Debug)]
-pub struct OpenBinder {
+pub struct OpenBinder<'r> {
     /// How many times the name may be used at runtime, read off `written`
     /// as `Binder::mark_shim` does.
     pub mark: Mark,
@@ -4369,9 +4573,9 @@ pub struct OpenBinder {
     /// True for a `const` binder.
     pub key: bool,
     /// Its default, under the values before it.
-    pub default: Option<Value>,
+    pub default: Option<Value<'r>>,
     /// Its type, under the values before it.
-    pub ty: Value,
+    pub ty: Value<'r>,
 }
 
 /// Every binder of a closure's telescope, with its type evaluated under the
@@ -4392,12 +4596,12 @@ pub struct OpenBinder {
 /// [`crate::walk::Walk::parameters`],
 /// [`crate::check::typing::callee_binders_at`],
 /// `crate::check::usage::check_declared`, `crate::check::closed::Walk::visit`.
-pub fn open_telescope(
-    cx: &Cx,
-    closure: &Closure,
-    values: &[Value],
+pub fn open_telescope<'r>(
+    cx: &Cx<'r>,
+    closure: &Closure<'r>,
+    values: &[Value<'r>],
     depth: u32,
-) -> Result<Vec<OpenBinder>, CoreError> {
+) -> Result<Vec<OpenBinder<'r>>, CoreError> {
     let binders = cx
         .store
         .telescope(closure.telescope)
@@ -4405,7 +4609,7 @@ pub fn open_telescope(
     if binders.len() != values.len() {
         return Err(CoreError::Arity);
     }
-    let mut env = closure.env.clone();
+    let mut env = closure.env;
     let mut open = Vec::with_capacity(binders.len());
     for (at, (binder, value)) in binders.iter().zip(values.iter()).enumerate() {
         let ty = eval_at(cx, &env, binder.ty, depth)?;
@@ -4425,7 +4629,7 @@ pub fn open_telescope(
         });
         // No binder stands under the last value.
         if at.saturating_add(1) < binders.len() {
-            env = env.push(value.clone());
+            env = env.push(cx.region(), *value);
         }
     }
     Ok(open)
@@ -4449,13 +4653,13 @@ pub fn open_telescope(
 ///
 /// [`crate::walk::Walk::parameters`], [`crate::conv::decided_goal`],
 /// [`crate::check::typing::type_of_at`].
-pub fn close_body(
-    cx: &Cx,
-    closure: &Closure,
-    values: &[Value],
+pub fn close_body<'r>(
+    cx: &Cx<'r>,
+    closure: &Closure<'r>,
+    values: &[Value<'r>],
     depth: u32,
-) -> Result<Value, CoreError> {
-    let env = closure.env.extend(values.iter().cloned());
+) -> Result<Value<'r>, CoreError> {
+    let env = closure.env.extend(cx.region(), values.iter().cloned());
     eval_at(cx, &env, closure.body, depth)
 }
 
@@ -4470,9 +4674,14 @@ pub fn close_body(
 /// # Called by
 ///
 /// [`force_loop`], [`see_through_local`], `crate::quote::quote_in`.
-pub fn apply_spine(cx: &Cx, value: Value, spine: Spine, depth: u32) -> Result<Value, CoreError> {
+pub fn apply_spine<'r>(
+    cx: &Cx<'r>,
+    value: Value<'r>,
+    spine: Spine<'r>,
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
     let mut current = value;
-    for elim in spine {
+    for elim in spine.iter().copied() {
         current = match elim {
             Elim::App(args) => apply_at(cx, current, args, depth)?,
             Elim::Proj(field, name) => project_at(cx, current, field, name, depth)?,
@@ -4492,7 +4701,8 @@ mod tests {
 
     #[test]
     fn a_context_hands_its_parts_back() {
-        let cx = Cx::default();
+        let region = crate::region::Region::new();
+        let cx = Cx::empty(&region);
         assert_eq!(cx.store().term_count(), 0);
         assert_eq!(cx.signature().global_count(), 0);
         assert_eq!(cx.metas().count(), 0);
@@ -4504,7 +4714,8 @@ mod tests {
 
     #[test]
     fn a_variable_is_in_the_program_until_its_scope_ends() {
-        let mut cx = Cx::default();
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
         assert!(!cx.in_program(Lvl(0)));
         cx.hold_in_program(Lvl(0));
         cx.hold_in_program(Lvl(2));
@@ -4525,7 +4736,8 @@ mod tests {
 
     #[test]
     fn a_local_definition_lasts_until_it_is_popped() {
-        let mut cx = Cx::default();
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
         assert!(cx.def(Lvl(0)).is_none());
         cx.push_def(Lvl(0), Value::Integer(IntegerType::U64, 1));
         assert_eq!(cx.def_count(), 1);
@@ -4540,7 +4752,8 @@ mod tests {
 
     #[test]
     fn the_innermost_definition_of_a_variable_wins() {
-        let mut cx = Cx::default();
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
         cx.push_def(Lvl(2), Value::Integer(IntegerType::U64, 1));
         cx.push_def(Lvl(2), Value::Integer(IntegerType::U64, 2));
         assert!(matches!(
@@ -4558,7 +4771,8 @@ mod tests {
 
     #[test]
     fn a_term_that_is_not_in_the_store_is_an_error_and_not_a_panic() {
-        let cx = Cx::default();
+        let region = crate::region::Region::new();
+        let cx = Cx::empty(&region);
         assert_eq!(
             eval(&cx, &Env::empty(), TermId::new(0)).err(),
             Some(CoreError::BadId)
@@ -4569,13 +4783,15 @@ mod tests {
     fn a_variable_that_the_environment_does_not_hold_is_an_error() {
         let mut store = TermStore::new();
         let term = store.add(Term::Var(Ix(0)), crate::ids::Origin::CHECKER);
-        let cx = Cx::new(store, Signature::new(), MetaStore::new());
+        let region = crate::region::Region::new();
+        let cx = Cx::new(&region, store, Signature::new(), MetaStore::new());
         assert_eq!(eval(&cx, &Env::empty(), term).err(), Some(CoreError::BadId));
     }
 
     #[test]
     fn nothing_runs_past_the_depth_limit() {
-        let cx = Cx::default();
+        let region = crate::region::Region::new();
+        let cx = Cx::empty(&region);
         let env = Env::empty();
         assert_eq!(
             eval_at(&cx, &env, TermId::new(0), MAX_DEPTH).err(),
@@ -4626,14 +4842,15 @@ mod tests {
             kind: GlobalKind::Def,
         });
         let term = store.add(Term::Global(id), crate::ids::Origin::CHECKER);
-        let cx = Cx::new(store, signature, MetaStore::new());
+        let region = crate::region::Region::new();
+        let cx = Cx::new(&region, store, signature, MetaStore::new());
 
         assert_eq!(cx.forces(), 0);
         let value = eval(&cx, &Env::empty(), term).unwrap_or(Value::Integer(IntegerType::U64, 0));
         // Evaluating a global glues it; nothing is unfolded yet.
         assert_eq!(cx.forces(), 0);
         assert!(matches!(
-            force(&cx, value.clone()),
+            force(&cx, value),
             Ok(Value::Integer(IntegerType::U64, 7))
         ));
         assert_eq!(cx.forces(), 1);
@@ -4668,11 +4885,12 @@ mod tests {
         let later = signature.add_global(decl(None));
         let term = store.add(Term::Global(id), crate::ids::Origin::CHECKER);
         let forward = store.add(Term::Global(later), crate::ids::Origin::CHECKER);
-        let mut cx = Cx::new(store, signature, MetaStore::new());
-        let seven_of = |cx: &Cx, term| {
+        let region = crate::region::Region::new();
+        let mut cx = Cx::new(&region, store, signature, MetaStore::new());
+        fn seven_of<'r>(cx: &Cx<'r>, term: TermId) -> Result<Value<'r>, CoreError> {
             let value = eval(cx, &Env::empty(), term)?;
             force(cx, value)
-        };
+        }
 
         for _ in 0..3 {
             assert!(matches!(
@@ -4702,12 +4920,13 @@ mod tests {
 
     #[test]
     fn a_value_that_is_not_a_function_takes_no_argument() {
-        let cx = Cx::default();
+        let region = crate::region::Region::new();
+        let cx = Cx::empty(&region);
         assert_eq!(
             apply(
                 &cx,
                 Value::Integer(IntegerType::U64, 1),
-                Args::from([Value::Integer(IntegerType::U64, 2)])
+                region.run([Value::Integer(IntegerType::U64, 2)])
             )
             .err(),
             Some(CoreError::Arity)
@@ -4733,7 +4952,8 @@ mod tests {
         let loose = b.declare("loose", fun_ty);
         let loose_head = b.global(loose);
         let loose_call = b.app(loose_head, &[]);
-        let cx = b.take_cx();
+        let region = crate::region::Region::new();
+        let cx = b.take_cx(&region);
         let env = Env::empty();
 
         // `answer()` is 7, and `answer` alone is the function.

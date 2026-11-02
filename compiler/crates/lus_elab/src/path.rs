@@ -34,13 +34,13 @@ pub(crate) const MAX_PATH: u32 = 512;
 
 /// The field a path reaches: its number, its name and its type.
 #[derive(Clone)]
-pub struct Field {
+pub struct Field<'r> {
     /// Its place in the record, which is what a `Proj` carries.
     pub number: u32,
     /// Its name.
     pub name: Name,
     /// Its type, under the projections of the fields before it.
-    pub ty: Value,
+    pub ty: Value<'r>,
     /// The mark written at the head of its type, when one was.
     pub written: Written,
 }
@@ -50,22 +50,22 @@ pub struct Field {
 /// so a field that holds a record with a rebind inside it is put together
 /// again only when it is the value.
 #[derive(Clone, Copy)]
-enum Read<'a> {
+enum Read<'a, 'r> {
     /// The path is the expression, with the type its place asks for when
     /// there is one: a tuple among the fields needs it (`lang.md` 2.13).
-    Value(Option<&'a Value>),
+    Value(Option<&'a Value<'r>>),
     /// The path is the base of a longer one.
     Base,
 }
 
 /// `base.field`, where `base` is a value: the field of a tuple, or of a type
 /// with one constructor.
-pub fn infer_path(
-    ctx: &mut Ctx,
+pub fn infer_path<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     base: ExprId,
     field: Ident,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     // `Type.name` is a constructor and no field (`lang.md` 2.3).
     let none = lus_syntax::ast::Range::EMPTY;
     if let Some(made) = names::type_constructor(ctx, expr, expr, none, None)? {
@@ -77,13 +77,13 @@ pub fn infer_path(
 /// The same against the type its place asks for. The type is not made equal to
 /// what comes back here: the caller does that, as it does for any form with no
 /// `check` rule of its own.
-pub fn check_path(
-    ctx: &mut Ctx,
+pub fn check_path<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     base: ExprId,
     field: Ident,
-    expected: &Value,
-) -> Elab<(TermId, Value)> {
+    expected: &Value<'r>,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let none = lus_syntax::ast::Range::EMPTY;
     if let Some(made) = names::type_constructor(ctx, expr, expr, none, Some(expected))? {
         return Ok(made);
@@ -114,7 +114,11 @@ pub fn deref_span(whole: Span) -> Span {
 /// `base.deref`. Memory has no rule in the checker yet, so no type has a
 /// cell to point to and the step is read as a field of that name, which no
 /// type has (`lang.md` 2.10).
-pub fn infer_deref(ctx: &mut Ctx, expr: ExprId, base: ExprId) -> Elab<(TermId, Value)> {
+pub fn infer_deref<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    base: ExprId,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let (base_term, base_ty) = path_base(ctx, base)?;
     let base_value = ctx.eval(base_term)?;
     let span = deref_span(ctx.ast().map_or(Span::empty(0), |ast| ast.expr_span(expr)));
@@ -122,7 +126,12 @@ pub fn infer_deref(ctx: &mut Ctx, expr: ExprId, base: ExprId) -> Elab<(TermId, V
 }
 
 /// The field a step names, or LUS2011 when the type has none of that name.
-pub(crate) fn select(ctx: &mut Ctx, base_ty: &Value, base: &Value, step: Selector) -> Elab<Field> {
+pub(crate) fn select<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    base_ty: &Value<'r>,
+    base: &Value<'r>,
+    step: Selector,
+) -> Elab<'r, Field<'r>> {
     match step {
         Selector::Field(field) => field_by_name(ctx, base_ty, base, field),
         Selector::Deref(span) => {
@@ -134,13 +143,13 @@ pub(crate) fn select(ctx: &mut Ctx, base_ty: &Value, base: &Value, step: Selecto
 }
 
 /// One step of a path, at the depth its caller reads it.
-fn read_path(
-    ctx: &mut Ctx,
+fn read_path<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     base: ExprId,
     field: Ident,
-    how: Read<'_>,
-) -> Elab<(TermId, Value)> {
+    how: Read<'_, 'r>,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let (base_term, base_ty) = path_base(ctx, base)?;
     let base_value = ctx.eval(base_term)?;
     let origin = ctx.origin_of_expr(expr);
@@ -166,12 +175,12 @@ fn read_path(
 /// parameter left out is the value, and its type the type of the value. Any
 /// other base is given back as it is. A name that is neither a parameter
 /// left out nor a field of the value is LUS2011, with both lists.
-fn through_some(
-    ctx: &mut Ctx,
+fn through_some<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    (term, ty, value): (TermId, Value, Value),
+    (term, ty, value): (TermId, Value<'r>, Value<'r>),
     field: Ident,
-) -> Elab<(TermId, Value, Value)> {
+) -> Elab<'r, (TermId, Value<'r>, Value<'r>)> {
     let Some(inner) = crate::some::inner(ctx, &ty, &value)? else {
         return Ok((term, ty, value));
     };
@@ -181,7 +190,7 @@ fn through_some(
         return Ok((term, ty, value));
     }
     let forced = ctx.force(&inner.ty)?;
-    let stand_in = project(ctx.cx(), value.clone(), inner.number, inner.name)?;
+    let stand_in = project(ctx.cx(), value, inner.number, inner.name)?;
     let has_it = fields_of(ctx, &forced, &stand_in)?
         .is_some_and(|fields| fields.iter().any(|one| one.name == wanted));
     if !has_it {
@@ -192,7 +201,7 @@ fn through_some(
     let step = Field {
         number: inner.number,
         name: inner.name,
-        ty: inner.ty.clone(),
+        ty: inner.ty,
         written: Written::None,
     };
     let term = projection(ctx, origin, term, &ty, &step)?;
@@ -202,11 +211,11 @@ fn through_some(
 /// The scrutinee a constructor pattern takes apart: on a some-type it is
 /// the value, which the pattern goes through to (`lang.md` 2.3). A tuple
 /// pattern, a name and `_` take the scrutinee as it is.
-pub(crate) fn value_of_some(
-    ctx: &mut Ctx,
-    subject: crate::matching::Subject,
+pub(crate) fn value_of_some<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    subject: crate::matching::Subject<'r>,
     cases: &[crate::matching::Case],
-) -> Elab<crate::matching::Subject> {
+) -> Elab<'r, crate::matching::Subject<'r>> {
     let by_constructor = cases.iter().any(|case| {
         let (pat, _) = crate::matching::without_as(ctx, case.pat);
         matches!(ctx.pat(pat), lus_syntax::ast::Pat::Ctor { .. })
@@ -221,7 +230,7 @@ pub(crate) fn value_of_some(
     let step = Field {
         number: inner.number,
         name: inner.name,
-        ty: inner.ty.clone(),
+        ty: inner.ty,
         written: Written::None,
     };
     let term = projection(ctx, subject.origin, subject.term, &subject.ty, &step)?;
@@ -235,14 +244,14 @@ pub(crate) fn value_of_some(
 /// The base of a path, read as a path. A record whose fields moved stays the
 /// variable it is here: putting it together again to read one field out of it
 /// would be a use of every field (`lang.md` 2.10).
-fn path_base(ctx: &mut Ctx, base: ExprId) -> Elab<(TermId, Value)> {
+fn path_base<'r>(ctx: &mut Ctx<'_, 'r>, base: ExprId) -> Elab<'r, (TermId, Value<'r>)> {
     let origin = ctx.origin_of_expr(base);
     if let Expr::Name(name) = ctx.expr(base)
         && let Some(at) = ctx.lookup_local(name.sym)
         && let Some(local) = ctx.local(at)
         && local.kind.binds()
     {
-        let ty = local.ty.clone();
+        let ty = local.ty;
         // A local with an address is the content of its cell where it is
         // only mentioned (`lang.md` 2.10).
         if let Some(found) = crate::memory::name_read(ctx, origin, local.level)? {
@@ -271,17 +280,17 @@ fn path_base(ctx: &mut Ctx, base: ExprId) -> Elab<(TermId, Value)> {
 /// root such as `std.vec`, or a field of a module that is itself a module
 /// (`lang.md` 2.9). A path on one is a name and no field, which `expr.rs`
 /// settles.
-fn names_a_module(ctx: &mut Ctx, base: ExprId) -> Elab<bool> {
+fn names_a_module<'r>(ctx: &mut Ctx<'_, 'r>, base: ExprId) -> Elab<'r, bool> {
     Ok(names::module_of(ctx, base)?.is_some())
 }
 
 /// The field of that name, or LUS2011 with the fields the type does have.
-pub(crate) fn field_by_name(
-    ctx: &mut Ctx,
-    base_ty: &Value,
-    base: &Value,
+pub(crate) fn field_by_name<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    base_ty: &Value<'r>,
+    base: &Value<'r>,
     field: Ident,
-) -> Elab<Field> {
+) -> Elab<'r, Field<'r>> {
     let forced = ctx.force(base_ty)?;
     let wanted = ctx.name(field.sym);
     let found = fields_of(ctx, &forced, base)?;
@@ -296,7 +305,11 @@ pub(crate) fn field_by_name(
 
 /// Every field a value of this type has, with the type each one stands at on
 /// the projections of that value. `None` when the type takes no path at all.
-pub(crate) fn fields_of(ctx: &mut Ctx, forced: &Value, base: &Value) -> Elab<Option<Vec<Field>>> {
+pub(crate) fn fields_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    forced: &Value<'r>,
+    base: &Value<'r>,
+) -> Elab<'r, Option<Vec<Field<'r>>>> {
     match forced {
         Value::TupleTy(closure, _) => tuple_fields(ctx, closure, base).map(Some),
         Value::TypeCon(type_con, args) => record_fields(ctx, *type_con, args, base),
@@ -306,7 +319,11 @@ pub(crate) fn fields_of(ctx: &mut Ctx, forced: &Value, base: &Value) -> Elab<Opt
 
 /// The fields of a tuple type. The type of each one stands under the
 /// projections of the fields before it (`lang.md` 2.10).
-fn tuple_fields(ctx: &mut Ctx, closure: &Closure, base: &Value) -> Elab<Vec<Field>> {
+fn tuple_fields<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    closure: &Closure<'r>,
+    base: &Value<'r>,
+) -> Elab<'r, Vec<Field<'r>>> {
     let binders = ctx
         .cx()
         .store()
@@ -321,12 +338,12 @@ fn tuple_fields(ctx: &mut Ctx, closure: &Closure, base: &Value) -> Elab<Vec<Fiel
 /// The fields of a value whose type has exactly one constructor, visible here,
 /// whose result is the type applied to its own parameters (`lang.md` 2.10).
 /// `None` when the type is not one of those.
-fn record_fields(
-    ctx: &mut Ctx,
+fn record_fields<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     type_con: TypeConId,
-    args: &Args,
-    base: &Value,
-) -> Elab<Option<Vec<Field>>> {
+    args: &Args<'r>,
+    base: &Value<'r>,
+) -> Elab<'r, Option<Vec<Field<'r>>>> {
     let Some(closure) = record_closure(ctx, type_con, args)? else {
         return Ok(None);
     };
@@ -343,11 +360,11 @@ fn record_fields(
 
 /// The fields of the one constructor of a record type, as a closure over the
 /// parameters the expected type carries. `None` when the type takes no path.
-pub(crate) fn record_closure(
-    ctx: &mut Ctx,
+pub(crate) fn record_closure<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     type_con: TypeConId,
-    args: &Args,
-) -> Elab<Option<Closure>> {
+    args: &Args<'r>,
+) -> Elab<'r, Option<Closure<'r>>> {
     let Some(only) = the_one_constructor(ctx, type_con) else {
         return Ok(None);
     };
@@ -369,7 +386,7 @@ pub(crate) fn record_closure(
     }
     // The fields of a constructor stand under the parameters of its type, and
     // the expected type carries those.
-    let env = Env::empty().extend(args.iter().take(params).cloned());
+    let env = Env::empty().extend(ctx.cx().region(), args.iter().take(params).cloned());
     let body = ctx.add(Term::Ctor(only), Origin::CHECKER);
     Ok(Some(Closure {
         env,
@@ -380,13 +397,13 @@ pub(crate) fn record_closure(
 
 /// A telescope that stands on the projections of a value, read as the fields
 /// of that value.
-fn fields_from(open: &[OpenBinder]) -> Vec<Field> {
+fn fields_from<'r>(open: &[OpenBinder<'r>]) -> Vec<Field<'r>> {
     open.iter()
         .enumerate()
         .map(|(at, binder)| Field {
             number: count(at),
             name: binder.name,
-            ty: binder.ty.clone(),
+            ty: binder.ty,
             written: binder.written,
         })
         .collect()
@@ -394,21 +411,21 @@ fn fields_from(open: &[OpenBinder]) -> Vec<Field> {
 
 /// One projection of the base for each field, which is what the type of a
 /// later field stands on.
-fn projections(
-    ctx: &Ctx,
-    base: &Value,
+fn projections<'r>(
+    ctx: &Ctx<'_, 'r>,
+    base: &Value<'r>,
     names: impl ExactSizeIterator<Item = Name>,
-) -> Elab<Vec<Value>> {
+) -> Elab<'r, Vec<Value<'r>>> {
     let mut values = Vec::with_capacity(names.len());
     for (at, name) in names.enumerate() {
-        values.push(project(ctx.cx(), base.clone(), count(at), name)?);
+        values.push(project(ctx.cx(), *base, count(at), name)?);
     }
     Ok(values)
 }
 
 /// The constructor of a type that has exactly one and that is visible in the
 /// module being elaborated (`lang.md` 2.9 and 2.10).
-pub(crate) fn the_one_constructor(ctx: &Ctx, type_con: TypeConId) -> Option<CtorId> {
+pub(crate) fn the_one_constructor<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId) -> Option<CtorId> {
     let decl = ctx.cx().signature().type_con(type_con)?;
     let [only] = decl.ctors[..] else {
         return None;
@@ -419,13 +436,13 @@ pub(crate) fn the_one_constructor(ctx: &Ctx, type_con: TypeConId) -> Option<Ctor
 /// The term of a path. The base of a `Proj` is always a path, so a base that
 /// is anything else is bound by a `Let` with no surface name first, as a
 /// a scrutinee is.
-fn projection(
-    ctx: &mut Ctx,
+fn projection<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
     base: TermId,
-    base_ty: &Value,
-    field: &Field,
-) -> Elab<TermId> {
+    base_ty: &Value<'r>,
+    field: &Field<'r>,
+) -> Elab<'r, TermId> {
     if is_path(ctx, base, 0) {
         return Ok(ctx.add(Term::Proj(base, field.number, field.name), origin));
     }
@@ -447,7 +464,7 @@ fn projection(
 /// Whether a term is a variable, a top-level name, or a path on one. It is
 /// what resource checking counts a use at, so nothing that computes may stand
 /// under a `Proj`.
-fn is_path(ctx: &Ctx, term: TermId, depth: u32) -> bool {
+fn is_path<'r>(ctx: &Ctx<'_, 'r>, term: TermId, depth: u32) -> bool {
     if depth >= MAX_PATH {
         return false;
     }
@@ -461,7 +478,7 @@ fn is_path(ctx: &Ctx, term: TermId, depth: u32) -> bool {
 /// The names of the fields a value of this type has, when a path is allowed on
 /// it at all. A type with two constructors, or one whose constructor refines
 /// an index, has none to offer.
-fn field_names(ctx: &mut Ctx, forced: &Value) -> Vec<String> {
+fn field_names<'r>(ctx: &mut Ctx<'_, 'r>, forced: &Value<'r>) -> Vec<String> {
     let telescope = match forced {
         Value::TupleTy(closure, _) => Some(closure.telescope),
         Value::TypeCon(type_con, _) => the_one_constructor(ctx, *type_con)
@@ -486,24 +503,24 @@ fn field_names(ctx: &mut Ctx, forced: &Value) -> Vec<String> {
 
 /// LUS2011: the type, and its fields when it has any, the closest first
 /// (`lang.md` section 8).
-pub(crate) fn no_such_field(
-    ctx: &mut Ctx,
+pub(crate) fn no_such_field<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     field: Ident,
-    ty: &Value,
+    ty: &Value<'r>,
     fields: &[String],
-) -> ElabError {
+) -> ElabError<'r> {
     let text = ctx.text(field.sym).to_string();
     no_such_field_named(ctx, &text, field.span, ty, fields)
 }
 
 /// The same for a field given by its text and the place it is written at.
-fn no_such_field_named(
-    ctx: &mut Ctx,
+fn no_such_field_named<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     text: &str,
     span: Span,
-    ty: &Value,
+    ty: &Value<'r>,
     fields: &[String],
-) -> ElabError {
+) -> ElabError<'r> {
     let text = text.to_string();
     let loc = ctx.loc_of_span(span);
     let names = ctx.names();
@@ -545,7 +562,7 @@ fn count(at: usize) -> u32 {
 }
 
 /// The text of the path an expression is, for a message.
-pub(crate) fn text_of(ctx: &Ctx, expr: ExprId) -> String {
+pub(crate) fn text_of<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> String {
     let mut parts = Vec::new();
     let mut at = expr;
     for _ in 0..MAX_PATH {

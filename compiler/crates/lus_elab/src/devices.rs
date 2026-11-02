@@ -23,7 +23,7 @@ use crate::error::{Elab, ElabError};
 /// and the part 1 (`lang.md` 4.2). A cell of static memory is no register:
 /// its access is what `main` holds of it. Nothing is defined before
 /// `device.lus` defines `Device`.
-pub fn declare(ctx: &mut Ctx, value: GlobalId) -> Elab<()> {
+pub fn declare<'r>(ctx: &mut Ctx<'_, 'r>, value: GlobalId) -> Elab<'r, ()> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(device), Some(ctor), Some(reference)) = (
         builtins.type_con(Known::DeviceDevice),
@@ -59,7 +59,7 @@ pub fn declare(ctx: &mut Ctx, value: GlobalId) -> Elab<()> {
     let part = crate::statics::whole_part(ctx, Former::Type(device))?;
     let at = ctx.add(Term::Global(value), Origin::CHECKER);
     let at = ctx.eval_in(&Env::empty(), at)?;
-    let args = vec![held.clone(), at, part];
+    let args = vec![*held, at, part];
     let token = crate::memory::applied(ctx, Former::Type(device), args.clone())?;
     let token = ctx.quote(&token)?;
     let depth = ctx.depth();
@@ -91,7 +91,7 @@ pub fn declare(ctx: &mut Ctx, value: GlobalId) -> Elab<()> {
 
 /// Defines the `Device` of every declared value that has none: the ones
 /// declared before `device.lus` was read.
-pub fn declare_all(ctx: &mut Ctx) -> Elab<()> {
+pub fn declare_all<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
     let count = ctx.cx().signature().global_count();
     for index in 0..count {
         declare(ctx, GlobalId::new(index))?;
@@ -102,11 +102,11 @@ pub fn declare_all(ctx: &mut Ctx) -> Elab<()> {
 /// The body of `main` with the `Device` of every declared value in scope
 /// from its first statement, with no name (`lang.md` 4.2): one binding for
 /// each around the body, which the search finds by its type.
-pub fn under_devices(
-    ctx: &mut Ctx,
+pub fn under_devices<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     let devices: Vec<GlobalId> = ctx
         .cx()
         .signature()

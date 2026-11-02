@@ -21,6 +21,7 @@ use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, TermId, TypeConId};
 use lus_core::integer::Width;
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
+use lus_core::region::Region;
 use lus_core::testing::Prelude;
 use lus_core::value::{Env, Value};
 
@@ -342,9 +343,9 @@ impl Fixture {
     }
 
     /// The context the terms are evaluated in.
-    fn take_cx(&mut self) -> (Cx, LevelGraph) {
+    fn take_cx<'r>(&mut self, region: &'r Region) -> (Cx<'r>, LevelGraph) {
         let levels = self.p.b.level_graph();
-        (self.p.b.take_cx(), levels)
+        (self.p.b.take_cx(region), levels)
     }
 }
 
@@ -359,8 +360,10 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 }
 
 /// The value of a term that stands under `depth` variables.
-fn value(cx: &Cx, term: TermId, depth: u32) -> Value {
-    let env = (0..depth).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))));
+fn value<'r>(cx: &Cx<'r>, term: TermId, depth: u32) -> Value<'r> {
+    let env = (0..depth).fold(Env::empty(), |env, level| {
+        env.push(cx.region(), Value::var(Lvl(level)))
+    });
     ok(eval(cx, &env, term))
 }
 
@@ -385,10 +388,16 @@ fn at_most(unknown: u32, top: u64) -> Linear {
 
 /// The problem of a goal and the types of its hypotheses, every value read
 /// under `depth` variables. The problem is checked before it is handed back.
-fn run(f: &mut Fixture, depth: u32, goal: TermId, hypotheses: &[TermId]) -> Translated {
-    let (mut cx, mut levels) = f.take_cx();
+fn run<'r>(
+    region: &'r Region,
+    f: &mut Fixture,
+    depth: u32,
+    goal: TermId,
+    hypotheses: &[TermId],
+) -> Translated<'r> {
+    let (mut cx, mut levels) = f.take_cx(region);
     let goal = value(&cx, goal, depth);
-    let hypotheses: Vec<(TermId, Value)> = hypotheses
+    let hypotheses: Vec<(TermId, Value<'r>)> = hypotheses
         .iter()
         .map(|ty| (*ty, value(&cx, *ty, depth)))
         .collect();
@@ -414,7 +423,7 @@ fn run(f: &mut Fixture, depth: u32, goal: TermId, hypotheses: &[TermId]) -> Tran
 }
 
 /// The first fact of a problem.
-fn only_fact(out: &Translated) -> &Linear {
+fn only_fact<'a>(out: &'a Translated<'_>) -> &'a Linear {
     match out.problem.facts.first() {
         Some(fact) => fact,
         None => panic!("the problem has no fact"),
@@ -425,12 +434,13 @@ fn only_fact(out: &Translated) -> &Linear {
 
 #[test]
 fn a_nat_is_below_pow2_of_the_width_of_its_type() {
+    let region = Region::new();
     for (width, top) in [(0, 255), (1, 65_535), (2, 4_294_967_295), (3, u64::MAX)] {
         let mut f = Fixture::new();
         let x = f.var(0);
         let a = f.nat_of(width, x);
         let goal = f.reads_nat(a);
-        let out = run(&mut f, 1, goal, &[]);
+        let out = run(&region, &mut f, 1, goal, &[]);
         assert_eq!(out.kinds, vec![Kind::Atom]);
         // `nat(x) <= 0` negated, then the bound of the type.
         assert_eq!(
@@ -444,26 +454,28 @@ fn a_nat_is_below_pow2_of_the_width_of_its_type() {
 
 #[test]
 fn a_nat_at_a_width_that_is_not_closed_has_no_bound() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // The width is a variable, so the type of `x` is not known.
     let width = f.var(1);
     let x = f.var(0);
     let a = f.p.call(f.nat_of, &[width, x]);
     let goal = f.reads_nat(a);
-    let out = run(&mut f, 2, goal, &[]);
+    let out = run(&region, &mut f, 2, goal, &[]);
     assert_eq!(out.kinds, vec![Kind::Atom]);
     assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1)])]);
 }
 
 #[test]
 fn two_nats_of_two_widths_carry_each_its_own_bound() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(1);
     let y = f.var(0);
     let a = f.nat_of(0, x);
     let b = f.nat_of(2, y);
     let goal = f.le(a, b);
-    let out = run(&mut f, 2, goal, &[]);
+    let out = run(&region, &mut f, 2, goal, &[]);
     assert_eq!(
         out.problem.facts,
         vec![
@@ -478,6 +490,7 @@ fn two_nats_of_two_widths_carry_each_its_own_bound() {
 
 #[test]
 fn a_product_by_a_literal_is_a_multiple_on_either_side() {
+    let region = Region::new();
     for literal_first in [true, false] {
         let mut f = Fixture::new();
         let x = f.var(0);
@@ -487,7 +500,7 @@ fn a_product_by_a_literal_is_a_multiple_on_either_side() {
             false => f.call(f.mul, &[x, three]),
         };
         let goal = f.reads_nat(product);
-        let out = run(&mut f, 1, goal, &[]);
+        let out = run(&region, &mut f, 1, goal, &[]);
         assert_eq!(out.kinds, vec![Kind::Atom]);
         assert_eq!(only_fact(&out), &lin(-1, &[(0, 3)]));
     }
@@ -495,12 +508,13 @@ fn a_product_by_a_literal_is_a_multiple_on_either_side() {
 
 #[test]
 fn a_product_of_two_terms_that_are_not_literals_is_one_atom() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(1);
     let y = f.var(0);
     let product = f.call(f.mul, &[x, y]);
     let goal = f.reads_nat(product);
-    let out = run(&mut f, 2, goal, &[]);
+    let out = run(&region, &mut f, 2, goal, &[]);
     // The product is the atom, and its two sides are not read.
     assert_eq!(out.kinds, vec![Kind::Atom]);
     assert_eq!(only_fact(&out), &lin(-1, &[(0, 1)]));
@@ -508,12 +522,13 @@ fn a_product_of_two_terms_that_are_not_literals_is_one_atom() {
 
 #[test]
 fn a_quotient_by_a_literal_is_an_unknown_with_two_plain_facts() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let four = f.nat(4);
     let quotient = f.call(f.div, &[x, four]);
     let goal = f.reads_nat(quotient);
-    let out = run(&mut f, 1, goal, &[]);
+    let out = run(&region, &mut f, 1, goal, &[]);
     // `x` is read first, then the quotient `q` is named.
     assert_eq!(out.kinds, vec![Kind::Atom, Kind::Quotient]);
     assert_eq!(
@@ -532,6 +547,7 @@ fn a_quotient_by_a_literal_is_an_unknown_with_two_plain_facts() {
 
 #[test]
 fn a_remainder_is_what_the_quotient_leaves_and_shares_its_unknown() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let four = f.nat(4);
@@ -540,7 +556,7 @@ fn a_remainder_is_what_the_quotient_leaves_and_shares_its_unknown() {
     let four = f.nat(4);
     let quotient = f.call(f.div, &[x, four]);
     let goal = f.le(remainder, quotient);
-    let out = run(&mut f, 1, goal, &[]);
+    let out = run(&region, &mut f, 1, goal, &[]);
     assert_eq!(out.kinds, vec![Kind::Atom, Kind::Quotient]);
     assert_eq!(
         out.problem.facts,
@@ -555,6 +571,7 @@ fn a_remainder_is_what_the_quotient_leaves_and_shares_its_unknown() {
 
 #[test]
 fn a_division_by_zero_is_total() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let zero = f.nat(0);
@@ -564,19 +581,20 @@ fn a_division_by_zero_is_total() {
     let remainder = f.call(f.rem, &[x, zero]);
     // `div(x, 0)` is `0` and `rem(x, 0)` is `x`.
     let goal = f.le(remainder, quotient);
-    let out = run(&mut f, 1, goal, &[]);
+    let out = run(&region, &mut f, 1, goal, &[]);
     assert_eq!(out.kinds, vec![Kind::Atom]);
     assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1)])]);
 }
 
 #[test]
 fn a_division_by_a_term_that_is_no_literal_is_an_atom() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(1);
     let y = f.var(0);
     let quotient = f.call(f.div, &[x, y]);
     let goal = f.reads_nat(quotient);
-    let out = run(&mut f, 2, goal, &[]);
+    let out = run(&region, &mut f, 2, goal, &[]);
     assert_eq!(out.kinds, vec![Kind::Atom]);
     assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1)])]);
 }
@@ -585,10 +603,11 @@ fn a_division_by_a_term_that_is_no_literal_is_an_atom() {
 
 #[test]
 fn an_atom_of_type_int_is_the_difference_of_two_unknowns() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let goal = f.reads_int(x);
-    let out = run(&mut f, 1, goal, &[]);
+    let out = run(&region, &mut f, 1, goal, &[]);
     // Neither unknown is below zero, and the difference is any integer.
     assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
     assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1), (1, -1)])]);
@@ -596,6 +615,7 @@ fn an_atom_of_type_int_is_the_difference_of_two_unknowns() {
 
 #[test]
 fn int_le_is_one_fact_and_its_not_is_the_other_way_round() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(1);
     let y = f.var(0);
@@ -604,7 +624,7 @@ fn int_le_is_one_fact_and_its_not_is_the_other_way_round() {
     let zero = f.int(0);
     let other = f.int(0);
     let goal = f.int_le(zero, other);
-    let out = run(&mut f, 2, goal, &[le, not_le]);
+    let out = run(&region, &mut f, 2, goal, &[le, not_le]);
     assert_eq!(
         out.kinds,
         vec![Kind::Int, Kind::Below, Kind::Int, Kind::Below]
@@ -625,6 +645,7 @@ fn int_le_is_one_fact_and_its_not_is_the_other_way_round() {
 
 #[test]
 fn int_lt_is_strict_by_one_and_its_not_is_int_le_turned() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(1);
     let y = f.var(0);
@@ -633,7 +654,7 @@ fn int_lt_is_strict_by_one_and_its_not_is_int_le_turned() {
     let zero = f.int(0);
     let other = f.int(0);
     let goal = f.int_le(zero, other);
-    let out = run(&mut f, 2, goal, &[lt, not_lt]);
+    let out = run(&region, &mut f, 2, goal, &[lt, not_lt]);
     assert_eq!(
         out.problem.facts,
         vec![
@@ -648,6 +669,7 @@ fn int_lt_is_strict_by_one_and_its_not_is_int_le_turned() {
 
 #[test]
 fn an_equation_between_integers_is_two_facts_and_its_not_is_a_difference() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(1);
     let y = f.var(0);
@@ -656,7 +678,7 @@ fn an_equation_between_integers_is_two_facts_and_its_not_is_a_difference() {
     let zero = f.int(0);
     let other = f.int(0);
     let goal = f.int_le(zero, other);
-    let out = run(&mut f, 2, goal, &[same, differ]);
+    let out = run(&region, &mut f, 2, goal, &[same, differ]);
     let difference = lin(0, &[(0, 1), (1, -1), (2, -1), (3, 1)]);
     assert_eq!(
         out.problem.facts,
@@ -668,11 +690,12 @@ fn an_equation_between_integers_is_two_facts_and_its_not_is_a_difference() {
 
 #[test]
 fn an_order_of_int_is_read_through_the_definition_that_gives_it() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let a = f.var(1);
     let b = f.var(0);
     let goal = f.call(f.less, &[a, b]);
-    let (cx, _) = f.take_cx();
+    let (cx, _) = f.take_cx(&region);
     let goal = value(&cx, goal, 2);
     // `Less(a, b)` is `IntLt(int(a), int(b))` after one step.
     let Some((strict, _, _)) = ok(int_order(&cx, &goal)) else {
@@ -683,6 +706,7 @@ fn an_order_of_int_is_read_through_the_definition_that_gives_it() {
 
 #[test]
 fn a_type_that_is_no_order_of_int_is_not_read_as_one() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let a = f.var(1);
     let b = f.var(0);
@@ -690,7 +714,7 @@ fn a_type_that_is_no_order_of_int_is_not_read_as_one() {
     let a = f.var(1);
     let b = f.var(0);
     let same = f.eq_int(a, b);
-    let (cx, _) = f.take_cx();
+    let (cx, _) = f.take_cx(&region);
     for ty in [le, same] {
         let ty = value(&cx, ty, 2);
         assert!(ok(int_order(&cx, &ty)).is_none());
@@ -701,11 +725,12 @@ fn a_type_that_is_no_order_of_int_is_not_read_as_one() {
 
 #[test]
 fn a_literal_of_either_sign_is_its_number() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let low = f.int(-3);
     let high = f.int(5);
     let goal = f.int_le(low, high);
-    let out = run(&mut f, 0, goal, &[]);
+    let out = run(&region, &mut f, 0, goal, &[]);
     // `-3 <= 5` negated is `-3 - 5 - 1 >= 0`.
     assert_eq!(out.problem.facts, vec![lin(-9, &[])]);
     assert!(out.unknowns.is_empty());
@@ -713,12 +738,13 @@ fn a_literal_of_either_sign_is_its_number() {
 
 #[test]
 fn non_neg_of_a_term_of_nat_is_that_term() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let a = f.nat_of(0, x);
     let term = f.non_neg(a);
     let goal = f.reads_int(term);
-    let out = run(&mut f, 1, goal, &[]);
+    let out = run(&region, &mut f, 1, goal, &[]);
     // The unknown is the one of `nat(x)`, at least zero and bounded.
     assert_eq!(out.kinds, vec![Kind::Atom]);
     assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1)]), at_most(0, 255)]);
@@ -726,6 +752,7 @@ fn non_neg_of_a_term_of_nat_is_that_term() {
 
 #[test]
 fn the_sum_the_difference_and_the_negation_are_interpreted() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(1);
     let y = f.var(0);
@@ -737,7 +764,7 @@ fn the_sum_the_difference_and_the_negation_are_interpreted() {
     // `(x + y) - x - (-y)` is `2y`, and the difference is not truncated.
     let term = f.call(f.int_sub, &[difference, negation]);
     let goal = f.reads_int(term);
-    let out = run(&mut f, 2, goal, &[]);
+    let out = run(&region, &mut f, 2, goal, &[]);
     assert_eq!(
         out.kinds,
         vec![Kind::Int, Kind::Below, Kind::Int, Kind::Below]
@@ -748,6 +775,7 @@ fn the_sum_the_difference_and_the_negation_are_interpreted() {
 
 #[test]
 fn the_difference_of_two_nats_is_not_truncated() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(1);
     let y = f.var(0);
@@ -755,7 +783,7 @@ fn the_difference_of_two_nats_is_not_truncated() {
     let b = f.nat_of(3, y);
     let term = f.call(f.int_diff, &[a, b]);
     let goal = f.reads_int(term);
-    let out = run(&mut f, 2, goal, &[]);
+    let out = run(&region, &mut f, 2, goal, &[]);
     assert_eq!(out.kinds, vec![Kind::Atom, Kind::Atom]);
     assert_eq!(only_fact(&out), &lin(-1, &[(0, 1), (1, -1)]));
     assert!(out.problem.guarded.is_empty());
@@ -763,6 +791,7 @@ fn the_difference_of_two_nats_is_not_truncated() {
 
 #[test]
 fn a_product_of_an_int_by_a_literal_of_either_sign_is_a_multiple() {
+    let region = Region::new();
     for (by, literal_first) in [(3, true), (3, false), (-2, true), (-2, false)] {
         let mut f = Fixture::new();
         let x = f.var(0);
@@ -772,7 +801,7 @@ fn a_product_of_an_int_by_a_literal_of_either_sign_is_a_multiple() {
             false => f.call(f.int_mul, &[x, literal]),
         };
         let goal = f.reads_int(product);
-        let out = run(&mut f, 1, goal, &[]);
+        let out = run(&region, &mut f, 1, goal, &[]);
         assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
         assert_eq!(only_fact(&out), &lin(-1, &[(0, by), (1, -by)]));
     }
@@ -780,23 +809,25 @@ fn a_product_of_an_int_by_a_literal_of_either_sign_is_a_multiple() {
 
 #[test]
 fn a_product_of_two_ints_that_are_not_literals_is_one_atom() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(1);
     let y = f.var(0);
     let product = f.call(f.int_mul, &[x, y]);
     let goal = f.reads_int(product);
-    let out = run(&mut f, 2, goal, &[]);
+    let out = run(&region, &mut f, 2, goal, &[]);
     assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
     assert_eq!(only_fact(&out), &lin(-1, &[(0, 1), (1, -1)]));
 }
 
 #[test]
 fn the_same_atom_of_type_int_written_twice_is_one_pair_of_unknowns() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let other = f.var(0);
     let goal = f.int_lt(x, other);
-    let out = run(&mut f, 1, goal, &[]);
+    let out = run(&region, &mut f, 1, goal, &[]);
     assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
     // `x < x` negated is `x - x >= 0`.
     assert_eq!(out.problem.facts, vec![lin(0, &[])]);
@@ -806,6 +837,7 @@ fn the_same_atom_of_type_int_written_twice_is_one_pair_of_unknowns() {
 
 #[test]
 fn an_int_of_a_signed_type_is_one_unknown_above_the_lowest_value() {
+    let region = Region::new();
     for (width, kind, lowest, top) in [
         (0, Width::W8, 128i64, 255u64),
         (1, Width::W16, 32_768, 65_535),
@@ -815,7 +847,7 @@ fn an_int_of_a_signed_type_is_one_unknown_above_the_lowest_value() {
         let x = f.var(0);
         let a = f.int_of(width, x);
         let goal = f.reads_int(a);
-        let out = run(&mut f, 1, goal, &[]);
+        let out = run(&region, &mut f, 1, goal, &[]);
         assert_eq!(out.kinds, vec![Kind::IntOf(kind)]);
         assert_eq!(
             out.problem.facts,
@@ -831,11 +863,12 @@ fn an_int_of_a_signed_type_is_one_unknown_above_the_lowest_value() {
 
 #[test]
 fn an_int_of_a_type_of_64_bits_goes_from_minus_2_to_the_63() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let a = f.int_of(3, x);
     let goal = f.reads_int(a);
-    let out = run(&mut f, 1, goal, &[]);
+    let out = run(&region, &mut f, 1, goal, &[]);
     let lowest = BigInt::from(1u8) << 63u32;
     assert_eq!(
         out.problem.facts,
@@ -848,6 +881,7 @@ fn an_int_of_a_type_of_64_bits_goes_from_minus_2_to_the_63() {
 
 #[test]
 fn an_int_of_an_unsigned_type_is_the_unknown_of_its_nat() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let as_int = f.int_of_unsigned(1, x);
@@ -855,7 +889,7 @@ fn an_int_of_an_unsigned_type_is_the_unknown_of_its_nat() {
     let as_nat = f.nat_of(1, x);
     let as_nat = f.non_neg(as_nat);
     let goal = f.eq_int(as_int, as_nat);
-    let out = run(&mut f, 1, goal, &[]);
+    let out = run(&region, &mut f, 1, goal, &[]);
     assert_eq!(out.kinds, vec![Kind::Atom]);
     // The two sides are one term, so the difference is zero.
     assert_eq!(out.problem.differ, vec![lin(0, &[])]);
@@ -864,19 +898,21 @@ fn an_int_of_an_unsigned_type_is_the_unknown_of_its_nat() {
 
 #[test]
 fn an_int_at_keys_that_are_not_closed_is_an_atom_with_no_bound() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let sign = f.var(2);
     let width = f.var(1);
     let x = f.var(0);
     let a = f.call(f.int_of, &[sign, width, x]);
     let goal = f.reads_int(a);
-    let out = run(&mut f, 3, goal, &[]);
+    let out = run(&region, &mut f, 3, goal, &[]);
     assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
     assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1), (1, -1)])]);
 }
 
 #[test]
 fn an_int_of_an_unsigned_type_at_a_width_that_is_not_closed_is_the_unknown_of_its_nat() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let sign = f.p.b.ctor(f.unsigned);
     let (width, x) = (f.var(1), f.var(0));
@@ -885,7 +921,7 @@ fn an_int_of_an_unsigned_type_at_a_width_that_is_not_closed_is_the_unknown_of_it
     let as_nat = f.call(f.nat_of, &[width, x]);
     let as_nat = f.non_neg(as_nat);
     let goal = f.eq_int(as_int, as_nat);
-    let out = run(&mut f, 2, goal, &[]);
+    let out = run(&region, &mut f, 2, goal, &[]);
     // One unknown, the one of `nat(x)`, and no pair of an atom of type `Int`.
     assert_eq!(out.kinds, vec![Kind::Atom]);
     assert_eq!(out.problem.differ, vec![lin(0, &[])]);
@@ -895,25 +931,27 @@ fn an_int_of_an_unsigned_type_at_a_width_that_is_not_closed_is_the_unknown_of_it
 
 #[test]
 fn an_int_of_a_signed_type_at_a_width_that_is_not_closed_is_an_atom() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let sign = f.p.b.ctor(f.signed);
     let (width, x) = (f.var(1), f.var(0));
     let a = f.call(f.int_of, &[sign, width, x]);
     let goal = f.reads_int(a);
-    let out = run(&mut f, 2, goal, &[]);
+    let out = run(&region, &mut f, 2, goal, &[]);
     assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
     assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1), (1, -1)])]);
 }
 
 #[test]
 fn neg_of_a_term_of_nat_is_minus_that_term_less_one() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let pred = f.nat_of(1, x);
     let head = f.p.b.ctor(f.neg);
     let below = f.p.b.app(head, &[pred]);
     let goal = f.reads_int(below);
-    let out = run(&mut f, 1, goal, &[]);
+    let out = run(&region, &mut f, 1, goal, &[]);
     // `.Neg(p)` is `-(p + 1)` over the term of `p`, and makes no unknown of
     // its own. The negated goal is `-(p + 1) - 1 >= 0`.
     assert_eq!(out.kinds, vec![Kind::Atom]);
@@ -925,6 +963,7 @@ fn neg_of_a_term_of_nat_is_minus_that_term_less_one() {
 
 #[test]
 fn a_sum_of_two_ints_of_a_signed_type_is_read_with_both_bounds() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(1);
     let y = f.var(0);
@@ -934,7 +973,7 @@ fn a_sum_of_two_ints_of_a_signed_type_is_read_with_both_bounds() {
     // The sum is below one past the highest value of the type.
     let high = f.int(128);
     let goal = f.int_lt(sum, high);
-    let out = run(&mut f, 2, goal, &[]);
+    let out = run(&region, &mut f, 2, goal, &[]);
     assert_eq!(
         out.kinds,
         vec![Kind::IntOf(Width::W8), Kind::IntOf(Width::W8)]
@@ -961,12 +1000,13 @@ fn a_sum_of_two_ints_of_a_signed_type_is_read_with_both_bounds() {
 
 #[test]
 fn a_quotient_rounded_down_is_a_pair_of_unknowns_with_two_plain_facts() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let four = f.nat(4);
     let quotient = f.call(f.int_floor, &[x, four]);
     let goal = f.reads_int(quotient);
-    let out = run(&mut f, 1, goal, &[]);
+    let out = run(&region, &mut f, 1, goal, &[]);
     assert_eq!(
         out.kinds,
         vec![Kind::Int, Kind::Below, Kind::Floor, Kind::Below]
@@ -985,12 +1025,13 @@ fn a_quotient_rounded_down_is_a_pair_of_unknowns_with_two_plain_facts() {
 
 #[test]
 fn what_a_quotient_rounded_down_leaves_is_a_nat_read_through_it() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let four = f.nat(4);
     let left = f.call(f.int_mod, &[x, four]);
     let goal = f.reads_nat(left);
-    let out = run(&mut f, 1, goal, &[]);
+    let out = run(&region, &mut f, 1, goal, &[]);
     assert_eq!(
         out.kinds,
         vec![Kind::Int, Kind::Below, Kind::Floor, Kind::Below]
@@ -1004,12 +1045,13 @@ fn what_a_quotient_rounded_down_leaves_is_a_nat_read_through_it() {
 
 #[test]
 fn a_quotient_rounded_towards_zero_is_two_guarded_facts() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let four = f.int(4);
     let quotient = f.call(f.int_div, &[x, four]);
     let goal = f.reads_int(quotient);
-    let out = run(&mut f, 1, goal, &[]);
+    let out = run(&region, &mut f, 1, goal, &[]);
     assert_eq!(
         out.kinds,
         vec![Kind::Int, Kind::Below, Kind::Towards, Kind::Below]
@@ -1041,6 +1083,7 @@ fn a_quotient_rounded_towards_zero_is_two_guarded_facts() {
 
 #[test]
 fn a_quotient_by_a_literal_below_zero_has_the_other_sign_and_the_same_remainder() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let by = f.int(-4);
@@ -1049,7 +1092,7 @@ fn a_quotient_by_a_literal_below_zero_has_the_other_sign_and_the_same_remainder(
     let by = f.int(-4);
     let remainder = f.call(f.int_rem, &[x, by]);
     let goal = f.int_le(quotient, remainder);
-    let out = run(&mut f, 1, goal, &[]);
+    let out = run(&region, &mut f, 1, goal, &[]);
     // One quotient, by the distance of the literal from zero.
     assert_eq!(
         out.kinds,
@@ -1065,6 +1108,7 @@ fn a_quotient_by_a_literal_below_zero_has_the_other_sign_and_the_same_remainder(
 
 #[test]
 fn a_division_of_an_int_by_zero_is_total() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let zero = f.int(0);
@@ -1074,7 +1118,7 @@ fn a_division_of_an_int_by_zero_is_total() {
     let remainder = f.call(f.int_rem, &[x, zero]);
     // `int_div(x, 0)` is `0` and `int_rem(x, 0)` is `x`.
     let goal = f.int_le(remainder, quotient);
-    let out = run(&mut f, 1, goal, &[]);
+    let out = run(&region, &mut f, 1, goal, &[]);
     assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
     assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1), (1, -1)])]);
     assert!(out.problem.guarded.is_empty());
@@ -1082,12 +1126,13 @@ fn a_division_of_an_int_by_zero_is_total() {
 
 #[test]
 fn a_quotient_of_an_int_by_zero_does_not_read_what_is_divided() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let zero = f.int(0);
     let quotient = f.call(f.int_div, &[x, zero]);
     let goal = f.reads_int(quotient);
-    let out = run(&mut f, 1, goal, &[]);
+    let out = run(&region, &mut f, 1, goal, &[]);
     // `int_div(x, 0)` is `0`, and `x` gives no unknown.
     assert_eq!(out.kinds, Vec::<Kind>::new());
     assert_eq!(out.problem.facts, vec![lin(-1, &[])]);
@@ -1095,12 +1140,13 @@ fn a_quotient_of_an_int_by_zero_does_not_read_what_is_divided() {
 
 #[test]
 fn a_product_of_an_int_by_zero_reads_its_other_argument() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let zero = f.int(0);
     let product = f.call(f.int_mul, &[x, zero]);
     let goal = f.reads_int(product);
-    let out = run(&mut f, 1, goal, &[]);
+    let out = run(&region, &mut f, 1, goal, &[]);
     // `int_mul(x, 0)` is `0` too, and the unknowns of `x` are numbered.
     assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
     assert_eq!(out.problem.facts, vec![lin(-1, &[])]);
@@ -1110,6 +1156,7 @@ fn a_product_of_an_int_by_zero_reads_its_other_argument() {
 
 #[test]
 fn a_model_gives_an_atom_of_type_int_the_integer_its_unknowns_stand_for() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(1);
     let y = f.var(0);
@@ -1121,7 +1168,7 @@ fn a_model_gives_an_atom_of_type_int_the_integer_its_unknowns_stand_for() {
         let zero = f.nat(0);
         f.eq_nat(n, zero)
     };
-    let out = run(&mut f, 2, goal, &[hypothesis]);
+    let out = run(&region, &mut f, 2, goal, &[hypothesis]);
     assert_eq!(
         out.kinds,
         vec![Kind::Atom, Kind::Int, Kind::Below, Kind::IntOf(Width::W8)]

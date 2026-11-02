@@ -25,6 +25,7 @@ use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConI
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{FixKind, PiClass, SOME_VALUE, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Builder, Prelude};
@@ -39,11 +40,11 @@ use lus_kernel::{Kernel, Refusal, Why};
 
 /// The prelude moved into a context, a scope both checkers read, and the
 /// findings so far.
-struct Run {
+struct Run<'r> {
     p: Prelude,
-    cx: Cx,
+    cx: Cx<'r>,
     levels: LevelGraph,
-    locals: Locals,
+    locals: Locals<'r>,
     /// The type and the mark of each binder in scope, the outermost first.
     scope: Vec<(TermId, Mark)>,
 }
@@ -85,28 +86,28 @@ fn vars(depth: u32) -> Env {
 }
 
 /// The same, for the checker.
-fn core_vars(depth: u32) -> CoreEnv {
+fn core_vars<'r>(region: &'r Region, depth: u32) -> CoreEnv<'r> {
     (0..depth).fold(CoreEnv::empty(), |env, level| {
-        env.push(CoreValue::var(Lvl(level)))
+        env.push(region, CoreValue::var(Lvl(level)))
     })
 }
 
-impl Run {
-    fn of(mut p: Prelude) -> Run {
+impl<'r> Run<'r> {
+    fn of(region: &'r Region, mut p: Prelude) -> Run<'r> {
         let levels = p.b.level_graph();
-        let cx = p.b.take_cx();
+        let cx = p.b.take_cx(region);
         Run {
             p,
             cx,
             levels,
-            locals: Locals::new(),
+            locals: Locals::new(region),
             scope: Vec::new(),
         }
     }
 
     /// Brings a binder into scope in both checkers.
     fn bind(&mut self, ty: TermId, mark: Mark) {
-        let env = self.locals.env().clone();
+        let env = *self.locals.env();
         let value = core_eval(&self.cx, &env, ty).unwrap_or_else(|error| panic!("{error}"));
         self.locals.push_bound(value);
         self.scope.push((ty, mark));
@@ -182,7 +183,7 @@ impl Run {
     /// are the same value, if they do. Only the checker's yes binds the
     /// kernel; a no of the checker that the kernel calls yes is a finding too.
     fn same(&mut self, depth: u32, left: TermId, right: TermId) -> Option<String> {
-        let env = core_vars(depth);
+        let env = core_vars(self.cx.region(), depth);
         let values = core_eval(&self.cx, &env, left)
             .and_then(|l| Ok((l, core_eval(&self.cx, &env, right)?)));
         let core = match values {
@@ -343,7 +344,8 @@ fn typing(findings: &mut Findings) {
         let vcons = p.b.ctor(vect.vcons);
         let zero = p.b.ctor(p.zero);
         let succ = p.b.ctor(p.succ);
-        let mut run = Run::of(p);
+        let region = Region::new();
+        let mut run = Run::of(&region, p);
         findings.note("a_global", run.typed(add));
         findings.note("a_type_former_with_nothing", run.typed(nat));
         findings.note("a_type_former_with_an_index", run.typed(former));
@@ -378,7 +380,8 @@ fn typing(findings: &mut Findings) {
         let a_in_result = p.b.var(0);
         let refl = p.b.declare_ctor(eq, "refl", &[], &[a_in_result]);
         let term = p.b.ctor(refl);
-        let mut run = Run::of(p);
+        let region = Region::new();
+        let mut run = Run::of(&region, p);
         findings.note("an_index_that_repeats_a_parameter", run.typed(term));
     }
     // Calls.
@@ -409,7 +412,8 @@ fn typing(findings: &mut Findings) {
         let two = p.b.nat_lit(2);
         let five = p.b.nat_lit(5);
         let full = p.call(p.add, &[two, five]);
-        let mut run = Run::of(p);
+        let region = Region::new();
+        let mut run = Run::of(&region, p);
         findings.note("a_call_whose_result_mentions_an_argument", run.typed(call));
         findings.note("a_call_of_no_function", run.typed(not_a_function));
         findings.note("a_call_with_too_few_arguments", run.typed(short));
@@ -480,7 +484,8 @@ fn typing(findings: &mut Findings) {
         let first = p.b.name("first");
         let of_number = p.b.add(Term::Proj(three, 0, first));
 
-        let mut run = Run::of(p);
+        let region = Region::new();
+        let mut run = Run::of(&region, p);
         findings.note("a_lambda", run.typed(lam));
         findings.note(
             "a_lambda_whose_result_mentions_its_parameters",
@@ -561,7 +566,8 @@ fn typing(findings: &mut Findings) {
         let x = p.b.binder(Mark::Many, "x", nat_ty);
         let pi = p.b.pi(&[x], nat_ty);
         let meta = p.b.meta(0);
-        let mut run = Run::of(p);
+        let region = Region::new();
+        let mut run = Run::of(&region, p);
         findings.note("a_local_function", run.typed(fix));
         findings.note("a_call_of_a_local_function", run.typed(call));
         findings.note("a_lambda_of_no_parameter", run.typed(lam));
@@ -578,7 +584,8 @@ fn typing(findings: &mut Findings) {
         let three = p.b.nat_lit(3);
         let word = p.b.u64_lit(7);
         let text = p.b.str_lit("hello");
-        let mut run = Run::of(p);
+        let region = Region::new();
+        let mut run = Run::of(&region, p);
         findings.note("a_nat_literal", run.typed(three));
         findings.note("a_u64_literal", run.typed(word));
         findings.note("a_str_literal", run.typed(text));
@@ -588,7 +595,8 @@ fn typing(findings: &mut Findings) {
         let three = p.b.nat_lit(3);
         let word = p.b.u64_lit(7);
         let text = p.b.str_lit("hello");
-        let mut run = Run::of(p);
+        let region = Region::new();
+        let mut run = Run::of(&region, p);
         findings.note("a_nat_literal_with_no_nat", run.typed(three));
         findings.note("a_u64_literal_with_no_u64", run.typed(word));
         findings.note("a_str_literal_with_no_str", run.typed(text));
@@ -643,7 +651,8 @@ fn matching(findings: &mut Findings) {
             nat_ty,
             &[(vect.vnil, vnil_body), (vect.vcons, vcons_body)],
         );
-        let mut run = Run::of(p);
+        let region = Region::new();
+        let mut run = Run::of(&region, p);
         run.bind(sort, Mark::Erased);
         run.bind(nat_ty, Mark::Many);
         run.bind(v_ty, Mark::Many);
@@ -706,7 +715,8 @@ fn matching(findings: &mut Findings) {
         let tail = p.b.var(0);
         let refined =
             p.b.match_on(scrutinee, vect.type_con, motive, &[(vect.vcons, tail)]);
-        let mut run = Run::of(p);
+        let region = Region::new();
+        let mut run = Run::of(&region, p);
         run.bind(nat_ty, Mark::Many);
         run.bind(v_ty, Mark::Many);
         findings.note("a_match_where_one_constructor_fits", run.typed(only_cons));
@@ -753,7 +763,8 @@ fn matching(findings: &mut Findings) {
         }];
         let catch_all =
             p.b.match_full(three, Some(p.nat), "it", nat_ty, &arms, Some(other));
-        let mut run = Run::of(p);
+        let region = Region::new();
+        let mut run = Run::of(&region, p);
         run.bind(pair_ty, Mark::Many);
         findings.note("a_match_on_a_tuple", run.typed(on_tuple));
         // A tuple branch binds every field (`lang.md` 2.6, 2.13). From
@@ -849,7 +860,8 @@ fn matching(findings: &mut Findings) {
         let x = p.b.var(0);
         let call = p.b.app(f, &[x]);
         let term = p.b.let_in("b", nat_ty, call, with_y);
-        let mut run = Run::of(p);
+        let region = Region::new();
+        let mut run = Run::of(&region, p);
         run.bind(fun_ty, Mark::Many);
         run.bind(nat_ty, Mark::Many);
         // The constructor the branch reads says nothing of `b`: the core
@@ -927,7 +939,8 @@ fn evaluation(findings: &mut Findings) {
     let record = p.b.app(pair, &[nat, nat_again, a, b]);
     let second = p.b.name("second");
     let field = p.b.add(Term::Proj(record, 1, second));
-    let mut run = Run::of(p);
+    let region = Region::new();
+    let mut run = Run::of(&region, p);
     findings.note("the_identity_applied", run.computes(identity_of_two));
     findings.note(
         "a_constant_function_applied",
@@ -1006,7 +1019,8 @@ fn conversion(findings: &mut Findings) {
     let seven = p.b.u64_lit(7);
     let seven_again = p.b.u64_lit(7);
     let eight = p.b.u64_lit(8);
-    let mut run = Run::of(p);
+    let region = Region::new();
+    let mut run = Run::of(&region, p);
     findings.note(
         "two_lambdas_that_differ_in_names",
         run.same(0, named_x, other),
@@ -1203,7 +1217,8 @@ fn passes(findings: &mut Findings) {
         });
         let add = p.add;
         let mut levels = p.b.level_graph();
-        let mut cx = p.b.take_cx();
+        let region = Region::new();
+        let mut cx = p.b.take_cx(&region);
         let mut info = answers(&cx, add);
         let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &globals);
         refused_by_both(findings, case, &cx, &info, &globals, core_refuses, &p.b);
@@ -1239,7 +1254,8 @@ fn passes(findings: &mut Findings) {
         let globals = [p.add, f];
         let add = p.add;
         let mut levels = p.b.level_graph();
-        let mut cx = p.b.take_cx();
+        let region = Region::new();
+        let mut cx = p.b.take_cx(&region);
         let mut info = answers(&cx, add);
         let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &globals);
         refused_by_both(findings, case, &cx, &info, &globals, core_refuses, &p.b);
@@ -1271,7 +1287,8 @@ fn passes(findings: &mut Findings) {
         let f = p.b.define("f", ty, value);
         let add = p.add;
         let mut levels = p.b.level_graph();
-        let mut cx = p.b.take_cx();
+        let region = Region::new();
+        let mut cx = p.b.take_cx(&region);
         let mut info = answers(&cx, add);
         info.erased[e.index() as usize] = match erased {
             true => lus_core::check::Kind::Erased,
@@ -1306,7 +1323,8 @@ fn passes(findings: &mut Findings) {
         let globals = [p.add, join, f];
         let add = p.add;
         let mut levels = p.b.level_graph();
-        let mut cx = p.b.take_cx();
+        let region = Region::new();
+        let mut cx = p.b.take_cx(&region);
         let mut info = acting(&mut cx, add, &globals);
         let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &globals);
         refused_by_both(findings, case, &cx, &info, &globals, core_refuses, &p.b);
@@ -1349,16 +1367,18 @@ fn passes(findings: &mut Findings) {
         let same = p.b.define("same", ty, value);
         let globals = [p.add, join, holds, same];
         let add = p.add;
-        let mut cx = p.b.take_cx();
+        let region = Region::new();
+        let mut cx = p.b.take_cx(&region);
         let mut info = acting(&mut cx, add, &globals);
         for id in [holds, same] {
             if let Some(entry) = info.erased.get_mut(id.index() as usize) {
                 *entry = lus_core::check::Kind::Erased;
             }
         }
-        let core_refuses = lus_core::check::action::call_in_erased(&cx, &Locals::new(), value, 0)
-            .unwrap_or_else(|error| panic!("{error}"))
-            .is_some();
+        let core_refuses =
+            lus_core::check::action::call_in_erased(&cx, &Locals::new(&region), value, 0)
+                .unwrap_or_else(|error| panic!("{error}"))
+                .is_some();
         refused_by_both(findings, case, &cx, &info, &globals, core_refuses, &p.b);
     }
 
@@ -1392,7 +1412,8 @@ fn passes(findings: &mut Findings) {
         let value = p.b.lam(&[x], body);
         let _ = p.b.signature.set_global_body(f, value);
         let levels = p.b.level_graph();
-        let mut cx = p.b.take_cx();
+        let region = Region::new();
+        let mut cx = p.b.take_cx(&region);
         let mut levels = levels;
         let errors = lus_core::check::recursion::check_globals(&mut cx, &mut levels, &[f])
             .unwrap_or_else(|error| panic!("{error}"));
@@ -1427,7 +1448,8 @@ fn passes(findings: &mut Findings) {
         let zero = p.b.u64_lit(0);
         let value = p.b.app(fix, &[zero]);
         let g = p.b.define("g", word_ty, value);
-        let cx = p.b.take_cx();
+        let region = Region::new();
+        let cx = p.b.take_cx(&region);
         let mut info = answers(&cx, p.add);
         lus_core::check::ends::fill_may_not_end(&cx, &[p.add], &mut info)
             .unwrap_or_else(|error| panic!("{error}"));
@@ -1465,7 +1487,8 @@ fn passes(findings: &mut Findings) {
         let sort = p.b.sort();
         let body = p.b.type_con(own);
         let g = p.b.define("Own", sort, body);
-        let cx = p.b.take_cx();
+        let region = Region::new();
+        let cx = p.b.take_cx(&region);
         let mut info = answers(&cx, p.add);
         info.erased[g.index() as usize] = lus_core::check::Kind::Erased;
         let mut errors = lus_core::check::positivity::check(&cx, &[p.nat], &mut info)

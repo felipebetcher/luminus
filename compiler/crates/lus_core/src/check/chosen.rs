@@ -118,17 +118,17 @@ impl Chosen {
 /// # Called by
 ///
 /// `crate::check::usage::Walk::no_choice`, [`chosen_in`].
-pub(crate) fn chosen(
-    cx: &Cx,
+pub(crate) fn chosen<'r>(
+    cx: &Cx<'r>,
     binder: &Binder,
-    ty: &Value,
+    ty: &Value<'r>,
     depth: Lvl,
     rec: u32,
 ) -> Result<Option<Chosen>, CoreError> {
     if binder.key {
         return Ok(Some(Chosen::Key));
     }
-    let mut at = force_at(cx, ty.clone(), rec)?;
+    let mut at = force_at(cx, *ty, rec)?;
     let mut level = depth.0;
     let mut family = false;
     for _ in 0..MAX_DEPTH {
@@ -161,9 +161,9 @@ pub(crate) fn chosen(
 /// function that runs is chosen at compile time (`lang.md` 2.15).
 /// `lus_kernel::formation::chosen` checks this again: which binders of a
 /// function that runs are chosen at compile time (`lang.md` 2.15).
-fn chosen_in(
-    cx: &Cx,
-    closure: &Closure,
+fn chosen_in<'r>(
+    cx: &Cx<'r>,
+    closure: &Closure<'r>,
     class: PiClass,
     depth: Lvl,
     rec: u32,
@@ -176,14 +176,14 @@ fn chosen_in(
         .telescope(closure.telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    let mut env = closure.env.clone();
+    let mut env = closure.env;
     let mut level = depth;
     for binder in &binders {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
         if let Some(what) = chosen(cx, binder, &ty, level, rec)? {
             return Ok(Some((*binder, what)));
         }
-        env = env.push(Value::var(level));
+        env = env.push(cx.region(), Value::var(level));
         level = Lvl(level.0.saturating_add(1));
     }
     Ok(None)
@@ -255,15 +255,15 @@ impl Held {
 /// # Called by
 ///
 /// `crate::check::usage::Walk::holds_no_choice`.
-pub(crate) fn holds_chosen(
-    cx: &mut Cx,
+pub(crate) fn holds_chosen<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: Locals<'_>,
-    ty: &Value,
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
     rec: u32,
 ) -> Result<Option<Held>, CoreError> {
     let mut walk = Walk::new(cx, levels, locals, Holds);
-    match walk.judge(ty.clone(), rec) {
+    match walk.judge(*ty, rec) {
         Err(CoreError::TooDeep) => Ok(None),
         answer => answer,
     }
@@ -272,7 +272,7 @@ pub(crate) fn holds_chosen(
 /// The rules of [`holds_chosen`].
 struct Holds;
 
-impl Rules for Holds {
+impl<'r> Rules<'r> for Holds {
     type Answer = Option<Held>;
 
     const SELF_AT: SelfAt = SelfAt::All;
@@ -281,15 +281,15 @@ impl Rules for Holds {
         None
     }
 
-    fn goes_on(_: &Walk<'_, Self>, answer: &Option<Held>) -> bool {
+    fn goes_on(_: &Walk<'_, 'r, Self>, answer: &Option<Held>) -> bool {
         answer.is_none()
     }
 
     fn declared(
-        _: &mut Walk<'_, Self>,
+        _: &mut Walk<'_, 'r, Self>,
         _: GlobalId,
-        _: &[Value],
-        _: Value,
+        _: &[Value<'r>],
+        _: Value<'r>,
         _: u32,
     ) -> Result<Option<Held>, CoreError> {
         Ok(None)
@@ -297,8 +297,8 @@ impl Rules for Holds {
 
     /// A function type of class `0` is erased, and so is a value of it.
     fn function(
-        walk: &mut Walk<'_, Self>,
-        whole: &Value,
+        walk: &mut Walk<'_, 'r, Self>,
+        whole: &Value<'r>,
         rec: u32,
     ) -> Result<Option<Option<Held>>, CoreError> {
         let Value::Pi(closure, class) = whole else {
@@ -315,21 +315,21 @@ impl Rules for Holds {
         })))
     }
 
-    fn leaf(_: &mut Walk<'_, Self>, _: Value, _: u32) -> Result<Option<Held>, CoreError> {
+    fn leaf(_: &mut Walk<'_, 'r, Self>, _: Value<'r>, _: u32) -> Result<Option<Held>, CoreError> {
         Ok(None)
     }
 
     /// No value of a type of class `0` or `tracked` is in the program, so it
     /// holds no function value there (`lang.md` 2.15): a fact such as
     /// `Filled(items)` is not read through.
-    fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    fn fact(walk: &mut Walk<'_, 'r, Self>, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
         Ok(matches!(
             walk.class_of_whole(ty, rec)?,
             Some(Class4::Zero | Class4::Tracked)
         ))
     }
 
-    fn counts(_: &Walk<'_, Self>, binder: &Binder, _: &Value) -> Result<bool, CoreError> {
+    fn counts(_: &Walk<'_, 'r, Self>, binder: &Binder, _: &Value<'r>) -> Result<bool, CoreError> {
         Ok(binder.written != Written::Ghost)
     }
 }

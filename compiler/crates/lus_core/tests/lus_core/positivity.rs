@@ -137,7 +137,8 @@ fn not_of(b: &mut Builder, empty_ty: TermId) -> GlobalId {
 fn list_is_positive_and_uses_its_parameter_positively() {
     let mut b = Builder::new();
     let (id, _) = list(&mut b);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[id], &mut info).is_empty());
     // `List` holds a `List(T)`, so the answer is the one the fixed point
@@ -163,7 +164,8 @@ fn rule_1_a_type_with_no_occurrence_passes_wherever_it_stands() {
     let field_ty = b.app(f_var, &[nat_ty]);
     let field = b.binder(Mark::Many, "x", field_ty);
     b.declare_ctor(id, "mk", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     assert!(check(&cx, &[id], &mut info).is_empty());
@@ -175,7 +177,8 @@ fn rule_1_a_type_with_no_occurrence_passes_wherever_it_stands() {
 fn rule_2_self_applied_to_its_own_parameters_passes() {
     let mut b = Builder::new();
     let (id, _) = list(&mut b);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     // `tail: List(T)` is the type itself, applied to its parameter.
     assert!(check(&cx, &[id], &mut info).is_empty());
@@ -194,7 +197,8 @@ fn rule_2_self_in_an_index_of_itself_fails() {
     let field_ty = b.app(ty, &[inner]);
     let field = b.binder(Mark::Many, "f", field_ty);
     b.declare_ctor(id, "mk", &[field], &[empty_ty]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[empty_id], &mut info).is_empty());
     let errors = check(&cx, &[id], &mut info);
@@ -219,7 +223,8 @@ fn rule_2_self_in_a_parameter_of_itself_fails() {
     let field_ty = b.app(ty, &[inner]);
     let field = b.binder(Mark::Many, "kids", field_ty);
     b.declare_ctor(id, "node", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     let errors = check(&cx, &[id], &mut info);
     let error = only(&errors);
@@ -239,7 +244,8 @@ fn rule_3_self_as_the_result_of_a_function_passes() {
     let field_ty = b.pi(&[n], ty);
     let field = b.binder(Mark::Many, "next", field_ty);
     b.declare_ctor(id, "mk", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     assert!(check(&cx, &[id], &mut info).is_empty());
@@ -255,7 +261,8 @@ fn rule_3_self_to_the_left_of_an_arrow_fails() {
     let field_ty = b.pi(&[x], nat_ty);
     let field = b.binder(Mark::Many, "f", field_ty);
     b.declare_ctor(id, "bad", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     let errors = check(&cx, &[id], &mut info);
@@ -277,7 +284,8 @@ fn rule_4_a_tuple_of_positive_fields_passes() {
     let field_ty = b.tuple_ty(&[a, n]);
     let field = b.binder(Mark::Many, "parts", field_ty);
     b.declare_ctor(id, "mk", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     assert!(check(&cx, &[id], &mut info).is_empty());
@@ -295,7 +303,8 @@ fn rule_4_a_tuple_with_a_field_that_is_not_positive_fails() {
     let field_ty = b.tuple_ty(&[a]);
     let field = b.binder(Mark::Many, "parts", field_ty);
     b.declare_ctor(id, "mk", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     let errors = check(&cx, &[id], &mut info);
@@ -314,7 +323,8 @@ fn rule_5_a_parameter_that_is_used_positively_passes() {
     let kids_ty = b.app(list_ty, &[ty]);
     let kids = b.binder(Mark::Many, "kids", kids_ty);
     b.declare_ctor(id, "node", &[kids], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[list_id], &mut info).is_empty());
     assert_eq!(params(&info, list_id), vec![true]);
@@ -341,7 +351,8 @@ fn rule_5_a_parameter_that_is_not_used_positively_fails() {
     let field_ty = b.app(pred_ty, &[ty]);
     let field = b.binder(Mark::Many, "p", field_ty);
     b.declare_ctor(id, "mk", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     assert!(check(&cx, &[pred_id], &mut info).is_empty());
@@ -370,7 +381,8 @@ fn rule_5_self_in_an_index_of_another_type_fails() {
     let field_ty = b.app(tagged_ty, &[ty, ty]);
     let field = b.binder(Mark::Many, "x", field_ty);
     b.declare_ctor(id, "mk", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[tagged_id], &mut info).is_empty());
     let errors = check(&cx, &[id], &mut info);
@@ -395,7 +407,8 @@ fn rule_6_a_type_argument_of_a_declared_former_passes() {
     let field_ty = b.app(ptr_term, &[ty]);
     let field = b.binder(Mark::Many, "next", field_ty);
     b.declare_ctor(id, "node", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[id], &mut info).is_empty());
 }
@@ -417,7 +430,8 @@ fn rule_6_an_argument_that_is_not_a_type_fails() {
     let field_ty = b.app(tagged_term, &[ty, nat_ty]);
     let field = b.binder(Mark::Many, "x", field_ty);
     b.declare_ctor(id, "mk", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     let errors = check(&cx, &[id], &mut info);
@@ -449,7 +463,8 @@ fn rule_6_self_inside_a_lambda_argument_fails() {
     let field_ty = b.app(share_term, &[zero_of_region, lambda]);
     let field = b.binder(Mark::Many, "pool", field_ty);
     b.declare_ctor(id, "mk", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     let errors = check(&cx, &[id], &mut info);
@@ -477,7 +492,8 @@ fn rule_7_self_under_a_stuck_call_fails() {
     let field_ty = b.app(f_var, &[inner]);
     let field = b.binder(Mark::Many, "x", field_ty);
     b.declare_ctor(id, "mk", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     let errors = check(&cx, &[id], &mut info);
     let error = only(&errors);
@@ -510,7 +526,8 @@ fn rule_7_self_in_a_branch_of_a_stuck_match_fails() {
     );
     let field = b.binder(Mark::Many, "f", field_ty);
     b.declare_ctor(id, "mk", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     let errors = check(&cx, &[id], &mut info);
@@ -537,7 +554,8 @@ fn rule_1_a_stuck_match_with_no_occurrence_passes() {
     );
     let field = b.binder(Mark::Many, "f", field_ty);
     b.declare_ctor(id, "mk", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     assert!(check(&cx, &[id], &mut info).is_empty());
@@ -556,7 +574,8 @@ fn not_of_self_fails_through_a_former_with_a_body() {
     let field_ty = b.app(not_term, &[ty]);
     let field = b.binder(Mark::Many, "refutation", field_ty);
     b.declare_ctor(id, "no", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[empty_id], &mut info).is_empty());
     let errors = check(&cx, &[id], &mut info);
@@ -577,7 +596,8 @@ fn a_negative_of_a_negative_is_still_refused() {
     let field_ty = b.app(not_term, &[inner]);
     let field = b.binder(Mark::Many, "f", field_ty);
     b.declare_ctor(id, "mk", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[empty_id], &mut info).is_empty());
     let errors = check(&cx, &[id], &mut info);
@@ -598,7 +618,8 @@ fn a_mutual_pair_that_is_positive_passes() {
     b.declare_ctor(even, "esucc", &[pred], &[]);
     let pred = b.binder(Mark::Many, "pred", even_ty);
     b.declare_ctor(odd, "osucc", &[pred], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[even, odd], &mut info).is_empty());
 }
@@ -619,7 +640,8 @@ fn a_mutual_pair_with_one_negative_field_fails() {
     // B { b(x: A); }
     let x = b.binder(Mark::Many, "x", first_ty);
     b.declare_ctor(second, "b", &[x], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     let errors = check(&cx, &[first, second], &mut info);
@@ -643,7 +665,8 @@ fn a_parameter_to_the_left_of_an_arrow_is_not_positive() {
     let arrow = b.pi(&[x], nat_ty);
     let f = b.binder(Mark::Many, "f", arrow);
     b.declare_ctor(id, "mk", &[f], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     // The type itself is fine; its parameter is not one that another type may
@@ -661,7 +684,8 @@ fn a_phantom_parameter_is_positive() {
     let id = b.declare_type("Phantom", &[t], &[]);
     let x = b.binder(Mark::Many, "x", nat_ty);
     b.declare_ctor(id, "mk", &[x], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     assert!(check(&cx, &[id], &mut info).is_empty());
@@ -682,7 +706,8 @@ fn the_error_stands_where_the_type_of_the_field_stands() {
     let name = b.name("f");
     let field = b.binder(Mark::Many, "f", field_ty);
     b.declare_ctor(id, "bad", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     let errors = check(&cx, &[id], &mut info);
@@ -708,7 +733,8 @@ fn every_field_that_fails_gives_its_own_error_in_order() {
     let second = b.binder(Mark::Many, "second", second_ty);
     b.declare_ctor(id, "two", &[second], &[]);
     let (one, two) = (b.name("first"), b.name("second"));
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     let errors = check(&cx, &[id], &mut info);
@@ -734,7 +760,8 @@ fn a_type_former_that_no_group_has_checked_is_an_error_and_not_a_panic() {
     let field_ty = b.app(box_ty, &[ty]);
     let field = b.binder(Mark::Many, "x", field_ty);
     b.declare_ctor(id, "mk", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert_eq!(
         positivity::check(&cx, &[id], &mut info).err(),
@@ -785,7 +812,8 @@ fn a_definition_that_recurses_on_a_list_is_read_as_its_head() {
     let field = b.binder(Mark::Many, "x", field_ty);
     b.declare_ctor(id, "box", &[field], &[]);
 
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[empty_id], &mut info).is_empty());
     assert!(check(&cx, &[list_id], &mut info).is_empty());
@@ -852,7 +880,8 @@ fn a_bad_occurrence_that_needs_a_second_unfolding_is_found() {
     let field = b.binder(Mark::Many, "f", field_ty);
     b.declare_ctor(id, "bad", &[field], &[]);
 
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     let errors = check(&cx, &[id], &mut info);
@@ -874,7 +903,8 @@ fn a_type_that_never_stops_unfolding_is_read_once_and_is_not_a_hang() {
     let id = b.declare_type("Bad", &[], &[]);
     let field = b.binder(Mark::Many, "x", term);
     b.declare_ctor(id, "mk", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     assert!(check(&cx, &[id], &mut info).is_empty());
 }
@@ -904,7 +934,8 @@ fn a_type_that_never_stops_unfolding_around_self_is_refused() {
     let field_ty = b.app(head, &[itself]);
     let field = b.binder(Mark::Many, "x", field_ty);
     b.declare_ctor(id, "mk", &[field], &[]);
-    let cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     let errors = check(&cx, &[id], &mut info);
     let error = only(&errors);
@@ -914,7 +945,8 @@ fn a_type_that_never_stops_unfolding_around_self_is_refused() {
 
 #[test]
 fn a_type_former_the_signature_does_not_hold_is_an_error_and_not_a_panic() {
-    let cx = Cx::default();
+    let region = lus_core::region::Region::new();
+    let cx = Cx::empty(&region);
     let mut info = CheckInfo::default();
     assert_eq!(
         positivity::check(&cx, &[TypeConId::new(0)], &mut info).err(),

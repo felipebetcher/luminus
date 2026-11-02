@@ -25,6 +25,7 @@ use lus_core::eval::Cx;
 use lus_core::ids::{Class, CtorId, FixId, GlobalId, Ix, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
+use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{
     Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
@@ -434,17 +435,17 @@ impl Setup {
 
 /// The fixture moved into a context, with the tables the pass reads and
 /// writes.
-struct Run {
+struct Run<'r> {
     s: Setup,
-    cx: Cx,
+    cx: Cx<'r>,
     levels: LevelGraph,
     info: CheckInfo,
 }
 
-impl Run {
-    fn of(mut s: Setup) -> Run {
+impl<'r> Run<'r> {
+    fn of(region: &'r Region, mut s: Setup) -> Run<'r> {
         let levels = s.b.level_graph();
-        let cx = s.b.take_cx();
+        let cx = s.b.take_cx(region);
         Run {
             s,
             cx,
@@ -515,7 +516,8 @@ fn an_owned_name_used_once_is_what_its_binder_asks_for() {
     let use_once = var(&mut s.b, 0, 2);
     let body = call(&mut s.b, s.keep, &[use_once]);
     let body = s.b.lam(&[h], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -527,7 +529,8 @@ fn an_owned_name_used_twice_is_refused_at_the_second_use() {
     let second = var(&mut s.b, 0, 3);
     let body = call(&mut s.b, s.join, &[first, second]);
     let body = s.b.lam(&[h], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 3, None);
@@ -553,7 +556,8 @@ fn a_use_in_the_value_of_a_binding_is_the_first_of_the_two() {
     let ty = s.heap;
     let body = let_at(&mut s.b, 50, "y", ty, value, rest);
     let body = s.b.lam(&[h], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 61, None);
@@ -571,7 +575,8 @@ fn an_owned_name_that_nothing_uses_is_refused_at_its_binder() {
     let h = s.b.written(Written::None, "h", s.heap);
     let body = var(&mut s.b, 1, 2);
     let body = s.b.lam(&[h, spare], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 10, None);
@@ -593,7 +598,8 @@ fn an_argument_counts_at_the_class_of_its_binder_at_the_instance() {
         let use_once = var(&mut s.b, 0, 2);
         let body = call(&mut s.b, s.pass, &[at, use_once]);
         let body = s.b.lam(&[h], body);
-        let mut run = Run::of(s);
+        let region = Region::new();
+        let mut run = Run::of(&region, s);
         run.errors(body)
     };
     assert_eq!(passed(|s| s.heap), Vec::new());
@@ -618,7 +624,8 @@ fn an_owned_name_at_an_erased_parameter_is_not_used_at_all() {
     let count = var(&mut s.b, 0, 3);
     let body = call(&mut s.b, s.ignore, &[shadow, count]);
     let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     refused(only(&errors), CheckCode::Usage, 10, None);
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
@@ -634,7 +641,8 @@ fn a_copyable_value_written_one_is_used_exactly_once() {
     let second = var(&mut s.b, 0, 3);
     let body = call(&mut s.b, s.plus, &[first, second]);
     let body = s.b.lam(&[x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 3, None);
@@ -662,7 +670,8 @@ fn a_variable_of_a_type_variable_counts_at_the_class_of_its_sort() {
         let right = call(&mut s.b, s.pass, &[t_here, second]);
         let body = call(&mut s.b, s.plus, &[left, right]);
         let body = s.b.lam(&[t, x], body);
-        let mut run = Run::of(s);
+        let region = Region::new();
+        let mut run = Run::of(&region, s);
         run.errors(body)
     };
     assert_eq!(used_twice(SortClass::Many), Vec::new());
@@ -684,7 +693,8 @@ fn a_copyable_field_that_no_path_reaches_is_no_error() {
     let base = var(&mut s.b, 0, 2);
     let body = proj_at(&mut s.b, 2, base, 0, "heap");
     let body = s.b.lam(&[boxed], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -704,7 +714,8 @@ fn an_owned_field_that_no_path_reaches_is_refused_at_the_binder() {
     let base = var(&mut s.b, 0, 2);
     let body = proj_at(&mut s.b, 2, base, 0, "first");
     let body = s.b.lam(&[pair], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 10, None);
@@ -727,7 +738,8 @@ fn a_field_moved_out_and_put_back_is_used_once() {
     let rebuilt = s.b.app(head, &[held, tag]);
     let body = let_at(&mut s.b, 5, "p", s.heap, moved, rebuilt);
     let body = s.b.lam(&[boxed], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
     assert_eq!(run.let_mark(0), Some(Mark::One));
 }
@@ -744,7 +756,8 @@ fn a_field_moved_out_and_then_the_whole_record_is_the_path_twice() {
     // second argument is the record as a whole.
     let body = s.b.app(head, &[moved, whole]);
     let body = s.b.lam(&[boxed], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 3, None);
@@ -770,7 +783,8 @@ fn an_owned_binding_that_nothing_uses_is_refused_at_the_binding() {
     let rest = var(&mut s.b, 1, 3);
     let body = let_at(&mut s.b, 4, "unused", s.heap, value, rest);
     let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     refused(only(&errors), CheckCode::Usage, 4, None);
     let path = run.path("unused", &[]);
@@ -805,7 +819,8 @@ fn a_binding_counts_its_value_by_its_class() {
     let inner = s.b.add_at(Term::Let(id), Origin(51));
     let body = let_at(&mut s.b, 50, "n", s.num, sum, inner);
     let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     // `h` is only in the value of `m`, which is erased, so it is never used.
     refused(only(&errors), CheckCode::Usage, 10, None);
@@ -825,7 +840,8 @@ fn a_binding_used_once_is_owned_and_its_value_is_counted_once() {
     let rest = var(&mut s.b, 0, 3);
     let body = let_at(&mut s.b, 4, "held", s.heap, value, rest);
     let body = s.b.lam(&[h], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
     assert_eq!(run.let_mark(0), Some(Mark::One));
 }
@@ -843,7 +859,8 @@ fn an_owned_binding_used_twice_is_refused_and_its_value_is_counted_once() {
     let rest = call(&mut s.b, s.join, &[first, second]);
     let body = let_at(&mut s.b, 5, "held", s.heap, value, rest);
     let body = s.b.lam(&[h], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 4, None);
@@ -869,7 +886,8 @@ fn a_copyable_binding_used_twice_runs_its_value_once() {
     let rest = call(&mut s.b, s.plus, &[first, second]);
     let body = let_at(&mut s.b, 5, "n", s.num, value, rest);
     let body = s.b.lam(&[h], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
     assert_eq!(run.let_mark(0), Some(Mark::Many));
 }
@@ -888,7 +906,8 @@ fn a_path_bound_to_a_copyable_name_is_used_at_the_class_of_the_binder() {
     let rest = call(&mut s.b, s.plus, &[first, second]);
     let body = let_at(&mut s.b, 5, "y", s.num, value, rest);
     let body = s.b.lam(&[z], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 2, None);
@@ -921,7 +940,8 @@ fn a_path_bound_to_a_name_written_one_is_one_use_of_the_path() {
         });
         let body = s.b.add_at(Term::Let(id), Origin(5));
         let body = s.b.lam(&[z], body);
-        let mut run = Run::of(s);
+        let region = Region::new();
+        let mut run = Run::of(&region, s);
         let errors = run.errors(body);
         (errors, run.path("y", &[]))
     };
@@ -947,7 +967,8 @@ fn a_copyable_field_bound_to_a_copyable_name_may_be_used_twice() {
     let rest = call(&mut s.b, s.plus, &[first, second]);
     let body = let_at(&mut s.b, 6, "t", s.num, tag, rest);
     let body = s.b.lam(&[bx], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     // The copyable field is fine; the owned field `heap` no path reached is
     // what is refused.
@@ -990,7 +1011,8 @@ fn branches_that_disagree_on_an_owned_name_are_refused_where_it_is_not_used() {
         None,
     );
     let body = s.b.lam(&[h, d], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 21, None);
@@ -1009,7 +1031,8 @@ fn an_empty_match_agrees_with_any_usage() {
     let scrutinee = var(&mut s.b, 0, 2);
     let body = match_at(&mut s.b, 30, scrutinee, Some(s.empty), s.heap, &[], None);
     let body = s.b.lam(&[h, nothing], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     // `h` is never used and nothing is refused: control never gets past the
     // `match`, so the binder owes nothing (`lang.md` 2.6).
     assert_eq!(run.errors(body), Vec::new());
@@ -1038,7 +1061,8 @@ fn an_underscore_catch_all_on_an_owned_scrutinee_never_uses_it() {
         Some(default),
     );
     let body = s.b.lam(&[opt], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     refused(only(&errors), CheckCode::Usage, 10, None);
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
@@ -1063,7 +1087,8 @@ fn an_underscore_catch_all_on_a_copyable_scrutinee_is_no_error() {
         Some(default),
     );
     let body = s.b.lam(&[opt], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -1087,7 +1112,8 @@ fn a_catch_all_with_a_name_is_a_use_of_the_scrutinee() {
         Some(default),
     );
     let body = s.b.lam(&[opt], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     // `other` is an `Opt`, owned, and used twice. Its value, the scrutinee,
@@ -1133,7 +1159,8 @@ fn the_fields_of_a_branch_come_in_at_the_class_of_the_instance() {
             None,
         );
         let body = s.b.lam(&[opt, x], body);
-        let mut run = Run::of(s);
+        let region = Region::new();
+        let mut run = Run::of(&region, s);
         let errors = run.errors(body);
         let path = run.path("value", &[]);
         (errors, path)
@@ -1176,7 +1203,8 @@ fn a_field_that_a_branch_binds_and_drops_is_refused_at_the_match() {
         None,
     );
     let body = s.b.lam(&[opt, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     // The field `value` of the `some` branch is owned and nothing uses it, so
@@ -1212,7 +1240,8 @@ fn a_match_on_a_binding_takes_it_apart_at_the_scale_it_stands_at() {
     );
     let body = let_at(&mut s.b, 50, "held", s.box_ty, value, inner);
     let body = s.b.lam(&[h], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     // A `Box` is owned. Taking it apart is its one use; its owned field is
     // used once and its copyable field is not used (`lang.md` 2.6).
     assert_eq!(run.errors(body), Vec::new());
@@ -1248,7 +1277,8 @@ fn an_owned_field_of_a_binding_used_twice_is_refused_at_the_second_use() {
     );
     let body = let_at(&mut s.b, 50, "held", s.box_ty, value, inner);
     let body = s.b.lam(&[h], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 5, None);
@@ -1289,7 +1319,8 @@ fn a_match_on_a_binding_that_drops_an_owned_field_is_refused_at_the_match() {
     };
     let body = let_at(&mut s.b, 50, "held", s.box_ty, value, inner);
     let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 30, None);
@@ -1324,7 +1355,8 @@ fn a_tuple_taken_apart_brings_its_fields_in_at_their_classes() {
         None,
     );
     let body = s.b.lam(&[held], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -1351,7 +1383,8 @@ fn a_tuple_field_that_a_pattern_binding_drops_is_refused_at_the_binding() {
         None,
     );
     let body = s.b.lam(&[held], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 30, None);
@@ -1430,7 +1463,8 @@ fn the_type_of_a_hypothesis_is_read_under_the_binders_before_it() {
     let term = match_at(&mut s.b, 9, scrutinee, Some(coder), s.num, &cases, None);
     let term = s.b.with_hypotheses(term, 0, &[h]);
     let body = s.b.lam(&[o, x, g], term);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -1495,7 +1529,8 @@ fn a_branch_control_never_gets_past_still_gives_up_a_double_use() {
         None,
     );
     let body = s.b.lam(&[w, x, d], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 61, None);
@@ -1536,7 +1571,8 @@ fn a_branch_control_never_gets_past_owes_nothing_for_one_use() {
         None,
     );
     let body = s.b.lam(&[w, x, d], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -1585,7 +1621,8 @@ fn a_neutral_branch_that_reads_an_erased_binder_is_the_third_kind() {
     let motive = s.num;
     let body = two_branches(&mut s, 0, lost, kept, motive);
     let body = s.b.lam(&[x, i, d], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 60, Some(ErasedKind::ErasedPath));
@@ -1636,7 +1673,8 @@ fn a_runtime_match_on_an_erased_value_in_a_neutral_branch_is_the_first_kind() {
     let motive = s.num;
     let body = two_branches(&mut s, 2, lost, kept, motive);
     let body = s.b.lam(&[i, d, z, e], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(
@@ -1669,7 +1707,8 @@ fn a_runtime_mention_of_an_erased_definition_in_a_neutral_branch_is_the_second_k
     let body = two_branches(&mut s, 1, lost, kept, motive);
     let body = s.b.lam(&[i, d, z], body);
     let lemma = s.lemma;
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     run.info
         .erased
         .resize(lemma.index() as usize + 1, Kind::Runs);
@@ -1721,7 +1760,8 @@ fn an_owned_field_a_neutral_branch_does_not_use_is_excused() {
         None,
     );
     let body = s.b.lam(&[opt, z], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -1763,7 +1803,8 @@ fn a_binding_a_neutral_branch_uses_twice_is_refused_at_the_second_use() {
     let ty = s.box_ty;
     let body = let_at(&mut s.b, 50, "y", ty, value, inner);
     let body = s.b.lam(&[h, d, i], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 61, None);
@@ -1789,7 +1830,8 @@ fn a_parameter_a_neutral_branch_uses_twice_is_refused_at_the_second_use() {
     let i = s.b.written(Written::None, "i", s.num);
     let body = drained_twice(&mut s, 1, 2, 0);
     let body = s.b.lam(&[y, d, i], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 61, None);
@@ -1823,7 +1865,8 @@ fn owned_bindings_nothing_reads_in_a_neutral_block_still_run_their_values() {
     let motive = s.heap;
     let body = two_branches(&mut s, 1, lost, kept, motive);
     let body = s.b.lam(&[w, d, z], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 62, None);
@@ -1864,7 +1907,8 @@ fn a_lambda_that_mentions_an_owned_name_outside_it_is_refused() {
     let count = var(&mut s.b, 0, 3);
     let body = call(&mut s.b, s.run_many, &[lambda, count]);
     let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
@@ -1890,7 +1934,8 @@ fn a_lambda_that_mentions_a_copyable_name_outside_it_is_refused() {
     let rest = call(&mut s.b, s.keep, &[kept]);
     let body = let_at(&mut s.b, 5, "f", fty, lambda, rest);
     let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
@@ -1910,7 +1955,8 @@ fn a_lambda_passed_where_it_runs_once_still_captures_nothing() {
     let count = var(&mut s.b, 0, 3);
     let body = call(&mut s.b, s.run_one, &[lambda, count]);
     let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     refused(only(&errors), CheckCode::CapturesARuntimeVariable, 2, None);
 }
@@ -1934,7 +1980,8 @@ fn a_lambda_may_mention_a_name_outside_it_where_it_is_erased() {
     let rest = s.b.app(f, &[given]);
     let body = let_at(&mut s.b, 6, "f", fty, lambda, rest);
     let body = s.b.lam(&[x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -1956,7 +2003,8 @@ fn a_capture_through_two_lambdas_is_reported_once() {
     let count = var(&mut s.b, 0, 4);
     let body = call(&mut s.b, s.run_many, &[outer, count]);
     let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     refused(only(&errors), CheckCode::CapturesARuntimeVariable, 2, None);
 }
@@ -1987,7 +2035,8 @@ fn a_local_function_that_mentions_a_name_outside_it_is_refused() {
     let count = var(&mut s.b, 0, 5);
     let body = s.b.app(function, &[count]);
     let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
@@ -2016,7 +2065,8 @@ fn a_lambda_bound_to_a_name_is_refused_for_its_capture_alone() {
     let rest = call(&mut s.b, s.join, &[first, second]);
     let body = let_at(&mut s.b, 7, "f", fty, lambda, rest);
     let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
@@ -2051,7 +2101,8 @@ fn a_lambda_may_call_the_local_function_it_stands_in() {
     let given = var(&mut s.b, 0, 5);
     let body = s.b.app(function, &[given]);
     let body = s.b.lam(&[x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -2079,7 +2130,8 @@ fn a_loop_that_reads_an_owned_name_outside_it_uses_it_many_times() {
     let start = var(&mut s.b, 0, 3);
     let body = s.b.app(go, &[start]);
     let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 2, None);
@@ -2114,7 +2166,8 @@ fn a_capture_in_the_body_of_a_loop_is_reported_once_and_counted_once() {
     let start = var(&mut s.b, 0, 4);
     let body = s.b.app(go, &[start]);
     let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
@@ -2149,7 +2202,8 @@ fn a_capture_in_the_body_of_a_loop_and_a_use_after_it_are_two_uses() {
     let again = var(&mut s.b, 1, 5);
     let body = call(&mut s.b, s.join, &[looped, again]);
     let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let codes: Vec<CheckCode> = errors.iter().map(|found| found.error.code).collect();
     assert_eq!(
@@ -2193,7 +2247,8 @@ fn a_capture_through_a_loop_inside_a_lambda_is_reported_once() {
     let count = var(&mut s.b, 0, 4);
     let body = call(&mut s.b, s.run_many, &[lambda, count]);
     let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
@@ -2239,7 +2294,8 @@ fn a_local_function_that_mentions_the_state_of_a_loop_is_refused() {
     let start = var(&mut s.b, 0, 6);
     let body = s.b.app(go, &[start]);
     let body = s.b.lam(&[x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
@@ -2269,7 +2325,8 @@ fn a_lambda_that_mentions_a_variable_of_a_type_variable_is_refused() {
     let rest = s.b.app(f, &[given]);
     let body = let_at(&mut s.b, 5, "f", fty, lambda, rest);
     let body = s.b.lam(&[t, x, n], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
@@ -2297,7 +2354,8 @@ fn a_zero_function_used_as_a_value_at_runtime_has_no_address() {
     let count = var(&mut s.b, 0, 3);
     let body = call(&mut s.b, s.run_many, &[value, count]);
     let body = s.b.lam(&[x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(
@@ -2321,7 +2379,8 @@ fn a_zero_function_called_at_runtime_is_no_value() {
     let given = var(&mut s.b, 0, 3);
     let body = s.b.app(head, &[given]);
     let body = s.b.lam(&[x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -2335,7 +2394,8 @@ fn a_zero_function_as_a_value_in_an_erased_position_is_allowed() {
     let given = var(&mut s.b, 0, 3);
     let body = call(&mut s.b, s.ignore_num, &[value, given]);
     let body = s.b.lam(&[x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -2350,7 +2410,8 @@ fn a_zero_function_that_may_not_end_is_a_value_at_runtime() {
     let count = var(&mut s.b, 0, 3);
     let body = call(&mut s.b, s.run_many, &[value, count]);
     let body = s.b.lam(&[x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let at = proof.index() as usize;
     run.info.may_not_end = (0..=at).map(|index| index == at).collect();
     assert_eq!(run.errors(body), Vec::new());
@@ -2430,7 +2491,8 @@ fn a_runtime_match_on_an_owned_value_with_no_tag_is_refused() {
         None,
     );
     let body = s.b.lam(&[t, v], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::RuntimeMatchOnErased, 35, None);
@@ -2468,7 +2530,8 @@ fn a_runtime_match_on_an_owned_value_with_no_tag_and_one_constructor_is_allowed(
         None,
     );
     let body = s.b.lam(&[v], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -2507,7 +2570,8 @@ fn a_runtime_match_on_an_owned_value_with_a_tag_is_allowed() {
         None,
     );
     let body = s.b.lam(&[o, h], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -2525,7 +2589,8 @@ fn a_tuple_counts_each_field_at_its_own_class() {
     let count = var(&mut s.b, 0, 3);
     let body = s.b.tuple(ty, &[taken, count]);
     let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -2547,7 +2612,8 @@ fn a_tuple_field_counts_at_the_class_the_earlier_fields_give_it() {
         let taken = var(&mut s.b, 0, 2);
         let body = s.b.tuple(tuple_ty, &[given, taken]);
         let body = s.b.lam(&[h], body);
-        let mut run = Run::of(s);
+        let region = Region::new();
+        let mut run = Run::of(&region, s);
         run.errors(body)
     };
     assert_eq!(tupled(|s| s.heap), Vec::new());
@@ -2573,7 +2639,8 @@ fn a_field_of_the_result_tuple_counts_once_whatever_its_class() {
     let value = var(&mut s.b, 0, 4);
     let body = let_at(&mut s.b, 5, "y", s.num, value, tuple);
     let body = s.b.lam(&[v, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -2592,7 +2659,8 @@ fn a_tuple_inside_the_result_counts_its_fields_at_their_classes() {
     let inner = s.b.tuple(inner_ty, &[given]);
     let body = s.b.tuple(outer_ty, &[inner]);
     let body = s.b.lam(&[v], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 2, None);
@@ -2612,7 +2680,8 @@ fn an_owned_name_in_an_erased_field_of_a_tuple_is_not_used() {
     let count = var(&mut s.b, 0, 3);
     let body = s.b.tuple(tuple_ty, &[taken, count]);
     let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     refused(only(&errors), CheckCode::Usage, 10, None);
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
@@ -2649,7 +2718,8 @@ fn a_runtime_match_on_an_erased_value_of_two_constructors_is_the_first_kind() {
         None,
     );
     let body = s.b.lam(&[d, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(
@@ -2697,7 +2767,8 @@ fn a_runtime_match_on_an_erased_tuple_binds_its_fields_as_ghosts() {
             None,
         );
         let body = s.b.lam(&[held, x], body);
-        let mut run = Run::of(s);
+        let region = Region::new();
+        let mut run = Run::of(&region, s);
         let errors = run.errors(body);
         let path = run.path("b", &[]);
         (errors, path)
@@ -2731,7 +2802,8 @@ fn a_runtime_match_on_an_erased_subsingleton_is_allowed() {
         None,
     );
     let body = s.b.lam(&[d, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -2783,7 +2855,8 @@ fn a_runtime_match_on_an_owned_value_of_one_empty_constructor_uses_it() {
             None,
         );
         let body = s.b.lam(&[t, x], body);
-        let mut run = Run::of(s);
+        let region = Region::new();
+        let mut run = Run::of(&region, s);
         let errors = run.errors(body);
         let path = run.path("t", &[]);
         (errors, path)
@@ -2829,7 +2902,8 @@ fn a_runtime_match_on_an_erased_record_binds_its_fields_as_ghosts() {
             None,
         );
         let body = s.b.lam(&[y, x], body);
-        let mut run = Run::of(s);
+        let region = Region::new();
+        let mut run = Run::of(&region, s);
         let errors = run.errors(body);
         let path = run.path("tag", &[]);
         (errors, path)
@@ -2867,7 +2941,8 @@ fn a_runtime_match_on_an_erased_value_with_a_catch_all_is_the_first_kind() {
         Some(rest),
     );
     let body = s.b.lam(&[d, x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     refused(
         only(&errors),
@@ -2886,7 +2961,8 @@ fn a_runtime_mention_of_an_erased_definition_is_the_second_kind() {
     let body = s.b.app(head, &[count]);
     let body = s.b.lam(&[x], body);
     let lemma = s.lemma;
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     run.info
         .erased
         .resize(lemma.index() as usize + 1, Kind::Runs);
@@ -2911,7 +2987,8 @@ fn a_runtime_use_of_an_erased_path_is_the_third_kind() {
     let taken = var(&mut s.b, 0, 2);
     let body = call(&mut s.b, s.keep, &[taken]);
     let body = s.b.lam(&[shadow], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 2, Some(ErasedKind::ErasedPath));
@@ -2949,7 +3026,8 @@ fn something_that_may_not_end_in_an_erased_argument_is_refused() {
     let count = var(&mut s.b, 0, 3);
     let body = call(&mut s.b, s.ignore_num, &[spun, count]);
     let body = s.b.lam(&[x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     refused(
         only(&errors),
@@ -2982,7 +3060,8 @@ fn a_binding_of_class_zero_runs_its_value_only_when_it_may_not_end() {
         let ty = s.empty_ty;
         let body = let_at(&mut s.b, 50, "gone", ty, value, rest);
         let body = s.b.lam(&[h, x], body);
-        let mut run = Run::of(s);
+        let region = Region::new();
+        let mut run = Run::of(&region, s);
         let errors = run.errors(body);
         (errors, run.let_mark(0))
     };
@@ -3029,7 +3108,8 @@ fn a_binding_written_zero_whose_value_may_not_end_drops_an_owned_value() {
         });
         let body = s.b.add_at(Term::Let(id), Origin(50));
         let body = s.b.lam(&[h, x], body);
-        let mut run = Run::of(s);
+        let region = Region::new();
+        let mut run = Run::of(&region, s);
         let errors = run.errors(body);
         let path = run.path("lost", &[]);
         // `n` is the first `Let` written and `lost` the second.
@@ -3098,7 +3178,8 @@ fn the_state_of_a_loop_of_counters_comes_out_copyable() {
     let body = s.b.app(go, &[start]);
     let body = s.b.lam(&[x, d], body);
     let fix = Builder::fix_id(0);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
     assert_eq!(run.loop_marks(fix), vec![Mark::Many]);
 }
@@ -3150,7 +3231,8 @@ fn a_loop_that_threads_an_owned_value_comes_out_owned() {
     let body = s.b.app(go, &[start]);
     let body = s.b.lam(&[h, d], body);
     let fix = Builder::fix_id(0);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
     assert_eq!(run.loop_marks(fix), vec![Mark::One]);
 }
@@ -3202,7 +3284,8 @@ fn a_loop_that_drops_an_owned_state_on_an_exit_names_the_exit() {
     let body = s.b.app(go, &[start]);
     let body = s.b.lam(&[h, d, x], body);
     let fix = Builder::fix_id(0);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 20, None);
@@ -3253,7 +3336,8 @@ fn a_state_that_is_only_passed_on_is_counted_at_the_class_of_its_type() {
     let body = serve(&mut s, 1, 0);
     let body = s.b.lam(&[w, h], body);
     let fix = Builder::fix_id(0);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     assert_eq!(errors, Vec::new());
     // Both states are `Heap`s, so both are `1`: each first value is used
@@ -3278,7 +3362,8 @@ fn an_owned_first_value_used_before_the_loop_is_used_twice() {
     let body = let_at(&mut s.b, 50, "kept", s.heap, value, inner);
     let body = s.b.lam(&[w, h], body);
     let fix = Builder::fix_id(0);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     // `h` is used by `keep` and again as the first value of the owned state
     // `h` of the loop.
@@ -3319,7 +3404,8 @@ fn a_state_whose_type_is_a_variable_has_the_class_of_its_sort() {
         let start = var(&mut s.b, 0, 5);
         let body = s.b.app(go, &[start]);
         let body = s.b.lam(&[t, x], body);
-        let mut run = Run::of(s);
+        let region = Region::new();
+        let mut run = Run::of(&region, s);
         let errors = run.errors(body);
         (errors, run.loop_marks(Builder::fix_id(0)))
     };
@@ -3336,7 +3422,8 @@ fn a_literal_counts_nothing() {
     let count = var(&mut s.b, 0, 2);
     let body = call(&mut s.b, s.plus, &[seven, count]);
     let body = s.b.lam(&[x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -3351,7 +3438,8 @@ fn a_state_written_zero_counts_nothing_of_its_first_value() {
     let body = serve_written(&mut s, 1, 0, Written::Ghost);
     let body = s.b.lam(&[w, h], body);
     let fix = Builder::fix_id(0);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     refused(only(&errors), CheckCode::Usage, 10, None);
     let path = run.path("h", &[]);
@@ -3410,7 +3498,8 @@ fn a_loop_reports_what_may_not_end_in_its_result_once() {
     let start = s.b.var(1);
     let body = s.b.app(go, &[start]);
     let body = s.b.lam(&[x, d], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     refused(
         only(&errors),
@@ -3473,7 +3562,8 @@ fn a_use_in_the_first_value_of_a_loop_is_the_first_of_the_two() {
     let body = let_at(&mut s.b, 50, "y", ty, value, rest);
     let body = s.b.lam(&[h, d], body);
     let fix = Builder::fix_id(0);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 61, None);
@@ -3534,7 +3624,8 @@ fn an_owned_state_dropped_on_the_way_around_keeps_its_error_beside_the_one_on_it
     let body = s.b.app(go, &[start]);
     let body = s.b.lam(&[h, d], body);
     let fix = Builder::fix_id(0);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     assert_eq!(errors.len(), 2, "{errors:#?}");
     let state_path = run.path("s", &[]);
@@ -3609,7 +3700,8 @@ fn an_owned_state_whose_first_value_is_a_binding_uses_the_binding_once() {
     let body = let_at(&mut s.b, 50, "y", ty, value, rest);
     let body = s.b.lam(&[h, spare, d], body);
     let fix = Builder::fix_id(0);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     assert_eq!(errors.len(), 2, "{errors:#?}");
     let state_path = run.path("s", &[]);
@@ -3693,7 +3785,8 @@ fn two_copyable_states_that_pass_values_to_each_other_are_both_many() {
     let body = crossing(&mut s, num, exit, around, &[from, other]);
     let body = s.b.lam(&[x, start, d], body);
     let fix = Builder::fix_id(0);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
     assert_eq!(run.loop_marks(fix), vec![Mark::Many, Mark::Many]);
 }
@@ -3718,7 +3811,8 @@ fn a_value_written_one_given_to_a_copyable_state_is_used_more_than_once() {
     let body = crossing(&mut s, num, exit, around, &[from, other]);
     let body = s.b.lam(&[x, start, d], body);
     let fix = Builder::fix_id(0);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     let path = run.path("x", &[]);
@@ -3753,7 +3847,8 @@ fn owned_states_are_refused_where_they_are_not_used() {
     let body = crossing(&mut s, heap, exit, around, &[from, other]);
     let body = s.b.lam(&[x, start, d], body);
     let fix = Builder::fix_id(0);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     assert_eq!(errors.len(), 2, "{errors:#?}");
     let a_path = run.path("a", &[]);
@@ -3804,7 +3899,8 @@ fn a_loop_applied_to_too_many_first_values_is_an_arity_error() {
     let three = s.b.var(0);
     let body = two_state_loop(&mut s, &[one, two, three]);
     let body = s.b.lam(&[x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(
         check_body(&mut run.cx, &mut run.levels, &mut run.info, body),
         Err(CoreError::Arity)
@@ -3818,7 +3914,8 @@ fn a_loop_applied_to_too_few_first_values_is_an_arity_error() {
     let one = s.b.var(0);
     let body = two_state_loop(&mut s, &[one]);
     let body = s.b.lam(&[x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(
         check_body(&mut run.cx, &mut run.levels, &mut run.info, body),
         Err(CoreError::Arity)
@@ -3847,7 +3944,8 @@ fn a_call_of_the_name_of_a_loop_with_too_many_arguments_is_an_arity_error() {
     let start = s.b.var(0);
     let body = s.b.app(go, &[start]);
     let body = s.b.lam(&[x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(
         check_body(&mut run.cx, &mut run.levels, &mut run.info, body),
         Err(CoreError::Arity)
@@ -3867,7 +3965,8 @@ fn a_term_nested_past_the_limit_is_too_deep_and_not_a_crash() {
             body = let_at(&mut s.b, 0, "step", s.num, value, body);
         }
         let body = s.b.lam(&[x], body);
-        let mut run = Run::of(s);
+        let region = Region::new();
+        let mut run = Run::of(&region, s);
         check_body(&mut run.cx, &mut run.levels, &mut run.info, body).err()
     });
     assert_eq!(answer, Some(CoreError::TooDeep));
@@ -3884,7 +3983,8 @@ fn a_projection_on_something_that_is_no_path_is_an_error_and_not_a_crash() {
     let built = s.b.app(head, &[count, count]);
     let body = proj_at(&mut s.b, 2, built, 1, "tag");
     let body = s.b.lam(&[x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(
         check_body(&mut run.cx, &mut run.levels, &mut run.info, body),
         Err(CoreError::Malformed)
@@ -3897,7 +3997,8 @@ fn a_let_id_the_pass_never_met_has_no_class() {
     let x = s.b.written(Written::None, "x", s.num);
     let body = s.b.var(0);
     let body = s.b.lam(&[x], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
     assert_eq!(run.let_mark(0), None);
     assert_eq!(run.info.let_marks, Vec::<Mark>::new());
@@ -3913,7 +4014,8 @@ fn a_runtime_match_with_no_branch_on_an_erased_value_is_allowed() {
     let scrutinee = var(&mut s.b, 0, 2);
     let body = match_at(&mut s.b, 30, scrutinee, Some(s.two), s.num, &[], None);
     let body = s.b.lam(&[d], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -3939,7 +4041,8 @@ fn a_whole_move_of_a_record_reads_no_erased_field_of_it() {
     let r = record_with_an_erased_field(&mut s);
     let body = var(&mut s.b, 0, 2);
     let body = s.b.lam(&[r], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
@@ -3952,7 +4055,8 @@ fn a_runtime_read_of_an_erased_field_is_still_refused() {
     let base = var(&mut s.b, 0, 2);
     let body = proj_at(&mut s.b, 20, base, 1, "spec");
     let body = s.b.lam(&[r], body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 20, Some(ErasedKind::ErasedPath));
@@ -3981,7 +4085,8 @@ fn cells() -> Memory {
 /// What the pass refuses in one body of the memory fixture.
 fn cell_errors(mut m: Memory, body: TermId) -> Vec<UsageError> {
     let mut levels = m.b.level_graph();
-    let mut cx = m.b.take_cx();
+    let region = Region::new();
+    let mut cx = m.b.take_cx(&region);
     let mut info = CheckInfo::default();
     match check_body(&mut cx, &mut levels, &mut info, body) {
         Ok(errors) => errors,
@@ -4036,7 +4141,8 @@ fn a_list_uses_each_element_once() {
 fn defined(t: &mut Tokens, ty: TermId, body: TermId) -> (Vec<UsageError>, CheckInfo) {
     let id = t.b.define("subject", ty, body);
     let mut levels = t.b.level_graph();
-    let mut cx = t.b.take_cx();
+    let region = Region::new();
+    let mut cx = t.b.take_cx(&region);
     let mut info = CheckInfo::default();
     match check_global(&mut cx, &mut levels, &mut info, id) {
         Ok(errors) => (errors, info),

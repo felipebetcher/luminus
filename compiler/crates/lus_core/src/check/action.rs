@@ -52,6 +52,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::project_at;
 use crate::eval::{Code, Cx, code_given_written, eval_at, force_at, gives_a_new_value};
 use crate::ids::{Class, FixId, GlobalId, Lvl, Name, Origin, TermId};
+use crate::region::Region;
 use crate::signature::{GlobalKind, Signature};
 use crate::store::TermStore;
 use crate::term::{FixKind, PiClass, Range, Term, Written};
@@ -87,7 +88,7 @@ use crate::value::{Closure, Env, Value};
 /// # Called by
 ///
 /// `lus_elab::passes::one_group`, `lus_elab::top::actions_of`.
-pub fn fill_actions(cx: &mut Cx, group: &[GlobalId]) -> Result<(), CoreError> {
+pub fn fill_actions<'r>(cx: &mut Cx<'r>, group: &[GlobalId]) -> Result<(), CoreError> {
     // The body of each member that its type does not settle.
     let mut bodies = Vec::with_capacity(group.len());
     for &id in group {
@@ -144,7 +145,7 @@ pub fn fill_actions(cx: &mut Cx, group: &[GlobalId]) -> Result<(), CoreError> {
 /// # Called by
 ///
 /// [`fill_actions`], `lus_elab::ctx::Ctx::declare_global`.
-pub fn action_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
+pub fn action_by_type<'r>(cx: &Cx<'r>, ty: TermId) -> Result<bool, CoreError> {
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
     // The type is closed and is read inside a branch too: its binders are
     // opened past every local a branch defined (`lang.md` 2.6).
@@ -178,13 +179,13 @@ pub fn action_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
 ///
 /// [`action_by_type`], [`callee_acts`], [`loop_acts_by_type`],
 /// `crate::check::closed::Walk::app`, `lus_elab::hoist::acts_by_type`.
-pub fn acts_by_type(
-    cx: &Cx,
+pub fn acts_by_type<'r>(
+    cx: &Cx<'r>,
     depth: Lvl,
-    outer: &dyn Fn(Lvl) -> Option<Value>,
-    ty: &Value,
+    outer: &dyn Fn(Lvl) -> Option<Value<'r>>,
+    ty: &Value<'r>,
 ) -> Result<bool, CoreError> {
-    let mut reading = Reading::new(depth, outer, ty.clone());
+    let mut reading = Reading::new(depth, outer, *ty);
     let mut first = true;
     loop {
         match reading.next(cx)? {
@@ -243,7 +244,12 @@ pub fn acts_by_type(
 /// # Called by
 ///
 /// `crate::eval::call_gives_a_new_value`, [`Scan::call`].
-pub fn callee_acts(cx: &Cx, env: &Env, callee: &Value, rec: u32) -> Result<bool, CoreError> {
+pub fn callee_acts<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
+    callee: &Value<'r>,
+    rec: u32,
+) -> Result<bool, CoreError> {
     let Some(ty) = path_type(cx, env, callee, rec)? else {
         return Ok(false);
     };
@@ -252,14 +258,19 @@ pub fn callee_acts(cx: &Cx, env: &Env, callee: &Value, rec: u32) -> Result<bool,
 
 /// The type of a path, a variable or a field of one, when the environment
 /// knows the type of the variable and the types carry every field.
-fn path_type(cx: &Cx, env: &Env, path: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+fn path_type<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
+    path: &Value<'r>,
+    rec: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
     let Value::Rigid(crate::value::Head::Var(level), spine) = path else {
         return Ok(None);
     };
     let Some(ty) = env.type_at(*level) else {
         return Ok(None);
     };
-    let mut ty = ty.clone();
+    let mut ty = *ty;
     let mut base = Value::var(*level);
     for elim in spine {
         let crate::value::Elim::Proj(field, name) = elim else {
@@ -322,9 +333,9 @@ fn path_type(cx: &Cx, env: &Env, path: &Value, rec: u32) -> Result<Option<Value>
 ///
 /// [`fill_actions`], `crate::eval::call_gives_a_new_value`,
 /// `crate::eval::code_in`.
-pub fn runs_an_action(
-    cx: &Cx,
-    env: &Env,
+pub fn runs_an_action<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
     acts: &dyn Fn(GlobalId) -> bool,
     term: TermId,
     rec: u32,
@@ -415,7 +426,7 @@ pub fn runs_an_action(
 /// # Called by
 ///
 /// [`runs_an_action`], [`crate::check::order::check_global`].
-pub(crate) fn erased_part(cx: &Cx, node: Term, at: usize) -> Result<bool, CoreError> {
+pub(crate) fn erased_part<'r>(cx: &Cx<'r>, node: Term, at: usize) -> Result<bool, CoreError> {
     let store = cx.store();
     match node {
         Term::Let(id) => {
@@ -452,7 +463,7 @@ pub(crate) fn erased_part(cx: &Cx, node: Term, at: usize) -> Result<bool, CoreEr
 /// type erases, one declared of class `0`, and in a tracked function one
 /// declared `*`, which it holds at `0` as a value held `tracked` holds such
 /// a field.
-fn erased_arguments(cx: &Cx, id: GlobalId) -> Result<Vec<bool>, CoreError> {
+fn erased_arguments<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Vec<bool>, CoreError> {
     let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
     let erased = erased_by_type(cx, decl.ty)?;
     let value = eval_at(cx, &Env::empty(), decl.ty, 0)?;
@@ -551,10 +562,10 @@ fn projected(
 ///
 /// `lus_kernel::action::loop_acts_by_type` checks this again: a loop read as a
 /// function type that takes or gives a value used once (`lang.md` 2.14).
-fn loop_acts_by_type(
-    cx: &Cx,
-    env: &Env,
-    outer: &dyn Fn(Lvl) -> Option<Value>,
+fn loop_acts_by_type<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
+    outer: &dyn Fn(Lvl) -> Option<Value<'r>>,
     id: FixId,
 ) -> Result<bool, CoreError> {
     let data = cx.store().fix_data(id).ok_or(CoreError::BadId)?;
@@ -562,7 +573,7 @@ fn loop_acts_by_type(
         return Ok(false);
     }
     let closure = Closure {
-        env: env.clone(),
+        env: *env,
         telescope: data.telescope,
         body: data.result,
     };
@@ -635,21 +646,21 @@ pub(crate) fn running_parts_under(
 /// a binding, and a field of a branch whose scrutinee is a path of a known
 /// type. The function a `Fix` is gets its own function type. Any other
 /// binder, a hypothesis of a branch among them, has none.
-fn typed_under(
-    cx: &Cx,
-    env: &Env,
+fn typed_under<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
     node: Term,
     at: usize,
     count: u32,
     rec: u32,
-) -> Result<Env, CoreError> {
+) -> Result<Env<'r>, CoreError> {
     let store = cx.store();
     let inner = match node {
         Term::Lam(telescope, _) => typed_telescope(cx, env, env, telescope, rec)?.0,
         Term::Let(id) if at == 1 => {
             let data = store.let_data(id).ok_or(CoreError::BadId)?;
             let ty = eval_at(cx, env, data.ty, rec)?;
-            env.push_typed(Value::var(env.level()), ty)
+            env.push_typed(cx.region(), Value::var(env.level()), ty)
         }
         Term::Match(id) => {
             let data = store.match_data(id).ok_or(CoreError::BadId)?;
@@ -661,9 +672,9 @@ fn typed_under(
                 Some(branch) => {
                     let fields = branch_typed(cx, env, data.scrutinee, branch.ctor, rec)?;
                     let typed = fields.len().saturating_sub(env.len());
-                    fresh_under(&fields, count.saturating_sub(typed))
+                    fresh_under(cx.region(), &fields, count.saturating_sub(typed))
                 }
-                None => env.clone(),
+                None => *env,
             }
         }
         // A call of the function itself is read where the function is
@@ -672,15 +683,15 @@ fn typed_under(
         Term::Fix(id) => {
             let data = store.fix_data(id).ok_or(CoreError::BadId)?;
             let inner = typed_telescope(cx, env, env, data.telescope, rec)?.0;
-            fresh_under(&inner, 1)
+            fresh_under(cx.region(), &inner, 1)
         }
-        _ => env.clone(),
+        _ => *env,
     };
     // A term the checker built may bind what the reading above does not
     // know: those binders have no type.
     Ok(match inner.len().checked_sub(env.len()) {
         Some(pushed) if pushed == count => inner,
-        _ => fresh_under(env, count),
+        _ => fresh_under(cx.region(), env, count),
     })
 }
 
@@ -688,24 +699,24 @@ fn typed_under(
 /// Their types are read in `types`, which stands for `env` or for the
 /// binders a type declares them under, and which gains each variable too.
 /// Gives both.
-fn typed_telescope(
-    cx: &Cx,
-    env: &Env,
-    types: &Env,
+fn typed_telescope<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
+    types: &Env<'r>,
     telescope: crate::ids::TelescopeId,
     rec: u32,
-) -> Result<(Env, Env), CoreError> {
+) -> Result<(Env<'r>, Env<'r>), CoreError> {
     let binders = cx
         .store()
         .telescope(telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    let (mut inner, mut types) = (env.clone(), types.clone());
+    let (mut inner, mut types) = (*env, *types);
     for binder in &binders {
         let ty = eval_at(cx, &types, binder.ty, rec)?;
         let var = Value::var(inner.level());
-        inner = inner.push_typed(var.clone(), ty);
-        types = types.push(var);
+        inner = inner.push_typed(cx.region(), var, ty);
+        types = types.push(cx.region(), var);
     }
     Ok((inner, types))
 }
@@ -713,16 +724,16 @@ fn typed_telescope(
 /// `env` with the fields of a branch, each a variable of the type its
 /// constructor declares at the type of the scrutinee, when the scrutinee
 /// is a path whose type is known. Otherwise `env` itself.
-fn branch_typed(
-    cx: &Cx,
-    env: &Env,
+fn branch_typed<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
     scrutinee: TermId,
     ctor: Option<crate::ids::CtorId>,
     rec: u32,
-) -> Result<Env, CoreError> {
+) -> Result<Env<'r>, CoreError> {
     let value = force_at(cx, eval_at(cx, env, scrutinee, rec)?, rec)?;
     let Some(ty) = path_type(cx, env, &value, rec)? else {
-        return Ok(env.clone());
+        return Ok(*env);
     };
     let signature = cx.signature();
     match (force_at(cx, ty, rec)?, ctor) {
@@ -733,23 +744,23 @@ fn branch_typed(
             let params = cx.store().telescope_len(owner.params) as usize;
             let decl = signature.ctor(ctor).ok_or(CoreError::BadId)?;
             let Some(given) = args.get(..params) else {
-                return Ok(env.clone());
+                return Ok(*env);
             };
-            let types = Env::empty().extend(given.iter().cloned());
+            let types = Env::empty().extend(cx.region(), given.iter().cloned());
             Ok(typed_telescope(cx, env, &types, decl.fields, rec)?.0)
         }
         (Value::TupleTy(closure, _), None) => {
             Ok(typed_telescope(cx, env, &closure.env, closure.telescope, rec)?.0)
         }
-        _ => Ok(env.clone()),
+        _ => Ok(*env),
     }
 }
 
 /// The environment with `count` more variables that stand for themselves.
-fn fresh_under(env: &Env, count: u32) -> Env {
-    let mut inner = env.clone();
+fn fresh_under<'r>(region: &'r Region, env: &Env<'r>, count: u32) -> Env<'r> {
+    let mut inner = *env;
     for _ in 0..count {
-        inner = inner.push(Value::var(inner.level()));
+        inner = inner.push(region, Value::var(inner.level()));
     }
     inner
 }
@@ -773,9 +784,9 @@ fn fresh_under(env: &Env, count: u32) -> Env {
 ///
 /// [`crate::check::typing::push_let`], `crate::check::usage::Walk::binding`,
 /// `crate::check::closed::Walk::visit`.
-pub fn binds_a_new_value(
-    cx: &Cx,
-    locals: &Locals,
+pub fn binds_a_new_value<'r>(
+    cx: &Cx<'r>,
+    locals: &Locals<'r>,
     value: TermId,
     rec: u32,
 ) -> Result<bool, CoreError> {
@@ -784,7 +795,12 @@ pub fn binds_a_new_value(
 
 /// Whether a type is a function type that runs: a value of it is a code
 /// address (`lang.md` 2.5).
-fn runs(cx: &Cx, locals: class::Locals<'_>, ty: Value, rec: u32) -> Result<bool, CoreError> {
+fn runs<'r>(
+    cx: &Cx<'r>,
+    locals: class::Locals<'_, 'r>,
+    ty: Value<'r>,
+    rec: u32,
+) -> Result<bool, CoreError> {
     let forced = force_at(cx, ty, rec)?;
     if !matches!(forced, Value::Pi(..)) {
         return Ok(false);
@@ -832,9 +848,9 @@ pub struct NoTerm {
 /// # Called by
 ///
 /// `crate::check::usage::Walk::position_at`, `crate::check::erased::action_in_erased`.
-pub fn call_in_erased(
-    cx: &Cx,
-    locals: &Locals,
+pub fn call_in_erased<'r>(
+    cx: &Cx<'r>,
+    locals: &Locals<'r>,
     term: TermId,
     rec: u32,
 ) -> Result<Option<NoTerm>, CoreError> {
@@ -842,23 +858,23 @@ pub fn call_in_erased(
         cx,
         outer: locals,
         inner: 0,
-        env: locals.env().clone(),
+        env: *locals.env(),
     };
     scan.term(term, rec)
 }
 
 /// The walk of [`call_in_erased`].
-struct Scan<'a> {
-    cx: &'a Cx,
+struct Scan<'a, 'r> {
+    cx: &'a Cx<'r>,
     /// The binders the term stands under.
-    outer: &'a Locals,
+    outer: &'a Locals<'r>,
     /// How many binders the walk has gone under.
     inner: u32,
     /// What every binder in scope stands for.
-    env: Env,
+    env: Env<'r>,
 }
 
-impl Scan<'_> {
+impl<'r> Scan<'_, 'r> {
     /// The level the next binder takes.
     fn level(&self) -> Lvl {
         Lvl(self.outer.depth().0.saturating_add(self.inner))
@@ -866,13 +882,13 @@ impl Scan<'_> {
 
     /// Goes under one binder that stands for itself.
     fn push(&mut self) {
-        self.env = self.env.push(Value::var(self.level()));
+        self.env = self.env.push(self.cx.region(), Value::var(self.level()));
         self.inner = self.inner.saturating_add(1);
     }
 
     /// Leaves the binders past `inner`, with the environment that stood
     /// there.
-    fn leave(&mut self, inner: u32, env: Env) {
+    fn leave(&mut self, inner: u32, env: Env<'r>) {
         self.inner = inner;
         self.env = env;
     }
@@ -903,11 +919,11 @@ impl Scan<'_> {
                         return Ok(Some(found));
                     }
                 }
-                let (inner, env) = (self.inner, self.env.clone());
+                let (inner, env) = (self.inner, self.env);
                 // The binding is transparent here: its value is what the
                 // name stands for.
                 let value = eval_at(self.cx, &self.env, data.value, next)?;
-                self.env = self.env.push(value);
+                self.env = self.env.push(self.cx.region(), value);
                 self.inner = self.inner.saturating_add(1);
                 let found = self.term(data.body, next);
                 self.leave(inner, env);
@@ -934,7 +950,7 @@ impl Scan<'_> {
                     .telescope(telescope)
                     .ok_or(CoreError::BadId)?
                     .to_vec();
-                let (inner, env) = (self.inner, self.env.clone());
+                let (inner, env) = (self.inner, self.env);
                 let found = self.under_typed(&binders, body, next);
                 self.leave(inner, env);
                 return found;
@@ -959,7 +975,7 @@ impl Scan<'_> {
         // Every binder a node brings stands for itself. The default of a
         // binder is not read: it stands at a call that leaves the binder
         // out, and is read there.
-        let (inner, env) = (self.inner, self.env.clone());
+        let (inner, env) = (self.inner, self.env);
         for child in children(self.cx.store(), self.cx.signature(), node)? {
             if child.default {
                 continue;
@@ -968,7 +984,7 @@ impl Scan<'_> {
                 self.push();
             }
             let found = self.term(child.term, next);
-            self.leave(inner, env.clone());
+            self.leave(inner, env);
             if let Some(found) = found? {
                 return Ok(Some(found));
             }
@@ -989,7 +1005,9 @@ impl Scan<'_> {
                 return Ok(Some(found));
             }
             let ty = eval_at(self.cx, &self.env, binder.ty, rec)?;
-            self.env = self.env.push_typed(Value::var(self.level()), ty);
+            self.env = self
+                .env
+                .push_typed(self.cx.region(), Value::var(self.level()), ty);
             self.inner = self.inner.saturating_add(1);
         }
         self.term(body, rec)
@@ -1027,7 +1045,7 @@ impl Scan<'_> {
                 });
                 // A field of an instance is the definition it holds there.
                 let callee = eval_at(self.cx, &self.env, fun, rec)?;
-                if let Some(id) = crate::eval::callee_global(self.cx, callee.clone(), rec)? {
+                if let Some(id) = crate::eval::callee_global(self.cx, callee, rec)? {
                     let found = Some(NoTerm {
                         origin,
                         callee: Some(id),

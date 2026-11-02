@@ -500,7 +500,7 @@ fn kernel(
 /// `lus_elab::passes::finish`.
 fn elaborate_beside_kernel(
     session: &Session,
-) -> (Elaboration<'_>, lus_elab::passes::Passed, Pipeline) {
+) -> (Elaboration<'_, 'static>, lus_elab::passes::Passed, Pipeline) {
     let mut pipeline = Pipeline::start();
     let mut passed = lus_elab::passes::Passed::default();
     let run = lus_elab::top::elaborate_each(session, &mut |run, so_far, whole| {

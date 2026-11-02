@@ -240,8 +240,8 @@ const FACT_FIELDS: u32 = 3;
 /// store. Writes `let_marks` and `loop_marks` of `info`, growing them to the
 /// ids it meets. No variable is left in scope or in the program when it
 /// returns.
-pub fn check_body(
-    cx: &mut Cx,
+pub fn check_body<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
     body: TermId,
@@ -270,8 +270,8 @@ pub fn check_body(
 /// # Called by
 ///
 /// [`crate::check::erased::check_group`].
-pub fn check_global(
-    cx: &mut Cx,
+pub fn check_global<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
     id: GlobalId,
@@ -297,8 +297,8 @@ pub fn check_global(
 /// after it or in the result (rule 6 of `lang.md` 1.3). The caller leaves
 /// out a function its type erases, whose binders are all held at `0`
 /// (`lang.md` 1.2).
-fn check_declared(
-    cx: &mut Cx,
+fn check_declared<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
     (ty, checker): (TermId, bool),
@@ -334,8 +334,8 @@ fn check_declared(
 /// # Called by
 ///
 /// [`crate::check::erased::check_group`].
-pub fn captures_in_erased(
-    cx: &mut Cx,
+pub fn captures_in_erased<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
     id: GlobalId,
@@ -361,8 +361,8 @@ pub fn captures_in_erased(
 
 /// The count of a body under its declared type, when one is known, and
 /// whether the checker runs it.
-fn check_typed(
-    cx: &mut Cx,
+fn check_typed<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
     body: TermId,
@@ -473,12 +473,12 @@ struct Leaf {
 }
 
 /// One walk over the body of one definition.
-struct Walk<'a> {
-    cx: &'a mut Cx,
+struct Walk<'a, 'r> {
+    cx: &'a mut Cx<'r>,
     levels: &'a mut LevelGraph,
     info: &'a mut CheckInfo,
     /// The binders in scope, for the types the walk asks `typing` for.
-    locals: Locals,
+    locals: Locals<'r>,
     /// What has been counted, one for each level of `locals`.
     slots: Vec<Slot>,
     /// What the scopes around a body the walk counts apart had counted of
@@ -501,7 +501,7 @@ struct Walk<'a> {
     /// The type the context gives the next term counted, when it gives one.
     /// A function reads its kind and the class of its result off it;
     /// [`Walk::count`] takes it, so it speaks of that one term only.
-    expected: Option<Value>,
+    expected: Option<Value<'r>>,
     /// Whether the term counted next is the value a function ends in, and
     /// how that value stands. A `Let` and a `match` pass it to their tails.
     tail: Tail,
@@ -510,7 +510,7 @@ struct Walk<'a> {
     ending: bool,
     /// What the rule of an atomic invariant reads of this body (`lang.md`
     /// 4.8).
-    seen: Seen,
+    seen: Seen<'r>,
     /// Whether the walk stands in the body of `main`, past the binding of
     /// the `Mask` of the first thread: that token may be left at the
     /// `}` (`lang.md` 4.2). A lambda written there is no part of it.
@@ -522,7 +522,7 @@ struct Walk<'a> {
     /// number its binder was pushed with. They are read off its type alone,
     /// so they stay good while that binder is in scope. Facts that read a
     /// definition a branch gave are not kept: the next branch gives others.
-    facts: Vec<Option<(u64, Rc<[Value]>)>>,
+    facts: Vec<Option<(u64, Rc<[Value<'r>]>)>>,
     /// The declared type of the global, as written, for the function its
     /// body is: its result stands under the binders of that function.
     /// [`Walk::lam`] takes it, so only the outermost function reads it.
@@ -549,14 +549,18 @@ struct Walk<'a> {
     restated: bool,
 }
 
-impl<'a> Walk<'a> {
+impl<'a, 'r> Walk<'a, 'r> {
     /// A walk that has counted nothing yet.
-    fn new(cx: &'a mut Cx, levels: &'a mut LevelGraph, info: &'a mut CheckInfo) -> Walk<'a> {
+    fn new(
+        cx: &'a mut Cx<'r>,
+        levels: &'a mut LevelGraph,
+        info: &'a mut CheckInfo,
+    ) -> Walk<'a, 'r> {
         Walk {
+            locals: Locals::new(cx.region()),
             cx,
             levels,
             info,
-            locals: Locals::new(),
             slots: Vec::new(),
             apart: Vec::new(),
             errors: Vec::new(),
@@ -582,7 +586,7 @@ impl<'a> Walk<'a> {
     /// The class a binder is held at where the walk stands: the class it is
     /// declared of, and in a tracked function what a value held `tracked`
     /// holds a field of that class at (`lang.md` 1.2).
-    fn held(&self, written: Written, ty: &Value) -> Result<Class, CoreError> {
+    fn held(&self, written: Written, ty: &Value<'r>) -> Result<Class, CoreError> {
         let declared = class_at(self.cx, &self.locals, written, ty)?;
         Ok(match self.tracked {
             true => held_in(Class::Tracked, declared),
@@ -594,7 +598,7 @@ impl<'a> Walk<'a> {
 
     /// Brings a variable into scope at its class. `slots` and `locals` grow
     /// together, so the index of a slot is the level of its binder.
-    fn push_binder(&mut self, ty: Value, (class, name, origin): (Class, Name, Origin)) -> Lvl {
+    fn push_binder(&mut self, ty: Value<'r>, (class, name, origin): (Class, Name, Origin)) -> Lvl {
         let level = self.locals.push_bound(ty);
         // A binder held at `1` or `*` is a variable of the program: a
         // function it holds is not known (`lang.md` 2.15).
@@ -616,7 +620,7 @@ impl<'a> Walk<'a> {
     /// Brings a transparent binding into scope at its class.
     fn push_binding(
         &mut self,
-        (ty, value): (Value, Value),
+        (ty, value): (Value<'r>, Value<'r>),
         (class, name, origin): (Class, Name, Origin),
     ) -> Lvl {
         let level = self.locals.push_defined(ty, value);
@@ -712,12 +716,12 @@ impl<'a> Walk<'a> {
         &mut self,
         term: TermId,
         scale: Class,
-        expected: &Value,
+        expected: &Value<'r>,
         rec: u32,
     ) -> Result<Flow, CoreError> {
         // Only a function reads the type, so nothing else pays for the copy.
         if matches!(self.cx.store().term(term), Some(Term::Lam(..))) {
-            self.expected = Some(expected.clone());
+            self.expected = Some(*expected);
         }
         self.count(term, scale, rec)
     }
@@ -727,7 +731,7 @@ impl<'a> Walk<'a> {
         &mut self,
         term: TermId,
         scale: Class,
-        expected: Option<Value>,
+        expected: Option<Value<'r>>,
         rec: u32,
     ) -> Result<Flow, CoreError> {
         if rec >= MAX_DEPTH {
@@ -751,7 +755,7 @@ impl<'a> Walk<'a> {
         let counts_tokens = matches!(node, Term::Lam(..))
             && match &expected {
                 Some(ty) => matches!(
-                    force_at(self.cx, ty.clone(), next)?,
+                    force_at(self.cx, *ty, next)?,
                     Value::Pi(_, PiClass::Tracked)
                 ),
                 None => false,
@@ -1355,7 +1359,7 @@ impl<'a> Walk<'a> {
         }
         let builds = matches!(self.cx.store().term(fun), Some(Term::Ctor(_)));
         let ty = type_of_at(self.cx, self.levels, &mut self.locals, fun, rec)?;
-        let env = self.locals.env().clone();
+        let env = *self.locals.env();
         let mut values = Vec::with_capacity(args.len());
         for arg in &args {
             values.push(eval_at(self.cx, &env, *arg, rec)?);
@@ -1439,7 +1443,7 @@ impl<'a> Walk<'a> {
         &mut self,
         fun: TermId,
         rec: u32,
-    ) -> Result<Option<(PiClass, Value)>, CoreError> {
+    ) -> Result<Option<(PiClass, Value<'r>)>, CoreError> {
         let head = self.cx.store().term(fun).ok_or(CoreError::BadId)?;
         if !self.watches() || matches!(head, Term::Fix(_) | Term::Ctor(_) | Term::TypeCon(_)) {
             return Ok(None);
@@ -1486,7 +1490,7 @@ impl<'a> Walk<'a> {
         &mut self,
         term: TermId,
         fun: TermId,
-        typed: Option<(PiClass, &[OpenBinder], Value)>,
+        typed: Option<(PiClass, &[OpenBinder<'r>], Value<'r>)>,
         rec: u32,
     ) -> Result<(), CoreError> {
         if !self.watches() {
@@ -1502,7 +1506,7 @@ impl<'a> Walk<'a> {
             let depth = self.locals.depth();
             for binder in binders {
                 if is_opened(self.cx, &binder.ty, rec)? {
-                    takes.push((binder.ty.clone(), depth));
+                    takes.push((binder.ty, depth));
                 }
             }
             gives = self.opened_in(&result, rec)?;
@@ -1525,7 +1529,7 @@ impl<'a> Walk<'a> {
                 match self.cx.store().term(term) {
                     Some(Term::App(_, args)) => {
                         let first = self.cx.store().terms(args).first().copied();
-                        let env = self.locals.env().clone();
+                        let env = *self.locals.env();
                         match first {
                             Some(at) => {
                                 Some((eval_at(self.cx, &env, at, rec)?, self.locals.depth()))
@@ -1602,11 +1606,11 @@ impl<'a> Walk<'a> {
     /// The type of each `Opened` of an `.Atomic` or a `.Sequential`
     /// invariant that a result gives: the result itself, or a field of the
     /// tuple it is (`lang.md` 4.8).
-    fn opened_in(&mut self, result: &Value, rec: u32) -> Result<Vec<Value>, CoreError> {
+    fn opened_in(&mut self, result: &Value<'r>, rec: u32) -> Result<Vec<Value<'r>>, CoreError> {
         if is_opened(self.cx, result, rec)? {
-            return Ok(vec![result.clone()]);
+            return Ok(vec![*result]);
         }
-        let Value::TupleTy(closure, _) = force_at(self.cx, result.clone(), rec)? else {
+        let Value::TupleTy(closure, _) = force_at(self.cx, *result, rec)? else {
             return Ok(Vec::new());
         };
         // The fields stand for themselves: a later field is read under
@@ -1632,7 +1636,7 @@ impl<'a> Walk<'a> {
         &mut self,
         at: FunctionAt,
         here: usize,
-        (result, origin): (Option<&Value>, Origin),
+        (result, origin): (Option<&Value<'r>>, Origin),
         rec: u32,
     ) -> Result<(), CoreError> {
         if !self.watches() {
@@ -1667,9 +1671,9 @@ impl<'a> Walk<'a> {
 
     /// Whether a type is an `Access` or a `Full`: what a read or a write is
     /// given of the cell.
-    fn access_or_full(&self, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    fn access_or_full(&self, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
         let builtins = self.cx.signature().builtins();
-        Ok(match force_at(self.cx, ty.clone(), rec)? {
+        Ok(match force_at(self.cx, *ty, rec)? {
             Value::Rigid(Head::Global(id), _) => builtins.global(Known::MemoryAccess) == Some(id),
             Value::TypeCon(id, _) => builtins.type_con(Known::PreludeFull) == Some(id),
             _ => false,
@@ -1745,7 +1749,7 @@ impl<'a> Walk<'a> {
         &mut self,
         scale: Class,
         written: Written,
-        ty: &Value,
+        ty: &Value<'r>,
     ) -> Result<Class, CoreError> {
         match scale {
             Class::Tracked => held_at(self.cx, &self.locals, Class::Tracked, written, ty),
@@ -1774,7 +1778,7 @@ impl<'a> Walk<'a> {
         if tail == Tail::Inside || !self.result_read {
             self.erased_position(ty, rec)?;
         }
-        let env = self.locals.env().clone();
+        let env = *self.locals.env();
         let value = eval_at(self.cx, &env, ty, rec)?;
         let Value::TupleTy(closure, _) = force_at(self.cx, value, rec)? else {
             return Err(CoreError::Malformed);
@@ -1841,7 +1845,7 @@ impl<'a> Walk<'a> {
         let tail = std::mem::take(&mut self.tail);
         let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
         self.erased_position_at(data.ty, origin, rec)?;
-        let env = self.locals.env().clone();
+        let env = *self.locals.env();
         let ty = eval_at(self.cx, &env, data.ty, rec)?;
         let class = self.held(data.written, &ty)?;
         // The result of a tracked function is held as a value held `tracked`
@@ -1909,7 +1913,7 @@ impl<'a> Walk<'a> {
             self.not_in_program(&ty, data.ty, origin, rec)?;
         }
         let here = self.locals.len();
-        let declared = ty.clone();
+        let declared = ty;
         let binder = (class, data.name, origin);
         match value {
             Some(value) => self.push_binding((ty, value), binder),
@@ -1985,7 +1989,7 @@ impl<'a> Walk<'a> {
         &mut self,
         tree: &Tree,
         (level, class): (Lvl, Class),
-        ty: &Value,
+        ty: &Value<'r>,
         rec: u32,
     ) -> Result<Vec<Leaf>, CoreError> {
         let mut out = Vec::new();
@@ -2011,8 +2015,8 @@ impl<'a> Walk<'a> {
     fn walk_leaves(
         &mut self,
         tree: &Tree,
-        base: &Value,
-        ty: &Value,
+        base: &Value<'r>,
+        ty: &Value<'r>,
         held: Class,
         names: &mut Vec<Name>,
         out: &mut Vec<Leaf>,
@@ -2046,7 +2050,7 @@ impl<'a> Walk<'a> {
             names.push(*name);
             match sub {
                 Some(sub) => {
-                    let field_base = project_at(self.cx, base.clone(), number, *name, next)?;
+                    let field_base = project_at(self.cx, *base, number, *name, next)?;
                     self.walk_leaves(sub, &field_base, &field_ty, here, names, out, next)?;
                 }
                 // A use of the record as a whole is one use of every field of
@@ -2055,7 +2059,7 @@ impl<'a> Walk<'a> {
                 // none of them. What reads one is a path that names it, and
                 // such a path reaches the tree, so it is the branch above.
                 _ => {
-                    let field_base = project_at(self.cx, base.clone(), number, *name, next)?;
+                    let field_base = project_at(self.cx, *base, number, *name, next)?;
                     let first_root = self.is_first_root(&field_base, &field_ty, next)?;
                     let dies = match first_root {
                         true => self.static_that_dies(&field_base, &field_ty, next)?,
@@ -2080,7 +2084,7 @@ impl<'a> Walk<'a> {
 
     /// The name of each field of a record type, a tuple or a type with one
     /// constructor that refines no index (`lang.md` 2.10).
-    fn record_fields(&mut self, ty: &Value, rec: u32) -> Result<Vec<Name>, CoreError> {
+    fn record_fields(&mut self, ty: &Value<'r>, rec: u32) -> Result<Vec<Name>, CoreError> {
         let telescope = self.record_telescope(ty, rec)?;
         let telescope = telescope.ok_or(CoreError::Malformed)?;
         Ok(self
@@ -2096,8 +2100,12 @@ impl<'a> Walk<'a> {
     /// The fields of a type a path goes into, a tuple or a type with one
     /// constructor that refines no index (`lang.md` 2.10), and nothing for
     /// any other type.
-    fn record_telescope(&mut self, ty: &Value, rec: u32) -> Result<Option<TelescopeId>, CoreError> {
-        match force_at(self.cx, ty.clone(), rec)? {
+    fn record_telescope(
+        &mut self,
+        ty: &Value<'r>,
+        rec: u32,
+    ) -> Result<Option<TelescopeId>, CoreError> {
+        match force_at(self.cx, *ty, rec)? {
             Value::TupleTy(closure, _) => Ok(Some(closure.telescope)),
             Value::TypeCon(id, _) => {
                 let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
@@ -2200,13 +2208,18 @@ impl<'a> Walk<'a> {
     ///
     /// `lus_kernel::held::may_leave` checks this again: the tokens main may
     /// leave at its closing brace (`lang.md` 4.2).
-    fn is_first_root(&mut self, base: &Value, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    fn is_first_root(
+        &mut self,
+        base: &Value<'r>,
+        ty: &Value<'r>,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
         let builtins = *self.cx.signature().builtins();
-        match force_at(self.cx, ty.clone(), rec)? {
+        match force_at(self.cx, *ty, rec)? {
             // The access to a cell of static memory, whatever the cell holds
             // now and whatever its part: the cell does not end
             // (`lang.md` 4.2).
@@ -2249,8 +2262,8 @@ impl<'a> Walk<'a> {
                 let [thread, bound] = &args[..] else {
                     return Ok(false);
                 };
-                let thread = force_at(self.cx, thread.clone(), rec)?;
-                let bound = force_at(self.cx, bound.clone(), rec)?;
+                let thread = force_at(self.cx, *thread, rec)?;
+                let bound = force_at(self.cx, *bound, rec)?;
                 Ok(matches!(
                     thread,
                     Value::Rigid(Head::Global(id), ref spine)
@@ -2265,7 +2278,7 @@ impl<'a> Walk<'a> {
                 for (at, name) in fields.iter().enumerate() {
                     let number = u32::try_from(at).unwrap_or(u32::MAX);
                     let (_, field_ty) = field_type_at(self.cx, base, &forced, number, next)?;
-                    let field_base = project_at(self.cx, base.clone(), number, *name, next)?;
+                    let field_base = project_at(self.cx, *base, number, *name, next)?;
                     if !self.is_first_root(&field_base, &field_ty, next)? {
                         return Ok(false);
                     }
@@ -2279,11 +2292,11 @@ impl<'a> Walk<'a> {
     /// Whether a type is a `Future` of `driver.lus`: a value of it used no
     /// time is a future that never ran, which the error says (`lang.md`
     /// 2.5).
-    fn is_future(&self, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    fn is_future(&self, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
         let Some(future) = self.cx.signature().builtins().type_con(Known::DriverFuture) else {
             return Ok(false);
         };
-        Ok(matches!(force_at(self.cx, ty.clone(), rec)?, Value::TypeCon(id, _) if id == future))
+        Ok(matches!(force_at(self.cx, *ty, rec)?, Value::TypeCon(id, _) if id == future))
     }
 
     /// The cell of static memory of a token of type `ty` that `main` may
@@ -2307,8 +2320,8 @@ impl<'a> Walk<'a> {
     /// static memory may hold at the `}` of `main` (`lang.md` 4.2).
     fn static_that_dies(
         &mut self,
-        base: &Value,
-        ty: &Value,
+        base: &Value<'r>,
+        ty: &Value<'r>,
         rec: u32,
     ) -> Result<Option<GlobalId>, CoreError> {
         if rec >= MAX_DEPTH {
@@ -2316,7 +2329,7 @@ impl<'a> Walk<'a> {
         }
         let next = rec.saturating_add(1);
         let builtins = *self.cx.signature().builtins();
-        match force_at(self.cx, ty.clone(), rec)? {
+        match force_at(self.cx, *ty, rec)? {
             Value::Rigid(Head::Global(id), spine)
                 if Some(id) == builtins.global(Known::MemoryAccess)
                     || Some(id) == builtins.global(Known::MemoryShell) =>
@@ -2331,7 +2344,7 @@ impl<'a> Walk<'a> {
                     return Ok(None);
                 };
                 let empty = matches!(
-                    force_at(self.cx, content.clone(), rec)?,
+                    force_at(self.cx, *content, rec)?,
                     Value::Ctor(ctor, _) if Some(ctor) == builtins.ctor(Known::PreludeContentCtorUninit)
                 );
                 if empty {
@@ -2351,7 +2364,7 @@ impl<'a> Walk<'a> {
                 for (at, name) in fields.iter().enumerate() {
                     let number = u32::try_from(at).unwrap_or(u32::MAX);
                     let (_, field_ty) = field_type_at(self.cx, base, &forced, number, next)?;
-                    let field_base = project_at(self.cx, base.clone(), number, *name, next)?;
+                    let field_base = project_at(self.cx, *base, number, *name, next)?;
                     if let Some(cell) = self.static_that_dies(&field_base, &field_ty, next)? {
                         return Ok(Some(cell));
                     }
@@ -2447,7 +2460,7 @@ impl<'a> Walk<'a> {
         (telescope, body): (TelescopeId, TermId),
         origin: Origin,
         scale: Class,
-        expected: Option<Value>,
+        expected: Option<Value<'r>>,
         rec: u32,
     ) -> Result<(), CoreError> {
         let declared = self.declared.take();
@@ -2576,7 +2589,7 @@ impl<'a> Walk<'a> {
         telescope: TelescopeId,
         (here, past): (usize, u32),
         origin: Origin,
-        known: &mut Option<Vec<Value>>,
+        known: &mut Option<Vec<Value<'r>>>,
         rec: u32,
     ) -> Result<u32, CoreError> {
         let binders = self
@@ -2613,7 +2626,7 @@ impl<'a> Walk<'a> {
         (under, body): (u32, TermId),
         (here, past): (usize, u32),
         origin: Origin,
-        known: &mut Option<Vec<Value>>,
+        known: &mut Option<Vec<Value<'r>>>,
         rec: u32,
     ) -> Result<(), CoreError> {
         // With no variable in scope there is nothing outside to capture: the
@@ -2697,10 +2710,10 @@ impl<'a> Walk<'a> {
     fn path_type(
         &self,
         level: Lvl,
-        ty: Value,
+        ty: Value<'r>,
         path: &[(u32, Name)],
         rec: u32,
-    ) -> Result<(Value, Vec<Name>), CoreError> {
+    ) -> Result<(Value<'r>, Vec<Name>), CoreError> {
         let (mut base, mut ty) = (Value::var(level), ty);
         let mut names = Vec::with_capacity(path.len());
         for &(field, name) in path {
@@ -2842,7 +2855,7 @@ impl<'a> Walk<'a> {
                 let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
                 self.facts_in(data.ty, rec)?;
                 self.facts_in(data.value, rec)?;
-                let env = self.locals.env().clone();
+                let env = *self.locals.env();
                 let ty = eval_at(self.cx, &env, data.ty, rec)?;
                 let value = eval_at(self.cx, &env, data.value, rec)?;
                 self.push_binding((ty, value), (Class::Zero, data.name, origin));
@@ -2928,7 +2941,7 @@ impl<'a> Walk<'a> {
             .to_vec();
         for binder in &binders {
             self.facts_in(binder.ty, rec)?;
-            let env = self.locals.env().clone();
+            let env = *self.locals.env();
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
             self.push_binder(ty, (Class::Zero, binder.name, origin));
         }
@@ -2937,7 +2950,7 @@ impl<'a> Walk<'a> {
 
     /// The head of a type as an error names it: a declared type, a type
     /// former, or a variable of the scope.
-    fn head_of(&self, ty: &Value) -> Option<Datum> {
+    fn head_of(&self, ty: &Value<'r>) -> Option<Datum> {
         match ty {
             Value::Rigid(Head::Global(id), _) => Some(Datum::Global(*id)),
             Value::TypeCon(id, _) => Some(Datum::TypeCon(*id)),
@@ -2953,7 +2966,7 @@ impl<'a> Walk<'a> {
     /// function type that ends in one: the variables of that type, and the
     /// fields of that type of every record in scope, reached by path
     /// (`lang.md` section 3 and 3.8).
-    fn objective_facts(&mut self, rec: u32) -> Result<Vec<Value>, CoreError> {
+    fn objective_facts(&mut self, rec: u32) -> Result<Vec<Value<'r>>, CoreError> {
         let mut known = Vec::new();
         for level in 0..self.locals.depth().0 {
             known.extend(self.facts_of_local(Lvl(level), rec)?.iter().cloned());
@@ -2963,7 +2976,7 @@ impl<'a> Walk<'a> {
 
     /// The facts `Objective` the local at a level is or holds, read once
     /// for as long as its binder stays in scope.
-    fn facts_of_local(&mut self, level: Lvl, rec: u32) -> Result<Rc<[Value]>, CoreError> {
+    fn facts_of_local(&mut self, level: Lvl, rec: u32) -> Result<Rc<[Value<'r>]>, CoreError> {
         let (Some(stamp), Some(ty)) = (self.locals.stamp(level), self.locals.ty(level).cloned())
         else {
             return Ok(Rc::from([]));
@@ -2995,10 +3008,10 @@ impl<'a> Walk<'a> {
     /// in a field, `fields` fields deep already.
     fn objective_facts_of(
         &mut self,
-        base: &Value,
-        ty: &Value,
+        base: &Value<'r>,
+        ty: &Value<'r>,
         fields: u32,
-        known: &mut Vec<Value>,
+        known: &mut Vec<Value<'r>>,
         rec: u32,
     ) -> Result<(), CoreError> {
         let builtins = *self.cx.signature().builtins();
@@ -3006,15 +3019,15 @@ impl<'a> Walk<'a> {
         // as one `Objective` does (`lang.md` 2.5).
         for former in [Known::PreludeObjective, Known::PreludeCapturable] {
             if super::nosize::is_fact_of(self.cx, builtins.global(former), ty, rec)? {
-                known.push(ty.clone());
+                known.push(*ty);
                 return Ok(());
             }
         }
         if fields >= FACT_FIELDS {
             return Ok(());
         }
-        let (mut env, telescope) = match force_at(self.cx, ty.clone(), rec)? {
-            Value::TupleTy(closure, _) => (closure.env.clone(), closure.telescope),
+        let (mut env, telescope) = match force_at(self.cx, *ty, rec)? {
+            Value::TupleTy(closure, _) => (closure.env, closure.telescope),
             Value::TypeCon(id, args) => {
                 let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
                 let [only] = decl.ctors.as_slice() else {
@@ -3031,7 +3044,10 @@ impl<'a> Walk<'a> {
                 if !ctor.result_indices.is_empty() || !self.cx.sees(*only) {
                     return Ok(());
                 }
-                (Env::empty().extend(given.iter().cloned()), ctor.fields)
+                (
+                    Env::empty().extend(self.cx.region(), given.iter().cloned()),
+                    ctor.fields,
+                )
             }
             _ => return Ok(()),
         };
@@ -3047,9 +3063,9 @@ impl<'a> Walk<'a> {
         // before it.
         for (at, (name, field_ty)) in binders.into_iter().enumerate() {
             let field_ty = eval_at(self.cx, &env, field_ty, rec)?;
-            let value = project_at(self.cx, base.clone(), count(at), name, rec)?;
+            let value = project_at(self.cx, *base, count(at), name, rec)?;
             self.objective_facts_of(&value, &field_ty, fields.saturating_add(1), known, rec)?;
-            env = env.push(value);
+            env = env.push(self.cx.region(), value);
         }
         Ok(())
     }
@@ -3057,7 +3073,7 @@ impl<'a> Walk<'a> {
     /// The position the body of a function stands in: tracked in a tracked
     /// function and where the result is held `tracked`, and one that runs
     /// anywhere else. A result whose type the context does not give runs.
-    fn result_position(&self, result: Option<&Value>) -> Result<Class, CoreError> {
+    fn result_position(&self, result: Option<&Value<'r>>) -> Result<Class, CoreError> {
         if self.tracked {
             return Ok(Class::Tracked);
         }
@@ -3074,7 +3090,7 @@ impl<'a> Walk<'a> {
 
     /// Whether a function that runs gives a result of class `0`: its body
     /// runs, and the value it ends in is erased (`lang.md` 1.2).
-    fn erased_result(&self, result: Option<&Value>) -> Result<bool, CoreError> {
+    fn erased_result(&self, result: Option<&Value<'r>>) -> Result<bool, CoreError> {
         match result {
             Some(result) if !self.tracked => {
                 Ok(class_at(self.cx, &self.locals, Written::None, result)? == Class::Zero)
@@ -3263,7 +3279,7 @@ impl<'a> Walk<'a> {
     /// it, and `fallback` where the binder stands when the checker wrote it.
     fn not_in_program(
         &mut self,
-        ty: &Value,
+        ty: &Value<'r>,
         written: TermId,
         fallback: Origin,
         rec: u32,
@@ -3275,7 +3291,7 @@ impl<'a> Walk<'a> {
     /// The same for the result of a function, when it is in the program.
     fn result_in_program(
         &mut self,
-        ty: &Value,
+        ty: &Value<'r>,
         written: TermId,
         fallback: Origin,
         rec: u32,
@@ -3289,14 +3305,14 @@ impl<'a> Walk<'a> {
     /// The same for a field a pattern binds, whose type the constructor
     /// declares and no binder of the source writes: it stands at the
     /// `match`.
-    fn field_in_program(&mut self, ty: &Value, at: Origin, rec: u32) -> Result<(), CoreError> {
+    fn field_in_program(&mut self, ty: &Value<'r>, at: Origin, rec: u32) -> Result<(), CoreError> {
         self.holds_no_choice(ty, (None, at), rec)
     }
 
     /// What the three share: the judgment, and the error where it stands.
     fn holds_no_choice(
         &mut self,
-        ty: &Value,
+        ty: &Value<'r>,
         (written, at): (Option<TermId>, Origin),
         rec: u32,
     ) -> Result<(), CoreError> {
@@ -3338,7 +3354,7 @@ impl<'a> Walk<'a> {
         let mut classes = Vec::with_capacity(binders.len());
         for binder in &binders {
             self.erased_position(binder.ty, rec)?;
-            let env = self.locals.env().clone();
+            let env = *self.locals.env();
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
             let class = self.held(binder.written, &ty)?;
             let stands = self.binder_origin(binder.ty, origin);
@@ -3377,8 +3393,8 @@ impl<'a> Walk<'a> {
     /// The type of the name a local function calls itself by, where the `Fix`
     /// stands. A function of no binder is called where it is written
     /// (`lang.md` 2.5), so its name stands for its result.
-    fn self_type(&mut self, data: &FixData, rec: u32) -> Result<Value, CoreError> {
-        let env = self.locals.env().clone();
+    fn self_type(&mut self, data: &FixData, rec: u32) -> Result<Value<'r>, CoreError> {
+        let env = *self.locals.env();
         if self.cx.store().telescope_len(data.telescope) == 0 {
             return eval_at(self.cx, &env, data.result, rec);
         }
@@ -3431,7 +3447,7 @@ impl<'a> Walk<'a> {
         // The result type stands under the binders, before the name, and is
         // an erased position there.
         self.erased_position(data.result, rec)?;
-        let env = self.locals.env().clone();
+        let env = *self.locals.env();
         let result = eval_at(self.cx, &env, data.result, rec)?;
         if !restated {
             self.result_in_program(&result, data.result, origin, rec)?;
@@ -3846,7 +3862,7 @@ impl<'a> Walk<'a> {
             }
             // A type whose other constructors are never built is the one
             // that is: there is nothing to tell apart (`lang.md` 5).
-            if let Value::TypeCon(id, args) = force_at(self.cx, ty.clone(), rec)?
+            if let Value::TypeCon(id, args) = force_at(self.cx, ty, rec)?
                 && crate::layout::built_alone(self.cx, id, &args, depth.0)?.is_some()
             {
                 return Ok(false);
@@ -4034,7 +4050,7 @@ fn either(left: Flow, right: Flow) -> Flow {
 
 /// Whether an address is that of a cell of static memory, or of a field, a
 /// cell or a range inside one (`lang.md` 4.2).
-fn inside_static(cx: &Cx, at: &Value, rec: u32) -> Result<bool, CoreError> {
+fn inside_static<'r>(cx: &Cx<'r>, at: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
     Ok(static_cell_of(cx, at, rec)?.is_some())
 }
 
@@ -4045,19 +4061,26 @@ fn inside_static(cx: &Cx, at: &Value, rec: u32) -> Result<bool, CoreError> {
 ///
 /// One [`force_at`] for each step outwards from the address, linear in its
 /// nesting.
-fn static_cell_of(cx: &Cx, at: &Value, rec: u32) -> Result<Option<GlobalId>, CoreError> {
+fn static_cell_of<'r>(
+    cx: &Cx<'r>,
+    at: &Value<'r>,
+    rec: u32,
+) -> Result<Option<GlobalId>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let mut at = force_at(cx, at.clone(), rec)?;
+    let mut at = force_at(cx, *at, rec)?;
     for _ in 0..MAX_DEPTH {
         let inner = match &at {
             Value::Rigid(Head::Global(cell), spine) if spine.is_empty() => {
                 return Ok(cx.signature().static_cell(*cell).map(|_| *cell));
             }
-            Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
-                crate::value::FormValue::Field(base, ..)
-                | crate::value::FormValue::Arm(base, ..) => base.clone(),
-                _ => return Ok(None),
-            },
+            Value::Rigid(
+                Head::Form(
+                    crate::value::FormValue::Field(base, ..)
+                    | crate::value::FormValue::Arm(base, ..),
+                ),
+                spine,
+            ) if spine.is_empty() => *base,
+            Value::Rigid(Head::Form(_), spine) if spine.is_empty() => return Ok(None),
             // A cell, a range, or the same address at another type: each
             // names its base third.
             Value::Rigid(Head::Global(id), spine)
@@ -4069,7 +4092,7 @@ fn static_cell_of(cx: &Cx, at: &Value, rec: u32) -> Result<Option<GlobalId>, Cor
                     return Ok(None);
                 };
                 match args.get(2) {
-                    Some(base) => base.clone(),
+                    Some(base) => *base,
                     None => return Ok(None),
                 }
             }
@@ -4179,7 +4202,8 @@ mod tests {
 
     #[test]
     fn a_definition_that_the_store_does_not_hold_is_an_error_and_not_a_crash() {
-        let mut cx = Cx::default();
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
         let mut levels = LevelGraph::new();
         let mut info = CheckInfo::default();
         assert_eq!(

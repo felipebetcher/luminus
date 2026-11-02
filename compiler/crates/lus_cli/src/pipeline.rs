@@ -526,7 +526,7 @@ later = function (b: Bit) -> Bit { b };
         pipeline: &mut Pipeline,
         of: &str,
         like: &str,
-    ) -> (Elaboration<'s>, Vec<Diagnostic>) {
+    ) -> (Elaboration<'s, 'static>, Vec<Diagnostic>) {
         let mut passed = passes::Passed::default();
         let mut run = elaborate_each(session, &mut |run, so_far, whole| {
             swap_type(session, run, so_far, of, like);

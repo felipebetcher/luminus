@@ -67,11 +67,11 @@ use crate::holes::decides_a_hole;
 /// Holds what one read of one local found, with no use noted, and is valid only
 /// where `under`, or `exactly` when the read stood on more than the local, still
 /// holds: the read is made again when it does not.
-pub(crate) struct Walked {
+pub(crate) struct Walked<'r> {
     /// The tokens, with no use noted.
-    candidates: Vec<Candidate>,
+    candidates: Vec<Candidate<'r>>,
     /// The tokens that no path goes into.
-    wholes: Vec<Whole>,
+    wholes: Vec<Whole<'r>>,
     /// Whether the read stopped at the depth the search reads.
     cut: bool,
     /// Under what it was read.
@@ -80,9 +80,9 @@ pub(crate) struct Walked {
     exactly: Option<Exactly>,
 }
 
-impl Walked {
+impl<'r> Walked<'r> {
     /// Whether a read now finds what this one found.
-    fn holds(&self, ctx: &Ctx, now: Under) -> bool {
+    fn holds(&self, ctx: &Ctx<'_, 'r>, now: Under) -> bool {
         match self.exactly {
             Some(exactly) => exactly.holds(Exactly::now(ctx)),
             None => self.under == now,
@@ -106,7 +106,7 @@ struct Exactly {
 }
 
 impl Exactly {
-    fn now(ctx: &Ctx) -> Exactly {
+    fn now<'r>(ctx: &Ctx<'_, 'r>) -> Exactly {
         Exactly {
             defs: ctx.cx().innermost_def(),
             solutions: Some(ctx.cx().metas().changes()),
@@ -138,7 +138,7 @@ struct Under {
 
 impl Under {
     /// What a read of a local at this level stands under.
-    fn at(ctx: &Ctx, defs: &Defs, level: Lvl) -> Under {
+    fn at<'r>(ctx: &Ctx<'_, 'r>, defs: &Defs, level: Lvl) -> Under {
         Under {
             rests_on: defs.at_or_below(level),
             taken_back: ctx.cx().metas().taken_back(),
@@ -155,9 +155,9 @@ impl Under {
 /// read under. A slot is used only where its stamp holds, and a copy of the
 /// scope carries what was kept when the copy was made and nothing read after.
 #[derive(Clone, Default)]
-pub(crate) struct Kept {
-    tokens: Option<Rc<Walked>>,
-    facts: Option<Rc<Walked>>,
+pub(crate) struct Kept<'r> {
+    tokens: Option<Rc<Walked<'r>>>,
+    facts: Option<Rc<Walked<'r>>>,
     /// Whether its type is a goal form (`lang.md` 3.1), which each hole
     /// asks of each local in scope.
     goal: Option<GoalRead>,
@@ -165,9 +165,9 @@ pub(crate) struct Kept {
     /// asks of what each statement left in scope.
     field: Option<GoalRead>,
     /// The hypothesis it is, under the binders of a hole.
-    fact: Option<Rc<FactKept>>,
+    fact: Option<Rc<FactKept<'r>>>,
     /// The hypotheses on the paths from it, under the binders of a hole.
-    fields: Option<Rc<FieldsKept>>,
+    fields: Option<Rc<FieldsKept<'r>>>,
     /// How many solutions had been taken back when its type and its value
     /// were found to hold no unknown. A solution given stays, so they hold
     /// none while that count stays; going back to a checkpoint takes back
@@ -186,13 +186,13 @@ pub(crate) struct Kept {
 /// `value` and `ty` stand under the binders of a hole, `places` of which are at
 /// or below the local; they are used only for a hole with that many, and only
 /// where `under` still holds.
-pub(crate) struct FactKept {
+pub(crate) struct FactKept<'r> {
     /// Which local of the run it is ([`Local::pushed`]).
     pub local: u64,
     /// Its proof.
-    pub value: Value,
+    pub value: Value<'r>,
     /// What it proves.
-    pub ty: Value,
+    pub ty: Value<'r>,
     /// How many binders of the unknown stand at or below the local. Two
     /// ways of closing a scope count them differently.
     places: usize,
@@ -210,8 +210,8 @@ pub(crate) struct FactKept {
 ///
 /// As [`FactKept`]: the facts and the notes were read under `places` binders at
 /// or below the local, and hold only where `under` does.
-pub(crate) struct FieldsKept {
-    pub facts: Vec<(String, Value, Value)>,
+pub(crate) struct FieldsKept<'r> {
+    pub facts: Vec<(String, Value<'r>, Value<'r>)>,
     pub notes: Vec<String>,
     places: usize,
     under: Under,
@@ -225,21 +225,21 @@ struct GoalRead {
     under: Under,
 }
 
-impl std::fmt::Debug for Kept {
+impl<'r> std::fmt::Debug for Kept<'r> {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         out.write_str("Kept")
     }
 }
 
-impl Kept {
-    fn of(&self, fact: bool) -> Option<&Rc<Walked>> {
+impl<'r> Kept<'r> {
+    fn of(&self, fact: bool) -> Option<&Rc<Walked<'r>>> {
         match fact {
             true => self.facts.as_ref(),
             false => self.tokens.as_ref(),
         }
     }
 
-    fn set(&mut self, fact: bool, walked: Rc<Walked>) {
+    fn set(&mut self, fact: bool, walked: Rc<Walked<'r>>) {
         match fact {
             true => self.facts = Some(walked),
             false => self.tokens = Some(walked),
@@ -281,7 +281,7 @@ impl Defs {
     ///
     /// Collects every local definition in force and sorts them by level: linear
     /// in them, with the sort. Made once for each read of the scope.
-    pub(crate) fn in_force(ctx: &Ctx) -> Defs {
+    pub(crate) fn in_force<'r>(ctx: &Ctx<'_, 'r>) -> Defs {
         let mut innermost: Vec<(u32, u64)> = ctx
             .cx()
             .defs_in_force()
@@ -336,7 +336,7 @@ impl Uses {
     }
 
     /// The oldest use that covers a candidate.
-    fn of<'c>(&self, ctx: &'c Ctx, candidate: &Candidate) -> Option<&'c TokenUse> {
+    fn of<'c, 'r>(&self, ctx: &'c Ctx<'_, 'r>, candidate: &Candidate<'r>) -> Option<&'c TokenUse> {
         let noted = ctx.token_uses();
         self.by_root
             .get(&candidate.root.0)?
@@ -415,7 +415,7 @@ impl Part {
     /// Reads into the part each local born since and each one changed in
     /// place, and each local at or above the lowest level whose definitions
     /// in force changed since: a read of it may find another thing there.
-    fn bring_up(&mut self, ctx: &mut Ctx, fact: bool, defs: &Defs) -> Elab<()> {
+    fn bring_up<'r>(&mut self, ctx: &mut Ctx<'_, 'r>, fact: bool, defs: &Defs) -> Elab<'r, ()> {
         if let Some(level) = defs.first_change(&self.defs) {
             let from = ctx
                 .locals()
@@ -546,12 +546,12 @@ impl Index {
 /// # Called by
 ///
 /// [`read_from`].
-fn indexed(
-    ctx: &mut Ctx,
+fn indexed<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     fact: bool,
     former: Option<Former>,
     defs: &Defs,
-) -> Elab<(Vec<usize>, Uses)> {
+) -> Elab<'r, (Vec<usize>, Uses)> {
     let mut index = ctx.take_token_index();
     if !index.valid {
         index = Index {
@@ -584,8 +584,8 @@ fn indexed(
 /// Whether every place from `first` that holds a token not used, or for a
 /// fact a value, whose former may be `former` is among `places`: what a
 /// read of every local finds, against what the index gave.
-fn same_places(
-    ctx: &mut Ctx,
+fn same_places<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     places: &[usize],
     (first, fact): (usize, bool),
     former: Option<Former>,
@@ -608,7 +608,7 @@ fn same_places(
 }
 
 /// A place the index holds whose tokens are all used leaves it.
-fn spent(ctx: &mut Ctx, at: usize) {
+fn spent<'r>(ctx: &mut Ctx<'_, 'r>, at: usize) {
     let mut index = ctx.take_token_index();
     if index.valid && !index.tokens.volatile.contains(&at) {
         index.tokens.drop_place(at);
@@ -641,13 +641,13 @@ fn spent(ctx: &mut Ctx, at: usize) {
 ///
 /// [`crate::tokens::scan`], [`crate::tokens::scan_unused`],
 /// [`crate::tokens::every_value`].
-pub(super) fn read(
-    ctx: &mut Ctx,
+pub(super) fn read<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     limit: usize,
     after: Option<usize>,
     fact: bool,
     wanted: Wanted,
-) -> Elab<Scan> {
+) -> Elab<'r, Scan<'r>> {
     read_from(ctx, 0, (limit, after, fact), wanted)
 }
 
@@ -662,12 +662,12 @@ pub(super) fn read(
 /// # Called by
 ///
 /// [`read`], `crate::tokens::unused_from`.
-pub(super) fn read_from(
-    ctx: &mut Ctx,
+pub(super) fn read_from<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     from: usize,
     (limit, after, fact): (usize, Option<usize>, bool),
     wanted: Wanted,
-) -> Elab<Scan> {
+) -> Elab<'r, Scan<'r>> {
     let mut out = Scan::default();
     let first = match fact {
         true => 0,
@@ -750,7 +750,12 @@ pub(super) fn read_from(
 /// The tokens under the local at a place of the scope: what was kept of
 /// it, or one read of it, kept when no later read can find anything else.
 /// `None` for a local the search does not look at.
-fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Walked>>> {
+fn under<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: usize,
+    fact: bool,
+    defs: &Defs,
+) -> Elab<'r, Option<Rc<Walked<'r>>>> {
     let Some(local) = ctx.local(at) else {
         return Ok(None);
     };
@@ -773,7 +778,7 @@ fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Wa
         // A name bound to a path is that path, which its own local gives.
         LocalKind::Defined(value) => match path_of_value(value) {
             Some(_) => return Ok(None),
-            None => (value.clone(), true),
+            None => (*value, true),
         },
         _ => return Ok(None),
     };
@@ -785,7 +790,7 @@ fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Wa
         },
     };
     let pushed = local.pushed();
-    let ty = local.ty.clone();
+    let ty = local.ty;
     let reads = ctx.cx().def_reads();
     let before = (Exactly::now(ctx), ctx.cx().metas().count());
     let found = read_under(ctx, local.level, &value, &ty, held)?;
@@ -825,9 +830,10 @@ fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Wa
 /// Whether a type, the value of a local and every local definition in force
 /// mention no unknown: a read through those definitions finds the same while
 /// they stay in force, whatever is solved elsewhere.
-fn settled(ctx: &mut Ctx, ty: &Value, value: Option<&Value>) -> bool {
-    let known =
-        |ctx: &mut Ctx, value: &Value| crate::equal_types::is_known(ctx, value).unwrap_or(false);
+fn settled<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, value: Option<&Value<'r>>) -> bool {
+    let known = |ctx: &mut Ctx<'_, 'r>, value: &Value<'r>| {
+        crate::equal_types::is_known(ctx, value).unwrap_or(false)
+    };
     if !known(ctx, ty) || value.is_some_and(|value| !known(ctx, value)) {
         return false;
     }
@@ -837,18 +843,18 @@ fn settled(ctx: &mut Ctx, ty: &Value, value: Option<&Value>) -> bool {
 }
 
 /// One read of a local and of the fields under it.
-fn read_under(
-    ctx: &mut Ctx,
+fn read_under<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     root: Lvl,
-    value: &Value,
-    ty: &Value,
+    value: &Value<'r>,
+    ty: &Value<'r>,
     held: Option<super::Held>,
-) -> Elab<Scan> {
+) -> Elab<'r, Scan<'r>> {
     let node = Candidate {
         root,
         steps: Path::root(),
-        value: value.clone(),
-        ty: ty.clone(),
+        value: *value,
+        ty: *ty,
         used: None,
         former: Former::Other,
     };
@@ -890,20 +896,20 @@ impl Tries {
 /// asks it of one use in eight, so every program it checks tries what is
 /// kept against the scope, after each checkpoint it went back to. The read
 /// is not counted as work of the definition.
-fn still_so(ctx: &mut Ctx, at: usize, fact: bool, kept: &Walked) -> bool {
+fn still_so<'r>(ctx: &mut Ctx<'_, 'r>, at: usize, fact: bool, kept: &Walked<'r>) -> bool {
     let Some(local) = ctx.local(at) else {
         return false;
     };
     let value = match &local.kind {
         LocalKind::Bound => Value::var(local.level),
-        LocalKind::Defined(value) => value.clone(),
+        LocalKind::Defined(value) => *value,
         _ => return false,
     };
     let held = match fact {
         true => None,
         false => held_of_local(local),
     };
-    let (root, ty) = (local.level, local.ty.clone());
+    let (root, ty) = (local.level, local.ty);
     let left = ctx.cx().work_left();
     let found = read_under(ctx, root, &value, &ty, held);
     ctx.cx().set_work(left);
@@ -944,7 +950,7 @@ fn still_so(ctx: &mut Ctx, at: usize, fact: bool, kept: &Walked) -> bool {
 ///
 /// [`crate::hypotheses::ScopeRead::of`],
 /// `crate::hypotheses::rebound_hold_no_unknown`.
-pub(crate) fn holds_no_unknown(ctx: &mut Ctx, at: usize, local: &Local) -> bool {
+pub(crate) fn holds_no_unknown<'r>(ctx: &mut Ctx<'_, 'r>, at: usize, local: &Local<'r>) -> bool {
     let taken_back = ctx.cx().metas().taken_back();
     let here = ctx
         .local(at)
@@ -956,8 +962,9 @@ pub(crate) fn holds_no_unknown(ctx: &mut Ctx, at: usize, local: &Local) -> bool 
     {
         return true;
     }
-    let known =
-        |ctx: &mut Ctx, value: &Value| crate::equal_types::is_known(ctx, value).unwrap_or(false);
+    let known = |ctx: &mut Ctx<'_, 'r>, value: &Value<'r>| {
+        crate::equal_types::is_known(ctx, value).unwrap_or(false)
+    };
     let none = known(ctx, &local.ty)
         && match &local.kind {
             LocalKind::Defined(value) => known(ctx, value),
@@ -984,7 +991,12 @@ pub(crate) fn holds_no_unknown(ctx: &mut Ctx, at: usize, local: &Local) -> bool 
 /// # Called by
 ///
 /// [`crate::hypotheses::ScopeRead::of`].
-pub(crate) fn is_goal_form(ctx: &mut Ctx, at: usize, local: &Local, defs: &Defs) -> bool {
+pub(crate) fn is_goal_form<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: usize,
+    local: &Local<'r>,
+    defs: &Defs,
+) -> bool {
     kept_answer(ctx, at, local, defs, (Asked::Goal, None), &mut |ctx| {
         decides_a_hole(ctx.cx(), &local.ty, 0).is_some()
     })
@@ -1003,13 +1015,13 @@ pub(crate) fn is_goal_form(ctx: &mut Ctx, at: usize, local: &Local, defs: &Defs)
 /// # Called by
 ///
 /// `crate::hypotheses::fields_hold_a_fact`.
-pub(crate) fn holds_a_fact(
-    ctx: &mut Ctx,
+pub(crate) fn holds_a_fact<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     at: usize,
-    local: &Local,
+    local: &Local<'r>,
     defs: &Defs,
-    value: &Value,
-    read: &mut dyn FnMut(&mut Ctx) -> bool,
+    value: &Value<'r>,
+    read: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> bool,
 ) -> bool {
     kept_answer(ctx, at, local, defs, (Asked::Fact, Some(value)), read)
 }
@@ -1027,13 +1039,13 @@ enum Asked {
 /// scope, kept with the local of the scope that stands at `at` when it is
 /// the same one. `read` leaves nothing but its answer. It is kept where
 /// the type holds no unknown, and neither does the value `read` reads too.
-fn kept_answer(
-    ctx: &mut Ctx,
+fn kept_answer<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     at: usize,
-    local: &Local,
+    local: &Local<'r>,
     defs: &Defs,
-    (asked, value): (Asked, Option<&Value>),
-    read: &mut dyn FnMut(&mut Ctx) -> bool,
+    (asked, value): (Asked, Option<&Value<'r>>),
+    read: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> bool,
 ) -> bool {
     let now = Under::at(ctx, defs, local.level);
     let here = ctx
@@ -1102,13 +1114,13 @@ fn kept_answer(
 /// # Called by
 ///
 /// [`crate::hypotheses::ScopeRead::of`].
-pub(crate) fn kept_fields(
-    ctx: &Ctx,
+pub(crate) fn kept_fields<'r>(
+    ctx: &Ctx<'_, 'r>,
     at: usize,
-    local: &Local,
+    local: &Local<'r>,
     defs: &Defs,
     places: usize,
-) -> Option<Rc<FieldsKept>> {
+) -> Option<Rc<FieldsKept<'r>>> {
     let now = Under::at(ctx, defs, local.level);
     let here = ctx.local(at)?;
     let kept = ctx.kept(at)?.fields.as_ref()?;
@@ -1129,13 +1141,13 @@ pub(crate) fn kept_fields(
 /// # Called by
 ///
 /// [`crate::hypotheses::ScopeRead::of`].
-pub(crate) fn keep_fields(
-    ctx: &mut Ctx,
+pub(crate) fn keep_fields<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     at: usize,
-    local: &Local,
+    local: &Local<'r>,
     defs: &Defs,
     places: usize,
-    (facts, notes): (Vec<(String, Value, Value)>, Vec<String>),
+    (facts, notes): (Vec<(String, Value<'r>, Value<'r>)>, Vec<String>),
 ) {
     let under = Under::at(ctx, defs, local.level);
     if ctx
@@ -1153,7 +1165,7 @@ pub(crate) fn keep_fields(
     ctx.keep(at, local.pushed(), |slot| slot.fields = Some(kept));
 }
 
-impl std::fmt::Debug for FactKept {
+impl<'r> std::fmt::Debug for FactKept<'r> {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(out, "FactKept({})", self.local)
     }
@@ -1170,13 +1182,13 @@ impl std::fmt::Debug for FactKept {
 /// # Called by
 ///
 /// `crate::hypotheses::kept_hypothesis`, `crate::hypotheses::moved`.
-pub(crate) fn kept_fact(
-    ctx: &Ctx,
+pub(crate) fn kept_fact<'r>(
+    ctx: &Ctx<'_, 'r>,
     at: usize,
-    local: &Local,
+    local: &Local<'r>,
     defs: &Defs,
     places: usize,
-) -> Option<Rc<FactKept>> {
+) -> Option<Rc<FactKept<'r>>> {
     let now = Under::at(ctx, defs, local.level);
     let here = ctx.local(at)?;
     let kept = ctx.kept(at)?.fact.as_ref()?;
@@ -1197,14 +1209,14 @@ pub(crate) fn kept_fact(
 ///
 /// `crate::hypotheses::moved`, [`crate::reads::Reads::keep_proof`],
 /// `crate::holes::Decide::content_steps`, `crate::holes::Decide::shown_facts`.
-pub(crate) fn keep_fact(
-    ctx: &mut Ctx,
+pub(crate) fn keep_fact<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     at: usize,
-    local: &Local,
+    local: &Local<'r>,
     defs: &Defs,
     places: usize,
-    (value, ty): (Value, Value),
-) -> Option<Rc<FactKept>> {
+    (value, ty): (Value<'r>, Value<'r>),
+) -> Option<Rc<FactKept<'r>>> {
     let under = Under::at(ctx, defs, local.level);
     let here = ctx.local(at)?;
     if here.pushed() != local.pushed() {

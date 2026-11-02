@@ -104,7 +104,8 @@ fn a_term_with_no_variable_of_the_outer_scope_comes_back_as_the_same_id() {
     let var = f.b.var(0);
     let call = f.b.app(succ, &[var]);
     let term = f.b.lam(&[x], call);
-    let mut cx = f.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = f.b.take_cx(&region);
     let count = cx.store().term_count();
     assert_eq!(weaken(&mut cx, term, Lvl(0), 3), Ok(term));
     assert_eq!(cx.store().term_count(), count);
@@ -124,7 +125,8 @@ fn a_variable_below_the_cutoff_stays_and_one_at_it_moves() {
     let pair_ty = f.b.tuple_ty(&[a, bb]);
     let pair = f.b.tuple(pair_ty, &[outer, own]);
     let term = f.b.lam(&[x], pair);
-    let mut cx = f.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = f.b.take_cx(&region);
     let (before, after) = before_and_after(&f, &mut cx, (&[m], &[g]), term);
     assert!(before.contains("(m, x)"), "{before}");
     assert_eq!(body(&before), body(&after), "{before}\n{after}");
@@ -144,7 +146,8 @@ fn a_binder_type_under_a_telescope_reads_the_binders_before_it() {
     let y = f.b.binder(Mark::Many, "y", y_ty);
     let own = f.b.var(0);
     let term = f.b.lam(&[x, y], own);
-    let mut cx = f.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = f.b.take_cx(&region);
     let (before, after) = before_and_after(&f, &mut cx, (&[m], &[g]), term);
     assert!(before.contains("x: Box(m), y: Box(x)"), "{before}");
     assert_eq!(body(&before), body(&after), "{before}\n{after}");
@@ -178,7 +181,8 @@ fn a_branch_body_reads_its_fields_and_then_the_outer_scope() {
         motive,
         &[(f.zero, zero_pair), (f.succ, pair)],
     );
-    let mut cx = f.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = f.b.take_cx(&region);
     let (before, after) = before_and_after(&f, &mut cx, (&[k, n], &[g, h]), term);
     assert!(before.contains("(succ(pred), k)"), "{before}");
     assert!(before.contains("(k, zero)"), "{before}");

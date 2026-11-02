@@ -175,9 +175,9 @@ pub enum Float {
 /// # Called by
 ///
 /// `crate::layout::Walk::lay`.
-pub fn float_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Float, CoreError> {
+pub fn float_at<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Float, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
+    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
         return Ok(Float::Other);
     };
     if builtins.global(Known::FloatsFloat) != Some(id) {
@@ -211,12 +211,16 @@ pub fn float_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Float, CoreError> {
 /// # Called by
 ///
 /// [`float_at`], [`literal_at`], [`literal_call`], `crate::eval::float_call`.
-pub fn precision_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Precision>, CoreError> {
+pub fn precision_at<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
+    rec: u32,
+) -> Result<Option<Precision>, CoreError> {
     let builtins = *cx.signature().builtins();
-    Ok(precision_of(&builtins, &force_at(cx, value.clone(), rec)?))
+    Ok(precision_of(&builtins, &force_at(cx, *value, rec)?))
 }
 
-fn precision_of(builtins: &Builtins, value: &Value) -> Option<Precision> {
+fn precision_of<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Precision> {
     let Value::Ctor(ctor, args) = value else {
         return None;
     };
@@ -248,9 +252,13 @@ fn precision_of(builtins: &Builtins, value: &Value) -> Option<Precision> {
 /// # Called by
 ///
 /// `crate::eval::builtin_call`, `crate::eval::float_call`.
-pub fn literal_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Precision, u64)>, CoreError> {
+pub fn literal_at<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
+    rec: u32,
+) -> Result<Option<(Precision, u64)>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let forced = force_at(cx, value.clone(), rec)?;
+    let forced = force_at(cx, *value, rec)?;
     let Value::Rigid(Head::Global(id), spine) = &forced else {
         return Ok(None);
     };
@@ -266,7 +274,7 @@ pub fn literal_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Precision,
     let Some(precision) = precision_at(cx, precision, rec)? else {
         return Ok(None);
     };
-    Ok(match force_at(cx, bits.clone(), rec)? {
+    Ok(match force_at(cx, *bits, rec)? {
         Value::Integer(ty, bits) if ty == precision.bits_type() => Some((precision, bits)),
         _ => None,
     })
@@ -291,9 +299,9 @@ pub fn literal_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Precision,
 /// # Called by
 ///
 /// `crate::strict::Run::call_global`, `crate::strict::Run::project`.
-pub fn literal_call(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
+pub fn literal_call<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
     let builtins = *cx.signature().builtins();
-    let forced = force_at(cx, value.clone(), rec)?;
+    let forced = force_at(cx, *value, rec)?;
     let Value::Rigid(Head::Global(id), spine) = &forced else {
         return Ok(false);
     };
@@ -311,7 +319,7 @@ pub fn literal_call(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError>
         return Ok(false);
     };
     Ok(matches!(
-        force_at(cx, bits.clone(), rec)?,
+        force_at(cx, *bits, rec)?,
         Value::Integer(ty, _) if ty == precision.bits_type()
     ))
 }
@@ -333,7 +341,7 @@ pub fn literal_call(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError>
 /// # Called by
 ///
 /// `crate::check::closed::Walk::app`, `crate::check::usage::Walk::counted`.
-pub fn is_literal_term(cx: &Cx, term: crate::ids::TermId) -> bool {
+pub fn is_literal_term<'r>(cx: &Cx<'r>, term: crate::ids::TermId) -> bool {
     use crate::term::Term;
     let store = cx.store();
     let builtins = cx.signature().builtins();

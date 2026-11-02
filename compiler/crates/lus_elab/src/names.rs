@@ -34,7 +34,11 @@ pub enum Resolved {
 /// The constructor `.name` reaches in the type its place gives, if any. The
 /// type has to force to an inductive type with a constructor of that name that
 /// is visible here (`lang.md` 2.3).
-pub fn constructor_of(ctx: &mut Ctx, expected: &Value, sym: Symbol) -> Elab<Option<CtorId>> {
+pub fn constructor_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expected: &Value<'r>,
+    sym: Symbol,
+) -> Elab<'r, Option<CtorId>> {
     let forced = ctx.force(expected)?;
     let Value::TypeCon(type_con, _) = forced else {
         return Ok(None);
@@ -56,13 +60,13 @@ pub fn constructor_of(ctx: &mut Ctx, expected: &Value, sym: Symbol) -> Elab<Opti
 /// The type is the one `Type` names, its parameters and indices unknowns that
 /// the entries and the expected type solve; where the expected type is that
 /// same type, it is taken whole, as `.name` would take it.
-pub fn type_constructor(
-    ctx: &mut Ctx,
+pub fn type_constructor<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     callee: ExprId,
     args: Range<Arg>,
-    expected: Option<&Value>,
-) -> Elab<Option<(TermId, Value)>> {
+    expected: Option<&Value<'r>>,
+) -> Elab<'r, Option<(TermId, Value<'r>)>> {
     let Expr::Path { base, field } = ctx.expr(callee) else {
         return Ok(None);
     };
@@ -78,7 +82,7 @@ pub fn type_constructor(
     let origin = ctx.origin_of_expr(expr);
     let same = match expected {
         Some(expected) => match ctx.force(expected)? {
-            Value::TypeCon(found, _) if found == type_con => Some(expected.clone()),
+            Value::TypeCon(found, _) if found == type_con => Some(*expected),
             _ => None,
         },
         None => None,
@@ -100,7 +104,7 @@ pub fn type_constructor(
 /// The type a base of a path names, when it names one: a name of the file or
 /// of the prelude that nothing local hides, a name a block bound to one, or a
 /// `pub` name of a module (`lang.md` 2.3 and 2.9).
-fn type_of_base(ctx: &mut Ctx, base: ExprId) -> Elab<Option<TypeConId>> {
+fn type_of_base<'r>(ctx: &mut Ctx<'_, 'r>, base: ExprId) -> Elab<'r, Option<TypeConId>> {
     let item = match ctx.expr(base) {
         Expr::Name(name) => {
             if let Some(at) = ctx.lookup_local(name.sym) {
@@ -137,7 +141,7 @@ fn type_of_base(ctx: &mut Ctx, base: ExprId) -> Elab<Option<TypeConId>> {
 
 /// The type former a global stands for, when its value is one with no
 /// argument applied.
-fn global_type_con(ctx: &mut Ctx, global: GlobalId) -> Option<TypeConId> {
+fn global_type_con<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId) -> Option<TypeConId> {
     let term = ctx.add(Term::Global(global), Origin::CHECKER);
     let value = ctx.eval(term).ok()?;
     match ctx.force(&value).ok()? {
@@ -148,7 +152,11 @@ fn global_type_con(ctx: &mut Ctx, global: GlobalId) -> Option<TypeConId> {
 
 /// A type former applied to unknowns for its parameters and its indices. They
 /// stand in an erased position.
-fn open_type(ctx: &mut Ctx, type_con: TypeConId, origin: Origin) -> Elab<Value> {
+fn open_type<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    type_con: TypeConId,
+    origin: Origin,
+) -> Elab<'r, Value<'r>> {
     let Some(decl) = ctx.cx().signature().type_con(type_con).cloned() else {
         return Err(ElabError::Core(lus_core::error::CoreError::BadId));
     };
@@ -160,23 +168,27 @@ fn open_type(ctx: &mut Ctx, type_con: TypeConId, origin: Origin) -> Elab<Value> 
         binders.extend_from_slice(found);
     }
     let was = ctx.set_position(Position::Erased);
-    let made: Elab<Vec<Value>> = (|ctx: &mut Ctx| {
+    let made: Elab<Vec<Value>> = (|ctx: &mut Ctx<'_, 'r>| {
         let mut env = Env::empty();
         let mut args = Vec::with_capacity(binders.len());
         for binder in &binders {
             let ty = ctx.eval_in(&env, binder.ty)?;
             let (_, value) = ctx.fresh_meta(&ty, origin)?;
-            env = env.push(value.clone());
+            env = env.push(ctx.cx().region(), value);
             args.push(value);
         }
         Ok(args)
     })(ctx);
     ctx.set_position(was);
-    Ok(Value::TypeCon(type_con, made?.into()))
+    Ok(Value::TypeCon(type_con, ctx.cx().region().run(made?)))
 }
 
 /// LUS2024 for `Type.name` where the type has no constructor of that name.
-fn no_such_constructor_of(ctx: &mut Ctx, name: Ident, type_con: TypeConId) -> ElabError {
+fn no_such_constructor_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    name: Ident,
+    type_con: TypeConId,
+) -> ElabError<'r> {
     let text = ctx.text(name.sym).to_string();
     let owner = type_name(ctx, type_con).shown;
     let ctors = visible_ctors(ctx, type_con);
@@ -223,7 +235,7 @@ pub struct TypeName {
 }
 
 /// How a type former is named from the module being checked.
-pub fn type_name(ctx: &Ctx, type_con: TypeConId) -> TypeName {
+pub fn type_name<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId) -> TypeName {
     let Some(decl) = ctx.cx().signature().type_con(type_con) else {
         return TypeName {
             shown: "?".to_string(),
@@ -260,7 +272,7 @@ pub fn type_name(ctx: &Ctx, type_con: TypeConId) -> TypeName {
 }
 
 /// Whether the bare name of a type reaches that type here.
-fn bare_reaches(ctx: &Ctx, owner: ModuleId, type_con: TypeConId) -> bool {
+fn bare_reaches<'r>(ctx: &Ctx<'_, 'r>, owner: ModuleId, type_con: TypeConId) -> bool {
     let session = ctx.session();
     let found = session
         .items(owner)
@@ -289,7 +301,7 @@ fn bare_reaches(ctx: &Ctx, owner: ModuleId, type_con: TypeConId) -> bool {
 
 /// What a name of an expression reaches: a local, then a name of the top
 /// level. A bare name is never a constructor (`lang.md` 2.3).
-pub fn resolve(ctx: &mut Ctx, name: Ident) -> Elab<Resolved> {
+pub fn resolve<'r>(ctx: &mut Ctx<'_, 'r>, name: Ident) -> Elab<'r, Resolved> {
     if let Some(at) = ctx.lookup_local(name.sym) {
         return match local_module_name(ctx, at) {
             Some(FromModule::Global(global)) => Ok(Resolved::Global(global)),
@@ -314,7 +326,7 @@ pub fn resolve(ctx: &mut Ctx, name: Ident) -> Elab<Resolved> {
 
 /// LUS1010: a root written where a value is asked. A root is a directory, the
 /// head of a path and never a value (`lang.md` 2.9).
-fn root_as_value(ctx: &Ctx, name: Ident) -> ElabError {
+fn root_as_value<'r>(ctx: &Ctx<'_, 'r>, name: Ident) -> ElabError<'r> {
     let text = ctx.text(name.sym).to_string();
     let loc = ctx.loc_of_span(name.span);
     ElabError::of(
@@ -328,7 +340,7 @@ fn root_as_value(ctx: &Ctx, name: Ident) -> ElabError {
 }
 
 /// What a local a block bound from a module stands for, when it is one.
-fn local_module_name(ctx: &Ctx, at: usize) -> Option<FromModule> {
+fn local_module_name<'r>(ctx: &Ctx<'_, 'r>, at: usize) -> Option<FromModule> {
     match ctx.local(at)?.kind {
         LocalKind::FromModule(target) => Some(target),
         _ => None,
@@ -339,12 +351,12 @@ fn local_module_name(ctx: &Ctx, at: usize) -> Option<FromModule> {
 /// module, a path from a root that nothing in scope hides, such as `std.vec`,
 /// or a field of a module that is itself a module (`lang.md` 2.9). Anything
 /// else is a value, and `None`.
-pub fn module_of(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<ModuleId>> {
+pub fn module_of<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, Option<ModuleId>> {
     Ok(module_named(ctx, expr))
 }
 
 /// The module a path names, read only.
-fn module_named(ctx: &Ctx, expr: ExprId) -> Option<ModuleId> {
+fn module_named<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<ModuleId> {
     let ast = ctx.ast()?;
     let session = ctx.session();
     let module = ctx.module();
@@ -370,7 +382,7 @@ fn module_named(ctx: &Ctx, expr: ExprId) -> Option<ModuleId> {
 /// and `member` give, read only, with no error built for a name that names
 /// none. A caller that only asks whether a callee is a global, as a hoist
 /// does for every call it looks at, reads it here and leaves nothing behind.
-pub fn global_named(ctx: &Ctx, expr: ExprId) -> Option<GlobalId> {
+pub fn global_named<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<GlobalId> {
     match ctx.expr(expr) {
         Expr::Name(name) => {
             if let Some(at) = ctx.lookup_local(name.sym) {
@@ -400,7 +412,7 @@ pub fn global_named(ctx: &Ctx, expr: ExprId) -> Option<GlobalId> {
 
 /// The inductive type that a name, or a path from a module, names, read as
 /// [`global_named`] reads a global.
-pub fn type_named(ctx: &Ctx, expr: ExprId) -> Option<lus_core::ids::TypeConId> {
+pub fn type_named<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<lus_core::ids::TypeConId> {
     let item = match ctx.expr(expr) {
         Expr::Name(name) => {
             if ctx.lookup_local(name.sym).is_some() {
@@ -430,7 +442,7 @@ pub fn type_named(ctx: &Ctx, expr: ExprId) -> Option<lus_core::ids::TypeConId> {
 /// written, so it stands only where no type is asked: the right side of a
 /// definition, the head of a path, the right side of a pattern (`lang.md`
 /// 2.9).
-pub fn module_has_no_type(ctx: &Ctx, span: Span, target: ModuleId) -> ElabError {
+pub fn module_has_no_type<'r>(ctx: &Ctx<'_, 'r>, span: Span, target: ModuleId) -> ElabError<'r> {
     let session = ctx.session();
     let module = session.name_of(target).to_string();
     let loc = ctx.loc_of_span(span);
@@ -454,7 +466,11 @@ pub fn module_has_no_type(ctx: &Ctx, span: Span, target: ModuleId) -> ElabError 
 /// The error of `.name` where the type its place gives has no constructor of
 /// that name: LUS2024 with the constructors of that type, and LUS2025 when
 /// nothing gives the type (`lang.md` 2.3).
-pub fn no_constructor(ctx: &mut Ctx, name: Ident, expected: &Value) -> ElabError {
+pub fn no_constructor<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    name: Ident,
+    expected: &Value<'r>,
+) -> ElabError<'r> {
     // The type may have a constructor of that name that its module does not
     // export: that is what the error says (`lang.md` 2.9). A type with
     // parameters left out is read through its former.
@@ -526,16 +542,19 @@ pub fn no_constructor(ctx: &mut Ctx, name: Ident, expected: &Value) -> ElabError
 
 /// The former of a some-type, the type of its last field, `Vec` of
 /// `Vec(T = u64)` (`lang.md` 2.3 and 2.13). `None` for any other tuple type.
-fn some_type_former(ctx: &mut Ctx, closure: &lus_core::value::Closure) -> Option<TypeConId> {
+fn some_type_former<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    closure: &lus_core::value::Closure<'r>,
+) -> Option<TypeConId> {
     let binders = ctx.cx().store().telescope(closure.telescope)?.to_vec();
     if !lus_core::check::tokens::is_some_type(ctx.cx(), &binders) {
         return None;
     }
     let (last, left) = binders.split_last()?;
-    let mut env = closure.env.clone();
+    let mut env = closure.env;
     for _ in left {
         let level = Lvl(env.len());
-        env = env.push(Value::var(level));
+        env = env.push(ctx.cx().region(), Value::var(level));
     }
     let ty = ctx.eval_in(&env, last.ty).ok()?;
     match ctx.force(&ty).ok()? {
@@ -547,7 +566,7 @@ fn some_type_former(ctx: &mut Ctx, closure: &lus_core::value::Closure) -> Option
 /// LUS1005: `.name` is a constructor of the type its place gives, and the
 /// module of the type does not export it (`lang.md` 2.9). `None` when the
 /// type has no constructor of that name.
-fn hidden_ctor(ctx: &Ctx, type_con: TypeConId, name: Ident) -> Option<ElabError> {
+fn hidden_ctor<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId, name: Ident) -> Option<ElabError<'r>> {
     let info = ctx.type_info(type_con)?;
     let found = info.ctors.iter().find(|found| found.sym == name.sym)?;
     if ctx.ctor_is_visible(type_con, found.ctor) {
@@ -572,7 +591,7 @@ fn hidden_ctor(ctx: &Ctx, type_con: TypeConId, name: Ident) -> Option<ElabError>
 /// A type as the printer wrote it, with its former named as a message names it
 /// from here: `shade.Shade(..)` for a type of another module that its bare
 /// name does not reach (`lang.md` 2.9).
-pub fn named_from_here(ctx: &Ctx, type_con: TypeConId, shown: String) -> String {
+pub fn named_from_here<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId, shown: String) -> String {
     let named = type_name(ctx, type_con).shown;
     let Some(decl) = ctx.cx().signature().type_con(type_con) else {
         return shown;
@@ -586,7 +605,7 @@ pub fn named_from_here(ctx: &Ctx, type_con: TypeConId, shown: String) -> String 
 
 /// The names of the constructors of a type that are visible here, in the
 /// order of the declaration.
-pub fn visible_ctors(ctx: &Ctx, type_con: TypeConId) -> Vec<String> {
+pub fn visible_ctors<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId) -> Vec<String> {
     let Some(info) = ctx.type_info(type_con) else {
         return Vec::new();
     };
@@ -600,7 +619,7 @@ pub fn visible_ctors(ctx: &Ctx, type_con: TypeConId) -> Vec<String> {
 /// LUS2025: `.name` where nothing gives its type: no expected type, or one
 /// that is still unknown. The message offers `Type.name` for each type in
 /// scope that has a constructor of that name (`lang.md` 2.3).
-pub fn nothing_gives_its_type(ctx: &mut Ctx, name: Ident) -> ElabError {
+pub fn nothing_gives_its_type<'r>(ctx: &mut Ctx<'_, 'r>, name: Ident) -> ElabError<'r> {
     let text = ctx.text(name.sym).to_string();
     let loc = ctx.loc_of_span(name.span);
     let found: Vec<TypeConId> = ctx
@@ -643,7 +662,7 @@ pub fn nothing_gives_its_type(ctx: &mut Ctx, name: Ident) -> ElabError {
 
 /// `module.name`: the `pub` name of that module, which is a field of it
 /// (`lang.md` 2.9).
-pub fn member(ctx: &mut Ctx, target: ModuleId, field: Ident) -> Elab<Resolved> {
+pub fn member<'r>(ctx: &mut Ctx<'_, 'r>, target: ModuleId, field: Ident) -> Elab<'r, Resolved> {
     match ctx.session().member(target, field.sym) {
         Ok(Head::Item(item)) => global_of(ctx, item),
         Ok(Head::Module(module)) => Err(module_has_no_type(ctx, field.span, module)),
@@ -686,7 +705,7 @@ pub fn member(ctx: &mut Ctx, target: ModuleId, field: Ident) -> Elab<Resolved> {
 /// The global an item declares. An item whose definition failed and that
 /// declared no type leaves the definition that mentions it not checked
 /// (`lang.md` section 8).
-fn global_of(ctx: &mut Ctx, item: ItemRef) -> Elab<Resolved> {
+fn global_of<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef) -> Elab<'r, Resolved> {
     match ctx.global_of_item(item) {
         Some(global) => Ok(Resolved::Global(global)),
         None => Err(ElabError::NotChecked(NotCheckedBecause::Item(item))),
@@ -694,7 +713,7 @@ fn global_of(ctx: &mut Ctx, item: ItemRef) -> Elab<Resolved> {
 }
 
 /// LUS1004 for a bare name.
-fn unknown(ctx: &mut Ctx, name: Ident) -> ElabError {
+fn unknown<'r>(ctx: &mut Ctx<'_, 'r>, name: Ident) -> ElabError<'r> {
     let text = ctx.text(name.sym).to_string();
     let module = ctx.session().name_of(ctx.module()).to_string();
     let loc = ctx.loc_of_span(name.span);
@@ -704,7 +723,13 @@ fn unknown(ctx: &mut Ctx, name: Ident) -> ElabError {
 }
 
 /// LUS1004 with the near names, if there are any.
-fn not_found(loc: Loc, message: String, text: &str, module: &str, near: Vec<String>) -> ElabError {
+fn not_found<'r>(
+    loc: Loc,
+    message: String,
+    text: &str,
+    module: &str,
+    near: Vec<String>,
+) -> ElabError<'r> {
     let mut diagnostic = Diagnostic::new(codes::UNKNOWN_NAME, loc, message)
         .with_data("name", Data::str(text))
         .with_data("where", Data::str(module));
@@ -720,7 +745,7 @@ fn not_found(loc: Loc, message: String, text: &str, module: &str, near: Vec<Stri
 /// The names that are worth offering for one that was not found: the locals,
 /// the names of this file that are in scope, and the `pub` names of the
 /// prelude and of the machine module.
-fn near_names(ctx: &Ctx, text: &str) -> Vec<String> {
+fn near_names<'r>(ctx: &Ctx<'_, 'r>, text: &str) -> Vec<String> {
     let mut candidates: Vec<String> = Vec::new();
     for local in ctx.locals() {
         if let Some(sym) = local.sym {
@@ -753,7 +778,12 @@ fn near_names(ctx: &Ctx, text: &str) -> Vec<String> {
 /// A binding in a block whose value is a module: a name binds the module,
 /// and a tuple pattern takes fields of it by name, in any order (`lang.md`
 /// 2.9). Any other pattern asks the module for a type.
-pub fn bind_module(ctx: &mut Ctx, pat: PatId, value: ExprId, target: ModuleId) -> Elab<()> {
+pub fn bind_module<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    pat: PatId,
+    value: ExprId,
+    target: ModuleId,
+) -> Elab<'r, ()> {
     match ctx.pat(pat) {
         Pat::Name(name) => {
             let text = ctx.name(name.sym);
@@ -798,7 +828,7 @@ pub fn bind_module(ctx: &mut Ctx, pat: PatId, value: ExprId, target: ModuleId) -
 /// `name = other`; `name = name` written out is LUS2020 (`lang.md` 2.9), but
 /// for the one entry of a pattern, `alone`, where `(name)` would be a
 /// grouping.
-fn module_entry(ctx: &Ctx, field: &FieldPat, alone: bool) -> Elab<(Ident, Ident)> {
+fn module_entry<'r>(ctx: &Ctx<'_, 'r>, field: &FieldPat, alone: bool) -> Elab<'r, (Ident, Ident)> {
     let pat = ctx.pat(field.pat);
     let span = ctx
         .ast()
@@ -834,7 +864,7 @@ fn module_entry(ctx: &Ctx, field: &FieldPat, alone: bool) -> Elab<(Ident, Ident)
 }
 
 /// LUS2020 at an entry of a pattern on a module.
-fn entry_error(ctx: &Ctx, span: Span, message: String, rule: String) -> ElabError {
+fn entry_error<'r>(ctx: &Ctx<'_, 'r>, span: Span, message: String, rule: String) -> ElabError<'r> {
     ElabError::of(
         Diagnostic::new(
             codes::ENTRY_NOT_WRITTEN_AS_ASKED,

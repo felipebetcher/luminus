@@ -43,26 +43,26 @@ pub enum SelfAs {
 }
 
 /// One binder of a signature, as the context holds it.
-pub struct SignatureLocal {
+pub struct SignatureLocal<'r> {
     /// Its name as the source wrote it.
     pub sym: Option<Symbol>,
     /// Its name, for printing.
     pub name: Name,
     /// Its type, under the binders before it.
-    pub ty: Value,
+    pub ty: Value<'r>,
     /// Its mark.
     pub mark: Mark,
 }
 
 /// A function type as elaboration produces it. The binders are in scope when this is
 /// given back; the caller drops them with `Ctx::truncate_locals(outer)`.
-pub struct FunctionSignature {
+pub struct FunctionSignature<'r> {
     /// The binders, with their marks and their implicit flags.
     pub telescope: TelescopeId,
     /// The result type, under the binders.
     pub result: TermId,
     /// The value of the result type, under the binders.
-    pub result_ty: Value,
+    pub result_ty: Value<'r>,
     /// The function type itself.
     pub pi: TermId,
     /// The level of the function type.
@@ -70,7 +70,7 @@ pub struct FunctionSignature {
     /// How many locals were in scope before the binders.
     pub outer: usize,
     /// The binders as locals, so that a caller can bring them back.
-    pub locals: Vec<SignatureLocal>,
+    pub locals: Vec<SignatureLocal<'r>>,
     /// Whether the function runs: an erased function and a tracked one hold
     /// no binder in the program (`lang.md` 1.2).
     pub runs: bool,
@@ -132,25 +132,25 @@ fn erased_head(ast: &Ast, ty: ExprId) -> bool {
 }
 
 /// A function type, or a function with a body.
-pub fn infer_function(
-    ctx: &mut Ctx,
+pub fn infer_function<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     id: FunctionId,
     self_as: SelfAs,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     infer_function_of_class(ctx, expr, id, self_as, PiClass::Computed)
 }
 
 /// The same, with the class written before `function`: `0 function` is
 /// `PiClass::Zero` (`lang.md` 2.5). `expr` is the whole expression, the mark
 /// included, which is what a top-level definition's value is.
-pub fn infer_function_of_class(
-    ctx: &mut Ctx,
+pub fn infer_function_of_class<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     id: FunctionId,
     self_as: SelfAs,
     written: PiClass,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     let Some(data) = ctx.function(id) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -200,7 +200,7 @@ pub fn infer_function_of_class(
         ctx.push_self_function(
             data.label.map(|label| label.sym),
             text,
-            pi_value.clone(),
+            pi_value,
             SelfFunction::Definition(global),
         );
     }
@@ -215,7 +215,7 @@ pub fn infer_function_of_class(
     let around = ctx.enter_body(signature.tracked);
     let first_parameter = ctx.locals_len();
     open_signature(ctx, &signature);
-    let result_ty = signature.result_ty.clone();
+    let result_ty = signature.result_ty;
     // A function's body runs where it is called: nothing changed around it
     // is unbound in it, and nothing it changes is unbound after it.
     let saved = ctx.stale_now();
@@ -237,13 +237,13 @@ pub fn infer_function_of_class(
     // What `main` holds from its first statement: the `Mask` of the
     // first thread, its `Blocking`, then the access to each cell of static
     // memory, then the `Device` of each declared value (`lang.md` 4.2).
-    let mut statics = |ctx: &mut Ctx| match is_main {
+    let mut statics = |ctx: &mut Ctx<'_, 'r>| match is_main {
         true => crate::statics::under_accesses(ctx, origin, &mut |ctx| {
             crate::devices::under_devices(ctx, origin, &mut |ctx| check(ctx, body, &result_ty))
         }),
         false => check(ctx, body, &result_ty),
     };
-    let mut held = |ctx: &mut Ctx| match blocking {
+    let mut held = |ctx: &mut Ctx<'_, 'r>| match blocking {
         Some(blocking) => under_first_root(ctx, blocking, "may", origin, &mut statics),
         None => statics(ctx),
     };
@@ -273,7 +273,7 @@ pub fn infer_function_of_class(
 
 /// Whether the definition being elaborated is `main`, which holds the
 /// tokens of `lang.md` 4.2 from its first statement.
-fn defines_main(ctx: &Ctx) -> bool {
+fn defines_main<'r>(ctx: &Ctx<'_, 'r>) -> bool {
     ctx.definition()
         .is_some_and(|definition| ctx.text(definition.sym) == "main")
 }
@@ -294,7 +294,7 @@ fn defines_main(ctx: &Ctx) -> bool {
 /// # Called by
 ///
 /// [`infer_function_of_class`].
-fn takes_host_at_start(ctx: &Ctx, locals: &[SignatureLocal]) -> Elab<bool> {
+fn takes_host_at_start<'r>(ctx: &Ctx<'_, 'r>, locals: &[SignatureLocal<'r>]) -> Elab<'r, bool> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(host), Some(nil)) = (
         builtins.global(Known::EffectsHost),
@@ -319,13 +319,13 @@ fn takes_host_at_start(ctx: &Ctx, locals: &[SignatureLocal]) -> Elab<bool> {
 /// first statement, with no name: its `Mask` (`lang.md` 4.8) or its
 /// `Blocking` (`lang.md` 4.2). It is a binding around the body, which the
 /// search finds by its type; `named` is the name the binding carries.
-fn under_first_root(
-    ctx: &mut Ctx,
+fn under_first_root<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     root: GlobalId,
     named: &str,
     origin: Origin,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     let Some(ty) = ctx.cx().signature().global(root).map(|decl| decl.ty) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -353,12 +353,12 @@ fn under_first_root(
 /// (`lang.md` 1.4). `written` is the class written before `function`, and
 /// the roles of the binders follow the class of the function type
 /// (`lang.md` 2.3 and 2.5).
-pub fn signature_of_class(
-    ctx: &mut Ctx,
+pub fn signature_of_class<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     id: FunctionId,
     written: PiClass,
-) -> Elab<FunctionSignature> {
+) -> Elab<'r, FunctionSignature<'r>> {
     let Some(data) = ctx.function(id) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -380,7 +380,7 @@ pub fn signature_of_class(
     let origin = ctx.origin_of_expr(expr);
     let list = ctx.binders(data.params);
     let outer = ctx.locals_len();
-    let around = ctx.env().clone();
+    let around = *ctx.env();
     let level = ctx.fresh_level();
     let was = ctx.set_position(Position::Erased);
     // The binders are no part of a result that is being read around them.
@@ -500,14 +500,14 @@ const ZERO_ON_THE_BINDER: &str = "a `0 function` counts nothing, so it takes not
 /// # Called by
 ///
 /// [`signature_of_class`].
-fn zero_mark(
-    ctx: &mut Ctx,
+fn zero_mark<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     shown: (&[AstBinder], &[usize]),
-    signed: (&[Binder], &[Entry]),
+    signed: (&[Binder], &[Entry<'r>]),
     result: TermId,
-    around: &Env,
-) -> Elab<()> {
+    around: &Env<'r>,
+) -> Elab<'r, ()> {
     let (list, hidden) = shown;
     let (binders, entries) = signed;
     let origin = ctx.origin_of_expr(expr);
@@ -532,26 +532,26 @@ fn zero_mark(
 /// What [`binders_and_result`] gives: the binders, what their roles are read
 /// from, the binders as locals, the result and its value, the class of the
 /// function type, the first error of a default and the hidden binders.
-type Signed = (
+type Signed<'r> = (
     Vec<Binder>,
-    Vec<Entry>,
-    Vec<SignatureLocal>,
+    Vec<Entry<'r>>,
+    Vec<SignatureLocal<'r>>,
     TermId,
-    Value,
+    Value<'r>,
     PiClass,
-    Option<ElabError>,
+    Option<ElabError<'r>>,
     Vec<usize>,
 );
 
 /// The binders of a signature, each pushed as it is read, and the result.
-fn binders_and_result(
-    ctx: &mut Ctx,
+fn binders_and_result<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     list: &[AstBinder],
     written_result: Option<ExprId>,
     level: LevelId,
     written: PiClass,
-) -> Elab<Signed> {
+) -> Elab<'r, Signed<'r>> {
     let origin = ctx.origin_of_expr(expr);
     let from = ctx.locals_len();
     let mut binders = Vec::with_capacity(list.len());
@@ -568,7 +568,7 @@ fn binders_and_result(
             locals.push(SignatureLocal {
                 sym: None,
                 name: nameless.name,
-                ty: ty.clone(),
+                ty,
                 mark: Mark::Erased,
             });
             binders.push(nameless);
@@ -582,7 +582,7 @@ fn binders_and_result(
         pending = pending.or(made.pending.take());
         let name = made.binder.name;
         let mark = made.mark();
-        let level = ctx.push_bound(Some(binder.name.sym), name, made.value.clone(), Some(mark));
+        let level = ctx.push_bound(Some(binder.name.sym), name, made.value, Some(mark));
         // A key is no variable of the program in the binders after it and
         // in the result either (`lang.md` 2.15).
         if made.binder.key {
@@ -591,7 +591,7 @@ fn binders_and_result(
         locals.push(SignatureLocal {
             sym: Some(binder.name.sym),
             name,
-            ty: made.value.clone(),
+            ty: made.value,
             mark,
         });
         binders.push(made.binder);
@@ -612,12 +612,12 @@ fn binders_and_result(
 }
 
 /// The result of a signature, with its binders in scope.
-fn result_type(
-    ctx: &mut Ctx,
+fn result_type<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     written_result: Option<ExprId>,
     of_result: LevelId,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     match written_result {
         // `const U` at the head of a result says the function runs in the
         // checker; the type of what it gives is `U` (`lang.md` 2.15).
@@ -635,7 +635,7 @@ fn result_type(
 }
 
 /// Brings the binders of a signature back into scope, as they were.
-pub fn open_signature(ctx: &mut Ctx, signature: &FunctionSignature) {
+pub fn open_signature<'r>(ctx: &mut Ctx<'_, 'r>, signature: &FunctionSignature<'r>) {
     // A key is closed inside the body (`lang.md` 2.15), so the local keeps
     // what the binder says.
     let binders: Vec<(bool, Origin)> = ctx
@@ -651,7 +651,7 @@ pub fn open_signature(ctx: &mut Ctx, signature: &FunctionSignature) {
         })
         .collect();
     for (at, local) in signature.locals.iter().enumerate() {
-        let level = ctx.push_bound(local.sym, local.name, local.ty.clone(), Some(local.mark));
+        let level = ctx.push_bound(local.sym, local.name, local.ty, Some(local.mark));
         let Some((key, written_at)) = binders.get(at).copied() else {
             continue;
         };
@@ -766,19 +766,19 @@ pub fn is_class_form(ast: &Ast, mark: AstMark, inner: ExprId) -> bool {
 
 /// One binder elaborated: the core binder, with no role yet, and what its
 /// role is read from.
-pub struct MadeBinder {
+pub struct MadeBinder<'r> {
     /// The binder. Its role is given once the class of the callee is known.
     pub binder: Binder,
     /// Its type, as a value.
-    pub value: Value,
+    pub value: Value<'r>,
     /// What its role is read from.
-    pub entry: Entry,
+    pub entry: Entry<'r>,
     /// The error its default gave, which waits for the role: a default on a
     /// binder the call cannot leave out is that error first (`lang.md` 2.3).
-    pub pending: Option<ElabError>,
+    pub pending: Option<ElabError<'r>>,
 }
 
-impl MadeBinder {
+impl<'r> MadeBinder<'r> {
     /// The mark the context keeps for the binder: what is written on it. The
     /// type of an unknown made under the binder carries it, and a written
     /// `1` stands only on a type of class `*` (`lang.md` 1.2), so the class
@@ -792,11 +792,11 @@ impl MadeBinder {
 /// type: its prefixes, its type, its default. The binders before it are in
 /// scope and it is not pushed. `within` is the level of the whole, which the
 /// binder's type is at most.
-pub fn elab_binder(
-    ctx: &mut Ctx,
+pub fn elab_binder<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     written: &AstBinder,
     within: Option<LevelId>,
-) -> Elab<MadeBinder> {
+) -> Elab<'r, MadeBinder<'r>> {
     let mut made = elab_binder_waiting(ctx, written, within)?;
     match made.pending.take() {
         Some(error) => Err(error),
@@ -806,11 +806,11 @@ pub fn elab_binder(
 
 /// The same, with the error of the default kept in [`MadeBinder::pending`]
 /// for the caller to give once the roles are known.
-pub fn elab_binder_waiting(
-    ctx: &mut Ctx,
+pub fn elab_binder_waiting<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     written: &AstBinder,
     within: Option<LevelId>,
-) -> Elab<MadeBinder> {
+) -> Elab<'r, MadeBinder<'r>> {
     let Some(ast) = ctx.ast() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -860,7 +860,7 @@ pub fn elab_binder_waiting(
     };
     Ok(MadeBinder {
         binder,
-        value: value.clone(),
+        value,
         entry: Entry {
             class: roles::effective(written_mark, class),
             default_at,
@@ -880,12 +880,12 @@ pub fn elab_binder_waiting(
 /// each `_`, to hear that type, and taken back; then once more with every
 /// `_` bound. A type that names an unknown, or a variable the type itself
 /// binds, is no type a binder in front can have.
-pub fn elab_binder_naming(
-    ctx: &mut Ctx,
+pub fn elab_binder_naming<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     written: &AstBinder,
     within: Option<LevelId>,
-    nameless: &mut dyn FnMut(&mut Ctx, Binder, Value),
-) -> Elab<MadeBinder> {
+    nameless: &mut dyn FnMut(&mut Ctx<'_, 'r>, Binder, Value<'r>),
+) -> Elab<'r, MadeBinder<'r>> {
     let holes = match ctx.ast() {
         Some(ast) => {
             let mut found = Vec::new();
@@ -927,8 +927,8 @@ pub fn elab_binder_naming(
         };
         let term = ctx.quote(&ty)?;
         let name = ctx.no_name();
-        let level = ctx.push_bound(None, name, ty.clone(), Some(Mark::Erased));
-        ctx.set_in_front(*hole, Some(InFront::Part(level, ty.clone())));
+        let level = ctx.push_bound(None, name, ty, Some(Mark::Erased));
+        ctx.set_in_front(*hole, Some(InFront::Part(level, ty)));
         bound.push(*hole);
         nameless(
             ctx,
@@ -984,7 +984,11 @@ fn argument_holes(ast: &Ast, expr: ExprId, found: &mut Vec<ExprId>, depth: u32) 
 /// of that name (`lang.md` 2.5). A parameter stands among the locals where
 /// the signature said its parameters do, so a field of the tuple is none. A
 /// name that is no parameter is LUS2036.
-fn given_binder(ctx: &mut Ctx, written: &AstBinder, within: Option<LevelId>) -> Elab<MadeBinder> {
+fn given_binder<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    written: &AstBinder,
+    within: Option<LevelId>,
+) -> Elab<'r, MadeBinder<'r>> {
     let sym = written.name.sym;
     let parameter = ctx.parameters().and_then(|(from, to)| {
         ctx.locals()
@@ -999,7 +1003,7 @@ fn given_binder(ctx: &mut Ctx, written: &AstBinder, within: Option<LevelId>) -> 
         let loc = ctx.loc_of_span(written.name.span);
         return Err(no_such_parameter(loc, &text));
     };
-    let value = parameter.ty.clone();
+    let value = parameter.ty;
     let ty = ctx.quote(&value)?;
     // The field is a type at the level of the parameter's, which is at most
     // the level of the whole (`lang.md` 1.4).
@@ -1029,7 +1033,7 @@ fn given_binder(ctx: &mut Ctx, written: &AstBinder, within: Option<LevelId>) -> 
             key: false,
             default: None,
         },
-        value: value.clone(),
+        value,
         entry: Entry {
             class: roles::effective(written_mark, class),
             default_at: None,
@@ -1041,7 +1045,7 @@ fn given_binder(ctx: &mut Ctx, written: &AstBinder, within: Option<LevelId>) -> 
 
 /// LUS2036: a bare entry of a result that names no parameter of the
 /// function (`lang.md` 2.5).
-fn no_such_parameter(loc: lus_diag::span::Loc, text: &str) -> ElabError {
+fn no_such_parameter<'r>(loc: lus_diag::span::Loc, text: &str) -> ElabError<'r> {
     ElabError::of(
         Diagnostic::new(
             codes::TUPLE_VALUE_WHERE_A_TYPE_IS_EXPECTED,
@@ -1057,7 +1061,7 @@ fn no_such_parameter(loc: lus_diag::span::Loc, text: &str) -> ElabError {
 /// LUS2036 for the type of a bare entry read where no binder of a result
 /// stands. The parser writes one only as the type of such a binder
 /// (`lang.md` 2.1), so no source reaches this.
-pub fn bare_entry_out_of_place(ctx: &Ctx, expr: ExprId) -> ElabError {
+pub fn bare_entry_out_of_place<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> ElabError<'r> {
     let loc = ctx.expr_loc(expr);
     let text = ctx
         .session()
@@ -1078,7 +1082,7 @@ pub fn bare_entry_out_of_place(ctx: &Ctx, expr: ExprId) -> ElabError {
 /// `const T` at the head is the type of a computed `T` (`lang.md` 2.15): the
 /// binding has the type `T`, and its value is one the checker computes
 /// ([`binds_a_constant`]).
-pub fn binding_type(ctx: &mut Ctx, declared: ExprId) -> Elab<(TermId, Written)> {
+pub fn binding_type<'r>(ctx: &mut Ctx<'_, 'r>, declared: ExprId) -> Elab<'r, (TermId, Written)> {
     let Some(ast) = ctx.ast() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -1125,7 +1129,7 @@ pub fn binds_a_constant(ast: &Ast, declared: ExprId) -> bool {
 
 /// The errors of the prefixes that the type itself has no part in
 /// (`lang.md` 1.2 and 2.15): a mark on a tuple type and a mark on a key.
-fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
+fn before_the_type<'r>(ctx: &mut Ctx<'_, 'r>, prefix: &Prefix) -> Elab<'r, ()> {
     let Some(ast) = ctx.ast() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -1163,7 +1167,12 @@ fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
 ///
 /// `lus_kernel::class::check_written` checks this again: the mark before a
 /// binder's type against the class of the type (`lang.md` 1.2).
-pub fn mark_on(ctx: &mut Ctx, prefix: &Prefix, ty: &Value, class: Class4) -> Elab<Written> {
+pub fn mark_on<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    prefix: &Prefix,
+    ty: &Value<'r>,
+    class: Class4,
+) -> Elab<'r, Written> {
     let Some((mark, at)) = prefix.mark else {
         return Ok(Written::None);
     };
@@ -1249,7 +1258,13 @@ pub fn mark_on(ctx: &mut Ctx, prefix: &Prefix, ty: &Value, class: Class4) -> Ela
 
 /// LUS2018 on a prefix and the type it stands on, with the class of that
 /// type (`lang.md` 4.6).
-fn prefix_error(ctx: &mut Ctx, at: ExprId, ty: &Value, class: Class4, why: &str) -> ElabError {
+fn prefix_error<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: ExprId,
+    ty: &Value<'r>,
+    class: Class4,
+    why: &str,
+) -> ElabError<'r> {
     let names = ctx.names();
     let text = ctx.show(ty, &names);
     let loc = ctx.expr_loc(at);
@@ -1266,7 +1281,7 @@ fn prefix_error(ctx: &mut Ctx, at: ExprId, ty: &Value, class: Class4, why: &str)
 }
 
 /// LUS2018 on a prefix whatever the type: the reason says it all.
-pub fn plain_prefix_error(ctx: &Ctx, at: ExprId, why: &str) -> ElabError {
+pub fn plain_prefix_error<'r>(ctx: &Ctx<'_, 'r>, at: ExprId, why: &str) -> ElabError<'r> {
     let loc = ctx.expr_loc(at);
     ElabError::of(
         Diagnostic::new(codes::PREFIX_DOES_NOT_FIT, loc, why.to_string())
@@ -1281,7 +1296,7 @@ pub fn plain_prefix_error(ctx: &Ctx, at: ExprId, why: &str) -> ElabError {
 /// against the binder's type, which is the only type there is for it; and an
 /// inferred type that an unknown still leaves open meets the binder's type,
 /// which is what fixes it.
-fn elab_default(ctx: &mut Ctx, default: ExprId, ty: &Value) -> Elab<TermId> {
+fn elab_default<'r>(ctx: &mut Ctx<'_, 'r>, default: ExprId, ty: &Value<'r>) -> Elab<'r, TermId> {
     if takes_its_type(ctx, default) {
         return check(ctx, default, ty);
     }
@@ -1295,7 +1310,7 @@ fn elab_default(ctx: &mut Ctx, default: ExprId, ty: &Value) -> Elab<TermId> {
 }
 
 /// Whether an expression has no type of its own (`lang.md` 2.3).
-fn takes_its_type(ctx: &Ctx, expr: ExprId) -> bool {
+fn takes_its_type<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
     match ctx.expr(expr) {
         Expr::Number(_)
         | Expr::Negative(_)
@@ -1309,7 +1324,7 @@ fn takes_its_type(ctx: &Ctx, expr: ExprId) -> bool {
 
 /// The `Unit` of the prelude, the result of a function with no value
 /// (`lang.md` 2.5).
-pub fn unit_type(ctx: &mut Ctx, expr: ExprId) -> Elab<TermId> {
+pub fn unit_type<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, TermId> {
     let (unit, _) = crate::block::unit_of(ctx, ctx.expr_loc(expr))?;
     let origin = ctx.origin_of_expr(expr);
     Ok(ctx.add(Term::TypeCon(unit), origin))
@@ -1317,7 +1332,7 @@ pub fn unit_type(ctx: &mut Ctx, expr: ExprId) -> Elab<TermId> {
 
 /// Whether a function calls itself: it has a label, or its body writes
 /// `self` outside any function or `loop` of its own (`lang.md` 2.1).
-pub fn calls_itself(ctx: &Ctx, data: &FunctionData, body: ExprId) -> bool {
+pub fn calls_itself<'r>(ctx: &Ctx<'_, 'r>, data: &FunctionData, body: ExprId) -> bool {
     data.label.is_some() || ctx.ast().is_some_and(|ast| mentions_self(ast, body))
 }
 
@@ -1352,7 +1367,7 @@ fn mentions_self(ast: &Ast, expr: ExprId) -> bool {
 /// The global the self name of a top-level definition stands for. A definition
 /// with a declared type has one already; one with none takes the function's
 /// own type.
-fn self_global(ctx: &mut Ctx, pi: TermId) -> Elab<GlobalId> {
+fn self_global<'r>(ctx: &mut Ctx<'_, 'r>, pi: TermId) -> Elab<'r, GlobalId> {
     let Some(definition) = ctx.definition().copied() else {
         // A self name outside a definition cannot happen: `top.rs` is the only
         // caller that asks for `SelfAs::Definition`.

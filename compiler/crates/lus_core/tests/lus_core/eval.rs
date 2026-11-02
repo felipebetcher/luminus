@@ -15,10 +15,11 @@ use lus_core::library::{Found, Known};
 use lus_core::meta::MetaMode;
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{FixKind, SortClass, Unfold};
 use lus_core::testing::{Arm, Builder, Memory};
-use lus_core::value::{Args, Elim, Env, Head, Spine, Value};
+use lus_core::value::{Elim, Env, Head, Spine, Value};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -34,8 +35,10 @@ fn big(value: u64) -> BigUint {
 }
 
 /// An environment of `depth` variables: the context a value is quoted in.
-fn context(depth: u32) -> Env {
-    (0..depth).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))))
+fn context(region: &Region, depth: u32) -> Env<'_> {
+    (0..depth).fold(Env::empty(), |env, level| {
+        env.push(region, Value::var(Lvl(level)))
+    })
 }
 
 // ---- the fixture -----------------------------------------------------------
@@ -136,7 +139,7 @@ impl Prelude {
     }
 
     /// The term of a value, written in the surface syntax.
-    fn show(&self, cx: &mut Cx, value: &Value, mode: QuoteMode) -> String {
+    fn show<'r>(&self, cx: &mut Cx<'r>, value: &Value<'r>, mode: QuoteMode) -> String {
         let term = ok(quote(cx, Lvl(0), value, mode));
         self.b.print_in(cx, term)
     }
@@ -145,10 +148,16 @@ impl Prelude {
     /// variables, quotes that again, and says the two are written the same. A
     /// term the core wrote has to mean what the value it was written from
     /// meant; conversion is built on that.
-    fn round_trip(&self, cx: &mut Cx, value: &Value, depth: u32, mode: QuoteMode) -> String {
+    fn round_trip<'r>(
+        &self,
+        cx: &mut Cx<'r>,
+        value: &Value<'r>,
+        depth: u32,
+        mode: QuoteMode,
+    ) -> String {
         let first = ok(quote(cx, Lvl(depth), value, mode));
         let text = self.b.print_in(cx, first);
-        let again = ok(eval(cx, &context(depth), first));
+        let again = ok(eval(cx, &context(cx.region(), depth), first));
         let second = ok(quote(cx, Lvl(depth), &again, mode));
         assert_eq!(text, self.b.print_in(cx, second), "it did not come back");
         text
@@ -156,7 +165,7 @@ impl Prelude {
 
     /// What a number value stands for, on the binary form and on the unary one
     /// alike. It forces as it goes, so a glued call is computed here.
-    fn number(&self, cx: &Cx, value: Value) -> Option<BigUint> {
+    fn number<'r>(&self, cx: &Cx<'r>, value: Value<'r>) -> Option<BigUint> {
         let mut total = BigUint::ZERO;
         let mut current = force(cx, value).ok()?;
         loop {
@@ -167,7 +176,7 @@ impl Prelude {
                 }
                 Value::Ctor(ctor, ref args) if ctor == self.succ && args.len() == 1 => {
                     total += 1u32;
-                    current = force(cx, args.first()?.clone()).ok()?;
+                    current = force(cx, *args.first()?).ok()?;
                 }
                 _ => return None,
             }
@@ -288,6 +297,7 @@ fn define_half(
 
 #[test]
 fn a_constant_function_drops_its_argument() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let x = p.b.binder(Mark::Many, "x", p.nat_ty);
     let y = p.b.binder(Mark::Many, "y", p.nat_ty);
@@ -296,13 +306,14 @@ fn a_constant_function_drops_its_argument() {
     let one = p.b.nat_lit(1);
     let two = p.b.nat_lit(2);
     let term = p.b.app(constant, &[one, two]);
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "1");
 }
 
 #[test]
 fn a_function_with_the_wrong_number_of_arguments_is_an_arity_error() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let x = p.b.binder(Mark::Many, "x", p.nat_ty);
     let body = p.b.var(0);
@@ -310,12 +321,13 @@ fn a_function_with_the_wrong_number_of_arguments_is_an_arity_error() {
     let one = p.b.nat_lit(1);
     let two = p.b.nat_lit(2);
     let term = p.b.app(identity, &[one, two]);
-    let cx = p.b.take_cx();
+    let cx = p.b.take_cx(&region);
     assert_eq!(eval(&cx, &Env::empty(), term).err(), Some(CoreError::Arity));
 }
 
 #[test]
 fn a_let_binds_its_value_and_leaves_no_trace() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     // { x: Nat = 3; succ(x); }
     let three = p.b.nat_lit(3);
@@ -323,7 +335,7 @@ fn a_let_binds_its_value_and_leaves_no_trace() {
     let head = p.b.ctor(p.succ);
     let body = p.b.app(head, &[x]);
     let term = p.b.let_in("x", p.nat_ty, three, body);
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "4");
 }
@@ -332,6 +344,7 @@ fn a_let_binds_its_value_and_leaves_no_trace() {
 
 #[test]
 fn a_match_takes_the_branch_of_its_constructor() {
+    let region = Region::new();
     // The builtins are not set, so the scrutinee stays `succ(zero)` and the
     // branch is picked by the constructor itself.
     let mut p = Prelude::new(false);
@@ -340,13 +353,14 @@ fn a_match_takes_the_branch_of_its_constructor() {
     let pred = p.b.var(0);
     let term =
         p.b.match_on(one, p.nat, p.nat_ty, &[(p.zero, zero_body), (p.succ, pred)]);
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "zero");
 }
 
 #[test]
 fn a_match_on_a_variable_is_stuck_and_keeps_its_branches() {
+    let region = Region::new();
     let mut p = Prelude::new(false);
     let n = p.b.binder(Mark::Many, "n", p.nat_ty);
     let scrutinee = p.b.var(0);
@@ -359,7 +373,7 @@ fn a_match_on_a_variable_is_stuck_and_keeps_its_branches() {
         &[(p.zero, zero_body), (p.succ, pred)],
     );
     let term = p.b.lam(&[n], body);
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     // The branches are not evaluated until a constructor arrives, and quoting
     // writes them all back out.
@@ -371,6 +385,7 @@ fn a_match_on_a_variable_is_stuck_and_keeps_its_branches() {
 
 #[test]
 fn a_constructor_with_no_branch_takes_the_catch_all() {
+    let region = Region::new();
     let mut p = Prelude::new(false);
     let one = p.unary(1);
     let zero_body = p.b.nat_lit(100);
@@ -387,13 +402,14 @@ fn a_constructor_with_no_branch_takes_the_catch_all() {
         }],
         Some(default),
     );
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "7");
 }
 
 #[test]
 fn a_match_on_a_tuple_binds_every_field() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let first = p.b.binder(Mark::Many, "first", p.nat_ty);
     let second = p.b.binder(Mark::Many, "second", p.nat_ty);
@@ -415,13 +431,14 @@ fn a_match_on_a_tuple_binds_every_field() {
         }],
         None,
     );
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "2");
 }
 
 #[test]
 fn a_match_with_no_branch_for_the_constructor_and_no_catch_all_is_an_error() {
+    let region = Region::new();
     let mut p = Prelude::new(false);
     let one = p.unary(1);
     let zero_body = p.b.nat_lit(100);
@@ -437,7 +454,7 @@ fn a_match_with_no_branch_for_the_constructor_and_no_catch_all_is_an_error() {
         }],
         None,
     );
-    let cx = p.b.take_cx();
+    let cx = p.b.take_cx(&region);
     assert_eq!(
         eval(&cx, &Env::empty(), term).err(),
         Some(CoreError::Malformed)
@@ -446,10 +463,11 @@ fn a_match_with_no_branch_for_the_constructor_and_no_catch_all_is_an_error() {
 
 #[test]
 fn a_projection_of_a_number_is_a_term_that_cannot_be() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let three = p.b.nat_lit(3);
     let term = p.b.proj(three, 0, "first");
-    let cx = p.b.take_cx();
+    let cx = p.b.take_cx(&region);
     assert_eq!(
         eval(&cx, &Env::empty(), term).err(),
         Some(CoreError::Malformed)
@@ -460,6 +478,7 @@ fn a_projection_of_a_number_is_a_term_that_cannot_be() {
 
 #[test]
 fn a_projection_of_a_tuple_is_that_field() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let first = p.b.binder(Mark::Many, "first", p.nat_ty);
     let second = p.b.binder(Mark::Many, "second", p.nat_ty);
@@ -468,13 +487,14 @@ fn a_projection_of_a_tuple_is_that_field() {
     let two = p.b.nat_lit(2);
     let tuple = p.b.tuple(ty, &[one, two]);
     let term = p.b.proj(tuple, 1, "second");
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "2");
 }
 
 #[test]
 fn a_projection_of_a_one_constructor_value_skips_the_parameters() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let one = p.b.nat_lit(1);
     let two = p.b.nat_lit(2);
@@ -485,13 +505,14 @@ fn a_projection_of_a_one_constructor_value_skips_the_parameters() {
     // field.
     let value = p.b.app(head, &[a_ty, b_ty, one, two]);
     let term = p.b.proj(value, 0, "first");
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "1");
 }
 
 #[test]
 fn a_projection_of_a_variable_is_stuck() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let pair_ty = p.b.type_con(p.pair);
     let nat = p.b.type_con(p.nat);
@@ -500,7 +521,7 @@ fn a_projection_of_a_variable_is_stuck() {
     let base = p.b.var(0);
     let body = p.b.proj(base, 0, "first");
     let term = p.b.lam(&[v], body);
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert_eq!(
         p.show(&mut cx, &value, QuoteMode::Folded),
@@ -512,11 +533,12 @@ fn a_projection_of_a_variable_is_stuck() {
 
 #[test]
 fn a_recursive_global_computes_on_unary_numbers() {
+    let region = Region::new();
     let mut p = Prelude::new(false);
     let two = p.unary(2);
     let three = p.unary(3);
     let term = p.call(p.add, &[two, three]);
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     // Folded, the call is still the call that was written.
     assert_eq!(
@@ -528,17 +550,18 @@ fn a_recursive_global_computes_on_unary_numbers() {
 
 #[test]
 fn a_folded_quote_does_not_force_what_it_writes() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     // A global whose body mentions a variable that its own environment does
     // not hold: evaluating it is an error, and a folded quote never does.
     let body = p.b.var(0);
     let broken = p.b.define("broken", p.nat_ty, body);
     let term = p.b.global(broken);
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "broken");
     // Forcing it, or quoting it unfolded, does reach the body.
-    assert_eq!(force(&cx, value.clone()).err(), Some(CoreError::BadId));
+    assert_eq!(force(&cx, value).err(), Some(CoreError::BadId));
     assert_eq!(
         quote(&mut cx, Lvl(0), &value, QuoteMode::Unfolded).err(),
         Some(CoreError::BadId)
@@ -547,6 +570,7 @@ fn a_folded_quote_does_not_force_what_it_writes() {
 
 #[test]
 fn an_opaque_global_stays_rigid() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let three = p.b.nat_lit(3);
     let slow = p.b.declare_global(
@@ -557,7 +581,7 @@ fn an_opaque_global_stays_rigid() {
         GlobalKind::Def,
     );
     let term = p.b.global(slow);
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     let forced = ok(force(&cx, value));
     assert!(
@@ -570,6 +594,7 @@ fn an_opaque_global_stays_rigid() {
 
 #[test]
 fn a_transparent_fix_computes() {
+    let region = Region::new();
     let mut p = Prelude::new(false);
     // double = function double(* n: Nat) -> Nat {
     //     match n { zero => zero, succ(n1) => succ(succ(double(n1))) };
@@ -594,13 +619,14 @@ fn a_transparent_fix_computes() {
     let double = p.b.fix("double", &[n], p.nat_ty, body, Unfold::Transparent);
     let three = p.unary(3);
     let term = p.b.app(double, &[three]);
-    let cx = p.b.take_cx();
+    let cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert_eq!(p.number(&cx, value), Some(big(6)));
 }
 
 #[test]
 fn an_unapplied_local_function_is_a_value() {
+    let region = Region::new();
     // A local function that has no arguments yet has nothing to compute, so
     // forcing it gives it back. Calling it is what runs its body, because the
     // body stands under the binders and then the function.
@@ -611,18 +637,19 @@ fn an_unapplied_local_function_is_a_value() {
     let argument = p.b.var(1);
     let body = p.b.app(head, &[argument]);
     let term = p.b.fix("next", &[n], p.nat_ty, body, Unfold::Transparent);
-    let cx = p.b.take_cx();
+    let cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     let forced = ok(force(&cx, value));
     assert!(matches!(forced, Value::Unfold(..)), "{forced:?}");
 
-    let zero = Value::Ctor(p.zero, Args::from(Vec::new()));
-    let called = ok(apply(&cx, forced, Args::from(vec![zero])));
+    let zero = Value::Ctor(p.zero, region.run(Vec::new()));
+    let called = ok(apply(&cx, forced, region.run([zero])));
     assert_eq!(p.number(&cx, called), Some(big(1)));
 }
 
 #[test]
 fn a_local_function_of_no_parameter_waits_for_its_call() {
+    let region = Region::new();
     // `function now() -> Nat { succ(zero); }` is a function (`lang.md` 2.3):
     // forcing it gives it back, and `now()` runs its body.
     let mut p = Prelude::new(false);
@@ -631,23 +658,24 @@ fn a_local_function_of_no_parameter_waits_for_its_call() {
     let body = p.b.app(head, &[zero]);
     let fix = p.b.fix("now", &[], p.nat_ty, body, Unfold::Transparent);
     let call = p.b.app(fix, &[]);
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), fix));
-    let forced = ok(force(&cx, value.clone()));
+    let forced = ok(force(&cx, value));
     assert!(matches!(forced, Value::Unfold(..)), "{forced:?}");
-    assert_eq!(p.number(&cx, value.clone()), None);
+    assert_eq!(p.number(&cx, value), None);
     assert_eq!(
         p.show(&mut cx, &forced, QuoteMode::Unfolded),
         "function now() -> Nat { succ(zero); }"
     );
     let called = ok(eval(&cx, &Env::empty(), call));
     assert_eq!(p.number(&cx, called), Some(big(1)));
-    let applied = ok(apply(&cx, forced, Args::from(Vec::new())));
+    let applied = ok(apply(&cx, forced, region.run(Vec::new())));
     assert_eq!(p.number(&cx, applied), Some(big(1)));
 }
 
 #[test]
 fn a_loop_of_no_state_is_its_call_already() {
+    let region = Region::new();
     // A `loop` of no state is called where it is written (`lang.md` 2.14):
     // its value is what its body gives, and one more `()` adds nothing.
     let mut p = Prelude::new(false);
@@ -663,7 +691,7 @@ fn a_loop_of_no_state_is_its_call_already() {
         Unfold::Transparent,
     );
     let call = p.b.app(looped, &[]);
-    let cx = p.b.take_cx();
+    let cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), looped));
     assert_eq!(p.number(&cx, value), Some(big(1)));
     let called = ok(eval(&cx, &Env::empty(), call));
@@ -672,6 +700,7 @@ fn a_loop_of_no_state_is_its_call_already() {
 
 #[test]
 fn an_opaque_fix_stays_rigid() {
+    let region = Region::new();
     let mut p = Prelude::new(false);
     // An `unbounded` loop: its body would run for ever, and nothing unfolds it.
     let n = p.b.binder(Mark::Many, "n", p.nat_ty);
@@ -682,7 +711,7 @@ fn an_opaque_fix_stays_rigid() {
     let spin = p.b.fix("spin", &[n], p.nat_ty, body, Unfold::Opaque);
     let zero = p.b.ctor(p.zero);
     let term = p.b.app(spin, &[zero]);
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     let forced = ok(force(&cx, value));
     assert!(
@@ -708,7 +737,8 @@ fn a_term_that_loops_stops_at_the_depth_limit() {
         let spin = p.b.fix("spin", &[n], p.nat_ty, body, Unfold::Transparent);
         let zero = p.b.ctor(p.zero);
         let term = p.b.app(spin, &[zero]);
-        let cx = p.b.take_cx();
+        let region = Region::new();
+        let cx = p.b.take_cx(&region);
         let value = eval(&cx, &Env::empty(), term);
         force(&cx, value.unwrap_or(Value::Integer(IntegerType::U64, 0))).err()
     });
@@ -719,13 +749,14 @@ fn a_term_that_loops_stops_at_the_depth_limit() {
 
 #[test]
 fn force_sees_a_local_definition_until_it_is_popped() {
+    let region = Region::new();
     let mut p = Prelude::new(false);
     let one = p.unary(1);
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let definition = ok(eval(&cx, &Env::empty(), one));
     // `n` is a variable of the context: nothing is known about it yet.
     let n = Value::var(Lvl(0));
-    let before = ok(force(&cx, n.clone()));
+    let before = ok(force(&cx, n));
     assert!(
         matches!(before, Value::Rigid(Head::Var(_), _)),
         "{before:?}"
@@ -733,7 +764,7 @@ fn force_sees_a_local_definition_until_it_is_popped() {
 
     // Entering the branch for `succ(k)` teaches that `n` is `succ(k)`.
     cx.push_def(Lvl(0), definition);
-    let inside = ok(force(&cx, n.clone()));
+    let inside = ok(force(&cx, n));
     assert_eq!(p.show(&mut cx, &inside, QuoteMode::Folded), "succ(zero)");
 
     // Leaving it forgets that again, and the value made before still forces.
@@ -744,11 +775,12 @@ fn force_sees_a_local_definition_until_it_is_popped() {
 
 #[test]
 fn force_sees_through_a_solved_meta() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let x = p.b.binder(Mark::Many, "x", p.nat_ty);
     let body = p.b.var(0);
     let identity = p.b.lam(&[x], body);
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let solution = ok(eval(&cx, &Env::empty(), identity));
     let ty = Value::Sort(lus_core::ids::LevelId::new(0), SortClass::Any);
     let meta = cx.metas_mut().fresh(ty, MetaMode::Runtime, Origin::CHECKER);
@@ -756,15 +788,15 @@ fn force_sees_through_a_solved_meta() {
     // `?m(3)` is stuck while nothing has solved `?m`.
     let value = Value::Flex(
         meta,
-        Spine::from(vec![Elim::App(Args::from(vec![Value::Nat(big(3))]))]),
+        Spine::one(Elim::App(region.run([Value::Nat(region.nat(big(3)))]))),
     );
-    let stuck = ok(force(&cx, value.clone()));
+    let stuck = ok(force(&cx, value));
     assert!(matches!(stuck, Value::Flex(..)), "{stuck:?}");
     assert_eq!(p.show(&mut cx, &stuck, QuoteMode::Folded), "?0(3)");
 
     // Once it is solved, forcing applies the solution to the spine.
     assert!(lus_core::meta::solve_with_value(&mut cx, meta, solution).is_ok());
-    let forced = ok(force(&cx, value.clone()));
+    let forced = ok(force(&cx, value));
     assert_eq!(p.show(&mut cx, &forced, QuoteMode::Folded), "3");
 
     // Quoting writes the solution too, in either mode: `?0` never reaches a
@@ -774,7 +806,7 @@ fn force_sees_through_a_solved_meta() {
 
     // A meta is solved once only.
     assert_eq!(
-        lus_core::meta::solve_with_value(&mut cx, meta, Value::Nat(big(4))).err(),
+        lus_core::meta::solve_with_value(&mut cx, meta, Value::Nat(region.nat(big(4)))).err(),
         Some(CoreError::AlreadySolved)
     );
 }
@@ -786,9 +818,10 @@ const UP_TO: u64 = 20;
 
 #[test]
 fn the_zero_rule_gives_the_number_zero() {
+    let region = Region::new();
     let mut binary = Prelude::new(true);
     let term = binary.b.ctor(binary.zero);
-    let cx = binary.b.take_cx();
+    let cx = binary.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert!(matches!(value, Value::Nat(_)), "{value:?}");
     assert_eq!(binary.number(&cx, value), Some(big(0)));
@@ -796,7 +829,7 @@ fn the_zero_rule_gives_the_number_zero() {
     // Without the builtin the same term is the constructor itself.
     let mut unary = Prelude::new(false);
     let term = unary.b.ctor(unary.zero);
-    let cx = unary.b.take_cx();
+    let cx = unary.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert!(matches!(value, Value::Ctor(..)), "{value:?}");
     assert_eq!(unary.number(&cx, value), Some(big(0)));
@@ -804,6 +837,7 @@ fn the_zero_rule_gives_the_number_zero() {
 
 #[test]
 fn the_succ_rule_agrees_with_the_unary_one() {
+    let region = Region::new();
     let mut binary = Prelude::new(true);
     let mut terms = Vec::new();
     for number in 0..=UP_TO {
@@ -811,7 +845,7 @@ fn the_succ_rule_agrees_with_the_unary_one() {
         let head = binary.b.ctor(binary.succ);
         terms.push(binary.b.app(head, &[literal]));
     }
-    let cx = binary.b.take_cx();
+    let cx = binary.b.take_cx(&region);
     for (number, term) in terms.into_iter().enumerate() {
         let value = ok(eval(&cx, &Env::empty(), term));
         assert!(matches!(value, Value::Nat(_)), "{value:?}");
@@ -825,7 +859,7 @@ fn the_succ_rule_agrees_with_the_unary_one() {
         let head = unary.b.ctor(unary.succ);
         terms.push(unary.b.app(head, &[written]));
     }
-    let cx = unary.b.take_cx();
+    let cx = unary.b.take_cx(&region);
     for (number, term) in terms.into_iter().enumerate() {
         let value = ok(eval(&cx, &Env::empty(), term));
         assert_eq!(unary.number(&cx, value), Some(big(number as u64 + 1)));
@@ -834,6 +868,7 @@ fn the_succ_rule_agrees_with_the_unary_one() {
 
 #[test]
 fn the_match_rule_agrees_with_the_unary_one() {
+    let region = Region::new();
     // `match n { zero => zero, succ(k) => k }` on every number up to the limit.
     let mut binary = Prelude::new(true);
     let mut terms = Vec::new();
@@ -848,7 +883,7 @@ fn the_match_rule_agrees_with_the_unary_one() {
             &[(binary.zero, zero_body), (binary.succ, k)],
         ));
     }
-    let cx = binary.b.take_cx();
+    let cx = binary.b.take_cx(&region);
     for (number, term) in terms.into_iter().enumerate() {
         let value = ok(eval(&cx, &Env::empty(), term));
         let expected = big(number.saturating_sub(1) as u64);
@@ -868,7 +903,7 @@ fn the_match_rule_agrees_with_the_unary_one() {
             &[(unary.zero, zero_body), (unary.succ, k)],
         ));
     }
-    let cx = unary.b.take_cx();
+    let cx = unary.b.take_cx(&region);
     for (number, term) in terms.into_iter().enumerate() {
         let value = ok(eval(&cx, &Env::empty(), term));
         let expected = big(number.saturating_sub(1) as u64);
@@ -880,6 +915,7 @@ fn the_match_rule_agrees_with_the_unary_one() {
 /// closed numbers and once on `zero` and `succ`, and says the two agree with
 /// `expected`.
 fn two_arguments(pick: impl Fn(&Prelude) -> GlobalId, expected: impl Fn(u64, u64) -> u64) {
+    let region = Region::new();
     let mut binary = Prelude::new(true);
     let global = pick(&binary);
     let mut terms = Vec::new();
@@ -890,7 +926,7 @@ fn two_arguments(pick: impl Fn(&Prelude) -> GlobalId, expected: impl Fn(u64, u64
             terms.push((left, right, binary.call(global, &[a, b])));
         }
     }
-    let cx = binary.b.take_cx();
+    let cx = binary.b.take_cx(&region);
     for (left, right, term) in terms {
         let value = ok(eval(&cx, &Env::empty(), term));
         // The rule answers at once: the call never unfolds.
@@ -912,7 +948,7 @@ fn two_arguments(pick: impl Fn(&Prelude) -> GlobalId, expected: impl Fn(u64, u64
             terms.push((left, right, unary.call(global, &[a, b])));
         }
     }
-    let cx = unary.b.take_cx();
+    let cx = unary.b.take_cx(&region);
     for (left, right, term) in terms {
         let value = ok(eval(&cx, &Env::empty(), term));
         assert_eq!(
@@ -935,13 +971,14 @@ fn the_sub_rule_agrees_with_the_unary_one() {
 
 #[test]
 fn the_half_rule_agrees_with_the_unary_one() {
+    let region = Region::new();
     let mut binary = Prelude::new(true);
     let mut terms = Vec::new();
     for number in 0..=UP_TO {
         let literal = binary.b.nat_lit(number);
         terms.push(binary.call(binary.half, &[literal]));
     }
-    let cx = binary.b.take_cx();
+    let cx = binary.b.take_cx(&region);
     for (number, term) in terms.into_iter().enumerate() {
         let value = ok(eval(&cx, &Env::empty(), term));
         assert!(matches!(value, Value::Nat(_)), "{value:?}");
@@ -954,7 +991,7 @@ fn the_half_rule_agrees_with_the_unary_one() {
         let written = unary.unary(number);
         terms.push(unary.call(unary.half, &[written]));
     }
-    let cx = unary.b.take_cx();
+    let cx = unary.b.take_cx(&region);
     for (number, term) in terms.into_iter().enumerate() {
         let value = ok(eval(&cx, &Env::empty(), term));
         assert_eq!(unary.number(&cx, value), Some(big(number as u64 / 2)));
@@ -963,6 +1000,7 @@ fn the_half_rule_agrees_with_the_unary_one() {
 
 #[test]
 fn the_nat_of_u64_rule_reads_a_machine_integer_as_a_number() {
+    let region = Region::new();
     let mut binary = Prelude::new(true);
     let mut terms = Vec::new();
     for number in 0..=UP_TO {
@@ -971,7 +1009,7 @@ fn the_nat_of_u64_rule_reads_a_machine_integer_as_a_number() {
     }
     let biggest = binary.b.u64_lit(u64::MAX);
     let last = binary.b.nat_of(binary.nat_of, biggest);
-    let cx = binary.b.take_cx();
+    let cx = binary.b.take_cx(&region);
     for (number, term) in terms.into_iter().enumerate() {
         let value = ok(eval(&cx, &Env::empty(), term));
         assert_eq!(binary.number(&cx, value), Some(big(number as u64)));
@@ -984,7 +1022,7 @@ fn the_nat_of_u64_rule_reads_a_machine_integer_as_a_number() {
     let mut unary = Prelude::new(false);
     let seven = unary.b.u64_lit(7);
     let term = unary.b.nat_of(unary.nat_of, seven);
-    let mut cx = unary.b.take_cx();
+    let mut cx = unary.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert!(
         matches!(value, Value::Rigid(Head::Global(_), _)),
@@ -998,6 +1036,7 @@ fn the_nat_of_u64_rule_reads_a_machine_integer_as_a_number() {
 
 #[test]
 fn numbers_past_the_machine_word_compute_in_binary() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let two_to_64 = big(1) << 64u32;
     let big_term = p.b.big_nat_lit(two_to_64.clone());
@@ -1026,7 +1065,7 @@ fn numbers_past_the_machine_word_compute_in_binary() {
         &[(p.zero, zero_body), (p.succ, k)],
     );
 
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let show = |cx: &mut Cx, term: TermId| {
         let value = ok(eval(cx, &Env::empty(), term));
         let term = ok(quote(cx, Lvl(0), &value, QuoteMode::Folded));
@@ -1041,6 +1080,7 @@ fn numbers_past_the_machine_word_compute_in_binary() {
 
 #[test]
 fn a_power_of_two_at_a_closed_width_is_a_closed_number() {
+    let region = Region::new();
     // `pow2` of the prelude calls itself twice at each step, so its body is
     // never run on a closed width: `pow2(64)` is the literal (`lang.md`
     // 2.11). On an open width it stays the call.
@@ -1058,9 +1098,9 @@ fn a_power_of_two_at_a_closed_width_is_a_closed_number() {
     let open = p.b.var(0);
     let stuck = p.call(pow2, &[open]);
 
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let show = |cx: &mut Cx, depth: u32, term: TermId| {
-        let value = ok(eval(cx, &context(depth), term));
+        let value = ok(eval(cx, &context(cx.region(), depth), term));
         let term = ok(quote(cx, Lvl(depth), &value, QuoteMode::Folded));
         lus_core::print::print_term(cx.store(), cx.signature(), &|_| "?".to_string(), term)
     };
@@ -1072,6 +1112,7 @@ fn a_power_of_two_at_a_closed_width_is_a_closed_number() {
 
 #[test]
 fn bitwise_at_a_closed_width_over_an_open_operand_stays_the_call() {
+    let region = Region::new();
     // `bitwise` is never computed where its numbers are not all closed
     // (`lang.md` 3.1). Reading the head of a call at the width of a machine
     // word over a variable keeps the call, and unfolds nothing. On closed
@@ -1096,10 +1137,10 @@ fn bitwise_at_a_closed_width_over_an_open_operand_stays_the_call() {
     let closed = call(&mut p, [Some(0), Some(64), Some(3), Some(5)]);
     let open_width = call(&mut p, [Some(0), None, Some(3), Some(5)]);
 
-    let cx = p.b.take_cx();
+    let cx = p.b.take_cx(&region);
     let forced = |term: TermId| {
         let before = cx.forces();
-        let value = ok(force(&cx, ok(eval(&cx, &context(1), term))));
+        let value = ok(force(&cx, ok(eval(&cx, &context(&region, 1), term))));
         (value, cx.forces() - before)
     };
     let (kept, unfolded) = forced(open_operand);
@@ -1113,11 +1154,12 @@ fn bitwise_at_a_closed_width_over_an_open_operand_stays_the_call() {
 
 #[test]
 fn an_evaluation_past_the_calls_allowed_is_cut_short() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let left = p.b.nat_lit(3);
     let right = p.b.nat_lit(4);
     let sum = p.call(p.add, &[left, right]);
-    let cx = p.b.take_cx();
+    let cx = p.b.take_cx(&region);
     assert_eq!(cx.set_work(0), u64::MAX);
     assert_eq!(
         eval(&cx, &Env::empty(), sum).err(),
@@ -1130,6 +1172,7 @@ fn an_evaluation_past_the_calls_allowed_is_cut_short() {
 
 #[test]
 fn a_glued_argument_is_forced_before_the_binary_rule() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let two_to_64 = big(1) << 64u32;
     let literal = p.b.big_nat_lit(two_to_64.clone());
@@ -1147,7 +1190,7 @@ fn a_glued_argument_is_forced_before_the_binary_rule() {
     let base = p.b.global(pow2_64);
     let halved = p.call(p.half, &[base]);
 
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     // The first of these unfolds `pow2_64` once and then does one step of
     // arithmetic, and the others reuse the value every mention of the global
     // shares. Counting down in unary would be 2^64 steps, so the count is
@@ -1168,6 +1211,7 @@ fn a_glued_argument_is_forced_before_the_binary_rule() {
 
 #[test]
 fn a_call_on_a_variable_unfolds_as_any_global_does() {
+    let region = Region::new();
     // The rule looks at the forced arguments, and what the spine keeps is the
     // arguments as they were written.
     let mut p = Prelude::new(true);
@@ -1176,7 +1220,7 @@ fn a_call_on_a_variable_unfolds_as_any_global_does() {
     let one = p.b.nat_lit(1);
     let call = p.call(p.add, &[argument, one]);
     let term = p.b.lam(&[x], call);
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert_eq!(
         p.show(&mut cx, &value, QuoteMode::Folded),
@@ -1186,11 +1230,12 @@ fn a_call_on_a_variable_unfolds_as_any_global_does() {
 
 #[test]
 fn a_builtin_that_is_not_set_fires_no_rule() {
+    let region = Region::new();
     let mut p = Prelude::new(false);
     let three = p.b.nat_lit(3);
     let four = p.b.nat_lit(4);
     let term = p.call(p.add, &[three, four]);
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     // The call is glued, and nothing computed it: `add` is an ordinary
     // definition here.
@@ -1202,7 +1247,7 @@ fn a_builtin_that_is_not_set_fires_no_rule() {
     let three = p.b.nat_lit(3);
     let four = p.b.nat_lit(4);
     let term = p.call(p.add, &[three, four]);
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert!(matches!(value, Value::Nat(_)), "{value:?}");
     assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "7");
@@ -1212,6 +1257,7 @@ fn a_builtin_that_is_not_set_fires_no_rule() {
 
 #[test]
 fn a_glued_value_does_not_keep_what_a_local_definition_made_it() {
+    let region = Region::new();
     // A cache is an inference rule. `g(n, m)` is built before
     // anything is known about `n` and `m`, forced inside a branch that says
     // they are 3 and 4, and forced again once that branch is left.
@@ -1229,33 +1275,34 @@ fn a_glued_value_does_not_keep_what_a_local_definition_made_it() {
     let n = p.b.var(1);
     let m = p.b.var(0);
     let term = p.call(g, &[n, m]);
-    let cx = p.b.take_cx();
+    let cx = p.b.take_cx(&region);
     let mut cx = cx;
-    let value = ok(eval(&cx, &context(2), term));
+    let value = ok(eval(&cx, &context(&region, 2), term));
 
     // Inside the branch: `n` is 3 and `m` is 4.
-    cx.push_def(Lvl(0), Value::Nat(big(3)));
-    cx.push_def(Lvl(1), Value::Nat(big(4)));
-    assert_eq!(p.number(&cx, value.clone()), Some(big(7)));
+    cx.push_def(Lvl(0), Value::Nat(region.nat(big(3))));
+    cx.push_def(Lvl(1), Value::Nat(region.nat(big(4))));
+    assert_eq!(p.number(&cx, value), Some(big(7)));
 
     // Outside it the same value is stuck again: what it was computed with is
     // gone, so the work runs again.
     cx.truncate_defs(0);
-    assert_eq!(p.number(&cx, value.clone()), None);
-    let forced = ok(force(&cx, value.clone()));
+    assert_eq!(p.number(&cx, value), None);
+    let forced = ok(force(&cx, value));
     assert!(
         matches!(forced, Value::Rigid(Head::Var(_), _)),
         "{forced:?}"
     );
 
     // In another branch that says the same, it is 7 again.
-    cx.push_def(Lvl(0), Value::Nat(big(3)));
-    cx.push_def(Lvl(1), Value::Nat(big(4)));
+    cx.push_def(Lvl(0), Value::Nat(region.nat(big(3))));
+    cx.push_def(Lvl(1), Value::Nat(region.nat(big(4))));
     assert_eq!(p.number(&cx, value), Some(big(7)));
 }
 
 #[test]
 fn a_cache_is_right_under_saved_definitions_that_come_back() {
+    let region = Region::new();
     // An equation that waits keeps the definitions it was made under
     // and is tried again under them, from some other branch. The
     // same glued value is forced under each stack in turn.
@@ -1271,49 +1318,50 @@ fn a_cache_is_right_under_saved_definitions_that_come_back() {
     let n = p.b.var(1);
     let m = p.b.var(0);
     let term = p.call(g, &[n, m]);
-    let mut cx = p.b.take_cx();
-    let value = ok(eval(&cx, &context(2), term));
+    let mut cx = p.b.take_cx(&region);
+    let value = ok(eval(&cx, &context(&region, 2), term));
 
     // The first branch: `n` is 3 and `m` is 4. An equation is put aside here.
-    cx.push_def(Lvl(0), Value::Nat(big(3)));
-    cx.push_def(Lvl(1), Value::Nat(big(4)));
-    assert_eq!(p.number(&cx, value.clone()), Some(big(7)));
+    cx.push_def(Lvl(0), Value::Nat(region.nat(big(3))));
+    cx.push_def(Lvl(1), Value::Nat(region.nat(big(4))));
+    assert_eq!(p.number(&cx, value), Some(big(7)));
     let first = cx.save_defs();
     assert_eq!(first.len(), 2);
     cx.truncate_defs(0);
 
     // Another branch, with as many definitions at the same places.
-    cx.push_def(Lvl(0), Value::Nat(big(10)));
-    cx.push_def(Lvl(1), Value::Nat(big(20)));
-    assert_eq!(p.number(&cx, value.clone()), Some(big(30)));
+    cx.push_def(Lvl(0), Value::Nat(region.nat(big(10))));
+    cx.push_def(Lvl(1), Value::Nat(region.nat(big(20))));
+    assert_eq!(p.number(&cx, value), Some(big(30)));
 
     // The equation is tried again under its own definitions, and the branch
     // goes on under its own afterwards.
     let second_branch = cx.swap_defs(first);
-    assert_eq!(p.number(&cx, value.clone()), Some(big(7)));
+    assert_eq!(p.number(&cx, value), Some(big(7)));
     let first = cx.swap_defs(second_branch);
     assert_eq!(first.len(), 2);
-    assert_eq!(p.number(&cx, value.clone()), Some(big(30)));
+    assert_eq!(p.number(&cx, value), Some(big(30)));
     cx.truncate_defs(0);
     assert_eq!(p.number(&cx, value), None);
 }
 
 #[test]
 fn saved_definitions_know_when_another_stack_only_adds_to_them() {
+    let region = Region::new();
     let p = Prelude::new(true);
     let mut p = p;
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let none = cx.save_defs();
-    cx.push_def(Lvl(0), Value::Nat(big(3)));
+    cx.push_def(Lvl(0), Value::Nat(region.nat(big(3))));
     let outer = cx.save_defs();
-    cx.push_def(Lvl(1), Value::Nat(big(4)));
+    cx.push_def(Lvl(1), Value::Nat(region.nat(big(4))));
     let inner = cx.save_defs();
     assert!(none.is_prefix_of(&outer) && none.is_prefix_of(&inner));
     assert!(outer.is_prefix_of(&inner) && outer.is_prefix_of(&outer));
     assert!(!inner.is_prefix_of(&outer));
     // The same value pushed again, in another branch, is another definition.
     cx.truncate_defs(0);
-    cx.push_def(Lvl(0), Value::Nat(big(3)));
+    cx.push_def(Lvl(0), Value::Nat(region.nat(big(3))));
     let again = cx.save_defs();
     assert!(!outer.is_prefix_of(&again) && !again.is_prefix_of(&inner));
 }
@@ -1327,7 +1375,8 @@ fn a_unary_sum_of_four_thousand_is_quick() {
         let left = p.unary(4000);
         let right = p.unary(4000);
         let term = p.call(p.add, &[left, right]);
-        let cx = p.b.take_cx();
+        let region = Region::new();
+        let cx = p.b.take_cx(&region);
         let start = std::time::Instant::now();
         let answer = eval(&cx, &Env::empty(), term)
             .ok()
@@ -1344,6 +1393,7 @@ fn a_unary_sum_of_four_thousand_is_quick() {
 
 #[test]
 fn a_constructor_with_more_than_it_takes_is_a_term_that_cannot_be() {
+    let region = Region::new();
     let mut p = Prelude::new(false);
     let head = p.b.ctor(p.succ);
     let eleven = p.b.nat_lit(11);
@@ -1351,7 +1401,7 @@ fn a_constructor_with_more_than_it_takes_is_a_term_that_cannot_be() {
     // succ(11, 22): `succ` has one field, so there is no saying what the
     // second value is.
     let term = p.b.app(head, &[eleven, twenty_two]);
-    let cx = p.b.take_cx();
+    let cx = p.b.take_cx(&region);
     assert_eq!(
         eval(&cx, &Env::empty(), term).err(),
         Some(CoreError::Malformed)
@@ -1360,6 +1410,7 @@ fn a_constructor_with_more_than_it_takes_is_a_term_that_cannot_be() {
 
 #[test]
 fn a_number_with_no_builtin_takes_the_catch_all() {
+    let region = Region::new();
     // The branches are looked at before the builtins are asked for: a
     // catch-all takes every constructor, whatever they are.
     let mut p = Prelude::new(false);
@@ -1367,13 +1418,14 @@ fn a_number_with_no_builtin_takes_the_catch_all() {
     let five = p.b.nat_lit(5);
     let term =
         p.b.match_full(three, Some(p.nat), "n", p.nat_ty, &[], Some(five));
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "5");
 }
 
 #[test]
 fn a_number_with_no_builtin_and_no_catch_all_is_a_term_that_cannot_be() {
+    let region = Region::new();
     let mut p = Prelude::new(false);
     let three = p.b.nat_lit(3);
     let five = p.b.nat_lit(5);
@@ -1389,7 +1441,7 @@ fn a_number_with_no_builtin_and_no_catch_all_is_a_term_that_cannot_be() {
         }],
         None,
     );
-    let cx = p.b.take_cx();
+    let cx = p.b.take_cx(&region);
     assert_eq!(
         eval(&cx, &Env::empty(), term).err(),
         Some(CoreError::Malformed)
@@ -1427,6 +1479,7 @@ impl Cases {
 
 #[test]
 fn what_quoting_writes_back_out() {
+    let region = Region::new();
     let mut p = Prelude::new(false);
     let mut cases = Cases::new();
 
@@ -1503,7 +1556,7 @@ fn what_quoting_writes_back_out() {
     // The global `add` itself, which folded is the name and nothing else.
     let global = p.b.global(p.add);
 
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
 
     // Every case here is quoted, evaluated again and quoted again: what the
     // snapshot holds is a term that means what its value meant.
@@ -1563,20 +1616,25 @@ fn what_quoting_writes_back_out() {
 
 #[test]
 fn a_value_applied_by_hand_quotes_as_the_call_it_is() {
+    let region = Region::new();
     let mut p = Prelude::new(true);
     let term = p.b.global(p.add);
-    let mut cx = p.b.take_cx();
+    let mut cx = p.b.take_cx(&region);
     let head = ok(eval(&cx, &Env::empty(), term));
     let value = ok(apply(
         &cx,
         head,
-        Args::from(vec![Value::Nat(big(3)), Value::Nat(big(4))]),
+        region.run([
+            Value::Nat(region.nat(big(3))),
+            Value::Nat(region.nat(big(4))),
+        ]),
     ));
     assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "7");
 }
 
 #[test]
 fn succ_of_a_sum_with_an_unknown_is_one_step_and_not_a_million() {
+    let region = Region::new();
     // `add` recurses on its first argument, so the body of `add(1000000, x)`
     // is `succ(add(999999, x))`. `succ` does not run that call to see whether
     // it is a number, or it would run a million of them (`lang.md` 2.11).
@@ -1586,8 +1644,8 @@ fn succ_of_a_sum_with_an_unknown_is_one_step_and_not_a_million() {
     let sum = binary.call(binary.add, &[million, x]);
     let head = binary.b.ctor(binary.succ);
     let term = binary.b.app(head, &[sum]);
-    let cx = binary.b.take_cx();
-    let value = ok(eval(&cx, &context(1), term));
+    let cx = binary.b.take_cx(&region);
+    let value = ok(eval(&cx, &context(&region, 1), term));
     let Value::Ctor(id, args) = value else {
         panic!("succ of a stuck sum is the constructor: {value:?}");
     };
@@ -1596,7 +1654,7 @@ fn succ_of_a_sum_with_an_unknown_is_one_step_and_not_a_million() {
     let inner = ok(force(
         &cx,
         args.first()
-            .cloned()
+            .copied()
             .unwrap_or(Value::Integer(IntegerType::U64, 0)),
     ));
     assert!(
@@ -1607,6 +1665,7 @@ fn succ_of_a_sum_with_an_unknown_is_one_step_and_not_a_million() {
 
 #[test]
 fn succ_of_a_sum_of_numbers_is_a_number() {
+    let region = Region::new();
     // The builtin rule gives `add(1000000, 1)` in binary, and `succ` of it is
     // a number, as is `succ` of `succ` of one.
     let mut binary = Prelude::new(true);
@@ -1617,10 +1676,10 @@ fn succ_of_a_sum_of_numbers_is_a_number() {
     let once = binary.b.app(head, &[sum]);
     let head = binary.b.ctor(binary.succ);
     let twice = binary.b.app(head, &[once]);
-    let cx = binary.b.take_cx();
+    let cx = binary.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), twice));
     assert!(
-        matches!(&value, Value::Nat(n) if *n == big(1_000_003)),
+        matches!(&value, Value::Nat(n) if **n == big(1_000_003)),
         "{value:?}"
     );
 }
@@ -1629,23 +1688,24 @@ fn succ_of_a_sum_of_numbers_is_a_number() {
 
 /// The fixture moved into a context. Terms are built before this and read
 /// after.
-fn memory_cx(m: &mut Memory) -> Cx {
-    m.b.take_cx()
+fn memory_cx<'r>(region: &'r Region, m: &mut Memory) -> Cx<'r> {
+    m.b.take_cx(region)
 }
 
 /// The value of a term under `depth` variables, forced.
-fn forced(cx: &Cx, depth: u32, term: TermId) -> Value {
-    let value = ok(eval(cx, &context(depth), term));
+fn forced<'r>(cx: &Cx<'r>, depth: u32, term: TermId) -> Value<'r> {
+    let value = ok(eval(cx, &context(cx.region(), depth), term));
     ok(force(cx, value))
 }
 
 #[test]
 fn a_list_literal_is_the_list_of_the_prelude() {
+    let region = Region::new();
     let mut m = Memory::new();
     let one = m.b.u64_lit(1);
     let two = m.b.u64_lit(2);
     let literal = m.b.list(m.u64_ty, &[one, two]);
-    let cx = memory_cx(&mut m);
+    let cx = memory_cx(&region, &mut m);
     let value = forced(&cx, 0, literal);
     let Value::Ctor(first, outer) = &value else {
         panic!("a list literal is no constructor");
@@ -1668,11 +1728,12 @@ fn a_list_literal_is_the_list_of_the_prelude() {
 
 #[test]
 fn a_repeat_literal_is_replicate() {
+    let region = Region::new();
     let mut m = Memory::new();
     let nine = m.b.u64_lit(9);
     let three = m.b.nat_lit(3);
     let literal = m.b.repeat(m.u64_ty, nine, three);
-    let cx = memory_cx(&mut m);
+    let cx = memory_cx(&region, &mut m);
     let value = forced(&cx, 0, literal);
     let Value::Rigid(Head::Global(id), spine) = &value else {
         panic!("`replicate` is an extern here, so its call stays");
@@ -1681,7 +1742,7 @@ fn a_repeat_literal_is_replicate() {
     let [Elim::App(args)] = spine.as_slice() else {
         panic!("one call of `replicate`");
     };
-    assert!(matches!(args.get(1), Some(Value::Nat(count)) if *count == big(3)));
+    assert!(matches!(args.get(1), Some(Value::Nat(count)) if **count == big(3)));
     assert!(matches!(
         args.get(2),
         Some(Value::Integer(IntegerType::U64, 9))
@@ -1690,11 +1751,12 @@ fn a_repeat_literal_is_replicate() {
 
 #[test]
 fn a_const_is_its_value_form() {
+    let region = Region::new();
     let mut m = Memory::new();
     let written = m.b.u64_lit(2);
     let value_form = m.b.u64_lit(5);
     let term = m.b.const_of(written, value_form);
-    let cx = memory_cx(&mut m);
+    let cx = memory_cx(&region, &mut m);
     assert!(matches!(
         forced(&cx, 0, term),
         Value::Integer(IntegerType::U64, 5)
@@ -1717,6 +1779,7 @@ fn buf(m: &mut Memory) -> TypeConId {
 
 #[test]
 fn the_class_of_a_type_that_holds_an_array_reads_the_length_at_the_instance() {
+    let region = Region::new();
     let mut m = Memory::new();
     let buf = buf(&mut m);
     let head = m.b.type_con(buf);
@@ -1725,7 +1788,7 @@ fn the_class_of_a_type_that_holds_an_array_reads_the_length_at_the_instance() {
     let full = m.b.app(head, &[m.heap_ty, three]);
     let empty = m.b.app(head, &[m.heap_ty, none]);
     let words = m.b.app(head, &[m.u64_ty, none]);
-    let cx = memory_cx(&mut m);
+    let cx = memory_cx(&region, &mut m);
     let class = |ty| {
         let value = ok(eval(&cx, &Env::empty(), ty));
         ok(class_of(&cx, Locals::closed(), &value))
@@ -1743,8 +1806,8 @@ fn the_class_of_a_type_that_holds_an_array_reads_the_length_at_the_instance() {
 // ---- the equations of the machine externs in evaluation --------------------
 
 /// Each closed term forced, after the fixture moved into a context.
-fn all_forced(fx: &mut machine::Fx, terms: &[TermId]) -> Vec<Value> {
-    let cx = fx.p.b.take_cx();
+fn all_forced<'r>(region: &'r Region, fx: &mut machine::Fx, terms: &[TermId]) -> Vec<Value<'r>> {
+    let cx = fx.p.b.take_cx(region);
     terms
         .iter()
         .map(|&term| ok(force(&cx, ok(eval(&cx, &Env::empty(), term)))))
@@ -1761,9 +1824,9 @@ fn word_of(value: &Value) -> Option<u64> {
 
 /// The constructor at the head of a value, and its last argument: the field
 /// of `.Yes`, `.No`, `.Ok` or `.Error`.
-fn ctor_of(value: &Value) -> Option<(CtorId, Value)> {
+fn ctor_of<'r>(value: &Value<'r>) -> Option<(CtorId, Value<'r>)> {
     match value {
-        Value::Ctor(id, args) => Some((*id, args.last()?.clone())),
+        Value::Ctor(id, args) => Some((*id, *args.last()?)),
         _ => None,
     }
 }
@@ -1776,6 +1839,7 @@ fn stuck_at(value: &Value, global: GlobalId) -> bool {
 
 #[test]
 fn add_exact_computes_up_to_the_largest_word_and_no_further() {
+    let region = Region::new();
     let mut fx = machine::Fx::new();
     let add = fx.add_exact;
     let cases = [(4000, 96), (0, 0), (u64::MAX - 1, 1), (0, u64::MAX)];
@@ -1792,7 +1856,7 @@ fn add_exact_computes_up_to_the_largest_word_and_no_further() {
     let equation = fx.p.b.proj(call, 1, "eq");
     terms.extend([over, equation]);
     let refl = fx.refl;
-    let values = all_forced(&mut fx, &terms);
+    let values = all_forced(&region, &mut fx, &terms);
     let words: Vec<Option<u64>> = values.iter().take(4).map(word_of).collect();
     assert_eq!(
         words,
@@ -1804,6 +1868,7 @@ fn add_exact_computes_up_to_the_largest_word_and_no_further() {
 
 #[test]
 fn sub_exact_computes_down_to_zero_and_no_further() {
+    let region = Region::new();
     let mut fx = machine::Fx::new();
     let sub = fx.sub_exact;
     let cases = [
@@ -1821,7 +1886,7 @@ fn sub_exact_computes_down_to_zero_and_no_further() {
             fx.first(call)
         })
         .collect();
-    let values = all_forced(&mut fx, &terms);
+    let values = all_forced(&region, &mut fx, &terms);
     let words: Vec<Option<u64>> = values.iter().take(4).map(word_of).collect();
     assert_eq!(words, vec![Some(7), Some(0), Some(0), Some(0)]);
     assert!(stuck_at(&values[4], sub));
@@ -1830,6 +1895,7 @@ fn sub_exact_computes_down_to_zero_and_no_further() {
 
 #[test]
 fn lt_decides_at_every_edge() {
+    let region = Region::new();
     let mut fx = machine::Fx::new();
     let lt = fx.lt_op;
     let cases = [
@@ -1842,7 +1908,7 @@ fn lt_decides_at_every_edge() {
     ];
     let terms: Vec<TermId> = cases.iter().map(|&(a, b)| fx.call2(lt, a, b)).collect();
     let (yes, no) = (fx.yes, fx.no);
-    let values = all_forced(&mut fx, &terms);
+    let values = all_forced(&region, &mut fx, &terms);
     let heads: Vec<Option<CtorId>> = values
         .iter()
         .map(|value| ctor_of(value).map(|(id, _)| id))
@@ -1871,12 +1937,13 @@ fn lt_decides_at_every_edge() {
 
 #[test]
 fn eq_decides_and_an_equality_holds_by_refl() {
+    let region = Region::new();
     let mut fx = machine::Fx::new();
     let eq = fx.eq_op;
     let cases = [(5, 5), (5, 6), (u64::MAX, u64::MAX), (0, u64::MAX)];
     let terms: Vec<TermId> = cases.iter().map(|&(a, b)| fx.call2(eq, a, b)).collect();
     let (yes, no, refl) = (fx.yes, fx.no, fx.refl);
-    let values = all_forced(&mut fx, &terms);
+    let values = all_forced(&region, &mut fx, &terms);
     let found: Vec<Option<(CtorId, bool)>> = values
         .iter()
         .map(|value| {
@@ -1897,6 +1964,7 @@ fn eq_decides_and_an_equality_holds_by_refl() {
 
 #[test]
 fn add_checked_is_ok_when_the_sum_fits_and_an_error_when_not() {
+    let region = Region::new();
     let mut fx = machine::Fx::new();
     let checked = fx.add_checked;
     let cases = [(1, 2), (u64::MAX, 0), (u64::MAX, 1), (u64::MAX, u64::MAX)];
@@ -1905,7 +1973,7 @@ fn add_checked_is_ok_when_the_sum_fits_and_an_error_when_not() {
         .map(|&(a, b)| fx.call2(checked, a, b))
         .collect();
     let (ok_ctor, error) = (fx.ok, fx.error);
-    let values = all_forced(&mut fx, &terms);
+    let values = all_forced(&region, &mut fx, &terms);
     let found: Vec<Option<(CtorId, Option<u64>)>> = values
         .iter()
         .map(|value| {
@@ -1931,6 +1999,7 @@ fn add_checked_is_ok_when_the_sum_fits_and_an_error_when_not() {
 
 #[test]
 fn no_equation_fires_on_what_is_not_a_literal() {
+    let region = Region::new();
     // Under `x: u64`: `(x + 1).sum` and `x < x` stay calls.
     let mut fx = machine::Fx::new();
     let (add, lt) = (fx.add_exact, fx.lt_op);
@@ -1938,10 +2007,10 @@ fn no_equation_fires_on_what_is_not_a_literal() {
     let sum = fx.call(add, x, one, &[proof]);
     let sum = fx.first(sum);
     let less = fx.call(lt, x, x, &[]);
-    let cx = fx.p.b.take_cx();
+    let cx = fx.p.b.take_cx(&region);
     let values: Vec<Value> = [sum, less]
         .iter()
-        .map(|&term| ok(force(&cx, ok(eval(&cx, &context(1), term)))))
+        .map(|&term| ok(force(&cx, ok(eval(&cx, &context(&region, 1), term)))))
         .collect();
     assert!(stuck_at(&values[0], add));
     assert!(stuck_at(&values[1], lt));
@@ -1949,12 +2018,13 @@ fn no_equation_fires_on_what_is_not_a_literal() {
 
 #[test]
 fn nat_of_the_value_of_an_equation_is_a_closed_number() {
+    let region = Region::new();
     let mut fx = machine::Fx::new();
     let call = fx.call3(fx.add_exact, 4000, 96);
     let sum = fx.first(call);
     let number = fx.nat_of(sum);
-    let values = all_forced(&mut fx, &[number]);
-    assert!(matches!(&values[0], Value::Nat(n) if *n == big(4096)));
+    let values = all_forced(&region, &mut fx, &[number]);
+    assert!(matches!(&values[0], Value::Nat(n) if **n == big(4096)));
 }
 
 // ---- the equations of the machine externs ---------------------------------

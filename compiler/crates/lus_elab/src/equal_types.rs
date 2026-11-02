@@ -20,7 +20,7 @@ use lus_core::ids::{GlobalId, Ix, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder, Term, Written};
-use lus_core::value::{Args, Elim, Env, Head, Spine, Value};
+use lus_core::value::{Elim, Env, Head, Spine, Value};
 
 use crate::ctx::{Ctx, DeferredCast};
 use crate::error::{CastFailure, Elab, ElabError};
@@ -39,40 +39,40 @@ enum Former {
 }
 
 /// One type read as a former applied to its arguments.
-struct Applied {
+struct Applied<'r> {
     former: Former,
-    args: Vec<Value>,
+    args: Vec<Value<'r>>,
 }
 
 /// One step of `lang.md` 3.4, worked out before any of them is made: the
 /// position, the type of the argument there, the two arguments, and the family.
-struct Step {
+struct Step<'r> {
     /// The type of the argument at the position, which is the type of the
     /// equation the step owes.
-    ty: Value,
+    ty: Value<'r>,
     /// The argument the value has there.
-    from: Value,
+    from: Value<'r>,
     /// The argument its place asks for there.
-    to: Value,
+    to: Value<'r>,
     /// The family `function (x) { F(b1, .., x, .., an); }` of the step.
     family: TermId,
     /// Set where the step is at the content of an access to an array, and
     /// both contents are full (`lang.md` 2.10).
-    cells: Option<Cells>,
+    cells: Option<Cells<'r>>,
 }
 
 /// A step between two full contents of an array. The equation it owes is
 /// the one between the lists the two hold, and the cast goes along the
 /// equation between the two arrays.
-struct Cells {
+struct Cells<'r> {
     /// `List(Content(T))`, the type of the two lists.
-    list: Value,
+    list: Value<'r>,
     /// The list the value holds.
-    from: Value,
+    from: Value<'r>,
     /// The list its place asks for.
-    to: Value,
+    to: Value<'r>,
     /// The type of the value before the step.
-    found: Value,
+    found: Value<'r>,
 }
 
 /// What 3.4 did with one value.
@@ -98,12 +98,12 @@ pub enum Settle {
 }
 
 /// What settling a cast that waited left behind.
-pub enum Settled {
+pub enum Settled<'r> {
     /// The cast was made, or given up on: the unknown that stood for the value
     /// is solved and nothing more is owed here.
     Done,
     /// The two types still hold an unknown, so the cast waits again.
-    Waits(Box<DeferredCast>),
+    Waits(Box<DeferredCast<'r>>),
 }
 
 /// Looks again at a cast of `lang.md` 3.4 that waited for an unknown.
@@ -138,7 +138,11 @@ pub enum Settled {
 /// # Called by
 ///
 /// `crate::ctx::Ctx::settle_casts`, `crate::call::drain_casts`.
-pub fn settle(ctx: &mut Ctx, cast: DeferredCast, when: Settle) -> Elab<Settled> {
+pub fn settle<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    cast: DeferredCast<'r>,
+    when: Settle,
+) -> Elab<'r, Settled<'r>> {
     // The term a cast wraps, the family it builds and the equation it owes all
     // stand where the value was written, so the scope goes back on first: at
     // the end of a definition it is gone.
@@ -149,7 +153,11 @@ pub fn settle(ctx: &mut Ctx, cast: DeferredCast, when: Settle) -> Elab<Settled> 
 }
 
 /// The same, with the scope of the value already in force.
-fn settle_in_scope(ctx: &mut Ctx, cast: DeferredCast, when: Settle) -> Elab<Settled> {
+fn settle_in_scope<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    cast: DeferredCast<'r>,
+    when: Settle,
+) -> Elab<'r, Settled<'r>> {
     // An equation that no longer waits was found true while it was held, so
     // the two types are equal and there is nothing to cast.
     if let Some(mark) = cast.waiting
@@ -222,7 +230,7 @@ fn settle_in_scope(ctx: &mut Ctx, cast: DeferredCast, when: Settle) -> Elab<Sett
 
 /// The value stands as the source wrote it: the unknown that stood for it is
 /// solved with the term that was inferred, and no cast goes around it.
-fn stands_as_written(ctx: &mut Ctx, cast: &DeferredCast) -> Elab<()> {
+fn stands_as_written<'r>(ctx: &mut Ctx<'_, 'r>, cast: &DeferredCast<'r>) -> Elab<'r, ()> {
     ctx.solve_for(cast.origin, &cast.stands_for, cast.term)
 }
 
@@ -261,14 +269,14 @@ fn stands_as_written(ctx: &mut Ctx, cast: &DeferredCast) -> Elab<()> {
 /// # Called by
 ///
 /// [`crate::equal_types::settle_in_scope`], [`crate::expr::check_against`].
-pub fn try_cast(
-    ctx: &mut Ctx,
+pub fn try_cast<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
     term: TermId,
-    found: &Value,
-    expected: &Value,
-    mismatch: &Mismatch,
-) -> Elab<Cast> {
+    found: &Value<'r>,
+    expected: &Value<'r>,
+    mismatch: &Mismatch<'r>,
+) -> Elab<'r, Cast> {
     let (Some(cast), Some(eq)) = (
         ctx.cx().signature().builtins().global(Known::PreludeCast),
         ctx.cx().signature().builtins().type_con(Known::PreludeEq),
@@ -303,10 +311,10 @@ pub fn try_cast(
             None => *at.insert(ctx.add_cast(mismatch)),
         };
         let sides = match &step.cells {
-            Some(cells) => vec![cells.list.clone(), cells.from.clone(), cells.to.clone()],
-            None => vec![step.ty.clone(), step.from.clone(), step.to.clone()],
+            Some(cells) => vec![cells.list, cells.from, cells.to],
+            None => vec![step.ty, step.from, step.to],
         };
-        let goal = Value::TypeCon(eq, Args::from(sides));
+        let goal = Value::TypeCon(eq, ctx.cx().region().run(sides));
         // An equation that cannot be stated over the locals in scope has no
         // cast, and the mismatch stands (`lang.md` 3.4).
         let (proof, _) = match ctx.hole_asked_by(&goal, origin, Some(AskedBy::Cast(stands_at))) {
@@ -356,7 +364,11 @@ pub fn try_cast(
 /// [`crate::cases::by_case`], `crate::tokens::access_answers`,
 /// `crate::tokens::parted_answers`, `crate::tokens::same_argument`,
 /// `crate::moves::piece`.
-pub fn argument_type(ctx: &mut Ctx, ty: &Value, place: usize) -> Elab<Option<Value>> {
+pub fn argument_type<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ty: &Value<'r>,
+    place: usize,
+) -> Elab<'r, Option<Value<'r>>> {
     let Some(found) = applied(ctx, ty)? else {
         return Ok(None);
     };
@@ -384,14 +396,14 @@ pub fn argument_type(ctx: &mut Ctx, ty: &Value, place: usize) -> Elab<Option<Val
 /// [`crate::moves::cast_token`], `crate::moves::cut`,
 /// `crate::moves::open_content`, `crate::cases::cast_to`,
 /// `crate::moves::piece_at`.
-pub fn cast_along(
-    ctx: &mut Ctx,
+pub fn cast_along<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
     term: TermId,
-    found: &Value,
-    (place, to): (usize, &Value),
+    found: &Value<'r>,
+    (place, to): (usize, &Value<'r>),
     proof: TermId,
-) -> Elab<Option<(TermId, Value)>> {
+) -> Elab<'r, Option<(TermId, Value<'r>)>> {
     let Some(cast) = ctx.cx().signature().builtins().global(Known::PreludeCast) else {
         return Ok(None);
     };
@@ -415,7 +427,7 @@ pub fn cast_along(
     };
     let mut args = left.args.clone();
     if let Some(slot) = args.get_mut(place) {
-        *slot = to.clone();
+        *slot = *to;
     }
     let made_ty = formed(ctx, left.former, args);
     // A long index is written as the name it has, so the cast costs what
@@ -433,22 +445,24 @@ pub fn cast_along(
 }
 
 /// A former applied to arguments.
-fn formed(ctx: &Ctx, former: Former, args: Vec<Value>) -> Value {
+fn formed<'r>(ctx: &Ctx<'_, 'r>, former: Former, args: Vec<Value<'r>>) -> Value<'r> {
     match former {
-        Former::Inductive(id) => Value::TypeCon(id, Args::from(args)),
+        Former::Inductive(id) => Value::TypeCon(id, ctx.cx().region().run(args)),
         Former::Declared(id)
             if Some(id) == ctx.cx().signature().builtins().global(Known::PreludeArray) =>
         {
             match <[Value; 2]>::try_from(args) {
-                Ok([of, count]) => Value::Array(std::rc::Rc::new((of, count))),
-                Err(args) => {
-                    Value::Rigid(Head::Global(id), Spine::one(Elim::App(Args::from(args))))
-                }
+                Ok([of, count]) => Value::Array(ctx.cx().region().alloc((of, count))),
+                Err(args) => Value::Rigid(
+                    Head::Global(id),
+                    Spine::one(Elim::App(ctx.cx().region().run(args))),
+                ),
             }
         }
-        Former::Declared(id) => {
-            Value::Rigid(Head::Global(id), Spine::one(Elim::App(Args::from(args))))
-        }
+        Former::Declared(id) => Value::Rigid(
+            Head::Global(id),
+            Spine::one(Elim::App(ctx.cx().region().run(args))),
+        ),
     }
 }
 
@@ -478,15 +492,15 @@ const CONTENT: usize = 2;
 /// # Called by
 ///
 /// `crate::cases::token_in_case`, `crate::moves::cast_cells`.
-pub fn cast_over(
-    ctx: &mut Ctx,
+pub fn cast_over<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
     term: TermId,
-    ty: &Value,
-    (from, to): (&Value, &Value),
-    family: &dyn Fn(&mut Ctx, &Value) -> Elab<Value>,
+    ty: &Value<'r>,
+    (from, to): (&Value<'r>, &Value<'r>),
+    family: &dyn Fn(&mut Ctx<'_, 'r>, &Value<'r>) -> Elab<'r, Value<'r>>,
     proof: TermId,
-) -> Elab<Option<TermId>> {
+) -> Elab<'r, Option<TermId>> {
     let Some(cast) = ctx.cx().signature().builtins().global(Known::PreludeCast) else {
         return Ok(None);
     };
@@ -496,7 +510,7 @@ pub fn cast_over(
     // The body of the family stands under one binder more.
     let here = ctx.locals_len();
     let name = ctx.no_name();
-    let level = ctx.push_bound(None, name, ty.clone(), Some(Mark::Erased));
+    let level = ctx.push_bound(None, name, *ty, Some(Mark::Erased));
     let body = family(ctx, &Value::var(level)).and_then(|value| ctx.quote(&value));
     ctx.truncate_locals(here);
     let body = body?;
@@ -519,9 +533,9 @@ pub fn cast_over(
 /// A former that holds the position a step is at, in one of its `Type`
 /// arguments: its arguments as the step sees them, and the place of that
 /// argument (`lang.md` 3.4).
-struct Around {
+struct Around<'r> {
     former: Former,
-    args: Vec<Value>,
+    args: Vec<Value<'r>>,
     place: usize,
 }
 
@@ -530,12 +544,12 @@ struct Around {
 ///
 /// It owes nothing: no equation is made here, so a position the walk gives up
 /// at leaves the checker as it found it.
-fn steps(
-    ctx: &mut Ctx,
+fn steps<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     cast: GlobalId,
-    left: &Applied,
-    right: &Applied,
-) -> Elab<Result<Vec<Step>, Cast>> {
+    left: &Applied<'r>,
+    right: &Applied<'r>,
+) -> Elab<'r, Result<Vec<Step<'r>>, Cast>> {
     let mut steps = Vec::new();
     let mut around = Vec::new();
     Ok(steps_under(ctx, cast, left, right, &mut around, &mut steps)?.map(|()| steps))
@@ -544,14 +558,14 @@ fn steps(
 /// The steps of two types that are one former at arguments that differ,
 /// which stand in a `Type` argument of each former of `around`, the
 /// outermost first.
-fn steps_under(
-    ctx: &mut Ctx,
+fn steps_under<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     cast: GlobalId,
-    left: &Applied,
-    right: &Applied,
-    around: &mut Vec<Around>,
-    steps: &mut Vec<Step>,
-) -> Elab<Result<(), Cast>> {
+    left: &Applied<'r>,
+    right: &Applied<'r>,
+    around: &mut Vec<Around<'r>>,
+    steps: &mut Vec<Step<'r>>,
+) -> Elab<'r, Result<(), Cast>> {
     let binders = binders_of(ctx, left.former)?;
     if binders.len() != left.args.len() {
         return Ok(Err(Cast::Nothing));
@@ -639,7 +653,7 @@ fn steps_under(
             _ => None,
         };
         if let Some(slot) = args.get_mut(place) {
-            *slot = to.clone();
+            *slot = to;
         }
         steps.push(Step {
             ty,
@@ -655,7 +669,7 @@ fn steps_under(
 /// Whether two types of this former are the same type only at the same
 /// arguments: a `type`, `Ref` and `Array` (`lang.md` 3.4). Under one of
 /// these a `Type` argument that differs is read argument by argument.
-fn taken_apart(ctx: &Ctx, former: Former) -> bool {
+fn taken_apart<'r>(ctx: &Ctx<'_, 'r>, former: Former) -> bool {
     let builtins = ctx.cx().signature().builtins();
     match former {
         Former::Inductive(_) => true,
@@ -668,7 +682,7 @@ fn taken_apart(ctx: &Ctx, former: Former) -> bool {
 
 /// Why the checker tries nothing else at a position: the family of 3.4 is no
 /// type by itself, so the program writes the `cast` and its `Family`.
-fn the_family_is_no_type(ctx: &Ctx, binders: &[Binder], place: usize) -> String {
+fn the_family_is_no_type<'r>(ctx: &Ctx<'_, 'r>, binders: &[Binder], place: usize) -> String {
     let name = binders
         .get(place)
         .map(|binder| ctx.text_of(binder.name))
@@ -692,7 +706,11 @@ fn the_family_is_no_type(ctx: &Ctx, binders: &[Binder], place: usize) -> String 
 /// # Called by
 ///
 /// [`crate::expr::check_against`], [`crate::expr::check_result`].
-pub fn same_former(ctx: &mut Ctx, found: &Value, expected: &Value) -> Elab<bool> {
+pub fn same_former<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    found: &Value<'r>,
+    expected: &Value<'r>,
+) -> Elab<'r, bool> {
     let (Some(left), Some(right)) = applied_pair(ctx, found, expected)? else {
         return Ok(false);
     };
@@ -714,7 +732,7 @@ pub fn same_former(ctx: &mut Ctx, found: &Value, expected: &Value) -> Elab<bool>
 /// [`crate::equal_types::settle_in_scope`], [`crate::expr::check_against`],
 /// [`crate::hypotheses::ScopeRead::of`], `crate::tokens::access_answers`,
 /// `crate::tokens::same_argument`.
-pub fn is_known(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+pub fn is_known<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let depth = ctx.depth();
     let (cx, _) = ctx.core_mut();
     Ok(crate::unify::mentioned_metas(cx, depth, ty)?.is_empty())
@@ -723,7 +741,7 @@ pub fn is_known(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
 /// A type read as a former applied to its arguments, or `None` when it is
 /// neither a `type`, a declared former, nor a stuck call of one. A tuple type
 /// and a function type are compared as they are (`lang.md` 3.4).
-fn applied(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Applied>> {
+fn applied<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Applied<'r>>> {
     let found = applied_forced(ctx, ty)?;
     if found.is_some() {
         return Ok(found);
@@ -746,12 +764,12 @@ fn applied(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Applied>> {
 /// are calls of one defined former, as they are, so that a call whose body
 /// is stuck on one side and computes on the other is still that former at
 /// its arguments (`lang.md` 3.4); otherwise each as [`applied`] reads it.
-fn applied_pair(
-    ctx: &mut Ctx,
-    one: &Value,
-    other: &Value,
-) -> Elab<(Option<Applied>, Option<Applied>)> {
-    let glued = |ty: &Value| match ty {
+fn applied_pair<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    one: &Value<'r>,
+    other: &Value<'r>,
+) -> Elab<'r, (Option<Applied<'r>>, Option<Applied<'r>>)> {
+    let glued = |ty: &Value<'r>| match ty {
         Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) => {
             match spine.as_slice() {
                 [Elim::App(args)] => Some((*id, args.to_vec())),
@@ -777,7 +795,7 @@ fn applied_pair(
 }
 
 /// [`applied`] of the type forced.
-fn applied_forced(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Applied>> {
+fn applied_forced<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Applied<'r>>> {
     Ok(match ctx.force(ty)? {
         Value::TypeCon(id, args) => Some(Applied {
             former: Former::Inductive(id),
@@ -809,7 +827,7 @@ fn applied_forced(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Applied>> {
             .global(Known::PreludeArray)
             .map(|id| Applied {
                 former: Former::Declared(id),
-                args: vec![of.0.clone(), of.1.clone()],
+                args: vec![of.0, of.1],
             }),
         _ => None,
     })
@@ -818,7 +836,7 @@ fn applied_forced(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Applied>> {
 /// Whether the type of a global ends in `Type`, which is what makes it a type
 /// former (`lang.md` 3.4). A forward declaration and the definition that fills
 /// it are one global, and both read the same here.
-fn ends_in_a_type(ctx: &Ctx, id: GlobalId) -> bool {
+fn ends_in_a_type<'r>(ctx: &Ctx<'_, 'r>, id: GlobalId) -> bool {
     let store = ctx.cx().store();
     let Some(decl) = ctx.cx().signature().global(id) else {
         return false;
@@ -833,7 +851,7 @@ fn ends_in_a_type(ctx: &Ctx, id: GlobalId) -> bool {
 /// The binders a former takes, in order: the parameters and then the indices
 /// of a `type`, or the telescope of a declared former. Their types stand under
 /// the binders before them.
-fn binders_of(ctx: &Ctx, former: Former) -> Elab<Vec<Binder>> {
+fn binders_of<'r>(ctx: &Ctx<'_, 'r>, former: Former) -> Elab<'r, Vec<Binder>> {
     let store = ctx.cx().store();
     Ok(match former {
         Former::Inductive(id) => {
@@ -861,7 +879,11 @@ fn binders_of(ctx: &Ctx, former: Former) -> Elab<Vec<Binder>> {
 /// The positions where the two argument lists are not convertible, left to
 /// right. Conversion solves nothing here: 3.4 runs where unification already
 /// failed, and a solution found now would be one the equation did not make.
-fn differing_positions(ctx: &mut Ctx, left: &[Value], right: &[Value]) -> Elab<Vec<usize>> {
+fn differing_positions<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    left: &[Value<'r>],
+    right: &[Value<'r>],
+) -> Elab<'r, Vec<usize>> {
     let at = ConvAt {
         depth: ctx.depth(),
         mode: ConvMode::Full,
@@ -881,17 +903,20 @@ fn differing_positions(ctx: &mut Ctx, left: &[Value], right: &[Value]) -> Elab<V
 }
 
 /// The type of the binder at a place, under the arguments before it.
-fn binder_type(
-    ctx: &mut Ctx,
+fn binder_type<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     binders: &[Binder],
-    args: &[Value],
+    args: &[Value<'r>],
     place: usize,
-) -> Elab<Option<Value>> {
+) -> Elab<'r, Option<Value<'r>>> {
     let Some(binder) = binders.get(place) else {
         return Ok(None);
     };
     // A former is closed, so its binders stand on nothing but each other.
-    let env = Env::empty().extend(args.get(..place).unwrap_or_default().iter().cloned());
+    let env = Env::empty().extend(
+        ctx.cx().region(),
+        args.get(..place).unwrap_or_default().iter().cloned(),
+    );
     Ok(Some(ctx.eval_in(&env, binder.ty)?))
 }
 
@@ -903,7 +928,12 @@ fn binder_type(
 ///
 /// It is read by putting two variables of its own at the place and comparing:
 /// a later type that is the same under both mentions neither.
-fn depends_later(ctx: &mut Ctx, binders: &[Binder], args: &[Value], place: usize) -> Elab<bool> {
+fn depends_later<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &[Binder],
+    args: &[Value<'r>],
+    place: usize,
+) -> Elab<'r, bool> {
     let depth = ctx.depth();
     let one = Value::var(depth);
     let two = Value::var(Lvl(depth.0.saturating_add(1)));
@@ -920,11 +950,11 @@ fn depends_later(ctx: &mut Ctx, binders: &[Binder], args: &[Value], place: usize
         let mut with_one: Vec<Value> = before.to_vec();
         let mut with_two: Vec<Value> = before.to_vec();
         if let (Some(a), Some(b)) = (with_one.get_mut(place), with_two.get_mut(place)) {
-            *a = one.clone();
-            *b = two.clone();
+            *a = one;
+            *b = two;
         }
-        let first = ctx.eval_in(&Env::empty().extend(with_one), binder.ty)?;
-        let second = ctx.eval_in(&Env::empty().extend(with_two), binder.ty)?;
+        let first = ctx.eval_in(&Env::empty().extend(ctx.cx().region(), with_one), binder.ty)?;
+        let second = ctx.eval_in(&Env::empty().extend(ctx.cx().region(), with_two), binder.ty)?;
         let (cx, levels) = ctx.core_mut();
         if !convert(cx, levels, at, &first, &second, &mut NoSolving)?.is_equal() {
             return Ok(true);
@@ -941,14 +971,14 @@ fn depends_later(ctx: &mut Ctx, binders: &[Binder], args: &[Value], place: usize
 ///
 /// The body stands under one binder more than the context, so every argument is
 /// written out again at that depth.
-fn family(
-    ctx: &mut Ctx,
+fn family<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     cast: GlobalId,
-    around: &[Around],
-    here: &Around,
+    around: &[Around<'r>],
+    here: &Around<'r>,
     binders: &[Binder],
-    ty: &Value,
-) -> Elab<Option<TermId>> {
+    ty: &Value<'r>,
+) -> Elab<'r, Option<TermId>> {
     let origin = Origin::CHECKER;
     let under = Lvl(ctx.depth().0.saturating_add(1));
     let mut body = ctx.add(Term::Var(Ix(0)), origin);
@@ -960,7 +990,7 @@ fn family(
                 written.push(body);
                 continue;
             }
-            let value = value.clone();
+            let value = *value;
             written.push(quote(ctx.cx_mut(), under, &value, QuoteMode::Folded)?);
         }
         // `Array(T, n)` is a form of the core, as `formed` makes its value,
@@ -1003,7 +1033,7 @@ fn family(
     // or one whose type is not a `Type`, is no family, and then the checker
     // tries nothing else.
     let mut locals = ctx.scope_locals();
-    locals.push_bound(ty.clone());
+    locals.push_bound(*ty);
     let (cx, levels) = ctx.core_mut();
     let Ok(sort) = type_of(cx, levels, &mut locals, body) else {
         return Ok(None);
@@ -1017,7 +1047,7 @@ fn family(
 /// The mark and the implicitness of the binder of the family, read off the
 /// `Family` parameter of `cast`. A family that does not match what `cast`
 /// declares would be a term the core reads differently from the call.
-fn family_binder(ctx: &Ctx, cast: GlobalId) -> (Mark, bool) {
+fn family_binder<'r>(ctx: &Ctx<'_, 'r>, cast: GlobalId) -> (Mark, bool) {
     let fallback = (Mark::Many, false);
     let store = ctx.cx().store();
     let Some(decl) = ctx.cx().signature().global(cast) else {

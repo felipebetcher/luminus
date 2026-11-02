@@ -43,11 +43,11 @@ const MAX_WALK: u32 = 64;
 /// # Called by
 ///
 /// `crate::block::statements`.
-pub(crate) fn name_the_indices(
-    ctx: &mut Ctx,
+pub(crate) fn name_the_indices<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    body: Rest<'_>,
-) -> Elab<Option<TermId>> {
+    body: Rest<'_, 'r>,
+) -> Elab<'r, Option<TermId>> {
     // A tracked function and an erased position emit nothing: what is
     // written there is the checker's alone.
     if !ctx.in_running_body() {
@@ -68,15 +68,20 @@ pub(crate) fn name_the_indices(
 }
 
 /// One part of a type that is named: its value and its type.
-struct Part {
-    value: Value,
-    ty: Value,
+struct Part<'r> {
+    value: Value<'r>,
+    ty: Value<'r>,
 }
 
 /// The parts of a type that are indices built over another, the outermost
 /// first. A part inside a part is not looked at: the name of the outer one
 /// covers it, and the step it is from the name before is short.
-fn collect(ctx: &mut Ctx, value: &Value, parts: &mut Vec<Part>, rec: u32) -> Elab<()> {
+fn collect<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    value: &Value<'r>,
+    parts: &mut Vec<Part<'r>>,
+    rec: u32,
+) -> Elab<'r, ()> {
     if rec >= MAX_WALK {
         return Ok(());
     }
@@ -106,7 +111,7 @@ fn collect(ctx: &mut Ctx, value: &Value, parts: &mut Vec<Part>, rec: u32) -> Ela
 /// The part a value is, where it is an index built over another: a call of
 /// a global with a body, or a constructor with a field of its own type. A
 /// variable, an unknown and a constructor of no such field are none.
-fn built(ctx: &mut Ctx, value: &Value) -> Elab<Option<Part>> {
+fn built<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>) -> Elab<'r, Option<Part<'r>>> {
     let ty = match value {
         Value::Unfold(UnfoldHead::Global(id), spine, _) => match spine.as_slice() {
             [Elim::App(args)] => call_type(ctx, *id, args)?,
@@ -121,16 +126,17 @@ fn built(ctx: &mut Ctx, value: &Value) -> Elab<Option<Part>> {
     if !crate::equal_types::is_known(ctx, value)? {
         return Ok(None);
     }
-    Ok(Some(Part {
-        value: value.clone(),
-        ty,
-    }))
+    Ok(Some(Part { value: *value, ty }))
 }
 
 /// The type of a call of a global with a body: its declared result at
 /// those arguments. `None` for a global with no body, whose call is no
 /// index built here.
-fn call_type(ctx: &mut Ctx, id: GlobalId, args: &[Value]) -> Elab<Option<Value>> {
+fn call_type<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    id: GlobalId,
+    args: &[Value<'r>],
+) -> Elab<'r, Option<Value<'r>>> {
     let Some(decl) = ctx.cx().signature().global(id).copied() else {
         return Ok(None);
     };
@@ -167,18 +173,21 @@ fn call_type(ctx: &mut Ctx, id: GlobalId, args: &[Value]) -> Elab<Option<Value>>
 
 /// The type of a constructor applied to the parameters of its type and its
 /// fields: that type at those parameters.
-fn ctor_type(ctx: &Ctx, id: CtorId, args: &[Value]) -> Option<Value> {
+fn ctor_type<'r>(ctx: &Ctx<'_, 'r>, id: CtorId, args: &[Value<'r>]) -> Option<Value<'r>> {
     let cx = ctx.cx();
     let own = cx.signature().ctor(id)?.type_con;
     let params = cx.signature().type_con(own)?.params;
     let count = cx.store().telescope_len(params) as usize;
-    Some(Value::TypeCon(own, args.get(..count)?.to_vec().into()))
+    Some(Value::TypeCon(
+        own,
+        ctx.cx().region().run_of(args.get(..count)?),
+    ))
 }
 
 /// A value as it is written: a solved unknown is seen through, and
 /// nothing else is unfolded.
-fn written(ctx: &Ctx, value: &Value) -> Elab<Value> {
-    let mut now = value.clone();
+fn written<'r>(ctx: &Ctx<'_, 'r>, value: &Value<'r>) -> Elab<'r, Value<'r>> {
+    let mut now = *value;
     for _ in 0..MAX_WALK {
         let Value::Flex(meta, spine) = &now else {
             return Ok(now);
@@ -193,7 +202,7 @@ fn written(ctx: &Ctx, value: &Value) -> Elab<Value> {
 
 /// Whether a constructor has a field of the type it belongs to: `.Cons` of
 /// a `List`, `.Succ` of a `Nat`. A value of it is built over a smaller one.
-fn recursive_ctor(ctx: &Ctx, id: CtorId) -> Elab<bool> {
+fn recursive_ctor<'r>(ctx: &Ctx<'_, 'r>, id: CtorId) -> Elab<'r, bool> {
     let cx = ctx.cx();
     let Some(decl) = cx.signature().ctor(id) else {
         return Ok(false);
@@ -209,7 +218,7 @@ fn recursive_ctor(ctx: &Ctx, id: CtorId) -> Elab<bool> {
     // The fields stand under the parameters of the type, each a new variable.
     let mut env = Env::empty();
     for at in 0..cx.store().telescope_len(params) {
-        env = env.push(Value::var(Lvl(at)));
+        env = env.push(ctx.cx().region(), Value::var(Lvl(at)));
     }
     for field in &fields {
         // A field typed by what the parameters alone do not fix, an index
@@ -220,7 +229,7 @@ fn recursive_ctor(ctx: &Ctx, id: CtorId) -> Elab<bool> {
         if matches!(ctx.force(&ty), Ok(Value::TypeCon(found, _)) if found == own) {
             return Ok(true);
         }
-        env = env.push(Value::var(Lvl(env.len())));
+        env = env.push(ctx.cx().region(), Value::var(Lvl(env.len())));
     }
     Ok(false)
 }
@@ -228,7 +237,12 @@ fn recursive_ctor(ctx: &Ctx, id: CtorId) -> Elab<bool> {
 /// Binds each part to its name in turn, then makes the body. A part's term
 /// is written before its own name is in force, so it names the parts
 /// before it and never itself.
-fn name_parts(ctx: &mut Ctx, parts: &[Part], origin: Origin, body: Rest<'_>) -> Elab<TermId> {
+fn name_parts<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    parts: &[Part<'r>],
+    origin: Origin,
+    body: Rest<'_, 'r>,
+) -> Elab<'r, TermId> {
     let here = ctx.locals_len();
     let mut bound = Vec::with_capacity(parts.len());
     for part in parts {
@@ -239,7 +253,7 @@ fn name_parts(ctx: &mut Ctx, parts: &[Part], origin: Origin, body: Rest<'_>) -> 
         let value = ctx.quote(&part.value)?;
         let ty = ctx.quote(&part.ty)?;
         let name = ctx.made_name("index");
-        ctx.push_named(name, part.ty.clone(), part.value.clone());
+        ctx.push_named(name, part.ty, part.value);
         bound.push((name, ty, value));
     }
     let made = body(ctx);

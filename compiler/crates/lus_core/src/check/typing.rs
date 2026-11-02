@@ -22,10 +22,9 @@
 //! end of a tuple, a `match` on a value with no constructors — is
 //! `CoreError::Malformed` or `BadId`, and never a panic.
 
+use crate::region::Region;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-use std::rc::Rc;
 
 use num_bigint::BigUint;
 
@@ -48,21 +47,20 @@ use crate::quote::{QuoteMode, quote_at};
 use crate::term::{
     Binder, BranchData, FixKind, MatchData, PiClass, Role, SortClass, Term, Written,
 };
-use crate::thin::ThinRc;
 use crate::value::{Args, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
 
 // ---- the context ------------------------------------------------------------
 
 /// One binder in scope while a term is typed.
 #[derive(Clone, Debug)]
-struct Entry {
+struct Entry<'r> {
     /// Its type.
-    ty: Value,
+    ty: Value<'r>,
     /// What it is bound to, when a `Let` bound it.
-    value: Option<Value>,
+    value: Option<Value<'r>>,
     /// The environment as it was before this binder. Leaving a scope puts it
     /// back, which costs one pointer copy.
-    env_before: Env,
+    env_before: Env<'r>,
     /// The number of this push, which no other push of any scope takes.
     stamp: u64,
 }
@@ -100,20 +98,30 @@ fn next_stamp() -> u64 {
 ///
 /// `lus_kernel::typing::Context` checks this again: the locals a term stands
 /// under, each with its type and its definition (`lang.md` 1.3).
-#[derive(Clone, Default, Debug)]
-pub struct Locals {
+#[derive(Clone, Debug)]
+pub struct Locals<'r> {
+    /// Where the environment is made.
+    region: &'r Region,
     /// One for each level, the outermost first.
-    entries: Vec<Entry>,
+    entries: Vec<Entry<'r>>,
     /// What the binders stand for, which is what a term of this scope is
     /// evaluated in.
-    env: Env,
+    env: Env<'r>,
 }
 
-impl Locals {
-    /// A scope with no binder in it, which is where a closed term stands.
+impl<'r> Locals<'r> {
+    /// A scope with no binder in it, which is where a closed term stands. Its
+    /// environment is made in `region`.
     ///
-    pub fn new() -> Locals {
-        Locals::default()
+    /// # Cost
+    ///
+    /// Constant: nothing is made until a binder is pushed.
+    pub fn new(region: &'r Region) -> Locals<'r> {
+        Locals {
+            region,
+            entries: Vec::new(),
+            env: Env::empty(),
+        }
     }
 
     /// How many binders are in scope, which is what a caller gives back to
@@ -138,19 +146,19 @@ impl Locals {
 
     /// What the binders in scope stand for.
     ///
-    pub fn env(&self) -> &Env {
+    pub fn env(&self) -> &Env<'r> {
         &self.env
     }
 
     /// The type of the binder at a level, or `None` when no binder is there.
     ///
-    pub fn ty(&self, level: Lvl) -> Option<&Value> {
+    pub fn ty(&self, level: Lvl) -> Option<&Value<'r>> {
         self.entries.get(level.0 as usize).map(|entry| &entry.ty)
     }
 
     /// What the binder at a level is bound to, when a `Let` bound it.
     ///
-    pub fn definition(&self, level: Lvl) -> Option<&Value> {
+    pub fn definition(&self, level: Lvl) -> Option<&Value<'r>> {
         self.entries.get(level.0 as usize)?.value.as_ref()
     }
 
@@ -175,15 +183,15 @@ impl Locals {
     ///
     /// `crate::check::usage::Walk::push_binder`,
     /// [`crate::check::typing::enter_branch_at`].
-    pub fn push_bound(&mut self, ty: Value) -> Lvl {
+    pub fn push_bound(&mut self, ty: Value<'r>) -> Lvl {
         let level = self.depth();
         // The environment keeps the type too: a call through the variable
         // is read by it (rule 6 of `lang.md` 1.3).
-        let env = self.env.push_typed(Value::var(level), ty.clone());
+        let env = self.env.push_typed(self.region, Value::var(level), ty);
         self.entries.push(Entry {
             ty,
             value: None,
-            env_before: self.env.clone(),
+            env_before: self.env,
             stamp: next_stamp(),
         });
         self.env = env;
@@ -203,16 +211,20 @@ impl Locals {
     /// # Called by
     ///
     /// `crate::check::usage::Walk::push_binding`, [`push_let`].
-    pub fn push_defined(&mut self, ty: Value, value: Value) -> Lvl {
+    pub fn push_defined(&mut self, ty: Value<'r>, value: Value<'r>) -> Lvl {
         let level = self.depth();
         self.entries.push(Entry {
             ty,
-            value: Some(value.clone()),
-            env_before: self.env.clone(),
+            value: Some(value),
+            env_before: self.env,
             stamp: next_stamp(),
         });
-        let glued = Value::Unfold(UnfoldHead::Local(level), Spine::new(), Lazy::ready(value));
-        self.env = self.env.push(glued);
+        let glued = Value::Unfold(
+            UnfoldHead::Local(level),
+            Spine::new(),
+            Lazy::ready(self.region, value),
+        );
+        self.env = self.env.push(self.region, glued);
         level
     }
 
@@ -232,7 +244,7 @@ impl Locals {
             return;
         }
         if let Some(entry) = self.entries.get(len) {
-            self.env = entry.env_before.clone();
+            self.env = entry.env_before;
         }
         self.entries.truncate(len);
     }
@@ -254,12 +266,12 @@ impl Locals {
 ///
 /// `lus_kernel::typing::type_of` checks this again: the type of a term under
 /// the binders it stands in (`lang.md` 1.3).
-pub fn type_of(
-    cx: &mut Cx,
+pub fn type_of<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     term: TermId,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     type_of_at(cx, levels, locals, term, 0)
 }
 
@@ -296,13 +308,13 @@ pub fn type_of(
 /// `crate::check::usage::Walk::match_on`,
 /// `crate::check::usage::Walk::moves_tokens`,
 /// `crate::check::tokens::At::mend`, `lus_elab::moves::as_value`.
-pub fn type_of_at(
-    cx: &mut Cx,
+pub fn type_of_at<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     term: TermId,
     rec: u32,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
@@ -359,7 +371,7 @@ pub fn type_of_at(
             if cx.store().telescope_len(closure.telescope) as usize != terms.len() {
                 return Err(CoreError::Arity);
             }
-            let env = locals.env().clone();
+            let env = *locals.env();
             let mut values = Vec::with_capacity(terms.len());
             for argument in terms {
                 values.push(eval_at(cx, &env, argument, next)?);
@@ -368,7 +380,7 @@ pub fn type_of_at(
         }
         Term::Let(id) => {
             let data = cx.store().let_data(id).ok_or(CoreError::BadId)?;
-            let env = locals.env().clone();
+            let env = *locals.env();
             let ty = eval_at(cx, &env, data.ty, next)?;
             let here = locals.len();
             let bound = (ty, data.written, data.value);
@@ -381,14 +393,14 @@ pub fn type_of_at(
         // A tuple carries the term of its type, so that its type is read off
         // it and the usage pass finds the class of each field (`lang.md` 2.13).
         Term::Tuple(ty, _) => {
-            let env = locals.env().clone();
+            let env = *locals.env();
             eval_at(cx, &env, ty, next)
         }
         Term::Proj(base, field, _) => {
             let base_type = type_of_at(cx, levels, locals, base, next)?;
             // The type of a field stands on the fields before it, so the base
             // is needed and not only its type.
-            let env = locals.env().clone();
+            let env = *locals.env();
             let value = eval_at(cx, &env, base, next)?;
             let (_, ty) = field_type_at(cx, &value, &base_type, field, next)?;
             Ok(ty)
@@ -403,13 +415,13 @@ pub fn type_of_at(
                     return Err(CoreError::Malformed);
                 }
             }
-            let env = locals.env().clone();
+            let env = *locals.env();
             let scrutinee = eval_at(cx, &env, data.scrutinee, next)?;
-            eval_at(cx, &env.push(scrutinee), data.motive, next)
+            eval_at(cx, &env.push(cx.region(), scrutinee), data.motive, next)
         }
         Term::Fix(id) => {
             let data = cx.store().fix_data(id).ok_or(CoreError::BadId)?;
-            let env = locals.env().clone();
+            let env = *locals.env();
             // A `loop` of no state is called where it is written
             // (`lang.md` 2.14), so it is a value of its result type. A local
             // function of no parameter is a function like any other, called
@@ -432,7 +444,7 @@ pub fn type_of_at(
                 .builtins()
                 .type_con(Known::PreludeNat)
                 .ok_or(CoreError::BadId)?;
-            Ok(Value::TypeCon(id, Args::from(Vec::new())))
+            Ok(Value::TypeCon(id, cx.region().run(Vec::new())))
         }
         // A literal of an integer type carries it: `Integer` of
         // `machine.lus` at the two constructors of its keys.
@@ -470,14 +482,14 @@ pub fn type_of_at(
 /// The type of a list given for an array with the proof of its length
 /// (`lang.md` 2.10): `Array(T, n)`, where the list is a `List(Content(T))`
 /// and the proof an `Eq(length(list), n)`.
-fn sized_type(
-    cx: &mut Cx,
+fn sized_type<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     list: TermId,
     proof: TermId,
     rec: u32,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(list_id), Some(content), Some(eq), Some(length)) = (
         builtins.type_con(Known::PreludeList),
@@ -495,17 +507,17 @@ fn sized_type(
             let [cell] = args.as_ref() else {
                 return Err(CoreError::Malformed);
             };
-            let Value::TypeCon(held, inner) = force_at(cx, cell.clone(), rec)? else {
+            let Value::TypeCon(held, inner) = force_at(cx, *cell, rec)? else {
                 return Err(CoreError::Malformed);
             };
             let ([elem], true) = (inner.as_ref(), held == content) else {
                 return Err(CoreError::Malformed);
             };
-            (cell.clone(), elem.clone())
+            (*cell, *elem)
         }
         Value::Array(parts) => (
-            Value::TypeCon(content, ThinRc::from(vec![parts.0.clone()])),
-            parts.0.clone(),
+            Value::TypeCon(content, cx.region().run(vec![parts.0])),
+            parts.0,
         ),
         _ => return Err(CoreError::Malformed),
     };
@@ -516,14 +528,14 @@ fn sized_type(
     let ([_, long, count], true) = (sides.as_ref(), id == eq) else {
         return Err(CoreError::Malformed);
     };
-    let env = locals.env().clone();
+    let env = *locals.env();
     let items = eval_at(cx, &env, list, rec)?;
     let head = global_value(cx, length)?;
-    let measured = apply(cx, head, Args::from([cell, items]))?;
+    let measured = apply(cx, head, cx.region().run([cell, items]))?;
     if !same(cx, levels, locals.depth(), &measured, long, rec)? {
         return Err(CoreError::Malformed);
     }
-    Ok(Value::Array(Rc::new((elem, count.clone()))))
+    Ok(Value::Array(cx.region().alloc((elem, *count))))
 }
 
 /// Brings a binding into scope, with its value as its definition. A binding
@@ -541,10 +553,10 @@ fn sized_type(
 /// # Called by
 ///
 /// [`type_of_at`].
-pub fn push_let(
-    cx: &mut Cx,
-    locals: &mut Locals,
-    (ty, written, value): (Value, Written, TermId),
+pub fn push_let<'r>(
+    cx: &mut Cx<'r>,
+    locals: &mut Locals<'r>,
+    (ty, written, value): (Value<'r>, Written, TermId),
     rec: u32,
 ) -> Result<Lvl, CoreError> {
     if super::action::binds_a_new_value(cx, locals, value, rec)? {
@@ -557,7 +569,7 @@ pub fn push_let(
         }
         return Ok(level);
     }
-    let env = locals.env().clone();
+    let env = *locals.env();
     let value = eval_at(cx, &env, value, rec)?;
     Ok(locals.push_defined(ty, value))
 }
@@ -565,7 +577,7 @@ pub fn push_let(
 /// The value of a global that a builtin names: the type of a `u64` or of a
 /// string literal. It is what evaluating that name would give, so a declared
 /// type former is stuck and a definition is glued to its body.
-fn global_type(cx: &mut Cx, id: GlobalId, rec: u32) -> Result<Value, CoreError> {
+fn global_type<'r>(cx: &mut Cx<'r>, id: GlobalId, rec: u32) -> Result<Value<'r>, CoreError> {
     let global = cx.store_mut().add(Term::Global(id), Origin::CHECKER);
     eval_at(cx, &Env::empty(), global, rec)
 }
@@ -575,15 +587,15 @@ fn global_type(cx: &mut Cx, id: GlobalId, rec: u32) -> Result<Value, CoreError> 
 /// A `Lam` of no binder is `function () { body }`, a function of no
 /// parameter (`lang.md` 2.3): its type is the `Pi` of no binder over the type
 /// of its body, and a call with no argument runs the body.
-fn lam_type(
-    cx: &mut Cx,
+fn lam_type<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     telescope: TelescopeId,
     body: TermId,
     rec: u32,
-) -> Result<Value, CoreError> {
-    let outer = locals.env().clone();
+) -> Result<Value<'r>, CoreError> {
+    let outer = *locals.env();
     let here = locals.len();
     let made = lam_result(cx, levels, locals, telescope, body, rec);
     locals.truncate(here);
@@ -598,10 +610,10 @@ fn lam_type(
 
 /// The type of the body of a function, written out under its binders so that
 /// it can stand as the result of a `Pi`.
-fn lam_result(
-    cx: &mut Cx,
+fn lam_result<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     telescope: TelescopeId,
     body: TermId,
     rec: u32,
@@ -612,7 +624,7 @@ fn lam_result(
         .ok_or(CoreError::BadId)?
         .to_vec();
     for binder in &binders {
-        let env = locals.env().clone();
+        let env = *locals.env();
         let ty = eval_at(cx, &env, binder.ty, rec)?;
         // A binder declared `1` or `*` that is no key is a variable of the
         // program: a function it holds is not known (`lang.md` 2.15).
@@ -629,7 +641,7 @@ fn lam_result(
 
 /// The type of an inductive type former: a `Pi` over its parameters and then
 /// its indices, to `Type` at its level.
-fn type_con_type(cx: &mut Cx, id: TypeConId, rec: u32) -> Result<Value, CoreError> {
+fn type_con_type<'r>(cx: &mut Cx<'r>, id: TypeConId, rec: u32) -> Result<Value<'r>, CoreError> {
     let (params, indices, level) = {
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         (decl.params, decl.indices, decl.level)
@@ -657,7 +669,7 @@ fn type_con_type(cx: &mut Cx, id: TypeConId, rec: u32) -> Result<Value, CoreErro
 /// The type of a constructor: a `Pi` over the parameters of its type, erased
 /// and implicit, then its fields, to the type applied to the parameters and
 /// the result indices (`lang.md` 2.4).
-fn ctor_type(cx: &mut Cx, id: CtorId, rec: u32) -> Result<Value, CoreError> {
+fn ctor_type<'r>(cx: &mut Cx<'r>, id: CtorId, rec: u32) -> Result<Value<'r>, CoreError> {
     let decl = *cx.signature().ctor(id).ok_or(CoreError::BadId)?;
     let params_id = cx
         .signature()
@@ -719,8 +731,13 @@ fn ctor_type(cx: &mut Cx, id: CtorId, rec: u32) -> Result<Value, CoreError> {
 /// type forced,
 /// which is what a branch then reads, so that typing the `match` and going
 /// into one of its branches ask the one question.
-fn check_scrutinee(cx: &Cx, data: &MatchData, ty: &Value, rec: u32) -> Result<Value, CoreError> {
-    let forced = force_at(cx, ty.clone(), rec)?;
+fn check_scrutinee<'r>(
+    cx: &Cx<'r>,
+    data: &MatchData,
+    ty: &Value<'r>,
+    rec: u32,
+) -> Result<Value<'r>, CoreError> {
+    let forced = force_at(cx, *ty, rec)?;
     match &forced {
         Value::TypeCon(found, _) if data.type_con == Some(*found) => Ok(forced),
         Value::TupleTy(_, _) if data.type_con.is_none() => Ok(forced),
@@ -731,24 +748,24 @@ fn check_scrutinee(cx: &Cx, data: &MatchData, ty: &Value, rec: u32) -> Result<Va
 // ---- memory -----------------------------------------------------------------
 
 /// The value of a term that has to be a type: its own type is a sort.
-fn type_value(
-    cx: &mut Cx,
+fn type_value<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     ty: TermId,
     rec: u32,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     let sort = type_of_at(cx, levels, locals, ty, rec)?;
     if !matches!(force_at(cx, sort, rec)?, Value::Sort(..)) {
         return Err(CoreError::Malformed);
     }
-    let env = locals.env().clone();
+    let env = *locals.env();
     eval_at(cx, &env, ty, rec)
 }
 
 /// The class of a type that stands under the binders of `locals`, with a
 /// class that is not known kept apart from `1`.
-fn class4_at(cx: &Cx, locals: &Locals, ty: &Value) -> Result<Class4, CoreError> {
+fn class4_at<'r>(cx: &Cx<'r>, locals: &Locals<'r>, ty: &Value<'r>) -> Result<Class4, CoreError> {
     let depth = locals.depth();
     let lookup = |level: Lvl| locals.ty(level).cloned();
     class_of(cx, class::Locals::Lookup(depth, &lookup), ty)
@@ -759,29 +776,24 @@ fn class4_at(cx: &Cx, locals: &Locals, ty: &Value) -> Result<Class4, CoreError> 
 /// of the literal, and those inside it, are the lengths of the value the
 /// term computes, and the term holds the proof that they fit where only
 /// 3.1 decides it (`lang.md` 2.15, 3.4). Strict evaluation ties the two.
-fn form_of_type(
-    cx: &mut Cx,
+fn form_of_type<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     form: TermId,
-    ty: &Value,
+    ty: &Value<'r>,
     rec: u32,
 ) -> Result<(), CoreError> {
-    let mut todo = vec![(form, ty.clone())];
+    let mut todo = vec![(form, *ty)];
     while let Some((at, ty)) = todo.pop() {
         let Some(Term::List(_, items)) = cx.store().term(at) else {
             of_type(cx, levels, locals, at, &ty, rec)?;
             continue;
         };
-        match force_at(cx, ty.clone(), rec)? {
+        match force_at(cx, ty, rec)? {
             Value::Array(parts) => {
                 let elem = &parts.0;
-                todo.extend(
-                    cx.store()
-                        .terms(items)
-                        .iter()
-                        .map(|&item| (item, elem.clone())),
-                );
+                todo.extend(cx.store().terms(items).iter().map(|&item| (item, *elem)));
             }
             _ => of_type(cx, levels, locals, at, &ty, rec)?,
         }
@@ -809,12 +821,12 @@ fn form_of_type(
 ///
 /// [`type_of_at`], `crate::check::tokens::At::closed_value`,
 /// `lus_elab::function::is_const_of_type`.
-pub(crate) fn of_type(
-    cx: &mut Cx,
+pub(crate) fn of_type<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     term: TermId,
-    expected: &Value,
+    expected: &Value<'r>,
     rec: u32,
 ) -> Result<(), CoreError> {
     if let Some(fits) = array_literal(cx, levels, locals, term, expected, rec)? {
@@ -842,16 +854,16 @@ pub(crate) fn of_type(
 /// the list stands for the array when its length is decided equal to `n`.
 /// Such a list is of class `0`, so it stands for an array in no position
 /// that runs.
-fn is_content_of_array(
-    cx: &mut Cx,
+fn is_content_of_array<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     term: TermId,
-    found: &Value,
-    expected: &Value,
+    found: &Value<'r>,
+    expected: &Value<'r>,
     rec: u32,
 ) -> Result<bool, CoreError> {
-    let Value::Array(parts) = force_at(cx, expected.clone(), rec)? else {
+    let Value::Array(parts) = force_at(cx, *expected, rec)? else {
         return Ok(false);
     };
     let builtins = *cx.signature().builtins();
@@ -862,12 +874,12 @@ fn is_content_of_array(
         return Ok(false);
     };
     let depth = locals.depth();
-    let cell = Value::TypeCon(content, ThinRc::from(vec![parts.0.clone()]));
-    let cells = Value::TypeCon(list, ThinRc::from(vec![cell.clone()]));
+    let cell = Value::TypeCon(content, cx.region().run(vec![parts.0]));
+    let cells = Value::TypeCon(list, cx.region().run(vec![cell]));
     if !same(cx, levels, depth, found, &cells, rec)? {
         return Ok(false);
     }
-    let env = locals.env().clone();
+    let env = *locals.env();
     let value = eval_at(cx, &env, term, rec)?;
     has_length(cx, levels, locals, &value, &cell, &parts.1, rec)
 }
@@ -888,13 +900,13 @@ fn is_content_of_array(
 /// # Called by
 ///
 /// [`of_type`], `lus_elab::memory::has_the_length`.
-pub fn has_length(
-    cx: &mut Cx,
+pub fn has_length<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
-    list: &Value,
-    item: &Value,
-    len: &Value,
+    locals: &mut Locals<'r>,
+    list: &Value<'r>,
+    item: &Value<'r>,
+    len: &Value<'r>,
     rec: u32,
 ) -> Result<bool, CoreError> {
     if let Some(read) = content_length(cx, levels, locals, list, item, rec)?
@@ -906,7 +918,7 @@ pub fn has_length(
         return Ok(false);
     };
     let length = global_value(cx, length)?;
-    let plain = apply(cx, length, Args::from([item.clone(), list.clone()]))?;
+    let plain = apply(cx, length, cx.region().run([*item, *list]))?;
     decided_equal(cx, levels, locals, &plain, len, rec)
 }
 
@@ -930,29 +942,29 @@ pub fn has_length(
 /// # Called by
 ///
 /// [`has_length`], `lus_elab::memory::has_the_length`.
-pub fn content_length(
-    cx: &mut Cx,
+pub fn content_length<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
-    list: &Value,
-    item: &Value,
+    locals: &mut Locals<'r>,
+    list: &Value<'r>,
+    item: &Value<'r>,
     rec: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
     let next = rec.saturating_add(1);
     let builtins = *cx.signature().builtins();
-    let call = |cx: &mut Cx, global: Option<GlobalId>, args: Vec<Value>| {
+    let call = |cx: &mut Cx<'r>, global: Option<GlobalId>, args: Vec<Value<'r>>| {
         let Some(global) = global else {
             return Ok(None);
         };
         let head = global_value(cx, global)?;
-        apply(cx, head, Args::from(args)).map(Some)
+        apply(cx, head, cx.region().run(args)).map(Some)
     };
     // The items written out, counted down to what they end in.
     let mut written = 0u32;
-    let mut rest = force_at_with(cx, list.clone(), rec, Unfolding::No)?;
+    let mut rest = force_at_with(cx, *list, rec, Unfolding::No)?;
     loop {
         let tail = match &rest {
             Value::Ctor(id, fields) if Some(*id) == builtins.ctor(Known::PreludeListCtorCons) => {
@@ -969,13 +981,13 @@ pub fn content_length(
     let of_rest = 'read: {
         if matches!(&rest, Value::Ctor(id, _) if Some(*id) == builtins.ctor(Known::PreludeListCtorNil))
         {
-            break 'read Some(Value::Nat(BigUint::ZERO));
+            break 'read Some(Value::Nat(cx.region().nat(BigUint::ZERO)));
         }
         let args_of = |global: Option<GlobalId>| global.and_then(|id| call_args(&rest, id));
         if let Some(args) = args_of(builtins.global(Known::PreludeReplicate))
             && let [_, count, _] = args.as_ref()
         {
-            break 'read Some(count.clone());
+            break 'read Some(*count);
         }
         if let Some(args) = args_of(builtins.global(Known::PreludeAppend))
             && let [of, left, right] = args.as_ref()
@@ -996,11 +1008,7 @@ pub fn content_length(
             let Some(all) = all else {
                 return Ok(None);
             };
-            let Some(left) = call(
-                cx,
-                builtins.global(Known::PreludeSub),
-                vec![all.clone(), count.clone()],
-            )?
+            let Some(left) = call(cx, builtins.global(Known::PreludeSub), vec![all, *count])?
             else {
                 return Ok(None);
             };
@@ -1013,16 +1021,12 @@ pub fn content_length(
             let Some(all) = all else {
                 return Ok(None);
             };
-            break 'read call(
-                cx,
-                builtins.global(Known::PreludeSub),
-                vec![all, count.clone()],
-            )?;
+            break 'read call(cx, builtins.global(Known::PreludeSub), vec![all, *count])?;
         }
         if let Some(args) = args_of(builtins.global(Known::PreludeUpdate))
             && let [of, cells, _, _] = args.as_ref()
         {
-            let cell = cell_of(cx, of.clone())?;
+            let cell = cell_of(cx, *of)?;
             break 'read content_length(cx, levels, locals, cells, &cell, next)?;
         }
         if let Some(args) = args_of(builtins.global(Known::PreludeSetNth))
@@ -1041,13 +1045,9 @@ pub fn content_length(
         if let Ok(ty) = type_of_at(cx, levels, locals, term, next)
             && let Value::Array(parts) = force_at(cx, ty, next)?
         {
-            break 'read Some(parts.1.clone());
+            break 'read Some(parts.1);
         }
-        call(
-            cx,
-            builtins.global(Known::PreludeLength),
-            vec![item.clone(), rest.clone()],
-        )?
+        call(cx, builtins.global(Known::PreludeLength), vec![*item, rest])?
     };
     let Some(of_rest) = of_rest else {
         return Ok(None);
@@ -1056,27 +1056,28 @@ pub fn content_length(
         return Ok(Some(of_rest));
     }
     if let Value::Nat(counted) = &of_rest {
-        return Ok(Some(Value::Nat(counted + BigUint::from(written))));
+        let total = *counted + BigUint::from(written);
+        return Ok(Some(Value::Nat(cx.region().nat(total))));
     }
     call(
         cx,
         builtins.global(Known::PreludeAdd),
-        vec![Value::Nat(BigUint::from(written)), of_rest],
+        vec![Value::Nat(cx.region().nat(BigUint::from(written))), of_rest],
     )
 }
 
 /// Whether `found` is an array type and `expected` the type of its content:
 /// an erased value of `Array(T, n)` is a `List(Content(T))` (`lang.md`
 /// 2.10). The length is forgotten, so nothing is owed.
-fn is_array_as_content(
-    cx: &mut Cx,
+fn is_array_as_content<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    found: &Value,
-    expected: &Value,
+    found: &Value<'r>,
+    expected: &Value<'r>,
     rec: u32,
 ) -> Result<bool, CoreError> {
-    let Value::Array(parts) = force_at(cx, found.clone(), rec)? else {
+    let Value::Array(parts) = force_at(cx, *found, rec)? else {
         return Ok(false);
     };
     let builtins = *cx.signature().builtins();
@@ -1086,8 +1087,8 @@ fn is_array_as_content(
     ) else {
         return Ok(false);
     };
-    let cell = Value::TypeCon(content, ThinRc::from(vec![parts.0.clone()]));
-    let cells = Value::TypeCon(list, ThinRc::from(vec![cell]));
+    let cell = Value::TypeCon(content, cx.region().run(vec![parts.0]));
+    let cells = Value::TypeCon(list, cx.region().run(vec![cell]));
     same(cx, levels, depth, expected, &cells, rec)
 }
 
@@ -1097,22 +1098,22 @@ fn is_array_as_content(
 /// 2.11). `None` when the term is no literal, the type no array, or the
 /// literal is written at another element type, which the caller types as
 /// it types anything else.
-fn array_literal(
-    cx: &mut Cx,
+fn array_literal<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     term: TermId,
-    expected: &Value,
+    expected: &Value<'r>,
     rec: u32,
 ) -> Result<Option<bool>, CoreError> {
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
     if !matches!(node, Term::List(..) | Term::Repeat(..)) {
         return Ok(None);
     }
-    let Value::Array(parts) = force_at(cx, expected.clone(), rec)? else {
+    let Value::Array(parts) = force_at(cx, *expected, rec)? else {
         return Ok(None);
     };
-    let (elem, len) = (parts.0.clone(), parts.1.clone());
+    let (elem, len) = (parts.0, parts.1);
     let depth = locals.depth();
     let (Term::List(written, _) | Term::Repeat(written, ..)) = node else {
         return Ok(None);
@@ -1129,12 +1130,12 @@ fn array_literal(
             for item in &items {
                 of_type(cx, levels, locals, *item, &elem, rec)?;
             }
-            Value::Nat(BigUint::from(items.len()))
+            Value::Nat(cx.region().nat(BigUint::from(items.len())))
         }
         Term::Repeat(_, item, count) => {
             of_type(cx, levels, locals, item, &elem, rec)?;
             is_nat(cx, levels, locals, count, rec)?;
-            let env = locals.env().clone();
+            let env = *locals.env();
             eval_at(cx, &env, count, rec)?
         }
         _ => return Ok(None),
@@ -1144,10 +1145,10 @@ fn array_literal(
 
 /// Checks that a term is a `Nat`: the length of an array, the count of a
 /// `[e; n]`.
-fn is_nat(
-    cx: &mut Cx,
+fn is_nat<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     term: TermId,
     rec: u32,
 ) -> Result<(), CoreError> {
@@ -1164,35 +1165,35 @@ fn is_nat(
 }
 
 /// `List(elem)`, the prelude's list.
-fn list_of(cx: &Cx, elem: Value) -> Result<Value, CoreError> {
+fn list_of<'r>(cx: &Cx<'r>, elem: Value<'r>) -> Result<Value<'r>, CoreError> {
     let list = cx
         .signature()
         .builtins()
         .type_con(Known::PreludeList)
         .ok_or(CoreError::BadId)?;
-    Ok(Value::TypeCon(list, Args::from([elem])))
+    Ok(Value::TypeCon(list, cx.region().run([elem])))
 }
 
 /// `Content(elem)`, the prelude's content of one cell.
-fn cell_of(cx: &Cx, elem: Value) -> Result<Value, CoreError> {
+fn cell_of<'r>(cx: &Cx<'r>, elem: Value<'r>) -> Result<Value<'r>, CoreError> {
     let cell = cx
         .signature()
         .builtins()
         .type_con(Known::PreludeContent)
         .ok_or(CoreError::BadId)?;
-    Ok(Value::TypeCon(cell, Args::from([elem])))
+    Ok(Value::TypeCon(cell, cx.region().run([elem])))
 }
 
 /// The type `[T; n]` is a type when `T` is a type of class `1` or `*` and `n`
 /// a `Nat` (`lang.md` 2.10): a cell of a ghost holds nothing.
-fn array_type(
-    cx: &mut Cx,
+fn array_type<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     elem: TermId,
     len: TermId,
     rec: u32,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     let elem = type_value(cx, levels, locals, elem, rec)?;
     if class4_at(cx, locals, &elem)? == Class4::Zero {
         return Err(CoreError::Malformed);
@@ -1203,13 +1204,13 @@ fn array_type(
 
 /// The arguments of a call of the global, as the value stands, unfolded or
 /// not: a fact is read by its head before its definition is opened.
-fn call_args(value: &Value, global: GlobalId) -> Option<Args> {
+fn call_args<'r>(value: &Value<'r>, global: GlobalId) -> Option<Args<'r>> {
     match value {
         Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)
             if *id == global =>
         {
             match spine.as_slice() {
-                [Elim::App(args)] => Some(args.clone()),
+                [Elim::App(args)] => Some(*args),
                 _ => None,
             }
         }
@@ -1219,12 +1220,12 @@ fn call_args(value: &Value, global: GlobalId) -> Option<Args> {
 
 /// True when two values are decided equal (`lang.md` 3.1): they convert, or
 /// a local in scope is an `Eq` between them, either way round.
-fn decided_equal(
-    cx: &mut Cx,
+fn decided_equal<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &Locals,
-    one: &Value,
-    other: &Value,
+    locals: &Locals<'r>,
+    one: &Value<'r>,
+    other: &Value<'r>,
     rec: u32,
 ) -> Result<bool, CoreError> {
     let depth = locals.depth();
@@ -1236,11 +1237,11 @@ fn decided_equal(
     };
     let mut sides = Vec::new();
     for entry in &locals.entries {
-        if let Value::TypeCon(id, args) = force_at(cx, entry.ty.clone(), rec)?
+        if let Value::TypeCon(id, args) = force_at(cx, entry.ty, rec)?
             && id == eq
             && let [_, left, right] = args.as_ref()
         {
-            sides.push((left.clone(), right.clone()));
+            sides.push((*left, *right));
         }
     }
     for (left, right) in sides {
@@ -1279,12 +1280,12 @@ fn decided_equal(
 /// # Called by
 ///
 /// `lus_elab::block::fits`.
-pub fn same_layout(
-    cx: &mut Cx,
+pub fn same_layout<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
-    one: &Value,
-    other: &Value,
+    locals: &mut Locals<'r>,
+    one: &Value<'r>,
+    other: &Value<'r>,
 ) -> Result<bool, CoreError> {
     layout_at(cx, levels, locals, one, other, Layout::TOP, 0)
 }
@@ -1313,12 +1314,12 @@ enum Former {
 }
 
 /// The walk of [`same_layout`].
-fn layout_at(
-    cx: &mut Cx,
+fn layout_at<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
-    one: &Value,
-    other: &Value,
+    locals: &mut Locals<'r>,
+    one: &Value<'r>,
+    other: &Value<'r>,
     walk: Layout<'_>,
     rec: u32,
 ) -> Result<bool, CoreError> {
@@ -1330,8 +1331,8 @@ fn layout_at(
     if same(cx, levels, depth, one, other, next)? {
         return Ok(true);
     }
-    let one = force_at(cx, one.clone(), next)?;
-    let other = force_at(cx, other.clone(), next)?;
+    let one = force_at(cx, *one, next)?;
+    let other = force_at(cx, *other, next)?;
     match (&one, &other) {
         (Value::Array(left), Value::Array(right)) => Ok(layout_at(
             cx, levels, locals, &left.0, &right.0, walk, next,
@@ -1358,7 +1359,7 @@ fn layout_at(
             Value::Rigid(Head::Global(right_id), right),
         ) if left_id == right_id => {
             let (left, right) = match (left.as_slice(), right.as_slice()) {
-                ([Elim::App(left)], [Elim::App(right)]) => (left.clone(), right.clone()),
+                ([Elim::App(left)], [Elim::App(right)]) => (*left, *right),
                 _ => return Ok(false),
             };
             let declared = cx.signature().global(*left_id).ok_or(CoreError::BadId)?.ty;
@@ -1390,12 +1391,12 @@ fn layout_at(
 /// An erased one is part of the layout only when the former's layout depends
 /// on it, and is then decided equal (`lang.md` 4.6 and 3.1). Any other is
 /// decided equal.
-fn args_layout(
-    cx: &mut Cx,
+fn args_layout<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
-    (former, binders, mut env): (Former, &[Binder], Env),
-    (left, right): (&[Value], &[Value]),
+    locals: &mut Locals<'r>,
+    (former, binders, mut env): (Former, &[Binder], Env<'r>),
+    (left, right): (&[Value<'r>], &[Value<'r>]),
     walk: Layout<'_>,
     rec: u32,
 ) -> Result<bool, CoreError> {
@@ -1404,8 +1405,8 @@ fn args_layout(
     }
     for (position, ((binder, one), other)) in binders.iter().zip(left).zip(right).enumerate() {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        env = env.push(one.clone());
-        let fits = if matches!(force_at(cx, ty.clone(), rec)?, Value::Sort(..)) {
+        env = env.push(cx.region(), *one);
+        let fits = if matches!(force_at(cx, ty, rec)?, Value::Sort(..)) {
             layout_at(cx, levels, locals, one, other, walk, rec)?
         } else if class_at(cx, locals, binder.written, &ty)? == Class::Zero
             && !ends_in_sort(cx, locals.depth(), ty, rec)?
@@ -1429,10 +1430,10 @@ fn args_layout(
 /// a runtime field of one of the type's constructors, directly or through a
 /// type that takes it as such a parameter. A type read inside itself counts
 /// all its parameters, which may ask too much but never too little.
-fn sizes(
-    cx: &mut Cx,
+fn sizes<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     former: Former,
     position: usize,
     walk: Layout<'_>,
@@ -1463,10 +1464,10 @@ fn sizes(
 /// names; its value can only pick the earlier fields, so each field is read
 /// under two fresh sets of earlier fields instead. The fresh variables are
 /// pushed on `locals`, and the caller takes them back.
-fn fields_move(
-    cx: &mut Cx,
+fn fields_move<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     id: TypeConId,
     position: usize,
     walk: Layout<'_>,
@@ -1485,13 +1486,13 @@ fn fields_move(
     let (mut left, mut right) = (Env::empty(), Env::empty());
     for (at, binder) in params.iter().enumerate() {
         let ty = eval_at(cx, &left, binder.ty, rec)?;
-        let level = locals.push_bound(ty.clone());
-        left = left.push(Value::var(level));
+        let level = locals.push_bound(ty);
+        left = left.push(cx.region(), Value::var(level));
         if at == position {
             let apart = locals.push_bound(ty);
-            right = right.push(Value::var(apart));
+            right = right.push(cx.region(), Value::var(apart));
         } else {
-            right = right.push(Value::var(level));
+            right = right.push(cx.region(), Value::var(level));
         }
     }
     for ctor in ctors {
@@ -1501,7 +1502,7 @@ fn fields_move(
             .telescope(fields)
             .ok_or(CoreError::BadId)?
             .to_vec();
-        let (mut one, mut other) = (left.clone(), right.clone());
+        let (mut one, mut other) = (left, right);
         for binder in &fields {
             let one_ty = eval_at(cx, &one, binder.ty, rec)?;
             let other_ty = eval_at(cx, &other, binder.ty, rec)?;
@@ -1511,12 +1512,12 @@ fn fields_move(
                 return Ok(true);
             }
             let level = locals.push_bound(one_ty);
-            one = one.push(Value::var(level));
+            one = one.push(cx.region(), Value::var(level));
             if on_index {
                 let apart = locals.push_bound(other_ty);
-                other = other.push(Value::var(apart));
+                other = other.push(cx.region(), Value::var(apart));
             } else {
-                other = other.push(Value::var(level));
+                other = other.push(cx.region(), Value::var(level));
             }
         }
     }
@@ -1526,7 +1527,7 @@ fn fields_move(
 /// Whether a type ends in a sort after its parameters: a family of types,
 /// such as `function (Nat) -> Type`, picks the type of what a former holds,
 /// so it is part of the layout even where it is erased (`lang.md` 4.6).
-fn ends_in_sort(cx: &Cx, depth: Lvl, ty: Value, rec: u32) -> Result<bool, CoreError> {
+fn ends_in_sort<'r>(cx: &Cx<'r>, depth: Lvl, ty: Value<'r>, rec: u32) -> Result<bool, CoreError> {
     let mut ty = ty;
     let mut depth = depth.0;
     for _ in 0..MAX_DEPTH {
@@ -1549,11 +1550,11 @@ fn ends_in_sort(cx: &Cx, depth: Lvl, ty: Value, rec: u32) -> Result<bool, CoreEr
 /// Two tuple types field by field, each field under the same fresh variables
 /// for the fields before it. The fields are left pushed: the caller takes
 /// them back.
-fn tuple_layout(
-    cx: &mut Cx,
+fn tuple_layout<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
-    (left, right): (&crate::value::Closure, &crate::value::Closure),
+    locals: &mut Locals<'r>,
+    (left, right): (&crate::value::Closure<'r>, &crate::value::Closure<'r>),
     walk: Layout<'_>,
     rec: u32,
 ) -> Result<bool, CoreError> {
@@ -1567,7 +1568,7 @@ fn tuple_layout(
         .telescope(right.telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    let (mut left_env, mut right_env) = (left.env.clone(), right.env.clone());
+    let (mut left_env, mut right_env) = (left.env, right.env);
     let (mut left_at, mut right_at) = (left_binders.iter(), right_binders.iter());
     let (mut one, mut other) = (left_at.next(), right_at.next());
     // An erased field is no part of the layout: each side drops its own, and
@@ -1593,18 +1594,18 @@ fn tuple_layout(
             (None, None) => return Ok(true),
             (Some((_, one_ty, true)), Some((_, _, true))) => {
                 let level = locals.push_bound(one_ty);
-                left_env = left_env.push(Value::var(level));
-                right_env = right_env.push(Value::var(level));
+                left_env = left_env.push(cx.region(), Value::var(level));
+                right_env = right_env.push(cx.region(), Value::var(level));
                 (one, other) = (left_at.next(), right_at.next());
             }
             (Some((_, one_ty, true)), _) => {
                 let level = locals.push_bound(one_ty);
-                left_env = left_env.push(Value::var(level));
+                left_env = left_env.push(cx.region(), Value::var(level));
                 one = left_at.next();
             }
             (_, Some((_, other_ty, true))) => {
                 let level = locals.push_bound(other_ty);
-                right_env = right_env.push(Value::var(level));
+                right_env = right_env.push(cx.region(), Value::var(level));
                 other = right_at.next();
             }
             (Some((one_binder, one_ty, false)), Some((other_binder, other_ty, false))) => {
@@ -1614,8 +1615,8 @@ fn tuple_layout(
                     return Ok(false);
                 }
                 let level = locals.push_bound(one_ty);
-                left_env = left_env.push(Value::var(level));
-                right_env = right_env.push(Value::var(level));
+                left_env = left_env.push(cx.region(), Value::var(level));
+                right_env = right_env.push(cx.region(), Value::var(level));
                 (one, other) = (left_at.next(), right_at.next());
             }
             _ => return Ok(false),
@@ -1625,7 +1626,12 @@ fn tuple_layout(
 
 /// Whether a field of a tuple is erased: written `0`, or of a type of class
 /// `0`. It occupies no bits.
-fn is_erased(cx: &Cx, locals: &Locals, binder: &Binder, ty: &Value) -> Result<bool, CoreError> {
+fn is_erased<'r>(
+    cx: &Cx<'r>,
+    locals: &Locals<'r>,
+    binder: &Binder,
+    ty: &Value<'r>,
+) -> Result<bool, CoreError> {
     Ok(
         binder.written == Written::Ghost
             || class_at(cx, locals, binder.written, ty)? == Class::Zero,
@@ -1650,12 +1656,12 @@ fn is_erased(cx: &Cx, locals: &Locals, binder: &Binder, ty: &Value) -> Result<bo
 /// # Cost
 ///
 /// One [`field_type_at`] at depth 0.
-pub fn field_type(
-    cx: &Cx,
-    base: &Value,
-    base_type: &Value,
+pub fn field_type<'r>(
+    cx: &Cx<'r>,
+    base: &Value<'r>,
+    base_type: &Value<'r>,
     field: u32,
-) -> Result<(Written, Value), CoreError> {
+) -> Result<(Written, Value<'r>), CoreError> {
     field_type_at(cx, base, base_type, field, 0)
 }
 
@@ -1675,18 +1681,18 @@ pub fn field_type(
 /// `crate::check::usage::Walk::walk_leaves`,
 /// `crate::check::usage::Walk::path_type`,
 /// `crate::check::action::path_type`, `lus_elab::cases::split_by_case`.
-pub fn field_type_at(
-    cx: &Cx,
-    base: &Value,
-    base_type: &Value,
+pub fn field_type_at<'r>(
+    cx: &Cx<'r>,
+    base: &Value<'r>,
+    base_type: &Value<'r>,
     field: u32,
     rec: u32,
-) -> Result<(Written, Value), CoreError> {
+) -> Result<(Written, Value<'r>), CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
     let next = rec.saturating_add(1);
-    let forced = force_at(cx, base_type.clone(), next)?;
+    let forced = force_at(cx, *base_type, next)?;
     match forced {
         Value::TupleTy(closure, _) => {
             let binders = cx
@@ -1694,7 +1700,7 @@ pub fn field_type_at(
                 .telescope(closure.telescope)
                 .ok_or(CoreError::BadId)?
                 .to_vec();
-            field_under(cx, closure.env.clone(), &binders, base, field, next)
+            field_under(cx, closure.env, &binders, base, field, next)
         }
         Value::TypeCon(id, args) => {
             let (only, params_id) = {
@@ -1719,7 +1725,7 @@ pub fn field_type_at(
             // The fields of the constructor stand under the parameters of the
             // type, which the scrutinee's type holds first.
             let given = args.get(..params).ok_or(CoreError::Malformed)?.to_vec();
-            let env = Env::empty().extend(given);
+            let env = Env::empty().extend(cx.region(), given);
             field_under(cx, env, &binders, base, field, next)
         }
         // A field of anything else is a term that cannot be.
@@ -1729,22 +1735,22 @@ pub fn field_type_at(
 
 /// One binder of a list of fields, with the fields before it standing for the
 /// projections of the base.
-fn field_under(
-    cx: &Cx,
-    mut env: Env,
+fn field_under<'r>(
+    cx: &Cx<'r>,
+    mut env: Env<'r>,
     binders: &[Binder],
-    base: &Value,
+    base: &Value<'r>,
     field: u32,
     rec: u32,
-) -> Result<(Written, Value), CoreError> {
+) -> Result<(Written, Value<'r>), CoreError> {
     let wanted = field as usize;
     for (at, binder) in binders.iter().enumerate() {
         if at == wanted {
             let ty = eval_at(cx, &env, binder.ty, rec)?;
             return Ok((binder.written, ty));
         }
-        let value = project_at(cx, base.clone(), count(at), binder.name, rec)?;
-        env = env.push(value);
+        let value = project_at(cx, *base, count(at), binder.name, rec)?;
+        env = env.push(cx.region(), value);
     }
     // A field past the last one is a term that cannot be.
     Err(CoreError::Malformed)
@@ -1772,11 +1778,11 @@ fn field_under(
 ///
 /// `crate::check::usage::Walk::held`, `crate::check::usage::Walk::app`,
 /// `crate::check::usage::Walk::binding`, [`callee_binders_at`].
-pub fn class_at(
-    cx: &Cx,
-    locals: &Locals,
+pub fn class_at<'r>(
+    cx: &Cx<'r>,
+    locals: &Locals<'r>,
     written: Written,
-    ty: &Value,
+    ty: &Value<'r>,
 ) -> Result<Class, CoreError> {
     class_above(cx, locals, &[], written, ty)
 }
@@ -1795,12 +1801,12 @@ pub fn class_at(
 /// # Called by
 ///
 /// [`class_at`], `crate::check::tokens::Record::classes`.
-pub fn class_above(
-    cx: &Cx,
-    locals: &Locals,
-    above: &[Value],
+pub fn class_above<'r>(
+    cx: &Cx<'r>,
+    locals: &Locals<'r>,
+    above: &[Value<'r>],
     written: Written,
-    ty: &Value,
+    ty: &Value<'r>,
 ) -> Result<Class, CoreError> {
     match written {
         Written::Ghost => return Ok(Class::Zero),
@@ -1853,12 +1859,12 @@ pub fn class_above(
 /// `crate::check::usage::Walk::path_class`,
 /// `crate::check::usage::Walk::walk_leaves`,
 /// `crate::check::usage::Walk::branch`, [`ctor_branch`].
-pub fn held_at(
-    cx: &Cx,
-    locals: &Locals,
+pub fn held_at<'r>(
+    cx: &Cx<'r>,
+    locals: &Locals<'r>,
     holder: Class,
     written: Written,
-    ty: &Value,
+    ty: &Value<'r>,
 ) -> Result<Class, CoreError> {
     let field = match (holder, written) {
         (Class::Tracked, Written::None) => {
@@ -1880,11 +1886,11 @@ pub fn held_at(
 /// # Cost
 ///
 /// One [`callee_binders_at`] at depth 0: see it.
-pub fn callee_binders(
-    cx: &Cx,
-    locals: &Locals,
-    callee_type: &Value,
-    args: &[Value],
+pub fn callee_binders<'r>(
+    cx: &Cx<'r>,
+    locals: &Locals<'r>,
+    callee_type: &Value<'r>,
+    args: &[Value<'r>],
 ) -> Result<Vec<Class>, CoreError> {
     callee_binders_at(cx, locals, callee_type, args, 0)
 }
@@ -1902,17 +1908,17 @@ pub fn callee_binders(
 /// # Called by
 ///
 /// [`callee_binders`], `crate::check::closed::Walk::app`.
-pub fn callee_binders_at(
-    cx: &Cx,
-    locals: &Locals,
-    callee_type: &Value,
-    args: &[Value],
+pub fn callee_binders_at<'r>(
+    cx: &Cx<'r>,
+    locals: &Locals<'r>,
+    callee_type: &Value<'r>,
+    args: &[Value<'r>],
     depth: u32,
 ) -> Result<Vec<Class>, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
-    let Value::Pi(closure, _) = force_at(cx, callee_type.clone(), depth)? else {
+    let Value::Pi(closure, _) = force_at(cx, *callee_type, depth)? else {
         return Err(CoreError::Malformed);
     };
     let opened = open_telescope(cx, &closure, args, depth)?;
@@ -1992,10 +1998,10 @@ pub struct Entered {
 /// # Cost
 ///
 /// One [`enter_branch_at`] at depth 0: see it.
-pub fn enter_branch(
-    cx: &mut Cx,
+pub fn enter_branch<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     data: MatchData,
     branch: BranchData,
 ) -> Result<Entered, CoreError> {
@@ -2039,10 +2045,10 @@ pub fn enter_branch(
 /// `crate::check::usage::Walk::facts_under`,
 /// `crate::check::closed::Walk::matching`,
 /// `crate::check::recursion::Walk::replay`, `lus_elab::matching::body_of`.
-pub fn enter_branch_at(
-    cx: &mut Cx,
+pub fn enter_branch_at<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     data: MatchData,
     branch: BranchData,
     rec: u32,
@@ -2079,10 +2085,10 @@ enum Hypotheses {
 /// # Called by
 ///
 /// `lus_backend::lower::erase::Scope::enter_branch`.
-pub fn enter_lowered_branch(
-    cx: &mut Cx,
+pub fn enter_lowered_branch<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     data: MatchData,
     branch: BranchData,
     rec: u32,
@@ -2098,10 +2104,10 @@ pub fn enter_lowered_branch(
 }
 
 /// [`enter_branch_at`] with the hypotheses read as `hypotheses` says.
-fn enter_branch_with(
-    cx: &mut Cx,
+fn enter_branch_with<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     (data, branch): (MatchData, BranchData),
     hypotheses: Hypotheses,
     rec: u32,
@@ -2148,17 +2154,17 @@ fn enter_branch_with(
 /// `crate::check::usage::Walk::close_refined`,
 /// `crate::check::usage::Walk::facts_under`,
 /// `crate::check::closed::Walk::matching`, `lus_elab::block::check_block`.
-pub fn leave_branch(cx: &mut Cx, locals: &mut Locals, entered: Entered) {
+pub fn leave_branch<'r>(cx: &mut Cx<'r>, locals: &mut Locals<'r>, entered: Entered) {
     cx.truncate_defs(entered.defs);
     locals.truncate(entered.locals);
 }
 
 /// What a branch needs to know about what is taken apart.
-struct Subject {
+struct Subject<'r> {
     /// Its type as typing found it.
-    written: Value,
+    written: Value<'r>,
     /// The same, forced: a `TypeCon` or a `TupleTy`.
-    forced: Value,
+    forced: Value<'r>,
     /// The class its type gives it, which its fields are held in.
     holder: Class,
     /// The type the `match` names, which a constructor branch has to agree
@@ -2171,10 +2177,10 @@ struct Subject {
 
 /// The walk of [`enter_branch_at`], with nothing put back on an error: its
 /// caller does that.
-fn open_branch(
-    cx: &mut Cx,
+fn open_branch<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     (data, branch): (&MatchData, &BranchData),
     hypotheses: Hypotheses,
     entered: &mut Entered,
@@ -2184,7 +2190,7 @@ fn open_branch(
     // The same question typing the `match` asks, so that neither entry point
     // takes a scrutinee the other refuses.
     let forced = check_scrutinee(cx, data, &written, rec)?;
-    let env = locals.env().clone();
+    let env = *locals.env();
     // The value the scrutinee has where the `match` stands: a binding is
     // read through to the value it was bound to, which the hypothesis of
     // the branch speaks of (`lang.md` 2.6).
@@ -2246,10 +2252,10 @@ fn open_branch(
             if let Some(level) = refined
                 && cx.def(level).is_none()
             {
-                refines = Some((level, applied.clone()));
+                refines = Some((level, applied));
             }
             vec![Owed {
-                ty: subject.written.clone(),
+                ty: subject.written,
                 left: scrutinee,
                 right: applied,
             }]
@@ -2287,15 +2293,15 @@ fn open_branch(
 /// value: the branch defines it so. A closed `Nat` above zero counts as
 /// `.Succ` of the number before it (`lang.md` 2.6). `applied` is what the
 /// branch takes the scrutinee to be, over the fields it bound past `outer`.
-fn fields_of_the_value(
-    cx: &mut Cx,
+fn fields_of_the_value<'r>(
+    cx: &mut Cx<'r>,
     outer: Lvl,
-    scrutinee: &Value,
-    applied: &Value,
+    scrutinee: &Value<'r>,
+    applied: &Value<'r>,
     rec: u32,
 ) -> Result<(), CoreError> {
     let succ = cx.signature().builtins().ctor(Known::PreludeNatCtorSucc);
-    let pairs: Vec<(Value, Value)> = match (force_at(cx, scrutinee.clone(), rec)?, applied) {
+    let pairs: Vec<(Value, Value)> = match (force_at(cx, *scrutinee, rec)?, applied) {
         (Value::Tuple(_, given), Value::Tuple(_, bound)) if given.len() == bound.len() => {
             bound.iter().cloned().zip(given.iter().cloned()).collect()
         }
@@ -2305,8 +2311,8 @@ fn fields_of_the_value(
             bound.iter().cloned().zip(given.iter().cloned()).collect()
         }
         (Value::Nat(number), Value::Ctor(ctor, bound)) if succ == Some(*ctor) => {
-            match (crate::nat::pred(&number), bound.as_ref()) {
-                (Some(before), [only]) => vec![(only.clone(), Value::Nat(before))],
+            match (crate::nat::pred(number), bound.as_ref()) {
+                (Some(before), [only]) => vec![(*only, Value::Nat(cx.region().nat(before)))],
                 _ => Vec::new(),
             }
         }
@@ -2325,26 +2331,26 @@ fn fields_of_the_value(
 }
 
 /// What a branch takes the scrutinee to be.
-enum Taken {
+enum Taken<'r> {
     /// Every index equation held: the constructor applied to the parameters
     /// and the fields, or the tuple of the fields.
-    Whole(Value),
+    Whole(Value<'r>),
     /// An equation stayed open: the ones the branch keeps as its hypotheses,
     /// in order (`lang.md` 2.6).
-    Open(Vec<Equation>),
+    Open(Vec<Equation<'r>>),
 }
 
 /// One hypothesis a branch owes: `Eq(ty, left, right)`.
-struct Owed {
-    ty: Value,
-    left: Value,
-    right: Value,
+struct Owed<'r> {
+    ty: Value<'r>,
+    left: Value<'r>,
+    right: Value<'r>,
 }
 
 /// What a branch owes, and what may stand before it.
-struct Owing {
+struct Owing<'r> {
     /// The hypotheses the unification leaves the branch, in order.
-    owed: Vec<Owed>,
+    owed: Vec<Owed<'r>>,
     /// Whether the scrutinee's type has indices, so that index equations
     /// may come first.
     indexed: bool,
@@ -2356,11 +2362,11 @@ struct Owing {
 /// the constructor's result type, each with its own type, read where its
 /// telescope puts it. Once an equation stays open, a later one whose type
 /// mentions it can have two sides of two types (`lang.md` 2.6).
-struct Equation {
-    scrutinee: Value,
-    scrutinee_ty: Value,
-    ctor: Value,
-    ctor_ty: Value,
+struct Equation<'r> {
+    scrutinee: Value<'r>,
+    scrutinee_ty: Value<'r>,
+    ctor: Value<'r>,
+    ctor_ty: Value<'r>,
 }
 
 /// The hypotheses of a branch come into scope after its fields, each under
@@ -2382,12 +2388,12 @@ struct Equation {
 /// with indices and nothing written stays open, the written equations stand
 /// for the `Eq` of the constructor, which a body with an open equation
 /// never names.
-fn branch_hypotheses(
-    cx: &mut Cx,
+fn branch_hypotheses<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     (hypotheses, how): (TelescopeId, Hypotheses),
-    owing: Owing,
+    owing: Owing<'r>,
     entered: &mut Entered,
     rec: u32,
 ) -> Result<(), CoreError> {
@@ -2427,10 +2433,10 @@ fn branch_hypotheses(
 }
 
 /// One written hypothesis, read: `Eq(of, left, right)` at `depth`.
-struct Read {
-    of: Value,
-    left: Value,
-    right: Value,
+struct Read<'r> {
+    of: Value<'r>,
+    left: Value<'r>,
+    right: Value<'r>,
     depth: Lvl,
 }
 
@@ -2439,25 +2445,25 @@ struct Read {
 /// against the type it names: typing reads the type an `Eq` declares and
 /// not its arguments.
 #[allow(clippy::too_many_arguments)]
-fn read_hypotheses(
-    cx: &mut Cx,
+fn read_hypotheses<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     binders: &[Binder],
     eq: TypeConId,
     typed: bool,
     entered: &mut Entered,
     rec: u32,
-) -> Result<Vec<Read>, CoreError> {
+) -> Result<Vec<Read<'r>>, CoreError> {
     let mut read = Vec::with_capacity(binders.len());
     for binder in binders {
         let sort = type_of_at(cx, levels, locals, binder.ty, rec)?;
         if !matches!(force_at(cx, sort, rec)?, Value::Sort(..)) {
             return Err(CoreError::Malformed);
         }
-        let env = locals.env().clone();
+        let env = *locals.env();
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        let Value::TypeCon(id, args) = force_at(cx, ty.clone(), rec)? else {
+        let Value::TypeCon(id, args) = force_at(cx, ty, rec)? else {
             return Err(CoreError::Malformed);
         };
         let [of, left, right] = args.as_ref() else {
@@ -2467,9 +2473,9 @@ fn read_hypotheses(
             return Err(CoreError::Malformed);
         }
         read.push(Read {
-            of: of.clone(),
-            left: left.clone(),
-            right: right.clone(),
+            of: *of,
+            left: *left,
+            right: *right,
             depth: locals.depth(),
         });
         // In the body the hypothesis is read as every type there is: a
@@ -2481,11 +2487,11 @@ fn read_hypotheses(
 }
 
 /// Whether the written hypotheses are exactly the owed ones, in order.
-fn owes(
-    cx: &mut Cx,
+fn owes<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    read: &[Read],
-    owed: &[Owed],
+    read: &[Read<'r>],
+    owed: &[Owed<'r>],
     rec: u32,
 ) -> Result<bool, CoreError> {
     if read.len() != owed.len() {
@@ -2510,18 +2516,18 @@ fn owes(
 /// after it as written. Nothing is solved here: the unification of the
 /// branch already solved what it could, and its definitions are in force.
 /// `depth` is where the last hypothesis stands.
-fn left_open(
-    cx: &mut Cx,
+fn left_open<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    read: Vec<Read>,
+    read: Vec<Read<'r>>,
     rec: u32,
-) -> Result<Vec<Read>, CoreError> {
+) -> Result<Vec<Read<'r>>, CoreError> {
     let mut queue: VecDeque<Equation> = read
         .into_iter()
         .map(|one| Equation {
             scrutinee: one.left,
-            scrutinee_ty: one.of.clone(),
+            scrutinee_ty: one.of,
             ctor: one.right,
             ctor_ty: one.of,
         })
@@ -2557,12 +2563,12 @@ fn left_open(
 
 /// Whether the two sides of `written`, an `Eq(T, l, r)` that evaluates to
 /// one at `of`, are values of `T`.
-fn sides_typed(
-    cx: &mut Cx,
+fn sides_typed<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     written: TermId,
-    of: &Value,
+    of: &Value<'r>,
     rec: u32,
 ) -> Result<bool, CoreError> {
     let Some(Term::App(_, args)) = cx.store().term(written) else {
@@ -2605,12 +2611,12 @@ fn sides_typed(
 /// # Called by
 ///
 /// `crate::check::usage::Walk::app`, `crate::check::tokens::At::mend`.
-pub fn typed_against(
-    cx: &mut Cx,
+pub fn typed_against<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     term: TermId,
-    expected: &Value,
+    expected: &Value<'r>,
     rec: u32,
 ) -> Result<bool, CoreError> {
     if rec >= MAX_DEPTH {
@@ -2620,7 +2626,7 @@ pub fn typed_against(
     // A list stands where an array is asked, and its length is a fact the
     // elaborator decided (`lang.md` 2.10): no conversion makes it an array.
     let array = cx.signature().builtins().global(Known::PreludeArray);
-    match force_at(cx, expected.clone(), next)? {
+    match force_at(cx, *expected, next)? {
         Value::Sort(..) | Value::Array(..) => return Ok(true),
         Value::Rigid(Head::Global(id), _) if Some(id) == array => return Ok(true),
         _ => {}
@@ -2632,14 +2638,14 @@ pub fn typed_against(
             Some((callee, cx.store().terms(args).to_vec(), false))
         }
         Term::Tuple(ty, fields) => {
-            let env = locals.env().clone();
+            let env = *locals.env();
             let ty = eval_at(cx, &env, ty, next)?;
             Some((ty, cx.store().terms(fields).to_vec(), true))
         }
         _ => None,
     };
     if let Some((ty, args, tuple)) = parts {
-        let env = locals.env().clone();
+        let env = *locals.env();
         let mut values = Vec::with_capacity(args.len());
         for arg in &args {
             values.push(eval_at(cx, &env, *arg, next)?);
@@ -2665,12 +2671,12 @@ pub fn typed_against(
 
 /// Whether two values at `depth` convert, with nothing unknown solved by the
 /// question.
-fn same(
-    cx: &mut Cx,
+fn same<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    one: &Value,
-    other: &Value,
+    one: &Value<'r>,
+    other: &Value<'r>,
     rec: u32,
 ) -> Result<bool, CoreError> {
     let at = ConvAt {
@@ -2685,15 +2691,15 @@ fn same(
 /// result indices and the indices of the scrutinee's type. It gives the
 /// constructor applied to the parameters and the fields, which the scrutinee
 /// is in the branch, or the equations the branch keeps when one stayed open.
-fn ctor_branch(
-    cx: &mut Cx,
+fn ctor_branch<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
-    subject: &Subject,
+    locals: &mut Locals<'r>,
+    subject: &Subject<'r>,
     branch: &BranchData,
     entered: &mut Entered,
     rec: u32,
-) -> Result<Taken, CoreError> {
+) -> Result<Taken<'r>, CoreError> {
     let (Value::TypeCon(type_con, applied), Some(ctor)) = (&subject.forced, branch.ctor) else {
         return Err(CoreError::Malformed);
     };
@@ -2736,7 +2742,7 @@ fn ctor_branch(
     if cx.store().names(branch.names).len() > binders.len() {
         return Err(CoreError::Malformed);
     }
-    let mut env = Env::empty().extend(params.iter().cloned());
+    let mut env = Env::empty().extend(cx.region(), params.iter().cloned());
     let mut fields = Vec::with_capacity(binders.len());
     for binder in &binders {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
@@ -2745,24 +2751,24 @@ fn ctor_branch(
         entered.fields.push((level, class));
         entered.marks.push(binder.written);
         let value = Value::var(level);
-        env = env.push(value.clone());
+        env = env.push(cx.region(), value);
         fields.push(value);
     }
 
     // The type of an index is read at the indices before it, where the
     // telescope of the type former puts it: the scrutinee's side at the
     // scrutinee's indices, the constructor's side at its own.
-    let mut scrutinee_env = Env::empty().extend(params.iter().cloned());
-    let mut ctor_env = scrutinee_env.clone();
+    let mut scrutinee_env = Env::empty().extend(cx.region(), params.iter().cloned());
+    let mut ctor_env = scrutinee_env;
     let mut queue: VecDeque<Equation> = VecDeque::with_capacity(written.len());
     for ((term, index), binder) in written.iter().zip(indices.iter()).zip(&index_binders) {
         let ctor_side = eval_at(cx, &env, *term, rec)?;
         let scrutinee_ty = eval_at(cx, &scrutinee_env, binder.ty, rec)?;
         let ctor_ty = eval_at(cx, &ctor_env, binder.ty, rec)?;
-        scrutinee_env = scrutinee_env.push(index.clone());
-        ctor_env = ctor_env.push(ctor_side.clone());
+        scrutinee_env = scrutinee_env.push(cx.region(), *index);
+        ctor_env = ctor_env.push(cx.region(), ctor_side);
         queue.push_back(Equation {
-            scrutinee: index.clone(),
+            scrutinee: *index,
             scrutinee_ty,
             ctor: ctor_side,
             ctor_ty,
@@ -2785,7 +2791,7 @@ fn ctor_branch(
             }
             continue;
         }
-        let one = [(equation.ctor.clone(), equation.scrutinee.clone())];
+        let one = [(equation.ctor, equation.scrutinee)];
         match unify_indices_at(cx, levels, depth, subject.origin, &one, rec)? {
             Indices::Yes(_) => {}
             // An equation no rule decides stops the unification: it and the
@@ -2810,7 +2816,7 @@ fn ctor_branch(
 
     let mut whole = params;
     whole.extend(fields);
-    Ok(Taken::Whole(Value::Ctor(ctor, Args::from(whole))))
+    Ok(Taken::Whole(Value::Ctor(ctor, cx.region().run(whole))))
 }
 
 /// The equations of the fields when both sides of `equation` are one
@@ -2818,9 +2824,13 @@ fn ctor_branch(
 /// side typed by its own telescope; a closed number counts as `succ` against
 /// that constructor (`lang.md` 2.6). `None` for anything else, which the
 /// unifier then reads whole.
-fn split(cx: &Cx, equation: &Equation, rec: u32) -> Result<Option<Vec<Equation>>, CoreError> {
-    let scrutinee = force_at(cx, equation.scrutinee.clone(), rec)?;
-    let other = force_at(cx, equation.ctor.clone(), rec)?;
+fn split<'r>(
+    cx: &Cx<'r>,
+    equation: &Equation<'r>,
+    rec: u32,
+) -> Result<Option<Vec<Equation<'r>>>, CoreError> {
+    let scrutinee = force_at(cx, equation.scrutinee, rec)?;
+    let other = force_at(cx, equation.ctor, rec)?;
     let builtins = *cx.signature().builtins();
     match (&scrutinee, &other) {
         (Value::Ctor(one, mine), Value::Ctor(two, theirs)) if one == two => {
@@ -2845,8 +2855,8 @@ fn split(cx: &Cx, equation: &Equation, rec: u32) -> Result<Option<Vec<Equation>>
             }
             // Each side's fields stand under its own parameters.
             let envs = (
-                Env::empty().extend(mine.iter().take(params).cloned()),
-                Env::empty().extend(theirs.iter().take(params).cloned()),
+                Env::empty().extend(cx.region(), mine.iter().take(params).cloned()),
+                Env::empty().extend(cx.region(), theirs.iter().take(params).cloned()),
             );
             let binders = (binders.as_slice(), binders.as_slice());
             Ok(Some(pairs_of(
@@ -2858,8 +2868,8 @@ fn split(cx: &Cx, equation: &Equation, rec: u32) -> Result<Option<Vec<Equation>>
             )?))
         }
         (Value::Tuple(_, mine), Value::Tuple(_, theirs)) if mine.len() == theirs.len() => {
-            let left_ty = force_at(cx, equation.scrutinee_ty.clone(), rec)?;
-            let right_ty = force_at(cx, equation.ctor_ty.clone(), rec)?;
+            let left_ty = force_at(cx, equation.scrutinee_ty, rec)?;
+            let right_ty = force_at(cx, equation.ctor_ty, rec)?;
             let (Value::TupleTy(left, _), Value::TupleTy(right, _)) = (&left_ty, &right_ty) else {
                 return Ok(None);
             };
@@ -2872,7 +2882,7 @@ fn split(cx: &Cx, equation: &Equation, rec: u32) -> Result<Option<Vec<Equation>>
             if left_binders.len() != mine.len() || right_binders.len() != theirs.len() {
                 return Ok(None);
             }
-            let envs = (left.env.clone(), right.env.clone());
+            let envs = (left.env, right.env);
             let binders = (left_binders.to_vec(), right_binders.to_vec());
             let binders = (binders.0.as_slice(), binders.1.as_slice());
             Ok(Some(pairs_of(cx, envs, binders, (mine, theirs), rec)?))
@@ -2888,16 +2898,16 @@ fn split(cx: &Cx, equation: &Equation, rec: u32) -> Result<Option<Vec<Equation>>
             ) else {
                 return Ok(None);
             };
-            let before = Value::Nat(before);
+            let before = Value::Nat(cx.region().nat(before));
             let (left, right) = if matches!(scrutinee, Value::Nat(_)) {
-                (before, inner.clone())
+                (before, *inner)
             } else {
-                (inner.clone(), before)
+                (*inner, before)
             };
-            let ty = Value::TypeCon(nat, Args::from(Vec::new()));
+            let ty = Value::TypeCon(nat, cx.region().run(Vec::new()));
             Ok(Some(vec![Equation {
                 scrutinee: left,
-                scrutinee_ty: ty.clone(),
+                scrutinee_ty: ty,
                 ctor: right,
                 ctor_ty: ty,
             }]))
@@ -2908,24 +2918,24 @@ fn split(cx: &Cx, equation: &Equation, rec: u32) -> Result<Option<Vec<Equation>>
 
 /// One equation for each pair of fields, each side typed by its own
 /// telescope under its own fields before it.
-fn pairs_of(
-    cx: &Cx,
-    (mut left_env, mut right_env): (Env, Env),
+fn pairs_of<'r>(
+    cx: &Cx<'r>,
+    (mut left_env, mut right_env): (Env<'r>, Env<'r>),
     (left_binders, right_binders): (&[Binder], &[Binder]),
-    (mine, theirs): (&[Value], &[Value]),
+    (mine, theirs): (&[Value<'r>], &[Value<'r>]),
     rec: u32,
-) -> Result<Vec<Equation>, CoreError> {
+) -> Result<Vec<Equation<'r>>, CoreError> {
     let mut pairs = Vec::with_capacity(mine.len());
     let binders = left_binders.iter().zip(right_binders);
     for ((left_binder, right_binder), (left, right)) in binders.zip(mine.iter().zip(theirs)) {
         let scrutinee_ty = eval_at(cx, &left_env, left_binder.ty, rec)?;
         let ctor_ty = eval_at(cx, &right_env, right_binder.ty, rec)?;
-        left_env = left_env.push(left.clone());
-        right_env = right_env.push(right.clone());
+        left_env = left_env.push(cx.region(), *left);
+        right_env = right_env.push(cx.region(), *right);
         pairs.push(Equation {
-            scrutinee: left.clone(),
+            scrutinee: *left,
             scrutinee_ty,
-            ctor: right.clone(),
+            ctor: *right,
             ctor_ty,
         });
     }
@@ -2935,14 +2945,14 @@ fn pairs_of(
 /// The one branch of a tuple: every field comes into scope, and the scrutinee
 /// is the tuple of them. A tuple type has no index, so there is nothing to
 /// unify.
-fn tuple_branch(
-    cx: &mut Cx,
-    locals: &mut Locals,
-    subject: &Subject,
+fn tuple_branch<'r>(
+    cx: &mut Cx<'r>,
+    locals: &mut Locals<'r>,
+    subject: &Subject<'r>,
     branch: &BranchData,
     entered: &mut Entered,
     rec: u32,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     let Value::TupleTy(closure, _) = &subject.forced else {
         return Err(CoreError::Malformed);
     };
@@ -2957,7 +2967,7 @@ fn tuple_branch(
     if cx.store().names(branch.names).len() != binders.len() {
         return Err(CoreError::Malformed);
     }
-    let mut env = closure.env.clone();
+    let mut env = closure.env;
     let mut fields = Vec::with_capacity(binders.len());
     for binder in &binders {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
@@ -2966,14 +2976,14 @@ fn tuple_branch(
         entered.fields.push((level, class));
         entered.marks.push(binder.written);
         let value = Value::var(level);
-        env = env.push(value.clone());
+        env = env.push(cx.region(), value);
         fields.push(value);
     }
     // The type the tuple carries is the one typing found, as the elaborator
     // wrote it and not the forced form (`lang.md` 2.6).
     Ok(Value::Tuple(
-        Lazy::ready(subject.written.clone()),
-        Args::from(fields),
+        Lazy::ready(cx.region(), subject.written),
+        cx.region().run(fields),
     ))
 }
 
@@ -2984,7 +2994,8 @@ mod tests {
 
     #[test]
     fn leaving_a_scope_puts_the_environment_back() {
-        let mut locals = Locals::new();
+        let region = crate::region::Region::new();
+        let mut locals = Locals::new(&region);
         locals.push_bound(Value::Integer(IntegerType::U64, 1));
         let here = locals.len();
         locals.push_bound(Value::Integer(IntegerType::U64, 2));
@@ -3005,9 +3016,10 @@ mod tests {
 
     #[test]
     fn nothing_is_typed_past_the_depth_limit() {
-        let mut cx = Cx::default();
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
         let mut levels = LevelGraph::new();
-        let mut locals = Locals::new();
+        let mut locals = Locals::new(&region);
         assert_eq!(
             type_of_at(&mut cx, &mut levels, &mut locals, TermId::new(0), MAX_DEPTH).err(),
             Some(CoreError::TooDeep)
@@ -3027,9 +3039,10 @@ mod tests {
 
     #[test]
     fn a_term_the_store_does_not_hold_is_an_error_and_not_a_panic() {
-        let mut cx = Cx::default();
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
         let mut levels = LevelGraph::new();
-        let mut locals = Locals::new();
+        let mut locals = Locals::new(&region);
         assert_eq!(
             type_of(&mut cx, &mut levels, &mut locals, TermId::new(0)).err(),
             Some(CoreError::BadId)

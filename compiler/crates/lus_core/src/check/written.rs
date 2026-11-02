@@ -28,7 +28,11 @@ use crate::term::{Binder, Form, Term};
 /// # Called by
 ///
 /// `lus_elab::top::universe_cycle`.
-pub fn check_group(cx: &Cx, levels: &mut LevelGraph, group: &[GlobalId]) -> Result<(), CoreError> {
+pub fn check_group<'r>(
+    cx: &Cx<'r>,
+    levels: &mut LevelGraph,
+    group: &[GlobalId],
+) -> Result<(), CoreError> {
     for &id in group {
         let Some(body) = cx.signature().global(id).and_then(|decl| decl.body) else {
             continue;
@@ -43,13 +47,13 @@ pub fn check_group(cx: &Cx, levels: &mut LevelGraph, group: &[GlobalId]) -> Resu
     Ok(())
 }
 
-struct Walk<'a> {
-    cx: &'a Cx,
+struct Walk<'a, 'r> {
+    cx: &'a Cx<'r>,
     levels: &'a mut LevelGraph,
     seen: IdSet<TermId>,
 }
 
-impl Walk<'_> {
+impl<'r> Walk<'_, 'r> {
     /// Every binding and every cell of a body, each node once. A binding the
     /// checker wrote has no place of its own, and stands at its definition.
     fn body(&mut self, root: TermId) -> Result<(), CoreError> {

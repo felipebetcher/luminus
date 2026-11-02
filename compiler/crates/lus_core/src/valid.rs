@@ -59,39 +59,39 @@ const MAX_RUNS: usize = 1 << 16;
 
 /// What `Valid` says of a type and bytes.
 #[derive(Clone, Debug)]
-pub enum Valid {
+pub enum Valid<'r> {
     /// The bytes are a value of the type.
     Yes,
     /// The bytes are `to_bytes` of a value of the type, and this proves the
     /// value filled (`lang.md` 3.5, `Kept`).
-    Filled(Value),
+    Filled(Value<'r>),
     /// They are not, or no bytes are.
-    No(Fails),
+    No(Fails<'r>),
     /// It is not decided.
-    Open(Fails),
+    Open(Fails<'r>),
     /// The length of a part of the bytes is no number, and
     /// `Eq(length(bytes), size(T))` is owed before they are read (`lang.md`
     /// 3.5, "The length").
-    Length(Length),
+    Length(Length<'r>),
     /// The bytes are a value of the type once each of these is proved: a
     /// `Ref` read from the pieces of an address whose cell is not known to
     /// end below `2^64` at the type it is read at (`lang.md` 3.5, "The
     /// bound of an address").
-    Bounds(Vec<Bound>),
+    Bounds(Vec<Bound<'r>>),
 }
 
 /// What a `Ref(T)` read from the pieces of the address `of: Ref(U)` owes:
 /// `Lt(add(nat(address(of)), size(T)), pow2(64))`.
 #[derive(Clone, Debug)]
-pub struct Bound {
+pub struct Bound<'r> {
     /// The address whose pieces the bytes are.
-    pub of: Value,
+    pub of: Value<'r>,
     /// `U`, the type it points to.
-    pub from: Value,
+    pub from: Value<'r>,
     /// `T`, the type the `Ref` that is read points to.
-    pub to: Value,
+    pub to: Value<'r>,
     /// `size(T)`, a `Nat`: a number where the layout of `T` is closed.
-    pub size: Value,
+    pub size: Value<'r>,
     /// The field the `Ref` is in.
     pub path: Vec<Name>,
     /// Its first byte.
@@ -101,16 +101,16 @@ pub struct Bound {
 /// How many the bytes are, where a part of them has a length that is no
 /// number, and how many the type has.
 #[derive(Clone, Debug)]
-pub struct Length {
+pub struct Length<'r> {
     /// The bytes that are counted one by one.
     pub counted: u64,
     /// The length of each part that is not, in order: a `Nat`.
-    pub counts: Vec<Value>,
+    pub counts: Vec<Value<'r>>,
     /// The size of the type.
     pub size: u64,
 }
 
-impl Valid {
+impl<'r> Valid<'r> {
     /// Whether the bytes are a value of the type.
     pub fn is_yes(&self) -> bool {
         matches!(self, Valid::Yes)
@@ -119,14 +119,14 @@ impl Valid {
 
 /// Where a reading stopped, and why.
 #[derive(Clone, Debug)]
-pub struct Fails {
+pub struct Fails<'r> {
     /// The fields the walk went into, the outermost first.
     pub path: Vec<Name>,
     /// The byte that no rule reads, counted from the first, when its place
     /// is known.
     pub byte: Option<u64>,
     /// Why.
-    pub why: Why,
+    pub why: Why<'r>,
 }
 
 /// What an integer type and `Byte` ask of a byte: that it is full.
@@ -169,27 +169,27 @@ pub enum Placed {
 
 /// Why a reading stopped.
 #[derive(Clone, Debug)]
-pub enum Why {
+pub enum Why<'r> {
     /// A byte is `.Uninit` where the type asks a full one.
     Uninit(Leaf),
     /// This part of the bytes is not known to be full.
-    NotFull(Leaf, Value),
+    NotFull(Leaf, Value<'r>),
     /// A byte is not the piece a `Ref` asks. The number is the piece.
     NotPiece(Found, u64),
     /// The bytes are the pieces of an address that a value holds in a field
     /// and that no term names, and a cell of the type the `Ref` is read at
     /// is not known to be at most as large as the cell it points to. The
     /// type that is read, and the type the address points to.
-    NoBound(Value, Value),
+    NoBound(Value<'r>, Value<'r>),
     /// The bytes are fewer than the type has: how many, and the size.
     Short(u64, u64),
     /// The bytes are more than the type has: the size.
     Long(u64),
     /// The length of this part of the bytes is no number, so the place of
     /// each byte after it is not known.
-    NoPlace(Value),
+    NoPlace(Value<'r>),
     /// The same, where the type asks there what is read at a place.
-    NoPlaceOf(Value, Placed),
+    NoPlaceOf(Value<'r>, Placed),
     /// The type is, or holds, a function type.
     Function,
     /// A field is erased.
@@ -208,10 +208,10 @@ pub enum Why {
     NoConstructor(u64, u64),
     /// This value, whose type has a tag, computes to no constructor: no
     /// rule reads its bytes at another type.
-    NotConstructor(Value),
+    NotConstructor(Value<'r>),
     /// The layout of this part of the type is not known. The names are
     /// those of the variables it stands under, past those of the type.
-    Layout(Value, Vec<Name>),
+    Layout(Value<'r>, Vec<Name>),
     /// Below part 1, a byte of an integer is not a number: a piece of an
     /// address, or a byte not known to be either. The integer it makes has
     /// bytes that are numbers, so they are not these.
@@ -232,18 +232,22 @@ pub enum Why {
 ///
 /// `lus_elab::holes::Decide::valid_hole`,
 /// `lus_elab::holes::Decide::plain_array`.
-pub fn valid_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, CoreError> {
+pub fn valid_of<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    rec: u32,
+) -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
     let Some(former) = cx.signature().builtins().type_con(Known::BytesValid) else {
         return Ok(None);
     };
-    let Value::TypeCon(id, args) = force_at(cx, ty.clone(), rec)? else {
+    let Value::TypeCon(id, args) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
     if id != former {
         return Ok(None);
     }
     Ok(match &args[..] {
-        [of, bytes] => Some((of.clone(), bytes.clone())),
+        [of, bytes] => Some((*of, *bytes)),
         _ => None,
     })
 }
@@ -258,15 +262,15 @@ pub fn valid_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>,
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::kept_hole`.
-pub fn kept_goal(
-    cx: &mut Cx,
-    (ty, bytes, part): (&Value, &Value, &Value),
-) -> Result<Option<Value>, CoreError> {
+pub fn kept_goal<'r>(
+    cx: &mut Cx<'r>,
+    (ty, bytes, part): (&Value<'r>, &Value<'r>, &Value<'r>),
+) -> Result<Option<Value<'r>>, CoreError> {
     let Some(former) = cx.signature().builtins().type_con(Known::BytesKept) else {
         return Ok(None);
     };
-    let args = vec![ty.clone(), bytes.clone(), part.clone()];
-    Ok(Some(Value::TypeCon(former, args.into())))
+    let args = vec![*ty, *bytes, *part];
+    Ok(Some(Value::TypeCon(former, cx.region().run(args))))
 }
 
 /// Whether `bytes` is a value of the type `ty`. Both stand under `locals`.
@@ -305,15 +309,15 @@ pub fn kept_goal(
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::valid_body`.
-pub fn valid(
-    cx: &mut Cx,
+pub fn valid<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: Locals<'_>,
+    locals: Locals<'_, 'r>,
     held: &[bool],
-    ty: &Value,
-    bytes: &Value,
+    ty: &Value<'r>,
+    bytes: &Value<'r>,
     long: bool,
-) -> Result<Valid, CoreError> {
+) -> Result<Valid<'r>, CoreError> {
     let mut judge = Judge {
         cx,
         levels,
@@ -325,7 +329,7 @@ pub fn valid(
         bounded: true,
         padding: false,
     };
-    let layout = judge.walk.layout(judge.cx, ty.clone(), 0)?;
+    let layout = judge.walk.layout(judge.cx, *ty, 0)?;
     // A type that is never one of bytes has no value among them, whatever
     // they are. Nor has a type a constructor of which keeps a field that no
     // bytes give: the bytes give all of a value or none (`lang.md` 3.5).
@@ -358,7 +362,7 @@ pub fn valid(
         Err((_, fails)) => return Ok(Valid::Open(fails)),
     };
     let mut given = Vec::new();
-    judge.read(bytes.clone(), &mut given, 0)?;
+    judge.read(*bytes, &mut given, 0)?;
     if let Some(fails) = judge.unread.take() {
         return Ok(match partial {
             Some(partial) if own => Valid::No(partial),
@@ -399,15 +403,15 @@ pub fn valid(
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::kept_hole`.
-pub fn kept(
-    cx: &mut Cx,
+pub fn kept<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: Locals<'_>,
+    locals: Locals<'_, 'r>,
     held: &[bool],
-    (ty, bytes, part): (&Value, &Value, &Value),
+    (ty, bytes, part): (&Value<'r>, &Value<'r>, &Value<'r>),
     long: bool,
-    known: &[crate::filled::Known],
-) -> Result<Valid, CoreError> {
+    known: &[crate::filled::Known<'r>],
+) -> Result<Valid<'r>, CoreError> {
     let whole = crate::check::tokens::whole(cx)?;
     let mut judge = Judge {
         cx,
@@ -433,13 +437,13 @@ pub fn kept(
             return Ok(Valid::Filled(proof));
         }
     }
-    let layout = match judge.walk.layout(judge.cx, ty.clone(), 0)? {
+    let layout = match judge.walk.layout(judge.cx, *ty, 0)? {
         Ok(layout) => layout,
         Err((true, fails)) => return Ok(Valid::No(fails)),
         Err((false, fails)) => return Ok(Valid::Open(fails)),
     };
     let mut given = Vec::new();
-    judge.read(bytes.clone(), &mut given, 0)?;
+    judge.read(*bytes, &mut given, 0)?;
     if let Some(fails) = judge.unread.take() {
         return Ok(Valid::Open(fails));
     }
@@ -451,19 +455,19 @@ pub fn kept(
 
 /// The length that is owed, when a part of the bytes has one that is no
 /// number.
-fn owed(layout: &Layout, given: &[Given]) -> Option<Valid> {
+fn owed<'r>(layout: &Layout<'r>, given: &[Given<'r>]) -> Option<Valid<'r>> {
     let mut counted = 0u64;
     let mut counts = Vec::new();
     for run in given {
         match (run.count, &run.long) {
             (Some(count), _) => counted = counted.saturating_add(count),
-            (None, Some(long)) => counts.push(long.clone()),
+            (None, Some(long)) => counts.push(*long),
             // Nothing says how many these are.
             (None, None) => {
                 return Some(Valid::Open(Fails {
                     path: Vec::new(),
                     byte: None,
-                    why: Why::NoPlace(run.from.clone()),
+                    why: Why::NoPlace(run.from),
                 }));
             }
         }
@@ -498,7 +502,7 @@ enum Need {
 
 /// What a type of several constructors asks, by constructor.
 #[derive(Clone, Debug)]
-struct Choice {
+struct Choice<'r> {
     /// Which shape the type has, and where its tag is.
     shape: Shape,
     /// The offset where the fields of every constructor start.
@@ -506,7 +510,7 @@ struct Choice {
     /// For each constructor, by its number: what it asks of the bytes past
     /// the tag, up to the size of the type, or the field of it that no
     /// bytes make.
-    alternatives: Vec<Result<Vec<Asked>, Fails>>,
+    alternatives: Vec<Result<Vec<Asked<'r>>, Fails<'r>>>,
 }
 
 /// The shape of a type that needs a tag (`lang.md` section 5).
@@ -585,20 +589,20 @@ enum Holds {
 
 /// A run of bytes of a layout that the type asks one thing of.
 #[derive(Clone, Debug)]
-struct Asked {
+struct Asked<'r> {
     need: Need,
     count: u64,
     /// The field it is in.
     path: Vec<Name>,
     /// What the address points to, where the run is a `Ref` or the word of
     /// a type of one word.
-    target: Option<Target>,
+    target: Option<Target<'r>>,
 }
 
 /// The type a `Ref` points to, as the bound of 3.5 reads it.
 #[derive(Clone, Debug)]
-struct Target {
-    ty: Value,
+struct Target<'r> {
+    ty: Value<'r>,
     /// Its size, where its layout is closed.
     size: Option<u64>,
     /// Whether it stands under the caller's variables alone: under a field
@@ -609,33 +613,33 @@ struct Target {
 /// The layout of a type: its size, its alignment, and what it asks of each
 /// byte, in order. The counts of the runs add up to the size.
 #[derive(Clone, Debug)]
-struct Layout {
+struct Layout<'r> {
     size: u64,
     align: u64,
-    runs: Vec<Asked>,
+    runs: Vec<Asked<'r>>,
     /// A field of it that is erased or tracked: no bytes are a value of
     /// the type. The field is laid out as nothing.
-    never: Option<Fails>,
+    never: Option<Fails<'r>>,
     /// Such a field in a constructor of a type with a tag in it: no bytes
     /// are a value of that constructor.
-    partial: Option<Fails>,
+    partial: Option<Fails<'r>>,
     holds: Holds,
     /// What the one `Ref` it holds points to, where `holds` is `Address`.
-    target: Option<Target>,
+    target: Option<Target<'r>>,
 }
 
 /// What is known of a byte.
 #[derive(Clone, Debug)]
-enum Kind {
+enum Kind<'r> {
     /// `.Uninit`.
     Uninit,
     /// A number, and which where it is closed.
     Number(Option<u8>),
     /// This piece of this address, and the type the address points to.
-    Piece(Value, Value, u64),
+    Piece(Value<'r>, Value<'r>, u64),
     /// This piece of the address that this value holds in the field at
     /// this offset, and what that address points to.
-    Held(Value, u64, u64, Target),
+    Held(Value<'r>, u64, u64, Target<'r>),
     /// Full, and no more is known.
     Full,
     /// Nothing is known.
@@ -645,31 +649,31 @@ enum Kind {
 /// A run of bytes that are all of one kind. A count that is no number is
 /// `None`.
 #[derive(Clone, Debug)]
-struct Given {
-    kind: Kind,
+struct Given<'r> {
+    kind: Kind<'r>,
     count: Option<u64>,
     /// The count where it is no number: a `Nat`.
-    long: Option<Value>,
+    long: Option<Value<'r>>,
     /// The part of the list it was read from.
-    from: Value,
+    from: Value<'r>,
 }
 
 /// A layout, or why there is none: `true` when no bytes are a value of the
 /// type, and `false` when it is not decided.
-type Laid = Result<Layout, (bool, Fails)>;
+type Laid<'r> = Result<Layout<'r>, (bool, Fails<'r>)>;
 
 /// One reading of bytes at a type: the walk over the type, and what the
 /// bytes are compared with.
-struct Judge<'a> {
-    cx: &'a mut Cx,
+struct Judge<'a, 'r> {
+    cx: &'a mut Cx<'r>,
     levels: &'a mut LevelGraph,
     /// Which variables are held in the program, by level.
     held: &'a [bool],
-    walk: Walk<'a>,
+    walk: Walk<'a, 'r>,
     /// The first part of the bytes that no rule reads.
-    unread: Option<Fails>,
+    unread: Option<Fails<'r>>,
     /// The bound each `Ref` read so far owes.
-    bounds: Vec<Bound>,
+    bounds: Vec<Bound<'r>>,
     /// Whether a byte of an integer is a number: the integer it makes has
     /// no other bytes (`lang.md` 3.5). `Valid` and `Kept` both ask it.
     exact: bool,
@@ -691,10 +695,10 @@ struct Judge<'a> {
 /// several constructors, its shape and its numbers are those of
 /// [`crate::layout::laid`]. The variables below `outer.depth()` are the
 /// caller's; the ones above are the fields the walk opened.
-struct Walk<'a> {
-    outer: Locals<'a>,
+struct Walk<'a, 'r> {
+    outer: Locals<'a, 'r>,
     /// The type of each field the walk opened.
-    inner: Vec<Option<Value>>,
+    inner: Vec<Option<Value<'r>>>,
     /// Their names.
     names: Vec<Name>,
     /// The fields the walk is inside of.
@@ -703,15 +707,15 @@ struct Walk<'a> {
     /// has no layout.
     formers: Vec<TypeConId>,
     /// What each type of several constructors met asks.
-    choices: Vec<Choice>,
+    choices: Vec<Choice<'r>>,
     /// Whether the bytes of a value are laid: an array in it is a list of
     /// contents (`lang.md` 2.10), so its bytes are one run nothing is known
     /// of.
     values: bool,
 }
 
-impl<'a> Walk<'a> {
-    fn new(outer: Locals<'a>) -> Walk<'a> {
+impl<'a, 'r> Walk<'a, 'r> {
+    fn new(outer: Locals<'a, 'r>) -> Walk<'a, 'r> {
         Walk {
             outer,
             inner: Vec::new(),
@@ -733,13 +737,13 @@ fn round_up(offset: u64, align: u64) -> Option<u64> {
     offset.checked_add(align.checked_sub(rest)?)
 }
 
-impl Walk<'_> {
+impl<'r> Walk<'_, 'r> {
     fn level(&self) -> Lvl {
         let opened = count(self.inner.len());
         Lvl(self.outer.depth().saturating_add(opened))
     }
 
-    fn type_of(&self, level: Lvl) -> Option<Value> {
+    fn type_of(&self, level: Lvl) -> Option<Value<'r>> {
         match level.0.checked_sub(self.outer.depth()) {
             None => self.outer.type_of(level),
             Some(at) => self.inner.get(at as usize).cloned().flatten(),
@@ -747,13 +751,13 @@ impl Walk<'_> {
     }
 
     /// The class of a type under the fields the walk opened.
-    fn class(&self, cx: &Cx, ty: &Value) -> Result<Class4, CoreError> {
+    fn class(&self, cx: &Cx<'r>, ty: &Value<'r>) -> Result<Class4, CoreError> {
         let lookup = |level: Lvl| self.type_of(level);
         let seen = Locals::Lookup(self.level(), &lookup);
         class_of(cx, seen, ty)
     }
 
-    fn fails(&self, why: Why) -> Fails {
+    fn fails(&self, why: Why<'r>) -> Fails<'r> {
         Fails {
             path: self.path.clone(),
             byte: None,
@@ -761,17 +765,17 @@ impl Walk<'_> {
         }
     }
 
-    fn no(&self, why: Why) -> Result<Laid, CoreError> {
+    fn no(&self, why: Why<'r>) -> Result<Laid<'r>, CoreError> {
         Ok(Err((true, self.fails(why))))
     }
 
     /// A part whose layout is not known.
-    fn open(&self, ty: Value) -> Result<Laid, CoreError> {
+    fn open(&self, ty: Value<'r>) -> Result<Laid<'r>, CoreError> {
         let why = Why::Layout(ty, self.names.clone());
         Ok(Err((false, self.fails(why))))
     }
 
-    fn one(&self, need: Need, count: u64, align: u64) -> Result<Laid, CoreError> {
+    fn one(&self, need: Need, count: u64, align: u64) -> Result<Laid<'r>, CoreError> {
         self.leaf(need, count, align, None)
     }
 
@@ -780,8 +784,8 @@ impl Walk<'_> {
         need: Need,
         count: u64,
         align: u64,
-        target: Option<Target>,
-    ) -> Result<Laid, CoreError> {
+        target: Option<Target<'r>>,
+    ) -> Result<Laid<'r>, CoreError> {
         Ok(Ok(Layout {
             size: count,
             align,
@@ -803,20 +807,20 @@ impl Walk<'_> {
 
     /// What a `Ref` points to: the type, and its size where its layout is
     /// known.
-    fn target(&self, cx: &Cx, ty: &Value) -> Result<Option<Target>, CoreError> {
+    fn target(&self, cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Target<'r>>, CoreError> {
         let lookup = |level: Lvl| self.type_of(level);
         let seen = Locals::Lookup(self.level(), &lookup);
         let size = crate::layout::size_align(cx, seen, ty)?
             .and_then(|(size, _)| u64::try_from(&size).ok());
         Ok(Some(Target {
-            ty: ty.clone(),
+            ty: *ty,
             size,
             outer: self.inner.is_empty(),
         }))
     }
 
     /// The layout of a type (`lang.md` section 5).
-    fn layout(&mut self, cx: &Cx, ty: Value, rec: u32) -> Result<Laid, CoreError> {
+    fn layout(&mut self, cx: &Cx<'r>, ty: Value<'r>, rec: u32) -> Result<Laid<'r>, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -851,15 +855,15 @@ impl Walk<'_> {
             Value::TupleTy(closure, _) => {
                 let binders = cx.store().telescope(closure.telescope);
                 let binders = binders.ok_or(CoreError::BadId)?.to_vec();
-                self.fields(cx, &binders, closure.env.clone(), next)
+                self.fields(cx, &binders, closure.env, next)
             }
-            Value::TypeCon(id, args) => self.former(cx, *id, args, forced.clone(), next),
-            Value::Array(parts) => self.array(cx, parts.0.clone(), &parts.1, forced.clone(), next),
+            Value::TypeCon(id, args) => self.former(cx, *id, args, forced, next),
+            Value::Array(parts) => self.array(cx, parts.0, &parts.1, forced, next),
             Value::Rigid(Head::Global(id), spine) => {
                 let args: &[Value] = match spine.as_slice() {
                     [] => &[],
                     [Elim::App(args)] => args,
-                    _ => return self.open(forced.clone()),
+                    _ => return self.open(forced),
                 };
                 match args {
                     [] if builtins.global(Known::PreludeByte) == Some(*id) => {
@@ -870,16 +874,16 @@ impl Walk<'_> {
                         self.leaf(Need::Address, 8, 8, target)
                     }
                     [of] if builtins.global(Known::BytesUnaligned) == Some(*id) => {
-                        Ok(self.layout(cx, of.clone(), next)?.map(|laid| Layout {
+                        Ok(self.layout(cx, *of, next)?.map(|laid| Layout {
                             align: 1,
                             holds: Holds::More,
                             ..laid
                         }))
                     }
                     [elem, length] if builtins.global(Known::PreludeArray) == Some(*id) => {
-                        self.array(cx, elem.clone(), length, forced.clone(), next)
+                        self.array(cx, *elem, length, forced, next)
                     }
-                    _ => self.open(forced.clone()),
+                    _ => self.open(forced),
                 }
             }
             _ => self.open(forced),
@@ -889,14 +893,14 @@ impl Walk<'_> {
     /// `Array(T, n)`: `n` times the layout of `T`, at its alignment.
     fn array(
         &mut self,
-        cx: &Cx,
-        elem: Value,
-        length: &Value,
-        whole: Value,
+        cx: &Cx<'r>,
+        elem: Value<'r>,
+        length: &Value<'r>,
+        whole: Value<'r>,
         rec: u32,
-    ) -> Result<Laid, CoreError> {
-        let length = match force_at(cx, length.clone(), rec)? {
-            Value::Nat(number) => u64::try_from(&number).ok(),
+    ) -> Result<Laid<'r>, CoreError> {
+        let length = match force_at(cx, *length, rec)? {
+            Value::Nat(number) => u64::try_from(number).ok(),
             Value::Ctor(id, args)
                 if cx.signature().builtins().ctor(Known::PreludeNatCtorZero) == Some(id)
                     && args.is_empty() =>
@@ -971,12 +975,12 @@ impl Walk<'_> {
     /// value.
     fn former(
         &mut self,
-        cx: &Cx,
+        cx: &Cx<'r>,
         id: TypeConId,
-        args: &[Value],
-        whole: Value,
+        args: &[Value<'r>],
+        whole: Value<'r>,
         rec: u32,
-    ) -> Result<Laid, CoreError> {
+    ) -> Result<Laid<'r>, CoreError> {
         // A record holds the address of its own type and never the type, so
         // a former met again inside itself is another instance, as the inner
         // `Option` of `Option(Option(u8))`, where that instance has a layout.
@@ -997,12 +1001,12 @@ impl Walk<'_> {
         if ctors.is_empty() {
             return self.open(whole);
         }
-        let env = Env::empty().extend(given.iter().cloned());
+        let env = Env::empty().extend(cx.region(), given.iter().cloned());
         self.formers.push(id);
         let mut records = Vec::with_capacity(ctors.len());
         for ctor in &ctors {
             let fields = crate::layout::ctor_fields(cx, *ctor)?;
-            match self.fields(cx, &fields, env.clone(), rec)? {
+            match self.fields(cx, &fields, env, rec)? {
                 Ok(laid) => records.push(laid),
                 Err(fails) => {
                     self.formers.pop();
@@ -1055,12 +1059,12 @@ impl Walk<'_> {
     /// niche shape, the record of the one held, or the niche alone.
     fn several(
         &mut self,
-        records: Vec<Layout>,
+        records: Vec<Layout<'r>>,
         shape: Shape,
         fields_at: u64,
         size: u64,
         align: u64,
-    ) -> Layout {
+    ) -> Layout<'r> {
         let partial = records
             .iter()
             .find_map(|laid| laid.never.clone().or_else(|| laid.partial.clone()));
@@ -1125,11 +1129,11 @@ impl Walk<'_> {
     /// as what no bytes make: a proof or a token is not made from them.
     fn fields(
         &mut self,
-        cx: &Cx,
+        cx: &Cx<'r>,
         binders: &[Binder],
-        env: Env,
+        env: Env<'r>,
         rec: u32,
-    ) -> Result<Laid, CoreError> {
+    ) -> Result<Laid<'r>, CoreError> {
         let before = self.inner.len();
         let laid = self.fields_in(cx, binders, env, rec);
         self.inner.truncate(before);
@@ -1139,11 +1143,11 @@ impl Walk<'_> {
 
     fn fields_in(
         &mut self,
-        cx: &Cx,
+        cx: &Cx<'r>,
         binders: &[Binder],
-        mut env: Env,
+        mut env: Env<'r>,
         rec: u32,
-    ) -> Result<Laid, CoreError> {
+    ) -> Result<Laid<'r>, CoreError> {
         let here = self.path.clone();
         let mut made = Layout {
             size: 0,
@@ -1183,16 +1187,14 @@ impl Walk<'_> {
                     made.never.get_or_insert(fails);
                     None
                 }
-                Class4::One | Class4::Many | Class4::Unknown => {
-                    Some(self.layout(cx, ty.clone(), rec)?)
-                }
+                Class4::One | Class4::Many | Class4::Unknown => Some(self.layout(cx, ty, rec)?),
             };
             self.path.pop();
             let field = match laid {
                 Some(Ok(field)) => field,
                 Some(Err(fails)) => return Ok(Err(fails)),
                 None => {
-                    env = env.push(Value::var(self.level()));
+                    env = env.push(cx.region(), Value::var(self.level()));
                     self.inner.push(Some(ty));
                     self.names.push(binder.name);
                     continue;
@@ -1224,7 +1226,7 @@ impl Walk<'_> {
             if made.runs.len() > MAX_RUNS {
                 return self.open(ty);
             }
-            env = env.push(Value::var(self.level()));
+            env = env.push(cx.region(), Value::var(self.level()));
             self.inner.push(Some(ty));
             self.names.push(binder.name);
         }
@@ -1235,7 +1237,7 @@ impl Walk<'_> {
     }
 }
 
-impl Judge<'_> {
+impl<'r> Judge<'_, 'r> {
     /// Whether the niche of the choice at `choice` is an address that is
     /// the whole of a type of `count` bytes: its bytes are then full
     /// whichever constructor it is, the pieces of the address or zeros.
@@ -1246,7 +1248,7 @@ impl Judge<'_> {
     }
 
     /// Whether two values under the caller's variables convert.
-    fn same(&mut self, one: &Value, other: &Value) -> Result<bool, CoreError> {
+    fn same(&mut self, one: &Value<'r>, other: &Value<'r>) -> Result<bool, CoreError> {
         let at = ConvAt {
             depth: Lvl(self.walk.outer.depth()),
             mode: ConvMode::Full,
@@ -1257,20 +1259,28 @@ impl Judge<'_> {
     }
 
     /// The type and the value of bytes that are `to_bytes(value)`.
-    fn value_bytes(&mut self, bytes: &Value) -> Result<Option<(Value, Value)>, CoreError> {
+    fn value_bytes(
+        &mut self,
+        bytes: &Value<'r>,
+    ) -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
         let Some(to_bytes) = self.cx.signature().builtins().global(Known::BytesToBytes) else {
             return Ok(None);
         };
         // Forcing stops at a call of `to_bytes`: it is read as it is written.
-        let forced = force_at(self.cx, bytes.clone(), 0)?;
+        let forced = force_at(self.cx, *bytes, 0)?;
         Ok(match forced.call() {
-            Some((id, [of, value])) if id == to_bytes => Some((of.clone(), value.clone())),
+            Some((id, [of, value])) if id == to_bytes => Some((*of, *value)),
             _ => None,
         })
     }
 
     /// Reads a list of contents of `Byte` as runs.
-    fn read(&mut self, bytes: Value, into: &mut Vec<Given>, rec: u32) -> Result<(), CoreError> {
+    fn read(
+        &mut self,
+        bytes: Value<'r>,
+        into: &mut Vec<Given<'r>>,
+        rec: u32,
+    ) -> Result<(), CoreError> {
         let builtins = *self.cx.signature().builtins();
         // The type of each entry: `Content(Byte)`.
         let entry = match (
@@ -1279,7 +1289,7 @@ impl Judge<'_> {
         ) {
             (Some(content), Some(byte)) => {
                 let byte = Value::Rigid(Head::Global(byte), Spine::new());
-                Some(Value::TypeCon(content, vec![byte].into()))
+                Some(Value::TypeCon(content, self.cx.region().run(vec![byte])))
             }
             _ => None,
         };
@@ -1288,7 +1298,7 @@ impl Judge<'_> {
 
     /// The `n` of a list that is a variable of type `Array(T, n)`: the
     /// content of an array, which has `n` cells.
-    fn cells_of(&mut self, list: &Value) -> Result<Option<Value>, CoreError> {
+    fn cells_of(&mut self, list: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
         let Value::Rigid(Head::Var(level), spine) = list else {
             return Ok(None);
         };
@@ -1300,10 +1310,10 @@ impl Judge<'_> {
         };
         let array = self.cx.signature().builtins().global(Known::PreludeArray);
         let length = match force_at(self.cx, ty, 0)? {
-            Value::Array(parts) => parts.1.clone(),
+            Value::Array(parts) => parts.1,
             Value::Rigid(Head::Global(id), spine) if array == Some(id) => match spine.as_slice() {
                 [Elim::App(args)] => match &args[..] {
-                    [_, length] => length.clone(),
+                    [_, length] => *length,
                     _ => return Ok(None),
                 },
                 _ => return Ok(None),
@@ -1316,9 +1326,9 @@ impl Judge<'_> {
     /// `length(list)` of a list of entries of type `entry`.
     fn length_of(
         &mut self,
-        entry: Option<&Value>,
-        list: &Value,
-    ) -> Result<Option<Value>, CoreError> {
+        entry: Option<&Value<'r>>,
+        list: &Value<'r>,
+    ) -> Result<Option<Value<'r>>, CoreError> {
         let (Some(length), Some(entry)) = (
             self.cx.signature().builtins().global(Known::PreludeLength),
             entry,
@@ -1330,8 +1340,8 @@ impl Judge<'_> {
             .store_mut()
             .add(Term::Global(length), Origin::CHECKER);
         let length = eval_at(self.cx, &Env::empty(), length, 0)?;
-        let args = vec![entry.clone(), list.clone()];
-        Ok(Some(apply(self.cx, length, args.into())?))
+        let args = vec![*entry, *list];
+        Ok(Some(apply(self.cx, length, self.cx.region().run(args))?))
     }
 
     /// Reads a list as runs: of contents of `Byte`, or of `Byte` where it
@@ -1339,10 +1349,10 @@ impl Judge<'_> {
     /// type of its entries.
     fn list(
         &mut self,
-        list: Value,
-        entry: Option<Value>,
+        list: Value<'r>,
+        entry: Option<Value<'r>>,
         contents: bool,
-        into: &mut Vec<Given>,
+        into: &mut Vec<Given<'r>>,
         rec: u32,
     ) -> Result<(), CoreError> {
         let builtins = *self.cx.signature().builtins();
@@ -1367,38 +1377,38 @@ impl Judge<'_> {
             steps = steps.saturating_add(1);
             // A function of the prelude over a list is read as it is
             // written: unfolded, it is a `match` on what it was given.
-            let folded = force_at_with(self.cx, list.clone(), 0, Unfolding::No)?;
+            let folded = force_at_with(self.cx, list, 0, Unfolding::No)?;
             if let Some((id, args)) = folded.call() {
                 match args {
                     [of, values]
                         if contents && builtins.global(Known::PreludeContents) == Some(id) =>
                     {
-                        let of = Some(of.clone());
-                        return self.list(values.clone(), of, false, into, steps);
+                        let of = Some(*of);
+                        return self.list(*values, of, false, into, steps);
                     }
                     [_, left, right] if builtins.global(Known::PreludeAppend) == Some(id) => {
-                        self.list(left.clone(), entry.clone(), contents, into, steps)?;
-                        list = right.clone();
+                        self.list(*left, entry, contents, into, steps)?;
+                        list = *right;
                         written = None;
                         continue;
                     }
                     [_, times, item] if builtins.global(Known::PreludeReplicate) == Some(id) => {
-                        let count = match force_at(self.cx, times.clone(), 0)? {
-                            Value::Nat(number) => u64::try_from(&number).ok(),
+                        let count = match force_at(self.cx, *times, 0)? {
+                            Value::Nat(number) => u64::try_from(number).ok(),
                             _ => None,
                         };
                         let kind = self.entry(item, contents)?;
                         into.push(Given {
                             kind,
-                            long: count.is_none().then(|| times.clone()),
+                            long: count.is_none().then_some(*times),
                             count,
-                            from: folded.clone(),
+                            from: folded,
                         });
                         return Ok(());
                     }
                     [of, value] if contents && builtins.global(Known::BytesToBytes) == Some(id) => {
-                        let (of, value) = (of.clone(), value.clone());
-                        return self.bytes_of_value(of, value, folded.clone(), into, steps);
+                        let (of, value) = (*of, *value);
+                        return self.bytes_of_value(of, value, folded, into, steps);
                     }
                     // Each byte of `numbers(values)` is a number.
                     [_] if !contents
@@ -1415,7 +1425,7 @@ impl Judge<'_> {
                 written.get_or_insert(folded);
                 continue;
             }
-            match force_at(self.cx, folded.clone(), 0)? {
+            match force_at(self.cx, folded, 0)? {
                 Value::Ctor(id, args)
                     if builtins.ctor(Known::PreludeListCtorNil) == Some(id) && args.len() <= 1 =>
                 {
@@ -1430,9 +1440,9 @@ impl Judge<'_> {
                         kind,
                         count: Some(1),
                         long: None,
-                        from: head.clone(),
+                        from: *head,
                     });
-                    list = tail.clone();
+                    list = *tail;
                     written = None;
                 }
                 _ => {
@@ -1451,7 +1461,7 @@ impl Judge<'_> {
                         false => None,
                     };
                     let count = match &cells {
-                        Some(Value::Nat(number)) => u64::try_from(number).ok(),
+                        Some(Value::Nat(number)) => u64::try_from(*number).ok(),
                         _ => None,
                     };
                     let long = match (count, cells) {
@@ -1472,12 +1482,12 @@ impl Judge<'_> {
     }
 
     /// What one entry of a list is: a content of `Byte`, or a `Byte`.
-    fn entry(&mut self, entry: &Value, content: bool) -> Result<Kind, CoreError> {
+    fn entry(&mut self, entry: &Value<'r>, content: bool) -> Result<Kind<'r>, CoreError> {
         if !content {
             return self.byte(entry);
         }
         let builtins = *self.cx.signature().builtins();
-        match force_at(self.cx, entry.clone(), 0)? {
+        match force_at(self.cx, *entry, 0)? {
             Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentCtorUninit) == Some(id) => {
                 Ok(Kind::Uninit)
             }
@@ -1493,19 +1503,19 @@ impl Judge<'_> {
 
     /// What a `Byte` is: a number, a piece of an address, or one of the two
     /// that is not told apart.
-    fn byte(&mut self, byte: &Value) -> Result<Kind, CoreError> {
+    fn byte(&mut self, byte: &Value<'r>) -> Result<Kind<'r>, CoreError> {
         let builtins = *self.cx.signature().builtins();
-        let forced = force_at(self.cx, byte.clone(), 0)?;
+        let forced = force_at(self.cx, *byte, 0)?;
         Ok(match forced.call() {
             Some((id, [number])) if builtins.global(Known::BytesNumber) == Some(id) => {
-                Kind::Number(match force_at(self.cx, number.clone(), 0)? {
+                Kind::Number(match force_at(self.cx, *number, 0)? {
                     Value::Integer(_, bits) => u8::try_from(bits).ok(),
                     _ => None,
                 })
             }
             Some((id, [points, of, piece])) if builtins.global(Known::BytesPiece) == Some(id) => {
-                let piece = match force_at(self.cx, piece.clone(), 0)? {
-                    Value::Nat(number) => u64::try_from(&number).ok(),
+                let piece = match force_at(self.cx, *piece, 0)? {
+                    Value::Nat(number) => u64::try_from(number).ok(),
                     Value::Ctor(id, args)
                         if builtins.ctor(Known::PreludeNatCtorZero) == Some(id)
                             && args.is_empty() =>
@@ -1515,7 +1525,7 @@ impl Judge<'_> {
                     _ => None,
                 };
                 match piece {
-                    Some(piece) => Kind::Piece(of.clone(), points.clone(), piece),
+                    Some(piece) => Kind::Piece(*of, *points, piece),
                     None => Kind::Full,
                 }
             }
@@ -1531,10 +1541,10 @@ impl Judge<'_> {
     /// every other byte is `.Uninit`.
     fn bytes_of_value(
         &mut self,
-        of: Value,
-        value: Value,
-        from: Value,
-        into: &mut Vec<Given>,
+        of: Value<'r>,
+        value: Value<'r>,
+        from: Value<'r>,
+        into: &mut Vec<Given<'r>>,
         rec: u32,
     ) -> Result<(), CoreError> {
         let kept = (
@@ -1567,10 +1577,10 @@ impl Judge<'_> {
     /// by no rule.
     fn value_runs(
         &mut self,
-        of: &Value,
-        value: &Value,
-        from: &Value,
-        into: &mut Vec<Given>,
+        of: &Value<'r>,
+        value: &Value<'r>,
+        from: &Value<'r>,
+        into: &mut Vec<Given<'r>>,
         rec: u32,
     ) -> Result<bool, CoreError> {
         if rec >= MAX_DEPTH {
@@ -1596,32 +1606,32 @@ impl Judge<'_> {
 
     fn value_runs_laid(
         &mut self,
-        of: &Value,
-        value: &Value,
+        of: &Value<'r>,
+        value: &Value<'r>,
         in_hand: bool,
-        from: &Value,
-        into: &mut Vec<Given>,
+        from: &Value<'r>,
+        into: &mut Vec<Given<'r>>,
         rec: u32,
     ) -> Result<bool, CoreError> {
         let next = rec.saturating_add(1);
-        let Ok(laid) = self.walk.layout(self.cx, of.clone(), rec)? else {
+        let Ok(laid) = self.walk.layout(self.cx, *of, rec)? else {
             return Ok(false);
         };
-        let run = |kind: Kind, count: u64| Given {
+        let run = |kind: Kind<'r>, count: u64| Given {
             kind,
             count: Some(count),
             long: None,
-            from: from.clone(),
+            from: *from,
         };
-        let forced = force_at(self.cx, of.clone(), rec)?;
-        let made = force_at(self.cx, value.clone(), rec)?;
+        let forced = force_at(self.cx, *of, rec)?;
+        let made = force_at(self.cx, *value, rec)?;
         // An array is the list of the contents of its cells.
         let array = self.cx.signature().builtins().global(Known::PreludeArray);
         let cells = match &forced {
-            Value::Array(parts) => Some((parts.0.clone(), parts.1.clone())),
+            Value::Array(parts) => Some((parts.0, parts.1)),
             Value::Rigid(Head::Global(id), spine) if array == Some(*id) => match spine.as_slice() {
                 [Elim::App(args)] => match &args[..] {
-                    [elem, length] => Some((elem.clone(), length.clone())),
+                    [elem, length] => Some((*elem, *length)),
                     _ => None,
                 },
                 _ => None,
@@ -1631,7 +1641,7 @@ impl Judge<'_> {
         if let Some((elem, _)) = cells
             && !in_hand
         {
-            let Ok(each) = self.walk.layout(self.cx, elem.clone(), rec)? else {
+            let Ok(each) = self.walk.layout(self.cx, elem, rec)? else {
                 return Ok(false);
             };
             let mut left = match each.size {
@@ -1639,7 +1649,7 @@ impl Judge<'_> {
                 size => laid.size.checked_div(size).unwrap_or(0),
             };
             let cell = (&elem, &each);
-            return self.cells_runs(cell, value.clone(), (&mut left, true), from, into, next);
+            return self.cells_runs(cell, *value, (&mut left, true), from, into, next);
         }
         match (&forced, &made) {
             // A value that is written out is read field by field.
@@ -1647,7 +1657,7 @@ impl Judge<'_> {
                 let binders = self.cx.store().telescope(closure.telescope);
                 let binders = binders.ok_or(CoreError::BadId)?.to_vec();
                 if binders.len() == values.len() {
-                    let env = closure.env.clone();
+                    let env = closure.env;
                     return self.field_runs(&binders, env, values, laid.size, from, into, next);
                 }
             }
@@ -1662,7 +1672,7 @@ impl Judge<'_> {
                     && let Some(values) = values.get(params..)
                     && values.len() == fields.len()
                 {
-                    let env = Env::empty().extend(given.iter().cloned());
+                    let env = Env::empty().extend(self.cx.region(), given.iter().cloned());
                     let choice = match laid.runs.as_slice() {
                         [only] => match only.need {
                             Need::Tag(choice) | Need::Niche(choice) => {
@@ -1735,8 +1745,8 @@ impl Judge<'_> {
                     };
                     for piece in 0..asked.count {
                         let kind = match whole {
-                            true => Kind::Piece(value.clone(), target.ty.clone(), piece),
-                            false => Kind::Held(value.clone(), offset, piece, target.clone()),
+                            true => Kind::Piece(*value, target.ty, piece),
+                            false => Kind::Held(*value, offset, piece, target.clone()),
                         };
                         into.push(run(kind, 1));
                     }
@@ -1758,7 +1768,7 @@ impl Judge<'_> {
                     self.unread.get_or_insert(Fails {
                         path: asked.path.clone(),
                         byte: None,
-                        why: Why::NotConstructor(value.clone()),
+                        why: Why::NotConstructor(*value),
                     });
                     return Ok(false);
                 }
@@ -1777,11 +1787,11 @@ impl Judge<'_> {
     /// part of them is read by no rule.
     fn cells_runs(
         &mut self,
-        cell: (&Value, &Layout),
-        list: Value,
+        cell: (&Value<'r>, &Layout<'r>),
+        list: Value<'r>,
         (left, last): (&mut u64, bool),
-        from: &Value,
-        into: &mut Vec<Given>,
+        from: &Value<'r>,
+        into: &mut Vec<Given<'r>>,
         rec: u32,
     ) -> Result<bool, CoreError> {
         if rec >= MAX_DEPTH {
@@ -1790,11 +1800,11 @@ impl Judge<'_> {
         let next = rec.saturating_add(1);
         let builtins = *self.cx.signature().builtins();
         let (_, each) = cell;
-        let run = |kind: Kind, count: u64| Given {
+        let run = |kind: Kind<'r>, count: u64| Given {
             kind,
             count: Some(count),
             long: None,
-            from: from.clone(),
+            from: *from,
         };
         let mut list = list;
         let mut steps = 0usize;
@@ -1803,7 +1813,7 @@ impl Judge<'_> {
             if steps > MAX_RUNS || into.len() > MAX_RUNS {
                 break;
             }
-            let folded = force_at_with(self.cx, list.clone(), 0, Unfolding::No)?;
+            let folded = force_at_with(self.cx, list, 0, Unfolding::No)?;
             if let Some((id, args)) = folded.call() {
                 match args {
                     // Every cell is full, of a value that is not named.
@@ -1830,15 +1840,15 @@ impl Judge<'_> {
                         break;
                     }
                     [_, first, second] if builtins.global(Known::PreludeAppend) == Some(id) => {
-                        if !self.cells_runs(cell, first.clone(), (left, false), from, into, next)? {
+                        if !self.cells_runs(cell, *first, (left, false), from, into, next)? {
                             return Ok(false);
                         }
-                        list = second.clone();
+                        list = *second;
                         continue;
                     }
                     [_, times, item] if builtins.global(Known::PreludeReplicate) == Some(id) => {
-                        let count = match force_at(self.cx, times.clone(), 0)? {
-                            Value::Nat(number) => u64::try_from(&number).ok(),
+                        let count = match force_at(self.cx, *times, 0)? {
+                            Value::Nat(number) => u64::try_from(number).ok(),
                             _ => None,
                         };
                         let Some(count) = count else {
@@ -1846,7 +1856,7 @@ impl Judge<'_> {
                         };
                         let count = count.min(*left);
                         let uninit = matches!(
-                            force_at(self.cx, item.clone(), 0)?,
+                            force_at(self.cx, *item, 0)?,
                             Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentCtorUninit) == Some(id)
                         );
                         if uninit {
@@ -1888,7 +1898,7 @@ impl Judge<'_> {
                         return Ok(false);
                     }
                     *left = left.saturating_sub(1);
-                    list = tail.clone();
+                    list = *tail;
                 }
                 // Cells that are not written: nothing says they are full.
                 _ => break,
@@ -1904,15 +1914,15 @@ impl Judge<'_> {
     /// The bytes of one cell of an array, a content of the type `cell.0`.
     fn cell_runs(
         &mut self,
-        cell: (&Value, &Layout),
-        content: &Value,
-        from: &Value,
-        into: &mut Vec<Given>,
+        cell: (&Value<'r>, &Layout<'r>),
+        content: &Value<'r>,
+        from: &Value<'r>,
+        into: &mut Vec<Given<'r>>,
         rec: u32,
     ) -> Result<bool, CoreError> {
         let builtins = *self.cx.signature().builtins();
         let (elem, each) = cell;
-        let kind = match force_at(self.cx, content.clone(), 0)? {
+        let kind = match force_at(self.cx, *content, 0)? {
             Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentCtorUninit) == Some(id) => {
                 Kind::Uninit
             }
@@ -1929,7 +1939,7 @@ impl Judge<'_> {
                 kind,
                 count: Some(each.size),
                 long: None,
-                from: from.clone(),
+                from: *from,
             });
         }
         Ok(true)
@@ -1942,23 +1952,23 @@ impl Judge<'_> {
     fn field_runs(
         &mut self,
         binders: &[Binder],
-        mut env: Env,
-        values: &[Value],
+        mut env: Env<'r>,
+        values: &[Value<'r>],
         total: u64,
-        from: &Value,
-        into: &mut Vec<Given>,
+        from: &Value<'r>,
+        into: &mut Vec<Given<'r>>,
         rec: u32,
     ) -> Result<bool, CoreError> {
         let run = |count: u64| Given {
             kind: Kind::Uninit,
             count: Some(count),
             long: None,
-            from: from.clone(),
+            from: *from,
         };
         let mut size = 0u64;
         for (binder, value) in binders.iter().zip(values) {
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
-            env = env.push(value.clone());
+            env = env.push(self.cx.region(), *value);
             let class = match binder.written {
                 Written::Ghost => Class4::Zero,
                 Written::Tracked => Class4::Tracked,
@@ -1967,7 +1977,7 @@ impl Judge<'_> {
             if matches!(class, Class4::Zero | Class4::Tracked) {
                 continue;
             }
-            let Ok(laid) = self.walk.layout(self.cx, ty.clone(), rec)? else {
+            let Ok(laid) = self.walk.layout(self.cx, ty, rec)? else {
                 return Ok(false);
             };
             let Some(start) = round_up(size, laid.align) else {
@@ -1988,7 +1998,7 @@ impl Judge<'_> {
     }
 
     /// Reads the bytes at the layout.
-    fn fit(&mut self, layout: &Layout, given: &[Given]) -> Result<Valid, CoreError> {
+    fn fit(&mut self, layout: &Layout<'r>, given: &[Given<'r>]) -> Result<Valid<'r>, CoreError> {
         // The bytes before the first part whose length is no number have a
         // place, and the ones from it on have none.
         let placed = given.iter().position(|run| run.count.is_none());
@@ -2003,8 +2013,8 @@ impl Judge<'_> {
         let mut todo: Vec<Asked> = layout.runs.iter().rev().cloned().collect();
         let exact = (self.exact, self.padding);
         while let Some(asked) = todo.pop() {
-            let after = |todo: &[Asked]| todo.iter().rev().cloned().collect::<Vec<_>>();
-            let short = |byte: u64, todo: &[Asked]| match rest.is_empty() {
+            let after = |todo: &[Asked<'r>]| todo.iter().rev().cloned().collect::<Vec<_>>();
+            let short = |byte: u64, todo: &[Asked<'r>]| match rest.is_empty() {
                 true => Valid::No(Fails {
                     path: asked.path.clone(),
                     byte: Some(byte),
@@ -2144,7 +2154,7 @@ impl Judge<'_> {
             let mut source: Option<Source> = None;
             while left > 0 {
                 let byte = bytes.offset;
-                let stops = |why: Why| Fails {
+                let stops = |why: Why<'r>| Fails {
                     path: asked.path.clone(),
                     byte: Some(byte),
                     why,
@@ -2192,7 +2202,7 @@ impl Judge<'_> {
                         return Ok(Valid::No(stops(Why::Uninit(leaf))));
                     }
                     (Need::Full(leaf), Kind::Unknown) => {
-                        let why = Why::NotFull(leaf, run.from.clone());
+                        let why = Why::NotFull(leaf, run.from);
                         return Ok(Valid::Open(stops(why)));
                     }
                     (Need::Address, kind) => {
@@ -2208,14 +2218,14 @@ impl Judge<'_> {
                                         (of, Some(*field), *number)
                                     }
                                     Kind::Piece(of, points, number) => {
-                                        source.get_or_insert(Source::Named(points.clone()));
+                                        source.get_or_insert(Source::Named(*points));
                                         (of, None, *number)
                                     }
                                     _ => return Err(CoreError::Malformed),
                                 };
-                                let of = of.clone();
-                                let first = address.get_or_insert_with(|| (of.clone(), field));
-                                let first = first.clone();
+                                let of = *of;
+                                let first = address.get_or_insert((of, field));
+                                let first = *first;
                                 let same = number == piece
                                     && first.1 == field
                                     && self.same(&first.0, &of)?;
@@ -2272,11 +2282,11 @@ impl Judge<'_> {
     /// who asked, and where no term names the address it is not decided.
     fn bound(
         &mut self,
-        asked: &Asked,
-        of: Value,
-        source: Option<Source>,
+        asked: &Asked<'r>,
+        of: Value<'r>,
+        source: Option<Source<'r>>,
         byte: u64,
-    ) -> Result<Option<Fails>, CoreError> {
+    ) -> Result<Option<Fails<'r>>, CoreError> {
         let (Some(target), Some(source)) = (&asked.target, source) else {
             return Err(CoreError::Malformed);
         };
@@ -2300,10 +2310,10 @@ impl Judge<'_> {
             target.size,
             self.cx.signature().builtins().global(Known::MemorySize),
         ) {
-            (Some(size), _) => Some(Value::Nat(size.into())),
+            (Some(size), _) => Some(Value::Nat(self.cx.region().nat(size.into()))),
             (None, Some(size)) if target.outer => {
                 let size = global_value(self.cx, size)?;
-                Some(apply(self.cx, size, vec![target.ty.clone()].into())?)
+                Some(apply(self.cx, size, self.cx.region().run(vec![target.ty]))?)
             }
             _ => None,
         };
@@ -2312,7 +2322,7 @@ impl Judge<'_> {
                 self.bounds.push(Bound {
                     of,
                     from,
-                    to: target.ty.clone(),
+                    to: target.ty,
                     size,
                     path: asked.path.clone(),
                     byte,
@@ -2322,7 +2332,7 @@ impl Judge<'_> {
             _ => Ok(Some(Fails {
                 path: asked.path.clone(),
                 byte: Some(byte),
-                why: Why::NoBound(target.ty.clone(), from),
+                why: Why::NoBound(target.ty, from),
             })),
         }
     }
@@ -2338,13 +2348,13 @@ impl Judge<'_> {
     /// either, so the type has none past the bytes with a place.
     fn fit_rest(
         (exact, padded): (bool, bool),
-        first: Option<&Asked>,
-        after: &[Asked],
-        rest: &[Given],
+        first: Option<&Asked<'r>>,
+        after: &[Asked<'r>],
+        rest: &[Given<'r>],
         offset: u64,
-    ) -> Valid {
+    ) -> Valid<'r> {
         let asked = || first.into_iter().chain(after);
-        let no_place = || rest.first().map(|run| Why::NoPlace(run.from.clone()));
+        let no_place = || rest.first().map(|run| Why::NoPlace(run.from));
         // An address, a tag and the word of a type of one word are read at
         // a place.
         let placed = |need: Need| !matches!(need, Need::Full(_) | Need::Free | Need::Open);
@@ -2359,7 +2369,7 @@ impl Judge<'_> {
             return Valid::Open(Fails {
                 path: address.path.clone(),
                 byte: None,
-                why: Why::NoPlaceOf(run.from.clone(), what),
+                why: Why::NoPlaceOf(run.from, what),
             });
         }
         let free = asked().any(|asked| asked.need == Need::Free);
@@ -2374,13 +2384,13 @@ impl Judge<'_> {
             return Valid::Open(Fails {
                 path: padding.path.clone(),
                 byte: None,
-                why: Why::NoPlace(run.from.clone()),
+                why: Why::NoPlace(run.from),
             });
         }
         let integer = exact && asked().any(|asked| asked.need == Need::Full(Leaf::Integer));
         let mut offset = Some(offset);
         for run in rest {
-            let fails = |why: Why| Fails {
+            let fails = |why: Why<'r>| Fails {
                 path: leaf
                     .as_ref()
                     .map(|(_, path)| path.clone())
@@ -2397,7 +2407,7 @@ impl Judge<'_> {
                 }
                 (Kind::Number(_) | Kind::Piece(..) | Kind::Held(..) | Kind::Full, _) => None,
                 (Kind::Unknown, Some((leaf, _))) => {
-                    return Valid::Open(fails(Why::NotFull(*leaf, run.from.clone())));
+                    return Valid::Open(fails(Why::NotFull(*leaf, run.from)));
                 }
                 // With padding in the type, an empty byte may stand there.
                 (Kind::Uninit, Some((leaf, _))) if !free => {
@@ -2418,16 +2428,16 @@ impl Judge<'_> {
 }
 
 /// Where the pieces of an address come from.
-enum Source {
+enum Source<'r> {
     /// A term names the address: what it points to.
-    Named(Value),
+    Named(Value<'r>),
     /// A value holds it in a field, and no term names it.
-    Held(Target),
+    Held(Target<'r>),
 }
 
 /// Where a reading stands in the bytes.
-struct Cursor<'a> {
-    runs: &'a [Given],
+struct Cursor<'a, 'r> {
+    runs: &'a [Given<'r>],
     /// The run it is in.
     at: usize,
     /// How many bytes of that run are read.
@@ -2436,9 +2446,9 @@ struct Cursor<'a> {
     offset: u64,
 }
 
-impl Cursor<'_> {
+impl<'r> Cursor<'_, 'r> {
     /// The run of the next byte, and how many of its bytes are left.
-    fn peek(&mut self) -> Option<(&Given, u64)> {
+    fn peek(&mut self) -> Option<(&Given<'r>, u64)> {
         loop {
             let run = self.runs.get(self.at)?;
             let left = run.count.unwrap_or(0).saturating_sub(self.used);

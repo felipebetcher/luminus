@@ -15,18 +15,18 @@ use crate::error::{Elab, ElabError};
 /// True when a call of a function the checker runs is computed where it
 /// stands. Under a `const`, and in the body of a function the checker runs,
 /// it is part of what is run already, and nothing is materialized there.
-pub fn stands_alone(ctx: &Ctx) -> bool {
+pub fn stands_alone<'r>(ctx: &Ctx<'_, 'r>) -> bool {
     ctx.inside_const() == 0 && !ctx.checker_body()
 }
 
 /// The call `expr`, which `make` elaborates, as the constant it stands for.
 /// `name` is the callee as it is written.
-pub fn stand(
-    ctx: &mut Ctx,
+pub fn stand<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     name: &str,
-    make: &mut dyn FnMut(&mut Ctx) -> Elab<(TermId, Value)>,
-) -> Elab<(TermId, Value)> {
+    make: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, (TermId, Value<'r>)>,
+) -> Elab<'r, (TermId, Value<'r>)> {
     // The call stands on a path the checker decides: the body of a loop
     // that runs is none (`lang.md` 2.15).
     if crate::block::innermost_loop(ctx).is_some() {
@@ -72,7 +72,7 @@ pub fn stand(
         term,
         stands_for: value,
         node,
-        ty: ty.clone(),
+        ty,
         kind: crate::ctx::ConstKind::Call,
     });
     Ok((node, ty))
@@ -80,7 +80,12 @@ pub fn stand(
 
 /// LUS2033: a binder in the program of a function the checker runs that is
 /// not written `const`.
-pub fn runtime_binder(ctx: &Ctx, function: &str, binder: &str, ty: ExprId) -> ElabError {
+pub fn runtime_binder<'r>(
+    ctx: &Ctx<'_, 'r>,
+    function: &str,
+    binder: &str,
+    ty: ExprId,
+) -> ElabError<'r> {
     let loc = ctx.expr_loc(ty);
     let written = crate::constant::source_text(ctx, loc);
     ElabError::of(

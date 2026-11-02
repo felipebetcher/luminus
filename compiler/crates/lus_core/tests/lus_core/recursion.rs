@@ -79,14 +79,16 @@ fn define(p: &mut Prelude, name: &str, binders: &[Binder], body: TermId) -> Glob
 
 /// The errors of a definition.
 fn check(p: &mut Prelude, global: GlobalId) -> Vec<CheckError> {
-    let mut cx = p.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = p.b.take_cx(&region);
     let mut levels = LevelGraph::new();
     ok(check_globals(&mut cx, &mut levels, &[global]))
 }
 
 /// The errors of a term that no global holds.
 fn check_in(p: &mut Prelude, term: TermId) -> Vec<CheckError> {
-    let mut cx = p.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = p.b.take_cx(&region);
     let mut levels = LevelGraph::new();
     ok(check_term(&mut cx, &mut levels, term))
 }
@@ -398,7 +400,8 @@ fn parity(structural: bool) -> (Prelude, GlobalId, GlobalId) {
 #[test]
 fn a_cycle_of_two_globals_recurses_on_a_piece() {
     let (mut p, even, odd) = parity(true);
-    let mut cx = p.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = p.b.take_cx(&region);
     assert_eq!(
         ok(check_globals(&mut cx, &mut LevelGraph::new(), &[even, odd])),
         Vec::new()
@@ -408,7 +411,8 @@ fn a_cycle_of_two_globals_recurses_on_a_piece() {
 #[test]
 fn a_cycle_that_passes_the_parameter_on_is_refused() {
     let (mut p, even, odd) = parity(false);
-    let mut cx = p.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = p.b.take_cx(&region);
     let error = only(ok(check_globals(
         &mut cx,
         &mut LevelGraph::new(),
@@ -716,7 +720,8 @@ fn a_jump_to_the_outer_loop_owes_the_outer_decrease() {
     let (mut p, term, _) = nested_loops(false, false);
     let ty = p.nat_ty;
     let global = p.b.define("walk", ty, term);
-    let mut cx = p.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = p.b.take_cx(&region);
     let found = ok(unproved(&mut cx, &mut LevelGraph::new(), &[global]));
     assert_eq!(found.len(), 1, "{found:?}");
 }
@@ -764,7 +769,8 @@ fn a_loop_in_a_default_owes_its_end() {
     let x = p.b.var(1);
     let value = p.b.lam(&binders, x);
     let f = p.b.define("f", ty, value);
-    let mut cx = p.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = p.b.take_cx(&region);
     let mut levels = LevelGraph::new();
     let error = only(ok(check_globals(&mut cx, &mut levels, &[f])));
     assert_eq!(error.code, CheckCode::NotStructural);
@@ -780,7 +786,8 @@ fn a_loop_in_a_declared_type_owes_its_end() {
     let mut p = Prelude::new(false);
     let (ty, _) = with_a_default(&mut p);
     let g = p.b.declare("g", ty);
-    let mut cx = p.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = p.b.take_cx(&region);
     let mut levels = LevelGraph::new();
     let error = only(ok(check_globals(&mut cx, &mut levels, &[g])));
     assert_eq!(error.code, CheckCode::NotStructural);
@@ -798,7 +805,8 @@ fn a_loop_in_the_type_and_the_body_of_one_function_is_checked_once() {
     let x = p.b.var(1);
     let value = p.b.lam(&binders, x);
     let f = p.b.define("f", ty, value);
-    let mut cx = p.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = p.b.take_cx(&region);
     let errors = ok(check_globals(&mut cx, &mut LevelGraph::new(), &[f]));
     assert_eq!(codes(&errors), vec![5001]);
 }
@@ -812,7 +820,8 @@ fn a_fix_read_alone_is_refused_when_its_calls_pass_no_piece() {
     let Some(Term::App(fix, _)) = p.b.store.term(term) else {
         panic!("a loop is its `Fix` applied to its first values");
     };
-    let mut cx = p.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = p.b.take_cx(&region);
     let mut levels = LevelGraph::new();
     assert!(ok(fix_unproved(&mut cx, &mut levels, fix)));
     // A term that is no `Fix` is never refused.
@@ -829,7 +838,8 @@ fn a_fix_read_alone_is_refused_when_its_calls_pass_no_piece() {
     let Some(Term::App(fix, _)) = p.b.store.term(term) else {
         panic!("a loop is its `Fix` applied to its first values");
     };
-    let mut cx = p.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = p.b.take_cx(&region);
     assert!(!ok(fix_unproved(&mut cx, &mut levels, fix)));
 }
 
@@ -856,13 +866,15 @@ fn a_function_that_is_not_structural_is_unproved() {
     // What the elaborator reads to make a fuel: the function, and nothing
     // for one that is structural.
     let (mut p, global) = two_deep(false);
-    let mut cx = p.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = p.b.take_cx(&region);
     let mut levels = LevelGraph::new();
     let found = ok(unproved(&mut cx, &mut levels, &[global]));
     // The value of the global is its `Fix`, which is what is not structural.
     assert!(matches!(found.as_slice(), [Unproved::Fix(_)]), "{found:?}");
     let (mut p, global) = two_deep(true);
-    let mut cx = p.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = p.b.take_cx(&region);
     let found = ok(unproved(&mut cx, &mut levels, &[global]));
     assert_eq!(found, Vec::new());
 }
@@ -878,7 +890,8 @@ fn an_unbounded_loop_is_never_unproved_and_a_loop_that_says_nothing_is() {
         let term = a_loop(&mut p, call, unfold);
         let ty = p.nat_ty;
         let global = p.b.define("walk", ty, term);
-        let mut cx = p.b.take_cx();
+        let region = lus_core::region::Region::new();
+        let mut cx = p.b.take_cx(&region);
         let mut levels = LevelGraph::new();
         let found = ok(unproved(&mut cx, &mut levels, &[global]));
         assert_eq!(found.len(), expected, "{found:?}");
@@ -968,7 +981,8 @@ fn a_term_that_is_nested_too_deep_is_an_error_and_not_a_crash() {
     for _ in 0..12_000 {
         term = p.b.proj(term, 0, "first");
     }
-    let mut cx = p.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = p.b.take_cx(&region);
     assert_eq!(
         check_term(&mut cx, &mut LevelGraph::new(), term),
         Err(CoreError::TooDeep)
@@ -978,7 +992,8 @@ fn a_term_that_is_nested_too_deep_is_an_error_and_not_a_crash() {
 #[test]
 fn a_global_the_signature_does_not_hold_is_an_error_and_not_a_crash() {
     let mut p = Prelude::new(false);
-    let mut cx = p.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = p.b.take_cx(&region);
     assert_eq!(
         check_globals(&mut cx, &mut LevelGraph::new(), &[GlobalId::new(99)]),
         Err(CoreError::BadId)

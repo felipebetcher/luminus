@@ -60,8 +60,8 @@ use super::{Instance, InstanceArg, LowerError, TypeKey};
 /// of its full cells (`lang.md` 2.10), which is how the core reads an array,
 /// and the lowering writes it back as the literal it is. A function names
 /// nothing, and stays as it is.
-fn key_value(cx: &Cx, arg: &Value) -> Result<Value, CoreError> {
-    let mut at = arg.clone();
+fn key_value<'r>(cx: &Cx<'r>, arg: &Value<'r>) -> Result<Value<'r>, CoreError> {
+    let mut at = *arg;
     for _ in 0..MAX_DEPTH {
         let Value::Unfold(UnfoldHead::Global(id), spine, work) = &at else {
             return Ok(at);
@@ -105,19 +105,19 @@ struct Entry {
 
 /// The table of instances, the worklist, the stack of instances being
 /// lowered, and the table of keys their arguments are made of.
-pub struct Instances {
+pub struct Instances<'r> {
     table: BTreeMap<Instance, u32>,
     entries: Vec<Entry>,
     cursor: usize,
     stack: Vec<u32>,
-    keys: TypeKeys,
+    keys: TypeKeys<'r>,
     groups: Vec<u32>,
 }
 
-impl Instances {
+impl<'r> Instances<'r> {
     /// An empty table for the globals of `cx`, with the cycles of forward
     /// declarations found from which body mentions which global.
-    pub fn new(cx: &Cx) -> Result<Instances, LowerError> {
+    pub fn new(cx: &Cx<'r>) -> Result<Instances<'r>, LowerError> {
         let groups = groups(cx).map_err(|error| core_error(Origin::CHECKER, error))?;
         Ok(Instances {
             table: BTreeMap::new(),
@@ -130,12 +130,12 @@ impl Instances {
     }
 
     /// The keys the arguments of the instances are made of.
-    pub fn keys(&self) -> &TypeKeys {
+    pub fn keys(&self) -> &TypeKeys<'r> {
         &self.keys
     }
 
     /// The same, to intern more types.
-    pub fn keys_mut(&mut self) -> &mut TypeKeys {
+    pub fn keys_mut(&mut self) -> &mut TypeKeys<'r> {
         &mut self.keys
     }
 
@@ -177,11 +177,11 @@ impl Instances {
     /// `Plain`.
     pub fn instance_of(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
-        scope: &Scope,
+        scope: &Scope<'r>,
         global: GlobalId,
-        args: &[Value],
+        args: &[Value<'r>],
     ) -> Result<Instance, LowerError> {
         let decl = *cx.signature().global(global).ok_or(internal(
             Origin::CHECKER,
@@ -210,7 +210,7 @@ impl Instances {
         let depth = scope.depth();
         let mut out = Vec::with_capacity(binders.len());
         for (place, (binder, arg)) in binders.iter().zip(args.iter()).enumerate() {
-            let binder_ty = force(cx, binder.ty.clone()).map_err(fail)?;
+            let binder_ty = force(cx, binder.ty).map_err(fail)?;
             let key = written.get(place).copied().unwrap_or(false);
             let made = if key || is_type_or_family(cx, depth, &binder_ty).map_err(fail)? {
                 // A variable of the caller of class `0` keeps its class in
@@ -218,7 +218,7 @@ impl Instances {
                 // no runtime variable of the caller (`lang.md` 2.15).
                 let arg = match key {
                     true => key_value(cx, arg).map_err(fail)?,
-                    false => arg.clone(),
+                    false => *arg,
                 };
                 let arg = self
                     .keys
@@ -241,7 +241,7 @@ impl Instances {
     /// True when a global has one instance, the one that fixes nothing: no
     /// binder of its signature is a `Type` binder, a family binder or a key.
     /// Only such a definition has one C type (`lang.md` 5).
-    pub fn has_one_instance(&self, cx: &mut Cx, global: GlobalId) -> Result<bool, LowerError> {
+    pub fn has_one_instance(&self, cx: &mut Cx<'r>, global: GlobalId) -> Result<bool, LowerError> {
         let decl = *cx.signature().global(global).ok_or(internal(
             Origin::CHECKER,
             "a global the signature does not hold",
@@ -264,7 +264,7 @@ impl Instances {
         let binders = open_telescope(cx, &closure, &fresh, 0).map_err(fail)?;
         let depth = Lvl(arity);
         for (binder, key) in binders.iter().zip(&written) {
-            let binder_ty = force(cx, binder.ty.clone()).map_err(fail)?;
+            let binder_ty = force(cx, binder.ty).map_err(fail)?;
             if *key || is_type_or_family(cx, depth, &binder_ty).map_err(fail)? {
                 return Ok(false);
             }
@@ -282,7 +282,7 @@ impl Instances {
     /// The instances an error names are written with `printer`.
     pub fn enter(
         &mut self,
-        cx: &Cx,
+        cx: &Cx<'r>,
         printer: Printer<'_>,
         instance: Instance,
         call: Origin,
@@ -366,7 +366,7 @@ impl Instances {
     /// name of its global, each type in the surface syntax, `_` for a binder
     /// the instance does not depend on. An
     /// instance that fixes nothing is its name.
-    pub fn text(&self, cx: &Cx, printer: Printer<'_>, instance: &Instance) -> String {
+    pub fn text(&self, cx: &Cx<'r>, printer: Printer<'_>, instance: &Instance) -> String {
         let name = (printer.global_name)(instance.global);
         if instance.args.iter().all(|arg| *arg == InstanceArg::Plain) {
             return name;
@@ -388,10 +388,10 @@ impl Instances {
     /// `depth` variables of the caller.
     fn type_key(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
         depth: Lvl,
-        ty: &Value,
+        ty: &Value<'r>,
         origin: Origin,
     ) -> Result<TypeKey, LowerError> {
         match self.keys.key(cx, levels, depth, ty) {
@@ -441,7 +441,7 @@ impl Instances {
     /// the chains of the instances being lowered.
     fn check_recursion(
         &self,
-        cx: &Cx,
+        cx: &Cx<'r>,
         printer: Printer<'_>,
         asked: &Instance,
         call: Origin,
@@ -517,8 +517,8 @@ pub const MAIN_TYPE: &str = "function (host: Host(.Nil)) -> (host: Host(_)), or 
 /// `Host` a program declares itself is another type. The types are compared
 /// by conversion, so an alias of one is the same type. The error writes the
 /// type `main` has through `names`, and the type it should have.
-pub fn main_of(
-    cx: &mut Cx,
+pub fn main_of<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &CheckInfo,
     names: &dyn Fn(Name) -> String,
@@ -560,8 +560,8 @@ pub fn main_of(
 /// Host(_))`: a function that runs, of one explicit binder with no mark whose
 /// type is the `Host` with nothing done, to the tuple of an erased trace and
 /// the `Host` at it, or to `Exited`, or to the `Result` of the two.
-fn takes_and_gives_host(
-    cx: &mut Cx,
+fn takes_and_gives_host<'r>(
+    cx: &mut Cx<'r>,
     ty: TermId,
     host: GlobalId,
     (exited, result): (Option<TypeConId>, Option<TypeConId>),
@@ -589,23 +589,23 @@ fn takes_and_gives_host(
     let [taken] = open.as_slice() else {
         return Ok(false);
     };
-    let taken = taken.ty.clone();
+    let taken = taken.ty;
     let nil = cx.signature().builtins().ctor(Known::PreludeListCtorNil);
-    let at_start = |cx: &Cx, done: &Value| -> Result<bool, CoreError> {
-        Ok(matches!(force(cx, done.clone())?, Value::Ctor(id, _) if Some(id) == nil))
+    let at_start = |cx: &Cx<'r>, done: &Value<'r>| -> Result<bool, CoreError> {
+        Ok(matches!(force(cx, *done)?, Value::Ctor(id, _) if Some(id) == nil))
     };
     match host_at(cx, &taken, host)? {
         Some(done) if at_start(cx, &done)? => {}
         _ => return Ok(false),
     }
     let given = force(cx, close_body(cx, &closure, &params, 0)?)?;
-    let is_exited = |ty: &Value| matches!(ty, Value::TypeCon(id, args) if Some(*id) == exited && args.is_empty());
+    let is_exited = |ty: &Value<'r>| matches!(ty, Value::TypeCon(id, args) if Some(*id) == exited && args.is_empty());
     let given = match given {
         Value::TypeCon(id, args) if Some(id) == result && args.len() == 2 => {
-            if !is_exited(&force(cx, args[1].clone())?) {
+            if !is_exited(&force(cx, args[1])?) {
                 return Ok(false);
             }
-            force(cx, args[0].clone())?
+            force(cx, args[0])?
         }
         other if is_exited(&other) => return Ok(true),
         other => other,
@@ -626,7 +626,7 @@ fn takes_and_gives_host(
         return Ok(false);
     }
     let field = field.ty;
-    let env = fields.env.push(Value::var(Lvl(1)));
+    let env = fields.env.push(cx.region(), Value::var(Lvl(1)));
     let given = eval(cx, &env, field)?;
     Ok(match host_at(cx, &given, host)? {
         Some(done) => matches!(
@@ -638,13 +638,17 @@ fn takes_and_gives_host(
 }
 
 /// The trace a type of the `Host` is at, or `None` for any other type.
-fn host_at(cx: &Cx, ty: &Value, host: GlobalId) -> Result<Option<Value>, CoreError> {
-    let ty = force(cx, ty.clone())?;
+fn host_at<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    host: GlobalId,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let ty = force(cx, *ty)?;
     let Some((id, [lus_core::value::Elim::App(args)])) = ty.global_spine() else {
         return Ok(None);
     };
     Ok(match (id == host, &**args) {
-        (true, [done]) => Some(done.clone()),
+        (true, [done]) => Some(*done),
         _ => None,
     })
 }
@@ -654,7 +658,7 @@ fn host_at(cx: &Cx, ty: &Value, host: GlobalId) -> Result<Option<Value>, CoreErr
 /// The cycle of forward declarations of each global, by `GlobalId`: the
 /// strongly connected components of "the body of `a` mentions `b`"
 /// (`lang.md` 2.8), numbered callees first.
-fn groups(cx: &Cx) -> Result<Vec<u32>, CoreError> {
+fn groups<'r>(cx: &Cx<'r>) -> Result<Vec<u32>, CoreError> {
     let count = cx.signature().global_count() as usize;
     let mut edges = Vec::with_capacity(count);
     for index in 0..count {

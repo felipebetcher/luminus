@@ -14,6 +14,7 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
+use lus_core::region::Region;
 use lus_core::testing::Memory;
 use lus_core::value::Value;
 
@@ -52,39 +53,39 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 }
 
 /// A context with the scope brought into `Locals`.
-struct Run {
-    cx: Cx,
+struct Run<'r> {
+    cx: Cx<'r>,
     levels: LevelGraph,
-    locals: Locals,
+    locals: Locals<'r>,
 }
 
-impl Run {
-    fn of(s: &mut Setup, scope: &[Local]) -> Run {
+impl<'r> Run<'r> {
+    fn of(region: &'r Region, s: &mut Setup, scope: &[Local]) -> Run<'r> {
         let levels = s.m.b.level_graph();
-        let cx = s.m.b.take_cx();
+        let cx = s.m.b.take_cx(region);
         let mut run = Run {
             cx,
             levels,
-            locals: Locals::new(),
+            locals: Locals::new(region),
         };
         for local in scope {
-            let env = run.locals.env().clone();
+            let env = *run.locals.env();
             let ty = ok(eval(&run.cx, &env, local.ty));
             run.locals.push_bound(ty);
         }
         run
     }
 
-    fn ty(&mut self, term: TermId) -> Result<Value, CoreError> {
+    fn ty(&mut self, term: TermId) -> Result<Value<'r>, CoreError> {
         type_of(&mut self.cx, &mut self.levels, &mut self.locals, term)
     }
 
-    fn value(&self, term: TermId) -> Value {
-        let env = self.locals.env().clone();
+    fn value(&self, term: TermId) -> Value<'r> {
+        let env = *self.locals.env();
         ok(eval(&self.cx, &env, term))
     }
 
-    fn same(&mut self, one: &Value, other: &Value) -> bool {
+    fn same(&mut self, one: &Value<'r>, other: &Value<'r>) -> bool {
         let at = ConvAt {
             depth: self.locals.depth(),
             mode: ConvMode::Full,
@@ -104,7 +105,8 @@ impl Run {
 
 /// The term has the type `expected`, both under the scope.
 fn has_type(mut s: Setup, scope: &[Local], term: TermId, expected: TermId) {
-    let mut run = Run::of(&mut s, scope);
+    let region = Region::new();
+    let mut run = Run::of(&region, &mut s, scope);
     let found = ok(run.ty(term));
     let expected = run.value(expected);
     assert!(
@@ -115,13 +117,15 @@ fn has_type(mut s: Setup, scope: &[Local], term: TermId, expected: TermId) {
 
 /// The term is a type.
 fn is_a_type(mut s: Setup, scope: &[Local], term: TermId) {
-    let mut run = Run::of(&mut s, scope);
+    let region = Region::new();
+    let mut run = Run::of(&region, &mut s, scope);
     assert!(matches!(ok(run.ty(term)), Value::Sort(..)));
 }
 
 /// The term is refused as one that cannot be.
 fn refused(mut s: Setup, scope: &[Local], term: TermId) {
-    let mut run = Run::of(&mut s, scope);
+    let region = Region::new();
+    let mut run = Run::of(&region, &mut s, scope);
     assert_eq!(run.ty(term).err(), Some(CoreError::Malformed));
 }
 
@@ -223,11 +227,12 @@ fn two_types_have_one_layout_once_their_erased_indices_are_removed() {
     let eight = s.m.b.nat_lit(8);
     let short = s.m.b.array(s.m.u64_ty, four);
     let long = s.m.b.array(s.m.u64_ty, eight);
-    let mut run = Run::of(&mut s, &[]);
+    let region = Region::new();
+    let mut run = Run::of(&region, &mut s, &[]);
     let (first, second) = (run.value(first), run.value(second));
     let (short, long) = (run.value(short), run.value(long));
     let heap = run.value(s.m.heap_ty);
-    let fits = |run: &mut Run, one: &Value, other: &Value| {
+    fn fits<'r>(run: &mut Run<'r>, one: &Value<'r>, other: &Value<'r>) -> bool {
         ok(same_layout(
             &mut run.cx,
             &mut run.levels,
@@ -235,7 +240,7 @@ fn two_types_have_one_layout_once_their_erased_indices_are_removed() {
             one,
             other,
         ))
-    };
+    }
     assert!(fits(&mut run, &first, &second));
     assert!(fits(&mut run, &short, &short));
     // Outside a `Ref` an array length is part of the layout.
@@ -261,7 +266,8 @@ fn a_type_that_names_itself_in_the_length_of_an_array_is_refused() {
     let items = s.m.b.array(s.m.u64_ty, length);
     let items = s.m.b.binder(Mark::Many, "items", items);
     let _ = s.m.b.declare_ctor(odd, "Odd", &[items], &[]);
-    let cx = s.m.b.take_cx();
+    let region = Region::new();
+    let cx = s.m.b.take_cx(&region);
     let mut info = CheckInfo::default();
     let errors = ok(positivity::check(&cx, &[odd], &mut info));
     assert_eq!(errors.len(), 1);
@@ -313,7 +319,8 @@ fn applied(s: &mut Setup, id: TypeConId, args: &[TermId]) -> TermId {
 
 /// Whether `one` and `other` have one layout under the scope.
 fn one_layout(mut s: Setup, scope: &[Local], one: TermId, other: TermId) -> bool {
-    let mut run = Run::of(&mut s, scope);
+    let region = Region::new();
+    let mut run = Run::of(&region, &mut s, scope);
     let (one, other) = (run.value(one), run.value(other));
     ok(same_layout(
         &mut run.cx,
@@ -443,9 +450,10 @@ fn a_tuple_field_of_class_zero_by_its_type_is_no_part_of_the_layout() {
     let item = s.m.b.binder(Mark::Many, "item", s.m.u64_ty);
     let heap = s.m.b.binder(Mark::Many, "heap", s.m.heap_ty);
     let other = s.m.b.tuple_ty(&[item, heap]);
-    let mut run = Run::of(&mut s, &[]);
+    let region = Region::new();
+    let mut run = Run::of(&region, &mut s, &[]);
     let (with_proof, bare, other) = (run.value(with_proof), run.value(bare), run.value(other));
-    let mut fits = |one: &Value, two: &Value| {
+    let mut fits = |one, two| {
         ok(same_layout(
             &mut run.cx,
             &mut run.levels,
@@ -497,7 +505,8 @@ fn holder_type(
 
 /// The size and the alignment of the layout of a closed type.
 fn size_align_of(mut s: Setup, ty: TermId) -> Option<(u64, u64)> {
-    let run = Run::of(&mut s, &[]);
+    let region = Region::new();
+    let run = Run::of(&region, &mut s, &[]);
     let ty = run.value(ty);
     let locals = lus_core::class::Locals::closed_in(&run.cx);
     ok(lus_core::layout::size_align(&run.cx, locals, &ty)).map(|(size, align)| {

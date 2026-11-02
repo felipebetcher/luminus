@@ -10,6 +10,7 @@
 //! call in an erased position runs nothing and chooses nothing, so it is not
 //! judged.
 
+use crate::region::Region;
 use std::collections::BTreeMap;
 
 use num_bigint::BigUint;
@@ -214,8 +215,8 @@ pub struct Orders {
 /// # Called by
 ///
 /// [`crate::check::erased::check_group`].
-pub fn check_global(
-    cx: &Cx,
+pub fn check_global<'r>(
+    cx: &Cx<'r>,
     orders: &mut Orders,
     id: GlobalId,
 ) -> Result<Vec<CheckError>, CoreError> {
@@ -237,28 +238,28 @@ pub fn check_global(
 /// written, `plain`, and in the instance walked, `here`. The two differ only
 /// at the keys of the function.
 #[derive(Clone, Default)]
-struct Scope {
-    plain: Env,
-    here: Env,
+struct Scope<'r> {
+    plain: Env<'r>,
+    here: Env<'r>,
 }
 
-impl Scope {
-    fn push(&self, plain: Value, here: Value) -> Scope {
+impl<'r> Scope<'r> {
+    fn push(&self, region: &'r Region, plain: Value<'r>, here: Value<'r>) -> Scope<'r> {
         Scope {
-            plain: self.plain.push(plain),
-            here: self.here.push(here),
+            plain: self.plain.push(region, plain),
+            here: self.here.push(region, here),
         }
     }
 
     /// One more variable that nothing defines.
-    fn fresh(&self) -> Scope {
+    fn fresh(&self, region: &'r Region) -> Scope<'r> {
         let var = Value::var(self.here.level());
-        self.push(var.clone(), var)
+        self.push(region, var, var)
     }
 }
 
-struct Walk<'a> {
-    cx: &'a Cx,
+struct Walk<'a, 'r> {
+    cx: &'a Cx<'r>,
     orders: &'a mut Orders,
     /// In a walk of an instance, what it refuses. In the walk of a function
     /// as written, `None`: what it refuses is an error at once.
@@ -269,9 +270,9 @@ struct Walk<'a> {
     errors: Vec<CheckError>,
 }
 
-impl Walk<'_> {
+impl<'r> Walk<'_, 'r> {
     /// Judges the calls that run in a term.
-    fn term(&mut self, scope: &Scope, term: TermId, rec: u32) -> Result<(), CoreError> {
+    fn term(&mut self, scope: &Scope<'r>, term: TermId, rec: u32) -> Result<(), CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -292,9 +293,9 @@ impl Walk<'_> {
                     self.term(scope, arg, next)?;
                     let plain = eval_at(self.cx, &scope.plain, arg, next)?;
                     let here = eval_at(self.cx, &scope.here, arg, next)?;
-                    inner = inner.push(plain, here);
+                    inner = inner.push(self.cx.region(), plain, here);
                 }
-                return self.term(&inner.fresh(), data.body, next);
+                return self.term(&inner.fresh(self.cx.region()), data.body, next);
             }
         }
         let parts = running_parts_under(store, self.cx.signature(), node)?;
@@ -313,12 +314,12 @@ impl Walk<'_> {
     /// name is read through it; every other binder is a variable.
     fn under(
         &self,
-        scope: &Scope,
+        scope: &Scope<'r>,
         node: Term,
         at: usize,
         binders: u32,
         rec: u32,
-    ) -> Result<Scope, CoreError> {
+    ) -> Result<Scope<'r>, CoreError> {
         if let Term::Let(id) = node
             && at == 1
         {
@@ -326,12 +327,12 @@ impl Walk<'_> {
             if !gives_a_new_value(self.cx, &scope.here, data.value, rec)? {
                 let plain = eval_at(self.cx, &scope.plain, data.value, rec)?;
                 let here = eval_at(self.cx, &scope.here, data.value, rec)?;
-                return Ok(scope.push(plain, here));
+                return Ok(scope.push(self.cx.region(), plain, here));
             }
         }
         let mut inner = scope.clone();
         for _ in 0..binders {
-            inner = inner.fresh();
+            inner = inner.fresh(self.cx.region());
         }
         Ok(inner)
     }
@@ -345,7 +346,7 @@ impl Walk<'_> {
     /// keys, judged where it runs with its keys (`lang.md` 4.10).
     fn call(
         &mut self,
-        scope: &Scope,
+        scope: &Scope<'r>,
         term: TermId,
         fun: TermId,
         args: &[TermId],
@@ -430,7 +431,12 @@ impl Walk<'_> {
     /// The value of an order where it is judged in this walk: closed in the
     /// instance and, in the walk of an instance, resting on its keys as
     /// written.
-    fn judged(&self, scope: &Scope, arg: TermId, rec: u32) -> Result<Option<Value>, CoreError> {
+    fn judged(
+        &self,
+        scope: &Scope<'r>,
+        arg: TermId,
+        rec: u32,
+    ) -> Result<Option<Value<'r>>, CoreError> {
         let here = eval_at(self.cx, &scope.here, arg, rec)?;
         if key_form(self.cx, &here, rec)?.is_none() {
             return Ok(None);
@@ -449,7 +455,7 @@ impl Walk<'_> {
     fn instance(
         &mut self,
         instance: Instance,
-        values: &[Value],
+        values: &[Value<'r>],
         rec: u32,
     ) -> Result<Vec<Refused>, CoreError> {
         if let Some(open) = self.orders.open.iter().position(|one| *one == instance) {
@@ -478,9 +484,9 @@ impl Walk<'_> {
             let var = Value::var(scope.here.level());
             let here = match binder.key {
                 true => given.next().cloned().ok_or(CoreError::Malformed)?,
-                false => var.clone(),
+                false => var,
             };
-            scope = scope.push(var, here);
+            scope = scope.push(self.cx.region(), var, here);
         }
         let depth = self.orders.open.len();
         self.orders.open.push(instance.clone());
@@ -531,7 +537,7 @@ impl Walk<'_> {
 
 /// The keys of a global, each with its place among the first binders its
 /// type opens and its name (`lang.md` 2.15).
-fn keys_of(cx: &Cx, id: GlobalId) -> Result<Vec<(usize, Name)>, CoreError> {
+fn keys_of<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Vec<(usize, Name)>, CoreError> {
     let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
     let Some(Term::Pi(telescope, _, _)) = cx.store().term(decl.ty) else {
         return Ok(Vec::new());
@@ -547,7 +553,7 @@ fn keys_of(cx: &Cx, id: GlobalId) -> Result<Vec<(usize, Name)>, CoreError> {
 
 /// The closed form of a value, or `None` when it rests on a variable or on
 /// what the checker cannot compute.
-fn key_form(cx: &Cx, value: &Value, rec: u32) -> Result<Option<KeyForm>, CoreError> {
+fn key_form<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<KeyForm>, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
@@ -560,7 +566,7 @@ fn key_form(cx: &Cx, value: &Value, rec: u32) -> Result<Option<KeyForm>, CoreErr
     {
         return Ok(Some(KeyForm::Global(*id)));
     }
-    let all = |values: &[Value]| -> Result<Option<Vec<KeyForm>>, CoreError> {
+    let all = |values: &[Value<'r>]| -> Result<Option<Vec<KeyForm>>, CoreError> {
         let mut forms = Vec::with_capacity(values.len());
         for one in values {
             match key_form(cx, one, next)? {
@@ -570,11 +576,11 @@ fn key_form(cx: &Cx, value: &Value, rec: u32) -> Result<Option<KeyForm>, CoreErr
         }
         Ok(Some(forms))
     };
-    Ok(match force_at(cx, value.clone(), next)? {
+    Ok(match force_at(cx, *value, next)? {
         Value::Ctor(id, args) => all(&args)?.map(|forms| KeyForm::Ctor(id, forms)),
         Value::TypeCon(id, args) => all(&args)?.map(|forms| KeyForm::TypeCon(id, forms)),
         Value::Tuple(_, fields) => all(&fields)?.map(KeyForm::Tuple),
-        Value::Nat(n) => Some(KeyForm::Nat(n)),
+        Value::Nat(n) => Some(KeyForm::Nat(n.clone())),
         Value::Integer(ty, bits) => Some(KeyForm::Integer(ty, bits)),
         Value::Str(id) => Some(KeyForm::Str(id)),
         _ => None,

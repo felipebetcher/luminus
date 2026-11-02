@@ -49,7 +49,7 @@ use crate::ids::{CtorId, GlobalId, Lvl, MatchId, Name, Origin, TermId, TypeConId
 use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::term::{Binder, Term};
-use crate::value::{Args, Closure, Elim, Env, Head, Value};
+use crate::value::{Closure, Elim, Env, Head, Value};
 
 /// How many applications of `type`s one walk stands inside at once. A `type`
 /// that holds itself at parameters that never come back, `Self(.Succ(n))`,
@@ -83,7 +83,7 @@ pub(crate) struct Field<'b> {
 }
 
 /// What one judgment says where the walk leaves it the choice.
-pub(crate) trait Rules: Sized {
+pub(crate) trait Rules<'r>: Sized {
     /// What it says of a part.
     type Answer;
 
@@ -107,28 +107,28 @@ pub(crate) trait Rules: Sized {
     /// Whether the walk reads on after this answer of a part. A judgment
     /// that is one answer for the whole stops at the first part that is
     /// not neutral.
-    fn goes_on(walk: &Walk<'_, Self>, answer: &Self::Answer) -> bool;
+    fn goes_on(walk: &Walk<'_, 'r, Self>, answer: &Self::Answer) -> bool;
 
     /// Whether a fact of the judgment's form in scope settles `ty`.
-    fn fact(_walk: &mut Walk<'_, Self>, _ty: &Value, _rec: u32) -> Result<bool, CoreError> {
+    fn fact(_walk: &mut Walk<'_, 'r, Self>, _ty: &Value<'r>, _rec: u32) -> Result<bool, CoreError> {
         Ok(false)
     }
 
     /// A declared type at its arguments, or a call of a definition that does
     /// not reduce.
     fn declared(
-        walk: &mut Walk<'_, Self>,
+        walk: &mut Walk<'_, 'r, Self>,
         id: GlobalId,
-        args: &[Value],
-        whole: Value,
+        args: &[Value<'r>],
+        whole: Value<'r>,
         rec: u32,
     ) -> Result<Self::Answer, CoreError>;
 
     /// An array of that length, before its element is read: `Some` answers
     /// for it.
     fn array(
-        _walk: &mut Walk<'_, Self>,
-        _length: &Value,
+        _walk: &mut Walk<'_, 'r, Self>,
+        _length: &Value<'r>,
         _rec: u32,
     ) -> Result<Option<Self::Answer>, CoreError> {
         Ok(None)
@@ -137,32 +137,40 @@ pub(crate) trait Rules: Sized {
     /// A function type: `None` reads the types of its binders and its
     /// result.
     fn function(
-        walk: &mut Walk<'_, Self>,
-        whole: &Value,
+        walk: &mut Walk<'_, 'r, Self>,
+        whole: &Value<'r>,
         rec: u32,
     ) -> Result<Option<Self::Answer>, CoreError>;
 
     /// A variable, an application of one, a projection that does not
     /// reduce, a `type` not given all its parameters, or any other form the
     /// walk does not read.
-    fn leaf(walk: &mut Walk<'_, Self>, whole: Value, rec: u32) -> Result<Self::Answer, CoreError>;
+    fn leaf(
+        walk: &mut Walk<'_, 'r, Self>,
+        whole: Value<'r>,
+        rec: u32,
+    ) -> Result<Self::Answer, CoreError>;
 
     /// Whether a field is read.
-    fn counts(_walk: &Walk<'_, Self>, _binder: &Binder, _ty: &Value) -> Result<bool, CoreError> {
+    fn counts(
+        _walk: &Walk<'_, 'r, Self>,
+        _binder: &Binder,
+        _ty: &Value<'r>,
+    ) -> Result<bool, CoreError> {
         Ok(true)
     }
 
     /// What the answer of a field says of the type that holds it.
-    fn field(_walk: &Walk<'_, Self>, answer: Self::Answer, _field: Field<'_>) -> Self::Answer {
+    fn field(_walk: &Walk<'_, 'r, Self>, answer: Self::Answer, _field: Field<'_>) -> Self::Answer {
         answer
     }
 
     /// A `type` at its arguments, before anything of it is read: `Some`
     /// answers for it.
     fn former(
-        _walk: &mut Walk<'_, Self>,
+        _walk: &mut Walk<'_, 'r, Self>,
         _id: TypeConId,
-        _args: &[Value],
+        _args: &[Value<'r>],
         _rec: u32,
     ) -> Result<Option<Self::Answer>, CoreError> {
         Ok(None)
@@ -170,9 +178,9 @@ pub(crate) trait Rules: Sized {
 
     /// A `type` every field of which went on, at its parameters.
     fn formed(
-        _walk: &mut Walk<'_, Self>,
+        _walk: &mut Walk<'_, 'r, Self>,
         _id: TypeConId,
-        _given: &[Value],
+        _given: &[Value<'r>],
         _rec: u32,
     ) -> Result<Self::Answer, CoreError> {
         Ok(Self::neutral())
@@ -180,22 +188,22 @@ pub(crate) trait Rules: Sized {
 }
 
 /// One variable the walk opened.
-struct Opened {
+struct Opened<'r> {
     /// Its type, when the walk has it.
-    ty: Option<Value>,
+    ty: Option<Value<'r>>,
     /// Its name, or `None` for a place the walk skipped.
     name: Option<Name>,
 }
 
 /// One `type` whose fields the walk is reading.
-struct Open {
+struct Open<'r> {
     id: TypeConId,
     /// Its parameters, as they were given.
-    given: Vec<Value>,
+    given: Vec<Value<'r>>,
     /// The parameters [`Walk::is_self`] compares, each forced to its head,
     /// made the first time a former of the same `type` is met inside this
     /// one and kept while it is open.
-    forced: Option<Vec<Option<Value>>>,
+    forced: Option<Vec<Option<Value<'r>>>>,
 }
 
 /// One walk over a type. The variables below `outer.depth()` are the
@@ -215,21 +223,21 @@ struct Open {
 ///
 /// `lus_kernel::formation::Walk` checks this again: the walk over the formation
 /// of a type that depth, Splits, Objective and NoMask share (`lang.md` 3.6).
-pub(crate) struct Walk<'a, R> {
-    pub(crate) cx: &'a mut Cx,
+pub(crate) struct Walk<'a, 'r, R> {
+    pub(crate) cx: &'a mut Cx<'r>,
     pub(crate) levels: &'a mut LevelGraph,
     /// What the judgment holds.
     pub(crate) rules: R,
-    outer: Locals<'a>,
-    inner: Vec<Opened>,
+    outer: Locals<'a, 'r>,
+    inner: Vec<Opened<'r>>,
     /// The name of each field the walk is inside of, the outermost first.
     path: Vec<Name>,
     /// The formers whose fields the walk is reading, each at its parameters.
-    formers: Vec<Open>,
+    formers: Vec<Open<'r>>,
     /// The `match`es whose branches the walk is reading, each as the stuck
     /// value it is, its scrutinee and the terms its branches close over, with
     /// the level the walk stood at when it opened them.
-    matches: Vec<(Value, Lvl)>,
+    matches: Vec<(Value<'r>, Lvl)>,
     /// How many applications of `type`s were read so far.
     read: u32,
     /// How many parts a fact in scope answered.
@@ -239,10 +247,10 @@ pub(crate) struct Walk<'a, R> {
     assumed: bool,
     /// The `type`s read to their end, each at parameters that name no
     /// variable the walk opened: met again, each adds nothing.
-    read_through: Vec<(TypeConId, Vec<Value>)>,
+    read_through: Vec<(TypeConId, Vec<Value<'r>>)>,
 }
 
-impl<'a, R: Rules> Walk<'a, R> {
+impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
     /// A walk over types that stand under `outer`, with empty stacks of its own
     /// and the rules `rules`.
     ///
@@ -256,11 +264,11 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// [`crate::depth::no_mask`], [`crate::objective::objective`],
     /// [`crate::check::nosize::no_size_at`].
     pub(crate) fn new(
-        cx: &'a mut Cx,
+        cx: &'a mut Cx<'r>,
         levels: &'a mut LevelGraph,
-        outer: Locals<'a>,
+        outer: Locals<'a, 'r>,
         rules: R,
-    ) -> Walk<'a, R> {
+    ) -> Walk<'a, 'r, R> {
         Walk {
             cx,
             levels,
@@ -288,14 +296,11 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// # Called by
     ///
     /// `crate::check::nosize::Parts::leaf`.
-    pub(crate) fn type_at(&self, level: Lvl) -> Option<Value> {
+    pub(crate) fn type_at(&self, level: Lvl) -> Option<Value<'r>> {
         let depth = self.outer.depth();
         match level.0.checked_sub(depth) {
             None => self.outer.type_of(level),
-            Some(at) => self
-                .inner
-                .get(at as usize)
-                .and_then(|opened| opened.ty.clone()),
+            Some(at) => self.inner.get(at as usize).and_then(|opened| opened.ty),
         }
     }
 
@@ -339,10 +344,10 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// `crate::depth::Mentions::fact`, `crate::check::chosen::Holds::fact`.
     pub(crate) fn class_of_whole(
         &mut self,
-        ty: &Value,
+        ty: &Value<'r>,
         rec: u32,
     ) -> Result<Option<Class4>, CoreError> {
-        let forced = force_at(self.cx, ty.clone(), rec)?;
+        let forced = force_at(self.cx, *ty, rec)?;
         if matches!(
             forced,
             Value::TupleTy(..) | Value::Pi(..) | Value::Array(..)
@@ -365,14 +370,11 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// `crate::depth::Depth::function`, `crate::objective::Judge::declared`,
     /// `crate::check::nosize::is_runtime`,
     /// `crate::check::chosen::Holds::function`, [`Walk::class_of_whole`].
-    pub(crate) fn class(&self, ty: &Value) -> Result<Class4, CoreError> {
+    pub(crate) fn class(&self, ty: &Value<'r>) -> Result<Class4, CoreError> {
         let outer = self.outer.depth();
         let lookup = |level: Lvl| match level.0.checked_sub(outer) {
             None => self.outer.type_of(level),
-            Some(at) => self
-                .inner
-                .get(at as usize)
-                .and_then(|opened| opened.ty.clone()),
+            Some(at) => self.inner.get(at as usize).and_then(|opened| opened.ty),
         };
         class_of(self.cx, Locals::Lookup(self.level(), &lookup), ty)
     }
@@ -388,7 +390,12 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// # Called by
     ///
     /// [`Walk::is_self`], [`Walk::branches`].
-    pub(crate) fn same(&mut self, one: &Value, other: &Value, rec: u32) -> Result<bool, CoreError> {
+    pub(crate) fn same(
+        &mut self,
+        one: &Value<'r>,
+        other: &Value<'r>,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
         let at = ConvAt {
             depth: self.level(),
             mode: ConvMode::Full,
@@ -413,8 +420,8 @@ impl<'a, R: Rules> Walk<'a, R> {
     pub(crate) fn said(
         &mut self,
         former: Option<GlobalId>,
-        facts: &[Value],
-        ty: &Value,
+        facts: &[Value<'r>],
+        ty: &Value<'r>,
         rec: u32,
     ) -> Result<bool, CoreError> {
         let depth = self.level();
@@ -436,7 +443,7 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// # Called by
     ///
     /// [`crate::depth::stored`].
-    pub(crate) fn open(&mut self, name: Option<Name>, ty: Option<Value>) -> Value {
+    pub(crate) fn open(&mut self, name: Option<Name>, ty: Option<Value<'r>>) -> Value<'r> {
         let var = Value::var(self.level());
         self.inner.push(Opened { ty, name });
         var
@@ -477,7 +484,7 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// [`crate::depth::reaches`], [`crate::depth::no_mask`],
     /// [`crate::objective::objective`], [`crate::check::nosize::no_size_at`],
     /// `crate::check::chosen::holds_chosen`.
-    pub(crate) fn judge(&mut self, ty: Value, rec: u32) -> Result<R::Answer, CoreError> {
+    pub(crate) fn judge(&mut self, ty: Value<'r>, rec: u32) -> Result<R::Answer, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -496,14 +503,14 @@ impl<'a, R: Rules> Walk<'a, R> {
             && let Value::Rigid(_, spine) = &forced
             && let Some(Elim::Match(id, env)) = spine.last()
         {
-            let (id, env) = (*id, env.clone());
+            let (id, env) = (*id, *env);
             return self.branches(id, &env, &forced, next);
         }
         match &forced {
             Value::Sort(..) => Ok(R::neutral()),
             Value::Array(parts) => self.array(&parts.0, &parts.1, next),
             Value::TupleTy(closure, _) => self.tuple(closure, next),
-            Value::TypeCon(id, args) => self.former(*id, args, forced.clone(), next),
+            Value::TypeCon(id, args) => self.former(*id, args, forced, next),
             Value::Pi(closure, _) => match R::function(self, &forced, next)? {
                 Some(answer) => Ok(answer),
                 None => self.function(closure, next),
@@ -527,10 +534,15 @@ impl<'a, R: Rules> Walk<'a, R> {
     }
 
     /// `Array(T, n)` holds values of `T` and nothing else.
-    fn array(&mut self, elem: &Value, length: &Value, rec: u32) -> Result<R::Answer, CoreError> {
+    fn array(
+        &mut self,
+        elem: &Value<'r>,
+        length: &Value<'r>,
+        rec: u32,
+    ) -> Result<R::Answer, CoreError> {
         match R::array(self, length, rec)? {
             Some(answer) => Ok(answer),
-            None => self.judge(elem.clone(), rec),
+            None => self.judge(*elem, rec),
         }
     }
 
@@ -542,8 +554,8 @@ impl<'a, R: Rules> Walk<'a, R> {
     fn branches(
         &mut self,
         id: MatchId,
-        env: &Env,
-        whole: &Value,
+        env: &Env<'r>,
+        whole: &Value<'r>,
         rec: u32,
     ) -> Result<R::Answer, CoreError> {
         if !R::ENDLESS_MATCH_ADDS_NOTHING || !self.matches.is_empty() {
@@ -576,8 +588,8 @@ impl<'a, R: Rules> Walk<'a, R> {
     fn read_branches(
         &mut self,
         id: MatchId,
-        env: &Env,
-        whole: &Value,
+        env: &Env<'r>,
+        whole: &Value<'r>,
         rec: u32,
     ) -> Result<R::Answer, CoreError> {
         for at in 0..self.matches.len() {
@@ -593,7 +605,7 @@ impl<'a, R: Rules> Walk<'a, R> {
         }
         self.read = self.read.saturating_add(1);
         let bodies = branch_bodies(self.cx, self.level(), id, env, rec)?;
-        self.matches.push((whole.clone(), self.level()));
+        self.matches.push((*whole, self.level()));
         for body in bodies {
             let base = self.inner.len();
             for name in &body.under {
@@ -648,14 +660,14 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// `crate::walk::Walk::branches`.
     fn on_a_piece(
         &mut self,
-        held: &Value,
+        held: &Value<'r>,
         opened: Lvl,
-        whole: &Value,
+        whole: &Value<'r>,
         rec: u32,
     ) -> Result<bool, CoreError> {
-        let stuck = |value: &Value| match value {
+        let stuck = |value: &Value<'r>| match value {
             Value::Rigid(Head::Var(lvl), spine) => match spine.as_slice() {
-                [Elim::Match(id, env)] => Some((*lvl, *id, env.clone())),
+                [Elim::Match(id, env)] => Some((*lvl, *id, *env)),
                 _ => None,
             },
             _ => None,
@@ -699,13 +711,13 @@ impl<'a, R: Rules> Walk<'a, R> {
 
     /// True when `value` does not reduce: a variable, or a declared value,
     /// with what waits on it.
-    fn stuck(&mut self, value: &Value, rec: u32) -> Result<bool, CoreError> {
-        let forced = force_at_with(self.cx, value.clone(), rec, Unfolding::All)?;
+    fn stuck(&mut self, value: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
+        let forced = force_at_with(self.cx, *value, rec, Unfolding::All)?;
         Ok(matches!(forced, Value::Rigid(..)))
     }
 
     /// A tuple type: its fields.
-    fn tuple(&mut self, closure: &Closure, rec: u32) -> Result<R::Answer, CoreError> {
+    fn tuple(&mut self, closure: &Closure<'r>, rec: u32) -> Result<R::Answer, CoreError> {
         let binders = self.cx.store().telescope(closure.telescope);
         let binders = binders.ok_or(CoreError::BadId)?.to_vec();
         // The fields stand above everything in scope: above the variables
@@ -715,7 +727,7 @@ impl<'a, R: Rules> Walk<'a, R> {
         while self.level().0 < closure.env.len() {
             self.open(None, None);
         }
-        let stopped = self.fields(&binders, closure.env.clone(), None, rec)?;
+        let stopped = self.fields(&binders, closure.env, None, rec)?;
         self.inner.truncate(base);
         Ok(stopped.unwrap_or_else(R::neutral))
     }
@@ -725,8 +737,8 @@ impl<'a, R: Rules> Walk<'a, R> {
     fn former(
         &mut self,
         id: TypeConId,
-        args: &[Value],
-        whole: Value,
+        args: &[Value<'r>],
+        whole: Value<'r>,
         rec: u32,
     ) -> Result<R::Answer, CoreError> {
         if let Some(answer) = R::former(self, id, args, rec)? {
@@ -775,7 +787,7 @@ impl<'a, R: Rules> Walk<'a, R> {
                 .fields;
             let fields = self.cx.store().telescope(fields);
             let fields = fields.ok_or(CoreError::BadId)?.to_vec();
-            let env = Env::empty().extend(given.iter().cloned());
+            let env = Env::empty().extend(self.cx.region(), given.iter().cloned());
             if let Some(answer) = self.fields(&fields, env, Some(ctor), rec)? {
                 self.formers.pop();
                 return Ok(answer);
@@ -800,7 +812,7 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// One [`crate::quote::quote`] of each parameter, folded: linear in its
     /// size. The store shares the nodes, so a parameter quoted again adds
     /// none.
-    fn closed(&mut self, given: &[Value]) -> bool {
+    fn closed(&mut self, given: &[Value<'r>]) -> bool {
         let depth = Lvl(self.outer.depth());
         given.iter().all(|value| {
             crate::quote::quote(self.cx, depth, value, crate::quote::QuoteMode::Folded).is_ok()
@@ -820,7 +832,11 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// one walk of each quoted term over [`crate::children::children`], and
     /// one [`eval_at`] of each in an environment of one value per variable in
     /// scope: linear in the size of the parameters and the depth.
-    fn renamed(&mut self, given: &[Value], rec: u32) -> Result<Option<Vec<Value>>, CoreError> {
+    fn renamed(
+        &mut self,
+        given: &[Value<'r>],
+        rec: u32,
+    ) -> Result<Option<Vec<Value<'r>>>, CoreError> {
         let outer = self.outer.depth();
         let depth = self.level();
         let mut terms = Vec::with_capacity(given.len());
@@ -843,7 +859,7 @@ impl<'a, R: Rules> Walk<'a, R> {
             };
             values.push(Value::var(at));
         }
-        let env = Env::empty().extend(values);
+        let env = Env::empty().extend(self.cx.region(), values);
         let mut out = Vec::with_capacity(terms.len());
         for term in terms {
             out.push(eval_at(self.cx, &env, term, rec)?);
@@ -857,7 +873,12 @@ impl<'a, R: Rules> Walk<'a, R> {
     ///
     /// One [`Walk::same`] per parameter of each former of `id` read to its
     /// end, until one differs.
-    fn was_read(&mut self, id: TypeConId, given: &[Value], rec: u32) -> Result<bool, CoreError> {
+    fn was_read(
+        &mut self,
+        id: TypeConId,
+        given: &[Value<'r>],
+        rec: u32,
+    ) -> Result<bool, CoreError> {
         for at in 0..self.read_through.len() {
             let Some((held, params)) = self.read_through.get(at) else {
                 break;
@@ -896,7 +917,12 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// parameter is never forced again for each former it is compared with,
     /// which made a chain of calls `add(add(lo, k), j)` cost the cube of its
     /// length.
-    fn is_self(&mut self, id: TypeConId, given: &[Value], rec: u32) -> Result<Again, CoreError> {
+    fn is_self(
+        &mut self,
+        id: TypeConId,
+        given: &[Value<'r>],
+        rec: u32,
+    ) -> Result<Again<'r>, CoreError> {
         if !self.formers.iter().any(|open| open.id == id) {
             return Ok(Again::No(None));
         }
@@ -961,16 +987,16 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// forcing, since a glued call keeps what it unfolds to.
     fn forced(
         &mut self,
-        given: &[Value],
+        given: &[Value<'r>],
         compared: &[bool],
         rec: u32,
-    ) -> Result<Vec<Option<Value>>, CoreError> {
+    ) -> Result<Vec<Option<Value<'r>>>, CoreError> {
         given
             .iter()
             .enumerate()
             .map(
                 |(place, value)| match compared.get(place).copied().unwrap_or(true) {
-                    true => force_at_with(self.cx, value.clone(), rec, Unfolding::All).map(Some),
+                    true => force_at_with(self.cx, *value, rec, Unfolding::All).map(Some),
                     false => Ok(None),
                 },
             )
@@ -982,7 +1008,7 @@ impl<'a, R: Rules> Walk<'a, R> {
     fn fields(
         &mut self,
         binders: &[Binder],
-        mut env: Env,
+        mut env: Env<'r>,
         ctor: Option<CtorId>,
         rec: u32,
     ) -> Result<Option<R::Answer>, CoreError> {
@@ -992,7 +1018,7 @@ impl<'a, R: Rules> Walk<'a, R> {
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
             if R::counts(self, binder, &ty)? {
                 self.path.push(binder.name);
-                let answer = self.judge(ty.clone(), rec)?;
+                let answer = self.judge(ty, rec)?;
                 self.path.pop();
                 let place = count(place);
                 let answer = R::field(
@@ -1009,7 +1035,7 @@ impl<'a, R: Rules> Walk<'a, R> {
                     break;
                 }
             }
-            env = env.push(self.open(Some(binder.name), Some(ty)));
+            env = env.push(self.cx.region(), self.open(Some(binder.name), Some(ty)));
         }
         self.inner.truncate(base);
         Ok(stopped)
@@ -1017,21 +1043,21 @@ impl<'a, R: Rules> Walk<'a, R> {
 
     /// A function type the judgment reads: the types of its binders, each
     /// under the ones before it, and its result.
-    fn function(&mut self, closure: &Closure, rec: u32) -> Result<R::Answer, CoreError> {
+    fn function(&mut self, closure: &Closure<'r>, rec: u32) -> Result<R::Answer, CoreError> {
         let binders = self.cx.store().telescope(closure.telescope);
         let binders = binders.ok_or(CoreError::BadId)?.to_vec();
         let base = self.inner.len();
-        let mut env = closure.env.clone();
+        let mut env = closure.env;
         let mut fresh = Vec::with_capacity(binders.len());
         for binder in &binders {
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
-            let answer = self.judge(ty.clone(), rec)?;
+            let answer = self.judge(ty, rec)?;
             if !R::goes_on(self, &answer) {
                 self.inner.truncate(base);
                 return Ok(answer);
             }
             let var = self.open(Some(binder.name), Some(ty));
-            env = env.push(var.clone());
+            env = env.push(self.cx.region(), var);
             fresh.push(var);
         }
         let result = close_body(self.cx, closure, &fresh, rec)?;
@@ -1059,7 +1085,7 @@ impl<'a, R: Rules> Walk<'a, R> {
     pub(crate) fn parameters(
         &mut self,
         id: GlobalId,
-        args: &[Value],
+        args: &[Value<'r>],
         rec: u32,
     ) -> Result<Option<R::Answer>, CoreError> {
         let declared = self.cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
@@ -1070,8 +1096,8 @@ impl<'a, R: Rules> Walk<'a, R> {
         let binders = open_telescope(self.cx, &closure, args, rec)?;
         for (binder, arg) in binders.iter().zip(args) {
             let base = self.inner.len();
-            let mut sort = force_at(self.cx, binder.ty.clone(), rec)?;
-            let mut arg = arg.clone();
+            let mut sort = force_at(self.cx, binder.ty, rec)?;
+            let mut arg = *arg;
             for _ in 0..MAX_DEPTH {
                 sort = match sort {
                     Value::Sort(..) => {
@@ -1094,7 +1120,7 @@ impl<'a, R: Rules> Walk<'a, R> {
                             .map(|name| self.open(Some(name), None))
                             .collect();
                         let result = close_body(self.cx, &family, &fresh, rec)?;
-                        arg = apply_at(self.cx, arg, Args::from(fresh), rec)?;
+                        arg = apply_at(self.cx, arg, self.cx.region().run(fresh), rec)?;
                         force_at(self.cx, result, rec)?
                     }
                     _ => break,
@@ -1119,21 +1145,21 @@ impl<'a, R: Rules> Walk<'a, R> {
 ///
 /// [`crate::depth::no_mask_of`], [`crate::depth::depth_of`],
 /// [`crate::objective::objective_of`], `crate::check::nosize::open_hypothesis`.
-pub(crate) fn argument_of(
-    cx: &Cx,
+pub(crate) fn argument_of<'r>(
+    cx: &Cx<'r>,
     former: Option<GlobalId>,
-    value: &Value,
+    value: &Value<'r>,
     rec: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     // A judgment that is a definition, as `NoSize` is, is read where it is
     // written, before it unfolds.
-    let folded = crate::eval::force_at_with(cx, value.clone(), rec, crate::eval::Unfolding::No)?;
+    let folded = crate::eval::force_at_with(cx, *value, rec, crate::eval::Unfolding::No)?;
     let (id, spine) = match &folded {
         Value::Rigid(Head::Global(id), spine)
         | Value::Unfold(crate::value::UnfoldHead::Global(id), spine, _)
             if Some(*id) == former =>
         {
-            (*id, spine.clone())
+            (*id, *spine)
         }
         _ => match force_at(cx, folded, rec)? {
             Value::Rigid(Head::Global(id), spine) => (id, spine),
@@ -1148,7 +1174,7 @@ pub(crate) fn argument_of(
 
 /// Whether a binder's type, as declared, is `Type` or a function type to
 /// `Type`: a type or a family of types, which is what a layout may depend on.
-fn gives_a_type(cx: &Cx, ty: TermId) -> bool {
+fn gives_a_type<'r>(cx: &Cx<'r>, ty: TermId) -> bool {
     let mut at = ty;
     for _ in 0..MAX_DEPTH {
         match cx.store().term(at) {
@@ -1161,12 +1187,12 @@ fn gives_a_type(cx: &Cx, ty: TermId) -> bool {
 }
 
 /// What [`Walk::is_self`] found of a former at its parameters.
-enum Again {
+enum Again<'r> {
     /// It is `Self`.
     Yes,
     /// It is another type: the parameters forced to compare it, where a
     /// former of the same `type` was open.
-    No(Option<Vec<Option<Value>>>),
+    No(Option<Vec<Option<Value<'r>>>>),
 }
 
 /// Whether two values, each forced to its head, are stuck terms that
@@ -1186,7 +1212,7 @@ enum Again {
 /// Answers yes only where [`Walk::same`] answers no: two forced stuck terms
 /// are compared by their heads and then their spines, element by element,
 /// and spines of two lengths are different.
-fn apart(one: &Value, other: &Value) -> bool {
+fn apart<'r>(one: &Value<'r>, other: &Value<'r>) -> bool {
     match (one, other) {
         (
             Value::Rigid(Head::Var(left), left_spine),
@@ -1206,8 +1232,8 @@ fn apart(one: &Value, other: &Value) -> bool {
 /// One visit of each node of the term, through
 /// [`crate::children::children`], and a scan of `order` at each variable
 /// that names one the walk opened.
-fn opened_in(
-    cx: &Cx,
+fn opened_in<'r>(
+    cx: &Cx<'r>,
     term: TermId,
     binders: u32,
     depth: u32,

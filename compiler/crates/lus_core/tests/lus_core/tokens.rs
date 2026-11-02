@@ -28,6 +28,7 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::region::Region;
 use lus_core::signature::Visible;
 use lus_core::term::{Binder, CELL_ACCESS, CELL_AT, CELL_FRAME, PiClass, SortClass, Term, Written};
 use lus_core::testing::{Cells, Scope};
@@ -381,7 +382,8 @@ impl World {
     fn with_cx<R>(&mut self, work: impl FnOnce(&mut Cx, &mut LevelGraph) -> R) -> R {
         let mut levels = self.c.b.level_graph();
         let before = levels.level_count();
-        let mut cx = self.c.b.take_cx();
+        let region = Region::new();
+        let mut cx = self.c.b.take_cx(&region);
         let out = work(&mut cx, &mut levels);
         let (store, signature, _) = cx.into_parts();
         self.c.b.store = store;
@@ -395,9 +397,9 @@ impl World {
 
     /// Works out the table of actions and the kind of every global, in the
     /// order they were declared, each a group of its own.
-    fn check(mut self) -> Checked {
+    fn check<'r>(mut self, region: &'r Region) -> Checked<'r> {
         let mut levels = self.c.b.level_graph();
-        let mut cx = self.c.b.take_cx();
+        let mut cx = self.c.b.take_cx(region);
         let mut info = CheckInfo::default();
         let mut errors = Vec::new();
         let no_size =
@@ -417,13 +419,13 @@ impl World {
 }
 
 /// A world whose tables are worked out.
-struct Checked {
+struct Checked<'r> {
     /// The context, whose signature holds the actions.
-    cx: Cx,
+    cx: Cx<'r>,
     errors: Vec<(GlobalId, Vec<CheckError>)>,
 }
 
-impl Checked {
+impl Checked<'_> {
     /// The errors of one global.
     fn errors_of(&self, id: GlobalId) -> &[CheckError] {
         match self.errors.iter().find(|(had, _)| *had == id) {
@@ -488,10 +490,10 @@ impl World {
     }
 
     /// The scope of a body in `locals`, each name a variable.
-    fn locals(cx: &Cx, body: &Body) -> Locals {
-        let mut locals = Locals::new();
+    fn locals<'r>(cx: &Cx<'r>, body: &Body) -> Locals<'r> {
+        let mut locals = Locals::new(cx.region());
         for ty in &body.types {
-            let env = locals.env().clone();
+            let env = *locals.env();
             locals.push_bound(ok(eval(cx, &env, *ty)));
         }
         locals
@@ -527,7 +529,7 @@ impl World {
         let (same, found) = self.with_cx(|cx, levels| {
             let mut locals = World::locals(cx, body);
             let found = ok(type_of(cx, levels, &mut locals, term));
-            let env = locals.env().clone();
+            let env = *locals.env();
             let expected = ok(eval(cx, &env, expected));
             let at = ConvAt {
                 depth: locals.depth(),
@@ -552,7 +554,8 @@ impl World {
             let Some(form) = cx.store().form(id) else {
                 panic!("the store does not hold the form");
             };
-            ok(form_type(cx, levels, &mut locals, form, 0))
+            // The type found lives in the context, which ends here.
+            ok(form_type(cx, levels, &mut locals, form, 0)).map(|_| ())
         });
         match judged {
             Err(refused) => refused,
@@ -678,7 +681,8 @@ fn a_local_with_an_address_is_written_read_and_ended_through_its_access() {
     w.bind(&mut body, "done", end);
     let value = w.field(&body, "got", 0);
     let demo = w.define("demo", body, u64_ty, value);
-    let checked = w.check();
+    let region = Region::new();
+    let checked = w.check(&region);
     checked.accepts(demo);
     // A definition that binds a local with an address is an action, though
     // its type takes and gives nothing used once (rule 6 of `lang.md` 1.3).
@@ -715,7 +719,8 @@ fn a_read_with_an_access_already_used_is_refused() {
     w.bind(&mut body, "done", end);
     let value = w.field(&body, "second", 0);
     let twice = w.define("twice", body, u64_ty, value);
-    let checked = w.check();
+    let region = Region::new();
+    let checked = w.check(&region);
     let error = checked.only(twice);
     assert_eq!(error.code, CheckCode::Usage);
     assert_eq!(error.code.number(), 4001);
@@ -751,7 +756,8 @@ fn the_end_of_a_cell_with_a_part_below_one_is_refused() {
     w.bind_as(&mut body, "done", w.c.unit_ty, end);
     let seven = w.c.b.u64_lit(7);
     let half = w.define("half", body, u64_ty, seven);
-    let checked = w.check();
+    let region = Region::new();
+    let checked = w.check(&region);
     checked.refuses(half, Refused::NotWhole);
     assert_eq!(checked.only(half).code.number(), 4019);
 }
@@ -781,7 +787,8 @@ fn the_end_of_a_cell_that_holds_a_value_used_once_is_refused() {
     w.bind_as(&mut body, "done", w.c.unit_ty, end);
     let seven = w.c.b.u64_lit(7);
     let drops = w.define("drops", body, w.c.u64_ty, seven);
-    let checked = w.check();
+    let region = Region::new();
+    let checked = w.check(&region);
     checked.refuses(drops, Refused::CannotDie);
     assert_eq!(checked.only(drops).code.number(), 4006);
 }
@@ -818,19 +825,24 @@ fn a_cell_that_was_moved_out_of_ends_empty() {
     w.bind(&mut body, "done", end);
     let value = w.field(&body, "moved", 0);
     let through = w.define("through", body, thread_ty, value);
-    w.check().accepts(through);
+    let region = Region::new();
+    w.check(&region).accepts(through);
 }
 
 /// A definition that makes a cell and gets rid of its access with no end,
 /// with one more statement written by the test.
-fn with_no_end(mut w: World, statement: impl FnOnce(&mut World, &mut Body)) -> (Checked, GlobalId) {
+fn with_no_end<'r>(
+    region: &'r Region,
+    mut w: World,
+    statement: impl FnOnce(&mut World, &mut Body),
+) -> (Checked<'r>, GlobalId) {
     let u64_ty = w.c.u64_ty;
     let mut body = Body::default();
     a_local(&mut w, &mut body);
     statement(&mut w, &mut body);
     let seven = w.c.b.u64_lit(7);
     let made = w.define("made", body, u64_ty, seven);
-    (w.check(), made)
+    (w.check(region), made)
 }
 
 /// `spare = discard(u64, cell.at, .Uninit, 1, cell.access)`.
@@ -848,7 +860,8 @@ fn discard_local(w: &mut World, body: &mut Body) {
 
 #[test]
 fn a_frame_mark_that_is_dropped_is_refused() {
-    let (checked, made) = with_no_end(World::new(), discard_local);
+    let region = Region::new();
+    let (checked, made) = with_no_end(&region, World::new(), discard_local);
     let error = checked.only(made);
     assert_eq!(error.code, CheckCode::Usage);
     assert!(error.notes.is_empty());
@@ -856,7 +869,8 @@ fn a_frame_mark_that_is_dropped_is_refused() {
 
 #[test]
 fn a_frame_mark_used_anywhere_but_the_end_is_refused() {
-    let (checked, made) = with_no_end(World::new(), |w, body| {
+    let region = Region::new();
+    let (checked, made) = with_no_end(&region, World::new(), |w, body| {
         discard_local(w, body);
         // Any other taker of a token is no end of the cell.
         let at = w.field(body, "cell", CELL_AT);
@@ -872,7 +886,8 @@ fn a_frame_mark_used_anywhere_but_the_end_is_refused() {
 
 #[test]
 fn what_a_cell_gives_is_used_by_its_fields_only() {
-    let (checked, made) = with_no_end(World::new(), |w, body| {
+    let region = Region::new();
+    let (checked, made) = with_no_end(&region, World::new(), |w, body| {
         // `other = cell;` would carry the frame mark where no end is.
         let whole = w.v(body, "cell");
         w.bind(body, "other", whole);
@@ -889,7 +904,8 @@ fn what_a_cell_gives_is_used_by_its_fields_only() {
 
 #[test]
 fn a_frame_mark_used_twice_is_refused() {
-    let (checked, made) = with_no_end(World::new(), |w, body| {
+    let region = Region::new();
+    let (checked, made) = with_no_end(&region, World::new(), |w, body| {
         let u64_ty = w.c.u64_ty;
         let (frame, access) = (
             w.field(body, "cell", CELL_FRAME),
@@ -924,7 +940,8 @@ fn the_cell_of_a_local_stands_as_the_value_of_a_binding_only() {
     let cell = w.c.b.cell_of(u64_ty);
     let bare = w.define("bare", Body::default(), w.c.unit_ty, cell);
     let mut levels = w.c.b.level_graph();
-    let mut cx = w.c.b.take_cx();
+    let region = Region::new();
+    let mut cx = w.c.b.take_cx(&region);
     let mut info = CheckInfo::default();
     let no_size =
         |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);
@@ -980,28 +997,35 @@ fn the_address_of_a_field_is_a_ref_of_the_type_of_its_cell() {
     let x = w.c.b.field_ref(p, 0, "x");
     let fields = w.define("fields", body, expected, data);
     // Two addresses of one field are one address, and two fields are two.
-    let mut cx = w.c.b.take_cx();
+    let region = Region::new();
+    let mut cx = w.c.b.take_cx(&region);
     let mut levels = LevelGraph::new();
     let env = Env::empty()
-        .push(Value::var(Lvl(0)))
-        .push(Value::var(Lvl(1)));
-    let same = |cx: &mut Cx, levels: &mut LevelGraph, one: TermId, other: TermId| {
-        let (one, other) = (ok(eval(cx, &env, one)), ok(eval(cx, &env, other)));
+        .push(&region, Value::var(Lvl(0)))
+        .push(&region, Value::var(Lvl(1)));
+    fn same<'r>(
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        env: &Env<'r>,
+        one: TermId,
+        other: TermId,
+    ) -> bool {
+        let (one, other) = (ok(eval(cx, env, one)), ok(eval(cx, env, other)));
         let at = ConvAt {
             depth: Lvl(2),
             mode: ConvMode::Full,
             origin: Origin::CHECKER,
         };
         ok(convert(cx, levels, at, &one, &other, &mut NoSolving)).is_equal()
-    };
-    assert!(same(&mut cx, &mut levels, y, y));
-    assert!(!same(&mut cx, &mut levels, x, y));
-    assert!(!same(&mut cx, &mut levels, y, data));
+    }
+    assert!(same(&mut cx, &mut levels, &env, y, y));
+    assert!(!same(&mut cx, &mut levels, &env, x, y));
+    assert!(!same(&mut cx, &mut levels, &env, y, data));
     // Written back, the address is the term it was, and it holds no
     // unknown for `zonk` to write out.
     let value = ok(eval(&cx, &env, y));
     let back = ok(quote(&mut cx, Lvl(2), &value, QuoteMode::Folded));
-    assert!(same(&mut cx, &mut levels, back, y));
+    assert!(same(&mut cx, &mut levels, &env, back, y));
     assert_eq!(ok(zonk(&mut cx, Lvl(2), y)), y);
     let _ = fields;
 }
@@ -1024,7 +1048,8 @@ fn the_address_of_a_field_that_is_not_in_the_program_is_refused() {
     assert_eq!(w.refused(&body, tag), Refused::NoCell(1));
     let result = w.c.ref_of(w.c.u64_ty);
     let erased = w.define("erased", body, result, tag);
-    let checked = w.check();
+    let region = Region::new();
+    let checked = w.check(&region);
     checked.refuses(erased, Refused::NoCell(1));
     assert_eq!(checked.only(erased).code.number(), 2038);
 }
@@ -1121,14 +1146,16 @@ fn a_record_is_cut_one_field_is_written_and_it_is_mended_to_the_new_constructor(
     let given = w.holds(point, p, moved, one);
     let value = w.gives("access", given, whole);
     let move_right = w.define("move_right", body, result, value);
-    w.check().accepts(move_right);
+    let region = Region::new();
+    w.check(&region).accepts(move_right);
 }
 
 /// A point is cut and mended with nothing written, at that part: the mend
 /// gives back the content of the shell.
 fn cut_and_mended_as_it_was(part: fn(&mut World) -> TermId) {
     let (w, peek) = peek_x(part);
-    w.check().accepts(peek);
+    let region = Region::new();
+    w.check(&region).accepts(peek);
 }
 
 /// `peek_x`, which cuts the access to a `Point`, reads `p.x` and mends the
@@ -1193,7 +1220,8 @@ fn a_record_whose_constructor_is_not_visible_is_not_cut() {
         .set_ctor_visible(point_of, Visible::Module(0)));
     ok(w.c.b.signature.set_module(peek, 1));
     // The cut and the mend are each refused.
-    let checked = w.check();
+    let region = Region::new();
+    let checked = w.check(&region);
     let errors = checked.errors_of(peek);
     assert_eq!(errors.len(), 2, "{errors:#?}");
     for error in errors {
@@ -1207,7 +1235,8 @@ fn a_record_whose_constructor_is_not_visible_is_not_cut() {
         .signature
         .set_ctor_visible(point_of, Visible::Module(0)));
     ok(w.c.b.signature.set_module(peek, 0));
-    w.check().accepts(peek);
+    let region = Region::new();
+    w.check(&region).accepts(peek);
 }
 
 #[test]
@@ -1264,7 +1293,8 @@ fn refused_mend(mut w: World, mut body: Body, mend: TermId, refused: Refused) {
     let given = w.holds(point, p, old, half);
     let value = w.gives("access", given, whole);
     let mended = w.define("mended", body, result, value);
-    w.check().refuses(mended, refused);
+    let region = Region::new();
+    w.check(&region).refuses(mended, refused);
 }
 
 #[test]
@@ -1352,7 +1382,8 @@ fn a_mend_with_a_field_at_another_part_than_the_shell_is_refused() {
     let given = w.holds(point, p, old, one);
     let value = w.gives("access", given, whole);
     let uneven = w.define("uneven", body, result, value);
-    let checked = w.check();
+    let region = Region::new();
+    let checked = w.check(&region);
     checked.refuses(uneven, Refused::AnotherPart(0));
     assert_eq!(checked.only(uneven).code.number(), 4019);
 }
@@ -1480,7 +1511,8 @@ fn a_field_whose_type_names_another_is_written_and_the_mend_checks_them_together
     let (given, whole) = (grown(&mut w, &body), w.v(&body, "whole"));
     let value = w.gives("access", given, whole);
     let grow = w.define("grow", body, result, value);
-    w.check().accepts(grow);
+    let region = Region::new();
+    w.check(&region).accepts(grow);
 }
 
 #[test]
@@ -1502,7 +1534,8 @@ fn a_mend_whose_fields_do_not_check_against_each_other_is_refused() {
     let (given, whole) = (grown(&mut w, &body), w.v(&body, "whole"));
     let value = w.gives("access", given, whole);
     let grow = w.define("grow", body, result, value);
-    let checked = w.check();
+    let region = Region::new();
+    let checked = w.check(&region);
     checked.refuses(grow, Refused::AnotherContent(1));
     assert_eq!(checked.only(grow).code.number(), 3002);
 }
@@ -1615,7 +1648,8 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     let given = w.holds(some, b, changed, one);
     let value = w.gives("access", given, whole);
     let rebase = w.define("rebase", body, result, value);
-    w.check().accepts(rebase);
+    let region = Region::new();
+    w.check(&region).accepts(rebase);
 }
 
 #[test]
@@ -1719,7 +1753,8 @@ fn an_uninit_record_is_filled_field_by_field() {
     let (given, whole) = (made(&mut w, &body), w.v(&body, "whole"));
     let value = w.gives("access", given, whole);
     let fill = w.define("fill", body, result, value);
-    w.check().accepts(fill);
+    let region = Region::new();
+    w.check(&region).accepts(fill);
 }
 
 #[test]
@@ -1766,7 +1801,8 @@ fn a_record_whose_fields_are_forgotten_is_mended_empty() {
     let given = w.c.access_of(point, p, empty, one);
     let value = w.gives("access", given, whole);
     let empty = w.define("empty", body, result, value);
-    w.check().accepts(empty);
+    let region = Region::new();
+    w.check(&region).accepts(empty);
 }
 
 #[test]
@@ -1788,7 +1824,8 @@ fn a_cut_of_a_content_that_is_not_known_is_refused() {
     w.bind_as(&mut body, "pieces", w.c.unit_ty, cut);
     let seven = w.c.b.u64_lit(7);
     let blind = w.define("blind", body, w.c.u64_ty, seven);
-    let checked = w.check();
+    let region = Region::new();
+    let checked = w.check(&region);
     checked.refuses(blind, Refused::ContentNotKnown);
 }
 
@@ -1997,7 +2034,8 @@ fn a_token_the_content_holds_comes_out_at_the_cut_and_goes_back_at_the_mend() {
     let given = w.holds(owner, o, old, one);
     let value = w.gives("access", given, whole);
     let open = w.define("open", body, result, value);
-    w.check().accepts(open);
+    let region = Region::new();
+    w.check(&region).accepts(open);
 }
 
 #[test]
@@ -2075,7 +2113,8 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_token_with_no_part_is_refused(
     w.bind_as(&mut body, "pieces", w.c.unit_ty, cut);
     let seven = w.c.b.u64_lit(7);
     let shared = w.define("shared", body, w.c.u64_ty, seven);
-    let checked = w.check();
+    let region = Region::new();
+    let checked = w.check(&region);
     checked.refuses(shared, Refused::HoldsNoPart(1));
     assert_eq!(checked.only(shared).code.number(), 4019);
 
@@ -2108,7 +2147,8 @@ fn a_form_that_takes_a_token_stands_in_code_only() {
     let ty = w.c.b.pi(&body.params, w.c.u64_ty);
     let lam = w.c.b.lam(&body.params, erased);
     let ghost = w.c.b.define("ghost", ty, lam);
-    let checked = w.check();
+    let region = Region::new();
+    let checked = w.check(&region);
     let errors = checked.errors_of(ghost);
     assert!(
         errors
@@ -2160,7 +2200,8 @@ fn a_tracked_function_makes_no_cell_and_cuts_and_mends() {
     let given = w.holds(point, p, old, half);
     let value = w.gives("access", given, whole);
     let moved = w.define_of("moved", body, result, value, PiClass::Tracked);
-    let checked = w.check();
+    let region = Region::new();
+    let checked = w.check(&region);
     let errors = checked.errors_of(framed);
     assert!(!errors.is_empty());
     assert!(
@@ -2206,7 +2247,8 @@ fn a_string_literal_is_read_through_its_frozen() {
     w.bind(&mut body, "spare", spare);
     let unit = w.c.b.ctor(w.c.unit_of);
     let say = w.define("say", body, w.c.unit_ty, unit);
-    w.check().accepts(say);
+    let region = Region::new();
+    w.check(&region).accepts(say);
 }
 
 #[test]
@@ -2218,7 +2260,8 @@ fn two_literals_of_the_same_bytes_are_one_and_others_are_not() {
         w.c.b.str_bytes("world"),
     );
     let (fact, text) = (w.c.b.str_frozen("hello"), w.c.b.str_lit("hello"));
-    let mut cx = w.c.b.take_cx();
+    let region = Region::new();
+    let mut cx = w.c.b.take_cx(&region);
     let mut levels = LevelGraph::new();
     let mut same = |one: TermId, other: TermId| {
         let (one, other) = (
@@ -2266,9 +2309,12 @@ fn a_part_is_its_one_spelling() {
     assert_eq!(w.c.b.print(half), "1/2");
     assert_eq!(w.c.b.print(two_quarters), "1/2");
     assert_eq!(w.c.b.print(whole), "1");
-    let mut cx = w.c.b.take_cx();
+    let region = Region::new();
+    let mut cx = w.c.b.take_cx(&region);
     let mut levels = LevelGraph::new();
-    let value = |cx: &Cx, term: TermId| ok(eval(cx, &Env::empty(), term));
+    fn value<'r>(cx: &Cx<'r>, term: TermId) -> Value<'r> {
+        ok(eval(cx, &Env::empty(), term))
+    }
     let mut same = |cx: &mut Cx, one: TermId, other: TermId| {
         let (one, other) = (value(cx, one), value(cx, other));
         let at = ConvAt {
@@ -2316,12 +2362,13 @@ fn two_cuts_of_one_access_are_two_values() {
     let first = w.c.b.let_in("pieces", ty, cut, bound);
     let bound = w.c.b.var(0);
     let second = w.c.b.let_in("pieces", ty, cut, bound);
-    let mut cx = w.c.b.take_cx();
+    let region = Region::new();
+    let mut cx = w.c.b.take_cx(&region);
     let mut levels = LevelGraph::new();
     let env = Env::empty()
-        .push(Value::var(Lvl(0)))
-        .push(Value::var(Lvl(1)))
-        .push(Value::var(Lvl(2)));
+        .push(&region, Value::var(Lvl(0)))
+        .push(&region, Value::var(Lvl(1)))
+        .push(&region, Value::var(Lvl(2)));
     let (one, other) = (ok(eval(&cx, &env, first)), ok(eval(&cx, &env, second)));
     assert!(matches!(&one, Value::Rigid(Head::Bound(..), _)));
     let at = ConvAt {
@@ -2359,10 +2406,11 @@ fn a_frame_mark_is_a_token_and_an_address_is_one_word() {
     let at = w.c.b.var(0);
     let mark = w.c.b.frame_ty(at);
     let mut levels = w.c.b.level_graph();
-    let mut cx = w.c.b.take_cx();
-    let env = Env::empty().push(Value::var(Lvl(0)));
+    let region = Region::new();
+    let mut cx = w.c.b.take_cx(&region);
+    let env = Env::empty().push(&region, Value::var(Lvl(0)));
     let address = ok(eval(&cx, &env, address));
-    let types = [address.clone()];
+    let types = [address];
     let mark = ok(eval(&cx, &env, mark));
     assert_eq!(
         ok(class_of(&cx, class::Locals::Types(&types), &mark)),
@@ -2404,7 +2452,8 @@ fn a_type_splits_when_every_token_it_holds_has_a_part() {
     let (at, empty, one) = (w.c.b.var(0), w.c.uninit_of(seer), w.c.b.whole());
     let to_a_seer = w.c.access_of(seer, at, empty, one);
     let mut levels = w.c.b.level_graph();
-    let mut cx = w.c.b.take_cx();
+    let region = Region::new();
+    let mut cx = w.c.b.take_cx(&region);
     let no_part = Splits::No(NoPart::Holds(w.prophecy));
     let cases = [
         (u64_ty, address, Splits::Yes),
@@ -2422,7 +2471,7 @@ fn a_type_splits_when_every_token_it_holds_has_a_part() {
     ];
     for (ty, under, expected) in cases {
         let under = ok(eval(&cx, &Env::empty(), under));
-        let env = Env::empty().push(Value::var(Lvl(0)));
+        let env = Env::empty().push(&region, Value::var(Lvl(0)));
         let value = ok(eval(&cx, &env, ty));
         let types = [under];
         let found = ok(splits(
@@ -2452,8 +2501,9 @@ fn a_type_variable_splits_by_its_sort_or_by_a_hypothesis() {
     for (sort, expected) in sorts {
         let sort = w.c.b.sort_of(sort);
         let mut levels = w.c.b.level_graph();
-        let mut cx = w.c.b.take_cx();
-        let env = Env::empty().push(Value::var(Lvl(0)));
+        let region = Region::new();
+        let mut cx = w.c.b.take_cx(&region);
+        let env = Env::empty().push(&region, Value::var(Lvl(0)));
         let types = [ok(eval(&cx, &Env::empty(), sort))];
         let ty = Value::var(Lvl(0));
         let locals = class::Locals::Types(&types);
@@ -2494,10 +2544,11 @@ fn a_family_of_facts_splits_each_instance_it_names() {
     let first = w.c.b.written(Written::None, "first", at_x);
     let pair = w.c.b.tuple_ty(&[first]);
     let mut levels = w.c.b.level_graph();
-    let mut cx = w.c.b.take_cx();
+    let region = Region::new();
+    let mut cx = w.c.b.take_cx(&region);
     let env = Env::empty()
-        .push(Value::var(Lvl(0)))
-        .push(Value::var(Lvl(1)));
+        .push(&region, Value::var(Lvl(0)))
+        .push(&region, Value::var(Lvl(1)));
     let types = [
         ok(eval(&cx, &Env::empty(), family)),
         ok(eval(&cx, &Env::empty(), u64_ty)),
