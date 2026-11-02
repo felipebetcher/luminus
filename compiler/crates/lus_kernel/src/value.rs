@@ -34,13 +34,67 @@ pub struct Value(Rc<Node>);
 #[derive(Debug)]
 struct Node {
     kind: ValueKind,
-    reach: Cell<Option<Reach>>,
-    /// What one step at the head gives: `None` inside when the head takes
-    /// no step.
-    step: OnceCell<Option<Value>>,
-    /// The weak head normal form: `None` inside when the value is one
-    /// already, so a node never holds itself.
-    normal: OnceCell<Option<Value>>,
+    reach: ReachCell,
+    /// Which of the two answers below was found to be no value, as the bits
+    /// [`NO_STEP`] and [`OWN_NORMAL`]. An answer found is set once and never
+    /// changes.
+    none: Cell<u8>,
+    /// What one step at the head gives, when it gives a value.
+    step: OnceCell<Value>,
+    /// The weak head normal form, when it is another value: a value that is
+    /// one already has the bit [`OWN_NORMAL`], so a node never holds itself.
+    normal: OnceCell<Value>,
+}
+
+/// The head of the value takes no step.
+const NO_STEP: u8 = 1;
+/// The value is its own weak head normal form.
+const OWN_NORMAL: u8 = 2;
+
+/// A [`Reach`] that may not be known yet, in twelve bytes: `context` is
+/// [`u32::MAX`] while it is not known, which no reach has, since a variable
+/// of a context is below [`FIRST_PLACEHOLDER`]; and `low` above `high`
+/// stands for no variable of a closure.
+#[derive(Debug)]
+struct ReachCell {
+    context: Cell<u32>,
+    low: Cell<u32>,
+    high: Cell<u32>,
+}
+
+impl ReachCell {
+    fn new() -> Self {
+        ReachCell {
+            context: Cell::new(u32::MAX),
+            low: Cell::new(1),
+            high: Cell::new(0),
+        }
+    }
+
+    fn get(&self) -> Option<Reach> {
+        let context = self.context.get();
+        if context == u32::MAX {
+            return None;
+        }
+        let (low, high) = (self.low.get(), self.high.get());
+        Some(Reach {
+            context,
+            closures: (low <= high).then_some((low, high)),
+        })
+    }
+
+    fn set(&self, reach: Option<Reach>) {
+        let Some(reach) = reach else {
+            self.context.set(u32::MAX);
+            return;
+        };
+        debug_assert!(reach.context < u32::MAX, "a reach past every variable");
+        let (low, high) = reach.closures.unwrap_or((1, 0));
+        debug_assert!(low <= high || reach.closures.is_none(), "an empty range");
+        self.low.set(low);
+        self.high.set(high);
+        self.context.set(reach.context);
+    }
 }
 
 /// Which variables a value or an environment may mention, as two bounds: a
@@ -303,6 +357,21 @@ fn find_reach<'v>(part: Part<'v>) -> Reach {
     last
 }
 
+impl Node {
+    /// True when the weak head normal form was found.
+    fn normal_known(&self) -> bool {
+        self.normal.get().is_some() || self.none.get() & OWN_NORMAL != 0
+    }
+
+    /// Keeps that the value is its own weak head normal form, unless one was
+    /// kept already.
+    fn own_normal(&self) {
+        if !self.normal_known() {
+            self.none.set(self.none.get() | OWN_NORMAL);
+        }
+    }
+}
+
 impl Value {
     /// A value of this shape.
     ///
@@ -312,7 +381,8 @@ impl Value {
     pub fn new(kind: ValueKind) -> Self {
         Value(Rc::new(Node {
             kind,
-            reach: Cell::new(None),
+            reach: ReachCell::new(),
+            none: Cell::new(0),
             step: OnceCell::new(),
             normal: OnceCell::new(),
         }))
@@ -328,21 +398,32 @@ impl Value {
     ///
     /// [`crate::eval::whnf`].
     pub(crate) fn known_normal(&self) -> Option<Value> {
-        self.0
-            .normal
-            .get()
-            .map(|normal| normal.clone().unwrap_or_else(|| self.clone()))
+        match self.0.normal.get() {
+            Some(normal) => Some(normal.clone()),
+            None => (self.0.none.get() & OWN_NORMAL != 0).then(|| self.clone()),
+        }
     }
 
     /// What one step at the head of the value gives, when a step was
     /// taken: `Some(None)` when the head takes none.
     pub(crate) fn known_step(&self) -> Option<Option<Value>> {
-        self.0.step.get().cloned()
+        match self.0.step.get() {
+            Some(step) => Some(Some(step.clone())),
+            None => (self.0.none.get() & NO_STEP != 0).then_some(None),
+        }
     }
 
     /// Keeps what one step at the head of the value gives.
     pub(crate) fn keep_step(&self, step: Option<&Value>) {
-        let _ = self.0.step.set(step.cloned());
+        if self.0.step.get().is_some() || self.0.none.get() & NO_STEP != 0 {
+            return;
+        }
+        match step {
+            Some(step) => {
+                let _ = self.0.step.set(step.clone());
+            }
+            None => self.0.none.set(self.0.none.get() | NO_STEP),
+        }
     }
 
     /// Keeps `normal` as the weak head normal form of the value, and says
@@ -362,10 +443,12 @@ impl Value {
     /// [`crate::eval::whnf`].
     pub(crate) fn keep_normal(&self, normal: &Value) {
         if normal.same(self) {
-            let _ = self.0.normal.set(None);
+            self.0.own_normal();
         } else {
-            let _ = normal.0.normal.set(None);
-            let _ = self.0.normal.set(Some(normal.clone()));
+            normal.0.own_normal();
+            if !self.0.normal_known() {
+                let _ = self.0.normal.set(normal.clone());
+            }
         }
     }
 
@@ -1349,10 +1432,10 @@ impl Dismantle {
     /// Takes out the parts of a node: those of its shape, and the step and
     /// the weak head normal form kept with it.
     fn node(&mut self, node: &mut Node) {
-        if let Some(Some(step)) = node.step.take() {
+        if let Some(step) = node.step.take() {
             self.value(step);
         }
-        if let Some(Some(normal)) = node.normal.take() {
+        if let Some(normal) = node.normal.take() {
             self.value(normal);
         }
         self.kind(&mut node.kind);
@@ -1429,9 +1512,7 @@ const EMPTIED: ValueKind = ValueKind::Integer(IntegerType::U64, 0);
 /// False when a node holds no other value and no environment, in its shape,
 /// as its step or as its weak head normal form, so dropping it frees no part.
 fn node_holds_parts(node: &Node) -> bool {
-    holds_parts(&node.kind)
-        || matches!(node.step.get(), Some(Some(_)))
-        || matches!(node.normal.get(), Some(Some(_)))
+    holds_parts(&node.kind) || node.step.get().is_some() || node.normal.get().is_some()
 }
 
 /// False when a value of this shape holds no other value and no
@@ -1540,6 +1621,57 @@ mod tests {
 
     fn number(n: u64) -> Value {
         Value::new(ValueKind::Integer(IntegerType::U64, n))
+    }
+
+    #[test]
+    fn a_node_is_ninety_six_bytes() {
+        // With the two counts of its `Rc` it takes 112 bytes, a size class
+        // of the allocator below 128.
+        assert_eq!(size_of::<Node>(), 96);
+    }
+
+    #[test]
+    fn a_reach_cell_gives_back_what_was_set() {
+        let cell = ReachCell::new();
+        assert_eq!(cell.get(), None);
+        let alone = Reach::of(Lvl(4));
+        cell.set(Some(alone));
+        assert_eq!(cell.get(), Some(alone));
+        let both = alone.join(Reach::of(Lvl(FIRST_PLACEHOLDER + 2)));
+        cell.set(Some(both));
+        assert_eq!(cell.get(), Some(both));
+        cell.set(None);
+        assert_eq!(cell.get(), None);
+    }
+
+    #[test]
+    fn a_step_and_a_normal_form_are_kept_once_whether_or_not_they_are_values() {
+        let value = number(1);
+        let other = number(2);
+        assert!(value.known_step().is_none());
+        value.keep_step(None);
+        value.keep_step(Some(&other));
+        assert!(matches!(value.known_step(), Some(None)));
+        assert!(value.known_normal().is_none());
+        value.keep_normal(&value);
+        value.keep_normal(&other);
+        assert!(
+            value
+                .known_normal()
+                .is_some_and(|normal| normal.same(&value))
+        );
+        let third = number(3);
+        third.keep_normal(&other);
+        assert!(
+            third
+                .known_normal()
+                .is_some_and(|normal| normal.same(&other))
+        );
+        assert!(
+            other
+                .known_normal()
+                .is_some_and(|normal| normal.same(&other))
+        );
     }
 
     fn read(value: Option<&Value>) -> Option<u64> {
