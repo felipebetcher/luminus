@@ -356,7 +356,13 @@ it has more facts than the one before and fewer than the whole scope, and
 a goal that mentions no variable, such as `Empty`, reads every fact at
 once. What fails under the rings is decided under the whole scope, so the
 answer is the one the rule gives: a goal that only a contradiction among
-facts it does not reach proves is still proved.
+facts it does not reach proves is still proved. A goal the checker asks
+quietly (`Ctx::ask_quietly`), to choose what to write, is decided under the
+whole scope at once: most such goals do not hold, and a ring tried for one
+of them is work lost. Within one stage of a decision the closure over a list
+of equations is read once, and a closure over a list that starts with it
+reads only the rest (`holes::Begun`): a ring, the same ring after the steps
+of the contents, and the whole scope often share their first equations.
 
 **What a hole unfolds** (`holes::closing`). A decided hole is a goal closed
 over the locals it reads, with every definition a branch made unfolded. It
