@@ -598,14 +598,16 @@ fn a_node_is_written_out_once_when_it_is_first_read() {
     let call = fixture.f_of(a);
     let value = fixture.value(call);
     let node = fixture.curry(&mut closure, &mut terms, &value);
-    let curried = fixture.cx.store().term_count();
+    // The store's mark shows the writing, where the count of nodes may not:
+    // an equal call the checker made is given back as the same node.
+    let curried = fixture.cx.store().mark();
     let term = fixture.term(&terms, node);
     let ty = fixture.ty(&terms, node);
-    let read = fixture.cx.store().term_count();
-    assert!(read > curried, "currying wrote the term of the node");
+    let read = fixture.cx.store().mark();
+    assert_ne!(read, curried, "currying wrote the term of the node");
     assert_eq!(fixture.term(&terms, node), term);
     assert_eq!(fixture.ty(&terms, node), ty);
-    assert_eq!(fixture.cx.store().term_count(), read);
+    assert_eq!(fixture.cx.store().mark(), read);
 }
 
 #[test]
