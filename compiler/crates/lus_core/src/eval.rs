@@ -2694,15 +2694,19 @@ fn builtin_call<'r>(
     args: &[Value<'r>],
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
+    // A global that is no builtin has no rule: most calls of a global end
+    // here.
+    let Some(known) = cx.known_of(id) else {
+        return Ok(None);
+    };
     let builtins = cx.signature.builtins();
-    let known = cx.known_of(id);
-    if known == Some(Known::PreludeLayoutOf) {
+    if known == Known::PreludeLayoutOf {
         let [of] = args else {
             return Ok(None);
         };
         return crate::layout::value(cx, of, depth);
     }
-    if known == Some(Known::PreludeRep) {
+    if known == Known::PreludeRep {
         let [of, value] = args else {
             return Ok(None);
         };
@@ -2717,12 +2721,12 @@ fn builtin_call<'r>(
         };
         Ok(number_of(cx, *right, depth)?.map(|right| (left, right)))
     };
-    if known == Some(Known::PreludeAdd) {
+    if known == Known::PreludeAdd {
         return Ok(
             two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::add(&left, &right))))
         );
     }
-    if known == Some(Known::PreludeSub) {
+    if known == Known::PreludeSub {
         return Ok(
             two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::sub(&left, &right))))
         );
@@ -2731,27 +2735,27 @@ fn builtin_call<'r>(
     // (`lang.md` 2.11). Their bodies count in unary: `rem(13389, 65536)`
     // would run one call for each unit of `13389`. Both divisions are
     // total, `div(a, 0)` is `0` and `rem(a, 0)` is `a`.
-    if known == Some(Known::PreludeMul) {
+    if known == Known::PreludeMul {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(left * right))));
     }
-    if known == Some(Known::PreludeDiv) {
+    if known == Known::PreludeDiv {
         return Ok(
             two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::div(&left, &right))))
         );
     }
-    if known == Some(Known::PreludeRem) {
+    if known == Known::PreludeRem {
         return Ok(
             two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::rem(&left, &right))))
         );
     }
-    if known == Some(Known::PreludeHalf) {
+    if known == Known::PreludeHalf {
         let [only] = args else {
             return Ok(None);
         };
         return Ok(number_of(cx, *only, depth)?
             .map(|value| Value::Nat(cx.region().nat(nat::half(&value)))));
     }
-    if known == Some(Known::PreludePow2) {
+    if known == Known::PreludePow2 {
         let [only] = args else {
             return Ok(None);
         };
@@ -2762,7 +2766,7 @@ fn builtin_call<'r>(
     // A repeat of a closed count, and writes at closed indices over one,
     // are kept as the calls, and `length`, `content_at` and `contents` read
     // them as their bodies would, without one cell (`lang.md` 2.11).
-    if known == Some(Known::PreludeLength) {
+    if known == Known::PreludeLength {
         let [_, items] = args else {
             return Ok(None);
         };
@@ -2770,7 +2774,7 @@ fn builtin_call<'r>(
             cells_of(cx, items, depth)?.map(|cells| Value::Nat(cx.region().nat(cells.count)))
         );
     }
-    if known == Some(Known::PreludeContentAt) {
+    if known == Known::PreludeContentAt {
         let ([elem, cells, index], Some(uninit)) =
             (args, builtins.ctor(Known::PreludeContentCtorUninit))
         else {
@@ -2787,7 +2791,7 @@ fn builtin_call<'r>(
             None => Value::Ctor(uninit, cx.region().run([*elem])),
         }));
     }
-    if known == Some(Known::PreludeContents) {
+    if known == Known::PreludeContents {
         let ([elem, items], Some(content), Some(init), Some(replicate)) = (
             args,
             builtins.type_con(Known::PreludeContent),
@@ -2816,7 +2820,7 @@ fn builtin_call<'r>(
     // of its type come before it, and it carries them itself.
     // The lowest byte of a closed number is the `u8` of it modulo 256
     // (`lang.md` 3.5).
-    if known == Some(Known::BytesLowByte) {
+    if known == Known::BytesLowByte {
         let [of] = args else {
             return Ok(None);
         };
@@ -2851,7 +2855,7 @@ fn builtin_call<'r>(
         };
         return Ok(Some(Value::Integer(ty, low)));
     }
-    if known == Some(Known::MachineNat) || known == Some(Known::MachineInt) {
+    if known == Known::MachineNat || known == Known::MachineInt {
         let Some(last) = args.last() else {
             return Ok(None);
         };
@@ -2860,7 +2864,7 @@ fn builtin_call<'r>(
             return Ok(None);
         };
         let (negative, magnitude) = ty.number_of(bits);
-        if known == Some(Known::MachineNat) {
+        if known == Known::MachineNat {
             return Ok(match ty.sign {
                 crate::integer::Sign::Unsigned => {
                     Some(Value::Nat(cx.region().nat(BigUint::from(magnitude))))
@@ -2884,14 +2888,14 @@ fn builtin_call<'r>(
         return Ok(Some(Value::Ctor(ctor, cx.region().run([field]))));
     }
     // `bits_of` of a float literal is its bits as a `Nat` (`lang.md` 2.11).
-    if known == Some(Known::FloatsBitsOf) {
+    if known == Known::FloatsBitsOf {
         let [_, x] = args else {
             return Ok(None);
         };
         return Ok(crate::float::literal_at(cx, x, depth)?
             .map(|(_, bits)| Value::Nat(cx.region().nat(BigUint::from(bits)))));
     }
-    machine_call(cx, id, args, depth)
+    machine_call(cx, id, known, args, depth)
 }
 
 // ---- the equations of the machine externs ----------------------------------
@@ -2914,10 +2918,11 @@ fn builtin_call<'r>(
 fn machine_call<'r>(
     cx: &Cx<'r>,
     id: GlobalId,
+    known: Known,
     args: &[Value<'r>],
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    match cx.known_of(id).and_then(Builtins::computed_of) {
+    match Builtins::computed_of(known) {
         Some(Computed::Operation(operation)) => operation_call(cx, id, operation, args, depth),
         Some(Computed::Wrapping(form)) => wrapping_call(cx, id, form, args, depth),
         Some(Computed::Checked(form)) => checked_call(cx, id, form, args, depth),
