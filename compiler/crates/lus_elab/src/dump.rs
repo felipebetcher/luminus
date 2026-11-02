@@ -169,3 +169,102 @@ fn written(run: &mut Elaboration, term: TermId) -> String {
     run.ctx()
         .print_with_marks(term, &[], PrintOptions::verbose(), &marks)
 }
+
+/// No mark inferred: what a definition shows before the passes read it.
+struct NoMarks;
+
+impl InferredMarks for NoMarks {
+    fn let_mark(&self, _: LetId) -> Option<Mark> {
+        None
+    }
+
+    fn loop_marks(&self, _: FixId) -> Option<&[Mark]> {
+        None
+    }
+}
+
+/// What one item made, as text that does not depend on the ids the run
+/// handed out before it: each global given, with its type, its body and
+/// what the signature says of it, then each type former given, with its
+/// constructors. Two runs that made the same item write the same text.
+///
+/// # Cost
+///
+/// One print of each type and body, each linear in the term.
+pub fn print_made(
+    run: &Elaboration,
+    globals: &[GlobalId],
+    type_cons: std::ops::Range<u32>,
+) -> String {
+    let ctx = run.ctx();
+    let signature = ctx.cx().signature();
+    let print = |term: TermId| ctx.print_with_marks(term, &[], PrintOptions::verbose(), &NoMarks);
+    let mut out = String::new();
+    for &global in globals {
+        let Some(decl) = signature.global(global) else {
+            continue;
+        };
+        let _ = writeln!(
+            out,
+            "global {} {:?} action {} ghost {} checker {}",
+            ctx.text_of(decl.name),
+            decl.kind,
+            signature.is_action(global),
+            signature.is_ghost(global),
+            signature.runs_in_checker(global),
+        );
+        let _ = writeln!(out, "  : {}", print(decl.ty));
+        if let Some(body) = decl.body {
+            let _ = writeln!(out, "  = {}", print(body));
+        }
+        if let Some(cell) = signature.static_cell(global) {
+            let _ = writeln!(out, "  static {} {}", print(cell.ty), print(cell.value));
+        }
+    }
+    for index in type_cons {
+        let id = lus_core::ids::TypeConId::new(index);
+        let Some(decl) = signature.type_con(id) else {
+            continue;
+        };
+        let binders = |telescope| {
+            ctx.cx()
+                .store()
+                .telescope(telescope)
+                .unwrap_or_default()
+                .iter()
+                .map(|binder| format!("{}: {}", ctx.text_of(binder.name), print(binder.ty)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let _ = writeln!(
+            out,
+            "type {} ({}) [{}] {:?} {:?}",
+            ctx.text_of(decl.name),
+            binders(decl.params),
+            binders(decl.indices),
+            decl.class,
+            decl.tagged,
+        );
+        for &ctor in &decl.ctors {
+            let Some(found) = signature.ctor(ctor) else {
+                continue;
+            };
+            let indices: Vec<String> = ctx
+                .cx()
+                .store()
+                .terms(found.result_indices)
+                .iter()
+                .map(|term| print(*term))
+                .collect();
+            let _ = writeln!(
+                out,
+                "  ctor {} ({}) [{}] {:?}",
+                ctx.text_of(found.name),
+                binders(found.fields),
+                indices.join(", "),
+                found.visible,
+            );
+        }
+    }
+    out
+}

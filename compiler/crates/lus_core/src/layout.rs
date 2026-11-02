@@ -2015,7 +2015,14 @@ fn bound(
     };
     let strict = match store.term(head)? {
         crate::term::Term::Global(id) if Some(id) == builtins.global(Known::PreludeLt) => true,
-        crate::term::Term::Global(id) if cx.signature().global(id)?.body.is_some_and(le) => false,
+        crate::term::Term::Global(id)
+            if {
+                crate::watch::body(id);
+                cx.signature().global(id)?.body.is_some_and(le)
+            } =>
+        {
+            false
+        }
         _ if le(head) => false,
         _ => return None,
     };

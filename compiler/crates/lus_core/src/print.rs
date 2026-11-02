@@ -1749,6 +1749,11 @@ impl<'a> Printer<'a> {
         // A chain of renamings is as long as the modules it crosses, and no
         // run holds a chain this long; the bound only keeps the walk total.
         for _ in 0..MAX_RENAMINGS {
+            // A function is no renaming.
+            if crate::watch::body_is_function(at) {
+                break;
+            }
+            crate::watch::body(at);
             let Some(body) = self.signature.global(at).and_then(|decl| decl.body) else {
                 break;
             };

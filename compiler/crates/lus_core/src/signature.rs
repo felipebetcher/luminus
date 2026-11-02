@@ -639,6 +639,7 @@ impl Signature {
         id: GlobalId,
         asking: &mut Vec<GlobalId>,
     ) -> (u32, bool) {
+        crate::watch::body(id);
         if let Some(known) = self
             .heights
             .get(id.index() as usize)
@@ -1094,10 +1095,13 @@ impl Signature {
     ///
     /// Constant time: one index.
     pub fn is_action(&self, id: GlobalId) -> bool {
-        self.actions
+        let answer = self
+            .actions
             .get(id.index() as usize)
             .copied()
-            .unwrap_or(false)
+            .unwrap_or(false);
+        crate::watch::action(id, answer);
+        answer
     }
 
     /// True when the signature holds an action. With none, every call of a
@@ -1108,6 +1112,7 @@ impl Signature {
     /// Scans the whole table of actions: linear in the number of globals, on every
     /// call.
     pub fn has_actions(&self) -> bool {
+        crate::watch::any_action(&self.actions);
         self.actions.contains(&true)
     }
 

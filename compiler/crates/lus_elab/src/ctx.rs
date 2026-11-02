@@ -763,6 +763,9 @@ pub struct TypeInfo {
     pub ctors: Vec<CtorInfo>,
 }
 
+/// An origin's place, the definition it was made in, and its key.
+pub type SiteParts = (Loc, Option<u32>, Option<(u32, u8, u32)>);
+
 /// The top-level definition being elaborated.
 #[derive(Clone, Copy, Debug)]
 pub struct Definition {
@@ -1083,6 +1086,13 @@ pub struct Ctx<'s> {
     /// it began and what its signature reaches written again there
     /// ([`Ctx::compact_definition`]).
     compacts: bool,
+    /// Whether a definition stops once its global has its type, with no
+    /// body, as a forward declaration is ([`Ctx::stop_at_declaration`]).
+    declarations_only: bool,
+    /// Whether the definition at hand stopped so.
+    stopped_declared: bool,
+    /// Whether the last definition ended so.
+    was_declared_only: bool,
     /// The holes decided where they were made, by their origin, in the order
     /// they were made (`lang.md` 3.1, "When").
     decided_in_place: Vec<Origin>,
@@ -1393,6 +1403,9 @@ impl<'s> Ctx<'s> {
             asks_holes_in_place: false,
             asked_in_place: Vec::new(),
             compacts: false,
+            declarations_only: false,
+            stopped_declared: false,
+            was_declared_only: false,
             decided_in_place: Vec::new(),
             hole_budget: None,
             reports_holes: false,
@@ -6286,6 +6299,134 @@ impl<'s> Ctx<'s> {
     /// Whether the definitions are compacted ([`Ctx::compact_definitions`]).
     pub fn compacts(&self) -> bool {
         self.compacts
+    }
+
+    /// Makes each definition from here on stop once its global has its
+    /// type, or not. A run that elaborates a definition ahead of the ones
+    /// before it reads those this way: as forward declarations.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn set_declarations_only(&mut self, on: bool) {
+        self.declarations_only = on;
+    }
+
+    /// How many origins the run handed out: the last one's number.
+    pub fn origin_count(&self) -> u32 {
+        u32::try_from(self.origins.len()).unwrap_or(u32::MAX)
+    }
+
+    /// The place, the definition and the key of each origin past the
+    /// first `from`, in order.
+    pub fn origin_sites_from(&self, from: u32) -> Vec<SiteParts> {
+        self.origins
+            .iter()
+            .skip(from as usize)
+            .map(|site| (site.loc, site.definition, site.key))
+            .collect()
+    }
+
+    /// Adds an origin with its place, its definition and its key.
+    pub fn push_origin_site(
+        &mut self,
+        loc: Loc,
+        definition: Option<u32>,
+        key: Option<(u32, u8, u32)>,
+    ) -> Origin {
+        self.origins.push(OriginSite {
+            loc,
+            definition,
+            key,
+        });
+        let made = Origin(u32::try_from(self.origins.len()).unwrap_or(u32::MAX));
+        if let Some(key) = key {
+            self.origin_of.entry(key).or_insert(made);
+        }
+        made
+    }
+
+    /// The origin a key was given, if any.
+    pub fn origin_of_key(&self, key: (u32, u8, u32)) -> Option<Origin> {
+        self.origin_of.get(&key).copied()
+    }
+
+    /// The place of an origin past the checker's.
+    pub fn origin_loc(&self, origin: Origin) -> Option<Loc> {
+        let at = (origin.0 as usize).checked_sub(1)?;
+        self.origins.get(at).map(|site| site.loc)
+    }
+
+    /// How many names the run made.
+    pub fn name_count(&self) -> u32 {
+        u32::try_from(self.texts.len()).unwrap_or(u32::MAX)
+    }
+
+    /// The text of each name past the first `from`, in order.
+    pub fn name_texts_from(&self, from: u32) -> Vec<String> {
+        self.texts.iter().skip(from as usize).cloned().collect()
+    }
+
+    /// How many definitions were begun.
+    pub fn definition_count(&self) -> u32 {
+        u32::try_from(self.definitions.len()).unwrap_or(u32::MAX)
+    }
+
+    /// Each definition begun past the first `from`, in order.
+    pub fn definitions_from(&self, from: u32) -> Vec<Definition> {
+        self.definitions
+            .iter()
+            .skip(from as usize)
+            .copied()
+            .collect()
+    }
+
+    /// Adds a definition made elsewhere, as if it had been begun and ended
+    /// here.
+    pub fn push_definition(&mut self, definition: Definition) {
+        self.definitions.push(definition);
+    }
+
+    /// Whether each definition stops once its global has its type
+    /// ([`Ctx::set_declarations_only`]).
+    pub fn declarations_only(&self) -> bool {
+        self.declarations_only
+    }
+
+    /// Where a definition's global has its type, written with every
+    /// solution in: an error that stops the definition there when only
+    /// declarations are made ([`Ctx::set_declarations_only`]), and nothing
+    /// otherwise.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn stop_at_declaration(&mut self) -> Elab<()> {
+        if !self.declarations_only {
+            return Ok(());
+        }
+        self.stopped_declared = true;
+        Err(ElabError::Core(lus_core::error::CoreError::BadId))
+    }
+
+    /// Whether the definition at hand stopped at its declaration, and
+    /// forgets it; the last definition then ended so
+    /// ([`Ctx::take_was_declared_only`]).
+    pub fn take_stopped_declared(&mut self) -> bool {
+        let stopped = std::mem::take(&mut self.stopped_declared);
+        self.was_declared_only = stopped;
+        stopped
+    }
+
+    /// Whether the last definition stopped at its declaration, and forgets
+    /// it.
+    pub fn take_was_declared_only(&mut self) -> bool {
+        std::mem::take(&mut self.was_declared_only)
+    }
+
+    /// Whether the definition at hand stopped at its declaration.
+    pub fn stopped_declared(&self) -> bool {
+        self.stopped_declared
     }
 
     /// Cuts the store back to `mark`, where a definition began, and writes

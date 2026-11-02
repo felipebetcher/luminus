@@ -11,7 +11,7 @@
 
 mod compact;
 
-pub use compact::Tail;
+pub use compact::{Remap, Same, Tail};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -119,6 +119,11 @@ impl StoreMark {
     /// How many nodes the store held.
     pub fn terms(self) -> usize {
         self.terms
+    }
+
+    /// How many strings the store held.
+    pub fn strings(self) -> usize {
+        self.strings
     }
 }
 

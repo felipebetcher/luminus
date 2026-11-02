@@ -917,6 +917,7 @@ impl<'c, 's> Run<'c, 's> {
                     let reduces = decl.kind == GlobalKind::Def
                         && decl.unfold == Unfold::Transparent
                         && !(self.scope.may_not_end)(id);
+                    crate::watch::body(id);
                     match decl.body.map(|body| store.term(body)) {
                         Some(Some(Term::Lam(_, inner))) if reduces => {
                             if within.contains(&id) {
@@ -1304,6 +1305,7 @@ impl<'c, 's> Run<'c, 's> {
         if matches!(ty, Value::Pi(..)) {
             return Ok(name);
         }
+        crate::watch::body(id);
         let Some(body) = decl.body else {
             // A declared value: a symbol, or a ghost. Either is its name.
             return Ok(name);
@@ -1574,6 +1576,7 @@ impl<'c, 's> Run<'c, 's> {
         if self.may_not_end(id)? {
             return Err(Stop::Stuck(Stuck::MayNotEnd(id)));
         }
+        crate::watch::body(id);
         match (decl.kind, decl.body) {
             (GlobalKind::Def, Some(body)) => {
                 self.step()?;
@@ -1618,7 +1621,7 @@ impl<'c, 's> Run<'c, 's> {
     /// True for a declared value that is not a function or a type.
     fn declared_value(&mut self, id: GlobalId) -> Result<bool, Stop> {
         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
-        if decl.body.is_some() {
+        if crate::watch::has_body(id, decl.body) {
             return Ok(false);
         }
         let ty = self.global_type(id)?;
@@ -1971,7 +1974,7 @@ impl<'c, 's> Run<'c, 's> {
             Value::Rigid(Head::Var(level), _) => Ok(Stuck::Var(*level)),
             Value::Rigid(Head::Global(id), _) => {
                 let decl = self.cx.signature().global(*id).ok_or(CoreError::BadId)?;
-                if decl.body.is_some() {
+                if crate::watch::has_body(*id, decl.body) {
                     Ok(Stuck::MayNotEnd(*id))
                 } else {
                     Ok(Stuck::Extern(*id))

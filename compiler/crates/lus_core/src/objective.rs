@@ -272,7 +272,7 @@ impl Rules for Judge<'_> {
             Some(false) => return Ok(Objective::No(part(walk, whole))),
             None => {}
         }
-        if signature.global(id).ok_or(CoreError::BadId)?.body.is_some() {
+        if crate::watch::has_body(id, signature.global(id).ok_or(CoreError::BadId)?.body) {
             return Ok(Objective::Open(part(walk, whole)));
         }
         // Any other declared type: bytes and a fact are of no thread, and a

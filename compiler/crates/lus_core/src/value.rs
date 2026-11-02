@@ -1439,6 +1439,10 @@ impl Lazy {
             // fills the cell and `new` gives the work.
             Work::Ready => Err(CoreError::Malformed),
             Work::Global(id, body) => {
+                crate::watch::body(*id);
+                if crate::watch::declared_only(*id) {
+                    return Ok(Value::Rigid(Head::Global(*id), Spine::new()));
+                }
                 let value = eval::eval_at(cx, &Env::empty(), *body, depth)?;
                 crate::named::named_constant(cx, *id, value, depth)
             }

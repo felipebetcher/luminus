@@ -45,6 +45,8 @@
 //! private `fn` is read where it is called, and is left to its module.
 
 pub mod address;
+#[cfg(unix)]
+mod ahead;
 pub mod block;
 pub mod bundled;
 pub mod call;
@@ -85,6 +87,8 @@ pub mod moves;
 pub mod names;
 pub mod opened;
 pub mod operator;
+#[cfg(unix)]
+mod parallel;
 pub mod passes;
 pub mod path;
 pub mod pattern;
@@ -94,6 +98,8 @@ pub mod reads;
 pub mod roles;
 mod root_paths;
 pub mod session;
+#[cfg(unix)]
+pub mod shared;
 pub mod some;
 pub mod statics;
 pub mod tokens;

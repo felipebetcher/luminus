@@ -1115,7 +1115,7 @@ fn waits_on_its_arguments(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<bool
     let has_body = cx
         .signature()
         .global(id)
-        .is_some_and(|decl| decl.body.is_some());
+        .is_some_and(|decl| lus_core::watch::has_body(id, decl.body));
     if has_body {
         return Ok(false);
     }
