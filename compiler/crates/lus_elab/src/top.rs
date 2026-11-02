@@ -675,6 +675,7 @@ fn until_it_ends(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
     let mut fuelled = run.given.0.get(&attempt.item).cloned().unwrap_or_default();
     let outcome = attempts(run, attempt, &mut fuelled);
     run.ctx.set_fuelled(&[]);
+    run.ctx.set_not_guessed(None);
     if !fuelled.is_empty() {
         run.fuels.0.insert(attempt.item, fuelled);
     }
@@ -702,14 +703,49 @@ fn attempts_short(
     // Nothing of the statement is made yet, so going back here leaves no
     // trace of an attempt.
     let mut start = run.ctx.checkpoint();
+    // The `loop`s given a fuel before the check asked, that the check took
+    // another parameter of: the attempts after give them none.
+    let mut not_guessed: Vec<SourceExpr> = Vec::new();
     loop {
         let short = run.ctx.errors_short();
         run.ctx.set_fuelled(fuelled);
+        run.ctx.set_not_guessed(Some(&not_guessed));
         let first_term = run.ctx.cx().store().term_count();
         let outcome = once(run, attempt);
-        let wanted = match &outcome {
-            Ok(()) => unproved(&mut run.ctx, attempt, fuelled),
-            Err(ElabError::Plain(diagnostic))
+        let guessed = run.ctx.guessed();
+        let checked = match &outcome {
+            Ok(()) => Some(unproved(&mut run.ctx, attempt, fuelled, &guessed)),
+            Err(_) => None,
+        };
+        // A fuel given before the check asked stands where the check would
+        // have asked for it, and only there: an attempt that failed, or one
+        // where the check took another parameter, is made again without
+        // it, so what the definition ends as is what the attempts that wait
+        // for the check give (`lang.md` 2.14).
+        if !guessed.is_empty() {
+            let wrong = match &checked {
+                Some(checked) => checked.wrong.clone(),
+                None => guessed.clone(),
+            };
+            if !wrong.is_empty() {
+                run.ctx.rewind(start);
+                run.rewinds = run.rewinds.saturating_add(1);
+                run.closed.clear();
+                start = run.ctx.checkpoint();
+                not_guessed.extend(wrong);
+                continue;
+            }
+            let held = checked.iter().flat_map(|checked| &checked.held);
+            for site in held {
+                if !fuelled.contains(site) {
+                    fuelled.push(*site);
+                }
+            }
+        }
+        let wanted = match (&outcome, checked) {
+            (Ok(()), Some(checked)) => checked.wanted,
+            (Ok(()), None) => Vec::new(),
+            (Err(ElabError::Plain(diagnostic)), _)
                 if diagnostic.code == codes::CANNOT_PROVE_THAT_IT_ENDS =>
             {
                 if !keeps_its_type(&mut run.ctx, attempt.item) {
@@ -721,8 +757,10 @@ fn attempts_short(
             // A recursion that never ends, unfolded by a conversion before
             // the statement was done, is what runs into a limit of the
             // checker. It owes a fuel as it would at the end.
-            Err(error) if hit_a_limit(error) => made_unproved(&mut run.ctx, first_term, fuelled),
-            Err(_) => Vec::new(),
+            (Err(error), _) if hit_a_limit(error) => {
+                made_unproved(&mut run.ctx, first_term, fuelled)
+            }
+            (Err(_), _) => Vec::new(),
         };
         if wanted.is_empty() {
             let again =
@@ -819,43 +857,98 @@ fn keeps_its_type(ctx: &mut Ctx, item: ItemRef) -> bool {
     zonk_global_ty(ctx, global).is_ok()
 }
 
+/// What the structural check says of an attempt that finished.
+struct Checked {
+    /// The recursions it refuses that have no fuel yet, by the expression
+    /// that writes each.
+    wanted: Vec<SourceExpr>,
+    /// The `loop`s given a fuel before the check asked that were not owed
+    /// one: the check took another parameter, refused the `loop` still, or
+    /// could not be run.
+    wrong: Vec<SourceExpr>,
+    /// The `loop`s given a fuel before the check asked where it took the
+    /// fuel and no other parameter.
+    held: Vec<SourceExpr>,
+}
+
 /// The recursions of a statement the structural check refuses and that have
-/// no fuel yet, by the expression that writes each (`lang.md` 2.8 and 2.14).
-/// A fault of the check is left to the passes over the core, which report it.
-fn unproved(ctx: &mut Ctx, attempt: &Attempt, fuelled: &[SourceExpr]) -> Vec<SourceExpr> {
+/// no fuel yet (`lang.md` 2.8 and 2.14), and which of the `loop`s given a
+/// fuel before the check asked (`guessed`) were owed one. A fault of the
+/// check is left to the passes over the core, which report it.
+fn unproved(
+    ctx: &mut Ctx,
+    attempt: &Attempt,
+    fuelled: &[SourceExpr],
+    guessed: &[SourceExpr],
+) -> Checked {
+    let mut checked = Checked {
+        wanted: Vec::new(),
+        wrong: Vec::new(),
+        held: Vec::new(),
+    };
+    let not_run = |mut checked: Checked| {
+        checked.wrong = guessed.to_vec();
+        checked
+    };
     if !can_fuel(ctx) {
-        return Vec::new();
+        return not_run(checked);
     }
     let Some(global) = ctx.global_of_item(attempt.item) else {
-        return Vec::new();
+        return not_run(checked);
     };
     let found = {
         let (cx, levels) = ctx.core_mut();
-        recursion::unproved(cx, levels, &[global])
+        recursion::unproved_and_chosen(cx, levels, &[global])
     };
-    let Ok(found) = found else {
-        return Vec::new();
+    let Ok((found, chosen)) = found else {
+        return not_run(checked);
     };
-    let mut wanted = Vec::new();
+    let site_of = |ctx: &Ctx, term: TermId| {
+        ctx.cx()
+            .store()
+            .origin(term)
+            .and_then(|origin| ctx.written_at(origin))
+    };
     for one in found {
         let site = match (one, attempt.made) {
             (Unproved::Global(_), Made::Defined(_, value)) => Some(ctx.written(value)),
             // A declaration has no body, so nothing in it calls its name.
             (Unproved::Global(_), Made::Declared(..)) => None,
-            (Unproved::Fix(term), _) => ctx
-                .cx()
-                .store()
-                .origin(term)
-                .and_then(|origin| ctx.written_at(origin)),
+            (Unproved::Fix(term), _) => site_of(ctx, term),
         };
-        if let Some(site) = site
-            && !fuelled.contains(&site)
-            && !wanted.contains(&site)
-        {
-            wanted.push(site);
+        let Some(site) = site else {
+            continue;
+        };
+        let list = match guessed.contains(&site) {
+            true => &mut checked.wrong,
+            false if fuelled.contains(&site) => continue,
+            false => &mut checked.wanted,
+        };
+        if !list.contains(&site) {
+            list.push(site);
         }
     }
-    wanted
+    // The fuel of a `Fix` is its last binder: a guess holds where the check
+    // took that one and no parameter before it (`lang.md` 2.14), at every
+    // `Fix` the `loop` wrote.
+    for one in chosen {
+        let Some(site) = site_of(ctx, one.term) else {
+            continue;
+        };
+        if !guessed.contains(&site) {
+            continue;
+        }
+        let list = match one.param.is_some() && one.param == one.arity.checked_sub(1) {
+            true => &mut checked.held,
+            false => &mut checked.wrong,
+        };
+        if !list.contains(&site) {
+            list.push(site);
+        }
+    }
+    let wrong = checked.wrong.clone();
+    checked.held.retain(|site| !wrong.contains(site));
+    checked
 }
 
 /// The same for an attempt that did not finish: every local function and

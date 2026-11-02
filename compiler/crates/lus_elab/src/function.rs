@@ -1324,7 +1324,7 @@ pub fn calls_itself(ctx: &Ctx, data: &FunctionData, body: ExprId) -> bool {
 /// Whether `self` stands in an expression and means the function around it:
 /// a nested function with a body, and the body of a `loop`, bind a `self` of
 /// their own. The first values of a loop's state stand outside the loop.
-fn mentions_self(ast: &Ast, expr: ExprId) -> bool {
+pub(crate) fn mentions_self(ast: &Ast, expr: ExprId) -> bool {
     let mut todo = vec![NodeId::Expr(expr)];
     while let Some(node) = todo.pop() {
         if let NodeId::Expr(at) = node {

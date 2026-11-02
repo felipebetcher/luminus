@@ -242,8 +242,9 @@ struct Trace {
 
 /// Two runs of one source: the first as a run goes, and the second starting
 /// every statement from the fuels the first ended with. Each gives what it
-/// left and how many times it took a statement back.
-fn run_and_run_again(text: &str) -> ((Trace, u32), (Trace, u32)) {
+/// left and how many times it took a statement back. With `guesses` off, no
+/// `loop` is given a fuel before the structural check asks for one.
+fn run_and_run_again(text: &str, guesses: bool) -> ((Trace, u32), (Trace, u32)) {
     lus_testkit::with_big_stack(|| {
         let root = lus_testkit::repo_root();
         let library = root.join("std").to_string_lossy().to_string();
@@ -259,9 +260,13 @@ fn run_and_run_again(text: &str) -> ((Trace, u32), (Trace, u32)) {
                 std::slice::from_ref(&path),
             );
             collect(&mut session);
+            let prepare = |ctx: &mut lus_elab::ctx::Ctx| {
+                ctx.report_holes();
+                ctx.set_guesses(guesses);
+            };
             let mut elaboration = match fuels {
-                Some(fuels) => top::elaborate_from_with(&session, fuels, |ctx| ctx.report_holes()),
-                None => top::elaborate_with(&session, |ctx| ctx.report_holes()),
+                Some(fuels) => top::elaborate_from_with(&session, fuels, prepare),
+                None => top::elaborate_with(&session, prepare),
             };
             assert!(
                 elaboration.diagnostics().is_empty(),
@@ -313,10 +318,70 @@ fn a_rewind_leaves_no_trace_of_the_first_attempt() {
     // the same, down to the number of terms, unknowns and globals: the
     // attempt that was taken back left nothing.
     let ((first, first_rewinds), (again, again_rewinds)) =
-        run_and_run_again(A_HOLE_IN_A_LOOP_WITH_A_FUEL);
+        run_and_run_again(A_HOLE_IN_A_LOOP_WITH_A_FUEL, false);
     assert_eq!(first_rewinds, 1);
     assert_eq!(again_rewinds, 0);
     assert_eq!(first, again);
+}
+
+#[test]
+fn a_fuel_given_before_the_check_asks_leaves_what_the_rewind_leaves() {
+    // No state of the loop can be taken apart, so it is given its fuel at
+    // once, and the check confirms it: nothing is taken back, and what the
+    // run leaves is what the run that waits for the check leaves.
+    let ((guessed, guessed_rewinds), (again, _)) =
+        run_and_run_again(A_HOLE_IN_A_LOOP_WITH_A_FUEL, true);
+    let ((waited, waited_rewinds), _) = run_and_run_again(A_HOLE_IN_A_LOOP_WITH_A_FUEL, false);
+    assert_eq!(guessed_rewinds, 0);
+    assert_eq!(waited_rewinds, 1);
+    assert_eq!(guessed, waited);
+    assert_eq!(guessed, again);
+}
+
+/// A loop given a fuel before the check asks, in a definition that fails
+/// after it: the definition is elaborated again with no such fuel.
+const A_GUESSED_LOOP_IN_A_FAILING_DEFINITION: &str = "\
+pub count_up = function (upper: u64) -> u64 {
+    found = loop (lower: u64 = 0, upper) {
+        .Yes(proof = nonempty) = lower < upper else {
+            .No { lower }
+        };
+        self(lower = lower + 1, upper)
+    };
+    missing_name
+};
+";
+
+/// The errors of one source, each as its code and message, with no `loop`
+/// given a fuel before the check asks unless `guesses`.
+fn errors_of(text: &str, guesses: bool) -> Vec<String> {
+    lus_testkit::with_big_stack(|| {
+        let root = lus_testkit::repo_root();
+        let library = root.join("std").to_string_lossy().to_string();
+        let path = format!("{library}/one_loop_of_a_test.lus");
+        let files = WithSource {
+            path: path.clone(),
+            text: text.to_string(),
+        };
+        let mut session = load(&files, &[("std".to_string(), library)], &[path]);
+        collect(&mut session);
+        let elaboration = top::elaborate_with(&session, |ctx| ctx.set_guesses(guesses));
+        elaboration
+            .diagnostics()
+            .iter()
+            .map(|one| format!("{:?} {}", one.code, one.message))
+            .collect()
+    })
+}
+
+#[test]
+fn a_definition_that_fails_gives_the_error_it_gives_with_no_guess() {
+    let guessed = errors_of(A_GUESSED_LOOP_IN_A_FAILING_DEFINITION, true);
+    assert!(!guessed.is_empty());
+    assert_eq!(
+        guessed,
+        errors_of(A_GUESSED_LOOP_IN_A_FAILING_DEFINITION, false)
+    );
 }
 
 /// A `function` whose measure the checker finds: the declared function

@@ -105,6 +105,41 @@ pub fn unproved(
     Ok(found.unproved)
 }
 
+/// [`unproved`], and for each local function or `loop` the pass accepted,
+/// the parameter it found decreasing. A fuel the elaborator gave before the
+/// check asked for one is the last parameter of its `Fix` (`lang.md` 2.14),
+/// so this says whether the check would have taken another parameter.
+///
+/// # Cost
+///
+/// As [`unproved`].
+///
+/// # Called by
+///
+/// `lus_elab::top::unproved`.
+pub fn unproved_and_chosen(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    cycle: &[GlobalId],
+) -> Result<(Vec<Unproved>, Vec<Chosen>), CoreError> {
+    let mut found = Found::default();
+    run_globals(cx, levels, cycle, &mut found)?;
+    Ok((found.unproved, found.chosen))
+}
+
+/// The parameter the pass found decreasing in one local function or `loop`
+/// it accepted.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Chosen {
+    /// The term that holds the `Fix`.
+    pub term: TermId,
+    /// The position of the parameter in its binders, or nothing when the
+    /// `Fix` never calls itself or says `unbounded`.
+    pub param: Option<u32>,
+    /// How many binders the `Fix` has.
+    pub arity: u32,
+}
+
 /// One recursion the structural check could not prove.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Unproved {
@@ -120,6 +155,7 @@ pub enum Unproved {
 struct Found {
     errors: Vec<CheckError>,
     unproved: Vec<Unproved>,
+    chosen: Vec<Chosen>,
 }
 
 /// The pass over one cycle, and over every `Fix` in the bodies and in the
@@ -491,9 +527,12 @@ fn check_group(
     }
     // An `unbounded` loop is the one recursion the core takes on trust
     // (`lang.md` 2.14), so no parameter has to decrease in it.
-    if !group.opaque
-        && let Some(error) = structural(group, &walks)
-    {
+    let mut choice = Vec::new();
+    let refused = match group.opaque {
+        true => None,
+        false => structural(group, &walks, &mut choice),
+    };
+    if let Some(error) = refused {
         found.errors.push(error);
         match group.term {
             Some(term) => found.unproved.push(Unproved::Fix(term)),
@@ -501,6 +540,17 @@ fn check_group(
                 .unproved
                 .extend(group.globals.iter().map(|id| Unproved::Global(*id))),
         }
+    } else if let (Some(term), [member]) = (group.term, group.members.as_slice()) {
+        // One member with parameters has one choice for each, in order.
+        let param = match member.params.is_empty() {
+            true => None,
+            false => choice.first().and_then(|at| u32::try_from(*at).ok()),
+        };
+        found.chosen.push(Chosen {
+            term,
+            param,
+            arity: member.arity,
+        });
     }
     Ok(fixes)
 }
@@ -550,7 +600,13 @@ fn passes(call: &Call, position: usize, bit: Option<u32>) -> bool {
 /// The error when no parameter of the group works, and nothing when one does.
 /// `walks` holds the calls of each member's walks, as [`check_group`] made
 /// them; the first walk of each says whether the group recurses at all.
-fn structural(group: &Group, walks: &[Vec<Vec<Call>>]) -> Option<CheckError> {
+/// `choice` ends as the choice that works, one entry for each member, and
+/// empty where the group does not recurse or none works.
+fn structural(
+    group: &Group,
+    walks: &[Vec<Vec<Call>>],
+    choice: &mut Vec<usize>,
+) -> Option<CheckError> {
     let first = |made: &Vec<Vec<Call>>| made.first().is_none_or(|calls| calls.is_empty());
     if walks.iter().all(first) {
         return None;
@@ -576,11 +632,11 @@ fn structural(group: &Group, walks: &[Vec<Vec<Call>>]) -> Option<CheckError> {
         }
         tables.push(under);
     }
-    let mut choice = Vec::new();
     let mut budget = MAX_CHOICES;
-    if search(&tables, &mut choice, 0, &mut budget) {
+    if search(&tables, choice, 0, &mut budget) {
         return None;
     }
+    choice.clear();
     // The last choice the order would have tried: the last parameter of every
     // member (`lang.md` 2.8).
     let last: Vec<usize> = tables

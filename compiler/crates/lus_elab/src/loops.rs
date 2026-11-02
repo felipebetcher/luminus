@@ -658,7 +658,8 @@ fn loop_pass(
     // elaborated again with a fuel whose measure the checker finds, from
     // the head of the loop (`lang.md` 2.14).
     ctx.truncate_locals(outer);
-    let (fuel, search) = match !data.unbounded && ctx.is_fuelled(expr) {
+    let given = ctx.is_fuelled(expr) || needs_a_fuel(ctx, expr, data, &starts);
+    let (fuel, search) = match !data.unbounded && given {
         true => {
             open_binders(ctx, &base, &declared)?;
             let head = Head {
@@ -1942,6 +1943,43 @@ fn type_under_states(ctx: &mut Ctx, first: TermId) -> Option<TermId> {
         lus_core::check::typing::type_of(cx, levels, &mut locals, term).ok()?
     };
     ctx.quote(&ty).ok()
+}
+
+/// Whether a `loop` the structural check has not refused yet is given a
+/// fuel now: it calls itself, and none of its states is of a type a
+/// pattern takes apart, so the check has no parameter to take but a fuel
+/// (`lang.md` 2.14). A state of a type of class `0` other than `Acc`, a
+/// proof, is passed over: a loop rarely goes down on one. This is a guess,
+/// noted with [`Ctx::guess`]: the end of the attempt asks the check whether
+/// another parameter would have done, and if one would the definition is
+/// elaborated again with no such guess, so the core is the one the check
+/// asks for either way (`crate::top`).
+fn needs_a_fuel(ctx: &mut Ctx, expr: ExprId, data: &LoopData, starts: &[Start]) -> bool {
+    if data.unbounded || !ctx.may_guess(expr) {
+        return false;
+    }
+    let calls = ctx
+        .ast()
+        .is_some_and(|ast| function::mentions_self(ast, data.body));
+    if !calls {
+        return false;
+    }
+    let acc = ctx.cx().signature().builtins().type_con(Known::PreludeAcc);
+    for start in starts {
+        let flat = match ctx.force(&start.ty) {
+            Ok(Value::TypeCon(id, _)) => {
+                Some(id) != acc
+                    && crate::roles::former_class(ctx, id).is_ok_and(|class| class == Class4::Zero)
+            }
+            Ok(Value::Flex(..)) | Err(_) => false,
+            Ok(_) => true,
+        };
+        if !flat {
+            return false;
+        }
+    }
+    ctx.guess(expr);
+    true
 }
 
 /// The variable one start value makes: the states after it see it in their
