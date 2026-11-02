@@ -1107,7 +1107,7 @@ fn moved<'r>(
         let term = written_under(ctx, site, &kept.value)?;
         let ty_term = written_under(ctx, site, &kept.ty)?;
         debug_assert!(
-            !ctx.tried() || same_terms(ctx, site, (value, ty), (term, ty_term)),
+            !ctx.tried() || same_terms(ctx, site, (value, ty), (&kept.value, &kept.ty)),
             "what was kept of a hypothesis is not what the scope holds"
         );
         return Some(Hypothesis {
@@ -1158,8 +1158,9 @@ fn kept_hypothesis<'r>(
         !ctx.tried() || {
             let left = ctx.cx().work_left();
             let mark = ctx.cx().store().mark();
-            let same = root_of(ctx, site, local)
-                .is_none_or(|(_, value)| same_terms(ctx, site, (&value, &local.ty), (term, ty)));
+            let same = root_of(ctx, site, local).is_none_or(|(_, value)| {
+                same_terms(ctx, site, (&value, &local.ty), (&kept.value, &kept.ty))
+            });
             ctx.cx().set_work(left);
             ctx.cx_mut().store_mut().rewind(mark);
             same
@@ -1224,27 +1225,38 @@ fn fields_again_are<'r>(
 }
 
 /// Whether moving a proof and its type again gives the terms that the kept
-/// values gave. The read is not counted as work of the definition, and the
-/// terms it writes are taken back.
+/// values give. Both are written with every value written out: a value a
+/// name in force stands for is written as the name only where it is that
+/// very value (`lang.md` 4.2), and the kept value is a copy made by another
+/// read, so the two would differ by the name alone. The read is not counted
+/// as work of the definition, and the terms it writes are taken back.
 fn same_terms<'r>(
     ctx: &mut Ctx<'_, 'r>,
     site: &HoleSite<'r>,
     (value, ty): (&Value<'r>, &Value<'r>),
-    (term, ty_term): (TermId, TermId),
+    (kept, kept_ty): (&Value<'r>, &Value<'r>),
 ) -> bool {
     let left = ctx.cx().work_left();
     let mark = ctx.cx().store().mark();
+    ctx.cx().names_off();
     let now = (
         written_as_kept(ctx, site, value),
         written_as_kept(ctx, site, ty),
     );
+    let was = (
+        written_under(ctx, site, kept),
+        written_under(ctx, site, kept_ty),
+    );
+    ctx.cx().names_back_on();
     ctx.cx().set_work(left);
     let names = |name: Name| name.0.to_string();
     let text = |term: TermId| {
         lus_core::print::print_term(ctx.cx().store(), ctx.cx().signature(), &names, term)
     };
-    let same = match now {
-        (Some(now), Some(now_ty)) => text(now) == text(term) && text(now_ty) == text(ty_term),
+    let same = match (now, was) {
+        ((Some(now), Some(now_ty)), (Some(was), Some(was_ty))) => {
+            text(now) == text(was) && text(now_ty) == text(was_ty)
+        }
         // A read the limit of work cuts short says nothing.
         _ => true,
     };
