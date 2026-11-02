@@ -35,7 +35,9 @@
 //! - the run ends with no error, since the kernel runs on no other;
 //! - every copy was a prefix of the core at the end: no list of the store
 //!   was cut back and no node overwritten below a copy, and each signature
-//!   extends the one before (`Signature::extends`);
+//!   extends the one before on every global checked so far
+//!   (`Signature::extends_up_to`): a global declared ahead of its body, past
+//!   them, may get its body later, and nothing checked mentions it;
 //! - the signature and the tables of the passes at the end are the last
 //!   ones sent;
 //! - the run was not made again from the start, and the globals and the
@@ -625,7 +627,7 @@ impl Copy {
     ///
     /// # Cost
     ///
-    /// One [`Signature::extends`] and one [`StoreCopy::apply`], once
+    /// One [`Signature::extends_up_to`] and one [`StoreCopy::apply`], once
     /// no kernel reads the copy.
     fn take_in(&self, module: Module) -> Option<Shown> {
         let Module {
@@ -636,7 +638,16 @@ impl Copy {
             mains,
         } = module;
         // Before the first global is checked, nothing read can have changed.
-        let kept = self.globals.is_empty() || signature.extends(&self.signature);
+        // A global past the ones checked may have been declared ahead of its
+        // definition, and given its body since: no global checked mentions
+        // it.
+        let checked = self
+            .globals
+            .iter()
+            .map(|global| global.index() as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let kept = self.globals.is_empty() || signature.extends_up_to(&self.signature, checked);
         let mut store = self.store.write().unwrap_or_else(PoisonError::into_inner);
         if !kept || !store.apply(delta) {
             return None;
@@ -850,7 +861,7 @@ good = function (heap: Heap) -> Heap { heap };
         like: &str,
     ) -> (Elaboration<'s, 'static>, Vec<Diagnostic>) {
         let mut passed = passes::Passed::default();
-        let mut run = elaborate_each(session, &mut |run, so_far, whole| {
+        let mut run = elaborate_each(session, 0, &mut |run, so_far, whole| {
             swap_type(session, run, so_far, of, like);
             crate::left(session, pipeline, run, &mut passed, so_far, whole);
         });
@@ -955,7 +966,7 @@ good = function (heap: Heap) -> Heap { heap };
         let mut pipeline = Pipeline::start_with(0);
         let mut passed = passes::Passed::default();
         let mut pieces = 0;
-        let mut run = elaborate_each(&session, &mut |run, so_far, whole| {
+        let mut run = elaborate_each(&session, 0, &mut |run, so_far, whole| {
             if let Some(handed) = passes::hand(run, &mut passed, so_far, whole) {
                 pipeline.left(&session, run, handed);
                 pieces += 1;
@@ -1018,7 +1029,7 @@ good = function (heap: Heap) -> Heap { heap };
         let mut pipeline = Pipeline::start_with(0);
         let mut passed = passes::Passed::default();
         let mut pieces: Vec<Declared> = Vec::new();
-        let mut run = elaborate_each(&session, &mut |run, so_far, whole| {
+        let mut run = elaborate_each(&session, 0, &mut |run, so_far, whole| {
             if let Some(handed) = passes::hand(run, &mut passed, so_far, whole) {
                 pieces.push(handed.piece);
                 pipeline.left(&session, run, handed);

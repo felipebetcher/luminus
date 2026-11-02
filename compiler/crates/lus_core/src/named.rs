@@ -37,6 +37,7 @@ pub(crate) fn named_constant<'r>(
     value: Value<'r>,
     depth: u32,
 ) -> Result<Value<'r>, CoreError> {
+    crate::watch::body(id);
     let Some(decl) = cx.signature().global(id) else {
         return Ok(value);
     };

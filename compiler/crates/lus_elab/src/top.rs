@@ -107,6 +107,11 @@ impl Fuels {
         self.0.values().map(Vec::len).sum()
     }
 
+    /// The fuels of one item, if it has any.
+    pub fn of(&self, item: ItemRef) -> Option<&[SourceExpr]> {
+        self.0.get(&item).map(Vec::as_slice)
+    }
+
     /// True when no recursion was given a fuel.
     ///
     /// # Cost
@@ -152,6 +157,92 @@ pub struct Elaboration<'s, 'r> {
     /// The forward declarations that turned out actions at their definition
     /// while a definition elaborated in between mentions them.
     late_actions: BTreeSet<ItemRef>,
+    /// Items whose statements stand after the one being defined, made
+    /// already by a run that declares ahead (`crate::parallel`): their
+    /// bodies were not elaborated in between.
+    pub(crate) later: BTreeSet<ItemRef>,
+    /// Whether modules may be made by several processes (`crate::parallel`),
+    /// and whether one such run read a declaration as its body does not
+    /// have it read: the run is then made again in order.
+    ahead: bool,
+    ahead_wrong: bool,
+    pub(crate) made_ahead: MadeAhead,
+}
+
+/// What processes forked from the run made of it (`crate::parallel`).
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct MadeAhead {
+    /// Bodies taken as a process made them.
+    pub taken: u32,
+    /// Bodies a process made again, once every body before them was in.
+    pub again: u32,
+    /// Bodies the run made itself.
+    pub here: u32,
+    /// Statements the spine took back, having read a body still to come.
+    pub read_again: u32,
+    /// Times the spine waited for every body before an item, or for the
+    /// one it read.
+    pub waited: u32,
+    /// Runs made again in order, after one read a declaration as its body
+    /// does not have it read.
+    pub in_order: u32,
+}
+
+/// What a run held before one statement, past what [`Ctx::checkpoint`]
+/// takes back: going back to it undoes what the statement left in the run.
+pub(crate) struct RunMark {
+    diagnostics: usize,
+    not_checked: usize,
+    definitions: usize,
+    rewinds: u32,
+}
+
+impl Elaboration<'_, '_> {
+    /// The run as it stands, to go back to before one item.
+    ///
+    /// # Cost
+    ///
+    /// Constant: four lengths.
+    pub(crate) fn mark(&self) -> RunMark {
+        RunMark {
+            diagnostics: self.diagnostics.len(),
+            not_checked: self.not_checked.len(),
+            definitions: self.definitions.len(),
+            rewinds: self.rewinds,
+        }
+    }
+
+    /// Undoes what the items given left in the run since `mark`. The
+    /// context is taken back by its own checkpoint.
+    ///
+    /// # Cost
+    ///
+    /// Linear in what the run left since `mark`, and logarithmic in the
+    /// failed items, the fuels and the late actions for each item given.
+    pub(crate) fn go_back(&mut self, mark: &RunMark, items: &[ItemRef]) {
+        self.diagnostics.truncate(mark.diagnostics);
+        self.not_checked.truncate(mark.not_checked);
+        self.definitions.truncate(mark.definitions);
+        self.rewinds = mark.rewinds;
+        for item in items {
+            self.failed.remove(item);
+            self.fuels.0.remove(item);
+            self.late_actions.remove(item);
+        }
+        self.closed.clear();
+    }
+
+    /// Adds a module that was elaborated whole, in the order of the
+    /// modules.
+    pub(crate) fn push_declared(&mut self, whole: Declared) {
+        self.declared.push(whole);
+    }
+
+    /// Says that the run read a declaration as its body does not have it
+    /// read, so it is made again in order.
+    pub(crate) fn made_ahead_wrong(&mut self) {
+        self.ahead_wrong = true;
+    }
 }
 
 impl<'s> Elaboration<'s, 'static> {
@@ -171,6 +262,10 @@ impl<'s> Elaboration<'s, 'static> {
             rewinds: 0,
             given_actions: BTreeSet::new(),
             late_actions: BTreeSet::new(),
+            later: BTreeSet::new(),
+            ahead: false,
+            ahead_wrong: false,
+            made_ahead: MadeAhead::default(),
         }
     }
 }
@@ -197,6 +292,10 @@ impl<'s, 'r> Elaboration<'s, 'r> {
             rewinds: self.rewinds,
             given_actions: self.given_actions,
             late_actions: self.late_actions,
+            later: self.later,
+            ahead: self.ahead,
+            ahead_wrong: self.ahead_wrong,
+            made_ahead: self.made_ahead,
         }
     }
 
@@ -247,6 +346,12 @@ impl<'s, 'r> Elaboration<'s, 'r> {
     /// The recursions the run gave a fuel it made.
     pub fn fuels(&self) -> &Fuels {
         &self.fuels
+    }
+
+    /// What processes forked from the run made of it: all zero for a run
+    /// made in order.
+    pub fn made_ahead(&self) -> MadeAhead {
+        self.made_ahead
     }
 
     /// How many times a statement was taken back to where it started and
@@ -338,17 +443,25 @@ pub fn elaborate_with_each<'s>(
 /// for each module, with the run so far; what `left` does is added to each. A
 /// run made again from the start hands its first module again.
 ///
+/// With `jobs` past zero, as many processes forked from the run make the
+/// bodies of the definitions ([`crate::parallel::every_module`]), and the
+/// run is the same.
+///
 /// # Called by
 ///
 /// The driver of the command line.
 pub fn elaborate_each<'s>(
     session: &'s Session,
+    jobs: usize,
     left: &mut Left<'_, 's>,
 ) -> Elaboration<'s, 'static> {
     elaborate_all(
         session,
         Fuels::default(),
-        |ctx| ctx.compact_definitions(),
+        |ctx| {
+            ctx.compact_definitions();
+            ctx.set_jobs(jobs);
+        },
         left,
     )
 }
@@ -385,8 +498,18 @@ fn elaborate_all<'s>(
 ) -> Elaboration<'s, 'static> {
     let mut given = given;
     let mut actions = BTreeSet::new();
+    let mut ahead = true;
+    let mut in_order = 0;
     loop {
-        let run = elaborate_once(session, given, actions.clone(), &prepare, left);
+        let start = given.clone();
+        let mut run = elaborate_once(session, given, actions.clone(), &prepare, left, ahead);
+        if run.ahead_wrong {
+            ahead = false;
+            given = start;
+            in_order = run.made_ahead.in_order + 1;
+            continue;
+        }
+        run.made_ahead.in_order = in_order;
         if run.late_actions.is_subset(&actions) {
             return run;
         }
@@ -402,6 +525,7 @@ fn elaborate_once<'s>(
     given_actions: BTreeSet<ItemRef>,
     prepare: &impl Fn(&mut Ctx<'_, 'static>),
     left: &mut Left<'_, 's>,
+    ahead: bool,
 ) -> Elaboration<'s, 'static> {
     let mut run = Elaboration {
         ctx: Ctx::new(session, Region::leaked()),
@@ -417,8 +541,20 @@ fn elaborate_once<'s>(
         rewinds: 0,
         given_actions,
         late_actions: BTreeSet::new(),
+        later: BTreeSet::new(),
+        ahead,
+        ahead_wrong: false,
+        made_ahead: MadeAhead::default(),
     };
     prepare(&mut run.ctx);
+    #[cfg(unix)]
+    if run.ctx.compacts()
+        && run.ahead
+        && let Some(mut parallel) = crate::parallel::Parallel::new(run.ctx.jobs())
+    {
+        crate::parallel::every_module(&mut run, left, &mut parallel);
+        return end_of_run(run, session);
+    }
     for module in session.modules() {
         if module.state != ModuleState::Ok {
             continue;
@@ -437,6 +573,14 @@ fn elaborate_once<'s>(
         run.declared.push(whole);
         in_own_region(&mut run, |run| left(run, &whole, true));
     }
+    end_of_run(run, session)
+}
+
+/// What a run does once every module is elaborated.
+fn end_of_run<'s>(
+    mut run: Elaboration<'s, 'static>,
+    session: &'s Session,
+) -> Elaboration<'s, 'static> {
     in_own_region(&mut run, universe_cycle);
     // A `pub` signature names `pub` things, which only the whole run can say
     // (`lang.md` 2.9).
@@ -459,20 +603,8 @@ fn module_items<'s>(
     first: (u32, u32),
     left: &mut Left<'_, 's>,
 ) {
-    run.ctx.set_module(module);
-    let top = match run.ctx.session().module(module) {
-        Some(found) => found.ast.top,
-        None => return,
-    };
-    let stmts = run.ctx.stmt_list(top);
-    for (at, stmt) in stmts.into_iter().enumerate() {
-        let at = u32::try_from(at).unwrap_or(u32::MAX);
+    for (at, stmt, item) in items_of(run, module) {
         run.ctx.set_statement(at);
-        let Some(item) = item_of(run.ctx.session(), module, stmt) else {
-            // A statement that phase 1 refused is no item, and it was
-            // reported already.
-            continue;
-        };
         in_own_region(run, |run| {
             item_statement(run, item, stmt);
             let so_far = Declared {
@@ -485,6 +617,35 @@ fn module_items<'s>(
     }
 }
 
+/// The items of one module, each with its place among the statements and
+/// its statement, in source order. The context is left in the module.
+///
+/// # Cost
+///
+/// Linear in the statements of the module: one look in the table of items
+/// for each.
+pub(crate) fn items_of(
+    run: &mut Elaboration<'_, '_>,
+    module: ModuleId,
+) -> Vec<(u32, StmtId, ItemRef)> {
+    run.ctx.set_module(module);
+    let top = match run.ctx.session().module(module) {
+        Some(found) => found.ast.top,
+        None => return Vec::new(),
+    };
+    let stmts = run.ctx.stmt_list(top);
+    // A statement that phase 1 refused is no item, and it was reported
+    // already.
+    stmts
+        .into_iter()
+        .enumerate()
+        .filter_map(|(at, stmt)| {
+            let item = item_of(run.ctx.session(), module, stmt)?;
+            Some((u32::try_from(at).unwrap_or(u32::MAX), stmt, item))
+        })
+        .collect()
+}
+
 /// Runs `work` on the run in a region of its own: every value it makes is
 /// given back when it ends. A statement runs so, with what the run does with
 /// it once it is elaborated. Between two of them the run holds values of
@@ -494,7 +655,7 @@ fn module_items<'s>(
 ///
 /// One [`Elaboration::rebrand`] into the region and one out of it, and the
 /// cost of `work`.
-fn in_own_region<'s>(
+pub(crate) fn in_own_region<'s>(
     run: &mut Elaboration<'s, 'static>,
     work: impl for<'r> FnOnce(&mut Elaboration<'s, 'r>),
 ) {
@@ -507,7 +668,12 @@ fn in_own_region<'s>(
 }
 
 /// One top-level statement that declares an item.
-fn item_statement<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef, stmt: StmtId) {
+///
+/// # Cost
+///
+/// The elaboration of the statement, with every attempt it takes, and the
+/// end of its definition (see [`define`] and [`Ctx::end_of_definition`]).
+pub(crate) fn item_statement<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef, stmt: StmtId) {
     let (name, made) = match run.ctx.stmt(stmt) {
         Stmt::Extern { name, ty, .. } => (name, Made::Declared(ty, GlobalKind::Extern)),
         Stmt::Def {
@@ -572,7 +738,30 @@ fn item_statement<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef, stmt: StmtId
     };
     let mark = run.ctx.cx().store().mark();
     let first_meta = run.ctx.cx().metas().count();
+    // A part of an async function is made whole: the parts after it read
+    // what it saw.
+    // So is a definition that gives a type: what mentions it in a type
+    // unfolds it.
+    let only = run.ctx.declarations_only();
+    let gives_a_type = match attempt.made {
+        Made::Defined(declared, value) => gives_a_type(&run.ctx, declared, value),
+        Made::Declared(..) => false,
+    };
+    if lowered.is_some() || gives_a_type {
+        run.ctx.set_declarations_only(false);
+    }
     let outcome = until_it_ends(run, &attempt);
+    run.ctx.set_declarations_only(only);
+    if run.ctx.take_taken_back() {
+        run.fuels.0.remove(&item);
+        run.ctx.set_lowered(None);
+        run.ctx.end_definition();
+        return;
+    }
+    let outcome = match run.ctx.take_stopped_declared() {
+        true => declared_only(run, &attempt),
+        false => outcome,
+    };
     run.ctx.set_lowered(None);
     // What the `await`s of a plain function saw is written out while its
     // unknowns still read their scopes.
@@ -650,6 +839,157 @@ fn item_statement<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef, stmt: StmtId
     run.ctx.end_definition();
 }
 
+/// Whether a statement defines a type former or a definition that gives a
+/// type.
+///
+/// # Cost
+///
+/// A walk down the markings of the declared type and of the value: linear
+/// in how deep they are nested.
+pub(crate) fn defines_a_type(ctx: &Ctx, stmt: StmtId) -> bool {
+    match ctx.stmt(stmt) {
+        Stmt::Def {
+            ty,
+            value: Some(value),
+            ..
+        } => matches!(ctx.expr(value), Expr::TypeDef(_)) || gives_a_type(ctx, ty, value),
+        _ => false,
+    }
+}
+
+/// Whether a definition gives a type: its declared type, or the result of
+/// the function its value is written as, is a sort.
+fn gives_a_type(ctx: &Ctx, declared: Option<ExprId>, value: ExprId) -> bool {
+    let Some(ast) = ctx.ast() else {
+        return false;
+    };
+    let strip = |mut at: ExprId| {
+        while let Expr::Marked { inner, .. } = *ast.expr(at) {
+            at = inner;
+        }
+        at
+    };
+    let result = |at: ExprId| match *ast.expr(strip(at)) {
+        Expr::Function(id) => ast.function(id).and_then(|data| data.result),
+        _ => Some(at),
+    };
+    let is_sort =
+        |at: Option<ExprId>| at.is_some_and(|at| matches!(ast.expr(strip(at)), Expr::Type));
+    match declared {
+        Some(declared) => is_sort(result(declared)),
+        None => written_as_function(ctx, value) && is_sort(result(value)),
+    }
+}
+
+/// What an item made elsewhere left besides its global
+/// (`crate::parallel`).
+pub(crate) struct TookItem<'a> {
+    pub(crate) diagnostics: &'a [Diagnostic],
+    pub(crate) not_checked: &'a [NotChecked],
+    pub(crate) failed: bool,
+    pub(crate) absent: bool,
+    pub(crate) fuels: Option<&'a [SourceExpr]>,
+}
+
+/// Takes into the run what an item made elsewhere left, as
+/// [`item_statement`] leaves it: its errors, whether it failed, its fuels,
+/// its entry among the definitions.
+///
+/// # Cost
+///
+/// Linear in what it left and in the definitions of the run, which are
+/// searched for its entry, and one walk of the late actions of a forward
+/// declaration (as in [`item_statement`]).
+pub(crate) fn took(run: &mut Elaboration, item: ItemRef, global: GlobalId, made: TookItem) {
+    run.diagnostics.extend(made.diagnostics.iter().cloned());
+    run.not_checked.extend(made.not_checked.iter().cloned());
+    if made.failed {
+        run.failed.insert(item);
+    }
+    if made.absent {
+        run.ctx.set_absent(item);
+    }
+    if let Some(fuels) = made.fuels {
+        run.fuels.0.insert(item, fuels.to_vec());
+    }
+    // As in `item_statement`: before the entry of a definition with no
+    // forward declaration is made.
+    if !made.failed {
+        note_late_action(run, item);
+    }
+    if !run.definitions.iter().any(|defined| defined.item == item) {
+        let name = run
+            .ctx
+            .cx()
+            .signature()
+            .global(global)
+            .map(|decl| decl.name);
+        if let Some(name) = name {
+            let module = run.ctx.module();
+            run.definitions.push(Defined {
+                item,
+                module,
+                name,
+                global,
+            });
+        }
+    }
+}
+
+/// Whether an item is a name of the table of the library
+/// (`lus_core::library`), which [`note_builtin`] notes where it is defined.
+///
+/// # Cost
+///
+/// One look in the items of its module, and one in the table of the
+/// library by the text of its name.
+pub(crate) fn is_known(ctx: &Ctx, item: ItemRef) -> bool {
+    let session = ctx.session();
+    let Some(found) = session.items(item.module).get(item.index as usize) else {
+        return true;
+    };
+    let module = session.name_of(item.module);
+    let Some(path) = module.strip_prefix("std.") else {
+        return false;
+    };
+    Known::of(path, session.interner.get(found.name.sym)).is_some()
+}
+
+/// Whether a value is written as a function, `0 function` and `tracked
+/// function` included: its body is a function.
+///
+/// # Cost
+///
+/// Constant: two looks in the tree.
+pub(crate) fn written_as_function(ctx: &Ctx, value: ExprId) -> bool {
+    match ctx.expr(value) {
+        Expr::Function(_) => true,
+        Expr::Marked { inner, .. } => matches!(ctx.expr(inner), Expr::Function(_)),
+        _ => false,
+    }
+}
+
+/// A definition that stopped at its declaration (`Ctx::stop_at_declaration`)
+/// ends as a forward declaration does: its global is marked as the text of
+/// its type asks, and is a name of the library when it is one.
+fn declared_only<'r>(run: &mut Elaboration<'_, 'r>, attempt: &Attempt) -> Elab<'r, ()> {
+    let Some(global) = run.ctx.global_of_item(attempt.item) else {
+        return Ok(());
+    };
+    let written: Vec<ExprId> = match attempt.made {
+        Made::Declared(ty, _) => vec![ty],
+        Made::Defined(declared, value) => declared.into_iter().chain([value]).collect(),
+    };
+    for one in written {
+        mark_checker_function(&mut run.ctx, global, one)?;
+    }
+    note_builtin(&mut run.ctx, Builtin::Global(global));
+    // What its type says of it as an action holds from here on; what its
+    // body says comes with the body.
+    fill_actions(run.ctx.cx_mut(), &[global])?;
+    Ok(())
+}
+
 /// The async function and the part a definition's value stands for: a part
 /// the parser wrote a definition of, or the program's own definition, which
 /// is the record of the parts (`lang.md` 2.5).
@@ -667,6 +1007,17 @@ fn machine_part<'r>(ctx: &Ctx<'_, 'r>, value: ExprId) -> Option<(ExprId, crate::
 /// 1.3).
 fn note_late_action<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef) {
     if run.given_actions.contains(&item) {
+        return;
+    }
+    // With no forward declaration its name comes into scope at its own
+    // definition, so nothing elaborated before its body mentions it.
+    let forward = run
+        .ctx
+        .session()
+        .items(item.module)
+        .get(item.index as usize)
+        .is_some_and(|found| found.declaration.is_some());
+    if !forward {
         return;
     }
     let Some(global) = run.ctx.global_of_item(item) else {
@@ -691,7 +1042,7 @@ fn note_late_action<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef) {
         .definitions
         .iter()
         .enumerate()
-        .filter(|(place, _)| *place != at)
+        .filter(|(place, defined)| *place != at && !run.later.contains(&defined.item))
         .map(|(_, defined)| defined.global)
         .collect();
     let signature = run.ctx.cx().signature();
@@ -801,6 +1152,18 @@ fn attempts_short<'r>(
         run.ctx.set_fuelled(fuelled);
         let first_term = run.ctx.cx().store().term_count();
         let outcome = once(run, attempt);
+        // A run that declares ahead takes back a statement that read the
+        // body of a definition still to come (`crate::parallel`).
+        if run.ctx.takes_back() && lus_core::watch::read_a_body() {
+            run.ctx.rewind(start);
+            run.ctx.take_stopped_declared();
+            run.ctx.take_was_declared_only();
+            run.ctx.set_taken_back();
+            return Ok(());
+        }
+        if run.ctx.stopped_declared() {
+            return outcome;
+        }
         let wanted = match &outcome {
             Ok(()) => unproved(&mut run.ctx, attempt, fuelled),
             Err(ElabError::Plain(diagnostic))
@@ -1331,7 +1694,11 @@ fn define<'r>(
     let (item, name) = (attempt.item, attempt.name);
     // A forward declaration gave the global its type already, and inside its
     // own cycle its name is read as the self name (`lang.md` 2.2).
-    let forward = ctx.global_of_item(item).map(|_| attempt.sym);
+    // One that its own statement declared before is no forward declaration.
+    let forward = ctx
+        .global_of_item(item)
+        .filter(|_| !ctx.over_own_declaration())
+        .map(|_| attempt.sym);
     let mut expected = match ctx.global_of_item(item) {
         Some(global) => Some(crate::expr::global_type(ctx, global)?),
         None => None,
@@ -1346,6 +1713,11 @@ fn define<'r>(
         }
         ctx.set_definition_global(global);
         expected = Some(crate::expr::global_type(ctx, global)?);
+        if has_unsolved_meta(ctx.cx(), ty).is_none() {
+            declared_here(ctx)?;
+        }
+    } else if expected.is_some() {
+        declared_here(ctx)?;
     }
     // A call that is the whole value may be the call of `memory.static`,
     // which stands here and nowhere else (`lang.md` 2.2).
@@ -1412,7 +1784,7 @@ fn define<'r>(
         .cx()
         .signature()
         .global(global)
-        .is_some_and(|decl| decl.body.is_some());
+        .is_some_and(|decl| lus_core::watch::has_body(global, decl.body));
     if !has_body {
         ctx.cx_mut().signature_mut().set_global_body(global, term)?;
     }
@@ -1430,6 +1802,33 @@ fn define<'r>(
     }
     note_builtin(ctx, Builtin::Global(global));
     Ok(())
+}
+
+/// Where the definition at hand has its global and its type: when only
+/// declarations are made, the type is written with every solution in and
+/// the definition stops there, as a forward declaration would
+/// (`Ctx::stop_at_declaration`).
+///
+/// # Cost
+///
+/// Nothing when declarations are not made only; otherwise one zonk of the
+/// global's type.
+///
+/// # Called by
+///
+/// [`define`], `crate::function::infer_function_of_class`.
+pub(crate) fn declared_here<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
+    if !ctx.declarations_only() {
+        return Ok(());
+    }
+    let Some(definition) = ctx.definition().copied() else {
+        return Ok(());
+    };
+    let Some(global) = ctx.global_of_item(definition.item) else {
+        return Ok(());
+    };
+    zonk_global_ty(ctx, global)?;
+    ctx.stop_at_declaration()
 }
 
 /// LUS2041: a mention of `main` in a value. Nothing names `main` but its

@@ -3,8 +3,11 @@
 use std::io::Write;
 
 #[cfg(all(not(target_env = "msvc"), not(feature = "heap-profile")))]
+mod allocator;
+
+#[cfg(all(not(target_env = "msvc"), not(feature = "heap-profile")))]
 #[global_allocator]
-static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+static ALLOCATOR: allocator::Allocator = allocator::Allocator;
 
 /// Under the feature `heap-profile`, every allocation goes through dhat,
 /// which writes the heap at its peak to `dhat-heap.json` at the end.
@@ -24,6 +27,8 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 pub static MALLOC_CONF: &[u8] = b"narenas:1\0";
 
 fn main() {
+    #[cfg(all(not(target_env = "msvc"), not(feature = "heap-profile")))]
+    lus_elab::shared::allocator_takes_slots();
     #[cfg(feature = "heap-profile")]
     let profiler = dhat::Profiler::new_heap();
     let args: Vec<String> = std::env::args().skip(1).collect();

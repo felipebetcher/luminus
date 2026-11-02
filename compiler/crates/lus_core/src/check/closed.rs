@@ -185,6 +185,7 @@ impl Table {
     /// mentions folded in, and what it mentions that has no final answer.
     fn pending<'r>(&self, cx: &Cx<'r>, id: GlobalId) -> Result<Pending, CoreError> {
         let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
+        crate::watch::body(id);
         let mut node = match (decl.kind, decl.body) {
             (GlobalKind::Extern, _) => Pending {
                 own: Facts {
@@ -383,7 +384,7 @@ pub fn is_static_address<'r>(cx: &Cx<'r>, term: TermId) -> bool {
             Some(Term::Global(id)) => {
                 return cx.signature().global(id).is_some_and(|decl| {
                     decl.kind == GlobalKind::Extern
-                        && decl.body.is_none()
+                        && !crate::watch::has_body(id, decl.body)
                         && !matches!(store.term(decl.ty), Some(Term::Pi(..)))
                 });
             }
@@ -459,7 +460,7 @@ pub fn is_static_address_value<'r>(
             Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
                 return Ok(cx.signature().global(*id).is_some_and(|decl| {
                     decl.kind == GlobalKind::Extern
-                        && decl.body.is_none()
+                        && !crate::watch::has_body(*id, decl.body)
                         && !matches!(cx.store().term(decl.ty), Some(Term::Pi(..)))
                 }));
             }

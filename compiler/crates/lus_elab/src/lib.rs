@@ -85,15 +85,21 @@ pub mod moves;
 pub mod names;
 pub mod opened;
 pub mod operator;
+#[cfg(unix)]
+mod parallel;
 pub mod passes;
 pub mod path;
 pub mod pattern;
 pub mod print;
+#[cfg(unix)]
+mod process;
 pub mod pub_signature;
 pub mod reads;
 pub mod roles;
 mod root_paths;
 pub mod session;
+#[cfg(unix)]
+pub mod shared;
 pub mod some;
 pub mod statics;
 pub mod tokens;

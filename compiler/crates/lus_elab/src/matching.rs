@@ -678,7 +678,7 @@ fn keyed<'r>(ctx: &Ctx<'_, 'r>, term: TermId, under: u32, sought: &Sought<'_, 'r
             .cx()
             .signature()
             .global(global)
-            .is_some_and(|decl| decl.body.is_some()),
+            .is_some_and(|decl| lus_core::watch::has_body(global, decl.body)),
         _ => false,
     }
 }

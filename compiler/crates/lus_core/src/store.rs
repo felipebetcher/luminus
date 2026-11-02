@@ -14,7 +14,7 @@ mod compact;
 mod summary;
 
 pub use added::StoreAdded;
-pub use compact::Tail;
+pub use compact::{Remap, Same, Tail};
 use summary::Summary;
 
 use std::collections::VecDeque;
@@ -124,6 +124,11 @@ impl StoreMark {
     /// How many nodes the store held.
     pub fn terms(self) -> usize {
         self.terms
+    }
+
+    /// How many strings the store held.
+    pub fn strings(self) -> usize {
+        self.strings
     }
 }
 

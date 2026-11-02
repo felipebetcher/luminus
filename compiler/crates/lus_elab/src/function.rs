@@ -190,9 +190,13 @@ pub fn infer_function_of_class<'r>(
         let depth = ctx.depth();
         let pi = zonk(ctx.cx_mut(), depth, signature.pi)?;
         self_global(ctx, pi)?;
+        crate::top::declared_here(ctx)?;
     }
     if recursive {
         let global = self_global(ctx, signature.pi)?;
+        if has_unsolved_meta(ctx.cx(), signature.pi).is_none() {
+            crate::top::declared_here(ctx)?;
+        }
         let text = match data.label {
             Some(label) => ctx.name(label.sym),
             None => ctx.no_name(),

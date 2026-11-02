@@ -2259,7 +2259,7 @@ impl<'r> At<'_, 'r> {
         // A name with no body is a constant when it is an address: the name
         // of a cell of static memory or a declared value, whose value is
         // the address it names.
-        if decl.body.is_none() {
+        if !crate::watch::has_body(global, decl.body) {
             let address = decl.kind == GlobalKind::Extern
                 && matches!(&forced, Value::Rigid(Head::Global(former), _) if *former == self.names.ref_type);
             if !address {
