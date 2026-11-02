@@ -490,10 +490,9 @@ fn module_items<'s>(
             let diagnostics = run.diagnostics.len();
             crate::cache::begin_statement(&mut run.ctx, item, stmt);
             item_statement(run, item, stmt);
-            let clean = run.diagnostics.len() == diagnostics
-                && !run.failed.contains(&item)
-                && !run.fuels.0.contains_key(&item);
-            crate::cache::end_statement(&mut run.ctx, clean);
+            let clean = run.diagnostics.len() == diagnostics && !run.failed.contains(&item);
+            let fuels = run.fuels.0.get(&item).cloned().unwrap_or_default();
+            crate::cache::end_statement(&mut run.ctx, clean, &fuels);
             if crate::cache::self_test_on() {
                 crate::cache::self_test(run, first_global, own);
             }
@@ -789,8 +788,16 @@ struct Attempt {
 /// no body, so that it never unfolds. A type that the failure left unfinished
 /// is no type, and the statement is then absent.
 fn until_it_ends<'r>(run: &mut Elaboration<'_, 'r>, attempt: &Attempt) -> Elab<'r, ()> {
-    let mut fuelled = run.given.0.get(&attempt.item).cloned().unwrap_or_default();
-    let outcome = attempts(run, attempt, &mut fuelled);
+    let given = run.given.0.get(&attempt.item).cloned().unwrap_or_default();
+    let mut fuelled = given.clone();
+    // An entry of an earlier run whose reads all hold starts the attempts
+    // with the fuels it ended with, so the first attempt takes its body.
+    if fuelled.is_empty()
+        && let Some(preset) = crate::cache::fuels_to_try(&mut run.ctx, &mut run.closed)
+    {
+        fuelled = preset;
+    }
+    let outcome = attempts(run, attempt, &mut fuelled, &given);
     run.ctx.set_fuelled(&[]);
     if !fuelled.is_empty() {
         run.fuels.0.insert(attempt.item, fuelled);
@@ -804,12 +811,13 @@ fn attempts<'r>(
     run: &mut Elaboration<'_, 'r>,
     attempt: &Attempt,
     fuelled: &mut Vec<SourceExpr>,
+    given: &[SourceExpr],
 ) -> Elab<'r, ()> {
     // An error that most often rides on a move that succeeds is built
     // short, and a statement that fails after one was built is elaborated
     // again in full, so the error it reports says all it can.
     let was = run.ctx.set_errors_in_full(false);
-    let outcome = attempts_short(run, attempt, fuelled);
+    let outcome = attempts_short(run, attempt, fuelled, given);
     run.ctx.set_errors_in_full(was);
     outcome
 }
@@ -819,6 +827,7 @@ fn attempts_short<'r>(
     run: &mut Elaboration<'_, 'r>,
     attempt: &Attempt,
     fuelled: &mut Vec<SourceExpr>,
+    given: &[SourceExpr],
 ) -> Elab<'r, ()> {
     // Nothing of the statement is made yet, so going back here leaves no
     // trace of an attempt.
@@ -828,6 +837,16 @@ fn attempts_short<'r>(
         run.ctx.set_fuelled(fuelled);
         let first_term = run.ctx.cx().store().term_count();
         let outcome = once(run, attempt);
+        // The fuels an entry gave were not those of a body that holds: the
+        // attempts start again from the fuels given, as with no entry.
+        if crate::cache::fuels_were_wrong(&mut run.ctx) {
+            run.ctx.rewind(start);
+            run.closed.clear();
+            start = run.ctx.checkpoint();
+            fuelled.clear();
+            fuelled.extend_from_slice(given);
+            continue;
+        }
         let wanted = match &outcome {
             Ok(()) => unproved(&mut run.ctx, attempt, fuelled),
             Err(ElabError::Plain(diagnostic))

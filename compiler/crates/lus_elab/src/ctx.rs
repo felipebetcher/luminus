@@ -1160,6 +1160,18 @@ pub struct SourceExpr {
     expr: u32,
 }
 
+impl SourceExpr {
+    /// The tree and the place in it.
+    pub(crate) fn parts(self) -> (u32, u32) {
+        (self.module, self.expr)
+    }
+
+    /// The expression at `expr` of the tree `module`.
+    pub(crate) fn from_parts(module: u32, expr: u32) -> SourceExpr {
+        SourceExpr { module, expr }
+    }
+}
+
 /// A binder a call left out, by the metavariable that stands for it: what
 /// "cannot infer" names and what it says to write (`lang.md` 2.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -5964,6 +5976,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
             (module, NodeKind::Expr, expr) => Some(SourceExpr { module, expr }),
             _ => None,
         }
+    }
+
+    /// The recursions the attempt being made gives a fuel, as
+    /// [`Ctx::set_fuelled`] set them.
+    pub(crate) fn fuelled_sites(&self) -> Vec<SourceExpr> {
+        self.fuelled.keys().copied().collect()
     }
 
     /// The expression of the tree being elaborated, the module's or one the
