@@ -21,6 +21,7 @@ use crate::term::{
 /// Each list holds the entries of the store from `mark` on, in order, so
 /// the entry of an id at or past the mark is at `id - mark` in its list.
 /// The maps hold only ids at or past the mark.
+#[derive(Clone)]
 pub struct Tail {
     mark: StoreMark,
     terms: Vec<Term>,
@@ -40,6 +41,62 @@ pub struct Tail {
     moved_terms: IdMap<u32, TermId>,
     moved_telescopes: IdMap<u32, TelescopeId>,
     moved_decided: IdMap<u32, DecidedId>,
+}
+
+/// What the ids a tail holds stand for where it is written again: in the
+/// store it was cut from, each id is itself; in another store whose lists
+/// agree below the mark, the globals, type formers, constructors, levels,
+/// names, strings and origins past what both share are read again.
+pub trait Remap {
+    /// A leaf that names something of the signature or of the levels.
+    fn leaf(&mut self, term: Term) -> Result<Term, CoreError>;
+    /// A name.
+    fn name(&mut self, name: crate::ids::Name) -> Result<crate::ids::Name, CoreError>;
+    /// A constructor.
+    fn ctor(&mut self, ctor: crate::ids::CtorId) -> Result<crate::ids::CtorId, CoreError>;
+    /// A type former.
+    fn type_con(
+        &mut self,
+        type_con: crate::ids::TypeConId,
+    ) -> Result<crate::ids::TypeConId, CoreError>;
+    /// An origin.
+    fn origin(&mut self, origin: Origin) -> Result<Origin, CoreError>;
+    /// What a form of memory holds besides its terms: a name, a
+    /// constructor, a string or a global.
+    fn form(&mut self, form: Form) -> Result<Form, CoreError>;
+}
+
+/// Each id is itself: a tail written again in the store it was cut from.
+pub struct Same;
+
+impl Remap for Same {
+    #[inline]
+    fn leaf(&mut self, term: Term) -> Result<Term, CoreError> {
+        Ok(term)
+    }
+    #[inline]
+    fn name(&mut self, name: crate::ids::Name) -> Result<crate::ids::Name, CoreError> {
+        Ok(name)
+    }
+    #[inline]
+    fn ctor(&mut self, ctor: crate::ids::CtorId) -> Result<crate::ids::CtorId, CoreError> {
+        Ok(ctor)
+    }
+    #[inline]
+    fn type_con(
+        &mut self,
+        type_con: crate::ids::TypeConId,
+    ) -> Result<crate::ids::TypeConId, CoreError> {
+        Ok(type_con)
+    }
+    #[inline]
+    fn origin(&mut self, origin: Origin) -> Result<Origin, CoreError> {
+        Ok(origin)
+    }
+    #[inline]
+    fn form(&mut self, form: Form) -> Result<Form, CoreError> {
+        Ok(form)
+    }
 }
 
 /// The entry of `list` for the id `at`, read past `from`.
@@ -122,12 +179,25 @@ impl Tail {
     /// Each node past the mark that the term reaches is written once, with
     /// its side lists; a node met again is one look in a map.
     pub fn term(&mut self, store: &mut TermStore, term: TermId) -> Result<TermId, CoreError> {
-        self.term_at(store, term, 0)
+        self.term_at(store, &mut Same, term, 0)
     }
 
-    fn term_at(
+    /// The same, written into another store whose lists agree with the one
+    /// the tail was cut from below its mark, each id past what the two
+    /// share read again by `remap`.
+    pub fn term_into<R: Remap>(
         &mut self,
         store: &mut TermStore,
+        remap: &mut R,
+        term: TermId,
+    ) -> Result<TermId, CoreError> {
+        self.term_at(store, remap, term, 0)
+    }
+
+    fn term_at<R: Remap>(
+        &mut self,
+        store: &mut TermStore,
+        remap: &mut R,
         term: TermId,
         rec: u32,
     ) -> Result<TermId, CoreError> {
@@ -144,62 +214,69 @@ impl Tail {
         let from = self.mark.terms;
         let node = past(&self.terms, from, term.index())?;
         let origin = past(&self.origins, from, term.index())?;
+        let origin = remap.origin(origin)?;
         let made = match node {
-            Term::Var(_)
-            | Term::Global(_)
+            Term::Var(_) | Term::Integer(..) => node,
+            Term::Global(_)
             | Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Meta(_)
             | Term::Sort(..)
-            | Term::Integer(..)
-            | Term::Str(_) => node,
-            Term::MetaIn(meta, args) => Term::MetaIn(meta, self.list(store, args, next)?),
+            | Term::Str(_) => remap.leaf(node)?,
+            Term::MetaIn(meta, args) => {
+                let Term::MetaIn(meta, _) = remap.leaf(Term::MetaIn(meta, args))? else {
+                    return Err(CoreError::Malformed);
+                };
+                Term::MetaIn(meta, self.list_at(store, remap, args, next)?)
+            }
             Term::Pi(telescope, body, class) => Term::Pi(
-                self.telescope_at(store, telescope, next)?,
-                self.term_at(store, body, next)?,
+                self.telescope_at(store, remap, telescope, next)?,
+                self.term_at(store, remap, body, next)?,
                 class,
             ),
             Term::Lam(telescope, body) => Term::Lam(
-                self.telescope_at(store, telescope, next)?,
-                self.term_at(store, body, next)?,
+                self.telescope_at(store, remap, telescope, next)?,
+                self.term_at(store, remap, body, next)?,
             ),
             Term::App(head, args) => Term::App(
-                self.term_at(store, head, next)?,
-                self.list(store, args, next)?,
+                self.term_at(store, remap, head, next)?,
+                self.list_at(store, remap, args, next)?,
             ),
-            Term::Let(id) => Term::Let(self.binding(store, id, next)?),
+            Term::Let(id) => Term::Let(self.binding(store, remap, id, next)?),
             Term::TupleTy(telescope, class) => {
-                Term::TupleTy(self.telescope_at(store, telescope, next)?, class)
+                Term::TupleTy(self.telescope_at(store, remap, telescope, next)?, class)
             }
             Term::Tuple(ty, fields) => Term::Tuple(
-                self.term_at(store, ty, next)?,
-                self.list(store, fields, next)?,
+                self.term_at(store, remap, ty, next)?,
+                self.list_at(store, remap, fields, next)?,
             ),
-            Term::Proj(base, field, name) => {
-                Term::Proj(self.term_at(store, base, next)?, field, name)
-            }
-            Term::Match(id) => Term::Match(self.matching(store, id, next)?),
-            Term::Fix(id) => Term::Fix(self.fix(store, id, next)?),
+            Term::Proj(base, field, name) => Term::Proj(
+                self.term_at(store, remap, base, next)?,
+                field,
+                remap.name(name)?,
+            ),
+            Term::Match(id) => Term::Match(self.matching(store, remap, id, next)?),
+            Term::Fix(id) => Term::Fix(self.fix(store, remap, id, next)?),
             Term::Nat(id) => Term::Nat(self.nat(store, id)?),
-            Term::Decided(id) => Term::Decided(self.decided_at(store, id, next)?),
+            Term::Decided(id) => Term::Decided(self.decided_at(store, remap, id, next)?),
             Term::Array(elem, len) => Term::Array(
-                self.term_at(store, elem, next)?,
-                self.term_at(store, len, next)?,
+                self.term_at(store, remap, elem, next)?,
+                self.term_at(store, remap, len, next)?,
             ),
             Term::List(elem, items) => Term::List(
-                self.term_at(store, elem, next)?,
-                self.list(store, items, next)?,
+                self.term_at(store, remap, elem, next)?,
+                self.list_at(store, remap, items, next)?,
             ),
             Term::Repeat(elem, item, len) => Term::Repeat(
-                self.term_at(store, elem, next)?,
-                self.term_at(store, item, next)?,
-                self.term_at(store, len, next)?,
+                self.term_at(store, remap, elem, next)?,
+                self.term_at(store, remap, item, next)?,
+                self.term_at(store, remap, len, next)?,
             ),
             Term::Const(written, value) => Term::Const(
-                self.term_at(store, written, next)?,
-                self.term_at(store, value, next)?,
+                self.term_at(store, remap, written, next)?,
+                self.term_at(store, remap, value, next)?,
             ),
-            Term::Form(id) => Term::Form(self.form(store, id, next)?),
+            Term::Form(id) => Term::Form(self.form(store, remap, id, next)?),
         };
         let moved = store.add(made, origin);
         self.moved_terms.insert(term.index(), moved);
@@ -219,6 +296,16 @@ impl Tail {
         list: Range<TermId>,
         rec: u32,
     ) -> Result<Range<TermId>, CoreError> {
+        self.list_at(store, &mut Same, list, rec)
+    }
+
+    fn list_at<R: Remap>(
+        &mut self,
+        store: &mut TermStore,
+        remap: &mut R,
+        list: Range<TermId>,
+        rec: u32,
+    ) -> Result<Range<TermId>, CoreError> {
         // An empty list made before the mark may start at the mark itself:
         // written again, it would start elsewhere, and a declaration that
         // holds it would no longer be the one a copy of the signature holds.
@@ -229,7 +316,7 @@ impl Tail {
         let mut terms = Vec::with_capacity(list.len as usize);
         for at in list.start..list.start.saturating_add(list.len) {
             let old = past(&self.term_lists, from, at)?;
-            terms.push(self.term_at(store, old, rec)?);
+            terms.push(self.term_at(store, remap, old, rec)?);
         }
         Ok(store.add_terms(&terms))
     }
@@ -240,12 +327,13 @@ impl Tail {
         store: &mut TermStore,
         telescope: TelescopeId,
     ) -> Result<TelescopeId, CoreError> {
-        self.telescope_at(store, telescope, 0)
+        self.telescope_at(store, &mut Same, telescope, 0)
     }
 
-    fn telescope_at(
+    fn telescope_at<R: Remap>(
         &mut self,
         store: &mut TermStore,
+        remap: &mut R,
         telescope: TelescopeId,
         rec: u32,
     ) -> Result<TelescopeId, CoreError> {
@@ -263,12 +351,17 @@ impl Tail {
             } else {
                 past(&self.binders, self.mark.binders, at)?
             };
-            let ty = self.term_at(store, binder.ty, rec)?;
+            let ty = self.term_at(store, remap, binder.ty, rec)?;
             let default = match binder.default {
-                Some(default) => Some(self.term_at(store, default, rec)?),
+                Some(default) => Some(self.term_at(store, remap, default, rec)?),
                 None => None,
             };
+            let name = match (at as usize) < self.mark.binders {
+                true => binder.name,
+                false => remap.name(binder.name)?,
+            };
             binders.push(Binder {
+                name,
                 ty,
                 default,
                 ..binder
@@ -279,23 +372,31 @@ impl Tail {
         Ok(moved)
     }
 
-    fn binding(&mut self, store: &mut TermStore, id: LetId, rec: u32) -> Result<LetId, CoreError> {
+    fn binding<R: Remap>(
+        &mut self,
+        store: &mut TermStore,
+        remap: &mut R,
+        id: LetId,
+        rec: u32,
+    ) -> Result<LetId, CoreError> {
         if (id.index() as usize) < self.mark.lets {
             return Ok(id);
         }
         let data = past(&self.lets, self.mark.lets, id.index())?;
         let made = LetData {
-            ty: self.term_at(store, data.ty, rec)?,
-            value: self.term_at(store, data.value, rec)?,
-            body: self.term_at(store, data.body, rec)?,
+            name: remap.name(data.name)?,
+            ty: self.term_at(store, remap, data.ty, rec)?,
+            value: self.term_at(store, remap, data.value, rec)?,
+            body: self.term_at(store, remap, data.body, rec)?,
             ..data
         };
         Ok(store.add_let(made))
     }
 
-    fn matching(
+    fn matching<R: Remap>(
         &mut self,
         store: &mut TermStore,
+        remap: &mut R,
         id: MatchId,
         rec: u32,
     ) -> Result<MatchId, CoreError> {
@@ -319,48 +420,64 @@ impl Tail {
                 let from = self.mark.name_lists;
                 let mut names = Vec::with_capacity(branch.names.len as usize);
                 for at in branch.names.start..branch.names.start.saturating_add(branch.names.len) {
-                    names.push(past(&self.name_lists, from, at)?);
+                    names.push(remap.name(past(&self.name_lists, from, at)?)?);
                 }
                 store.add_names(&names)
             };
+            let ctor = match branch.ctor {
+                Some(ctor) => Some(remap.ctor(ctor)?),
+                None => None,
+            };
             branches.push(BranchData {
                 names,
-                hypotheses: self.telescope_at(store, branch.hypotheses, rec)?,
-                body: self.term_at(store, branch.body, rec)?,
-                ..branch
+                ctor,
+                hypotheses: self.telescope_at(store, remap, branch.hypotheses, rec)?,
+                body: self.term_at(store, remap, branch.body, rec)?,
             });
         }
         let default = match data.default {
-            Some(default) => Some(self.term_at(store, default, rec)?),
+            Some(default) => Some(self.term_at(store, remap, default, rec)?),
             None => None,
         };
         let place = match data.place {
             Some(place) => Some(InPlace {
-                at: self.term_at(store, place.at, rec)?,
-                access: self.term_at(store, place.access, rec)?,
+                at: self.term_at(store, remap, place.at, rec)?,
+                access: self.term_at(store, remap, place.access, rec)?,
             }),
             None => None,
         };
+        let type_con = match data.type_con {
+            Some(type_con) => Some(remap.type_con(type_con)?),
+            None => None,
+        };
         let made = MatchData {
-            scrutinee: self.term_at(store, data.scrutinee, rec)?,
-            motive: self.term_at(store, data.motive, rec)?,
+            type_con,
+            motive_name: remap.name(data.motive_name)?,
+            scrutinee: self.term_at(store, remap, data.scrutinee, rec)?,
+            motive: self.term_at(store, remap, data.motive, rec)?,
             branches: store.add_branches(&branches),
             default,
             place,
-            ..data
         };
         Ok(store.add_match(made))
     }
 
-    fn fix(&mut self, store: &mut TermStore, id: FixId, rec: u32) -> Result<FixId, CoreError> {
+    fn fix<R: Remap>(
+        &mut self,
+        store: &mut TermStore,
+        remap: &mut R,
+        id: FixId,
+        rec: u32,
+    ) -> Result<FixId, CoreError> {
         if (id.index() as usize) < self.mark.fixes {
             return Ok(id);
         }
         let data = past(&self.fixes, self.mark.fixes, id.index())?;
         let made = FixData {
-            telescope: self.telescope_at(store, data.telescope, rec)?,
-            result: self.term_at(store, data.result, rec)?,
-            body: self.term_at(store, data.body, rec)?,
+            name: remap.name(data.name)?,
+            telescope: self.telescope_at(store, remap, data.telescope, rec)?,
+            result: self.term_at(store, remap, data.result, rec)?,
+            body: self.term_at(store, remap, data.body, rec)?,
             ..data
         };
         Ok(store.add_fix(made))
@@ -380,12 +497,13 @@ impl Tail {
         store: &mut TermStore,
         id: DecidedId,
     ) -> Result<DecidedId, CoreError> {
-        self.decided_at(store, id, 0)
+        self.decided_at(store, &mut Same, id, 0)
     }
 
-    fn decided_at(
+    fn decided_at<R: Remap>(
         &mut self,
         store: &mut TermStore,
+        remap: &mut R,
         id: DecidedId,
         rec: u32,
     ) -> Result<DecidedId, CoreError> {
@@ -397,12 +515,12 @@ impl Tail {
         }
         let data = past(&self.decided, self.mark.decided, id.index())?;
         let certificate = match data.certificate {
-            Some(at) => Some(self.certificate(store, at, rec)?),
+            Some(at) => Some(self.certificate(store, remap, at, rec)?),
             None => None,
         };
         let made = DecidedData {
-            goal: self.term_at(store, data.goal, rec)?,
-            hypotheses: self.list(store, data.hypotheses, rec)?,
+            goal: self.term_at(store, remap, data.goal, rec)?,
+            hypotheses: self.list_at(store, remap, data.hypotheses, rec)?,
             certificate,
         };
         let moved = store.add_decided(made);
@@ -410,9 +528,10 @@ impl Tail {
         Ok(moved)
     }
 
-    fn certificate(
+    fn certificate<R: Remap>(
         &mut self,
         store: &mut TermStore,
+        remap: &mut R,
         id: CertificateId,
         rec: u32,
     ) -> Result<CertificateId, CoreError> {
@@ -420,22 +539,23 @@ impl Tail {
             return Ok(id);
         }
         let evidence = past(&self.evidence, self.mark.evidence, id.index())?;
-        let made = self.evidence_at(store, evidence, rec)?;
+        let made = self.evidence_at(store, remap, evidence, rec)?;
         Ok(store.add_evidence(made))
     }
 
-    fn evidence_at(
+    fn evidence_at<R: Remap>(
         &mut self,
         store: &mut TermStore,
+        remap: &mut R,
         evidence: Evidence,
         rec: u32,
     ) -> Result<Evidence, CoreError> {
         Ok(match evidence {
-            Evidence::Term(proof) => Evidence::Term(self.term_at(store, proof, rec)?),
+            Evidence::Term(proof) => Evidence::Term(self.term_at(store, remap, proof, rec)?),
             Evidence::Depth(parts) => {
                 let mut made = Vec::with_capacity(parts.len());
                 for part in parts {
-                    made.push(self.evidence_at(store, part, rec)?);
+                    made.push(self.evidence_at(store, remap, part, rec)?);
                 }
                 Evidence::Depth(made)
             }
@@ -443,7 +563,13 @@ impl Tail {
         })
     }
 
-    fn form(&mut self, store: &mut TermStore, id: FormId, rec: u32) -> Result<FormId, CoreError> {
+    fn form<R: Remap>(
+        &mut self,
+        store: &mut TermStore,
+        remap: &mut R,
+        id: FormId,
+        rec: u32,
+    ) -> Result<FormId, CoreError> {
         if (id.index() as usize) < self.mark.forms {
             return Ok(id);
         }
@@ -464,8 +590,9 @@ impl Tail {
         };
         let mut moved = Vec::with_capacity(parts.len());
         for part in parts {
-            moved.push(self.term_at(store, part, rec)?);
+            moved.push(self.term_at(store, remap, part, rec)?);
         }
+        let form = remap.form(form)?;
         let made = store
             .form_with_parts(form, &moved)
             .ok_or(CoreError::Malformed)?;

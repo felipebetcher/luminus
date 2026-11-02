@@ -34,6 +34,7 @@ pub mod valid;
 pub mod valid_proof;
 pub mod value;
 mod walk;
+pub mod watch;
 pub mod weaken;
 pub mod zonk;
 

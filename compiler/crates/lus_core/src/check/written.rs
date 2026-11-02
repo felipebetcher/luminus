@@ -34,6 +34,7 @@ pub fn check_group<'r>(
     group: &[GlobalId],
 ) -> Result<(), CoreError> {
     for &id in group {
+        crate::watch::body(id);
         let Some(body) = cx.signature().global(id).and_then(|decl| decl.body) else {
             continue;
         };

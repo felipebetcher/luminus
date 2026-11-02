@@ -339,7 +339,7 @@ pub fn states_a_fact<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r
             let Some(decl) = ctx.cx().signature().global(id) else {
                 return Ok(false);
             };
-            decl.body.is_none()
+            !lus_core::watch::has_body(id, decl.body)
                 && ends_in_sort(ctx, decl.ty)
                 && matches!(
                     ctx.cx().store().term(decl.ty),

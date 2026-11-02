@@ -639,6 +639,7 @@ impl Signature {
         id: GlobalId,
         asking: &mut Vec<GlobalId>,
     ) -> (u32, bool) {
+        crate::watch::body(id);
         if let Some(known) = self
             .heights
             .get(id.index() as usize)
@@ -1094,10 +1095,13 @@ impl Signature {
     ///
     /// Constant time: one index.
     pub fn is_action(&self, id: GlobalId) -> bool {
-        self.actions
+        let answer = self
+            .actions
             .get(id.index() as usize)
             .copied()
-            .unwrap_or(false)
+            .unwrap_or(false);
+        crate::watch::action(id, answer);
+        answer
     }
 
     /// True when the signature holds an action. With none, every call of a
@@ -1108,6 +1112,7 @@ impl Signature {
     /// Scans the whole table of actions: linear in the number of globals, on every
     /// call.
     pub fn has_actions(&self) -> bool {
+        crate::watch::any_action(&self.actions);
         self.actions.contains(&true)
     }
 
@@ -1660,7 +1665,24 @@ impl Signature {
     /// `lus_cli::pipeline::Copy::module`, `lus_cli::pipeline::Copy::end`: once for
     /// each piece.
     pub fn extends(&self, earlier: &Signature) -> bool {
-        let globals = earlier.globals.len();
+        self.extends_up_to(earlier, earlier.globals.len())
+    }
+
+    /// [`Signature::extends`], where only the first `globals` globals of
+    /// `earlier` have to stand as they were: one past them may have been
+    /// given its body, its type or its flags since, as a global declared
+    /// ahead of its definition is, so long as no term of those first ones
+    /// mentions it.
+    ///
+    /// # Cost
+    ///
+    /// As [`Signature::extends`].
+    ///
+    /// # Called by
+    ///
+    /// [`Signature::extends`], `lus_cli::pipeline::Copy::module`.
+    pub fn extends_up_to(&self, earlier: &Signature, globals: usize) -> bool {
+        let globals = globals.min(earlier.globals.len());
         let old_global = |id: &GlobalId| (id.index() as usize) < globals;
         let new = |found: Found| match found {
             Found::Global(id) => !old_global(&id),
@@ -1680,8 +1702,11 @@ impl Signature {
             && mine.some_value == theirs.some_value
             && equations_extend(&mine.equations, &theirs.equations);
         builtins
-            && self.globals.get(..globals) == Some(earlier.globals.as_slice())
-            && self.compiles.get(..globals) == Some(earlier.compiles.as_slice())
+            && self.globals.get(..globals) == earlier.globals.get(..globals)
+            && {
+                let compiles = globals.min(earlier.compiles.len());
+                self.compiles.get(..compiles) == earlier.compiles.get(..compiles)
+            }
             && self.type_cons.get(..earlier.type_cons.len()) == Some(earlier.type_cons.as_slice())
             && self.ctors.get(..earlier.ctors.len()) == Some(earlier.ctors.as_slice())
             && (0..globals).all(|at| {
@@ -1730,7 +1755,9 @@ fn same_below(
     earlier: &BTreeSet<GlobalId>,
     old: impl Fn(&GlobalId) -> bool,
 ) -> bool {
-    now.iter().filter(|id| old(id)).eq(earlier.iter())
+    now.iter()
+        .filter(|id| old(id))
+        .eq(earlier.iter().filter(|id| old(id)))
 }
 
 /// True when the two tables hold the same entries under the keys `old` says
@@ -1740,7 +1767,9 @@ fn same_keys_below<V: PartialEq>(
     earlier: &BTreeMap<GlobalId, V>,
     old: impl Fn(&GlobalId) -> bool,
 ) -> bool {
-    now.iter().filter(|(id, _)| old(id)).eq(earlier.iter())
+    now.iter()
+        .filter(|(id, _)| old(id))
+        .eq(earlier.iter().filter(|(id, _)| old(id)))
 }
 
 #[cfg(test)]

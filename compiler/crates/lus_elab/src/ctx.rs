@@ -773,6 +773,9 @@ pub struct TypeInfo {
     pub ctors: Vec<CtorInfo>,
 }
 
+/// An origin's place, the definition it was made in, and its key.
+pub type SiteParts = (Loc, Option<u32>, Option<(u32, u8, u32)>);
+
 /// The top-level definition being elaborated.
 #[derive(Clone, Copy, Debug)]
 pub struct Definition {
@@ -1119,6 +1122,24 @@ pub struct Ctx<'s, 'r> {
     /// it began and what its signature reaches written again there
     /// ([`Ctx::compact_definition`]).
     compacts: bool,
+    /// Whether a definition stops once its global has its type, with no
+    /// body, as a forward declaration is ([`Ctx::stop_at_declaration`]).
+    declarations_only: bool,
+    /// Whether the definition at hand stopped so.
+    stopped_declared: bool,
+    /// Whether the last definition ended so.
+    was_declared_only: bool,
+    /// Whether the definition at hand gives the body of a global its own
+    /// statement declared before, as a declaration only: the global is no
+    /// forward declaration, and its name inside the body is no self name of
+    /// a cycle.
+    over_own_declaration: bool,
+    /// Whether a statement that reads the body of a definition still to come
+    /// is taken back, and whether the last one was.
+    takes_back: bool,
+    taken_back: bool,
+    /// How many processes make bodies of definitions (`crate::parallel`).
+    jobs: usize,
     /// The holes decided where they were made, by their origin, in the order
     /// they were made (`lang.md` 3.1, "When").
     decided_in_place: Vec<Origin>,
@@ -1429,6 +1450,13 @@ impl<'s, 'r> Ctx<'s, 'r> {
             asks_holes_in_place: false,
             asked_in_place: Vec::new(),
             compacts: false,
+            declarations_only: false,
+            stopped_declared: false,
+            was_declared_only: false,
+            over_own_declaration: false,
+            takes_back: false,
+            taken_back: false,
+            jobs: 0,
             decided_in_place: Vec::new(),
             hole_budget: None,
             reports_holes: false,
@@ -1565,6 +1593,13 @@ impl<'s, 'r> Ctx<'s, 'r> {
             asks_holes_in_place: self.asks_holes_in_place,
             asked_in_place: self.asked_in_place,
             compacts: self.compacts,
+            declarations_only: self.declarations_only,
+            stopped_declared: self.stopped_declared,
+            was_declared_only: self.was_declared_only,
+            over_own_declaration: self.over_own_declaration,
+            takes_back: self.takes_back,
+            taken_back: self.taken_back,
+            jobs: self.jobs,
             decided_in_place: self.decided_in_place,
             hole_budget: self.hole_budget,
             reports_holes: self.reports_holes,
@@ -6519,6 +6554,197 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// Whether the definitions are compacted ([`Ctx::compact_definitions`]).
     pub fn compacts(&self) -> bool {
         self.compacts
+    }
+
+    /// Makes each definition from here on stop once its global has its
+    /// type, or not. A run that elaborates a definition ahead of the ones
+    /// before it reads those this way: as forward declarations.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn set_declarations_only(&mut self, on: bool) {
+        self.declarations_only = on;
+    }
+
+    /// How many origins the run handed out: the last one's number.
+    pub fn origin_count(&self) -> u32 {
+        u32::try_from(self.origins.len()).unwrap_or(u32::MAX)
+    }
+
+    /// The place, the definition and the key of each origin past the
+    /// first `from`, in order.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the origins past `from`.
+    pub fn origin_sites_from(&self, from: u32) -> Vec<SiteParts> {
+        self.origins
+            .iter()
+            .skip(from as usize)
+            .map(|site| (site.loc, site.definition, site.key))
+            .collect()
+    }
+
+    /// Adds an origin with its place, its definition and its key.
+    ///
+    /// # Cost
+    ///
+    /// One push, and for a key one insertion in the table of keys:
+    /// logarithmic in it.
+    pub fn push_origin_site(
+        &mut self,
+        loc: Loc,
+        definition: Option<u32>,
+        key: Option<(u32, u8, u32)>,
+    ) -> Origin {
+        self.origins.push(OriginSite {
+            loc,
+            definition,
+            key,
+        });
+        let made = Origin(u32::try_from(self.origins.len()).unwrap_or(u32::MAX));
+        if let Some(key) = key {
+            self.origin_of.entry(key).or_insert(made);
+        }
+        made
+    }
+
+    /// The origin a key was given, if any.
+    pub fn origin_of_key(&self, key: (u32, u8, u32)) -> Option<Origin> {
+        self.origin_of.get(&key).copied()
+    }
+
+    /// The place of an origin past the checker's.
+    pub fn origin_loc(&self, origin: Origin) -> Option<Loc> {
+        let at = (origin.0 as usize).checked_sub(1)?;
+        self.origins.get(at).map(|site| site.loc)
+    }
+
+    /// How many names the run made.
+    pub fn name_count(&self) -> u32 {
+        u32::try_from(self.texts.len()).unwrap_or(u32::MAX)
+    }
+
+    /// The text of each name past the first `from`, in order.
+    pub fn name_texts_from(&self, from: u32) -> Vec<String> {
+        self.texts.iter().skip(from as usize).cloned().collect()
+    }
+
+    /// How many definitions were begun.
+    pub fn definition_count(&self) -> u32 {
+        u32::try_from(self.definitions.len()).unwrap_or(u32::MAX)
+    }
+
+    /// Each definition begun past the first `from`, in order.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the definitions past `from`.
+    pub fn definitions_from(&self, from: u32) -> Vec<Definition> {
+        self.definitions
+            .iter()
+            .skip(from as usize)
+            .copied()
+            .collect()
+    }
+
+    /// Adds a definition made elsewhere, as if it had been begun and ended
+    /// here.
+    pub fn push_definition(&mut self, definition: Definition) {
+        self.definitions.push(definition);
+    }
+
+    /// Whether each definition stops once its global has its type
+    /// ([`Ctx::set_declarations_only`]).
+    pub fn declarations_only(&self) -> bool {
+        self.declarations_only
+    }
+
+    /// Where a definition's global has its type, written with every
+    /// solution in: an error that stops the definition there when only
+    /// declarations are made ([`Ctx::set_declarations_only`]), and nothing
+    /// otherwise.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn stop_at_declaration(&mut self) -> Elab<'r, ()> {
+        if !self.declarations_only {
+            return Ok(());
+        }
+        self.stopped_declared = true;
+        Err(ElabError::Core(lus_core::error::CoreError::BadId))
+    }
+
+    /// Whether the definition at hand stopped at its declaration, and
+    /// forgets it; the last definition then ended so
+    /// ([`Ctx::take_was_declared_only`]).
+    pub fn take_stopped_declared(&mut self) -> bool {
+        let stopped = std::mem::take(&mut self.stopped_declared);
+        self.was_declared_only = stopped;
+        stopped
+    }
+
+    /// Whether the last definition stopped at its declaration, and forgets
+    /// it.
+    pub fn take_was_declared_only(&mut self) -> bool {
+        std::mem::take(&mut self.was_declared_only)
+    }
+
+    /// Whether the definition at hand stopped at its declaration.
+    pub fn stopped_declared(&self) -> bool {
+        self.stopped_declared
+    }
+
+    /// Says whether the definitions from here on give the body of a global
+    /// their own statement declared before, with nothing between that
+    /// reads it as a forward declaration.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn set_over_own_declaration(&mut self, on: bool) {
+        self.over_own_declaration = on;
+    }
+
+    /// Whether the definition at hand gives the body of a global its own
+    /// statement declared ([`Ctx::set_over_own_declaration`]).
+    pub fn over_own_declaration(&self) -> bool {
+        self.over_own_declaration
+    }
+
+    /// Says how many processes forked from the run make the bodies of its
+    /// definitions; none makes the run make each itself, in order.
+    pub fn set_jobs(&mut self, jobs: usize) {
+        self.jobs = jobs;
+    }
+
+    /// How many processes make the bodies of the definitions
+    /// ([`Ctx::set_jobs`]).
+    pub fn jobs(&self) -> usize {
+        self.jobs
+    }
+
+    /// Says whether a statement that read the body of a definition still to
+    /// come (`lus_core::watch`) is taken back whole, as if never begun.
+    pub fn set_takes_back(&mut self, on: bool) {
+        self.takes_back = on;
+    }
+
+    /// Whether such a statement is taken back.
+    pub fn takes_back(&self) -> bool {
+        self.takes_back
+    }
+
+    /// Notes that the statement at hand was taken back.
+    pub fn set_taken_back(&mut self) {
+        self.taken_back = true;
+    }
+
+    /// Whether the last statement was taken back, and forgets it.
+    pub fn take_taken_back(&mut self) -> bool {
+        std::mem::take(&mut self.taken_back)
     }
 
     /// Cuts the store back to `mark`, where a definition began, and writes

@@ -37,7 +37,7 @@ pub fn declare<'r>(ctx: &mut Ctx<'_, 'r>, value: GlobalId) -> Elab<'r, ()> {
         return Err(ElabError::Core(CoreError::BadId));
     };
     if decl.kind != GlobalKind::Extern
-        || decl.body.is_some()
+        || lus_core::watch::has_body(value, decl.body)
         || signature.static_cell(value).is_some()
         || signature.device_of(value).is_some()
     {
