@@ -286,6 +286,33 @@ rewind then undoes, counted once where attempts nest:
   field paths of a statement in a probe: 6236 statements run with tokens
   held, 124 of them cut, so a probe pays only below about 350 allocations
   a statement, less than one read costs.
+- **Binders kept free in front of each statement: measured, not taken.**
+  Timed once per undone attempt, nested undos counted once, the part of a
+  statement a move undoes costs 376 ms on `evented` (302 undos, 9% of the
+  4.09 s of statements, 146 ms of it in `ask`), 28 ms on `channel` and
+  25 ms on `vec`. A move binds many locals: a cut by field 10 to 150
+  (`evented`: 17 binders 64 times, 116 binders 21 times), a cut of a
+  range 17 to 20, a mend of an array 3 to 14, a mend 1 to 3. Free slots
+  in front of each of the 5957 statements of `evented` that hold a token,
+  as `Unit` locals the core binds by `let`, cost 183 ms of statements at
+  one slot, 223 ms at four and 863 ms at sixteen; best of three, the
+  whole check goes from 5.87 s to 6.47 s at eight. A statement holds the
+  rest of its block, so the slots of each statement stay in scope for
+  every statement after it, and every read of the scope walks them. Eight
+  slots cost more than the whole undo, and one cut needs 17 or more.
+  Slots only where a move will come need to know the move first, which
+  is the probe above.
+- **Answers of `ask` carried past the undo: measured, not taken.** The
+  undone part asks the same goals the attempt under the move asks again,
+  with the locals in front of the statement moved past the binders of the
+  move. On `evented` those asks are 19 proofs (4 ms) and 215 refutations
+  of a caller that reads only whether a goal holds (105 ms). A proof
+  carried and moved with `weaken::rename` was found again 5 times on
+  `evented`, 4 on `channel`, none on `vec`: a few milliseconds. A
+  refutation holds under the move only where the move adds no
+  hypothesis, and in each of the 47 undos with one (`vec` 4, `channel` 3,
+  `evented` 40) the move binds a fact or a tuple with one: a cut gives
+  each piece with what holds of its address.
 - **The id hasher mixed as rustc-hash 2: done.** Add and multiply each
   word, rotate at the end: -0.2% instructions on `evented`, -0.16% on
   `ring`. The same mix in the kernel's hasher changed nothing.
