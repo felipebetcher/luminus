@@ -367,8 +367,16 @@ pub struct Decide<'a> {
     /// The paths the type of each fact names, by the depth it is written at
     /// and its proof term, read by [`Decide::rings`] in this stage of a
     /// decision: one proof term proves one type under the same binders.
-    named: RefCell<BTreeMap<(Lvl, TermId), Rc<BTreeSet<Path>>>>,
+    named: RefCell<NamedPaths>,
 }
+
+/// The paths the type of a fact names, by the depth it is written at and
+/// its proof term.
+type NamedPaths = BTreeMap<(Lvl, TermId), Rc<BTreeSet<Path>>>;
+
+/// An equation of the scope as a closure reads it: its proof term, then its
+/// type and its two sides.
+type Equation = (TermId, (Value, Value, Value));
 
 /// A closure one decision read, over the equations of one list in its order.
 ///
@@ -1560,10 +1568,15 @@ impl Decide<'_> {
     /// and whether it has any. A ring that proves nothing gives its work
     /// back.
     ///
+    /// A goal asked quietly is tried under no ring. The checker asks it to
+    /// choose what to write, a fact, a move or a cell, and most such goals
+    /// do not hold: every ring tried for one that does not is work lost, and
+    /// one that does is proved under the whole scope as well.
+    ///
     /// # Cost
     ///
-    /// One [`Decide::rings`], then one [`Decide::run_in`] for each ring until
-    /// one proves the goal.
+    /// Nothing for a goal asked quietly. Otherwise one [`Decide::rings`],
+    /// then one [`Decide::run_in`] for each ring until one proves the goal.
     ///
     /// # Called by
     ///
@@ -1579,6 +1592,9 @@ impl Decide<'_> {
         scope: &Scope,
         (goal, hypotheses): (&str, &[String]),
     ) -> Result<(Option<(Value, FoundHole)>, bool), CoreError> {
+        if self.quiet {
+            return Ok((None, false));
+        }
         let rings = self.rings(cx, scope)?;
         let any = !rings.is_empty();
         for mut ringed in rings {
@@ -5219,7 +5235,7 @@ impl Decide<'_> {
         cx: &mut Cx,
         scope: &Scope,
         at_nat: bool,
-    ) -> Result<Vec<(TermId, (Value, Value, Value))>, CoreError> {
+    ) -> Result<Vec<Equation>, CoreError> {
         let builtins = *cx.signature().builtins();
         let read = match at_nat {
             true => scope.facts.len(),
@@ -5249,7 +5265,7 @@ impl Decide<'_> {
         levels: &mut LevelGraph,
         scope: &Scope,
         run: &mut Run,
-        equations: Option<&[(TermId, (Value, Value, Value))]>,
+        equations: Option<&[Equation]>,
     ) -> Result<(), CoreError> {
         for (term, (ty, left, right)) in equations.unwrap_or_default() {
             let (Some(one), Some(two)) = (
