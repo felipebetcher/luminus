@@ -443,6 +443,10 @@ pub fn eval<S: Terms>(
         && let Ok(value) = &value
         && let Some(known) = kernel.terms.get_mut(&term)
     {
+        // The value stands for every evaluation of the term for the rest
+        // of the run, so which variables it mentions is found here once:
+        // a later question of it is a read.
+        value.reach();
         known.value = Some(value.clone());
     }
     value

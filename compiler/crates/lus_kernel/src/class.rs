@@ -526,12 +526,14 @@ const CLASSES_KEPT: usize = 16;
 /// Type` is not unfolded. The last [`CLASSES_KEPT`] answers are kept by the
 /// identity of the type and of the list of locals, so asking again for a
 /// type asked lately in the same locals is a scan of those that compares
-/// addresses.
+/// addresses. A type known to mention no variable is kept for the whole run
+/// by its address, so asking for it again is one lookup in any context.
 ///
 /// # Invariants
 ///
 /// Reads the types of the locals of `cx` and nothing else of it. Keeps its
-/// answers in `kernel.last_classes`, the latest used first.
+/// answers in `kernel.last_classes`, the latest used first, and those of a
+/// type known to mention no variable in `kernel.closed_classes`.
 ///
 /// # Mirrors
 ///
@@ -548,6 +550,9 @@ pub fn class_of<S: Terms>(
     cx: &Context,
     ty: &Value,
 ) -> Result<Class4, Refusal> {
+    if let Some((_, class)) = kernel.closed_classes.get(&ty.address()) {
+        return Ok(*class);
+    }
     let kept = &mut kernel.last_classes;
     if let Some(at) = kept
         .iter()
@@ -559,6 +564,14 @@ pub fn class_of<S: Terms>(
         return Ok(class);
     }
     let class = Walk::new(kernel, false).class_of(cx, ty)?;
+    // A type that mentions no variable reads no local, so its class holds
+    // in every context.
+    if ty.known_reach().is_some_and(|reach| reach.within(Lvl(0))) {
+        kernel
+            .closed_classes
+            .insert(ty.address(), (ty.clone(), class));
+        return Ok(class);
+    }
     let kept = &mut kernel.last_classes;
     kept.truncate(CLASSES_KEPT - 1);
     kept.insert(0, (ty.clone(), cx.clone(), class));
