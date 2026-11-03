@@ -3516,8 +3516,8 @@ fn build_parts<'s, 'r>(
     let plain = plain_item(ctx, function);
     let checked = plain
         .and_then(|item| ctx.global_of_item(item))
-        .and_then(|global| ctx.cx().signature().global(global)?.presence())
-        .is_some();
+        .and_then(|global| ctx.cx().signature().global(global))
+        .is_some_and(|decl| decl.has_body());
     if seen.len() < awaits.len() || entries.len() < loops.len() || !checked {
         return Err(match plain {
             Some(item) => ElabError::NotChecked(crate::error::NotCheckedBecause::Item(item)),
@@ -3892,9 +3892,9 @@ fn failed_before<'r>(
             .global_of_item(item)
             .and_then(|global| {
                 let decl = ctx.cx().signature().global(global)?;
-                Some(decl.presence())
+                Some(decl.lacks_body())
             })
-            .is_some_and(|body| body.is_none());
+            .is_some_and(|lacks| lacks);
         (ctx.is_absent(item) || no_body).then_some(item)
     })
 }

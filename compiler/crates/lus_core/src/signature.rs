@@ -49,18 +49,11 @@ pub struct GlobalDecl {
     pub unfold: Unfold,
     /// Which of the two it is.
     pub kind: GlobalKind,
-    /// The global it is, once the signature holds it; [`GlobalDecl::unset`]
-    /// before.
-    id: GlobalId,
+    /// The global it is, once the signature holds it.
+    id: Option<GlobalId>,
 }
 
 impl GlobalDecl {
-    /// The id of a declaration the signature does not hold yet: one no
-    /// signature reaches.
-    fn unset() -> GlobalId {
-        GlobalId::new(u32::MAX)
-    }
-
     /// A declaration, before the signature holds it.
     pub fn new(
         name: Name,
@@ -75,7 +68,7 @@ impl GlobalDecl {
             body,
             unfold,
             kind,
-            id: GlobalDecl::unset(),
+            id: None,
         }
     }
 
@@ -87,7 +80,7 @@ impl GlobalDecl {
     /// The global this declaration is, or `None` before the signature
     /// holds it.
     pub fn id(&self) -> Option<GlobalId> {
-        (self.id != GlobalDecl::unset()).then_some(self.id)
+        self.id
     }
 
     /// The body, noted as read.
@@ -112,9 +105,11 @@ impl GlobalDecl {
     }
 
     /// The body, for a reader that reads only whether there is one: noted
-    /// as [`GlobalDecl::has_body`] is.
+    /// as [`GlobalDecl::has_body`] is. A reader of this crate that goes on
+    /// to read the body notes that read where it makes it, as evaluation
+    /// does when it unfolds the global.
     #[inline]
-    pub fn presence(&self) -> Option<TermId> {
+    pub(crate) fn presence(&self) -> Option<TermId> {
         if let Some(id) = self.id() {
             crate::read_set::note(|| crate::read_set::Read::HasBody(id));
         }
@@ -801,7 +796,10 @@ impl Signature {
     pub fn add_global(&mut self, decl: GlobalDecl) -> GlobalId {
         let id = GlobalId::new(count(self.globals.len()));
         self.touch(Touched::Global(id));
-        self.globals.push(GlobalDecl { id, ..decl });
+        self.globals.push(GlobalDecl {
+            id: Some(id),
+            ..decl
+        });
         self.compiles.push(Compile::default());
         self.code_binders.push(OnceLock::new());
         self.erased_binders.push(OnceLock::new());

@@ -4459,7 +4459,9 @@ fn names_constant_address<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<Glo
     let Some(Term::Global(global)) = ctx.cx().store().term(term) else {
         return None;
     };
-    ctx.cx().signature().global(global)?.presence()?;
+    if !ctx.cx().signature().global(global)?.has_body() {
+        return None;
+    }
     let value = ctx.eval(term).ok()?;
     match placed(ctx, &value) {
         Ok(Some(Placed::Constant(constant))) => Some(constant),
