@@ -484,8 +484,8 @@ pub(crate) trait Answers {
     fn value(&mut self, of: Of, entity: Entity) -> Option<Value>;
     /// The hash of what a table holds, and what it names.
     fn table(&mut self, name: &str) -> Option<Value>;
-    /// What a name of the table of builtins, by its place, declared, as the
-    /// statement reaching it meets it; `None` for no name of the table.
+    /// What a name of the table of builtins, by its place, declared;
+    /// `None` for no name of the table.
     fn builtin(&mut self, at: u32) -> Option<Option<Entity>>;
 }
 

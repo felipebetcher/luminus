@@ -33,9 +33,6 @@ pub(crate) struct Run<'c, 's, 'r> {
     /// What the tables held when a module went to the kernel, for a read
     /// the kernel made of them there; `None` reads them as they are now.
     pub(crate) sent: Option<&'c Sent>,
-    /// The module a name of the table of builtins is asked from, when it is
-    /// not the one being elaborated: a verdict's.
-    pub(crate) asking: Option<ModuleId>,
 }
 
 /// What a read finds of each thing a statement that ended made, by the
@@ -147,7 +144,6 @@ pub(crate) struct Sent {
     /// The globals of the module, from the first to past the last.
     pub(crate) globals: (u32, u32),
     builtins: lus_core::signature::Builtins,
-    module: ModuleId,
     statics: Vec<GlobalId>,
     devices: Vec<(GlobalId, GlobalId)>,
     actions: bool,
@@ -161,7 +157,6 @@ impl Sent {
         let sent = Sent {
             globals,
             builtins: *signature.builtins(),
-            module: ctx.module(),
             statics: signature.statics().map(|(id, _)| id).collect(),
             devices: signature.devices().collect(),
             actions: signature.has_actions(),
@@ -347,58 +342,6 @@ impl Run<'_, '_, '_> {
             _ => None,
         }
     }
-
-    /// Whether the module `here` reaches `module`: its own, the silent
-    /// ones, and what they import, all the way down.
-    fn reaches(&self, here: ModuleId, module: ModuleId) -> bool {
-        let reach = self
-            .state
-            .reach
-            .get_or_init(|| reach_of(self.ctx.session()));
-        let (at, of) = (here.index() as usize, module.index() as usize);
-        reach
-            .get(at)
-            .and_then(|bits| bits.get(of / 64))
-            .is_some_and(|word| word & (1 << (of % 64)) != 0)
-    }
-}
-
-/// For each module, by its id, the modules it reaches as a bitset: its own,
-/// the silent ones, and what they import, all the way down.
-///
-/// # Cost
-///
-/// For each module, a walk of the imports of what it reaches: the graph of
-/// a program is of tens of modules.
-fn reach_of(session: &crate::session::Session) -> Vec<Vec<u64>> {
-    let count = session.modules().len();
-    let words = count.div_ceil(64);
-    (0..count)
-        .map(|from| {
-            let mut bits = vec![0u64; words];
-            let mut todo = vec![from];
-            while let Some(at) = todo.pop() {
-                let (word, bit) = (at / 64, 1u64 << (at % 64));
-                if bits.get(word).is_none_or(|found| found & bit != 0) {
-                    continue;
-                }
-                bits[word] |= bit;
-                let module = u32::try_from(at)
-                    .ok()
-                    .and_then(|at| session.module(ModuleId::new(at)));
-                if let Some(module) = module {
-                    todo.extend(
-                        module
-                            .imports
-                            .iter()
-                            .filter_map(|import| import.target)
-                            .map(|target| target.index() as usize),
-                    );
-                }
-            }
-            bits
-        })
-        .collect()
 }
 
 impl Run<'_, '_, '_> {
@@ -574,24 +517,19 @@ impl Answers for Run<'_, '_, '_> {
     }
 
     fn builtin(&mut self, at: u32) -> Option<Option<Entity>> {
-        let (builtins, here) = match self.sent {
-            Some(sent) => (&sent.builtins, sent.module),
-            None => (self.ctx.cx().signature().builtins(), self.ctx.module()),
+        let builtins = match self.sent {
+            Some(sent) => &sent.builtins,
+            None => self.ctx.cx().signature().builtins(),
         };
-        let here = self.asking.unwrap_or(here);
+        // What the table holds is what a reader meets, whether or not the
+        // statement reaches the module that declared it: the core reads
+        // the table for forms and literals with no import, and compares
+        // what it finds by id.
         let known = *Known::ALL.get(at as usize)?;
-        let entity = builtins.found_unnoted(known).map(|found| match found {
+        Some(builtins.found_unnoted(known).map(|found| match found {
             Found::Global(id) => Entity::Global(id),
             Found::Type(id) => Entity::TypeCon(id),
             Found::Ctor(id) => Entity::Ctor(id),
-        });
-        // A name of a module the statement does not reach is one it cannot
-        // meet: the run that has it and the run that has not read the same
-        // for the statement.
-        Some(entity.filter(|entity| {
-            self.state
-                .module_of(*entity)
-                .is_none_or(|of| self.reaches(here, of))
         }))
     }
 }
