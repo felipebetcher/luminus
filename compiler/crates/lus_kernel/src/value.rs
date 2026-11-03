@@ -35,26 +35,23 @@ pub struct Value(Rc<Node>);
 struct Node {
     kind: ValueKind,
     reach: ReachCell,
-    /// Which of the two answers below was found to be no value, as the bits
-    /// [`NO_STEP`] and [`OWN_NORMAL`]. An answer found is set once and never
-    /// changes.
-    none: Cell<u8>,
+    /// The head was found to take no step, and `step` stays empty. An
+    /// answer found is set once and never changes.
+    no_step: Cell<bool>,
+    /// The value was found to be its own weak head normal form, and
+    /// `normal` stays empty, so a node never holds itself.
+    own_normal: Cell<bool>,
     /// What one step at the head gives, when it gives a value.
     step: OnceCell<Value>,
-    /// The weak head normal form, when it is another value: a value that is
-    /// one already has the bit [`OWN_NORMAL`], so a node never holds itself.
+    /// The weak head normal form, when it is another value.
     normal: OnceCell<Value>,
 }
 
-/// The head of the value takes no step.
-const NO_STEP: u8 = 1;
-/// The value is its own weak head normal form.
-const OWN_NORMAL: u8 = 2;
-
-/// A [`Reach`] that may not be known yet, in twelve bytes: `context` is
-/// [`u32::MAX`] while it is not known, which no reach has, since a variable
-/// of a context is below [`FIRST_PLACEHOLDER`]; and `low` above `high`
-/// stands for no variable of a closure.
+/// A [`Reach`] that may not be known yet, in twelve bytes where an
+/// `Option<Reach>` takes sixteen: in place of the tags of the two `Option`s,
+/// values no reach takes stand for a reach not known yet,
+/// [`ReachCell::UNKNOWN`], and for no variable of a closure,
+/// [`ReachCell::NO_CLOSURES`].
 #[derive(Debug)]
 struct ReachCell {
     context: Cell<u32>,
@@ -63,17 +60,29 @@ struct ReachCell {
 }
 
 impl ReachCell {
+    /// The `context` of a cell whose reach is not known yet. No reach has
+    /// it, since a variable of a context is below [`FIRST_PLACEHOLDER`].
+    const UNKNOWN: u32 = u32::MAX;
+
+    /// The `low` and `high` of a reach that mentions no variable of a
+    /// closure. A range whose low end is above its high end holds no
+    /// variable, and [`ReachCell::get`] reads any such range as none.
+    const NO_CLOSURES: (u32, u32) = (1, 0);
+
+    /// A cell whose reach is not known yet.
     fn new() -> Self {
+        let (low, high) = Self::NO_CLOSURES;
         ReachCell {
-            context: Cell::new(u32::MAX),
-            low: Cell::new(1),
-            high: Cell::new(0),
+            context: Cell::new(Self::UNKNOWN),
+            low: Cell::new(low),
+            high: Cell::new(high),
         }
     }
 
+    /// The reach, once it is known.
     fn get(&self) -> Option<Reach> {
         let context = self.context.get();
-        if context == u32::MAX {
+        if context == Self::UNKNOWN {
             return None;
         }
         let (low, high) = (self.low.get(), self.high.get());
@@ -83,13 +92,14 @@ impl ReachCell {
         })
     }
 
+    /// Keeps the reach, or forgets it on `None`.
     fn set(&self, reach: Option<Reach>) {
         let Some(reach) = reach else {
-            self.context.set(u32::MAX);
+            self.context.set(Self::UNKNOWN);
             return;
         };
-        debug_assert!(reach.context < u32::MAX, "a reach past every variable");
-        let (low, high) = reach.closures.unwrap_or((1, 0));
+        debug_assert!(reach.context < Self::UNKNOWN, "a reach past every variable");
+        let (low, high) = reach.closures.unwrap_or(Self::NO_CLOSURES);
         debug_assert!(low <= high || reach.closures.is_none(), "an empty range");
         self.low.set(low);
         self.high.set(high);
@@ -360,14 +370,14 @@ fn find_reach<'v>(part: Part<'v>) -> Reach {
 impl Node {
     /// True when the weak head normal form was found.
     fn normal_known(&self) -> bool {
-        self.normal.get().is_some() || self.none.get() & OWN_NORMAL != 0
+        self.normal.get().is_some() || self.own_normal.get()
     }
 
     /// Keeps that the value is its own weak head normal form, unless one was
     /// kept already.
-    fn own_normal(&self) {
+    fn keep_own_normal(&self) {
         if !self.normal_known() {
-            self.none.set(self.none.get() | OWN_NORMAL);
+            self.own_normal.set(true);
         }
     }
 }
@@ -382,7 +392,8 @@ impl Value {
         Value(Rc::new(Node {
             kind,
             reach: ReachCell::new(),
-            none: Cell::new(0),
+            no_step: Cell::new(false),
+            own_normal: Cell::new(false),
             step: OnceCell::new(),
             normal: OnceCell::new(),
         }))
@@ -400,29 +411,37 @@ impl Value {
     pub(crate) fn known_normal(&self) -> Option<Value> {
         match self.0.normal.get() {
             Some(normal) => Some(normal.clone()),
-            None => (self.0.none.get() & OWN_NORMAL != 0).then(|| self.clone()),
+            None => self.0.own_normal.get().then(|| self.clone()),
         }
     }
 
     /// What one step at the head of the value gives, when a step was
     /// taken: `Some(None)` when the head takes none.
+    ///
+    /// # Cost
+    ///
+    /// One read of the node and a clone of a pointer.
     pub(crate) fn known_step(&self) -> Option<Option<Value>> {
         match self.0.step.get() {
             Some(step) => Some(Some(step.clone())),
-            None => (self.0.none.get() & NO_STEP != 0).then_some(None),
+            None => self.0.no_step.get().then_some(None),
         }
     }
 
     /// Keeps what one step at the head of the value gives.
+    ///
+    /// # Cost
+    ///
+    /// One read and one write of the node, and a clone of a pointer.
     pub(crate) fn keep_step(&self, step: Option<&Value>) {
-        if self.0.step.get().is_some() || self.0.none.get() & NO_STEP != 0 {
+        if self.0.step.get().is_some() || self.0.no_step.get() {
             return;
         }
         match step {
             Some(step) => {
                 let _ = self.0.step.set(step.clone());
             }
-            None => self.0.none.set(self.0.none.get() | NO_STEP),
+            None => self.0.no_step.set(true),
         }
     }
 
@@ -443,9 +462,9 @@ impl Value {
     /// [`crate::eval::whnf`].
     pub(crate) fn keep_normal(&self, normal: &Value) {
         if normal.same(self) {
-            self.0.own_normal();
+            self.0.keep_own_normal();
         } else {
-            normal.0.own_normal();
+            normal.0.keep_own_normal();
             if !self.0.normal_known() {
                 let _ = self.0.normal.set(normal.clone());
             }
@@ -1041,7 +1060,7 @@ struct EnvCell {
     cells: u32,
     /// Which variables the values of this environment may mention, once
     /// that was asked.
-    reach: Cell<Option<Reach>>,
+    reach: ReachCell,
 }
 
 /// The values of one cell, the first bound first: up to four in place, as
@@ -1131,7 +1150,7 @@ impl Env {
             jump,
             len: self.len().saturating_add(count),
             cells: self.cells().saturating_add(1),
-            reach: Cell::new(None),
+            reach: ReachCell::new(),
         })))
     }
 
