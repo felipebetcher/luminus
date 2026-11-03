@@ -4677,3 +4677,26 @@ pub(crate) fn keep_decision(
         state.decisions.push((key, bytes));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_read_run_dropped_closes_the_runs_left_open_inside_it() {
+        read_set::clear();
+        let whole = ReadRun::start();
+        let body = ReadRun::start();
+        // A part that failed left its own run open.
+        read_set::start();
+        drop(body);
+        assert_eq!(read_set::depth(), 1);
+        // A second attempt opens its body inside the whole again.
+        let again = ReadRun::start();
+        assert_eq!(read_set::depth(), 2);
+        read_set::note(|| Read::Builtin(0));
+        assert_eq!(again.finish(), vec![Read::Builtin(0)]);
+        assert_eq!(whole.finish(), vec![Read::Builtin(0)]);
+        assert_eq!(read_set::depth(), 0);
+    }
+}

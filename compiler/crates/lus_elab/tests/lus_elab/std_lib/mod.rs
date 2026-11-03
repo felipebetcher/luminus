@@ -62,7 +62,7 @@ pub fn run_main(main: &str) -> Out {
 }
 
 /// Every file of `std/`, each as a path under `lib/` and its text.
-fn library() -> Vec<(String, String)> {
+pub fn library() -> Vec<(String, String)> {
     let dir = repo_root().join("std");
     let entries = fs::read_dir(&dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
     let mut files = Vec::new();

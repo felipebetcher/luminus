@@ -6,6 +6,7 @@ mod machine_lib;
 mod std_lib;
 
 mod binder_order;
+mod cache;
 mod elab;
 mod elab_address_bounds;
 mod elab_arc_objective;
