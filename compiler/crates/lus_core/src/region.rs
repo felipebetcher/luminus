@@ -30,7 +30,7 @@
 #![allow(unsafe_code)]
 
 use std::alloc::Layout;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::{BuildHasher, RandomState};
@@ -40,7 +40,6 @@ use std::num::NonZeroU32;
 use std::ops::Deref;
 use std::ptr::{self, NonNull};
 use std::slice;
-use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use hashbrown::HashTable;
@@ -101,8 +100,19 @@ const FIRST_FREE: usize = PAGE;
 /// keeps the pages of the largest region for the rest of the run.
 const RETAINED: usize = 64 << 20;
 
-/// The start of the cage, null until it is made.
-static BASE: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
+/// The start of the cage, dangling until it is made.
+///
+/// It is written once, as the cage is made, and only read after: a thread
+/// reads it only through a place in the cage, which it took after `cage`
+/// made the cage, or received from a thread that did. A plain load, where an
+/// atomic one is never merged or moved, lets the compiler keep the start in
+/// a register along a walk over many references.
+struct Base(UnsafeCell<NonNull<u8>>);
+
+// SAFETY: the one write happens before every read, as said above.
+unsafe impl Sync for Base {}
+
+static BASE: Base = Base(UnsafeCell::new(NonNull::dangling()));
 
 /// A closed number of more bits than this is kept once in its region: two
 /// equal ones are one. The checker makes the same large number again and
@@ -115,8 +125,9 @@ const SHARED_BITS: u64 = 1024;
 /// The start of the cage. It is made before any offset exists, since an
 /// offset is only ever taken of a place in a chunk or of the empty header.
 #[inline(always)]
-fn base() -> *mut u8 {
-    BASE.load(Ordering::Relaxed)
+fn base() -> NonNull<u8> {
+    // SAFETY: the one write happens before every read (see `Base`).
+    unsafe { *BASE.0.get() }
 }
 
 /// The address space of the cage and its pages, as the system gives them:
@@ -259,7 +270,9 @@ fn cage() -> &'static Cage {
                 .cast::<Header>()
                 .write(Header { len: 0 })
         };
-        BASE.store(start, Ordering::Release);
+        // SAFETY: no place in the cage exists yet, so nothing reads the
+        // start while it is written; `get_or_init` runs this once.
+        unsafe { *BASE.0.get() = NonNull::new(start).unwrap_or(NonNull::dangling()) };
         Cage {
             state: Mutex::new(CageState {
                 next: FIRST_FREE,
@@ -289,7 +302,7 @@ impl Cage {
             "the values of the checker outgrew their {} MB of address space",
             CAGE >> 20
         );
-        pages::map(base().wrapping_add(at), size);
+        pages::map(base().as_ptr().wrapping_add(at), size);
         state.next = at + size;
         at
     }
@@ -302,7 +315,7 @@ impl Cage {
             state.retained += size;
             state.kept.entry(size).or_default().push(at);
         } else {
-            pages::give_back(base().wrapping_add(at), size);
+            pages::give_back(base().as_ptr().wrapping_add(at), size);
             state.released.entry(size).or_default().push(at);
         }
     }
@@ -338,7 +351,9 @@ impl<'r, T> Ref<'r, T> {
     /// Constant: a subtraction and a shift.
     #[inline]
     fn new(item: &'r T) -> Ref<'r, T> {
-        let at = ptr::from_ref(item).addr().wrapping_sub(base().addr());
+        let at = ptr::from_ref(item)
+            .addr()
+            .wrapping_sub(base().as_ptr().addr());
         debug_assert!(
             at != 0 && at < CAGE && at.is_multiple_of(UNIT),
             "a reference outside the cage"
@@ -353,8 +368,9 @@ impl<'r, T> Ref<'r, T> {
     ///
     /// # Cost
     ///
-    /// Constant: one load of the start of the cage, which stays in the
-    /// cache, and one addition, scaled as the processor reads.
+    /// Constant: one load of the start of the cage, which a walk over many
+    /// references does once, and one addition, scaled as the processor
+    /// reads.
     #[inline]
     pub fn get(self) -> &'r T {
         // SAFETY: by the invariant the place holds an item of type `T` that a
@@ -366,9 +382,13 @@ impl<'r, T> Ref<'r, T> {
     /// what follows the item in its region is in reach of it too.
     #[inline]
     fn place(self) -> *const T {
-        base()
-            .wrapping_add(self.at.get() as usize * UNIT)
+        // SAFETY: by the invariant the place lies in the cage, one range
+        // reserved at once, so the sum stays inside it. Being inside it and
+        // derived from its start, which is not null, the place is not null
+        // either, and the compiler need not ask.
+        unsafe { base().add(self.at.get() as usize * UNIT) }
             .cast::<T>()
+            .as_ptr()
     }
 
     /// The offset: two copies of one place have the same, and no other place
@@ -496,7 +516,7 @@ impl Region {
         let size = grown.max(layout.size().next_multiple_of(PAGE));
         let cage = cage();
         let at = cage.take(size);
-        let raw = base().wrapping_add(at);
+        let raw = base().as_ptr().wrapping_add(at);
         chunks.push((at, size));
         self.next.set(raw.wrapping_add(layout.size()));
         self.end.set(raw.wrapping_add(size));
