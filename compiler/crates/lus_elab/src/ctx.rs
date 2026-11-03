@@ -817,28 +817,60 @@ pub struct Definition {
     pub global: Option<GlobalId>,
 }
 
+/// The kind of a node of a tree. Each kind numbers its nodes apart, so each
+/// has its own table of origins.
+#[derive(Clone, Copy, Debug)]
+enum NodeKind {
+    Expr,
+    Pat,
+    Stmt,
+}
+
+/// The tables of origins of one tree, one for each kind of node.
+type NodeTables = [Vec<Origin>; 3];
+
+impl NodeKind {
+    /// The table of this kind among those of a tree.
+    fn table(self, tables: &NodeTables) -> &Vec<Origin> {
+        let [exprs, pats, stmts] = tables;
+        match self {
+            NodeKind::Expr => exprs,
+            NodeKind::Pat => pats,
+            NodeKind::Stmt => stmts,
+        }
+    }
+
+    /// [`NodeKind::table`], to write.
+    fn table_mut(self, tables: &mut NodeTables) -> &mut Vec<Origin> {
+        let [exprs, pats, stmts] = tables;
+        match self {
+            NodeKind::Expr => exprs,
+            NodeKind::Pat => pats,
+            NodeKind::Stmt => stmts,
+        }
+    }
+}
+
 /// The key of a node of a tree: the tree ([`Ctx::tree_key`]), the kind of
-/// node (`0` an expression, `1` a pattern, `2` a statement) and its index.
-type NodeKey = (u32, u8, u32);
+/// node and its index.
+type NodeKey = (u32, NodeKind, u32);
 
 /// The origin made for each node, one table for each tree and kind of node,
 /// at the index of the node. The indexes of a tree are dense, so a lookup is
 /// one hash of the tree and one index. [`Origin::CHECKER`], which no place in
 /// the source has, stands for a node given none yet.
 #[derive(Default)]
-struct NodeOrigins(IdMap<u32, [Vec<Origin>; 3]>);
+struct NodeOrigins(IdMap<u32, NodeTables>);
 
 impl NodeOrigins {
     fn get(&self, (tree, kind, index): NodeKey) -> Option<Origin> {
         let tables = self.0.get(&tree)?;
-        let found = *tables.get(usize::from(kind))?.get(index as usize)?;
+        let found = *kind.table(tables).get(index as usize)?;
         (!found.is_checker()).then_some(found)
     }
 
     fn insert(&mut self, (tree, kind, index): NodeKey, origin: Origin) {
-        let Some(table) = self.0.entry(tree).or_default().get_mut(usize::from(kind)) else {
-            return;
-        };
+        let table = kind.table_mut(self.0.entry(tree).or_default());
         let at = index as usize;
         if table.len() <= at {
             table.resize(at + 1, Origin::CHECKER);
@@ -852,8 +884,7 @@ impl NodeOrigins {
         let slot = self
             .0
             .get_mut(&tree)
-            .and_then(|tables| tables.get_mut(usize::from(kind)))
-            .and_then(|table| table.get_mut(index as usize));
+            .and_then(|tables| kind.table_mut(tables).get_mut(index as usize));
         if let Some(slot) = slot {
             *slot = Origin::CHECKER;
         }
@@ -2219,7 +2250,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// origin.
     pub fn origin_of_expr(&mut self, expr: ExprId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.expr_span(expr));
-        let key = (self.tree_key(), 0, index_of(expr.index()));
+        let key = (self.tree_key(), NodeKind::Expr, index_of(expr.index()));
         self.origin(key, span)
     }
 
@@ -2232,7 +2263,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// origin.
     pub fn origin_of_pat(&mut self, pat: PatId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.pat_span(pat));
-        let key = (self.tree_key(), 1, index_of(pat.index()));
+        let key = (self.tree_key(), NodeKind::Pat, index_of(pat.index()));
         self.origin(key, span)
     }
 
@@ -2245,7 +2276,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// origin.
     pub fn origin_of_stmt(&mut self, stmt: StmtId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.stmt_span(stmt));
-        let key = (self.tree_key(), 2, index_of(stmt.index()));
+        let key = (self.tree_key(), NodeKind::Stmt, index_of(stmt.index()));
         self.origin(key, span)
     }
 
@@ -5915,7 +5946,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     pub fn written_at(&self, origin: Origin) -> Option<SourceExpr> {
         let at = usize::try_from(origin.0.checked_sub(1)?).ok()?;
         match self.origins.get(at)?.key? {
-            (module, 0, expr) => Some(SourceExpr { module, expr }),
+            (module, NodeKind::Expr, expr) => Some(SourceExpr { module, expr }),
             _ => None,
         }
     }
