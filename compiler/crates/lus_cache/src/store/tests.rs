@@ -112,6 +112,27 @@ fn several_rows_under_a_key_come_oldest_first() {
 }
 
 #[test]
+fn many_keys_are_asked_at_once_each_with_its_rows() {
+    let scratch = Scratch::new("many");
+    let store = open(scratch.path());
+    let mut write = store.write();
+    for n in 0..=255u8 {
+        write.row(Table::Hole, &key(n), &[n], &[]);
+    }
+    write.row(Table::Hole, &key(7), b"later", &[]);
+    assert!(write.commit());
+    // More keys than one query asks, one asked twice, one with no row.
+    let mut keys: Vec<Hash> = (0..=255u8).map(key).collect();
+    keys.extend([key(7), hash_bytes("luminus test key", b"none")]);
+    let found = store.rows_of(Table::Hole, &keys);
+    assert_eq!(found.len(), keys.len());
+    assert_eq!(bytes_of(&found[3]), [vec![3]]);
+    assert_eq!(bytes_of(&found[7]), [vec![7], b"later".to_vec()]);
+    assert_eq!(bytes_of(&found[256]), [vec![7], b"later".to_vec()]);
+    assert!(found[257].is_empty());
+}
+
+#[test]
 fn a_row_written_twice_is_kept_once() {
     let scratch = Scratch::new("twice");
     let store = open(scratch.path());

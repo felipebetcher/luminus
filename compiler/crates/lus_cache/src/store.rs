@@ -2,6 +2,7 @@
 //! of writes, and its GC.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -24,6 +25,9 @@ mod tests;
 /// The version of the layout of the file. A change makes a new file, so no
 /// reader meets a layout it does not know.
 pub const SCHEMA: u32 = 2;
+
+/// How many keys one query asks at most.
+pub const AT_ONCE: usize = 256;
 
 /// The sum a row is written with, to find a row whose bytes went wrong on
 /// the disk: it is no key, and no one chooses the bytes against it, so a
@@ -356,43 +360,82 @@ impl Store {
     ///
     /// One indexed query a store, and a hash of the bytes of each row.
     pub fn rows(&self, table: Table, key: &Hash) -> Vec<Row> {
-        let mut out = Vec::new();
+        self.rows_of(table, std::slice::from_ref(key))
+            .pop()
+            .unwrap_or_default()
+    }
+
+    /// The rows of `table` under each of `keys`, as [`Store::rows`] gives
+    /// them, in the order of the keys.
+    ///
+    /// # Cost
+    ///
+    /// One query for each store and each run of up to [`AT_ONCE`] keys,
+    /// in place of one for each key.
+    pub fn rows_of(&self, table: Table, keys: &[Hash]) -> Vec<Vec<Row>> {
+        let mut out: Vec<Vec<Row>> = keys.iter().map(|_| Vec::new()).collect();
+        let mut by_key: BTreeMap<[u8; 32], Vec<usize>> = BTreeMap::new();
+        for (at, key) in keys.iter().enumerate() {
+            by_key.entry(key.0).or_default().push(at);
+        }
+        let distinct: Vec<[u8; 32]> = by_key.keys().copied().collect();
         for (schema, local) in self.schemas() {
-            let before = out.len();
-            if let Err(error) = self.rows_in(schema, local, table, key, &mut out) {
-                out.truncate(before);
-                if local {
-                    self.failed(&error);
+            let mut found = Vec::new();
+            let asked = distinct
+                .chunks(AT_ONCE)
+                .try_for_each(|run| self.rows_in(schema, local, table, run, &mut found));
+            match asked {
+                Ok(()) => {
+                    for (key, row) in found {
+                        for at in by_key.get(&key).into_iter().flatten() {
+                            out[*at].push(row.clone());
+                        }
+                    }
                 }
+                Err(error) if local => self.failed(&error),
+                Err(_) => {}
             }
         }
         out
     }
 
-    /// The rows of `table` under `key` in one store, added to `out`.
+    /// The rows of `table` under the keys `run` in one store, with their
+    /// keys, added to `found` oldest first.
     fn rows_in(
         &self,
         schema: &str,
         local: bool,
         table: Table,
-        key: &Hash,
-        out: &mut Vec<Row>,
+        run: &[[u8; 32]],
+        found: &mut Vec<([u8; 32], Row)>,
     ) -> rusqlite::Result<()> {
+        // One statement for each store, table and size of a run: a run
+        // shorter than the size asks its last key again.
+        let size = run.len().next_power_of_two();
+        let marks = vec!["?"; size].join(", ");
         let sql = format!(
-            "SELECT id, sum, bytes, used FROM {schema}.{} WHERE key = ?1 ORDER BY id",
+            "SELECT key, id, sum, bytes, used FROM {schema}.{} WHERE key IN ({marks}) ORDER BY id",
             table.name()
         );
         let mut statement = self.conn.prepare_cached(&sql)?;
-        let found = statement.query_map(params![key.0], |row| {
+        let last = run.last().copied().unwrap_or([0; 32]);
+        let asked: Vec<&[u8]> = (0..size)
+            .map(|at| run.get(at).map_or(&last[..], |key| &key[..]))
+            .collect();
+        let rows = statement.query_map(rusqlite::params_from_iter(asked), |row| {
             Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, Vec<u8>>(1)?,
+                row.get::<_, Vec<u8>>(0)?,
+                row.get::<_, i64>(1)?,
                 row.get::<_, Vec<u8>>(2)?,
-                row.get::<_, i64>(3)?,
+                row.get::<_, Vec<u8>>(3)?,
+                row.get::<_, i64>(4)?,
             ))
         })?;
-        for each in found {
-            let (id, sum, bytes, used) = each?;
+        for each in rows {
+            let (key, id, sum, bytes, used) = each?;
+            let Ok(key) = <[u8; 32]>::try_from(key.as_slice()) else {
+                continue;
+            };
             if row_sum(&bytes)[..] == sum[..] {
                 let id = RowId {
                     table,
@@ -400,7 +443,7 @@ impl Store {
                     local,
                     used,
                 };
-                out.push(Row { id, bytes });
+                found.push((key, Row { id, bytes }));
             }
         }
         Ok(())
