@@ -225,11 +225,18 @@ impl Instances {
 /// it: the orders of an instance are judged wherever its definition stands,
 /// so they do not hang on which definitions one run checks. Its refusal, if
 /// it has one, names it.
+///
+/// The calls of a global typed by an earlier check are what that check left:
+/// the global is noted in `kernel.depends`, and one typed here in
+/// `kernel.typed_here`.
 fn calls_of<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<Vec<KeyCall>, Refusal> {
-    if !kernel.typed.contains(&id) {
+    if kernel.typed.contains(&id) {
+        kernel.depends.insert(id);
+    } else {
         let global = kernel.global;
         let typed = crate::typing::check_global(kernel, id);
         kernel.global = global;
+        kernel.typed_here.insert(id);
         typed?;
     }
     Ok(kernel.key_calls.get(&id).cloned().unwrap_or_default())

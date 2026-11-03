@@ -39,6 +39,12 @@
 //! Then each global was checked against what the kernel would read of it at
 //! the end. Otherwise the thread's answer is dropped and the kernel runs at
 //! the end, as it would with no thread.
+//!
+//! Each piece goes with the verdicts an earlier run kept for its globals
+//! (`lus_elab::verdicts::offers`), which the kernel takes in place of a
+//! check, and what the kernel checked and accepted is kept for a later run
+//! (`lus_elab::verdicts::keep`) once the thread's answer counts. A refusal
+//! is never kept.
 
 use std::panic;
 use std::sync::{Once, mpsc};
@@ -50,12 +56,16 @@ use lus_core::signature::Signature;
 use lus_core::store::{Reached, Roots, StoreCopy, StoreDelta, StoreMark};
 use lus_elab::Session;
 use lus_elab::top::{Declared, Elaboration};
-use lus_kernel::{Checking, Refusal};
+use lus_kernel::{Accepted, Checking, Offered, Refusal};
 
 use crate::BIG_STACK;
 
 /// What the kernel answers on a whole run.
 pub(crate) type Answer = Result<(), Vec<Refusal>>;
+
+/// What the thread gives back: its answer, and what it checked and
+/// accepted.
+type Checked = (Answer, Vec<Accepted>);
 
 /// How many nodes the store grows by, at least, between two pieces handed
 /// over inside a module: a count, so that one program is cut alike on every
@@ -72,7 +82,7 @@ pub(crate) struct Pipeline {
     /// count, and then nothing more is sent.
     to_thread: Option<mpsc::Sender<Message>>,
     /// Where the answer comes back.
-    answer: Option<thread::JoinHandle<Option<Answer>>>,
+    answer: Option<thread::JoinHandle<Option<Checked>>>,
     /// Where the store stood when the last piece was copied.
     mark: StoreMark,
     /// Where the run stood then: the modules it had left and the globals
@@ -106,6 +116,8 @@ struct Module {
     declared: Declared,
     /// The globals of the module that are `main` (`lang.md` 4.2).
     mains: Vec<GlobalId>,
+    /// The verdicts an earlier run kept for globals of the piece.
+    offers: Vec<Offered>,
 }
 
 /// The run as it ended.
@@ -193,6 +205,13 @@ impl Pipeline {
             return;
         };
         self.mark = run.ctx().cx().store().mark();
+        let ids: Vec<GlobalId> = (piece.globals.0..piece.globals.1)
+            .map(GlobalId::new)
+            .collect();
+        let offers = lus_elab::verdicts::offers(run, &ids)
+            .into_iter()
+            .map(offered)
+            .collect();
         let ctx = run.ctx();
         let globals = piece.globals.0..piece.globals.1;
         let module = Module {
@@ -207,12 +226,14 @@ impl Pipeline {
                 .map(|defined| defined.global)
                 .collect(),
             declared: *piece,
+            offers,
         };
         self.send(Message::Module(Box::new(module)));
     }
 
     /// The thread's answer on the run as it ended, or `None` where it does
-    /// not count and the kernel has to run on the whole run.
+    /// not count and the kernel has to run on the whole run. Where it counts,
+    /// what the thread checked and accepted is kept for a later run.
     pub(crate) fn end(
         mut self,
         run: &mut Elaboration,
@@ -242,7 +263,11 @@ impl Pipeline {
         self.to_thread = None;
         // A panic of the thread says nothing the kernel run here would not
         // say again, and the run reports that one.
-        self.answer.take()?.join().ok().flatten()
+        let (answer, accepted) = self.answer.take()?.join().ok().flatten()?;
+        if answer.is_ok() {
+            lus_elab::verdicts::keep(run, accepted.into_iter().map(found).collect());
+        }
+        Some(answer)
     }
 
     /// Sends to the thread, and stops it if it is gone.
@@ -315,6 +340,24 @@ fn roots_in(signature: &Signature, globals: (u32, u32), type_cons: (u32, u32)) -
     roots
 }
 
+/// A verdict the elaborator's side offers, as the kernel takes it.
+pub(crate) fn offered(offer: lus_elab::verdicts::Offer) -> Offered {
+    Offered {
+        globals: offer.globals,
+        payload: offer.payload,
+        relocate: offer.relocate,
+    }
+}
+
+/// What the kernel accepted, as the elaborator's side keeps it.
+pub(crate) fn found(accepted: Accepted) -> lus_elab::verdicts::Found {
+    lus_elab::verdicts::Found {
+        globals: accepted.globals,
+        reads: accepted.reads,
+        payload: accepted.payload,
+    }
+}
+
 /// Keeps the hook of a panic quiet on the kernel's thread. Its answer is a
 /// guess: when it panics, the kernel runs again on the whole run, and a
 /// panic there is the one the run reports, once.
@@ -332,7 +375,7 @@ fn quiet_kernel_panics() {
 
 /// The thread: the copy of the core and the kernel, a module at a time.
 /// `None` when its answer would not be the kernel's on the whole run.
-fn check_as_left(from_main: &mpsc::Receiver<Message>) -> Option<Answer> {
+fn check_as_left(from_main: &mpsc::Receiver<Message>) -> Option<Checked> {
     let mut copy = Copy::default();
     loop {
         match from_main.recv().ok()? {
@@ -357,6 +400,8 @@ struct Copy {
     globals: Vec<GlobalId>,
     /// The `main`s met so far.
     mains: Vec<GlobalId>,
+    /// What the kernel checked and accepted so far.
+    accepted: Vec<Accepted>,
 }
 
 impl Copy {
@@ -370,6 +415,7 @@ impl Copy {
             info,
             declared,
             mains,
+            offers,
         } = module;
         // Before the first global is checked, nothing read can have changed.
         let kept = self.globals.is_empty() || signature.extends(&self.signature);
@@ -384,21 +430,23 @@ impl Copy {
             .collect();
         let some_value = self.signature.some_value();
         let some_value = |name: Name| Some(name) == some_value;
-        self.checking.module(
+        self.checking.module_offered(
             &self.store,
             &self.signature,
             &self.info,
             &globals,
             &some_value,
             &self.mains,
+            offers,
         );
+        self.accepted.extend(self.checking.accepted());
         self.globals.extend(globals);
         (!self.checking.refused() && !self.store.missed()).then_some(())
     }
 
     /// The answer, when the run ended as the copy says and the kernel
-    /// refused nothing.
-    fn end(self, end: End) -> Option<Answer> {
+    /// refused nothing, and what the kernel checked and accepted.
+    fn end(self, end: End) -> Option<Checked> {
         let agrees = !self.store.missed()
             && end.signature.extends(&self.signature)
             && self.signature.global_count() == end.signature.global_count()
@@ -417,7 +465,7 @@ impl Copy {
             &some_value,
             &self.mains,
         );
-        answer.is_ok().then_some(answer)
+        answer.is_ok().then_some((answer, self.accepted))
     }
 }
 

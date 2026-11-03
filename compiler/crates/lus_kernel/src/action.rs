@@ -182,8 +182,7 @@ pub(crate) fn kind_of<S: Terms>(
     id: GlobalId,
     ty: &Value,
 ) -> Result<Kind, Refusal> {
-    let entry = id.index() as usize;
-    if kernel.info.may_not_end.get(entry) == Some(&true) {
+    if crate::listed_endless(kernel.info, id) {
         return Ok(Kind::Runs);
     }
     if kernel.signature.is_ghost(id) {
@@ -191,7 +190,7 @@ pub(crate) fn kind_of<S: Terms>(
     }
     Ok(match class::kind_by_type(kernel, ty)? {
         Some(kind) => kind,
-        None => kernel.info.erased.get(entry).copied().unwrap_or_default(),
+        None => crate::listed_kind(kernel.info, id).unwrap_or_default(),
     })
 }
 
@@ -216,7 +215,7 @@ fn runs_loop_that_acts<S: Terms>(
     let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body()) else {
         return Ok(false);
     };
-    if kernel.info.erased.get(id.index() as usize) == Some(&Kind::Erased) {
+    if crate::listed_kind(kernel.info, id) == Some(Kind::Erased) {
         return Ok(false);
     }
     Ok(running::mentions(kernel, body, 0, &[])?.acting_loop)
@@ -269,7 +268,7 @@ fn called_by<S: Terms>(
     let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body()) else {
         return Ok(BTreeSet::new());
     };
-    if kernel.info.erased.get(id.index() as usize) == Some(&Kind::Erased) {
+    if crate::listed_kind(kernel.info, id) == Some(Kind::Erased) {
         return Ok(BTreeSet::new());
     }
     Ok(running::mentions(kernel, body, 0, &[])?.globals)
@@ -904,7 +903,7 @@ pub(crate) fn binds_action<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bo
     while let Some(at) = todo.pop() {
         match store.term(at) {
             Some(Term::Let(id)) => {
-                if kernel.code_bindings.contains(&id) {
+                if kernel.code_bindings.contains(&(kernel.global, id)) {
                     return true;
                 }
                 if let Some(data) = store.let_data(id) {
