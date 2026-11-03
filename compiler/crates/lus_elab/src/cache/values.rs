@@ -36,7 +36,7 @@ pub(crate) trait View<'s, 'r> {
     fn statement(&self) -> u32;
     /// The text of a name of the run.
     fn text_of(&self, name: Name) -> String;
-    /// The name of the run with this text.
+    /// The name of the run with this text (see [`named`]).
     fn find_name(&self, text: &str) -> Option<Name>;
     /// How many levels the run made.
     fn level_count(&self) -> u32;
@@ -60,7 +60,7 @@ impl<'s, 'r> View<'s, 'r> for Ctx<'s, 'r> {
         Ctx::text_of(self, name)
     }
     fn find_name(&self, text: &str) -> Option<Name> {
-        Ctx::find_name(self, text)
+        named(Ctx::find_name(self, text), text)
     }
     fn level_count(&self) -> u32 {
         self.levels().level_count()
@@ -71,6 +71,14 @@ impl<'s, 'r> View<'s, 'r> for Ctx<'s, 'r> {
     fn whole(&self) -> Option<&Ctx<'s, 'r>> {
         Some(self)
     }
+}
+
+/// The name of the run with the text `text`, from the one the run made for
+/// it, `found`: the name of a binding the checker made prints as `_`, and
+/// the run makes no other for that text before a binding of the source is
+/// named so.
+pub(crate) fn named(found: Option<Name>, text: &str) -> Option<Name> {
+    found.or_else(|| (text == "_").then_some(Name(0)))
 }
 
 /// The run's answers, for the statement being elaborated.

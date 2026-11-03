@@ -186,7 +186,7 @@ impl<'c, 'r> View<'c, 'r> for Deciding<'c, 'r> {
         text_of(self.texts, name)
     }
     fn find_name(&self, text: &str) -> Option<Name> {
-        self.asking.by_text.get(text).copied()
+        crate::cache::values::named(self.asking.by_text.get(text).copied(), text)
     }
     fn level_count(&self) -> u32 {
         self.levels.level_count()
