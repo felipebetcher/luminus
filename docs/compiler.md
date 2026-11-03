@@ -22,6 +22,7 @@ of our own where one exists, and a module with unsafe is run under Miri
 |---|---|
 | The backend prints LLVM IR as text and calls `clang` to optimize, assemble and link | No build dependency on LLVM. The `.ll` file can be read, which serves "what you read is what runs". Parity with C is a diff against what `clang` makes of the C file. Inlining, SROA and vectorization are bought, not rebuilt. Rejected: C, which has no guaranteed tail call, and `lang.md` 5 needs one for every recursion cycle; Cranelift, which has no place for `nuw` or `inbounds` and no vectorizer, so the proofs would buy nothing. |
 | The elaborator emits a fully explicit core, and a second checker, the kernel, reads it again | Every implicit argument, cast, written class, hypothesis of a branch, move of a token and decided hole is in the core term. So a checker that infers nothing can check the same terms (section 3.5). |
+| A cache of checking, by content, for every process of the machine | What a check made is kept in a store of this compiler (`lus_cache`), each part under a key of what it is and with a record of what it read, and a later check takes a part whose reads read the same. The phases stay as they are: a part taken is what the phase would have made. Section 3.10 |
 | Explicit phases, no query engine | No macros and no instance search, and an import is a path: a file is parsed alone, and a definition is elaborated once, in order. A query engine pays off for an editor, not for a batch compiler. |
 | No SMT solver | `lang.md` 3.1 promises a proof or a counterexample. A writer cannot tell a wrong proof from a solver that gave up. |
 | A search is not trusted; what it finds is checked | The arithmetic search gives a certificate, the equality search a term, the steps on contents a chain of lemmas of the prelude. The searches are a crate of their own, `lus_decide`; the checker of certificates is `lus_core::arith::certificate`, and the kernel has one of its own. |
@@ -41,8 +42,9 @@ Each crate is in `compiler/crates/`. The dependencies say who may know what.
 | `lus_syntax` | The interner, the lexer and its tokens, the AST and its printer, the scopes of the names a node binds, the parser | `lus_diag` |
 | `lus_core` | The core: terms, the store, the signature, values, evaluation, quoting, conversion, metavariables and their replacement (`zonk`), index unification, levels, classes, the layout of a type, the judgments on a type and the builders of their proofs, the strict evaluator, the translation of arithmetic and the checker of certificates, the table of the names of the library (`library`), the children of a term (`children`), the components of a graph (`components`), and the passes over the core (`check/`) | `num-bigint` |
 | `lus_decide` | The searches behind a decided hole: Omega (`omega`), Fourier-Motzkin (`fourier`), counterexamples (`model`), congruence closure (`closure`) and its proof terms (`proof`), the steps on contents (`contents`), `Full` (`full`), and the casts and functions of `cong` it builds, closed over what they would capture (`closed`) | `lus_core`, `num-bigint` |
-| `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes and makes every diagnostic of the checker | `lus_core`, `lus_decide`, `lus_diag`, `lus_syntax`; `lus_testkit` under the feature `testing`, which opens files in memory to the tests of other crates |
+| `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes and makes every diagnostic of the checker, and keeps and takes what it made (section 3.10) | `lus_core`, `lus_decide`, `lus_diag`, `lus_syntax`, `lus_cache`, `lus_image`; `lus_testkit` under the feature `testing`, which opens files in memory to the tests of other crates |
 | `lus_kernel` | The second checker over the core | `lus_core`, `lus_decide`, `num-bigint` |
+| `lus_image` | The bytes of a state of the checker, written and read back by field, and the hash of a content: BLAKE3 at 256 bits, with a context for each kind of thing hashed | `blake3`, `num-bigint` |
 | `lus_cache` | The store of the cache of checking: rows of bytes under a key, pieces by the hash of their bytes, what is known of the files of a worktree, the locks of work in progress and the GC, in one SQLite file per compiler that every process of the machine shares. It knows bytes and hashes, never terms. An error of SQLite is a miss or a dropped write, never a failure of the run | `lus_image`, `rusqlite` |
 | `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_core` |
 | `lus_cli` | The command `lus` | every crate above but `lus_decide` |
@@ -1056,6 +1058,55 @@ for `--target`, else the default target.
 | 2 | a wrong use, a file that cannot be read or written, or `clang` could not do its part |
 | 3 | the compiler went wrong where no diagnostic could say so: a panic, or no LLVM IR for a lowered program. It prints `lus: internal error: REASON` |
 
+### 3.10 The cache of checking
+
+A check keeps what it made in the store of this compiler, and a later check
+takes it in place of making it again. The store is one SQLite file per
+compiler, shared by every process of the machine (`lus_cache`). The
+compiler is known by a hash of the sources that build what checks a program
+(`lus_elab/build.rs`), so two builds of the same sources share one store,
+and a build of other sources never meets what another kept.
+
+| Part | Key | Taken when |
+|---|---|---|
+| A whole `check` | the compiler, the arguments, the directory | every question the check asked of the file system has the same answer: the text of each file it read, what each path it asked of is, the files under each directory it listed. A file whose size, times and inode are those the store saw it with is not read again, but for one changed less than 2 s before the store saw it. What it wrote and its status are written again |
+| The body of a top-level definition | its tokens, without layout and without its own name | every read its elaboration made of what earlier statements made reads the same |
+| A decided hole | its problem: the goal and the hypotheses as the decider reads them, the options of the decision | every read the decision made reads the same |
+| The verdict of the kernel on a global or a cycle | the shapes of its type and body, what the passes say of it | every read the kernel made of other globals reads the same |
+
+A read is noted where it is made (`lus_core::read_set`): the declaration,
+the body or whether there is a body of a global, a type former, a
+constructor, a name looked up and what it reached, a name of the table of
+builtins and each part of that table, a table of the signature, what
+`check::closed` and the tables of the passes say of a global. A record
+names a thing of the run by a slot, never by its id or its name. To check
+a record, its slots are bound to the things of the run read by read, one
+to one: a name binds a slot to what it reaches now, and a value read binds
+or checks the slots of what that value names. So the same text in another
+program takes the same entry, and two types declared alike stay two types.
+A value is the shape of the terms read: a hash of each node from its kind,
+its data and the hashes of what it holds, with a thing outside the term
+counted by its place in the order the term first names it and a name by
+its text.
+
+A decided hole is kept only by a check whose store held entries when it
+began: keeping a decision makes it dearer, and pays where its statement is
+elaborated again. A verdict is kept for every global the kernel accepted,
+beside a refusal of another. The kernel, keeping verdicts, computes each
+value it reads in the check that reads it, so that every read is noted.
+
+| Variable | What it does |
+|---|---|
+| `LUS_CACHE` | `on`, `off` or `verify`. `verify` checks as with no cache and compares with what a whole check kept: a difference is said on standard error, and the status is 3 |
+| `LUS_CACHE_DIR` | The directory of the stores; naming one turns the cache on |
+| `LUS_CACHE_FROM` | Stores of other machines, read only, asked after the local one |
+| `LUS_CACHE_SAY` | Says what a run took and wrote |
+| `LUS_CACHE_DEBUG` | Says why an entry was not taken |
+| `LUS_CACHE_RUNS=off`, `LUS_CACHE_HOLES=off` | Leave out whole checks or decided holes, so the rest can be measured |
+
+A check that takes from the store writes what a check with no cache
+writes. The tests of the repository run with no store.
+
 ## 4. Memory, tokens and what is trusted
 
 ### 4.1 The forms of memory
@@ -1269,6 +1320,12 @@ definition or a lemma of the library that it types, or an `extern` of
 | The rules on `main`, on cells of static memory and on an open invariant | `held`, `statics`, `atomic` |
 | The orders each atomic instruction admits | `order` |
 | The strict evaluator of `const`, with its memory and the allocators of `memory.lus` | `strict`, `memory` |
+
+A verdict taken from the store (section 3.10) is trusted as the kernel's
+own: the kernel accepted that global, in that state of what it read, in
+an earlier run of this compiler. The store is written only by this user's
+processes, and a store of another machine is read only. `LUS_CACHE=verify`
+checks again.
 
 It does not trust the search of `lus_decide`, which it calls for a goal of
 3.1 that no hole stands for (section 3.5): it runs the certificate the

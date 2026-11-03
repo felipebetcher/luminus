@@ -48,6 +48,11 @@ impl SourceMap {
         FileId::new(index)
     }
 
+    /// Every file, in the order they were added.
+    pub fn ids(&self) -> impl Iterator<Item = FileId> + '_ {
+        (0..self.files.len()).map(|at| FileId::new(as_offset(at)))
+    }
+
     /// The path of a file, as it was given. An id from another source map gives
     /// the empty string rather than a panic.
     pub fn path(&self, file: FileId) -> &str {

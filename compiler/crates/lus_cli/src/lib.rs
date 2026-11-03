@@ -330,6 +330,7 @@ fn check_kept(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut 
         Some(_) => status,
         None => {
             runs::keep(&key, &files, &wrote, &said, status);
+            runs::collect();
             status
         }
     }
@@ -348,6 +349,13 @@ fn check_files(
     let mut clock = Clock::new();
     let target = check.target.unwrap_or_else(build::default_target);
     let session = session_from(files, &check.roots, &check.paths, target);
+    // Another process checking the same sources is waited for: what it keeps
+    // is then taken here.
+    let _claim = runs::claim(
+        check,
+        &session.sources,
+        std::time::Duration::from_secs(1800),
+    );
     clock.lap("modules and names");
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
