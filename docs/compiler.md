@@ -1074,6 +1074,8 @@ A check keeps what it made in the store of this compiler, and a later check
 takes it in place of making it again. The store is one SQLite file per
 compiler, shared by every process of the machine (`lus_cache`). The
 compiler is known by a hash of the sources that build what checks a program
+and the command that writes what a check found, of the script that makes
+the hash, and of the compiler, profile, features and flags that build them
 (`lus_elab/build.rs`), so two builds of the same sources share one store,
 and a build of other sources never meets what another kept.
 
@@ -1138,6 +1140,30 @@ goes into the store as it is read.
 | `LUS_CACHE_SAY` | Says what a run took and wrote |
 | `LUS_CACHE_DEBUG` | Says why an entry was not taken |
 | `LUS_CACHE_RUNS=off`, `LUS_CACHE_HOLES=off` | Leave out whole checks or decided holes, so the rest can be measured |
+
+The file holds one table of rows, each of a kind, a key, the sum of its
+bytes and the day it was last used, one row for each kind, key and sum. A
+row written again is used again, so that the GC keeps what a record just
+written names; a record of a module and a whole check keep only their latest
+row of a key. Once a day the GC removes the rows not used for 30 days, then
+the rows used longest ago while the rows pass 8 GiB, then the stores of
+other compilers and the files set aside as broken: those not written for 30
+days, then those written longest ago while the directory passes 8 GiB, but
+for one written in the last hour, which a process may still have open. A
+store on a network file system is not opened: WAL needs memory shared by
+every process of the file.
+
+No process waits long on another. A write waits 2 s for the writer before
+it, then drops its batch. A whole check takes a lock of its key when the
+store did not hold it, and one that finds the lock held waits for it 3 s at
+most, then asks the store again; the lock is held until what the check made
+is kept.
+
+What a store holds is read as untrusted, since `LUS_CACHE_FROM` names stores
+of other machines and a file may be damaged: a row whose bytes miss their
+sum is dropped, and a piece read back is malformed when an op names an op or
+a thing outside of another kind than its slot. A file is read again where the
+system gives no inode or ctime.
 
 A check that takes from the store writes what a check with no cache
 writes. The tests of the repository run with no store.
