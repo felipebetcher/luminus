@@ -1,0 +1,412 @@
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use lus_image::hash::{Hash, hash_bytes};
+
+use super::*;
+use crate::claim::Claimed;
+use crate::stat::{stat_of, still};
+
+/// A directory of its own for one test, removed when the test ends.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "lus_cache-{}-{name}-{n}-{}",
+            std::process::id(),
+            now_ns()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        Scratch(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn identity() -> Hash {
+    hash_bytes("luminus test identity", b"compiler")
+}
+
+fn config(dir: &Path) -> Config {
+    Config {
+        mode: Mode::On,
+        dir: dir.to_path_buf(),
+        identity: identity(),
+        read_only: Vec::new(),
+        say: false,
+    }
+}
+
+fn key(n: u8) -> Hash {
+    hash_bytes("luminus test key", &[n])
+}
+
+fn open(dir: &Path) -> Store {
+    Store::open(&config(dir)).expect("the store opens")
+}
+
+fn bytes_of(rows: &[Row]) -> Vec<Vec<u8>> {
+    rows.iter().map(|row| row.bytes.clone()).collect()
+}
+
+/// A connection of its own to the local file, to change what the store
+/// cannot be asked to.
+fn raw(store: &Store) -> Connection {
+    let conn = Connection::open(&store.file).expect("the file opens");
+    conn.busy_timeout(Duration::from_secs(30))
+        .expect("a busy timeout");
+    conn
+}
+
+#[test]
+fn rows_round_trip() {
+    let scratch = Scratch::new("round");
+    {
+        let store = open(scratch.path());
+        let mut write = store.write();
+        write.row(Table::Statement, &key(1), b"one", &[]);
+        assert!(write.commit());
+        assert_eq!(
+            bytes_of(&store.rows(Table::Statement, &key(1))),
+            [b"one".to_vec()]
+        );
+        assert!(store.rows(Table::Module, &key(1)).is_empty());
+        assert!(store.rows(Table::Statement, &key(2)).is_empty());
+    }
+    let store = open(scratch.path());
+    assert_eq!(
+        bytes_of(&store.rows(Table::Statement, &key(1))),
+        [b"one".to_vec()]
+    );
+}
+
+#[test]
+fn several_rows_under_a_key_come_oldest_first() {
+    let scratch = Scratch::new("several");
+    let store = open(scratch.path());
+    let mut write = store.write();
+    write.row(Table::Hole, &key(1), b"a", &[]);
+    assert!(write.commit());
+    let mut write = store.write();
+    write.row(Table::Hole, &key(1), b"b", &[]);
+    write.row(Table::Hole, &key(1), b"c", &[]);
+    write.row(Table::Hole, &key(2), b"other", &[]);
+    assert!(write.commit());
+    assert_eq!(
+        bytes_of(&store.rows(Table::Hole, &key(1))),
+        [b"a".to_vec(), b"b".to_vec(), b"c".to_vec()]
+    );
+}
+
+#[test]
+fn a_row_written_twice_is_kept_once() {
+    let scratch = Scratch::new("twice");
+    let store = open(scratch.path());
+    let mut write = store.write();
+    write.row(Table::Verdict, &key(1), b"same", &[]);
+    write.row(Table::Verdict, &key(1), b"same", &[]);
+    assert!(write.commit());
+    let mut write = store.write();
+    write.row(Table::Verdict, &key(1), b"same", &[]);
+    write.row(Table::Verdict, &key(2), b"same", &[]);
+    assert!(write.commit());
+    assert_eq!(store.rows(Table::Verdict, &key(1)).len(), 1);
+    assert_eq!(store.rows(Table::Verdict, &key(2)).len(), 1);
+}
+
+#[test]
+fn pieces_are_checked_against_their_hash() {
+    let scratch = Scratch::new("pieces");
+    let store = open(scratch.path());
+    let good = piece_hash(b"piece");
+    let wrong = hash_bytes("luminus test wrong", b"x");
+    let mut write = store.write();
+    write.piece(&good, b"piece");
+    write.piece(&wrong, b"x");
+    write.row(Table::Statement, &key(1), b"row", &[good]);
+    assert!(write.commit());
+    assert_eq!(store.piece(&good), Some(b"piece".to_vec()));
+    assert!(store.has_piece(&good));
+    assert!(!store.has_piece(&wrong));
+    assert_eq!(store.piece(&wrong), None);
+
+    raw(&store)
+        .execute(
+            "UPDATE piece SET bytes = x'00' WHERE hash = ?1",
+            params![good.0],
+        )
+        .expect("the piece is changed");
+    assert_eq!(store.piece(&good), None);
+}
+
+#[test]
+fn a_changed_row_is_left_out() {
+    let scratch = Scratch::new("changed");
+    let store = open(scratch.path());
+    let mut write = store.write();
+    write.row(Table::Module, &key(1), b"kept", &[]);
+    assert!(write.commit());
+    raw(&store)
+        .execute("UPDATE module SET bytes = x'00'", [])
+        .expect("the row is changed");
+    assert!(store.rows(Table::Module, &key(1)).is_empty());
+}
+
+#[test]
+fn a_read_only_store_is_asked_after_the_local_one() {
+    let shipped = Scratch::new("shipped");
+    let local = Scratch::new("local");
+    let piece = piece_hash(b"shipped piece");
+    {
+        let store = open(shipped.path());
+        let mut write = store.write();
+        write.piece(&piece, b"shipped piece");
+        write.row(Table::Statement, &key(1), b"shipped", &[piece]);
+        assert!(write.commit());
+    }
+    let mut with = config(local.path());
+    with.read_only = vec![shipped.path().to_path_buf()];
+    let store = Store::open(&with).expect("the store opens");
+    assert_eq!(store.attached.len(), 1);
+    let rows = store.rows(Table::Statement, &key(1));
+    assert_eq!(bytes_of(&rows), [b"shipped".to_vec()]);
+    assert_eq!(store.piece(&piece), Some(b"shipped piece".to_vec()));
+    assert!(store.has_piece(&piece));
+
+    let mut write = store.write();
+    write.row(Table::Statement, &key(1), b"local", &[]);
+    assert!(write.commit());
+    let rows = store.rows(Table::Statement, &key(1));
+    assert_eq!(bytes_of(&rows), [b"local".to_vec(), b"shipped".to_vec()]);
+    let ids: Vec<RowId> = rows.iter().map(|row| row.id).collect();
+    store.used(&ids);
+    assert!(store.marks.borrow().iter().all(|row| row.local));
+
+    let other = store.reopen().expect("a second connection");
+    assert_eq!(other.attached.len(), 1);
+    assert_eq!(other.rows(Table::Statement, &key(1)).len(), 2);
+}
+
+#[test]
+fn a_read_only_store_of_another_compiler_is_not_attached() {
+    let shipped = Scratch::new("foreign");
+    let local = Scratch::new("foreign-local");
+    let mut foreign = config(shipped.path());
+    foreign.identity = hash_bytes("luminus test identity", b"another");
+    drop(Store::open(&foreign).expect("the store opens"));
+    let file = shipped.path().join(file_name(&foreign.identity));
+    let mut with = config(local.path());
+    with.read_only = vec![file];
+    let store = Store::open(&with).expect("the store opens");
+    assert!(store.attached.is_empty());
+}
+
+#[test]
+fn two_threads_write_at_once() {
+    let scratch = Scratch::new("threads");
+    let store = open(scratch.path());
+    let one = store.reopen().expect("a second connection");
+    let two = store.reopen().expect("a third connection");
+    let writer = |store: Store, n: u8| {
+        move || {
+            for i in 0..50u8 {
+                let mut write = store.write();
+                write.row(Table::Statement, &key(n), &[n, i], &[]);
+                write.piece(&piece_hash(&[n, i]), &[n, i]);
+                assert!(write.commit());
+            }
+        }
+    };
+    thread::scope(|scope| {
+        scope.spawn(writer(one, 1));
+        scope.spawn(writer(two, 2));
+    });
+    assert_eq!(store.rows(Table::Statement, &key(1)).len(), 50);
+    assert_eq!(store.rows(Table::Statement, &key(2)).len(), 50);
+}
+
+#[test]
+fn a_claim_is_held_and_waited_for() {
+    let scratch = Scratch::new("claim");
+    let store = open(scratch.path());
+    let Claimed::Mine(claim) = store.claim(&key(1)) else {
+        panic!("a free lock is taken");
+    };
+    let Claimed::Busy(waiter) = store.claim(&key(1)) else {
+        panic!("a held lock is busy");
+    };
+    assert!(!waiter.wait(Duration::from_millis(20)));
+    let Claimed::Busy(waiter) = store.claim(&key(1)) else {
+        panic!("a held lock is busy");
+    };
+    let holder = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(50));
+        drop(claim);
+    });
+    assert!(waiter.wait(Duration::from_secs(10)));
+    holder.join().expect("the holder ends");
+    assert!(matches!(store.claim(&key(1)), Claimed::Mine(_)));
+}
+
+#[test]
+fn a_broken_file_is_replaced() {
+    let scratch = Scratch::new("broken");
+    make_dir(scratch.path()).expect("the directory is made");
+    let file = scratch.path().join(file_name(&identity()));
+    fs::write(&file, vec![0xab; 8192]).expect("the file is written");
+    let store = open(scratch.path());
+    let mut write = store.write();
+    write.row(Table::Statement, &key(1), b"new", &[]);
+    assert!(write.commit());
+    assert_eq!(store.rows(Table::Statement, &key(1)).len(), 1);
+    let aside = fs::read_dir(scratch.path())
+        .expect("the directory is read")
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().contains(".broken-"))
+        .count();
+    assert_eq!(aside, 1);
+}
+
+#[test]
+fn gc_removes_what_was_not_used() {
+    let scratch = Scratch::new("gc-age");
+    let store = open(scratch.path());
+    let old = piece_hash(b"old piece");
+    let new = piece_hash(b"new piece");
+    let mut write = store.write();
+    write.piece(&old, b"old piece");
+    write.piece(&new, b"new piece");
+    write.row(Table::Statement, &key(1), b"old", &[old]);
+    write.row(Table::Statement, &key(2), b"new", &[new]);
+    assert!(write.commit());
+    raw(&store)
+        .execute(
+            "UPDATE statement SET used = used - ?1 WHERE key = ?2",
+            params![40 * DAY, key(1).0],
+        )
+        .expect("the row is aged");
+
+    let report = store.gc(30, u64::MAX, true).expect("the GC runs");
+    assert_eq!(report.old, 1);
+    assert_eq!(report.over, 0);
+    assert_eq!(report.pieces, 1);
+    assert!(store.rows(Table::Statement, &key(1)).is_empty());
+    assert_eq!(store.rows(Table::Statement, &key(2)).len(), 1);
+    assert!(!store.has_piece(&old));
+    assert!(store.has_piece(&new));
+    assert_eq!(store.gc(30, u64::MAX, false), None);
+}
+
+#[test]
+fn gc_removes_the_oldest_past_the_size() {
+    let scratch = Scratch::new("gc-size");
+    let store = open(scratch.path());
+    let mut write = store.write();
+    for n in 1..=3u8 {
+        write.row(Table::Module, &key(n), &[n; 1000], &[]);
+    }
+    assert!(write.commit());
+    let conn = raw(&store);
+    for n in 1..=3u8 {
+        conn.execute(
+            "UPDATE module SET used = used - ?1 WHERE key = ?2",
+            params![i64::from(4 - n) * DAY, key(n).0],
+        )
+        .expect("the row is aged");
+    }
+    drop(conn);
+
+    let report = store.gc(30, 2500, true).expect("the GC runs");
+    assert_eq!(report.old, 0);
+    assert_eq!(report.over, 1);
+    assert!(store.rows(Table::Module, &key(1)).is_empty());
+    assert_eq!(store.rows(Table::Module, &key(2)).len(), 1);
+    assert_eq!(store.rows(Table::Module, &key(3)).len(), 1);
+}
+
+#[test]
+fn marks_are_written_once_a_day() {
+    let scratch = Scratch::new("marks");
+    let store = open(scratch.path());
+    let mut write = store.write();
+    write.row(Table::Verdict, &key(1), b"row", &[]);
+    assert!(write.commit());
+    let ids: Vec<RowId> = store
+        .rows(Table::Verdict, &key(1))
+        .iter()
+        .map(|row| row.id)
+        .collect();
+    store.used(&ids);
+    assert!(store.marks.borrow().is_empty());
+
+    raw(&store)
+        .execute("UPDATE verdict SET used = used - ?1", params![2 * DAY])
+        .expect("the row is aged");
+    let ids: Vec<RowId> = store
+        .rows(Table::Verdict, &key(1))
+        .iter()
+        .map(|row| row.id)
+        .collect();
+    store.used(&ids);
+    store.used(&ids);
+    assert_eq!(store.marks.borrow().len(), 2);
+    store.flush();
+    assert!(store.marks.borrow().is_empty());
+    let used = store.rows(Table::Verdict, &key(1))[0].id.used;
+    assert!(now_secs() - used < DAY);
+}
+
+#[test]
+fn a_file_row_stands_while_the_file_is_unchanged() {
+    let scratch = Scratch::new("stat");
+    make_dir(scratch.path()).expect("the directory is made");
+    let path = scratch.path().join("file.lus");
+    fs::write(&path, b"one").expect("the file is written");
+    let mut row = stat_of(&path).expect("the file is read");
+    row.hash = hash_bytes("luminus test file", b"one");
+    assert!(
+        !still(&row, &row),
+        "a row written as its file changed is racy"
+    );
+    row.written_ns = row.mtime_ns + 3_000_000_000;
+    assert!(still(&row, &row));
+    let mut grown = row.clone();
+    grown.size += 1;
+    assert!(!still(&row, &grown));
+
+    let store = open(scratch.path());
+    let mut write = store.write();
+    write.stat(&row);
+    assert!(write.commit());
+    assert_eq!(store.stat(&row.path), Some(row.clone()));
+    assert_eq!(store.stat("/nowhere"), None);
+}
+
+#[test]
+fn an_off_mode_opens_nothing() {
+    let scratch = Scratch::new("off");
+    let mut off = config(scratch.path());
+    off.mode = Mode::Off;
+    assert!(Store::open(&off).is_none());
+    assert!(!scratch.path().exists());
+}
+
+#[test]
+fn names_of_stores_are_told_apart() {
+    assert!(is_store_name(&file_name(&identity())));
+    assert!(!is_store_name("notes.db"));
+    assert!(!is_store_name("0123456789abcdef-.db"));
+}
