@@ -9,6 +9,7 @@ use std::cell::Cell;
 use lus_core::check::order::Order;
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::error::CoreError;
+use lus_core::eval::{Unfolding, force_at_with};
 use lus_core::ids::{Lvl, Mark, Origin, TelescopeId, TermId};
 use lus_core::library::Known;
 use lus_core::meta::MetaMode;
@@ -60,10 +61,11 @@ impl<'r> Binders<'r> {
     ///
     /// # Cost
     ///
-    /// Forces each value that is an unknown once, then extends `env` by all of them:
-    /// linear in the number of values, and a new cell each call. A caller that asks
-    /// for the environment under each binder in turn ([`match_with`]) pays the
-    /// square of the number of binders.
+    /// Reads each value that is an unknown through its solution once, with no
+    /// glued call unfolded, then extends `env` by all of them: linear in the
+    /// number of values, and a new cell each call. A caller that asks for the
+    /// environment under each binder in turn ([`match_with`]) pays the square
+    /// of the number of binders.
     ///
     /// # Called by
     ///
@@ -73,8 +75,10 @@ impl<'r> Binders<'r> {
     pub fn under(&self, ctx: &Ctx<'_, 'r>, values: &[Value<'r>]) -> Elab<'r, Env<'r>> {
         let mut forced = Vec::with_capacity(values.len());
         for value in values {
+            // Only a variable is kept, so a solution is read as far as its
+            // head and no call in it runs.
             let seen = match value {
-                Value::Flex(..) => ctx.force(value)?,
+                Value::Flex(..) => force_at_with(ctx.cx(), *value, 0, Unfolding::No)?,
                 other => *other,
             };
             forced.push(match seen {
