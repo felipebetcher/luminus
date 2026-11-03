@@ -92,15 +92,22 @@ pub(crate) fn identified(ctx: &Ctx<'_, '_>, id: lus_core::ids::DecidedId) -> boo
         .any(|(_, found)| *found == Some(id))
 }
 
-/// A name of the table of builtins, by its text.
+/// The table a read of a name of the table of builtins is: the name by
+/// what it is in the table, since two names of the library may share a
+/// text, as the type `Array` and the constructor `Array` of `Layout` do.
+pub(crate) fn known_table(known: Known) -> String {
+    format!("builtin {known:?}")
+}
+
+/// A name of the table of builtins, by what [`known_table`] writes of it.
 pub(crate) fn known_by_name(text: &str) -> Option<&'static Known> {
-    static BY_NAME: std::sync::OnceLock<std::collections::BTreeMap<&'static str, usize>> =
+    static BY_NAME: std::sync::OnceLock<std::collections::BTreeMap<String, usize>> =
         std::sync::OnceLock::new();
     let by_name = BY_NAME.get_or_init(|| {
         Known::ALL
             .iter()
             .enumerate()
-            .map(|(at, known)| (known.name(), at))
+            .map(|(at, known)| (format!("{known:?}"), at))
             .collect()
     });
     by_name.get(text).and_then(|at| Known::ALL.get(*at))
@@ -434,17 +441,21 @@ impl Answers for Run<'_, '_, '_> {
         // the table, which its version counts, and what the statement
         // reaches with its module. The parts of the table change with no
         // new version, and are read afresh: each is a few fields.
-        let memo = name.starts_with("builtin ");
         let (builtins, module) = match self.sent {
             Some(sent) => (sent.builtins, sent.module),
             None => (*self.ctx.cx().signature().builtins(), self.ctx.module()),
         };
-        let at = (name.to_string(), builtins.version(), module);
-        if memo && let Some(found) = self.state.tables.borrow().get(&at) {
+        let memo = name
+            .strip_prefix("builtin ")
+            .and_then(known_by_name)
+            .map(|known| (*known as u32, builtins.version(), module));
+        if let Some(at) = memo
+            && let Some(found) = self.state.tables.borrow().get(&at)
+        {
             return found.clone();
         }
         let found = self.table_now(name, &builtins, module);
-        if memo {
+        if let Some(at) = memo {
             self.state.tables.borrow_mut().insert(at, found.clone());
         }
         found

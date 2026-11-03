@@ -533,9 +533,9 @@ impl<'a> Recorder<'a> {
     pub(crate) fn outs(&mut self, named: &[Entity]) -> Vec<u32> {
         let mut outs = Vec::with_capacity(named.len());
         for entity in named {
-            if (self.own)(*entity) {
-                // What the reader made is no slot: a read that names it
-                // cannot be checked by slots alone.
+            if (self.own)(*entity) && self.bound(*entity).is_none() {
+                // What the reader made is no slot, but for a seed: a read
+                // that names it cannot be checked by slots alone.
                 self.lost = true;
             }
             outs.push(self.named(*entity));
