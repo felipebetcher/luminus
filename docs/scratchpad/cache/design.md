@@ -309,8 +309,8 @@ done again, from the probe's times, and the costs measured below.
 | case | no cache | prototype | this design, estimated |
 |---|--:|--:|---|
 | check again, nothing changed | 26 s | 8.9 s | under 0.1 s: stat, 34 module rows, 25,836 reads |
-| a body changes, its type stays | 26 s | about 9 s | that statement (median 0.9 ms, p90 24 ms, p99 0.68 s) and its kernel check, plus the readers that unfold it: a few ms to about 1 s |
-| a type changes | 26 s | 9 s or more | the readers: 4.4% of elaboration on average (1.6 s), about half with the holes kept; most of the check for `Nat`, `Eq`, `List` |
+| a body changes, its type stays | 26 s | about 9 s | median 7 ms; under 0.1 s for 73% of the statements of std, under 1 s for 92%, over 10 s for 1% |
+| a declaration changes | 26 s | 9 s or more | median 76 ms; under 0.1 s for 53%, under 1 s for 82%, over 10 s for 3% |
 | a new worktree at a commit checked anywhere on the machine | 26 s | 8.9 s | as nothing changed, plus lexing every file once: 0.1 to 0.3 s |
 | a branch switch, a rebase, a bisect | 26 s | 8.9 s and up | the statements that differ, and their readers |
 | N worktrees checking the same commit, cold, at once | N × 26 s of CPU on 4 cores | the same | about 26 s once; the others wait at each module and take it |
@@ -318,6 +318,22 @@ done again, from the probe's times, and the costs measured below.
 | CI on a fresh machine with the team's store | 26 s | 26 s | as a new worktree |
 | `dump core` | 26 s | 9 s | about 1 s: every piece read, no kernel |
 | a new compiler build | 26 s | 26 s | 26 s: a new store; `verify` is for this |
+
+The two rows of an edit come from `bench/edit_cost.py`, over every
+statement of std at 80533e06a: the statement and each statement that read
+what it made are elaborated and checked by the kernel again, and their
+share of the probe's time is taken of a 26 s check. The statements that
+read only those, and everything else, stay as in the first row. Before the
+holes are kept; with them, a statement done again keeps the decisions of
+the problems that did not change, about half of its time.
+
+The costly edits are the definitions the checker computes with inside
+types. A change to the body of `Lt`, `Not`, `u64`, `sub`, `append` or
+`length` reaches 350 to 990 readers that unfold it; a change to the
+declaration of `Unit`, `Eq`, `Nat`, `Le` or `Width`, 1,100 to 2,700
+readers. Each of them changes what the types of its readers mean, so every
+checker of dependent types must check them again. A proof whose body
+changes has no reader done again: its readers see its type.
 
 ## Edge cases
 
