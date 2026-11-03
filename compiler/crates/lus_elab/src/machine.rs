@@ -7629,7 +7629,18 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             (None, Some(want)) => self.through_values(&seen, want, want_level)?,
             _ => BTreeSet::new(),
         };
+        // A value of an `await` the request reads through the program's
+        // name for it is kept by that name, as a type that names it is (see
+        // `keep_named`).
+        let mut aliased = BTreeMap::new();
         for level in named_by_request {
+            let level = match self.named_alias(&seen, level) {
+                Some(alias) => {
+                    aliased.insert(level, alias);
+                    alias
+                }
+                None => level,
+            };
             let Some(local) = seen.locals.get(&level) else {
                 continue;
             };
@@ -7785,7 +7796,6 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         // where it names only kept values, and these are kept values: so
         // they are reached first (`lang.md` 2.5).
         let roots: Vec<u32> = kept.keys().copied().collect();
-        let mut aliased = BTreeMap::new();
         self.keep_named(
             &seen,
             &mut kept,
