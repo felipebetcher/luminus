@@ -835,9 +835,33 @@ impl TermStore {
         outside: &[u32],
         origin: &mut dyn FnMut((u32, u32)) -> Origin,
     ) -> Result<Imported, CoreError> {
-        let mut places = piece.places.iter().peekable();
-        let mut made: Vec<u32> = Vec::with_capacity(piece.ops.len());
-        for (at, op) in piece.ops.iter().enumerate() {
+        self.import_ops(piece.ops.iter().cloned(), &piece.places, outside, origin)
+    }
+
+    /// The same, of a piece read once: its ops are moved in, not copied.
+    ///
+    /// # Cost
+    ///
+    /// The same as [`TermStore::import_placed`], with no copy of an op.
+    pub fn import_owned(
+        &mut self,
+        piece: Piece,
+        outside: &[u32],
+        origin: &mut dyn FnMut((u32, u32)) -> Origin,
+    ) -> Result<Imported, CoreError> {
+        self.import_ops(piece.ops.into_iter(), &piece.places, outside, origin)
+    }
+
+    fn import_ops(
+        &mut self,
+        ops: impl ExactSizeIterator<Item = Op>,
+        places: &[(u32, (u32, u32))],
+        outside: &[u32],
+        origin: &mut dyn FnMut((u32, u32)) -> Origin,
+    ) -> Result<Imported, CoreError> {
+        let mut places = places.iter().peekable();
+        let mut made: Vec<u32> = Vec::with_capacity(ops.len());
+        for (at, mut op) in ops.enumerate() {
             let here = crate::count(at);
             let mut from = Origin::CHECKER;
             if let Some(&&(place_at, place)) = places.peek()
@@ -846,7 +870,6 @@ impl TermStore {
                 from = origin(place);
                 places.next();
             }
-            let mut op = op.clone();
             map_ids(&mut op, &mut |slot, at, _, _| match slot {
                 Slot::Outside => outside.get(at as usize).copied().ok_or(CoreError::BadId),
                 _ => made.get(at as usize).copied().ok_or(CoreError::BadId),

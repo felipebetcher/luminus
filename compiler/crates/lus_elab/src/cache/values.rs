@@ -138,15 +138,6 @@ fn decl_flags(
     )
 }
 
-/// The parts of the table of builtins, past its names: what a read of a
-/// part depends on.
-pub(crate) type Parts = (
-    Option<Name>,
-    lus_core::signature::Equations,
-    Option<GlobalId>,
-    Option<GlobalId>,
-);
-
 /// What the tables a read may name held when a module went to the kernel:
 /// the table of builtins, the module, and the tables of the signature. The
 /// kernel reads them as they were then, and a verdict of the module is
@@ -575,29 +566,11 @@ impl Answers for Run<'_, '_, '_> {
     }
 
     fn table(&mut self, name: &str) -> Option<Value> {
-        // A part of the table of builtins holds what the parts are.
         let builtins = match self.sent {
             Some(sent) => &sent.builtins,
             None => self.ctx.cx().signature().builtins(),
         };
-        let part = match name {
-            "builtins" => Some(0),
-            "equations" => Some(1),
-            "roots" => Some(2),
-            "some value" => Some(3),
-            _ => None,
-        };
-        let part = part.map(|part| (part, builtins.parts_unnoted()));
-        if let Some(at) = &part
-            && let Some(found) = self.state.parts.borrow().get(at)
-        {
-            return found.clone();
-        }
-        let found = self.table_now(name, builtins);
-        if let Some(at) = part {
-            self.state.parts.borrow_mut().insert(at, found.clone());
-        }
-        found
+        self.table_now(name, builtins)
     }
 
     fn builtin(&mut self, at: u32) -> Option<Option<Entity>> {
