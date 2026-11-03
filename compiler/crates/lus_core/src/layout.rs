@@ -570,8 +570,23 @@ pub(crate) fn closed_laid<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Result<Option<
     // another layout a type that reads a former being laid out holds itself
     // and is cut: a layout is kept with the formers it read, and only one
     // that cut nothing is kept.
-    let Some(shape) = shape_of(cx, forced, 0)? else {
-        return laid_now(cx, forced);
+    // The shape of a value of the region is found once under the same
+    // local definitions: a walk forces each argument, and costs more than
+    // the layout it finds again.
+    let key = forced
+        .identity()
+        .map(|identity| (identity, cx.past_defs().0, cx.def_stamp()));
+    let shape = match key.as_ref().and_then(|key| cx.kept_shape(key)) {
+        Some(shape) => shape,
+        None => {
+            let Some(shape) = shape_of(cx, forced, 0)? else {
+                return laid_now(cx, forced);
+            };
+            if let Some(key) = key {
+                cx.keep_shape(key, &shape);
+            }
+            shape
+        }
     };
     if let Some(kept) = cx.kept_layout(&shape) {
         return Ok(kept);
