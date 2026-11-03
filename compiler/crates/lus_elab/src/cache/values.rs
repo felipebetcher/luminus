@@ -241,7 +241,7 @@ impl Run<'_, '_, '_> {
                     Some(body) => {
                         let (shape, named) = self.shapes(|export| {
                             let at = export.term(body).ok()?;
-                            Some(export.hash_of(at))
+                            export.hash_of(at)
                         })?;
                         let mut hasher = Hasher::new("luminus cache 1 body");
                         Some((hasher.hash(&shape).finish_hash(), named))
@@ -262,7 +262,7 @@ impl Run<'_, '_, '_> {
                 let ((params, indices), mut named) = self.shapes(|export| {
                     let params = export.telescope(decl.params).ok()?;
                     let indices = export.telescope(decl.indices).ok()?;
-                    Some((export.hash_of(params), export.hash_of(indices)))
+                    Some((export.hash_of(params)?, export.hash_of(indices)?))
                 })?;
                 named.push(Entity::Level(decl.level));
                 named.extend(decl.ctors.iter().map(|ctor| Entity::Ctor(*ctor)));
@@ -281,11 +281,11 @@ impl Run<'_, '_, '_> {
                 let indices: Vec<_> = store.terms(decl.result_indices).to_vec();
                 let ((fields, results), mut named) = self.shapes(|export| {
                     let fields = export.telescope(decl.fields).ok()?;
-                    let fields = export.hash_of(fields);
+                    let fields = export.hash_of(fields)?;
                     let mut results = Vec::with_capacity(indices.len());
                     for term in &indices {
                         let at = export.term(*term).ok()?;
-                        results.push(export.hash_of(at));
+                        results.push(export.hash_of(at)?);
                     }
                     Some((fields, results))
                 })?;
@@ -319,7 +319,7 @@ impl Run<'_, '_, '_> {
                         key,
                         &mut |term| {
                             let at = export.term(term).ok()?;
-                            shapes.push(export.hash_of(at));
+                            shapes.push(export.hash_of(at)?);
                             u32::try_from(shapes.len() - 1).ok()
                         },
                         &|_| Some((0, 0)),
@@ -414,7 +414,7 @@ impl Run<'_, '_, '_> {
         }
         let found = self.shapes(|export| {
             let at = export.term(ty).ok()?;
-            Some(export.hash_of(at))
+            export.hash_of(at)
         });
         if kept {
             self.state

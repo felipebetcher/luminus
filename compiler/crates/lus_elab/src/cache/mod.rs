@@ -1289,7 +1289,7 @@ fn shape_of(ctx: &Ctx<'_, '_>, term: TermId) -> Option<Shape> {
         .iter()
         .filter_map(|outside| values::entity_of(*outside))
         .collect();
-    Some((export.hash_of(at), named))
+    Some((export.hash_of(at)?, named))
 }
 
 // ---- statements --------------------------------------------------------------

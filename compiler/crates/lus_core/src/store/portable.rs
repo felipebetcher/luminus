@@ -13,8 +13,6 @@
 //! pieces that write the same term give its root the same hash whatever else
 //! they hold.
 
-use std::hash::Hash as _;
-
 use lus_image::hash::{Hash, Hasher as ContentHasher};
 
 use num_bigint::BigUint;
@@ -159,13 +157,16 @@ impl Piece {
     /// `name_text` gives it. Two pieces of one shape that name other things
     /// outside are the same terms over those things. Places are not in it.
     ///
+    /// `None` when the ops cannot be written, as a list past 2^32 - 1
+    /// items: no two such pieces may share the hash of an empty one.
+    ///
     /// # Cost
     ///
     /// One write of the ops as bytes and one BLAKE3 of them.
-    pub fn shape(&self, name_text: &dyn Fn(Name) -> String) -> lus_image::hash::Hash {
+    pub fn shape(&self, name_text: &dyn Fn(Name) -> String) -> Option<lus_image::hash::Hash> {
         let mut writer = lus_image::Writer::new();
         lus_image::Image::put(&self.ops, &mut writer);
-        let bytes = writer.finish().unwrap_or_default();
+        let bytes = writer.finish().ok()?;
         let mut hasher = lus_image::hash::Hasher::new("luminus cache 1 shape");
         hasher.sized(&bytes);
         hasher.u64(self.outside.len() as u64);
@@ -179,11 +180,11 @@ impl Piece {
                 Outside::Decided(_) => hasher.u8(5),
             };
         }
-        hasher.finish_hash()
+        Some(hasher.finish_hash())
     }
 }
 
-/// The kind of an id inside an op.
+/// The kind of an id inside an op, and of the op it refers to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Slot {
     Term,
@@ -467,26 +468,67 @@ fn map_form<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>
     Ok(())
 }
 
-/// Hashes an op with its ids set to zero: its kind and its own fields.
-fn hash_skeleton(op: &Op, hasher: &mut ContentHasher) {
-    std::mem::discriminant(op).hash(hasher);
+/// The kind and length of `op`, as a slot that refers to it names them: an
+/// op of a piece read back is taken only where its slot is of its kind and
+/// length.
+fn kind_of(op: &Op) -> (Slot, u32) {
+    let len = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     match op {
-        Op::Term(term) => term.hash(hasher),
-        Op::List(terms) => terms.hash(hasher),
-        Op::Telescope(binders) => binders.hash(hasher),
-        Op::Names(names) => names.hash(hasher),
-        Op::Branches(branches) => branches.hash(hasher),
-        Op::Let(data) => data.hash(hasher),
-        Op::Match(data) => data.hash(hasher),
-        Op::Fix(data) => data.hash(hasher),
-        Op::Decided(data) => data.hash(hasher),
-        // Evidence holds the numbers of a certificate, which hash by their
-        // text.
-        Op::Evidence(evidence) => format!("{evidence:?}").hash(hasher),
-        Op::Form(form) => form.hash(hasher),
-        Op::Nat(value) => value.hash(hasher),
-        Op::Str(bytes) => bytes.hash(hasher),
-        Op::Outside(place) => place.hash(hasher),
+        Op::Term(_) => (Slot::Term, 0),
+        Op::List(terms) => (Slot::List, len(terms.len())),
+        Op::Telescope(_) => (Slot::Telescope, 0),
+        Op::Names(names) => (Slot::Names, len(names.len())),
+        Op::Branches(branches) => (Slot::Branches, len(branches.len())),
+        Op::Let(_) => (Slot::Let, 0),
+        Op::Match(_) => (Slot::Match, 0),
+        Op::Fix(_) => (Slot::Fix, 0),
+        // A decided hole known by its id stands where a decided hole does.
+        Op::Decided(_) | Op::Outside(_) => (Slot::Decided, 0),
+        Op::Evidence(_) => (Slot::Evidence, 0),
+        Op::Form(_) => (Slot::Form, 0),
+        Op::Nat(_) => (Slot::Nat, 0),
+        Op::Str(_) => (Slot::Str, 0),
+    }
+}
+
+/// What a piece being read back has given so far, to read the ids of its
+/// next op through.
+struct Seen<'a> {
+    /// What each op read was added as.
+    made: &'a [u32],
+    /// The kind and length of each of those ops.
+    kinds: &'a [(Slot, u32)],
+    /// What the piece names outside itself.
+    named: &'a [Outside],
+    /// What stands here for each of those.
+    outside: &'a [u32],
+}
+
+impl Seen<'_> {
+    /// What stands here for the id `at` of kind `slot` and length `len`: an
+    /// op read before, of that kind and length, or a thing outside of the
+    /// kind of `hint`. An id of another kind is [`CoreError::Malformed`]: a
+    /// term would be read as a list, a constructor as a global. An id past
+    /// what was read is [`CoreError::BadId`].
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    fn id(&self, slot: Slot, at: u32, len: u32, hint: Option<Outside>) -> Result<u32, CoreError> {
+        let at = at as usize;
+        if slot == Slot::Outside {
+            let kind = hint.map(outside_kind).ok_or(CoreError::Malformed)?;
+            let found = self.named.get(at).ok_or(CoreError::BadId)?;
+            if outside_kind(*found) != kind {
+                return Err(CoreError::Malformed);
+            }
+            return self.outside.get(at).copied().ok_or(CoreError::BadId);
+        }
+        let kind = self.kinds.get(at).ok_or(CoreError::BadId)?;
+        if *kind != (slot, len) {
+            return Err(CoreError::Malformed);
+        }
+        self.made.get(at).copied().ok_or(CoreError::BadId)
     }
 }
 
@@ -514,6 +556,8 @@ pub struct Export<'a> {
     /// ops being made, innermost last.
     hashed: bool,
     children: Vec<Hash>,
+    /// The bytes of the last op hashed, kept for the next.
+    scratch: Vec<u8>,
     /// The place of each place in [`Piece::places`].
     place_at: std::collections::BTreeMap<(u32, u32), u32>,
     outside_at: std::collections::BTreeMap<Outside, u32>,
@@ -567,6 +611,7 @@ impl<'a> Export<'a> {
             place: None,
             hashed: true,
             children: Vec::new(),
+            scratch: Vec::new(),
             place_at: Default::default(),
             outside_at: Default::default(),
             of_kind: Vec::new(),
@@ -639,10 +684,14 @@ impl<'a> Export<'a> {
         self
     }
 
-    /// The hash of the op at `at`: its shape.
-    pub fn hash_of(&self, at: u32) -> Hash {
-        debug_assert!(self.hashed, "an export without hashes was asked one");
-        self.hashes.get(at as usize).copied().unwrap_or_default()
+    /// The hash of the op at `at`: its shape. `None` for a place this
+    /// export did not give, and from an export without hashes.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn hash_of(&self, at: u32) -> Option<Hash> {
+        self.hashes.get(at as usize).copied()
     }
 
     /// What the piece names outside itself so far, in the order it first
@@ -709,15 +758,21 @@ impl<'a> Export<'a> {
         at
     }
 
-    /// Pushes `op`, with its hash when ops get one: the hashes of its
-    /// children are those from `start` in [`Export::children`].
-    fn push(&mut self, op: Op, start: usize) -> u32 {
+    /// Pushes `op`, with its hash when ops get one: the bytes of its image
+    /// with its ids set to zero, as [`Piece::shape`] writes it, and the
+    /// hashes of its children, those from `start` in [`Export::children`].
+    /// An op whose image cannot be written is [`CoreError::Malformed`].
+    fn push(&mut self, op: Op, start: usize) -> Result<u32, CoreError> {
         let at = crate::count(self.piece.ops.len());
         if self.hashed {
             let mut skeleton = op.clone();
-            let _ = map_ids(&mut skeleton, &mut |_, _, _, _| Ok(0));
+            map_ids(&mut skeleton, &mut |_, _, _, _| Ok(0))?;
+            let mut writer = lus_image::Writer::with_buffer(std::mem::take(&mut self.scratch));
+            lus_image::Image::put(&skeleton, &mut writer);
+            let bytes = writer.finish().map_err(|_| CoreError::Malformed)?;
             let mut hasher = ContentHasher::new("luminus cache 1 op");
-            hash_skeleton(&skeleton, &mut hasher);
+            hasher.sized(&bytes);
+            self.scratch = bytes;
             let children = self.children.get(start..).unwrap_or(&[]);
             hasher.u64(children.len() as u64);
             for child in children {
@@ -727,7 +782,7 @@ impl<'a> Export<'a> {
             self.children.truncate(start);
         }
         self.piece.ops.push(op);
-        at
+        Ok(at)
     }
 
     fn slot(
@@ -770,7 +825,7 @@ impl<'a> Export<'a> {
                 let child = self.outside_child(place);
                 self.children.push(child);
             }
-            let at = self.push(Op::Outside(place), start);
+            let at = self.push(Op::Outside(place), start)?;
             self.decided.insert(id, at);
             return Ok(at);
         }
@@ -815,7 +870,7 @@ impl<'a> Export<'a> {
             if self.hashed {
                 let child = match slot {
                     Slot::Outside => self.outside_child(at),
-                    _ => self.hash_of(at),
+                    _ => self.hash_of(at).ok_or(CoreError::BadId)?,
                 };
                 self.children.push(child);
             }
@@ -826,7 +881,7 @@ impl<'a> Export<'a> {
             self.children.truncate(start);
         }
         mapped?;
-        let at = self.push(op, start);
+        let at = self.push(op, start)?;
         if slot == Slot::Term
             && let Some(place) = self.place
             && let Some(origin) = store.origin(TermId::new(id))
@@ -942,6 +997,7 @@ impl TermStore {
             piece.ops.iter().cloned(),
             piece.ops.len(),
             &piece.placed,
+            &piece.outside,
             outside,
             origins,
         )
@@ -949,8 +1005,10 @@ impl TermStore {
 
     /// The same, of a piece read from its image: each op is read as it is
     /// added. Bytes that do not read as the ops the image counts are
-    /// [`CoreError::Malformed`], and what was added before stays in the
-    /// store, as it does for an op that names an id not before it.
+    /// [`CoreError::Malformed`], as is an id of an op of another kind than
+    /// its slot's, and what was added before stays in the store, as it does
+    /// for an op that names an id not before it. The image may come from
+    /// another machine or a damaged file: it is checked as it is read.
     ///
     /// # Cost
     ///
@@ -963,6 +1021,7 @@ impl TermStore {
         origins: &[Origin],
     ) -> Result<Imported, CoreError> {
         let PieceImage {
+            outside: named,
             placed,
             count,
             mut ops,
@@ -970,46 +1029,63 @@ impl TermStore {
         } = piece;
         let mut placed = placed.iter().peekable();
         let mut made: Vec<u32> = Vec::with_capacity(count);
+        let mut kinds: Vec<(Slot, u32)> = Vec::with_capacity(count);
         // The terms of a list are read in one pass over their bytes, into
         // a list kept from one to the next.
         let mut terms: Vec<TermId> = Vec::new();
         for at in 0..count {
             let from = place_origin(&mut placed, at, origins);
             let tag = ops.peek();
-            let index = if tag == Some(TERM) {
+            let (index, kind) = if tag == Some(TERM) {
                 // A node, the most of what a piece holds: read and added
                 // with no op made around it.
                 ops.u8().map_err(|_| CoreError::Malformed)?;
                 let mut term =
                     <Term as lus_image::Image>::get(&mut ops).map_err(|_| CoreError::Malformed)?;
-                map_term(&mut term, &mut |slot, at, _, _| {
-                    let table = if slot == Slot::Outside {
-                        outside
-                    } else {
-                        &made[..]
-                    };
-                    table.get(at as usize).copied().ok_or(CoreError::BadId)
+                let seen = Seen {
+                    made: &made,
+                    kinds: &kinds,
+                    named: &named,
+                    outside,
+                };
+                map_term(&mut term, &mut |slot, at, len, hint| {
+                    seen.id(slot, at, len, hint)
                 })?;
-                self.add(term, from).index()
+                (self.add(term, from).index(), (Slot::Term, 0))
             } else if tag == Some(LIST) {
                 ops.u8().map_err(|_| CoreError::Malformed)?;
                 let len = ops.length().map_err(|_| CoreError::Malformed)?;
-                let words = len.checked_mul(4).ok_or(CoreError::Malformed)?;
-                let bytes = ops.take(words).map_err(|_| CoreError::Malformed)?;
+                // Each item is read as a `TermId` reads, with no list of
+                // them made first.
                 terms.clear();
-                for word in bytes.chunks_exact(4) {
-                    let number = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
-                    let at = number.checked_sub(1).ok_or(CoreError::Malformed)?;
-                    let index = made.get(at as usize).copied().ok_or(CoreError::BadId)?;
+                let seen = Seen {
+                    made: &made,
+                    kinds: &kinds,
+                    named: &named,
+                    outside,
+                };
+                for _ in 0..len {
+                    let id = <TermId as lus_image::Image>::get(&mut ops)
+                        .map_err(|_| CoreError::Malformed)?;
+                    let index = seen.id(Slot::Term, id.index(), 0, None)?;
                     terms.push(TermId::new(index));
                 }
-                self.add_terms(&terms).start
+                let len = u32::try_from(len).map_err(|_| CoreError::Malformed)?;
+                (self.add_terms(&terms).start, (Slot::List, len))
             } else {
                 let op =
                     <Op as lus_image::Image>::get(&mut ops).map_err(|_| CoreError::Malformed)?;
-                self.import_op(op, from, outside, &made)?
+                let kind = kind_of(&op);
+                let seen = Seen {
+                    made: &made,
+                    kinds: &kinds,
+                    named: &named,
+                    outside,
+                };
+                (self.import_op(op, from, &seen)?, kind)
             };
             made.push(index);
+            kinds.push(kind);
         }
         if ops.left() != 0 {
             return Err(CoreError::Malformed);
@@ -1022,31 +1098,34 @@ impl TermStore {
         ops: impl Iterator<Item = Op>,
         count: usize,
         placed: &[(u32, u32)],
+        named: &[Outside],
         outside: &[u32],
         origins: &[Origin],
     ) -> Result<Imported, CoreError> {
         let mut placed = placed.iter().peekable();
         let mut made: Vec<u32> = Vec::with_capacity(count);
+        let mut kinds: Vec<(Slot, u32)> = Vec::with_capacity(count);
         for (at, op) in ops.enumerate() {
             let from = place_origin(&mut placed, at, origins);
-            let index = self.import_op(op, from, outside, &made)?;
+            let kind = kind_of(&op);
+            let seen = Seen {
+                made: &made,
+                kinds: &kinds,
+                named,
+                outside,
+            };
+            let index = self.import_op(op, from, &seen)?;
             made.push(index);
+            kinds.push(kind);
         }
         Ok(Imported { made })
     }
 
-    /// Adds one op, its ids read through `made`, what the ops before it were
-    /// added as, and through `outside`: the index of what stands for it.
-    fn import_op(
-        &mut self,
-        mut op: Op,
-        from: Origin,
-        outside: &[u32],
-        made: &[u32],
-    ) -> Result<u32, CoreError> {
-        map_ids(&mut op, &mut |slot, at, _, _| match slot {
-            Slot::Outside => outside.get(at as usize).copied().ok_or(CoreError::BadId),
-            _ => made.get(at as usize).copied().ok_or(CoreError::BadId),
+    /// Adds one op, its ids read through what the ops before it gave: the
+    /// index of what stands for it.
+    fn import_op(&mut self, mut op: Op, from: Origin, seen: &Seen<'_>) -> Result<u32, CoreError> {
+        map_ids(&mut op, &mut |slot, at, len, hint| {
+            seen.id(slot, at, len, hint)
         })?;
         Ok(match op {
             Op::Term(term) => self.add(term, from).index(),
@@ -1062,10 +1141,12 @@ impl TermStore {
             Op::Form(form) => self.add_form(form).index(),
             Op::Nat(value) => self.add_nat(value).index(),
             Op::Str(bytes) => self.add_str(&bytes).index(),
-            Op::Outside(place) => outside
-                .get(place as usize)
-                .copied()
-                .ok_or(CoreError::BadId)?,
+            Op::Outside(place) => seen.id(
+                Slot::Outside,
+                place,
+                0,
+                Some(Outside::Decided(DecidedId::new(0))),
+            )?,
         })
     }
 }
@@ -1155,5 +1236,114 @@ mod tests {
                 .map(|image| TermStore::new().import_image(image, &outside, &[]));
             assert!(!matches!(added, Some(Ok(_))));
         }
+    }
+
+    /// Reads `piece` back both ways, from itself and from its image.
+    fn both(piece: &Piece, outside: &[u32]) -> [Result<Imported, CoreError>; 2] {
+        let mut writer = lus_image::Writer::new();
+        lus_image::Image::put(piece, &mut writer);
+        let bytes = writer.finish().unwrap_or_default();
+        let image = PieceImage::read(&bytes).map_or(Err(CoreError::Malformed), |image| {
+            TermStore::new().import_image(image, outside, &[])
+        });
+        [TermStore::new().import(piece, outside), image]
+    }
+
+    #[test]
+    fn an_id_of_an_op_of_another_kind_is_malformed() {
+        let var = Op::Term(Term::Var(Ix(0)));
+        let list = Op::List(vec![TermId::new(0)]);
+        let cases = [
+            // The arguments of an application that name a node.
+            vec![
+                var.clone(),
+                Op::Term(Term::App(TermId::new(0), Range::new(0, 1))),
+            ],
+            // A node that names a list.
+            vec![
+                var.clone(),
+                list.clone(),
+                Op::Term(Term::App(TermId::new(1), Range::new(1, 1))),
+            ],
+            // A list of a length other than its op's.
+            vec![
+                var.clone(),
+                list.clone(),
+                Op::Term(Term::App(TermId::new(0), Range::new(1, 2))),
+            ],
+            // A list whose item names a list.
+            vec![var.clone(), list, Op::List(vec![TermId::new(1)])],
+        ];
+        for ops in cases {
+            let piece = Piece {
+                ops,
+                ..Piece::default()
+            };
+            for read in both(&piece, &[]) {
+                assert!(matches!(read, Err(CoreError::Malformed)), "{piece:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_thing_outside_of_another_kind_is_malformed() {
+        let cases = [
+            (
+                Op::Term(Term::Global(GlobalId::new(0))),
+                Outside::Ctor(CtorId::new(3)),
+            ),
+            (
+                Op::Term(Term::Ctor(CtorId::new(0))),
+                Outside::Global(GlobalId::new(3)),
+            ),
+            (Op::Outside(0), Outside::Global(GlobalId::new(3))),
+        ];
+        for (op, named) in cases {
+            let piece = Piece {
+                ops: vec![op.clone()],
+                outside: vec![named],
+                ..Piece::default()
+            };
+            for read in both(&piece, &[7]) {
+                assert!(matches!(read, Err(CoreError::Malformed)), "{piece:?}");
+            }
+            let fits = match op {
+                Op::Term(Term::Global(_)) => Outside::Global(GlobalId::new(3)),
+                Op::Term(_) => Outside::Ctor(CtorId::new(3)),
+                _ => Outside::Decided(DecidedId::new(3)),
+            };
+            let piece = Piece {
+                outside: vec![fits],
+                ..piece
+            };
+            for read in both(&piece, &[7]) {
+                assert!(read.is_ok(), "{piece:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_skeleton_hashes_its_image() {
+        let (store, root) = sample();
+        let name_text = |_: Name| String::new();
+        let identified = |_: DecidedId| false;
+        let mut export = Export::new(&store, &name_text, &identified);
+        let at = export.term(root).ok().unwrap_or(u32::MAX);
+        let hash = export.hash_of(at);
+        assert!(hash.is_some());
+        assert_eq!(export.hash_of(at + 1), None);
+        // The same term in another store, with its nodes made in another
+        // order, has the same hash.
+        let mut other = TermStore::new();
+        let head = other.add(Term::Global(GlobalId::new(9)), Origin::CHECKER);
+        let one = other.add(Term::Integer(IntegerType::U64, 1), Origin::CHECKER);
+        let x = other.add(Term::Var(Ix(0)), Origin::CHECKER);
+        let args = other.add_terms(&[x, one, x]);
+        let again = other.add(Term::App(head, args), Origin::CHECKER);
+        let mut export = Export::new(&other, &name_text, &identified);
+        let at = export.term(again).ok().unwrap_or(u32::MAX);
+        assert_eq!(export.hash_of(at), hash);
+        let without = Export::new(&store, &name_text, &identified).without_hashes();
+        assert_eq!(without.hash_of(0), None);
     }
 }

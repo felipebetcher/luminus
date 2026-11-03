@@ -1158,8 +1158,37 @@ fn network_fs(dir: &Path) -> Option<String> {
     NETWORK.contains(&kind).then(|| kind.to_owned())
 }
 
+/// The kind of the file system `dir` is on, as `statfs` names it, when it
+/// is not local: the system clears `MNT_LOCAL` on NFS, SMB, AFP, WebDAV and
+/// every other file system served by another host.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn network_fs(dir: &Path) -> Option<String> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut info = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: `path` is a string that ends in a NUL and lives through the
+    // call, and `info` is memory of the size of the `statfs` it writes.
+    let failed = unsafe { libc::statfs(path.as_ptr(), info.as_mut_ptr()) } != 0;
+    if failed {
+        return None;
+    }
+    // SAFETY: `statfs` gave 0, so it wrote the whole struct.
+    let info = unsafe { info.assume_init() };
+    if info.f_flags & (libc::MNT_LOCAL as u32) != 0 {
+        return None;
+    }
+    let name: Vec<u8> = info
+        .f_fstypename
+        .iter()
+        .take_while(|c| **c != 0)
+        .map(|c| *c as u8)
+        .collect();
+    Some(String::from_utf8_lossy(&name).into_owned())
+}
+
 /// No network file system is told apart on other platforms.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn network_fs(_dir: &Path) -> Option<String> {
     None
 }

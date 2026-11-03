@@ -574,3 +574,19 @@ fn the_files_of_other_compilers_go_oldest_first_past_the_size() {
     assert_eq!(remove_files(scratch.path(), &store(0), 0, u64::MAX), 1);
     assert!(store(0).exists());
 }
+
+#[test]
+fn a_file_with_no_inode_is_read_again() {
+    let scratch = Scratch::new("no-inode");
+    make_dir(scratch.path()).expect("the directory is made");
+    let path = scratch.path().join("file.lus");
+    fs::write(&path, b"one").expect("the file is written");
+    let mut row = stat_of(&path).expect("the file is read");
+    row.written_ns = row.mtime_ns + 3_000_000_000;
+    assert!(still(&row, &row));
+    let (mut no_inode, mut no_ctime) = (row.clone(), row.clone());
+    no_inode.ino = 0;
+    no_ctime.ctime_ns = 0;
+    assert!(!still(&no_inode, &no_inode));
+    assert!(!still(&no_ctime, &no_ctime));
+}
