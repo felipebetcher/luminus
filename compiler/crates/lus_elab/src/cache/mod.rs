@@ -926,7 +926,6 @@ pub(crate) enum Kind {
 struct Stmt {
     starts: [u32; 4],
     ends: [u32; 4],
-    module: ModuleId,
 }
 
 /// The statement being elaborated.
@@ -1075,9 +1074,6 @@ pub(crate) struct State {
     per_part: bool,
     /// The same, for the passes that noted their reads for each global.
     passed_per_part: BTreeMap<GlobalId, bool>,
-    /// For each module, the modules it reaches as a bitset, made once a
-    /// read asks.
-    pub(crate) reach: std::cell::OnceCell<Vec<Vec<u64>>>,
     /// What the tables held as each module went to the kernel, in order.
     sent: Vec<values::Sent>,
     refused: BTreeMap<&'static str, u32>,
@@ -1140,29 +1136,6 @@ impl State {
             ),
             _ => (String::new(), index),
         }
-    }
-
-    /// The module of the statement that made a thing, when one did.
-    ///
-    /// # Cost
-    ///
-    /// Two lookups in flat tables: the owner of the thing, and the
-    /// statement.
-    pub(crate) fn module_of(&self, entity: Entity) -> Option<ModuleId> {
-        let (kind, index) = match entity {
-            Entity::Global(id) => (Kind::Global, id.index()),
-            Entity::TypeCon(id) => (Kind::TypeCon, id.index()),
-            Entity::Ctor(id) => (Kind::Ctor, id.index()),
-            Entity::Level(id) => (Kind::Level, id.index()),
-            Entity::Module(_) | Entity::Item(_) | Entity::Decided(_) => return None,
-        };
-        if let Some(current) = &self.current
-            && index >= current.starts[kind as usize]
-        {
-            return Some(current.item.module);
-        }
-        let &(stmt, _) = self.owners[kind as usize].get(index as usize)?;
-        self.stmts.get(stmt as usize).map(|stmt| stmt.module)
     }
 
     /// How an anchor finds a thing a statement made.
@@ -1496,7 +1469,6 @@ pub(crate) fn end_statement(
     state.stmts.push(Stmt {
         starts: current.starts,
         ends,
-        module: current.item.module,
     });
 }
 
@@ -2007,7 +1979,6 @@ fn record_whole(
         state,
         info: None,
         sent: None,
-        asking: None,
     };
     let mut recorder = Recorder::new(&mut answers, &[here], &own);
     record_reads(&mut recorder, reads, &[]);
@@ -2107,7 +2078,6 @@ fn holds(
         state,
         info: None,
         sent: None,
-        asking: None,
     };
     let Some(mut binding) = slots::check(&entry.reads, &[here], &mut run) else {
         let why = slots::first_broken(&entry.reads, &[here], &mut run);
@@ -2142,7 +2112,6 @@ pub(crate) fn fuels_to_try(ctx: &mut Ctx<'_, '_>, closed: &mut Table) -> Option<
         state,
         info: None,
         sent: None,
-        asking: None,
     };
     let (found, _) = entries.iter().find(|(entry, _)| {
         !entry.fuels.is_empty() && slots::check(&entry.reads, &[here], &mut run).is_some()
@@ -2695,7 +2664,6 @@ pub(crate) fn after_body(
         state,
         info: None,
         sent: None,
-        asking: None,
     };
     let mut recorder = Recorder::new(&mut run, &[here], &own);
     record_reads(&mut recorder, reads, &[global]);
@@ -3057,7 +3025,6 @@ fn entry_of(
             state,
             info: None,
             sent: None,
-            asking: None,
         };
         for global in &whole.globals {
             // A global the run changed after the statement, as the body a
@@ -3083,7 +3050,6 @@ fn entry_of(
         state,
         info: None,
         sent: None,
-        asking: None,
     };
     let mut recorder = Recorder::resume(&mut run, pending.parts, &own);
     let mut outside = Vec::with_capacity(piece.outside.len());
@@ -3265,7 +3231,6 @@ pub(crate) fn passes_end(
         state,
         info: None,
         sent: None,
-        asking: None,
     };
     let mut recorder = Recorder::new(&mut run, &seeds, &own);
     record_reads(&mut recorder, reads, group);
@@ -3334,7 +3299,6 @@ pub(crate) fn passes_hold(
         state,
         info: None,
         sent: None,
-        asking: None,
     };
     reader.left() == 0 && slots::check(&reads, &seeds, &mut run).is_some()
 }
@@ -3453,7 +3417,6 @@ fn verdict_key(
         state,
         info: None,
         sent: None,
-        asking: None,
     };
     let entity = Entity::Global(global);
     let (decl, decl_named) = slots::Answers::value(&mut answers, Of::Decl, entity)?;
@@ -3659,15 +3622,12 @@ pub(crate) fn verdict_offers(
                 .iter()
                 .map(|member| Entity::Global(*member))
                 .collect();
-            // A verdict is of its module: a name of the table of builtins
-            // is read as that module reaches it, wherever the check stands.
             let mut answers = Run {
                 ctx,
                 closed: None,
                 state,
                 info: Some(&info),
                 sent: None,
-                asking: state.module_of(Entity::Global(*global)),
             };
             let Some(binding) = slots::check(&kept.reads, &seeds, &mut answers) else {
                 if debug() {
@@ -3785,10 +3745,6 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
             state,
             info: Some(&info),
             sent,
-            asking: verdict
-                .globals
-                .first()
-                .and_then(|global| state.module_of(Entity::Global(*global))),
         };
         let mut recorder = Recorder::new(&mut answers, &seeds, &own);
         // The kernel's reads of the members are what the key holds.
@@ -3999,7 +3955,6 @@ pub(crate) fn decision_candidates(
             state,
             info: None,
             sent: None,
-            asking: None,
         };
         let Some(binding) = slots::check(&kept.reads, &seeds, &mut run) else {
             continue;
@@ -4050,7 +4005,6 @@ pub(crate) fn keep_decision(
         state,
         info: None,
         sent: None,
-        asking: None,
     };
     let mut recorder = Recorder::new(&mut run, &seeds, &own);
     record_reads(&mut recorder, reads, &[]);
