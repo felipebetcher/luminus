@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use lus_image::hash::{Hash, hash_bytes};
+use lus_image::hash::Hash;
 use rusqlite::{
     Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
 };
@@ -24,7 +24,7 @@ mod tests;
 
 /// The version of the layout of the file. A change makes a new file, so no
 /// reader meets a layout it does not know.
-pub const SCHEMA: u32 = 2;
+pub const SCHEMA: u32 = 3;
 
 /// How many keys one query asks at most.
 pub const AT_ONCE: usize = 256;
@@ -37,14 +37,34 @@ pub fn row_sum(bytes: &[u8]) -> [u8; 16] {
     xxhash_rust::xxh3::xxh3_128(bytes).to_le_bytes()
 }
 
-/// The context of the hash of the bytes of a piece.
-const PIECE: &str = "luminus cache 1 piece";
-
 /// Seconds in a day: the unit of the dates of use and of the GC.
 const DAY: i64 = 86_400;
 
-/// The size of the WAL past which a commit asks for a checkpoint.
+/// How many days a row, a file of another compiler or a file set aside
+/// lives unused before the GC removes it.
+pub const KEEP_DAYS: u32 = 30;
+
+/// The bytes the directory of the store may take, its own file and every
+/// other: past them the GC removes the rows used longest ago, then the files
+/// of other compilers written longest ago.
+pub const MAX_BYTES: u64 = 8 << 30;
+
+/// How long a file of another compiler must have gone unwritten for the GC
+/// to remove it to bring the directory under its size: a store some process
+/// still has open is never removed under it.
+const IDLE: Duration = Duration::from_secs(3600);
+
+/// The size of the WAL past which a commit asks for a checkpoint, and past
+/// which SQLite cuts the file back after one.
 const WAL_LIMIT: u64 = 64 << 20;
+
+/// The bytes of the file SQLite reads through a map of memory in place of
+/// a read call.
+const MMAP_SIZE: u64 = 256 << 20;
+
+/// How many prepared statements a connection keeps: one for each store
+/// asked, kind of query and size of a run of keys, and the writes.
+const STATEMENTS: usize = 256;
 
 /// How long a write waits for the lock of the writer.
 const BUSY: Duration = Duration::from_secs(30);
@@ -56,13 +76,15 @@ const MAX_ATTACHED: usize = 9;
 /// The pragmas of every connection. WAL lets readers go on while one
 /// writer writes. `synchronous=NORMAL` may lose the last commits on a power
 /// loss, never break the file. `auto_vacuum` only takes on a new file.
-const PRAGMAS: &str = "
-    PRAGMA auto_vacuum = INCREMENTAL;
-    PRAGMA journal_mode = WAL;
-    PRAGMA synchronous = NORMAL;
-    PRAGMA journal_size_limit = 67108864;
-    PRAGMA mmap_size = 268435456;
-";
+fn pragmas() -> String {
+    format!(
+        "PRAGMA auto_vacuum = INCREMENTAL;
+         PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA journal_size_limit = {WAL_LIMIT};
+         PRAGMA mmap_size = {MMAP_SIZE};"
+    )
+}
 
 /// The file systems, as `/proc/self/mounts` names them, where a store is
 /// not opened: WAL needs memory shared by every process of the file, which
@@ -92,7 +114,8 @@ static SAID_OFF: AtomicBool = AtomicBool::new(false);
 /// Whether a dropped write was said in this process.
 static SAID_DROPPED: AtomicBool = AtomicBool::new(false);
 
-/// A table of rows.
+/// What a row is for. The rows of every kind are in one table of the file,
+/// and a reader asks the rows of one kind.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Table {
     /// What elaborating a statement made, by the key of the statement.
@@ -109,39 +132,18 @@ pub enum Table {
     Verdict,
     /// A decided hole, by the key of its problem.
     Hole,
-    /// What a whole command wrote, by the key of its arguments.
+    /// What a whole command wrote, by the key of its arguments: one row a
+    /// key, the one written last, which read the files as they are now.
     Run,
 }
 
 impl Table {
-    /// Every table.
-    pub const ALL: [Table; 6] = [
-        Table::Statement,
-        Table::Module,
-        Table::Entry,
-        Table::Verdict,
-        Table::Hole,
-        Table::Run,
-    ];
-
-    /// The name of the table in SQL.
-    fn name(self) -> &'static str {
-        match self {
-            Table::Statement => "statement",
-            Table::Module => "module",
-            Table::Entry => "entry",
-            Table::Verdict => "verdict",
-            Table::Hole => "hole",
-            Table::Run => "run",
-        }
-    }
-
     /// Whether a row written replaces the other rows of its key.
     fn replaces(self) -> bool {
-        matches!(self, Table::Module)
+        matches!(self, Table::Module | Table::Run)
     }
 
-    /// The number of the table in `uses`.
+    /// The number of the kind in the column `kind`.
     fn code(self) -> i64 {
         match self {
             Table::Statement => 0,
@@ -157,9 +159,7 @@ impl Table {
 /// A row as [`Store::rows`] found it, to mark used.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct RowId {
-    /// The table of the row.
-    table: Table,
-    /// The id of the row in its table.
+    /// The id of the row.
     id: i64,
     /// Whether the row is in the local store; a row of a read-only store
     /// is never marked.
@@ -186,12 +186,11 @@ pub struct GcReport {
     pub old: u64,
     /// Rows removed, oldest first, to bring the store under its size.
     pub over: u64,
-    /// Pieces no row used any more.
-    pub pieces: u64,
     /// Rows of files not hashed for the days given.
     pub stats: u64,
-    /// Files of the stores of other compilers not used for the days
-    /// given, and files set aside as broken.
+    /// Files of the stores of other compilers and files set aside as
+    /// broken, not written for the days given or, oldest first, to bring
+    /// the directory under its size.
     pub files: u64,
 }
 
@@ -215,7 +214,7 @@ pub struct Store {
     /// and this connection reads nothing more of it and writes nothing.
     broken: Cell<bool>,
     /// The rows marked used and not written yet, and the keys whose rows
-    /// of a table are.
+    /// of a kind are.
     marks: RefCell<Vec<RowId>>,
     key_marks: RefCell<Vec<(Table, Hash)>>,
 }
@@ -488,21 +487,22 @@ impl Store {
         let size = run.len().next_power_of_two();
         let pairs = vec!["(?, ?)"; size].join(", ");
         let sql = format!(
-            "SELECT key, id, sum, bytes, used FROM {schema}.{}
-             WHERE (key, sum) IN (VALUES {pairs})",
-            table.name()
+            "SELECT key, id, sum, bytes, used FROM {schema}.row
+             WHERE kind = ? AND (key, sum) IN (VALUES {pairs})"
         );
         let mut statement = self.conn.prepare_cached(&sql)?;
         let last = run.last().copied().unwrap_or(([0; 32], [0; 16]));
-        let mut asked: Vec<&[u8]> = Vec::with_capacity(2 * size);
+        let kind = table.code();
+        let mut asked: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(1 + 2 * size);
+        asked.push(&kind);
         for at in 0..size {
             let (key, sum) = run.get(at).unwrap_or(&last);
-            asked.push(&key[..]);
-            asked.push(&sum[..]);
+            asked.push(key);
+            asked.push(sum);
         }
-        let rows = statement.query_map(rusqlite::params_from_iter(asked), read_row)?;
+        let rows = statement.query_map(asked.as_slice(), read_row)?;
         for each in rows {
-            if let Some((key, row)) = each?.and_then(|read| checked(read, table, local)) {
+            if let Some((key, row)) = each?.and_then(|read| checked(read, local)) {
                 found.push((key, row));
             }
         }
@@ -519,95 +519,43 @@ impl Store {
         run: &[[u8; 32]],
         found: &mut Vec<([u8; 32], Row)>,
     ) -> rusqlite::Result<()> {
-        // One statement for each store, table and size of a run: a run
-        // shorter than the size asks its last key again.
+        // One statement for each store and size of a run: a run shorter
+        // than the size asks its last key again.
         let size = run.len().next_power_of_two();
         let marks = vec!["?"; size].join(", ");
         // No order is asked of the query: sorting a run of keys would copy
         // every row into a sorter. The rows of one key are sorted after.
         let sql = format!(
-            "SELECT key, id, sum, bytes, used FROM {schema}.{} WHERE key IN ({marks})",
-            table.name()
+            "SELECT key, id, sum, bytes, used FROM {schema}.row
+             WHERE kind = ? AND key IN ({marks})"
         );
         let mut statement = self.conn.prepare_cached(&sql)?;
         let last = run.last().copied().unwrap_or([0; 32]);
-        let asked: Vec<&[u8]> = (0..size)
-            .map(|at| run.get(at).map_or(&last[..], |key| &key[..]))
-            .collect();
-        let rows = statement.query_map(rusqlite::params_from_iter(asked), read_row)?;
+        let kind = table.code();
+        let mut asked: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(1 + size);
+        asked.push(&kind);
+        asked.extend((0..size).map(|at| run.get(at).unwrap_or(&last) as &dyn rusqlite::ToSql));
+        let rows = statement.query_map(asked.as_slice(), read_row)?;
         for each in rows {
-            if let Some((key, row)) = each?.and_then(|read| checked(read, table, local)) {
+            if let Some((key, row)) = each?.and_then(|read| checked(read, local)) {
                 found.push((key, row));
             }
         }
         Ok(())
     }
 
-    /// The bytes of the piece of `hash`, from the first store that holds
-    /// them whole: bytes that do not hash to `hash` are passed over.
-    ///
-    /// # Cost
-    ///
-    /// One indexed query a store asked, and a hash of the bytes found.
-    pub fn piece(&self, hash: &Hash) -> Option<Vec<u8>> {
-        for (schema, local) in self.schemas() {
-            let sql = format!("SELECT bytes FROM {schema}.piece WHERE hash = ?1");
-            let found = self.conn.prepare_cached(&sql).and_then(|mut statement| {
-                statement
-                    .query_row(params![hash.0], |row| row.get::<_, Vec<u8>>(0))
-                    .optional()
-            });
-            match found {
-                Ok(Some(bytes)) if piece_hash(&bytes) == *hash => return Some(bytes),
-                Ok(_) => {}
-                Err(error) => {
-                    if local {
-                        self.failed(&error);
-                    }
-                }
-            }
-        }
-        None
-    }
-
-    /// Whether some store holds the piece of `hash`. Its bytes are not read
-    /// nor checked.
-    ///
-    /// # Cost
-    ///
-    /// One indexed query a store asked.
-    pub fn has_piece(&self, hash: &Hash) -> bool {
-        for (schema, local) in self.schemas() {
-            let sql = format!("SELECT 1 FROM {schema}.piece WHERE hash = ?1");
-            let found = self
-                .conn
-                .prepare_cached(&sql)
-                .and_then(|mut statement| statement.exists(params![hash.0]));
-            match found {
-                Ok(true) => return true,
-                Ok(false) => {}
-                Err(error) => {
-                    if local {
-                        self.failed(&error);
-                    }
-                }
-            }
-        }
-        false
-    }
-
     /// Whether any store holds a row of `table`.
     ///
     /// # Cost
     ///
-    /// One query a store asked, which stops at the first row.
+    /// One indexed query a store asked, which stops at the first row.
     pub fn has_rows(&self, table: Table) -> bool {
         for (schema, local) in self.schemas() {
-            let sql = format!("SELECT 1 FROM {schema}.{} LIMIT 1", table.name());
+            let sql = format!("SELECT 1 FROM {schema}.row WHERE kind = ?1 LIMIT 1");
             let found = self
                 .conn
                 .prepare_cached(&sql)
-                .and_then(|mut statement| statement.exists(params![]));
+                .and_then(|mut statement| statement.exists(params![table.code()]));
             match found {
                 Ok(true) => return true,
                 Ok(false) => {}
@@ -685,7 +633,6 @@ impl Store {
         Write {
             store: self,
             rows: Vec::new(),
-            pieces: Vec::new(),
             stats: Vec::new(),
         }
     }
@@ -736,8 +683,8 @@ impl Store {
         if (marks.is_empty() && keys.is_empty()) || self.broken.get() {
             return;
         }
-        marks.sort_by_key(|row| (row.table.code(), row.id));
-        marks.dedup_by_key(|row| (row.table.code(), row.id));
+        marks.sort_by_key(|row| row.id);
+        marks.dedup_by_key(|row| row.id);
         keys.sort_by_key(|(table, key)| (table.code(), key.0));
         keys.dedup();
         if let Err(error) = self.mark(&marks, &keys, now_secs()) {
@@ -749,19 +696,17 @@ impl Store {
     /// marked in the last day.
     fn mark(&self, marks: &[RowId], keys: &[(Table, Hash)], now: i64) -> rusqlite::Result<()> {
         let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        for table in Table::ALL {
-            let sql = format!("UPDATE main.{} SET used = ?1 WHERE id = ?2", table.name());
-            let mut statement = transaction.prepare_cached(&sql)?;
-            for row in marks.iter().filter(|row| row.table == table) {
+        {
+            let mut statement =
+                transaction.prepare_cached("UPDATE main.row SET used = ?1 WHERE id = ?2")?;
+            for row in marks {
                 statement.execute(params![now, row.id])?;
             }
-            let sql = format!(
-                "UPDATE main.{} SET used = ?1 WHERE key = ?2 AND used < ?3",
-                table.name()
-            );
-            let mut statement = transaction.prepare_cached(&sql)?;
-            for (_, key) in keys.iter().filter(|(of, _)| *of == table) {
-                statement.execute(params![now, key.0, now - DAY])?;
+            let mut statement = transaction.prepare_cached(
+                "UPDATE main.row SET used = ?1 WHERE kind = ?2 AND key = ?3 AND used < ?4",
+            )?;
+            for (table, key) in keys {
+                statement.execute(params![now, table.code(), key.0, now - DAY])?;
             }
         }
         transaction.commit()
@@ -776,20 +721,20 @@ impl Store {
         claim::claim(&self.config.dir, key)
     }
 
-    /// Removes the rows not used for `days`, then the oldest rows while the
-    /// bytes of rows and pieces pass `max_bytes`, then the pieces no row
-    /// uses, the rows of files not hashed for `days`, and the files of the
-    /// stores of other compilers not written for `days`. Runs at most once
-    /// a day unless `force`, and only in a process that finds the lock of
-    /// the GC free without waiting. `None` when it did not run.
-    ///
-    /// The size counts a row's bytes only as rows go, not the pieces they
-    /// free, so it may remove more rows than it needed to.
+    /// Removes the rows not used for `days`, then the rows used longest ago
+    /// while the bytes of the rows pass `max_bytes`, the rows of files not
+    /// hashed for `days`, then the files of other compilers' stores and the
+    /// files set aside as broken: those not written for `days`, then those
+    /// written longest ago while the directory passes `max_bytes`. Runs at
+    /// most once a day unless `force`, and only in a process that finds the
+    /// lock of the GC free without waiting. `None` when it did not run.
     ///
     /// # Cost
     ///
-    /// One write transaction that reads the id, date and size of every
-    /// row, then an incremental vacuum.
+    /// One write transaction: a delete by the index of dates, a sum of the
+    /// sizes of the rows, and when they pass `max_bytes`, a walk of the
+    /// index of dates that stops at the bytes to remove. Then an
+    /// incremental vacuum, and a listing of the directory.
     pub fn gc(&self, days: u32, max_bytes: u64, force: bool) -> Option<GcReport> {
         if self.broken.get() {
             return None;
@@ -822,7 +767,7 @@ impl Store {
         let _ = self
             .conn
             .execute_batch("PRAGMA main.incremental_vacuum; PRAGMA main.wal_checkpoint(PASSIVE);");
-        report.files = remove_old_files(&self.config.dir, &self.file, days);
+        report.files = remove_files(&self.config.dir, &self.file, days, max_bytes);
         Some(report)
     }
 
@@ -831,67 +776,36 @@ impl Store {
         let cutoff = now.saturating_sub(i64::from(days).saturating_mul(DAY));
         let mut report = GcReport::default();
         let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        for table in Table::ALL {
-            let name = table.name();
-            transaction.execute(
-                &format!(
-                    "DELETE FROM main.uses WHERE row_table = ?1
-                     AND row_id IN (SELECT id FROM main.{name} WHERE used < ?2)"
-                ),
-                params![table.code(), cutoff],
-            )?;
-            let removed = transaction.execute(
-                &format!("DELETE FROM main.{name} WHERE used < ?1"),
-                params![cutoff],
-            )?;
-            report.old += removed as u64;
-        }
-        let mut total: i64 = transaction.query_row(
-            "SELECT coalesce(sum(length(bytes)), 0) FROM main.piece",
+        let removed =
+            transaction.execute("DELETE FROM main.row WHERE used < ?1", params![cutoff])?;
+        report.old = removed as u64;
+        // `length` of a blob reads the header of its record, not its bytes.
+        let total: i64 = transaction.query_row(
+            "SELECT coalesce(sum(length(bytes)), 0) FROM main.row",
             [],
             |row| row.get(0),
         )?;
-        let mut all: Vec<(i64, Table, i64, i64)> = Vec::new();
-        for table in Table::ALL {
-            let sql = format!("SELECT used, id, length(bytes) FROM main.{}", table.name());
-            let mut statement = transaction.prepare(&sql)?;
-            let found = statement.query_map([], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            })?;
-            for each in found {
-                let (used, id, length) = each?;
-                total = total.saturating_add(length);
-                all.push((used, table, id, length));
-            }
-        }
         let limit = i64::try_from(max_bytes).unwrap_or(i64::MAX);
         if total > limit {
-            all.sort_by_key(|&(used, table, id, _)| (used, table.code(), id));
-            for (_, table, id, length) in all {
-                if total <= limit {
-                    break;
+            let mut over = total - limit;
+            let mut doomed = Vec::new();
+            {
+                let mut oldest = transaction
+                    .prepare("SELECT id, length(bytes) FROM main.row ORDER BY used, id")?;
+                let mut rows = oldest.query([])?;
+                while over > 0
+                    && let Some(row) = rows.next()?
+                {
+                    doomed.push(row.get::<_, i64>(0)?);
+                    over -= row.get::<_, i64>(1)?;
                 }
-                transaction.execute(
-                    "DELETE FROM main.uses WHERE row_table = ?1 AND row_id = ?2",
-                    params![table.code(), id],
-                )?;
-                transaction.execute(
-                    &format!("DELETE FROM main.{} WHERE id = ?1", table.name()),
-                    params![id],
-                )?;
-                total -= length;
-                report.over += 1;
             }
+            let mut delete = transaction.prepare_cached("DELETE FROM main.row WHERE id = ?1")?;
+            for id in &doomed {
+                delete.execute(params![id])?;
+            }
+            report.over = doomed.len() as u64;
         }
-        let pieces = transaction.execute(
-            "DELETE FROM main.piece WHERE hash NOT IN (SELECT piece FROM main.uses)",
-            [],
-        )?;
-        report.pieces = pieces as u64;
         let stats = transaction.execute(
             "DELETE FROM main.stat WHERE written_ns < ?1",
             params![cutoff.saturating_mul(1_000_000_000)],
@@ -911,43 +825,21 @@ impl Store {
         let now = now_secs();
         let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         {
-            let mut statement = transaction
-                .prepare_cached("INSERT OR IGNORE INTO main.piece(hash, bytes) VALUES (?1, ?2)")?;
-            for (hash, bytes) in &batch.pieces {
-                statement.execute(params![hash.0, bytes])?;
-            }
-        }
-        for (table, key, bytes, pieces) in &batch.rows {
-            let sum = row_sum(bytes);
-            if table.replaces() {
-                let name = table.name();
-                transaction
-                    .prepare_cached(&format!(
-                        "DELETE FROM main.uses WHERE row_table = ?1 AND row_id IN
-                         (SELECT id FROM main.{name} WHERE key = ?2 AND sum != ?3)"
-                    ))?
-                    .execute(params![table.code(), key.0, sum])?;
-                transaction
-                    .prepare_cached(&format!(
-                        "DELETE FROM main.{name} WHERE key = ?1 AND sum != ?2"
-                    ))?
-                    .execute(params![key.0, sum])?;
-            }
-            let sql = format!(
-                "INSERT OR IGNORE INTO main.{}(key, sum, bytes, used) VALUES (?1, ?2, ?3, ?4)",
-                table.name()
-            );
-            let added = transaction
-                .prepare_cached(&sql)?
-                .execute(params![key.0, sum, bytes, now])?;
-            if added == 1 {
-                let id = transaction.last_insert_rowid();
-                let mut statement = transaction.prepare_cached(
-                    "INSERT INTO main.uses(row_table, row_id, piece) VALUES (?1, ?2, ?3)",
-                )?;
-                for piece in pieces {
-                    statement.execute(params![table.code(), id, piece.0])?;
+            let mut others = transaction.prepare_cached(
+                "DELETE FROM main.row WHERE kind = ?1 AND key = ?2 AND sum != ?3",
+            )?;
+            // A row written again is used now: a record written now may
+            // name it, and the GC must not remove it before the record.
+            let mut insert = transaction.prepare_cached(
+                "INSERT INTO main.row(kind, key, sum, bytes, used) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(kind, key, sum) DO UPDATE SET used = excluded.used",
+            )?;
+            for (table, key, bytes) in &batch.rows {
+                let sum = row_sum(bytes);
+                if table.replaces() {
+                    others.execute(params![table.code(), key.0, sum])?;
                 }
+                insert.execute(params![table.code(), key.0, sum, bytes, now])?;
             }
         }
         {
@@ -1011,39 +903,23 @@ impl Drop for Store {
 pub struct Write<'s> {
     /// The store written.
     store: &'s Store,
-    /// The rows: table, key, bytes, pieces used.
-    rows: Vec<(Table, Hash, Vec<u8>, Vec<Hash>)>,
-    /// The pieces, by hash.
-    pieces: Vec<(Hash, Vec<u8>)>,
+    /// The rows: kind, key, bytes.
+    rows: Vec<(Table, Hash, Vec<u8>)>,
     /// The rows of files.
     stats: Vec<StatRow>,
 }
 
 impl Write<'_> {
-    /// A row of `table` under `key`, with the pieces it uses, which the GC
-    /// keeps while the row lives. A row with the same bytes under the same
-    /// key is not written twice; a row of [`Table::Module`] takes the place
-    /// of the others of its key. The pieces should be written in the same
-    /// batch or be in the store: a piece no row uses is removed by the GC.
+    /// A row of `table` under `key`. A row with the same bytes under the
+    /// same key is not written twice, and is marked used now; a row of
+    /// [`Table::Module`] or [`Table::Run`] takes the place of the others of
+    /// its key.
     ///
     /// # Cost
     ///
-    /// A copy of `bytes` and `pieces`.
-    pub fn row(&mut self, table: Table, key: &Hash, bytes: &[u8], pieces: &[Hash]) {
-        self.rows
-            .push((table, *key, bytes.to_vec(), pieces.to_vec()));
-    }
-
-    /// The piece `bytes` under its hash. `hash` must be
-    /// [`piece_hash`]`(bytes)`; a piece under another hash is not written.
-    ///
-    /// # Cost
-    ///
-    /// A hash and a copy of `bytes`.
-    pub fn piece(&mut self, hash: &Hash, bytes: &[u8]) {
-        if piece_hash(bytes) == *hash {
-            self.pieces.push((*hash, bytes.to_vec()));
-        }
+    /// A copy of `bytes`.
+    pub fn row(&mut self, table: Table, key: &Hash, bytes: &[u8]) {
+        self.rows.push((table, *key, bytes.to_vec()));
     }
 
     /// The row of a file, in place of the one at its path.
@@ -1062,9 +938,9 @@ impl Write<'_> {
     /// # Cost
     ///
     /// One write transaction, a hash of each row's bytes, and an index
-    /// update a row, piece and use.
+    /// update a row.
     pub fn commit(self) -> bool {
-        if self.rows.is_empty() && self.pieces.is_empty() && self.stats.is_empty() {
+        if self.rows.is_empty() && self.stats.is_empty() {
             return true;
         }
         let store = self.store;
@@ -1098,24 +974,10 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<ReadRow>> {
 }
 
 /// The row read, when its bytes match their sum.
-fn checked(read: ReadRow, table: Table, local: bool) -> Option<([u8; 32], Row)> {
+fn checked(read: ReadRow, local: bool) -> Option<([u8; 32], Row)> {
     let (key, id, sum, bytes, used) = read;
-    let id = RowId {
-        table,
-        id,
-        local,
-        used,
-    };
+    let id = RowId { id, local, used };
     (row_sum(&bytes) == sum).then_some((key, Row { id, bytes, sum }))
-}
-
-/// The hash of the bytes of a piece, which a piece is stored under.
-///
-/// # Cost
-///
-/// A BLAKE3 hash of `bytes`.
-pub fn piece_hash(bytes: &[u8]) -> Hash {
-    hash_bytes(PIECE, bytes)
 }
 
 /// The name of the local file of the compiler `identity`.
@@ -1132,7 +994,8 @@ fn connect(file: &Path, identity: &Hash) -> rusqlite::Result<Connection> {
         | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(file, flags)?;
     conn.busy_timeout(BUSY)?;
-    conn.execute_batch(PRAGMAS)?;
+    conn.set_prepared_statement_cache_capacity(STATEMENTS);
+    conn.execute_batch(&pragmas())?;
     // A file SQLite opened read only, as on a read-only file system, is
     // no store: nothing could be kept.
     let mode: String = conn.query_row("PRAGMA main.journal_mode", [], |row| row.get(0))?;
@@ -1159,28 +1022,18 @@ fn connect(file: &Path, identity: &Hash) -> rusqlite::Result<Connection> {
 /// process that makes them at once waits and then finds them.
 fn make_schema(conn: &Connection, identity: &Hash) -> rusqlite::Result<()> {
     let transaction = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-    let mut sql = String::from(
+    transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS main.meta(name TEXT PRIMARY KEY, value) WITHOUT ROWID;
-         CREATE TABLE IF NOT EXISTS main.piece(hash BLOB PRIMARY KEY, bytes BLOB NOT NULL);
-         CREATE TABLE IF NOT EXISTS main.uses(
-             row_table INTEGER NOT NULL, row_id INTEGER NOT NULL, piece BLOB NOT NULL);
-         CREATE INDEX IF NOT EXISTS main.uses_row ON uses(row_table, row_id);
-         CREATE INDEX IF NOT EXISTS main.uses_piece ON uses(piece);
+         CREATE TABLE IF NOT EXISTS main.row(
+             id INTEGER PRIMARY KEY, kind INTEGER NOT NULL, key BLOB NOT NULL,
+             sum BLOB NOT NULL, bytes BLOB NOT NULL, used INTEGER NOT NULL,
+             UNIQUE(kind, key, sum));
+         CREATE INDEX IF NOT EXISTS main.row_used ON row(used);
          CREATE TABLE IF NOT EXISTS main.stat(
              path TEXT PRIMARY KEY, dev INTEGER NOT NULL, ino INTEGER NOT NULL,
              size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL,
              hash BLOB NOT NULL, written_ns INTEGER NOT NULL) WITHOUT ROWID;",
-    );
-    for table in Table::ALL {
-        let name = table.name();
-        sql.push_str(&format!(
-            "CREATE TABLE IF NOT EXISTS main.{name}(
-                 id INTEGER PRIMARY KEY, key BLOB NOT NULL, sum BLOB NOT NULL,
-                 bytes BLOB NOT NULL, used INTEGER NOT NULL);
-             CREATE UNIQUE INDEX IF NOT EXISTS main.{name}_sum ON {name}(key, sum);"
-        ));
-    }
-    transaction.execute_batch(&sql)?;
+    )?;
     transaction.execute(
         "INSERT OR IGNORE INTO main.meta(name, value)
          VALUES ('schema', ?1), ('identity', ?2), ('made', ?3)",
@@ -1337,23 +1190,37 @@ fn unescape_mount(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Removes the files of `dir` that are stores of other compilers not
-/// written for `days`, with their WAL and shared memory, and the files set
-/// aside as broken that are as old. `own` is never removed. Gives how many
-/// stores and broken files went.
-fn remove_old_files(dir: &Path, own: &Path, days: u32) -> u64 {
+/// A file of the directory of a store that the GC may remove: a store of
+/// another compiler with its WAL and shared memory, or a file set aside as
+/// broken.
+struct Removable {
+    /// The files, the store's own first.
+    paths: Vec<PathBuf>,
+    /// Their bytes together.
+    bytes: u64,
+    /// When the last of them was written; the epoch when none says.
+    written: SystemTime,
+}
+
+/// Removes the stores of other compilers and the files set aside as broken
+/// that `dir` holds: first those not written for `days`, then those written
+/// longest ago while the files of `dir`, `own` among them, pass `max_bytes`,
+/// as long as they were not written for [`IDLE`]. `own` is never removed.
+/// Gives how many stores and broken files went.
+///
+/// A store's time is that of its WAL, which every commit writes, or of the
+/// file when it has none: the last connection to a store checkpoints and
+/// removes its WAL.
+fn remove_files(dir: &Path, own: &Path, days: u32, max_bytes: u64) -> u64 {
     let age = Duration::from_secs(u64::from(days).saturating_mul(DAY as u64));
-    let Some(cutoff) = SystemTime::now().checked_sub(age) else {
-        return 0;
-    };
-    let old = |path: &Path| match fs::metadata(path).and_then(|meta| meta.modified()) {
-        Ok(modified) => modified < cutoff,
-        Err(_) => true,
-    };
+    let now = SystemTime::now();
+    let cutoff = now.checked_sub(age).unwrap_or(UNIX_EPOCH);
+    let idle = now.checked_sub(IDLE).unwrap_or(UNIX_EPOCH);
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
     };
-    let mut removed = 0;
+    let mut total: u64 = 0;
+    let mut kept: Vec<Removable> = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name();
@@ -1366,19 +1233,55 @@ fn remove_old_files(dir: &Path, own: &Path, days: u32) -> u64 {
         if !is_store_name(&name[..at + 3]) {
             continue;
         }
-        if name.contains(".broken-") {
-            if old(&path) && fs::remove_file(&path).is_ok() {
-                removed += 1;
-            }
-        } else if name.len() == at + 3 && path != own {
-            let wal = with_suffix(&path, "-wal");
-            if old(&path) && old(&wal) {
-                let _ = fs::remove_file(&wal);
-                let _ = fs::remove_file(with_suffix(&path, "-shm"));
-                if fs::remove_file(&path).is_ok() {
-                    removed += 1;
-                }
-            }
+        let broken = name.contains(".broken-");
+        // The WAL and shared memory of a store go with it.
+        if !broken && name.len() != at + 3 {
+            continue;
+        }
+        let paths = if broken {
+            vec![path]
+        } else {
+            ["", "-wal", "-shm"]
+                .iter()
+                .map(|suffix| with_suffix(&path, suffix))
+                .collect()
+        };
+        let metas: Vec<fs::Metadata> = paths
+            .iter()
+            .filter_map(|path| fs::metadata(path).ok())
+            .collect();
+        let bytes = metas.iter().map(fs::Metadata::len).sum::<u64>();
+        total = total.saturating_add(bytes);
+        if paths[0] == own {
+            continue;
+        }
+        let written = metas
+            .iter()
+            .filter_map(|meta| meta.modified().ok())
+            .max()
+            .unwrap_or(UNIX_EPOCH);
+        kept.push(Removable {
+            paths,
+            bytes,
+            written,
+        });
+    }
+    kept.sort_by_key(|file| file.written);
+    let mut removed = 0;
+    for file in kept {
+        let old = file.written < cutoff;
+        let over = total > max_bytes && file.written < idle;
+        if !old && !over {
+            continue;
+        }
+        // The WAL and shared memory first: a store whose file went first
+        // would leave them to a new file of the same name.
+        for path in file.paths.iter().rev() {
+            let _ = fs::remove_file(path);
+        }
+        if !file.paths[0].exists() {
+            removed += 1;
+            total = total.saturating_sub(file.bytes);
         }
     }
     removed

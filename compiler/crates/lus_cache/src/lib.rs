@@ -1,10 +1,9 @@
 //! The store of the cache of checking.
 //!
 //! A store is one SQLite file per compiler and schema. It holds rows of
-//! bytes under a key, in four tables ([`Table`]), pieces by the hash of
-//! their bytes, and what is known of the files of a worktree
-//! ([`StatRow`]). It knows bytes and hashes, never terms: what a row means
-//! is for its reader.
+//! bytes under a key, each of a kind ([`Table`]), and what is known of the
+//! files of a worktree ([`StatRow`]). It knows bytes and hashes, never
+//! terms: what a row means is for its reader.
 //!
 //! Every process of the machine shares the store. SQLite runs in WAL mode,
 //! so a reader never waits and one writer writes at a time. A read is one
@@ -28,4 +27,6 @@ mod store;
 pub use claim::{Claim, Claimed, Waiter};
 pub use config::{Config, Mode};
 pub use stat::{StatRow, stat_of, still};
-pub use store::{AT_ONCE, GcReport, Row, RowId, SCHEMA, Store, Table, Write, piece_hash, row_sum};
+pub use store::{
+    AT_ONCE, GcReport, KEEP_DAYS, MAX_BYTES, Row, RowId, SCHEMA, Store, Table, Write, row_sum,
+};

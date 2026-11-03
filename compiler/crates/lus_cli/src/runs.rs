@@ -260,7 +260,7 @@ pub(crate) fn keep(key: &Hash, files: &Recorded, out: &[u8], err: &[u8], status:
     };
     lus_elab::kept::with_store(|store| {
         let mut write = store.write();
-        write.row(lus_cache::Table::Run, key, &bytes, &[]);
+        write.row(lus_cache::Table::Run, key, &bytes);
         for row in &stats {
             write.stat(row);
         }
@@ -305,8 +305,8 @@ pub(crate) fn claim(
     .flatten()
 }
 
-/// Removes from the store what was not used for a month, at most once a
-/// day.
+/// Removes from the store what was not used for [`lus_cache::KEEP_DAYS`]
+/// and what passes [`lus_cache::MAX_BYTES`], at most once a day.
 pub(crate) fn collect() {
-    lus_elab::kept::with_store(|store| store.gc(30, 8 << 30, false));
+    lus_elab::kept::with_store(|store| store.gc(lus_cache::KEEP_DAYS, lus_cache::MAX_BYTES, false));
 }
