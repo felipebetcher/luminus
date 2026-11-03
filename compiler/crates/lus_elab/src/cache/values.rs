@@ -33,6 +33,9 @@ pub(crate) struct Run<'c, 's, 'r> {
     /// What the tables held when a module went to the kernel, for a read
     /// the kernel made of them there; `None` reads them as they are now.
     pub(crate) sent: Option<&'c Sent>,
+    /// The module a name of the table of builtins is asked from, when it is
+    /// not the one being elaborated: a verdict's.
+    pub(crate) asking: Option<ModuleId>,
 }
 
 /// What a read finds of each thing a statement that ended made, by the
@@ -602,6 +605,7 @@ impl Answers for Run<'_, '_, '_> {
             Some(sent) => (&sent.builtins, sent.module),
             None => (self.ctx.cx().signature().builtins(), self.ctx.module()),
         };
+        let here = self.asking.unwrap_or(here);
         let known = *Known::ALL.get(at as usize)?;
         let entity = builtins.found_unnoted(known).map(|found| match found {
             Found::Global(id) => Entity::Global(id),
