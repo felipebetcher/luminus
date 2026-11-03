@@ -8,7 +8,8 @@
 //! it. The borrow of the region is the lifetime `'r` of the values, so the
 //! types keep a value from outliving its region. Nothing a value holds has a
 //! destructor, so a part is never dropped one at a time; a closed number,
-//! whose digits are on the heap, is dropped with the region.
+//! whose digits are on the heap, is dropped with the region, and a large one
+//! is kept once however many times it is made.
 //!
 //! **Why a region and not counts.** A definition makes its values and drops
 //! nearly all of them before it ends. With counts every copy of a shared part
@@ -32,6 +33,7 @@ use std::alloc::Layout;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::hash::{BuildHasher, RandomState};
 use std::marker::PhantomData;
 use std::mem;
 use std::num::NonZeroU32;
@@ -40,6 +42,8 @@ use std::ptr::{self, NonNull};
 use std::slice;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
+
+use hashbrown::HashTable;
 
 use crate::nat::BigUint;
 
@@ -99,6 +103,14 @@ const RETAINED: usize = 64 << 20;
 
 /// The start of the cage, null until it is made.
 static BASE: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
+
+/// A closed number of more bits than this is kept once in its region: two
+/// equal ones are one. The checker makes the same large number again and
+/// again where a definition of the library computes on it in unary steps:
+/// `length_of` divides by 2^65536, and each `div` it unfolds takes the
+/// predecessor of that divisor afresh. Below this a number is a few words,
+/// and keeping it twice costs less than looking it up.
+const SHARED_BITS: u64 = 1024;
 
 /// The start of the cage. It is made before any offset exists, since an
 /// offset is only ever taken of a place in a chunk or of the empty header.
@@ -409,6 +421,8 @@ pub struct Region {
     end: Cell<*mut u8>,
     /// The closed numbers written in the chunks, dropped with the region.
     nats: RefCell<Vec<NonNull<BigUint>>>,
+    /// The numbers of `nats` above [`SHARED_BITS`], found by their value.
+    large: RefCell<HashTable<NonNull<BigUint>>>,
 }
 
 impl Default for Region {
@@ -429,6 +443,7 @@ impl Region {
             next: Cell::new(ptr::null_mut()),
             end: Cell::new(ptr::null_mut()),
             nats: RefCell::new(Vec::new()),
+            large: RefCell::new(HashTable::new()),
         }
     }
 
@@ -506,19 +521,56 @@ impl Region {
         Ref::new(unsafe { &*at.as_ptr() })
     }
 
-    /// A closed number, kept for as long as the region.
+    /// A closed number, kept for as long as the region. A number above
+    /// [`SHARED_BITS`] equal to one the region holds is that one, and the
+    /// copy given is dropped.
     ///
     /// # Cost
     ///
-    /// As `space`, and a push onto the list of numbers.
+    /// As `space`, and a push onto the list of numbers. Above
+    /// [`SHARED_BITS`], one probe of a table hashed by the length and the
+    /// outer words of the number, and a comparison of the whole number with
+    /// each of the same hash.
     pub fn nat(&self, value: BigUint) -> Ref<'_, BigUint> {
+        if value.bits() <= SHARED_BITS {
+            return Ref::new(self.write_nat(value));
+        }
+        let hash = large_hash(&value);
+        let found = self
+            .large
+            .borrow()
+            .find(hash, |held| {
+                // SAFETY: each number of the table was written in a chunk of this
+                // region and is dropped only with it.
+                unsafe { held.as_ref() == &value }
+            })
+            .copied();
+        let held = match found {
+            // SAFETY: as above.
+            Some(held) => unsafe { &*held.as_ptr() },
+            None => {
+                let held = self.write_nat(value);
+                self.large
+                    .borrow_mut()
+                    .insert_unique(hash, NonNull::from(held), |held| {
+                        // SAFETY: as above.
+                        large_hash(unsafe { held.as_ref() })
+                    });
+                held
+            }
+        };
+        Ref::new(held)
+    }
+
+    /// `value`, written in the region and dropped with it.
+    fn write_nat(&self, value: BigUint) -> &BigUint {
         let at = self.space(Layout::new::<BigUint>()).cast::<BigUint>();
         // SAFETY: `at` is fresh space of the layout of a number.
         unsafe { at.as_ptr().write(value) };
         self.nats.borrow_mut().push(at);
         // SAFETY: the number was written above and is dropped only with the
         // region.
-        Ref::new(unsafe { &*at.as_ptr() })
+        unsafe { &*at.as_ptr() }
     }
 
     /// A run of the items `items` yields, in order.
@@ -596,6 +648,19 @@ impl fmt::Debug for Region {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(out, "Region({} bytes)", self.footprint())
     }
+}
+
+/// The hash of a large number, by its length and its outer words: a few
+/// words to read, whatever its length. Two numbers that differ inside share
+/// the hash and are told apart by comparing them. The keys are random, since
+/// a program may write large numbers.
+fn large_hash(value: &BigUint) -> u64 {
+    static KEYS: OnceLock<RandomState> = OnceLock::new();
+    let mut digits = value.iter_u64_digits();
+    let low = digits.next();
+    let high = digits.next_back();
+    KEYS.get_or_init(RandomState::new)
+        .hash_one((value.bits(), low, high))
 }
 
 /// What a run starts with. The items follow, at the first offset their
@@ -739,6 +804,7 @@ impl<T: fmt::Debug> fmt::Debug for Thin<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::{Ref, Region, Thin, UNIT};
+    use crate::nat::BigUint;
 
     #[test]
     fn the_items_of_a_run_start_at_the_first_place_their_alignment_allows() {
@@ -770,6 +836,22 @@ mod tests {
         // An item aligned below a unit still starts at a unit.
         assert_eq!(*one.get(), 1);
         assert!(std::ptr::from_ref(one.get()).addr().is_multiple_of(UNIT));
+    }
+
+    #[test]
+    fn a_large_number_is_kept_once_in_its_region() {
+        let region = Region::new();
+        let big = |shift: usize| BigUint::from(1u32) << shift;
+        let one = region.nat(big(2000));
+        let again = region.nat(big(2000));
+        assert_eq!(one.offset(), again.offset());
+        // The same length and the same outer words, and another number.
+        let inside = region.nat(big(2000) + big(1000));
+        let elsewhere = region.nat(big(2000) + big(1001));
+        assert_ne!(inside.offset(), elsewhere.offset());
+        assert_eq!(*elsewhere.get(), big(2000) + big(1001));
+        // A small number is written each time.
+        assert_ne!(region.nat(big(3)).offset(), region.nat(big(3)).offset());
     }
 
     #[test]
