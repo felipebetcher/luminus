@@ -33,7 +33,7 @@ pub const AT_ONCE: usize = 256;
 /// the disk: it is no key, and no one chooses the bytes against it, so a
 /// sum of 128 bits that costs a tenth of a key's hash is enough. Two rows of
 /// one key with one sum are kept once, which at worst loses one.
-fn row_sum(bytes: &[u8]) -> [u8; 16] {
+pub fn row_sum(bytes: &[u8]) -> [u8; 16] {
     xxhash_rust::xxh3::xxh3_128(bytes).to_le_bytes()
 }
 
@@ -161,6 +161,8 @@ pub struct Row {
     pub id: RowId,
     /// The bytes, checked against the sum they were written with.
     pub bytes: Vec<u8>,
+    /// That sum, which names the row among those of its key.
+    pub sum: [u8; 16],
 }
 
 /// What a GC removed.
@@ -386,9 +388,16 @@ impl Store {
                 .try_for_each(|run| self.rows_in(schema, local, table, run, &mut found));
             match asked {
                 Ok(()) => {
+                    found.sort_by_key(|(key, row)| (*key, row.id.id));
                     for (key, row) in found {
-                        for at in by_key.get(&key).into_iter().flatten() {
-                            out[*at].push(row.clone());
+                        // A key asked once takes its row; one asked again
+                        // takes a copy for each place but the last.
+                        let places = by_key.get(&key).map_or(&[][..], Vec::as_slice);
+                        if let Some((last, others)) = places.split_last() {
+                            for at in others {
+                                out[*at].push(row.clone());
+                            }
+                            out[*last].push(row);
                         }
                     }
                 }
@@ -413,8 +422,10 @@ impl Store {
         // shorter than the size asks its last key again.
         let size = run.len().next_power_of_two();
         let marks = vec!["?"; size].join(", ");
+        // No order is asked of the query: sorting a run of keys would copy
+        // every row into a sorter. The rows of one key are sorted after.
         let sql = format!(
-            "SELECT key, id, sum, bytes, used FROM {schema}.{} WHERE key IN ({marks}) ORDER BY id",
+            "SELECT key, id, sum, bytes, used FROM {schema}.{} WHERE key IN ({marks})",
             table.name()
         );
         let mut statement = self.conn.prepare_cached(&sql)?;
@@ -436,14 +447,17 @@ impl Store {
             let Ok(key) = <[u8; 32]>::try_from(key.as_slice()) else {
                 continue;
             };
-            if row_sum(&bytes)[..] == sum[..] {
+            let Ok(sum) = <[u8; 16]>::try_from(sum.as_slice()) else {
+                continue;
+            };
+            if row_sum(&bytes) == sum {
                 let id = RowId {
                     table,
                     id,
                     local,
                     used,
                 };
-                found.push((key, Row { id, bytes }));
+                found.push((key, Row { id, bytes, sum }));
             }
         }
         Ok(())

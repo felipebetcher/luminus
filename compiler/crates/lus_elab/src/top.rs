@@ -442,6 +442,11 @@ fn elaborate_once<'s>(
         late_actions: BTreeSet::new(),
     };
     prepare(&mut run.ctx);
+    // A run made again from fuels or actions an earlier attempt found does
+    // not elaborate as a first one does: it keeps and takes no record of a
+    // module.
+    let first = run.given.0.is_empty() && run.given_actions.is_empty();
+    crate::cache::begin_run(&mut run.ctx, first);
     for module in session.modules() {
         if module.state != ModuleState::Ok {
             continue;

@@ -28,4 +28,4 @@ mod store;
 pub use claim::{Claim, Claimed, Waiter};
 pub use config::{Config, Mode};
 pub use stat::{StatRow, stat_of, still};
-pub use store::{AT_ONCE, GcReport, Row, RowId, SCHEMA, Store, Table, Write, piece_hash};
+pub use store::{AT_ONCE, GcReport, Row, RowId, SCHEMA, Store, Table, Write, piece_hash, row_sum};

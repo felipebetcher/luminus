@@ -374,6 +374,58 @@ impl Binding {
         self.to.get(slot as usize).copied().flatten()
     }
 
+    /// What each slot is bound to, in order.
+    pub(crate) fn bound(&self) -> &[Option<Entity>] {
+        &self.to
+    }
+
+    /// A binding known already, as a record of a module keeps one: no read
+    /// binds it, and none is checked against it.
+    pub(crate) fn known(to: Vec<Option<Entity>>) -> Binding {
+        Binding { to, number: 0 }
+    }
+
+    /// The binding as numbers: three for each slot, its kind and its ids.
+    pub(crate) fn words(bound: &[Option<Entity>]) -> Vec<u32> {
+        let mut words = Vec::with_capacity(bound.len() * 3);
+        for entity in bound {
+            let (kind, a, b) = match *entity {
+                None => (NONE, 0, 0),
+                Some(Entity::Item(item)) => (1, item.module.index(), item.index),
+                Some(entity) => (u32::from(entity.kind()), entity.index().unwrap_or(NONE), 0),
+            };
+            words.extend_from_slice(&[kind, a, b]);
+        }
+        words
+    }
+
+    /// A binding read back from [`Binding::words`].
+    pub(crate) fn of_words(words: &[u32]) -> Option<Vec<Option<Entity>>> {
+        let triples = words.chunks_exact(3);
+        if !triples.remainder().is_empty() {
+            return None;
+        }
+        triples
+            .map(|triple| {
+                let (kind, a, b) = (triple[0], triple[1], triple[2]);
+                Some(match kind {
+                    NONE => None,
+                    0 => Some(Entity::Module(ModuleId::new(a))),
+                    1 => Some(Entity::Item(ItemRef {
+                        module: ModuleId::new(a),
+                        index: b,
+                    })),
+                    2 => Some(Entity::Global(GlobalId::new(a))),
+                    3 => Some(Entity::TypeCon(TypeConId::new(a))),
+                    4 => Some(Entity::Ctor(CtorId::new(a))),
+                    5 => Some(Entity::Level(LevelId::new(a))),
+                    6 => Some(Entity::Decided(DecidedId::new(a))),
+                    _ => return None,
+                })
+            })
+            .collect()
+    }
+
     /// Binds a slot, or checks it: false when it is bound to another thing,
     /// or the thing to another slot.
     ///
@@ -808,6 +860,13 @@ impl<'a> Recorder<'a> {
     /// Says the record cannot be checked: it read what no record holds.
     pub(crate) fn lose(&mut self) {
         self.lost = true;
+    }
+
+    /// The record, with the thing of this run each of its slots stands
+    /// for, or `None` when a thing could not be found again.
+    pub(crate) fn finish_bound(self) -> Option<(Reads, Vec<Entity>)> {
+        let order = self.order.clone();
+        Some((self.finish()?, order))
     }
 
     /// The record, or `None` when a thing could not be found again.

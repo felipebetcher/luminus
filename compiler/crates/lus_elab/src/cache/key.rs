@@ -24,6 +24,25 @@ pub(crate) struct Tokens {
 }
 
 impl Tokens {
+    /// The tokens as numbers: how many, where each starts, where each ends.
+    pub(crate) fn words(&self) -> Vec<u32> {
+        let mut words = Vec::with_capacity(1 + 2 * self.starts.len());
+        words.push(u32::try_from(self.starts.len()).unwrap_or(u32::MAX));
+        words.extend_from_slice(&self.starts);
+        words.extend_from_slice(&self.ends);
+        words
+    }
+
+    /// The tokens read back from [`Tokens::words`].
+    pub(crate) fn of_words(words: &[u32]) -> Option<Tokens> {
+        let (&count, rest) = words.split_first()?;
+        let count = count as usize;
+        (rest.len() == 2 * count).then(|| Tokens {
+            starts: rest[..count].to_vec(),
+            ends: rest[count..].to_vec(),
+        })
+    }
+
     /// The place of the bytes `start..end` of the statement, as its first
     /// and last token, when it starts and ends at tokens.
     pub(crate) fn place(&self, start: u32, end: u32) -> Option<(u32, u32)> {
