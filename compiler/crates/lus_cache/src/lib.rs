@@ -16,15 +16,17 @@
 //! store that cannot be had is no store: the run checks everything.
 //!
 //! Work in progress is locked by key ([`Store::claim`]), so two processes
-//! that reach the same module do not both elaborate it: the second waits
-//! and then finds what the first wrote.
+//! that run the same check do not both make it: the second waits a few
+//! seconds and then finds what the first wrote. A write waits for another
+//! for a second or two at most, then drops its batch: no process waits long
+//! on another.
 
 mod claim;
 mod config;
 mod stat;
 mod store;
 
-pub use claim::{Claim, Claimed, Waiter};
+pub use claim::{CLAIM_WAIT, Claim, Claimed, Waiter};
 pub use config::{Config, Mode};
 pub use stat::{StatRow, stat_of, still};
 pub use store::{

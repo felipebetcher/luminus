@@ -268,41 +268,32 @@ pub(crate) fn keep(key: &Hash, files: &Recorded, out: &[u8], err: &[u8], status:
     });
 }
 
-/// Waits while another process checks the same sources, so that this check
-/// takes what that one kept in place of making it a second time. The key is
-/// the compiler, the arguments and the text of every file the check reads,
-/// so two worktrees of one commit meet. The lock is held until it is
-/// dropped; `None` when there is no store, or when the other process holds
-/// it past `limit`.
-pub(crate) fn claim(
-    check: &Check,
-    sources: &lus_diag::source::SourceMap,
-    limit: std::time::Duration,
-) -> Option<lus_cache::Claim> {
-    let mut hasher = Hasher::new("luminus cache 1 sources");
-    hasher.hash(&lus_elab::kept::identity()).text(&format!(
-        "{:?} {:?} {:?}",
-        check.target, check.format, check.timings
-    ));
-    for file in sources.ids() {
-        hasher
-            .text(sources.path(file))
-            .sized(sources.text(file).as_bytes());
-    }
-    let key = hasher.finish_hash();
-    lus_elab::kept::with_store(|store| {
+/// The lock of the check of `key`, so that another process running the same
+/// check waits for this one and then takes what it kept in place of making
+/// it a second time. Busy, it waits up to [`lus_cache::CLAIM_WAIT`] for the
+/// holder: no check waits long on another, which may be slow or hold
+/// another key of the same lock file. Gives the claim when it was had, and
+/// whether this caller waited, after which what the holder kept is to be
+/// asked again. No claim when there is no store or the wait ran out.
+pub(crate) fn claim(key: &Hash) -> (Option<lus_cache::Claim>, bool) {
+    let deadline = std::time::Instant::now() + lus_cache::CLAIM_WAIT;
+    let mut waited = false;
+    let claim = lus_elab::kept::with_store(|store| {
         loop {
-            match store.claim(&key) {
+            match store.claim(key) {
                 lus_cache::Claimed::Mine(claim) => return Some(claim),
                 lus_cache::Claimed::Busy(waiter) => {
-                    if !waiter.wait(limit) {
+                    waited = true;
+                    let left = deadline.saturating_duration_since(std::time::Instant::now());
+                    if !waiter.wait(left) {
                         return None;
                     }
                 }
             }
         }
     })
-    .flatten()
+    .flatten();
+    (claim, waited)
 }
 
 /// Removes from the store what was not used for [`lus_cache::KEEP_DAYS`]
