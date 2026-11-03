@@ -30,11 +30,13 @@ lus_backend = { path = "crates/lus_backend" }
 lus_decide = { path = "crates/lus_decide" }
 lus_kernel = { path = "crates/lus_kernel" }
 lus_image = { path = "crates/lus_image" }
+lus_cache = { path = "crates/lus_cache" }
 blake3 = "1.8.2"
 hashbrown = { version = "0.17.1", default-features = false }
 libtest-mimic = "0.8.2"
 libc = { version = "0.2.191", default-features = false }
 num-bigint = "0.5.1"
+rusqlite = { version = "0.37.0", features = ["bundled"] }
 serde_json = "1"
 
 # The robustness test parses every cut of every file, so the dev
