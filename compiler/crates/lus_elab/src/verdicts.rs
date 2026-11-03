@@ -33,7 +33,7 @@ pub struct Found {
     pub reads: Vec<Read>,
     /// What the kernel keeps, written with the ids the map it is given
     /// moves them to; `None` when an id does not move.
-    pub payload: Box<dyn FnOnce(&mut dyn Relocate) -> Option<Vec<u8>> + Send>,
+    pub payload: lus_core::ids::Relocated,
 }
 
 /// Whether this run keeps verdicts: a run with no store checks every global
