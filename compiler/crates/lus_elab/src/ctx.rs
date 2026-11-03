@@ -5351,6 +5351,11 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.reports_holes = true;
     }
 
+    /// Whether the decided holes are reported ([`Ctx::report_holes`]).
+    pub fn reports_holes(&self) -> bool {
+        self.reports_holes
+    }
+
     /// What each hole answered where it was made, in the order they were
     /// made, when [`Ctx::ask_holes_in_place`] was called.
     pub fn asked_in_place(&self) -> &[(Origin, Asked)] {

@@ -236,6 +236,218 @@ fn place_origins(
     Some(origins)
 }
 
+/// The entries kept under the key of a statement, each with the sum of its
+/// row, which names it among them.
+type Entries = Rc<Vec<(Kept, [u8; 16])>>;
+
+/// What a record of a module keeps of one of its statements: its key, the
+/// sum of the entry it was made from or kept as, and what each slot of
+/// that entry stood for in the run.
+#[derive(Clone, Debug)]
+struct ModuleStmt {
+    key: Hash,
+    sum: [u8; 16],
+    binding: lus_image::Words,
+    /// The bytes of the statement in its file and its tokens, which the
+    /// same prefix lays out alike: no lexing makes them again.
+    span: (u32, u32),
+    tokens: lus_image::Words,
+}
+
+lus_image::image_struct!(ModuleStmt {
+    key,
+    sum,
+    binding,
+    span,
+    tokens
+});
+
+/// The record of the module being elaborated, the place of the next of its
+/// statements, and the bytes of the entry of each, read at once.
+struct Taking {
+    record: ModuleRecord,
+    at: usize,
+    rows: Vec<Option<Vec<u8>>>,
+}
+
+/// The record of a module, under the prefix of the run up to it: each of
+/// its statements, in order. Elaborating a module reads only what the run
+/// made before it, so the same prefix makes the same things under the same
+/// ids, and each statement is made again from its entry under the binding
+/// kept, with no read checked.
+#[derive(Clone, Debug, Default)]
+struct ModuleRecord {
+    stmts: Vec<ModuleStmt>,
+}
+
+lus_image::image_struct!(ModuleRecord { stmts });
+
+/// A statement of the module being elaborated, as its record keeps it.
+#[derive(Clone, Debug)]
+enum Making {
+    /// Taken whole from an entry.
+    Taken(ModuleStmt),
+    /// Kept whole: its entry is written as the run ends, at this place
+    /// among what the run finished.
+    Kept {
+        key: Hash,
+        at: usize,
+        span: (u32, u32),
+        tokens: Vec<u32>,
+    },
+}
+
+/// The prefix of each module of the session, by its id: a hash of the
+/// sources and the states of the modules up to it, in the order a run
+/// elaborates them, under the way the run elaborates.
+fn prefixes(ctx: &Ctx<'_, '_>) -> Vec<Hash> {
+    let session = ctx.session();
+    let mut hasher = Hasher::new("luminus cache 1 run");
+    hasher
+        .u8(u8::from(ctx.compacts()))
+        .u8(u8::from(ctx.reports_holes()));
+    let mut at = hasher.finish_hash();
+    session
+        .modules()
+        .iter()
+        .map(|module| {
+            let mut hasher = Hasher::new("luminus cache 1 prefix");
+            hasher
+                .hash(&at)
+                .text(&module.name)
+                .text(&format!("{:?}", module.state))
+                .sized(session.sources.text(module.file).as_bytes());
+            at = hasher.finish_hash();
+            at
+        })
+        .collect()
+}
+
+/// Begins a run: a first attempt, with no fuels or actions given by an
+/// earlier one, takes and keeps the records of modules.
+pub(crate) fn begin_run(ctx: &mut Ctx<'_, '_>, first: bool) {
+    if ctx.cache().is_none() {
+        return;
+    }
+    let chain = first.then(|| prefixes(ctx));
+    if let Some(state) = ctx.cache_mut() {
+        state.chain = chain;
+    }
+}
+
+/// The module of the statement begun moves on: what was kept of the one
+/// before is done, and the record an earlier run kept of this one, under
+/// its prefix, is read.
+fn module_begins(ctx: &mut Ctx<'_, '_>, module: ModuleId) {
+    let Some(state) = ctx.cache_mut() else {
+        return;
+    };
+    module_done(state);
+    state.at_module = Some(module);
+    state.taking = None;
+    state.making = state.chain.as_ref().map(|_| Vec::new());
+    let prefix = state
+        .chain
+        .as_ref()
+        .and_then(|chain| chain.get(module.index() as usize))
+        .copied();
+    let Some(prefix) = prefix else {
+        return;
+    };
+    let record = rows(lus_cache::Table::Module, &prefix)
+        .iter()
+        .find_map(|row| {
+            let mut reader = Reader::new(&row.bytes);
+            (u32::get(&mut reader).ok()? == VERSION).then_some(())?;
+            let record = ModuleRecord::get(&mut reader).ok()?;
+            (reader.left() == 0).then_some(record)
+        });
+    let Some(record) = record else {
+        return;
+    };
+    // The entries of every statement of the module, asked at once.
+    let keys: Vec<Hash> = record.stmts.iter().map(|stmt| stmt.key).collect();
+    let found =
+        with_store(|store| store.rows_of(lus_cache::Table::Statement, &keys)).unwrap_or_default();
+    let rows = record
+        .stmts
+        .iter()
+        .zip(found)
+        .map(|(stmt, rows)| {
+            rows.into_iter()
+                .find(|row| row.sum == stmt.sum)
+                .map(|row| row.bytes)
+        })
+        .collect();
+    if let Some(state) = ctx.cache_mut() {
+        state.taking = Some(Taking {
+            record,
+            at: 0,
+            rows,
+        });
+    }
+}
+
+/// The key and the tokens of the statement at `span`, from the record of
+/// its module when the record's next statement stands there.
+fn recorded_key(state: &State, span: (u32, u32)) -> Option<(Hash, Tokens)> {
+    let taking = state.taking.as_ref()?;
+    let stmt = taking.record.stmts.get(taking.at)?;
+    (stmt.span == span).then_some(())?;
+    Some((stmt.key, Tokens::of_words(&stmt.tokens.0)?))
+}
+
+/// What the module ending kept of each of its statements, when it kept
+/// all of them, goes to be written as its record.
+fn module_done(state: &mut State) {
+    let (Some(module), Some(making)) = (state.at_module, state.making.take()) else {
+        return;
+    };
+    let prefix = state
+        .chain
+        .as_ref()
+        .and_then(|chain| chain.get(module.index() as usize))
+        .copied();
+    if let Some(prefix) = prefix
+        && !making.is_empty()
+    {
+        state.records.push((prefix, making));
+    }
+}
+
+/// The entry the record of the module keeps for the statement begun, and
+/// the binding it was made under, when the record holds one for it.
+#[allow(clippy::type_complexity)]
+fn recorded(
+    ctx: &mut Ctx<'_, '_>,
+) -> Option<(Entry, slots::Binding, Vec<i64>, Option<ModuleStmt>)> {
+    let state = ctx.cache_mut()?;
+    let current = state.current.as_ref()?;
+    let (key, span) = (current.hash, current.span);
+    let taking = state.taking.as_mut()?;
+    let stmt = taking.record.stmts.get(taking.at).cloned();
+    let bytes = taking.rows.get_mut(taking.at).and_then(Option::take);
+    taking.at += 1;
+    let found = stmt
+        .filter(|stmt| stmt.key == key && stmt.span == span)
+        .zip(bytes)
+        .and_then(|(stmt, bytes)| {
+            let mut reader = Reader::new(&bytes);
+            (u32::get(&mut reader).ok()? == VERSION).then_some(())?;
+            let kept = Kept::get(&mut reader).ok()?;
+            (reader.left() == 0 && kept.whole).then_some(())?;
+            let entry = kept.open()?;
+            let binding = slots::Binding::known(slots::Binding::of_words(&stmt.binding.0)?);
+            terms_bound(&entry, &binding).then_some((entry, binding, kept.fuels, Some(stmt)))
+        });
+    // A record that misses one statement holds for none after it.
+    match found {
+        Some(_) => state.by_record += 1,
+        None => state.taking = None,
+    }
+    found
+}
+
 /// Whether every slot the terms of an entry name is bound.
 fn terms_bound(entry: &Entry, binding: &slots::Binding) -> bool {
     entry.outside.iter().all(|reference| match reference {
@@ -545,7 +757,7 @@ pub(crate) struct State {
     preset: bool,
     wrong: bool,
     /// The entries of the statement being elaborated, once read.
-    entries: Option<Rc<Vec<Kept>>>,
+    entries: Option<Entries>,
     /// The reads of the passes over each global whose statement wrote an
     /// entry, when they found nothing wrong.
     passed: BTreeMap<GlobalId, Reads>,
@@ -557,6 +769,8 @@ pub(crate) struct State {
     /// Statements kept whole, and taken whole.
     kept_whole: u32,
     taken_whole: u32,
+    /// Of those, the statements taken by the record of their module.
+    by_record: u32,
     /// The decisions of holes made in this run, to write with the entries.
     decisions: Vec<(Hash, Vec<u8>)>,
     /// Whether the store held entries when the run began: a run that checks
@@ -574,6 +788,20 @@ pub(crate) struct State {
     /// What the tables held as each module went to the kernel, in order.
     sent: Vec<values::Sent>,
     refused: BTreeMap<&'static str, u32>,
+    /// The prefix of each module, when the run keeps records of modules.
+    chain: Option<Vec<Hash>>,
+    /// The module the statement begun last is of.
+    at_module: Option<ModuleId>,
+    /// The record of that module an earlier run kept, and the place of the
+    /// next statement in it.
+    taking: Option<Taking>,
+    /// What that module's record keeps so far; `None` once a statement left
+    /// nothing a record keeps.
+    making: Option<Vec<Making>>,
+    /// The records of the modules this run kept whole, by their prefixes.
+    records: Vec<(Hash, Vec<Making>)>,
+    /// What the statement begun was taken whole from.
+    taken_now: Option<ModuleStmt>,
 }
 
 impl State {
@@ -770,22 +998,30 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
     if ctx.cache().is_none() {
         return;
     }
+    if ctx
+        .cache()
+        .is_some_and(|state| state.at_module != Some(item.module))
+    {
+        module_begins(ctx, item.module);
+    }
     let (name, part, own) = statement_name(ctx, item, stmt);
-    let (text, file, span) = ctx
+    let (file, span) = ctx
         .session()
         .module(item.module)
         .zip(ctx.ast())
         .map(|(module, ast)| {
             let span = ast.stmt_span(stmt);
-            let source = ctx.session().sources.text(module.file);
-            let text = source
-                .get(span.start as usize..span.end as usize)
-                .unwrap_or("")
-                .to_string();
-            (text, module.file, (span.start, span.end))
+            (module.file, (span.start, span.end))
         })
-        .unwrap_or_else(|| (String::new(), lus_diag::span::FileId::new(0), (0, 0)));
-    let (hash, tokens) = key::statement_key(&text, &own, part);
+        .unwrap_or_else(|| (lus_diag::span::FileId::new(0), (0, 0)));
+    // The record of the module gives the key of the statement it takes; any
+    // other is lexed.
+    let found = ctx.cache().and_then(|state| recorded_key(state, span));
+    let (hash, tokens) = found.unwrap_or_else(|| {
+        let text = ctx.session().sources.text(file);
+        let text = text.get(span.0 as usize..span.1 as usize).unwrap_or("");
+        key::statement_key(text, &own, part)
+    });
     let machine = crate::machine::of_statement(ctx, stmt);
     let starts = counts(ctx);
     let builtins = *ctx.cx().signature().builtins();
@@ -829,6 +1065,7 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
         state.preset = false;
         state.wrong = false;
         state.entries = None;
+        state.taken_now = None;
         state.clock = Some((std::time::Instant::now(), false));
     }
 }
@@ -908,6 +1145,23 @@ pub(crate) fn end_statement(
     {
         state.found.borrow_mut().forget(global);
     }
+    // What the module's record keeps of the statement: the entry it was
+    // taken whole from, or the one it is kept whole as; a statement with
+    // neither leaves the module with no record.
+    let making = match (state.taken_now.take(), &held, &relative) {
+        (Some(taken), _, _) => Some(Making::Taken(taken)),
+        (None, Some(_), Some(_)) => Some(Making::Kept {
+            key: current.hash,
+            at: state.finished.len(),
+            span: current.span,
+            tokens: current.tokens.words(),
+        }),
+        _ => None,
+    };
+    match (making, state.making.as_mut()) {
+        (Some(making), Some(kept)) => kept.push(making),
+        _ => state.making = None,
+    }
     match (held, relative.clone()) {
         (Some(mut whole), Some(fuels)) => {
             whole.fuels = fuels;
@@ -960,15 +1214,42 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
         return false;
     }
     let clock = std::time::Instant::now();
-    let Some(entries) = entries_of(ctx) else {
-        return false;
+    // A module whose sources and those of every module before it are as
+    // an earlier run had them is made again as that run made it: each of
+    // its statements from the entry it was, under the things its slots
+    // stood for, with no read checked.
+    let mut chosen = recorded(ctx);
+    let entries = match chosen {
+        Some(_) => Rc::new(Vec::new()),
+        None => match entries_of(ctx) {
+            Some(entries) => entries,
+            None => return false,
+        },
     };
-    let mut chosen = None;
-    for kept in entries.iter().filter(|kept| kept.whole) {
+    let (key, span) = match ctx.cache().and_then(|state| state.current.as_ref()) {
+        Some(current) => (current.hash, current.span),
+        None => return false,
+    };
+    for (kept, sum) in entries
+        .iter()
+        .filter(|(kept, _)| kept.whole && chosen.is_none())
+    {
         match holds(ctx, closed, kept, None) {
             Ok(binding) => match kept.open() {
                 Some(entry) if terms_bound(&entry, &binding) => {
-                    chosen = Some((entry, binding, kept.fuels.clone()));
+                    let tokens = ctx
+                        .cache()
+                        .and_then(|state| state.current.as_ref())
+                        .map(|current| current.tokens.words())
+                        .unwrap_or_default();
+                    let taken = Some(ModuleStmt {
+                        key,
+                        sum: *sum,
+                        binding: lus_image::Words(slots::Binding::words(binding.bound())),
+                        span,
+                        tokens: lus_image::Words(tokens),
+                    });
+                    chosen = Some((entry, binding, kept.fuels.clone(), taken));
                     break;
                 }
                 _ if debug() => {
@@ -986,13 +1267,14 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
     if let Some(state) = ctx.cache_mut() {
         state.timing[1] += clock.elapsed();
     }
-    if let Some((entry, binding, fuels)) = chosen {
+    if let Some((entry, binding, fuels, taken)) = chosen {
         let clock = std::time::Instant::now();
         let mark = run.ctx().cx().signature().global_count();
         let start = run.ctx_mut().checkpoint();
         let definitions = run.definitions.len();
         if apply_whole(run, entry, &binding, &fuels).is_some() {
             if let Some(state) = run.ctx_mut().cache_mut() {
+                state.taken_now = taken;
                 state.taken += 1;
                 state.taken_whole += 1;
                 state.timing[2] += clock.elapsed();
@@ -1468,13 +1750,13 @@ fn record_whole(
 
 /// The entries kept under the key of the statement being elaborated, read
 /// once.
-fn entries_of(ctx: &mut Ctx<'_, '_>) -> Option<Rc<Vec<Kept>>> {
+fn entries_of(ctx: &mut Ctx<'_, '_>) -> Option<Entries> {
     let state = ctx.cache_mut()?;
     if let Some(found) = &state.entries {
         return Some(found.clone());
     }
     let hash = state.current.as_ref()?.hash;
-    let found: Vec<Kept> = rows(lus_cache::Table::Statement, &hash)
+    let found: Vec<(Kept, [u8; 16])> = rows(lus_cache::Table::Statement, &hash)
         .iter()
         .filter_map(|row| {
             let mut reader = Reader::new(&row.bytes);
@@ -1483,7 +1765,7 @@ fn entries_of(ctx: &mut Ctx<'_, '_>) -> Option<Rc<Vec<Kept>>> {
                 return None;
             }
             let kept = Kept::get(&mut reader).ok()?;
-            (reader.left() == 0).then_some(kept)
+            (reader.left() == 0).then_some((kept, row.sum))
         })
         .collect();
     let found = Rc::new(found);
@@ -1564,7 +1846,7 @@ pub(crate) fn fuels_to_try(ctx: &mut Ctx<'_, '_>, closed: &mut Table) -> Option<
         sent: None,
         asking: None,
     };
-    let found = entries.iter().find(|entry| {
+    let (found, _) = entries.iter().find(|(entry, _)| {
         !entry.fuels.is_empty() && slots::check(&entry.reads, &[here], &mut run).is_some()
     })?;
     let mut fuels = Vec::with_capacity(found.fuels.len());
@@ -1629,7 +1911,7 @@ pub(crate) fn before_body(
     }
     let mut chosen = None;
     let fuels_now = relative_fuels(ctx.cache()?, &ctx.fuelled_sites());
-    for kept in entries.iter() {
+    for (kept, _) in entries.iter() {
         if kept.whole || Some(&kept.fuels) != fuels_now.as_ref() {
             continue;
         }
@@ -2165,29 +2447,83 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
     let Some(state) = ctx.cache_mut() else {
         return;
     };
+    module_done(state);
     let finished = std::mem::take(&mut state.finished);
     let decisions = std::mem::take(&mut state.decisions);
+    let records = std::mem::take(&mut state.records);
     let mut rows = Vec::new();
+    // What each entry finished is kept as, for the records of modules.
+    let mut made: Vec<Option<ModuleStmt>> = Vec::with_capacity(finished.len());
     for (hash, pending) in finished {
-        let Some(kept) = entry_of(ctx, info, pending) else {
+        let Some((kept, bound)) = entry_of(ctx, info, pending) else {
+            made.push(None);
             continue;
         };
         let mut writer = Writer::new();
         VERSION.put(&mut writer);
         kept.put(&mut writer);
         match writer.finish() {
-            Ok(bytes) => rows.push((hash, bytes)),
+            Ok(bytes) => {
+                let bound: Vec<Option<Entity>> = bound.into_iter().map(Some).collect();
+                made.push(Some(ModuleStmt {
+                    key: hash,
+                    sum: lus_cache::row_sum(&bytes),
+                    binding: lus_image::Words(slots::Binding::words(&bound)),
+                    span: (0, 0),
+                    tokens: lus_image::Words(Vec::new()),
+                }));
+                rows.push((hash, bytes));
+            }
             Err(_) => {
+                made.push(None);
                 if let Some(state) = ctx.cache_mut() {
                     state.refuse("unwritable");
                 }
             }
         }
     }
+    // A module every statement of which is taken or kept whole keeps its
+    // record.
+    let mut modules = Vec::new();
+    for (prefix, making) in records {
+        let stmts: Option<Vec<ModuleStmt>> = making
+            .into_iter()
+            .map(|making| match making {
+                Making::Taken(stmt) => Some(stmt),
+                Making::Kept {
+                    key,
+                    at,
+                    span,
+                    tokens,
+                } => made
+                    .get(at)
+                    .cloned()
+                    .flatten()
+                    .filter(|stmt| stmt.key == key)
+                    .map(|stmt| ModuleStmt {
+                        span,
+                        tokens: lus_image::Words(tokens),
+                        ..stmt
+                    }),
+            })
+            .collect();
+        let Some(stmts) = stmts else {
+            continue;
+        };
+        let mut writer = Writer::new();
+        VERSION.put(&mut writer);
+        ModuleRecord { stmts }.put(&mut writer);
+        if let Ok(bytes) = writer.finish() {
+            modules.push((prefix, bytes));
+        }
+    }
     let written = with_store(|store| {
         let mut write = store.write();
         for (hash, bytes) in &rows {
             write.row(lus_cache::Table::Statement, hash, bytes, &[]);
+        }
+        for (prefix, bytes) in &modules {
+            write.row(lus_cache::Table::Module, prefix, bytes, &[]);
         }
         for (hash, bytes) in &decisions {
             write.row(lus_cache::Table::Hole, hash, bytes, &[]);
@@ -2231,7 +2567,7 @@ fn entry_of(
     ctx: &mut Ctx<'_, '_>,
     info: &lus_core::check::CheckInfo,
     pending: Pending,
-) -> Option<Kept> {
+) -> Option<(Kept, Vec<Entity>)> {
     let state = ctx.cache()?;
     let ends = pending.ends?;
     let text = |name| values::name_text(ctx, name);
@@ -2544,8 +2880,7 @@ fn entry_of(
             defined: whole.defined,
         });
     }
-    let reads = recorder.finish();
-    let Some(reads) = reads else {
+    let Some((reads, bound)) = recorder.finish_bound() else {
         if let Some(state) = ctx.cache_mut() {
             state.refuse("a thing it read cannot be found again");
         }
@@ -2565,13 +2900,14 @@ fn entry_of(
     };
     let mut writer = Writer::new();
     entry.put(&mut writer);
-    Some(Kept {
+    let kept = Kept {
         reads,
         expected: pending.expected,
         fuels: pending.fuels,
         whole: entry.whole.is_some(),
         held: lus_image::Bytes(writer.finish().ok()?),
-    })
+    };
+    Some((kept, bound))
 }
 
 // ---- the passes ------------------------------------------------------------------
@@ -2743,9 +3079,10 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
         return;
     }
     eprintln!(
-        "lus: cache: {} bodies taken ({} statements whole, {} kept whole) ({} with their passes), {} elaborated, {} written, refused {:?}; read {:?}, checked {:?}, taken in {:?}, written in {:?}; statements taken {:?}, others {:?}",
+        "lus: cache: {} bodies taken ({} statements whole, {} by the records of modules, {} kept whole) ({} with their passes), {} elaborated, {} written, refused {:?}; read {:?}, checked {:?}, taken in {:?}, written in {:?}; statements taken {:?}, others {:?}",
         state.taken,
         state.taken_whole,
+        state.by_record,
         state.kept_whole,
         state.passes_skipped,
         state.elaborated,
