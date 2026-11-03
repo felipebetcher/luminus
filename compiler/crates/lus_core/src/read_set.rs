@@ -6,6 +6,11 @@
 //! flag at each place a read is noted. A read is noted once however often
 //! it is made: the reads of the declarations, bodies, type formers and
 //! constructors are bits by id.
+//!
+//! Runs nest: a [`start`] inside a run begins one that notes the reads of a
+//! part, such as one decided hole, and its [`finish`] gives them and notes
+//! them in the run around it too, since the whole read what its part read.
+//! Each thread notes its own reads.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -95,22 +100,55 @@ struct Noted {
 }
 
 thread_local! {
-    static NOTED: RefCell<Option<Noted>> = const { RefCell::new(None) };
+    static NOTED: RefCell<Vec<Noted>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Starts noting reads, with none noted yet.
+/// Starts noting reads, with none noted yet, inside the run open now if
+/// there is one.
 pub fn start() {
-    NOTED.with(|noted| *noted.borrow_mut() = Some(Noted::default()));
+    NOTED.with(|noted| noted.borrow_mut().push(Noted::default()));
 }
 
-/// Stops noting reads and gives those noted since [`start`], each once, in
-/// order.
+/// Stops every run of this thread, and forgets what they noted.
+pub fn clear() {
+    NOTED.with(|noted| noted.borrow_mut().clear());
+}
+
+/// How many runs are open on this thread.
+pub fn depth() -> usize {
+    NOTED.with(|noted| noted.borrow().len())
+}
+
+/// Stops the innermost run and gives the reads it noted, each once, in
+/// order. The run around it, if any, notes them too.
 ///
 /// # Cost
 ///
-/// Linear in the ids read and in the words of their sets.
+/// Linear in the ids read and in the words of their sets, twice when a run
+/// is around it.
 pub fn finish() -> Vec<Read> {
-    let Some(mut noted) = NOTED.with(|noted| noted.borrow_mut().take()) else {
+    let reads = finish_alone();
+    let around = NOTED.with(|noted| !noted.borrow().is_empty());
+    if around {
+        for read in &reads {
+            note(|| read.clone());
+        }
+    }
+    reads
+}
+
+/// Notes in the innermost run reads noted elsewhere, such as those an
+/// entry recorded for a part this run takes in place of doing it.
+pub fn note_all(reads: &[Read]) {
+    for read in reads {
+        note(|| read.clone());
+    }
+}
+
+/// Stops the innermost run and gives its reads, without noting them in the
+/// run around it.
+fn finish_alone() -> Vec<Read> {
+    let Some(mut noted) = NOTED.with(|noted| noted.borrow_mut().pop()) else {
         return Vec::new();
     };
     let mut reads: Vec<Read> = Vec::new();
@@ -165,7 +203,7 @@ pub fn finish() -> Vec<Read> {
 /// Whether reads are being noted.
 #[inline]
 pub fn on() -> bool {
-    NOTED.with(|noted| noted.borrow().as_ref().is_some_and(|noted| !noted.paused))
+    NOTED.with(|noted| noted.borrow().last().is_some_and(|noted| !noted.paused))
 }
 
 /// Notes one read, when reads are being noted.
@@ -177,7 +215,7 @@ pub fn on() -> bool {
 #[inline]
 pub fn note(read: impl FnOnce() -> Read) {
     NOTED.with(|noted| {
-        if let Some(noted) = noted.borrow_mut().as_mut()
+        if let Some(noted) = noted.borrow_mut().last_mut()
             && !noted.paused
         {
             {
@@ -217,7 +255,7 @@ pub fn has_body<T: Copy>(id: GlobalId, body: Option<T>) -> Option<T> {
 ///
 /// Constant: one look at the thread's notes.
 pub fn pause() -> bool {
-    NOTED.with(|noted| match noted.borrow_mut().as_mut() {
+    NOTED.with(|noted| match noted.borrow_mut().last_mut() {
         Some(noted) => !std::mem::replace(&mut noted.paused, true),
         None => false,
     })
@@ -231,7 +269,7 @@ pub fn pause() -> bool {
 pub fn resume(was: bool) {
     if was {
         NOTED.with(|noted| {
-            if let Some(noted) = noted.borrow_mut().as_mut() {
+            if let Some(noted) = noted.borrow_mut().last_mut() {
                 noted.paused = false;
             }
         });

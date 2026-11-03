@@ -236,7 +236,7 @@ fn type_named<'r>(ctx: &mut Ctx<'_, 'r>, session: &Session, name: &str) -> Value
         .cx()
         .signature()
         .global(global)
-        .and_then(|decl| decl.body)
+        .and_then(|decl| decl.body())
         .expect("its body");
     done(ctx.eval(body), "its value")
 }

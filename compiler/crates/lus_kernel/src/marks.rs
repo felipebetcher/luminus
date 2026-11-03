@@ -951,7 +951,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         let Some(decl) = signature.global(id).copied() else {
             return Err(self.refuse(Origin::CHECKER, Why::Malformed));
         };
-        let Some(body) = decl.body else {
+        let Some(body) = decl.body() else {
             return Ok(());
         };
         let place = self.origin(body);
@@ -1049,7 +1049,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             return Err(self.refuse(at, Why::Malformed));
         };
         let ty = eval(self.kernel, &Env::new(), decl.ty)?;
-        if decl.body.is_some() {
+        if decl.has_body() {
             let written_zero = matches!(
                 whnf(self.kernel, &ty)?.kind(),
                 ValueKind::Pi(_, _, PiClass::Zero)

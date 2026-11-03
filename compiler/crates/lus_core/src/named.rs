@@ -42,7 +42,7 @@ pub(crate) fn named_constant<'r>(
     };
     crate::read_set::body(id);
     let (Some(body), Some(_)) = (
-        decl.body,
+        decl.body(),
         cx.signature().builtins().global(Known::PreludeContents),
     ) else {
         return Ok(value);

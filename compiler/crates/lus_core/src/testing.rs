@@ -706,13 +706,8 @@ impl Builder {
         kind: GlobalKind,
     ) -> GlobalId {
         let name = self.name(name);
-        self.signature.add_global(GlobalDecl {
-            name,
-            ty,
-            body,
-            unfold,
-            kind,
-        })
+        self.signature
+            .add_global(GlobalDecl::new(name, ty, body, unfold, kind))
     }
 
     /// The `Host` of `lang.md` 4.2 and the trace it is indexed by: `List`,

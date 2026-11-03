@@ -1214,7 +1214,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         let reduces = decl.kind == GlobalKind::Def
             && decl.unfold == Unfold::Transparent
             && !self.may_not_end(id);
-        if reduces { decl.body } else { None }
+        if reduces { decl.body() } else { None }
     }
 
     /// True when the global is a definition that may not end: the table says
@@ -2027,7 +2027,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                             .iter()
                             .find(|arg| stuck_value(arg) && symbol(arg).is_none())
                             .cloned(),
-                        Some(Elim::App(args)) if decl.body.is_none() => args
+                        Some(Elim::App(args)) if decl.lacks_body() => args
                             .iter()
                             .find(|arg| {
                                 matches!(arg.kind(), ValueKind::Var(..)) && symbol(arg).is_none()
@@ -2037,7 +2037,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                     };
                     match waiting {
                         Some(arg) => arg,
-                        None if decl.kind == GlobalKind::Extern || decl.body.is_none() => {
+                        None if decl.kind == GlobalKind::Extern || decl.lacks_body() => {
                             return Stuck::Extern(*id);
                         }
                         None => return Stuck::Other,
@@ -2093,7 +2093,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                         .kernel
                         .signature
                         .global(*id)
-                        .is_some_and(|decl| decl.body.is_none());
+                        .is_some_and(|decl| decl.lacks_body());
                     if self.may_not_end(*id) && !self.is_function(*id)? {
                         return Ok(Some(Stuck::MayNotEnd(*id)));
                     }

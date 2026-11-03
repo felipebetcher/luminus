@@ -194,7 +194,7 @@ fn cell_of(signature: &Signature, counter: GlobalId) -> StaticCell {
 fn rewrite(store: &mut TermStore, signature: &Signature, name: GlobalId, body: TermId) {
     let whole = signature
         .global(name)
-        .and_then(|decl| decl.body)
+        .and_then(|decl| decl.body())
         .expect("the function has a body");
     let Some(Term::Lam(telescope, _)) = store.term(whole) else {
         panic!("the function is no lambda");
@@ -215,7 +215,7 @@ fn mention_in_former(
 ) {
     let body = signature
         .global(name)
-        .and_then(|decl| decl.body)
+        .and_then(|decl| decl.body())
         .expect("the former has a body");
     let Some(Term::TypeCon(former)) = store.term(body) else {
         panic!("the global is no former");
@@ -317,7 +317,7 @@ fn the_access_bound_by_a_second_function_of_the_type_of_main_is_refused() {
     let refused = kernel_says(&|store, signature, find| {
         let whole = signature
             .global(find("main"))
-            .and_then(|decl| decl.body)
+            .and_then(|decl| decl.body())
             .expect("`main` has a body");
         let Some(Term::Lam(_, body)) = store.term(whole) else {
             panic!("`main` is no lambda");
@@ -408,7 +408,7 @@ fn element_address(store: &TermStore, signature: &Signature, term: TermId) -> Op
 fn set_index(store: &mut TermStore, signature: &Signature, element: GlobalId, index: u32) {
     let whole = signature
         .global(element)
-        .and_then(|decl| decl.body)
+        .and_then(|decl| decl.body())
         .expect("the function has a body");
     let at = element_address(store, signature, whole).expect("the body has an element address");
     let Some(Term::App(head, args)) = store.term(at) else {

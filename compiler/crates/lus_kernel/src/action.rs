@@ -69,7 +69,7 @@ pub fn check_action<S: Terms>(
     let Some(decl) = kernel.signature.global(id).copied() else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    let place = decl.body.unwrap_or(decl.ty);
+    let place = decl.body().unwrap_or(decl.ty);
     let given = kernel.signature.is_action(id);
     let expected = is_action(kernel, cycles, id)?;
     if given == expected {
@@ -197,7 +197,7 @@ pub(crate) fn kind_of<S: Terms>(
 /// True when the body of the global `id` binds a local with an address: the
 /// cell of a local stands in it (`lang.md` 2.10).
 fn binds_cell<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<bool, Refusal> {
-    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
+    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body()) else {
         return Ok(false);
     };
     binds_cell_in(kernel, body)
@@ -212,7 +212,7 @@ fn runs_loop_that_acts<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
 ) -> Result<bool, Refusal> {
-    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
+    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body()) else {
         return Ok(false);
     };
     if kernel.info.erased.get(id.index() as usize) == Some(&Kind::Erased) {
@@ -265,7 +265,7 @@ fn called_by<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
 ) -> Result<BTreeSet<GlobalId>, Refusal> {
-    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
+    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body()) else {
         return Ok(BTreeSet::new());
     };
     if kernel.info.erased.get(id.index() as usize) == Some(&Kind::Erased) {
@@ -307,7 +307,7 @@ fn holds_action<S: Terms>(
                 }
                 // A function that is no action holds none: what it calls
                 // would make it one. Any other global is read through.
-                if let Some(body) = signature.global(id).and_then(|decl| decl.body)
+                if let Some(body) = signature.global(id).and_then(|decl| decl.body())
                     && !matches!(store.term(body), Some(Term::Lam(..) | Term::Fix(_)))
                 {
                     todo.push((body, Lvl(0), 0));
@@ -412,7 +412,7 @@ fn field_of_constructor<S: Terms>(
     for _ in 0..64 {
         match store.term(at)? {
             Term::Global(id) => {
-                at = kernel.signature.global(id)?.body?;
+                at = kernel.signature.global(id)?.body()?;
                 in_global = true;
             }
             Term::App(head, args) => {

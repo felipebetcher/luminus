@@ -3172,9 +3172,7 @@ fn build_parts<'s, 'r>(
     let plain = plain_item(ctx, function);
     let checked = plain
         .and_then(|item| ctx.global_of_item(item))
-        .and_then(|global| {
-            lus_core::read_set::has_body(global, ctx.cx().signature().global(global)?.body)
-        })
+        .and_then(|global| ctx.cx().signature().global(global)?.presence())
         .is_some();
     if seen.len() < awaits.len() || entries.len() < loops.len() || !checked {
         return Err(match plain {
@@ -3384,7 +3382,7 @@ fn performed<'r>(
         .and_then(|item| ctx.global_of_item(item))
         .and_then(|global| {
             lus_core::read_set::body(global);
-            ctx.cx().signature().global(global)?.body
+            ctx.cx().signature().global(global)?.body()
         });
     let Some(body) = body else {
         return Ok(Vec::new());
@@ -3550,7 +3548,7 @@ fn failed_before<'r>(
             .global_of_item(item)
             .and_then(|global| {
                 let decl = ctx.cx().signature().global(global)?;
-                Some(lus_core::read_set::has_body(global, decl.body))
+                Some(decl.presence())
             })
             .is_some_and(|body| body.is_none());
         (ctx.is_absent(item) || no_body).then_some(item)
@@ -8078,7 +8076,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 .global(id)
                 .and_then(|decl| {
                     lus_core::read_set::body(id);
-                    decl.body
+                    decl.body()
                 })
                 .and_then(|body| match store.term(body) {
                     Some(Term::Lam(_, inner)) => store.term(inner),

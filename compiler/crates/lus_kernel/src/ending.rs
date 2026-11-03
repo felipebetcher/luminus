@@ -672,7 +672,7 @@ pub(crate) fn held_field<S: Terms>(
     let mut at = base;
     for _ in 0..MAX_HELD {
         match store.term(at)? {
-            Term::Global(id) => at = signature.global(id)?.body?,
+            Term::Global(id) => at = signature.global(id)?.body()?,
             Term::App(head, args) => {
                 let Some(Term::Ctor(ctor)) = store.term(head) else {
                     return None;
@@ -803,10 +803,10 @@ fn record_endless<S: Terms>(
 /// The record a global is, through the bodies of the globals it is an alias
 /// of: a constructor applied or a tuple.
 fn record_of<S: Terms>(store: &S, signature: &Signature, id: GlobalId) -> Option<TermId> {
-    let mut at = signature.global(id)?.body?;
+    let mut at = signature.global(id)?.body()?;
     for _ in 0..MAX_HELD {
         match store.term(at)? {
-            Term::Global(other) => at = signature.global(other)?.body?,
+            Term::Global(other) => at = signature.global(other)?.body()?,
             _ if is_record(store, at) => return Some(at),
             _ => return None,
         }
@@ -957,7 +957,7 @@ impl Cycles {
                 why: Why::Malformed,
             };
             let decl = signature.global(*id).ok_or(malformed)?;
-            let facts = match decl.body {
+            let facts = match decl.body() {
                 Some(body) => facts_of(store, signature, body).ok_or(malformed)?,
                 None => Facts::default(),
             };
@@ -1622,7 +1622,7 @@ fn check_recursion<S: Terms>(
             .cycle(id)
             .iter()
             .map(|member| {
-                let body = signature.global(*member).and_then(|decl| decl.body);
+                let body = signature.global(*member).and_then(|decl| decl.body());
                 (*member, params_of(store, body))
             })
             .collect()
@@ -2433,7 +2433,7 @@ fn structural_cycle<S: Terms>(
     // The calls of each global for each choice of its parameter.
     let mut sites: Vec<Vec<Vec<Site>>> = Vec::new();
     for (member, params) in cycle {
-        let body = signature.global(*member).and_then(|decl| decl.body);
+        let body = signature.global(*member).and_then(|decl| decl.body());
         let mut mine = Vec::new();
         if let Some(body) = body {
             for param in 0..*params {

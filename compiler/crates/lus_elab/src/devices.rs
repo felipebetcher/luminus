@@ -37,7 +37,7 @@ pub fn declare<'r>(ctx: &mut Ctx<'_, 'r>, value: GlobalId) -> Elab<'r, ()> {
         return Err(ElabError::Core(CoreError::BadId));
     };
     if decl.kind != GlobalKind::Extern
-        || lus_core::read_set::has_body(value, decl.body).is_some()
+        || decl.has_body()
         || signature.static_cell(value).is_some()
         || signature.device_of(value).is_some()
     {
@@ -77,13 +77,13 @@ pub fn declare<'r>(ctx: &mut Ctx<'_, 'r>, value: GlobalId) -> Elab<'r, ()> {
     let name = ctx.made_name(&text);
     let made = ctx.declare_global(
         None,
-        GlobalDecl {
+        GlobalDecl::new(
             name,
-            ty: token,
-            body: Some(made),
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        },
+            token,
+            Some(made),
+            Unfold::Transparent,
+            GlobalKind::Def,
+        ),
     );
     ctx.cx_mut().signature_mut().set_device(value, made)?;
     Ok(())

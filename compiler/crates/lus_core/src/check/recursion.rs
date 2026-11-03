@@ -276,7 +276,7 @@ fn globals_group<'r>(cx: &Cx<'r>, cycle: &[GlobalId]) -> Result<Group<'r>, CoreE
     for &id in cycle {
         let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
         let (name, ty) = (decl.name, decl.ty);
-        let Some(body) = decl.body else {
+        let Some(body) = decl.body() else {
             continue;
         };
         let arity = arity_of(cx, ty);

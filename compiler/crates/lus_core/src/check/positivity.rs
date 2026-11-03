@@ -751,7 +751,7 @@ impl<'r> Run<'_, 'r> {
     ) -> Result<Option<Reason>, CoreError> {
         let refused = Ok(Some(Reason::new(hit, STUCK)));
         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
-        let (ty, has_body) = (decl.ty, decl.body.is_some());
+        let (ty, has_body) = (decl.ty, decl.has_body());
         let [Elim::App(args)] = spine.as_slice() else {
             return refused;
         };
@@ -1115,7 +1115,7 @@ impl<'r> Run<'_, 'r> {
         let mut names_one = false;
         let mut named = Vec::new();
         let mut seen: IdSet<TermId> = IdSet::default();
-        let mut todo: Vec<TermId> = decl.body.into_iter().collect();
+        let mut todo: Vec<TermId> = decl.body().into_iter().collect();
         if self.strict.is_some() {
             todo.push(decl.ty);
         }

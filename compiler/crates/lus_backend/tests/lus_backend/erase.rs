@@ -218,7 +218,12 @@ fn open_body(lib: &mut Lib, global: GlobalId) -> (Scope<'static>, TermId) {
         Ok(opened) => opened,
         Err(error) => panic!("the scope of a body: {error:?}"),
     };
-    let Some(body) = lib.cx.signature().global(global).and_then(|decl| decl.body) else {
+    let Some(body) = lib
+        .cx
+        .signature()
+        .global(global)
+        .and_then(|decl| decl.body())
+    else {
         panic!("a global with no body");
     };
     let inner = match lib.cx.store().term(body) {

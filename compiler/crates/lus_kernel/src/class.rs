@@ -1434,7 +1434,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         // A declared type written as function types that end in a sort ends
         // in that sort at any arguments, so it is read off the terms.
         if let Some(sort) = written_sort(self.kernel, decl.ty, spine) {
-            return Ok(match decl.body {
+            return Ok(match decl.body() {
                 None => of_declared_sort(sort),
                 Some(_) => of_sort(sort),
             });
@@ -1443,7 +1443,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         let head = Value::new(ValueKind::Global(id, Few::new()));
         // A projection of a declared value is read as a variable is: only
         // the declared type or former itself states its class.
-        let states = decl.body.is_none() && spine.iter().all(|elim| matches!(elim, Elim::App(_)));
+        let states = decl.lacks_body() && spine.iter().all(|elim| matches!(elim, Elim::App(_)));
         self.ending_sort(cx, &head, &ty, spine, states)
     }
 
@@ -1500,7 +1500,7 @@ impl<S: Terms> Walk<'_, '_, S> {
                         .kernel
                         .signature
                         .global(*head)
-                        .is_some_and(|decl| decl.body.is_some())
+                        .is_some_and(|decl| decl.has_body())
             }
             ValueKind::Fix(..) => true,
             _ => false,

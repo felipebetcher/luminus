@@ -34,7 +34,7 @@ pub fn check_group<'r>(
     group: &[GlobalId],
 ) -> Result<(), CoreError> {
     for &id in group {
-        let Some(body) = cx.signature().global(id).and_then(|decl| decl.body) else {
+        let Some(body) = cx.signature().global(id).and_then(|decl| decl.body()) else {
             continue;
         };
         let mut walk = Walk {

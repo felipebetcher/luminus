@@ -104,6 +104,7 @@ pub mod trace;
 pub mod tuple;
 pub mod unify;
 mod vector;
+pub mod verdicts;
 
 pub use ctx::{Ctx, ErasedAs, Local, LocalKind, Opened, OpenedField, Position, SelfFunction};
 pub use error::{Elab, ElabError, NotCheckedBecause};

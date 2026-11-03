@@ -706,14 +706,14 @@ fn computed_value_of(
         Target::BodyOf(key) => {
             let id = global_of(state, key, globals)?;
             let decl = *signature.global(id)?;
-            match decl.body {
+            match decl.body() {
                 Some(body) => term_hash(ctx, state, body),
                 None => Some(0),
             }
         }
         Target::Has(key) => {
             let id = global_of(state, key, globals)?;
-            Some(u64::from(signature.global(id)?.body.is_some()))
+            Some(u64::from(signature.global(id)?.has_body()))
         }
         Target::TypeCon(Key::TypeCon(stmt, local)) => {
             let id = TypeConId::new(state.resolve(
@@ -1610,7 +1610,7 @@ fn entry_of(
     pending: Pending,
 ) -> Option<Entry> {
     let decl = *ctx.cx().signature().global(pending.global)?;
-    let body = decl.body?;
+    let body = decl.body()?;
     let state = ctx.cache()?;
     let hash = |outside: Outside| outside_hash(ctx, state, outside);
     let known = |id| identified(ctx, id);
@@ -1957,7 +1957,7 @@ pub(crate) fn self_test(run: &mut Elaboration<'_, '_>, first: u32, own: Option<G
         let Some(decl) = run.ctx().cx().signature().global(global).copied() else {
             continue;
         };
-        let roots: Vec<_> = std::iter::once(decl.ty).chain(decl.body).collect();
+        let roots: Vec<_> = std::iter::once(decl.ty).chain(decl.body()).collect();
         let (piece, places, hashes) = {
             let store = run.ctx().cx().store();
             let mut export = Export::new(store, &same_run_hash, &|_| false);
@@ -2015,4 +2015,55 @@ pub(crate) fn self_test(run: &mut Elaboration<'_, '_>, first: u32, own: Option<G
             }
         }
     }
+}
+
+/// The verdicts kept for globals of this run whose reads hold. None yet:
+/// the store of verdicts comes with the store of entries.
+pub(crate) fn verdict_offers(
+    _run: &mut Elaboration<'_, '_>,
+    _globals: &[GlobalId],
+) -> Vec<crate::verdicts::Offer> {
+    Vec::new()
+}
+
+/// Keeps what the kernel found. Nothing yet: see [`verdict_offers`].
+pub(crate) fn keep_verdicts(_run: &mut Elaboration<'_, '_>, _found: Vec<crate::verdicts::Found>) {}
+
+/// A decision of a hole an earlier run kept for a problem of the same
+/// shape, whose reads hold now, moved into this run.
+#[allow(dead_code)]
+pub(crate) struct TakenDecision {
+    /// What the decision made: the piece the decider gave to keep.
+    pub(crate) piece: Piece,
+    /// The id in this run of each thing `piece` names outside, in the order
+    /// of `piece.outside`, as `TermStore::import` takes them.
+    pub(crate) outside: Vec<u32>,
+    /// What the decision read, in the ids of this run, for the statement
+    /// to note as its own reads.
+    pub(crate) reads: Vec<Read>,
+}
+
+/// The decisions kept for a problem whose shape hashes to `key`, which
+/// names `outside` outside itself in this run, whose reads hold. None yet:
+/// the store of decisions comes with the store of entries.
+#[allow(dead_code)]
+pub(crate) fn decision_candidates(
+    _ctx: &Ctx<'_, '_>,
+    _key: &lus_image::hash::Hash,
+    _outside: &[Outside],
+) -> Vec<TakenDecision> {
+    Vec::new()
+}
+
+/// Keeps a decision: the problem's key and what it names outside in this
+/// run, what the decision made, and what it read. Nothing yet: see
+/// [`decision_candidates`].
+#[allow(dead_code)]
+pub(crate) fn keep_decision(
+    _ctx: &mut Ctx<'_, '_>,
+    _key: lus_image::hash::Hash,
+    _outside: Vec<Outside>,
+    _piece: Piece,
+    _reads: Vec<Read>,
+) {
 }

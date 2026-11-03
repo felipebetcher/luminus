@@ -1807,7 +1807,7 @@ fn no_values<'r>() -> Args<'r> {
 /// [`eval_at`], [`builtin_call`].
 pub(crate) fn global_value<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Value<'r>, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
-    match (crate::read_set::has_body(id, decl.body), decl.unfold) {
+    match (decl.presence(), decl.unfold) {
         (Some(body), Unfold::Transparent) if !cx.signature.is_action(id) => Ok(Value::Unfold(
             UnfoldHead::Global(id),
             Spine::new(),
@@ -5318,13 +5318,13 @@ mod tests {
             crate::ids::Origin::CHECKER,
         );
         let mut signature = Signature::new();
-        let id = signature.add_global(GlobalDecl {
-            name: Name(0),
-            ty: body,
-            body: Some(body),
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        });
+        let id = signature.add_global(GlobalDecl::new(
+            Name(0),
+            body,
+            Some(body),
+            Unfold::Transparent,
+            GlobalKind::Def,
+        ));
         let term = store.add(Term::Global(id), crate::ids::Origin::CHECKER);
         let region = crate::region::Region::new();
         let cx = Cx::new(&region, store, signature, MetaStore::new());
@@ -5358,13 +5358,8 @@ mod tests {
             crate::ids::Origin::CHECKER,
         );
         let mut signature = Signature::new();
-        let decl = |body| GlobalDecl {
-            name: Name(0),
-            ty: seven,
-            body,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        };
+        let decl =
+            |body| GlobalDecl::new(Name(0), seven, body, Unfold::Transparent, GlobalKind::Def);
         let id = signature.add_global(decl(Some(seven)));
         let later = signature.add_global(decl(None));
         let term = store.add(Term::Global(id), crate::ids::Origin::CHECKER);

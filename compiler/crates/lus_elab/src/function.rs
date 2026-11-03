@@ -1378,13 +1378,13 @@ fn self_global<'r>(ctx: &mut Ctx<'_, 'r>, pi: TermId) -> Elab<'r, GlobalId> {
     }
     let global = ctx.declare_global(
         Some(definition.item),
-        GlobalDecl {
-            name: definition.name,
-            ty: pi,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        },
+        GlobalDecl::new(
+            definition.name,
+            pi,
+            None,
+            Unfold::Transparent,
+            GlobalKind::Def,
+        ),
     );
     ctx.set_definition_global(global);
     Ok(global)

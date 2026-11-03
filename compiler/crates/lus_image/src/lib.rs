@@ -25,6 +25,10 @@ use std::sync::{Arc, OnceLock};
 
 use num_bigint::{BigInt, BigUint, Sign};
 
+pub mod hash;
+
+pub use hash::{Hash as ContentHash, Hasher as ContentHasher};
+
 /// Bytes that are not those of a state: cut short, or with a tag or a
 /// length that does not fit.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

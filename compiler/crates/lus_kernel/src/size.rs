@@ -2104,7 +2104,7 @@ fn names_le<S: Terms>(kernel: &Kernel<'_, S>, term: Term) -> bool {
     let Term::Global(id) = term else {
         return false;
     };
-    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
+    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body()) else {
         return false;
     };
     match store.term(body) {

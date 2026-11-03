@@ -71,6 +71,36 @@ define_id! {
     FormId,
 }
 
+/// A map of ids from one numbering to another: from the ids of a run to
+/// those a kept record is written in, or back into another run. A record
+/// that names an id the map does not reach cannot be moved, and `None`
+/// says so; the record is then neither kept nor taken.
+///
+/// Each kind of id has its own numbering, and a map answers each kind on
+/// its own.
+pub trait Relocate {
+    /// A global.
+    fn global(&mut self, id: GlobalId) -> Option<GlobalId>;
+    /// A type former.
+    fn type_con(&mut self, id: TypeConId) -> Option<TypeConId>;
+    /// A constructor.
+    fn ctor(&mut self, id: CtorId) -> Option<CtorId>;
+    /// A universe level.
+    fn level(&mut self, id: LevelId) -> Option<LevelId>;
+    /// A node of the store.
+    fn term(&mut self, id: TermId) -> Option<TermId>;
+    /// A telescope of the store.
+    fn telescope(&mut self, id: TelescopeId) -> Option<TelescopeId>;
+    /// A binding of the store.
+    fn let_id(&mut self, id: LetId) -> Option<LetId>;
+    /// A `match` of the store.
+    fn match_id(&mut self, id: MatchId) -> Option<MatchId>;
+    /// A local function of the store.
+    fn fix(&mut self, id: FixId) -> Option<FixId>;
+    /// A decided hole of the store.
+    fn decided(&mut self, id: DecidedId) -> Option<DecidedId>;
+}
+
 /// A hasher for keys made of ids and addresses: small numbers, which one
 /// multiply spreads well enough over a table. It is the hash of rustc's
 /// tables: each word is added and multiplied, and the end is rotated, since

@@ -38,7 +38,7 @@ pub fn print_module<'r>(run: &mut Elaboration<'_, 'r>, module: ModuleId) -> Stri
                 decl.kind,
                 defined.global,
                 decl.ty,
-                decl.body,
+                decl.body(),
             ))
         })
         .collect();

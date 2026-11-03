@@ -69,7 +69,7 @@ fn key_value<'r>(cx: &Cx<'r>, arg: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let Some(decl) = cx.signature().global(*id) else {
             return Ok(at);
         };
-        let body = match decl.body {
+        let body = match decl.body() {
             Some(body) if spine.is_empty() && decl.kind == GlobalKind::Def => body,
             _ => return Ok(at),
         };
@@ -528,7 +528,7 @@ pub fn main_of<'r>(
         Origin::CHECKER,
         "a global the signature does not hold",
     ))?;
-    let origin = origin_of(cx, decl.body.unwrap_or(decl.ty));
+    let origin = origin_of(cx, decl.body().unwrap_or(decl.ty));
     let wrong = LowerError::WrongMain {
         origin,
         found: decl.ty,
@@ -663,7 +663,7 @@ fn groups<'r>(cx: &Cx<'r>) -> Result<Vec<u32>, CoreError> {
     let mut edges = Vec::with_capacity(count);
     for index in 0..count {
         let id = GlobalId::new(u32::try_from(index).map_err(|_| CoreError::TooDeep)?);
-        let body = cx.signature().global(id).ok_or(CoreError::BadId)?.body;
+        let body = cx.signature().global(id).ok_or(CoreError::BadId)?.body();
         edges.push(match body {
             Some(body) => mentions(cx.store(), body)?,
             None => Vec::new(),

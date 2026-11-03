@@ -192,7 +192,7 @@ fn device_of(signature: &Signature, value: GlobalId) -> GlobalId {
 fn rewrite(store: &mut TermStore, signature: &Signature, name: GlobalId, body: TermId) {
     let whole = signature
         .global(name)
-        .and_then(|decl| decl.body)
+        .and_then(|decl| decl.body())
         .expect("the function has a body");
     let Some(Term::Lam(telescope, _)) = store.term(whole) else {
         panic!("the function is no lambda");
@@ -211,7 +211,7 @@ fn mention_in_former(
 ) {
     let body = signature
         .global(name)
-        .and_then(|decl| decl.body)
+        .and_then(|decl| decl.body())
         .expect("the former has a body");
     let Some(Term::TypeCon(former)) = store.term(body) else {
         panic!("the global is no former");
@@ -265,7 +265,7 @@ fn the_device_bound_by_a_second_function_of_the_type_of_main_is_refused() {
     let refused = kernel_says(&|store, signature, find| {
         let whole = signature
             .global(find("main"))
-            .and_then(|decl| decl.body)
+            .and_then(|decl| decl.body())
             .expect("`main` has a body");
         let Some(Term::Lam(_, body)) = store.term(whole) else {
             panic!("`main` is no lambda");
@@ -326,7 +326,7 @@ fn a_device_made_by_a_function_of_the_program_is_refused() {
         let device = device_of(signature, find("UART0"));
         let made = signature
             .global(device)
-            .and_then(|decl| decl.body)
+            .and_then(|decl| decl.body())
             .expect("the device has a value");
         let made = store.term(made).expect("the value");
         let made = store.add(made, Origin::CHECKER);
@@ -352,7 +352,7 @@ fn a_device_whose_value_is_another_register_s_is_refused() {
         let second = device_of(signature, find("UART1"));
         let body = signature
             .global(second)
-            .and_then(|decl| decl.body)
+            .and_then(|decl| decl.body())
             .expect("the device has a value");
         let copied = store.term(body).expect("the value");
         let body = store.add(copied, Origin::CHECKER);
@@ -501,7 +501,7 @@ pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
     let refused = kernel_says_of(text, &|store, signature, find| {
         let whole = signature
             .global(find("main"))
-            .and_then(|decl| decl.body)
+            .and_then(|decl| decl.body())
             .expect("`main` has a body");
         let Some(Term::Lam(_, first)) = store.term(whole) else {
             panic!("`main` is no lambda");
@@ -548,7 +548,7 @@ pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
     let refused = kernel_says_of(text, &|store, signature, find| {
         let body = signature
             .global(find("Keep"))
-            .and_then(|decl| decl.body)
+            .and_then(|decl| decl.body())
             .expect("the former has a body");
         let former = match store.term(body) {
             Some(Term::Lam(_, inner)) => match store.term(inner) {

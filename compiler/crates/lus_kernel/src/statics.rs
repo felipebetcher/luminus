@@ -53,7 +53,7 @@ pub fn is_address_form<S: Terms>(
             let declared = kernel
                 .signature
                 .global(id)
-                .is_some_and(|decl| decl.body.is_none() && decl.kind == GlobalKind::Extern);
+                .is_some_and(|decl| decl.lacks_body() && decl.kind == GlobalKind::Extern);
             if !declared {
                 return Ok(false);
             }
@@ -135,7 +135,7 @@ pub fn is_address_value<S: Terms>(
                 let declared = kernel
                     .signature
                     .global(*id)
-                    .is_some_and(|decl| decl.body.is_none() && decl.kind == GlobalKind::Extern);
+                    .is_some_and(|decl| decl.lacks_body() && decl.kind == GlobalKind::Extern);
                 return Ok(declared && points_to(kernel, *id)?.is_some());
             }
             // `at_cell(T, n, at, i)`, at a number inside the array.
@@ -248,7 +248,7 @@ pub(crate) fn check_cell<S: Terms>(
         ) else {
             return Err(refuse(kernel));
         };
-        if decl.kind != GlobalKind::Extern || decl.body.is_some() {
+        if decl.kind != GlobalKind::Extern || decl.has_body() {
             return Err(refuse(kernel));
         }
         // The name is the address of the cell, a `Ref(T)`.
@@ -276,7 +276,7 @@ pub(crate) fn check_cell<S: Terms>(
         let Some(token) = signature.global(cell.access).copied() else {
             return Err(refuse(kernel));
         };
-        if token.kind != GlobalKind::Extern || token.body.is_some() {
+        if token.kind != GlobalKind::Extern || token.has_body() {
             return Err(refuse(kernel));
         }
         // A literal there is the list of the contents of its cells, every
