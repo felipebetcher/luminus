@@ -136,14 +136,17 @@ pub(crate) fn open() -> bool {
     FRAMES.with(|frames| frames.borrow().last().is_some_and(|frame| frame.active))
 }
 
-/// Whether the run takes and keeps decisions: it has a store, and
-/// `LUS_CACHE_HOLES=off` does not ask every hole to be decided afresh, as
-/// a measure of the cache of holes apart does.
+/// Whether the run takes and keeps decisions: it has a store that held
+/// entries when the run began, and `LUS_CACHE_HOLES=off` does not ask every
+/// hole to be decided afresh, as a measure of the cache of holes apart
+/// does. A first check of a program keeps none: keeping a decision makes
+/// deciding it dearer, and pays only when its statement is elaborated
+/// again, as statements edited are.
 pub(crate) fn wanted(ctx: &Ctx<'_, '_>) -> bool {
     static HOLES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let holes =
         *HOLES.get_or_init(|| !std::env::var("LUS_CACHE_HOLES").is_ok_and(|value| value == "off"));
-    holes && ctx.cache().is_some()
+    holes && ctx.cache().is_some_and(|state| state.again)
 }
 
 /// Opens a frame for the holes the elaborator decides next, with what the

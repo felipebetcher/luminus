@@ -372,6 +372,10 @@ pub(crate) struct State {
     passes_skipped: u32,
     /// The decisions of holes made in this run, to write with the entries.
     decisions: Vec<(Hash, Vec<u8>)>,
+    /// Whether the store held entries when the run began: a run that checks
+    /// again, where a statement elaborated again is likely to be elaborated
+    /// once more, so its decisions are worth what keeping them costs.
+    pub(crate) again: bool,
     /// Whether the passes running now run over a part as the elaborator
     /// left it.
     per_part: bool,
@@ -387,11 +391,14 @@ impl State {
     /// does not ask for the reads of every statement, which share the same
     /// notes.
     pub(crate) fn from_env() -> Option<Box<State>> {
-        with_store(|_| ())?;
+        let again = with_store(|store| store.has_rows(lus_cache::Table::Statement))?;
         if std::env::var_os("LUS_READS").is_some() {
             return None;
         }
-        Some(Box::default())
+        Some(Box::new(State {
+            again,
+            ..State::default()
+        }))
     }
 
     fn refuse(&mut self, why: &'static str) {

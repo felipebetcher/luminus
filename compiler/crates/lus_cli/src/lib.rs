@@ -545,12 +545,9 @@ fn kernel(
                     offers,
                 )
             };
-            // A refusal is never kept: the kernel gives nothing accepted
-            // with one.
-            if answer.is_ok() {
-                let found = accepted.into_iter().map(pipeline::found).collect();
-                lus_elab::verdicts::keep(run, found);
-            }
+            // A refusal is never kept; what was accepted beside it is.
+            let found = accepted.into_iter().map(pipeline::found).collect();
+            lus_elab::verdicts::keep(run, found);
             answer
         }
     };
