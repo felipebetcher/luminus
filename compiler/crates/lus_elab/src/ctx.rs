@@ -7107,6 +7107,15 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// The same, for a global whose being an action is known already, as
     /// that of a statement made again from what an earlier run kept: the
     /// type is not walked for it.
+    ///
+    /// # Cost
+    ///
+    /// As [`Ctx::declare_global`], with no walk of the type when `action` is
+    /// given.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::declare_global`], `crate::cache::apply_whole`.
     pub(crate) fn declare_global_as(
         &mut self,
         item: Option<ItemRef>,
