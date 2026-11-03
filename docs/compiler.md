@@ -1074,7 +1074,8 @@ and a build of other sources never meets what another kept.
 | The body of a top-level definition | its tokens, without layout, and the name of its item | every read its elaboration made reads the same; its declaration is elaborated again |
 | A decided hole | its problem: the goal and the hypotheses as the decider reads them, the options of the decision | every read the decision made reads the same |
 | The verdict of the kernel on a global or a cycle | the shapes of its type and body, what the passes say of it | every read the kernel made of other globals reads the same |
-| The statements of a module, as a record | the prefix of the module: a chain of hashes of the name, the state and the text of each module up to it, in the order a run elaborates them, and the options that change elaboration | a first attempt of the run: one given no fuels or actions by an earlier attempt. Each statement is made again from the entry the record names, under the binding the record keeps, with no read checked and no token lexed. A statement the record misses ends it for the rest of the module |
+| The statements of a module, as a record | the prefix of the module: a chain of hashes of the name, the state and the text of each module up to it, in the order a run elaborates them, and the options that change elaboration | a first attempt of the run: one given no fuels or actions by an earlier attempt. Each statement is made again from the entry the record names, under the binding the record keeps, with no read checked and no token lexed. A statement the record misses ends it for the rest of the module, and a statement not kept whole ends the record a run keeps |
+| The passes over a piece of a module, as a record | the prefix of its module, its ranges of globals and type formers, and whether the passes run over a part | as for the record of a module: the groups of the globals are those the record keeps, with no edge read, and a group whose members were taken from the entries the record names takes the passes of those entries with no read checked |
 | The verdicts of a piece sent to the kernel's thread, as a record | the prefix of its module and its range of globals | as for the record of a module: each verdict is offered under the binding the record keeps, with no read checked |
 
 A read is noted where it is made (`lus_core::read_set`): the declaration,
@@ -1105,7 +1106,9 @@ A record holds because elaborating a module reads only what the run made
 before it: the same prefix makes the same things under the same ids, so the
 binding a record keeps is the one its reads would bind again. A record names
 each entry by its key and the sum of its row, and a row gone leaves the
-record to the checks of reads. Every row carries an XXH3 sum of its bytes,
+record to the checks of reads. A record written takes the place of the one
+before under its key, and one made again as it was read is not written.
+Every row carries an XXH3 sum of its bytes,
 which drops a row written wrong and names a row among those of one key. The
 rows a module or a piece needs are asked in one query of up to 256 keys,
 and a row a record takes is marked used as one a check finds is.

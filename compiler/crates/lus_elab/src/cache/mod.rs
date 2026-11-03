@@ -273,6 +273,170 @@ struct PieceMade {
     as_recorded: bool,
 }
 
+/// The record of the passes over a piece, under the prefix of its module
+/// and the ranges of the piece: its groups of globals, in the order the
+/// passes went over them. The same prefix makes the same bodies, so the
+/// groups are those an earlier run found, with no edge read again.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct PassesRecord {
+    groups: Vec<PassesGroup>,
+}
+
+lus_image::image_struct!(PassesRecord { groups });
+
+/// A group of the passes over a piece.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct PassesGroup {
+    members: Vec<u32>,
+    /// When the passes of the group were taken from the entries of its
+    /// members, the sum of each entry; else empty. The same prefix and the
+    /// same entries make the same reads, so what held then holds now.
+    taken: Vec<[u8; 16]>,
+}
+
+lus_image::image_struct!(PassesGroup { members, taken });
+
+/// The piece the passes go over now: the key of its record, the record an
+/// earlier run kept, and the groups gone over so far.
+struct Passing {
+    key: Hash,
+    recorded: Option<PassesRecord>,
+    made: PassesRecord,
+}
+
+/// The key of the record of the passes over `piece`, when the run keeps
+/// records.
+fn passes_key(state: &State, piece: &crate::top::Declared) -> Option<Hash> {
+    let prefix = state.chain.as_ref()?.get(piece.module.index() as usize)?;
+    let mut hasher = Hasher::new("luminus cache 1 passes");
+    hasher
+        .hash(prefix)
+        .u8(u8::from(state.per_part))
+        .u32(piece.globals.0)
+        .u32(piece.globals.1)
+        .u32(piece.type_cons.0)
+        .u32(piece.type_cons.1);
+    Some(hasher.finish_hash())
+}
+
+/// The passes begin to go over the globals of `piece`: its groups, as the
+/// record of an earlier run keeps them, when one does.
+pub(crate) fn passes_groups(
+    ctx: &mut Ctx<'_, '_>,
+    piece: &crate::top::Declared,
+) -> Option<Vec<Vec<GlobalId>>> {
+    let state = ctx.cache_mut()?;
+    state.passing = None;
+    if state.ended {
+        return None;
+    }
+    let key = passes_key(state, piece)?;
+    let recorded = rows(lus_cache::Table::Module, &key)
+        .into_iter()
+        .find_map(|row| {
+            let mut reader = Reader::new(&row.bytes);
+            (u32::get(&mut reader).ok()? == VERSION).then_some(())?;
+            let record = PassesRecord::get(&mut reader).ok()?;
+            (reader.left() == 0).then_some((record, row.id))
+        })
+        // The groups are the globals of the piece, each once, in order.
+        .filter(|(record, _)| {
+            let mut members: Vec<u32> = record
+                .groups
+                .iter()
+                .flat_map(|group| group.members.iter().copied())
+                .collect();
+            members.sort_unstable();
+            members.iter().copied().eq(piece.globals.0..piece.globals.1)
+        });
+    let groups = recorded.as_ref().map(|(record, id)| {
+        with_store(|store| store.used(&[*id]));
+        record
+            .groups
+            .iter()
+            .map(|group| group.members.iter().map(|at| GlobalId::new(*at)).collect())
+            .collect()
+    });
+    let state = ctx.cache_mut()?;
+    state.passing = Some(Passing {
+        key,
+        recorded: recorded.map(|(record, _)| record),
+        made: PassesRecord::default(),
+    });
+    groups
+}
+
+/// Whether the record of the piece says the passes of `group`, the next of
+/// the piece, were taken from the entries `taken` are of: they hold then
+/// with no read checked.
+pub(crate) fn passes_recorded(ctx: &Ctx<'_, '_>, group: &[GlobalId], taken: &[Taken]) -> bool {
+    let Some(passing) = ctx.cache().and_then(|state| state.passing.as_ref()) else {
+        return false;
+    };
+    let Some(recorded) = passing
+        .recorded
+        .as_ref()
+        .and_then(|record| record.groups.get(passing.made.groups.len()))
+    else {
+        return false;
+    };
+    !recorded.taken.is_empty()
+        && recorded
+            .members
+            .iter()
+            .copied()
+            .eq(group.iter().map(|global| global.index()))
+        && recorded
+            .taken
+            .iter()
+            .map(Some)
+            .eq(taken.iter().map(|taken| taken.sum.as_ref()))
+}
+
+/// The passes of `group` went over it: taken from the entries `taken` are
+/// of, or run.
+pub(crate) fn passes_group_done(
+    ctx: &mut Ctx<'_, '_>,
+    group: &[GlobalId],
+    taken: Option<&[Taken]>,
+) {
+    let Some(passing) = ctx.cache_mut().and_then(|state| state.passing.as_mut()) else {
+        return;
+    };
+    let taken = taken
+        .and_then(|taken| {
+            taken
+                .iter()
+                .map(|taken| taken.sum)
+                .collect::<Option<Vec<_>>>()
+        })
+        .unwrap_or_default();
+    passing.made.groups.push(PassesGroup {
+        members: group.iter().map(|global| global.index()).collect(),
+        taken,
+    });
+}
+
+/// The passes went over every global of the piece: its record goes to be
+/// written, unless it is the one an earlier run kept.
+pub(crate) fn passes_piece_done(ctx: &mut Ctx<'_, '_>) {
+    let Some(state) = ctx.cache_mut() else {
+        return;
+    };
+    let Some(passing) = state.passing.take() else {
+        return;
+    };
+    if passing.recorded.as_ref() == Some(&passing.made) || passing.made.groups.is_empty() {
+        return;
+    }
+    let mut writer = Writer::new();
+    VERSION.put(&mut writer);
+    passing.made.put(&mut writer);
+    if let Ok(bytes) = writer.finish() {
+        state.passes_records.push((passing.key, bytes));
+    }
+}
+
 /// The key of the record of the verdicts of the piece of `module` holding
 /// `globals`, when the run keeps records.
 fn piece_key(state: &State, module: ModuleId, globals: (u32, u32)) -> Option<Hash> {
@@ -353,6 +517,10 @@ struct Taking {
     record: ModuleRecord,
     at: usize,
     rows: Vec<Option<Vec<u8>>>,
+    /// Whether every statement so far was made from the record, and how
+    /// many were.
+    holds: bool,
+    took: usize,
 }
 
 /// The record of a module, under the prefix of the run up to it: each of
@@ -475,6 +643,8 @@ fn module_begins(ctx: &mut Ctx<'_, '_>, module: ModuleId) {
             record,
             at: 0,
             rows,
+            holds: true,
+            took: 0,
         });
     }
 }
@@ -482,7 +652,7 @@ fn module_begins(ctx: &mut Ctx<'_, '_>, module: ModuleId) {
 /// The key and the tokens of the statement at `span`, from the record of
 /// its module when the record's next statement stands there.
 fn recorded_key(state: &State, span: (u32, u32)) -> Option<(Hash, Tokens)> {
-    let taking = state.taking.as_ref()?;
+    let taking = state.taking.as_ref().filter(|taking| taking.holds)?;
     let stmt = taking.record.stmts.get(taking.at)?;
     (stmt.span == span).then_some(())?;
     Some((stmt.key, Tokens::of_words(&stmt.tokens.0)?))
@@ -499,8 +669,14 @@ fn module_done(state: &mut State) {
         .as_ref()
         .and_then(|chain| chain.get(module.index() as usize))
         .copied();
+    // A record made again whole from the one an earlier run kept is that
+    // one, and is not written again.
+    let same = state.taking.as_ref().is_some_and(|taking| {
+        taking.took == making.len() && taking.record.stmts.len() == making.len()
+    });
     if let Some(prefix) = prefix
         && !making.is_empty()
+        && !same
     {
         state.records.push((prefix, making));
     }
@@ -509,13 +685,11 @@ fn module_done(state: &mut State) {
 /// The entry the record of the module keeps for the statement begun, and
 /// the binding it was made under, when the record holds one for it.
 #[allow(clippy::type_complexity)]
-fn recorded(
-    ctx: &mut Ctx<'_, '_>,
-) -> Option<(Entry, slots::Binding, Vec<i64>, Option<ModuleStmt>)> {
+fn recorded(ctx: &mut Ctx<'_, '_>) -> Option<(Entry, slots::Binding, Vec<i64>, ModuleStmt)> {
     let state = ctx.cache_mut()?;
     let current = state.current.as_ref()?;
     let (key, span) = (current.hash, current.span);
-    let taking = state.taking.as_mut()?;
+    let taking = state.taking.as_mut().filter(|taking| taking.holds)?;
     let stmt = taking.record.stmts.get(taking.at).cloned();
     let bytes = taking.rows.get_mut(taking.at).and_then(Option::take);
     taking.at += 1;
@@ -529,12 +703,15 @@ fn recorded(
             (reader.left() == 0 && kept.whole).then_some(())?;
             let entry = kept.open()?;
             let binding = slots::Binding::known(slots::Binding::of_words(&stmt.binding.0)?);
-            terms_bound(&entry, &binding).then_some((entry, binding, kept.fuels, Some(stmt)))
+            terms_bound(&entry, &binding).then_some((entry, binding, kept.fuels, stmt))
         });
     // A record that misses one statement holds for none after it.
     match found {
-        Some(_) => state.by_record += 1,
-        None => state.taking = None,
+        Some(_) => {
+            taking.took += 1;
+            state.by_record += 1;
+        }
+        None => taking.holds = false,
     }
     found
 }
@@ -700,6 +877,9 @@ lus_image::image_struct!(Passes {
 /// What the passes found of a body taken from an entry, by the ids it has in
 /// this run.
 pub(crate) struct Taken {
+    /// The sum of the row of the entry of a statement taken whole, which
+    /// names the entry among those of its key.
+    sum: Option<[u8; 16]>,
     per_part: bool,
     reads: Reads,
     erased: lus_core::check::Kind,
@@ -895,6 +1075,12 @@ pub(crate) struct State {
     taken_now: Option<ModuleStmt>,
     /// The pieces sent to the kernel's thread this run, in order.
     pieces: Vec<PieceMade>,
+    /// The piece the passes go over now, and the records of the passes
+    /// over the pieces before, to write as the run ends.
+    passing: Option<Passing>,
+    passes_records: Vec<(Hash, Vec<u8>)>,
+    /// Whether the run ended: the passes over a piece after keep no record.
+    ended: bool,
 }
 
 impl State {
@@ -1239,8 +1425,9 @@ pub(crate) fn end_statement(
         state.found.borrow_mut().forget(global);
     }
     // What the module's record keeps of the statement: the entry it was
-    // taken whole from, or the one it is kept whole as; a statement with
-    // neither leaves the module with no record.
+    // taken whole from, or the one it is kept whole as. A statement with
+    // neither ends the record: what it holds before is written, since a
+    // record that misses a statement holds for none after it.
     let making = match (state.taken_now.take(), &held, &relative) {
         (Some(taken), _, _) => Some(Making::Taken(taken)),
         (None, Some(_), Some(_)) => Some(Making::Kept {
@@ -1253,7 +1440,8 @@ pub(crate) fn end_statement(
     };
     match (making, state.making.as_mut()) {
         (Some(making), Some(kept)) => kept.push(making),
-        _ => state.making = None,
+        (None, Some(_)) => module_done(state),
+        _ => {}
     }
     match (held, relative.clone()) {
         (Some(mut whole), Some(fuels)) => {
@@ -1335,13 +1523,13 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
                         .and_then(|state| state.current.as_ref())
                         .map(|current| current.tokens.words())
                         .unwrap_or_default();
-                    let taken = Some(ModuleStmt {
+                    let taken = ModuleStmt {
                         key,
                         sum: *sum,
                         binding: lus_image::Words(slots::Binding::words(binding.bound())),
                         span,
                         tokens: lus_image::Words(tokens),
-                    });
+                    };
                     chosen = Some((entry, binding, kept.fuels.clone(), taken));
                     break;
                 }
@@ -1365,9 +1553,9 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
         let mark = run.ctx().cx().signature().global_count();
         let start = run.ctx_mut().checkpoint();
         let definitions = run.definitions.len();
-        if apply_whole(run, entry, &binding, &fuels).is_some() {
+        if apply_whole(run, entry, taken.sum, &binding, &fuels).is_some() {
             if let Some(state) = run.ctx_mut().cache_mut() {
-                state.taken_now = taken;
+                state.taken_now = Some(taken);
                 state.taken += 1;
                 state.taken_whole += 1;
                 state.timing[2] += clock.elapsed();
@@ -1405,6 +1593,7 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
 fn apply_whole(
     run: &mut Elaboration<'_, '_>,
     mut entry: Entry,
+    sum: [u8; 16],
     binding: &slots::Binding,
     fuels_at: &[i64],
 ) -> Option<()> {
@@ -1591,6 +1780,7 @@ fn apply_whole(
     if let (Some(passes), Some((global, _))) = (&entry.passes, item_global) {
         let made = |op: u32| imported.made.get(op as usize).copied();
         let taken = Taken {
+            sum: Some(sum),
             per_part: passes.per_part,
             reads: passes.reads.clone(),
             erased: passes.erased,
@@ -2210,6 +2400,7 @@ fn load(ctx: &mut Ctx<'_, '_>, mut entry: Entry, binding: &slots::Binding) -> Op
     if let Some(passes) = &entry.passes {
         let made = |op: u32| imported.made.get(op as usize).copied();
         let taken = Taken {
+            sum: None,
             per_part: passes.per_part,
             reads: passes.reads.clone(),
             erased: passes.erased,
@@ -2544,6 +2735,8 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
     let finished = std::mem::take(&mut state.finished);
     let decisions = std::mem::take(&mut state.decisions);
     let records = std::mem::take(&mut state.records);
+    let passes = std::mem::take(&mut state.passes_records);
+    state.ended = true;
     let mut rows = Vec::new();
     // What each entry finished is kept as, for the records of modules.
     let mut made: Vec<Option<ModuleStmt>> = Vec::with_capacity(finished.len());
@@ -2615,7 +2808,7 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
         for (hash, bytes) in &rows {
             write.row(lus_cache::Table::Statement, hash, bytes, &[]);
         }
-        for (prefix, bytes) in &modules {
+        for (prefix, bytes) in modules.iter().chain(&passes) {
             write.row(lus_cache::Table::Module, prefix, bytes, &[]);
         }
         for (hash, bytes) in &decisions {

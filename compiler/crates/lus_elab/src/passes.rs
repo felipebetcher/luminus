@@ -246,14 +246,27 @@ fn globals_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut 
     if ids.is_empty() {
         return;
     }
-    let edges = global_edges(run.ctx(), &ids);
-    for group in components(ids.len(), &edges) {
-        let group: Vec<GlobalId> = group
-            .iter()
-            .filter_map(|at| ids.get(*at).copied())
-            .collect();
-        one_group(run, &group, found);
+    // A piece an earlier run went over from the same sources has the
+    // groups it found then.
+    let groups = match crate::cache::passes_groups(run.ctx_mut(), module) {
+        Some(groups) => groups,
+        None => {
+            let edges = global_edges(run.ctx(), &ids);
+            components(ids.len(), &edges)
+                .iter()
+                .map(|group| {
+                    group
+                        .iter()
+                        .filter_map(|at| ids.get(*at).copied())
+                        .collect()
+                })
+                .collect()
+        }
+    };
+    for group in &groups {
+        one_group(run, group, found);
     }
+    crate::cache::passes_piece_done(run.ctx_mut());
 }
 
 /// The passes of one group, in the order they need each other: what a
@@ -269,17 +282,20 @@ fn one_group<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut 
     if let Some(taken) = taken
         && {
             let (ctx, closed) = run.ctx_and_closed();
-            taken
-                .iter()
-                .all(|taken| crate::cache::passes_hold(ctx, closed, taken, group))
+            crate::cache::passes_recorded(ctx, group, &taken)
+                || taken
+                    .iter()
+                    .all(|taken| crate::cache::passes_hold(ctx, closed, taken, group))
         }
     {
         let (ctx, info) = run.checking();
         for (global, taken) in group.iter().zip(&taken) {
             crate::cache::apply_passes(ctx, info, *global, taken);
         }
+        crate::cache::passes_group_done(run.ctx_mut(), group, Some(&taken));
         return;
     }
+    crate::cache::passes_group_done(run.ctx_mut(), group, None);
     let noted = crate::cache::passes_begin(run.ctx(), group);
     let before = found.len();
     passes_of(run, group, found);
