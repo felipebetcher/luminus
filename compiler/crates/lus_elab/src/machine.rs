@@ -120,6 +120,321 @@ pub struct Machine<'s> {
     /// Whether building the other parts failed: its error was reported for
     /// the first part that asked, and the others are not checked.
     failed: bool,
+    /// What building the tree of the other parts read of the signature: a
+    /// part that reads the tree reads it too.
+    parts_reads: Vec<lus_core::read_set::Read>,
+}
+
+/// Makes the machine of the async function at `key` when the run has none:
+/// a part taken whole from what an earlier run kept stands where its
+/// definition would have made it, so the machines after it keep their
+/// numbers.
+pub(crate) fn enter(ctx: &mut Ctx<'_, '_>, key: (ModuleId, ExprId)) {
+    ctx.machines_mut().entry(key).or_default();
+}
+
+/// The async function a statement is a part of, or the record of, by its
+/// module and the expression of the function, and whether it is the plain
+/// function.
+pub(crate) fn of_statement(ctx: &Ctx<'_, '_>, stmt: StmtId) -> Option<((ModuleId, ExprId), bool)> {
+    let Stmt::Def {
+        value: Some(value), ..
+    } = ctx.stmt(stmt)
+    else {
+        return None;
+    };
+    match ctx.expr(value) {
+        Expr::Machine { function, part } => {
+            Some(((ctx.module(), function), part == MachinePart::Plain))
+        }
+        Expr::Async(_) => Some(((ctx.module(), value), false)),
+        _ => None,
+    }
+}
+
+/// The async function whose plain function is the global `global`.
+pub(crate) fn of_plain(ctx: &Ctx<'_, '_>, global: GlobalId) -> Option<(ModuleId, ExprId)> {
+    let item = ctx.item_of_global(global)?;
+    let session = ctx.session();
+    let stmt = session
+        .items(item.module)
+        .get(item.index as usize)?
+        .definition;
+    let ast = &session.module(item.module)?.ast;
+    let Stmt::Def {
+        value: Some(value), ..
+    } = *ast.stmt(stmt)
+    else {
+        return None;
+    };
+    match ast.expr(value) {
+        Expr::Machine {
+            function,
+            part: MachinePart::Plain,
+        } => Some((item.module, *function)),
+        _ => None,
+    }
+}
+
+/// What the plain function of an async function saw, as an entry of a
+/// statement keeps it: each term by the place a map gives it, each name by
+/// its text, each site by its place in the statement.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct KeptSeen {
+    awaits: BTreeMap<usize, SeenImage>,
+    loops: BTreeMap<usize, SeenImage>,
+}
+
+lus_image::image_struct!(KeptSeen { awaits, loops });
+
+/// A [`Seen`], kept.
+#[derive(Clone, Debug)]
+struct SeenImage {
+    depth: u32,
+    locals: BTreeMap<u32, LocalImage>,
+    unused: Vec<(u32, usize, String)>,
+    want: Option<(u32, u32)>,
+    child: Option<(u32, u32)>,
+    args: Option<(u32, u32)>,
+    cells: BTreeSet<u32>,
+    places: BTreeSet<u32>,
+    frames: BTreeMap<u32, PlaceImage>,
+}
+
+lus_image::image_struct!(SeenImage {
+    depth,
+    locals,
+    unused,
+    want,
+    child,
+    args,
+    cells,
+    places,
+    frames
+});
+
+/// A [`SeenLocal`], kept.
+#[derive(Clone, Debug)]
+struct LocalImage {
+    sym: Option<String>,
+    ty: u32,
+    value: Option<u32>,
+    held: u8,
+    zero: bool,
+    token: bool,
+    origin: Option<String>,
+}
+
+lus_image::image_struct!(LocalImage {
+    sym,
+    ty,
+    value,
+    held,
+    zero,
+    token,
+    origin
+});
+
+/// A [`SeenPlace`], kept.
+#[derive(Clone, Debug)]
+struct PlaceImage {
+    sym: Option<String>,
+    cell: u32,
+    site: (u32, u32),
+    ty: Option<u32>,
+    held: u8,
+}
+
+lus_image::image_struct!(PlaceImage {
+    sym,
+    cell,
+    site,
+    ty,
+    held
+});
+
+/// What the plain function of the async function at `key` saw, kept:
+/// `term` places a term, `site` a span. `None` when the run has no machine
+/// for it, or a term or a site has no place.
+pub(crate) fn kept_seen(
+    ctx: &Ctx<'_, '_>,
+    key: (ModuleId, ExprId),
+    term: &mut dyn FnMut(TermId) -> Option<u32>,
+    site: &dyn Fn(Span) -> Option<(u32, u32)>,
+) -> Option<KeptSeen> {
+    let machine = ctx.machines().get(&key)?;
+    let mut kept = KeptSeen::default();
+    for (at, seen) in &machine.seen {
+        kept.awaits.insert(*at, seen_image(ctx, seen, term, site)?);
+    }
+    for (at, seen) in &machine.entries {
+        kept.loops.insert(*at, seen_image(ctx, seen, term, site)?);
+    }
+    Some(kept)
+}
+
+fn seen_image(
+    ctx: &Ctx<'_, '_>,
+    seen: &Seen,
+    term: &mut dyn FnMut(TermId) -> Option<u32>,
+    site: &dyn Fn(Span) -> Option<(u32, u32)>,
+) -> Option<SeenImage> {
+    let text = |sym: Option<Symbol>| sym.map(|sym| ctx.session().interner.get(sym).to_string());
+    let mut locals = BTreeMap::new();
+    for (level, local) in &seen.locals {
+        let value = match local.value {
+            Some(value) => Some(term(value)?),
+            None => None,
+        };
+        locals.insert(
+            *level,
+            LocalImage {
+                sym: text(local.sym),
+                ty: term(local.ty)?,
+                value,
+                held: local.held as u8,
+                zero: local.zero,
+                token: local.token,
+                origin: local.origin.clone(),
+            },
+        );
+    }
+    let mut under = |found: Option<(TermId, u32)>| match found {
+        Some((at, depth)) => term(at).map(|at| Some((at, depth))),
+        None => Some(None),
+    };
+    let (want, child, args) = (under(seen.want)?, under(seen.child)?, under(seen.args)?);
+    let mut frames = BTreeMap::new();
+    for (level, place) in &seen.frames {
+        let ty = match place.ty {
+            Some(ty) => Some(term(ty)?),
+            None => None,
+        };
+        frames.insert(
+            *level,
+            PlaceImage {
+                sym: text(place.sym),
+                cell: place.cell,
+                site: site(place.site)?,
+                ty,
+                held: place.held as u8,
+            },
+        );
+    }
+    Some(SeenImage {
+        depth: seen.depth,
+        locals,
+        unused: seen.unused.clone(),
+        want,
+        child,
+        args,
+        cells: seen.cells.clone(),
+        places: seen.places.clone(),
+        frames,
+    })
+}
+
+/// Makes again what the plain function of the async function at `key`
+/// saw, from what an entry kept: `term` gives the term at a place, `site`
+/// the span. The machine is made when the run has none.
+pub(crate) fn restore_seen(
+    ctx: &mut Ctx<'_, '_>,
+    key: (ModuleId, ExprId),
+    kept: &KeptSeen,
+    term: &dyn Fn(u32) -> Option<TermId>,
+    site: &dyn Fn((u32, u32)) -> Option<Span>,
+) -> Option<()> {
+    let mut seen = BTreeMap::new();
+    for (at, image) in &kept.awaits {
+        seen.insert(*at, seen_of_image(ctx, image, term, site)?);
+    }
+    let mut entries = BTreeMap::new();
+    for (at, image) in &kept.loops {
+        entries.insert(*at, seen_of_image(ctx, image, term, site)?);
+    }
+    let machine = ctx.machines_mut().entry(key).or_default();
+    machine.seen = seen;
+    machine.entries = entries;
+    Some(())
+}
+
+fn seen_of_image(
+    ctx: &Ctx<'_, '_>,
+    image: &SeenImage,
+    term: &dyn Fn(u32) -> Option<TermId>,
+    site: &dyn Fn((u32, u32)) -> Option<Span>,
+) -> Option<Seen> {
+    // A name the source wrote is in the table of names already.
+    let sym = |text: &Option<String>| -> Option<Option<Symbol>> {
+        match text {
+            Some(text) => ctx.session().interner.find(text).map(Some),
+            None => Some(None),
+        }
+    };
+    let mut locals = BTreeMap::new();
+    for (level, local) in &image.locals {
+        let value = match local.value {
+            Some(value) => Some(term(value)?),
+            None => None,
+        };
+        let held = match local.held {
+            0 => Held::Erased,
+            1 => Held::Once,
+            2 => Held::Many,
+            3 => Held::Token,
+            _ => return None,
+        };
+        locals.insert(
+            *level,
+            SeenLocal {
+                sym: sym(&local.sym)?,
+                ty: term(local.ty)?,
+                value,
+                held,
+                zero: local.zero,
+                token: local.token,
+                origin: local.origin.clone(),
+            },
+        );
+    }
+    let under = |found: Option<(u32, u32)>| match found {
+        Some((at, depth)) => term(at).map(|at| Some((at, depth))),
+        None => Some(None),
+    };
+    let mut frames = BTreeMap::new();
+    for (level, place) in &image.frames {
+        let ty = match place.ty {
+            Some(ty) => Some(term(ty)?),
+            None => None,
+        };
+        let held = match place.held {
+            0 => CellHeld::Full,
+            1 => CellHeld::Empty,
+            2 => CellHeld::Other,
+            _ => return None,
+        };
+        frames.insert(
+            *level,
+            SeenPlace {
+                sym: sym(&place.sym)?,
+                cell: place.cell,
+                site: site(place.site)?,
+                ty,
+                held,
+            },
+        );
+    }
+    Some(Seen {
+        depth: image.depth,
+        locals,
+        unused: image.unused.clone(),
+        want: under(image.want)?,
+        child: under(image.child)?,
+        args: under(image.args)?,
+        cells: image.cells.clone(),
+        places: image.places.clone(),
+        frames,
+    })
 }
 
 /// Writes out what each `await` of the plain function of `function` saw,
@@ -256,11 +571,11 @@ struct SeenPlace {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum CellHeld {
     /// A value: `.Init(v)`.
-    Full,
+    Full = 0,
     /// Nothing: `.Uninit`.
-    Empty,
+    Empty = 1,
     /// No access is in scope, or its content is neither.
-    Other,
+    Other = 2,
 }
 
 /// One local where an `await` stands.
@@ -287,13 +602,13 @@ struct SeenLocal {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Held {
     /// Erased.
-    Erased,
+    Erased = 0,
     /// In the program, used once.
-    Once,
+    Once = 1,
     /// In the program, as many times as it likes.
-    Many,
+    Many = 2,
     /// A token.
-    Token,
+    Token = 3,
 }
 
 /// The first number a mark of the plain tree takes for a `loop`: the
@@ -444,6 +759,13 @@ fn build_part<'s, 'r>(
             plain_of(ctx, key)
         }
         _ => {
+            // A part reads what the plain function saw, which the tree of
+            // the parts is built from.
+            if let Some(global) =
+                plain_item(ctx, function).and_then(|item| ctx.global_of_item(item))
+            {
+                lus_core::read_set::note(|| lus_core::read_set::Read::Derived("seen", global));
+            }
             // A part that failed and left no type is the cause of what the
             // parts after it, which read it, would say: they are not
             // checked because of it (`lang.md` section 8).
@@ -467,7 +789,11 @@ fn build_part<'s, 'r>(
                 .get(&key)
                 .is_none_or(|known| known.parts.is_none())
             {
+                // What the build reads is noted apart, for each part that
+                // reads the tree after it.
+                lus_core::read_set::start();
                 let made = build_parts(ctx, key, function, (src, root), number.saturating_add(3));
+                let reads = lus_core::read_set::finish();
                 let made = match made {
                     Ok(made) => made,
                     Err(error) => {
@@ -479,7 +805,10 @@ fn build_part<'s, 'r>(
                 };
                 if let Some(known) = ctx.machines_mut().get_mut(&key) {
                     known.parts = Some(made);
+                    known.parts_reads = reads;
                 }
+            } else if let Some(known) = ctx.machines().get(&key) {
+                lus_core::read_set::note_all(&known.parts_reads);
             }
             parts_of(ctx, key)
         }

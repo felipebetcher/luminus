@@ -209,6 +209,33 @@ impl Run<'_, '_, '_> {
                 Some((hasher.finish_hash(), named))
             }
             (Of::Info, Entity::Global(id)) => Some((self.info?.global_hash(id), Vec::new())),
+            (Of::Seen, Entity::Global(id)) => {
+                let key = crate::machine::of_plain(self.ctx, id)?;
+                // Each term counts by its shape, in the order the kept form
+                // names it; a site is where the text puts it.
+                let mut shapes = Vec::new();
+                let (bytes, named) = self.shapes(|export| {
+                    let kept = crate::machine::kept_seen(
+                        self.ctx,
+                        key,
+                        &mut |term| {
+                            let at = export.term(term).ok()?;
+                            shapes.push(export.hash_of(at));
+                            u32::try_from(shapes.len() - 1).ok()
+                        },
+                        &|_| Some((0, 0)),
+                    )?;
+                    let mut writer = lus_image::Writer::new();
+                    lus_image::Image::put(&kept, &mut writer);
+                    writer.finish().ok()
+                })?;
+                let mut hasher = Hasher::new("luminus cache 1 seen");
+                hasher.sized(&bytes);
+                for shape in &shapes {
+                    hasher.hash(shape);
+                }
+                Some((hasher.finish_hash(), named))
+            }
             (Of::Closed, Entity::Global(id)) => {
                 let closed = self.closed.as_deref_mut()?;
                 let facts = (

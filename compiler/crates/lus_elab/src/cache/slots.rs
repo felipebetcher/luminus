@@ -71,9 +71,21 @@ pub(crate) enum Of {
     Closed,
     /// What the tables of the passes say of a global.
     Info,
+    /// What the plain function of an async function, this global, saw at
+    /// each `await`: the other parts are built from it.
+    Seen,
 }
 
-lus_image::image_enum!(Of { 0 = Decl, 1 = Body, 2 = Has, 3 = TypeCon, 4 = Ctor, 5 = Closed, 6 = Info });
+lus_image::image_enum!(Of {
+    0 = Decl,
+    1 = Body,
+    2 = Has,
+    3 = TypeCon,
+    4 = Ctor,
+    5 = Closed,
+    6 = Info,
+    7 = Seen
+});
 
 /// One read of a record, in slots.
 #[derive(Clone, PartialEq, Eq, Debug)]

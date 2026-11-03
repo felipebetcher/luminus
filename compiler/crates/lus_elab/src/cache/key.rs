@@ -3,9 +3,11 @@
 //!
 //! A statement is keyed by what it says, not by where it stands or how it is
 //! laid out: its tokens, each by its kind and its text, without comments or
-//! whitespace. Its own name is in the key: the names it makes come from it,
-//! as the symbol of an `extern` does, so an entry of one name holds nothing
-//! another name can take. A place of the statement is the token it starts
+//! whitespace, and with the name of its item: the names it makes come from
+//! that name, as the symbol of an `extern` does, so an entry of one name
+//! holds nothing another name can take, and each part of an async
+//! function, which the parser writes at the span of the function, has a key
+//! of its own. A place of the statement is the token it starts
 //! at and the token it ends at, so whitespace or a comment added inside it
 //! moves no place an entry keeps.
 
@@ -43,16 +45,16 @@ impl Tokens {
     }
 }
 
-/// The key of a statement whose text is `text`, and the part of its item it
-/// is (`"def"`, `"decl"`).
+/// The key of a statement whose text is `text`, of the item named `name`,
+/// and the part of its item it is (`"def"`, `"decl"`).
 ///
 /// # Cost
 ///
 /// One lexing of the text, and one hash of its tokens.
-pub(crate) fn statement_key(text: &str, part: &str) -> (Hash, Tokens) {
+pub(crate) fn statement_key(text: &str, name: &str, part: &str) -> (Hash, Tokens) {
     let (tokens, _) = lex(FileId::new(0), text);
     let mut hasher = Hasher::new("luminus cache 1 statement");
-    hasher.text(part);
+    hasher.text(part).text(name);
     let mut found = Tokens::default();
     for token in &tokens {
         if token.kind == TokenKind::Eof {
@@ -74,26 +76,29 @@ mod tests {
 
     #[test]
     fn layout_and_comments_keep_the_key() {
-        let one = statement_key("def f(x: Nat) -> Nat = x", "def").0;
-        let two = statement_key("def f(x: Nat)   // a note\n    -> Nat\n  = x", "def").0;
+        let one = statement_key("def f(x: Nat) -> Nat = x", "f", "def").0;
+        let two = statement_key("def f(x: Nat)   // a note\n    -> Nat\n  = x", "f", "def").0;
         assert_eq!(one, two);
     }
 
     #[test]
     fn every_name_is_in_the_key() {
-        let one = statement_key("def f(x: Nat) -> Nat = x", "def").0;
-        let two = statement_key("def gg(x: Nat) -> Nat = x", "def").0;
+        let one = statement_key("def f(x: Nat) -> Nat = x", "f", "def").0;
+        let two = statement_key("def gg(x: Nat) -> Nat = x", "gg", "def").0;
         assert_ne!(one, two);
-        let three = statement_key("def f(y: Nat) -> Nat = y", "def").0;
+        let three = statement_key("def f(y: Nat) -> Nat = y", "f", "def").0;
         assert_ne!(one, three);
+        // Two parts of one async function have one text.
+        let four = statement_key("def f(x: Nat) -> Nat = x", "f#step", "def").0;
+        assert_ne!(one, four);
     }
 
     #[test]
     fn a_place_is_kept_in_tokens() {
-        let (_, tokens) = statement_key("def f = add(1, 2)", "def");
+        let (_, tokens) = statement_key("def f = add(1, 2)", "f", "def");
         let place = tokens.place(8, 17);
         assert_eq!(place, Some((3, 8)));
-        let (_, moved) = statement_key("def f =   add( 1, 2 )", "def");
+        let (_, moved) = statement_key("def f =   add( 1, 2 )", "f", "def");
         assert_eq!(place.and_then(|place| moved.span(place)), Some((10, 21)));
     }
 }

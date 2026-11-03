@@ -503,7 +503,7 @@ fn module_items<'s>(
             let defined = run.definitions.len();
             // A statement an earlier run kept whole, whose reads read the
             // same, is made again from what it left.
-            if !crate::cache::take_whole(run, stmt) {
+            if !crate::cache::take_whole(run) {
                 item_statement(run, item, stmt);
             }
             let clean = run.diagnostics.len() == diagnostics && !run.failed.contains(&item);
