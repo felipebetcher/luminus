@@ -3127,6 +3127,11 @@ struct Stop {
     /// them, so the child's result is at the parent's values where it
     /// resumes (`lang.md` 4.11).
     args: Option<ChildArgs>,
+    /// Each local the lowering bound for itself that a kept type names, by
+    /// its level, with the level of the name the program bound to it, which
+    /// the state keeps in its place: `reply#0` read as `first` where the
+    /// program wrote `first = reply#0`.
+    aliased: BTreeMap<u32, u32>,
     /// The facts the stop keeps that name the address of a cell in the
     /// frame, which only `SlotAccess` can state: a state is over the
     /// arguments, and names no frame (`lang.md` 4.11). Each is named
@@ -7780,7 +7785,17 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         // where it names only kept values, and these are kept values: so
         // they are reached first (`lang.md` 2.5).
         let roots: Vec<u32> = kept.keys().copied().collect();
-        self.keep_named(&seen, &mut kept, &roots, keys, &in_frame, &excluded, node)?;
+        let mut aliased = BTreeMap::new();
+        self.keep_named(
+            &seen,
+            &mut kept,
+            &mut aliased,
+            &roots,
+            keys,
+            &in_frame,
+            &excluded,
+            node,
+        )?;
         // The facts the checker holds of what is kept: each local whose type
         // is a fact of numbers or an equation of addresses that names only
         // kept values, so that the code after the stop is checked under what
@@ -7799,9 +7814,14 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             }
             let names = self.through_values(&seen, local.ty, *level)?;
             if names.is_empty()
-                || !names
-                    .iter()
-                    .all(|named| *named < keys || kept.contains_key(named) || in_frame(named))
+                || !names.iter().all(|named| {
+                    *named < keys
+                        || kept.contains_key(named)
+                        || in_frame(named)
+                        || self
+                            .named_alias(&seen, *named)
+                            .is_some_and(|alias| kept.contains_key(&alias))
+                })
             {
                 continue;
             }
@@ -7815,6 +7835,14 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             {
                 continue;
             }
+            for named in &names {
+                if let Some(alias) = self
+                    .named_alias(&seen, *named)
+                    .filter(|alias| !kept.contains_key(named) && kept.contains_key(alias))
+                {
+                    aliased.insert(*named, alias);
+                }
+            }
             match names.iter().any(in_frame) {
                 true => kids_levels.push(*level),
                 false => {
@@ -7827,6 +7855,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         self.keep_named(
             &seen,
             &mut kept,
+            &mut aliased,
             &kids_levels,
             keys,
             &in_frame,
@@ -7940,18 +7969,21 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             want_level,
             child,
             args,
+            aliased,
             unseen: false,
         })
     }
 
     /// Keeps erased what the types of the locals at `roots` name, and what
     /// the types of those name in turn, each with the kept local it is read
-    /// for, which an error names.
+    /// for, which an error names. A local the lowering bound for itself is
+    /// kept by the name the program bound to it, noted in `aliased`.
     #[allow(clippy::too_many_arguments)]
     fn keep_named(
         &self,
         seen: &Seen,
         kept: &mut BTreeMap<u32, How>,
+        aliased: &mut BTreeMap<u32, u32>,
         roots: &[u32],
         keys: u32,
         in_frame: &dyn Fn(&u32) -> bool,
@@ -7971,6 +8003,18 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         while let (Some(term), Some(depth), Some(owner)) = (todo.pop(), depths.pop(), owners.pop())
         {
             for level in self.through_values(seen, term, depth)? {
+                // The value of an `await` is bound to `reply#k`, a name only
+                // the part after it binds. A type of the program reads it
+                // where it was bound, `b = one(x = a).await` after `a =
+                // reply#0`, and a later stop keeps it: by the program's name,
+                // which every part that holds the value binds (`lang.md` 2.5).
+                let level = match self.named_alias(seen, level) {
+                    Some(alias) => {
+                        aliased.insert(level, alias);
+                        alias
+                    }
+                    None => level,
+                };
                 if kept.contains_key(&level)
                     || seen.cells.contains(&level)
                     || level < keys
@@ -8640,6 +8684,29 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         })
     }
 
+    /// The local the program bound to the local at `level`, where the
+    /// lowering bound that one for itself: `first` for `reply#0` after
+    /// `first = reply#0`. A name with a `#` is bound only by the part that
+    /// made it; the program's name is bound by every part the value lives
+    /// in.
+    fn named_alias(&self, seen: &Seen, level: u32) -> Option<u32> {
+        let made = seen.locals.get(&level)?.sym?;
+        if !self.tree.interner.get(made).contains('#') {
+            return None;
+        }
+        let store = self.ctx.cx().store();
+        seen.locals.iter().find_map(|(alias, local)| {
+            let user = local.sym?;
+            let Some(Term::Var(Ix(ix))) = store.term(local.value?) else {
+                return None;
+            };
+            let named = alias.checked_sub(ix.checked_add(1)?)? == level
+                && visible(seen, *alias, user)
+                && !self.tree.interner.get(user).contains('#');
+            named.then_some(*alias)
+        })
+    }
+
     /// The levels a term names, under `depth` binders, read through the
     /// value of each transparent binding: such a binding is no field, its
     /// value is written where it is read.
@@ -8704,6 +8771,19 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             }
         }
         Ok(out)
+    }
+}
+
+/// Each local a stop keeps by the program's name for it is read by the
+/// field of that name. Where that name is no field, the local is read as
+/// before, never by the name's value, which is the local itself.
+fn aliases_reach(stop: &Stop, reach: &mut BTreeMap<u32, Reach>) {
+    for (level, alias) in &stop.aliased {
+        if stop.fields.iter().any(|field| field.level == *alias)
+            && let Some(how) = reach.get(alias).cloned()
+        {
+            reach.insert(*level, how);
+        }
     }
 }
 
@@ -8963,6 +9043,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         for field in &stop.fields {
             reach.insert(field.level, Reach::Name(field.field));
         }
+        aliases_reach(stop, &mut reach);
         // A parameter the state keeps equal to its argument is read as the
         // argument: every part over the arguments names it so, and the step
         // makes the two one where it matches the equation (`lang.md` 4.11).
@@ -8990,6 +9071,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         for field in &stop.fields {
             reach.insert(field.level, Reach::Name(self.binder_name(field, true)));
         }
+        aliases_reach(stop, &mut reach);
         reach.extend((*self.params_reach()).clone());
         Ok(Rc::new(reach))
     }

@@ -1,0 +1,41 @@
+// A body awaits three children in a row, each given the result of the one
+// before. The type of the third child's argument names the reply to the first
+// through the binding the program gave it, and the state of the third await
+// keeps that reply by its name in the program (lang.md 2.5).
+
+(Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+half = async function (x: u64) -> u64 {
+    .Yield(result = yielded) = driver.yield_now().await;
+    x / 2
+};
+
+three = async function (x: u64) -> u64 {
+    a = half(x).await;
+    b = half(x = a).await;
+    c = half(x = b).await;
+    c
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(three, (x = 64))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after)) = driver.block_on(fut = three(x = 64), at = root, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 8 {
+        .Yes { puts(text = "three halves of 64 give 8"); }
+        .No { puts(text = "three halves of 64 give another value"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = after, D = inline);
+    close_heap();
+    .Ok(value = { })
+};
