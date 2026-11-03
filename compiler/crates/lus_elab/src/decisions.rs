@@ -114,6 +114,9 @@ struct Offered {
 /// the decisions offered for them, and the decisions made meanwhile.
 #[derive(Default)]
 struct Frame {
+    /// Whether the run keeps decisions at all: a run with no store opens
+    /// frames that take and keep nothing.
+    active: bool,
     offered: Vec<Offered>,
     made: Vec<Made>,
 }
@@ -130,7 +133,7 @@ thread_local! {
 ///
 /// Constant.
 pub(crate) fn open() -> bool {
-    FRAMES.with(|frames| !frames.borrow().is_empty())
+    FRAMES.with(|frames| frames.borrow().last().is_some_and(|frame| frame.active))
 }
 
 /// Opens a frame for the holes the elaborator decides next, with what the
@@ -142,6 +145,7 @@ pub(crate) fn open() -> bool {
 /// One [`crate::cache::decision_candidates`] for each problem not asked
 /// already.
 pub(crate) fn open_with(ctx: &Ctx<'_, '_>, problems: Vec<Problem>) {
+    let active = ctx.cache().is_some();
     let mut offered: Vec<Offered> = Vec::new();
     for problem in problems {
         let asked = offered
@@ -161,6 +165,7 @@ pub(crate) fn open_with(ctx: &Ctx<'_, '_>, problems: Vec<Problem>) {
     }
     FRAMES.with(|frames| {
         frames.borrow_mut().push(Frame {
+            active,
             offered,
             made: Vec::new(),
         });
