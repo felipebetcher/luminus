@@ -202,6 +202,40 @@ lus_image::image_struct!(Entry {
     whole
 });
 
+/// One origin for each place of a piece, where the statement stands now,
+/// made in the order the places first come, sorted by place to be found.
+///
+/// # Cost
+///
+/// Two sorts of the places of the piece, and one origin for each distinct
+/// place.
+fn place_origins(
+    ctx: &mut Ctx<'_, '_>,
+    places: &[(u32, (u32, u32))],
+    tokens: &Tokens,
+    start: u32,
+) -> Option<Vec<((u32, u32), Origin)>> {
+    let mut first: Vec<((u32, u32), usize)> = places
+        .iter()
+        .enumerate()
+        .map(|(at, (_, place))| (*place, at))
+        .collect();
+    first.sort_unstable();
+    first.dedup_by_key(|(place, _)| *place);
+    first.sort_unstable_by_key(|(_, at)| *at);
+    let mut origins = Vec::with_capacity(first.len());
+    for (place, _) in first {
+        let (from, to) = tokens.span(place)?;
+        let span = lus_diag::span::Span {
+            start: start.checked_add(from)?,
+            end: start.checked_add(to)?,
+        };
+        origins.push((place, ctx.origin_of_span(span)));
+    }
+    origins.sort_unstable_by_key(|(place, _)| *place);
+    Some(origins)
+}
+
 /// Whether every slot the terms of an entry name is bound.
 fn terms_bound(entry: &Entry, binding: &slots::Binding) -> bool {
     entry.outside.iter().all(|reference| match reference {
@@ -506,9 +540,6 @@ pub(crate) struct State {
     clock: Option<(std::time::Instant, bool)>,
     /// What a read finds of each thing a statement that ended made.
     pub(crate) found: RefCell<values::Finds>,
-    /// What a part of the table of builtins holds, by the part and what the
-    /// parts of the table are.
-    pub(crate) parts: RefCell<lus_core::ids::IdMap<(u8, values::Parts), Option<slots::Value>>>,
     /// Whether the attempts of the statement started from the fuels of an
     /// entry, and whether those fuels turned out not to hold.
     preset: bool,
@@ -960,7 +991,7 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
         let mark = run.ctx().cx().signature().global_count();
         let start = run.ctx_mut().checkpoint();
         let definitions = run.definitions.len();
-        if apply_whole(run, &entry, &binding, &fuels).is_some() {
+        if apply_whole(run, entry, &binding, &fuels).is_some() {
             if let Some(state) = run.ctx_mut().cache_mut() {
                 state.taken += 1;
                 state.taken_whole += 1;
@@ -998,7 +1029,7 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
 /// what the run says of its item.
 fn apply_whole(
     run: &mut Elaboration<'_, '_>,
-    entry: &Entry,
+    mut entry: Entry,
     binding: &slots::Binding,
     fuels_at: &[i64],
 ) -> Option<()> {
@@ -1069,26 +1100,20 @@ fn apply_whole(
         };
         added.ok()?;
     }
-    let mut origins: BTreeMap<(u32, u32), Origin> = BTreeMap::new();
-    for (_, place) in &entry.piece.places {
-        if !origins.contains_key(place) {
-            let (from, to) = tokens.span(*place)?;
-            let span = lus_diag::span::Span {
-                start: start.checked_add(from)?,
-                end: start.checked_add(to)?,
-            };
-            origins.insert(*place, ctx.origin_of_span(span));
-        }
-    }
+    // The piece is read once: its ops move into the store.
+    let piece = std::mem::take(&mut entry.piece);
+    let origins = place_origins(ctx, &piece.places, &tokens, start)?;
     let imported = ctx
         .cx_mut()
         .store_mut()
-        .import_placed(&entry.piece, &outside, &mut |place| {
-            origins.get(&place).copied().unwrap_or(Origin::CHECKER)
+        .import_owned(piece, &outside, &mut |place| {
+            origins
+                .binary_search_by_key(&place, |(at, _)| *at)
+                .map_or(Origin::CHECKER, |at| origins[at].1)
         })
         .ok()?;
     if !entry.types.is_empty()
-        && make_types(ctx, entry, &imported, (type_cons, ctors), &type_levels).is_none()
+        && make_types(ctx, &entry, &imported, (type_cons, ctors), &type_levels).is_none()
     {
         return None;
     }
@@ -1631,7 +1656,7 @@ pub(crate) fn before_body(
     }
     if let Some((entry, binding)) = chosen {
         let clock = std::time::Instant::now();
-        let loaded = load(ctx, &entry, &binding);
+        let loaded = load(ctx, entry, &binding);
         if let Some(state) = ctx.cache_mut() {
             state.timing[2] += clock.elapsed();
         }
@@ -1737,7 +1762,7 @@ fn resolved(
 
 /// Reads an entry into the run: its terms, its levels and their
 /// constraints.
-fn load(ctx: &mut Ctx<'_, '_>, entry: &Entry, binding: &slots::Binding) -> Option<Loaded> {
+fn load(ctx: &mut Ctx<'_, '_>, mut entry: Entry, binding: &slots::Binding) -> Option<Loaded> {
     let state = ctx.cache()?;
     let current = state.current.as_ref()?;
     let starts = current.starts;
@@ -1790,26 +1815,20 @@ fn load(ctx: &mut Ctx<'_, '_>, entry: &Entry, binding: &slots::Binding) -> Optio
         };
         added.ok()?;
     }
-    let mut origins: BTreeMap<(u32, u32), Origin> = BTreeMap::new();
-    for (_, place) in &entry.piece.places {
-        if !origins.contains_key(place) {
-            let (from, to) = tokens.span(*place)?;
-            let span = lus_diag::span::Span {
-                start: start.checked_add(from)?,
-                end: start.checked_add(to)?,
-            };
-            origins.insert(*place, ctx.origin_of_span(span));
-        }
-    }
+    // The piece is read once: its ops move into the store.
+    let piece = std::mem::take(&mut entry.piece);
+    let origins = place_origins(ctx, &piece.places, &tokens, start)?;
     let imported = ctx
         .cx_mut()
         .store_mut()
-        .import_placed(&entry.piece, &outside, &mut |place| {
-            origins.get(&place).copied().unwrap_or(Origin::CHECKER)
+        .import_owned(piece, &outside, &mut |place| {
+            origins
+                .binary_search_by_key(&place, |(at, _)| *at)
+                .map_or(Origin::CHECKER, |at| origins[at].1)
         })
         .ok()?;
     if !entry.types.is_empty()
-        && make_types(ctx, entry, &imported, (type_cons, ctors), &type_levels).is_none()
+        && make_types(ctx, &entry, &imported, (type_cons, ctors), &type_levels).is_none()
     {
         return None;
     }
