@@ -155,7 +155,7 @@ pub(crate) fn key(check: &Check) -> Option<Hash> {
     // `LUS_CACHE_RUNS=off` checks again, taking only what each statement
     // kept, so the cache of statements can be measured alone.
     let off = std::env::var("LUS_CACHE_RUNS").is_ok_and(|value| value == "off");
-    if check.timings || off || std::env::var_os("LUS_READS").is_some() {
+    if check.timings || off {
         return None;
     }
     lus_elab::kept::with_store(|_| ())?;
