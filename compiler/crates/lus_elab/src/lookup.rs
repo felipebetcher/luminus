@@ -79,7 +79,7 @@ impl Session {
         lus_core::read_set::note(|| lus_core::read_set::Read::Name {
             member,
             module: module.index(),
-            name: self.interner.get(name).to_string(),
+            name: self.interner.shared(name),
             answer: found.map(|head| match head {
                 Head::Item(item) => (item.module.index(), item.index),
                 Head::Module(target) => (target.index(), u32::MAX),

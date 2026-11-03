@@ -2153,7 +2153,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     }
 
     /// The name of that text, when the run has made it.
-    pub fn find_name(&self, text: &str) -> Option<Name> {
+    pub(crate) fn find_name(&self, text: &str) -> Option<Name> {
         self.by_text.get(text).copied()
     }
 

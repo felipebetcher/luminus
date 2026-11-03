@@ -1,6 +1,7 @@
 //! The interner: every name of a run becomes a small number.
 
 use std::num::NonZeroU32;
+use std::sync::Arc;
 
 /// One interned text. The index into the interner is the number minus one.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -9,12 +10,12 @@ pub struct Symbol(NonZeroU32);
 /// Holds the text of every symbol of a run. One interner serves the whole run.
 #[derive(Default)]
 pub struct Interner {
-    texts: Vec<Box<str>>,
+    texts: Vec<Arc<str>>,
     /// From the text to its symbol. It is never iterated, so no output of the
     /// compiler can depend on the order of a hash map. The texts are the
     /// source's, so the table keeps the standard hasher.
     #[allow(clippy::disallowed_types)]
-    symbols: std::collections::HashMap<Box<str>, Symbol>,
+    symbols: std::collections::HashMap<Arc<str>, Symbol>,
 }
 
 impl Interner {
@@ -28,7 +29,7 @@ impl Interner {
         if let Some(&symbol) = self.symbols.get(text) {
             return symbol;
         }
-        let stored: Box<str> = Box::from(text);
+        let stored: Arc<str> = Arc::from(text);
         self.texts.push(stored.clone());
         // The count is the index plus one, so it is never zero. A run interns
         // at most one symbol for each token, so it stays far below `u32::MAX`.
@@ -42,6 +43,16 @@ impl Interner {
     pub fn get(&self, sym: Symbol) -> &str {
         let index = sym.0.get() as usize - 1;
         self.texts.get(index).map_or("", |text| &**text)
+    }
+
+    /// The text of `sym`, shared: a copy of it makes no new text. A symbol
+    /// from another interner gives the empty text.
+    pub fn shared(&self, sym: Symbol) -> Arc<str> {
+        let index = sym.0.get() as usize - 1;
+        self.texts
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| Arc::from(""))
     }
 
     /// The symbol of `text` when it was interned, without interning it: a
