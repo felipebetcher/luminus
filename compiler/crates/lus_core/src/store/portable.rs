@@ -445,6 +445,18 @@ fn hash_skeleton(op: &Op, hasher: &mut ContentHasher) {
     }
 }
 
+/// The kind of a thing outside a piece, as a hash counts it.
+fn outside_kind(outside: Outside) -> u8 {
+    match outside {
+        Outside::Global(_) => 0,
+        Outside::TypeCon(_) => 1,
+        Outside::Ctor(_) => 2,
+        Outside::Level(_) => 3,
+        Outside::Name(_) => 4,
+        Outside::Decided(_) => 5,
+    }
+}
+
 /// Writes the nodes some roots of a store reach into a [`Piece`].
 pub struct Export<'a> {
     store: &'a TermStore,
@@ -454,6 +466,11 @@ pub struct Export<'a> {
     identified: &'a dyn Fn(DecidedId) -> bool,
     place: Option<&'a dyn Fn(Origin) -> Option<(u32, u32)>>,
     outside_at: std::collections::BTreeMap<Outside, u32>,
+    /// For each thing outside the piece, its place among those of its
+    /// kind.
+    of_kind: Vec<u32>,
+    /// How many things of each kind the piece names outside so far.
+    kinds: [u32; 6],
     terms: IdMap<u32, u32>,
     lists: std::collections::BTreeMap<(u32, u32), u32>,
     telescopes: IdMap<u32, u32>,
@@ -476,8 +493,9 @@ impl<'a> Export<'a> {
     /// by their id, which the piece names outside itself.
     ///
     /// Each op gets a hash of what it is and of the hashes of what it holds,
-    /// where a thing outside the piece counts by its kind and its place in
-    /// [`Piece::outside`], and a name by its text: the hash of a term is its
+    /// where a thing outside the piece counts by its kind and its place
+    /// among those of its kind in [`Piece::outside`], and a name by its
+    /// text: the hash of a term is its
     /// shape, the same in any run and with any sharing of its nodes, and
     /// with the things it names outside in the order it first names them.
     ///
@@ -497,6 +515,8 @@ impl<'a> Export<'a> {
             identified,
             place: None,
             outside_at: Default::default(),
+            of_kind: Vec::new(),
+            kinds: [0; 6],
             terms: IdMap::default(),
             lists: Default::default(),
             telescopes: IdMap::default(),
@@ -570,7 +590,9 @@ impl<'a> Export<'a> {
     }
 
     /// The hash a thing outside the piece counts by in the hash of what
-    /// holds it: its kind and its place, or the text of a name.
+    /// holds it: its kind and its place among those of its kind, or the
+    /// text of a name. Two names of one text may be two things outside, so
+    /// a name moves no place of another kind.
     fn outside_child(&self, at: u32) -> Hash {
         let mut hasher = ContentHasher::new("luminus cache 1 outside");
         match self.piece.outside.get(at as usize) {
@@ -578,15 +600,8 @@ impl<'a> Export<'a> {
                 hasher.u8(4).text(&(self.name_text)(*name));
             }
             Some(outside) => {
-                let kind = match outside {
-                    Outside::Global(_) => 0,
-                    Outside::TypeCon(_) => 1,
-                    Outside::Ctor(_) => 2,
-                    Outside::Level(_) => 3,
-                    Outside::Name(_) => 4,
-                    Outside::Decided(_) => 5,
-                };
-                hasher.u8(kind).u32(at);
+                let place = self.of_kind.get(at as usize).copied().unwrap_or(u32::MAX);
+                hasher.u8(outside_kind(*outside)).u32(place);
             }
             None => {
                 hasher.u8(255);
@@ -626,6 +641,9 @@ impl<'a> Export<'a> {
         let at = crate::count(self.piece.outside.len());
         self.piece.outside.push(outside);
         self.outside_at.insert(outside, at);
+        let kind = usize::from(outside_kind(outside));
+        self.of_kind.push(self.kinds[kind]);
+        self.kinds[kind] += 1;
         at
     }
 
