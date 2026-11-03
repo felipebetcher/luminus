@@ -320,7 +320,8 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
     ctx.declare_global(
         Some(item),
         GlobalDecl::new(name, sort, Some(body), Unfold::Transparent, GlobalKind::Def),
-    );
+    )
+    .expect("the signature knows the global it made");
     let mut infos = Vec::new();
     for (sym, ctor) in [zero, succ].iter().zip(ctors.iter()) {
         if let Some(ctor) = ctor {
@@ -392,7 +393,8 @@ pub fn with_unit(ctx: &mut Ctx, unit: Symbol) {
     ctx.declare_global(
         Some(item),
         GlobalDecl::new(name, sort, Some(body), Unfold::Transparent, GlobalKind::Def),
-    );
+    )
+    .expect("the signature knows the global it made");
     let ctors = match ctor {
         Some(ctor) => vec![CtorInfo {
             sym: unit,

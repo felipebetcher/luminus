@@ -2156,7 +2156,9 @@ fn apply_whole(
             made.unfold,
             made.kind,
         );
-        let id = ctx.declare_global_as(made.of_item.then_some(item), decl, Some(made.action));
+        let id = ctx
+            .declare_global_as(made.of_item.then_some(item), decl, Some(made.action))
+            .ok()?;
         if id.index() != globals + count_of(at) {
             return None;
         }
@@ -2899,7 +2901,9 @@ fn load(
         // The piece named the global by the id it was to have.
         (None, Some(ty)) => {
             let ty = imported.term(ty);
-            let global = ctx.declare_item(item, name, ty, lus_core::signature::GlobalKind::Def);
+            let global = ctx
+                .declare_item(item, name, ty, lus_core::signature::GlobalKind::Def)
+                .ok()?;
             ctx.set_definition_global(global);
             (global.index() == globals).then_some(global)?
         }

@@ -7085,7 +7085,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
         }
     }
 
-    /// Declares a global and links it to the item that writes it.
+    /// Declares a global and links it to the item that writes it. An error
+    /// is one of the signature, which made the global and then does not
+    /// know it.
     ///
     /// # Cost
     ///
@@ -7100,7 +7102,11 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// [`Ctx::declare_item`], `crate::devices::declare`,
     /// `crate::function::self_global`, `crate::inductive::self_global`,
     /// `crate::statics::define`.
-    pub fn declare_global(&mut self, item: Option<ItemRef>, decl: GlobalDecl) -> GlobalId {
+    pub fn declare_global(
+        &mut self,
+        item: Option<ItemRef>,
+        decl: GlobalDecl,
+    ) -> Result<GlobalId, CoreError> {
         self.declare_global_as(item, decl, None)
     }
 
@@ -7121,14 +7127,13 @@ impl<'s, 'r> Ctx<'s, 'r> {
         item: Option<ItemRef>,
         decl: GlobalDecl,
         action: Option<bool>,
-    ) -> GlobalId {
+    ) -> Result<GlobalId, CoreError> {
         let global = self.cx.signature_mut().add_global(decl);
         // The constructors a definition sees are those of its module and the
         // ones exported (`lang.md` 2.9).
-        let _ = self
-            .cx
+        self.cx
             .signature_mut()
-            .set_module(global, self.module.index());
+            .set_module(global, self.module.index())?;
         // A function that takes or gives a token is an action by its type
         // alone (rule 6 of `lang.md` 1.3), and a call of it is no term from
         // here on: in its own body, and in whatever is elaborated after it.
@@ -7138,7 +7143,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             lus_core::check::action::action_by_type(&self.cx, decl.ty).unwrap_or(false)
         });
         if action {
-            let _ = self.cx.signature_mut().set_action(global);
+            self.cx.signature_mut().set_action(global)?;
         }
         if let Some(item) = item {
             if let Some(was) = self.globals.insert(item, global) {
@@ -7146,7 +7151,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             }
             self.items.insert(global, item);
         }
-        global
+        Ok(global)
     }
 
     /// A global with a type and no body: an `extern`, an `axiom` or a forward
@@ -7161,7 +7166,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         name: Name,
         ty: TermId,
         kind: GlobalKind,
-    ) -> GlobalId {
+    ) -> Result<GlobalId, CoreError> {
         self.declare_global(
             Some(item),
             GlobalDecl::new(name, ty, None, Unfold::Transparent, kind),

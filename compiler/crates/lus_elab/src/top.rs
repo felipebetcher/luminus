@@ -1328,7 +1328,7 @@ fn declare<'r>(
         // A global the caller declared before the run keeps the type it was
         // given; the type the source writes is checked all the same.
         Some(global) => global,
-        None => ctx.declare_item(item, name, ty, kind),
+        None => ctx.declare_item(item, name, ty, kind)?,
     };
     mark_checker_function(ctx, global, ty_written)?;
     mark_variadic(ctx, global, ty_written)?;
@@ -1422,7 +1422,7 @@ fn define<'r>(
         && let Some(written) = declared
     {
         let (ty, ghost) = definition_type(ctx, written)?;
-        let global = ctx.declare_item(item, name, ty, GlobalKind::Def);
+        let global = ctx.declare_item(item, name, ty, GlobalKind::Def)?;
         if ghost {
             ctx.cx_mut().signature_mut().set_ghost(global)?;
         }
@@ -1492,7 +1492,7 @@ fn define<'r>(
             // A definition with no declared type takes the type of its value.
             let ty = ctx.quote(&ty)?;
             let ty = zonked(ctx, ty)?;
-            let global = ctx.declare_item(item, name, ty, GlobalKind::Def);
+            let global = ctx.declare_item(item, name, ty, GlobalKind::Def)?;
             ctx.set_definition_global(global);
             global
         }
@@ -1870,10 +1870,14 @@ fn declare_first_root<'r>(ctx: &mut Ctx<'_, 'r>, mask: GlobalId) {
     let range = ctx.cx_mut().store_mut().add_terms(&[thread, top]);
     let ty = ctx.add(Term::App(former, range), origin);
     let name = ctx.made_name("Mask(invariant.first, .Top)");
-    let global = ctx.declare_global(
+    // A signature that does not know the global it made has no first root,
+    // as one with no `Top`.
+    let Ok(global) = ctx.declare_global(
         None,
         GlobalDecl::new(name, ty, None, Unfold::Transparent, GlobalKind::Extern),
-    );
+    ) else {
+        return;
+    };
     ctx.cx_mut()
         .signature_mut()
         .builtins_mut()
@@ -1895,10 +1899,12 @@ fn declare_first_root<'r>(ctx: &mut Ctx<'_, 'r>, mask: GlobalId) {
 fn declare_first_blocking<'r>(ctx: &mut Ctx<'_, 'r>, blocking: GlobalId) {
     let ty = ctx.add(Term::Global(blocking), Origin::CHECKER);
     let name = ctx.made_name("Blocking");
-    let global = ctx.declare_global(
+    let Ok(global) = ctx.declare_global(
         None,
         GlobalDecl::new(name, ty, None, Unfold::Transparent, GlobalKind::Extern),
-    );
+    ) else {
+        return;
+    };
     ctx.cx_mut()
         .signature_mut()
         .builtins_mut()
