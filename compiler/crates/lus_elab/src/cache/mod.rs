@@ -1106,9 +1106,7 @@ pub(crate) struct State {
 }
 
 impl State {
-    /// A state when `LUS_CACHE_DIR` names a directory, and `LUS_READS`
-    /// does not ask for the reads of every statement, which share the same
-    /// notes.
+    /// A state when `LUS_CACHE_DIR` names a directory.
     pub(crate) fn from_env() -> Option<Box<State>> {
         // Whether the store held entries is asked once, as the process
         // begins its first check: every run of the process is one check
@@ -1116,9 +1114,6 @@ impl State {
         static AGAIN: OnceLock<Option<bool>> = OnceLock::new();
         let again = (*AGAIN
             .get_or_init(|| with_store(|store| store.has_rows(lus_cache::Table::Statement))))?;
-        if std::env::var_os("LUS_READS").is_some() {
-            return None;
-        }
         Some(Box::new(State {
             again,
             ..State::default()

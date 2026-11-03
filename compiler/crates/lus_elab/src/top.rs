@@ -257,12 +257,6 @@ impl<'s, 'r> Elaboration<'s, 'r> {
         &self.fuels
     }
 
-    /// The table of what may not end and what never reduces, with the
-    /// context it reads.
-    pub(crate) fn closed_with_cx(&mut self) -> (&mut Table, &lus_core::eval::Cx<'r>) {
-        (&mut self.closed, self.ctx.cx())
-    }
-
     /// How many times a statement was taken back to where it started and
     /// elaborated again with more fuels (`lang.md` 2.14).
     pub fn rewinds(&self) -> u32 {
@@ -405,10 +399,8 @@ fn elaborate_all<'s>(
     let mut given = given;
     let mut actions = BTreeSet::new();
     loop {
-        crate::read_log::clear();
         let mut run = elaborate_once(session, given, actions.clone(), &prepare, left);
         if run.late_actions.is_subset(&actions) {
-            crate::read_log::write(&mut run);
             crate::cache::finish_run(&mut run.ctx, &run.check);
             crate::cache::report(&run);
             return run;
@@ -502,7 +494,6 @@ fn module_items<'s>(
             continue;
         };
         in_own_region(run, |run| {
-            let mut begun = crate::read_log::begin(run, item, stmt);
             let diagnostics = run.diagnostics.len();
             crate::cache::begin_statement(&mut run.ctx, item, stmt);
             let defined = run.definitions.len();
@@ -516,14 +507,12 @@ fn module_items<'s>(
             let defined = run.definitions.len() > defined;
             let (ctx, closed) = run.ctx_and_closed();
             crate::cache::end_statement(ctx, closed, clean, &fuels, defined);
-            crate::read_log::elaborated(&mut begun);
             let so_far = Declared {
                 module,
                 globals: (first.0, run.ctx.cx().signature().global_count()),
                 type_cons: (first.1, run.ctx.cx().signature().type_con_count()),
             };
             left(run, &so_far, false);
-            crate::read_log::end(run, begun);
         });
     }
 }
