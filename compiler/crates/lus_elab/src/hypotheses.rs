@@ -31,7 +31,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use lus_core::error::CoreError;
-use lus_core::eval::{Cx, Unfolding, force_at_with};
+use lus_core::eval::{Cx, SavedDefs, Unfolding, force_at_with};
 use lus_core::ids::{GlobalId, TypeConId};
 use lus_core::ids::{Lvl, Name, TermId};
 use lus_core::quote::{QuoteMode, quote, quote_onto};
@@ -1326,12 +1326,22 @@ fn moved_under<'r>(
 
 /// A value of the binders of the metavariable of the hole, as a term of
 /// them.
+///
+/// The binders are numbered from zero, and so are the locals a branch
+/// defined. Under those definitions a binder, or a variable a function in
+/// the value opens past them, would read as the local of the same number
+/// and take its value: `function (e) { pow2(e) }` opened where a branch
+/// defined that local as `0` would be written `function (e) { 1 }`. So the
+/// value is written with no definition in force (`lang.md` 2.6).
 fn written_under<'r>(
     ctx: &mut Ctx<'_, 'r>,
     site: &HoleSite<'r>,
     moved: &Value<'r>,
 ) -> Option<TermId> {
-    quote(ctx.cx_mut(), site.arity, moved, QuoteMode::Folded).ok()
+    let defs = ctx.cx_mut().swap_defs_only(SavedDefs::default());
+    let written = quote(ctx.cx_mut(), site.arity, moved, QuoteMode::Folded);
+    ctx.cx_mut().swap_defs(defs);
+    written.ok()
 }
 
 /// The value of a term of the binders of a metavariable, in a scope that
