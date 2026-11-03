@@ -63,9 +63,9 @@ use crate::BIG_STACK;
 /// What the kernel answers on a whole run.
 pub(crate) type Answer = Result<(), Vec<Refusal>>;
 
-/// What the thread gives back: its answer, and what it checked and
-/// accepted.
-type Checked = (Answer, Vec<Accepted>);
+/// What the thread gives back: its answer, `None` where it does not count,
+/// and what it checked and accepted.
+type Checked = (Option<Answer>, Vec<Accepted>);
 
 /// How many nodes the store grows by, at least, between two pieces handed
 /// over inside a module: a count, so that one program is cut alike on every
@@ -189,12 +189,21 @@ impl Pipeline {
     /// from the start, or a copy that would not be a prefix stops the
     /// thread: its answer would not count.
     pub(crate) fn left(&mut self, session: &Session, run: &mut Elaboration, piece: &Declared) {
-        if self.to_thread.is_none() {
+        if self.answer.is_none() {
             return;
         }
         let at = (run.declared().len(), piece.globals.1);
         let made_again = at < self.at;
         self.at = at;
+        // A thread that stopped at a refusal holds what it accepted of this
+        // run, which a run made again from the start does not have.
+        if made_again {
+            self.stop();
+            return;
+        }
+        if self.to_thread.is_none() {
+            return;
+        }
         let failed = !session.diagnostics().is_empty() || !run.diagnostics().is_empty();
         let roots = roots_of(run.ctx().cx().signature(), piece);
         let delta =
@@ -244,44 +253,47 @@ impl Pipeline {
         globals: &[GlobalId],
         mains: &[GlobalId],
     ) -> Option<Answer> {
-        self.to_thread.as_ref()?;
-        // What the passes added at the end is no part of what the kernel
-        // reads; what counts is that nothing copied changed.
-        if run
-            .ctx_mut()
-            .cx_mut()
-            .store_mut()
-            .delta_since(self.mark, &Roots::default(), &mut self.reached)
-            .is_none()
-        {
-            self.stop();
-            return None;
+        self.answer.as_ref()?;
+        // A thread that stopped at a refusal is only joined.
+        if self.to_thread.is_some() {
+            // What the passes added at the end is no part of what the
+            // kernel reads; what counts is that nothing copied changed.
+            if run
+                .ctx_mut()
+                .cx_mut()
+                .store_mut()
+                .delta_since(self.mark, &Roots::default(), &mut self.reached)
+                .is_none()
+            {
+                self.stop();
+                return None;
+            }
+            let end = End {
+                signature: run.ctx().cx().signature().clone(),
+                info: run.check_info().clone(),
+                globals: globals.to_vec(),
+                mains: mains.to_vec(),
+            };
+            self.send(Message::End(Box::new(end)));
         }
-        let end = End {
-            signature: run.ctx().cx().signature().clone(),
-            info: run.check_info().clone(),
-            globals: globals.to_vec(),
-            mains: mains.to_vec(),
-        };
-        self.send(Message::End(Box::new(end)));
         self.to_thread = None;
         // A panic of the thread says nothing the kernel run here would not
-        // say again, and the run reports that one.
+        // say again, and the run reports that one. What the thread accepted
+        // is kept, though a refusal leaves its answer to the run.
         let (answer, accepted) = self.answer.take()?.join().ok().flatten()?;
-        if answer.is_ok() {
-            lus_elab::verdicts::keep(run, accepted.into_iter().map(found).collect());
-        }
-        Some(answer)
+        lus_elab::verdicts::keep(run, accepted.into_iter().map(found).collect());
+        answer
     }
 
-    /// Sends to the thread, and stops it if it is gone.
+    /// Sends to the thread. A thread gone stopped at a refusal, and is
+    /// joined at the end for what it accepted before.
     fn send(&mut self, message: Message) {
         let sent = self
             .to_thread
             .as_ref()
             .is_some_and(|to_thread| to_thread.send(message).is_ok());
         if !sent {
-            self.stop();
+            self.to_thread = None;
         }
     }
 
@@ -383,7 +395,15 @@ fn check_as_left(from_main: &mpsc::Receiver<Message>) -> Option<Checked> {
     let mut copy = Copy::default();
     loop {
         match from_main.recv().ok()? {
-            Message::Module(module) => copy.module(*module)?,
+            Message::Module(module) => {
+                if copy.module(*module).is_none() {
+                    // A refusal stops the thread: what it accepted before
+                    // stands, and the run checks the whole for its answer.
+                    // A copy that went apart from the run keeps nothing.
+                    let refused = copy.checking.refused() && !copy.store.missed();
+                    return refused.then_some((None, copy.accepted));
+                }
+            }
             Message::End(end) => return copy.end(*end),
         }
     }
@@ -479,7 +499,7 @@ impl Copy {
             &some_value,
             &self.mains,
         );
-        answer.is_ok().then_some((answer, self.accepted))
+        Some((answer.is_ok().then_some(answer), self.accepted))
     }
 }
 

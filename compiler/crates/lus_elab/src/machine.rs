@@ -703,14 +703,10 @@ pub fn prepare<'s, 'r>(
     part: Part,
 ) -> Elab<'r, (&'s Ast, u32, Option<ExprId>, ExprId)> {
     let key = (ctx.module(), function);
-    let index = ctx.machines().keys().position(|known| *known == key);
-    let index = index.unwrap_or(ctx.machines().len());
+    let number = numbered(ctx, key);
     if !ctx.machines().contains_key(&key) {
         ctx.machines_mut().insert(key, Machine::default());
     }
-    let number = u32::try_from(index)
-        .unwrap_or(u32::MAX / 4)
-        .saturating_mul(3);
     let Some(src) = ctx.module_ast() else {
         return Err(never(ctx, function, "an async function in no module"));
     };
@@ -731,6 +727,23 @@ pub fn prepare<'s, 'r>(
             "a part of an async function with no definition",
         )),
     }
+}
+
+/// The first number of the trees of the machine at `key`: its place among
+/// the machines of the run, the next one when it has none yet, three
+/// numbers to each.
+fn numbered(ctx: &Ctx<'_, '_>, key: (ModuleId, ExprId)) -> u32 {
+    let index = ctx.machines().keys().position(|known| *known == key);
+    let index = index.unwrap_or(ctx.machines().len());
+    u32::try_from(index)
+        .unwrap_or(u32::MAX / 4)
+        .saturating_mul(3)
+}
+
+/// The number of the tree of the plain function of the machine at `key`,
+/// which a source expression of it names.
+pub(crate) fn plain_tree(ctx: &Ctx<'_, '_>, key: (ModuleId, ExprId)) -> u32 {
+    numbered(ctx, key).saturating_add(2)
 }
 
 /// The tree of a part, built when it is first asked for: the plain

@@ -761,10 +761,19 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
     let edges = ctx.levels().edge_count();
     let had_global = ctx.global_of_item(item).is_some();
     let machines = ctx.machine_count();
-    let base = match ctx.stmt(stmt) {
-        lus_syntax::ast::Stmt::Def {
-            value: Some(value), ..
-        } => Some(ctx.written(value).parts()),
+    // The fuels of a plain function are in the tree the checker builds for
+    // it, which its machine numbers.
+    let base = match (ctx.stmt(stmt), machine) {
+        (_, Some((key, true))) => Some((
+            key.0.index() | (crate::machine::plain_tree(ctx, key) << 16),
+            0,
+        )),
+        (
+            lus_syntax::ast::Stmt::Def {
+                value: Some(value), ..
+            },
+            _,
+        ) => Some(ctx.written(value).parts()),
         _ => None,
     };
     if let Some(state) = ctx.cache_mut() {
@@ -822,6 +831,12 @@ pub(crate) fn end_statement(
         let journal = ctx.cx_mut().signature_mut().take_journal();
         if clean && relative.is_some() {
             held = record_whole(ctx, closed, reads, &journal, ends, defined);
+        } else if let Some(state) = ctx.cache_mut() {
+            state.refuse(if clean {
+                "whole: fuels of another tree"
+            } else {
+                "whole: not clean"
+            });
         }
     }
     let item_global = ctx
@@ -1394,6 +1409,7 @@ fn record_whole(
         state,
         info: None,
         sent: None,
+        asking: None,
     };
     let mut recorder = Recorder::new(&mut answers, &[here], &own);
     record_reads(&mut recorder, reads, None);
@@ -1493,6 +1509,7 @@ fn holds(
         state,
         info: None,
         sent: None,
+        asking: None,
     };
     let Some(mut binding) = slots::check(&entry.reads, &[here], &mut run) else {
         let why = slots::first_broken(&entry.reads, &[here], &mut run);
@@ -1527,6 +1544,7 @@ pub(crate) fn fuels_to_try(ctx: &mut Ctx<'_, '_>, closed: &mut Table) -> Option<
         state,
         info: None,
         sent: None,
+        asking: None,
     };
     let found = entries.iter().find(|entry| {
         !entry.fuels.is_empty() && slots::check(&entry.reads, &[here], &mut run).is_some()
@@ -2087,6 +2105,7 @@ pub(crate) fn after_body(
         state,
         info: None,
         sent: None,
+        asking: None,
     };
     let mut recorder = Recorder::new(&mut run, &[here], &own);
     record_reads(&mut recorder, reads, Some(global));
@@ -2383,6 +2402,7 @@ fn entry_of(
             state,
             info: None,
             sent: None,
+            asking: None,
         };
         for global in &whole.globals {
             // A global the run changed after the statement, as the body a
@@ -2408,6 +2428,7 @@ fn entry_of(
         state,
         info: None,
         sent: None,
+        asking: None,
     };
     let mut recorder = Recorder::resume(&mut run, pending.parts, &own);
     let mut outside = Vec::with_capacity(piece.outside.len());
@@ -2584,6 +2605,7 @@ pub(crate) fn passes_end(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: Glob
         state,
         info: None,
         sent: None,
+        asking: None,
     };
     let mut recorder = Recorder::new(&mut run, &[here], &own);
     record_reads(&mut recorder, reads, Some(global));
@@ -2633,6 +2655,7 @@ pub(crate) fn passes_hold(ctx: &Ctx<'_, '_>, closed: &mut Table, taken: &Taken) 
         state,
         info: None,
         sent: None,
+        asking: None,
     };
     slots::check(&taken.reads, &[here], &mut run).is_some()
 }
@@ -2742,6 +2765,7 @@ fn verdict_key(
         state,
         info: None,
         sent: None,
+        asking: None,
     };
     let entity = Entity::Global(global);
     let (decl, decl_named) = slots::Answers::value(&mut answers, Of::Decl, entity)?;
@@ -2909,12 +2933,15 @@ pub(crate) fn verdict_offers(
                 .iter()
                 .map(|member| Entity::Global(*member))
                 .collect();
+            // A verdict is of its module: a name of the table of builtins
+            // is read as that module reaches it, wherever the check stands.
             let mut answers = Run {
                 ctx,
                 closed: None,
                 state,
                 info: Some(&info),
                 sent: None,
+                asking: state.module_of(Entity::Global(*global)),
             };
             let Some(binding) = slots::check(&kept.reads, &seeds, &mut answers) else {
                 if debug() {
@@ -2980,6 +3007,10 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
             state,
             info: Some(&info),
             sent,
+            asking: verdict
+                .globals
+                .first()
+                .and_then(|global| state.module_of(Entity::Global(*global))),
         };
         let mut recorder = Recorder::new(&mut answers, &seeds, &own);
         // The kernel's reads of the members are what the key holds.
@@ -3149,6 +3180,7 @@ pub(crate) fn decision_candidates(
             state,
             info: None,
             sent: None,
+            asking: None,
         };
         let Some(binding) = slots::check(&kept.reads, &seeds, &mut run) else {
             continue;
@@ -3196,6 +3228,7 @@ pub(crate) fn keep_decision(
         state,
         info: None,
         sent: None,
+        asking: None,
     };
     let mut recorder = Recorder::new(&mut run, &seeds, &own);
     record_reads(&mut recorder, reads, None);
