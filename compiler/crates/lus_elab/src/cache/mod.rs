@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use lus_core::check::closed::Table;
-use lus_core::ids::{CtorId, GlobalId, LevelId, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, LevelId, Name, Origin, TermId, TypeConId};
 use lus_core::library::{Found, Known};
 use lus_core::read_set::{self, Read};
 use lus_core::store::portable::{Export, Outside, Piece, PieceImage};
@@ -744,7 +744,7 @@ fn module_done(state: &mut State) {
 #[allow(clippy::type_complexity)]
 fn recorded(ctx: &mut Ctx<'_, '_>) -> Option<(Entry, slots::Binding, Vec<i64>, ModuleStmt)> {
     let state = ctx.cache_mut()?;
-    let current = state.current.as_ref()?;
+    let current = state.current()?;
     let (key, span) = (current.hash, current.span);
     let taking = state.taking.as_mut().filter(|taking| taking.holds)?;
     let stmt = taking.record.stmts.get(taking.at).cloned();
@@ -760,12 +760,8 @@ fn recorded(ctx: &mut Ctx<'_, '_>) -> Option<(Entry, slots::Binding, Vec<i64>, M
             terms_bound(&entry, &binding).then_some((entry, binding, fuels, stmt))
         });
     // A record that misses one statement holds for none after it.
-    match found {
-        Some(_) => {
-            taking.took += 1;
-            state.by_record += 1;
-        }
-        None => taking.holds = false,
+    if found.is_none() {
+        taking.holds = false;
     }
     found
 }
@@ -990,8 +986,112 @@ struct Current {
     /// The async function the statement is a part of, or the record of,
     /// and whether it is the plain function.
     machine: Option<((ModuleId, lus_syntax::ast::ExprId), bool)>,
-    /// Whether the reads of the whole statement are being noted.
-    whole: bool,
+}
+
+/// A run of `lus_core::read_set` the cache opened. It is closed when it is
+/// dropped, with every run opened inside it and left open, so a part that
+/// fails or is made again never leaves a run open past its own.
+struct ReadRun {
+    /// How many runs were open with it, itself included.
+    depth: usize,
+}
+
+impl ReadRun {
+    /// Opens a run inside the one open now, if any.
+    fn start() -> ReadRun {
+        read_set::start();
+        ReadRun {
+            depth: read_set::depth(),
+        }
+    }
+
+    /// Closes the run and gives what it read, with what the runs opened
+    /// inside it and left open read. The run around it notes the same.
+    fn finish(self) -> Vec<Read> {
+        let reads = self.close();
+        std::mem::forget(self);
+        reads
+    }
+
+    /// Closes every run opened inside this one, then this one, and gives
+    /// what this one read; nothing when a `read_set::clear` closed it.
+    fn close(&self) -> Vec<Read> {
+        if read_set::depth() < self.depth {
+            return Vec::new();
+        }
+        while read_set::depth() > self.depth {
+            read_set::finish();
+        }
+        read_set::finish()
+    }
+}
+
+impl Drop for ReadRun {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// The body of the definition of the statement being elaborated, in the
+/// attempt that stands.
+enum Body {
+    /// Taken from an entry, with what the passes found of it.
+    Taken(Option<Taken>),
+    /// Being elaborated, with its reads noted.
+    Noting(Recording, ReadRun),
+    /// Elaborated: what its entry will hold if its statement ends clean.
+    Made(Box<Pending>),
+}
+
+/// The statement being elaborated: what it is, and what its entry took or
+/// noted so far. It is made by [`begin_statement`] and ends with
+/// [`end_statement`]; the attempts of its definition in between begin and
+/// end the body, and a rewind of the context to before a body began drops
+/// what the body took or noted ([`State::rewound`]).
+struct Statement {
+    current: Current,
+    /// The reads of the whole statement, noted for an entry of it whole once
+    /// no such entry holds, with the journal of the signature open.
+    whole: Option<ReadRun>,
+    /// The body, and the count of bodies begun in the run when it began.
+    body: Option<(u64, Body)>,
+    /// The entries kept under its key, once read.
+    entries: Option<Entries>,
+    /// Whether the attempts started from the fuels of an entry, and whether
+    /// those fuels turned out not to hold.
+    preset: bool,
+    wrong: bool,
+    /// What it was taken whole from.
+    taken_now: Option<ModuleStmt>,
+    /// When it began.
+    began: std::time::Instant,
+}
+
+impl Statement {
+    /// A body begins: what an earlier attempt left of one is dropped, and
+    /// then `body` stands.
+    fn begin_body(&mut self, epoch: u64, body: impl FnOnce() -> Body) {
+        drop(self.body.take());
+        self.body = Some((epoch, body()));
+    }
+
+    /// The body being noted ends: its record and what it read.
+    fn end_body(&mut self) -> Option<(u64, Recording, Vec<Read>)> {
+        match self.body.take() {
+            Some((epoch, Body::Noting(recording, reads))) => {
+                Some((epoch, recording, reads.finish()))
+            }
+            other => {
+                self.body = other;
+                None
+            }
+        }
+    }
+
+    /// Whether the statement was taken, whole or its body.
+    fn taken(&self) -> bool {
+        self.taken_now.is_some() || matches!(self.body, Some((_, Body::Taken(_))))
+    }
 }
 
 /// A body being elaborated, with what the run held when it began.
@@ -1062,9 +1162,10 @@ pub(crate) struct State {
     by_key: BTreeMap<String, usize>,
     owners: [Vec<(u32, u32)>; 4],
     keys: Vec<String>,
-    current: Option<Current>,
-    recording: Option<Recording>,
-    pending: Option<Pending>,
+    stmt: Option<Statement>,
+    /// How many bodies the run began: a checkpoint of the context holds
+    /// it, so a rewind tells a body begun since.
+    bodies: u64,
     /// The bodies of statements that ended clean, by the key of their
     /// statement, written when the run ends: what the passes give a body
     /// after its statement, such as the evidence of a hole they decide, is
@@ -1076,24 +1177,14 @@ pub(crate) struct State {
     /// Time spent reading entries, checking their reads, and reading them
     /// back, for `LUS_CACHE_SAY`.
     timing: [std::time::Duration; 6],
-    /// When the statement being elaborated began, and whether its body
-    /// was taken.
-    clock: Option<(std::time::Instant, bool)>,
     /// What a read finds of each thing a statement that ended made.
     pub(crate) found: RefCell<values::Finds>,
-    /// Whether the attempts of the statement started from the fuels of an
-    /// entry, and whether those fuels turned out not to hold.
-    preset: bool,
-    wrong: bool,
-    /// The entries of the statement being elaborated, once read.
-    entries: Option<Entries>,
     /// The reads of the passes over each global whose statement wrote an
     /// entry, when they found nothing wrong.
     passed: BTreeMap<GlobalId, Reads>,
     /// What the passes found of each body taken from an entry, to write in
-    /// place of passing it; and that of the statement being elaborated.
+    /// place of passing it.
     taken_passes: BTreeMap<GlobalId, Taken>,
-    loaded_passes: Option<Taken>,
     passes_skipped: u32,
     /// Statements kept whole, and taken whole.
     kept_whole: u32,
@@ -1129,8 +1220,6 @@ pub(crate) struct State {
     making: Option<Vec<Making>>,
     /// The records of the modules this run kept whole, by their prefixes.
     records: Vec<(Hash, Vec<Making>)>,
-    /// What the statement begun was taken whole from.
-    taken_now: Option<ModuleStmt>,
     /// The pieces sent to the kernel's thread this run, in order.
     pieces: Vec<PieceMade>,
     /// The piece the passes go over now, and the records of the passes
@@ -1155,22 +1244,16 @@ impl State {
             by_key: Default::default(),
             owners: Default::default(),
             keys: Default::default(),
-            current: Default::default(),
-            recording: Default::default(),
-            pending: Default::default(),
+            stmt: Default::default(),
+            bodies: Default::default(),
             finished: Default::default(),
             taken: Default::default(),
             elaborated: Default::default(),
             written: Default::default(),
             timing: Default::default(),
-            clock: Default::default(),
             found: Default::default(),
-            preset: Default::default(),
-            wrong: Default::default(),
-            entries: Default::default(),
             passed: Default::default(),
             taken_passes: Default::default(),
-            loaded_passes: Default::default(),
             passes_skipped: Default::default(),
             kept_whole: Default::default(),
             taken_whole: Default::default(),
@@ -1186,12 +1269,32 @@ impl State {
             taking: Default::default(),
             making: Default::default(),
             records: Default::default(),
-            taken_now: Default::default(),
             pieces: Default::default(),
             passing: Default::default(),
             passes_records: Default::default(),
             ended: Default::default(),
         }))
+    }
+
+    /// The statement being elaborated.
+    fn current(&self) -> Option<&Current> {
+        self.stmt.as_ref().map(|stmt| &stmt.current)
+    }
+
+    /// The context went back to a checkpoint taken when the run had begun
+    /// `bodies` bodies: a body begun since is gone, and so is what it took
+    /// or noted.
+    pub(crate) fn rewound(&mut self, bodies: u64) {
+        if let Some(stmt) = &mut self.stmt
+            && stmt.body.as_ref().is_some_and(|(epoch, _)| *epoch > bodies)
+        {
+            stmt.body = None;
+        }
+    }
+
+    /// How many bodies the run began, for a checkpoint of the context.
+    pub(crate) fn bodies(&self) -> u64 {
+        self.bodies
     }
 
     fn refuse(&mut self, why: &'static str) {
@@ -1202,7 +1305,7 @@ impl State {
     /// name and part of the statement that made it, and its place among
     /// those of its kind it made.
     fn key_of(&self, kind: Kind, index: u32) -> (String, u32) {
-        if let Some(current) = &self.current
+        if let Some(current) = self.current()
             && index >= current.starts[kind as usize]
         {
             return (current.name.clone(), index - current.starts[kind as usize]);
@@ -1230,7 +1333,7 @@ impl State {
             Entity::Level(id) => (Kind::Level, id.index()),
             Entity::Module(_) | Entity::Item(_) | Entity::Decided(_) => return None,
         };
-        if let Some(current) = &self.current
+        if let Some(current) = self.current()
             && index >= current.starts[kind as usize]
         {
             return Some(current.item.module);
@@ -1255,7 +1358,7 @@ impl State {
     /// run has it.
     pub(crate) fn resolve(&self, kind: Kind, stmt: &str, local: u32, count: u32) -> Option<u32> {
         let at = kind as usize;
-        let (start, end) = if let Some(current) = self.current.as_ref().filter(|c| c.name == stmt) {
+        let (start, end) = if let Some(current) = self.current().filter(|c| c.name == stmt) {
             (current.starts[at], count)
         } else if stmt.is_empty() {
             (
@@ -1273,7 +1376,7 @@ impl State {
     /// Whether what a read finds of a thing stays as it is: the thing was
     /// made by a statement that ended.
     pub(crate) fn final_entity(&self, entity: Entity) -> bool {
-        let Some(current) = &self.current else {
+        let Some(current) = self.current() else {
             return true;
         };
         let (kind, index) = match entity {
@@ -1419,33 +1522,33 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
         _ => None,
     };
     if let Some(state) = ctx.cache_mut() {
-        state.current = Some(Current {
-            name,
-            hash,
-            item,
-            starts,
-            file,
-            span,
-            tokens,
-            base,
-            builtins,
-            edges,
-            had_global,
-            machines,
-            machine,
-            whole: false,
+        state.stmt = Some(Statement {
+            current: Current {
+                name,
+                hash,
+                item,
+                starts,
+                file,
+                span,
+                tokens,
+                base,
+                builtins,
+                edges,
+                had_global,
+                machines,
+                machine,
+            },
+            whole: None,
+            body: None,
+            entries: None,
+            preset: false,
+            wrong: false,
+            taken_now: None,
+            began: std::time::Instant::now(),
         });
-        state.pending = None;
-        state.recording = None;
-        state.preset = false;
-        state.wrong = false;
-        state.entries = None;
-        state.taken_now = None;
-        state.clock = Some((std::time::Instant::now(), false));
     }
 }
 
-/// The bytes of the name a statement gives its item, in its file.
 /// Ends the statement begun, and keeps its entry when it holds one and the
 /// statement left nothing an entry cannot hold.
 pub(crate) fn end_statement(
@@ -1457,20 +1560,18 @@ pub(crate) fn end_statement(
 ) {
     let ends = counts(ctx);
     let relative = ctx.cache().and_then(|state| relative_fuels(state, fuels));
-    // The reads and the writes of the whole statement, when it was noted
-    // whole: the body's own run, if still open, ends first.
-    let whole = ctx
-        .cache()
-        .and_then(|state| state.current.as_ref())
-        .is_some_and(|current| current.whole);
-    let mut held = None;
-    if whole {
-        if let Some(state) = ctx.cache_mut()
-            && state.recording.take().is_some()
-        {
-            read_set::finish();
+    // A body still noted, as one whose attempt failed, ends first: the whole
+    // statement read what it read.
+    let whole = ctx.cache_mut().and_then(|state| {
+        let stmt = state.stmt.as_mut()?;
+        if matches!(stmt.body, Some((_, Body::Noting(..)))) {
+            stmt.body = None;
         }
-        let reads = read_set::finish();
+        stmt.whole.take()
+    });
+    let mut held = None;
+    if let Some(whole) = whole {
+        let reads = whole.finish();
         let journal = ctx.cx_mut().signature_mut().take_journal();
         if clean && relative.is_some() {
             held = record_whole(ctx, closed, reads, &journal, ends, defined);
@@ -1484,34 +1585,46 @@ pub(crate) fn end_statement(
     }
     let item_global = ctx
         .cache()
-        .and_then(|state| state.current.as_ref())
+        .and_then(|state| state.current())
         .and_then(|current| ctx.global_of_item(current.item));
     let Some(state) = ctx.cache_mut() else {
         return;
     };
-    if state.recording.take().is_some() {
-        read_set::finish();
-    }
-    if let Some((began, taken)) = state.clock.take() {
-        let spent = began.elapsed();
-        state.timing[if taken { 4 } else { 5 }] += spent;
-        if state.cache.debug && !taken {
-            let name = state
-                .current
-                .as_ref()
-                .map_or("", |current| current.name.as_str());
-            eprintln!("cache: {name}: elaborated in {spent:?}");
-        }
-    }
-    let pending = state.pending.take();
-    let loaded_passes = state.loaded_passes.take();
-    let Some(current) = state.current.take() else {
+    let Some(stmt) = state.stmt.take() else {
         return;
     };
-    if let Some(taken) = loaded_passes
-        && let Some(global) = item_global
-    {
-        state.taken_passes.insert(global, taken);
+    let taken = stmt.taken();
+    let spent = stmt.began.elapsed();
+    state.timing[if taken { 4 } else { 5 }] += spent;
+    if state.cache.debug && !taken {
+        eprintln!("cache: {}: elaborated in {spent:?}", stmt.current.name);
+    }
+    let Statement {
+        current,
+        body,
+        taken_now,
+        ..
+    } = stmt;
+    // What the statement took or made counts once it stands.
+    let pending = match body {
+        Some((_, Body::Made(pending))) => {
+            state.elaborated += 1;
+            Some(*pending)
+        }
+        Some((_, Body::Taken(passes))) => {
+            state.taken += 1;
+            if let Some(taken) = passes
+                && let Some(global) = item_global
+            {
+                state.taken_passes.insert(global, taken);
+            }
+            None
+        }
+        _ => None,
+    };
+    if taken_now.is_some() {
+        state.taken += 1;
+        state.taken_whole += 1;
     }
     // The global of an item declared before its definition gets its body
     // here: what was kept of it is read again.
@@ -1524,7 +1637,7 @@ pub(crate) fn end_statement(
     // taken whole from, or the one it is kept whole as. A statement with
     // neither ends the record: what it holds before is written, since a
     // record that misses a statement holds for none after it.
-    let making = match (state.taken_now.take(), &held, &relative) {
+    let making = match (taken_now, &held, &relative) {
         (Some(taken), _, _) => Some(Making::Taken(taken)),
         (None, Some(_), Some(_)) => Some(Making::Kept {
             key: current.hash,
@@ -1596,6 +1709,7 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
     // its statements from the entry it was, under the things its slots
     // stood for, with no read checked.
     let mut chosen = recorded(ctx);
+    let by_record = chosen.is_some();
     let entries = match chosen {
         Some(_) => Rc::new(Vec::new()),
         None => match entries_of(ctx) {
@@ -1603,7 +1717,7 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
             None => return false,
         },
     };
-    let (key, span) = match ctx.cache().and_then(|state| state.current.as_ref()) {
+    let (key, span) = match ctx.cache().and_then(|state| state.current()) {
         Some(current) => (current.hash, current.span),
         None => return false,
     };
@@ -1616,7 +1730,7 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
                 Some(entry) if terms_bound(&entry, &binding) => {
                     let tokens = ctx
                         .cache()
-                        .and_then(|state| state.current.as_ref())
+                        .and_then(|state| state.current())
                         .map(|current| current.tokens.words())
                         .unwrap_or_default();
                     let taken = ModuleStmt {
@@ -1649,55 +1763,114 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
         let clock = std::time::Instant::now();
         let mark = run.ctx().cx().signature().global_count();
         let start = run.ctx_mut().checkpoint();
-        let definitions = run.definitions.len();
-        if apply_whole(run, entry, taken.sum, &binding, &fuels).is_some() {
-            if let Some(state) = run.ctx_mut().cache_mut() {
-                state.taken_now = Some(taken);
-                state.taken += 1;
-                state.taken_whole += 1;
-                state.timing[2] += clock.elapsed();
-                if let Some((_, taken)) = &mut state.clock {
-                    *taken = true;
+        match apply_whole(run.ctx_mut(), entry, taken.sum, &binding, &fuels) {
+            Some(made) => {
+                made.apply(run);
+                if let Some(state) = run.ctx_mut().cache_mut() {
+                    if by_record && let Some(taking) = &mut state.taking {
+                        taking.took += 1;
+                        state.by_record += 1;
+                    }
+                    state.timing[2] += clock.elapsed();
+                    if let Some(stmt) = &mut state.stmt {
+                        stmt.taken_now = Some(taken);
+                    }
+                }
+                return true;
+            }
+            None => {
+                // An entry that holds and cannot be made again is a fault
+                // of the cache: the statement is elaborated from where it
+                // began, and noted whole, and a record that gave the entry
+                // holds for none after it.
+                run.ctx_mut().rewind(start);
+                if let Some(taking) = run
+                    .ctx_mut()
+                    .cache_mut()
+                    .and_then(|state| state.taking.as_mut())
+                {
+                    taking.holds = false;
+                }
+                if cache.debug {
+                    eprintln!(
+                        "cache: {} whole: not made again at {mark}",
+                        current_name(run.ctx())
+                    );
                 }
             }
-            return true;
         }
-        // An entry that holds and cannot be made again is a fault of the
-        // cache; the statement is elaborated, from where it began.
-        run.ctx_mut().rewind(start);
-        run.definitions.truncate(definitions);
-        if cache.debug {
-            eprintln!(
-                "cache: {} whole: not made again at {mark}",
-                current_name(run.ctx())
-            );
-        }
-        return false;
     }
     let ctx = run.ctx_mut();
     ctx.cx_mut().signature_mut().open_journal();
-    read_set::start();
-    if let Some(current) = ctx.cache_mut().and_then(|state| state.current.as_mut()) {
-        current.whole = true;
+    if let Some(stmt) = ctx.cache_mut().and_then(|state| state.stmt.as_mut()) {
+        stmt.whole = Some(ReadRun::start());
     }
     false
 }
 
-/// Makes again what a statement kept whole made: its levels, its terms, its
-/// type formers and constructors, its globals with every table that holds
-/// something of them, the names of the table of builtins it declared, and
-/// what the run says of its item.
+/// What a statement taken whole leaves outside the context: what a read of
+/// each of its globals finds, what the passes found of its body, its
+/// definition and its fuels. It is applied once all of the statement is
+/// made again, since a rewind of the context does not take it back.
+struct WholeMade {
+    /// Each global, with the shape of its type and what a read of its body
+    /// finds.
+    shapes: Vec<(GlobalId, Shape, Shape)>,
+    passes: Option<(GlobalId, Taken)>,
+    defined: Option<crate::top::Defined>,
+    fuels: Option<(ItemRef, Vec<SourceExpr>)>,
+}
+
+impl WholeMade {
+    /// Applies what the statement left outside the context.
+    fn apply(self, run: &mut Elaboration<'_, '_>) {
+        if let Some(defined) = self.defined
+            && !run
+                .definitions
+                .iter()
+                .any(|known| known.item == defined.item)
+        {
+            run.definitions.push(defined);
+        }
+        if let Some((item, fuels)) = self.fuels {
+            run.set_item_fuels(item, fuels);
+        }
+        let Some(state) = run.ctx_mut().cache_mut() else {
+            return;
+        };
+        {
+            let mut found = state.found.borrow_mut();
+            for (id, ty, (body, body_named)) in self.shapes {
+                found.set_type(id, Some(ty));
+                found.set(
+                    Of::Body,
+                    Entity::Global(id),
+                    Some((body, Rc::from(body_named))),
+                );
+            }
+        }
+        if let Some((global, taken)) = self.passes {
+            state.taken_passes.insert(global, taken);
+        }
+    }
+}
+
+/// Makes again in the context what a statement kept whole made: its levels,
+/// its terms, its type formers and constructors, its globals with every
+/// table that holds something of them, the names of the table of builtins
+/// it declared, and what the context says of its item. What it left outside
+/// the context is given back, to apply once this succeeded; on `None` the
+/// caller rewinds the context, and nothing outside it changed.
 fn apply_whole(
-    run: &mut Elaboration<'_, '_>,
+    ctx: &mut Ctx<'_, '_>,
     mut entry: Entry,
     sum: [u8; 16],
     binding: &slots::Binding,
     fuels_at: &[i64],
-) -> Option<()> {
+) -> Option<WholeMade> {
     let whole = entry.whole.as_ref()?;
-    let ctx = run.ctx_mut();
     let state = ctx.cache()?;
-    let current = state.current.as_ref()?;
+    let current = state.current()?;
     let (starts, item, base) = (current.starts, current.item, current.base);
     let (start, tokens) = (current.span.0, current.tokens.clone());
     let machine = current.machine;
@@ -1843,34 +2016,27 @@ fn apply_whole(
     }
     // What a read of each global finds, as the run that kept the statement
     // found it: no shape of what is taken is made again.
-    if let Some(state) = ctx.cache() {
-        for (at, made) in whole.globals.iter().enumerate() {
-            let Some(((ty, ty_named), (body, body_named))) = &made.shapes else {
-                continue;
-            };
-            let entities = |named: &[Ref]| -> Option<Vec<Entity>> {
-                named
-                    .iter()
-                    .map(|reference| ref_entity(binding, starts, limits, reference))
-                    .collect()
-            };
-            let (Some(ty_named), Some(body_named)) = (entities(ty_named), entities(body_named))
-            else {
-                continue;
-            };
-            let id = GlobalId::new(globals + count_of(at));
-            let mut found = state.found.borrow_mut();
-            found.set_type(id, Some((*ty, ty_named)));
-            found.set(
-                Of::Body,
-                Entity::Global(id),
-                Some((*body, Rc::from(body_named))),
-            );
-        }
+    let mut shapes = Vec::new();
+    for (at, made) in whole.globals.iter().enumerate() {
+        let Some(((ty, ty_named), (body, body_named))) = &made.shapes else {
+            continue;
+        };
+        let entities = |named: &[Ref]| -> Option<Vec<Entity>> {
+            named
+                .iter()
+                .map(|reference| ref_entity(binding, starts, limits, reference))
+                .collect()
+        };
+        let (Some(ty_named), Some(body_named)) = (entities(ty_named), entities(body_named)) else {
+            continue;
+        };
+        let id = GlobalId::new(globals + count_of(at));
+        shapes.push((id, (*ty, ty_named), (*body, body_named)));
     }
     if whole.absent {
         ctx.set_absent(item);
     }
+    let mut passes_made = None;
     if let (Some(passes), Some((global, _))) = (entry.passes.take(), item_global) {
         let made = |op: u32| imported.made.get(op as usize).copied();
         let taken = Taken {
@@ -1893,35 +2059,33 @@ fn apply_whole(
                 })
                 .collect(),
         };
-        if let Some(state) = ctx.cache_mut() {
-            state.taken_passes.insert(global, taken);
-        }
+        passes_made = Some((global, taken));
     }
     let module = ctx.module();
-    if whole.defined
-        && let Some((global, name)) = item_global
-        && !run.definitions.iter().any(|defined| defined.item == item)
-    {
-        run.definitions.push(crate::top::Defined {
+    let defined = whole
+        .defined
+        .then_some(item_global)
+        .flatten()
+        .map(|(global, name)| crate::top::Defined {
             item,
             module,
             name,
             global,
         });
-    }
+    let mut fuels = None;
     if let Some((tree, base)) = base {
-        let mut fuels = Vec::with_capacity(fuels_at.len());
+        let mut found = Vec::with_capacity(fuels_at.len());
         for at in fuels_at {
             let expr = u32::try_from(i64::from(base) + at).ok()?;
-            fuels.push(SourceExpr::from_parts(tree, expr));
+            found.push(SourceExpr::from_parts(tree, expr));
         }
-        run.set_item_fuels(item, fuels);
+        fuels = Some((item, found));
     }
     // A part of an async function stands where its machine is made, and
     // the plain function leaves what it saw at each `await`, which the
-    // other parts are built from. It comes last, so that a statement not
-    // made again leaves no machine behind.
-    let ctx = run.ctx_mut();
+    // other parts are built from. It comes last, and changes the machine
+    // only once it cannot fail, so that a statement not made again leaves
+    // no machine behind.
     match machine {
         Some((key, true)) => {
             let term = |at: u32| imported.made.get(at as usize).map(|_| imported.term(at));
@@ -1937,7 +2101,12 @@ fn apply_whole(
         Some((key, false)) => crate::machine::enter(ctx, key),
         None => {}
     }
-    Some(())
+    Some(WholeMade {
+        shapes,
+        passes: passes_made,
+        defined,
+        fuels,
+    })
 }
 
 /// What a statement noted whole left, to keep when every write it made is
@@ -1954,7 +2123,7 @@ fn record_whole(
 ) -> Option<Pending> {
     use lus_core::signature::Touched;
     let state = ctx.cache()?;
-    let current = state.current.as_ref()?;
+    let current = state.current()?;
     let starts = current.starts;
     let refuse = |ctx: &mut Ctx<'_, '_>, why: &'static str| {
         if let Some(state) = ctx.cache_mut() {
@@ -2067,7 +2236,7 @@ fn record_whole(
         })
         .collect();
     let state = ctx.cache()?;
-    let current = state.current.as_ref()?;
+    let current = state.current()?;
     let (file, span, tokens, edges_at) = (
         current.file,
         current.span,
@@ -2129,10 +2298,11 @@ fn record_whole(
 /// once.
 fn entries_of(ctx: &mut Ctx<'_, '_>) -> Option<Entries> {
     let state = ctx.cache_mut()?;
-    if let Some(found) = &state.entries {
+    let stmt = state.stmt.as_ref()?;
+    if let Some(found) = &stmt.entries {
         return Some(found.clone());
     }
-    let hash = state.current.as_ref()?.hash;
+    let hash = stmt.current.hash;
     let found: Vec<(Kept, [u8; 16])> = rows(&state.cache, lus_cache::Table::Statement, &hash)
         .iter()
         .filter_map(|row| {
@@ -2146,7 +2316,7 @@ fn entries_of(ctx: &mut Ctx<'_, '_>) -> Option<Entries> {
         })
         .collect();
     let found = Rc::new(found);
-    state.entries = Some(found.clone());
+    state.stmt.as_mut()?.entries = Some(found.clone());
     Some(found)
 }
 
@@ -2157,7 +2327,7 @@ fn relative_fuels(state: &State, fuels: &[SourceExpr]) -> Option<Vec<i64>> {
     if fuels.is_empty() {
         return Some(Vec::new());
     }
-    let (tree, base) = state.current.as_ref()?.base?;
+    let (tree, base) = state.current()?.base?;
     let mut found = Vec::with_capacity(fuels.len());
     for fuel in fuels {
         let (module, expr) = fuel.parts();
@@ -2210,7 +2380,7 @@ fn holds(
 /// it has fuels and all its reads hold: the attempts start from them.
 pub(crate) fn fuels_to_try(ctx: &mut Ctx<'_, '_>, closed: &mut Table) -> Option<Vec<SourceExpr>> {
     let state = ctx.cache()?;
-    let current = state.current.as_ref()?;
+    let current = state.current()?;
     let (tree, base) = current.base?;
     let entries = entries_of(ctx)?;
     let here = Entity::Module(ctx.module());
@@ -2231,8 +2401,8 @@ pub(crate) fn fuels_to_try(ctx: &mut Ctx<'_, '_>, closed: &mut Table) -> Option<
         let expr = u32::try_from(i64::from(base) + at).ok()?;
         fuels.push(SourceExpr::from_parts(tree, expr));
     }
-    if let Some(state) = ctx.cache_mut() {
-        state.preset = true;
+    if let Some(stmt) = ctx.cache_mut().and_then(|state| state.stmt.as_mut()) {
+        stmt.preset = true;
     }
     Some(fuels)
 }
@@ -2240,36 +2410,39 @@ pub(crate) fn fuels_to_try(ctx: &mut Ctx<'_, '_>, closed: &mut Table) -> Option<
 /// Whether the fuels an entry gave the attempts did not lead to a body,
 /// once: the attempts then start again as with no entry.
 pub(crate) fn fuels_were_wrong(ctx: &mut Ctx<'_, '_>) -> bool {
-    let Some(state) = ctx.cache_mut() else {
+    let Some(stmt) = ctx.cache_mut().and_then(|state| state.stmt.as_mut()) else {
         return false;
     };
-    let wrong = state.wrong;
-    state.wrong = false;
+    let wrong = stmt.wrong;
+    stmt.wrong = false;
     if wrong {
-        state.preset = false;
+        stmt.preset = false;
     }
     wrong
 }
 
-/// What an entry gave a definition: its body and, when no type was written,
-/// its type.
+/// What an entry gave a definition: its body, and the global of its item,
+/// which the entry declared with the type it holds when the item had none.
 pub(crate) struct Loaded {
     pub(crate) body: TermId,
-    pub(crate) ty: Option<TermId>,
+    pub(crate) global: GlobalId,
 }
 
-/// Before the body of the definition of `item` is elaborated, with the
-/// global its declaration made when there is one: the body of a valid
-/// entry, read into the run, or `None`, and then the reads of the body are
-/// noted from here on.
+/// Before the body of the definition of `item`, named `name`, is
+/// elaborated, with the global its declaration made when there is one: the
+/// body of an entry that holds, read into the run, or `None`, and then the
+/// reads of the body are noted from here on. An entry that cannot be read
+/// back is no entry: what reading it made is undone, and the body is
+/// elaborated.
 pub(crate) fn before_body(
     ctx: &mut Ctx<'_, '_>,
     closed: &mut Table,
     item: ItemRef,
+    name: Name,
     expected: Option<GlobalId>,
 ) -> Option<Loaded> {
     let state = ctx.cache()?;
-    let current = state.current.as_ref()?;
+    let current = state.current()?;
     if current.item != item || ctx.lowered().is_some() {
         return None;
     }
@@ -2289,14 +2462,19 @@ pub(crate) fn before_body(
     }
     let mut chosen = None;
     let fuels_now = relative_fuels(ctx.cache()?, &ctx.fuelled_sites());
-    let key = ctx.cache()?.current.as_ref()?.hash;
+    let key = ctx.cache()?.current()?.hash;
     for (kept, _) in entries.iter() {
         if kept.whole || Some(&kept.fuels) != fuels_now.as_ref() {
             continue;
         }
         match holds(ctx, closed, kept, expected_shape.as_ref()) {
+            // An entry holds the type of its body when it declared the
+            // global of its item, and only then.
             Ok(binding) => match entry_named(&cache, &key, &kept.entry) {
-                Some(entry) if terms_bound(&entry, &binding) => {
+                Some(entry)
+                    if terms_bound(&entry, &binding)
+                        && entry.ty.is_some() == expected.is_none() =>
+                {
                     chosen = Some((entry, binding));
                     break;
                 }
@@ -2319,47 +2497,57 @@ pub(crate) fn before_body(
     }
     if let Some((entry, binding)) = chosen {
         let clock = std::time::Instant::now();
-        let loaded = load(ctx, entry, &binding);
+        let start = ctx.checkpoint();
+        let loaded = load(ctx, entry, &binding, name, expected);
         if let Some(state) = ctx.cache_mut() {
             state.timing[2] += clock.elapsed();
         }
         match loaded {
-            Some(loaded) => {
-                if let Some(state) = ctx.cache_mut() {
-                    state.taken += 1;
-                    if let Some((_, taken)) = &mut state.clock {
-                        *taken = true;
-                    }
-                }
+            Some((loaded, passes)) => {
+                let state = ctx.cache_mut()?;
+                state.bodies += 1;
+                let epoch = state.bodies;
+                state
+                    .stmt
+                    .as_mut()?
+                    .begin_body(epoch, || Body::Taken(passes));
                 return Some(loaded);
             }
-            None if cache.debug => eprintln!("cache: {}: not read back", current_name(ctx)),
-            None => {}
+            None => {
+                ctx.rewind(start);
+                if cache.debug {
+                    eprintln!("cache: {}: not read back", current_name(ctx));
+                }
+            }
         }
     }
     let [globals, type_cons, ctors, levels] = counts(ctx);
     let edges = ctx.levels().edge_count();
     let state = ctx.cache_mut()?;
-    if state.preset {
+    state.bodies += 1;
+    let epoch = state.bodies;
+    let stmt = state.stmt.as_mut()?;
+    if stmt.preset {
         // The fuels came from an entry that is not taken.
-        state.wrong = true;
+        stmt.wrong = true;
+        drop(stmt.body.take());
         return None;
     }
-    state.recording = Some(Recording {
+    let recording = Recording {
         levels,
         edges,
         globals,
         type_cons,
         ctors,
         expected: expected_shape,
-    });
-    read_set::start();
+    };
+    stmt.begin_body(epoch, || Body::Noting(recording, ReadRun::start()));
     None
 }
 
 fn current_name(ctx: &Ctx<'_, '_>) -> String {
     ctx.cache()
-        .and_then(|state| state.current.as_ref())
+        .and_then(|state| state.current())
         .map_or_else(String::new, |current| current.name.clone())
 }
 
@@ -2424,11 +2612,19 @@ fn resolved(
 }
 
 /// Reads an entry into the run: its terms, its levels and their
-/// constraints.
-fn load(ctx: &mut Ctx<'_, '_>, mut entry: Entry, binding: &slots::Binding) -> Option<Loaded> {
+/// constraints, and the global of the item `name` when `expected`, the
+/// global declared already, is none. What the passes found of the body
+/// comes with it. On `None` the caller rewinds the context.
+fn load(
+    ctx: &mut Ctx<'_, '_>,
+    mut entry: Entry,
+    binding: &slots::Binding,
+    name: Name,
+    expected: Option<GlobalId>,
+) -> Option<(Loaded, Option<Taken>)> {
     let state = ctx.cache()?;
-    let current = state.current.as_ref()?;
-    let starts = current.starts;
+    let current = state.current()?;
+    let (starts, item) = (current.starts, current.item);
     let [globals, type_cons, ctors, levels] = counts(ctx);
     // A function that declares its global as its signature is read gets
     // it right after the piece is read back, at the next id: the body and
@@ -2492,6 +2688,18 @@ fn load(ctx: &mut Ctx<'_, '_>, mut entry: Entry, binding: &slots::Binding) -> Op
     {
         return None;
     }
+    let global = match (expected, entry.ty) {
+        (Some(global), None) => global,
+        // The piece named the global by the id it was to have.
+        (None, Some(ty)) => {
+            let ty = imported.term(ty);
+            let global = ctx.declare_item(item, name, ty, lus_core::signature::GlobalKind::Def);
+            ctx.set_definition_global(global);
+            (global.index() == globals).then_some(global)?
+        }
+        _ => return None,
+    };
+    let mut taken_passes = None;
     if let Some(passes) = entry.passes.take() {
         let made = |op: u32| imported.made.get(op as usize).copied();
         let taken = Taken {
@@ -2514,14 +2722,15 @@ fn load(ctx: &mut Ctx<'_, '_>, mut entry: Entry, binding: &slots::Binding) -> Op
                 })
                 .collect(),
         };
-        if let Some(state) = ctx.cache_mut() {
-            state.loaded_passes = Some(taken);
-        }
+        taken_passes = Some(taken);
     }
-    Some(Loaded {
-        body: imported.term(entry.body),
-        ty: entry.ty.map(|ty| imported.term(ty)),
-    })
+    Some((
+        Loaded {
+            body: imported.term(entry.body),
+            global,
+        },
+        taken_passes,
+    ))
 }
 
 /// Makes again the type formers and constructors of an entry, at the ids
@@ -2540,7 +2749,7 @@ fn make_types(
         syms.push(ctx.session().interner.find(&made.sym)?);
     }
     let module = ctx.module();
-    let item = state.current.as_ref()?.item;
+    let item = state.current()?.item;
     for (at, (made, level)) in entry.types.iter().zip(levels).enumerate() {
         let name = ctx.made_name(&made.name);
         let id = ctx
@@ -2716,13 +2925,12 @@ pub(crate) fn after_body(
     _body: TermId,
     _ty: Option<TermId>,
 ) {
-    let Some(state) = ctx.cache_mut() else {
+    let Some(stmt) = ctx.cache_mut().and_then(|state| state.stmt.as_mut()) else {
         return;
     };
-    let Some(recording) = state.recording.take() else {
+    let Some((epoch, recording, reads)) = stmt.end_body() else {
         return;
     };
-    let reads = read_set::finish();
     let [globals, type_cons, ctors, levels] = counts(ctx);
     let made_globals = globals - recording.globals;
     // A function written with its signature declares its global as the
@@ -2737,7 +2945,7 @@ pub(crate) fn after_body(
     let Some(state) = ctx.cache() else {
         return;
     };
-    let Some(current) = state.current.as_ref() else {
+    let Some(current) = state.current() else {
         return;
     };
     let starts = current.starts;
@@ -2813,9 +3021,8 @@ pub(crate) fn after_body(
         whole: None,
         ends: None,
     };
-    if let Some(state) = ctx.cache_mut() {
-        state.elaborated += 1;
-        state.pending = Some(pending);
+    if let Some(stmt) = ctx.cache_mut().and_then(|state| state.stmt.as_mut()) {
+        stmt.body = Some((epoch, Body::Made(Box::new(pending))));
     }
 }
 
@@ -2837,7 +3044,8 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
     let mut made: Vec<Option<ModuleStmt>> = Vec::with_capacity(finished.len());
     let mut held_rows = Vec::new();
     for (hash, pending) in finished {
-        let Some((kept, held, bound)) = entry_of(ctx, info, pending) else {
+        let found = entry_of(ctx, info, pending);
+        let Some((kept, held, bound)) = found else {
             made.push(None);
             continue;
         };
@@ -3673,8 +3881,10 @@ pub(crate) fn verdict_offers(
             .cache()
             .and_then(|state| end_key(state, globals.len())),
     };
+    let Some(cache) = run.ctx().cache().map(|state| state.cache.clone()) else {
+        return Vec::new();
+    };
     if let Some(key) = piece
-        && let Some(cache) = run.ctx().cache().map(|state| state.cache.clone())
         && let Some((offers, record)) = recorded_offers(&cache, &key)
     {
         if let Some(state) = run.ctx_mut().cache_mut() {

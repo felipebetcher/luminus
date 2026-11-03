@@ -1432,27 +1432,11 @@ fn define<'r>(
     // A body an earlier run made, where nothing it read has changed, is
     // taken in place of elaborating the value again.
     let declared_global = ctx.global_of_item(item);
-    if let Some(loaded) = crate::cache::before_body(ctx, closed, item, declared_global) {
-        let global = match declared_global {
-            Some(global) => global,
-            None => {
-                let ty = loaded
-                    .ty
-                    .ok_or(ElabError::Core(lus_core::error::CoreError::Malformed))?;
-                let expected = ctx.cx().signature().global_count();
-                let global = ctx.declare_item(item, name, ty, GlobalKind::Def);
-                ctx.set_definition_global(global);
-                // The piece named the global by the id it was to have.
-                if global.index() != expected {
-                    return Err(ElabError::Core(lus_core::error::CoreError::BadId));
-                }
-                global
-            }
-        };
+    if let Some(loaded) = crate::cache::before_body(ctx, closed, item, name, declared_global) {
         ctx.cx_mut()
             .signature_mut()
-            .set_global_body(global, loaded.body)?;
-        return finish_definition(ctx, global, declared, value);
+            .set_global_body(loaded.global, loaded.body)?;
+        return finish_definition(ctx, loaded.global, declared, value);
     }
     // A call that is the whole value may be the call of `memory.static`,
     // which stands here and nowhere else (`lang.md` 2.2).
