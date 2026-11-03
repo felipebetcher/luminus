@@ -2216,9 +2216,7 @@ impl<'r> Decide<'_, 'r> {
                     let value = eval_at(cx, &before, *ty, 0)?;
                     let through = cx.def_asks() != asks;
                     let unknown = has_unsolved_meta(cx, *ty);
-                    if let Some(kept) = self
-                        .kept_reads()
-                        .filter(|_| unknown.is_none() && !through)
+                    if let Some(kept) = self.kept_reads().filter(|_| unknown.is_none() && !through)
                     {
                         kept.keep_binder_type(cx, *ty, here, value);
                     }
