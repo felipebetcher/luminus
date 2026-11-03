@@ -24,9 +24,13 @@
 //!   of the site, or the problem has no key;
 //! - the unknowns are read only through the terms of the problem, written
 //!   with every solution;
-//! - the order of earlier decisions, the counters of the run and the names
-//!   of the unknowns are read only to write an error, and an error is never
-//!   kept;
+//! - the order of earlier decisions, the counters of the run, the names
+//!   of the unknowns and the names of the hypotheses are read only to write
+//!   an error, and an error is never kept. A hypothesis is also named where
+//!   it is set aside, and a decision that sets one aside is not kept; and
+//!   where the scope a hole read is compared with one kept for the holes
+//!   after it, which a decision to keep does not read. The names of the
+//!   binders are read: they name the binders of the proof;
 //! - the work left is read where it runs out. A decision is kept only when
 //!   it never came to the end of its work, with how deep into the work it
 //!   went, and is taken only where the work left now is more than that:
@@ -318,10 +322,10 @@ pub(crate) fn problem<'r>(
 
 /// The terms of a problem with every unknown solved, before they are
 /// written into its piece.
-struct Terms<'s> {
+struct Terms {
     goal: TermId,
     defs: Vec<(Lvl, TermId)>,
-    hypotheses: Vec<(&'s str, TermId, TermId)>,
+    hypotheses: Vec<(TermId, TermId)>,
 }
 
 /// [`problem`], once what is in force is known to be nothing.
@@ -347,7 +351,7 @@ fn written<'r>(
         for hypothesis in &site.hypotheses {
             let term = zonk(cx, depth, hypothesis.term).ok()?;
             let ty = zonk(cx, depth, hypothesis.ty).ok()?;
-            terms.hypotheses.push((hypothesis.text.as_str(), term, ty));
+            terms.hypotheses.push((term, ty));
         }
     }
     let identified = identified(cx);
@@ -362,8 +366,8 @@ fn written<'r>(
         defs.push((*level, export.term(*term).ok()?));
     }
     let mut hypotheses = Vec::with_capacity(terms.hypotheses.len());
-    for (text, term, ty) in &terms.hypotheses {
-        hypotheses.push((*text, export.term(*term).ok()?, export.term(*ty).ok()?));
+    for (term, ty) in &terms.hypotheses {
+        hypotheses.push((export.term(*term).ok()?, export.term(*ty).ok()?));
     }
     let piece = export.finish();
     let mut hasher = Hasher::new("luminus cache 1 problem");
@@ -381,8 +385,8 @@ fn written<'r>(
                 hasher.u32(level.0).u32(*at);
             }
             hasher.u64(hypotheses.len() as u64);
-            for (text, term, ty) in &hypotheses {
-                hasher.text(text).u32(*term).u32(*ty);
+            for (term, ty) in &hypotheses {
+                hasher.u32(*term).u32(*ty);
             }
             for held in in_hand(site, arity) {
                 hasher.u8(u8::from(held));
