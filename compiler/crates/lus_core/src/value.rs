@@ -1571,9 +1571,10 @@ mod tests {
         assert_eq!((size_of::<Value>(), align_of::<Value>()), (28, 4));
         assert_eq!(size_of::<Option<Value>>(), 28);
         assert_eq!(size_of::<Node>(), 64);
-        // The cell of a glued value; its work is wider in a test, which has a
-        // work of its own.
-        assert_eq!(size_of::<Cell<Option<Cache>>>(), 40);
+        // The cell of a glued value, with the place of the reads its work
+        // made and the run that noted them last; its work is wider in a
+        // test, which has a work of its own.
+        assert_eq!(size_of::<Cell<Option<Cache>>>(), 48);
         assert_eq!(size_of::<FormValue>(), 60);
         assert_eq!(Bits::new(u64::MAX - 3).get(), u64::MAX - 3);
     }
