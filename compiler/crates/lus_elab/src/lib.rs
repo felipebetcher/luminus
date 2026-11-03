@@ -48,6 +48,11 @@ pub mod address;
 pub mod block;
 pub mod bundled;
 mod cache;
+/// The store this run keeps what it checked in, and the identity of the
+/// compiler it is kept for.
+pub mod kept {
+    pub use crate::cache::{identity, verifies, with_store};
+}
 pub mod call;
 pub mod cases;
 pub mod changes;

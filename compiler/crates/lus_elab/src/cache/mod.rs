@@ -21,7 +21,6 @@ mod values;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -45,11 +44,31 @@ use crate::top::Elaboration;
 /// The version of the bytes of an entry.
 const VERSION: u32 = 2;
 
-/// Where entries are kept, and what tells this compiler apart.
+/// The identity of this compiler: a hash of the sources that build it, so
+/// two builds of the same sources share what they keep.
+pub fn identity() -> Hash {
+    let hex = env!("LUS_COMPILER_IDENTITY");
+    let mut bytes = [0u8; 32];
+    for (at, byte) in bytes.iter_mut().enumerate() {
+        *byte = hex
+            .get(2 * at..2 * at + 2)
+            .and_then(|digits| u8::from_str_radix(digits, 16).ok())
+            .unwrap_or(0);
+    }
+    let mut hasher = Hasher::new("luminus cache 1 compiler");
+    hasher.hash(&Hash(bytes)).u32(VERSION);
+    hasher.finish_hash()
+}
+
+/// Whether the cache checks what it keeps instead of taking it.
+pub fn verifies() -> bool {
+    config().is_some_and(|config| config.store.mode == lus_cache::Mode::Verify)
+}
+
+/// What the environment asks of the cache, read once. The cache is on when
+/// `LUS_CACHE` says `on` or `verify`, or `LUS_CACHE_DIR` names a directory.
 struct Config {
-    dir: PathBuf,
-    compiler: Hash,
-    say: bool,
+    store: lus_cache::Config,
     debug: bool,
 }
 
@@ -57,21 +76,18 @@ fn config() -> Option<&'static Config> {
     static CONFIG: OnceLock<Option<Config>> = OnceLock::new();
     CONFIG
         .get_or_init(|| {
-            let dir = std::env::var_os("LUS_CACHE_DIR").filter(|dir| !dir.is_empty())?;
-            // An entry is of the compiler that wrote it: another build of the
-            // compiler may elaborate the same text otherwise.
-            let exe = std::env::current_exe().ok()?;
-            let meta = std::fs::metadata(&exe).ok()?;
-            let mut hasher = Hasher::new("luminus cache 1 compiler");
-            hasher
-                .u32(VERSION)
-                .text(env!("CARGO_PKG_VERSION"))
-                .u64(meta.len())
-                .text(&format!("{:?}", meta.modified().ok()));
+            let named = std::env::var_os("LUS_CACHE_DIR").is_some_and(|dir| !dir.is_empty());
+            let default = if named {
+                lus_cache::Mode::On
+            } else {
+                lus_cache::Mode::Off
+            };
+            let store = lus_cache::Config::from_env(identity(), default);
+            if store.mode == lus_cache::Mode::Off {
+                return None;
+            }
             Some(Config {
-                dir: PathBuf::from(dir),
-                compiler: hasher.finish_hash(),
-                say: std::env::var_os("LUS_CACHE_SAY").is_some(),
+                store,
                 debug: std::env::var_os("LUS_CACHE_DEBUG").is_some(),
             })
         })
@@ -82,68 +98,30 @@ fn debug() -> bool {
     config().is_some_and(|config| config.debug)
 }
 
+fn say() -> bool {
+    config().is_some_and(|config| config.store.say)
+}
+
+thread_local! {
+    /// The store of this thread, opened the first time it is asked.
+    static STORE: RefCell<Option<Option<lus_cache::Store>>> = const { RefCell::new(None) };
+}
+
+/// Runs `work` on the store of this thread, when there is one.
+pub fn with_store<T>(work: impl FnOnce(&lus_cache::Store) -> T) -> Option<T> {
+    let config = config()?;
+    STORE.with(|store| {
+        let mut store = store.borrow_mut();
+        let opened = store.get_or_insert_with(|| lus_cache::Store::open(&config.store));
+        opened.as_ref().map(work)
+    })
+}
+
 // ---- the store -------------------------------------------------------------
 
-/// The tables of the store.
-#[derive(Clone, Copy)]
-enum Table2 {
-    Statement,
-}
-
-impl Table2 {
-    fn name(self) -> &'static str {
-        match self {
-            Table2::Statement => "statement",
-        }
-    }
-}
-
-/// The rows kept under a key, oldest first.
-fn rows(table: Table2, key: &Hash) -> Vec<Vec<u8>> {
-    let Some(config) = config() else {
-        return Vec::new();
-    };
-    let dir = config
-        .dir
-        .join(config.compiler.to_hex().get(..16).unwrap_or(""))
-        .join(table.name())
-        .join(key.to_hex());
-    let Ok(listed) = std::fs::read_dir(&dir) else {
-        return Vec::new();
-    };
-    let mut names: Vec<PathBuf> = listed
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_none())
-        .collect();
-    names.sort();
-    names
-        .iter()
-        .filter_map(|path| std::fs::read(path).ok())
-        .collect()
-}
-
-/// Keeps a row under a key; the same bytes are kept once.
-fn put(table: Table2, key: &Hash, bytes: &[u8]) -> bool {
-    let Some(config) = config() else {
-        return false;
-    };
-    let dir = config
-        .dir
-        .join(config.compiler.to_hex().get(..16).unwrap_or(""))
-        .join(table.name())
-        .join(key.to_hex());
-    let name = lus_image::hash::hash_bytes("luminus cache 1 row", bytes).to_hex();
-    let file = dir.join(&name);
-    if file.exists() {
-        return true;
-    }
-    if std::fs::create_dir_all(&dir).is_err() {
-        return false;
-    }
-    // Written aside and moved in place, so a reader never meets half a row.
-    let aside = dir.join(format!("{name}.{}.new", std::process::id()));
-    std::fs::write(&aside, bytes).is_ok() && std::fs::rename(&aside, &file).is_ok()
+/// The rows kept under a key, oldest first, each with its id to mark used.
+fn rows(table: lus_cache::Table, key: &Hash) -> Vec<lus_cache::Row> {
+    with_store(|store| store.rows(table, key)).unwrap_or_default()
 }
 
 // ---- what an entry holds ------------------------------------------------------
@@ -407,7 +385,7 @@ impl State {
     /// does not ask for the reads of every statement, which share the same
     /// notes.
     pub(crate) fn from_env() -> Option<Box<State>> {
-        config()?;
+        with_store(|_| ())?;
         if std::env::var_os("LUS_READS").is_some() {
             return None;
         }
@@ -679,10 +657,10 @@ fn entries_of(ctx: &mut Ctx<'_, '_>) -> Option<Rc<Vec<Entry>>> {
         return Some(found.clone());
     }
     let hash = state.current.as_ref()?.hash;
-    let found: Vec<Entry> = rows(Table2::Statement, &hash)
+    let found: Vec<Entry> = rows(lus_cache::Table::Statement, &hash)
         .iter()
-        .filter_map(|bytes| {
-            let mut reader = Reader::new(bytes);
+        .filter_map(|row| {
+            let mut reader = Reader::new(&row.bytes);
             let version = u32::get(&mut reader).ok()?;
             if version != VERSION {
                 return None;
@@ -1319,7 +1297,7 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
         return;
     };
     let finished = std::mem::take(&mut state.finished);
-    let mut written = 0;
+    let mut rows = Vec::new();
     for (hash, pending) in finished {
         let Some(entry) = entry_of(ctx, info, pending) else {
             continue;
@@ -1328,16 +1306,24 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
         VERSION.put(&mut writer);
         entry.put(&mut writer);
         match writer.finish() {
-            Ok(bytes) if put(Table2::Statement, &hash, &bytes) => written += 1,
-            _ => {
+            Ok(bytes) => rows.push((hash, bytes)),
+            Err(_) => {
                 if let Some(state) = ctx.cache_mut() {
                     state.refuse("unwritable");
                 }
             }
         }
     }
+    let written = with_store(|store| {
+        let mut write = store.write();
+        for (hash, bytes) in &rows {
+            write.row(lus_cache::Table::Statement, hash, bytes, &[]);
+        }
+        if write.commit() { rows.len() } else { 0 }
+    })
+    .unwrap_or(0);
     if let Some(state) = ctx.cache_mut() {
-        state.written += written;
+        state.written += count_of(written);
         state.timing[3] += clock.elapsed();
     }
 }
@@ -1700,7 +1686,7 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
     let Some(state) = run.ctx().cache() else {
         return;
     };
-    if !config().is_some_and(|config| config.say) {
+    if !say() {
         return;
     }
     eprintln!(

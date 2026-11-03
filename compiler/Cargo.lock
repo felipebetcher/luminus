@@ -353,9 +353,11 @@ dependencies = [
  "dhat",
  "libtest-mimic",
  "lus_backend",
+ "lus_cache",
  "lus_core",
  "lus_diag",
  "lus_elab",
+ "lus_image",
  "lus_kernel",
  "lus_syntax",
  "lus_testkit",
@@ -396,7 +398,9 @@ dependencies = [
 name = "lus_elab"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "lus_backend",
+ "lus_cache",
  "lus_core",
  "lus_decide",
  "lus_diag",

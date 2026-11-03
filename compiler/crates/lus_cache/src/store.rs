@@ -94,11 +94,19 @@ pub enum Table {
     Verdict,
     /// A decided hole, by the key of its problem.
     Hole,
+    /// What a whole command wrote, by the key of its arguments.
+    Run,
 }
 
 impl Table {
     /// Every table.
-    pub const ALL: [Table; 4] = [Table::Statement, Table::Module, Table::Verdict, Table::Hole];
+    pub const ALL: [Table; 5] = [
+        Table::Statement,
+        Table::Module,
+        Table::Verdict,
+        Table::Hole,
+        Table::Run,
+    ];
 
     /// The name of the table in SQL.
     fn name(self) -> &'static str {
@@ -107,6 +115,7 @@ impl Table {
             Table::Module => "module",
             Table::Verdict => "verdict",
             Table::Hole => "hole",
+            Table::Run => "run",
         }
     }
 
@@ -117,6 +126,7 @@ impl Table {
             Table::Module => 1,
             Table::Verdict => 2,
             Table::Hole => 3,
+            Table::Run => 4,
         }
     }
 }
