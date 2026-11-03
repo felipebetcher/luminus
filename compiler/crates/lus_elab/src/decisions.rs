@@ -363,7 +363,7 @@ fn written<'r>(
     }
     let piece = export.finish();
     let mut hasher = Hasher::new("luminus cache 1 problem");
-    hasher.hash(&piece.shape(&|name| text_of(texts, name)));
+    hasher.hash(&piece.shape(&|name| text_of(texts, name))?);
     hasher.u64(options.budget).u8(stages_code(options.stages));
     hasher.u8(u8::from(options.quiet));
     hasher.u32(arity).u32(goal);

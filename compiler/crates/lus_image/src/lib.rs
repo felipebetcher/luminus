@@ -78,6 +78,21 @@ impl Writer {
         Writer::default()
     }
 
+    /// A writer with nothing written, that writes into `buffer` once it is
+    /// cleared: a caller that writes many small images in turn passes the
+    /// bytes [`Writer::finish`] gave, and allocates once.
+    ///
+    /// # Cost
+    ///
+    /// Constant: a clear of `buffer`.
+    pub fn with_buffer(mut buffer: Vec<u8>) -> Writer {
+        buffer.clear();
+        Writer {
+            bytes: buffer,
+            ..Writer::default()
+        }
+    }
+
     /// One byte.
     pub fn u8(&mut self, value: u8) {
         self.bytes.push(value);

@@ -342,6 +342,7 @@ dependencies = [
 name = "lus_cache"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "lus_image",
  "rusqlite",
  "xxhash-rust",

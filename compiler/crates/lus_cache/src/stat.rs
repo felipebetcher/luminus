@@ -88,11 +88,17 @@ pub fn stat_of(path: &Path) -> Option<StatRow> {
 /// A caller that hashes a file again writes a new row, whose later
 /// `written_ns` makes it stand the next time.
 ///
+/// A file whose system gives no inode or no ctime never stands: its size
+/// and mtime alone do not tell a file replaced by one of the same size and
+/// time, which a copy that keeps times makes. It is read again.
+///
 /// # Cost
 ///
 /// Constant.
 pub fn still(row: &StatRow, now: &StatRow) -> bool {
-    row.dev == now.dev
+    now.ino != 0
+        && now.ctime_ns != 0
+        && row.dev == now.dev
         && row.ino == now.ino
         && row.size == now.size
         && row.mtime_ns == now.mtime_ns
