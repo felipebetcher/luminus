@@ -1236,7 +1236,20 @@ struct Cache<'r> {
     /// it is used. `Some(stamp)`: it holds only while that definition is in
     /// force.
     rests_on: Option<DefStamp>,
+    /// What the work read, by its place in the reads the context keeps
+    /// ([`Cx::keep_lazy_reads`]), or [`READ_UNKNOWN`] for a work run with
+    /// no read noted, or [`READ_NOTHING`].
+    reads: u32,
+    /// The run of `crate::read_set` the reads were noted in last, so a cell
+    /// read many times in one run notes them once.
+    noted_in: u32,
 }
+
+/// The reads of a cell filled with no read noted, which are not known.
+const READ_UNKNOWN: u32 = u32::MAX;
+
+/// The reads of a cell that read nothing.
+const READ_NOTHING: u32 = u32::MAX - 1;
 
 /// The work that fills the cell of a `Lazy`: one of the steps of evaluation
 /// that may be put off. They are named here and not kept as a closure, so a
@@ -1329,6 +1342,8 @@ impl<'r> Lazy<'r> {
                 cell: Cell::new(Some(Cache {
                     value,
                     rests_on: None,
+                    reads: READ_NOTHING,
+                    noted_in: 0,
                 })),
                 work: Work::Ready,
             }),
@@ -1365,7 +1380,14 @@ impl<'r> Lazy<'r> {
             return Ok(value);
         }
         let before = cx.def_reads();
-        let value = self.run(cx, depth)?;
+        // A run that reads the value later, in another run of
+        // `crate::read_set`, reads what the work read.
+        let (value, reads) = crate::read_set::capture(|| self.run(cx, depth));
+        let value = value?;
+        let reads = match reads {
+            Some(reads) => cx.keep_lazy_reads(reads),
+            None => READ_UNKNOWN,
+        };
         let rests_on = if cx.def_reads() == before {
             None
         } else {
@@ -1376,7 +1398,12 @@ impl<'r> Lazy<'r> {
                 None => return Ok(value),
             }
         };
-        self.glued.cell.set(Some(Cache { value, rests_on }));
+        self.glued.cell.set(Some(Cache {
+            value,
+            rests_on,
+            reads,
+            noted_in: crate::read_set::run_serial(),
+        }));
         Ok(value)
     }
 
@@ -1477,6 +1504,21 @@ impl<'r> Lazy<'r> {
         }
         let cell = &self.glued.cell;
         let cache = cell.get()?;
+        // The reads the work made are noted again once in each run that
+        // reads the value; a value whose reads are not known is computed
+        // again where they are noted.
+        if crate::read_set::on() && cache.reads != READ_NOTHING {
+            let serial = crate::read_set::run_serial();
+            if cache.noted_in != serial {
+                if !cx.replay_lazy_reads(cache.reads) {
+                    return None;
+                }
+                cell.set(Some(Cache {
+                    noted_in: serial,
+                    ..cache
+                }));
+            }
+        }
         match cache.rests_on {
             None => Some(cache.value),
             // Reading a value that rests on a definition is a read of that

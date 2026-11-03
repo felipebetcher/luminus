@@ -534,6 +534,9 @@ pub struct Cx<'r> {
     /// The name of the table each global is, by the global, for the version
     /// of the builtins it was read from.
     knowns: RefCell<Knowns>,
+    /// What the work of each cell of a `Lazy` filled while reads were noted
+    /// read, by the place the cell keeps.
+    lazy_reads: RefCell<Vec<std::sync::Arc<[crate::read_set::Read]>>>,
     /// The module of the definition being checked, by its number in the run:
     /// the constructors it sees are those of that module and the exported
     /// ones (`lang.md` 2.9). `None` sees every constructor.
@@ -593,6 +596,7 @@ impl<'r> Cx<'r> {
             layouts: RefCell::new(Layouts::default()),
             laid: RefCell::new(Vec::new()),
             knowns: RefCell::new(Knowns::default()),
+            lazy_reads: RefCell::new(Vec::new()),
             here: None,
             quoted: crate::quote::Quoted::default(),
             apart: RefCell::new(crate::conv::Apart::default()),
@@ -658,6 +662,7 @@ impl<'r> Cx<'r> {
             layouts: RefCell::new(Layouts::default()),
             laid: self.laid,
             knowns: self.knowns,
+            lazy_reads: RefCell::new(Vec::new()),
             here: self.here,
             quoted: crate::quote::Quoted::default(),
             apart: RefCell::new(crate::conv::Apart::default()),
@@ -1633,6 +1638,43 @@ impl<'r> Cx<'r> {
             layouts.stands = stands;
         }
         layouts.shapes.insert(key, shape.to_vec());
+    }
+
+    /// Keeps the reads the work of a cell of a `Lazy` made, and gives the
+    /// place the cell keeps them by.
+    ///
+    /// # Cost
+    ///
+    /// One push.
+    pub(crate) fn keep_lazy_reads(&self, reads: std::sync::Arc<[crate::read_set::Read]>) -> u32 {
+        let mut kept = self.lazy_reads.borrow_mut();
+        // The two highest places say "not known" and "nothing"; past them a
+        // cell keeps no reads, and is filled again where reads are noted.
+        let at = u32::try_from(kept.len())
+            .ok()
+            .filter(|at| *at < u32::MAX - 1);
+        match at {
+            Some(at) => {
+                kept.push(reads);
+                at
+            }
+            None => u32::MAX,
+        }
+    }
+
+    /// Notes again the reads kept at `at`: false when there are none there.
+    ///
+    /// # Cost
+    ///
+    /// One note for each read.
+    pub(crate) fn replay_lazy_reads(&self, at: u32) -> bool {
+        match self.lazy_reads.borrow().get(at as usize) {
+            Some(reads) => {
+                crate::read_set::note_all(reads);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Says that a layout was cut short because its type held itself.
@@ -5608,6 +5650,38 @@ mod tests {
             force_at(&cx, Value::integer(IntegerType::U64, 1), MAX_DEPTH).err(),
             Some(CoreError::TooDeep)
         );
+    }
+
+    #[test]
+    fn a_glued_value_read_in_another_run_notes_what_its_work_read() {
+        use crate::read_set::{self, Read};
+        use crate::signature::{GlobalDecl, GlobalKind};
+
+        let mut store = TermStore::new();
+        let seven = store.add(
+            Term::Integer(IntegerType::U64, 7),
+            crate::ids::Origin::CHECKER,
+        );
+        let mut signature = Signature::new();
+        let decl =
+            |body| GlobalDecl::new(Name(0), seven, body, Unfold::Transparent, GlobalKind::Def);
+        let inner = signature.add_global(decl(Some(seven)));
+        let named = store.add(Term::Global(inner), crate::ids::Origin::CHECKER);
+        let outer = signature.add_global(decl(Some(named)));
+        let term = store.add(Term::Global(outer), crate::ids::Origin::CHECKER);
+        let region = crate::region::Region::new();
+        let cx = Cx::new(&region, store, signature, MetaStore::new());
+        let value = eval(&cx, &Env::empty(), term).unwrap_or(Value::integer(IntegerType::U64, 0));
+        read_set::start();
+        assert!(force(&cx, value).is_ok());
+        let first = read_set::finish();
+        assert!(first.contains(&Read::Decl(inner)), "{first:?}");
+        // The cells keep their values: a later run reads what filling them
+        // read, the declaration of the global the outer body names.
+        read_set::start();
+        assert!(force(&cx, value).is_ok());
+        let again = read_set::finish();
+        assert_eq!(again, first);
     }
 
     #[test]
