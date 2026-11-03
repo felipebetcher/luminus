@@ -97,7 +97,7 @@ use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 
-use crate::ctx::{Ctx, HoleSite};
+use crate::ctx::{Ctx, HoleSite, HoleSites};
 use crate::hypotheses::{fresh_env, value_of};
 use crate::unify::HoleSolver;
 
@@ -321,7 +321,7 @@ pub struct HoleError {
 /// [`crate::ctx::Ctx::attempt_sites`], `crate::ctx::Ctx::decide_holes`,
 /// [`crate::ctx::Ctx::cast_before`].
 pub struct Decide<'a, 'r> {
-    sites: &'a [HoleSite<'r>],
+    sites: HoleSites<'a, 'r>,
     found: &'a mut Vec<FoundHole>,
     texts: &'a [String],
     base: u32,
@@ -523,7 +523,7 @@ impl<'a, 'r> Decide<'a, 'r> {
     ///
     /// Constant time: it builds the struct with empty lists and no cache.
     pub(crate) fn new(
-        sites: &'a [HoleSite<'r>],
+        sites: HoleSites<'a, 'r>,
         found: &'a mut Vec<FoundHole>,
         texts: &'a [String],
         base: u32,
@@ -981,7 +981,13 @@ pub(crate) fn made_hypotheses<'r>(
     hypotheses: &[(TermId, Value<'r>)],
 ) -> Result<Vec<(TermId, Value<'r>)>, CoreError> {
     let mut found = Vec::new();
-    let decide = Decide::new(&[], &mut found, &[], 0, crate::tokens::Tries::default());
+    let decide = Decide::new(
+        HoleSites::none(),
+        &mut found,
+        &[],
+        0,
+        crate::tokens::Tries::default(),
+    );
     let scope = Scope::of_hypotheses(cx, locals, depth, goal, hypotheses)?;
     let mut made = decide.numbers_of_the_scope(cx, &scope)?;
     let mut read: Facts = hypotheses.to_vec();

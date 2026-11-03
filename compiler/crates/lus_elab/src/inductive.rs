@@ -1299,8 +1299,7 @@ fn constructors_and_holes<'r>(
     if base.0 > 0 {
         let holes: Vec<MetaId> = ctx
             .hole_sites()
-            .get(first_site..)
-            .unwrap_or(&[])
+            .since(first_site)
             .iter()
             .filter_map(|site| site.meta)
             .collect();
