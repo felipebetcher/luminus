@@ -198,6 +198,8 @@ impl Bits {
 /// The reads noted since [`start`].
 #[derive(Default)]
 struct Noted {
+    /// The number of the run among those of the thread, never 0.
+    serial: u32,
     /// True while [`pause`] holds the notes back.
     paused: bool,
     decls: Bits,
@@ -268,6 +270,8 @@ struct Notes {
     tape: Vec<Read>,
     /// How many captures are open.
     capturing: u32,
+    /// The number of the latest run started.
+    serial: u32,
 }
 
 impl Notes {
@@ -307,6 +311,7 @@ thread_local! {
             runs: Vec::new(),
             tape: Vec::new(),
             capturing: 0,
+            serial: 0,
         })
     };
 }
@@ -324,7 +329,26 @@ fn with_notes<T>(change: impl FnOnce(&mut Notes) -> T) -> T {
 /// Starts noting reads, with none noted yet, inside the run open now if
 /// there is one.
 pub fn start() {
-    with_notes(|notes| notes.runs.push(Noted::default()));
+    with_notes(|notes| {
+        notes.serial = notes.serial.wrapping_add(1).max(1);
+        notes.runs.push(Noted {
+            serial: notes.serial,
+            ..Noted::default()
+        });
+    });
+}
+
+/// The number of the innermost run open, never 0, which no other run of the
+/// thread has had lately; 0 with no run open.
+///
+/// # Cost
+///
+/// One look at the thread's notes.
+pub fn run_serial() -> u32 {
+    if NOTING.get() == 0 {
+        return 0;
+    }
+    NOTED.with(|noted| noted.borrow().runs.last().map_or(0, |run| run.serial))
 }
 
 /// Stops every run of this thread, and forgets what they noted.
