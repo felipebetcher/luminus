@@ -1,0 +1,410 @@
+//! What the run answers to each read a record checks: the hash of what a
+//! read finds now, and the things that names, as entities.
+//!
+//! A value is the shape of the terms read (`Export`, which hashes a term by
+//! what it is and by the place of each thing it names outside), with the
+//! flags and the small data around them. The things named outside come out
+//! as entities, in the order the shape names them, for the binding to bind
+//! or check. Reading a value notes no read: the record checks what was read,
+//! it does not read again.
+
+use lus_core::check::closed::Table;
+use lus_core::ids::{CtorId, GlobalId, LevelId, Name, TypeConId};
+use lus_core::library::{Found, Known};
+use lus_core::read_set;
+use lus_core::signature::Visible;
+use lus_core::store::portable::{Export, Outside};
+use lus_image::hash::{Hash, Hasher};
+
+use super::slots::{Answers, Entity, Of};
+use super::{Kind, State};
+use crate::ctx::Ctx;
+use crate::lookup::Head;
+use crate::session::ModuleId;
+
+/// The run's answers, for the statement being elaborated.
+pub(crate) struct Run<'c, 's, 'r> {
+    pub(crate) ctx: &'c Ctx<'s, 'r>,
+    /// The table of what may not end, where a read of it may be checked.
+    pub(crate) closed: Option<&'c mut Table>,
+    pub(crate) state: &'c State,
+}
+
+/// What a thing outside a piece is as an entity; a name is none.
+pub(crate) fn entity_of(outside: Outside) -> Option<Entity> {
+    match outside {
+        Outside::Global(id) => Some(Entity::Global(id)),
+        Outside::TypeCon(id) => Some(Entity::TypeCon(id)),
+        Outside::Ctor(id) => Some(Entity::Ctor(id)),
+        Outside::Level(id) => Some(Entity::Level(id)),
+        Outside::Decided(id) => Some(Entity::Decided(id)),
+        Outside::Name(_) => None,
+    }
+}
+
+/// The text of a name of the run.
+pub(crate) fn name_text(ctx: &Ctx<'_, '_>, name: Name) -> String {
+    ctx.text_of(name)
+}
+
+/// Whether a table of the run holds the decided hole by its id.
+pub(crate) fn identified(ctx: &Ctx<'_, '_>, id: lus_core::ids::DecidedId) -> bool {
+    super::equations(ctx)
+        .iter()
+        .any(|(_, found)| *found == Some(id))
+}
+
+/// The entity a head of a lookup is.
+pub(crate) fn head_entity(head: Head) -> Entity {
+    match head {
+        Head::Item(item) => Entity::Item(item),
+        Head::Module(module) => Entity::Module(module),
+    }
+}
+
+impl Run<'_, '_, '_> {
+    /// A new export of the run's store.
+    fn shapes<T>(
+        &self,
+        work: impl FnOnce(&mut Export<'_>) -> Option<T>,
+    ) -> Option<(T, Vec<Entity>)> {
+        let text = |name: Name| name_text(self.ctx, name);
+        let known = |id| identified(self.ctx, id);
+        let mut export = Export::new(self.ctx.cx().store(), &text, &known);
+        let found = work(&mut export)?;
+        let named = export
+            .outside_list()
+            .iter()
+            .filter_map(|outside| entity_of(*outside))
+            .collect();
+        Some((found, named))
+    }
+
+    fn computed(&mut self, of: Of, entity: Entity) -> Option<(Hash, Vec<Entity>)> {
+        let signature = self.ctx.cx().signature();
+        match (of, entity) {
+            (Of::Decl, Entity::Global(id)) => {
+                let decl = *signature.global(id)?;
+                let (shape, named) = self.shapes(|export| {
+                    let at = export.term(decl.ty).ok()?;
+                    Some(export.hash_of(at))
+                })?;
+                let mut hasher = Hasher::new("luminus cache 1 decl");
+                hasher
+                    .hash(&shape)
+                    .text(&format!("{:?} {:?}", decl.kind, decl.unfold))
+                    .u8(u8::from(signature.is_action(id)))
+                    .u8(u8::from(signature.is_ghost(id)))
+                    .u8(u8::from(signature.runs_in_checker(id)))
+                    .text(&format!("{:?}", signature.variadic(id)))
+                    .text(&format!("{:?}", signature.compile(id)));
+                Some((hasher.finish_hash(), named))
+            }
+            (Of::Body, Entity::Global(id)) => {
+                let decl = *signature.global(id)?;
+                match decl.body_unnoted() {
+                    Some(body) => {
+                        let (shape, named) = self.shapes(|export| {
+                            let at = export.term(body).ok()?;
+                            Some(export.hash_of(at))
+                        })?;
+                        let mut hasher = Hasher::new("luminus cache 1 body");
+                        Some((hasher.hash(&shape).finish_hash(), named))
+                    }
+                    None => Some((
+                        Hasher::new("luminus cache 1 no body").finish_hash(),
+                        Vec::new(),
+                    )),
+                }
+            }
+            (Of::Has, Entity::Global(id)) => {
+                let has = signature.global(id)?.body_unnoted().is_some();
+                let mut hasher = Hasher::new("luminus cache 1 has");
+                Some((hasher.u8(u8::from(has)).finish_hash(), Vec::new()))
+            }
+            (Of::TypeCon, Entity::TypeCon(id)) => {
+                let decl = signature.type_con(id)?.clone();
+                let ((params, indices), mut named) = self.shapes(|export| {
+                    let params = export.telescope(decl.params).ok()?;
+                    let indices = export.telescope(decl.indices).ok()?;
+                    Some((export.hash_of(params), export.hash_of(indices)))
+                })?;
+                named.push(Entity::Level(decl.level));
+                named.extend(decl.ctors.iter().map(|ctor| Entity::Ctor(*ctor)));
+                let mut hasher = Hasher::new("luminus cache 1 type former");
+                hasher
+                    .hash(&params)
+                    .hash(&indices)
+                    .text(&format!("{:?} {:?}", decl.class, decl.tagged))
+                    .text(&self.ctx.text_of(decl.name))
+                    .u64(decl.ctors.len() as u64);
+                Some((hasher.finish_hash(), named))
+            }
+            (Of::Ctor, Entity::Ctor(id)) => {
+                let decl = *signature.ctor(id)?;
+                let store = self.ctx.cx().store();
+                let indices: Vec<_> = store.terms(decl.result_indices).to_vec();
+                let ((fields, results), mut named) = self.shapes(|export| {
+                    let fields = export.telescope(decl.fields).ok()?;
+                    let fields = export.hash_of(fields);
+                    let mut results = Vec::with_capacity(indices.len());
+                    for term in &indices {
+                        let at = export.term(*term).ok()?;
+                        results.push(export.hash_of(at));
+                    }
+                    Some((fields, results))
+                })?;
+                named.push(Entity::TypeCon(decl.type_con));
+                let mut hasher = Hasher::new("luminus cache 1 constructor");
+                hasher.hash(&fields).u64(results.len() as u64);
+                for result in &results {
+                    hasher.hash(result);
+                }
+                hasher.u32(decl.number).text(&self.ctx.text_of(decl.name));
+                match decl.visible {
+                    Visible::Everywhere => {
+                        hasher.u8(0);
+                    }
+                    Visible::Module(module) => {
+                        hasher.u8(1);
+                        named.push(Entity::Module(ModuleId::new(module)));
+                    }
+                }
+                Some((hasher.finish_hash(), named))
+            }
+            (Of::Closed, Entity::Global(id)) => {
+                let closed = self.closed.as_deref_mut()?;
+                let facts = (
+                    closed.may_not_end(self.ctx.cx(), id).ok(),
+                    closed.blocked(self.ctx.cx(), id).ok(),
+                );
+                let mut hasher = Hasher::new("luminus cache 1 closed");
+                Some((hasher.text(&format!("{facts:?}")).finish_hash(), Vec::new()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the statement being elaborated reaches `module`: its own, the
+    /// silent ones, and what they import, all the way down.
+    fn reaches(&self, module: ModuleId) -> bool {
+        let session = self.ctx.session();
+        let here = self.ctx.module();
+        let found = self.state.reaches.borrow().get(&here).cloned();
+        let reaches = found.unwrap_or_else(|| {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut todo = vec![here];
+            while let Some(at) = todo.pop() {
+                if !seen.insert(at) {
+                    continue;
+                }
+                if let Some(found) = session.module(at) {
+                    todo.extend(found.imports.iter().filter_map(|import| import.target));
+                }
+            }
+            let made = std::rc::Rc::new(seen);
+            self.state.reaches.borrow_mut().insert(here, made.clone());
+            made
+        });
+        reaches.contains(&module)
+    }
+
+    /// The module of the item that made a thing, when a statement made it.
+    fn module_of(&self, entity: Entity) -> Option<ModuleId> {
+        let (key, _) = self.state.anchor_key(entity)?;
+        let head = key.split('/').next()?;
+        let module = head.rfind('.').map(|at| &head[..at])?;
+        self.ctx.session().module_by_name(module)
+    }
+}
+
+impl Answers for Run<'_, '_, '_> {
+    fn name(&mut self, member: bool, scope: ModuleId, text: &str) -> Option<Entity> {
+        let session = self.ctx.session();
+        let sym = session.interner.find(text)?;
+        let was = read_set::pause();
+        let found = if member {
+            session.member(scope, sym).ok()
+        } else {
+            session.lookup(scope, self.ctx.statement(), sym)
+        };
+        read_set::resume(was);
+        found.map(head_entity)
+    }
+
+    fn made(&mut self, item: crate::items::ItemRef) -> (Option<GlobalId>, Option<TypeConId>, bool) {
+        (
+            self.ctx.global_of_item(item),
+            self.ctx.type_of_item(item),
+            self.ctx.is_absent(item),
+        )
+    }
+
+    fn anchor(&mut self, kind: u8, key: &str, local: u32) -> Option<Entity> {
+        let signature = self.ctx.cx().signature();
+        let count = |kind: Kind| match kind {
+            Kind::Global => signature.global_count(),
+            Kind::TypeCon => signature.type_con_count(),
+            Kind::Ctor => signature.ctor_count(),
+            Kind::Level => self.ctx.levels().level_count(),
+        };
+        let session = self.ctx.session();
+        match kind {
+            0 => session.module_by_name(key).map(Entity::Module),
+            1 => {
+                let (module, name) = key.rsplit_once('.')?;
+                let module = session.module_by_name(module)?;
+                let index = session
+                    .items(module)
+                    .iter()
+                    .position(|item| session.interner.get(item.name.sym) == name)?;
+                let index = u32::try_from(index).ok()?;
+                (index == local).then_some(Entity::Item(crate::items::ItemRef { module, index }))
+            }
+            2 => self
+                .state
+                .resolve(Kind::Global, key, local, count(Kind::Global))
+                .map(|at| Entity::Global(GlobalId::new(at))),
+            3 => self
+                .state
+                .resolve(Kind::TypeCon, key, local, count(Kind::TypeCon))
+                .map(|at| Entity::TypeCon(TypeConId::new(at))),
+            4 => self
+                .state
+                .resolve(Kind::Ctor, key, local, count(Kind::Ctor))
+                .map(|at| Entity::Ctor(CtorId::new(at))),
+            5 => self
+                .state
+                .resolve(Kind::Level, key, local, count(Kind::Level))
+                .map(|at| Entity::Level(LevelId::new(at))),
+            6 => super::equations(self.ctx)
+                .into_iter()
+                .find(|(name, _)| name == key)
+                .and_then(|(_, id)| id)
+                .map(Entity::Decided),
+            _ => None,
+        }
+    }
+
+    fn anchor_of(&mut self, entity: Entity) -> Option<(String, u32)> {
+        self.state.anchor_key(entity).or_else(|| match entity {
+            Entity::Module(module) => Some((self.ctx.session().name_of(module).to_string(), 0)),
+            Entity::Item(item) => {
+                let session = self.ctx.session();
+                let found = session.items(item.module).get(item.index as usize)?;
+                Some((
+                    format!(
+                        "{}.{}",
+                        session.name_of(item.module),
+                        session.interner.get(found.name.sym)
+                    ),
+                    item.index,
+                ))
+            }
+            Entity::Decided(id) => super::equations(self.ctx)
+                .into_iter()
+                .find(|(_, found)| *found == Some(id))
+                .map(|(name, _)| (name, 0)),
+            _ => None,
+        })
+    }
+
+    fn value(&mut self, of: Of, entity: Entity) -> Option<(Hash, Vec<Entity>)> {
+        let kept = self.state.final_entity(entity);
+        if kept && let Some(found) = self.state.values.borrow().get(&(of, entity)) {
+            return found.clone();
+        }
+        let was = read_set::pause();
+        let found = self.computed(of, entity);
+        read_set::resume(was);
+        if kept {
+            self.state
+                .values
+                .borrow_mut()
+                .insert((of, entity), found.clone());
+        }
+        found
+    }
+
+    fn table(&mut self, name: &str) -> Option<(Hash, Vec<Entity>)> {
+        let signature = self.ctx.cx().signature();
+        let was = read_set::pause();
+        let mut hasher = Hasher::new("luminus cache 1 table");
+        hasher.text(name);
+        let mut named = Vec::new();
+        let found = match name {
+            // What the table holds past its names, each of which is a read
+            // of its own.
+            "builtins" => {
+                let builtins = signature.builtins();
+                hasher.text(&format!(
+                    "{:?}",
+                    builtins.some_value.map(|name| self.ctx.text_of(name))
+                ));
+                for (name, found) in super::equations(self.ctx) {
+                    hasher.text(&name).u8(u8::from(found.is_some()));
+                }
+                for global in [builtins.first_root, builtins.first_blocking] {
+                    match global {
+                        Some(id) => {
+                            hasher.u8(1);
+                            named.push(Entity::Global(id));
+                        }
+                        None => {
+                            hasher.u8(0);
+                        }
+                    }
+                }
+                Some(())
+            }
+            "statics" => {
+                for (id, _) in signature.statics() {
+                    named.push(Entity::Global(id));
+                }
+                Some(())
+            }
+            "devices" => {
+                for (value, device) in signature.devices() {
+                    named.push(Entity::Global(value));
+                    named.push(Entity::Global(device));
+                }
+                Some(())
+            }
+            // What a reader of the table asks is whether there is an action.
+            "actions" => {
+                hasher.u8(u8::from(signature.has_actions()));
+                Some(())
+            }
+            _ => match name.strip_prefix("builtin ") {
+                Some(known) => {
+                    let known = Known::ALL.iter().find(|found| found.name() == known)?;
+                    let entity = signature.builtins().found(*known).map(|found| match found {
+                        Found::Global(id) => Entity::Global(id),
+                        Found::Type(id) => Entity::TypeCon(id),
+                        Found::Ctor(id) => Entity::Ctor(id),
+                    });
+                    // A name of a module the statement does not reach is one
+                    // it cannot meet: the run that has it and the run that
+                    // has not read the same for the statement.
+                    let entity = entity.filter(|entity| {
+                        self.module_of(*entity)
+                            .is_none_or(|module| self.reaches(module))
+                    });
+                    match entity {
+                        Some(entity) => {
+                            hasher.u8(1);
+                            named.push(entity);
+                        }
+                        None => {
+                            hasher.u8(0);
+                        }
+                    }
+                    Some(())
+                }
+                None => None,
+            },
+        };
+        read_set::resume(was);
+        found.map(|()| (hasher.finish_hash(), named))
+    }
+}

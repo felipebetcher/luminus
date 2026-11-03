@@ -13,8 +13,9 @@
 //! pieces that write the same term give its root the same hash whatever else
 //! they hold.
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash as _;
+
+use lus_image::hash::{Hash, Hasher as ContentHasher};
 
 use num_bigint::BigUint;
 
@@ -422,7 +423,7 @@ fn map_form(
 }
 
 /// Hashes an op with its ids set to zero: its kind and its own fields.
-fn hash_skeleton(op: &Op, hasher: &mut DefaultHasher) {
+fn hash_skeleton(op: &Op, hasher: &mut ContentHasher) {
     std::mem::discriminant(op).hash(hasher);
     match op {
         Op::Term(term) => term.hash(hasher),
@@ -448,8 +449,8 @@ fn hash_skeleton(op: &Op, hasher: &mut DefaultHasher) {
 pub struct Export<'a> {
     store: &'a TermStore,
     piece: Piece,
-    hashes: Vec<u64>,
-    outside_hash: &'a dyn Fn(Outside) -> u64,
+    hashes: Vec<Hash>,
+    name_text: &'a dyn Fn(Name) -> String,
     identified: &'a dyn Fn(DecidedId) -> bool,
     place: Option<&'a dyn Fn(Origin) -> Option<(u32, u32)>>,
     outside_at: std::collections::BTreeMap<Outside, u32>,
@@ -470,24 +471,29 @@ pub struct Export<'a> {
 }
 
 impl<'a> Export<'a> {
-    /// An export of nothing yet from `store`. `outside_hash` gives the hash
-    /// of what stands outside the piece, the same in every run for the same
-    /// thing, and `identified` the decided holes a table of the run holds by
-    /// their id, which the piece names outside itself.
+    /// An export of nothing yet from `store`. `name_text` gives the text of
+    /// a name, and `identified` the decided holes a table of the run holds
+    /// by their id, which the piece names outside itself.
+    ///
+    /// Each op gets a hash of what it is and of the hashes of what it holds,
+    /// where a thing outside the piece counts by its kind and its place in
+    /// [`Piece::outside`], and a name by its text: the hash of a term is its
+    /// shape, the same in any run and with any sharing of its nodes, and
+    /// with the things it names outside in the order it first names them.
     ///
     /// # Cost
     ///
     /// Constant: empty tables.
     pub fn new(
         store: &'a TermStore,
-        outside_hash: &'a dyn Fn(Outside) -> u64,
+        name_text: &'a dyn Fn(Name) -> String,
         identified: &'a dyn Fn(DecidedId) -> bool,
     ) -> Export<'a> {
         Export {
             store,
             piece: Piece::default(),
             hashes: Vec::new(),
-            outside_hash,
+            name_text,
             identified,
             place: None,
             outside_at: Default::default(),
@@ -552,9 +558,41 @@ impl<'a> Export<'a> {
         found
     }
 
-    /// The hash of the op at `at`.
-    pub fn hash_of(&self, at: u32) -> u64 {
-        self.hashes.get(at as usize).copied().unwrap_or(0)
+    /// The hash of the op at `at`: its shape.
+    pub fn hash_of(&self, at: u32) -> Hash {
+        self.hashes.get(at as usize).copied().unwrap_or_default()
+    }
+
+    /// What the piece names outside itself so far, in the order it first
+    /// named each.
+    pub fn outside_list(&self) -> &[Outside] {
+        &self.piece.outside
+    }
+
+    /// The hash a thing outside the piece counts by in the hash of what
+    /// holds it: its kind and its place, or the text of a name.
+    fn outside_child(&self, at: u32) -> Hash {
+        let mut hasher = ContentHasher::new("luminus cache 1 outside");
+        match self.piece.outside.get(at as usize) {
+            Some(Outside::Name(name)) => {
+                hasher.u8(4).text(&(self.name_text)(*name));
+            }
+            Some(outside) => {
+                let kind = match outside {
+                    Outside::Global(_) => 0,
+                    Outside::TypeCon(_) => 1,
+                    Outside::Ctor(_) => 2,
+                    Outside::Level(_) => 3,
+                    Outside::Name(_) => 4,
+                    Outside::Decided(_) => 5,
+                };
+                hasher.u8(kind).u32(at);
+            }
+            None => {
+                hasher.u8(255);
+            }
+        }
+        hasher.finish_hash()
     }
 
     /// Writes `term` and what it reaches, and gives its place.
@@ -591,14 +629,17 @@ impl<'a> Export<'a> {
         at
     }
 
-    fn push(&mut self, op: Op, children: Vec<u64>) -> u32 {
+    fn push(&mut self, op: Op, children: Vec<Hash>) -> u32 {
         let at = crate::count(self.piece.ops.len());
         let mut skeleton = op.clone();
         let _ = map_ids(&mut skeleton, &mut |_, _, _, _| Ok(0));
-        let mut hasher = DefaultHasher::new();
+        let mut hasher = ContentHasher::new("luminus cache 1 op");
         hash_skeleton(&skeleton, &mut hasher);
-        children.hash(&mut hasher);
-        self.hashes.push(hasher.finish());
+        hasher.u64(children.len() as u64);
+        for child in &children {
+            hasher.hash(child);
+        }
+        self.hashes.push(hasher.finish_hash());
         self.piece.ops.push(op);
         at
     }
@@ -638,7 +679,8 @@ impl<'a> Export<'a> {
         if slot == Slot::Decided && (self.identified)(DecidedId::new(id)) {
             let outside = Outside::Decided(DecidedId::new(id));
             let place = self.outside(outside);
-            let at = self.push(Op::Outside(place), vec![(self.outside_hash)(outside)]);
+            let child = self.outside_child(place);
+            let at = self.push(Op::Outside(place), vec![child]);
             self.decided.insert(id, at);
             return Ok(at);
         }
@@ -681,7 +723,7 @@ impl<'a> Export<'a> {
         let mapped = map_ids(&mut op, &mut |slot, id, len, outside| {
             let at = self.slot(slot, id, len, outside)?;
             children.push(match slot {
-                Slot::Outside => (self.outside_hash)(self.piece.outside[at as usize]),
+                Slot::Outside => self.outside_child(at),
                 _ => self.hash_of(at),
             });
             Ok(at)
