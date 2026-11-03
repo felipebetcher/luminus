@@ -2,9 +2,13 @@
 
 Goal: a check reuses what an earlier check made, in this worktree or in
 another worktree of the same repository, and an edit invalidates only what
-read what the edit changed. The kernel still checks every global, so the
-cache is never trusted: a wrong entry can make a check slow or refuse a
-program, never accept a wrong one.
+read what the edit changed.
+
+`design.md` is the design now: one SQLite store per compiler for the
+whole machine, entries by content with reads under a binding, BLAKE3-256,
+libraries read by interface, verdicts of the kernel kept. It replaces what
+follows where the two differ. Since the verdicts are kept, the store is
+trusted as the compiler is. `prototype.md` is what is built so far.
 
 ## Design
 
