@@ -1,0 +1,133 @@
+// num/bounds.lus
+// Ordering helpers for unsigned integers: the lesser, the greater and a clamp
+// at every width, with the facts a caller needs about where the result lies;
+// saturating and checked arithmetic on u64, each result with its equation;
+// and narrowing to u32 when the value fits.
+
+// The lesser of two values. It is one of the two and below both.
+pub least = function (width: const Width, a: Integer(.Unsigned, width), b: Integer(.Unsigned, width)) -> (
+    low: Integer(.Unsigned, width),
+    same: Eq(nat(low), lesser(nat(a), nat(b))),
+    below_a: Le(nat(low), nat(a)),
+    below_b: Le(nat(low), nat(b)),
+) {
+    (result) = min(a, b);
+    (low = result)
+};
+
+// The greater of two values. It is one of the two and above both.
+pub most = function (width: const Width, a: Integer(.Unsigned, width), b: Integer(.Unsigned, width)) -> (
+    high: Integer(.Unsigned, width),
+    same: Eq(nat(high), greater(nat(a), nat(b))),
+    above_a: Le(nat(a), nat(high)),
+    above_b: Le(nat(b), nat(high)),
+) {
+    (result) = max(a, b);
+    (high = result)
+};
+
+// `x` brought inside [low, high]. It is `x` itself whenever `x` was inside.
+pub clamp = function (
+    width: const Width,
+    x: Integer(.Unsigned, width),
+    low: Integer(.Unsigned, width),
+    high: Integer(.Unsigned, width),
+    ordered: Le(nat(low), nat(high)),
+) -> (
+    value: Integer(.Unsigned, width),
+    above: Le(nat(low), nat(value)),
+    below: Le(nat(value), nat(high)),
+    kept: function (inside_low: Le(nat(low), nat(x)), inside_high: Le(nat(x), nat(high))) -> Eq(nat(value), nat(x)),
+) {
+    (result = raised) = max(a = x, b = low);
+    (result = cut) = min(a = raised, b = high);
+    (value = cut, kept = function (inside_low, inside_high) { _ })
+};
+
+// The distance between two values, whichever is larger.
+pub gap = function (width: const Width, a: Integer(.Unsigned, width), b: Integer(.Unsigned, width)) -> (
+    span: Integer(.Unsigned, width),
+    same: Eq(add(nat(span), lesser(nat(a), nat(b))), greater(nat(a), nat(b))),
+) {
+    match a < b {
+        .Yes { (span = b - a) }
+        .No { (span = a - b) }
+    }
+};
+
+// ---- Saturating arithmetic on u64 -----------------------------------------
+// The largest u64, where a saturating result stops.
+pub top_u64: u64 = 18446744073709551615;
+
+// a + b, or the largest u64 where the sum does not fit.
+pub saturating_add = function (a: u64, b: u64) -> (
+    sum: u64,
+    same: Eq(nat(sum), lesser(add(nat(a), nat(b)), 18446744073709551615)),
+) {
+    room = top_u64 - b;
+    match room < a {
+        .Yes { (sum = top_u64) }
+        .No { (sum = a + b) }
+    }
+};
+
+// a - b, or zero where b is the larger.
+pub saturating_sub = function (a: u64, b: u64) -> (diff: u64, same: Eq(nat(diff), sub(nat(a), nat(b)))) {
+    match a < b {
+        .Yes { (diff = 0) }
+        .No { (diff = a - b) }
+    }
+};
+
+// a * b, or the largest u64 where the product does not fit. The product is
+// the whole one wherever the high word of it is zero.
+pub saturating_mul = function (a: u64, b: u64) -> (
+    product: u64,
+    exact: function (fits: Lt(mul(nat(a), nat(b)), pow2(64))) -> Eq(nat(product), mul(nat(a), nat(b))),
+    capped: Le(nat(product), mul(nat(a), nat(b))),
+) {
+    (low, high, same = whole) = mul_wide(a, b);
+    match high == 0 {
+        .Yes { (product = low, exact = function (fits) { _ }) }
+        .No { (product = top_u64, exact = function (fits) { absurd() }) }
+    }
+};
+
+// ---- Checked arithmetic on u64 --------------------------------------------
+// Each gives the value with its equation, or nothing where it does not fit.
+
+pub checked_add = function (a: u64, b: u64) -> Option((value: u64, same: Eq(nat(value), add(nat(a), nat(b))))) {
+    match add_checked(a, b) {
+        .Ok(value = done) { .Some(value = (value = done.sum)) }
+        .Error { .None }
+    }
+};
+
+pub checked_sub = function (a: u64, b: u64) -> Option((value: u64, same: Eq(nat(value), sub(nat(a), nat(b))))) {
+    match a < b {
+        .Yes { .None }
+        .No { .Some(value = (value = a - b)) }
+    }
+};
+
+pub checked_mul = function (a: u64, b: u64) -> Option((value: u64, same: Eq(nat(value), mul(nat(a), nat(b))))) {
+    match mul_checked(a, b) {
+        .Ok(value = done) { .Some(value = (value = done.product)) }
+        .Error { .None }
+    }
+};
+
+// ---- Widths ---------------------------------------------------------------
+
+// A u64 as a u32, when it fits.
+pub narrow_u32 = function (x: u64) -> Option((value: u32, same: Eq(nat(value), nat(x)))) {
+    .Yes = x < 4294967296 else { .No { .None } };
+    (to = small) = convert(x, sign = .Unsigned, width = .W32);
+    .Some(value = (value = small))
+};
+
+// A u32 as a u64: every u32 fits.
+pub widen_u32 = function (x: u32) -> (value: u64, same: Eq(nat(value), nat(x))) {
+    (to = wide) = convert(x, sign = .Unsigned, width = .W64);
+    (value = wide)
+};

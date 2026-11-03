@@ -1,0 +1,227 @@
+// bourse/util/scan.lus
+// Scans over arrays of prices and of quantities, read in place through a part
+// of their access: a sum kept under `max_total`, the index of the best price
+// of a side, how many entries are at or better than a price, and running
+// totals written into a second array. The depth of a book and the call
+// auction are built on these.
+
+(Ref, Access) = std.memory;
+(Side, Flag, crosses) = bourse.core.types;
+(max_price, max_qty, max_total, notional_le) = bourse.core.limits;
+
+// ---- One step --------------------------------------------------------------
+
+// A total and one more quantity, held at `max_total`. `capped` is `.On` when
+// the true sum was above it, so a caller can tell a full book from a real
+// total.
+pub add_capped = function (total: u64, total_ok: Le(nat(total), nat(max_total)), qty: u64) -> (
+    sum: u64,
+    below: Le(nat(sum), nat(max_total)),
+    grows: Le(nat(total), nat(sum)),
+    capped: Flag,
+) {
+    room = max_total - total;
+    match room < qty {
+        .Yes { (sum = max_total, capped = .On) }
+        .No { (sum = total + qty, capped = .Off) }
+    }
+};
+
+// Strictly better for a side: a higher bid, a lower ask.
+pub improves = function (side: Side, price: u64, than: u64) -> Flag {
+    match side {
+        .Buy {
+            match than < price {
+                .Yes { .On }
+                .No { .Off }
+            }
+        }
+        .Sell {
+            match price < than {
+                .Yes { .On }
+                .No { .Off }
+            }
+        }
+    }
+};
+
+// ---- Reads -----------------------------------------------------------------
+
+// The sum of the first `count` quantities, held at `max_total`.
+pub sum = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (total: u64, below: Le(nat(total), nat(max_total)), capped: Flag, read) {
+    loop (i: u64 = 0, acc: u64 = 0, acc_ok: Le(nat(acc), nat(max_total)), over: Flag = .Off) {
+        .Yes = i < count else { .No { (total = acc, capped = over) } };
+        (sum = next, capped) = add_capped(total = acc, qty = buf[i], total_ok = acc_ok);
+        match capped {
+            .On { (total = next, capped = .On) }
+            .Off { self(i = i + 1, acc = next, over) }
+        }
+    }
+};
+
+// The index of the best price for `side` among the first `count`, the first
+// of them where several are equal. Nothing where the array is empty.
+pub best_index = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+    side: Side,
+) -> (found: Option((index: u64, below: Lt(nat(index), n))), read) {
+    .Yes = 0 < count else { .No { (found = .None) } };
+    at: (index: u64, below: Lt(nat(index), n)) = loop (i: u64 = 1, best: u64 = 0, best_ok: Lt(nat(best), n)) {
+        .Yes = i < count else { .No { (index = best, below = best_ok) } };
+        candidate = buf[i];
+        held = buf[best];
+        match improves(side, price = candidate, than = held) {
+            .On { self(i = i + 1, best = i) }
+            .Off { self(i = i + 1, best) }
+        }
+    };
+    (found = .Some(value = at))
+};
+
+// How many of the first `count` prices are at or better than `price` for
+// `side`: the bids at or above it, or the asks at or below it.
+pub count_at_or_better = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+    side: Side,
+    price: u64,
+) -> (hits: u64, below: Le(nat(hits), n), read) {
+    loop (i: u64 = 0, hits: u64 = 0, hits_ok: Le(nat(hits), nat(i)), i_ok: Le(nat(i), n)) {
+        .Yes = i < count else { .No { (hits) } };
+        match crosses(side, limit = buf[i], resting = price) {
+            .On { self(i = i + 1, hits = hits + 1) }
+            .Off { self(i = i + 1, hits) }
+        }
+    }
+};
+
+// Whether the first `count` prices only rise: the order the auction reads
+// its levels in. Equal neighbours are refused, since two levels never share
+// a price.
+pub rising = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (ok: Flag, read) {
+    .Yes = 1 < count else { .No { (ok = .On) } };
+    loop (i: u64 = 1, lead: Le(1, nat(i))) {
+        .Yes = i < count else { .No { (ok = .On) } };
+        before = buf[i - 1];
+        here = buf[i];
+        .Yes = before < here else { .No { (ok = .Off) } };
+        self(i = i + 1)
+    }
+};
+
+// ---- Running totals --------------------------------------------------------
+
+// The cell a running total writes at its `i`-th step.
+pub position = function (i: u64, count: u64, inside: Lt(nat(i), nat(count)), from_top: Flag)
+    -> (at: u64, below: Lt(nat(at), nat(count))) {
+    match from_top {
+        .On { (at = count - 1 - i) }
+        .Off { (at = i) }
+    }
+};
+
+// Writes into `out` the running totals of `qty`, each held at `max_total`:
+// from the first entry up, or with `from_top` from the last entry down, so
+// that `out[i]` is the sum of the entries at `i` and below it, or at `i` and
+// above it. Both arrays have `count` cells. The grand total comes back too.
+pub running = function (
+    n: Nat,
+    qty: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(qty, items, part = _),
+    out: Ref(Array(u64, n)),
+    cells: 0 Array(u64, n),
+    full: Filled(cells),
+    access: Access(out, cells),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+    from_top: Flag,
+) -> (
+    after: 0 Array(u64, n),
+    done: Filled(after),
+    access: Access(out, after),
+    total: u64,
+    below: Le(nat(total), nat(max_total)),
+    read,
+) {
+    loop (
+        i: u64 = 0,
+        acc: u64 = 0,
+        acc_ok: Le(nat(acc), nat(max_total)),
+        now: 0 Array(u64, n) = cells,
+        kept: Filled(now) = full,
+        access: Access(out, now),
+    ) {
+        .Yes = i < count else { .No { (total = acc, after = now) } };
+        (at) = position(i, count, from_top);
+        (sum = next) = add_capped(total = acc, qty = qty[at], total_ok = acc_ok);
+        mut out[at] = next;
+        self(i = i + 1, acc = next)
+    }
+};
+
+// ---- Averages --------------------------------------------------------------
+
+// The average of the first `count` prices weighted by their quantities, the
+// volume-weighted price of a run of trades, rounded down. Nothing where the
+// run is empty, an entry is out of the bounds of an order, or the total
+// notional passes a word.
+pub vwap = function (
+    n: Nat,
+    prices: Ref(Array(u64, n)),
+    price_items: 0 Array(u64, n),
+    price_full: Filled(price_items),
+    price_read: Access(prices, price_items, part = _),
+    qtys: Ref(Array(u64, n)),
+    qty_items: 0 Array(u64, n),
+    qty_full: Filled(qty_items),
+    qty_read: Access(qtys, qty_items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (average: Option(u64), price_read, qty_read) {
+    loop (i: u64 = 0, notional: u64 = 0, volume: u64 = 0, volume_ok: Le(nat(volume), nat(max_total))) {
+        .Yes = i < count else {
+            .No {
+                .No = volume == 0 else { .Yes { (average = .None) } };
+                (average = .Some(value = notional / volume))
+            }
+        };
+        price = prices[i];
+        qty = qtys[i];
+        .No = max_price < price else { .Yes { (average = .None) } };
+        .No = max_qty < qty else { .Yes { (average = .None) } };
+        bound = notional_le(price, qty, _, _);
+        .Ok(value = (sum = more)) = add_checked(a = notional, b = price * qty) else { .Error { (average = .None) } };
+        (sum = traded, capped) = add_capped(total = volume, qty, total_ok = volume_ok);
+        .Off = capped else { .On { (average = .None) } };
+        self(i = i + 1, notional = more, volume = traded)
+    }
+};

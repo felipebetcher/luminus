@@ -1,0 +1,190 @@
+// coll/minheap.lus
+// A binary min-heap of u64 keys in a fixed array, as a timer wheel or the
+// queue of resting order expiries keeps them.
+//
+// The first `len` cells are the heap: the parent of cell i is (i - 1) / 2
+// and its children 2i + 1 and 2i + 2. Each index is proved below `len`
+// where it is read, the child by a test against len / 2 that keeps 2i + 1
+// from wrapping. Sifting is one step at a time; `push` and `pop` loop over
+// the steps.
+
+(Ref, Access) = std.memory;
+
+// The size of a heap in an array of `cap` cells.
+pub MinHeap = type (n: Nat) {
+    pub MinHeap(len: u64, cap: u64, cap_ok: Eq(nat(cap), n), len_ok: Le(nat(len), nat(cap))),
+};
+
+// ---- Indices ---------------------------------------------------------------
+
+pub empty = function (n: Nat, cap: u64, cap_ok: Eq(nat(cap), n)) -> MinHeap(n) {
+    .MinHeap(len = 0, cap)
+};
+
+// The parent of a cell that is not the root.
+pub parent = function (i: u64, some: Lt(0, nat(i))) -> (up: u64, below: Lt(nat(up), nat(i))) {
+    (up = { i - 1 } / 2)
+};
+
+// The left child of cell i, when the heap has it.
+pub left = function (n: Nat, heap: MinHeap(n), i: u64)
+    -> Option((child: u64, inside: Lt(nat(child), nat(heap.len)), past: Lt(nat(i), nat(child)))) {
+    len = heap.len;
+    // 2i + 1 < len exactly when i < len / 2.
+    .Yes = i < len / 2 else { .No { .None } };
+    .Some(value = (child = i * 2 + 1))
+};
+
+// The child of cell i with the smaller key, when it has a child.
+pub smaller_child = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    heap: MinHeap(n),
+    i: u64,
+) -> (child: Option((at: u64, inside: Lt(nat(at), nat(heap.len)), past: Lt(nat(i), nat(at)))), read) {
+    .Some(value = first) = left(heap, i) else { .None { (child = .None) } };
+    l = first.child;
+    r = l + 1;
+    .Yes = r < heap.len else { .No { (child = .Some(value = (at = l))) } };
+    match buf[r] < buf[l] {
+        .Yes { (child = .Some(value = (at = r))) }
+        .No { (child = .Some(value = (at = l))) }
+    }
+};
+
+// ---- Steps -----------------------------------------------------------------
+
+// Swaps cells i and j.
+pub swap = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    i: u64,
+    j: u64,
+    i_ok: Lt(nat(i), n),
+    j_ok: Lt(nat(j), n),
+) -> (after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after)) {
+    a = buf[i];
+    b = buf[j];
+    mut buf[i] = b;
+    mut buf[j] = a;
+};
+
+// One step up: the key at i trades places with its parent when it is
+// smaller, and the parent is where it went.
+pub sift_up_step = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    heap: MinHeap(n),
+    i: u64,
+    inside: Lt(nat(i), nat(heap.len)),
+) -> (moved: Option((at: u64, below: Lt(nat(at), nat(i)))), after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after)) {
+    .Yes = 0 < i else { .No { (moved = .None, after = items) } };
+    (up) = parent(i);
+    .Yes = buf[i] < buf[up] else { .No { (moved = .None, after = items) } };
+    (after = swapped) = swap(buf, i, j = up);
+    (moved = .Some(value = (at = up)), after = swapped)
+};
+
+// One step down: the key at i trades places with its smaller child when
+// that child is smaller still, and the child is where it went.
+pub sift_down_step = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    heap: MinHeap(n),
+    i: u64,
+    inside: Lt(nat(i), nat(heap.len)),
+) -> (
+    moved: Option((at: u64, inside: Lt(nat(at), nat(heap.len)), past: Lt(nat(i), nat(at)))),
+    after: 0 Array(u64, n),
+    full: Filled(after),
+    access: Access(buf, after),
+) {
+    (child) = smaller_child(buf, heap, i);
+    .Some(value = down) = child else { .None { (moved = .None, after = items) } };
+    at = down.at;
+    .Yes = buf[at] < buf[i] else { .No { (moved = .None, after = items) } };
+    (after = swapped) = swap(buf, i, j = at);
+    (moved = .Some(value = (at)), after = swapped)
+};
+
+// ---- The heap --------------------------------------------------------------
+
+// The least key.
+pub peek = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    heap: MinHeap(n),
+) -> (least: Option(u64), read) {
+    .Yes = 0 < heap.len else { .No { (least = .None) } };
+    (least = .Some(value = buf[0]))
+};
+
+// Adds `key`, or gives `.None` and leaves the heap as it was when it is full.
+pub push = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    heap: MinHeap(n),
+    key: u64,
+) -> (grown: Option(MinHeap(n)), after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after)) {
+    .MinHeap(len, cap) = heap;
+    .Yes = len < cap else { .No { (grown = .None, after = items) } };
+    mut buf[len] = key;
+    bigger: MinHeap(n) = .MinHeap(len = len + 1, cap);
+    loop (i: u64 = len, inside: Lt(nat(i), nat(bigger.len)), now: 0 Array(u64, n), full: Filled(now), access: Access(buf, now)) {
+        (moved, after = stepped) = sift_up_step(buf, heap = bigger, i);
+        .Some(value = up) = moved else { .None { (grown = .Some(value = bigger), after = stepped) } };
+        self(i = up.at)
+    }
+};
+
+// Takes the least key out: the last key goes to the root and sinks.
+pub pop = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    heap: MinHeap(n),
+) -> (taken: Option((key: u64, rest: MinHeap(n))), after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after)) {
+    .MinHeap(len, cap) = heap;
+    .Yes = 0 < len else { .No { (taken = .None, after = items) } };
+    least = buf[0];
+    last = len - 1;
+    mut buf[0] = buf[last];
+    smaller: MinHeap(n) = .MinHeap(len = last, cap);
+    .Yes = 0 < last else { .No { (taken = .Some(value = (key = least, rest = smaller))) } };
+    // Each step goes down a level, so the distance to the end of the heap
+    // is the measure.
+    loop (
+        i: u64 = 0,
+        inside: Lt(nat(i), nat(smaller.len)),
+        fuel = wf_nat(n = sub(nat(last), nat(i))),
+        now: 0 Array(u64, n),
+        full: Filled(now),
+        access: Access(buf, now),
+    ) {
+        (moved, after = stepped) = sift_down_step(buf, heap = smaller, i);
+        .Some(value = down) = moved else {
+            .None { (taken = .Some(value = (key = least, rest = smaller)), after = stepped) }
+        };
+        self(i = down.at, fuel = fuel.below(_))
+    }
+};

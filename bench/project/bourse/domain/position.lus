@@ -1,0 +1,311 @@
+// bourse/domain/position.lus
+// What an account holds of one symbol: a signed quantity, long above zero and
+// short below, the average price it was entered at, and the profit or loss it
+// realized by trading out of it. A position is held within the size of one
+// order on either side, so its cost at any price fits a word, and a realized
+// total is kept within 2^62 of zero so that one more fill never overflows it.
+
+(Side, Fill, Flag) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(max_qty) = bourse.core.limits;
+(Ref, Access) = std.memory;
+vec = std.vec;
+(Vec) = std.vec;
+money = bourse.util.money;
+lemmas = tessera.num.lemmas;
+bounds = tessera.num.bounds;
+
+pub Position = type {
+    pub Position(
+        net: i64,
+        entry: u64,
+        realized: i64,
+        net_low: IntLe(-1000000000, int(net)),
+        net_high: IntLe(int(net), 1000000000),
+        entry_ok: Le(nat(entry), 1000000000),
+        pnl_low: IntLe(-4611686018427387904, int(realized)),
+        pnl_high: IntLe(int(realized), 4611686018427387904),
+    ),
+};
+
+pub flat: Position = .Position(net = 0, entry = 0, realized = 0);
+
+pub Direction = * type { pub Long, pub Short, pub Flat };
+
+pub direction = function (position: Position) -> Direction {
+    .No = position.net == 0 else { .Yes { .Flat } };
+    match position.net < 0 {
+        .Yes { .Short }
+        .No { .Long }
+    }
+};
+
+// How many lots, long or short.
+pub size = function (position: Position) -> (size: u64, below: Le(nat(size), 1000000000)) {
+    net = position.net;
+    match net < 0 {
+        .Yes {
+            (to = lots) = convert(x = 0 - net, sign = .Unsigned, width = .W64);
+            (size = lots)
+        }
+        .No {
+            (to = lots) = convert(x = net, sign = .Unsigned, width = .W64);
+            (size = lots)
+        }
+    }
+};
+
+// A size with a direction, as a signed quantity.
+signed = function (way: Direction, size: u64, size_ok: Le(nat(size), 1000000000))
+    -> (net: i64, low: IntLe(-1000000000, int(net)), high: IntLe(int(net), 1000000000)) {
+    (to = lots) = convert(x = size, sign = .Signed, width = .W64);
+    match way {
+        .Long { (net = lots) }
+        .Short { (net = 0 - lots) }
+        .Flat { (net = 0) }
+    }
+};
+
+pub way_of = function (side: Side) -> Direction {
+    match side {
+        .Buy { .Long }
+        .Sell { .Short }
+    }
+};
+
+pub reverse = function (way: Direction) -> Direction {
+    match way {
+        .Long { .Short }
+        .Short { .Long }
+        .Flat { .Flat }
+    }
+};
+
+// ---- Prices ----------------------------------------------------------------
+
+// The average price of `held` lots at `entry` and `added` lots at `price`,
+// rounded down. Each cost is at most its lots times the largest price, so
+// their sum is at most the total lots times it, and so is the average.
+pub average = function (
+    held: u64,
+    entry: u64,
+    added: u64,
+    price: u64,
+    entry_ok: Le(nat(entry), 1000000000),
+    price_ok: Le(nat(price), 1000000000),
+    total_ok: Le(add(nat(held), nat(added)), 1000000000),
+) -> (mean: u64, below: Le(nat(mean), 1000000000)) {
+    total = held + added;
+    .No = total == 0 else { .Yes { (mean = price) } };
+    held_ok: Le(nat(held), 1000000000) = _;
+    added_ok: Le(nat(added), 1000000000) = _;
+    (value = old_cost) = money.notional(price = entry, qty = held);
+    (value = new_cost) = money.notional(price, qty = added);
+    old_le = lemmas.mul_le_right(nat(held), entry_ok);
+    new_le = lemmas.mul_le_right(nat(added), price_ok);
+    turn_old = mul_comm(nat(entry), nat(held));
+    turn_new = mul_comm(nat(price), nat(added));
+    cost = old_cost + new_cost;
+    bound: Le(nat(cost), mul(1000000000, nat(total))) = _;
+    pos: Lt(0, nat(total)) = _;
+    mean = cost / total;
+    capped = lemmas.div_le_of_le_mul(nat(total), pos, bound, x = nat(cost), q = 1000000000);
+    (mean)
+};
+
+// The profit of closing `lots` of a position in `way` entered at `entry`, at
+// `price`: up from the entry for a long, down for a short.
+pub pnl = function (
+    way: Direction,
+    entry: u64,
+    price: u64,
+    lots: u64,
+    entry_ok: Le(nat(entry), 1000000000),
+    price_ok: Le(nat(price), 1000000000),
+    lots_ok: Le(nat(lots), 1000000000),
+) -> (gain: i64, low: IntLe(-1000000000000000000, int(gain)), high: IntLe(int(gain), 1000000000000000000)) {
+    (span) = bounds.gap(a = price, b = entry);
+    span_ok: Le(nat(span), 1000000000) = _;
+    (value = amount) = money.notional(price = span, qty = lots);
+    (to = signed_amount) = convert(x = amount, sign = .Signed, width = .W64);
+    up: Direction = match price < entry {
+        .Yes { .Short }
+        .No { .Long }
+    };
+    match way {
+        .Flat { (gain = 0) }
+        .Long {
+            match up {
+                .Long { (gain = signed_amount) }
+                _ { (gain = 0 - signed_amount) }
+            }
+        }
+        .Short {
+            match up {
+                .Long { (gain = 0 - signed_amount) }
+                _ { (gain = signed_amount) }
+            }
+        }
+    }
+};
+
+// The profit a position would realize if it were closed at `mark`.
+pub unrealized = function (position: Position, mark: u64, mark_ok: Le(nat(mark), 1000000000))
+    -> (gain: i64, low: IntLe(-1000000000000000000, int(gain)), high: IntLe(int(gain), 1000000000000000000)) {
+    (size = lots) = size(position);
+    pnl(way = direction(position), entry = position.entry, price = mark, lots, entry_ok = position.entry_ok)
+};
+
+// A realized total with one more gain booked, while it stays in its bounds.
+book = function (
+    realized: i64,
+    gain: i64,
+    pnl_low: IntLe(-4611686018427387904, int(realized)),
+    pnl_high: IntLe(int(realized), 4611686018427387904),
+    gain_low: IntLe(-1000000000000000000, int(gain)),
+    gain_high: IntLe(int(gain), 1000000000000000000),
+) -> Result((total: i64, low: IntLe(-4611686018427387904, int(total)), high: IntLe(int(total), 4611686018427387904)), Fault) {
+    total = realized + gain;
+    .No = total < -4611686018427387904 else { .Yes { .Error(reason = .Overflow) } };
+    .No = 4611686018427387904 < total else { .Yes { .Error(reason = .Overflow) } };
+    .Ok(value = (total))
+};
+
+// The profit of a position at `mark`, realized and not: what a statement
+// shows on the line of a symbol.
+pub total_pnl = function (position: Position, mark: u64, mark_ok: Le(nat(mark), 1000000000))
+    -> Result((total: i64, low: IntLe(-4611686018427387904, int(total)), high: IntLe(int(total), 4611686018427387904)), Fault) {
+    (gain) = unrealized(position, mark);
+    book(realized = position.realized, gain, pnl_low = position.pnl_low, pnl_high = position.pnl_high)
+};
+
+// Closes the whole position at `price`, as a liquidation does: the profit is
+// realized and the position is flat, keeping what it realized before.
+pub close_at = function (position: Position, price: u64, price_ok: Le(nat(price), 1000000000)) -> Result(Position, Fault) {
+    .Ok(value = (total)) = total_pnl(position, mark = price) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = .Position(net = 0, entry = 0, realized = total))
+};
+
+// The realized profit taken out of the position, as at the end of a day when
+// it is paid to the ledger: what was realized, and the position with none.
+pub sweep = function (position: Position) -> (paid: i64, after: Position) {
+    .Position(net, entry, realized) = position;
+    (paid = realized, after = .Position(net, entry, realized = 0))
+};
+
+// ---- Fills -----------------------------------------------------------------
+
+// The two cases of a position that is not flat: a trade that adds to it, and
+// one that closes some or all of it.
+follow = function (
+    position: Position,
+    way: Direction,
+    held: u64,
+    trade_way: Direction,
+    price: u64,
+    qty: u64,
+    held_ok: Le(nat(held), 1000000000),
+    price_ok: Le(nat(price), 1000000000),
+    qty_ok: Le(nat(qty), 1000000000),
+) -> Result(Position, Fault) {
+    .Position(entry, realized) = position;
+    adds: Flag = match way {
+        .Long { match trade_way { .Long { .On } _ { .Off } } }
+        _ { match trade_way { .Short { .On } _ { .Off } } }
+    };
+    match adds {
+        .On {
+            total = held + qty;
+            .No = max_qty < total else { .Yes { .Error(reason = .RiskLimit) } };
+            (mean) = average(held, entry, added = qty, price, entry_ok = position.entry_ok);
+            (net = grown) = signed(way, size = total);
+            .Ok(value = .Position(net = grown, entry = mean, realized))
+        }
+        .Off {
+            (low = closed) = bounds.least(a = held, b = qty);
+            (gain) = pnl(way, entry, price, lots = closed, entry_ok = position.entry_ok);
+            .Ok(value = (total)) = book(realized, gain, pnl_low = position.pnl_low, pnl_high = position.pnl_high) else {
+                .Error(reason) { .Error(reason) }
+            };
+            match qty < held {
+                .Yes {
+                    (net = kept) = signed(way, size = held - qty);
+                    .Ok(value = .Position(net = kept, entry, realized = total))
+                }
+                .No {
+                    rest = qty - held;
+                    (net = flipped) = signed(way = trade_way, size = rest);
+                    .Ok(value = .Position(net = flipped, entry = price, realized = total))
+                }
+            }
+        }
+    }
+};
+
+// A position after a trade of `qty` lots on `side` at `price`. A trade the
+// same way adds to the size at the average price; one the other way closes
+// lots and realizes their profit, and where it is larger than the position
+// it opens the rest the other way at `price`. A position that would pass the
+// size of one order is refused.
+pub apply = function (
+    position: Position,
+    side: Side,
+    price: u64,
+    qty: u64,
+    price_ok: Le(nat(price), 1000000000),
+    qty_ok: Le(nat(qty), 1000000000),
+) -> Result(Position, Fault) {
+    .Position(net, entry, realized) = position;
+    way = direction(position);
+    (size = held) = size(position);
+    trade_way = way_of(side);
+    match way {
+        .Flat {
+            (net = opened) = signed(way = trade_way, size = qty);
+            .Ok(value = .Position(net = opened, entry = price, realized))
+        }
+        .Long { follow(position, way, held, trade_way, price, qty) }
+        .Short { follow(position, way, held, trade_way, price, qty) }
+    }
+};
+
+// A fill seen from one account: the side the account traded on, or none
+// where the account is on neither side of it.
+pub side_for = function (fill: Fill, account: u32) -> Option(Side) {
+    .No = fill.taker_account == account else { .Yes { .Some(value = fill.side) } };
+    .No = fill.maker_account == account else {
+        .Yes {
+            match fill.side {
+                .Buy { .Some(value = .Sell) }
+                .Sell { .Some(value = .Buy) }
+            }
+        }
+    };
+    .None
+};
+
+pub apply_fill = function (position: Position, fill: Fill, account: u32) -> Result(Position, Fault) {
+    .Some(value = side) = side_for(fill, account) else { .None { .Ok(value = position) } };
+    price_ok: Le(nat(fill.price), 1000000000) = _;
+    qty_ok: Le(nat(fill.qty), 1000000000) = _;
+    apply(position, side, price = fill.price, qty = fill.qty)
+};
+
+// The position of `account` after the fills of a session, in order. The
+// first fill that would break a bound stops the replay with its fault.
+pub replay = function (
+    fills: Ref(Vec(T = Fill)),
+    held: 0 Vec(T = Fill),
+    read: Access(fills, held),
+    start: Position,
+    account: u32,
+) -> (position: Result(Position, Fault), read) {
+    (count) = vec.size(vector = fills);
+    got: Result(Position, Fault) = loop (i: u64 = 0, now: Position = start) {
+        .Yes = i < count else { .No { .Ok(value = now) } };
+        (got = fill) = vec.get(vector = fills, index = i);
+        .Ok(value = next) = apply_fill(position = now, fill, account) else { .Error(reason) { .Error(reason) } };
+        self(i = i + 1, now = next)
+    };
+    (position = got)
+};

@@ -1,0 +1,217 @@
+// text/decimal.lus
+// Decimal numbers in text: parsing with overflow found, and writing.
+//
+// A parse never wraps: the step that would pass 2^64 - 1 is refused and
+// gives `TooLarge`. A write goes into a byte array at a cursor and owes, or
+// checks, that the digits fit before the end of the array.
+
+(Ref, Access) = std.memory;
+ascii = tessera.text.ascii;
+cursor = tessera.text.cursor;
+(Cursor, Span) = tessera.text.cursor;
+
+// Why a parse failed.
+pub ParseError = * type {
+    // No digit where a number was expected.
+    pub NoDigits,
+    // A byte in a span that is not a digit.
+    pub NotDigit,
+    // The digits are a number above the largest u64, or above the largest i64
+    // for a signed parse.
+    pub TooLarge,
+};
+
+// The largest u64 is 18446744073709551615: one tenth of it, rounded down, is
+// the largest number that may still take a digit.
+pub max_tenth: u64 = 1844674407370955161;
+
+// ---- One digit -------------------------------------------------------------
+
+// acc * 10 + digit, or nothing when it does not fit in a u64.
+pub push_digit = function (acc: u64, digit: u8, below: Lt(nat(digit), 10))
+    -> Option((value: u64, same: Eq(nat(value), add(mul(nat(acc), 10), nat(digit))))) {
+    .No = max_tenth < acc else { .Yes { .None } };
+    scaled = acc * 10;
+    (to = d) = convert(x = digit, sign = .Unsigned, width = .W64);
+    room = 18446744073709551615 - scaled;
+    .No = room < d else { .Yes { .None } };
+    .Some(value = (value = scaled + d))
+};
+
+// ---- Parsing ---------------------------------------------------------------
+
+// The number whose digits start at the cursor, and the cursor after them.
+// Leading zeros are allowed; a sign is not.
+pub parse_u64 = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    at: Cursor(n),
+) -> (parsed: Result((value: u64, rest: Cursor(n)), ParseError), read) {
+    .Cursor(pos = first, len) = at;
+    scanned: Result((value: u64, stop: u64, inside: Le(nat(stop), nat(len))), ParseError) = loop (
+        pos: u64 = first,
+        acc: u64 = 0,
+        inside: Le(nat(pos), nat(len)),
+    ) {
+        .Yes = pos < len else { .No { .Ok(value = (value = acc, stop = pos)) } };
+        .Some(value = digit) = ascii.decimal_digit(b = buf[pos]) else {
+            .None { .Ok(value = (value = acc, stop = pos)) }
+        };
+        .Some(value = pushed) = push_digit(acc, digit = digit.value) else { .None { .Error(reason = .TooLarge) } };
+        self(pos = pos + 1, acc = pushed.value)
+    };
+    .Ok(value = got) = scanned else { .Error(reason) { (parsed = .Error(reason)) } };
+    stop = got.stop;
+    match stop == first {
+        .Yes { (parsed = .Error(reason = .NoDigits)) }
+        .No { (parsed = .Ok(value = (value = got.value, rest = .Cursor(pos = stop, len)))) }
+    }
+};
+
+// The number spelled by exactly the bytes of a span, as a field of a record
+// is read: any byte that is not a digit is an error.
+pub parse_span = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    span: Span(n),
+) -> (parsed: Result(u64, ParseError), read) {
+    .Span(start, end) = span;
+    .No = start == end else { .Yes { (parsed = .Error(reason = .NoDigits)) } };
+    value: Result(u64, ParseError) = loop (pos: u64 = start, acc: u64 = 0) {
+        .Yes = pos < end else { .No { .Ok(value = acc) } };
+        .Some(value = digit) = ascii.decimal_digit(b = buf[pos]) else { .None { .Error(reason = .NotDigit) } };
+        .Some(value = pushed) = push_digit(acc, digit = digit.value) else { .None { .Error(reason = .TooLarge) } };
+        self(pos = pos + 1, acc = pushed.value)
+    };
+    (parsed = value)
+};
+
+// A number with an optional sign, `-` or `+`, as a price offset or a
+// position is written.
+pub parse_i64 = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    at: Cursor(n),
+) -> (parsed: Result((value: i64, rest: Cursor(n)), ParseError), read) {
+    (got = first) = cursor.peek(buf, at);
+    signed: (sign: ascii.Sign, digits: Cursor(n)) = match first {
+        .Some(value = byte) {
+            match ascii.sign_of(b = byte) {
+                .Some(value = sign) {
+                    // `peek` gave a byte, so the cursor is not at the end.
+                    .Cursor(pos, len) = at;
+                    .Yes = pos < len else { .No { (sign, digits = at) } };
+                    (sign, digits = .Cursor(pos = pos + 1, len))
+                }
+                .None { (sign = .Plus, digits = at) }
+            }
+        }
+        .None { (sign = .Plus, digits = at) }
+    };
+    (parsed = magnitude) = parse_u64(buf, at = signed.digits);
+    .Ok(value = unsigned) = magnitude else { .Error(reason) { (parsed = .Error(reason)) } };
+    m = unsigned.value;
+    rest = unsigned.rest;
+    match signed.sign {
+        .Plus {
+            .Yes = m < 9223372036854775808 else { .No { (parsed = .Error(reason = .TooLarge)) } };
+            (to = v) = convert(x = m, sign = .Signed, width = .W64);
+            (parsed = .Ok(value = (value = v, rest)))
+        }
+        .Minus {
+            // The lowest i64 has no positive twin, so it is matched apart.
+            match m == 9223372036854775808 {
+                .Yes { (parsed = .Ok(value = (value = -9223372036854775808, rest))) }
+                .No {
+                    .Yes = m < 9223372036854775808 else { .No { (parsed = .Error(reason = .TooLarge)) } };
+                    (to = v) = convert(x = m, sign = .Signed, width = .W64);
+                    (parsed = .Ok(value = (value = 0 - v, rest)))
+                }
+            }
+        }
+    }
+};
+
+// ---- Writing ---------------------------------------------------------------
+
+// How many decimal digits `x` has: 1 for zero, 20 at most.
+pub digit_count = function (x: u64) -> (count: u64, low: Le(1, nat(count)), high: Le(nat(count), 20)) {
+    // The test of `count` bounds the loop; a u64 runs out of digits first.
+    loop (count: u64 = 1, rest: u64 = x / 10, some: Le(1, nat(count)), bounded: Le(nat(count), 20)) {
+        .Yes = 0 < rest else { .No { (count) } };
+        .Yes = count < 20 else { .No { (count) } };
+        self(count = count + 1, rest = rest / 10)
+    }
+};
+
+// The low `digits` digits of `x` at the cursor, zeros in front where `x` has
+// fewer: a sequence number of a fixed width. The cursor after them is given.
+pub write_fixed = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    at: Cursor(n),
+    digits: u64,
+    room: Le(add(nat(at.pos), nat(digits)), n),
+    x: u64,
+) -> (
+    after: 0 Array(u8, n),
+    full: Filled(after),
+    access: Access(buf, after),
+    rest: Cursor(n),
+    same: Eq(nat(rest.pos), add(nat(at.pos), nat(digits))),
+) {
+    .Cursor(pos = base, len) = at;
+    end = base + digits;
+    // From the last digit back: `i` digits are left to write, and `high`
+    // holds them.
+    loop (
+        i: u64 = digits,
+        left_ok: Le(nat(i), nat(digits)),
+        high: u64 = x,
+        now: 0 Array(u8, n) = items,
+        full: Filled(now) = filled,
+        access: Access(buf, now),
+    ) {
+        .Yes = 0 < i else { .No { (rest = .Cursor(pos = end, len), after = now) } };
+        (to = unit) = convert(x = high % 10, sign = .Unsigned, width = .W8);
+        (byte) = ascii.decimal_char(value = unit);
+        mut buf[base + i - 1] = byte;
+        self(i = i - 1, high = high / 10)
+    }
+};
+
+// The digits of `x` at the cursor, when they fit before the end: `done` is
+// `.No`, and nothing is written, when they do not.
+pub write_u64 = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    at: Cursor(n),
+    x: u64,
+) -> (
+    after: 0 Array(u8, n),
+    full: Filled(after),
+    access: Access(buf, after),
+    rest: Cursor(n),
+    done: Maybe(Lt(nat(at.pos), nat(rest.pos))),
+) {
+    (count) = digit_count(x);
+    (left) = cursor.remaining(at);
+    .No = left < count else { .Yes { (rest = at, done = .No, after = items) } };
+    (rest = moved, after = written) = write_fixed(buf, at, digits = count, x);
+    (rest = moved, done = .Yes, after = written)
+};

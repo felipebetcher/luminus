@@ -1,0 +1,139 @@
+// hash/fnv.lus
+// FNV-1a, 64 bits: each byte is xored into the state, then the state is
+// multiplied by the FNV prime modulo 2^64. Fast and simple, for hash tables
+// keyed by ids and short strings; not for anything an adversary chooses.
+
+(Ref, Access) = std.memory;
+bits = tessera.num.bits;
+lemmas = tessera.num.lemmas;
+
+// The state before any byte.
+pub offset_basis: u64 = 14695981039346656037;
+
+// 2^40 + 2^8 + 0xb3.
+pub prime: u64 = 1099511628211;
+
+// One byte into the state.
+pub step = function (state: u64, byte: u8) -> u64 {
+    (to = wide) = convert(x = byte, sign = .Unsigned, width = .W64);
+    mixed = state ^ wide;
+    mul_wrap(a = mixed, b = prime).product
+};
+
+// The eight bytes of a word into the state, the lowest byte first, as the
+// word lies in memory on a little-endian machine.
+pub step_word = function (state: u64, word: u64) -> u64 {
+    loop (i: u64 = 0, now: u64 = state) {
+        .Yes = i < 8 else { .No { now } };
+        shift = i * 8;
+        low = { word >> shift } & 255;
+        mixed = now ^ low;
+        self(i = i + 1, now = mul_wrap(a = mixed, b = prime).product)
+    }
+};
+
+// The hash of one word.
+pub hash_word = function (word: u64) -> u64 {
+    step_word(state = offset_basis, word)
+};
+
+// The first `count` bytes of an array into the state. Several calls one after
+// the other hash the bytes of all of them, as one call over them would.
+pub update = function (
+    state: u64,
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (digest: u64, read) {
+    d: u64 = loop (i: u64 = 0, now: u64 = state) {
+        .Yes = i < count else { .No { now } };
+        self(i = i + 1, now = step(state = now, byte = buf[i]))
+    };
+    (digest = d)
+};
+
+// The hash of the first `count` bytes of an array.
+pub hash_bytes = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (digest: u64, read) {
+    update(state = offset_basis, buf, count)
+};
+
+// The hash of the bytes from `from` up to `to` of an array: a field of a
+// message that is not copied out first.
+pub hash_range = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+    from: u64,
+    to: u64,
+    ordered: Le(nat(from), nat(to)),
+    inside: Le(nat(to), nat(count)),
+) -> (digest: u64, read) {
+    d: u64 = loop (i: u64 = from, now: u64 = offset_basis) {
+        .Yes = i < to else { .No { now } };
+        self(i = i + 1, now = step(state = now, byte = buf[i]))
+    };
+    (digest = d)
+};
+
+// ---- 32 bits -----------------------------------------------------------------
+// FNV-1a with a 32-bit state, for tables indexed by a u32.
+
+pub offset_basis_32: u32 = 2166136261;
+
+// 2^24 + 2^8 + 0x93.
+pub prime_32: u32 = 16777619;
+
+pub step_32 = function (state: u32, byte: u8) -> u32 {
+    (to = wide) = convert(x = byte, sign = .Unsigned, width = .W32);
+    mul_wrap(a = state ^ wide, b = prime_32).product
+};
+
+pub hash_bytes_32 = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (digest: u32, read) {
+    d: u32 = loop (i: u64 = 0, now: u32 = offset_basis_32) {
+        .Yes = i < count else { .No { now } };
+        self(i = i + 1, now = step_32(state = now, byte = buf[i]))
+    };
+    (digest = d)
+};
+
+// ---- Fewer bits ----------------------------------------------------------------
+
+// A 64-bit hash folded to its low `k` bits, k < 64, by xoring the high
+// part onto the low one, as the FNV authors advise over a plain mask: every
+// bit of the hash still counts.
+pub fold = function (hash: u64, k: u64, below: Lt(nat(k), 64)) -> (
+    value: u64,
+    fits: Lt(nat(value), pow2(nat(k))),
+) {
+    (value = size, same = size_same) = bits.power(k);
+    positive = bits.pow2_pos(nat(k));
+    high = hash >> k;
+    folded = high ^ hash;
+    mixed = folded % size;
+    bound = lemmas.rem_below(nat(folded), nat(size), _);
+    (value = mixed)
+};

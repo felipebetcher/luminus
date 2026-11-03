@@ -1,0 +1,617 @@
+// bourse/service/engine.lus
+// The matching engine of one symbol. It owns the book, the ledger of cash
+// balances, one seat per account (its id sequence and what it has open) and
+// the fills of the session. A new order is validated, checked by risk,
+// matched, and each of its fills is booked to the ledger with its fees before
+// what is left rests. Cancels and amends work on the resting order in place.
+
+(Ref, Access, Heap) = std.memory;
+vec = std.vec;
+(Vec) = std.vec;
+(Order, Fill, Side, Flag, Status, opposite, remaining, status, fill_notional) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(max_accounts, max_price) = bourse.core.limits;
+ids = bourse.core.ids;
+(Sequence, Account) = bourse.core.ids;
+validate = bourse.util.validate;
+(Grid, Request) = bourse.util.validate;
+money = bourse.util.money;
+(Cash) = bourse.util.money;
+(Book, open_book, close_book, insert, find, remove, put, sweep, Place) = bourse.domain.book;
+matching = bourse.domain.matching;
+orders = bourse.domain.order;
+(Change, Outcome) = bourse.domain.order;
+ledger = bourse.domain.ledger;
+(Balance) = bourse.domain.ledger;
+risk = bourse.domain.risk;
+(Limits, Exposure) = bourse.domain.risk;
+position = bourse.domain.position;
+fees = bourse.domain.fees;
+(Tier) = bourse.domain.fees;
+(parties) = bourse.domain.settlement;
+(saturating_add) = tessera.num.bounds;
+
+// ---- The state -------------------------------------------------------------
+
+// What the engine keeps of one account besides its cash: the sequence its
+// order ids come from and what it has open in the symbol.
+pub Seat = type {
+    pub Seat(seq: Sequence, open: Exposure),
+};
+
+// Counts of what the engine did, for the operator and the stress test.
+// `breaks` counts the legs of fills the ledger could not book.
+pub Counters = type {
+    pub Counters(accepted: u64, refused: u64, fills: u64, cancels: u64, breaks: u64),
+};
+
+pub no_counters: Counters = .Counters(accepted = 0, refused = 0, fills = 0, cancels = 0, breaks = 0);
+
+// Account 0 is the venue's own: it takes the fees and pays the rebates.
+pub Engine = type {
+    pub Engine(
+        book: Book,
+        table: Vec(T = Balance),
+        seats: Vec(T = Seat),
+        fills: Vec(T = Fill),
+        rules: Grid,
+        limits: Limits,
+        tier: Tier,
+        venue: Account,
+        mark: u64,
+        counters: Counters,
+        mark_ok: Le(nat(mark), 1000000000),
+    ),
+};
+
+// How an engine is set up: the symbol, its grid, the risk limits every
+// account trades under, the fee tier, the number of accounts and the
+// reference price before the first trade.
+pub Setup = type {
+    pub Setup(symbol: u32, rules: Grid, limits: Limits, tier: Tier, accounts: u64, mark: u64),
+};
+
+// What a new order did, as the gateway acknowledges it.
+pub Receipt = type {
+    pub Receipt(ack: orders.Ack, first_fill: u64, fills: u64, rested: Flag, breaks: u64),
+};
+
+// ---- Opening and closing ---------------------------------------------------
+
+// One seat per account, numbered from 0. `count` is at most `max_accounts`,
+// so every number fits an account's u32.
+open_seats = function (
+    state: Heap,
+    seats: Ref(Vec(T = Seat)),
+    held: 0 Vec(T = Seat),
+    access: Access(seats, held),
+    count: u64,
+    count_ok: Le(nat(count), 4096),
+) -> (opened: u64, state, after: 0 Vec(T = Seat), access: Access(seats, after)) {
+    .Yes = vec.reserve(vector = seats, extra = count).room else { .No { (opened = 0) } };
+    loop (
+        i: u64 = 0,
+        now: 0 Vec(T = Seat),
+        access: Access(seats, now),
+        room: Le(add(length(now.items), sub(nat(count), nat(i))), vec.capacity(now)),
+    ) {
+        .Yes = i < count else { .No { (opened = count) } };
+        (to = number) = convert(x = i, sign = .Unsigned, width = .W32);
+        seat: Seat = .Seat(seq = ids.start(account = number), open = risk.nothing_open);
+        vec.counted(now);
+        grown = length_append_one(now.items, seat);
+        vec.push(vector = seats, item = seat);
+        self(i = i + 1)
+    }
+};
+
+// Everything the engine holds given back to the heap.
+pub close_engine = function (heap: Heap, engine: Engine) -> (heap) {
+    .Engine(book, table, seats, fills) = engine;
+    close_book(book);
+    vec.clear(vector = table.ref);
+    vec.free(vector = table);
+    vec.clear(vector = seats.ref);
+    vec.free(vector = seats);
+    vec.clear(vector = fills.ref);
+    vec.free(vector = fills);
+};
+
+pub open_engine = function (heap: Heap, setup: Setup) -> (heap, made: Result(Engine, Fault)) {
+    .Setup(symbol, rules, limits, tier, accounts, mark) = setup;
+    .No = max_accounts < accounts else { .Yes { (made = .Error(reason = .UnknownAccount)) } };
+    .No = accounts == 0 else { .Yes { (made = .Error(reason = .UnknownAccount)) } };
+    .No = max_price < mark else { .Yes { (made = .Error(reason = .BadPrice)) } };
+    .Some(value = book) = open_book(symbol, cap = 64).made else { .None { (made = .Error(reason = .BookFull)) } };
+    .Some(value = table) = vec.new(cap = accounts, T = Balance).made else {
+        .None {
+            close_book(book);
+            (made = .Error(reason = .BookFull))
+        }
+    };
+    .Some(value = seats) = vec.new(cap = accounts, T = Seat).made else {
+        .None {
+            close_book(book);
+            vec.free(vector = table);
+            (made = .Error(reason = .BookFull))
+        }
+    };
+    .Some(value = fills) = vec.new(cap = 64, T = Fill).made else {
+        .None {
+            close_book(book);
+            vec.free(vector = table);
+            vec.free(vector = seats);
+            (made = .Error(reason = .BookFull))
+        }
+    };
+    (opened = balances) = ledger.open(table = table.ref, count = accounts);
+    (opened = members) = open_seats(seats = seats.ref, count = accounts);
+    engine: Engine = .Engine(book, table, seats, fills, rules, limits, tier, venue = .Account(number = 0), mark, counters = no_counters);
+    match balances == members {
+        .Yes {
+            match members == accounts {
+                .Yes { (made = .Ok(value = engine)) }
+                .No {
+                    close_engine(engine);
+                    (made = .Error(reason = .BookFull))
+                }
+            }
+        }
+        .No {
+            close_engine(engine);
+            (made = .Error(reason = .BookFull))
+        }
+    }
+};
+
+// Cash paid in by a member, before the session or during it.
+pub deposit = function (engine: Ref(Engine), held: 0 Engine, access: Access(engine, held), number: u32, amount: u64)
+    -> (done: Result(u64, Fault), after: 0 Engine, access: Access(engine, after)) {
+    .Some(value = account) = ids.check_account(number) else { .None { (done = .Error(reason = .UnknownAccount), after = held) } };
+    (done) = ledger.apply(table = engine.table.ref, account, change = .Credit, amount);
+    (done)
+};
+
+// ---- Seats -----------------------------------------------------------------
+
+// The index of an account's seat, with the proof that the table has it.
+seat_index = function (seats: Ref(Vec(T = Seat)), held: 0 Vec(T = Seat), read: Access(seats, held), account: Account)
+    -> (found: Option((index: u64, inside: Lt(nat(index), length(held.items)))), read) {
+    (index) = ids.slot(account);
+    (count) = vec.size(vector = seats);
+    .Yes = index < count else { .No { (found = .None) } };
+    (found = .Some(value = (index)))
+};
+
+seat_of = function (seats: Ref(Vec(T = Seat)), held: 0 Vec(T = Seat), read: Access(seats, held), account: Account)
+    -> (seat: Result(Seat, Fault), read) {
+    (found) = seat_index(seats, account);
+    .Some(value = (index)) = found else { .None { (seat = .Error(reason = .UnknownAccount)) } };
+    (got) = vec.get(vector = seats, index);
+    (seat = .Ok(value = got))
+};
+
+// A seat written back over the account's entry.
+store_seat = function (seats: Ref(Vec(T = Seat)), held: 0 Vec(T = Seat), access: Access(seats, held), account: Account, seat: Seat)
+    -> (done: Flag, after: 0 Vec(T = Seat), access: Access(seats, after)) {
+    (found) = seat_index(seats, account);
+    .Some(value = (index)) = found else { .None { (done = .Off) } };
+    vec.set(vector = seats, index, value = seat);
+    (done = .On)
+};
+
+// The value of a resting order taken off its side. `closed` says the order
+// left the book, which takes it out of the count of open orders too.
+leave = function (open: Exposure, side: Side, value: Cash, closed: Flag) -> Exposure {
+    .Off = closed else { .On { risk.on_leave(open, side, value) } };
+    .Exposure(held = kept, bids, asks, open = count) = open;
+    match side {
+        .Buy { .Exposure(held = kept, bids = money.minus_floor(a = bids, b = value), asks, open = count) }
+        .Sell { .Exposure(held = kept, bids, asks = money.minus_floor(a = asks, b = value), open = count) }
+    }
+};
+
+// One for a refused step, none for a booked one.
+failed = function (done: Result(u64, Fault)) -> (count: u64, below: Le(nat(count), 1)) {
+    match done {
+        .Ok { (count = 0) }
+        .Error { (count = 1) }
+    }
+};
+
+// ---- Booking a fill --------------------------------------------------------
+
+// The cash of one fill: the buyer pays the seller the notional, the taker
+// pays its fee to the venue, and the venue pays the maker its rebate. A
+// resting buy reserved its cash when it rested, so that is released first.
+// Each leg is a transfer, made whole or not at all, so the cash over all
+// accounts never changes; a leg the ledger refuses is a break.
+pub book_cash = function (
+    table: Ref(Vec(T = Balance)),
+    held: 0 Vec(T = Balance),
+    access: Access(table, held),
+    venue: Account,
+    tier: Tier,
+    fill: Fill,
+) -> (breaks: u64, below: Le(nat(breaks), 3), after: 0 Vec(T = Balance), access: Access(table, after)) {
+    (buyer = buyer_number, seller = seller_number) = parties(fill);
+    .Some(value = buyer) = ids.check_account(number = buyer_number) else { .None { (breaks = 3, after = held) } };
+    .Some(value = seller) = ids.check_account(number = seller_number) else { .None { (breaks = 3, after = held) } };
+    .Some(value = maker) = ids.check_account(number = fill.maker_account) else { .None { (breaks = 3, after = held) } };
+    .Some(value = taker) = ids.check_account(number = fill.taker_account) else { .None { (breaks = 3, after = held) } };
+    (value) = fill_notional(fill);
+    charge = fees.charge_fill(fill, tier);
+    (released) = match fill.side {
+        .Sell { ledger.release_for(table, account = maker, amount = value) }
+        .Buy { (released = .Ok(value = 0)) }
+    };
+    (done = paid) = ledger.transfer(table, from = buyer, to = seller, amount = value);
+    (done = fee_paid) = ledger.transfer(table, from = taker, to = venue, amount = charge.fee);
+    (done = rebate_paid) = ledger.transfer(table, from = venue, to = maker, amount = charge.rebate);
+    (count = first) = failed(done = paid);
+    (count = second) = failed(done = fee_paid);
+    (count = third) = failed(done = rebate_paid);
+    (breaks = first + second + third)
+};
+
+// A fill seen from one account's seat: its position moves, and where the
+// account was the maker its resting value on that side falls by the fill.
+// `gone` says the maker's order left the book with this fill.
+seat_fill = function (
+    seats: Ref(Vec(T = Seat)),
+    held: 0 Vec(T = Seat),
+    access: Access(seats, held),
+    number: u32,
+    fill: Fill,
+    maker: Flag,
+    gone: Flag,
+) -> (breaks: u64, below: Le(nat(breaks), 1), after: 0 Vec(T = Seat), access: Access(seats, after)) {
+    .Some(value = account) = ids.check_account(number) else { .None { (breaks = 1, after = held) } };
+    (seat = found) = seat_of(seats, account);
+    .Ok(value = seat) = found else { .Error { (breaks = 1, after = held) } };
+    .Ok(value = moved) = position.apply_fill(position = seat.open.held, fill, account = number) else {
+        .Error { (breaks = 1, after = held) }
+    };
+    .Exposure(bids, asks, open = count) = seat.open;
+    shifted: Exposure = .Exposure(held = moved, bids, asks, open = count);
+    (value) = fill_notional(fill);
+    open: Exposure = match maker {
+        .On { leave(open = shifted, side = opposite(side = fill.side), value = money.from_notional(value), closed = gone) }
+        .Off { shifted }
+    };
+    (done = stored) = store_seat(seats, account, seat = .Seat(seq = seat.seq, open));
+    match stored {
+        .On { (breaks = 0) }
+        .Off { (breaks = 1) }
+    }
+};
+
+// Whether the order with `id` is still in the book: a maker filled whole
+// was swept out with the walk that filled it.
+resting = function (book: Ref(Book), held: 0 Book, read: Access(book, held), id: u64) -> (still: Flag, read) {
+    (found) = find(book, id);
+    match found {
+        .Some { (still = .On) }
+        .None { (still = .Off) }
+    }
+};
+
+// The fills from `first` on, booked to the ledger and to both seats.
+book_fills = function (
+    fills: Ref(Vec(T = Fill)),
+    list: 0 Vec(T = Fill),
+    read: Access(fills, list),
+    book: Ref(Book),
+    book_held: 0 Book,
+    book_read: Access(book, book_held),
+    table: Ref(Vec(T = Balance)),
+    table_held: 0 Vec(T = Balance),
+    table_access: Access(table, table_held),
+    seats: Ref(Vec(T = Seat)),
+    held: 0 Vec(T = Seat),
+    access: Access(seats, held),
+    venue: Account,
+    tier: Tier,
+    first: u64,
+) -> (
+    breaks: u64,
+    read,
+    book_read,
+    table_after: 0 Vec(T = Balance),
+    table_access: Access(table, table_after),
+    after: 0 Vec(T = Seat),
+    access: Access(seats, after),
+) {
+    (count) = vec.size(vector = fills);
+    loop (
+        i: u64 = first,
+        breaks: u64 = 0,
+        cash_now: 0 Vec(T = Balance) = table_held,
+        table_access: Access(table, cash_now),
+        now: 0 Vec(T = Seat) = held,
+        access: Access(seats, now),
+    ) {
+        .Yes = i < count else { .No { (breaks, table_after = cash_now, after = now) } };
+        (got = fill) = vec.get(vector = fills, index = i);
+        (breaks = cash) = book_cash(table, venue, tier, fill);
+        (still) = resting(book, id = fill.maker);
+        gone: Flag = match still {
+            .On { .Off }
+            .Off { .On }
+        };
+        (breaks = made) = seat_fill(seats, number = fill.maker_account, fill, maker = .On, gone);
+        (breaks = took) = seat_fill(seats, number = fill.taker_account, fill, maker = .Off, gone = .Off);
+        self(i = i + 1, breaks = saturating_add(a = breaks, b = cash + made + took).sum)
+    }
+};
+
+// ---- A new order -----------------------------------------------------------
+
+// The checked order under the id the engine gives it: ids are the venue's,
+// the client's own reference stays with the gateway.
+with_id = function (order: Order, id: u64) -> Order {
+    .Order(account, side, kind, price, qty, filled, stamp) = order;
+    .Order(id, account, side, kind, price, qty, filled, stamp)
+};
+
+// A request made an order: validated on the grid, given its id from the
+// account's sequence and passed by the pre-trade check against the account's
+// cash and what it has open. The sequence moves only for an order that
+// passes, so a refused request leaves no hole in the ids.
+admit = function (engine: Ref(Engine), held: 0 Engine, access: Access(engine, held), request: Request)
+    -> (admitted: Result(Order, Fault), after: 0 Engine, access: Access(engine, after)) {
+    (count = opened) = vec.size(vector = engine.seats.ref);
+    .Ok(value = checked) = validate.order_of(rules = engine.rules, opened, request) else {
+        .Error(reason) { (admitted = .Error(reason), after = held) }
+    };
+    .Some(value = account) = ids.check_account(number = checked.account) else {
+        .None { (admitted = .Error(reason = .UnknownAccount), after = held) }
+    };
+    (seat = found) = seat_of(seats = engine.seats.ref, account);
+    .Ok(value = seat) = found else { .Error(reason) { (admitted = .Error(reason), after = held) } };
+    .Some(value = (id, rest)) = ids.take(seq = seat.seq) else { .None { (admitted = .Error(reason = .Overflow), after = held) } };
+    order = with_id(order = checked, id);
+    (balance = funds) = ledger.balance_of(table = engine.table.ref, account);
+    .Ok(value = balance) = funds else { .Error(reason) { (admitted = .Error(reason), after = held) } };
+    .None = risk.pre_trade(order, open = seat.open, balance, mark = engine.mark, limits = engine.limits) else {
+        .Some(value = fault) { (admitted = .Error(reason = fault), after = held) }
+    };
+    (done = stored) = store_seat(seats = engine.seats.ref, account, seat = .Seat(seq = rest, open = seat.open));
+    match stored {
+        .On { (admitted = .Ok(value = order)) }
+        .Off { (admitted = .Error(reason = .UnknownAccount)) }
+    }
+};
+
+// What is left of a taker that rested: its cash reserved, where it is a
+// buy, and its value counted on its side of the seat.
+rest_order = function (
+    table: Ref(Vec(T = Balance)),
+    table_held: 0 Vec(T = Balance),
+    table_access: Access(table, table_held),
+    seats: Ref(Vec(T = Seat)),
+    held: 0 Vec(T = Seat),
+    access: Access(seats, held),
+    order: Order,
+) -> (breaks: u64, below: Le(nat(breaks), 2), table_after: 0 Vec(T = Balance), table_access: Access(table, table_after), after: 0 Vec(T = Seat), access: Access(seats, after)) {
+    .Some(value = account) = ids.check_account(number = order.account) else {
+        .None { (breaks = 2, table_after = table_held, after = held) }
+    };
+    (done = reserved) = ledger.reserve_order(table, account, order);
+    (count = unreserved) = failed(done = reserved);
+    (seat = found) = seat_of(seats, account);
+    .Ok(value = seat) = found else { .Error { (breaks = unreserved + 1, after = held) } };
+    .Ok(value = open) = risk.on_accept(open = seat.open, order) else { .Error { (breaks = unreserved + 1, after = held) } };
+    (done = stored) = store_seat(seats, account, seat = .Seat(seq = seat.seq, open));
+    match stored {
+        .On { (breaks = unreserved) }
+        .Off { (breaks = unreserved + 1) }
+    }
+};
+
+// The mark moves to the price of the last fill of a walk.
+remark = function (engine: Ref(Engine), held: 0 Engine, access: Access(engine, held), first: u64)
+    -> (after: 0 Engine, access: Access(engine, after)) {
+    (count) = vec.size(vector = engine.fills.ref);
+    .Yes = first < count else { .No { (after = held) } };
+    (got = last) = vec.get(vector = engine.fills.ref, index = count - 1);
+    mut engine.mark = last.price;
+};
+
+// The counters after one more request: accepted or refused, with what it
+// filled and what it broke.
+counted = function (counters: Counters, accepted: Flag, fills: u64, breaks: u64) -> Counters {
+    .Counters(accepted = took, refused, fills = filled, cancels, breaks = broken) = counters;
+    match accepted {
+        .On {
+            .Counters(
+                accepted = saturating_add(a = took, b = 1).sum,
+                refused,
+                fills = saturating_add(a = filled, b = fills).sum,
+                cancels,
+                breaks = saturating_add(a = broken, b = breaks).sum,
+            )
+        }
+        .Off { .Counters(accepted = took, refused = saturating_add(a = refused, b = 1).sum, fills = filled, cancels, breaks = broken) }
+    }
+};
+
+// A new order through the whole engine. The trades of a walk stand whatever
+// follows them, so a rest the book refuses comes back in the receipt beside
+// the fills, not as a fault.
+pub submit = function (heap: Heap, engine: Ref(Engine), held: 0 Engine, access: Access(engine, held), request: Request)
+    -> (heap, done: Result(Receipt, Fault), after: 0 Engine, access: Access(engine, after)) {
+    (admitted) = admit(engine, request);
+    .Ok(value = order) = admitted else {
+        .Error(reason) {
+            mut engine.counters = counted(counters = engine.counters, accepted = .Off, fills = 0, breaks = 0);
+            (done = .Error(reason))
+        }
+    };
+    (count = first) = vec.size(vector = engine.fills.ref);
+    (done = matched) = matching.execute(book = engine.book.ref, fills = engine.fills.ref, taker = order, stamp = order.stamp, prevention = .CancelResting);
+    .Ok(value = report) = matched else {
+        .Error(reason) {
+            mut engine.counters = counted(counters = engine.counters, accepted = .Off, fills = 0, breaks = 0);
+            (done = .Error(reason))
+        }
+    };
+    (breaks = booked) = book_fills(
+        fills = engine.fills.ref,
+        book = engine.book.ref,
+        table = engine.table.ref,
+        seats = engine.seats.ref,
+        venue = engine.venue,
+        tier = engine.tier,
+        first,
+    );
+    left = report.walked.taker;
+    (breaks = resting_breaks) = match report.rested {
+        .On { rest_order(table = engine.table.ref, seats = engine.seats.ref, order = left) }
+        .Off { (breaks = 0) }
+    };
+    (after = marked) = remark(engine, first);
+    made = report.walked.fills;
+    breaks = saturating_add(a = booked, b = resting_breaks).sum;
+    mut engine.counters = counted(counters = engine.counters, accepted = .On, fills = made, breaks);
+    (done = .Ok(value = .Receipt(ack = orders.ack_of(order = left), first_fill = first, fills = made, rested = report.rested, breaks)))
+};
+
+// ---- Changes to a resting order --------------------------------------------
+
+// What a buy reserved for `value` of its rest given back to the account. A
+// sell reserved nothing.
+release_buy = function (table: Ref(Vec(T = Balance)), held: 0 Vec(T = Balance), access: Access(table, held), account: Account, side: Side, value: Cash)
+    -> (breaks: u64, below: Le(nat(breaks), 1), after: 0 Vec(T = Balance), access: Access(table, after)) {
+    .Buy = side else { .Sell { (breaks = 0, after = held) } };
+    (released) = ledger.release_for(table, account, amount = value.amount);
+    (count = missed) = failed(done = released);
+    (breaks = missed)
+};
+
+// `value` of an order taken off the account's side.
+unseat = function (seats: Ref(Vec(T = Seat)), held: 0 Vec(T = Seat), access: Access(seats, held), account: Account, side: Side, value: Cash, closed: Flag)
+    -> (breaks: u64, below: Le(nat(breaks), 1), after: 0 Vec(T = Seat), access: Access(seats, after)) {
+    (seat = found) = seat_of(seats, account);
+    .Ok(value = seat) = found else { .Error { (breaks = 1, after = held) } };
+    open = leave(open = seat.open, side, value, closed);
+    (done = stored) = store_seat(seats, account, seat = .Seat(seq = seat.seq, open));
+    match stored {
+        .On { (breaks = 0) }
+        .Off { (breaks = 1) }
+    }
+};
+
+// The acknowledgement of a change: a closed order reads `Cancelled`.
+change_ack = function (order: Order, removed: u64) -> orders.Ack {
+    (left) = remaining(order);
+    state: Status = match orders.live(order) {
+        .On { status(order) }
+        .Off { orders.reported(order, released = removed) }
+    };
+    .Ack(id = order.id, status = state, filled = order.filled, left, stamp = order.stamp)
+};
+
+// A change that keeps the order's place: an amend down or a cancel. The
+// order is written over where it rests; a closed one leaves with the sweep
+// of its side.
+change_in_place = function (heap: Heap, engine: Ref(Engine), held: 0 Engine, access: Access(engine, held), place: Place, account: Account, outcome: Outcome)
+    -> (heap, done: Result(orders.Ack, Fault), breaks: u64, after: 0 Engine, access: Access(engine, after)) {
+    .Outcome(after = changed, removed) = outcome;
+    (done = written) = put(book = engine.book.ref, side = place.side, index = place.index, order = changed);
+    .On = written else { .Off { (done = .Error(reason = .UnknownOrder), breaks = 0) } };
+    closed: Flag = match orders.live(order = changed) {
+        .On { .Off }
+        .Off { .On }
+    };
+    (dropped) = match closed {
+        .On { sweep(book = engine.book.ref, side = place.side) }
+        .Off { (dropped = 0) }
+    };
+    value: Cash = match money.notional_checked(price = place.order.price, qty = removed) {
+        .Ok(value = cash) { cash }
+        .Error { money.zero }
+    };
+    (breaks = unreserved) = release_buy(table = engine.table.ref, account, side = place.side, value);
+    (breaks = unseated) = unseat(seats = engine.seats.ref, account, side = place.side, value, closed);
+    (done = .Ok(value = change_ack(order = changed, removed)), breaks = unreserved + unseated)
+};
+
+// A reprice: the order leaves its place and rests again at its new price,
+// last in its queue. One that would trade at once is refused; the client
+// sends it as a new order.
+change_moved = function (heap: Heap, engine: Ref(Engine), held: 0 Engine, access: Access(engine, held), place: Place, account: Account, outcome: Outcome)
+    -> (heap, done: Result(orders.Ack, Fault), breaks: u64, after: 0 Engine, access: Access(engine, after)) {
+    moved = outcome.after;
+    (crossing) = matching.would_cross(book = engine.book.ref, taker = moved);
+    .Off = crossing else { .On { (done = .Error(reason = .Crossed), breaks = 0, after = held) } };
+    (done = removed) = remove(book = engine.book.ref, id = place.order.id);
+    .Ok = removed else { .Error(reason) { (done = .Error(reason), breaks = 0) } };
+    (value = old) = orders.open_notional(order = place.order);
+    value = money.from_notional(value = old);
+    (breaks = unreserved) = release_buy(table = engine.table.ref, account, side = place.side, value);
+    (breaks = unseated) = unseat(seats = engine.seats.ref, account, side = place.side, value, closed = .On);
+    left = unreserved + unseated;
+    (done = placed) = insert(book = engine.book.ref, order = moved);
+    .Ok = placed else { .Error(reason) { (done = .Error(reason), breaks = left) } };
+    (breaks = rested) = rest_order(table = engine.table.ref, seats = engine.seats.ref, order = moved);
+    (done = .Ok(value = change_ack(order = moved, removed = 0)), breaks = left + rested)
+};
+
+// A change asked by the owner of a resting order.
+pub amend = function (heap: Heap, engine: Ref(Engine), held: 0 Engine, access: Access(engine, held), number: u32, id: u64, change: Change)
+    -> (heap, done: Result(orders.Ack, Fault), after: 0 Engine, access: Access(engine, after)) {
+    .Some(value = account) = ids.check_account(number) else { .None { (done = .Error(reason = .UnknownAccount), after = held) } };
+    (found) = find(book = engine.book.ref, id);
+    .Some(value = place) = found else { .None { (done = .Error(reason = .UnknownOrder), after = held) } };
+    .Ok(value = outcome) = orders.apply(rules = engine.rules, order = place.order, account = number, change) else {
+        .Error(reason) { (done = .Error(reason), after = held) }
+    };
+    (done = result, breaks = broke) = match outcome.moved {
+        .Off { change_in_place(engine, place, account, outcome) }
+        .On { change_moved(engine, place, account, outcome) }
+    };
+    .Counters(accepted, refused, fills, cancels, breaks) = engine.counters;
+    .Ok = result else {
+        .Error(reason) {
+            mut engine.counters = .Counters(accepted, refused, fills, cancels, breaks = saturating_add(a = breaks, b = broke).sum);
+            (done = .Error(reason))
+        }
+    };
+    mut engine.counters = .Counters(
+        accepted,
+        refused,
+        fills,
+        cancels = saturating_add(a = cancels, b = 1).sum,
+        breaks = saturating_add(a = breaks, b = broke).sum,
+    );
+    (done = result)
+};
+
+pub cancel = function (heap: Heap, engine: Ref(Engine), held: 0 Engine, access: Access(engine, held), number: u32, id: u64)
+    -> (heap, done: Result(orders.Ack, Fault), after: 0 Engine, access: Access(engine, after)) {
+    amend(engine, number, id, change = .Cancel)
+};
+
+// ---- Reading the engine ----------------------------------------------------
+
+// The cash over every account and the part of it reserved. Fills move cash
+// between accounts and never make or destroy it, so the cash is what was
+// deposited.
+pub totals = function (engine: Ref(Engine), held: 0 Engine, read: Access(engine, held)) -> (cash: u64, reserved: u64, read) {
+    (cash, reserved) = ledger.totals(table = engine.table.ref);
+    (cash, reserved)
+};
+
+pub fill_count = function (engine: Ref(Engine), held: 0 Engine, read: Access(engine, held)) -> (count: u64, read) {
+    (count) = vec.size(vector = engine.fills.ref);
+    (count)
+};
+
+// The fill at `index` of the session, where there is one.
+pub fill_at = function (engine: Ref(Engine), held: 0 Engine, read: Access(engine, held), index: u64) -> (got: Option(Fill), read) {
+    (count) = vec.size(vector = engine.fills.ref);
+    .Yes = index < count else { .No { (got = .None) } };
+    (got = fill) = vec.get(vector = engine.fills.ref, index);
+    (got = .Some(value = fill))
+};

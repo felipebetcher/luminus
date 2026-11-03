@@ -1,0 +1,214 @@
+// bourse/domain/stats.lus
+// Statistics of a trading session: running statistics of fill sizes and of
+// order latencies, the volume traded on each side, and a histogram of
+// latencies in power-of-two buckets, where bucket k counts the latencies from
+// 2^k to 2^(k+1) - 1 nanoseconds and the last bucket everything above.
+
+(Ref, Access) = std.memory;
+(Fill, Side) = bourse.core.types;
+stats = tessera.num.stats;
+(Stats) = tessera.num.stats;
+bits = tessera.num.bits;
+(mul_div_checked) = tessera.num.muldiv;
+(saturating_add, top_u64) = tessera.num.bounds;
+
+pub Session = type {
+    pub Session(
+        sizes: Stats,
+        latencies: Stats,
+        buy_volume: u64,
+        sell_volume: u64,
+        // Samples the running statistics could not take: their sums would
+        // have overflowed.
+        dropped: u64,
+    ),
+};
+
+pub fresh: Session = .Session(sizes = stats.empty, latencies = stats.empty, buy_volume = 0, sell_volume = 0, dropped = 0);
+
+// ---- Samples ---------------------------------------------------------------
+
+// A fill counted: its size, and its volume on the side of its taker.
+pub record_fill = function (session: Session, fill: Fill) -> Session {
+    .Session(sizes, latencies, buy_volume, sell_volume, dropped) = session;
+    qty = fill.qty;
+    (buy, sell) = match fill.side {
+        .Buy { (buy = saturating_add(a = buy_volume, b = qty).sum, sell = sell_volume) }
+        .Sell { (buy = buy_volume, sell = saturating_add(a = sell_volume, b = qty).sum) }
+    };
+    match stats.record(stats = sizes, x = qty) {
+        .Some(value = grown) { .Session(sizes = grown, latencies, buy_volume = buy, sell_volume = sell, dropped) }
+        .None {
+            missed = saturating_add(a = dropped, b = 1).sum;
+            .Session(sizes, latencies, buy_volume = buy, sell_volume = sell, dropped = missed)
+        }
+    }
+};
+
+// The time from an order's arrival to its acknowledgement, counted.
+pub record_latency = function (session: Session, nanos: u64) -> Session {
+    .Session(sizes, latencies, buy_volume, sell_volume, dropped) = session;
+    match stats.record(stats = latencies, x = nanos) {
+        .Some(value = grown) { .Session(sizes, latencies = grown, buy_volume, sell_volume, dropped) }
+        .None { .Session(sizes, latencies, buy_volume, sell_volume, dropped = saturating_add(a = dropped, b = 1).sum) }
+    }
+};
+
+// The mean fill size, where there was a fill. It lies between the smallest
+// fill and the largest.
+pub mean_fill = function (session: Session) -> Option(u64) {
+    sizes = session.sizes;
+    .Yes = 0 < sizes.count else { .No { .None } };
+    (value) = stats.mean(stats = sizes);
+    .Some(value)
+};
+
+pub mean_latency = function (session: Session) -> Option(u64) {
+    latencies = session.latencies;
+    .Yes = 0 < latencies.count else { .No { .None } };
+    (value) = stats.mean_up(stats = latencies);
+    .Some(value)
+};
+
+// The smallest and the largest fill, and the middle of the two.
+pub FillRange = type {
+    pub FillRange(smallest: u64, largest: u64, middle: u64),
+};
+
+pub fill_range = function (session: Session) -> Option(FillRange) {
+    sizes = session.sizes;
+    .Yes = 0 < sizes.count else { .No { .None } };
+    (value = middle) = stats.midrange(stats = sizes);
+    .Some(value = .FillRange(smallest = sizes.low, largest = sizes.high, middle))
+};
+
+// The side that traded more, and by how much.
+pub imbalance = function (session: Session) -> (side: Side, excess: u64) {
+    buy = session.buy_volume;
+    sell = session.sell_volume;
+    match buy < sell {
+        .Yes { (side = .Sell, excess = sell - buy) }
+        .No { (side = .Buy, excess = buy - sell) }
+    }
+};
+
+// Both sessions' samples together, as a day is the sum of its sessions.
+pub combine = function (a: Session, b: Session) -> Session {
+    sizes: Stats = match stats.merge(a = a.sizes, b = b.sizes) {
+        .Some(value = merged) { merged }
+        .None { a.sizes }
+    };
+    latencies: Stats = match stats.merge(a = a.latencies, b = b.latencies) {
+        .Some(value = merged) { merged }
+        .None { a.latencies }
+    };
+    .Session(
+        sizes,
+        latencies,
+        buy_volume = saturating_add(a = a.buy_volume, b = b.buy_volume).sum,
+        sell_volume = saturating_add(a = a.sell_volume, b = b.sell_volume).sum,
+        dropped = saturating_add(a = a.dropped, b = b.dropped).sum,
+    )
+};
+
+// ---- The histogram ---------------------------------------------------------
+// The counters are an array of `len` u64 the caller owns, one per bucket.
+
+// The bucket of a latency: the index of its highest bit, zero for zero, and
+// the last bucket for whatever is past it.
+pub bucket_of = function (nanos: u64, len: u64, some: Lt(0, nat(len))) -> (index: u64, inside: Lt(nat(index), nat(len))) {
+    .No = nanos == 0 else { .Yes { (index = 0) } };
+    (log) = bits.floor_log2(x = nanos);
+    match log < len {
+        .Yes { (index = log) }
+        .No { (index = len - 1) }
+    }
+};
+
+// The largest latency that bucket `index` counts.
+pub upper_of = function (index: u64) -> u64 {
+    .Yes = index < 63 else { .No { top_u64 } };
+    (value) = bits.low_mask(k = index + 1);
+    value
+};
+
+// One latency counted in its bucket.
+pub histogram_add = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    some: Lt(0, n),
+    nanos: u64,
+) -> (after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after)) {
+    (index) = bucket_of(nanos, len);
+    count = buf[index];
+    mut buf[index] = saturating_add(a = count, b = 1).sum;
+};
+
+// Every counter back to zero, for the next interval.
+pub histogram_clear = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+) -> (after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after)) {
+    loop (i: u64 = 0, now: 0 Array(u64, n) = items, full: Filled(now) = filled, access: Access(buf, now)) {
+        .Yes = i < len else { .No { (after = now) } };
+        mut buf[i] = 0;
+        self(i = i + 1)
+    }
+};
+
+// The total of the counters, saturating.
+pub histogram_total = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+) -> (total: u64, read) {
+    sum: u64 = loop (i: u64 = 0, acc: u64 = 0) {
+        .Yes = i < len else { .No { acc } };
+        self(i = i + 1, acc = saturating_add(a = acc, b = buf[i]).sum)
+    };
+    (total = sum)
+};
+
+// An upper bound of the `percent` percentile of the latencies counted: the
+// top of the first bucket at which that share of them is reached. Nothing
+// where no latency was counted or the share is past 100.
+pub percentile = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    percent: u64,
+) -> (bound: Option(u64), read) {
+    .No = 100 < percent else { .Yes { (bound = .None) } };
+    .Yes = 0 < len else { .No { (bound = .None) } };
+    (total) = histogram_total(buf, len);
+    .No = total == 0 else { .Yes { (bound = .None) } };
+    .Some(value = share) = mul_div_checked(a = total, b = percent, d = 100) else { .None { (bound = .None) } };
+    wanted = share.q;
+    found: Option(u64) = loop (i: u64 = 0, seen: u64 = 0) {
+        .Yes = i < len else { .No { .Some(value = upper_of(index = len - 1)) } };
+        reached = saturating_add(a = seen, b = buf[i]).sum;
+        match reached < wanted {
+            .Yes { self(i = i + 1, seen = reached) }
+            .No { .Some(value = upper_of(index = i)) }
+        }
+    };
+    (bound = found)
+};

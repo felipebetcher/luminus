@@ -1,0 +1,193 @@
+// num/lemmas.lus
+// Facts about products and quotients that a hole does not decide on its own:
+// a product of two numbers that are not literals is an atom to it. Prices,
+// quantities and ratios are all bounded products and quotients, so these are
+// the steps their proofs take. Every lemma is erased: nothing here runs.
+
+// ---- Products ---------------------------------------------------------------
+
+// A product by more grows with it, in the second factor.
+pub mul_le_right = function (a: Nat, b: Nat, c: Nat, le: Le(a, b)) -> Le(mul(c, a), mul(c, b)) {
+    left = mul_le_left(c, le);
+    turn_a = mul_comm(a, c);
+    turn_b = mul_comm(b, c);
+    _
+};
+
+// Strictly, in the second factor, by a factor above zero.
+pub mul_lt_right = function (a: Nat, b: Nat, c: Nat, lt: Lt(a, b), pos: Lt(0, c)) -> Lt(mul(c, a), mul(c, b)) {
+    left = mul_lt_left(a, b, c, lt, pos);
+    turn_a = mul_comm(a, c);
+    turn_b = mul_comm(b, c);
+    _
+};
+
+// (ab)c = (ac)b: a factor moves past another.
+pub mul_right_comm = function (a: Nat, b: Nat, c: Nat) -> Eq(mul(mul(a, b), c), mul(mul(a, c), b)) {
+    one = mul_assoc(a, b, c);
+    two = cong(function (k) { mul(a, k) }, mul_comm(b, c));
+    three = mul_assoc(a, c, b);
+    trans(one, trans(two, sym(three)))
+};
+
+// Two bounded factors have a bounded product. With literal bounds the bound
+// is a literal too: Le(mul(nat(p), nat(q)), mul(1000000, 1000)) is the fact
+// that the product is at most 1000000000.
+pub mul_le_both = function (a: Nat, b: Nat, big_a: Nat, big_b: Nat, a_ok: Le(a, big_a), b_ok: Le(b, big_b))
+    -> Le(mul(a, b), mul(big_a, big_b)) {
+    first = mul_le_left(b, a_ok);
+    second = mul_le_right(big_a, b_ok);
+    le_trans(first, second)
+};
+
+// The same where the bounds multiply to less than a limit: the product of two
+// u64 values whose bounds multiply below pow2(64) fits a u64.
+pub mul_below = function (
+    a: Nat,
+    b: Nat,
+    big_a: Nat,
+    big_b: Nat,
+    limit: Nat,
+    a_ok: Le(a, big_a),
+    b_ok: Le(b, big_b),
+    small: Lt(mul(big_a, big_b), limit),
+) -> Lt(mul(a, b), limit) {
+    both = mul_le_both(a_ok, b_ok);
+    _
+};
+
+// A product by a factor of at most one is at most the other factor.
+pub mul_le_self = function (a: Nat, k: Nat, unit: Le(k, 1)) -> Le(mul(a, k), a) {
+    below = mul_le_right(a, unit);
+    _
+};
+
+// A factor above zero does not shrink a product.
+pub le_mul_self = function (a: Nat, k: Nat, pos: Lt(0, k)) -> Le(a, mul(a, k)) {
+    above = mul_le_right(a, pos);
+    _
+};
+
+// ---- Sums -------------------------------------------------------------------
+
+// Two bounded values have a bounded sum.
+pub add_le_both = function (a: Nat, b: Nat, big_a: Nat, big_b: Nat, a_ok: Le(a, big_a), b_ok: Le(b, big_b))
+    -> Le(add(a, b), add(big_a, big_b)) {
+    _
+};
+
+// Two values of one unsigned type, each at most a limit whose double fits the
+// type, have a sum that fits: what `+` owes.
+pub add_fits = function (
+    width: Width,
+    a: Integer(.Unsigned, width),
+    b: Integer(.Unsigned, width),
+    limit: Nat,
+    a_ok: Le(nat(a), limit),
+    b_ok: Le(nat(b), limit),
+    room: Lt(add(limit, limit), pow2(bits(width))),
+) -> Lt(add(nat(a), nat(b)), pow2(bits(width))) {
+    _
+};
+
+// ---- Quotients and remainders ----------------------------------------------
+
+// The remainder is below the divisor.
+pub rem_below = function (a: Nat, b: Nat, pos: Lt(0, b)) -> Lt(rem(a, b), b) {
+    known = div_rem(b, pos, a = a);
+    known.below
+};
+
+// The quotient times the divisor is at most the dividend.
+pub div_mul_le = function (a: Nat, b: Nat, pos: Lt(0, b)) -> Le(mul(div(a, b), b), a) {
+    known = div_rem(b, pos, a = a);
+    _
+};
+
+// One more than the quotient, times the divisor, is past the dividend.
+pub div_succ_above = function (a: Nat, b: Nat, pos: Lt(0, b)) -> Lt(a, mul(.Succ(div(a, b)), b)) {
+    known = div_rem(b, pos, a = a);
+    _
+};
+
+// A quotient is at most its dividend.
+pub div_le_self = function (a: Nat, b: Nat, pos: Lt(0, b)) -> Le(div(a, b), a) {
+    product = div_mul_le(b, pos, a = a);
+    grows = le_mul_self(b, pos, a = div(a, b));
+    le_trans(grows, product)
+};
+
+// A dividend at most q times the divisor has a quotient at most q.
+pub div_le_of_le_mul = function (x: Nat, q: Nat, d: Nat, pos: Lt(0, d), le: Le(x, mul(q, d))) -> Le(div(x, d), q) {
+    product = div_mul_le(d, pos, a = x);
+    both: Le(mul(div(x, d), d), mul(q, d)) = le_trans(product, le);
+    mul_le_cancel(d, both, pos)
+};
+
+// Of two products by one factor, the strict order is that of the others.
+pub mul_lt_cancel_left = function (a: Nat, b: Nat, c: Nat, lt: Lt(mul(a, c), mul(b, c))) -> Lt(a, b) {
+    match sub(b, a) {
+        .Zero {
+            le: Le(b, a) = _;
+            back = mul_le_left(c, le);
+            absurd()
+        }
+        .Succ(k) { _ }
+    }
+};
+
+// A dividend at least q times the divisor has a quotient at least q.
+pub le_div_of_mul_le = function (x: Nat, q: Nat, d: Nat, pos: Lt(0, d), le: Le(mul(q, d), x)) -> Le(q, div(x, d)) {
+    above = div_succ_above(x, d, pos);
+    strict: Lt(mul(q, d), mul(.Succ(div(x, d)), d)) = _;
+    cancelled: Lt(q, .Succ(div(x, d))) = mul_lt_cancel_left(q, .Succ(div(x, d)), d, strict);
+    _
+};
+
+// A dividend below q times the divisor has a quotient below q.
+pub div_lt_of_lt_mul = function (x: Nat, q: Nat, d: Nat, pos: Lt(0, d), lt: Lt(x, mul(q, d))) -> Lt(div(x, d), q) {
+    product = div_mul_le(d, pos, a = x);
+    both: Lt(mul(div(x, d), d), mul(q, d)) = _;
+    mul_lt_cancel_left(div(x, d), q, d, both)
+};
+
+// A quotient grows with its dividend.
+pub div_le_div = function (a: Nat, b: Nat, d: Nat, pos: Lt(0, d), le: Le(a, b)) -> Le(div(a, d), div(b, d)) {
+    product = div_mul_le(d, pos, a = a);
+    below: Le(mul(div(a, d), d), b) = le_trans(product, le);
+    le_div_of_mul_le(d, pos, below)
+};
+
+// A product divided by one of its factors is the other.
+pub mul_div_cancel = function (a: Nat, d: Nat, pos: Lt(0, d)) -> Eq(div(mul(a, d), d), a) {
+    exact = div_unique(d, pos, _, a = mul(a, d), q = a, r = 0);
+    exact.quotient
+};
+
+// a * k / d is at most a when k is at most d: a ratio of at most one does not
+// grow what it scales.
+pub scaled_le_self = function (a: Nat, k: Nat, d: Nat, pos: Lt(0, d), ratio: Le(k, d)) -> Le(div(mul(a, k), d), a) {
+    product: Le(mul(a, k), mul(a, d)) = mul_le_right(a, ratio);
+    turn = mul_comm(a, d);
+    within: Le(mul(a, k), mul(a, d)) = product;
+    div_le_of_le_mul(d, pos, _, x = mul(a, k), q = a)
+};
+
+// The rounded-up quotient (a + d - 1) / d is the least q with a <= q * d.
+pub ceil_above = function (a: Nat, d: Nat, pos: Lt(0, d)) -> Le(a, mul(div(add(a, sub(d, 1)), d), d)) {
+    known = div_rem(d, pos, a = add(a, sub(d, 1)));
+    _
+};
+
+// It is at most one more than the quotient rounded down.
+pub ceil_le_succ = function (a: Nat, d: Nat, pos: Lt(0, d)) -> Le(div(add(a, sub(d, 1)), d), .Succ(div(a, d))) {
+    known = div_rem(d, pos, a = a);
+    bound: Lt(add(a, sub(d, 1)), mul(.Succ(.Succ(div(a, d))), d)) = _;
+    strict = div_lt_of_lt_mul(add(a, sub(d, 1)), .Succ(.Succ(div(a, d))), d, pos, bound);
+    _
+};
+
+// And it is at least the quotient rounded down.
+pub floor_le_ceil = function (a: Nat, d: Nat, pos: Lt(0, d)) -> Le(div(a, d), div(add(a, sub(d, 1)), d)) {
+    div_le_div(d, pos, _, a = a, b = add(a, sub(d, 1)))
+};

@@ -1,0 +1,277 @@
+// bourse/bin/report.lus
+// The end-of-day run of the back office on a small session: six fills
+// between three members, cleared and settled in the ledger, then the day's
+// report printed and written as a line of numbers. Every allocation is
+// given back before the heap is closed.
+
+(Event, Host, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Heap) = std.memory;
+vec = std.vec;
+(Vec) = std.vec;
+(Fill) = bourse.core.types;
+(check_price, check_qty) = bourse.core.limits;
+ids = bourse.core.ids;
+(nanos_per_minute) = bourse.core.clock;
+ledger = bourse.domain.ledger;
+(Balance) = bourse.domain.ledger;
+position = bourse.domain.position;
+fees = bourse.domain.fees;
+margin = bourse.domain.margin;
+candle = bourse.domain.candle;
+(Candle) = bourse.domain.candle;
+tape = bourse.domain.tape;
+(Tape) = bourse.domain.tape;
+session_stats = bourse.domain.stats;
+(Session) = bourse.domain.stats;
+clearing = bourse.service.clearing;
+(Seat) = bourse.service.clearing;
+reports = bourse.service.reports;
+log = bourse.util.log;
+
+// ---- The session -----------------------------------------------------------
+
+// The session's fills: account 1 buys from 2 and 3 through the morning, and
+// 3 buys some back in the afternoon. Prices and sizes are checked as they
+// would be off the wire.
+session_fills = function (heap: Heap, fills: Ref(Vec(T = Fill)), held: 0 Vec(T = Fill), access: Access(fills, held))
+    -> (count: u64, heap, after: 0 Vec(T = Fill), access: Access(fills, after)) {
+    prices: Array(u64, 6) = [100000, 100250, 100100, 99900, 100400, 100300];
+    sizes: Array(u64, 6) = [40, 25, 60, 10, 30, 15];
+    makers: Array(u32, 6) = [2, 3, 2, 1, 1, 2];
+    takers: Array(u32, 6) = [1, 1, 1, 3, 3, 1];
+    loop (i: u64 = 0, heap: Heap, now: 0 Vec(T = Fill), access: Access(fills, now)) {
+        .Yes = i < 6 else { .No { (count = i) } };
+        .Some(value = price) = check_price(price = prices[i]) else { .None { (count = i) } };
+        .Some(value = qty) = check_qty(qty = sizes[i]) else { .None { (count = i) } };
+        made: Fill = .Fill(
+            maker = i,
+            taker = i + 100,
+            maker_account = makers[i],
+            taker_account = takers[i],
+            side = .Buy,
+            price = price.value,
+            qty = qty.value,
+            stamp = add_wrap(a = nanos_per_minute, b = i * 1000000000).sum,
+        );
+        .Yes = vec.grow(vector = fills).room else { .No { (count = i) } };
+        vec.push(vector = fills, item = made);
+        self(i = i + 1)
+    }
+};
+
+// Four accounts: the venue's, 0, with nothing, and three members funded.
+open_ledger = function (heap: Heap, table: Ref(Vec(T = Balance)), held: 0 Vec(T = Balance), access: Access(table, held), deposit: u64)
+    -> (funded: u64, heap, after: 0 Vec(T = Balance), access: Access(table, after)) {
+    (opened) = ledger.open(table, count = 4);
+    loop (number: u32 = 1, funded: u64 = 0, now: 0 Vec(T = Balance), access: Access(table, now)) {
+        .Yes = number < 4 else { .No { (funded) } };
+        .Some(value = member) = ids.check_account(number) else { .None { (funded) } };
+        (done) = ledger.apply(table, account = member, change = .Credit, amount = deposit);
+        more: u64 = match done {
+            .Ok { add_wrap(a = funded, b = 1).sum }
+            .Error { funded }
+        };
+        self(number = number + 1, funded = more)
+    }
+};
+
+// A flat seat for each member.
+open_seats = function (heap: Heap, seats: Ref(Vec(T = Seat)), held: 0 Vec(T = Seat), access: Access(seats, held))
+    -> (heap, after: 0 Vec(T = Seat), access: Access(seats, after)) {
+    loop (number: u32 = 1, now: 0 Vec(T = Seat), access: Access(seats, now)) {
+        .Yes = number < 4 else { .No { } };
+        .Yes = vec.grow(vector = seats).room else { .No { } };
+        vec.push(vector = seats, item = .Seat(account = number, held = position.flat));
+        self(number = number + 1)
+    }
+};
+
+// ---- Market data -----------------------------------------------------------
+
+// The day's market data from the fills: the candles of each minute, the tape
+// and the session's statistics, with the latency of each taker's order
+// counted in the histogram. The engine measured it; here it grows with the
+// size of the order.
+feed_market = function (
+    heap: Heap,
+    fills: Ref(Vec(T = Fill)),
+    fills_held: 0 Vec(T = Fill),
+    read: Access(fills, fills_held),
+    series: Ref(Vec(T = Candle)),
+    series_held: 0 Vec(T = Candle),
+    series_access: Access(series, series_held),
+    n: Nat,
+    slots: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    slots_access: Access(slots, items),
+    opened: Tape(n),
+    m: Nat,
+    histogram: Ref(Array(u64, m)),
+    counters: 0 Array(u64, m),
+    counted: Filled(counters),
+    histogram_access: Access(histogram, counters),
+    buckets: u64,
+    buckets_ok: Eq(nat(buckets), m),
+    some: Lt(0, m),
+) -> (
+    window: Tape(n),
+    session: Session,
+    heap,
+    read,
+    series_after: 0 Vec(T = Candle),
+    series_access: Access(series, series_after),
+    slots_after: 0 Array(u64, n),
+    slots_full: Filled(slots_after),
+    slots_access: Access(slots, slots_after),
+    histogram_after: 0 Array(u64, m),
+    histogram_full: Filled(histogram_after),
+    histogram_access: Access(histogram, histogram_after),
+) {
+    (count) = vec.size(vector = fills);
+    loop (
+        i: u64 = 0,
+        window: Tape(n) = opened,
+        session: Session = session_stats.fresh,
+        heap: Heap,
+        candles: 0 Vec(T = Candle),
+        series_access: Access(series, candles),
+        cells: 0 Array(u64, n) = items,
+        cells_full: Filled(cells) = filled,
+        slots_access: Access(slots, cells),
+        tally: 0 Array(u64, m) = counters,
+        tally_full: Filled(tally) = counted,
+        histogram_access: Access(histogram, tally),
+    ) {
+        .Yes = i < count else {
+            .No { (window, session, series_after = candles, slots_after = cells, histogram_after = tally) }
+        };
+        (got = fill) = vec.get(vector = fills, index = i);
+        (placed) = candle.record(vector = series, width = nanos_per_minute, fill);
+        (tape = printed) = tape.record(buf = slots, tape = window, fill);
+        latency = fill.qty * 1000;
+        session_stats.histogram_add(buf = histogram, len = buckets, nanos = latency);
+        counted_fill = session_stats.record_fill(session, fill);
+        self(i = i + 1, window = printed, session = session_stats.record_latency(session = counted_fill, nanos = latency))
+    }
+};
+
+// ---- The report ------------------------------------------------------------
+
+// The market data of the day gathered from the fills, the report compiled,
+// printed and written as a line.
+report_day = function (
+    done: List(Event),
+    host: Host(done),
+    heap: Heap,
+    fills: Ref(Vec(T = Fill)),
+    fills_held: 0 Vec(T = Fill),
+    read: Access(fills, fills_held),
+    table: Ref(Vec(T = Balance)),
+    table_held: 0 Vec(T = Balance),
+    table_read: Access(table, table_held),
+    window_size: u64,
+) -> (host: Host(append(_, done)), heap, read, table_read) {
+    .Some(value = series) = vec.new(cap = 8, T = Candle).made else { .None { puts(text = "report: no memory for candles"); } };
+    .Yes = window_size == 8 else { .No { puts(text = "report: the tape takes eight trades"); candle.close_series(series); } };
+    slots: Array(u64, 8) = [0; 8];
+    counters: Array(u64, 16) = [0; 16];
+    opened: Tape(8) = tape.open_tape(cap = window_size);
+    (window, session) = feed_market(fills, series = series.ref, slots = slots.ref, opened, histogram = counters.ref, buckets = 16);
+    (report = compiled) = reports.compile(
+        series = series.ref,
+        buf = slots.ref,
+        window,
+        session,
+        histogram = counters.ref,
+        buckets = 16,
+        fills,
+        tier = fees.standard,
+        table,
+    );
+    candle.close_series(series);
+    .Ok(value = report) = compiled else { .Error { puts(text = "report: the fees of the day overflowed"); } };
+    reports.print(report);
+    line: Array(u8, 160) = [0; 160];
+    (written) = reports.write(buf = line.ref, len = 160, report);
+    match written == 0 {
+        .Yes { puts(text = "report: nothing written"); }
+        .No { puts(text = "report: figures written"); }
+    };
+};
+
+// ---- Clearing --------------------------------------------------------------
+
+say_summary = function (done: List(Event), host: Host(done), summary: clearing.Summary) -> (host: Host(append(_, done))) {
+    match summary.tally.liquidated == 0 {
+        .Yes { }
+        .No { puts(text = "clearing: members to close out"); }
+    };
+    match summary.tally.called == 0 {
+        .Yes { puts(text = "clearing: no margin call"); }
+        .No { puts(text = "clearing: margin calls made"); }
+    };
+    match summary.venue_cash == 0 {
+        .Yes { puts(text = "clearing: the venue took no fee"); }
+        .No { puts(text = "clearing: fees booked to the venue"); }
+    };
+};
+
+// The session cleared over a fresh ledger, then reported. The figures of the
+// run are read from an array as a configuration file would give them:
+// margin rates, the mark, the deposit of each member and the tape's window.
+clear_and_report = function (
+    done: List(Event),
+    host: Host(done),
+    heap: Heap,
+    fills: Ref(Vec(T = Fill)),
+    fills_held: 0 Vec(T = Fill),
+    read: Access(fills, fills_held),
+) -> (host: Host(append(_, done)), heap, read) {
+    config: Array(u64, 5) = [1000, 500, 100200, 100000000000, 8];
+    .Ok(value = rates) = margin.rates_of(initial_bps = config[0], maintenance_bps = config[1]) else {
+        .Error { puts(text = "report: bad margin rates"); }
+    };
+    .Ok(value = terms) = clearing.terms_of(symbol = 1, venue = 0, tier = fees.standard, rates, mark = config[2]) else {
+        .Error { puts(text = "report: bad terms"); }
+    };
+    .Some(value = table) = vec.new(cap = 4, T = Balance).made else { .None { puts(text = "report: out of memory"); } };
+    .Some(value = seats) = vec.new(cap = 4, T = Seat).made else {
+        .None { puts(text = "report: out of memory"); vec.free(vector = table); }
+    };
+    (made) = clearing.open_desk(cap = 8);
+    .Some(value = desk) = made else {
+        .None { puts(text = "report: out of memory"); vec.free(vector = table); vec.free(vector = seats); }
+    };
+    (funded) = open_ledger(table = table.ref, deposit = config[3]);
+    open_seats(seats = seats.ref);
+    (summary = cleared) = clearing.clear_session(fills, seats = seats.ref, table = table.ref, desk = desk.ref, terms);
+    match cleared {
+        .Ok(value = summary) { say_summary(summary); }
+        .Error(reason) { puts(text = "clearing stopped:"); log.say_fault(fault = reason); }
+    };
+    report_day(fills, table = table.ref, window_size = config[4]);
+    clearing.close_desk(desk);
+    vec.clear(vector = seats.ref);
+    vec.free(vector = seats);
+    vec.clear(vector = table.ref);
+    vec.free(vector = table);
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    open_heap();
+    .Some(value = fills) = vec.new(cap = 8, T = Fill).made else {
+        .None {
+            puts(text = "report: out of memory");
+            close_heap();
+        }
+    };
+    (count) = session_fills(fills = fills.ref);
+    match count == 0 {
+        .Yes { puts(text = "report: no fill in the session"); }
+        .No { clear_and_report(fills = fills.ref); }
+    };
+    vec.clear(vector = fills.ref);
+    vec.free(vector = fills);
+    close_heap();
+};

@@ -1,0 +1,350 @@
+// bourse/domain/settlement.lus
+// The end of a session: the fills between two accounts are netted into one
+// transfer of cash and one of lots, whichever way each comes out, and the
+// transfers of cash are booked in the ledger with the fees of every fill.
+// Netting first means a pair that traded back and forth all day moves its
+// cash once.
+
+(Fill, Flag, fill_notional) = bourse.core.types;
+(Fault) = bourse.core.fault;
+ids = bourse.core.ids;
+(Account) = bourse.core.ids;
+(Ref, Access, Heap) = std.memory;
+vec = std.vec;
+(Vec) = std.vec;
+ledger = bourse.domain.ledger;
+(Balance) = bourse.domain.ledger;
+fees = bourse.domain.fees;
+(Tier) = bourse.domain.fees;
+rates = bourse.util.rates;
+(Bps) = bourse.util.rates;
+bounds = tessera.num.bounds;
+stats = tessera.num.stats;
+(Stats) = tessera.num.stats;
+
+// ---- Pairs -----------------------------------------------------------------
+
+// What two accounts owe each other, kept by the lower account number first.
+// Each side's sums grow apart; they are netted only when the transfer is
+// made, so no step of the session needs a sign.
+pub Net = type {
+    pub Net(low: u32, high: u32, low_pays: u64, high_pays: u64, low_delivers: u64, high_delivers: u64),
+};
+
+// Which way a transfer goes, between the two accounts of a pair.
+pub Way = * type { pub Up, pub Down, pub Still };
+
+// One transfer per pair: cash and lots, each with its way. `Up` is from the
+// lower account to the higher.
+pub Transfer = type {
+    pub Transfer(low: u32, high: u32, cash_way: Way, cash: u64, lots_way: Way, lots: u64),
+};
+
+// The buyer and the seller of a fill.
+pub parties = function (fill: Fill) -> (buyer: u32, seller: u32) {
+    match fill.side {
+        .Buy { (buyer = fill.taker_account, seller = fill.maker_account) }
+        .Sell { (buyer = fill.maker_account, seller = fill.taker_account) }
+    }
+};
+
+// The pair of two accounts, lower first, and whether the first given was the
+// higher.
+pub pair_of = function (a: u32, b: u32) -> (low: u32, high: u32, swapped: Flag) {
+    match b < a {
+        .Yes { (low = b, high = a, swapped = .On) }
+        .No { (low = a, high = b, swapped = .Off) }
+    }
+};
+
+// A fill booked to its pair: the buyer pays the notional and the seller
+// delivers the lots.
+pub add_fill = function (net: Net, fill: Fill) -> Result(Net, Fault) {
+    .Net(low, high, low_pays, high_pays, low_delivers, high_delivers) = net;
+    (buyer) = parties(fill);
+    (value) = fill_notional(fill);
+    match buyer == low {
+        .Yes {
+            .Ok(value = (sum = paid)) = add_checked(a = low_pays, b = value) else { .Error { .Error(reason = .Overflow) } };
+            .Ok(value = (sum = sent)) = add_checked(a = high_delivers, b = fill.qty) else { .Error { .Error(reason = .Overflow) } };
+            .Ok(value = .Net(low, high, low_pays = paid, high_pays, low_delivers, high_delivers = sent))
+        }
+        .No {
+            .Ok(value = (sum = paid)) = add_checked(a = high_pays, b = value) else { .Error { .Error(reason = .Overflow) } };
+            .Ok(value = (sum = sent)) = add_checked(a = low_delivers, b = fill.qty) else { .Error { .Error(reason = .Overflow) } };
+            .Ok(value = .Net(low, high, low_pays, high_pays = paid, low_delivers = sent, high_delivers))
+        }
+    }
+};
+
+// The way and the size of what is left of two sums once they are netted.
+pub offset = function (up: u64, down: u64) -> (way: Way, left: u64) {
+    match up < down {
+        .Yes { (way = .Down, left = down - up) }
+        .No {
+            match down < up {
+                .Yes { (way = .Up, left = up - down) }
+                .No { (way = .Still, left = 0) }
+            }
+        }
+    }
+};
+
+// Cash the lower account pays goes up; lots the lower account delivers go up.
+pub transfer_of = function (net: Net) -> Transfer {
+    (way = cash_way, left = cash) = offset(up = net.low_pays, down = net.high_pays);
+    (way = lots_way, left = lots) = offset(up = net.low_delivers, down = net.high_delivers);
+    .Transfer(low = net.low, high = net.high, cash_way, cash, lots_way, lots)
+};
+
+// ---- Netting ---------------------------------------------------------------
+
+// The index of the pair in the table of nets, where it is there.
+pub find = function (
+    nets: Ref(Vec(T = Net)),
+    held: 0 Vec(T = Net),
+    read: Access(nets, held, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), length(held.items)),
+    low: u32,
+    high: u32,
+) -> (found: Option((index: u64, inside: Lt(nat(index), length(held.items)))), read) {
+    place: Option((index: u64, inside: Lt(nat(index), length(held.items)))) = loop (i: u64 = 0) {
+        .Yes = i < count else { .No { .None } };
+        (got = net) = vec.get(vector = nets, index = i);
+        .No = net.low == low else {
+            .Yes {
+                match net.high == high {
+                    .Yes { .Some(value = (index = i)) }
+                    .No { self(i = i + 1) }
+                }
+            }
+        };
+        self(i = i + 1)
+    };
+    (found = place)
+};
+
+// Books one fill into the table: to its pair where the pair is there, to a
+// new entry where it is not.
+pub book_fill = function (
+    state: Heap,
+    nets: Ref(Vec(T = Net)),
+    held: 0 Vec(T = Net),
+    access: Access(nets, held),
+    fill: Fill,
+) -> (done: Result(Flag, Fault), state, after: 0 Vec(T = Net), access: Access(nets, after)) {
+    (buyer, seller) = parties(fill);
+    (low, high) = pair_of(a = buyer, b = seller);
+    (count) = vec.size(vector = nets);
+    (found) = find(nets, count, low, high);
+    match found {
+        .Some(value = (index)) {
+            (got = net) = vec.get(vector = nets, index);
+            .Ok(value = next) = add_fill(net, fill) else { .Error(reason) { (done = .Error(reason)) } };
+            vec.set(vector = nets, index, value = next);
+            (done = .Ok(value = .Off))
+        }
+        .None {
+            fresh: Net = .Net(low, high, low_pays = 0, high_pays = 0, low_delivers = 0, high_delivers = 0);
+            .Ok(value = first) = add_fill(net = fresh, fill) else { .Error(reason) { (done = .Error(reason)) } };
+            .Yes = vec.grow(vector = nets).room else { .No { (done = .Error(reason = .BookFull)) } };
+            vec.push(vector = nets, item = first);
+            (done = .Ok(value = .On))
+        }
+    }
+};
+
+// Nets every fill of a session into the table, and gives the number of
+// pairs it now holds.
+pub net_all = function (
+    state: Heap,
+    fills: Ref(Vec(T = Fill)),
+    fills_held: 0 Vec(T = Fill),
+    read: Access(fills, fills_held),
+    nets: Ref(Vec(T = Net)),
+    held: 0 Vec(T = Net),
+    access: Access(nets, held),
+) -> (pairs: Result(u64, Fault), state, read, after: 0 Vec(T = Net), access: Access(nets, after)) {
+    (count) = vec.size(vector = fills);
+    loop (i: u64 = 0, pairs: u64 = 0, state: Heap, now: 0 Vec(T = Net), access: Access(nets, now)) {
+        .Yes = i < count else { .No { (pairs = .Ok(value = pairs)) } };
+        (got = fill) = vec.get(vector = fills, index = i);
+        (done) = book_fill(nets, fill);
+        .Ok(value = added) = done else { .Error(reason) { (pairs = .Error(reason)) } };
+        more = match added {
+            .On { bounds.saturating_add(a = pairs, b = 1).sum }
+            .Off { pairs }
+        };
+        self(i = i + 1, pairs = more)
+    }
+};
+
+// ---- Booking ---------------------------------------------------------------
+
+// Two account numbers, checked against the table of accounts.
+accounts_of = function (a: u32, b: u32) -> Result((first: Account, second: Account), Fault) {
+    .Some(value = first) = ids.check_account(number = a) else { .None { .Error(reason = .UnknownAccount) } };
+    .Some(value = second) = ids.check_account(number = b) else { .None { .Error(reason = .UnknownAccount) } };
+    .Ok(value = (first, second))
+};
+
+// Books the cash of one transfer. A transfer that does not move cash books
+// nothing.
+pub book_transfer = function (
+    table: Ref(Vec(T = Balance)),
+    held: 0 Vec(T = Balance),
+    access: Access(table, held),
+    transfer: Transfer,
+) -> (done: Result(u64, Fault), after: 0 Vec(T = Balance), access: Access(table, after)) {
+    .Ok(value = (first = lower, second = higher)) = accounts_of(a = transfer.low, b = transfer.high) else {
+        .Error(reason) { (done = .Error(reason)) }
+    };
+    match transfer.cash_way {
+        .Up { ledger.transfer(table, from = lower, to = higher, amount = transfer.cash) }
+        .Down { ledger.transfer(table, from = higher, to = lower, amount = transfer.cash) }
+        .Still { (done = .Ok(value = 0)) }
+    }
+};
+
+// Books every transfer of the table of nets, in order. The first that fails
+// stops the run, with the number booked before it, so the operator resumes
+// from there once the account is funded.
+pub book_all = function (
+    nets: Ref(Vec(T = Net)),
+    nets_held: 0 Vec(T = Net),
+    read: Access(nets, nets_held),
+    table: Ref(Vec(T = Balance)),
+    held: 0 Vec(T = Balance),
+    access: Access(table, held),
+) -> (booked: u64, stopped: Option(Fault), read, after: 0 Vec(T = Balance), access: Access(table, after)) {
+    (count) = vec.size(vector = nets);
+    loop (i: u64 = 0, now: 0 Vec(T = Balance), access: Access(table, now)) {
+        .Yes = i < count else { .No { (booked = i, stopped = .None) } };
+        (got = net) = vec.get(vector = nets, index = i);
+        (done) = book_transfer(table, transfer = transfer_of(net));
+        .Ok = done else { .Error(reason) { (booked = i, stopped = .Some(value = reason)) } };
+        self(i = i + 1)
+    }
+};
+
+// Books the fees of every fill at one tier: the taker pays the fee, the
+// maker is paid the rebate, and the venue's account takes the difference.
+pub book_fees = function (
+    fills: Ref(Vec(T = Fill)),
+    fills_held: 0 Vec(T = Fill),
+    read: Access(fills, fills_held),
+    table: Ref(Vec(T = Balance)),
+    held: 0 Vec(T = Balance),
+    access: Access(table, held),
+    venue: Account,
+    tier: Tier,
+) -> (done: Result(u64, Fault), read, after: 0 Vec(T = Balance), access: Access(table, after)) {
+    (count) = vec.size(vector = fills);
+    loop (i: u64 = 0, now: 0 Vec(T = Balance), access: Access(table, now)) {
+        .Yes = i < count else { .No { (done = .Ok(value = i)) } };
+        (got = fill) = vec.get(vector = fills, index = i);
+        charge = fees.charge_fill(fill, tier);
+        .Ok(value = (first = taker, second = maker)) = accounts_of(a = fill.taker_account, b = fill.maker_account) else {
+            .Error(reason) { (done = .Error(reason)) }
+        };
+        (done = paid) = ledger.transfer(table, from = taker, to = venue, amount = charge.fee);
+        .Ok = paid else { .Error(reason) { (done = .Error(reason)) } };
+        (done = rebated) = ledger.transfer(table, from = venue, to = maker, amount = charge.rebate);
+        .Ok = rebated else { .Error(reason) { (done = .Error(reason)) } };
+        self(i = i + 1)
+    }
+};
+
+// The whole of settlement: net, book the cash, book the fees. The table of
+// nets is cleared at the end so the session's Vec is reused by the next.
+pub settle = function (
+    state: Heap,
+    fills: Ref(Vec(T = Fill)),
+    fills_held: 0 Vec(T = Fill),
+    read: Access(fills, fills_held),
+    nets: Ref(Vec(T = Net)),
+    nets_held: 0 Vec(T = Net),
+    nets_access: Access(nets, nets_held),
+    table: Ref(Vec(T = Balance)),
+    held: 0 Vec(T = Balance),
+    access: Access(table, held),
+    venue: Account,
+    tier: Tier,
+) -> (
+    done: Result(u64, Fault),
+    state,
+    read,
+    nets_after: 0 Vec(T = Net),
+    nets_access: Access(nets, nets_after),
+    after: 0 Vec(T = Balance),
+    access: Access(table, after),
+) {
+    (pairs = netted) = net_all(fills, nets);
+    .Ok(value = pairs) = netted else { .Error(reason) { vec.clear(vector = nets); (done = .Error(reason)) } };
+    (stopped) = book_all(nets, table);
+    vec.clear(vector = nets);
+    .None = stopped else { .Some(value = reason) { (done = .Error(reason)) } };
+    (done = charged) = book_fees(fills, table, venue, tier);
+    .Ok = charged else { .Error(reason) { (done = .Error(reason)) } };
+    (done = .Ok(value = pairs))
+};
+
+// ---- The report ------------------------------------------------------------
+// What the operator reads after a settlement run: how many fills went in, how
+// many transfers came out, and the spread of the notionals that were netted.
+
+pub Report = type {
+    pub Report(fills: u64, pairs: u64, values: Stats),
+};
+
+// The statistics of the notionals of a session's fills. A session too large
+// for the sum of its notionals has none, and its report says only the counts.
+pub fill_values = function (
+    fills: Ref(Vec(T = Fill)),
+    held: 0 Vec(T = Fill),
+    read: Access(fills, held),
+) -> (values: Option(Stats), read) {
+    (count) = vec.size(vector = fills);
+    got: Option(Stats) = loop (i: u64 = 0, acc: Stats = stats.empty) {
+        .Yes = i < count else { .No { .Some(value = acc) } };
+        (got = fill) = vec.get(vector = fills, index = i);
+        (value) = fill_notional(fill);
+        .Some(value = next) = stats.record(stats = acc, x = value) else { .None { .None } };
+        self(i = i + 1, acc = next)
+    };
+    (values = got)
+};
+
+pub report = function (
+    fills: Ref(Vec(T = Fill)),
+    held: 0 Vec(T = Fill),
+    read: Access(fills, held),
+    pairs: u64,
+) -> (report: Report, read) {
+    (count) = vec.size(vector = fills);
+    (values = found) = fill_values(fills);
+    values = match found {
+        .Some(value = all) { all }
+        .None { stats.empty }
+    };
+    (report = .Report(fills = count, pairs, values))
+};
+
+// How much netting saved: the share of fills that did not become a transfer
+// of their own, in basis points. A session with no fills saved nothing.
+pub saving = function (report: Report) -> Bps {
+    .No = report.fills < report.pairs else { .Yes { rates.no_rate } };
+    saved = report.fills - report.pairs;
+    match rates.rate_of(part = saved, whole = report.fills) {
+        .Some(value = rate) { rate }
+        .None { rates.no_rate }
+    }
+};
+
+// The mean notional of a fill of the session, where there was one.
+pub mean_value = function (report: Report) -> Option(u64) {
+    .No = report.values.count == 0 else { .Yes { .None } };
+    (value) = stats.mean(stats = report.values);
+    .Some(value)
+};

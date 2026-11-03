@@ -1,0 +1,171 @@
+// hash/mix.lus
+// Mixing functions for 64-bit words: the splitmix64 step and its generator,
+// the murmur3 finalizer, hashes of two and of four words, a seeded hash of
+// bytes on top of FNV-1a, and the reduction of a hash to a bucket index.
+// All of them wrap: they are defined modulo 2^64, as their C originals are.
+
+(Ref, Access) = std.memory;
+fnv = tessera.hash.fnv;
+(top_u64) = tessera.num.bounds;
+
+// The golden ratio in 64 bits, 0x9e3779b97f4a7c15: splitmix64's increment.
+pub golden: u64 = 11400714819323198485;
+
+// The splitmix64 mix of a word: two multiply-xorshift rounds.
+pub splitmix = function (x: u64) -> u64 {
+    z = add_wrap(a = x, b = golden).sum;
+    first = mul_wrap(a = z ^ z >> 30, b = 13787848793156543929).product;
+    second = mul_wrap(a = first ^ first >> 27, b = 10723151780598845931).product;
+    second ^ second >> 31
+};
+
+// The murmur3 finalizer: every bit of the input reaches every bit of the
+// output. It sends 0 to 0.
+pub finalize = function (k: u64) -> u64 {
+    first = mul_wrap(a = k ^ k >> 33, b = 18397679294719823053).product;
+    second = mul_wrap(a = first ^ first >> 33, b = 14181476777654086739).product;
+    second ^ second >> 33
+};
+
+// ---- Buckets ---------------------------------------------------------------------
+
+// A hash brought to an index below `count` by the high word of their product
+// (Lemire's reduction): no division, and every index is as likely as the
+// hash bits allow.
+pub bucket = function (hash: u64, count: u64, some: Lt(0, nat(count))) -> (index: u64, inside: Lt(nat(index), nat(count))) {
+    (low, high, same = whole) = mul_wide(a = hash, b = count);
+    fits: Lt(nat(hash), pow2(64)) = _;
+    scaled = mul_lt_left(nat(hash), pow2(64), nat(count), fits, some);
+    turn = mul_comm(pow2(64), nat(count));
+    (index = high)
+};
+
+// ---- A generator -------------------------------------------------------------
+// splitmix64 as a sequence: the state moves by `golden` at each draw and the
+// draw is the mix of it. Good for seeding and for tests, not for secrets.
+
+pub Rng = type {
+    pub Rng(state: u64),
+};
+
+pub seeded_rng = function (seed: u64) -> Rng {
+    .Rng(state = seed)
+};
+
+pub draw = function (rng: Rng) -> (value: u64, next: Rng) {
+    (value = splitmix(x = rng.state), next = .Rng(state = add_wrap(a = rng.state, b = golden).sum))
+};
+
+// A draw below `bound`, which is above zero.
+pub draw_below = function (rng: Rng, bound: u64, some: Lt(0, nat(bound))) -> (
+    value: u64,
+    inside: Lt(nat(value), nat(bound)),
+    next: Rng,
+) {
+    (value = raw, next = after) = draw(rng);
+    (index) = bucket(hash = raw, count = bound);
+    (value = index, next = after)
+};
+
+// ---- Combining words -----------------------------------------------------------
+
+// One more word into a running hash, in the manner of boost's hash_combine
+// widened to 64 bits.
+pub combine = function (seed: u64, value: u64) -> u64 {
+    spread = add_wrap(a = add_wrap(a = value, b = golden).sum, b = add_wrap(a = seed << 6, b = seed >> 2).sum).sum;
+    seed ^ spread
+};
+
+// The hash of two words. The order counts: (a, b) and (b, a) differ.
+pub hash2 = function (a: u64, b: u64) -> u64 {
+    finalize(k = combine(seed = splitmix(x = a), value = b))
+};
+
+// The hash of four words, as of a key of four fields.
+pub hash4 = function (a: u64, b: u64, c: u64, d: u64) -> u64 {
+    first = combine(seed = splitmix(x = a), value = b);
+    second = combine(seed = first, value = c);
+    finalize(k = combine(seed = second, value = d))
+};
+
+// The hash of a word under a seed: two tables with two seeds hash a key two
+// unrelated ways.
+pub seeded = function (seed: u64, word: u64) -> u64 {
+    finalize(k = fnv.step_word(state = fnv.offset_basis ^ splitmix(x = seed), word))
+};
+
+// The hash of the first `count` bytes of an array under a seed: FNV-1a from a
+// seeded state, then finalized, since FNV alone mixes its last bytes poorly.
+pub seeded_bytes = function (
+    seed: u64,
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (digest: u64, read) {
+    (digest = raw) = fnv.update(state = fnv.offset_basis ^ splitmix(x = seed), buf, count);
+    (digest = finalize(k = raw))
+};
+
+// A draw in [low, high].
+pub draw_between = function (rng: Rng, low: u64, high: u64, ordered: Le(nat(low), nat(high))) -> (
+    value: u64,
+    above: Le(nat(low), nat(value)),
+    below: Le(nat(value), nat(high)),
+    next: Rng,
+) {
+    width = high - low;
+    (value = raw, next = after) = draw(rng);
+    match width == top_u64 {
+        // The whole range of a u64: every draw is in it.
+        .Yes { (value = raw, next = after) }
+        .No {
+            (index) = bucket(hash = raw, count = width + 1);
+            (value = low + index, next = after)
+        }
+    }
+};
+
+// The first `count` words of an array in a random order, each order as likely
+// as the generator allows (Fisher-Yates, from the front).
+pub shuffle = function (
+    rng: Rng,
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (next: Rng, after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after)) {
+    loop (i: u64 = 0, state: Rng = rng, now: 0 Array(u64, n) = items, full: Filled(now) = filled, access: Access(buf, now)) {
+        .Yes = i < count else { .No { (next = state, after = now) } };
+        (value = offset, next = moved) = draw_below(rng = state, bound = count - i);
+        j = i + offset;
+        here = buf[i];
+        there = buf[j];
+        mut buf[i] = there;
+        mut buf[j] = here;
+        self(i = i + 1, state = moved)
+    }
+};
+
+// The hash of the first `count` words of an array, in order.
+pub hash_words = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (digest: u64, read) {
+    d: u64 = loop (i: u64 = 0, now: u64 = splitmix(x = count)) {
+        .Yes = i < count else { .No { finalize(k = now) } };
+        self(i = i + 1, now = combine(seed = now, value = buf[i]))
+    };
+    (digest = d)
+};

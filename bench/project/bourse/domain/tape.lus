@@ -1,0 +1,236 @@
+// bourse/domain/tape.lus
+// The trade tape of one symbol: the last trades in a ring over an array the
+// caller owns, each a price and a quantity packed in one word as the codec
+// packs them. From the window come the volume-weighted average price and the
+// high and the low; beside it the tape keeps the last price and the one
+// before, for the change a ticker shows.
+
+(Ref, Access) = std.memory;
+(Fill) = bourse.core.types;
+(Bounded, notional_le) = bourse.core.limits;
+codec = bourse.util.codec;
+ring = tessera.coll.ring;
+(Ring) = tessera.coll.ring;
+(mul_div_down) = tessera.num.muldiv;
+(saturating_add) = tessera.num.bounds;
+
+// The window holds at most 16 trades, so a sum of their notionals, each at
+// most 10^18, fits a word with no check.
+pub max_window: u64 = 16;
+
+pub Tape = type (n: Nat) {
+    pub Tape(
+        window: Ring(n),
+        small: Le(n, 16),
+        last: Option(Bounded(1000000000)),
+        previous: Option(Bounded(1000000000)),
+        trades: u64,
+        volume: u64,
+    ),
+};
+
+// One trade of the window, unpacked.
+pub Print = type {
+    pub Print(price: u64, qty: u64, price_ok: Le(nat(price), 1000000000), qty_ok: Le(nat(qty), 1000000000)),
+};
+
+// An empty tape over an array of `cap` slots, between 1 and 16.
+pub open_tape = function (n: Nat, cap: u64, cap_ok: Eq(nat(cap), n), some: Lt(0, n), small: Le(n, 16)) -> Tape(n) {
+    .Tape(window = ring.empty(cap), last = .None, previous = .None, trades = 0, volume = 0)
+};
+
+// A fill printed on the tape: the oldest trade leaves a full window.
+pub record = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    tape: Tape(n),
+    fill: Fill,
+) -> (tape: Tape(n), after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after)) {
+    .Tape(window, last, trades, volume) = tape;
+    (word) = codec.pack_trade(price = fill.price, qty = fill.qty);
+    (moved, after = written) = ring.push_window(buf, ring = window, value = word);
+    price: Bounded(1000000000) = .Bounded(value = fill.price);
+    (
+        tape = .Tape(
+            window = moved,
+            last = .Some(value = price),
+            previous = last,
+            trades = saturating_add(a = trades, b = 1).sum,
+            volume = saturating_add(a = volume, b = fill.qty).sum,
+        ),
+        after = written,
+    )
+};
+
+// The trade `i` places after the oldest of the window.
+pub print_at = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    tape: Tape(n),
+    i: u64,
+) -> (got: Option(Print), read) {
+    (got = word) = ring.get(buf, ring = tape.window, i);
+    .Some(value = packed) = word else { .None { (got = .None) } };
+    .Ok(value = pair) = codec.unpack_trade(word = packed) else { .Error { (got = .None) } };
+    (price = priced, qty = sized) = pair;
+    .Bounded(value = price) = priced;
+    .Bounded(value = qty) = sized;
+    (got = .Some(value = .Print(price, qty)))
+};
+
+// The volume-weighted average price of the window, rounded down. The sums
+// grow by at most one notional and one quantity a trade, and the window has
+// at most 16, which is what the two invariants carry.
+pub vwap = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    tape: Tape(n),
+) -> (average: Option(u64), read) {
+    .Tape(window) = tape;
+    (count = len) = ring.size(ring = window);
+    sums: Option((notional: u64, volume: u64)) = loop (
+        i: u64 = 0,
+        notional: u64 = 0,
+        volume: u64 = 0,
+        notional_ok: Le(nat(notional), mul(nat(i), 1000000000000000000)),
+        volume_ok: Le(nat(volume), mul(nat(i), 1000000000)),
+    ) {
+        .Yes = i < len else { .No { .Some(value = (notional, volume)) } };
+        (got) = print_at(buf, tape, i);
+        .Some(value = print) = got else { .None { .None } };
+        .Print(price, qty) = print;
+        bound = notional_le(price, qty, _, _);
+        self(i = i + 1, notional = notional + price * qty, volume = volume + qty)
+    };
+    .Some(value = total) = sums else { .None { (average = .None) } };
+    .Yes = 0 < total.volume else { .No { (average = .None) } };
+    (average = .Some(value = total.notional / total.volume))
+};
+
+// The highest and the lowest price of the window.
+pub Extremes = type {
+    pub Extremes(high: u64, low: u64, ordered: Le(nat(low), nat(high))),
+};
+
+pub extremes = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    tape: Tape(n),
+) -> (found: Option(Extremes), read) {
+    (got = first) = print_at(buf, tape, i = 0);
+    .Some(value = oldest) = first else { .None { (found = .None) } };
+    (count = len) = ring.size(ring = tape.window);
+    span: Extremes = loop (i: u64 = 1, best: Extremes = .Extremes(high = oldest.price, low = oldest.price)) {
+        .Yes = i < len else { .No { best } };
+        (got) = print_at(buf, tape, i);
+        .Some(value = print) = got else { .None { best } };
+        price = print.price;
+        .Extremes(high, low) = best;
+        match high < price {
+            .Yes { self(i = i + 1, best = .Extremes(high = price, low)) }
+            .No {
+                match price < low {
+                    .Yes { self(i = i + 1, best = .Extremes(high, low = price)) }
+                    .No { self(i = i + 1, best) }
+                }
+            }
+        }
+    };
+    (found = .Some(value = span))
+};
+
+// Upticks and downticks across the window, trade to trade: how a ticker
+// colours the tape.
+pub Ticks = type {
+    pub Ticks(up: u64, down: u64, flat: u64),
+};
+
+pub ticks = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    tape: Tape(n),
+) -> (counted: Ticks, read) {
+    (count = len) = ring.size(ring = tape.window);
+    (got = first) = print_at(buf, tape, i = 0);
+    .Some(value = oldest) = first else { .None { (counted = .Ticks(up = 0, down = 0, flat = 0)) } };
+    // Each count is at most the trades looked at, which `i` bounds.
+    total: Ticks = loop (i: u64 = 1, prev: u64 = oldest.price, up: u64 = 0, down: u64 = 0, flat: u64 = 0, seen: Le(add(add(nat(up), nat(down)), nat(flat)), nat(i))) {
+        .Yes = i < len else { .No { .Ticks(up, down, flat) } };
+        (got) = print_at(buf, tape, i);
+        .Some(value = print) = got else { .None { .Ticks(up, down, flat) } };
+        price = print.price;
+        match prev < price {
+            .Yes { self(i = i + 1, prev = price, up = up + 1, down, flat) }
+            .No {
+                match price < prev {
+                    .Yes { self(i = i + 1, prev = price, up, down = down + 1, flat) }
+                    .No { self(i = i + 1, prev = price, up, down, flat = flat + 1) }
+                }
+            }
+        }
+    };
+    (counted = total)
+};
+
+// ---- The ticker ------------------------------------------------------------
+
+// The move from the previous trade to the last: in ticks, and in basis points
+// of the previous price, rounded down.
+pub Change = type {
+    pub Up(ticks: u64, bps: u64),
+    pub Down(ticks: u64, bps: u64),
+    pub Flat,
+    // Fewer than two trades so far.
+    pub Unknown,
+};
+
+// `ticks` as basis points of `base`. A move is at most 10^9 ticks, so its
+// product by 10000 fits.
+bps_of = function (ticks: u64, base: u64, ticks_ok: Le(nat(ticks), 1000000000), some: Lt(0, nat(base))) -> u64 {
+    (q) = mul_div_down(a = ticks, b = 10000, d = base);
+    q
+};
+
+pub change = function (n: Nat, tape: Tape(n)) -> Change {
+    .Some(value = now) = tape.last else { .None { .Unknown } };
+    .Some(value = before) = tape.previous else { .None { .Unknown } };
+    .Bounded(value = to) = now;
+    .Bounded(value = from) = before;
+    .No = from == 0 else { .Yes { .Unknown } };
+    match from < to {
+        .Yes {
+            ticks = to - from;
+            .Up(ticks, bps = bps_of(ticks, base = from))
+        }
+        .No {
+            match to < from {
+                .Yes {
+                    ticks = from - to;
+                    .Down(ticks, bps = bps_of(ticks, base = from))
+                }
+                .No { .Flat }
+            }
+        }
+    }
+};
+
+// The last price, for a quote screen.
+pub last_price = function (n: Nat, tape: Tape(n)) -> Option(u64) {
+    .Some(value = now) = tape.last else { .None { .None } };
+    .Some(value = now.value)
+};

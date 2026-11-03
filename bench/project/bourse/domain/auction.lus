@@ -1,0 +1,297 @@
+// bourse/domain/auction.lus
+// The call auction of the open and the close. Orders are collected per price
+// level, in rising price order: at each level the quantity bid at that limit
+// and the quantity offered. The buy volume at a price is what is bid at it
+// or above, the sell volume what is offered at it or below. The clearing
+// price is the one that trades the most, the lesser of the two volumes; of
+// two that trade the same, the one that leaves the least imbalance; then the
+// lower price.
+
+(Ref, Access) = std.memory;
+(Side, Flag, remaining) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(max_total) = bourse.core.limits;
+(running, rising, add_capped, position) = bourse.util.scan;
+(live) = bourse.domain.order;
+(Book, side_count, order_at) = bourse.domain.book;
+(least, gap) = tessera.num.bounds;
+sorted = tessera.coll.sorted;
+
+// The volume and the imbalance of one candidate price.
+pub Candidate = type {
+    pub Candidate(volume: u64, imbalance: u64, surplus: Side),
+};
+
+// The price an auction clears at, with the level it is at.
+pub Clearing = type (n: Nat) {
+    pub Clearing(index: u64, price: u64, volume: u64, imbalance: u64, surplus: Side, below: Lt(nat(index), n)),
+};
+
+// ---- Collecting the orders ------------------------------------------------
+
+// The level of `price` on the grid of the auction, where it is one of the
+// `count` prices. The prices rise, so a binary search finds it.
+pub level_of = function (
+    n: Nat,
+    prices: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(prices, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+    price: u64,
+) -> (found: Option((index: u64, below: Lt(nat(index), n))), read) {
+    (index) = sorted.lower_bound(buf = prices, count, key = price);
+    .Yes = index < count else { .No { (found = .None) } };
+    .Yes = prices[index] == price else { .No { (found = .None) } };
+    (found = .Some(value = (index)))
+};
+
+// `qty` more at level `index`, held at `max_total`.
+add_at = function (
+    n: Nat,
+    qtys: Ref(Array(u64, n)),
+    cells: 0 Array(u64, n),
+    full: Filled(cells),
+    access: Access(qtys, cells),
+    index: u64,
+    below: Lt(nat(index), n),
+    qty: u64,
+) -> (after: 0 Array(u64, n), kept: Filled(after), access: Access(qtys, after)) {
+    held = qtys[index];
+    .No = max_total < held else { .Yes { (after = cells) } };
+    (sum = next) = add_capped(total = held, qty);
+    mut qtys[index] = next;
+};
+
+// The open quantity of every live order of one side added into `qtys` at the
+// level of its price. Gives how many orders had a price off the grid: an
+// auction run on a grid that misses resting prices is refused by the caller.
+pub collect = function (
+    book: Ref(Book),
+    held: 0 Book,
+    read: Access(book, held),
+    side: Side,
+    n: Nat,
+    prices: Ref(Array(u64, n)),
+    price_items: 0 Array(u64, n),
+    price_full: Filled(price_items),
+    price_read: Access(prices, price_items, part = _),
+    qtys: Ref(Array(u64, n)),
+    cells: 0 Array(u64, n),
+    full: Filled(cells),
+    access: Access(qtys, cells),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (after: 0 Array(u64, n), kept: Filled(after), access: Access(qtys, after), missed: u64, read, price_read) {
+    (count = orders) = side_count(book, side);
+    loop (
+        i: u64 = 0,
+        missed: u64 = 0,
+        missed_ok: Le(nat(missed), nat(i)),
+        now: 0 Array(u64, n) = cells,
+        kept: Filled(now) = full,
+        access: Access(qtys, now),
+    ) {
+        .Yes = i < orders else { .No { (missed, after = now) } };
+        (got) = order_at(book, side, index = i);
+        .Some(value = order) = got else { .None { (missed, after = now) } };
+        .On = live(order) else { .Off { self(i = i + 1, missed) } };
+        (found) = level_of(prices, count, price = order.price);
+        .Some(value = level) = found else { .None { self(i = i + 1, missed = missed + 1) } };
+        (left) = remaining(order);
+        add_at(qtys, index = level.index, qty = left);
+        self(i = i + 1, missed)
+    }
+};
+
+// ---- Choosing the price ----------------------------------------------------
+
+// The volume that trades at one level, given the buy and the sell volume
+// there, and what is left over on the larger side.
+pub candidate = function (bid: u64, offer: u64) -> Candidate {
+    (low) = least(a = bid, b = offer);
+    (span) = gap(a = bid, b = offer);
+    surplus: Side = match offer < bid {
+        .Yes { .Buy }
+        .No { .Sell }
+    };
+    .Candidate(volume = low, imbalance = span, surplus)
+};
+
+// Whether `next` beats `held` as the clearing price: more volume, or the same
+// volume with less imbalance. A tie on both keeps `held`, the lower price,
+// since levels are read from the bottom up.
+pub beats = function (next: Candidate, held: Candidate) -> Flag {
+    .No = held.volume < next.volume else { .Yes { .On } };
+    .Yes = held.volume == next.volume else { .No { .Off } };
+    match next.imbalance < held.imbalance {
+        .Yes { .On }
+        .No { .Off }
+    }
+};
+
+// The best level of the auction over cumulative volumes already computed:
+// `bids[i]` is the volume bid at level `i` or above and `offers[i]` the volume
+// offered at it or below. Nothing where no level trades.
+pub best_level = function (
+    n: Nat,
+    prices: Ref(Array(u64, n)),
+    price_items: 0 Array(u64, n),
+    price_full: Filled(price_items),
+    price_read: Access(prices, price_items, part = _),
+    bids: Ref(Array(u64, n)),
+    bid_items: 0 Array(u64, n),
+    bid_full: Filled(bid_items),
+    bid_read: Access(bids, bid_items, part = _),
+    offers: Ref(Array(u64, n)),
+    offer_items: 0 Array(u64, n),
+    offer_full: Filled(offer_items),
+    offer_read: Access(offers, offer_items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (found: Option(Clearing(n)), price_read, bid_read, offer_read) {
+    .Yes = 0 < count else { .No { (found = .None) } };
+    first = candidate(bid = bids[0], offer = offers[0]);
+    pick: (index: u64, best: Candidate, below: Lt(nat(index), n)) = loop (
+        i: u64 = 1,
+        at: u64 = 0,
+        at_ok: Lt(nat(at), n),
+        held: Candidate = first,
+    ) {
+        .Yes = i < count else { .No { (index = at, best = held, below = at_ok) } };
+        next = candidate(bid = bids[i], offer = offers[i]);
+        match beats(next, held) {
+            .On { self(i = i + 1, at = i, held = next) }
+            .Off { self(i = i + 1, at, held) }
+        }
+    };
+    .Candidate(volume, imbalance, surplus) = pick.best;
+    .No = volume == 0 else { .Yes { (found = .None) } };
+    price = prices[pick.index];
+    (found = .Some(value = .Clearing(index = pick.index, price, volume, imbalance, surplus, below = pick.below)))
+};
+
+// The whole auction: the levels are checked to rise, the cumulative volumes
+// are written into `bids` and `offers`, and the best level is chosen from
+// them. `buys[i]` and `sells[i]` are the quantities whose limit is level `i`.
+pub uncross = function (
+    n: Nat,
+    prices: Ref(Array(u64, n)),
+    price_items: 0 Array(u64, n),
+    price_full: Filled(price_items),
+    price_read: Access(prices, price_items, part = _),
+    buys: Ref(Array(u64, n)),
+    buy_items: 0 Array(u64, n),
+    buy_full: Filled(buy_items),
+    buy_read: Access(buys, buy_items, part = _),
+    sells: Ref(Array(u64, n)),
+    sell_items: 0 Array(u64, n),
+    sell_full: Filled(sell_items),
+    sell_read: Access(sells, sell_items, part = _),
+    bids: Ref(Array(u64, n)),
+    bid_cells: 0 Array(u64, n),
+    bid_full: Filled(bid_cells),
+    bid_access: Access(bids, bid_cells),
+    offers: Ref(Array(u64, n)),
+    offer_cells: 0 Array(u64, n),
+    offer_full: Filled(offer_cells),
+    offer_access: Access(offers, offer_cells),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (
+    bid_after: 0 Array(u64, n),
+    bid_done: Filled(bid_after),
+    bid_access: Access(bids, bid_after),
+    offer_after: 0 Array(u64, n),
+    offer_done: Filled(offer_after),
+    offer_access: Access(offers, offer_after),
+    result: Result(Option(Clearing(n)), Fault),
+    price_read,
+    buy_read,
+    sell_read,
+) {
+    (ok = ordered) = rising(buf = prices, count);
+    .On = ordered else { .Off { (result = .Error(reason = .Malformed), bid_after = bid_cells, offer_after = offer_cells) } };
+    (after = bid_after) = running(qty = buys, out = bids, count, from_top = .On);
+    (after = offer_after) = running(qty = sells, out = offers, count, from_top = .Off);
+    (found) = best_level(prices, bids, offers, count);
+    (result = .Ok(value = found), bid_after = bid_after, offer_after = offer_after)
+};
+
+// The quantity of the surplus side left unfilled at the clearing price: what
+// the venue publishes as the indicative imbalance.
+pub unfilled = function (n: Nat, clearing: Clearing(n)) -> (side: Option(Side), qty: u64) {
+    match clearing.imbalance == 0 {
+        .Yes { (side = .None, qty = 0) }
+        .No { (side = .Some(value = clearing.surplus), qty = clearing.imbalance) }
+    }
+};
+
+// ---- Allocation ------------------------------------------------------------
+
+// Whether level `at` of `side` trades at the clearing level `index`: a buy
+// limit at or above the clearing price, a sell limit at or below it.
+trades_at = function (side: Side, at: u64, index: u64) -> Flag {
+    match side {
+        .Buy {
+            match at < index {
+                .Yes { .Off }
+                .No { .On }
+            }
+        }
+        .Sell {
+            match index < at {
+                .Yes { .Off }
+                .No { .On }
+            }
+        }
+    }
+};
+
+// What each level of one side trades at the clearing price, written into
+// `out`: the clearing volume goes to the most aggressive limits first, the
+// buys from the top level down and the sells from the bottom up. Levels that
+// do not trade are written zero. Gives the volume handed out, which is the
+// clearing volume where the side has enough at or through the price.
+pub allocate = function (
+    n: Nat,
+    qtys: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(qtys, items, part = _),
+    out: Ref(Array(u64, n)),
+    cells: 0 Array(u64, n),
+    full: Filled(cells),
+    access: Access(out, cells),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+    side: Side,
+    index: u64,
+    volume: u64,
+) -> (after: 0 Array(u64, n), done: Filled(after), access: Access(out, after), given: u64, below: Le(nat(given), nat(volume)), read) {
+    from_top: Flag = match side {
+        .Buy { .On }
+        .Sell { .Off }
+    };
+    loop (
+        k: u64 = 0,
+        given: u64 = 0,
+        given_ok: Le(nat(given), nat(volume)),
+        now: 0 Array(u64, n) = cells,
+        kept: Filled(now) = full,
+        access: Access(out, now),
+    ) {
+        .Yes = k < count else { .No { (given, after = now) } };
+        (at) = position(i = k, count, from_top);
+        share: (value: u64, fits: Le(nat(value), sub(nat(volume), nat(given)))) = match trades_at(side, at, index) {
+            .Off { (value = 0) }
+            .On {
+                (low) = least(a = volume - given, b = qtys[at]);
+                (value = low)
+            }
+        };
+        mut out[at] = share.value;
+        self(k = k + 1, given = given + share.value)
+    }
+};

@@ -1,0 +1,444 @@
+// bourse/util/codec.lus
+// The wire format of the gateway. An order, a fill and a reject travel in
+// two forms: a packet of five u64 words, which the journal keeps and the
+// matching engine passes between threads, and a run of bytes, which the
+// client protocol sends: a tag byte, then varints, the price as a zigzag
+// delta from a reference price so that a quote near the market is short.
+// Decoding checks every field and refuses bad input with `Fault.Malformed`.
+
+(Ref, Access) = std.memory;
+(Order, Fill, Side, Kind, new_order) = bourse.core.types;
+(Fault, code, from_code) = bourse.core.fault;
+(Bounded, check_price, check_qty) = bourse.core.limits;
+(account_of) = bourse.core.ids;
+words = tessera.enc.words;
+(Key) = tessera.enc.words;
+varint = tessera.enc.varint;
+zigzag = tessera.enc.zigzag;
+(narrow_u32, widen_u32) = tessera.num.bounds;
+
+// ---- Tags and flags --------------------------------------------------------
+
+pub Tag = * type { pub Request, pub Trade, pub Refusal };
+
+pub tag_byte = function (tag: Tag) -> u8 {
+    match tag {
+        .Request { 1 }
+        .Trade { 2 }
+        .Refusal { 3 }
+    }
+};
+
+pub tag_of = function (byte: u8) -> Option(Tag) {
+    .No = byte == 1 else { .Yes { .Some(value = .Request) } };
+    .No = byte == 2 else { .Yes { .Some(value = .Trade) } };
+    .No = byte == 3 else { .Yes { .Some(value = .Refusal) } };
+    .None
+};
+
+// The side in bit 0 and the kind above it: 0 to 5.
+pub flags_of = function (side: Side, kind: Kind) -> (flags: u8, below: Lt(nat(flags), 6)) {
+    match kind {
+        .Limit {
+            match side {
+                .Buy { (flags = 0) }
+                .Sell { (flags = 1) }
+            }
+        }
+        .ImmediateOrCancel {
+            match side {
+                .Buy { (flags = 2) }
+                .Sell { (flags = 3) }
+            }
+        }
+        .PostOnly {
+            match side {
+                .Buy { (flags = 4) }
+                .Sell { (flags = 5) }
+            }
+        }
+    }
+};
+
+pub SideKind = type {
+    pub SideKind(side: Side, kind: Kind),
+};
+
+pub side_kind_of = function (flags: u64) -> Option(SideKind) {
+    .Yes = flags < 6 else { .No { .None } };
+    side: Side = match flags % 2 == 0 {
+        .Yes { .Buy }
+        .No { .Sell }
+    };
+    half = flags / 2;
+    .No = half == 0 else { .Yes { .Some(value = .SideKind(side, kind = .Limit)) } };
+    .No = half == 1 else { .Yes { .Some(value = .SideKind(side, kind = .ImmediateOrCancel)) } };
+    .Some(value = .SideKind(side, kind = .PostOnly))
+};
+
+// A refusal of a request: which order, why, and when.
+pub Reject = type {
+    pub Reject(id: u64, fault: Fault, stamp: u64),
+};
+
+// ---- Packets ---------------------------------------------------------------
+
+// Five words. `head` is a key word of `tessera.enc.words`: an account in the
+// id field, the flags in the venue field, the tag in the kind field.
+pub Packet = type {
+    pub Packet(head: u64, a: u64, b: u64, c: u64, d: u64),
+};
+
+pub packet_words: u64 = 5;
+
+// A price and a quantity in one word, the price in the high half. Both are
+// below 2^30, so the word is exact and comes apart again.
+pub pack_trade = function (price: u64, qty: u64, price_ok: Le(nat(price), 1000000000), qty_ok: Le(nat(qty), 1000000000))
+    -> (word: u64, same: Eq(nat(word), add(mul(nat(price), 4294967296), nat(qty)))) {
+    (word = price * 4294967296 + qty)
+};
+
+pub unpack_trade = function (word: u64) -> Result((price: Bounded(1000000000), qty: Bounded(1000000000)), Fault) {
+    .Some(value = price) = check_price(price = word / 4294967296) else { .None { .Error(reason = .Malformed) } };
+    .Some(value = qty) = check_qty(qty = word % 4294967296) else { .None { .Error(reason = .Malformed) } };
+    .Ok(value = (price, qty))
+};
+
+widen_u16 = function (x: u16) -> (value: u64) {
+    (to = wide) = convert(x, sign = .Unsigned, width = .W64);
+    (value = wide)
+};
+
+head_of = function (account: u32, flags: u8, tag: Tag) -> u64 {
+    (to = venue) = convert(x = flags, sign = .Unsigned, width = .W16);
+    (word) = words.pack(key = .Key(id = account, venue, kind = tag_byte(tag)));
+    word
+};
+
+// The key of a head word with the tag it should carry, or `Malformed`.
+head_key = function (head: u64, tag: Tag) -> Result(Key, Fault) {
+    .Some(value = unpacked) = words.unpack(word = head) else { .None { .Error(reason = .Malformed) } };
+    key = unpacked.key;
+    .Yes = key.kind == tag_byte(tag) else { .No { .Error(reason = .Malformed) } };
+    .Ok(value = key)
+};
+
+pub order_packet = function (order: Order) -> Packet {
+    (flags) = flags_of(side = order.side, kind = order.kind);
+    (word = trade) = pack_trade(price = order.price, qty = order.qty);
+    .Packet(head = head_of(account = order.account, flags, tag = .Request), a = order.id, b = trade, c = order.filled, d = order.stamp)
+};
+
+pub fill_packet = function (fill: Fill) -> Packet {
+    (flags) = flags_of(side = fill.side, kind = .Limit);
+    (word = trade) = pack_trade(price = fill.price, qty = fill.qty);
+    .Packet(head = head_of(account = fill.taker_account, flags, tag = .Trade), a = fill.maker, b = fill.taker, c = trade, d = fill.stamp)
+};
+
+pub reject_packet = function (reject: Reject) -> Packet {
+    (to = reason) = convert(x = code(fault = reject.fault), sign = .Unsigned, width = .W8);
+    .Packet(head = head_of(account = 0, flags = reason, tag = .Refusal), a = reject.id, b = 0, c = 0, d = reject.stamp)
+};
+
+pub packet_tag = function (packet: Packet) -> Option(Tag) {
+    (to = kind) = convert(x = packet.head % 256, sign = .Unsigned, width = .W8);
+    tag_of(byte = kind)
+};
+
+pub order_of_packet = function (packet: Packet) -> Result(Order, Fault) {
+    .Packet(head, a, b, c, d) = packet;
+    .Ok(value = key) = head_key(head, tag = .Request) else { .Error(reason) { .Error(reason) } };
+    (value = flags) = widen_u16(x = key.venue);
+    .Some(value = sk) = side_kind_of(flags) else { .None { .Error(reason = .Malformed) } };
+    .Ok(value = pair) = unpack_trade(word = b) else { .Error(reason) { .Error(reason) } };
+    price = pair.price.value;
+    qty = pair.qty.value;
+    .No = qty < c else { .Yes { .Error(reason = .Malformed) } };
+    .Ok(value = .Order(id = a, account = key.id, side = sk.side, kind = sk.kind, price, qty, filled = c, stamp = d))
+};
+
+// The accounts of a fill are the high halves of its two ids; the head says
+// the taker's account again, and a fill where the two differ is refused.
+pub fill_of_packet = function (packet: Packet) -> Result(Fill, Fault) {
+    .Packet(head, a, b, c, d) = packet;
+    .Ok(value = key) = head_key(head, tag = .Trade) else { .Error(reason) { .Error(reason) } };
+    (value = flags) = widen_u16(x = key.venue);
+    .Some(value = sk) = side_kind_of(flags) else { .None { .Error(reason = .Malformed) } };
+    .Yes = key.id == account_of(id = b) else { .No { .Error(reason = .Malformed) } };
+    .Ok(value = pair) = unpack_trade(word = c) else { .Error(reason) { .Error(reason) } };
+    (price = priced, qty = sized) = pair;
+    .Bounded(value = price) = priced;
+    .Bounded(value = qty) = sized;
+    maker_account = account_of(id = a);
+    .Ok(value = .Fill(
+        maker = a,
+        taker = b,
+        maker_account,
+        taker_account = key.id,
+        side = sk.side,
+        price,
+        qty,
+        stamp = d,
+    ))
+};
+
+pub reject_of_packet = function (packet: Packet) -> Result(Reject, Fault) {
+    .Packet(head, a, b, c, d) = packet;
+    .Ok(value = key) = head_key(head, tag = .Refusal) else { .Error(reason) { .Error(reason) } };
+    .Yes = b | c == 0 else { .No { .Error(reason = .Malformed) } };
+    .Yes = key.venue < 256 else { .No { .Error(reason = .Malformed) } };
+    (to = reason) = convert(x = key.venue, sign = .Unsigned, width = .W8);
+    .Some(value = fault) = from_code(code = reason) else { .None { .Error(reason = .Malformed) } };
+    .Ok(value = .Reject(id = a, fault, stamp = d))
+};
+
+// ---- Bytes: writing --------------------------------------------------------
+// Each writer gives the position after what it wrote, and `.No` with the
+// position it started from where the array is too short: the caller sends
+// nothing of a frame that did not fit.
+
+put_byte = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+    byte: u8,
+) -> (end: u64, wrote: Maybe(Lt(nat(pos), nat(end))), after: 0 Array(u8, n), full: Filled(after), access: Access(buf, after)) {
+    .Yes = pos < len else { .No { (end = pos, wrote = .No, after = items) } };
+    mut buf[pos] = byte;
+    (end = pos + 1, wrote = .Yes)
+};
+
+pub write_order = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+    order: Order,
+    reference: u64,
+) -> (end: u64, done: Maybe(Lt(nat(pos), nat(end))), after: 0 Array(u8, n), full: Filled(after), access: Access(buf, after)) {
+    (end = p1, wrote = w1, after = a1) = put_byte(buf, len, pos, byte = const tag_byte(tag = .Request));
+    .Yes = w1 else { .No { (end = pos, done = .No, after = a1) } };
+    (end = p2, wrote = w2, after = a2) = varint.encode_checked(buf, len, pos = p1, x = order.id);
+    .Yes = w2 else { .No { (end = pos, done = .No, after = a2) } };
+    (value = account) = widen_u32(x = order.account);
+    (end = p3, wrote = w3, after = a3) = varint.encode_checked(buf, len, pos = p2, x = account);
+    .Yes = w3 else { .No { (end = pos, done = .No, after = a3) } };
+    (flags) = flags_of(side = order.side, kind = order.kind);
+    (end = p4, wrote = w4, after = a4) = put_byte(buf, len, pos = p3, byte = flags);
+    .Yes = w4 else { .No { (end = pos, done = .No, after = a4) } };
+    // Two prices below 10^9 are always within a zigzag delta.
+    .Some(value = moved) = zigzag.delta(prev = reference, next = order.price) else {
+        .None { (end = pos, done = .No, after = a4) }
+    };
+    (end = p5, wrote = w5, after = a5) = varint.encode_checked(buf, len, pos = p4, x = moved);
+    .Yes = w5 else { .No { (end = pos, done = .No, after = a5) } };
+    (end = p6, wrote = w6, after = a6) = varint.encode_checked(buf, len, pos = p5, x = order.qty);
+    .Yes = w6 else { .No { (end = pos, done = .No, after = a6) } };
+    (end = p6, done = .Yes, after = a6)
+};
+
+// A fill as the drop copy sends it. The accounts are not sent: each is the
+// high half of its order's id.
+pub write_fill = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+    fill: Fill,
+    reference: u64,
+) -> (end: u64, done: Maybe(Lt(nat(pos), nat(end))), after: 0 Array(u8, n), full: Filled(after), access: Access(buf, after)) {
+    (end = p1, wrote = w1, after = a1) = put_byte(buf, len, pos, byte = const tag_byte(tag = .Trade));
+    .Yes = w1 else { .No { (end = pos, done = .No, after = a1) } };
+    (end = p2, wrote = w2, after = a2) = varint.encode_checked(buf, len, pos = p1, x = fill.maker);
+    .Yes = w2 else { .No { (end = pos, done = .No, after = a2) } };
+    (end = p3, wrote = w3, after = a3) = varint.encode_checked(buf, len, pos = p2, x = fill.taker);
+    .Yes = w3 else { .No { (end = pos, done = .No, after = a3) } };
+    (flags) = flags_of(side = fill.side, kind = .Limit);
+    (end = p4, wrote = w4, after = a4) = put_byte(buf, len, pos = p3, byte = flags);
+    .Yes = w4 else { .No { (end = pos, done = .No, after = a4) } };
+    .Some(value = moved) = zigzag.delta(prev = reference, next = fill.price) else {
+        .None { (end = pos, done = .No, after = a4) }
+    };
+    (end = p5, wrote = w5, after = a5) = varint.encode_checked(buf, len, pos = p4, x = moved);
+    .Yes = w5 else { .No { (end = pos, done = .No, after = a5) } };
+    (end = p6, wrote = w6, after = a6) = varint.encode_checked(buf, len, pos = p5, x = fill.qty);
+    .Yes = w6 else { .No { (end = pos, done = .No, after = a6) } };
+    (end = p7, wrote = w7, after = a7) = varint.encode_checked(buf, len, pos = p6, x = fill.stamp);
+    .Yes = w7 else { .No { (end = pos, done = .No, after = a7) } };
+    (end = p7, done = .Yes, after = a7)
+};
+
+pub write_reject = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+    reject: Reject,
+) -> (end: u64, done: Maybe(Lt(nat(pos), nat(end))), after: 0 Array(u8, n), full: Filled(after), access: Access(buf, after)) {
+    (end = p1, wrote = w1, after = a1) = put_byte(buf, len, pos, byte = const tag_byte(tag = .Refusal));
+    .Yes = w1 else { .No { (end = pos, done = .No, after = a1) } };
+    (end = p2, wrote = w2, after = a2) = varint.encode_checked(buf, len, pos = p1, x = reject.id);
+    .Yes = w2 else { .No { (end = pos, done = .No, after = a2) } };
+    (end = p3, wrote = w3, after = a3) = put_byte(buf, len, pos = p2, byte = code(fault = reject.fault));
+    .Yes = w3 else { .No { (end = pos, done = .No, after = a3) } };
+    (end = p4, wrote = w4, after = a4) = varint.encode_checked(buf, len, pos = p3, x = reject.stamp);
+    .Yes = w4 else { .No { (end = pos, done = .No, after = a4) } };
+    (end = p4, done = .Yes, after = a4)
+};
+
+// ---- Bytes: reading --------------------------------------------------------
+
+// One varint, any error of it a malformed frame.
+take = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+) -> (got: Result((value: u64, end: u64), Fault), read) {
+    (decoded) = varint.decode(buf, len, pos);
+    match decoded {
+        .Ok(value = code) { (got = .Ok(value = (value = code.value, end = code.end))) }
+        .Error { (got = .Error(reason = .Malformed)) }
+    }
+};
+
+take_byte = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+) -> (got: Result((value: u8, end: u64), Fault), read) {
+    .Yes = pos < len else { .No { (got = .Error(reason = .Malformed)) } };
+    (got = .Ok(value = (value = buf[pos], end = pos + 1)))
+};
+
+// An order request at `pos`, stamped on arrival, and the position after it.
+pub read_order = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+    reference: u64,
+    stamp: u64,
+) -> (decoded: Result((order: Order, end: u64), Fault), read) {
+    (got = t) = take_byte(buf, len, pos);
+    .Ok(value = tag) = t else { .Error(reason) { (decoded = .Error(reason)) } };
+    .Yes = tag.value == const tag_byte(tag = .Request) else { .No { (decoded = .Error(reason = .Malformed)) } };
+    (got = i) = take(buf, len, pos = tag.end);
+    .Ok(value = id) = i else { .Error(reason) { (decoded = .Error(reason)) } };
+    (got = a) = take(buf, len, pos = id.end);
+    .Ok(value = wide) = a else { .Error(reason) { (decoded = .Error(reason)) } };
+    .Some(value = account) = narrow_u32(x = wide.value) else { .None { (decoded = .Error(reason = .Malformed)) } };
+    (got = f) = take_byte(buf, len, pos = wide.end);
+    .Ok(value = flags) = f else { .Error(reason) { (decoded = .Error(reason)) } };
+    (to = bits) = convert(x = flags.value, sign = .Unsigned, width = .W64);
+    .Some(value = sk) = side_kind_of(flags = bits) else { .None { (decoded = .Error(reason = .Malformed)) } };
+    (got = p) = take(buf, len, pos = flags.end);
+    .Ok(value = moved) = p else { .Error(reason) { (decoded = .Error(reason)) } };
+    .Some(value = price) = zigzag.apply(prev = reference, code = moved.value) else {
+        .None { (decoded = .Error(reason = .BadPrice)) }
+    };
+    (got = q) = take(buf, len, pos = moved.end);
+    .Ok(value = qty) = q else { .Error(reason) { (decoded = .Error(reason)) } };
+    made = new_order(id = id.value, account = account.value, side = sk.side, kind = sk.kind, price, qty = qty.value, stamp);
+    .Ok(value = order) = made else { .Error(reason) { (decoded = .Error(reason)) } };
+    (decoded = .Ok(value = (order, end = qty.end)))
+};
+
+pub read_fill = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+    reference: u64,
+) -> (decoded: Result((fill: Fill, end: u64), Fault), read) {
+    (got = t) = take_byte(buf, len, pos);
+    .Ok(value = tag) = t else { .Error(reason) { (decoded = .Error(reason)) } };
+    .Yes = tag.value == const tag_byte(tag = .Trade) else { .No { (decoded = .Error(reason = .Malformed)) } };
+    (got = m) = take(buf, len, pos = tag.end);
+    .Ok(value = maker) = m else { .Error(reason) { (decoded = .Error(reason)) } };
+    (got = k) = take(buf, len, pos = maker.end);
+    .Ok(value = taker) = k else { .Error(reason) { (decoded = .Error(reason)) } };
+    (got = f) = take_byte(buf, len, pos = taker.end);
+    .Ok(value = flags) = f else { .Error(reason) { (decoded = .Error(reason)) } };
+    (to = bits) = convert(x = flags.value, sign = .Unsigned, width = .W64);
+    .Some(value = sk) = side_kind_of(flags = bits) else { .None { (decoded = .Error(reason = .Malformed)) } };
+    (got = p) = take(buf, len, pos = flags.end);
+    .Ok(value = moved) = p else { .Error(reason) { (decoded = .Error(reason)) } };
+    .Some(value = raw) = zigzag.apply(prev = reference, code = moved.value) else { .None { (decoded = .Error(reason = .Malformed)) } };
+    .Some(value = price) = check_price(price = raw) else { .None { (decoded = .Error(reason = .Malformed)) } };
+    (got = q) = take(buf, len, pos = moved.end);
+    .Ok(value = amount) = q else { .Error(reason) { (decoded = .Error(reason)) } };
+    .Some(value = qty) = check_qty(qty = amount.value) else { .None { (decoded = .Error(reason = .Malformed)) } };
+    (got = s) = take(buf, len, pos = amount.end);
+    .Ok(value = stamp) = s else { .Error(reason) { (decoded = .Error(reason)) } };
+    .Bounded(value = at) = price;
+    .Bounded(value = size) = qty;
+    fill: Fill = .Fill(
+        maker = maker.value,
+        taker = taker.value,
+        maker_account = account_of(id = maker.value),
+        taker_account = account_of(id = taker.value),
+        side = sk.side,
+        price = at,
+        qty = size,
+        stamp = stamp.value,
+    );
+    (decoded = .Ok(value = (fill, end = stamp.end)))
+};
+
+pub read_reject = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+) -> (decoded: Result((reject: Reject, end: u64), Fault), read) {
+    (got = t) = take_byte(buf, len, pos);
+    .Ok(value = tag) = t else { .Error(reason) { (decoded = .Error(reason)) } };
+    .Yes = tag.value == const tag_byte(tag = .Refusal) else { .No { (decoded = .Error(reason = .Malformed)) } };
+    (got = i) = take(buf, len, pos = tag.end);
+    .Ok(value = id) = i else { .Error(reason) { (decoded = .Error(reason)) } };
+    (got = c) = take_byte(buf, len, pos = id.end);
+    .Ok(value = byte) = c else { .Error(reason) { (decoded = .Error(reason)) } };
+    .Some(value = fault) = from_code(code = byte.value) else { .None { (decoded = .Error(reason = .Malformed)) } };
+    (got = s) = take(buf, len, pos = byte.end);
+    .Ok(value = stamp) = s else { .Error(reason) { (decoded = .Error(reason)) } };
+    (decoded = .Ok(value = (reject = .Reject(id = id.value, fault, stamp = stamp.value), end = stamp.end)))
+};

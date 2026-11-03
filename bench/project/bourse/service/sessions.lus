@@ -1,0 +1,299 @@
+// bourse/service/sessions.lus
+// Client sessions on the async runtime. Frames arrive in cells of 32 bytes,
+// kept as four words in the venue's inbox. A session is an async task that
+// takes its run of cells, hands each to the gateway and yields between two,
+// so that one busy client does not hold the others back; the fan runs every
+// session that logged in, one after another, and adds up what was accepted
+// and refused.
+
+(Event, Host, open_heap, close_heap) = std.effects;
+(Ref, Access, Heap) = std.memory;
+driver = std.driver;
+vec = std.vec;
+(Vec) = std.vec;
+(Order, Flag) = bourse.core.types;
+(Fault) = bourse.core.fault;
+codec = bourse.util.codec;
+digest = bourse.util.digest;
+(Engine, close_engine) = bourse.service.engine;
+gateway = bourse.service.gateway;
+(Session) = bourse.service.gateway;
+varint = tessera.enc.varint;
+(saturating_add) = tessera.num.bounds;
+
+pub cell_bytes: u64 = 32;
+
+// What a message may use of a cell: the rest is the trailer.
+pub body_bytes: u64 = 28;
+
+// ---- Cells -----------------------------------------------------------------
+
+// A frame as it waits in the inbox: 32 bytes as four words, the first byte
+// the low byte of the first word.
+pub Cell = type {
+    pub Cell(w0: u64, w1: u64, w2: u64, w3: u64),
+};
+
+word_at = function (cell: Cell, index: u64) -> u64 {
+    .No = index == 0 else { .Yes { cell.w0 } };
+    .No = index == 1 else { .Yes { cell.w1 } };
+    .No = index == 2 else { .Yes { cell.w2 } };
+    cell.w3
+};
+
+// The eight bytes from `base` as a word, the low byte first.
+word_of = function (
+    buf: Ref(Array(u8, 32)),
+    items: 0 Array(u8, 32),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    base: u64,
+    base_ok: Le(add(nat(base), 8), 32),
+) -> (word: u64, read) {
+    w: u64 = loop (i: u64 = 0, acc: u64 = 0) {
+        .Yes = i < 8 else { .No { acc } };
+        (to = byte) = convert(x = buf[base + i], sign = .Unsigned, width = .W64);
+        self(i = i + 1, acc = acc | byte << i * 8)
+    };
+    (word = w)
+};
+
+// The bytes of a sealed frame packed into a cell.
+pub pack = function (buf: Ref(Array(u8, 32)), items: 0 Array(u8, 32), filled: Filled(items), read: Access(buf, items, part = _))
+    -> (cell: Cell, read) {
+    (word = w0) = word_of(buf, base = 0);
+    (word = w1) = word_of(buf, base = 8);
+    (word = w2) = word_of(buf, base = 16);
+    (word = w3) = word_of(buf, base = 24);
+    (cell = .Cell(w0, w1, w2, w3))
+};
+
+// A cell spread back into its bytes.
+pub unpack = function (buf: Ref(Array(u8, 32)), items: 0 Array(u8, 32), filled: Filled(items), access: Access(buf, items), cell: Cell)
+    -> (after: 0 Array(u8, 32), full: Filled(after), access: Access(buf, after)) {
+    loop (i: u64 = 0, now: 0 Array(u8, 32) = items, full: Filled(now) = filled, access: Access(buf, now)) {
+        .Yes = i < cell_bytes else { .No { (after = now) } };
+        word = word_at(cell, index = i / 8);
+        (to = byte) = convert(x = { word >> i % 8 * 8 } % 256, sign = .Unsigned, width = .W8);
+        mut buf[i] = byte;
+        self(i = i + 1)
+    }
+};
+
+// A message of `end` bytes at the front of `buf` sealed and packed: the
+// bytes up to the trailer stay zero, which is the padding of the cell.
+seal_cell = function (buf: Ref(Array(u8, 32)), items: 0 Array(u8, 32), filled: Filled(items), access: Access(buf, items), end: u64)
+    -> (cell: Option(Cell), after: 0 Array(u8, 32), full: Filled(after), access: Access(buf, after)) {
+    .No = body_bytes < end else { .Yes { (cell = .None, after = items) } };
+    (after = sealed) = digest.seal(buf, len = cell_bytes, body = body_bytes);
+    (cell = packed) = pack(buf);
+    (cell = .Some(value = packed), after = sealed)
+};
+
+// The cell of a new order, its price a delta from `reference`.
+pub order_cell = function (order: Order, reference: u64) -> Option(Cell) {
+    bytes: Array(u8, 32) = [0; 32];
+    (end, done) = codec.write_order(buf = bytes.ref, len = cell_bytes, pos = 0, order, reference);
+    .Yes = done else { .No { .None } };
+    (cell) = seal_cell(buf = bytes.ref, end);
+    cell
+};
+
+// The cell of a change to the resting order `id`: its code letter, then the
+// id, the price, the quantity and the stamp.
+pub change_cell = function (code: u8, id: u64, price: u64, qty: u64, stamp: u64) -> Option(Cell) {
+    bytes: Array(u8, 32) = [code, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    (end = p1, wrote = w1) = varint.encode_checked(buf = bytes.ref, len = cell_bytes, pos = 1, x = id);
+    .Yes = w1 else { .No { .None } };
+    (end = p2, wrote = w2) = varint.encode_checked(buf = bytes.ref, len = cell_bytes, pos = p1, x = price);
+    .Yes = w2 else { .No { .None } };
+    (end = p3, wrote = w3) = varint.encode_checked(buf = bytes.ref, len = cell_bytes, pos = p2, x = qty);
+    .Yes = w3 else { .No { .None } };
+    (end = p4, wrote = w4) = varint.encode_checked(buf = bytes.ref, len = cell_bytes, pos = p3, x = stamp);
+    .Yes = w4 else { .No { .None } };
+    (cell) = seal_cell(buf = bytes.ref, end = p4);
+    cell
+};
+
+// ---- The venue -------------------------------------------------------------
+
+// Who logged in, and where their cells are in the inbox.
+pub Login = type {
+    pub Login(account: u32, first: u64, count: u64, reference: u64),
+};
+
+// The engine and what the sessions read, owned together so that the tasks
+// can take them and give them back.
+pub Venue = type {
+    pub Venue(engine: Engine, inbox: Vec(T = Cell), logins: Vec(T = Login)),
+};
+
+pub open_venue = function (heap: Heap, engine: Engine) -> (heap, made: Result(Venue, Fault)) {
+    .Some(value = inbox) = vec.new(cap = 16, T = Cell).made else {
+        .None {
+            close_engine(engine);
+            (made = .Error(reason = .BookFull))
+        }
+    };
+    .Some(value = logins) = vec.new(cap = 4, T = Login).made else {
+        .None {
+            close_engine(engine);
+            vec.free(vector = inbox);
+            (made = .Error(reason = .BookFull))
+        }
+    };
+    (made = .Ok(value = .Venue(engine, inbox, logins)))
+};
+
+pub close_venue = function (heap: Heap, venue: Venue) -> (heap) {
+    .Venue(engine, inbox, logins) = venue;
+    close_engine(engine);
+    vec.clear(vector = inbox.ref);
+    vec.free(vector = inbox);
+    vec.clear(vector = logins.ref);
+    vec.free(vector = logins);
+};
+
+// A cell put at the back of an inbox, `venue.inbox.ref` of a venue. Gives
+// its index there.
+pub post = function (heap: Heap, inbox: Ref(Vec(T = Cell)), held: 0 Vec(T = Cell), access: Access(inbox, held), cell: Cell)
+    -> (heap, posted: Option(u64), after: 0 Vec(T = Cell), access: Access(inbox, after)) {
+    (count) = vec.size(vector = inbox);
+    .Yes = vec.grow(vector = inbox).room else { .No { (posted = .None) } };
+    vec.push(vector = inbox, item = cell);
+    (posted = .Some(value = count))
+};
+
+pub log_in = function (heap: Heap, venue: Ref(Venue), held: 0 Venue, access: Access(venue, held), login: Login)
+    -> (heap, done: Flag, after: 0 Venue, access: Access(venue, after)) {
+    .Yes = vec.grow(vector = venue.logins.ref).room else { .No { (done = .Off) } };
+    vec.push(vector = venue.logins.ref, item = login);
+    (done = .On)
+};
+
+// The logins of a batch dropped once it is served; the inbox keeps its
+// cells, so that the indices of later logins stay what they were.
+pub clear_logins = function (venue: Ref(Venue), held: 0 Venue, access: Access(venue, held))
+    -> (after: 0 Venue, access: Access(venue, after)) {
+    vec.clear(vector = venue.logins.ref);
+};
+
+// ---- Serving ---------------------------------------------------------------
+
+// What the sessions did with their cells.
+pub Tally = type {
+    pub Tally(accepted: u64, refused: u64, missing: u64, closed: u64),
+};
+
+pub no_tally: Tally = .Tally(accepted = 0, refused = 0, missing = 0, closed = 0);
+
+pub Outcome = * type { pub Accepted, pub Refused, pub Missing };
+
+count_outcome = function (tally: Tally, outcome: Outcome) -> Tally {
+    .Tally(accepted, refused, missing, closed) = tally;
+    match outcome {
+        .Accepted { .Tally(accepted = saturating_add(a = accepted, b = 1).sum, refused, missing, closed) }
+        .Refused { .Tally(accepted, refused = saturating_add(a = refused, b = 1).sum, missing, closed) }
+        .Missing { .Tally(accepted, refused, missing = saturating_add(a = missing, b = 1).sum, closed) }
+    }
+};
+
+// The cell at `index` of the inbox handed to the gateway for `session`.
+serve_one = function (heap: Heap, venue: Ref(Venue), held: 0 Venue, access: Access(venue, held), session: Session, index: u64, stamp: u64)
+    -> (heap, session: Session, outcome: Outcome, after: 0 Venue, access: Access(venue, after)) {
+    (count) = vec.size(vector = venue.inbox.ref);
+    .Yes = index < count else { .No { (session, outcome = .Missing, after = held) } };
+    (got = cell) = vec.get(vector = venue.inbox.ref, index);
+    bytes: Array(u8, 32) = [0; 32];
+    unpack(buf = bytes.ref, cell);
+    (reply, session = next) = gateway.on_frame(engine = venue.engine.ref, session, buf = bytes.ref, len = cell_bytes, stamp);
+    outcome: Outcome = match reply {
+        .Refused { .Refused }
+        _ { .Accepted }
+    };
+    (session = next, outcome)
+};
+
+// The login at `index`, where there is one.
+login_at = function (venue: Ref(Venue), held: 0 Venue, read: Access(venue, held), index: u64) -> (login: Option(Login), read) {
+    (count) = vec.size(vector = venue.logins.ref);
+    .Yes = index < count else { .No { (login = .None) } };
+    (got) = vec.get(vector = venue.logins.ref, index);
+    (login = .Some(value = got))
+};
+
+// The run of cells of the login at `index`, a yield before each. Stamps are
+// taken from `clock` on, one per cell, so that every order has a later stamp
+// than the one before it. Gives how many cells the login had.
+pub session = async function (venue: Ref(Venue), held: 0 Venue, access: Access(venue, held), index: u64, clock: u64)
+    -> (tally: Tally, cells: u64, after: 0 Venue, access: Access(venue, after)) {
+    (login = found, read = back) = login_at(venue, index);
+    .Some(value = login) = found else { .None { (tally = no_tally, cells = 0, after = held, access = back) } };
+    start = gateway.log_in(account = login.account, reference = login.reference);
+    loop (
+        i: u64 = 0,
+        client: Session = start,
+        tally: Tally = no_tally,
+        now: 0 Venue = held,
+        access: Access(venue, now) = back,
+        ran: List(Event) = .Nil,
+        host: Host(append(ran, done)),
+    ) {
+        .Yes = i < login.count else {
+            .No {
+                closed: u64 = match client.open {
+                    .On { 0 }
+                    .Off { 1 }
+                };
+                .Tally(accepted, refused, missing) = tally;
+                (tally = .Tally(accepted, refused, missing, closed), cells = login.count, after = now)
+            }
+        };
+        // The other sessions run before this cell is served.
+        .Yield(result = yielded) = driver.yield_now().await;
+        open_heap();
+        stamp = add_wrap(a = clock, b = i).sum;
+        (session = next, outcome) = serve_one(venue, session = client, index = add_wrap(a = login.first, b = i).sum, stamp);
+        close_heap();
+        self(i = i + 1, client = next, tally = count_outcome(tally, outcome))
+    }
+};
+
+pub login_count = function (venue: Ref(Venue), held: 0 Venue, read: Access(venue, held)) -> (count: u64, read) {
+    (count) = vec.size(vector = venue.logins.ref);
+    (count)
+};
+
+merge = function (a: Tally, b: Tally) -> Tally {
+    .Tally(
+        accepted = saturating_add(a = a.accepted, b = b.accepted).sum,
+        refused = saturating_add(a = a.refused, b = b.refused).sum,
+        missing = saturating_add(a = a.missing, b = b.missing).sum,
+        closed = saturating_add(a = a.closed, b = b.closed).sum,
+    )
+};
+
+// Every session that logged in, one after another, each awaited.
+pub fan = async function (venue: Ref(Venue), held: 0 Venue, access: Access(venue, held), clock: u64)
+    -> (tally: Tally, after: 0 Venue, access: Access(venue, after)) {
+    (count, read = whole) = login_count(venue);
+    loop (
+        i: u64 = 0,
+        total: Tally = no_tally,
+        at: u64 = clock,
+        now: 0 Venue = held,
+        token: Access(venue, now) = whole,
+        ran: List(Event) = .Nil,
+        host: Host(append(ran, done)),
+    ) {
+        .Yes = i < count else { .No { (tally = total, after = now, access = token) } };
+        (tally, cells, after = later, access = given) = session(venue, index = i, clock = at, access = token).await;
+        self(
+            i = i + 1,
+            total = merge(a = total, b = tally),
+            at = add_wrap(a = at, b = cells).sum,
+            now = later,
+            token = given,
+        )
+    }
+};

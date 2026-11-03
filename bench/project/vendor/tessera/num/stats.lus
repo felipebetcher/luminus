@@ -1,0 +1,151 @@
+// num/stats.lus
+// Running statistics over u64 samples: count, sum, least and greatest. The
+// record keeps the facts that make the mean meaningful: the least is not
+// above the greatest, and the sum lies between count * least and
+// count * greatest, so the mean is always inside the range of the samples.
+
+(Ref, Access) = std.memory;
+(least, most) = tessera.num.bounds;
+lemmas = tessera.num.lemmas;
+
+pub Stats = type {
+    pub Stats(
+        count: u64,
+        sum: u64,
+        low: u64,
+        high: u64,
+        ordered: Le(nat(low), nat(high)),
+        under: Le(nat(sum), mul(nat(count), nat(high))),
+        over: Le(mul(nat(count), nat(low)), nat(sum)),
+    ),
+};
+
+// No samples yet. `low` and `high` mean nothing until the first one.
+pub empty: Stats = .Stats(count = 0, sum = 0, low = 0, high = 0);
+
+// One sample.
+pub single = function (x: u64) -> Stats {
+    .Stats(count = 1, sum = x, low = x, high = x)
+};
+
+// The statistics with one more sample, or nothing where the sum or the count
+// would pass the range of a u64.
+pub record = function (stats: Stats, x: u64) -> Option(Stats) {
+    .Stats(count, sum, low, high) = stats;
+    .No = count == 0 else { .Yes { .Some(value = single(x)) } };
+    .Ok(value = (sum = total)) = add_checked(a = sum, b = x) else { .Error { .None } };
+    .Ok(value = (sum = next)) = add_checked(a = count, b = 1) else { .Error { .None } };
+    (low = lo, below_a = lo_le) = least(a = low, b = x);
+    (high = hi, above_a = hi_ge) = most(a = high, b = x);
+    // count * high <= count * hi, and next * hi is count * hi + hi.
+    grown = lemmas.mul_le_right(nat(count), hi_ge);
+    shrunk = lemmas.mul_le_right(nat(count), lo_le);
+    next_same: Eq(nat(next), add(nat(count), 1)) = _;
+    top = cong(function (k) { mul(k, nat(hi)) }, next_same);
+    top_split = mul_add_left(nat(count), 1, nat(hi));
+    bottom = cong(function (k) { mul(k, nat(lo)) }, next_same);
+    bottom_split = mul_add_left(nat(count), 1, nat(lo));
+    .Some(value = .Stats(count = next, sum = total, low = lo, high = hi))
+};
+
+// The statistics of two sets of samples together, or nothing where the sum or
+// the count would pass the range.
+pub merge = function (a: Stats, b: Stats) -> Option(Stats) {
+    .No = a.count == 0 else { .Yes { .Some(value = b) } };
+    .No = b.count == 0 else { .Yes { .Some(value = a) } };
+    .Stats(count = ca, sum = sa, low = la, high = ha) = a;
+    .Stats(count = cb, sum = sb, low = lb, high = hb) = b;
+    .Ok(value = (sum = total)) = add_checked(a = sa, b = sb) else { .Error { .None } };
+    .Ok(value = (sum = count)) = add_checked(a = ca, b = cb) else { .Error { .None } };
+    (low = lo, below_a = lo_a, below_b = lo_b) = least(a = la, b = lb);
+    (high = hi, above_a = hi_a, above_b = hi_b) = most(a = ha, b = hb);
+    up_a = lemmas.mul_le_right(nat(ca), hi_a);
+    up_b = lemmas.mul_le_right(nat(cb), hi_b);
+    down_a = lemmas.mul_le_right(nat(ca), lo_a);
+    down_b = lemmas.mul_le_right(nat(cb), lo_b);
+    count_same: Eq(nat(count), add(nat(ca), nat(cb))) = _;
+    top = cong(function (k) { mul(k, nat(hi)) }, count_same);
+    top_split = mul_add_left(nat(ca), nat(cb), nat(hi));
+    bottom = cong(function (k) { mul(k, nat(lo)) }, count_same);
+    bottom_split = mul_add_left(nat(ca), nat(cb), nat(lo));
+    .Some(value = .Stats(count, sum = total, low = lo, high = hi))
+};
+
+// The mean, rounded down. It is inside the range of the samples.
+pub mean = function (stats: Stats, some: Lt(0, nat(stats.count))) -> (
+    value: u64,
+    above: Le(nat(stats.low), nat(value)),
+    below: Le(nat(value), nat(stats.high)),
+) {
+    .Stats(count, sum, low, high) = stats;
+    value = sum / count;
+    value_same: Eq(nat(value), div(nat(sum), nat(count))) = _;
+    turn_high = mul_comm(nat(count), nat(high));
+    turn_low = mul_comm(nat(count), nat(low));
+    up = lemmas.div_le_of_le_mul(nat(count), some, _, x = nat(sum), q = nat(high));
+    down = lemmas.le_div_of_mul_le(nat(count), some, _, x = nat(sum), q = nat(low));
+    (value)
+};
+
+// The mean, rounded up. It is still inside the range: a remainder is only
+// left where the sum is below count * high.
+pub mean_up = function (stats: Stats, some: Lt(0, nat(stats.count))) -> (
+    value: u64,
+    above: Le(nat(stats.low), nat(value)),
+    below: Le(nat(value), nat(stats.high)),
+) {
+    .Stats(count, sum, low, high) = stats;
+    floor = sum / count;
+    left = sum % count;
+    known = div_rem(nat(count), some, a = nat(sum));
+    floor_same: Eq(nat(floor), div(nat(sum), nat(count))) = _;
+    scaled = cong(function (k) { mul(k, nat(count)) }, floor_same);
+    turn_high = mul_comm(nat(count), nat(high));
+    turn_low = mul_comm(nat(count), nat(low));
+    down = lemmas.le_div_of_mul_le(nat(count), some, _, x = nat(sum), q = nat(low));
+    match left == 0 {
+        .Yes {
+            up = lemmas.div_le_of_le_mul(nat(count), some, _, x = nat(sum), q = nat(high));
+            (value = floor)
+        }
+        .No {
+            strict: Lt(mul(nat(floor), nat(count)), mul(nat(high), nat(count))) = _;
+            short = lemmas.mul_lt_cancel_left(nat(floor), nat(high), nat(count), strict);
+            (value = floor + 1)
+        }
+    }
+};
+
+// The middle of the range, rounded down: a cheap centre where the mean is
+// pulled by a few far samples.
+pub midrange = function (stats: Stats) -> (
+    value: u64,
+    above: Le(nat(stats.low), nat(value)),
+    below: Le(nat(value), nat(stats.high)),
+) {
+    (value = stats.low + { stats.high - stats.low } / 2)
+};
+
+// The width of the range of the samples.
+pub spread = function (stats: Stats) -> (width: u64, same: Eq(add(nat(width), nat(stats.low)), nat(stats.high))) {
+    (width = stats.high - stats.low)
+};
+
+// The statistics of the first `count` samples of an array, or nothing where
+// their sum passes the range.
+pub of_samples = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (stats: Option(Stats), read) {
+    result: Option(Stats) = loop (i: u64 = 0, now: Stats = empty) {
+        .Yes = i < count else { .No { .Some(value = now) } };
+        .Some(value = after) = record(stats = now, x = buf[i]) else { .None { .None } };
+        self(i = i + 1, now = after)
+    };
+    (stats = result)
+};

@@ -1,0 +1,136 @@
+// enc/zigzag.lus
+// Zigzag mapping of signed numbers to unsigned ones, as Protocol Buffers
+// encode sint64: 0, -1, 1, -2, 2 ... become 0, 1, 2, 3, 4 ...
+//
+// Small numbers of either sign map to small numbers, so a varint of them is
+// short. The mapping is stated as a fact, `Zigzag(n, z)`, which both ways
+// give, so a decoder knows it inverts the encoder. Price deltas of a market
+// data feed use it below.
+
+// z is n mapped: twice n for n at or above zero, minus twice n less one
+// below it.
+pub Zigzag = 0 type (n: i64, z: u64) {
+    pub Above(least: IntLe(0, int(n)), same: Eq(int(z), int_mul(int(n), 2))),
+    pub Below(negative: IntLt(int(n), 0), same: Eq(int(z), int_sub(int_mul(int(n), -2), 1))),
+};
+
+// The largest magnitude of a delta that maps into a u64 and back.
+pub max_delta: u64 = 9223372036854775807;
+
+// ---- The mapping -----------------------------------------------------------
+
+pub encode = function (n: i64) -> (z: u64, holds: Zigzag(n, z)) {
+    .No = n < 0 else {
+        .Yes {
+            // -(n + 1) is at or above zero and fits, where -n would not for
+            // the lowest i64.
+            up = n + 1;
+            flipped = 0 - up;
+            (to = m) = convert(x = flipped, sign = .Unsigned, width = .W64);
+            z = m * 2 + 1;
+            (z, holds = .Below(_, _))
+        }
+    };
+    (to = m) = convert(x = n, sign = .Unsigned, width = .W64);
+    z = m * 2;
+    (z, holds = .Above(_, _))
+};
+
+pub decode = function (z: u64) -> (n: i64, holds: Zigzag(n, z)) {
+    half = z / 2;
+    (to = m) = convert(x = half, sign = .Signed, width = .W64);
+    match z % 2 == 0 {
+        .Yes { (n = m, holds = .Above(_, _)) }
+        .No {
+            n = 0 - m - 1;
+            (n, holds = .Below(_, _))
+        }
+    }
+};
+
+// ---- Facts of the mapping -------------------------------------------------
+
+// A number from -64 to 63 maps below 128, so its varint is one byte: what a
+// writer of a compact feed counts on for the common tick.
+pub short = function (n: i64, z: u64, holds: Zigzag(n, z), low: IntLe(-64, int(n)), high: IntLt(int(n), 64))
+    -> Lt(nat(z), 128) {
+    match holds {
+        .Above(least, same) { _ }
+        .Below(negative, same) { _ }
+    }
+};
+
+// The mapping is one to one: two numbers with one code are one number.
+pub same_code = function (a: i64, b: i64, z: u64, first: Zigzag(a, z), second: Zigzag(b, z))
+    -> Eq(int(a), int(b)) {
+    match first {
+        .Above(least, same) {
+            match second {
+                .Above(other_least, other_same) { _ }
+                .Below(other_negative, other_same) { _ }
+            }
+        }
+        .Below(negative, same) {
+            match second {
+                .Above(other_least, other_same) { _ }
+                .Below(other_negative, other_same) { _ }
+            }
+        }
+    }
+};
+
+// ---- Deltas ----------------------------------------------------------------
+// A feed sends each price as its change from the one before. The change of
+// two u64 may not fit an i64, so it is mapped from the two prices directly
+// and refused where its magnitude is above `max_delta`.
+
+// The zigzag code of next - prev.
+pub delta = function (prev: u64, next: u64) -> Option(u64) {
+    match next < prev {
+        .Yes {
+            down = prev - next;
+            .No = max_delta < down else { .Yes { .None } };
+            // down is at least 1: the code of -down is 2 down - 1.
+            .Some(value = down * 2 - 1)
+        }
+        .No {
+            up = next - prev;
+            .No = max_delta < up else { .Yes { .None } };
+            .Some(value = up * 2)
+        }
+    }
+};
+
+// The price that `code` says follows `prev`, or nothing when it would leave
+// the range of a u64.
+pub apply = function (prev: u64, code: u64) -> Option(u64) {
+    half = code / 2;
+    match code % 2 == 0 {
+        .Yes {
+            room = 18446744073709551615 - prev;
+            .No = room < half else { .Yes { .None } };
+            .Some(value = prev + half)
+        }
+        .No {
+            // An odd code is a fall of half + 1.
+            fall = half + 1;
+            .No = prev < fall else { .Yes { .None } };
+            .Some(value = prev - fall)
+        }
+    }
+};
+
+// The deltas of a run of prices kept in a fixed table, code by code, folded
+// into the largest: what a writer checks before it picks a field width.
+pub widest = function (prices: Array(u64, 8), count: u64, count_ok: Le(nat(count), 8)) -> Option(u64) {
+    .Yes = 0 < count else { .No { .Some(value = 0) } };
+    loop (i: u64 = 1, prev: u64 = prices[0], best: u64 = 0) {
+        .Yes = i < count else { .No { .Some(value = best) } };
+        next = prices[i];
+        .Some(value = code) = delta(prev, next) else { .None { .None } };
+        match best < code {
+            .Yes { self(i = i + 1, prev = next, best = code) }
+            .No { self(i = i + 1, prev = next, best) }
+        }
+    }
+};

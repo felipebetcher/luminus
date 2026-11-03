@@ -1,0 +1,212 @@
+// text/fields.lus
+// Lines of fields split at a separator byte, as in `BUY,ACME,100,2500`.
+//
+// A field is a span of the line, so it is never copied: a reader asks for
+// the k-th field and parses it where it is. `split` records where each field
+// ends in a table, for a reader that visits the fields of one line many
+// times.
+
+(Ref, Access) = std.memory;
+cursor = tessera.text.cursor;
+decimal = tessera.text.decimal;
+(Cursor, Span) = tessera.text.cursor;
+(ParseError) = tessera.text.decimal;
+
+// Why a field could not be read as a number.
+pub FieldError = type {
+    // The line has fewer fields.
+    pub Missing,
+    // The field is there and is no number.
+    pub Bad(reason: ParseError),
+};
+
+// Whether `split` recorded every field of the line.
+pub Split = * type { pub Whole, pub Truncated };
+
+// ---- Walking the fields ----------------------------------------------------
+
+// The field that starts at the cursor, and the cursor past the separator
+// that ends it: `.None` when the field ends the line.
+pub next_field = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    at: Cursor(n),
+    sep: u8,
+) -> (field: Span(n), rest: Option(Cursor(n)), read, starts: Eq(nat(field.start), nat(at.pos))) {
+    (found) = cursor.find(buf, at, wanted = sep);
+    (span = field) = cursor.between(from = at, to = found);
+    .Cursor(pos, len) = found;
+    .Yes = pos < len else { .No { (field, rest = .None) } };
+    (field, rest = .Some(value = .Cursor(pos = pos + 1, len)))
+};
+
+// The k-th field from the cursor, counting from 0.
+pub field_at = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    at: Cursor(n),
+    sep: u8,
+    k: u64,
+) -> (found: Option(Span(n)), read) {
+    place: Option(Span(n)) = loop (i: u64 = 0, here: Cursor(n) = at) {
+        (field, rest) = next_field(buf, at = here, sep);
+        .No = i == k else { .Yes { .Some(value = field) } };
+        .Yes = i < k else { .No { .None } };
+        .Some(value = after) = rest else { .None { .None } };
+        self(i = i + 1, here = after)
+    };
+    (found = place)
+};
+
+// How many separators the line has from the cursor. The line has one more
+// field than that, an empty line one empty field. The count is no more than
+// the bytes passed, which is what it carries through the loop.
+pub count_separators = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    at: Cursor(n),
+    sep: u8,
+) -> (count: u64, read, bounded: Le(nat(count), n)) {
+    .Cursor(pos = first, len) = at;
+    total: (seen: u64, bounded: Le(nat(seen), nat(len))) = loop (
+        pos: u64 = first,
+        seen: u64 = 0,
+        room: Le(nat(seen), nat(pos)),
+        inside: Le(nat(pos), nat(len)),
+    ) {
+        .Yes = pos < len else { .No { (seen) } };
+        match buf[pos] == sep {
+            .Yes { self(pos = pos + 1, seen = seen + 1) }
+            .No { self(pos = pos + 1, seen) }
+        }
+    };
+    (count = total.seen)
+};
+
+// ---- Numbers in fields -----------------------------------------------------
+
+// The k-th field as a number, spaces around it allowed.
+pub field_number = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    at: Cursor(n),
+    sep: u8,
+    k: u64,
+) -> (parsed: Result(u64, FieldError), read) {
+    (found) = field_at(buf, at, sep, k);
+    .Some(value = field) = found else { .None { (parsed = .Error(reason = .Missing)) } };
+    (trimmed) = cursor.trim(buf, span = field);
+    (parsed = number) = decimal.parse_span(buf, span = trimmed);
+    match number {
+        .Ok(value) { (parsed = .Ok(value)) }
+        .Error(reason) { (parsed = .Error(reason = .Bad(reason))) }
+    }
+};
+
+// ---- A table of field ends -------------------------------------------------
+
+// Records the end of each field of the line in `ends`, up to its capacity
+// `cap`: the field i runs from one past the end of field i - 1, or from the
+// cursor for the first, up to ends[i]. `whole` is `.Truncated` when the line
+// has more fields than the table.
+pub split = function (
+    n: Nat,
+    m: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    at: Cursor(n),
+    sep: u8,
+    ends: Ref(Array(u64, m)),
+    table: 0 Array(u64, m),
+    table_filled: Filled(table),
+    access: Access(ends, table),
+    cap: u64,
+    cap_ok: Eq(nat(cap), m),
+) -> (
+    count: u64,
+    fits: Le(nat(count), m),
+    whole: Split,
+    read,
+    after: 0 Array(u64, m),
+    full: Filled(after),
+    access: Access(ends, after),
+) {
+    .Cursor(pos = first, len) = at;
+    loop (
+        pos: u64 = first,
+        count: u64 = 0,
+        bounded: Le(nat(count), nat(cap)),
+        now: 0 Array(u64, m) = table,
+        full: Filled(now) = table_filled,
+        access: Access(ends, now),
+    ) {
+        .Yes = count < cap else { .No { (count, whole = .Truncated, after = now) } };
+        .Yes = pos < len else {
+            .No {
+                mut ends[count] = len;
+                (count = count + 1, whole = .Whole)
+            }
+        };
+        match buf[pos] == sep {
+            .Yes {
+                mut ends[count] = pos;
+                self(pos = pos + 1, count = count + 1)
+            }
+            .No { self(pos = pos + 1, count) }
+        }
+    }
+};
+
+// The span of field k from a table that `split` filled for the line at the
+// cursor. The table is read as numbers, so the bounds of the span are
+// checked here: a table of another line gives `.None`, not a bad span.
+pub field_of_table = function (
+    n: Nat,
+    m: Nat,
+    at: Cursor(n),
+    ends: Ref(Array(u64, m)),
+    table: 0 Array(u64, m),
+    table_filled: Filled(table),
+    read: Access(ends, table, part = _),
+    count: u64,
+    count_ok: Le(nat(count), m),
+    k: u64,
+) -> (found: Option(Span(n)), read) {
+    .Cursor(pos = first, len) = at;
+    .Yes = k < count else { .No { (found = .None) } };
+    end = ends[k];
+    .No = len < end else { .Yes { (found = .None) } };
+    match k == 0 {
+        .Yes {
+            .No = end < first else { .Yes { (found = .None) } };
+            (found = .Some(value = .Span(start = first, end)))
+        }
+        .No {
+            previous = ends[k - 1];
+            .Yes = previous < end else {
+                .No {
+                    // An empty field right after the one before it.
+                    match previous == end {
+                        .Yes { (found = .Some(value = .Span(start = end, end))) }
+                        .No { (found = .None) }
+                    }
+                }
+            };
+            (found = .Some(value = .Span(start = previous + 1, end)))
+        }
+    }
+};

@@ -1,0 +1,282 @@
+// bourse/domain/ledger.lus
+// Account balances. A balance is the cash an account holds and the part of it
+// reserved for its open orders; what is reserved is never more than what is
+// held, so an order that rests can always be paid for when it fills. The
+// table of balances is a Vec on the heap, one entry per account number, and
+// every change is made to a balance in place, through its address.
+
+(Flag, Order, remaining) = bourse.core.types;
+money = bourse.util.money;
+(Fault) = bourse.core.fault;
+(max_total) = bourse.core.limits;
+ids = bourse.core.ids;
+(Account) = bourse.core.ids;
+(Ref, Access, Heap) = std.memory;
+vec = std.vec;
+(Vec) = std.vec;
+(Cash) = bourse.util.money;
+bounds = tessera.num.bounds;
+
+// ---- A balance -------------------------------------------------------------
+
+pub Balance = type {
+    pub Balance(
+        cash: u64,
+        reserved: u64,
+        held_ok: Le(nat(reserved), nat(cash)),
+        cash_ok: Le(nat(cash), 4611686018427387904),
+    ),
+};
+
+pub empty: Balance = .Balance(cash = 0, reserved = 0);
+
+// What the account may still commit: cash not reserved.
+pub available = function (balance: Balance) -> (free: u64, same: Eq(add(nat(free), nat(balance.reserved)), nat(balance.cash))) {
+    (free = balance.cash - balance.reserved)
+};
+
+pub cash_of = function (balance: Balance) -> Cash {
+    .Cash(amount = balance.cash)
+};
+
+// Adds to the cash. A credit that would pass the ceiling of cash is refused
+// whole: a deposit is never booked in part.
+pub credit = function (at: Ref(Balance), held: 0 Balance, access: Access(at, held), amount: u64)
+    -> (done: Result(u64, Fault), after: 0 Balance, access: Access(at, after)) {
+    cash = at.cash;
+    room = max_total - cash;
+    .No = room < amount else { .Yes { (done = .Error(reason = .Overflow)) } };
+    mut at.cash = cash + amount;
+    (done = .Ok(value = cash + amount))
+};
+
+// Takes from the cash that is not reserved.
+pub debit = function (at: Ref(Balance), held: 0 Balance, access: Access(at, held), amount: u64)
+    -> (done: Result(u64, Fault), after: 0 Balance, access: Access(at, after)) {
+    cash = at.cash;
+    reserved = at.reserved;
+    free = cash - reserved;
+    .No = free < amount else { .Yes { (done = .Error(reason = .NoFunds)) } };
+    mut at.cash = cash - amount;
+    (done = .Ok(value = cash - amount))
+};
+
+// Sets aside `amount` of the free cash for an order that rests.
+pub reserve = function (at: Ref(Balance), held: 0 Balance, access: Access(at, held), amount: u64)
+    -> (done: Result(u64, Fault), after: 0 Balance, access: Access(at, after)) {
+    cash = at.cash;
+    reserved = at.reserved;
+    free = cash - reserved;
+    .No = free < amount else { .Yes { (done = .Error(reason = .NoFunds)) } };
+    mut at.reserved = reserved + amount;
+    (done = .Ok(value = free - amount))
+};
+
+// Gives back what an order reserved, where it was cancelled or filled for
+// less. Releasing more than is reserved releases all of it: the order book
+// and the ledger may disagree by a rounding unit, and the ledger then trusts
+// the smaller.
+pub release = function (at: Ref(Balance), held: 0 Balance, access: Access(at, held), amount: u64)
+    -> (released: u64, after: 0 Balance, access: Access(at, after)) {
+    reserved = at.reserved;
+    (low) = bounds.least(a = reserved, b = amount);
+    mut at.reserved = reserved - low;
+    (released = low)
+};
+
+// Pays out of what an order reserved: the fill of a resting buy. The cash
+// and the reservation fall together, so what is free does not change.
+pub settle_reserved = function (at: Ref(Balance), held: 0 Balance, access: Access(at, held), amount: u64)
+    -> (done: Result(u64, Fault), after: 0 Balance, access: Access(at, after)) {
+    reserved = at.reserved;
+    .No = reserved < amount else { .Yes { (done = .Error(reason = .NoFunds)) } };
+    cash = at.cash;
+    mut at.reserved = reserved - amount;
+    mut at.cash = cash - amount;
+    (done = .Ok(value = cash - amount))
+};
+
+// Empties a balance that has nothing reserved, as an account is closed: the
+// cash comes out to be paid back to the member. One with open orders is not
+// closed until they are cancelled.
+pub drain = function (at: Ref(Balance), held: 0 Balance, access: Access(at, held))
+    -> (paid: Result(u64, Fault), after: 0 Balance, access: Access(at, after)) {
+    reserved = at.reserved;
+    .Yes = reserved == 0 else { .No { (paid = .Error(reason = .RiskLimit)) } };
+    cash = at.cash;
+    mut at.cash = 0;
+    (paid = .Ok(value = cash))
+};
+
+// ---- The table -------------------------------------------------------------
+// One balance per account, at the index of the account number. A number past
+// the end of the table is an account that was never opened.
+
+// Opens `count` accounts with nothing in them.
+pub open = function (
+    state: Heap,
+    table: Ref(Vec(T = Balance)),
+    held: 0 Vec(T = Balance),
+    access: Access(table, held),
+    count: u64,
+) -> (opened: u64, state, after: 0 Vec(T = Balance), access: Access(table, after)) {
+    .Yes = vec.reserve(vector = table, extra = count).room else { .No { (opened = 0) } };
+    // `room` is what `reserve` gave, spent one push at a time.
+    loop (
+        i: u64 = 0,
+        now: 0 Vec(T = Balance),
+        access: Access(table, now),
+        room: Le(add(length(now.items), sub(nat(count), nat(i))), vec.capacity(now)),
+    ) {
+        .Yes = i < count else { .No { (opened = count) } };
+        vec.counted(now);
+        grown = length_append_one(now.items, empty);
+        vec.push(vector = table, item = empty);
+        self(i = i + 1)
+    }
+};
+
+// The index of an account in the table, where it is there.
+pub index_of = function (
+    table: Ref(Vec(T = Balance)),
+    held: 0 Vec(T = Balance),
+    read: Access(table, held),
+    account: Account,
+) -> (found: Option((index: u64, inside: Lt(nat(index), length(held.items)))), read) {
+    (index) = ids.slot(account);
+    (count) = vec.size(vector = table);
+    .Yes = index < count else { .No { (found = .None) } };
+    (found = .Some(value = (index)))
+};
+
+pub balance_of = function (
+    table: Ref(Vec(T = Balance)),
+    held: 0 Vec(T = Balance),
+    read: Access(table, held),
+    account: Account,
+) -> (balance: Result(Balance, Fault), read) {
+    (found) = index_of(table, account);
+    .Some(value = (index)) = found else { .None { (balance = .Error(reason = .UnknownAccount)) } };
+    (got) = vec.get(vector = table, index);
+    (balance = .Ok(value = got))
+};
+
+// How a change is made to one entry.
+pub Change = * type { pub Credit, pub Debit, pub Reserve, pub Settle, pub Drain };
+
+// Makes `change` of `amount` to the balance of `account`. The entry is read
+// into a cell, changed there in place, and written back only where the change
+// was made: a refused change leaves the table as it was.
+pub apply = function (
+    table: Ref(Vec(T = Balance)),
+    held: 0 Vec(T = Balance),
+    access: Access(table, held),
+    account: Account,
+    change: Change,
+    amount: u64,
+) -> (done: Result(u64, Fault), after: 0 Vec(T = Balance), access: Access(table, after)) {
+    (found) = index_of(table, account);
+    .Some(value = (index)) = found else { .None { (done = .Error(reason = .UnknownAccount)) } };
+    (got) = vec.get(vector = table, index);
+    cell: Balance = got;
+    (done = outcome) = match change {
+        .Credit { credit(at = cell.ref, amount) }
+        .Debit { debit(at = cell.ref, amount) }
+        .Reserve { reserve(at = cell.ref, amount) }
+        .Settle { settle_reserved(at = cell.ref, amount) }
+        .Drain { (paid = drained) = drain(at = cell.ref); (done = drained) }
+    };
+    .Ok(value = left) = outcome else { .Error(reason) { (done = .Error(reason)) } };
+    vec.set(vector = table, index, value = cell);
+    (done = .Ok(value = left))
+};
+
+pub release_for = function (
+    table: Ref(Vec(T = Balance)),
+    held: 0 Vec(T = Balance),
+    access: Access(table, held),
+    account: Account,
+    amount: u64,
+) -> (released: Result(u64, Fault), after: 0 Vec(T = Balance), access: Access(table, after)) {
+    (found) = index_of(table, account);
+    .Some(value = (index)) = found else { .None { (released = .Error(reason = .UnknownAccount)) } };
+    (got) = vec.get(vector = table, index);
+    cell: Balance = got;
+    (released = back) = release(at = cell.ref, amount);
+    vec.set(vector = table, index, value = cell);
+    (released = .Ok(value = back))
+};
+
+// Moves `amount` of free cash from one account to another. The debit comes
+// first: where the credit is then refused, the debit is undone, so a
+// transfer is made whole or not at all.
+pub transfer = function (
+    table: Ref(Vec(T = Balance)),
+    held: 0 Vec(T = Balance),
+    access: Access(table, held),
+    from: Account,
+    to: Account,
+    amount: u64,
+) -> (done: Result(u64, Fault), after: 0 Vec(T = Balance), access: Access(table, after)) {
+    (done = taken) = apply(table, account = from, change = .Debit, amount);
+    .Ok = taken else { .Error(reason) { (done = .Error(reason)) } };
+    (done = given) = apply(table, account = to, change = .Credit, amount);
+    .Error(reason) = given else { .Ok(value = left) { (done = .Ok(value = left)) } };
+    (done = undone) = apply(table, account = from, change = .Credit, amount);
+    (done = .Error(reason))
+};
+
+// The cash held over the whole table, and the part of it reserved: what the
+// venue owes its members, checked against the bank at the end of the day.
+pub totals = function (
+    table: Ref(Vec(T = Balance)),
+    held: 0 Vec(T = Balance),
+    read: Access(table, held),
+) -> (cash: u64, reserved: u64, read) {
+    (count) = vec.size(vector = table);
+    loop (i: u64 = 0, cash: u64 = 0, reserved: u64 = 0) {
+        .Yes = i < count else { .No { (cash, reserved) } };
+        (got) = vec.get(vector = table, index = i);
+        self(
+            i = i + 1,
+            cash = bounds.saturating_add(a = cash, b = got.cash).sum,
+            reserved = bounds.saturating_add(a = reserved, b = got.reserved).sum,
+        )
+    }
+};
+
+// Whether every account could pay `amount` out of its free cash: a check run
+// before a fee is charged to all members at once.
+pub all_cover = function (
+    table: Ref(Vec(T = Balance)),
+    held: 0 Vec(T = Balance),
+    read: Access(table, held),
+    amount: u64,
+) -> (ok: Flag, read) {
+    (count) = vec.size(vector = table);
+    verdict: Flag = loop (i: u64 = 0) {
+        .Yes = i < count else { .No { .On } };
+        (got) = vec.get(vector = table, index = i);
+        (free) = available(balance = got);
+        .No = free < amount else { .Yes { .Off } };
+        self(i = i + 1)
+    };
+    (ok = verdict)
+};
+
+// Reserves what a resting order may cost: the value of what is left of a
+// buy. A sell rests on lots, which the ledger does not hold, and reserves
+// nothing here.
+pub reserve_order = function (
+    table: Ref(Vec(T = Balance)),
+    held: 0 Vec(T = Balance),
+    access: Access(table, held),
+    account: Account,
+    order: Order,
+) -> (done: Result(u64, Fault), after: 0 Vec(T = Balance), access: Access(table, after)) {
+    .Buy = order.side else { .Sell { (done = .Ok(value = 0)) } };
+    (left) = remaining(order);
+    price_ok: Le(nat(order.price), 1000000000) = _;
+    (value) = money.notional(price = order.price, qty = left);
+    apply(table, account, change = .Reserve, amount = value)
+};

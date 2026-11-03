@@ -1,0 +1,160 @@
+// enc/hex.lus
+// Hexadecimal text of numbers and of bytes.
+//
+// A u64 is always sixteen digits, the high one first, so identifiers of
+// orders and hashes line up in logs and keys. A reader takes digits of
+// either case and says which byte was not a digit.
+
+(Ref, Access) = std.memory;
+ascii = tessera.text.ascii;
+(Case) = tessera.text.ascii;
+
+// Digits in the text of a u64.
+pub word_digits: u64 = 16;
+
+// Why hex text was refused.
+pub HexError = type {
+    // The byte at `at` is no hex digit.
+    pub BadDigit(at: u64),
+    // The text ends before the digits it should hold.
+    pub Short,
+};
+
+// ---- Digits of a number ----------------------------------------------------
+
+// The digit of `x` at place `i` from the high end, 0 to 15.
+pub nibble = function (x: u64, i: u64, inside: Lt(nat(i), 16)) -> (value: u8, below: Lt(nat(value), 16)) {
+    shift = 60 - i * 4;
+    (to = value) = convert(x = { x >> shift } % 16, sign = .Unsigned, width = .W8);
+    (value)
+};
+
+// The sixteen digits of `x` at `pos`.
+pub write_u64 = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+    room: Le(add(nat(pos), 16), n),
+    x: u64,
+    case: Case,
+) -> (after: 0 Array(u8, n), full: Filled(after), access: Access(buf, after)) {
+    loop (i: u64 = 0, now: 0 Array(u8, n) = items, full: Filled(now) = filled, access: Access(buf, now)) {
+        .Yes = i < word_digits else { .No { (after = now) } };
+        (value) = nibble(x, i);
+        mut buf[pos + i] = ascii.hex_char(value, case);
+        self(i = i + 1)
+    }
+};
+
+// The number of the sixteen digits at `pos`.
+pub read_u64 = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+) -> (parsed: Result(u64, HexError), read) {
+    .No = len < pos else { .Yes { (parsed = .Error(reason = .Short)) } };
+    .No = len - pos < word_digits else { .Yes { (parsed = .Error(reason = .Short)) } };
+    value: Result(u64, HexError) = loop (i: u64 = 0, acc: u64 = 0) {
+        .Yes = i < word_digits else { .No { .Ok(value = acc) } };
+        at = pos + i;
+        .Some(value = digit) = ascii.hex_digit(b = buf[at]) else { .None { .Error(reason = .BadDigit(at)) } };
+        (to = wide) = convert(x = digit.value, sign = .Unsigned, width = .W64);
+        // Four bits in at the low end; the sixteen digits fill the word.
+        self(i = i + 1, acc = acc << 4 | wide)
+    };
+    (parsed = value)
+};
+
+// ---- Bytes -----------------------------------------------------------------
+
+// The two digits of a byte, high first.
+pub byte_digits = function (b: u8, case: Case) -> (high: u8, low: u8) {
+    up = b / 16;
+    down = b % 16;
+    (high = ascii.hex_char(value = up, case), low = ascii.hex_char(value = down, case))
+};
+
+// The byte two hex digits spell.
+pub byte_of = function (high: u8, low: u8) -> Option(u8) {
+    .Some(value = h) = ascii.hex_digit(b = high) else { .None { .None } };
+    .Some(value = l) = ascii.hex_digit(b = low) else { .None { .None } };
+    .Some(value = h.value * 16 + l.value)
+};
+
+// The first `count` bytes of `src` as hex text in `dst`, two digits each, as
+// a dump of a message is written.
+pub encode_bytes = function (
+    n: Nat,
+    m: Nat,
+    src: Ref(Array(u8, n)),
+    bytes: 0 Array(u8, n),
+    bytes_filled: Filled(bytes),
+    src_read: Access(src, bytes, part = _),
+    count: u64,
+    count_ok: Le(nat(count), n),
+    dst: Ref(Array(u8, m)),
+    text: 0 Array(u8, m),
+    text_filled: Filled(text),
+    access: Access(dst, text),
+    cap: u64,
+    cap_ok: Eq(nat(cap), m),
+    room: Le(mul(nat(count), 2), m),
+    case: Case,
+) -> (src_read, after: 0 Array(u8, m), full: Filled(after), access: Access(dst, after)) {
+    loop (i: u64 = 0, now: 0 Array(u8, m) = text, full: Filled(now) = text_filled, access: Access(dst, now)) {
+        .Yes = i < count else { .No { (after = now) } };
+        (high, low) = byte_digits(b = src[i], case);
+        at = i * 2;
+        mut dst[at] = high;
+        mut dst[at + 1] = low;
+        self(i = i + 1)
+    }
+};
+
+// The bytes that `count` pairs of digits of `src` spell, into `dst`. On a
+// bad digit the bytes before it are written and its place is given.
+pub decode_bytes = function (
+    n: Nat,
+    m: Nat,
+    src: Ref(Array(u8, n)),
+    text: 0 Array(u8, n),
+    text_filled: Filled(text),
+    src_read: Access(src, text, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    count: u64,
+    room: Le(mul(nat(count), 2), n),
+    dst: Ref(Array(u8, m)),
+    bytes: 0 Array(u8, m),
+    bytes_filled: Filled(bytes),
+    access: Access(dst, bytes),
+    count_ok: Le(nat(count), m),
+) -> (decoded: Result(u64, HexError), src_read, after: 0 Array(u8, m), full: Filled(after), access: Access(dst, after)) {
+    loop (i: u64 = 0, now: 0 Array(u8, m) = bytes, full: Filled(now) = bytes_filled, access: Access(dst, now)) {
+        .Yes = i < count else { .No { (decoded = .Ok(value = count), after = now) } };
+        at = i * 2;
+        high = src[at];
+        low = src[at + 1];
+        .Some(value = byte) = byte_of(high, low) else {
+            .None {
+                // Say which of the two is wrong.
+                match ascii.hex_digit(b = high) {
+                    .Some { (decoded = .Error(reason = .BadDigit(at = at + 1)), after = now) }
+                    .None { (decoded = .Error(reason = .BadDigit(at)), after = now) }
+                }
+            }
+        };
+        mut dst[i] = byte;
+        self(i = i + 1)
+    }
+};

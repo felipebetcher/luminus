@@ -1,0 +1,226 @@
+// num/muldiv.lus
+// a * b / d for unsigned 64-bit values, rounded down or up, where the product
+// fits; and scaling by basis points (1/10000) and by percent, which never
+// overflows: the amount is split at 10000 so that no intermediate product
+// is larger than the result. Each result says how it relates to its inputs.
+
+lemmas = tessera.num.lemmas;
+(least) = tessera.num.bounds;
+
+// The largest value whose product by 10000 fits a u64.
+pub max_per_bps: u64 = 1844674407370955;
+
+// a * b / d, rounded down. The product is given to fit; lemmas.mul_below
+// gives that from bounds of the two factors.
+pub mul_div_down = function (
+    a: u64,
+    b: u64,
+    d: u64,
+    some: Lt(0, nat(d)),
+    fits: Lt(mul(nat(a), nat(b)), pow2(64)),
+) -> (
+    q: u64,
+    same: Eq(nat(q), div(mul(nat(a), nat(b)), nat(d))),
+    under: Le(mul(nat(q), nat(d)), mul(nat(a), nat(b))),
+    within: function (ratio: Le(nat(b), nat(d))) -> Le(nat(q), nat(a)),
+) {
+    product = a * b;
+    quotient = product / d;
+    whole: Eq(nat(product), mul(nat(a), nat(b))) = _;
+    moved = cong(function (k) { div(k, nat(d)) }, whole);
+    exact: Eq(nat(quotient), div(mul(nat(a), nat(b)), nat(d))) = _;
+    scaled = cong(function (k) { mul(k, nat(d)) }, exact);
+    under = lemmas.div_mul_le(nat(d), some, a = mul(nat(a), nat(b)));
+    (
+        q = quotient,
+        within = function (ratio) {
+            lemmas.scaled_le_self(some, ratio, a = nat(a))
+        },
+    )
+};
+
+// a * b / d, rounded up: the least q with a * b <= q * d.
+pub mul_div_up = function (
+    a: u64,
+    b: u64,
+    d: u64,
+    some: Lt(0, nat(d)),
+    fits: Lt(mul(nat(a), nat(b)), pow2(64)),
+) -> (
+    q: u64,
+    over: Le(mul(nat(a), nat(b)), mul(nat(q), nat(d))),
+    tight: Lt(mul(nat(q), nat(d)), add(mul(nat(a), nat(b)), nat(d))),
+) {
+    product = a * b;
+    low = product / d;
+    left = product % d;
+    known = div_rem(nat(d), some, a = nat(product));
+    whole: Eq(nat(product), mul(nat(a), nat(b))) = _;
+    floor: Eq(nat(low), div(nat(product), nat(d))) = _;
+    scaled = cong(function (k) { mul(k, nat(d)) }, floor);
+    match left == 0 {
+        .Yes { (q = low) }
+        .No {
+            grows = lemmas.le_mul_self(nat(d), some, a = nat(low));
+            (sum = high, same = bumped) = add_exact(a = low, b = 1);
+            bumped_nat: Eq(nat(high), add(nat(low), 1)) = bumped;
+            step = mul_add_left(nat(low), 1, nat(d));
+            moved = cong(function (k) { mul(k, nat(d)) }, bumped_nat);
+            (q = high)
+        }
+    }
+};
+
+// a * b / d, rounded to the nearest, halves up: q * d is within d / 2 of a * b
+// either way, stated doubled so that no fraction is needed.
+pub mul_div_nearest = function (
+    a: u64,
+    b: u64,
+    d: u64,
+    some: Lt(0, nat(d)),
+    fits: Lt(mul(nat(a), nat(b)), pow2(64)),
+) -> (
+    q: u64,
+    not_above: Le(mul(2, mul(nat(q), nat(d))), add(mul(2, mul(nat(a), nat(b))), nat(d))),
+    not_below: Le(mul(2, mul(nat(a), nat(b))), add(mul(2, mul(nat(q), nat(d))), nat(d))),
+) {
+    product = a * b;
+    low = product / d;
+    left = product % d;
+    known = div_rem(nat(d), some, a = nat(product));
+    whole: Eq(nat(product), mul(nat(a), nat(b))) = _;
+    floor: Eq(nat(low), div(nat(product), nat(d))) = _;
+    scaled = cong(function (k) { mul(k, nat(d)) }, floor);
+    // The remainder against what is left of the divisor: 2 * left could pass
+    // the range, d - left cannot.
+    match left < d - left {
+        .Yes { (q = low) }
+        .No {
+            grows = lemmas.le_mul_self(nat(d), some, a = nat(low));
+            (sum = high, same = bumped) = add_exact(a = low, b = 1);
+            bumped_nat: Eq(nat(high), add(nat(low), 1)) = bumped;
+            step = mul_add_left(nat(low), 1, nat(d));
+            moved = cong(function (k) { mul(k, nat(d)) }, bumped_nat);
+            (q = high)
+        }
+    }
+};
+
+// a * b / d, or nothing where d is zero or the product does not fit.
+pub mul_div_checked = function (a: u64, b: u64, d: u64)
+    -> Option((q: u64, same: Eq(nat(q), div(mul(nat(a), nat(b)), nat(d))))) {
+    .No = d == 0 else { .Yes { .None } };
+    match mul_checked(a, b) {
+        .Ok(value = done) {
+            (q) = mul_div_down(a, b, d);
+            .Some(value = (q))
+        }
+        .Error { .None }
+    }
+};
+
+// ---- Basis points and percent ---------------------------------------------
+// amount * bps / 10000 for any u64 amount. The amount is hi * 10000 + lo, so
+// the share is hi * bps + lo * bps / 10000 exactly, and neither product can
+// pass the amount: no bound on the amount is needed.
+
+// What both roundings share: the two halves of the split and their products.
+Split = type (amount: u64, bps: u64) {
+    Split(
+        hi: u64,
+        lo: u64,
+        upper: u64,
+        lower: u64,
+        upper_same: Eq(nat(upper), mul(nat(hi), nat(bps))),
+        lower_same: Eq(nat(lower), mul(nat(lo), nat(bps))),
+        lower_small: Lt(nat(lower), 100000000),
+        upper_le: Le(nat(upper), mul(nat(hi), 10000)),
+        lower_le: Le(nat(lower), mul(nat(lo), 10000)),
+        whole: Eq(mul(nat(amount), nat(bps)), add(mul(nat(upper), 10000), nat(lower))),
+        parts: Eq(nat(amount), add(mul(nat(hi), 10000), nat(lo))),
+    ),
+};
+
+split = function (amount: u64, bps: u64, unit: Le(nat(bps), 10000)) -> Split(amount, bps) {
+    hi = amount / 10000;
+    lo = amount % 10000;
+    hi_ok: Le(nat(hi), 1844674407370955) = _;
+    lo_ok: Le(nat(lo), 9999) = _;
+    upper_fits = lemmas.mul_below(pow2(64), hi_ok, unit, _);
+    lower_fits = lemmas.mul_below(100000000, lo_ok, unit, _);
+    upper = hi * bps;
+    lower = lo * bps;
+    upper_same: Eq(nat(upper), mul(nat(hi), nat(bps))) = _;
+    lower_same: Eq(nat(lower), mul(nat(lo), nat(bps))) = _;
+    upper_le = lemmas.mul_le_right(nat(hi), unit);
+    lower_le = lemmas.mul_le_right(nat(lo), unit);
+    parts: Eq(nat(amount), add(mul(nat(hi), 10000), nat(lo))) = _;
+    spread = cong(function (k) { mul(k, nat(bps)) }, parts);
+    halves = mul_add_left(mul(nat(hi), 10000), nat(lo), nat(bps));
+    turn = lemmas.mul_right_comm(nat(hi), 10000, nat(bps));
+    upper_scaled = cong(function (k) { mul(k, 10000) }, upper_same);
+    lower_eq = lower_same;
+    .Split(hi, lo, upper, lower)
+};
+
+// amount * bps / 10000, rounded down: a fee or a share that never passes the
+// amount.
+pub scale_bps_down = function (amount: u64, bps: u64, unit: Le(nat(bps), 10000)) -> (
+    share: u64,
+    same: Eq(nat(share), div(mul(nat(amount), nat(bps)), 10000)),
+    below: Le(nat(share), nat(amount)),
+) {
+    .Split(hi, lo, upper, lower) = split(amount, bps);
+    tail = lower / 10000;
+    (share = upper + tail)
+};
+
+// amount * bps / 10000, rounded up: what a fee charges where any fraction of
+// a unit counts as a whole one. It still never passes the amount.
+pub scale_bps_up = function (amount: u64, bps: u64, unit: Le(nat(bps), 10000)) -> (
+    share: u64,
+    same: Eq(nat(share), div(add(mul(nat(amount), nat(bps)), 9999), 10000)),
+    below: Le(nat(share), nat(amount)),
+) {
+    .Split(hi, lo, upper, lower) = split(amount, bps);
+    tail = { lower + 9999 } / 10000;
+    (share = upper + tail)
+};
+
+// amount * pct / 100, rounded down.
+pub scale_percent_down = function (amount: u64, pct: u64, unit: Le(nat(pct), 100)) -> (
+    share: u64,
+    same: Eq(nat(share), div(mul(nat(amount), nat(pct)), 100)),
+    below: Le(nat(share), nat(amount)),
+) {
+    bps = pct * 100;
+    (share, same = scaled) = scale_bps_down(amount, bps);
+    bps_same: Eq(nat(bps), mul(nat(pct), 100)) = _;
+    inside = cong(function (k) { mul(nat(amount), k) }, bps_same);
+    regroup = mul_assoc(nat(amount), nat(pct), 100);
+    (share)
+};
+
+// part / whole in basis points, rounded down, where part is at most whole.
+pub bps_of = function (part: u64, whole: u64, some: Lt(0, nat(whole)), within: Le(nat(part), nat(whole))) -> (
+    bps: u64,
+    unit: Le(nat(bps), 10000),
+) {
+    .Yes = part < max_per_bps else {
+        // A large part: scale the whole down first. The ratio is off by at most
+        // one basis point either way.
+        .No {
+            step = whole / 10000;
+            .No = step == 0 else { .Yes { (bps = 10000) } };
+            (low = q) = least(a = part / step, b = 10000);
+            (bps = q)
+        }
+    };
+    part_ok: Le(nat(part), 1844674407370955) = _;
+    ten: Le(10000, 10000) = _;
+    small = lemmas.mul_below(pow2(64), part_ok, ten, _);
+    (q) = mul_div_down(a = part, b = 10000, d = whole);
+    bound: Le(mul(nat(part), 10000), mul(10000, nat(whole))) = _;
+    ratio = lemmas.div_le_of_le_mul(nat(whole), some, bound);
+    (bps = q)
+};

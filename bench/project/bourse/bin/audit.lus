@@ -1,0 +1,178 @@
+// bourse/bin/audit.lus
+// The nightly audit. A short day of events is recorded through the journal
+// writer, the pending entries are audited, flushed to a page, checked
+// against the page's CRC, read back and audited again; then the ledger's
+// totals are checked against the deposits. The exit status has one bit per
+// check that failed, so a status of zero is a clean night.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Heap) = std.memory;
+vec = std.vec;
+(new_order, fill_of, apply_fill, remaining) = bourse.core.types;
+(check_qty) = bourse.core.limits;
+ids = bourse.core.ids;
+(Stamp, stamp_of) = bourse.core.clock;
+journal = bourse.domain.journal;
+(Entry) = bourse.domain.journal;
+ledger = bourse.domain.ledger;
+(Balance) = bourse.domain.ledger;
+recorder = bourse.service.recorder;
+(Recorder, Record) = bourse.service.recorder;
+
+// The bits of the exit status.
+journal_bit: u64 = 1;
+page_bit: u64 = 2;
+reload_bit: u64 = 4;
+ledger_bit: u64 = 8;
+memory_bit: u64 = 16;
+
+// ---- The journal -----------------------------------------------------------
+
+// One event recorded: 1 where it got a sequence number, 0 where not.
+note = function (
+    done: List(Event),
+    host: Host(done),
+    heap: Heap,
+    journal_at: Ref(Recorder),
+    held: 0 Recorder,
+    access: Access(journal_at, held),
+    event: Record,
+    at: Stamp,
+) -> (kept: u64, kept_ok: Le(nat(kept), 1), host: Host(append(_, done)), heap, after: 0 Recorder, access: Access(journal_at, after)) {
+    (seq) = recorder.record(recorder = journal_at, event, at);
+    match seq {
+        .Ok { (kept = 1) }
+        .Error { (kept = 0) }
+    }
+};
+
+// A buy and a sell accepted, a fill between them, the rest of the buy
+// cancelled, and a request refused. Gives how many entries were recorded.
+record_day = function (
+    done: List(Event),
+    host: Host(done),
+    heap: Heap,
+    journal_at: Ref(Recorder),
+    held: 0 Recorder,
+    access: Access(journal_at, held),
+    open: u64,
+) -> (recorded: u64, host: Host(append(_, done)), heap, after: 0 Recorder, access: Access(journal_at, after)) {
+    .Some(value = at) = stamp_of(nanos = open) else { .None { (recorded = 0) } };
+    .Ok(value = buy) = new_order(id = 1, account = 1, side = .Buy, kind = .Limit, price = 100000, qty = 50, stamp = open) else {
+        .Error { (recorded = 0) }
+    };
+    .Ok(value = sell) = new_order(id = 2, account = 2, side = .Sell, kind = .Limit, price = 100000, qty = 30, stamp = open) else {
+        .Error { (recorded = 0) }
+    };
+    (kept = first) = note(journal_at, event = .Accept(order = buy), at);
+    (kept = second) = note(journal_at, event = .Accept(order = sell), at);
+    (left = traded) = remaining(order = sell);
+    .Some(value = size) = check_qty(qty = traded) else { .None { (recorded = first + second) } };
+    .Yes = size.value < buy.qty else { .No { (recorded = first + second) } };
+    trade = fill_of(maker = sell, taker = buy, qty = size.value, stamp = open);
+    (kept = third) = note(journal_at, event = .Trade(fill = trade), at);
+    (after = rest) = apply_fill(order = buy, amount = size.value);
+    (kept = fourth) = note(journal_at, event = .Cancel(order = rest), at);
+    (kept = fifth) = note(journal_at, event = .Refuse(reject = .Reject(id = 3, fault = .BadPrice, stamp = open)), at);
+    (recorded = first + second + third + fourth + fifth)
+};
+
+// The audit of the pending entries, then of the page they were flushed to,
+// read back onto the heap. Gives the bits of what failed.
+audit_journal = function (
+    done: List(Event),
+    host: Host(done),
+    heap: Heap,
+    journal_at: Ref(Recorder),
+    held: 0 Recorder,
+    access: Access(journal_at, held),
+    expected: u64,
+) -> (failed: u64, host: Host(append(_, done)), heap, after: 0 Recorder, access: Access(journal_at, after)) {
+    (report = pending) = recorder.audit_pending(recorder = journal_at);
+    live: u64 = match journal.clean(audit = pending) {
+        .On { 0 }
+        .Off { journal_bit }
+    };
+    page: Array(u64, 64) = [0; 64];
+    (flushed) = recorder.flush(recorder = journal_at, page = page.ref, len = 64);
+    .Ok(value = written) = flushed else { .Error { puts(text = "audit: the page was too small"); (failed = live | page_bit) } };
+    (checked) = recorder.check_page(page = page.ref, len = 64, flushed = written);
+    sealed: u64 = match checked {
+        .Ok { 0 }
+        .Error { page_bit }
+    };
+    .Some(value = entries) = vec.new(cap = 8, T = Entry).made else { .None { (failed = live | sealed | memory_bit) } };
+    (loaded) = recorder.reload(page = page.ref, len = 64, words = written.words, entries = entries.ref);
+    (report = stored) = journal.audit(vector = entries.ref);
+    vec.clear(vector = entries.ref);
+    vec.free(vector = entries);
+    reread: u64 = match loaded {
+        .Ok(value = count) {
+            match count == expected {
+                .Yes { 0 }
+                .No { reload_bit }
+            }
+        }
+        .Error { reload_bit }
+    };
+    kept: u64 = match journal.clean(audit = stored) {
+        .On { 0 }
+        .Off { journal_bit }
+    };
+    (failed = live | sealed | reread | kept)
+};
+
+// ---- The ledger ------------------------------------------------------------
+
+// Three members funded with `deposit` each and a transfer between two of
+// them: the cash over the table is still three deposits, none reserved.
+check_ledger = function (heap: Heap, deposit: u64) -> (failed: u64, heap) {
+    members: Array(u32, 3) = [1, 2, 3];
+    .Some(value = table) = vec.new(cap = 4, T = Balance).made else { .None { (failed = memory_bit) } };
+    (opened) = ledger.open(table = table.ref, count = 4);
+    .Some(value = one) = ids.check_account(number = members[0]) else { .None { vec.clear(vector = table.ref); vec.free(vector = table); (failed = ledger_bit) } };
+    .Some(value = two) = ids.check_account(number = members[1]) else { .None { vec.clear(vector = table.ref); vec.free(vector = table); (failed = ledger_bit) } };
+    .Some(value = three) = ids.check_account(number = members[2]) else { .None { vec.clear(vector = table.ref); vec.free(vector = table); (failed = ledger_bit) } };
+    (done = a) = ledger.apply(table = table.ref, account = one, change = .Credit, amount = deposit);
+    (done = b) = ledger.apply(table = table.ref, account = two, change = .Credit, amount = deposit);
+    (done = c) = ledger.apply(table = table.ref, account = three, change = .Credit, amount = deposit);
+    (done = moved) = ledger.transfer(table = table.ref, from = one, to = two, amount = deposit / 4);
+    (cash, reserved) = ledger.totals(table = table.ref);
+    vec.clear(vector = table.ref);
+    vec.free(vector = table);
+    .Ok(value = (sum = pair)) = add_checked(a = deposit, b = deposit) else { .Error { (failed = ledger_bit) } };
+    .Ok(value = (sum = whole)) = add_checked(a = pair, b = deposit) else { .Error { (failed = ledger_bit) } };
+    .Yes = cash == whole else { .No { (failed = ledger_bit) } };
+    .Yes = reserved == 0 else { .No { (failed = ledger_bit) } };
+    (failed = 0)
+};
+
+// ---- The night -------------------------------------------------------------
+
+main = function (host: Host(.Nil)) -> Exited {
+    open_heap();
+    inputs: Array(u64, 3) = [8, 34200000000000, 1000000];
+    (made) = recorder.open_recorder(limit = inputs[0], budget = 4);
+    .Some(value = night) = made else {
+        .None {
+            puts(text = "audit: out of memory");
+            close_heap();
+            exit(status = memory_bit)
+        }
+    };
+    (recorded) = record_day(journal_at = night.ref, open = inputs[1]);
+    (failed = journal_failed) = audit_journal(journal_at = night.ref, expected = recorded);
+    (kinds) = recorder.close_recorder(recorder = night);
+    (failed = ledger_failed) = check_ledger(deposit = inputs[2]);
+    close_heap();
+    counted: u64 = match recorder.total(kinds) == recorded {
+        .Yes { 0 }
+        .No { journal_bit }
+    };
+    status = journal_failed | ledger_failed | counted;
+    match status == 0 {
+        .Yes { puts(text = "audit: clean"); }
+        .No { puts(text = "audit: failed, see the exit status"); }
+    };
+    exit(status)
+};

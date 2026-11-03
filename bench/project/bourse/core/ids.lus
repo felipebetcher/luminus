@@ -1,0 +1,67 @@
+// bourse/core/ids.lus
+// Order identifiers. An id is the account in the high 32 bits and the
+// account's own sequence number in the low 32, so an id names its owner with
+// no lookup, and two accounts never hand out the same id.
+
+(Flag) = bourse.core.types;
+(max_accounts) = bourse.core.limits;
+
+pub seq_limit: u64 = 4294967296;
+
+// The next sequence number of one account, below 2^32 so that it fits its
+// half of the id.
+pub Sequence = type {
+    pub Sequence(account: u32, next: u64, below: Lt(nat(next), 4294967296)),
+};
+
+pub start = function (account: u32) -> Sequence {
+    .Sequence(account, next = 1)
+};
+
+// Takes the next number. An account that used all of them gets none: its
+// session has to be renewed under a new account.
+pub take = function (seq: Sequence) -> Option((id: u64, rest: Sequence)) {
+    .Sequence(account, next) = seq;
+    .Yes = next + 1 < seq_limit else { .No { .None } };
+    (to = high) = convert(x = account, sign = .Unsigned, width = .W64);
+    id = { high << 32 } | next;
+    .Some(value = (id, rest = .Sequence(account, next = next + 1)))
+};
+
+// The account half of an id.
+pub account_of = function (id: u64) -> u32 {
+    high = id >> 32;
+    (to = account) = convert(x = high, sign = .Unsigned, width = .W32);
+    account
+};
+
+// The sequence half of an id.
+pub seq_of = function (id: u64) -> u32 {
+    (to = low) = convert_wrap(x = id, sign = .Unsigned, width = .W32);
+    low
+};
+
+// Whether an id was handed out by `account`.
+pub owned_by = function (id: u64, account: u32) -> Flag {
+    match account_of(id) == account {
+        .Yes { .On }
+        .No { .Off }
+    }
+};
+
+// An account number checked against the table of accounts.
+pub Account = type {
+    pub Account(number: u32, below: Lt(nat(number), 4096)),
+};
+
+pub check_account = function (number: u32) -> Option(Account) {
+    (to = wide) = convert(x = number, sign = .Unsigned, width = .W64);
+    .Yes = wide < max_accounts else { .No { .None } };
+    .Some(value = .Account(number))
+};
+
+// The index of an account in a table of `max_accounts` entries.
+pub slot = function (account: Account) -> (index: u64, below: Lt(nat(index), 4096)) {
+    (to = index) = convert(x = account.number, sign = .Unsigned, width = .W64);
+    (index)
+};

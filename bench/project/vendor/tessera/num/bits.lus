@@ -1,0 +1,291 @@
+// num/bits.lus
+// Powers of two and single bits of u64 values: the power at an exponent, the
+// floor of log2 through `clz`, power-of-two tests, alignment up and down to
+// a power of two, and testing, setting and clearing one bit. Every shift is
+// by a count proved below 64.
+
+lemmas = tessera.num.lemmas;
+
+// ---- Lemmas on powers of two -----------------------------------------------
+
+pub pow2_pos = function (k: Nat) -> Lt(0, pow2(k)) {
+    match k {
+        .Zero { _ }
+        .Succ(k1) {
+            rest = self(k1);
+            _
+        }
+    }
+};
+
+// A larger exponent gives a larger power.
+pub pow2_le = function (a: Nat, b: Nat, le: Le(a, b)) -> Le(pow2(a), pow2(b)) {
+    match le {
+        .LeRefl { .LeRefl }
+        .LeStep(rest) {
+            below = self(rest);
+            _
+        }
+    }
+};
+
+// Where the highest one of `n` stands: n is at least the power of two at
+// its width less its leading zeros, less one,
+pub leading_zeros_low = function (w: Nat, n: Nat, some: Lt(0, n), fits: Lt(n, pow2(w))) -> Le(pow2(sub(sub(w, leading_zeros(w, n)), 1)), n) {
+    match n {
+        .Zero { absurd() }
+        .Succ(m) {
+            match w {
+                .Zero { absurd() }
+                .Succ(w1) {
+                    pos = pow2_pos(w1);
+                    known = div_rem(pow2(w1), pos, a = n);
+                    match div(n, pow2(w1)) {
+                        .Zero {
+                            quotient: Eq(div(n, pow2(w1)), Nat.Zero) = _;
+                            step: Eq(leading_zeros(.Succ(w1), n), .Succ(leading_zeros(w1, n))) = cong(
+                                function (d: Nat) -> Nat {
+                                    match d {
+                                        .Zero { Nat.Succ(leading_zeros(w1, n)) }
+                                        .Succ(_) { Nat.Zero }
+                                    }
+                                },
+                                quotient,
+                            );
+                            none = cong(function (d) { mul(d, pow2(w1)) }, quotient);
+                            inside: Lt(n, pow2(w1)) = _;
+                            rest = self(w1, some, inside);
+                            exp: Eq(sub(sub(w1, leading_zeros(w1, n)), 1), sub(sub(.Succ(w1), leading_zeros(.Succ(w1), n)), 1)) = _;
+                            power = cong(function (e) { pow2(e) }, exp);
+                            cast(value = rest, Family = function (p) { Le(p, n) }, eq = power)
+                        }
+                        .Succ(k) {
+                            quotient: Eq(div(n, pow2(w1)), .Succ(k)) = _;
+                            step: Eq(leading_zeros(.Succ(w1), n), Nat.Zero) = cong(
+                                function (d: Nat) -> Nat {
+                                    match d {
+                                        .Zero { Nat.Succ(leading_zeros(w1, n)) }
+                                        .Succ(_) { Nat.Zero }
+                                    }
+                                },
+                                quotient,
+                            );
+                            some_ones = cong(function (d) { mul(d, pow2(w1)) }, quotient);
+                            exp: Eq(sub(sub(.Succ(w1), leading_zeros(.Succ(w1), n)), 1), w1) = _;
+                            power = cong(function (e) { pow2(e) }, exp);
+                            _
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// and below the power at its width less its leading zeros.
+pub leading_zeros_high = function (w: Nat, n: Nat, some: Lt(0, n), fits: Lt(n, pow2(w))) -> Lt(n, pow2(sub(w, leading_zeros(w, n)))) {
+    match n {
+        .Zero { absurd() }
+        .Succ(m) {
+            match w {
+                .Zero { absurd() }
+                .Succ(w1) {
+                    pos = pow2_pos(w1);
+                    known = div_rem(pow2(w1), pos, a = n);
+                    match div(n, pow2(w1)) {
+                        .Zero {
+                            quotient: Eq(div(n, pow2(w1)), Nat.Zero) = _;
+                            step: Eq(leading_zeros(.Succ(w1), n), .Succ(leading_zeros(w1, n))) = cong(
+                                function (d: Nat) -> Nat {
+                                    match d {
+                                        .Zero { Nat.Succ(leading_zeros(w1, n)) }
+                                        .Succ(_) { Nat.Zero }
+                                    }
+                                },
+                                quotient,
+                            );
+                            none = cong(function (d) { mul(d, pow2(w1)) }, quotient);
+                            inside: Lt(n, pow2(w1)) = _;
+                            rest = self(w1, n, some, inside);
+                            exp: Eq(sub(w1, leading_zeros(w1, n)), sub(.Succ(w1), leading_zeros(.Succ(w1), n))) = _;
+                            power = cong(function (e) { pow2(e) }, exp);
+                            cast(value = rest, Family = function (p) { Lt(n, p) }, eq = power)
+                        }
+                        .Succ(k) {
+                            quotient: Eq(div(n, pow2(w1)), .Succ(k)) = _;
+                            step: Eq(leading_zeros(.Succ(w1), n), Nat.Zero) = cong(
+                                function (d: Nat) -> Nat {
+                                    match d {
+                                        .Zero { Nat.Succ(leading_zeros(w1, n)) }
+                                        .Succ(_) { Nat.Zero }
+                                    }
+                                },
+                                quotient,
+                            );
+                            some_ones = cong(function (d) { mul(d, pow2(w1)) }, quotient);
+                            exp: Eq(sub(.Succ(w1), leading_zeros(.Succ(w1), n)), .Succ(w1)) = _;
+                            power = cong(function (e) { pow2(e) }, exp);
+                            _
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// ---- Powers ------------------------------------------------------------------
+
+// 2^k as a u64.
+pub power = function (k: u64, k_ok: Lt(nat(k), 64)) -> (value: u64, same: Eq(nat(value), pow2(nat(k)))) {
+    top: Le(nat(k), 63) = _;
+    small = pow2_le(top);
+    one: u64 = 1;
+    (value = one << k)
+};
+
+// The ones below bit k: 2^k - 1.
+pub low_mask = function (k: u64, k_ok: Lt(nat(k), 64)) -> (value: u64, same: Eq(nat(value), sub(pow2(nat(k)), 1))) {
+    (value = p) = power(k);
+    positive = pow2_pos(nat(k));
+    (value = p - 1)
+};
+
+// The floor of log2 of a value above zero: the index of its highest one.
+pub floor_log2 = function (x: u64, some: Lt(0, nat(x))) -> (
+    log: u64,
+    small: Lt(nat(log), 64),
+    low: Le(pow2(nat(log)), nat(x)),
+    high: Lt(nat(x), pow2(add(nat(log), 1))),
+) {
+    (count, same = counted) = clz(a = x);
+    zeros: Eq(int(count), .NonNeg(leading_zeros(64, nat(x)))) = counted;
+    below = leading_zeros_below(63, nat(x), _);
+    log = 63 - count;
+    fits: Lt(nat(x), pow2(64)) = _;
+    at_least = leading_zeros_low(64, some, fits);
+    under = leading_zeros_high(64, nat(x), some, fits);
+    low_exp: Eq(sub(sub(64, leading_zeros(64, nat(x))), 1), nat(log)) = _;
+    high_exp: Eq(sub(64, leading_zeros(64, nat(x))), add(nat(log), 1)) = _;
+    (
+        log,
+        low = cast(value = at_least, Family = function (e) { Le(pow2(e), nat(x)) }, eq = low_exp),
+        high = cast(value = under, Family = function (e) { Lt(nat(x), pow2(e)) }, eq = high_exp),
+    )
+};
+
+// The exponent of x where x is a power of two.
+pub exact_log2 = function (x: u64) -> Option((exp: u64, small: Lt(nat(exp), 64), same: Eq(nat(x), pow2(nat(exp))))) {
+    .No = x == 0 else { .Yes { .None } };
+    (log) = floor_log2(x);
+    (value = p) = power(k = log);
+    match p == x {
+        .Yes { .Some(value = (exp = log)) }
+        .No { .None }
+    }
+};
+
+// The least power of two at or above x, or nothing past 2^63.
+pub next_power = function (x: u64) -> Option((
+    exp: u64,
+    value: u64,
+    same: Eq(nat(value), pow2(nat(exp))),
+    above: Le(nat(x), nat(value)),
+)) {
+    .No = x < 2 else { .Yes { .Some(value = (exp = 0, value = 1)) } };
+    below = x - 1;
+    (log, high = under) = floor_log2(x = below);
+    .Yes = log < 63 else { .No { .None } };
+    exp = log + 1;
+    (value = p) = power(k = exp);
+    exp_same: Eq(add(nat(log), 1), nat(exp)) = _;
+    lifted = cong(function (e) { pow2(e) }, exp_same);
+    .Some(value = (exp, value = p))
+};
+
+// ---- Alignment ---------------------------------------------------------------
+// To a power of two given by its exponent: a page, a cache line, a lot of
+// 2^k units.
+
+// x rounded down to a multiple of 2^k.
+pub align_down = function (x: u64, k: u64, k_ok: Lt(nat(k), 64)) -> (
+    value: u64,
+    on_grid: Eq(nat(value), mul(div(nat(x), pow2(nat(k))), pow2(nat(k)))),
+    below: Le(nat(value), nat(x)),
+    close: Lt(nat(x), add(nat(value), pow2(nat(k)))),
+) {
+    positive = pow2_pos(nat(k));
+    count = x >> k;
+    count_same: Eq(nat(count), div(nat(x), pow2(nat(k)))) = _;
+    scaled = cong(function (c) { mul(c, pow2(nat(k))) }, count_same);
+    under = lemmas.div_mul_le(pow2(nat(k)), positive, a = nat(x));
+    past = lemmas.div_succ_above(nat(x), pow2(nat(k)), positive);
+    snapped = count << k;
+    (value = snapped)
+};
+
+// x rounded up to a multiple of 2^k, or nothing where that passes the range.
+pub align_up = function (x: u64, k: u64, k_ok: Lt(nat(k), 64)) -> Option((
+    value: u64,
+    above: Le(nat(x), nat(value)),
+    close: Lt(nat(value), add(nat(x), pow2(nat(k)))),
+)) {
+    (value = down, close = near) = align_down(x, k);
+    match down == x {
+        .Yes { .Some(value = (value = x)) }
+        .No {
+            (value = p) = power(k);
+            .Ok(value = (sum = up)) = add_checked(a = down, b = p) else { .Error { .None } };
+            .Some(value = (value = up))
+        }
+    }
+};
+
+// Whether x is a multiple of 2^k.
+pub is_aligned = function (x: u64, k: u64, k_ok: Lt(nat(k), 64)) -> Dec(Eq(rem(nat(x), pow2(nat(k))), 0)) {
+    (value = p, same = is_power) = power(k);
+    positive = pow2_pos(nat(k));
+    left = x % p;
+    left_same: Eq(nat(left), rem(nat(x), nat(p))) = _;
+    moved = cong(function (d) { rem(nat(x), d) }, is_power);
+    match left == 0 {
+        .Yes { .Yes }
+        .No { .No }
+    }
+};
+
+// ---- Single bits -------------------------------------------------------------
+
+// Bit k of x: the remainder by two of x / 2^k.
+pub test_bit = function (x: u64, k: u64, k_ok: Lt(nat(k), 64)) -> Dec(Eq(rem(div(nat(x), pow2(nat(k))), 2), 1)) {
+    shifted = x >> k;
+    bit = shifted % 2;
+    match bit == 1 {
+        .Yes { .Yes }
+        .No { .No }
+    }
+};
+
+// x with bit k set.
+pub set_bit = function (x: u64, k: u64, k_ok: Lt(nat(k), 64)) -> (
+    value: u64,
+    same: Eq(nat(value), bitwise(.Or, 64, nat(x), pow2(nat(k)))),
+) {
+    (value = p, same = is_power) = power(k);
+    (result, same = joined) = or(a = x, b = p);
+    moved = cong(function (d) { bitwise(.Or, 64, nat(x), d) }, is_power);
+    (value = result, same = trans(joined, moved))
+};
+
+// x with bit k clear.
+pub clear_bit = function (x: u64, k: u64, k_ok: Lt(nat(k), 64)) -> (
+    value: u64,
+    same: Eq(nat(value), bitwise(.And, 64, nat(x), sub(18446744073709551615, pow2(nat(k))))),
+) {
+    (value = p, same = is_power) = power(k);
+    (result = holes, same = flipped) = not(a = p);
+    (result, same = kept) = and(a = x, b = holes);
+    hole_value: Eq(nat(holes), sub(18446744073709551615, pow2(nat(k)))) = _;
+    moved = cong(function (d) { bitwise(.And, 64, nat(x), d) }, hole_value);
+    (value = result, same = trans(kept, moved))
+};

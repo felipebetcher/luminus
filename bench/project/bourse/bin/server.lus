@@ -1,0 +1,234 @@
+// bourse/bin/server.lus
+// The exchange of one symbol on the async runtime, fed from built-in client
+// scripts: an engine with funded accounts, two batches of sessions run by
+// the fan, and the market data feed after each batch. It exits 0 where the
+// ledger still holds exactly the cash that was paid in, 1 where setting up
+// failed and 2 where the cash does not add up.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Heap) = std.memory;
+(Vec) = std.vec;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+(Side, new_order) = bourse.core.types;
+validate = bourse.util.validate;
+risk = bourse.domain.risk;
+fees = bourse.domain.fees;
+orders = bourse.domain.order;
+(Engine, Setup, open_engine, deposit, totals) = bourse.service.engine;
+(Venue, Cell, Tally, open_venue, close_venue, post, log_in, clear_logins, fan, order_cell, change_cell) = bourse.service.sessions;
+(Round, open_feed, close_feed, publish) = bourse.service.feed;
+(saturating_add) = tessera.num.bounds;
+
+// The price the symbol opens at, in ticks.
+open_price: u64 = 10000;
+
+// Each member is paid in this much before the session.
+stake: u64 = 1000000000;
+
+// ---- The scripts -----------------------------------------------------------
+
+// A scripted order is one word: the side in bit 48 (1 for a sell), the price
+// in the 24 bits above the quantity, and the quantity in the low 24.
+line_side = function (word: u64) -> Side {
+    match { word >> 48 } % 2 == 0 {
+        .Yes { .Buy }
+        .No { .Sell }
+    }
+};
+
+line_price = function (word: u64) -> u64 {
+    { word >> 24 } % 16777216
+};
+
+line_qty = function (word: u64) -> u64 {
+    word % 16777216
+};
+
+// The orders of one script posted to the inbox as cells. Gives the index of
+// the first cell and how many were posted; a line that makes no order or no
+// cell is left out, as a client would never send it.
+post_script = function (
+    heap: Heap,
+    inbox: Ref(Vec(T = Cell)),
+    held: 0 Vec(T = Cell),
+    access: Access(inbox, held),
+    account: u32,
+    n: Nat,
+    lines: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(lines, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (heap, first: u64, posted: u64, after: 0 Vec(T = Cell), access: Access(inbox, after), read) {
+    loop (i: u64 = 0, first: u64 = 0, posted: u64 = 0, now: 0 Vec(T = Cell) = held, access: Access(inbox, now)) {
+        .Yes = i < count else { .No { (first, posted, after = now) } };
+        word = lines[i];
+        made = new_order(id = 0, account, side = line_side(word), kind = .Limit, price = line_price(word), qty = line_qty(word), stamp = 0);
+        .Ok(value = order) = made else { .Error { self(i = i + 1, first, posted) } };
+        .Some(value = cell) = order_cell(order, reference = open_price) else { .None { self(i = i + 1, first, posted) } };
+        (posted = slot) = post(inbox, cell);
+        .Some(value = index) = slot else { .None { self(i = i + 1, first, posted) } };
+        start: u64 = match posted == 0 {
+            .Yes { index }
+            .No { first }
+        };
+        self(i = i + 1, first = start, posted = saturating_add(a = posted, b = 1).sum)
+    }
+};
+
+// A cell posted on its own, counted in `posted` where it went in.
+post_extra = function (heap: Heap, inbox: Ref(Vec(T = Cell)), held: 0 Vec(T = Cell), access: Access(inbox, held), cell: Option(Cell), posted: u64)
+    -> (heap, posted: u64, after: 0 Vec(T = Cell), access: Access(inbox, after)) {
+    .Some(value = made) = cell else { .None { (posted, after = held) } };
+    (posted = slot) = post(inbox, cell = made);
+    match slot {
+        .Some { (posted = saturating_add(a = posted, b = 1).sum) }
+        .None { (posted) }
+    }
+};
+
+// The first batch: member 1 makes a market around the open, member 2 sells
+// into its bid, then sends a cell that fails its checksum and cancels what
+// it has left.
+first_batch = function (heap: Heap, venue: Ref(Venue), held: 0 Venue, access: Access(venue, held))
+    -> (heap, logged: u64, after: 0 Venue, access: Access(venue, after)) {
+    maker: Array(u64, 4) = [167604387940, 167688273970, 281642916642846, 281643084415016];
+    taker: Array(u64, 2) = [281642664984656, 281642581098516];
+    (first = maker_first, posted = maker_posted) = post_script(inbox = venue.inbox.ref, account = 1, lines = maker.ref, count = 4);
+    (first = taker_first, posted = taker_posted) = post_script(inbox = venue.inbox.ref, account = 2, lines = taker.ref, count = 2);
+    // Member 2's first order has the id of its account's first sequence.
+    second_id: u64 = 8589934593;
+    torn: Cell = .Cell(w0 = 1, w1 = 2, w2 = 3, w3 = 4);
+    (posted = with_torn) = post_extra(inbox = venue.inbox.ref, cell = .Some(value = torn), posted = taker_posted);
+    (posted = with_cancel) = post_extra(inbox = venue.inbox.ref, cell = change_cell(code = orders.cancel_code, id = second_id, price = 0, qty = 0, stamp = 0), posted = with_torn);
+    (done = one) = log_in(venue, login = .Login(account = 1, first = maker_first, count = maker_posted, reference = open_price));
+    (done = two) = log_in(venue, login = .Login(account = 2, first = taker_first, count = with_cancel, reference = open_price));
+    (logged = 2)
+};
+
+// The second batch: member 3 lifts the offers, and member 1 cuts its first
+// bid down.
+second_batch = function (heap: Heap, venue: Ref(Venue), held: 0 Venue, access: Access(venue, held))
+    -> (heap, logged: u64, after: 0 Venue, access: Access(venue, after)) {
+    buyer: Array(u64, 2) = [167939932200, 168107704350];
+    (first = buyer_first, posted = buyer_posted) = post_script(inbox = venue.inbox.ref, account = 3, lines = buyer.ref, count = 2);
+    (done = three) = log_in(venue, login = .Login(account = 3, first = buyer_first, count = buyer_posted, reference = open_price));
+    first_id: u64 = 4294967297;
+    .Some(value = cut) = change_cell(code = orders.reduce_code, id = first_id, price = 0, qty = 60, stamp = 0) else {
+        .None { (logged = 1) }
+    };
+    (posted = slot) = post(inbox = venue.inbox.ref, cell = cut);
+    .Some(value = at) = slot else { .None { (logged = 1) } };
+    (done = one) = log_in(venue, login = .Login(account = 1, first = at, count = 1, reference = open_price));
+    (logged = 2)
+};
+
+// ---- Running ---------------------------------------------------------------
+
+// Members 1 to `count` - 1 paid in. Gives how much went in.
+fund_members = function (engine: Ref(Engine), held: 0 Engine, access: Access(engine, held), count: u64)
+    -> (paid: u64, after: 0 Engine, access: Access(engine, after)) {
+    loop (i: u64 = 1, paid: u64 = 0, now: 0 Engine = held, access: Access(engine, now)) {
+        .Yes = i < count else { .No { (paid, after = now) } };
+        .Some(value = (to = number)) = convert_checked(x = i, sign = .Unsigned, width = .W32) else { .None { (paid, after = now) } };
+        (done) = deposit(engine, number, amount = stake);
+        more: u64 = match done {
+            .Ok { saturating_add(a = paid, b = stake).sum }
+            .Error { paid }
+        };
+        self(i = i + 1, paid = more)
+    }
+};
+
+// What the operator sees of a round of the feed.
+say_round = function (done: List(Event), host: Host(done), round: Round) -> (host: Host(append(_, done))) {
+    match round.trades == 0 {
+        .Yes { puts(text = "feed: no trades this round"); }
+        .No { puts(text = "feed: trades printed"); }
+    };
+    match round.quote {
+        .Some { puts(text = "feed: quote sent"); }
+        .None { puts(text = "feed: quote unchanged"); }
+    };
+};
+
+say_tally = function (done: List(Event), host: Host(done), tally: Tally) -> (host: Host(append(_, done))) {
+    match tally.refused == 0 {
+        .Yes { puts(text = "sessions: every request accepted"); }
+        .No { puts(text = "sessions: some requests refused"); }
+    };
+    match tally.closed == 0 {
+        .Yes { }
+        .No { puts(text = "sessions: a session was closed for its strikes"); }
+    };
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    // tick, lot, accounts
+    config: Array(u64, 3) = [1, 1, 8];
+    .Some(value = rules) = validate.grid(tick = config[0], lot = config[1]) else { .None { .Error(reason = exit(status = 1)) } };
+    setup: Setup = .Setup(symbol = 1, rules, limits = risk.starter, tier = fees.standard, accounts = config[2], mark = open_price);
+    (made = built) = open_engine(setup);
+    .Ok(value = engine) = built else { .Error { .Error(reason = exit(status = 1)) } };
+    (made = opened) = open_venue(engine);
+    .Ok(value = venue) = opened else { .Error { .Error(reason = exit(status = 1)) } };
+    (paid) = fund_members(engine = venue.engine.ref, count = 4);
+    window: Array(u64, 8) = [0; 8];
+    frame: Array(u8, 64) = [0; 64];
+    (made = fed) = open_feed(cap = 8, n = 8);
+    .Ok(value = market) = fed else {
+        .Error {
+            close_venue(venue);
+            .Error(reason = exit(status = 1))
+        }
+    };
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+
+    (logged = first_logins) = first_batch(venue = venue.ref);
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(fan, (venue = venue.ref, clock = 1))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = fan(venue = venue.ref, clock = 1), at = root, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (tally = first_tally)) = memory.move_out(at = root.result.ref);
+    memory.free(at = root);
+    say_tally(tally = first_tally);
+    (round = first_round) = publish(feed = market.ref, engine = venue.engine.ref, buf = window.ref, frame = frame.ref, len = 64);
+    say_round(round = first_round);
+
+    clear_logins(venue = venue.ref);
+    (logged = second_logins) = second_batch(venue = venue.ref);
+    .Some(value = (at = next_root)) = memory.alloc(T = TaskCell(fan, (venue = venue.ref, clock = 100))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = last)) = driver.block_on(fut = fan(venue = venue.ref, clock = 100), at = next_root, rt = again, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (tally = second_tally)) = memory.move_out(at = next_root.result.ref);
+    memory.free(at = next_root);
+    say_tally(tally = second_tally);
+    (round = second_round) = publish(feed = market.ref, engine = venue.engine.ref, buf = window.ref, frame = frame.ref, len = 64);
+    say_round(round = second_round);
+
+    (cash) = totals(engine = venue.engine.ref);
+    close_feed(feed = market);
+    close_venue(venue);
+    driver.close(rt = last, D = inline);
+    close_heap();
+    match cash == paid {
+        .Yes {
+            puts(text = "server: the ledger holds what was paid in");
+            .Ok(value = { })
+        }
+        .No {
+            puts(text = "server: the ledger does not add up");
+            .Error(reason = exit(status = 2))
+        }
+    }
+};

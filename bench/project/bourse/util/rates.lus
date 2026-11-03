@@ -1,0 +1,232 @@
+// bourse/util/rates.lus
+// Rates: basis points (1/10000) and percent (1/100), applied to an amount
+// with the rounding the caller asks for. A fee the venue charges rounds up, a
+// rebate it pays rounds down, so neither side of a trade is paid a fraction
+// of a unit it was not owed. A band is a range of prices a rate wide on each
+// side of a reference price.
+
+(Flag) = bourse.core.types;
+(bps_whole, share_le, floor_to_tick) = bourse.core.limits;
+bounds = tessera.num.bounds;
+muldiv = tessera.num.muldiv;
+lemmas = tessera.num.lemmas;
+
+// ---- Rates -----------------------------------------------------------------
+
+// A rate in basis points, at most the whole.
+pub Bps = type {
+    pub Bps(value: u64, below: Le(nat(value), 10000)),
+};
+
+// A rate in percent, at most the whole.
+pub Percent = type {
+    pub Percent(value: u64, below: Le(nat(value), 100)),
+};
+
+pub no_rate: Bps = .Bps(value = 0);
+pub whole_rate: Bps = .Bps(value = 10000);
+
+pub bps_of = function (value: u64) -> Option(Bps) {
+    .No = bps_whole < value else { .Yes { .None } };
+    .Some(value = .Bps(value))
+};
+
+pub percent_of = function (value: u64) -> Option(Percent) {
+    .No = 100 < value else { .Yes { .None } };
+    .Some(value = .Percent(value))
+};
+
+// One percent is a hundred basis points: the product is decided.
+pub percent_bps = function (rate: Percent) -> (bps: Bps, same: Eq(nat(bps.value), mul(nat(rate.value), 100))) {
+    (bps = .Bps(value = rate.value * 100))
+};
+
+// What is left of the whole once a rate is taken: the share a seller keeps.
+pub complement = function (rate: Bps) -> (rest: Bps, same: Eq(add(nat(rest.value), nat(rate.value)), 10000)) {
+    (rest = .Bps(value = bps_whole - rate.value))
+};
+
+// The sum of two rates, while it is at most the whole.
+pub combine = function (a: Bps, b: Bps) -> Option(Bps) {
+    sum = a.value + b.value;
+    .No = bps_whole < sum else { .Yes { .None } };
+    .Some(value = .Bps(value = sum))
+};
+
+// Whether `a` is at most `b`, with the fact for the caller.
+pub at_most = function (a: Bps, b: Bps) -> Dec(Le(nat(a.value), nat(b.value))) {
+    match b.value < a.value {
+        .Yes { .No }
+        .No { .Yes }
+    }
+};
+
+// ---- Shares ---------------------------------------------------------------
+// A share of an amount is amount * rate / whole, which muldiv computes on the
+// amount cut at the whole so that no product overflows. Two shares of one
+// amount at two rates are cut here, in the same way, so that the order of the
+// rates gives the order of the shares: amount = high * 10000 + low, and each
+// share is high * rate plus low * rate / 10000.
+
+// The cut of an amount at the whole, with the facts the two products need.
+Cut = type (amount: u64) {
+    Cut(
+        high: u64,
+        low: u64,
+        same: Eq(add(mul(nat(high), 10000), nat(low)), nat(amount)),
+        small: Lt(nat(low), 10000),
+    ),
+};
+
+cut = function (amount: u64) -> Cut(amount) {
+    high = amount / 10000;
+    low = amount % 10000;
+    known = div_rem(10000, _, a = nat(amount));
+    .Cut(high, low)
+};
+
+// The share of the high part: at most the high part times the whole.
+high_share = function (high: u64, rate: Bps, room: Le(mul(nat(high), 10000), pow2(64)))
+    -> (part: u64, below: Le(nat(part), mul(nat(high), 10000)), same: Eq(nat(part), mul(nat(high), nat(rate.value)))) {
+    grows = lemmas.mul_le_right(nat(high), rate.below);
+    (part = high * rate.value)
+};
+
+// A share at most the whole of `whole` is at most `whole`: what makes every
+// share of an amount safe to subtract from it.
+pub share_within = function (whole: Nat, rate: Bps) -> Le(div(mul(whole, nat(rate.value)), 10000), whole) {
+    share_le(rate.below, whole = whole)
+};
+
+// The same for a rate in percent.
+pub percent_within = function (whole: Nat, rate: Percent) -> Le(div(mul(whole, nat(rate.value)), 100), whole) {
+    lemmas.scaled_le_self(_, rate.below, a = whole)
+};
+
+// The share of `amount` at `rate`, rounded down: a rebate, or a discount.
+pub share_down = function (amount: u64, rate: Bps)
+    -> (part: u64, same: Eq(nat(part), div(mul(nat(amount), nat(rate.value)), 10000)), within: Le(nat(part), nat(amount))) {
+    (share) = muldiv.scale_bps_down(amount, bps = rate.value, unit = rate.below);
+    (part = share)
+};
+
+// The share of `amount` at `rate`, rounded up: a fee, where any fraction of
+// a unit is charged as a whole one. It is still at most the amount.
+pub share_up = function (amount: u64, rate: Bps) -> (part: u64, within: Le(nat(part), nat(amount))) {
+    (share) = muldiv.scale_bps_up(amount, bps = rate.value, unit = rate.below);
+    (part = share)
+};
+
+// Two shares of one amount: the smaller rate rounded down and the larger
+// rounded up, so the first is never above the second. A venue that pays the
+// first and charges the second never pays out more than it takes.
+pub shares_between = function (amount: u64, small: Bps, large: Bps, ordered: Le(nat(small.value), nat(large.value)))
+    -> (paid: u64, charged: u64, kept: Le(nat(paid), nat(charged)), within: Le(nat(charged), nat(amount))) {
+    .Cut(high, low) = cut(amount);
+    (part = high_paid, same = paid_eq) = high_share(high, rate = small);
+    (part = high_charged, same = charged_eq) = high_share(high, rate = large);
+    high_le = lemmas.mul_le_right(nat(high), ordered);
+    low_ok: Le(nat(low), 10000) = _;
+    small_fits = lemmas.mul_le_both(low_ok, small.below);
+    large_fits = lemmas.mul_le_both(low_ok, large.below);
+    (q = low_paid) = muldiv.mul_div_down(a = low, b = small.value, d = 10000);
+    (q = low_charged) = muldiv.mul_div_up(a = low, b = large.value, d = 10000);
+    low_le = lemmas.mul_le_right(nat(low), ordered);
+    capped = lemmas.mul_le_right(nat(low), large.below);
+    low_under: Le(nat(low_charged), nat(low)) = _;
+    (paid = high_paid + low_paid, charged = high_charged + low_charged)
+};
+
+// The share of an amount at a rate in percent, rounded down.
+pub percent_down = function (amount: u64, rate: Percent) -> (part: u64, within: Le(nat(part), nat(amount))) {
+    (share) = muldiv.scale_percent_down(amount, pct = rate.value, unit = rate.below);
+    (part = share)
+};
+
+// What is left of an amount once a share is taken, rounded in favour of the
+// one who keeps it.
+pub after_share = function (amount: u64, rate: Bps) -> (rest: u64, within: Le(nat(rest), nat(amount))) {
+    (part) = share_down(amount, rate);
+    (rest = amount - part)
+};
+
+// The rate that `part` is of `whole`, rounded down: the realized fee rate of
+// a session. A part above the whole, or no whole, has none.
+pub rate_of = function (part: u64, whole: u64) -> Option(Bps) {
+    .No = whole == 0 else { .Yes { .None } };
+    .No = whole < part else { .Yes { .None } };
+    (bps = scaled) = muldiv.bps_of(part, whole);
+    .Some(value = .Bps(value = scaled))
+};
+
+// ---- Bands ----------------------------------------------------------------
+
+// A range of prices, both ends included.
+pub Band = type {
+    pub Band(lower: u64, upper: u64, ordered: Le(nat(lower), nat(upper)), top: Le(nat(upper), 2000000000)),
+};
+
+// The band `width` wide on each side of `reference`. The lower end rounds
+// up and the upper end rounds down, so the band never admits a price the
+// rate does not.
+pub band_around = function (reference: u64, reference_ok: Le(nat(reference), 1000000000), width: Bps) -> Band {
+    (part = down) = share_up(amount = reference, rate = width);
+    (part = up) = share_down(amount = reference, rate = width);
+    .Band(lower = reference - down, upper = reference + up)
+};
+
+pub inside = function (band: Band, price: u64) -> Flag {
+    .No = price < band.lower else { .Yes { .Off } };
+    match band.upper < price {
+        .Yes { .Off }
+        .No { .On }
+    }
+};
+
+// The price nearest `price` inside the band.
+pub pull_in = function (band: Band, price: u64)
+    -> (held: u64, above: Le(nat(band.lower), nat(held)), below: Le(nat(held), nat(band.upper))) {
+    .No = price < band.lower else { .Yes { (held = band.lower) } };
+    match band.upper < price {
+        .Yes { (held = band.upper) }
+        .No { (held = price) }
+    }
+};
+
+// The band of the two that admits fewer prices: its ends are the inner ends.
+pub narrower = function (a: Band, b: Band) -> Option(Band) {
+    (result = lower) = max(a = a.lower, b = b.lower);
+    (result = upper) = min(a = a.upper, b = b.upper);
+    .No = upper < lower else { .Yes { .None } };
+    .Some(value = .Band(lower, upper))
+};
+
+// The width of a band, from its lower end to its upper.
+pub band_width = function (band: Band) -> (width: u64, same: Eq(add(nat(width), nat(band.lower)), nat(band.upper))) {
+    (width = band.upper - band.lower)
+};
+
+// A band with its ends moved onto the tick grid, inward: the lower end up to
+// the next tick, the upper end down to the one below. A band narrower than a
+// tick may hold no price on the grid, and then there is none.
+pub on_grid = function (band: Band, tick: u64, tick_ok: Lt(0, nat(tick)), tick_small: Le(nat(tick), 1000)) -> Option(Band) {
+    (snapped = upper) = floor_to_tick(price = band.upper, tick);
+    (snapped = floor) = floor_to_tick(price = band.lower, tick);
+    lower: u64 = match floor == band.lower {
+        .Yes { floor }
+        .No { floor + tick }
+    };
+    .No = upper < lower else { .Yes { .None } };
+    .Some(value = .Band(lower, upper))
+};
+
+// How far a price moved from a reference, in basis points of the reference,
+// rounded down; a move of more than the whole reads as the whole. A circuit
+// breaker trips on it.
+pub move_bps = function (reference: u64, price: u64) -> Bps {
+    .No = reference == 0 else { .Yes { whole_rate } };
+    (span) = bounds.gap(a = reference, b = price);
+    .No = reference < span else { .Yes { whole_rate } };
+    (bps = moved) = muldiv.bps_of(part = span, whole = reference);
+    .Bps(value = moved)
+};

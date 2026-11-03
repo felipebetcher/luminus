@@ -1,0 +1,269 @@
+// bourse/domain/level.lus
+// One price level of a book: the total quantity resting at a price and how
+// many orders make it up. The total is kept at most `max_total`, so two
+// levels still add with no check. A ladder is the levels of one side, best
+// first, in an array with the count of those in use: what the depth of a book
+// is written into.
+
+(Ref, Access) = std.memory;
+(Order, Level, Flag, remaining) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(max_price, max_qty, max_total, max_orders) = bourse.core.limits;
+(add_capped) = bourse.util.scan;
+(least, widen_u32) = tessera.num.bounds;
+
+pub Rung = type {
+    pub Rung(
+        price: u64,
+        qty: u64,
+        orders: u64,
+        price_ok: Le(nat(price), nat(max_price)),
+        qty_ok: Le(nat(qty), nat(max_total)),
+        orders_ok: Le(nat(orders), nat(max_orders)),
+    ),
+};
+
+// A level with nothing at it, the content of an unused cell of a ladder.
+pub vacant: Rung = .Rung(price = 0, qty = 0, orders = 0);
+
+// The level an order opens, with what is left of it.
+pub opened = function (order: Order) -> Rung {
+    (left) = remaining(order);
+    .Rung(price = order.price, qty = left, orders = 1)
+};
+
+pub empty = function (rung: Rung) -> Flag {
+    match rung.orders == 0 {
+        .Yes { .On }
+        .No { .Off }
+    }
+};
+
+// One more order of `qty` at the level. Refused where the level holds
+// `max_orders` already or the total would pass `max_total`.
+pub add = function (rung: Rung, qty: u64, qty_ok: Le(nat(qty), nat(max_qty))) -> Result(Rung, Fault) {
+    .Rung(price, qty = total, orders) = rung;
+    .Yes = orders < max_orders else { .No { .Error(reason = .BookFull) } };
+    .No = max_total - total < qty else { .Yes { .Error(reason = .Overflow) } };
+    .Ok(value = .Rung(price, qty = total + qty, orders = orders + 1))
+};
+
+// A fill of `qty` taken off the level. Where it filled the maker whole, the
+// maker leaves and the level counts one order less.
+pub take_fill = function (rung: Rung, qty: u64, fits: Le(nat(qty), nat(rung.qty)), maker_done: Flag) -> Rung {
+    .Rung(price, qty = total, orders) = rung;
+    left = total - qty;
+    match maker_done {
+        .Off { .Rung(price, qty = left, orders) }
+        .On {
+            match orders == 0 {
+                .Yes { .Rung(price, qty = left, orders) }
+                .No { .Rung(price, qty = left, orders = orders - 1) }
+            }
+        }
+    }
+};
+
+// One order of open quantity `qty` leaves the level: a cancel, or the old
+// place of a replace. A level that does not hold it is a fault of the book.
+pub remove = function (rung: Rung, qty: u64) -> Result(Rung, Fault) {
+    .Rung(price, qty = total, orders) = rung;
+    .No = orders == 0 else { .Yes { .Error(reason = .UnknownOrder) } };
+    .No = total < qty else { .Yes { .Error(reason = .UnknownOrder) } };
+    .Ok(value = .Rung(price, qty = total - qty, orders = orders - 1))
+};
+
+// The level as the market data feed sends it. The order count fits a u32,
+// being at most `max_orders`.
+pub to_level = function (rung: Rung) -> Level {
+    (to = count) = convert(x = rung.orders, sign = .Unsigned, width = .W32);
+    qty: u64 = match max_qty < rung.qty {
+        .Yes { max_qty }
+        .No { rung.qty }
+    };
+    .Level(price = rung.price, qty, orders = count)
+};
+
+// The level of a feed read back into a rung, for a book rebuilt from a
+// snapshot.
+pub from_level = function (level: Level) -> Result(Rung, Fault) {
+    (value = count) = widen_u32(x = level.orders);
+    .No = max_orders < count else { .Yes { .Error(reason = .Malformed) } };
+    .No = max_total < level.qty else { .Yes { .Error(reason = .Overflow) } };
+    .Ok(value = .Rung(price = level.price, qty = level.qty, orders = count))
+};
+
+// ---- Ladders ---------------------------------------------------------------
+// A ladder is `n` cells of rungs, of which the first `used` hold levels, best
+// first. Every cell is full, the unused ones with `vacant`, so the whole
+// array reads.
+
+// The total quantity of the levels in use, held at `max_total`.
+pub ladder_qty = function (
+    n: Nat,
+    buf: Ref(Array(Rung, n)),
+    items: 0 Array(Rung, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    used: u64,
+    used_ok: Le(nat(used), n),
+) -> (total: u64, below: Le(nat(total), nat(max_total)), read) {
+    loop (i: u64 = 0, acc: u64 = 0, acc_ok: Le(nat(acc), nat(max_total))) {
+        .Yes = i < used else { .No { (total = acc) } };
+        rung = buf[i];
+        (sum = next) = add_capped(total = acc, qty = rung.qty, total_ok = acc_ok);
+        self(i = i + 1, acc = next)
+    }
+};
+
+// The index of the level at `price`, where the ladder has one.
+pub find_price = function (
+    n: Nat,
+    buf: Ref(Array(Rung, n)),
+    items: 0 Array(Rung, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    used: u64,
+    used_ok: Le(nat(used), n),
+    price: u64,
+) -> (found: Option((index: u64, below: Lt(nat(index), n))), read) {
+    place: Option((index: u64, below: Lt(nat(index), n))) = loop (i: u64 = 0) {
+        .Yes = i < used else { .No { .None } };
+        rung = buf[i];
+        match rung.price == price {
+            .Yes { .Some(value = (index = i)) }
+            .No { self(i = i + 1) }
+        }
+    };
+    (found = place)
+};
+
+// Opens a level for `order` at cell `at`, the first unused one, where the
+// ladder has room.
+open_at = function (
+    n: Nat,
+    buf: Ref(Array(Rung, n)),
+    items: 0 Array(Rung, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    at: u64,
+    used_ok: Le(nat(at), n),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+    order: Order,
+) -> (
+    after: 0 Array(Rung, n),
+    full: Filled(after),
+    access: Access(buf, after),
+    now: u64,
+    now_ok: Le(nat(now), n),
+) {
+    .Yes = at < count else { .No { (now = at, after = items) } };
+    mut buf[at] = opened(order);
+    (now = at + 1)
+};
+
+// Adds an order to the deepest level of the ladder, where it is at that
+// price, or opens a level after it. Orders come in priority order, so a new
+// price is always the next level down. A ladder that is full drops the rest:
+// the depth it shows is the best `n` levels.
+pub record = function (
+    n: Nat,
+    buf: Ref(Array(Rung, n)),
+    items: 0 Array(Rung, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    used: u64,
+    used_ok: Le(nat(used), n),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+    order: Order,
+) -> (
+    after: 0 Array(Rung, n),
+    full: Filled(after),
+    access: Access(buf, after),
+    now: u64,
+    now_ok: Le(nat(now), n),
+) {
+    (left, below = left_ok) = remaining(order);
+    .Yes = 0 < used else { .No { open_at(buf, at = used, count, order, used_ok = used_ok) } };
+    last = used - 1;
+    deepest = buf[last];
+    .Yes = deepest.price == order.price else { .No { open_at(buf, at = used, count, order, used_ok = used_ok) } };
+    .Ok(value = grown) = add(rung = deepest, qty = left, qty_ok = left_ok) else {
+        .Error { (now = used, after = items) }
+    };
+    mut buf[last] = grown;
+    (now = used)
+};
+
+// Clears a ladder back to `vacant` in every cell.
+pub reset = function (
+    n: Nat,
+    buf: Ref(Array(Rung, n)),
+    items: 0 Array(Rung, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (after: 0 Array(Rung, n), full: Filled(after), access: Access(buf, after)) {
+    loop (i: u64 = 0, now: 0 Array(Rung, n) = items, kept: Filled(now) = filled, access: Access(buf, now)) {
+        .Yes = i < count else { .No { (after = now) } };
+        mut buf[i] = vacant;
+        self(i = i + 1)
+    }
+};
+
+// How far a taker of `qty` would reach down the ladder: the quantity it would
+// find, the worst price it would pay, and how many levels it would touch.
+// The estimate a risk check makes before an order goes in.
+pub Reach = type {
+    pub Reach(found: u64, worst: Option(u64), levels: u64),
+};
+
+pub reach = function (
+    n: Nat,
+    buf: Ref(Array(Rung, n)),
+    items: 0 Array(Rung, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    used: u64,
+    used_ok: Le(nat(used), n),
+    qty: u64,
+) -> (estimate: Reach, read) {
+    loop (i: u64 = 0, got: u64 = 0, got_ok: Le(nat(got), nat(qty)), worst: Option(u64) = .None) {
+        here: Reach = .Reach(found = got, worst, levels = i);
+        .Yes = got < qty else { .No { (estimate = here) } };
+        .Yes = i < used else { .No { (estimate = here) } };
+        rung = buf[i];
+        (low = take) = least(a = qty - got, b = rung.qty);
+        self(i = i + 1, got = got + take, worst = .Some(value = rung.price))
+    }
+};
+
+// The levels of a ladder as the feed sends them, into an array of the same
+// size: the cells past `used` are written empty.
+pub publish = function (
+    n: Nat,
+    buf: Ref(Array(Rung, n)),
+    items: 0 Array(Rung, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    out: Ref(Array(Level, n)),
+    cells: 0 Array(Level, n),
+    full: Filled(cells),
+    access: Access(out, cells),
+    used: u64,
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (after: 0 Array(Level, n), done: Filled(after), access: Access(out, after), read) {
+    loop (i: u64 = 0, now: 0 Array(Level, n) = cells, kept: Filled(now) = full, access: Access(out, now)) {
+        .Yes = i < count else { .No { (after = now) } };
+        level: Level = match i < used {
+            .Yes { to_level(rung = buf[i]) }
+            .No { to_level(rung = vacant) }
+        };
+        mut out[i] = level;
+        self(i = i + 1)
+    }
+};

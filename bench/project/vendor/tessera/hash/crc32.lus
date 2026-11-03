@@ -1,0 +1,156 @@
+// hash/crc32.lus
+// CRC-32 as zlib, PNG and Ethernet compute it (the reflected polynomial
+// 0xEDB88320), and CRC-32C as iSCSI, ext4 and SCTP do (0x82F63B78). The
+// register starts at all ones and is complemented at the end. Both 256-entry
+// tables are built by the checker, so in the program they are read-only data
+// and each byte costs one load, one xor and one shift.
+
+(Ref, Access) = std.memory;
+
+// The two polynomials, reflected: 0xEDB88320 and 0x82F63B78.
+pub ieee_polynomial: u32 = 3988292384;
+pub castagnoli_polynomial: u32 = 2197175160;
+
+// Which of the two a register follows.
+pub Variant = * type { pub Ieee, pub Castagnoli };
+
+// The register before any byte, and the mask it is complemented with.
+pub initial: u32 = 4294967295;
+
+// The remainder of one byte value, eight shifts of the reflected division.
+reduce = function (polynomial: u32, byte: u32) -> u32 {
+    loop (bit: u64 = 0, c: u32 = byte) {
+        .Yes = bit < 8 else { .No { c } };
+        half = c >> 1;
+        match c % 2 == 1 {
+            .Yes { self(bit = bit + 1, c = polynomial ^ half) }
+            .No { self(bit = bit + 1, c = half) }
+        }
+    }
+};
+
+// The table of the remainders of the 256 byte values. Its loop runs in the
+// checker: the result is `const`.
+remainders = function (polynomial: const u32) -> const Array(u32, 256) {
+    cells: Array(u32, 256) = [0; 256];
+    done: (items: 0 Array(u32, 256), filled: Filled(items), access: Access(cells.ref, items)) = loop (
+        i: u64 = 0,
+        items: 0 Array(u32, 256) = [0; 256],
+        filled: Filled(items) = _,
+        access: Access(cells.ref, items),
+    ) {
+        .Yes = i < 256 else {
+            .No { }
+        };
+        (to = value) = convert(x = i, sign = .Unsigned, width = .W32);
+        mut cells[i] = reduce(polynomial, byte = value);
+        self(i = i + 1)
+    };
+    cells
+};
+
+ieee_table = remainders(polynomial = ieee_polynomial);
+castagnoli_table = remainders(polynomial = castagnoli_polynomial);
+
+// The entry of a table at a byte value.
+pub entry = function (variant: Variant, index: u64, inside: Lt(nat(index), 256)) -> u32 {
+    match variant {
+        .Ieee {
+            cells = ieee_table.ref;
+            cells[index]
+        }
+        .Castagnoli {
+            cells = castagnoli_table.ref;
+            cells[index]
+        }
+    }
+};
+
+// One byte into the register.
+pub step = function (variant: Variant, state: u32, byte: u8) -> u32 {
+    (to = wide) = convert(x = byte, sign = .Unsigned, width = .W32);
+    low = { state ^ wide } % 256;
+    (to = index) = convert(x = low, sign = .Unsigned, width = .W64);
+    entry(variant, index) ^ state >> 8
+};
+
+// The same without the table, one bit at a time: what the table holds, for
+// a check of it or for code that may not spend 1 KiB on it.
+pub step_bitwise = function (variant: Variant, state: u32, byte: u8) -> u32 {
+    (to = wide) = convert(x = byte, sign = .Unsigned, width = .W32);
+    polynomial: u32 = match variant {
+        .Ieee { ieee_polynomial }
+        .Castagnoli { castagnoli_polynomial }
+    };
+    low = { state ^ wide } % 256;
+    reduce(polynomial, byte = low) ^ state >> 8
+};
+
+// The first `count` bytes of an array into the register. A message in
+// several pieces is several calls, from `initial` to `finish`.
+pub update = function (
+    variant: Variant,
+    state: u32,
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (register: u32, read) {
+    r: u32 = loop (i: u64 = 0, now: u32 = state) {
+        .Yes = i < count else { .No { now } };
+        self(i = i + 1, now = step(variant, state = now, byte = buf[i]))
+    };
+    (register = r)
+};
+
+// The CRC of a register: its complement.
+pub finish = function (register: u32) -> u32 {
+    register ^ initial
+};
+
+// The CRC-32 of the first `count` bytes of an array.
+pub checksum = function (
+    variant: Variant,
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (crc: u32, read) {
+    (register) = update(variant, state = initial, buf, count);
+    (crc = finish(register))
+};
+
+// The CRC-32 of the eight bytes of a word, the lowest byte first.
+pub checksum_word = function (variant: Variant, word: u64) -> u32 {
+    r: u32 = loop (i: u64 = 0, now: u32 = initial) {
+        .Yes = i < 8 else { .No { now } };
+        shift = i * 8;
+        low = { word >> shift } % 256;
+        (to = byte) = convert(x = low, sign = .Unsigned, width = .W8);
+        self(i = i + 1, now = step(variant, state = now, byte))
+    };
+    finish(register = r)
+};
+
+// Whether the first `count` bytes of an array have the CRC `expected`: the
+// check of a frame or a page read back.
+pub verify = function (
+    variant: Variant,
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+    expected: u32,
+) -> (crc: u32, intact: Dec(Eq(crc, expected)), read) {
+    (crc = got) = checksum(variant, buf, count);
+    (crc = got, intact = got == expected)
+};

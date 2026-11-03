@@ -1,0 +1,186 @@
+// coll/sorted.lus
+// Binary search over a sorted array of u64, and keeping it sorted.
+//
+// The first `count` cells of the array are the values, in order, and the
+// rest is room. The searches take a half-open range [lower, upper) and keep
+// upper <= count, with a midpoint that cannot overflow; every index they
+// give is at most `count`. Sortedness is not a fact here: `check` tests it, and a
+// search of an array out of order gives some index in range, never a bad one.
+
+(Ref, Access) = std.memory;
+
+// What `check` found.
+pub Order = type {
+    pub InOrder,
+    // values[at] is below values[at - 1].
+    pub OutOfOrder(at: u64),
+};
+
+// ---- Searches --------------------------------------------------------------
+
+// The first index whose value is at or above `key`, or `count` when none is.
+pub lower_bound = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Le(nat(count), n),
+    key: u64,
+) -> (index: u64, inside: Le(nat(index), nat(count)), read) {
+    place: (at: u64, inside: Le(nat(at), nat(count))) = loop (
+        lower: u64 = 0,
+        upper: u64 = count,
+        ordered: Le(nat(lower), nat(upper)),
+        upper_ok: Le(nat(upper), nat(count)),
+    ) {
+        .Yes = lower < upper else { .No { (at = lower) } };
+        mid = lower + { upper - lower } / 2;
+        match buf[mid] < key {
+            .Yes { self(lower = mid + 1, upper) }
+            .No { self(lower, upper = mid) }
+        }
+    };
+    (index = place.at)
+};
+
+// The first index whose value is above `key`, or `count` when none is.
+pub upper_bound = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Le(nat(count), n),
+    key: u64,
+) -> (index: u64, inside: Le(nat(index), nat(count)), read) {
+    place: (at: u64, inside: Le(nat(at), nat(count))) = loop (
+        lower: u64 = 0,
+        upper: u64 = count,
+        ordered: Le(nat(lower), nat(upper)),
+        upper_ok: Le(nat(upper), nat(count)),
+    ) {
+        .Yes = lower < upper else { .No { (at = lower) } };
+        mid = lower + { upper - lower } / 2;
+        match key < buf[mid] {
+            .Yes { self(lower, upper = mid) }
+            .No { self(lower = mid + 1, upper) }
+        }
+    };
+    (index = place.at)
+};
+
+// The index of `key`, when it is in the array: the first of equal ones.
+pub find = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Le(nat(count), n),
+    key: u64,
+) -> (found: Option(u64), read) {
+    (index) = lower_bound(buf, count, key);
+    .Yes = index < count else { .No { (found = .None) } };
+    match buf[index] == key {
+        .Yes { (found = .Some(value = index)) }
+        .No { (found = .None) }
+    }
+};
+
+// How many values are from `low` to `high`, both included.
+pub count_between = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Le(nat(count), n),
+    low: u64,
+    high: u64,
+) -> (between: u64, read) {
+    (index = first) = lower_bound(buf, count, key = low);
+    (index = past) = upper_bound(buf, count, key = high);
+    // In a sorted array `first` is not past `past` where low <= high; the
+    // test keeps the count at zero otherwise.
+    .No = past < first else { .Yes { (between = 0) } };
+    (between = past - first)
+};
+
+// ---- Order -----------------------------------------------------------------
+
+// Whether the values are in order, and where they first are not.
+pub check = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Le(nat(count), n),
+) -> (order: Order, read) {
+    verdict: Order = loop (i: u64 = 1, past_first: Le(1, nat(i))) {
+        .Yes = i < count else { .No { .InOrder } };
+        .No = buf[i] < buf[i - 1] else { .Yes { .OutOfOrder(at = i) } };
+        self(i = i + 1)
+    };
+    (order = verdict)
+};
+
+// ---- Keeping it sorted -----------------------------------------------------
+
+// Puts `key` after the values at or below it, so equal keys keep the order
+// they came in, as orders at one price do. The array has room for one more.
+pub insert = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    count: u64,
+    room: Lt(nat(count), n),
+    key: u64,
+) -> (index: u64, inside: Le(nat(index), nat(count)), after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after)) {
+    (index = pos) = upper_bound(buf, count, key);
+    // From the end down to `pos`, each value one cell up.
+    moved: (after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after)) = loop (
+        j: u64 = count,
+        above: Le(nat(pos), nat(j)),
+        inside: Le(nat(j), nat(count)),
+        now: 0 Array(u64, n) = items,
+        full: Filled(now) = filled,
+        access: Access(buf, now),
+    ) {
+        .Yes = pos < j else { .No { (after = now) } };
+        mut buf[j] = buf[j - 1];
+        self(j = j - 1)
+    };
+    mut buf[pos] = key;
+    (index = pos)
+};
+
+// Takes out the value at `index`, the values after it one cell down. The
+// count after is one less.
+pub remove_at = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    count: u64,
+    count_ok: Le(nat(count), n),
+    index: u64,
+    inside: Lt(nat(index), nat(count)),
+) -> (removed: u64, after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after)) {
+    removed = buf[index];
+    last = count - 1;
+    loop (j: u64 = index, now: 0 Array(u64, n) = items, full: Filled(now) = filled, access: Access(buf, now)) {
+        .Yes = j < last else { .No { (removed, after = now) } };
+        mut buf[j] = buf[j + 1];
+        self(j = j + 1)
+    }
+};

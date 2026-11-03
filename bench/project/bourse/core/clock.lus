@@ -1,0 +1,87 @@
+// bourse/core/clock.lus
+// Time on the exchange: a stamp is nanoseconds since the start of the
+// trading day, a window is a span of stamps, and a bucket is the index of the
+// window of fixed width that holds a stamp (candles, rate limits).
+
+(Flag) = bourse.core.types;
+
+pub nanos_per_second: u64 = 1000000000;
+pub nanos_per_minute: u64 = 60000000000;
+
+// A trading day is shorter than 2^47 nanoseconds (39 hours), so a stamp has
+// room above it for a sum of two durations.
+pub day_limit: u64 = 140737488355328;
+
+pub Stamp = type {
+    pub Stamp(nanos: u64, below: Lt(nat(nanos), 140737488355328)),
+};
+
+pub Window = type {
+    pub Window(start: u64, end: u64, ordered: Le(nat(start), nat(end))),
+};
+
+pub stamp_of = function (nanos: u64) -> Option(Stamp) {
+    .Yes = nanos < day_limit else { .No { .None } };
+    .Some(value = .Stamp(nanos))
+};
+
+// A stamp later by `delta`. Both are below 2^47, so the sum fits, and it is
+// clamped to the end of the day.
+pub later = function (stamp: Stamp, delta: Stamp) -> Stamp {
+    sum = stamp.nanos + delta.nanos;
+    match sum < day_limit {
+        .Yes { .Stamp(nanos = sum) }
+        .No { .Stamp(nanos = const { day_limit - 1 }) }
+    }
+};
+
+// The time from `from` to `to`, zero where `to` is the earlier.
+pub elapsed = function (from: u64, to: u64) -> u64 {
+    match to < from {
+        .Yes { 0 }
+        .No { to - from }
+    }
+};
+
+pub window = function (start: u64, end: u64) -> Option(Window) {
+    .No = end < start else { .Yes { .None } };
+    .Some(value = .Window(start, end))
+};
+
+pub width = function (span: Window) -> u64 {
+    span.end - span.start
+};
+
+// A window holds the stamps from its start, and not its end.
+pub contains = function (span: Window, at: u64) -> Flag {
+    .No = at < span.start else { .Yes { .Off } };
+    match at < span.end {
+        .Yes { .On }
+        .No { .Off }
+    }
+};
+
+// The overlap of two windows, where they meet.
+pub overlap = function (a: Window, b: Window) -> Option(Window) {
+    (result = start) = max(a = a.start, b = b.start);
+    (result = end) = min(a = a.end, b = b.end);
+    window(start, end)
+};
+
+// The bucket of width `size` that holds `at`, and the start of that bucket.
+pub bucket = function (at: u64, size: u64, size_ok: Lt(0, nat(size)))
+    -> (index: u64, start: u64, below: Le(nat(start), nat(at))) {
+    index = at / size;
+    left = at % size;
+    split = div_rem(nat(size), size_ok, a = nat(at));
+    (index, start = at - left)
+};
+
+// The window of the bucket of `at`, clamped at the end of the day.
+pub bucket_window = function (at: Stamp, size: u64, size_ok: Lt(0, nat(size))) -> Window {
+    (start) = bucket(at = at.nanos, size);
+    .Ok(value = (sum = end)) = add_checked(a = start, b = size) else {
+        .Error { .Window(start, end = start) }
+    };
+    .Window(start, end)
+};

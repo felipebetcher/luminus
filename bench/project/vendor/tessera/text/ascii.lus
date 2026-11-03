@@ -1,0 +1,246 @@
+// text/ascii.lus
+// Classes of ASCII bytes, the values of digits, and case.
+//
+// A test that a parser branches on gives the fact it found, so the value of
+// a digit is known to be below its base where it is used, and a case change
+// is known to stay in a byte. Bytes above 127 are of no class but `High`.
+
+(Ref, Access) = std.memory;
+
+// ---- Classes ---------------------------------------------------------------
+
+// What a byte is to a parser of text.
+pub Class = * type {
+    pub Digit,
+    pub Upper,
+    pub Lower,
+    pub Space,
+    pub Sign,
+    pub Punct,
+    pub Control,
+    pub High,
+};
+
+// The two signs a number may start with.
+pub Sign = * type { pub Plus, pub Minus };
+
+// The case of a letter, and the case a writer of hex digits asks for.
+pub Case = * type { pub Lower, pub Upper };
+
+// `0` to `9`: 48 to 57.
+pub DigitByte = 0 type (b: u8) {
+    pub DigitByte(low: Le(48, nat(b)), high: Le(nat(b), 57)),
+};
+
+// `A` to `Z`: 65 to 90.
+pub UpperByte = 0 type (b: u8) {
+    pub UpperByte(low: Le(65, nat(b)), high: Le(nat(b), 90)),
+};
+
+// `a` to `z`: 97 to 122.
+pub LowerByte = 0 type (b: u8) {
+    pub LowerByte(low: Le(97, nat(b)), high: Le(nat(b), 122)),
+};
+
+pub is_digit = function (b: u8) -> Maybe(DigitByte(b)) {
+    .No = b < 48 else { .Yes { .No } };
+    .Yes = b < 58 else { .No { .No } };
+    .Yes(proof = .DigitByte(_, _))
+};
+
+pub is_upper = function (b: u8) -> Maybe(UpperByte(b)) {
+    .No = b < 65 else { .Yes { .No } };
+    .Yes = b < 91 else { .No { .No } };
+    .Yes(proof = .UpperByte(_, _))
+};
+
+pub is_lower = function (b: u8) -> Maybe(LowerByte(b)) {
+    .No = b < 97 else { .Yes { .No } };
+    .Yes = b < 123 else { .No { .No } };
+    .Yes(proof = .LowerByte(_, _))
+};
+
+// Space, tab, line feed, vertical tab, form feed and carriage return, as C's
+// isspace has them. Every one is at most 32, which a caller may keep.
+pub is_space = function (b: u8) -> Maybe(Le(nat(b), 32)) {
+    match b == 32 {
+        .Yes { .Yes }
+        .No {
+            .No = b < 9 else { .Yes { .No } };
+            .Yes = b < 14 else { .No { .No } };
+            .Yes
+        }
+    }
+};
+
+pub sign_of = function (b: u8) -> Option(Sign) {
+    match b == 43 {
+        .Yes { .Some(value = .Plus) }
+        .No {
+            match b == 45 {
+                .Yes { .Some(value = .Minus) }
+                .No { .None }
+            }
+        }
+    }
+};
+
+pub classify = function (b: u8) -> Class {
+    .No = 127 < b else { .Yes { .High } };
+    match is_digit(b) {
+        .Yes { .Digit }
+        .No {
+            match is_upper(b) {
+                .Yes { .Upper }
+                .No {
+                    match is_lower(b) {
+                        .Yes { .Lower }
+                        .No {
+                            match is_space(b) {
+                                .Yes { .Space }
+                                .No {
+                                    match sign_of(b) {
+                                        .Some { .Sign }
+                                        .None {
+                                            // What is left below 33 and 127
+                                            // itself are controls.
+                                            .No = b < 32 else { .Yes { .Control } };
+                                            match b == 127 {
+                                                .Yes { .Control }
+                                                .No { .Punct }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// ---- Case ------------------------------------------------------------------
+
+pub to_lower = function (b: u8) -> u8 {
+    .Yes(proof = upper) = is_upper(b) else { .No { b } };
+    .UpperByte(low, high) = upper;
+    b + 32
+};
+
+pub to_upper = function (b: u8) -> u8 {
+    .Yes(proof = lower) = is_lower(b) else { .No { b } };
+    .LowerByte(low, high) = lower;
+    b - 32
+};
+
+// ---- Digits ----------------------------------------------------------------
+
+// The value of a byte known to be a decimal digit.
+pub digit_value = function (b: u8, digit: DigitByte(b))
+    -> (value: u8, below: Lt(nat(value), 10), same: Eq(nat(b), add(nat(value), 48))) {
+    .DigitByte(low, high) = digit;
+    (value = b - 48)
+};
+
+// The value of a decimal digit, or nothing for any other byte.
+pub decimal_digit = function (b: u8) -> Option((value: u8, below: Lt(nat(value), 10))) {
+    .Yes(proof = digit) = is_digit(b) else { .No { .None } };
+    (value) = digit_value(b);
+    .Some(value = (value))
+};
+
+// The value of a hex digit of either case.
+pub hex_digit = function (b: u8) -> Option((value: u8, below: Lt(nat(value), 16))) {
+    match is_digit(b) {
+        .Yes(proof = digit) {
+            (value) = digit_value(b);
+            .Some(value = (value))
+        }
+        .No {
+            // Setting bit 5 lowers a letter: `A` is 65 and `a` is 97.
+            folded = to_lower(b);
+            .No = folded < 97 else { .Yes { .None } };
+            .Yes = folded < 103 else { .No { .None } };
+            .Some(value = (value = folded - 87))
+        }
+    }
+};
+
+// The byte of a decimal digit.
+pub decimal_char = function (value: u8, below: Lt(nat(value), 10)) -> (byte: u8, digit: DigitByte(byte)) {
+    byte = 48 + value;
+    (byte, digit = .DigitByte(_, _))
+};
+
+// The byte of a hex digit, in the case asked for.
+pub hex_char = function (value: u8, below: Lt(nat(value), 16), case: Case) -> u8 {
+    .No = 9 < value else {
+        .Yes {
+            match case {
+                .Lower { 87 + value }
+                .Upper { 55 + value }
+            }
+        }
+    };
+    48 + value
+};
+
+// ---- Comparing and lowering text -----------------------------------------
+
+// Whether two bytes are one letter in two cases, or one byte.
+pub Fold = * type { pub Same, pub Different };
+
+pub fold_eq = function (a: u8, b: u8) -> Fold {
+    match to_lower(b = a) == to_lower(b) {
+        .Yes { .Same }
+        .No { .Different }
+    }
+};
+
+// Lowers every letter of the first `count` bytes of an array in place, as a
+// parser does to a header name before it compares it.
+pub lower_in_place = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    count: u64,
+    count_ok: Le(nat(count), n),
+) -> (after: 0 Array(u8, n), full: Filled(after), access: Access(buf, after)) {
+    loop (i: u64 = 0, now: 0 Array(u8, n) = items, full: Filled(now) = filled, access: Access(buf, now)) {
+        .Yes = i < count else { .No { (after = now) } };
+        byte = buf[i];
+        mut buf[i] = to_lower(b = byte);
+        self(i = i + 1)
+    }
+};
+
+// Whether the first `count` bytes of an array spell `word`, letters of either
+// case: what a reader of keywords such as `BUY` or `sell` asks.
+pub keyword_eq = function (
+    n: Nat,
+    m: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    word: Ref(Array(u8, m)),
+    letters: 0 Array(u8, m),
+    letters_filled: Filled(letters),
+    word_read: Access(word, letters, part = _),
+    count: u64,
+    count_ok: Le(nat(count), n),
+    word_ok: Le(nat(count), m),
+) -> (same: Fold, read, word_read) {
+    verdict: Fold = loop (i: u64 = 0) {
+        .Yes = i < count else { .No { .Same } };
+        match fold_eq(a = buf[i], b = word[i]) {
+            .Same { self(i = i + 1) }
+            .Different { .Different }
+        }
+    };
+    (same = verdict)
+};

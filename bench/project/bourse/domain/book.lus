@@ -1,0 +1,398 @@
+// bourse/domain/book.lus
+// The order book of one symbol: the resting bids and asks, each a Vec of
+// orders on the heap kept in priority order, best first (price, then time).
+// A new order is pushed at the back and moves forward past every order it is
+// ahead of. A cancel closes the order in place; the closed and filled orders
+// leave in one pass, `compact`, which rebuilds the side and swaps it in.
+
+(Ref, Access, Heap) = std.memory;
+memory = std.memory;
+vec = std.vec;
+(Vec) = std.vec;
+(Order, Side, Flag, ahead) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(max_orders, max_total) = bourse.core.limits;
+(add_capped) = bourse.util.scan;
+(live, cancel, Cancelled) = bourse.domain.order;
+(Rung, record) = bourse.domain.level;
+(saturating_add, saturating_sub) = tessera.num.bounds;
+
+pub Book = type {
+    pub Book(symbol: u32, bids: Vec(T = Order), asks: Vec(T = Order)),
+};
+
+// An empty book with room for `cap` orders a side before the first grow.
+pub open_book = function (heap: Heap, symbol: u32, cap: u64) -> (heap, made: Option(Book)) {
+    .Some(value = bids) = vec.new(cap, T = Order).made else { .None { (made = .None) } };
+    .Some(value = asks) = vec.new(cap, T = Order).made else {
+        .None {
+            vec.free(vector = bids);
+            (made = .None)
+        }
+    };
+    (made = .Some(value = .Book(symbol, bids, asks)))
+};
+
+// The book given back to the heap, with every order still resting in it.
+pub close_book = function (heap: Heap, book: Book) -> (heap) {
+    .Book(bids, asks) = book;
+    vec.clear(vector = bids.ref);
+    vec.free(vector = bids);
+    vec.clear(vector = asks.ref);
+    vec.free(vector = asks);
+};
+
+// ---- One side --------------------------------------------------------------
+// The work on a side is written once, over the address of its Vec; the book
+// functions below pick the side.
+
+// The order at `index` moved forward past every order it is ahead of. Only
+// the order at the back is ever out of place, so this is one pass of an
+// insertion sort.
+settle = function (
+    vector: Ref(Vec(T = Order)),
+    held: 0 Vec(T = Order),
+    access: Access(vector, held),
+    side: Side,
+) -> (after: 0 Vec(T = Order), access: Access(vector, after)) {
+    (count) = vec.size(vector);
+    .Yes = 1 < count else { .No { (after = held) } };
+    loop (
+        j: u64 = count - 1,
+        now: 0 Vec(T = Order) = held,
+        access: Access(vector, now),
+        long: Eq(length(now.items), nat(count)),
+        j_ok: Lt(nat(j), nat(count)),
+    ) {
+        .Yes = 0 < j else { .No { (after = now) } };
+        k = j - 1;
+        (got = mover) = vec.get(vector, index = j);
+        (got = before) = vec.get(vector, index = k);
+        match ahead(side, a = mover, b = before) {
+            .Off { (after = now) }
+            .On {
+                (after = once) = vec.set(vector, index = k, value = mover);
+                first = length_set_nth(now.items, nat(k), mover);
+                (after = twice) = vec.set(vector, index = j, value = before);
+                second = length_set_nth(set_nth(now.items, nat(k), mover), nat(j), before);
+                self(j = k)
+            }
+        }
+    }
+};
+
+// The index of the order with `id`, where the side holds it.
+locate = function (vector: Ref(Vec(T = Order)), held: 0 Vec(T = Order), read: Access(vector, held), id: u64)
+    -> (found: Option((index: u64, below: Lt(nat(index), length(held.items)))), read) {
+    (count) = vec.size(vector);
+    place: Option((index: u64, below: Lt(nat(index), length(held.items)))) = loop (i: u64 = 0) {
+        .Yes = i < count else { .No { .None } };
+        (got = order) = vec.get(vector, index = i);
+        match order.id == id {
+            .Yes { .Some(value = (index = i)) }
+            .No { self(i = i + 1) }
+        }
+    };
+    (found = place)
+};
+
+// Pushes the live orders of `from` onto `into`, in order. `whole` is `.Off`
+// where the heap ran out before the last one.
+copy_live = function (
+    heap: Heap,
+    from: Ref(Vec(T = Order)),
+    source: 0 Vec(T = Order),
+    read: Access(from, source),
+    into: Ref(Vec(T = Order)),
+    target: 0 Vec(T = Order),
+    access: Access(into, target),
+) -> (heap, after: 0 Vec(T = Order), access: Access(into, after), whole: Flag, read) {
+    (count) = vec.size(vector = from);
+    loop (i: u64 = 0, now: 0 Vec(T = Order) = target, access: Access(into, now)) {
+        .Yes = i < count else { .No { (whole = .On, after = now) } };
+        (got = order) = vec.get(vector = from, index = i);
+        match live(order) {
+            .Off { self(i = i + 1) }
+            .On {
+                .Yes = vec.grow(vector = into).room else { .No { (whole = .Off) } };
+                vec.push(vector = into, item = order);
+                self(i = i + 1)
+            }
+        }
+    }
+};
+
+// The side rebuilt with only its live orders, in the same order, and swapped
+// in for the old one. Where the heap has no room for the copy, the side is
+// left as it was: dead orders only cost a skip until the next pass.
+compact = function (heap: Heap, vector: Ref(Vec(T = Order)), held: 0 Vec(T = Order), access: Access(vector, held))
+    -> (heap, after: 0 Vec(T = Order), access: Access(vector, after), dropped: u64) {
+    (count) = vec.size(vector);
+    .Some(value = fresh) = vec.new(cap = count, T = Order).made else { .None { (dropped = 0, after = held) } };
+    (whole) = copy_live(from = vector, into = fresh.ref);
+    (count = built) = vec.size(vector = fresh.ref);
+    .On = whole else {
+        .Off {
+            vec.clear(vector = fresh.ref);
+            vec.free(vector = fresh);
+            (dropped = 0, after = held)
+        }
+    };
+    (got = old) = memory.move_out(at = vector);
+    memory.write(at = vector, value = fresh);
+    vec.clear(vector = old.ref);
+    vec.free(vector = old);
+    // Fewer orders came out than went in: the difference is never below zero,
+    // but nothing here says so, and a count of drops does not need the proof.
+    (diff) = saturating_sub(a = count, b = built);
+    (dropped = diff)
+};
+
+// The order at `index`, where the side has one there.
+fetch = function (vector: Ref(Vec(T = Order)), held: 0 Vec(T = Order), read: Access(vector, held), index: u64)
+    -> (got: Option(Order), read) {
+    (count) = vec.size(vector);
+    .Yes = index < count else { .No { (got = .None) } };
+    (got = order) = vec.get(vector, index);
+    (got = .Some(value = order))
+};
+
+// The order at `index` written over with `order`, in place: a fill or an
+// amend down, which never change the order's place.
+store = function (vector: Ref(Vec(T = Order)), held: 0 Vec(T = Order), access: Access(vector, held), index: u64, order: Order)
+    -> (after: 0 Vec(T = Order), access: Access(vector, after), done: Flag) {
+    (count) = vec.size(vector);
+    .Yes = index < count else { .No { (done = .Off, after = held) } };
+    vec.set(vector, index, value = order);
+    (done = .On)
+};
+
+// The order pushed at the back of the side and moved to its place.
+enter = function (heap: Heap, vector: Ref(Vec(T = Order)), held: 0 Vec(T = Order), access: Access(vector, held), order: Order)
+    -> (heap, after: 0 Vec(T = Order), access: Access(vector, after), done: Result(u64, Fault)) {
+    (count) = vec.size(vector);
+    .Yes = count < max_orders else { .No { (done = .Error(reason = .BookFull), after = held) } };
+    .Yes = vec.grow(vector).room else { .No { (done = .Error(reason = .BookFull)) } };
+    vec.push(vector, item = order);
+    settle(vector, side = order.side);
+    (done = .Ok(value = count + 1))
+};
+
+// The levels of the side written into a ladder, best first: orders are in
+// priority order, so each one joins the deepest level or opens the next.
+ladder_of = function (
+    vector: Ref(Vec(T = Order)),
+    held: 0 Vec(T = Order),
+    read: Access(vector, held),
+    n: Nat,
+    buf: Ref(Array(Rung, n)),
+    cells: 0 Array(Rung, n),
+    filled: Filled(cells),
+    access: Access(buf, cells),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (after: 0 Array(Rung, n), full: Filled(after), access: Access(buf, after), used: u64, read) {
+    (count = orders) = vec.size(vector);
+    loop (
+        i: u64 = 0,
+        used: u64 = 0,
+        used_ok: Le(nat(used), n),
+        now: 0 Array(Rung, n) = cells,
+        kept: Filled(now) = filled,
+        access: Access(buf, now),
+    ) {
+        .Yes = i < orders else { .No { (used, after = now) } };
+        (got = order) = vec.get(vector, index = i);
+        match live(order) {
+            .Off { self(i = i + 1, used) }
+            .On {
+                (now = next) = record(buf, used, count, order, used_ok = used_ok);
+                self(i = i + 1, used = next)
+            }
+        }
+    }
+};
+
+// ---- The book --------------------------------------------------------------
+
+// How many orders rest on a side, closed ones not yet compacted included.
+pub side_count = function (book: Ref(Book), held: 0 Book, read: Access(book, held), side: Side) -> (count: u64, read) {
+    match side {
+        .Buy { (count = vec.size(vector = book.bids.ref).count) }
+        .Sell { (count = vec.size(vector = book.asks.ref).count) }
+    }
+};
+
+// A new resting order placed on its side in priority order. Gives how many
+// orders the side holds after it.
+pub insert = function (heap: Heap, book: Ref(Book), held: 0 Book, access: Access(book, held), order: Order)
+    -> (heap, after: 0 Book, access: Access(book, after), done: Result(u64, Fault)) {
+    .On = live(order) else { .Off { (done = .Error(reason = .BadQty), after = held) } };
+    match order.side {
+        .Buy { (done = enter(vector = book.bids.ref, order).done) }
+        .Sell { (done = enter(vector = book.asks.ref, order).done) }
+    }
+};
+
+// The order at `index` of a side: index 0 is the best.
+pub order_at = function (book: Ref(Book), held: 0 Book, read: Access(book, held), side: Side, index: u64)
+    -> (got: Option(Order), read) {
+    match side {
+        .Buy { (got = fetch(vector = book.bids.ref, index).got) }
+        .Sell { (got = fetch(vector = book.asks.ref, index).got) }
+    }
+};
+
+pub best = function (book: Ref(Book), held: 0 Book, read: Access(book, held), side: Side) -> (got: Option(Order), read) {
+    order_at(book, side, index = 0)
+};
+
+// The order at `index` of a side written over in place.
+pub put = function (book: Ref(Book), held: 0 Book, access: Access(book, held), side: Side, index: u64, order: Order)
+    -> (after: 0 Book, access: Access(book, after), done: Flag) {
+    match side {
+        .Buy { (done = store(vector = book.bids.ref, index, order).done) }
+        .Sell { (done = store(vector = book.asks.ref, index, order).done) }
+    }
+};
+
+// Where an order rests: its side and its index there.
+pub Place = type {
+    pub Place(side: Side, index: u64, order: Order),
+};
+
+pub find = function (book: Ref(Book), held: 0 Book, read: Access(book, held), id: u64) -> (found: Option(Place), read) {
+    (found = in_bids) = locate(vector = book.bids.ref, id);
+    .None = in_bids else {
+        .Some(value = at) {
+            (got = order) = vec.get(vector = book.bids.ref, index = at.index);
+            (found = .Some(value = .Place(side = .Buy, index = at.index, order)))
+        }
+    };
+    (found = in_asks) = locate(vector = book.asks.ref, id);
+    .Some(value = at) = in_asks else { .None { (found = .None) } };
+    (got = order) = vec.get(vector = book.asks.ref, index = at.index);
+    (found = .Some(value = .Place(side = .Sell, index = at.index, order)))
+};
+
+// How many orders of a side are live: what the side holds less the closed
+// ones a compaction has not taken out yet.
+pub live_count = function (book: Ref(Book), held: 0 Book, read: Access(book, held), side: Side)
+    -> (live_orders: u64, read) {
+    (count) = side_count(book, side);
+    loop (i: u64 = 0, seen: u64 = 0, seen_ok: Le(nat(seen), nat(i))) {
+        .Yes = i < count else { .No { (live_orders = seen) } };
+        (got) = order_at(book, side, index = i);
+        .Some(value = order) = got else { .None { (live_orders = seen) } };
+        match live(order) {
+            .On { self(i = i + 1, seen = seen + 1) }
+            .Off { self(i = i + 1, seen) }
+        }
+    }
+};
+
+// Whether a side is in priority order: no order is ahead of the one before
+// it. The book keeps this by construction; the audit runs it after a
+// snapshot is loaded and in the tests of the matching engine.
+pub in_order = function (book: Ref(Book), held: 0 Book, read: Access(book, held), side: Side) -> (ok: Flag, read) {
+    (count) = side_count(book, side);
+    loop (i: u64 = 1, lead: Le(1, nat(i))) {
+        .Yes = i < count else { .No { (ok = .On) } };
+        (got = earlier) = order_at(book, side, index = i - 1);
+        (got = later) = order_at(book, side, index = i);
+        .Some(value = before) = earlier else { .None { (ok = .Off) } };
+        .Some(value = after) = later else { .None { (ok = .Off) } };
+        match ahead(side, a = after, b = before) {
+            .On { (ok = .Off) }
+            .Off { self(i = i + 1) }
+        }
+    }
+};
+
+// The closed and filled orders of a side taken out.
+pub sweep = function (heap: Heap, book: Ref(Book), held: 0 Book, access: Access(book, held), side: Side)
+    -> (heap, after: 0 Book, access: Access(book, after), dropped: u64) {
+    match side {
+        .Buy { (dropped = compact(vector = book.bids.ref).dropped) }
+        .Sell { (dropped = compact(vector = book.asks.ref).dropped) }
+    }
+};
+
+// A cancel by id: the order is closed in place and its side compacted. What
+// comes back is the closed order and the quantity it released.
+pub remove = function (heap: Heap, book: Ref(Book), held: 0 Book, access: Access(book, held), id: u64)
+    -> (heap, after: 0 Book, access: Access(book, after), done: Result(Cancelled, Fault)) {
+    (found) = find(book, id);
+    .Some(value = place) = found else { .None { (done = .Error(reason = .UnknownOrder), after = held) } };
+    .Ok(value = closing) = cancel(order = place.order) else {
+        .Error(reason) { (done = .Error(reason), after = held) }
+    };
+    (done = written) = put(book, side = place.side, index = place.index, order = closing.closed);
+    .On = written else { .Off { (done = .Error(reason = .UnknownOrder)) } };
+    sweep(book, side = place.side);
+    (done = .Ok(value = closing))
+};
+
+// Closes, in place, every live order of `account` on one side. Gives how many
+// it closed and the quantity they released, held at `max_total`.
+close_owned = function (book: Ref(Book), held: 0 Book, access: Access(book, held), side: Side, account: u32)
+    -> (after: 0 Book, access: Access(book, after), closed: u64, released: u64, below: Le(nat(released), nat(max_total))) {
+    (count) = side_count(book, side);
+    loop (
+        i: u64 = 0,
+        closed: u64 = 0,
+        closed_ok: Le(nat(closed), nat(i)),
+        released: u64 = 0,
+        released_ok: Le(nat(released), nat(max_total)),
+        now: 0 Book = held,
+        access: Access(book, now),
+    ) {
+        .Yes = i < count else { .No { (closed, released, after = now) } };
+        (got) = order_at(book, side, index = i);
+        .Some(value = order) = got else { .None { (closed, released, after = now) } };
+        .Yes = order.account == account else { .No { self(i = i + 1, closed, released) } };
+        .Ok(value = gone) = cancel(order) else { .Error { self(i = i + 1, closed, released) } };
+        put(book, side, index = i, order = gone.closed);
+        (sum = more) = add_capped(total = released, qty = gone.released, total_ok = released_ok);
+        self(i = i + 1, closed = closed + 1, released = more)
+    }
+};
+
+// What a mass cancel did on both sides.
+pub Swept = type {
+    pub Swept(closed: u64, released: u64),
+};
+
+// Every resting order of one account cancelled: what a venue does when the
+// session of the account drops, so that no quote of a client that cannot
+// see the market stays in the book.
+pub cancel_account = function (heap: Heap, book: Ref(Book), held: 0 Book, access: Access(book, held), account: u32)
+    -> (heap, after: 0 Book, access: Access(book, after), swept: Swept) {
+    (closed = bid_closed, released = bid_released, below = bid_ok) = close_owned(book, side = .Buy, account);
+    (closed = ask_closed, released = ask_released, below = ask_ok) = close_owned(book, side = .Sell, account);
+    sweep(book, side = .Buy);
+    sweep(book, side = .Sell);
+    (sum = closed) = saturating_add(a = bid_closed, b = ask_closed);
+    (swept = .Swept(closed, released = bid_released + ask_released))
+};
+
+// The depth of one side: its levels, best first, in a ladder of `count`
+// cells. Gives how many levels it wrote.
+pub depth = function (
+    book: Ref(Book),
+    held: 0 Book,
+    read: Access(book, held),
+    side: Side,
+    n: Nat,
+    buf: Ref(Array(Rung, n)),
+    cells: 0 Array(Rung, n),
+    filled: Filled(cells),
+    access: Access(buf, cells),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (after: 0 Array(Rung, n), full: Filled(after), access: Access(buf, after), used: u64, read) {
+    match side {
+        .Buy { (used = ladder_of(vector = book.bids.ref, buf, count).used) }
+        .Sell { (used = ladder_of(vector = book.asks.ref, buf, count).used) }
+    }
+};

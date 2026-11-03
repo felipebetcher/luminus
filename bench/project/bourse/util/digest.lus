@@ -1,0 +1,219 @@
+// bourse/util/digest.lus
+// Checksums of what the gateway and the journal move. A frame on the wire
+// ends in a trailer of four bytes, the CRC-32C of the bytes before it, low
+// byte first; a packet of words and a journal entry carry the CRC-32C of
+// their words. An order also has a 64-bit digest, FNV-1a over its fields
+// finished by a mix, which the duplicate filter keys on.
+
+(Ref, Access) = std.memory;
+(Order, Fill) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(Packet) = bourse.util.codec;
+crc32 = tessera.hash.crc32;
+(Variant) = tessera.hash.crc32;
+fnv = tessera.hash.fnv;
+mix = tessera.hash.mix;
+
+// Frames and entries use the Castagnoli polynomial, which the CPU computes
+// in one instruction where it can.
+pub variant: Variant = .Castagnoli;
+
+pub trailer_bytes: u64 = 4;
+
+// ---- Registers -------------------------------------------------------------
+
+// The eight bytes of a word into a register, the low byte first.
+pub feed_word = function (state: u32, word: u64) -> u32 {
+    loop (i: u64 = 0, now: u32 = state) {
+        .Yes = i < 8 else { .No { now } };
+        low = { word >> i * 8 } % 256;
+        (to = byte) = convert(x = low, sign = .Unsigned, width = .W8);
+        self(i = i + 1, now = crc32.step(variant, state = now, byte))
+    }
+};
+
+// The first `count` bytes of an array into a register: the body of a frame,
+// without the trailer that follows it.
+pub feed_prefix = function (
+    state: u32,
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Le(nat(count), n),
+) -> (register: u32, read) {
+    r: u32 = loop (i: u64 = 0, now: u32 = state) {
+        .Yes = i < count else { .No { now } };
+        self(i = i + 1, now = crc32.step(variant, state = now, byte = buf[i]))
+    };
+    (register = r)
+};
+
+// ---- Checksums -------------------------------------------------------------
+
+// The CRC of a whole byte array.
+pub of_bytes = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+) -> (crc: u32, read) {
+    crc32.checksum(variant, buf, count = len)
+};
+
+// The CRC of the first `count` words of an array of words.
+pub of_words = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Le(nat(count), n),
+) -> (crc: u32, read) {
+    r: u32 = loop (i: u64 = 0, now: u32 = crc32.initial) {
+        .Yes = i < count else { .No { now } };
+        self(i = i + 1, now = feed_word(state = now, word = buf[i]))
+    };
+    (crc = crc32.finish(register = r))
+};
+
+// The CRC of a packet, its words in order, after a seed word: the journal
+// seeds it with the sequence number, so an entry moved to another place in
+// the journal no longer checks.
+pub of_packet = function (seed: u64, packet: Packet) -> u32 {
+    .Packet(head, a, b, c, d) = packet;
+    first = feed_word(state = crc32.initial, word = seed);
+    second = feed_word(state = feed_word(state = first, word = head), word = a);
+    third = feed_word(state = feed_word(state = second, word = b), word = c);
+    crc32.finish(register = feed_word(state = third, word = d))
+};
+
+// ---- Trailers --------------------------------------------------------------
+
+// The four bytes of a CRC, the low one first.
+byte_of = function (crc: u32, i: u64, inside: Lt(nat(i), 4)) -> u8 {
+    (to = wide) = convert(x = crc, sign = .Unsigned, width = .W64);
+    (to = byte) = convert(x = { wide >> i * 8 } % 256, sign = .Unsigned, width = .W8);
+    byte
+};
+
+// Writes the trailer of a frame whose body is the first `body` bytes, in the
+// four bytes after it.
+pub seal = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    body: u64,
+    room: Le(add(nat(body), 4), n),
+) -> (crc: u32, after: 0 Array(u8, n), full: Filled(after), access: Access(buf, after)) {
+    (register) = feed_prefix(state = crc32.initial, buf, count = body);
+    sum = crc32.finish(register);
+    loop (i: u64 = 0, now: 0 Array(u8, n) = items, full: Filled(now) = filled, access: Access(buf, now)) {
+        .Yes = i < trailer_bytes else { .No { (crc = sum, after = now) } };
+        mut buf[body + i] = byte_of(crc = sum, i);
+        self(i = i + 1)
+    }
+};
+
+// The CRC a trailer at `at` holds.
+read_trailer = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    at: u64,
+    room: Le(add(nat(at), 4), n),
+) -> (crc: u32, read) {
+    value: u32 = loop (i: u64 = 0, acc: u32 = 0) {
+        .Yes = i < trailer_bytes else { .No { acc } };
+        (to = wide) = convert(x = buf[at + i], sign = .Unsigned, width = .W32);
+        (to = shift) = convert(x = i * 8, sign = .Unsigned, width = .W32);
+        self(i = i + 1, acc = acc | wide << shift)
+    };
+    (crc = value)
+};
+
+// A frame of `len` bytes checked against its trailer. The length of its body
+// comes back where the two agree; a frame too short for a trailer is
+// malformed, and one whose trailer differs fails its checksum.
+pub verify = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+) -> (checked: Result((body: u64, room: Le(add(nat(body), 4), n)), Fault), read) {
+    .No = len < trailer_bytes else { .Yes { (checked = .Error(reason = .Malformed)) } };
+    body = len - trailer_bytes;
+    (register) = feed_prefix(state = crc32.initial, buf, count = body);
+    (crc = stored) = read_trailer(buf, len, at = body);
+    match crc32.finish(register) == stored {
+        .Yes { (checked = .Ok(value = (body))) }
+        .No { (checked = .Error(reason = .Checksum)) }
+    }
+};
+
+// ---- Digests of orders -----------------------------------------------------
+
+// The 64-bit digest of what makes an order the order it is: who sent it, on
+// which side, at what price and size. Two retransmissions of one request
+// have one digest; the stamp of arrival is left out for that reason.
+pub of_order = function (order: Order) -> u64 {
+    (to = account) = convert(x = order.account, sign = .Unsigned, width = .W64);
+    side: (value: u64, bit: Le(nat(value), 1)) = match order.side {
+        .Buy { (value = 0) }
+        .Sell { (value = 1) }
+    };
+    first = fnv.step_word(state = fnv.offset_basis, word = order.id);
+    second = fnv.step_word(state = first, word = account * 2 + side.value);
+    third = fnv.step_word(state = second, word = order.price);
+    mix.finalize(k = fnv.step_word(state = third, word = order.qty))
+};
+
+// The digest of a fill, for the drop-copy that matches fills sent twice.
+pub of_fill = function (fill: Fill) -> u64 {
+    pair = mix.hash2(a = fill.maker, b = fill.taker);
+    mix.hash4(a = pair, b = fill.price, c = fill.qty, d = fill.stamp)
+};
+
+// The slot of an order in a duplicate filter of 2^bits slots: its digest
+// folded, so that every bit of it still picks the slot.
+pub filter_slot = function (order: Order, bits: u64, below: Lt(nat(bits), 64))
+    -> (slot: u64, fits: Lt(nat(slot), pow2(nat(bits)))) {
+    (value) = fnv.fold(hash = of_order(order), k = bits);
+    (slot = value)
+};
+
+// Whether the first `count` words of an array have the CRC a page header
+// gave for them.
+pub verify_words = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    count: u64,
+    count_ok: Le(nat(count), n),
+    expected: u32,
+) -> (checked: Result(u32, Fault), read) {
+    (crc) = of_words(buf, count);
+    match crc == expected {
+        .Yes { (checked = .Ok(value = crc)) }
+        .No { (checked = .Error(reason = .Checksum)) }
+    }
+};

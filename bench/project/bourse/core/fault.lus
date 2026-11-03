@@ -1,0 +1,102 @@
+// bourse/core/fault.lus
+// Why a request was refused. A fault travels back to the client as a code of
+// one byte, so the table of codes is fixed: a new fault takes a new code and
+// never reuses an old one.
+
+pub Fault = * type {
+    pub BadPrice,
+    pub BadQty,
+    pub OffTick,
+    pub UnknownAccount,
+    pub UnknownOrder,
+    pub Duplicate,
+    pub BookFull,
+    pub RiskLimit,
+    pub NoFunds,
+    pub Crossed,
+    pub Malformed,
+    pub Checksum,
+    pub Overflow,
+    pub Halted,
+};
+
+// How a fault is reported: a refused request, a fault of the client that may
+// try again, or one that stops the session.
+pub Severity = * type { pub Refused, pub Retry, pub Fatal };
+
+// Whether a fault is the client's to fix.
+pub Blame = * type { pub Client, pub Venue };
+
+pub code = function (fault: Fault) -> u8 {
+    match fault {
+        .BadPrice { 1 }
+        .BadQty { 2 }
+        .OffTick { 3 }
+        .UnknownAccount { 4 }
+        .UnknownOrder { 5 }
+        .Duplicate { 6 }
+        .BookFull { 7 }
+        .RiskLimit { 8 }
+        .NoFunds { 9 }
+        .Crossed { 10 }
+        .Malformed { 11 }
+        .Checksum { 12 }
+        .Overflow { 13 }
+        .Halted { 14 }
+    }
+};
+
+// The fault a code names, for a client that reads its rejects back. Codes
+// are tested in the order of the table.
+pub from_code = function (code: u8) -> Option(Fault) {
+    .No = code == 0 else { .Yes { .None } };
+    .No = code == 1 else { .Yes { .Some(value = .BadPrice) } };
+    .No = code == 2 else { .Yes { .Some(value = .BadQty) } };
+    .No = code == 3 else { .Yes { .Some(value = .OffTick) } };
+    .No = code == 4 else { .Yes { .Some(value = .UnknownAccount) } };
+    .No = code == 5 else { .Yes { .Some(value = .UnknownOrder) } };
+    .No = code == 6 else { .Yes { .Some(value = .Duplicate) } };
+    .No = code == 7 else { .Yes { .Some(value = .BookFull) } };
+    .No = code == 8 else { .Yes { .Some(value = .RiskLimit) } };
+    .No = code == 9 else { .Yes { .Some(value = .NoFunds) } };
+    .No = code == 10 else { .Yes { .Some(value = .Crossed) } };
+    .No = code == 11 else { .Yes { .Some(value = .Malformed) } };
+    .No = code == 12 else { .Yes { .Some(value = .Checksum) } };
+    .No = code == 13 else { .Yes { .Some(value = .Overflow) } };
+    .No = code == 14 else { .Yes { .Some(value = .Halted) } };
+    .None
+};
+
+pub severity = function (fault: Fault) -> Severity {
+    match fault {
+        .Malformed { .Fatal }
+        .Checksum { .Fatal }
+        .Halted { .Retry }
+        .BookFull { .Retry }
+        .RiskLimit { .Retry }
+        _ { .Refused }
+    }
+};
+
+pub blame = function (fault: Fault) -> Blame {
+    match fault {
+        .BookFull { .Venue }
+        .Overflow { .Venue }
+        .Halted { .Venue }
+        _ { .Client }
+    }
+};
+
+// The faults a session counts against a client before it closes the session.
+pub strikes = function (fault: Fault) -> u64 {
+    match severity(fault) {
+        .Fatal { 4 }
+        .Retry { 0 }
+        .Refused {
+            match blame(fault) {
+                .Client { 1 }
+                .Venue { 0 }
+            }
+        }
+    }
+};

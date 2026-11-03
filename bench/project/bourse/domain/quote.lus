@@ -1,0 +1,260 @@
+// bourse/domain/quote.lus
+// The top of a book as the market data feed publishes it: the best bid and
+// the best ask, each with the quantity resting at that price; how one quote
+// moved from the last one, which decides whether an update is sent; and the
+// mid price weighted by the quantities at the touch.
+
+(Ref, Access) = std.memory;
+(Quote, Side, Flag, remaining, empty_quote, spread) = bourse.core.types;
+(max_price, max_qty, max_total, bps_whole) = bourse.core.limits;
+(add_capped) = bourse.util.scan;
+(live) = bourse.domain.order;
+(Rung) = bourse.domain.level;
+(Book, side_count, order_at) = bourse.domain.book;
+(least) = tessera.num.bounds;
+lemmas = tessera.num.lemmas;
+(mul_div_down) = tessera.num.muldiv;
+
+// ---- The touch -------------------------------------------------------------
+
+// The best price of a side and the quantity left at it. Closed orders not yet
+// compacted are skipped; the walk stops at the first live order past the
+// best price, since the side is in priority order.
+pub Touch = type {
+    pub Touch(price: Option(u64), qty: u64, orders: u64),
+};
+
+pub touch = function (book: Ref(Book), held: 0 Book, read: Access(book, held), side: Side) -> (top: Touch, read) {
+    (count) = side_count(book, side);
+    loop (
+        i: u64 = 0,
+        best: Option(u64) = .None,
+        qty: u64 = 0,
+        qty_ok: Le(nat(qty), nat(max_total)),
+        orders: u64 = 0,
+        orders_ok: Le(nat(orders), nat(i)),
+    ) {
+        here: Touch = .Touch(price = best, qty, orders);
+        .Yes = i < count else { .No { (top = here) } };
+        (got) = order_at(book, side, index = i);
+        .Some(value = order) = got else { .None { (top = here) } };
+        .On = live(order) else { .Off { self(i = i + 1, best, qty, orders) } };
+        (left) = remaining(order);
+        match best {
+            .None {
+                (sum = first) = add_capped(total = 0, qty = left);
+                self(i = i + 1, best = .Some(value = order.price), qty = first, orders = 1)
+            }
+            .Some(value = price) {
+                .Yes = order.price == price else { .No { (top = here) } };
+                (sum = more) = add_capped(total = qty, qty = left, total_ok = qty_ok);
+                self(i = i + 1, best, qty = more, orders = orders + 1)
+            }
+        }
+    }
+};
+
+// The quote of a book: the touch of each side.
+pub quote_of = function (book: Ref(Book), held: 0 Book, read: Access(book, held)) -> (quote: Quote, read) {
+    (top = bid) = touch(book, side = .Buy);
+    (top = ask) = touch(book, side = .Sell);
+    (quote = .Quote(bid = bid.price, ask = ask.price, bid_qty = bid.qty, ask_qty = ask.qty))
+};
+
+// The touch of a side read off its ladder, where the depth is built already:
+// the first level, when there is one.
+top_of = function (
+    n: Nat,
+    buf: Ref(Array(Rung, n)),
+    items: 0 Array(Rung, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    used: u64,
+    used_ok: Le(nat(used), n),
+) -> (price: Option(u64), qty: u64, read) {
+    .Yes = 0 < used else { .No { (price = .None, qty = 0) } };
+    rung = buf[0];
+    (price = .Some(value = rung.price), qty = rung.qty)
+};
+
+// The quote from the two ladders of a depth snapshot, which the feed sends
+// together so that the top of the depth and the quote always agree.
+pub of_ladders = function (
+    n: Nat,
+    bids: Ref(Array(Rung, n)),
+    bid_items: 0 Array(Rung, n),
+    bid_full: Filled(bid_items),
+    bid_read: Access(bids, bid_items, part = _),
+    bid_used: u64,
+    bid_ok: Le(nat(bid_used), n),
+    asks: Ref(Array(Rung, n)),
+    ask_items: 0 Array(Rung, n),
+    ask_full: Filled(ask_items),
+    ask_read: Access(asks, ask_items, part = _),
+    ask_used: u64,
+    ask_ok: Le(nat(ask_used), n),
+) -> (quote: Quote, bid_read, ask_read) {
+    (price = bid, qty = bid_qty) = top_of(buf = bids, used = bid_used, used_ok = bid_ok);
+    (price = ask, qty = ask_qty) = top_of(buf = asks, used = ask_used, used_ok = ask_ok);
+    (quote = .Quote(bid, ask, bid_qty, ask_qty))
+};
+
+// Whether the quote has a price on both sides and they do not cross.
+pub two_sided = function (quote: Quote) -> Flag {
+    match spread(quote) {
+        .Some { .On }
+        .None { .Off }
+    }
+};
+
+// ---- Changes ---------------------------------------------------------------
+
+// How one side of the quote moved: its price came or went, or went up or
+// down, or stayed with a new quantity, or did not change at all.
+pub Move = * type { pub Same, pub Resized, pub Up, pub Down, pub Appeared, pub Vanished };
+
+pub QuoteChange = type {
+    pub QuoteChange(bid: Move, ask: Move),
+};
+
+// The move of one side from `old` to `new`, with the quantities at each.
+pub move_of = function (old: Option(u64), old_qty: u64, new: Option(u64), new_qty: u64) -> Move {
+    match old {
+        .None {
+            match new {
+                .None { .Same }
+                .Some { .Appeared }
+            }
+        }
+        .Some(value = was) {
+            .Some(value = now) = new else { .None { .Vanished } };
+            .No = was < now else { .Yes { .Up } };
+            .No = now < was else { .Yes { .Down } };
+            match old_qty == new_qty {
+                .Yes { .Same }
+                .No { .Resized }
+            }
+        }
+    }
+};
+
+pub change = function (old: Quote, new: Quote) -> QuoteChange {
+    .QuoteChange(
+        bid = move_of(old = old.bid, old_qty = old.bid_qty, new = new.bid, new_qty = new.bid_qty),
+        ask = move_of(old = old.ask, old_qty = old.ask_qty, new = new.ask, new_qty = new.ask_qty),
+    )
+};
+
+// Whether a change is worth an update on the feed: anything but two sides
+// that stayed the same.
+pub worth_sending = function (moved: QuoteChange) -> Flag {
+    .Same = moved.bid else { _ { .On } };
+    match moved.ask {
+        .Same { .Off }
+        _ { .On }
+    }
+};
+
+// Whether the price of a side improved for the taker of the other side: a
+// bid up or an ask down.
+pub improved = function (side: Side, moved: Move) -> Flag {
+    match side {
+        .Buy {
+            match moved {
+                .Up { .On }
+                .Appeared { .On }
+                _ { .Off }
+            }
+        }
+        .Sell {
+            match moved {
+                .Down { .On }
+                .Appeared { .On }
+                _ { .Off }
+            }
+        }
+    }
+};
+
+// ---- Weighted mid ----------------------------------------------------------
+
+// A price with its bound, as the weighted mid needs it.
+pub Priced = type {
+    pub Priced(value: u64, below: Le(nat(value), 1000000000)),
+};
+
+pub priced = function (price: Option(u64)) -> Option(Priced) {
+    .Some(value) = price else { .None { .None } };
+    .No = max_price < value else { .Yes { .None } };
+    .Some(value = .Priced(value))
+};
+
+// A quantity cut at `max_qty`, so that it weighs a price with no overflow: a
+// touch larger than one order's worth weighs as one order's worth.
+pub weight = function (qty: u64) -> (value: u64, below: Le(nat(value), 1000000000)) {
+    (low) = least(a = qty, b = max_qty);
+    (value = low)
+};
+
+// The product of a price and a weight, both at most 10^9.
+scaled = function (price: Priced, qty: u64, qty_ok: Le(nat(qty), 1000000000))
+    -> (value: u64, below: Le(nat(value), 1000000000000000000)) {
+    bound = lemmas.mul_le_both(price.below, qty_ok);
+    (value = price.value * qty)
+};
+
+// The mid weighted by the quantity on the other side: (bid * ask_qty + ask *
+// bid_qty) / (bid_qty + ask_qty). A heavy bid pulls the mid towards the ask,
+// where the next trade is likelier. Nothing where a side is empty or both
+// quantities are zero.
+pub weighted_mid = function (quote: Quote) -> Option(u64) {
+    .Some(value = bid) = priced(price = quote.bid) else { .None { .None } };
+    .Some(value = ask) = priced(price = quote.ask) else { .None { .None } };
+    (value = bid_w, below = bid_ok) = weight(qty = quote.bid_qty);
+    (value = ask_w, below = ask_ok) = weight(qty = quote.ask_qty);
+    total = bid_w + ask_w;
+    .No = total == 0 else { .Yes { .None } };
+    (value = low) = scaled(price = bid, qty = ask_w, qty_ok = ask_ok);
+    (value = high) = scaled(price = ask, qty = bid_w, qty_ok = bid_ok);
+    .Some(value = { low + high } / total)
+};
+
+// The spread in basis points of the mid, rounded down: the width the
+// obligations of a market maker are stated in.
+pub spread_bps = function (quote: Quote) -> Option(u64) {
+    .Some(value = bid) = priced(price = quote.bid) else { .None { .None } };
+    .Some(value = ask) = priced(price = quote.ask) else { .None { .None } };
+    .No = ask.value < bid.value else { .Yes { .None } };
+    width = ask.value - bid.value;
+    mid = bid.value + width / 2;
+    .No = mid == 0 else { .Yes { .None } };
+    width_ok: Le(nat(width), 1000000000) = _;
+    whole_ok: Le(nat(bps_whole), 10000) = _;
+    fits = lemmas.mul_below(pow2(64), width_ok, whole_ok, _);
+    (q) = mul_div_down(a = width, b = bps_whole, d = mid);
+    .Some(value = q)
+};
+
+// The state of the touch, as surveillance reads it: a locked book has its
+// bid at its ask, a crossed one above it, which only an auction leaves.
+pub Shape = * type { pub Empty, pub OneSided, pub Normal, pub Locked, pub Crossed };
+
+pub shape = function (quote: Quote) -> Shape {
+    .Some(value = bid) = quote.bid else {
+        .None {
+            match quote.ask {
+                .Some { .OneSided }
+                .None { .Empty }
+            }
+        }
+    };
+    .Some(value = ask) = quote.ask else { .None { .OneSided } };
+    .No = ask < bid else { .Yes { .Crossed } };
+    match ask == bid {
+        .Yes { .Locked }
+        .No { .Normal }
+    }
+};
+
+// The quote a feed sends for a book that is closed or halted.
+pub dark: Quote = empty_quote;

@@ -1,0 +1,202 @@
+// bourse/bin/stress.lus
+// A load test of the engine: thousands of orders and cancels drawn from a
+// seeded generator, so that a failing run is replayed exactly by its seed.
+// At the end the ledger must hold exactly the cash paid in, no account may
+// have more reserved than it holds, and both sides of the book must still be
+// in priority order. The exit status names the first check that failed.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Heap) = std.memory;
+(Flag) = bourse.core.types;
+validate = bourse.util.validate;
+(Request) = bourse.util.validate;
+risk = bourse.domain.risk;
+fees = bourse.domain.fees;
+(in_order) = bourse.domain.book;
+(Engine, Counters, open_engine, close_engine, deposit, submit, cancel, totals) = bourse.service.engine;
+mix = tessera.hash.mix;
+(Rng) = tessera.hash.mix;
+(saturating_add) = tessera.num.bounds;
+
+// Every member is paid in this much.
+stake: u64 = 100000000000;
+
+// Prices are drawn this many ticks either side of the open.
+spread_ticks: u64 = 40;
+
+// ---- Drawing ---------------------------------------------------------------
+
+// What the generator asks the engine for at one step.
+pub Action = type {
+    pub Place(request: Request),
+    pub Pull(account: u32, id: u64),
+};
+
+side_code_of = function (draw: u64) -> u8 {
+    match draw == 0 {
+        .Yes { validate.buy_code }
+        .No { validate.sell_code }
+    }
+};
+
+// One in eight orders is immediate-or-cancel, one in sixteen post-only.
+kind_code_of = function (draw: u64) -> u8 {
+    .No = draw == 0 else { .Yes { validate.ioc_code } };
+    .No = draw == 1 else { .Yes { validate.post_code } };
+    .No = draw == 2 else { .Yes { validate.ioc_code } };
+    validate.limit_code
+};
+
+// An account of members 1 to `members`, as the u32 the wire carries.
+draw_account = function (rng: Rng, members: u64, members_ok: Le(1, nat(members)), small: Le(nat(members), 4095))
+    -> (account: u32, next: Rng) {
+    (value, next) = mix.draw_between(rng, low = 1, high = members);
+    (to = account) = convert(x = value, sign = .Unsigned, width = .W32);
+    (account, next)
+};
+
+// One step: a cancel one time in ten, of an id the account may have been
+// given, or else a new order around `mark`.
+draw_action = function (rng: Rng, members: u64, members_ok: Le(1, nat(members)), small: Le(nat(members), 4095), mark: u64, mark_ok: Le(nat(mark), 1000000), mark_low: Le(40, nat(mark)), stamp: u64)
+    -> (action: Action, next: Rng) {
+    (value = roll, next = r1) = mix.draw_below(rng, bound = 10);
+    (account, next = r2) = draw_account(rng = r1, members);
+    (to = high) = convert(x = account, sign = .Unsigned, width = .W64);
+    .No = roll == 0 else {
+        .Yes {
+            (value = seq, next = r3) = mix.draw_between(rng = r2, low = 1, high = 64);
+            (action = .Pull(account, id = { high << 32 } | seq), next = r3)
+        }
+    };
+    (value = side, next = r3) = mix.draw_below(rng = r2, bound = 2);
+    (value = kind, next = r4) = mix.draw_below(rng = r3, bound = 16);
+    (value = price, next = r5) = mix.draw_between(rng = r4, low = mark - spread_ticks, high = mark + spread_ticks);
+    (value = qty, next = r6) = mix.draw_between(rng = r5, low = 1, high = 500);
+    request: Request = .Request(id = 0, account, side = side_code_of(draw = side), kind = kind_code_of(draw = kind), price, qty, stamp);
+    (action = .Place(request), next = r6)
+};
+
+// ---- Running ---------------------------------------------------------------
+
+// What a run did, beside the engine's own counters.
+pub Run = type {
+    pub Run(placed: u64, pulled: u64, refused: u64),
+};
+
+members_funded = function (engine: Ref(Engine), held: 0 Engine, access: Access(engine, held), members: u64, small: Le(nat(members), 4095))
+    -> (paid: u64, after: 0 Engine, access: Access(engine, after)) {
+    count = members + 1;
+    loop (i: u64 = 1, paid: u64 = 0, now: 0 Engine = held, access: Access(engine, now)) {
+        .Yes = i < count else { .No { (paid, after = now) } };
+        (to = number) = convert(x = i, sign = .Unsigned, width = .W32);
+        (done) = deposit(engine, number, amount = stake);
+        more: u64 = match done {
+            .Ok { saturating_add(a = paid, b = stake).sum }
+            .Error { paid }
+        };
+        self(i = i + 1, paid = more)
+    }
+};
+
+// One action through the engine. Gives whether it was refused.
+act = function (heap: Heap, engine: Ref(Engine), held: 0 Engine, access: Access(engine, held), action: Action)
+    -> (heap, refused: Flag, after: 0 Engine, access: Access(engine, after)) {
+    match action {
+        .Place(request) {
+            (done) = submit(engine, request);
+            match done {
+                .Ok { (refused = .Off) }
+                .Error { (refused = .On) }
+            }
+        }
+        .Pull(account, id) {
+            (done) = cancel(engine, number = account, id);
+            match done {
+                .Ok { (refused = .Off) }
+                .Error { (refused = .On) }
+            }
+        }
+    }
+};
+
+count_action = function (run: Run, action: Action, refused: Flag) -> Run {
+    .Run(placed, pulled, refused = count) = run;
+    failed: u64 = match refused {
+        .On { saturating_add(a = count, b = 1).sum }
+        .Off { count }
+    };
+    match action {
+        .Place { .Run(placed = saturating_add(a = placed, b = 1).sum, pulled, refused = failed) }
+        .Pull { .Run(placed, pulled = saturating_add(a = pulled, b = 1).sum, refused = failed) }
+    }
+};
+
+// `rounds` actions drawn from `seed`, each stamped one later than the last.
+run = function (heap: Heap, engine: Ref(Engine), held: 0 Engine, access: Access(engine, held), rounds: u64, seed: u64, members: u64, members_ok: Le(1, nat(members)), small: Le(nat(members), 4095), mark: u64, mark_ok: Le(nat(mark), 1000000), mark_low: Le(40, nat(mark)))
+    -> (heap, run: Run, after: 0 Engine, access: Access(engine, after)) {
+    loop (i: u64 = 0, rng: Rng = mix.seeded_rng(seed), tally: Run = .Run(placed = 0, pulled = 0, refused = 0), now: 0 Engine = held, access: Access(engine, now)) {
+        .Yes = i < rounds else { .No { (run = tally, after = now) } };
+        (action, next) = draw_action(rng, members, mark, stamp = i + 1);
+        (refused) = act(engine, action);
+        self(i = i + 1, rng = next, tally = count_action(run = tally, action, refused))
+    }
+};
+
+// ---- Checks ----------------------------------------------------------------
+
+// The first check that fails, as an exit status: 0 where none does.
+verdict = function (engine: Ref(Engine), held: 0 Engine, read: Access(engine, held), paid: u64) -> (status: u64, read) {
+    (cash, reserved) = totals(engine);
+    .Yes = cash == paid else { .No { (status = 2) } };
+    .No = cash < reserved else { .Yes { (status = 3) } };
+    (ok = bids) = in_order(book = engine.book.ref, side = .Buy);
+    .On = bids else { .Off { (status = 4) } };
+    (ok = asks) = in_order(book = engine.book.ref, side = .Sell);
+    .On = asks else { .Off { (status = 4) } };
+    (status = 0)
+};
+
+say = function (done: List(Event), host: Host(done), status: u64, run: Run, counters: Counters) -> (host: Host(append(_, done))) {
+    match run.refused == 0 {
+        .Yes { puts(text = "stress: nothing was refused"); }
+        .No { puts(text = "stress: some actions were refused, as drawn cancels of ids never given are"); }
+    };
+    match counters.fills == 0 {
+        .Yes { puts(text = "stress: no order traded"); }
+        .No { puts(text = "stress: orders traded"); }
+    };
+    match counters.breaks == 0 {
+        .Yes { }
+        .No { puts(text = "stress: some legs of fills were not booked"); }
+    };
+    match status == 0 {
+        .Yes { puts(text = "stress: the ledger and the book hold"); }
+        .No { puts(text = "stress: a check failed"); }
+    };
+};
+
+main = function (host: Host(.Nil)) -> Exited {
+    open_heap();
+    // members, rounds, seed, open price, tick, lot, maker and taker bps, band bps
+    config: Array(u64, 9) = [15, 4000, 20261103, 10000, 1, 1, 10, 25, 1000];
+    members = config[0];
+    .Yes = 0 < members else { .No { exit(status = 1) } };
+    .Yes = members < 4096 else { .No { exit(status = 1) } };
+    mark = config[3];
+    .No = 1000000 < mark else { .Yes { exit(status = 1) } };
+    .No = mark < spread_ticks else { .Yes { exit(status = 1) } };
+    .Some(value = rules) = validate.grid(tick = config[4], lot = config[5]) else { .None { exit(status = 1) } };
+    .Ok(value = limits) = risk.limits_of(order_value = 1000000000000, exposure = 100000000000000, open_orders = 1024, band_bps = config[8], max_size = 1000000) else {
+        .Error { exit(status = 1) }
+    };
+    .Ok(value = tier) = fees.tier_of(volume = 0, maker = config[6], taker = config[7]) else { .Error { exit(status = 1) } };
+    (made) = open_engine(setup = .Setup(symbol = 7, rules, limits, tier, accounts = members + 1, mark));
+    .Ok(value = engine) = made else { .Error { exit(status = 1) } };
+    (paid) = members_funded(engine = engine.ref, members);
+    (run = drawn) = run(engine = engine.ref, rounds = config[1], seed = config[2], members, mark);
+    (status) = verdict(engine = engine.ref, paid);
+    say(status, run = drawn, counters = engine.counters);
+    close_engine(engine);
+    close_heap();
+    exit(status)
+};

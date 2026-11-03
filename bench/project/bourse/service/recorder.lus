@@ -1,0 +1,275 @@
+// bourse/service/recorder.lus
+// The journal writer of the engine. Every accepted order, fill, cancel and
+// reject is sealed into a journal entry with the next sequence number and
+// kept on the heap until the next flush, which stores the entries as words
+// in a page and gives the page's CRC. The recorder counts its entries by
+// kind, and says through the host when the journal nears its limit.
+
+(Event, Host, puts) = std.effects;
+(Ref, Access, Heap) = std.memory;
+vec = std.vec;
+(Vec) = std.vec;
+(Order, Fill, Flag) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(Stamp) = bourse.core.clock;
+journal = bourse.domain.journal;
+(Entry, EntryKind, Writer, Audit, entry_words) = bourse.domain.journal;
+(Reject) = bourse.util.codec;
+digest = bourse.util.digest;
+log = bourse.util.log;
+(Logger) = bourse.util.log;
+(saturating_add, least) = tessera.num.bounds;
+
+// ---- Events and counts -----------------------------------------------------
+
+// What the engine hands the recorder.
+pub Record = type {
+    pub Accept(order: Order),
+    pub Trade(fill: Fill),
+    pub Cancel(order: Order),
+    pub Refuse(reject: Reject),
+};
+
+// Entries recorded since the recorder was opened, by kind.
+pub Kinds = type {
+    pub Kinds(accepted: u64, filled: u64, cancelled: u64, rejected: u64),
+};
+
+pub no_kinds: Kinds = .Kinds(accepted = 0, filled = 0, cancelled = 0, rejected = 0);
+
+pub tally = function (kinds: Kinds, kind: EntryKind) -> Kinds {
+    .Kinds(accepted, filled, cancelled, rejected) = kinds;
+    match kind {
+        .Accepted { .Kinds(accepted = saturating_add(a = accepted, b = 1).sum, filled, cancelled, rejected) }
+        .Filled { .Kinds(accepted, filled = saturating_add(a = filled, b = 1).sum, cancelled, rejected) }
+        .Cancelled { .Kinds(accepted, filled, cancelled = saturating_add(a = cancelled, b = 1).sum, rejected) }
+        .Rejected { .Kinds(accepted, filled, cancelled, rejected = saturating_add(a = rejected, b = 1).sum) }
+    }
+};
+
+pub total = function (kinds: Kinds) -> u64 {
+    orders = saturating_add(a = kinds.accepted, b = kinds.cancelled).sum;
+    trades = saturating_add(a = kinds.filled, b = kinds.rejected).sum;
+    saturating_add(a = orders, b = trades).sum
+};
+
+// The kind of entry a record makes, and the entry itself.
+kind_of = function (record: Record) -> EntryKind {
+    match record {
+        .Accept { .Accepted }
+        .Trade { .Filled }
+        .Cancel { .Cancelled }
+        .Refuse { .Rejected }
+    }
+};
+
+entry_of = function (writer: Writer, record: Record) -> Option((entry: Entry, rest: Writer)) {
+    match record {
+        .Accept(order) { journal.accepted(writer, order) }
+        .Trade(fill) { journal.filled(writer, fill) }
+        .Cancel(order) { journal.cancelled(writer, order) }
+        .Refuse(reject) { journal.rejected(writer, reject) }
+    }
+};
+
+// ---- The recorder ----------------------------------------------------------
+
+// `pending` holds the entries since the last flush. `limit` is how many a
+// page takes; past seven eighths of it the recorder warns once per page.
+pub Recorder = type {
+    pub Recorder(
+        writer: Writer,
+        pending: Vec(T = Entry),
+        kinds: Kinds,
+        logger: Logger,
+        limit: u64,
+        warned: Flag,
+    ),
+};
+
+pub open_recorder = function (heap: Heap, limit: u64, budget: u64) -> (heap, made: Option(Recorder)) {
+    .Some(value = pending) = vec.new(cap = limit, T = Entry).made else { .None { (made = .None) } };
+    logger = log.open(threshold = .Info, budget);
+    (made = .Some(value = .Recorder(writer = journal.open_writer, pending, kinds = no_kinds, logger, limit, warned = .Off)))
+};
+
+// The recorder given back to the heap, with what it counted. Entries not
+// flushed are dropped: a caller flushes first.
+pub close_recorder = function (heap: Heap, recorder: Recorder) -> (heap, kinds: Kinds) {
+    .Recorder(pending, kinds) = recorder;
+    vec.clear(vector = pending.ref);
+    vec.free(vector = pending);
+    (kinds)
+};
+
+// Whether `count` entries pending are past seven eighths of `limit`.
+near_full = function (count: u64, limit: u64) -> Flag {
+    margin = limit / 8;
+    .No = count < limit - margin else { .Yes { .Off } };
+    .On
+};
+
+// Warns once per page that the journal nears its limit.
+warn_if_near = function (
+    done: List(Event),
+    host: Host(done),
+    recorder: Ref(Recorder),
+    held: 0 Recorder,
+    access: Access(recorder, held),
+) -> (host: Host(append(_, done)), after: 0 Recorder, access: Access(recorder, after)) {
+    (count) = vec.size(vector = recorder.pending.ref);
+    .On = near_full(count, limit = recorder.limit) else { .Off { } };
+    .Off = recorder.warned else { .On { } };
+    log.say_level(level = .Warn);
+    puts(text = "recorder: journal page near full, flush due");
+    mut recorder.warned = .On;
+};
+
+// Records one event: seals it with the next sequence number, keeps the entry
+// and counts it. Gives the sequence number of the entry. A journal out of
+// sequence numbers is logged and refuses every event after.
+pub record = function (
+    done: List(Event),
+    host: Host(done),
+    heap: Heap,
+    recorder: Ref(Recorder),
+    held: 0 Recorder,
+    access: Access(recorder, held),
+    event: Record,
+    at: Stamp,
+) -> (seq: Result(u64, Fault), host: Host(append(_, done)), heap, after: 0 Recorder, access: Access(recorder, after)) {
+    .Some(value = (entry, rest)) = entry_of(writer = recorder.writer, record = event) else {
+        .None {
+            (after = quiet) = log.log_note(logger = recorder.logger, note = .JournalFull, at);
+            mut recorder.logger = quiet;
+            (seq = .Error(reason = .Overflow))
+        }
+    };
+    .Yes = vec.grow(vector = recorder.pending.ref).room else { .No { (seq = .Error(reason = .BookFull)) } };
+    vec.push(vector = recorder.pending.ref, item = entry);
+    mut recorder.writer = rest;
+    mut recorder.kinds = tally(kinds = recorder.kinds, kind = kind_of(record = event));
+    warn_if_near(recorder);
+    (seq = .Ok(value = entry.seq))
+};
+
+// ---- Flushing --------------------------------------------------------------
+
+// The pending entries stored one after the other from the start of a page,
+// as many as fit. Gives how many went and the words they took.
+store_all = function (
+    entries: Ref(Vec(T = Entry)),
+    held: 0 Vec(T = Entry),
+    read: Access(entries, held),
+    n: Nat,
+    page: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(page, items),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+) -> (stored: u64, words: u64, words_ok: Le(nat(words), n), read, after: 0 Array(u64, n), full: Filled(after), access: Access(page, after)) {
+    (count) = vec.size(vector = entries);
+    loop (
+        i: u64 = 0,
+        pos: u64 = 0,
+        pos_ok: Le(nat(pos), n),
+        now: 0 Array(u64, n) = items,
+        full: Filled(now) = filled,
+        access: Access(page, now),
+    ) {
+        .Yes = i < count else { .No { (stored = i, words = pos, after = now) } };
+        .No = len - pos < entry_words else { .Yes { (stored = i, words = pos, after = now) } };
+        (got = entry) = vec.get(vector = entries, index = i);
+        journal.store(buf = page, len, pos, entry);
+        self(i = i + 1, pos = pos + entry_words)
+    }
+};
+
+// What a flush wrote: the entries, the words they took, and the CRC of those
+// words, which goes in the page header.
+pub Flushed = type {
+    pub Flushed(entries: u64, words: u64, crc: u32),
+};
+
+// Writes the pending entries to a page and empties the pending list. A page
+// too small for all of them is refused and nothing is dropped: the caller
+// flushes again to a larger page.
+pub flush = function (
+    recorder: Ref(Recorder),
+    held: 0 Recorder,
+    access: Access(recorder, held),
+    n: Nat,
+    page: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    page_access: Access(page, items),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+) -> (
+    flushed: Result(Flushed, Fault),
+    after: 0 Recorder,
+    access: Access(recorder, after),
+    page_after: 0 Array(u64, n),
+    full: Filled(page_after),
+    page_access: Access(page, page_after),
+) {
+    (count) = vec.size(vector = recorder.pending.ref);
+    (stored, words) = store_all(entries = recorder.pending.ref, page, len);
+    (crc) = digest.of_words(buf = page, count = words);
+    .Yes = stored == count else { .No { (flushed = .Error(reason = .BookFull)) } };
+    vec.clear(vector = recorder.pending.ref);
+    mut recorder.warned = .Off;
+    (flushed = .Ok(value = .Flushed(entries = stored, words, crc)))
+};
+
+// Whether a page read back still has the CRC its flush gave.
+pub check_page = function (
+    n: Nat,
+    page: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(page, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    flushed: Flushed,
+) -> (checked: Result(u32, Fault), read) {
+    .No = len < flushed.words else { .Yes { (checked = .Error(reason = .Malformed)) } };
+    digest.verify_words(buf = page, count = flushed.words, expected = flushed.crc)
+};
+
+// The entries of the first `words` words of a page read back onto the heap,
+// in order, for a replay or an audit. An entry whose checksum fails stops
+// the load with the number of entries before it.
+pub reload = function (
+    heap: Heap,
+    n: Nat,
+    page: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(page, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    words: u64,
+    entries: Ref(Vec(T = Entry)),
+    held: 0 Vec(T = Entry),
+    access: Access(entries, held),
+) -> (loaded: Result(u64, Fault), heap, read, after: 0 Vec(T = Entry), access: Access(entries, after)) {
+    (low = end) = least(a = words, b = len);
+    loop (pos: u64 = 0, count: u64 = 0, heap: Heap, now: 0 Vec(T = Entry), access: Access(entries, now)) {
+        .Yes = pos < end else { .No { (loaded = .Ok(value = count)) } };
+        .No = end - pos < entry_words else { .Yes { (loaded = .Ok(value = count)) } };
+        (loaded = got) = journal.load(buf = page, len, pos);
+        .Ok(value = entry) = got else { .Error(reason) { (loaded = .Error(reason)) } };
+        .Yes = vec.grow(vector = entries).room else { .No { (loaded = .Error(reason = .BookFull)) } };
+        vec.push(vector = entries, item = entry);
+        self(pos = pos + entry_words, count = saturating_add(a = count, b = 1).sum)
+    }
+};
+
+// The audit of what is pending, before it is flushed.
+pub audit_pending = function (recorder: Ref(Recorder), held: 0 Recorder, read: Access(recorder, held))
+    -> (report: Audit, read) {
+    (report = found) = journal.audit(vector = recorder.pending.ref);
+    (report = found)
+};

@@ -1,0 +1,283 @@
+// bourse/service/scheduler.lus
+// The periodic jobs of the back office, driven by clock buckets: at each new
+// minute the current candle is closed and the next one opened, at each flush
+// bucket the journal entries waiting are written out a page at a time, and
+// at each snapshot bucket the session's statistics are folded into the
+// day's. Each job is an async function that yields between its steps, so
+// the engine's tasks run between them; `run_day` plays a day of ticks.
+
+(Event, Host) = std.effects;
+driver = std.driver;
+(Fill, Flag) = bourse.core.types;
+(bucket, day_limit, nanos_per_minute) = bourse.core.clock;
+candle = bourse.domain.candle;
+(Candle) = bourse.domain.candle;
+session_stats = bourse.domain.stats;
+(Session) = bourse.domain.stats;
+mix = tessera.hash.mix;
+(Rng) = tessera.hash.mix;
+(saturating_add) = tessera.num.bounds;
+
+// ---- Periods and buckets ---------------------------------------------------
+
+// How often each thing happens, in nanoseconds: a tick of the market, a
+// flush of the journal, a snapshot of the statistics. Candles roll at the
+// minute. A page is how many entries one step of a flush writes.
+pub Periods = type {
+    pub Periods(
+        tick: u64,
+        flush: u64,
+        snapshot: u64,
+        page: u64,
+        tick_ok: Lt(0, nat(tick)),
+        flush_ok: Lt(0, nat(flush)),
+        snapshot_ok: Lt(0, nat(snapshot)),
+        page_ok: Lt(0, nat(page)),
+    ),
+};
+
+pub periods_of = function (tick: u64, flush: u64, snapshot: u64, page: u64) -> Option(Periods) {
+    .Yes = 0 < tick else { .No { .None } };
+    .Yes = 0 < flush else { .No { .None } };
+    .Yes = 0 < snapshot else { .No { .None } };
+    .Yes = 0 < page else { .No { .None } };
+    .Some(value = .Periods(tick, flush, snapshot, page))
+};
+
+// The bucket each job last ran in.
+pub Clocks = type {
+    pub Clocks(minute: u64, flush: u64, snapshot: u64),
+};
+
+pub midnight: Clocks = .Clocks(minute = 0, flush = 0, snapshot = 0);
+
+// Whether `at` is in a later bucket of width `size` than `last`, and the
+// bucket it is in.
+pub due = function (at: u64, size: u64, size_ok: Lt(0, nat(size)), last: u64) -> (fire: Flag, index: u64) {
+    (index) = bucket(at, size);
+    match last < index {
+        .Yes { (fire = .On, index) }
+        .No { (fire = .Off, index = last) }
+    }
+};
+
+// ---- The day ---------------------------------------------------------------
+
+// What the jobs work on: the candle of the current minute and the candles
+// closed so far, the journal entries waiting and those written, and the
+// statistics of the interval and of the day.
+pub Day = type {
+    pub Day(
+        current: Option(Candle),
+        closed: u64,
+        volume: u64,
+        pending: u64,
+        flushed: u64,
+        pages: u64,
+        interval: Session,
+        whole: Session,
+        snapshots: u64,
+    ),
+};
+
+pub opening: Day = .Day(
+    current = .None,
+    closed = 0,
+    volume = 0,
+    pending = 0,
+    flushed = 0,
+    pages = 0,
+    interval = session_stats.fresh,
+    whole = session_stats.fresh,
+    snapshots = 0,
+);
+
+// One trade of the day into the current candle and the interval's
+// statistics, and its journal entry left waiting.
+pub trade = function (day: Day, fill: Fill, minute: u64) -> Day {
+    .Day(current, closed, volume, pending, flushed, pages, interval, whole, snapshots) = day;
+    price_ok: Le(nat(fill.price), 1000000000) = _;
+    next: Candle = match current {
+        .Some(value = open) { candle.add_trade(candle = open, price = fill.price, qty = fill.qty) }
+        .None { candle.start(index = minute, price = fill.price, qty = fill.qty) }
+    };
+    .Day(
+        current = .Some(value = next),
+        closed,
+        volume,
+        pending = saturating_add(a = pending, b = 1).sum,
+        flushed,
+        pages,
+        interval = session_stats.record_fill(session = interval, fill),
+        whole,
+        snapshots,
+    )
+};
+
+// ---- The jobs --------------------------------------------------------------
+
+// Closes the candle of the minute that ended. Its volume joins the day's;
+// the next trade opens the next candle.
+pub roll_candles = async function (day: Day) -> Day {
+    .Day(current, closed, volume, pending, flushed, pages, interval, whole, snapshots) = day;
+    .Some(value = done_candle) = current else { .None { day } };
+    .Yield(result = settled) = driver.yield_now().await;
+    .Day(
+        current = .None,
+        closed = saturating_add(a = closed, b = 1).sum,
+        volume = saturating_add(a = volume, b = done_candle.volume).sum,
+        pending,
+        flushed,
+        pages,
+        interval,
+        whole,
+        snapshots,
+    )
+};
+
+// Writes the waiting entries a page at a time, yielding after each page so
+// that a long backlog does not hold the engine up.
+pub flush_journal = async function (day: Day, page: u64, page_ok: Lt(0, nat(page))) -> Day {
+    .Day(current, closed, volume, pending, flushed, pages, interval, whole, snapshots) = day;
+    loop (left: u64 = pending, written: u64 = flushed, count: u64 = pages, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = 0 < left else {
+            .No { .Day(current, closed, volume, pending = 0, flushed = written, pages = count, interval, whole, snapshots) }
+        };
+        // A page, or what is left where that is less: never nothing, so the
+        // backlog goes down at every step.
+        taken: (value: u64, some: Lt(0, nat(value)), within: Le(nat(value), nat(left))) = match left < page {
+            .Yes { (value = left) }
+            .No { (value = page) }
+        };
+        .Yield(result = stored) = driver.yield_now().await;
+        self(
+            left = left - taken.value,
+            written = saturating_add(a = written, b = taken.value).sum,
+            count = saturating_add(a = count, b = 1).sum,
+        )
+    }
+};
+
+// Folds the interval's statistics into the day's and starts a new interval.
+pub snapshot_stats = async function (day: Day) -> Day {
+    .Day(current, closed, volume, pending, flushed, pages, interval, whole, snapshots) = day;
+    merged = session_stats.combine(a = whole, b = interval);
+    .Yield(result = folded) = driver.yield_now().await;
+    .Day(
+        current,
+        closed,
+        volume,
+        pending,
+        flushed,
+        pages,
+        interval = session_stats.fresh,
+        whole = merged,
+        snapshots = saturating_add(a = snapshots, b = 1).sum,
+    )
+};
+
+// ---- The day's loop --------------------------------------------------------
+
+// A trade of the simulated market at `at`: a price within 500 ticks of
+// 100000 and a size of 1 to 100 lots, between two members.
+pub market_fill = function (rng: Rng, at: u64, seq: u64) -> (fill: Fill, next: Rng) {
+    (value = offset, next = second) = mix.draw_below(rng, bound = 500);
+    (value = lots, next = third) = mix.draw_below(rng = second, bound = 100);
+    (value = coin, next = fourth) = mix.draw_below(rng = third, bound = 2);
+    side: Flag = match coin == 0 {
+        .Yes { .On }
+        .No { .Off }
+    };
+    made: Fill = match side {
+        .On { .Fill(maker = seq, taker = seq, maker_account = 1, taker_account = 2, side = .Buy, price = 100000 + offset, qty = lots + 1, stamp = at) }
+        .Off { .Fill(maker = seq, taker = seq, maker_account = 2, taker_account = 1, side = .Sell, price = 100000 + offset, qty = lots + 1, stamp = at) }
+    };
+    (fill = made, next = fourth)
+};
+
+// A flag as a count of one or none.
+bit = function (flag: Flag) -> (value: u64, below: Le(nat(value), 1)) {
+    match flag {
+        .On { (value = 1) }
+        .Off { (value = 0) }
+    }
+};
+
+// How many of three flags are on.
+count_on = function (a: Flag, b: Flag, c: Flag) -> u64 {
+    (value = first) = bit(flag = a);
+    (value = second) = bit(flag = b);
+    (value = third) = bit(flag = c);
+    first + second + third
+};
+
+// The day and the buckets the jobs last ran in, with how many jobs ran.
+pub Step = type {
+    pub Step(day: Day, clocks: Clocks, jobs: u64),
+};
+
+// One tick: the jobs whose bucket turned run first, on the day as it stood,
+// then the tick's trade.
+pub on_tick = async function (step: Step, at: u64, fill: Fill, periods: Periods) -> Step {
+    .Step(day, clocks, jobs) = step;
+    .Clocks(minute, flush, snapshot) = clocks;
+    (fire = roll, index = this_minute) = due(at, size = nanos_per_minute, last = minute);
+    rolled: Day = match roll {
+        .On { roll_candles(day).await }
+        .Off { day }
+    };
+    (fire = write, index = this_flush) = due(at, size = periods.flush, last = flush, size_ok = periods.flush_ok);
+    written: Day = match write {
+        .On { flush_journal(day = rolled, page = periods.page, page_ok = periods.page_ok).await }
+        .Off { rolled }
+    };
+    (fire = take, index = this_snapshot) = due(at, size = periods.snapshot, last = snapshot, size_ok = periods.snapshot_ok);
+    taken: Day = match take {
+        .On { snapshot_stats(day = written).await }
+        .Off { written }
+    };
+    ran = count_on(a = roll, b = write, c = take);
+    .Step(
+        day = trade(day = taken, fill, minute = this_minute),
+        clocks = .Clocks(minute = this_minute, flush = this_flush, snapshot = this_snapshot),
+        jobs = saturating_add(a = jobs, b = ran).sum,
+    )
+};
+
+// The market side of the close: the last candle rolled and the journal
+// written out.
+wind_down = async function (day: Day, periods: Periods) -> Day {
+    rolled = roll_candles(day).await;
+    flush_journal(day = rolled, page = periods.page, page_ok = periods.page_ok).await
+};
+
+// The close: the last candle rolled, the journal flushed, the last interval
+// folded into the day.
+pub close_day = async function (step: Step, periods: Periods) -> Step {
+    .Step(day, clocks, jobs) = step;
+    wound = wind_down(day, periods).await;
+    folded = snapshot_stats(day = wound).await;
+    .Step(day = folded, clocks, jobs = saturating_add(a = jobs, b = 3).sum)
+};
+
+// A day of `ticks` ticks from the open, one trade a tick, ending early where
+// the clock reaches the end of the trading day.
+pub run_day = async function (ticks: u64, seed: u64, periods: Periods) -> Step {
+    start: Step = .Step(day = opening, clocks = midnight, jobs = 0);
+    traded: Step = loop (
+        i: u64 = 0,
+        at: u64 = 0,
+        rng: Rng = mix.seeded_rng(seed),
+        now: Step = start,
+        ran: List(Event) = .Nil,
+        host: Host(append(ran, done)),
+    ) {
+        .Yes = i < ticks else { .No { now } };
+        .Yes = at < day_limit else { .No { now } };
+        (fill, next) = market_fill(rng, at, seq = i);
+        after = on_tick(step = now, at, fill, periods).await;
+        self(i = i + 1, at = saturating_add(a = at, b = periods.tick).sum, rng = next, now = after)
+    };
+    closed = close_day(step = traded, periods).await;
+    closed
+};

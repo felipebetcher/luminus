@@ -1,0 +1,257 @@
+// bourse/service/reports.lus
+// The end-of-day report: the day's candle rolled up from the session's
+// candles, the tape's VWAP and last change, fill and latency statistics, the
+// fees the venue took and the totals of the ledger. It is printed for the
+// operator as fixed lines, and written as a line of numbers into a byte
+// array for the file the back office keeps.
+
+(Event, Host, puts) = std.effects;
+(Ref, Access) = std.memory;
+vec = std.vec;
+(Vec) = std.vec;
+(Fill, Flag) = bourse.core.types;
+(Fault) = bourse.core.fault;
+candle = bourse.domain.candle;
+(Candle) = bourse.domain.candle;
+tape = bourse.domain.tape;
+(Tape, Change) = bourse.domain.tape;
+session_stats = bourse.domain.stats;
+(Session) = bourse.domain.stats;
+fees = bourse.domain.fees;
+(Tier) = bourse.domain.fees;
+ledger = bourse.domain.ledger;
+(Balance) = bourse.domain.ledger;
+text = bourse.util.text;
+cursor = tessera.text.cursor;
+(Cursor) = tessera.text.cursor;
+decimal = tessera.text.decimal;
+
+// ---- The parts -------------------------------------------------------------
+
+// The market of the day as the tape saw it.
+pub Market = type {
+    pub Market(day: Option(Candle), vwap: Option(u64), change: Change, trades: u64),
+};
+
+// How long orders waited for their acknowledgement, in nanoseconds: the mean,
+// and the bounds of the median and of the 99th percentile.
+pub Latency = type {
+    pub Latency(mean: Option(u64), median: Option(u64), p99: Option(u64), samples: u64),
+};
+
+// What the venue took over the day, and what the members hold at its end.
+pub Books = type {
+    pub Books(fees: u64, rebates: u64, gain: u64, loss: u64, cash: u64, reserved: u64),
+};
+
+pub Report = type {
+    pub Report(market: Market, latency: Latency, books: Books, fills: u64, mean_fill: Option(u64)),
+};
+
+// ---- Gathering -------------------------------------------------------------
+
+// The session's candles as one, from the first to the last.
+pub day_candle = function (series: Ref(Vec(T = Candle)), held: 0 Vec(T = Candle), read: Access(series, held))
+    -> (day: Option(Candle), read) {
+    (count) = vec.size(vector = series);
+    (rolled) = candle.roll_up(vector = series, first = 0, count);
+    (day = rolled)
+};
+
+pub market_of = function (
+    series: Ref(Vec(T = Candle)),
+    series_held: 0 Vec(T = Candle),
+    series_read: Access(series, series_held),
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    window: Tape(n),
+) -> (market: Market, series_read, read) {
+    (day) = day_candle(series);
+    (average) = tape.vwap(buf, tape = window);
+    (market = .Market(day, vwap = average, change = tape.change(tape = window), trades = window.trades))
+};
+
+pub latency_of = function (
+    session: Session,
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+) -> (latency: Latency, read) {
+    (bound = median) = session_stats.percentile(buf, len, percent = 50);
+    (bound = p99) = session_stats.percentile(buf, len, percent = 99);
+    (latency = .Latency(mean = session_stats.mean_latency(session), median, p99, samples = session.latencies.count))
+};
+
+pub books_of = function (
+    fills: Ref(Vec(T = Fill)),
+    fills_held: 0 Vec(T = Fill),
+    fills_read: Access(fills, fills_held),
+    tier: Tier,
+    table: Ref(Vec(T = Balance)),
+    held: 0 Vec(T = Balance),
+    read: Access(table, held),
+) -> (books: Result(Books, Fault), fills_read, read) {
+    (takings = taken) = fees.session_takings(fills, tier);
+    .Ok(value = takings) = taken else { .Error(reason) { (books = .Error(reason)) } };
+    (gain, loss) = fees.net(takings);
+    (cash, reserved) = ledger.totals(table);
+    (books = .Ok(value = .Books(fees = takings.fees.sum, rebates = takings.rebates.sum, gain, loss, cash, reserved)))
+};
+
+// The whole report from the day's sources: the candles and the tape, the
+// session's statistics and its latency histogram, the fills at the day's
+// tier and the ledger.
+pub compile = function (
+    series: Ref(Vec(T = Candle)),
+    series_held: 0 Vec(T = Candle),
+    series_read: Access(series, series_held),
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    window: Tape(n),
+    session: Session,
+    m: Nat,
+    histogram: Ref(Array(u64, m)),
+    counters: 0 Array(u64, m),
+    counted: Filled(counters),
+    histogram_read: Access(histogram, counters, part = _),
+    buckets: u64,
+    buckets_ok: Eq(nat(buckets), m),
+    fills: Ref(Vec(T = Fill)),
+    fills_held: 0 Vec(T = Fill),
+    fills_read: Access(fills, fills_held),
+    tier: Tier,
+    table: Ref(Vec(T = Balance)),
+    table_held: 0 Vec(T = Balance),
+    table_read: Access(table, table_held),
+) -> (report: Result(Report, Fault), series_read, read, histogram_read, fills_read, table_read) {
+    (market) = market_of(series, buf, window);
+    (latency) = latency_of(session, buf = histogram, len = buckets);
+    (books = gathered) = books_of(fills, tier, table);
+    .Ok(value = books) = gathered else { .Error(reason) { (report = .Error(reason)) } };
+    (count) = vec.size(vector = fills);
+    (report = .Ok(value = .Report(market, latency, books, fills = count, mean_fill = session_stats.mean_fill(session))))
+};
+
+// ---- Printing --------------------------------------------------------------
+
+say_market = function (done: List(Event), host: Host(done), market: Market) -> (host: Host(append(_, done))) {
+    match market.day {
+        .None { puts(text = "market: no trades today"); }
+        .Some(value = day) {
+            match candle.body(candle = day).direction {
+                .Rising { puts(text = "market: closed above its open"); }
+                .Falling { puts(text = "market: closed below its open"); }
+                .Doji { puts(text = "market: closed at its open"); }
+            };
+        }
+    };
+    match market.change {
+        .Up { puts(text = "ticker: the last trade ticked up"); }
+        .Down { puts(text = "ticker: the last trade ticked down"); }
+        .Flat { puts(text = "ticker: the last trade was unchanged"); }
+        .Unknown { puts(text = "ticker: fewer than two trades"); }
+    };
+    match market.vwap {
+        .Some { puts(text = "tape: vwap of the last trades written"); }
+        .None { puts(text = "tape: no vwap"); }
+    };
+};
+
+say_latency = function (done: List(Event), host: Host(done), latency: Latency) -> (host: Host(append(_, done))) {
+    match latency.p99 {
+        .None { puts(text = "latency: no sample"); }
+        .Some(value = bound) {
+            match bound < 1000000 {
+                .Yes { puts(text = "latency: 99% acknowledged within a millisecond"); }
+                .No { puts(text = "latency: the 99th percentile is past a millisecond"); }
+            };
+        }
+    };
+};
+
+say_books = function (done: List(Event), host: Host(done), books: Books) -> (host: Host(append(_, done))) {
+    match books.loss == 0 {
+        .Yes { puts(text = "fees: rebates within fees"); }
+        .No { puts(text = "fees: rebates came to more than fees"); }
+    };
+    match books.cash < books.reserved {
+        .Yes { puts(text = "ledger: reserves exceed cash, investigate"); }
+        .No { puts(text = "ledger: reserves covered by cash"); }
+    };
+};
+
+pub print = function (done: List(Event), host: Host(done), report: Report) -> (host: Host(append(_, done))) {
+    puts(text = "-- end of day --");
+    say_market(market = report.market);
+    say_latency(latency = report.latency);
+    say_books(books = report.books);
+    puts(text = "-- end of report --");
+};
+
+// ---- Writing ---------------------------------------------------------------
+
+// An absent figure is written as zero: the file has a fixed column per figure.
+or_zero = function (value: Option(u64)) -> u64 {
+    match value {
+        .Some(value = x) { x }
+        .None { 0 }
+    }
+};
+
+pub columns: u64 = 12;
+
+// The figures of the report as one line of numbers separated by spaces, in
+// a fixed order: open, high, low, close, volume, vwap, fills, median and
+// 99th percentile latency, fees, member cash, reserved. Gives the bytes
+// written; `done` is `.Off` where the line did not fit, and the bytes
+// written so far are left for the caller to drop.
+pub write = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    report: Report,
+) -> (written: u64, done: Flag, after: 0 Array(u8, n), full: Filled(after), access: Access(buf, after)) {
+    market = report.market;
+    (open, high, low, close, volume) = match market.day {
+        .Some(value = day) { (open = day.open, high = day.high, low = day.low, close = day.close, volume = day.volume) }
+        .None { (open = 0, high = 0, low = 0, close = 0, volume = 0) }
+    };
+    books = report.books;
+    figures: Array(u64, 12) = [
+        open,
+        high,
+        low,
+        close,
+        volume,
+        or_zero(value = market.vwap),
+        report.fills,
+        or_zero(value = report.latency.median),
+        or_zero(value = report.latency.p99),
+        books.fees,
+        books.cash,
+        books.reserved,
+    ];
+    begin = cursor.start(len);
+    loop (i: u64 = 0, at: Cursor(n) = begin, now: 0 Array(u8, n) = items, full: Filled(now) = filled, access: Access(buf, now)) {
+        .Yes = i < columns else { .No { (written = at.pos, done = .On, after = now) } };
+        (rest = digits, done = wrote, after = once) = decimal.write_u64(buf, at, x = figures[i]);
+        .Yes = wrote else { .No { (written = at.pos, done = .Off, after = once) } };
+        (rest = spaced, done = separated, after = twice) = text.put_byte(buf, at = digits, byte = 32);
+        .On = separated else { .Off { (written = digits.pos, done = .Off, after = twice) } };
+        self(i = i + 1, at = spaced)
+    }
+};

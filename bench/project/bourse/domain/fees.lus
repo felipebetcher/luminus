@@ -1,0 +1,278 @@
+// bourse/domain/fees.lus
+// The fee schedule. An account's tier is set by what it traded over the last
+// period: the more volume, the lower the rates. Each fill charges its taker a
+// fee and pays its maker a rebate, both in basis points of the notional, and
+// a tier never pays more in rebate than it charges in fee, so the venue's
+// take of every fill is at least zero.
+
+(Fill, Flag, fill_notional) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(max_fee_bps, fee_parts_fit) = bourse.core.limits;
+(Ref, Access) = std.memory;
+vec = std.vec;
+(Vec) = std.vec;
+money = bourse.util.money;
+(Total) = bourse.util.money;
+rates = bourse.util.rates;
+(Bps) = bourse.util.rates;
+bounds = tessera.num.bounds;
+
+// ---- Tiers -----------------------------------------------------------------
+
+// A tier applies from `volume` of traded notional up. The maker rate is the
+// rebate, at most the taker rate, which is the fee.
+pub Tier = type {
+    pub Tier(
+        volume: u64,
+        maker: u64,
+        taker: u64,
+        ordered: Le(nat(maker), nat(taker)),
+        capped: Le(nat(taker), 500),
+    ),
+};
+
+// The tier of an account with no volume: no rebate, the highest fee.
+pub standard: Tier = .Tier(volume = 0, maker = 0, taker = 30);
+
+// A tier from a line of configuration.
+pub tier_of = function (volume: u64, maker: u64, taker: u64) -> Result(Tier, Fault) {
+    .No = max_fee_bps < taker else { .Yes { .Error(reason = .RiskLimit) } };
+    .No = taker < maker else { .Yes { .Error(reason = .Malformed) } };
+    .Ok(value = .Tier(volume, maker, taker))
+};
+
+pub maker_rate = function (tier: Tier) -> Bps {
+    .Bps(value = tier.maker)
+};
+
+pub taker_rate = function (tier: Tier) -> Bps {
+    .Bps(value = tier.taker)
+};
+
+// The tier for `volume`, from a table of tiers in increasing volume: the last
+// whose threshold the volume reaches. A table out of order is read as it is,
+// and the last tier reached wins.
+pub tier_for = function (
+    n: Nat,
+    tiers: Ref(Array(Tier, n)),
+    items: 0 Array(Tier, n),
+    filled: Filled(items),
+    read: Access(tiers, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+    volume: u64,
+) -> (tier: Tier, read) {
+    found: Tier = loop (i: u64 = 0, best: Tier = standard) {
+        .Yes = i < count else { .No { best } };
+        next = tiers[i];
+        match volume < next.volume {
+            .Yes { self(i = i + 1, best) }
+            .No { self(i = i + 1, best = next) }
+        }
+    };
+    (tier = found)
+};
+
+// Whether a table of tiers is in increasing volume with falling fees: what a
+// schedule is checked for when it is loaded.
+pub well_ordered = function (
+    n: Nat,
+    tiers: Ref(Array(Tier, n)),
+    items: 0 Array(Tier, n),
+    filled: Filled(items),
+    read: Access(tiers, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+) -> (ok: Flag, read) {
+    .No = count == 0 else { .Yes { (ok = .On) } };
+    first = tiers[0];
+    verdict: Flag = loop (i: u64 = 1, last: Tier = first) {
+        .Yes = i < count else { .No { .On } };
+        next = tiers[i];
+        .No = next.volume < last.volume else { .Yes { .Off } };
+        .No = last.taker < next.taker else { .Yes { .Off } };
+        self(i = i + 1, last = next)
+    };
+    (ok = verdict)
+};
+
+// ---- One fill -------------------------------------------------------------
+
+// What one fill costs and pays: the fee of the taker, the rebate of the
+// maker, and the notional both are shares of.
+pub Charge = type {
+    pub Charge(
+        notional: u64,
+        fee: u64,
+        rebate: u64,
+        notional_ok: Le(nat(notional), 1000000000000000000),
+        fee_ok: Le(nat(fee), nat(notional)),
+        rebate_ok: Le(nat(rebate), nat(fee)),
+    ),
+};
+
+// The fee rounds up and the rebate down, in one cut of the notional.
+pub charge_of = function (notional: u64, notional_ok: Le(nat(notional), 1000000000000000000), tier: Tier) -> Charge {
+    (paid, charged) = rates.shares_between(amount = notional, small = maker_rate(tier), large = taker_rate(tier), ordered = tier.ordered);
+    .Charge(notional, fee = charged, rebate = paid)
+};
+
+pub charge_fill = function (fill: Fill, tier: Tier) -> Charge {
+    (value) = fill_notional(fill);
+    charge_of(notional = value, tier)
+};
+
+// What the venue keeps of a fill.
+pub venue_take = function (charge: Charge) -> (take: u64, below: Le(nat(take), nat(charge.fee))) {
+    (take = charge.fee - charge.rebate)
+};
+
+// A bound on a fee that needs no division: at most 500 bps of the notional,
+// in the two pieces that keep each product in a word. A fee read from the
+// wire is checked against it before it is booked.
+pub fee_ceiling = function (notional: u64, notional_ok: Le(nat(notional), 1000000000000000000)) -> u64 {
+    high = notional / 10000;
+    low = notional % 10000;
+    bps = max_fee_bps;
+    bps_ok: Le(nat(bps), 500) = _;
+    (high_ok, low_ok) = fee_parts_fit(notional, bps, notional_ok, bps_ok);
+    high_eq: Eq(nat(high), div(nat(notional), 10000)) = _;
+    low_eq: Eq(nat(low), rem(nat(notional), 10000)) = _;
+    high_turn = cong(function (k) { mul(k, nat(bps)) }, high_eq);
+    low_turn = cong(function (k) { mul(k, nat(bps)) }, low_eq);
+    high * bps + { low * bps + 9999 } / 10000
+};
+
+// ---- Many fills -----------------------------------------------------------
+
+// The fees charged and the rebates paid over a session's fills, all at one
+// tier.
+pub Takings = type {
+    pub Takings(fees: Total, rebates: Total),
+};
+
+pub no_takings: Takings = .Takings(fees = money.empty_total, rebates = money.empty_total);
+
+pub add_charge = function (takings: Takings, charge: Charge) -> Result(Takings, Fault) {
+    .Takings(fees, rebates) = takings;
+    fee_ok: Le(nat(charge.fee), 1000000000000000000) = _;
+    rebate_ok: Le(nat(charge.rebate), 1000000000000000000) = _;
+    .Ok(value = more_fees) = money.add_term(total = fees, value = charge.fee) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = more_rebates) = money.add_term(total = rebates, value = charge.rebate) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = .Takings(fees = more_fees, rebates = more_rebates))
+};
+
+pub session_takings = function (
+    fills: Ref(Vec(T = Fill)),
+    held: 0 Vec(T = Fill),
+    read: Access(fills, held),
+    tier: Tier,
+) -> (takings: Result(Takings, Fault), read) {
+    (count) = vec.size(vector = fills);
+    got: Result(Takings, Fault) = loop (i: u64 = 0, acc: Takings = no_takings) {
+        .Yes = i < count else { .No { .Ok(value = acc) } };
+        (got = fill) = vec.get(vector = fills, index = i);
+        .Ok(value = next) = add_charge(takings = acc, charge = charge_fill(fill, tier)) else {
+            .Error(reason) { .Error(reason) }
+        };
+        self(i = i + 1, acc = next)
+    };
+    (takings = got)
+};
+
+// What one account owes over a session's fills: the fees of the fills it
+// took, less the rebates of the fills it made, as the two sums.
+pub account_takings = function (
+    fills: Ref(Vec(T = Fill)),
+    held: 0 Vec(T = Fill),
+    read: Access(fills, held),
+    account: u32,
+    tier: Tier,
+) -> (takings: Result(Takings, Fault), read) {
+    (count) = vec.size(vector = fills);
+    got: Result(Takings, Fault) = loop (i: u64 = 0, acc: Takings = no_takings) {
+        .Yes = i < count else { .No { .Ok(value = acc) } };
+        (got = fill) = vec.get(vector = fills, index = i);
+        charge = charge_fill(fill, tier);
+        fee_ok: Le(nat(charge.fee), 1000000000000000000) = _;
+        rebate_ok: Le(nat(charge.rebate), 1000000000000000000) = _;
+        .Takings(fees, rebates) = acc;
+        .Ok(value = owed) = match fill.taker_account == account {
+            .Yes { money.add_term(total = fees, value = charge.fee) }
+            .No { .Ok(value = fees) }
+        } else { .Error(reason) { .Error(reason) } };
+        .Ok(value = paid) = match fill.maker_account == account {
+            .Yes { money.add_term(total = rebates, value = charge.rebate) }
+            .No { .Ok(value = rebates) }
+        } else { .Error(reason) { .Error(reason) } };
+        self(i = i + 1, acc = .Takings(fees = owed, rebates = paid))
+    };
+    (takings = got)
+};
+
+// The net of a session's takings: fees less rebates, or the shortfall where
+// the rebates came to more, which a schedule of one tier never gives but a
+// change of tier in the session may.
+pub net = function (takings: Takings) -> (gain: u64, loss: u64) {
+    fees = takings.fees.sum;
+    rebates = takings.rebates.sum;
+    (diff = up) = bounds.saturating_sub(a = fees, b = rebates);
+    (diff = down) = bounds.saturating_sub(a = rebates, b = fees);
+    (gain = up, loss = down)
+};
+
+// ---- Volume ----------------------------------------------------------------
+
+// The notional an account traded over a list of fills, as maker or taker:
+// what sets its tier for the next period.
+pub volume_of = function (
+    fills: Ref(Vec(T = Fill)),
+    held: 0 Vec(T = Fill),
+    read: Access(fills, held),
+    account: u32,
+) -> (volume: Result(Total, Fault), read) {
+    (count) = vec.size(vector = fills);
+    got: Result(Total, Fault) = loop (i: u64 = 0, acc: Total = money.empty_total) {
+        .Yes = i < count else { .No { .Ok(value = acc) } };
+        (got = fill) = vec.get(vector = fills, index = i);
+        mine: Flag = match fill.taker_account == account {
+            .Yes { .On }
+            .No {
+                match fill.maker_account == account {
+                    .Yes { .On }
+                    .No { .Off }
+                }
+            }
+        };
+        .On = mine else { .Off { self(i = i + 1, acc) } };
+        (value) = fill_notional(fill);
+        .Ok(value = next) = money.add_term(total = acc, value) else { .Error(reason) { .Error(reason) } };
+        self(i = i + 1, acc = next)
+    };
+    (volume = got)
+};
+
+// The tier an account trades at in the next period, from what it traded in
+// this one. A volume too large to sum is past every threshold, and takes the
+// last tier reached by the ceiling.
+pub next_tier = function (
+    n: Nat,
+    tiers: Ref(Array(Tier, n)),
+    items: 0 Array(Tier, n),
+    filled: Filled(items),
+    table_read: Access(tiers, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+    fills: Ref(Vec(T = Fill)),
+    held: 0 Vec(T = Fill),
+    read: Access(fills, held),
+    account: u32,
+) -> (tier: Tier, table_read, read) {
+    (volume = traded) = volume_of(fills, account);
+    amount: u64 = match traded {
+        .Ok(value = total) { total.sum }
+        .Error { money.ceiling.amount }
+    };
+    (tier = found) = tier_for(tiers, count, volume = amount);
+    (tier = found)
+};

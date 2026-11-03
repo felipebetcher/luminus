@@ -1,0 +1,169 @@
+// enc/varint.lus
+// LEB128 of a u64: seven bits a byte, the low group first, the top bit of
+// each byte set where another byte follows.
+//
+// The length of a code is computed first and carried as `Length(x)`, so a
+// write owes room for exactly that many bytes and writes them with no check.
+// A read gives the value and where the code ended, or why it is no code.
+
+(Ref, Access) = std.memory;
+
+// The number of bytes of the code of `x`: 1 for zero, 10 for a value of 64
+// bits, since 9 groups hold 63.
+pub Length = type (x: u64) {
+    pub Length(count: u64, low: Le(1, nat(count)), high: Le(nat(count), 10)),
+};
+
+// The most bytes a code of a u64 takes, for a caller that sizes a buffer.
+pub max_len: u64 = 10;
+
+// Why bytes are no code of a u64.
+pub VarintError = * type {
+    // The bytes end before a byte with the top bit clear.
+    pub Truncated,
+    // An eleventh byte, or a tenth with bits a u64 does not have.
+    pub Overlong,
+};
+
+// ---- Length ----------------------------------------------------------------
+
+pub length = function (x: u64) -> Length(x) {
+    // The test of `count` bounds the loop; ten groups hold any u64.
+    loop (count: u64 = 1, rest: u64 = x >> 7, some: Le(1, nat(count)), bounded: Le(nat(count), 10)) {
+        .Yes = 0 < rest else { .No { .Length(count) } };
+        .Yes = count < 10 else { .No { .Length(count) } };
+        self(count = count + 1, rest = rest >> 7)
+    }
+};
+
+// ---- Writing ---------------------------------------------------------------
+
+// The code of `x` at `pos`, in the `size.count` bytes the caller has room
+// for, and the position after it.
+pub encode = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+    x: u64,
+    size: Length(x),
+    room: Le(add(nat(pos), nat(size.count)), n),
+) -> (
+    end: u64,
+    same: Eq(nat(end), add(nat(pos), nat(size.count))),
+    after: 0 Array(u8, n),
+    full: Filled(after),
+    access: Access(buf, after),
+) {
+    .Length(count) = size;
+    end = pos + count;
+    loop (
+        i: u64 = 0,
+        rest: u64 = x,
+        now: 0 Array(u8, n) = items,
+        full: Filled(now) = filled,
+        access: Access(buf, now),
+    ) {
+        .Yes = i < count else { .No { (end, after = now) } };
+        (to = group) = convert(x = rest % 128, sign = .Unsigned, width = .W8);
+        last = count - 1;
+        // Every byte but the last says that another follows.
+        byte: u8 = match i < last {
+            .Yes { group + 128 }
+            .No { group }
+        };
+        mut buf[pos + i] = byte;
+        self(i = i + 1, rest = rest >> 7)
+    }
+};
+
+// The code of `x` at `pos` when it fits before `len`, the length of the
+// array: `.No` and nothing written when it does not.
+pub encode_checked = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+    x: u64,
+) -> (
+    end: u64,
+    wrote: Maybe(Lt(nat(pos), nat(end))),
+    inside: Le(nat(end), n),
+    after: 0 Array(u8, n),
+    full: Filled(after),
+    access: Access(buf, after),
+) {
+    .No = len < pos else { .Yes { (end = len, wrote = .No, after = items) } };
+    size = length(x);
+    .No = len - pos < size.count else { .Yes { (end = pos, wrote = .No, after = items) } };
+    (end, after = written) = encode(buf, len, pos, x, size);
+    (end, wrote = .Yes, after = written)
+};
+
+// ---- Reading ---------------------------------------------------------------
+
+// The value whose code starts at `pos`, and the position after the code.
+pub decode = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+) -> (decoded: Result((value: u64, end: u64, ahead: Lt(nat(pos), nat(end)), inside: Le(nat(end), n)), VarintError), read) {
+    .No = len < pos else { .Yes { (decoded = .Error(reason = .Truncated)) } };
+    avail = len - pos;
+    result: Result((value: u64, end: u64, ahead: Lt(nat(pos), nat(end)), inside: Le(nat(end), n)), VarintError) = loop (
+        i: u64 = 0,
+        acc: u64 = 0,
+    ) {
+        .Yes = i < max_len else { .No { .Error(reason = .Overlong) } };
+        .Yes = i < avail else { .No { .Error(reason = .Truncated) } };
+        byte = buf[pos + i];
+        (to = wide) = convert(x = byte, sign = .Unsigned, width = .W64);
+        group = wide % 128;
+        // The tenth byte holds bit 63 alone.
+        .No = i == 9 else {
+            .Yes {
+                .No = 1 < wide else { .Yes { .Error(reason = .Overlong) } };
+                .Ok(value = (value = acc | group << 63, end = pos + 10))
+            }
+        };
+        shift = i * 7;
+        merged = acc | group << shift;
+        match wide < 128 {
+            .Yes { .Ok(value = (value = merged, end = pos + i + 1)) }
+            .No { self(i = i + 1, acc = merged) }
+        }
+    };
+    (decoded = result)
+};
+
+// Steps over the code at `pos` without its value, as a reader of a record
+// passes a field it does not want.
+pub skip = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+) -> (stepped: Result((end: u64, ahead: Lt(nat(pos), nat(end)), inside: Le(nat(end), n)), VarintError), read) {
+    (decoded) = decode(buf, len, pos);
+    match decoded {
+        .Ok(value = got) { (stepped = .Ok(value = (end = got.end))) }
+        .Error(reason) { (stepped = .Error(reason)) }
+    }
+};

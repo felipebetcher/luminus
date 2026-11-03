@@ -1,0 +1,209 @@
+// bourse/domain/matching.lus
+// Price-time matching of one incoming order, the taker, against the other
+// side of a book. The resting orders are walked best first while they cross
+// the taker's limit; each trade is for the lesser of the two remainders, at
+// the maker's price. Makers are updated in place and the filled ones leave in
+// one compaction at the end. What is left of the taker rests, or is dropped
+// for an immediate-or-cancel order; a post-only order that would trade at
+// once is refused whole.
+
+(Ref, Access, Heap) = std.memory;
+vec = std.vec;
+(Vec) = std.vec;
+(Order, Fill, Side, Flag, remaining, opposite, crosses, fill_of) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(max_qty) = bourse.core.limits;
+(live, add_fill, cancel) = bourse.domain.order;
+(Book, side_count, order_at, best, put, insert, sweep) = bourse.domain.book;
+(least) = tessera.num.bounds;
+
+// The quantity of one trade: the lesser of what the taker and the maker have
+// left, with the proof that it is at most each, which `add_fill` owes on
+// both sides of the trade.
+pub trade_qty = function (taker: Order, maker: Order) -> (
+    qty: u64,
+    to_taker: Le(nat(qty), sub(nat(taker.qty), nat(taker.filled))),
+    to_maker: Le(nat(qty), sub(nat(maker.qty), nat(maker.filled))),
+    bounded: Le(nat(qty), nat(max_qty)),
+) {
+    (left = wants) = remaining(order = taker);
+    (left = offers) = remaining(order = maker);
+    (low) = least(a = wants, b = offers);
+    (qty = low)
+};
+
+// Whether the best resting order on the other side crosses the taker: what
+// a post-only order is refused for.
+pub would_cross = function (book: Ref(Book), held: 0 Book, read: Access(book, held), taker: Order) -> (crossing: Flag, read) {
+    (got) = best(book, side = opposite(side = taker.side));
+    .Some(value = maker) = got else { .None { (crossing = .Off) } };
+    (crossing = crosses(side = taker.side, limit = taker.price, resting = maker.price))
+};
+
+// What one walk did: the taker after its fills, the quantity it traded, how
+// many fills it made, how many resting orders of the taker's own account it
+// withdrew, whether it stopped early because the fill list could not grow,
+// and whether it stopped at an order of the taker's own account.
+pub Walk = type {
+    pub Walk(taker: Order, traded: u64, fills: u64, withdrawn: u64, short: Flag, blocked: Flag),
+};
+
+// What a walk does on meeting a resting order of the taker's own account: no
+// account trades with itself. Either the resting order is cancelled and the
+// walk goes on, or the walk stops and the rest of the taker is cancelled.
+pub Prevention = * type { pub CancelResting, pub CancelIncoming };
+
+// The resting order of a self-trade closed in place. Gives `.Off` where the
+// order was already done, which a walk never meets, since it skips those.
+withdraw = function (book: Ref(Book), held: 0 Book, access: Access(book, held), side: Side, index: u64, maker: Order)
+    -> (after: 0 Book, access: Access(book, after), done: Flag) {
+    .Ok(value = gone) = cancel(order = maker) else { .Error { (done = .Off, after = held) } };
+    put(book, side, index, order = gone.closed)
+};
+
+// The walk down the other side. `limit` resting orders are looked at, at
+// most: the count of the side when the walk began, which no fill changes,
+// since a filled maker stays in place until the side is compacted.
+walk = function (
+    heap: Heap,
+    book: Ref(Book),
+    held: 0 Book,
+    access: Access(book, held),
+    fills: Ref(Vec(T = Fill)),
+    list: 0 Vec(T = Fill),
+    list_access: Access(fills, list),
+    taker: Order,
+    stamp: u64,
+    prevention: Prevention,
+) -> (heap, after: 0 Book, access: Access(book, after), grown: 0 Vec(T = Fill), list_access: Access(fills, grown), walked: Walk) {
+    side = opposite(side = taker.side);
+    (count = limit) = side_count(book, side);
+    loop (
+        i: u64 = 0,
+        now: Order = taker,
+        traded: u64 = 0,
+        traded_ok: Le(nat(traded), nat(now.filled)),
+        made: u64 = 0,
+        made_ok: Le(nat(made), nat(i)),
+        withdrawn: u64 = 0,
+        withdrawn_ok: Le(nat(withdrawn), nat(i)),
+        state: 0 Book = held,
+        access: Access(book, state),
+        sent: 0 Vec(T = Fill) = list,
+        list_access: Access(fills, sent),
+    ) {
+        stop: Walk = .Walk(taker = now, traded, fills = made, withdrawn, short = .Off, blocked = .Off);
+        .Yes = i < limit else { .No { (walked = stop, after = state, grown = sent) } };
+        .On = live(order = now) else { .Off { (walked = stop, after = state, grown = sent) } };
+        (got) = order_at(book, side, index = i);
+        .Some(value = maker) = got else { .None { (walked = stop, after = state, grown = sent) } };
+        .On = live(order = maker) else { .Off { self(i = i + 1, now, traded, made, withdrawn) } };
+        .On = crosses(side = now.side, limit = now.price, resting = maker.price) else {
+            .Off { (walked = stop, after = state, grown = sent) }
+        };
+        .No = maker.account == now.account else {
+            .Yes {
+                match prevention {
+                    .CancelIncoming {
+                        (walked = .Walk(taker = now, traded, fills = made, withdrawn, short = .Off, blocked = .On), after = state, grown = sent)
+                    }
+                    .CancelResting {
+                        withdraw(book, side, index = i, maker);
+                        self(i = i + 1, now, traded, made, withdrawn = withdrawn + 1)
+                    }
+                }
+            }
+        };
+        .Yes = vec.grow(vector = fills).room else {
+            .No { (walked = .Walk(taker = now, traded, fills = made, withdrawn, short = .On, blocked = .Off), after = state) }
+        };
+        (qty, bounded = qty_ok) = trade_qty(taker = now, maker);
+        (after = maker_after) = add_fill(order = maker, amount = qty);
+        (after = taker_after) = add_fill(order = now, amount = qty);
+        vec.push(vector = fills, item = fill_of(maker, taker = now, qty, stamp, qty_ok = qty_ok));
+        put(book, side, index = i, order = maker_after);
+        self(i = i + 1, now = taker_after, traded = traded + qty, made = made + 1, withdrawn)
+    }
+};
+
+// ---- Preview ---------------------------------------------------------------
+
+// What a taker would trade if it came in now, with nothing changed: the
+// quantity it would fill and the worst price it would reach. Orders of the
+// taker's own account are passed over, as a walk that cancels them would.
+pub Preview = type {
+    pub Preview(fillable: u64, worst: Option(u64)),
+};
+
+pub preview = function (book: Ref(Book), held: 0 Book, read: Access(book, held), taker: Order) -> (seen: Preview, read) {
+    side = opposite(side = taker.side);
+    (count) = side_count(book, side);
+    (left = wants) = remaining(order = taker);
+    loop (i: u64 = 0, got: u64 = 0, got_ok: Le(nat(got), nat(wants)), worst: Option(u64) = .None) {
+        here: Preview = .Preview(fillable = got, worst);
+        .Yes = got < wants else { .No { (seen = here) } };
+        .Yes = i < count else { .No { (seen = here) } };
+        (got = slot) = order_at(book, side, index = i);
+        .Some(value = maker) = slot else { .None { (seen = here) } };
+        .On = live(order = maker) else { .Off { self(i = i + 1, got, worst) } };
+        .On = crosses(side = taker.side, limit = taker.price, resting = maker.price) else { .Off { (seen = here) } };
+        .No = maker.account == taker.account else { .Yes { self(i = i + 1, got, worst) } };
+        (left = offers) = remaining(order = maker);
+        (low = take) = least(a = wants - got, b = offers);
+        self(i = i + 1, got = got + take, worst = .Some(value = maker.price))
+    }
+};
+
+// ---- Matching --------------------------------------------------------------
+
+// What matching an order did: the walk, and whether the rest of the taker now
+// rests in the book. The trades of a walk stand whatever follows, so a rest
+// the book refuses is reported beside them, not instead of them.
+pub Report = type {
+    pub Report(walked: Walk, rested: Flag, refused: Option(Fault)),
+};
+
+// What is left of the taker placed in the book.
+rest = function (heap: Heap, book: Ref(Book), held: 0 Book, access: Access(book, held), walked: Walk)
+    -> (heap, after: 0 Book, access: Access(book, after), report: Report) {
+    (done = placed) = insert(book, order = walked.taker);
+    match placed {
+        .Ok { (report = .Report(walked, rested = .On, refused = .None)) }
+        .Error(reason) { (report = .Report(walked, rested = .Off, refused = .Some(value = reason))) }
+    }
+};
+
+// Matches `taker` against the book and rests what is left as its kind asks.
+// The fills are pushed onto `fills`, in the order they traded. A post-only
+// order that crosses is refused before anything trades.
+pub execute = function (
+    heap: Heap,
+    book: Ref(Book),
+    held: 0 Book,
+    access: Access(book, held),
+    fills: Ref(Vec(T = Fill)),
+    list: 0 Vec(T = Fill),
+    list_access: Access(fills, list),
+    taker: Order,
+    stamp: u64,
+    prevention: Prevention,
+) -> (heap, after: 0 Book, access: Access(book, after), grown: 0 Vec(T = Fill), list_access: Access(fills, grown), done: Result(Report, Fault)) {
+    (crossing) = would_cross(book, taker);
+    post: Flag = match taker.kind {
+        .PostOnly { crossing }
+        .Limit { .Off }
+        .ImmediateOrCancel { .Off }
+    };
+    .Off = post else { .On { (done = .Error(reason = .Crossed), after = held, grown = list) } };
+    (walked) = walk(book, fills, taker, stamp, prevention);
+    sweep(book, side = opposite(side = taker.side));
+    left = walked.taker;
+    finished: Report = .Report(walked, rested = .Off, refused = .None);
+    .On = live(order = left) else { .Off { (done = .Ok(value = finished)) } };
+    .Off = walked.blocked else { .On { (done = .Ok(value = finished)) } };
+    match taker.kind {
+        .ImmediateOrCancel { (done = .Ok(value = finished)) }
+        .Limit { (done = .Ok(value = rest(book, walked).report)) }
+        .PostOnly { (done = .Ok(value = rest(book, walked).report)) }
+    }
+};

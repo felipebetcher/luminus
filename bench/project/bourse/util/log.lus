@@ -1,0 +1,240 @@
+// bourse/util/log.lus
+// Operator logging through the host. A line has a level; a fault is logged at
+// the level its severity asks. Each logger counts its lines per level and
+// limits how many it writes in one clock bucket, so a client that floods the
+// gateway with bad frames cannot flood the log as well.
+
+(Event, Host, puts) = std.effects;
+(Flag) = bourse.core.types;
+(Fault, Severity, severity) = bourse.core.fault;
+(Stamp, bucket, nanos_per_second) = bourse.core.clock;
+(saturating_add) = tessera.num.bounds;
+
+pub Level = * type { pub Debug, pub Info, pub Warn, pub Error };
+
+// The level a fault is reported at: a refused request is routine, a request
+// to retry is worth a look, and a fault that stops a session is an error.
+pub level_of = function (fault: Fault) -> Level {
+    match severity(fault) {
+        .Refused { .Info }
+        .Retry { .Warn }
+        .Fatal { .Error }
+    }
+};
+
+// The rank of a level, for comparing it with a threshold.
+pub rank = function (level: Level) -> (index: u64, below: Lt(nat(index), 4)) {
+    match level {
+        .Debug { (index = 0) }
+        .Info { (index = 1) }
+        .Warn { (index = 2) }
+        .Error { (index = 3) }
+    }
+};
+
+// Whether a line at `level` passes a threshold.
+pub passes = function (level: Level, threshold: Level) -> Flag {
+    (index = mine) = rank(level);
+    (index = floor) = rank(level = threshold);
+    match mine < floor {
+        .Yes { .Off }
+        .No { .On }
+    }
+};
+
+// ---- Counting --------------------------------------------------------------
+
+// Lines written per level, and lines the rate limit dropped. Counts saturate:
+// a long session never wraps one back to zero.
+pub Counts = type {
+    pub Counts(debug: u64, info: u64, warn: u64, error: u64, dropped: u64),
+};
+
+pub no_counts: Counts = .Counts(debug = 0, info = 0, warn = 0, error = 0, dropped = 0);
+
+pub count = function (counts: Counts, level: Level) -> Counts {
+    .Counts(debug, info, warn, error, dropped) = counts;
+    match level {
+        .Debug { .Counts(debug = saturating_add(a = debug, b = 1).sum, info, warn, error, dropped) }
+        .Info { .Counts(debug, info = saturating_add(a = info, b = 1).sum, warn, error, dropped) }
+        .Warn { .Counts(debug, info, warn = saturating_add(a = warn, b = 1).sum, error, dropped) }
+        .Error { .Counts(debug, info, warn, error = saturating_add(a = error, b = 1).sum, dropped) }
+    }
+};
+
+pub count_dropped = function (counts: Counts) -> Counts {
+    .Counts(debug, info, warn, error, dropped) = counts;
+    .Counts(debug, info, warn, error, dropped = saturating_add(a = dropped, b = 1).sum)
+};
+
+// Every line written, of any level.
+pub written = function (counts: Counts) -> u64 {
+    low = saturating_add(a = counts.debug, b = counts.info).sum;
+    high = saturating_add(a = counts.warn, b = counts.error).sum;
+    saturating_add(a = low, b = high).sum
+};
+
+// ---- Rate limit ------------------------------------------------------------
+
+// At most `budget` lines in each bucket of `size` nanoseconds. `current` is
+// the index of the bucket the lines in `used` were written in.
+pub Limit = type {
+    pub Limit(size: u64, size_ok: Lt(0, nat(size)), budget: u64, current: u64, used: u64),
+};
+
+// A limit of `budget` lines a second.
+pub per_second = function (budget: u64) -> Limit {
+    .Limit(size = nanos_per_second, budget, current = 0, used = 0)
+};
+
+// Whether a line at `at` is within the limit, and the limit after it. A stamp
+// in a later bucket starts that bucket afresh; one in an earlier bucket, from
+// a clock that stepped back, is counted against the current one.
+pub admit = function (limit: Limit, at: Stamp) -> (verdict: Flag, after: Limit) {
+    .Limit(size, budget, current, used) = limit;
+    (index) = bucket(at = at.nanos, size);
+    match current < index {
+        .Yes {
+            match budget == 0 {
+                .Yes { (verdict = .Off, after = .Limit(size, budget, current = index, used = 0)) }
+                .No { (verdict = .On, after = .Limit(size, budget, current = index, used = 1)) }
+            }
+        }
+        .No {
+            .Yes = used < budget else { .No { (verdict = .Off, after = limit) } };
+            (verdict = .On, after = .Limit(size, budget, current, used = used + 1))
+        }
+    }
+};
+
+// ---- The logger ------------------------------------------------------------
+
+pub Logger = type {
+    pub Logger(threshold: Level, counts: Counts, limit: Limit),
+};
+
+pub open = function (threshold: Level, budget: u64) -> Logger {
+    .Logger(threshold, counts = no_counts, limit = per_second(budget))
+};
+
+// The prefix of a line at a level.
+pub say_level = function (done: List(Event), host: Host(done), level: Level)
+    -> (host: Host(append(_, done))) {
+    match level {
+        .Debug { puts(text = "debug:"); }
+        .Info { puts(text = "info:"); }
+        .Warn { puts(text = "warn:"); }
+        .Error { puts(text = "error:"); }
+    };
+};
+
+// What an operator reads of a fault.
+pub say_fault = function (done: List(Event), host: Host(done), fault: Fault)
+    -> (host: Host(append(_, done))) {
+    match fault {
+        .BadPrice { puts(text = "price out of range"); }
+        .BadQty { puts(text = "quantity out of range"); }
+        .OffTick { puts(text = "price off the tick grid"); }
+        .UnknownAccount { puts(text = "unknown account"); }
+        .UnknownOrder { puts(text = "unknown order"); }
+        .Duplicate { puts(text = "duplicate order id"); }
+        .BookFull { puts(text = "book full"); }
+        .RiskLimit { puts(text = "risk limit reached"); }
+        .NoFunds { puts(text = "insufficient funds"); }
+        .Crossed { puts(text = "post-only order would cross"); }
+        .Malformed { puts(text = "malformed frame"); }
+        .Checksum { puts(text = "bad checksum"); }
+        .Overflow { puts(text = "arithmetic overflow"); }
+        .Halted { puts(text = "trading halted"); }
+    };
+};
+
+// Decides whether a line at `level` is written now: below the threshold it is
+// not counted at all, over the rate limit it is counted as dropped.
+pub gate = function (logger: Logger, level: Level, at: Stamp) -> (verdict: Flag, after: Logger) {
+    .Logger(threshold, counts, limit) = logger;
+    .On = passes(level, threshold) else { .Off { (verdict = .Off, after = logger) } };
+    (verdict, after = later) = admit(limit, at);
+    match verdict {
+        .On { (verdict = .On, after = .Logger(threshold, counts = count(counts, level), limit = later)) }
+        .Off { (verdict = .Off, after = .Logger(threshold, counts = count_dropped(counts), limit = later)) }
+    }
+};
+
+// Logs a fault: its level, then what it is, when the gate lets it through.
+pub log_fault = function (done: List(Event), host: Host(done), logger: Logger, fault: Fault, at: Stamp)
+    -> (host: Host(append(_, done)), after: Logger) {
+    level = level_of(fault);
+    (verdict, after = next) = gate(logger, level, at);
+    match verdict {
+        .On {
+            say_level(level);
+            say_fault(fault);
+        }
+        .Off { }
+    };
+    (after = next)
+};
+
+// ---- Events of the venue ---------------------------------------------------
+
+// What the venue itself reports, apart from the faults of requests.
+pub Note = * type {
+    pub SessionOpened,
+    pub SessionClosed,
+    pub TradingHalted,
+    pub TradingResumed,
+    pub JournalFull,
+    pub ClockStepped,
+};
+
+pub level_of_note = function (note: Note) -> Level {
+    match note {
+        .SessionOpened { .Info }
+        .SessionClosed { .Info }
+        .TradingHalted { .Warn }
+        .TradingResumed { .Info }
+        .JournalFull { .Error }
+        .ClockStepped { .Warn }
+    }
+};
+
+// Logs an event of the venue, through the same gate as faults: a halt that
+// repeats every millisecond is written once a bucket.
+pub log_note = function (done: List(Event), host: Host(done), logger: Logger, note: Note, at: Stamp)
+    -> (host: Host(append(_, done)), after: Logger) {
+    level = level_of_note(note);
+    (verdict, after = next) = gate(logger, level, at);
+    match verdict {
+        .On {
+            say_level(level);
+            match note {
+                .SessionOpened { puts(text = "session opened"); }
+                .SessionClosed { puts(text = "session closed"); }
+                .TradingHalted { puts(text = "trading halted"); }
+                .TradingResumed { puts(text = "trading resumed"); }
+                .JournalFull { puts(text = "journal full: no sequence number left"); }
+                .ClockStepped { puts(text = "clock stepped back"); }
+            };
+        }
+        .Off { }
+    };
+    (after = next)
+};
+
+// A summary of the counts, one line per level that has any.
+pub report = function (done: List(Event), host: Host(done), counts: Counts)
+    -> (host: Host(append(_, done))) {
+    match counts.warn == 0 {
+        .Yes { }
+        .No { puts(text = "log: warnings were written"); }
+    };
+    match counts.error == 0 {
+        .Yes { }
+        .No { puts(text = "log: errors were written"); }
+    };
+    match counts.dropped == 0 {
+        .Yes { puts(text = "log: no line was dropped"); }
+        .No { puts(text = "log: lines were dropped by the rate limit"); }
+    };
+};

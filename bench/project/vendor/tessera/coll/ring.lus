@@ -1,0 +1,193 @@
+// coll/ring.lus
+// A ring buffer of u64 over a fixed array: a queue of recent values, such as
+// the last trade prices of an instrument.
+//
+// The array is the caller's and the ring is two numbers beside it, the slot
+// of the oldest value and the count. Wrapping an index around the end is a
+// compare and a subtraction, never a `%`, and every slot computed is proved
+// inside the array.
+
+(Ref, Access) = std.memory;
+
+// The state of a ring over an array of `cap` slots: `head` is the slot of
+// the oldest value and `len` the count of values.
+pub Ring = type (n: Nat) {
+    pub Ring(
+        head: u64,
+        len: u64,
+        cap: u64,
+        cap_ok: Eq(nat(cap), n),
+        head_ok: Lt(nat(head), nat(cap)),
+        len_ok: Le(nat(len), nat(cap)),
+    ),
+};
+
+// Whether a push kept every value or dropped the oldest.
+pub Pushed = * type { pub Kept, pub Dropped };
+
+// ---- State -----------------------------------------------------------------
+
+// An empty ring over an array of `cap` slots, at least one.
+pub empty = function (n: Nat, cap: u64, cap_ok: Eq(nat(cap), n), some: Lt(0, n)) -> Ring(n) {
+    .Ring(head = 0, len = 0, cap)
+};
+
+pub size = function (n: Nat, ring: Ring(n)) -> (count: u64, bounded: Le(nat(count), n)) {
+    (count = ring.len)
+};
+
+pub is_full = function (n: Nat, ring: Ring(n)) -> Dec(Eq(nat(ring.len), n)) {
+    .Ring(len, cap) = ring;
+    match len == cap {
+        .Yes { .Yes }
+        .No { .No(refutation = function (same) { _ }) }
+    }
+};
+
+// The slot `offset` places after the head. Past the end it wraps once:
+// `offset` is below the capacity, so once is enough.
+pub slot = function (n: Nat, ring: Ring(n), offset: u64, below: Lt(nat(offset), n))
+    -> (index: u64, inside: Lt(nat(index), n)) {
+    .Ring(head, cap) = ring;
+    room = cap - head;
+    match offset < room {
+        .Yes { (index = head + offset) }
+        .No { (index = offset - room) }
+    }
+};
+
+// The ring with its oldest value gone, given that it has one.
+pub drop_front = function (n: Nat, ring: Ring(n), some: Lt(0, nat(ring.len))) -> Ring(n) {
+    .Ring(head, len, cap) = ring;
+    next = head + 1;
+    match next == cap {
+        .Yes { .Ring(head = 0, len = len - 1, cap) }
+        .No { .Ring(head = next, len = len - 1, cap) }
+    }
+};
+
+// ---- Reading ---------------------------------------------------------------
+
+// The value `i` places after the oldest.
+pub get = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    ring: Ring(n),
+    i: u64,
+) -> (got: Option(u64), read) {
+    .Yes = i < ring.len else { .No { (got = .None) } };
+    (index) = slot(ring, offset = i);
+    (got = .Some(value = buf[index]))
+};
+
+// The oldest value.
+pub front = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    ring: Ring(n),
+) -> (got: Option(u64), read) {
+    get(buf, ring, i = 0)
+};
+
+// The newest value.
+pub back = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    ring: Ring(n),
+) -> (got: Option(u64), read) {
+    len = ring.len;
+    .Yes = 0 < len else { .No { (got = .None) } };
+    get(buf, ring, i = len - 1)
+};
+
+// The sum of the values, or nothing where it passes 2^64 - 1: the numerator
+// of a moving average.
+pub total = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    ring: Ring(n),
+) -> (sum: Option(u64), read) {
+    len = ring.len;
+    folded: Option(u64) = loop (i: u64 = 0, acc: u64 = 0) {
+        .Yes = i < len else { .No { .Some(value = acc) } };
+        (index) = slot(ring, offset = i);
+        .Ok(value = next) = add_checked(a = acc, b = buf[index]) else { .Error { .None } };
+        self(i = i + 1, acc = next.sum)
+    };
+    (sum = folded)
+};
+
+// ---- Writing ---------------------------------------------------------------
+
+// Adds `value` after the newest. A full ring is left as it was, and `.None`
+// says so.
+pub push = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    ring: Ring(n),
+    value: u64,
+) -> (grown: Option(Ring(n)), after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after)) {
+    .Ring(head, len, cap) = ring;
+    .Yes = len < cap else { .No { (grown = .None, after = items) } };
+    (index) = slot(ring, offset = len);
+    mut buf[index] = value;
+    (grown = .Some(value = .Ring(head, len = len + 1, cap)))
+};
+
+// Adds `value` after the newest, dropping the oldest when the ring is full:
+// a window of the last `cap` values.
+pub push_window = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    ring: Ring(n),
+    value: u64,
+) -> (moved: Ring(n), pushed: Pushed, after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after)) {
+    .Ring(head, len, cap) = ring;
+    match len < cap {
+        .Yes {
+            (index) = slot(ring, offset = len);
+            mut buf[index] = value;
+            (moved = .Ring(head, len = len + 1, cap), pushed = .Kept)
+        }
+        .No {
+            // The slot of the oldest takes the new value, and the head moves
+            // past it.
+            mut buf[head] = value;
+            ahead = drop_front(ring);
+            (moved = .Ring(head = ahead.head, len, cap), pushed = .Dropped)
+        }
+    }
+};
+
+// Takes the oldest value out.
+pub pop = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    ring: Ring(n),
+) -> (taken: Option((value: u64, rest: Ring(n))), read) {
+    .Ring(head, len) = ring;
+    .Yes = 0 < len else { .No { (taken = .None) } };
+    value = buf[head];
+    (taken = .Some(value = (value, rest = drop_front(ring))))
+};

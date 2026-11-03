@@ -1,0 +1,123 @@
+// bourse/core/limits.lus
+// The bounds every value of the exchange lives under, and the lemmas that
+// say what they give: a price times a quantity fits a word, a sum of two
+// notionals fits, a fee in basis points is below its notional. Prices are
+// counted in ticks and quantities in lots, so both are integers.
+
+// The largest price, in ticks, and the largest quantity, in lots, of one
+// order. Their product, 10^18, is below 2^64 with room for a sum of 18 of
+// them, so a total of a few notionals needs no checked add.
+pub max_price: u64 = 1000000000;
+pub max_qty: u64 = 1000000000;
+pub max_notional: u64 = 1000000000000000000;
+
+// Accounts are numbered from 0, and an account number fits a u32.
+pub max_accounts: u64 = 4096;
+
+// Resting orders of one book, and price levels kept on each side.
+pub max_orders: u64 = 1024;
+pub max_levels: u64 = 64;
+
+// Fees are in basis points of the notional: 10000 is the whole.
+pub bps_whole: u64 = 10000;
+pub max_fee_bps: u64 = 500;
+
+// The tick sizes a symbol may have, from one tick to a thousand.
+pub max_tick: u64 = 1000;
+
+// A quantity of one order and a total of many: a total is kept below 2^62,
+// so that two of them still add with no check.
+pub max_total: u64 = 4611686018427387904;
+
+// ---- Lemmas ----------------------------------------------------------------
+// A product of two variables is an atom to a hole (lang.md 3.1), so each of
+// these names the step from the bound of a factor to the bound of the product.
+
+// A price and a quantity under their bounds have a product under 10^18.
+pub notional_le = function (price: u64, qty: u64, price_ok: Le(nat(price), 1000000000), qty_ok: Le(nat(qty), 1000000000))
+    -> Le(mul(nat(price), nat(qty)), 1000000000000000000) {
+    by_price = mul_le_left(nat(qty), price_ok);
+    _
+};
+
+// The same, below 2^64: what `price * qty` owes.
+pub notional_fits = function (price: u64, qty: u64, price_ok: Le(nat(price), 1000000000), qty_ok: Le(nat(qty), 1000000000))
+    -> Lt(mul(nat(price), nat(qty)), pow2(64)) {
+    le = notional_le(price, qty, price_ok, qty_ok);
+    _
+};
+
+// A product grows with its second factor: what a partial fill owes against
+// the notional of the whole order.
+pub notional_mono = function (price: u64, small: u64, large: u64, le: Le(nat(small), nat(large)))
+    -> Le(mul(nat(price), nat(small)), mul(nat(price), nat(large))) {
+    one = mul_le_left(nat(price), le);
+    two = mul_comm(nat(small), nat(price));
+    three = mul_comm(nat(large), nat(price));
+    _
+};
+
+// A notional of up to 10^18 times 500 bps does not fit a word, so a fee is
+// computed on the notional in two pieces: its ten-thousandths and what is
+// left below them. The product of each piece by the rate fits.
+pub fee_parts_fit = function (notional: u64, bps: u64, notional_ok: Le(nat(notional), 1000000000000000000), bps_ok: Le(nat(bps), 500))
+    -> (
+        high: Le(mul(div(nat(notional), 10000), nat(bps)), 50000000000000000),
+        low: Le(mul(rem(nat(notional), 10000), nat(bps)), 5000000),
+    ) {
+    by_high = mul_le_left(div(nat(notional), 10000), bps_ok);
+    high_swap = mul_comm(nat(bps), div(nat(notional), 10000));
+    by_low = mul_le_left(rem(nat(notional), 10000), bps_ok);
+    low_swap = mul_comm(nat(bps), rem(nat(notional), 10000));
+    (_, _)
+};
+
+// A quotient by 10000 of a product by at most 10000 is at most the other
+// factor: a fee is never above its notional.
+pub share_le = function (whole: Nat, rate: Nat, rate_ok: Le(rate, 10000))
+    -> Le(div(mul(whole, rate), 10000), whole) {
+    by_rate = mul_le_left(whole, rate_ok);
+    swap = mul_comm(rate, whole);
+    _
+};
+
+// ---- Checks ----------------------------------------------------------------
+// What the gateway runs on numbers that come from outside. Each gives the
+// value back with its bound, so that the caller holds the fact as a field.
+
+pub Bounded = type (limit: Nat) {
+    pub Bounded(value: u64, below: Le(nat(value), limit)),
+};
+
+pub check_price = function (price: u64) -> Option(Bounded(1000000000)) {
+    .No = max_price < price else { .Yes { .None } };
+    .Some(value = .Bounded(value = price))
+};
+
+pub check_qty = function (qty: u64) -> Option(Bounded(1000000000)) {
+    .No = max_qty < qty else { .Yes { .None } };
+    .No = qty == 0 else { .Yes { .None } };
+    .Some(value = .Bounded(value = qty))
+};
+
+pub check_fee = function (bps: u64) -> Option(Bounded(500)) {
+    .No = max_fee_bps < bps else { .Yes { .None } };
+    .Some(value = .Bounded(value = bps))
+};
+
+// Whether a price is a whole number of ticks of size `tick`.
+pub on_tick = function (price: u64, tick: u64, tick_ok: Lt(0, nat(tick))) -> Dec(Eq(rem(nat(price), nat(tick)), 0)) {
+    left = price % tick;
+    match left == 0 {
+        .Yes { .Yes }
+        .No { .No }
+    }
+};
+
+// The nearest price on the tick grid at or below `price`.
+pub floor_to_tick = function (price: u64, tick: u64, tick_ok: Lt(0, nat(tick)))
+    -> (snapped: u64, below: Le(nat(snapped), nat(price))) {
+    left = price % tick;
+    split = div_rem(nat(tick), tick_ok, a = nat(price));
+    (snapped = price - left)
+};

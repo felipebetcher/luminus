@@ -1,0 +1,192 @@
+// bourse/bin/replay.lus
+// A drill of the restart: the journal of a short session is written to an
+// array of words as it would be to disk, read back, and replayed into a
+// fresh book and ledger; then the same journal with one entry lost is
+// replayed, which has to stop at the gap. The exit status is the recovery's
+// status of the whole journal (0 where every entry applied), or 6 where the
+// damaged one was not caught.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Heap) = std.memory;
+vec = std.vec;
+(Vec) = std.vec;
+(Fill, new_order, fill_of) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(Reject) = bourse.util.codec;
+orders = bourse.domain.order;
+(trade_qty) = bourse.domain.matching;
+fees = bourse.domain.fees;
+journal = bourse.domain.journal;
+(Entry, Writer) = bourse.domain.journal;
+recovery = bourse.service.recovery;
+(Replica, Recovered, Stop) = bourse.service.recovery;
+
+// Each member's cash at the start of the day.
+stake: u64 = 1000000000;
+
+// ---- Writing the journal ---------------------------------------------------
+
+// An entry kept, where the writer gave one and the heap had room. Gives the
+// writer for the next entry, or nothing where the journal cannot go on.
+keep = function (heap: Heap, entries: Ref(Vec(T = Entry)), held: 0 Vec(T = Entry), access: Access(entries, held), made: Option((entry: Entry, rest: Writer)))
+    -> (heap, writer: Option(Writer), after: 0 Vec(T = Entry), access: Access(entries, after)) {
+    .Some(value = (entry, rest)) = made else { .None { (writer = .None, after = held) } };
+    .Yes = vec.grow(vector = entries).room else { .No { (writer = .None) } };
+    vec.push(vector = entries, item = entry);
+    (writer = .Some(value = rest))
+};
+
+// The session: a bid of member 1, an offer of member 2 that trades into it,
+// a reject of a bad request, and the cancel of what is left of the bid.
+// `script` gives the two quantities, the price and the first stamp.
+write_session = function (heap: Heap, entries: Ref(Vec(T = Entry)), held: 0 Vec(T = Entry), access: Access(entries, held))
+    -> (heap, done: Result(u64, Fault), after: 0 Vec(T = Entry), access: Access(entries, after)) {
+    script: Array(u64, 4) = [100, 60, 10000, 7];
+    bid_made = new_order(id = 4294967297, account = 1, side = .Buy, kind = .Limit, price = script[2], qty = script[0], stamp = script[3]);
+    .Ok(value = bid) = bid_made else { .Error(reason) { (done = .Error(reason), after = held) } };
+    offer_made = new_order(id = 8589934593, account = 2, side = .Sell, kind = .Limit, price = script[2], qty = script[1], stamp = script[3] + 1);
+    .Ok(value = offer) = offer_made else { .Error(reason) { (done = .Error(reason), after = held) } };
+    (qty, bounded = qty_ok) = trade_qty(taker = offer, maker = bid);
+    (after = bid_after) = orders.add_fill(order = bid, amount = qty);
+    fill: Fill = fill_of(maker = bid, taker = offer, qty, stamp = script[3] + 2, qty_ok = qty_ok);
+    .Ok(value = gone) = orders.cancel(order = bid_after) else { .Error(reason) { (done = .Error(reason), after = held) } };
+    refused: Reject = .Reject(id = 0, fault = .OffTick, stamp = script[3] + 3);
+    (writer = w1) = keep(entries, made = journal.accepted(writer = journal.open_writer, order = bid));
+    .Some(value = after_bid) = w1 else { .None { (done = .Error(reason = .Overflow)) } };
+    (writer = w2) = keep(entries, made = journal.accepted(writer = after_bid, order = offer));
+    .Some(value = after_offer) = w2 else { .None { (done = .Error(reason = .Overflow)) } };
+    (writer = w3) = keep(entries, made = journal.filled(writer = after_offer, fill));
+    .Some(value = after_fill) = w3 else { .None { (done = .Error(reason = .Overflow)) } };
+    (writer = w4) = keep(entries, made = journal.rejected(writer = after_fill, reject = refused));
+    .Some(value = after_reject) = w4 else { .None { (done = .Error(reason = .Overflow)) } };
+    (writer = w5) = keep(entries, made = journal.cancelled(writer = after_reject, order = gone.closed));
+    .Some(value = last) = w5 else { .None { (done = .Error(reason = .Overflow)) } };
+    (done = .Ok(value = last.next))
+};
+
+// The entries stored one after another into the words of `disk`, as many as
+// fit. Gives how many words were written.
+store_all = function (
+    entries: Ref(Vec(T = Entry)),
+    list: 0 Vec(T = Entry),
+    read: Access(entries, list),
+    n: Nat,
+    disk: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(disk, items),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+) -> (used: u64, read, after: 0 Array(u64, n), full: Filled(after), access: Access(disk, after)) {
+    (count) = vec.size(vector = entries);
+    loop (i: u64 = 0, pos: u64 = 0, pos_ok: Le(nat(pos), n), now: 0 Array(u64, n) = items, full: Filled(now) = filled, access: Access(disk, now)) {
+        .Yes = i < count else { .No { (used = pos, after = now) } };
+        .No = len - pos < journal.entry_words else { .Yes { (used = pos, after = now) } };
+        (got = entry) = vec.get(vector = entries, index = i);
+        journal.store(buf = disk, len, pos, entry);
+        self(i = i + 1, pos = pos + journal.entry_words)
+    }
+};
+
+// A copy of the run with the entry at `skip` left out, as a torn write
+// would lose it.
+drop_one = function (
+    heap: Heap,
+    from: Ref(Vec(T = Entry)),
+    list: 0 Vec(T = Entry),
+    read: Access(from, list),
+    into: Ref(Vec(T = Entry)),
+    held: 0 Vec(T = Entry),
+    access: Access(into, held),
+    skip: u64,
+) -> (heap, read, after: 0 Vec(T = Entry), access: Access(into, after)) {
+    (count) = vec.size(vector = from);
+    loop (i: u64 = 0, now: 0 Vec(T = Entry) = held, access: Access(into, now)) {
+        .Yes = i < count else { .No { (after = now) } };
+        .No = i == skip else { .Yes { self(i = i + 1) } };
+        (got = entry) = vec.get(vector = from, index = i);
+        (room = space, after = grown) = vec.grow(vector = into);
+        .Yes = space else { .No { (after = grown) } };
+        vec.push(vector = into, item = entry);
+        self(i = i + 1)
+    }
+};
+
+// ---- Replaying -------------------------------------------------------------
+
+// Members 1 to `count` - 1 of a replica given their opening cash.
+fund_all = function (replica: Ref(Replica), held: 0 Replica, access: Access(replica, held), count: u32)
+    -> (after: 0 Replica, access: Access(replica, after)) {
+    loop (number: u32 = 1, now: 0 Replica = held, access: Access(replica, now)) {
+        .Yes = number < count else { .No { (after = now) } };
+        (done) = recovery.fund(replica, number, amount = stake);
+        self(number = number + 1)
+    }
+};
+
+// One replay of `entries` into a replica of members 1 to 3, each funded.
+replay = function (heap: Heap, entries: Ref(Vec(T = Entry)), list: 0 Vec(T = Entry), read: Access(entries, list))
+    -> (heap, recovered: Option(Recovered), read) {
+    (made) = recovery.open_replica(symbol = 1, accounts = 4, tier = fees.standard);
+    .Some(value = replica) = made else { .None { (recovered = .None) } };
+    fund_all(replica = replica.ref, count = 4);
+    (recovered = walked) = recovery.recover(entries, replica = replica.ref, first = 1);
+    recovery.close_replica(replica);
+    (recovered = .Some(value = walked))
+};
+
+say_stop = function (done: List(Event), host: Host(done), stop: Stop) -> (host: Host(append(_, done))) {
+    match stop {
+        .End { puts(text = "replay: every entry applied"); }
+        .Corrupt { puts(text = "replay: stopped at a corrupt entry"); }
+        .Gap { puts(text = "replay: stopped at a gap in the sequence"); }
+        .Unreadable { puts(text = "replay: stopped at an unreadable entry"); }
+        .Refused { puts(text = "replay: stopped where the book refused an entry"); }
+    };
+};
+
+main = function (host: Host(.Nil)) -> Exited {
+    open_heap();
+    .Some(value = written) = vec.new(cap = 8, T = Entry).made else { .None { exit(status = 1) } };
+    (done = session) = write_session(entries = written.ref);
+    (count = kept) = vec.size(vector = written.ref);
+    // Room for the five entries of the session and nothing more.
+    disk: Array(u64, 35) = [0; 35];
+    (used) = store_all(entries = written.ref, disk = disk.ref, len = 35);
+    .Some(value = loaded) = vec.new(cap = 8, T = Entry).made else { .None { exit(status = 1) } };
+    (read = count, torn) = recovery.read_back(buf = disk.ref, len = 35, entries = loaded.ref);
+    (recovered = whole) = replay(entries = loaded.ref);
+    .Some(value = gapped_list) = vec.new(cap = 8, T = Entry).made else { .None { exit(status = 1) } };
+    drop_one(from = loaded.ref, into = gapped_list.ref, skip = 2);
+    (recovered = damaged) = replay(entries = gapped_list.ref);
+    vec.clear(vector = written.ref);
+    vec.free(vector = written);
+    vec.clear(vector = loaded.ref);
+    vec.free(vector = loaded);
+    vec.clear(vector = gapped_list.ref);
+    vec.free(vector = gapped_list);
+    close_heap();
+    .Ok = session else { .Error { exit(status = 1) } };
+    .Yes = used == 35 else {
+        .No {
+            puts(text = "replay: the session did not fill the journal");
+            exit(status = 7)
+        }
+    };
+    .Yes = count == kept else {
+        .No {
+            puts(text = "replay: the journal read back is not the one written");
+            exit(status = 7)
+        }
+    };
+    match torn {
+        .Some { puts(text = "replay: the journal ends in a torn entry"); }
+        .None { }
+    };
+    .Some(value = clean) = whole else { .None { exit(status = 1) } };
+    say_stop(stop = clean.stop);
+    .Some(value = broken) = damaged else { .None { exit(status = 1) } };
+    say_stop(stop = broken.stop);
+    .Gap = broken.stop else { _ { exit(status = 6) } };
+    exit(status = recovery.status_of(recovered = clean))
+};

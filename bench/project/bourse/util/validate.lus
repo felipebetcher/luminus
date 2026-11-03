@@ -1,0 +1,217 @@
+// bourse/util/validate.lus
+// The checks the gateway runs on the raw fields of a request before anything
+// else sees it: the side and kind codes, a price on the tick grid of the
+// symbol, a quantity in whole lots, the account, and a full new-order request
+// turned into an `Order` or the `Fault` that refuses it. What a check proves
+// travels on in the value it gives, so nothing downstream checks again.
+
+(Order, Side, Kind) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(max_price, max_qty, max_tick, bps_whole, notional_le) = bourse.core.limits;
+(Account, check_account) = bourse.core.ids;
+(gap) = tessera.num.bounds;
+(mul_div_down) = tessera.num.muldiv;
+lemmas = tessera.num.lemmas;
+
+// ---- Codes -----------------------------------------------------------------
+// The wire carries the side and the kind as one ASCII letter each.
+
+pub buy_code: u8 = 66;
+pub sell_code: u8 = 83;
+pub limit_code: u8 = 76;
+pub ioc_code: u8 = 73;
+pub post_code: u8 = 80;
+
+pub side_of = function (code: u8) -> Result(Side, Fault) {
+    .No = code == buy_code else { .Yes { .Ok(value = .Buy) } };
+    .No = code == sell_code else { .Yes { .Ok(value = .Sell) } };
+    .Error(reason = .Malformed)
+};
+
+pub kind_of = function (code: u8) -> Result(Kind, Fault) {
+    .No = code == limit_code else { .Yes { .Ok(value = .Limit) } };
+    .No = code == ioc_code else { .Yes { .Ok(value = .ImmediateOrCancel) } };
+    .No = code == post_code else { .Yes { .Ok(value = .PostOnly) } };
+    .Error(reason = .Malformed)
+};
+
+// The letters back, for acknowledgements and the journal.
+pub side_code = function (side: Side) -> u8 {
+    match side {
+        .Buy { buy_code }
+        .Sell { sell_code }
+    }
+};
+
+pub kind_code = function (kind: Kind) -> u8 {
+    match kind {
+        .Limit { limit_code }
+        .ImmediateOrCancel { ioc_code }
+        .PostOnly { post_code }
+    }
+};
+
+// ---- The grid of a symbol --------------------------------------------------
+// Each symbol trades on a grid: prices are whole multiples of its tick and
+// quantities whole multiples of its lot.
+
+pub Grid = type {
+    pub Grid(
+        tick: u64,
+        lot: u64,
+        tick_ok: Lt(0, nat(tick)),
+        tick_max: Le(nat(tick), nat(max_tick)),
+        lot_ok: Lt(0, nat(lot)),
+        lot_max: Le(nat(lot), nat(max_qty)),
+    ),
+};
+
+pub grid = function (tick: u64, lot: u64) -> Option(Grid) {
+    .No = tick == 0 else { .Yes { .None } };
+    .No = max_tick < tick else { .Yes { .None } };
+    .No = lot == 0 else { .Yes { .None } };
+    .No = max_qty < lot else { .Yes { .None } };
+    .Some(value = .Grid(tick, lot))
+};
+
+// A price on the grid of tick `tick`: above zero, at most `max_price`, and a
+// whole number of ticks.
+pub Price = type (tick: Nat) {
+    pub Price(
+        value: u64,
+        some: Lt(0, nat(value)),
+        below: Le(nat(value), nat(max_price)),
+        aligned: Eq(rem(nat(value), tick), 0),
+    ),
+};
+
+// A quantity in whole lots of `lot`, above zero and at most `max_qty`.
+pub Qty = type (lot: Nat) {
+    pub Qty(
+        value: u64,
+        lots: u64,
+        some: Lt(0, nat(value)),
+        below: Le(nat(value), nat(max_qty)),
+        whole: Eq(nat(value), mul(nat(lots), lot)),
+    ),
+};
+
+pub check_price = function (rules: Grid, price: u64) -> Result(Price(nat(rules.tick)), Fault) {
+    .No = price == 0 else { .Yes { .Error(reason = .BadPrice) } };
+    .No = max_price < price else { .Yes { .Error(reason = .BadPrice) } };
+    tick = rules.tick;
+    left = price % tick;
+    .Yes = left == 0 else { .No { .Error(reason = .OffTick) } };
+    .Ok(value = .Price(value = price))
+};
+
+pub check_qty = function (rules: Grid, qty: u64) -> Result(Qty(nat(rules.lot)), Fault) {
+    .No = qty == 0 else { .Yes { .Error(reason = .BadQty) } };
+    .No = max_qty < qty else { .Yes { .Error(reason = .BadQty) } };
+    lot = rules.lot;
+    lots = qty / lot;
+    left = qty % lot;
+    .Yes = left == 0 else { .No { .Error(reason = .BadQty) } };
+    split = div_rem(nat(lot), rules.lot_ok, a = nat(qty));
+    counted: Eq(nat(lots), div(nat(qty), nat(lot))) = _;
+    scaled = cong(function (k) { mul(k, nat(lot)) }, counted);
+    .Ok(value = .Qty(value = qty, lots))
+};
+
+// A price brought onto the grid on the passive side: a buy rounds down and a
+// sell rounds up, so that snapping never makes an order more aggressive. A
+// price that snaps to zero or past `max_price` is refused.
+pub snap_price = function (rules: Grid, side: Side, price: u64) -> Result(Price(nat(rules.tick)), Fault) {
+    .No = max_price < price else { .Yes { .Error(reason = .BadPrice) } };
+    tick = rules.tick;
+    left = price % tick;
+    split = div_rem(nat(tick), rules.tick_ok, a = nat(price));
+    down = price - left;
+    snapped: u64 = match side {
+        .Buy { down }
+        .Sell {
+            match left == 0 {
+                .Yes { down }
+                .No { down + tick }
+            }
+        }
+    };
+    check_price(rules, price = snapped)
+};
+
+// ---- Accounts --------------------------------------------------------------
+
+// An account number that the table holds and that is open: `opened` counts
+// the accounts handed out so far, from 0.
+pub check_open = function (number: u32, opened: u64) -> Result(Account, Fault) {
+    .Some(value = account) = check_account(number) else { .None { .Error(reason = .UnknownAccount) } };
+    (to = wide) = convert(x = number, sign = .Unsigned, width = .W64);
+    .Yes = wide < opened else { .No { .Error(reason = .UnknownAccount) } };
+    .Ok(value = account)
+};
+
+// ---- Size and price limits -------------------------------------------------
+
+// The notional of a checked price and quantity, refused above the limit of
+// one order: the check that stops a fat finger.
+pub check_notional = function (
+    price: u64,
+    qty: u64,
+    price_ok: Le(nat(price), 1000000000),
+    qty_ok: Le(nat(qty), 1000000000),
+    limit: u64,
+) -> Result((value: u64, within: Le(nat(value), nat(limit))), Fault) {
+    bound = notional_le(price, qty, price_ok, qty_ok);
+    value = price * qty;
+    .No = limit < value else { .Yes { .Error(reason = .RiskLimit) } };
+    .Ok(value = (value))
+};
+
+// Whether a price is within `band_bps` basis points of a reference price,
+// the last trade or the open. The band is cut at the whole.
+pub within_band = function (
+    price: u64,
+    reference: u64,
+    reference_ok: Le(nat(reference), 1000000000),
+    band_bps: u64,
+) -> Result(u64, Fault) {
+    .No = bps_whole < band_bps else { .Yes { .Error(reason = .Malformed) } };
+    band_ok: Le(nat(band_bps), 10000) = _;
+    fits = lemmas.mul_below(pow2(64), reference_ok, band_ok, _);
+    (q = allowed) = mul_div_down(a = reference, b = band_bps, d = bps_whole);
+    (span) = gap(a = price, b = reference);
+    .No = allowed < span else { .Yes { .Error(reason = .BadPrice) } };
+    .Ok(value = span)
+};
+
+// ---- A new order -----------------------------------------------------------
+
+// A new-order request as it is read off the wire, before any check.
+pub Request = type {
+    pub Request(id: u64, account: u32, side: u8, kind: u8, price: u64, qty: u64, stamp: u64),
+};
+
+// Every check of a new order, in the order the venue reports them: the codes
+// first, then the account, then the price and the quantity.
+pub order_of = function (rules: Grid, opened: u64, request: Request) -> Result(Order, Fault) {
+    .Request(id, account, side = side_raw, kind = kind_raw, price = price_raw, qty = qty_raw, stamp) = request;
+    .Ok(value = side) = side_of(code = side_raw) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = kind) = kind_of(code = kind_raw) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = owner) = check_open(number = account, opened) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = priced) = check_price(rules, price = price_raw) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = sized) = check_qty(rules, qty = qty_raw) else { .Error(reason) { .Error(reason) } };
+    .Price(value = price) = priced;
+    .Qty(value = qty) = sized;
+    .Ok(value = .Order(id, account = owner.number, side, kind, price, qty, filled = 0, stamp))
+};
+
+// The same, with the fat-finger limit on the notional of the order.
+pub order_within = function (rules: Grid, opened: u64, request: Request, limit: u64) -> Result(Order, Fault) {
+    .Ok(value = order) = order_of(rules, opened, request) else { .Error(reason) { .Error(reason) } };
+    price_ok: Le(nat(order.price), 1000000000) = _;
+    qty_ok: Le(nat(order.qty), 1000000000) = _;
+    .Ok = check_notional(price = order.price, qty = order.qty, limit, price_ok = price_ok, qty_ok = qty_ok) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = order)
+};

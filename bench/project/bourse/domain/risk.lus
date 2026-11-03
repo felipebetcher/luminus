@@ -1,0 +1,279 @@
+// bourse/domain/risk.lus
+// The checks an order passes before it reaches the book. Each check gives the
+// fault that refuses the order, or none; `pre_trade` runs them in the order a
+// desk reads a reject: the price, the size, the account's funds, then its
+// exposure. Limits are set per account by the venue and read from the risk
+// table at the start of a session.
+
+(Order, Side, Flag, remaining) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(max_orders) = bourse.core.limits;
+money = bourse.util.money;
+(Cash) = bourse.util.money;
+rates = bourse.util.rates;
+(Bps) = bourse.util.rates;
+position = bourse.domain.position;
+(Position) = bourse.domain.position;
+ledger = bourse.domain.ledger;
+(Balance) = bourse.domain.ledger;
+clock = bourse.core.clock;
+(Stamp) = bourse.core.clock;
+bounds = tessera.num.bounds;
+
+// ---- Limits ----------------------------------------------------------------
+
+pub Limits = type {
+    pub Limits(
+        order_value: Cash,
+        exposure: Cash,
+        open_orders: u64,
+        band: Bps,
+        max_size: u64,
+        open_ok: Le(nat(open_orders), 1024),
+        size_ok: Le(nat(max_size), 1000000000),
+    ),
+};
+
+// What a new account trades under until its limits are set: small orders,
+// a narrow band, few orders at once.
+pub starter: Limits = .Limits(
+    order_value = .Cash(amount = 100000000000),
+    exposure = .Cash(amount = 1000000000000),
+    open_orders = 16,
+    band = .Bps(value = 500),
+    max_size = 1000000,
+);
+
+// Limits from the risk table. A cap of open orders above what one book holds
+// is held at that.
+pub limits_of = function (order_value: u64, exposure: u64, open_orders: u64, band_bps: u64, max_size: u64) -> Result(Limits, Fault) {
+    .Some(value = value_cap) = money.cash_of(amount = order_value) else { .None { .Error(reason = .Malformed) } };
+    .Some(value = exposure_cap) = money.cash_of(amount = exposure) else { .None { .Error(reason = .Malformed) } };
+    .Some(value = band) = rates.bps_of(value = band_bps) else { .None { .Error(reason = .Malformed) } };
+    .No = 1000000000 < max_size else { .Yes { .Error(reason = .Malformed) } };
+    (low = open) = bounds.least(a = open_orders, b = max_orders);
+    .Ok(value = .Limits(order_value = value_cap, exposure = exposure_cap, open_orders = open, band, max_size))
+};
+
+// ---- What an account has open ----------------------------------------------
+
+// The state of one account in one symbol, as the risk check sees it: its
+// position, the value of its resting orders on each side, and how many
+// orders rest.
+pub Exposure = type {
+    pub Exposure(held: Position, bids: Cash, asks: Cash, open: u64, open_ok: Le(nat(open), 1024)),
+};
+
+pub nothing_open: Exposure = .Exposure(held = position.flat, bids = money.zero, asks = money.zero, open = 0);
+
+// The value of what is left of an order.
+pub order_value = function (order: Order) -> Cash {
+    (left) = remaining(order);
+    price_ok: Le(nat(order.price), 1000000000) = _;
+    (value) = money.notional(price = order.price, qty = left);
+    money.from_notional(value)
+};
+
+// The value of a position at `mark`, long or short.
+pub position_value = function (held: Position, mark: u64, mark_ok: Le(nat(mark), 1000000000))
+    -> (worth: Cash, below: Le(nat(worth.amount), 1000000000000000000)) {
+    (size) = position.size(position = held);
+    (value) = money.notional(price = mark, qty = size);
+    (worth = money.from_notional(value))
+};
+
+// The gross exposure: the position at `mark` and every resting order, as if
+// all of them filled the way that makes the position larger.
+pub gross = function (open: Exposure, mark: u64, mark_ok: Le(nat(mark), 1000000000)) -> Result(Cash, Fault) {
+    (worth) = position_value(held = open.held, mark);
+    (high = sided) = bounds.most(a = open.bids.amount, b = open.asks.amount);
+    resting: Cash = .Cash(amount = sided);
+    money.plus(a = worth, b = resting)
+};
+
+// An order accepted: its value rests on its side.
+pub on_accept = function (open: Exposure, order: Order) -> Result(Exposure, Fault) {
+    .Exposure(held, bids, asks, open = count) = open;
+    .Yes = count < 1024 else { .No { .Error(reason = .BookFull) } };
+    value = order_value(order);
+    match order.side {
+        .Buy {
+            .Ok(value = more) = money.plus(a = bids, b = value) else { .Error(reason) { .Error(reason) } };
+            .Ok(value = .Exposure(held, bids = more, asks, open = count + 1))
+        }
+        .Sell {
+            .Ok(value = more) = money.plus(a = asks, b = value) else { .Error(reason) { .Error(reason) } };
+            .Ok(value = .Exposure(held, bids, asks = more, open = count + 1))
+        }
+    }
+};
+
+// An order that left the book, filled or cancelled, with `value` of it still
+// resting before it left.
+pub on_leave = function (open: Exposure, side: Side, value: Cash) -> Exposure {
+    .Exposure(held, bids, asks, open = count) = open;
+    (diff = fewer) = bounds.saturating_sub(a = count, b = 1);
+    match side {
+        .Buy { .Exposure(held, bids = money.minus_floor(a = bids, b = value), asks, open = fewer) }
+        .Sell { .Exposure(held, bids, asks = money.minus_floor(a = asks, b = value), open = fewer) }
+    }
+};
+
+// ---- Checks ----------------------------------------------------------------
+
+pub check_value = function (order: Order, limits: Limits) -> Option(Fault) {
+    value = order_value(order);
+    match money.covers(a = limits.order_value, b = value) {
+        .Yes { .None }
+        .No { .Some(value = .RiskLimit) }
+    }
+};
+
+// A price outside the band around the reference price is refused, as a fat
+// finger rather than a trade.
+pub check_band = function (order: Order, reference: u64, reference_ok: Le(nat(reference), 1000000000), limits: Limits) -> Option(Fault) {
+    band = rates.band_around(reference, width = limits.band);
+    match rates.inside(band, price = order.price) {
+        .On { .None }
+        .Off { .Some(value = .BadPrice) }
+    }
+};
+
+pub check_open = function (open: Exposure, limits: Limits) -> Option(Fault) {
+    match open.open < limits.open_orders {
+        .Yes { .None }
+        .No { .Some(value = .BookFull) }
+    }
+};
+
+// The position the order would leave if it filled whole, against the size
+// cap of the account.
+pub check_size = function (open: Exposure, order: Order, limits: Limits) -> Option(Fault) {
+    (left) = remaining(order);
+    price_ok: Le(nat(order.price), 1000000000) = _;
+    .Ok(value = after) = position.apply(position = open.held, side = order.side, price = order.price, qty = left) else {
+        .Error(reason) { .Some(value = reason) }
+    };
+    (size) = position.size(position = after);
+    match limits.max_size < size {
+        .Yes { .Some(value = .RiskLimit) }
+        .No { .None }
+    }
+};
+
+// A buy rests on cash: the account's free cash has to cover its value.
+pub check_funds = function (order: Order, balance: Balance) -> Option(Fault) {
+    .Buy = order.side else { .Sell { .None } };
+    (free) = ledger.available(balance);
+    value = order_value(order);
+    match free < value.amount {
+        .Yes { .Some(value = .NoFunds) }
+        .No { .None }
+    }
+};
+
+// The exposure with the order added, against the account's cap.
+pub check_exposure = function (
+    open: Exposure,
+    order: Order,
+    mark: u64,
+    mark_ok: Le(nat(mark), 1000000000),
+    limits: Limits,
+) -> Option(Fault) {
+    .Ok(value = grown) = on_accept(open, order) else { .Error(reason) { .Some(value = reason) } };
+    .Ok(value = total) = gross(open = grown, mark) else { .Error { .Some(value = .RiskLimit) } };
+    match money.covers(a = limits.exposure, b = total) {
+        .Yes { .None }
+        .No { .Some(value = .RiskLimit) }
+    }
+};
+
+// Every check, the first fault wins. `mark` is the last trade price, and is
+// the reference of the band.
+pub pre_trade = function (
+    order: Order,
+    open: Exposure,
+    balance: Balance,
+    mark: u64,
+    mark_ok: Le(nat(mark), 1000000000),
+    limits: Limits,
+) -> Option(Fault) {
+    .None = check_band(order, reference = mark, limits) else { .Some(value = fault) { .Some(value = fault) } };
+    .None = check_value(order, limits) else { .Some(value = fault) { .Some(value = fault) } };
+    .None = check_open(open, limits) else { .Some(value = fault) { .Some(value = fault) } };
+    .None = check_size(open, order, limits) else { .Some(value = fault) { .Some(value = fault) } };
+    .None = check_funds(order, balance) else { .Some(value = fault) { .Some(value = fault) } };
+    check_exposure(open, order, mark, limits)
+};
+
+// Whether an account may trade at all: it is refused once its exposure is
+// past its cap, as after a fall in the mark, until it trades down.
+pub may_trade = function (open: Exposure, mark: u64, mark_ok: Le(nat(mark), 1000000000), limits: Limits) -> Flag {
+    .Ok(value = total) = gross(open, mark) else { .Error { .Off } };
+    match money.covers(a = limits.exposure, b = total) {
+        .Yes { .On }
+        .No { .Off }
+    }
+};
+
+// ---- Message rate -----------------------------------------------------------
+// An account may send `cap` orders in each window of `width` nanoseconds. The
+// count starts again in each new window, so a burst at the end of one window
+// and the start of the next passes at most twice the cap.
+
+pub Throttle = type {
+    pub Throttle(window: u64, used: u64, cap: u64, width: u64, used_ok: Le(nat(used), nat(cap)), width_ok: Lt(0, nat(width))),
+};
+
+pub throttle_of = function (cap: u64, width: u64) -> Option(Throttle) {
+    .No = width == 0 else { .Yes { .None } };
+    .Some(value = .Throttle(window = 0, used = 0, cap, width))
+};
+
+// One more message at `at`: counted in its window, or refused where the
+// window is used up. A message from an earlier window than the one counted,
+// which the gateway's clock never gives, is counted in the current one.
+pub admit = function (throttle: Throttle, at: Stamp) -> (refused: Option(Fault), after: Throttle) {
+    .Throttle(window, used, cap, width) = throttle;
+    (index = now) = clock.bucket(at = at.nanos, size = width, size_ok = throttle.width_ok);
+    .No = window < now else {
+        .Yes {
+            .No = cap == 0 else { .Yes { (refused = .Some(value = .RiskLimit), after = throttle) } };
+            (refused = .None, after = .Throttle(window = now, used = 1, cap, width))
+        }
+    };
+    .Yes = used < cap else { .No { (refused = .Some(value = .RiskLimit), after = throttle) } };
+    (refused = .None, after = .Throttle(window, used = used + 1, cap, width))
+};
+
+// What is left of the current window's messages.
+pub headroom = function (throttle: Throttle) -> u64 {
+    throttle.cap - throttle.used
+};
+
+// ---- Circuit breaker --------------------------------------------------------
+// Trading in a symbol halts when a trade moves the price further than the
+// breaker's rate from the reference, which is reset at each auction.
+
+pub Breaker = type {
+    pub Breaker(reference: u64, limit: Bps, tripped: Flag, reference_ok: Le(nat(reference), 1000000000)),
+};
+
+pub breaker_at = function (reference: u64, reference_ok: Le(nat(reference), 1000000000), limit: Bps) -> Breaker {
+    .Breaker(reference, limit, tripped = .Off)
+};
+
+// A trade at `price` seen by the breaker. Once tripped it stays so until it
+// is reset.
+pub observe = function (breaker: Breaker, price: u64) -> (fault: Option(Fault), after: Breaker) {
+    .Off = breaker.tripped else { .On { (fault = .Some(value = .Halted), after = breaker) } };
+    moved = rates.move_bps(reference = breaker.reference, price);
+    .Yes = rates.at_most(a = breaker.limit, b = moved) else { .No { (fault = .None, after = breaker) } };
+    .Breaker(reference, limit) = breaker;
+    (fault = .Some(value = .Halted), after = .Breaker(reference, limit, tripped = .On))
+};
+
+// A new reference, as an auction sets it, and the breaker armed again.
+pub reset = function (breaker: Breaker, reference: u64, reference_ok: Le(nat(reference), 1000000000)) -> Breaker {
+    breaker_at(reference, limit = breaker.limit)
+};

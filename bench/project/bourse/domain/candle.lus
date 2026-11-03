@@ -1,0 +1,249 @@
+// bourse/domain/candle.lus
+// Candles: the open, high, low and close of the trades in one clock bucket,
+// with their volume. A series keeps one candle per bucket in a Vec on the
+// heap, oldest first; a trade of the current bucket updates the latest candle
+// in place, a trade of a new bucket opens one, and a late trade finds its own.
+
+(Event, Host, puts) = std.effects;
+(Ref, Access, Heap) = std.memory;
+vec = std.vec;
+(Vec) = std.vec;
+(Fill, Flag) = bourse.core.types;
+(Stamp, bucket, nanos_per_minute) = bourse.core.clock;
+log = bourse.util.log;
+(Logger, Level) = bourse.util.log;
+(saturating_add) = tessera.num.bounds;
+
+// Every price of a candle is a price of a trade, so it is at most max_price,
+// and the open and the close lie between the low and the high.
+pub Candle = type {
+    pub Candle(
+        bucket: u64,
+        open: u64,
+        high: u64,
+        low: u64,
+        close: u64,
+        volume: u64,
+        trades: u64,
+        high_ok: Le(nat(high), 1000000000),
+        low_open: Le(nat(low), nat(open)),
+        open_high: Le(nat(open), nat(high)),
+        low_close: Le(nat(low), nat(close)),
+        close_high: Le(nat(close), nat(high)),
+    ),
+};
+
+// What became of a trade given to a series.
+pub Placed = * type {
+    // The candle of its bucket took it.
+    pub Updated,
+    // It opened the candle of a new bucket.
+    pub Opened,
+    // Its bucket is older than any candle kept.
+    pub Late,
+    // A new candle was needed and the heap had no room.
+    pub NoRoom,
+};
+
+// ---- One candle ------------------------------------------------------------
+
+// The candle a first trade opens.
+pub start = function (index: u64, price: u64, qty: u64, price_ok: Le(nat(price), 1000000000)) -> Candle {
+    .Candle(bucket = index, open = price, high = price, low = price, close = price, volume = qty, trades = 1)
+};
+
+// The candle after one more trade, which closes it for now.
+pub add_trade = function (candle: Candle, price: u64, qty: u64, price_ok: Le(nat(price), 1000000000)) -> Candle {
+    .Candle(bucket, open, high, low, volume, trades) = candle;
+    volume_now = saturating_add(a = volume, b = qty).sum;
+    trades_now = saturating_add(a = trades, b = 1).sum;
+    match high < price {
+        .Yes { .Candle(bucket, open, high = price, low, close = price, volume = volume_now, trades = trades_now) }
+        .No {
+            match price < low {
+                .Yes { .Candle(bucket, open, high, low = price, close = price, volume = volume_now, trades = trades_now) }
+                .No { .Candle(bucket, open, high, low, close = price, volume = volume_now, trades = trades_now) }
+            }
+        }
+    }
+};
+
+// Two candles as one, `first` the earlier: its open, the later's close, the
+// extremes of both. Its bucket is the earlier's, as a roll-up labels a span
+// by where it starts.
+pub merge = function (first: Candle, second: Candle) -> Candle {
+    top: (value: u64, ok: Le(nat(value), 1000000000), above_first: Le(nat(first.high), nat(value)), above_second: Le(nat(second.high), nat(value))) =
+        match first.high < second.high {
+            .Yes { (value = second.high) }
+            .No { (value = first.high) }
+        };
+    bottom: (value: u64, below_first: Le(nat(value), nat(first.low)), below_second: Le(nat(value), nat(second.low))) =
+        match first.low < second.low {
+            .Yes { (value = first.low) }
+            .No { (value = second.low) }
+        };
+    .Candle(
+        bucket = first.bucket,
+        open = first.open,
+        high = top.value,
+        low = bottom.value,
+        close = second.close,
+        volume = saturating_add(a = first.volume, b = second.volume).sum,
+        trades = saturating_add(a = first.trades, b = second.trades).sum,
+    )
+};
+
+// The move of a candle from its open to its close, and its direction.
+pub Body = * type { pub Rising, pub Falling, pub Doji };
+
+pub body = function (candle: Candle) -> (direction: Body, size: u64) {
+    match candle.open < candle.close {
+        .Yes { (direction = .Rising, size = candle.close - candle.open) }
+        .No {
+            match candle.close < candle.open {
+                .Yes { (direction = .Falling, size = candle.open - candle.close) }
+                .No { (direction = .Doji, size = 0) }
+            }
+        }
+    }
+};
+
+// The range of a candle, high less low.
+pub range = function (candle: Candle) -> u64 {
+    candle.high - candle.low
+};
+
+// ---- A series --------------------------------------------------------------
+
+// The position of the candle of `index`, searched from the latest back: a
+// late trade is almost always of the bucket just before.
+find_bucket = function (vector: Ref(Vec(T = Candle)), held: 0 Vec(T = Candle), read: Access(vector, held), index: u64)
+    -> (found: Option((at: u64, below: Lt(nat(at), length(held.items)))), read) {
+    (count) = vec.size(vector);
+    place: Option((at: u64, below: Lt(nat(at), length(held.items)))) = loop (left: u64 = count, inside: Le(nat(left), nat(count))) {
+        .Yes = 0 < left else { .No { .None } };
+        i = left - 1;
+        (got = candle) = vec.get(vector, index = i);
+        match candle.bucket == index {
+            .Yes { .Some(value = (at = i)) }
+            .No {
+                // Candles are in bucket order: past an older one, none is left.
+                .No = candle.bucket < index else { .Yes { .None } };
+                self(left = i)
+            }
+        }
+    };
+    (found = place)
+};
+
+// A fill given to a series of candles `width` nanoseconds wide.
+pub record = function (
+    heap: Heap,
+    vector: Ref(Vec(T = Candle)),
+    held: 0 Vec(T = Candle),
+    access: Access(vector, held),
+    width: u64,
+    width_ok: Lt(0, nat(width)),
+    fill: Fill,
+) -> (heap, after: 0 Vec(T = Candle), access: Access(vector, after), placed: Placed) {
+    (index) = bucket(at = fill.stamp, size = width);
+    price_ok: Le(nat(fill.price), 1000000000) = _;
+    (count) = vec.size(vector);
+    opened: Candle = start(index, price = fill.price, qty = fill.qty);
+    .Yes = 0 < count else {
+        .No {
+            .Yes = vec.grow(vector).room else { .No { (placed = .NoRoom) } };
+            vec.push(vector, item = opened);
+            (placed = .Opened)
+        }
+    };
+    (got = latest) = vec.get(vector, index = count - 1);
+    .No = latest.bucket < index else {
+        .Yes {
+            .Yes = vec.grow(vector).room else { .No { (placed = .NoRoom) } };
+            vec.push(vector, item = opened);
+            (placed = .Opened)
+        }
+    };
+    (found) = find_bucket(vector, index);
+    .Some(value = slot) = found else { .None { (placed = .Late, after = held) } };
+    (got = old) = vec.get(vector, index = slot.at);
+    (after = updated) = vec.set(vector, index = slot.at, value = add_trade(candle = old, price = fill.price, qty = fill.qty));
+    (placed = .Updated, after = updated)
+};
+
+// The same, with what an operator should see logged: a late trade at a
+// warning, a heap out of room at an error.
+pub record_logged = function (
+    done: List(Event),
+    host: Host(done),
+    heap: Heap,
+    vector: Ref(Vec(T = Candle)),
+    held: 0 Vec(T = Candle),
+    access: Access(vector, held),
+    logger: Logger,
+    at: Stamp,
+    fill: Fill,
+) -> (host: Host(append(_, done)), heap, after: 0 Vec(T = Candle), access: Access(vector, after), logger: Logger, placed: Placed) {
+    (placed, after = kept) = record(vector, width = nanos_per_minute, fill);
+    marked: (level: Level, flagged: Flag) = match placed {
+        .Late { (level = .Warn, flagged = .On) }
+        .NoRoom { (level = .Error, flagged = .On) }
+        _ { (level = .Debug, flagged = .Off) }
+    };
+    .On = marked.flagged else { .Off { (logger, placed, after = kept) } };
+    level = marked.level;
+    (verdict, after = gated) = log.gate(logger, level, at);
+    match verdict {
+        .On {
+            log.say_level(level);
+            match placed {
+                .Late { puts(text = "candle: trade older than the series dropped"); }
+                _ { puts(text = "candle: no room for a new candle"); }
+            };
+        }
+        .Off { }
+    };
+    (logger = gated, placed, after = kept)
+};
+
+// The candles from position `first` on, `count` of them, as one: five
+// one-minute candles as a five-minute one.
+pub roll_up = function (
+    vector: Ref(Vec(T = Candle)),
+    held: 0 Vec(T = Candle),
+    read: Access(vector, held),
+    first: u64,
+    count: u64,
+) -> (rolled: Option(Candle), read) {
+    (count = size) = vec.size(vector);
+    .No = size < first else { .Yes { (rolled = .None) } };
+    .Yes = first < size else { .No { (rolled = .None) } };
+    (got = head) = vec.get(vector, index = first);
+    left = size - first;
+    span: (value: u64, within: Le(nat(value), nat(left))) = match left < count {
+        .Yes { (value = left) }
+        .No { (value = count) }
+    };
+    merged: Candle = loop (i: u64 = 1, acc: Candle = head) {
+        .Yes = i < span.value else { .No { acc } };
+        (got = next) = vec.get(vector, index = first + i);
+        self(i = i + 1, acc = merge(first = acc, second = next))
+    };
+    (rolled = .Some(value = merged))
+};
+
+// The latest candle, where there is one.
+pub latest = function (vector: Ref(Vec(T = Candle)), held: 0 Vec(T = Candle), read: Access(vector, held))
+    -> (got: Option(Candle), read) {
+    (count) = vec.size(vector);
+    .Yes = 0 < count else { .No { (got = .None) } };
+    (got = candle) = vec.get(vector, index = count - 1);
+    (got = .Some(value = candle))
+};
+
+// The series given back to the heap.
+pub close_series = function (heap: Heap, series: Vec(T = Candle)) -> (heap) {
+    vec.clear(vector = series.ref);
+    vec.free(vector = series);
+};

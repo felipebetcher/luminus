@@ -1,0 +1,336 @@
+// bourse/service/clearing.lus
+// The end of a session in the back office. The session's fills are netted
+// by pair and settled in the ledger with their fees, which go to the venue's
+// account; each member's position in the symbol is brought up to date; then
+// every member is valued at the closing mark against its margin, and those
+// below it are listed to be called or closed out.
+
+(Fill, Flag) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(max_price) = bourse.core.limits;
+ids = bourse.core.ids;
+(Account) = bourse.core.ids;
+(Ref, Access, Heap) = std.memory;
+vec = std.vec;
+(Vec) = std.vec;
+settlement = bourse.domain.settlement;
+(Net) = bourse.domain.settlement;
+fees = bourse.domain.fees;
+(Tier) = bourse.domain.fees;
+ledger = bourse.domain.ledger;
+(Balance) = bourse.domain.ledger;
+position = bourse.domain.position;
+(Position) = bourse.domain.position;
+margin = bourse.domain.margin;
+(Holding, Rates, Health) = bourse.domain.margin;
+bounds = tessera.num.bounds;
+
+// ---- What a run works on ---------------------------------------------------
+
+// A member's position in the session's symbol.
+pub Seat = type {
+    pub Seat(account: u32, held: Position),
+};
+
+// A member below its maintenance margin, and what the venue does about it.
+pub Call = type {
+    pub Call(account: u32, health: Health),
+};
+
+// What the run is told: the symbol and its closing mark, the venue's own
+// account, the fee tier of the session and the margin rates of the symbol.
+pub Terms = type {
+    pub Terms(
+        symbol: u32,
+        venue: Account,
+        tier: Tier,
+        rates: Rates,
+        mark: u64,
+        mark_ok: Le(nat(mark), 1000000000),
+    ),
+};
+
+pub terms_of = function (symbol: u32, venue: u32, tier: Tier, rates: Rates, mark: u64) -> Result(Terms, Fault) {
+    .Some(value = house) = ids.check_account(number = venue) else { .None { .Error(reason = .UnknownAccount) } };
+    .No = max_price < mark else { .Yes { .Error(reason = .BadPrice) } };
+    .Ok(value = .Terms(symbol, venue = house, tier, rates, mark))
+};
+
+// The scratch space of a run, kept from one session to the next: the table
+// of nets, the holdings of the member being valued, and the calls made.
+pub Desk = type {
+    pub Desk(nets: Vec(T = Net), holdings: Vec(T = Holding), calls: Vec(T = Call)),
+};
+
+pub open_desk = function (heap: Heap, cap: u64) -> (heap, made: Option(Desk)) {
+    .Some(value = nets) = vec.new(cap, T = Net).made else { .None { (made = .None) } };
+    .Some(value = holdings) = vec.new(cap = 1, T = Holding).made else {
+        .None {
+            vec.free(vector = nets);
+            (made = .None)
+        }
+    };
+    .Some(value = calls) = vec.new(cap, T = Call).made else {
+        .None {
+            vec.free(vector = nets);
+            vec.free(vector = holdings);
+            (made = .None)
+        }
+    };
+    (made = .Some(value = .Desk(nets, holdings, calls)))
+};
+
+pub close_desk = function (heap: Heap, desk: Desk) -> (heap) {
+    .Desk(nets, holdings, calls) = desk;
+    vec.clear(vector = nets.ref);
+    vec.free(vector = nets);
+    vec.clear(vector = holdings.ref);
+    vec.free(vector = holdings);
+    vec.clear(vector = calls.ref);
+    vec.free(vector = calls);
+};
+
+// ---- Positions -------------------------------------------------------------
+
+// Every seat's position replayed through the session's fills, in place. The
+// first seat whose position would break a bound stops the run: the seats
+// before it are updated, the others are as they were.
+pub update_seats = function (
+    fills: Ref(Vec(T = Fill)),
+    fills_held: 0 Vec(T = Fill),
+    read: Access(fills, fills_held),
+    seats: Ref(Vec(T = Seat)),
+    held: 0 Vec(T = Seat),
+    access: Access(seats, held),
+) -> (done: Result(u64, Fault), read, after: 0 Vec(T = Seat), access: Access(seats, after)) {
+    (count) = vec.size(vector = seats);
+    loop (
+        i: u64 = 0,
+        now: 0 Vec(T = Seat) = held,
+        access: Access(seats, now),
+        long: Eq(length(now.items), nat(count)),
+    ) {
+        .Yes = i < count else { .No { (done = .Ok(value = i), after = now) } };
+        (got = seat) = vec.get(vector = seats, index = i);
+        (position = moved) = position.replay(fills, start = seat.held, account = seat.account);
+        .Ok(value = next) = moved else { .Error(reason) { (done = .Error(reason), after = now) } };
+        updated: Seat = .Seat(account = seat.account, held = next);
+        vec.set(vector = seats, index = i, value = updated);
+        kept = length_set_nth(now.items, nat(i), updated);
+        self(i = i + 1)
+    }
+};
+
+// ---- Margin ----------------------------------------------------------------
+
+// A seat valued at the closing mark under the symbol's rates.
+holding_of = function (seat: Seat, terms: Terms) -> Holding {
+    .Holding(symbol = terms.symbol, held = seat.held, mark = terms.mark, terms = terms.rates, mark_ok = terms.mark_ok)
+};
+
+// The health of one member: its holdings, here the one of this symbol, put
+// in the scratch Vec and valued against its balance.
+pub assess = function (
+    heap: Heap,
+    scratch: Ref(Vec(T = Holding)),
+    held: 0 Vec(T = Holding),
+    access: Access(scratch, held),
+    balance: Balance,
+    holding: Holding,
+) -> (health: Result(Health, Fault), heap, after: 0 Vec(T = Holding), access: Access(scratch, after)) {
+    vec.clear(vector = scratch);
+    .Yes = vec.grow(vector = scratch).room else { .No { (health = .Error(reason = .BookFull)) } };
+    vec.push(vector = scratch, item = holding);
+    (equity = valued) = margin.equity(balance, holdings = scratch);
+    .Ok(value = worth) = valued else { .Error(reason) { (health = .Error(reason)) } };
+    (needs = summed) = margin.account_needs(holdings = scratch);
+    .Ok(value = needs) = summed else { .Error(reason) { (health = .Error(reason)) } };
+    (health = .Ok(value = margin.health(equity = worth, needs)))
+};
+
+// How many members a review called, and how many it closed out.
+pub Tally = type {
+    pub Tally(called: u64, liquidated: u64),
+};
+
+pub no_calls: Tally = .Tally(called = 0, liquidated = 0);
+
+// A tally with one more verdict counted. Healthy members are not counted.
+count_health = function (tally: Tally, health: Health) -> Tally {
+    .Tally(called, liquidated) = tally;
+    match health {
+        .Healthy { tally }
+        .Called { .Tally(called = bounds.saturating_add(a = called, b = 1).sum, liquidated) }
+        .Liquidate { .Tally(called, liquidated = bounds.saturating_add(a = liquidated, b = 1).sum) }
+    }
+};
+
+// The balance of a seat's account, where the account is in the table.
+balance_for = function (
+    table: Ref(Vec(T = Balance)),
+    held: 0 Vec(T = Balance),
+    read: Access(table, held),
+    account: u32,
+) -> (balance: Result(Balance, Fault), read) {
+    .Some(value = member) = ids.check_account(number = account) else {
+        .None { (balance = .Error(reason = .UnknownAccount)) }
+    };
+    ledger.balance_of(table, account = member)
+};
+
+// A call added to the list, where the heap has room for it.
+record_call = function (heap: Heap, calls: Ref(Vec(T = Call)), held: 0 Vec(T = Call), access: Access(calls, held), call: Call)
+    -> (room: Flag, heap, after: 0 Vec(T = Call), access: Access(calls, after)) {
+    .Yes = vec.grow(vector = calls).room else { .No { (room = .Off) } };
+    vec.push(vector = calls, item = call);
+    (room = .On)
+};
+
+// Values every seat and lists those below their margin in `calls`. A member
+// that cannot be valued stops the review with its fault.
+pub review = function (
+    heap: Heap,
+    seats: Ref(Vec(T = Seat)),
+    seats_held: 0 Vec(T = Seat),
+    seats_read: Access(seats, seats_held),
+    table: Ref(Vec(T = Balance)),
+    table_held: 0 Vec(T = Balance),
+    table_read: Access(table, table_held),
+    scratch: Ref(Vec(T = Holding)),
+    scratch_held: 0 Vec(T = Holding),
+    scratch_access: Access(scratch, scratch_held),
+    calls: Ref(Vec(T = Call)),
+    held: 0 Vec(T = Call),
+    access: Access(calls, held),
+    terms: Terms,
+) -> (
+    tally: Result(Tally, Fault),
+    heap,
+    seats_read,
+    table_read,
+    scratch_after: 0 Vec(T = Holding),
+    scratch_access: Access(scratch, scratch_after),
+    after: 0 Vec(T = Call),
+    access: Access(calls, after),
+) {
+    (count) = vec.size(vector = seats);
+    loop (
+        i: u64 = 0,
+        sum: Tally = no_calls,
+        heap: Heap,
+        spare: 0 Vec(T = Holding),
+        scratch_access: Access(scratch, spare),
+        now: 0 Vec(T = Call),
+        access: Access(calls, now),
+    ) {
+        .Yes = i < count else { .No { (tally = .Ok(value = sum)) } };
+        (got = seat) = vec.get(vector = seats, index = i);
+        (balance = found) = balance_for(table, account = seat.account);
+        .Ok(value = balance) = found else {
+            .Error(reason) { (tally = .Error(reason)) }
+        };
+        (health = judged) = assess(scratch, balance, holding = holding_of(seat, terms));
+        .Ok(value = health) = judged else {
+            .Error(reason) { (tally = .Error(reason)) }
+        };
+        match health {
+            .Healthy { self(i = i + 1, sum) }
+            _ {
+                (room) = record_call(calls, call = .Call(account = seat.account, health));
+                .On = room else { .Off { (tally = .Error(reason = .BookFull)) } };
+                self(i = i + 1, sum = count_health(tally = sum, health))
+            }
+        }
+    }
+};
+
+// The call with the largest shortfall: the member the risk desk phones
+// first.
+pub largest_short = function (calls: Ref(Vec(T = Call)), held: 0 Vec(T = Call), read: Access(calls, held))
+    -> (worst: Option(Call), read) {
+    (count) = vec.size(vector = calls);
+    found: Option(Call) = loop (i: u64 = 0, best: Option(Call) = .None, top: u64 = 0) {
+        .Yes = i < count else { .No { best } };
+        (got = call) = vec.get(vector = calls, index = i);
+        short: u64 = match call.health {
+            .Healthy { 0 }
+            .Called(short = owed) { owed }
+            .Liquidate(short = owed) { owed }
+        };
+        match top < short {
+            .Yes { self(i = i + 1, best = .Some(value = call), top = short) }
+            .No { self(i = i + 1, best, top) }
+        }
+    };
+    (worst = found)
+};
+
+// ---- The run ---------------------------------------------------------------
+
+// What a clearing run reports to the operator.
+pub Summary = type {
+    pub Summary(
+        fills: u64,
+        pairs: u64,
+        fees: u64,
+        rebates: u64,
+        venue_cash: u64,
+        seats: u64,
+        tally: Tally,
+    ),
+};
+
+// The whole run: settle, take the fees, update the positions, review the
+// margins. The calls of the run are left in the desk for the risk desk to
+// read; the calls of an earlier run are dropped first.
+pub clear_session = function (
+    heap: Heap,
+    fills: Ref(Vec(T = Fill)),
+    fills_held: 0 Vec(T = Fill),
+    read: Access(fills, fills_held),
+    seats: Ref(Vec(T = Seat)),
+    seats_held: 0 Vec(T = Seat),
+    seats_access: Access(seats, seats_held),
+    table: Ref(Vec(T = Balance)),
+    table_held: 0 Vec(T = Balance),
+    table_access: Access(table, table_held),
+    desk: Ref(Desk),
+    held: 0 Desk,
+    access: Access(desk, held),
+    terms: Terms,
+) -> (
+    summary: Result(Summary, Fault),
+    heap,
+    read,
+    seats_after: 0 Vec(T = Seat),
+    seats_access: Access(seats, seats_after),
+    table_after: 0 Vec(T = Balance),
+    table_access: Access(table, table_after),
+    after: 0 Desk,
+    access: Access(desk, after),
+) {
+    vec.clear(vector = desk.calls.ref);
+    (done = settled) = settlement.settle(fills, nets = desk.nets.ref, table, venue = terms.venue, tier = terms.tier);
+    .Ok(value = pairs) = settled else { .Error(reason) { (summary = .Error(reason)) } };
+    (takings = taken) = fees.session_takings(fills, tier = terms.tier);
+    .Ok(value = takings) = taken else { .Error(reason) { (summary = .Error(reason)) } };
+    (done = moved) = update_seats(fills, seats);
+    .Ok(value = updated) = moved else { .Error(reason) { (summary = .Error(reason)) } };
+    (tally = reviewed) = review(seats, table, scratch = desk.holdings.ref, calls = desk.calls.ref, terms);
+    .Ok(value = tally) = reviewed else { .Error(reason) { (summary = .Error(reason)) } };
+    (balance = house) = ledger.balance_of(table, account = terms.venue);
+    venue_cash: u64 = match house {
+        .Ok(value = balance) { balance.cash }
+        .Error { 0 }
+    };
+    (count) = vec.size(vector = fills);
+    (summary = .Ok(value = .Summary(
+        fills = count,
+        pairs,
+        fees = takings.fees.sum,
+        rebates = takings.rebates.sum,
+        venue_cash,
+        seats = updated,
+        tally,
+    )))
+};

@@ -1,0 +1,233 @@
+// bourse/domain/margin.lus
+// Margin: the cash an account must hold against its open positions. Each
+// position needs a share of its value at the mark price, the initial rate to
+// open it and the lower maintenance rate to keep it. An account whose equity,
+// its cash and the profit it would realize at the marks, falls below the
+// maintenance margin is called for the difference, and liquidated where it
+// falls below half of it.
+
+(Fault) = bourse.core.fault;
+(Flag, Order, Side) = bourse.core.types;
+(Ref, Access) = std.memory;
+vec = std.vec;
+(Vec) = std.vec;
+money = bourse.util.money;
+(Cash) = bourse.util.money;
+rates = bourse.util.rates;
+(Bps) = bourse.util.rates;
+position = bourse.domain.position;
+(Position) = bourse.domain.position;
+(Balance) = bourse.domain.ledger;
+risk = bourse.domain.risk;
+
+// The two rates of a symbol. Maintenance is at most the initial rate, so a
+// position that could be opened can be kept.
+pub Rates = type {
+    pub Rates(initial: Bps, maintenance: Bps, ordered: Le(nat(maintenance.value), nat(initial.value))),
+};
+
+pub rates_of = function (initial_bps: u64, maintenance_bps: u64) -> Result(Rates, Fault) {
+    .Some(value = initial) = rates.bps_of(value = initial_bps) else { .None { .Error(reason = .Malformed) } };
+    .Some(value = maintenance) = rates.bps_of(value = maintenance_bps) else { .None { .Error(reason = .Malformed) } };
+    .Yes = rates.at_most(a = maintenance, b = initial) else { .No { .Error(reason = .Malformed) } };
+    .Ok(value = .Rates(initial, maintenance))
+};
+
+// One position of an account with the mark price it is valued at.
+pub Holding = type {
+    pub Holding(symbol: u32, held: Position, mark: u64, terms: Rates, mark_ok: Le(nat(mark), 1000000000)),
+};
+
+// What one position needs at each rate. Both round up: the venue never
+// lends a fraction of a unit. The maintenance need is never above the
+// initial one, as the rates are not.
+pub Need = type {
+    pub Need(initial: u64, maintenance: u64, ordered: Le(nat(maintenance), nat(initial)), capped: Le(nat(initial), 1000000000000000000)),
+};
+
+pub need_of = function (holding: Holding) -> Need {
+    (worth) = risk.position_value(held = holding.held, mark = holding.mark, mark_ok = holding.mark_ok);
+    (paid = keep, charged = open) = rates.shares_between(
+        amount = worth.amount,
+        small = holding.terms.maintenance,
+        large = holding.terms.initial,
+        ordered = holding.terms.ordered,
+    );
+    .Need(initial = open, maintenance = keep)
+};
+
+// The needs of every position of an account, summed. A sum past the ceiling
+// of cash is no margin any account holds, and is the fault of the request
+// that opened the last position.
+pub Needs = type {
+    pub Needs(initial: Cash, maintenance: Cash),
+};
+
+pub account_needs = function (
+    holdings: Ref(Vec(T = Holding)),
+    held: 0 Vec(T = Holding),
+    read: Access(holdings, held),
+) -> (needs: Result(Needs, Fault), read) {
+    (count) = vec.size(vector = holdings);
+    got: Result(Needs, Fault) = loop (i: u64 = 0, initial: Cash = money.zero, maintenance: Cash = money.zero) {
+        .Yes = i < count else { .No { .Ok(value = .Needs(initial, maintenance)) } };
+        (got = holding) = vec.get(vector = holdings, index = i);
+        need = need_of(holding);
+        .Ok(value = more_initial) = money.plus(a = initial, b = money.from_notional(value = need.initial)) else {
+            .Error(reason) { .Error(reason) }
+        };
+        keep_ok: Le(nat(need.maintenance), 1000000000000000000) = _;
+        .Ok(value = more_maintenance) = money.plus(a = maintenance, b = money.from_notional(value = need.maintenance)) else {
+            .Error(reason) { .Error(reason) }
+        };
+        self(i = i + 1, initial = more_initial, maintenance = more_maintenance)
+    };
+    (needs = got)
+};
+
+// ---- Equity ----------------------------------------------------------------
+// Equity is signed: the losses at the marks may be more than the cash. It is
+// kept within 2^62 of zero, which a sum of a balance and the profit of a few
+// thousand positions never leaves; one that would is refused as an overflow.
+
+pub Equity = type {
+    pub Equity(value: i64, low: IntLe(-4611686018427387904, int(value)), high: IntLe(int(value), 4611686018427387904)),
+};
+
+// A bounded sum of a bounded value and one more profit.
+gain_by = function (
+    sum: Equity,
+    gain: i64,
+    gain_low: IntLe(-1000000000000000000, int(gain)),
+    gain_high: IntLe(int(gain), 1000000000000000000),
+) -> Result(Equity, Fault) {
+    total = sum.value + gain;
+    .No = total < -4611686018427387904 else { .Yes { .Error(reason = .Overflow) } };
+    .No = 4611686018427387904 < total else { .Yes { .Error(reason = .Overflow) } };
+    .Ok(value = .Equity(value = total))
+};
+
+pub equity = function (
+    balance: Balance,
+    holdings: Ref(Vec(T = Holding)),
+    held: 0 Vec(T = Holding),
+    read: Access(holdings, held),
+) -> (equity: Result(Equity, Fault), read) {
+    (to = cash) = convert(x = balance.cash, sign = .Signed, width = .W64);
+    start: Equity = .Equity(value = cash);
+    (count) = vec.size(vector = holdings);
+    got: Result(Equity, Fault) = loop (i: u64 = 0, sum: Equity = start) {
+        .Yes = i < count else { .No { .Ok(value = sum) } };
+        (got = holding) = vec.get(vector = holdings, index = i);
+        (gain) = position.unrealized(position = holding.held, mark = holding.mark, mark_ok = holding.mark_ok);
+        .Ok(value = next) = gain_by(sum, gain) else { .Error(reason) { .Error(reason) } };
+        self(i = i + 1, sum = next)
+    };
+    (equity = got)
+};
+
+// ---- Verdicts --------------------------------------------------------------
+
+// The margin left above a need, or none where equity is at or below it.
+pub free_margin = function (equity: Equity, need: Cash) -> u64 {
+    .No = equity.value < 0 else { .Yes { 0 } };
+    (to = have) = convert(x = equity.value, sign = .Unsigned, width = .W64);
+    match have < need.amount {
+        .Yes { 0 }
+        .No { have - need.amount }
+    }
+};
+
+// How far equity is below a need: zero where it covers it.
+pub shortfall = function (equity: Equity, need: Cash) -> (short: u64, capped: Le(nat(short), 9223372036854775808)) {
+    .No = equity.value < 0 else {
+        .Yes {
+            (to = loss) = convert(x = 0 - equity.value, sign = .Unsigned, width = .W64);
+            (short = need.amount + loss)
+        }
+    };
+    (to = have) = convert(x = equity.value, sign = .Unsigned, width = .W64);
+    .Yes = have < need.amount else { .No { (short = 0) } };
+    (short = need.amount - have)
+};
+
+pub Health = * type {
+    pub Healthy,
+    pub Called(short: u64),
+    pub Liquidate(short: u64),
+};
+
+// An account below its maintenance margin is called for the difference; one
+// below half of it is closed out by the venue.
+pub health = function (equity: Equity, needs: Needs) -> Health {
+    (short) = shortfall(equity, need = needs.maintenance);
+    .No = short == 0 else { .Yes { .Healthy } };
+    half: Cash = .Cash(amount = needs.maintenance.amount / 2);
+    match short < half.amount {
+        .Yes { .Called(short) }
+        .No { .Liquidate(short) }
+    }
+};
+
+// Whether an account may open a position that needs `extra` more initial
+// margin: its free margin above what it already needs has to cover it.
+pub may_open = function (equity: Equity, needs: Needs, extra: Cash) -> Flag {
+    free = free_margin(equity, need = needs.initial);
+    match free < extra.amount {
+        .Yes { .Off }
+        .No { .On }
+    }
+};
+
+// The initial margin an order needs before it rests: the initial rate of
+// the value of what is left of it, rounded up.
+pub order_need = function (order: Order, terms: Rates) -> Cash {
+    value = risk.order_value(order);
+    (part) = rates.share_up(amount = value.amount, rate = terms.initial);
+    .Cash(amount = part)
+};
+
+// A holding marked at a new price, as the mark feed moves.
+pub remark = function (holding: Holding, mark: u64) -> Option(Holding) {
+    .No = 1000000000 < mark else { .Yes { .None } };
+    .Holding(symbol, held, terms) = holding;
+    .Some(value = .Holding(symbol, held, mark, terms))
+};
+
+// ---- Liquidation -------------------------------------------------------------
+
+// The order that closes a holding: the other side, the whole size, at the
+// mark. A flat holding needs none.
+pub close_out = function (holding: Holding) -> Option((side: Side, qty: u64, price: u64)) {
+    (size) = position.size(position = holding.held);
+    match position.direction(position = holding.held) {
+        .Flat { .None }
+        .Long { .Some(value = (side = .Sell, qty = size, price = holding.mark)) }
+        .Short { .Some(value = (side = .Buy, qty = size, price = holding.mark)) }
+    }
+};
+
+// The holding that needs the most maintenance margin: the one a liquidation
+// closes first, since closing it frees the most.
+pub largest_need = function (
+    holdings: Ref(Vec(T = Holding)),
+    held: 0 Vec(T = Holding),
+    read: Access(holdings, held),
+) -> (found: Option((index: u64, need: u64)), read) {
+    (count) = vec.size(vector = holdings);
+    best: Option((index: u64, need: u64)) = loop (i: u64 = 0, best: Option((index: u64, need: u64)) = .None) {
+        .Yes = i < count else { .No { best } };
+        (got = holding) = vec.get(vector = holdings, index = i);
+        need = need_of(holding);
+        match best {
+            .None { self(i = i + 1, best = .Some(value = (index = i, need = need.maintenance))) }
+            .Some(value = (index, need = top)) {
+                match top < need.maintenance {
+                    .Yes { self(i = i + 1, best = .Some(value = (index = i, need = need.maintenance))) }
+                    .No { self(i = i + 1, best) }
+                }
+            }
+        }
+    };
+    (found = best)
+};

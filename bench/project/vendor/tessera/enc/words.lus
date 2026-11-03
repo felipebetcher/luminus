@@ -1,0 +1,144 @@
+// enc/words.lus
+// Small fields packed into one u64, and the bytes of a word in either order.
+//
+// A key of a book entry is an instrument id, a venue and a kind in one word,
+// so it compares and hashes as one number. The layout is stated as an
+// equation, so an unpacked key is known to be the fields that were packed.
+// The byte views are for wire formats: little-endian by arithmetic,
+// big-endian through `bswap`.
+
+(Ref, Access) = std.memory;
+
+// The fields of a key word, from the high end: the id in bits 32 to 63, the
+// venue in bits 16 to 31, nothing in bits 8 to 15, and the kind in bits 0 to
+// 7. Each field is bounded by its type.
+pub Key = type {
+    pub Key(id: u32, venue: u16, kind: u8),
+};
+
+// The value of a word that holds the fields of `key`.
+pub Layout = function (word: u64, id: u32, venue: u16, kind: u8) -> 0 Type {
+    Eq(nat(word), add(add(mul(nat(id), 4294967296), mul(nat(venue), 65536)), nat(kind)))
+};
+
+// ---- Keys ------------------------------------------------------------------
+
+pub pack = function (key: Key) -> (word: u64, same: Layout(word, key.id, key.venue, key.kind)) {
+    .Key(id, venue, kind) = key;
+    (to = high) = convert(x = id, sign = .Unsigned, width = .W64);
+    (to = middle) = convert(x = venue, sign = .Unsigned, width = .W64);
+    (to = low) = convert(x = kind, sign = .Unsigned, width = .W64);
+    (word = high * 4294967296 + middle * 65536 + low)
+};
+
+// The fields of a key word, or nothing where the spare byte is not zero: a
+// word that `pack` did not make.
+pub unpack = function (word: u64) -> Option((key: Key, same: Layout(word, key.id, key.venue, key.kind))) {
+    spare = word / 256 % 256;
+    .Yes = spare == 0 else { .No { .None } };
+    (to = id) = convert(x = word / 4294967296, sign = .Unsigned, width = .W32);
+    (to = venue) = convert(x = word / 65536 % 65536, sign = .Unsigned, width = .W16);
+    (to = kind) = convert(x = word % 256, sign = .Unsigned, width = .W8);
+    .Some(value = (key = .Key(id, venue, kind)))
+};
+
+// The id of a key word, which needs no check of the spare byte.
+pub id_of = function (word: u64) -> (id: u32, same: Eq(nat(id), div(nat(word), 4294967296))) {
+    (to = id) = convert(x = word / 4294967296, sign = .Unsigned, width = .W32);
+    (id)
+};
+
+// The word with its kind replaced, the other fields kept.
+pub with_kind = function (word: u64, kind: u8)
+    -> (changed: u64, kept: Eq(div(nat(changed), 256), div(nat(word), 256)), set: Eq(rem(nat(changed), 256), nat(kind))) {
+    old = word % 256;
+    (to = new) = convert(x = kind, sign = .Unsigned, width = .W64);
+    (changed = word - old + new)
+};
+
+// ---- Bytes of a word -------------------------------------------------------
+
+// Byte `i` of `x`, counting from the low end.
+pub byte_at = function (x: u64, i: u64, inside: Lt(nat(i), 8)) -> u8 {
+    (to = byte) = convert(x = { x >> i * 8 } % 256, sign = .Unsigned, width = .W8);
+    byte
+};
+
+// The word with its bytes in the other order.
+pub swap_order = function (x: u64) -> u64 {
+    (result = swapped) = bswap(a = x);
+    swapped
+};
+
+// The eight bytes of `x` at `pos`, the low one first.
+pub write_le = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+    room: Le(add(nat(pos), 8), n),
+    x: u64,
+) -> (after: 0 Array(u8, n), full: Filled(after), access: Access(buf, after)) {
+    loop (i: u64 = 0, now: 0 Array(u8, n) = items, full: Filled(now) = filled, access: Access(buf, now)) {
+        .Yes = i < 8 else { .No { (after = now) } };
+        mut buf[pos + i] = byte_at(x, i);
+        self(i = i + 1)
+    }
+};
+
+// The eight bytes of `x` at `pos`, the high one first, as network order has
+// them.
+pub write_be = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+    room: Le(add(nat(pos), 8), n),
+    x: u64,
+) -> (after: 0 Array(u8, n), full: Filled(after), access: Access(buf, after)) {
+    write_le(buf, len, pos, x = swap_order(x))
+};
+
+// The word whose eight bytes are at `pos`, the low one first.
+pub read_le = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+    room: Le(add(nat(pos), 8), n),
+) -> (word: u64, read) {
+    value: u64 = loop (i: u64 = 0, acc: u64 = 0) {
+        .Yes = i < 8 else { .No { acc } };
+        (to = wide) = convert(x = buf[pos + i], sign = .Unsigned, width = .W64);
+        self(i = i + 1, acc = acc | wide << i * 8)
+    };
+    (word = value)
+};
+
+// The word whose eight bytes are at `pos`, the high one first.
+pub read_be = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+    room: Le(add(nat(pos), 8), n),
+) -> (word: u64, read) {
+    (word = little) = read_le(buf, len, pos);
+    (word = swap_order(x = little))
+};

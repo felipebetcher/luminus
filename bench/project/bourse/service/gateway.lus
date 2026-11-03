@@ -1,0 +1,330 @@
+// bourse/service/gateway.lus
+// The client edge. A frame of bytes from a session is checked against its
+// trailer, decoded into a new order or a change to a resting one, and handed
+// to the engine; a console line is read as a text command the same way.
+// Whatever the engine refuses goes back as a reject frame. Each refusal
+// costs the session the strikes its fault is worth, and a session past its
+// limit is closed: a client that keeps sending garbage stops being heard.
+
+(Ref, Access, Heap) = std.memory;
+(Order, Quote, Flag) = bourse.core.types;
+(Fault) = bourse.core.fault;
+fault = bourse.core.fault;
+codec = bourse.util.codec;
+(Reject, tag_byte) = bourse.util.codec;
+digest = bourse.util.digest;
+validate = bourse.util.validate;
+(Request) = bourse.util.validate;
+text = bourse.util.text;
+(Scale, Command) = bourse.util.text;
+orders = bourse.domain.order;
+(Change) = bourse.domain.order;
+quotes = bourse.domain.quote;
+(Engine, Receipt, submit, amend) = bourse.service.engine;
+varint = tessera.enc.varint;
+cursor = tessera.text.cursor;
+(saturating_add) = tessera.num.bounds;
+
+// A session is closed once its strikes reach this.
+pub strike_limit: u64 = 8;
+
+// ---- Sessions --------------------------------------------------------------
+
+// One client connection, logged in as one account. `reference` is the last
+// price the client was sent, from which the prices of its frames are deltas.
+pub Session = type {
+    pub Session(account: u32, strikes: u64, accepted: u64, refused: u64, reference: u64, open: Flag),
+};
+
+pub log_in = function (account: u32, reference: u64) -> Session {
+    .Session(account, strikes = 0, accepted = 0, refused = 0, reference, open = .On)
+};
+
+// What the gateway answers a frame or a line with.
+pub Reply = type {
+    pub Placed(receipt: Receipt),
+    pub Changed(ack: orders.Ack),
+    pub Shown(quote: Quote),
+    pub Refused(reject: Reject),
+};
+
+// The session after one reply: an accepted request counted, a refused one
+// counted with its strikes, and the session closed where they reach the
+// limit.
+pub after_reply = function (session: Session, reply: Reply) -> Session {
+    .Session(account, strikes, accepted, refused, reference, open) = session;
+    match reply {
+        .Refused(reject) {
+            more = saturating_add(a = strikes, b = fault.strikes(fault = reject.fault)).sum;
+            still: Flag = match more < strike_limit {
+                .Yes { open }
+                .No { .Off }
+            };
+            .Session(account, strikes = more, accepted, refused = saturating_add(a = refused, b = 1).sum, reference, open = still)
+        }
+        _ { .Session(account, strikes, accepted = saturating_add(a = accepted, b = 1).sum, refused, reference, open) }
+    }
+};
+
+refusal = function (id: u64, reason: Fault, stamp: u64) -> Reply {
+    .Refused(reject = .Reject(id, fault = reason, stamp))
+};
+
+// ---- Decoding --------------------------------------------------------------
+
+// A decoded frame: a new order, or a change to the resting order `id`.
+pub Frame = type {
+    pub NewOrder(order: Order),
+    pub Amend(id: u64, change: Change),
+};
+
+// One varint of a change frame, any error of it a malformed frame.
+field = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    pos: u64,
+) -> (got: Result((value: u64, end: u64), Fault), read) {
+    (decoded) = varint.decode(buf, len, pos);
+    match decoded {
+        .Ok(value = code) { (got = .Ok(value = (value = code.value, end = code.end))) }
+        .Error { (got = .Error(reason = .Malformed)) }
+    }
+};
+
+// A change frame: its code byte, then the id, the price, the quantity and
+// the stamp as varints. The fields a change does not use are still sent.
+read_change = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    code: u8,
+) -> (got: Result((frame: Frame, end: u64), Fault), read) {
+    (got = i) = field(buf, len, pos = 1);
+    .Ok(value = id) = i else { .Error(reason) { (got = .Error(reason)) } };
+    (got = p) = field(buf, len, pos = id.end);
+    .Ok(value = price) = p else { .Error(reason) { (got = .Error(reason)) } };
+    (got = q) = field(buf, len, pos = price.end);
+    .Ok(value = qty) = q else { .Error(reason) { (got = .Error(reason)) } };
+    (got = s) = field(buf, len, pos = qty.end);
+    .Ok(value = stamp) = s else { .Error(reason) { (got = .Error(reason)) } };
+    .Ok(value = change) = orders.change_of(code, price = price.value, qty = qty.value, stamp = stamp.value) else {
+        .Error(reason) { (got = .Error(reason)) }
+    };
+    (got = .Ok(value = (frame = .Amend(id = id.value, change), end = stamp.end)))
+};
+
+// Whether the bytes from `from` up to `to` are all zero. A frame travels in
+// a cell of fixed size, and what its message leaves of the cell before the
+// trailer is padding.
+padded = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    from: u64,
+    to: u64,
+    to_ok: Le(nat(to), n),
+) -> (clean: Flag, read) {
+    verdict: Flag = loop (i: u64 = from) {
+        .Yes = i < to else { .No { .On } };
+        .Yes = buf[i] == 0 else { .No { .Off } };
+        self(i = i + 1)
+    };
+    (clean = verdict)
+};
+
+// A frame checked against its trailer and decoded by its first byte.
+pub decode = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    reference: u64,
+    stamp: u64,
+) -> (frame: Result(Frame, Fault), read) {
+    (checked) = digest.verify(buf, len);
+    .Ok(value = (body)) = checked else { .Error(reason) { (frame = .Error(reason)) } };
+    .Yes = 0 < body else { .No { (frame = .Error(reason = .Malformed)) } };
+    code = buf[0];
+    (got = message) = match code == const tag_byte(tag = .Request) {
+        .No { read_change(buf, len, code) }
+        .Yes {
+            (decoded) = codec.read_order(buf, len, pos = 0, reference, stamp);
+            match decoded {
+                .Ok(value = (order, end)) { (got = .Ok(value = (frame = .NewOrder(order), end))) }
+                .Error(reason) { (got = .Error(reason)) }
+            }
+        }
+    };
+    .Ok(value = (frame, end)) = message else { .Error(reason) { (frame = .Error(reason)) } };
+    // The message has to end before the trailer, and leave only padding.
+    .No = body < end else { .Yes { (frame = .Error(reason = .Malformed)) } };
+    (clean) = padded(buf, from = end, to = body);
+    .On = clean else { .Off { (frame = .Error(reason = .Malformed)) } };
+    (frame = .Ok(value = frame))
+};
+
+// ---- Dispatch --------------------------------------------------------------
+
+// The request the engine validates, from an order the codec read. The
+// account is the session's: a frame that names another is refused.
+request_of = function (session: Session, order: Order) -> Result(Request, Fault) {
+    .Yes = order.account == session.account else { .No { .Error(reason = .UnknownAccount) } };
+    .Ok(value = .Request(
+        id = order.id,
+        account = order.account,
+        side = validate.side_code(side = order.side),
+        kind = validate.kind_code(kind = order.kind),
+        price = order.price,
+        qty = order.qty,
+        stamp = order.stamp,
+    ))
+};
+
+// A new order handed to the engine.
+place = function (heap: Heap, engine: Ref(Engine), held: 0 Engine, access: Access(engine, held), request: Request)
+    -> (heap, reply: Reply, after: 0 Engine, access: Access(engine, after)) {
+    (done) = submit(engine, request);
+    match done {
+        .Ok(value = receipt) { (reply = .Placed(receipt)) }
+        .Error(reason) { (reply = refusal(id = request.id, reason, stamp = request.stamp)) }
+    }
+};
+
+// A change handed to the engine.
+amend_resting = function (heap: Heap, engine: Ref(Engine), held: 0 Engine, access: Access(engine, held), account: u32, id: u64, change: Change, stamp: u64)
+    -> (heap, reply: Reply, after: 0 Engine, access: Access(engine, after)) {
+    (done) = amend(engine, number = account, id, change);
+    match done {
+        .Ok(value = ack) { (reply = .Changed(ack)) }
+        .Error(reason) { (reply = refusal(id, reason, stamp)) }
+    }
+};
+
+// One frame of a session, from the wire to the engine and back. A closed
+// session is answered `Halted` and nothing reaches the engine.
+pub on_frame = function (
+    heap: Heap,
+    engine: Ref(Engine),
+    held: 0 Engine,
+    access: Access(engine, held),
+    session: Session,
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    stamp: u64,
+) -> (heap, reply: Reply, session: Session, after: 0 Engine, access: Access(engine, after), read) {
+    .On = session.open else {
+        .Off { (reply = refusal(id = 0, reason = .Halted, stamp), session, after = held) }
+    };
+    (frame = decoded) = decode(buf, len, reference = session.reference, stamp);
+    (reply = answer) = match decoded {
+        .Ok(value = frame) {
+            match frame {
+                .NewOrder(order) {
+                    match request_of(session, order) {
+                        .Ok(value = request) { place(engine, request) }
+                        .Error(reason) { (reply = refusal(id = order.id, reason, stamp), after = held) }
+                    }
+                }
+                .Amend(id, change = asked) { amend_resting(engine, account = session.account, id, change = asked, stamp) }
+            }
+        }
+        .Error(reason) { (reply = refusal(id = 0, reason, stamp), after = held) }
+    };
+    (reply = answer, session = after_reply(session, reply = answer))
+};
+
+// A console command: a limit order, a cancel, or a look at the quote.
+obey = function (heap: Heap, engine: Ref(Engine), held: 0 Engine, access: Access(engine, held), session: Session, command: Command, stamp: u64)
+    -> (heap, reply: Reply, after: 0 Engine, access: Access(engine, after)) {
+    match command {
+        .Place(side, qty, price) {
+            request: Request = .Request(
+                id = 0,
+                account = session.account,
+                side = validate.side_code(side),
+                kind = validate.limit_code,
+                price = price.value,
+                qty = qty.value,
+                stamp,
+            );
+            place(engine, request)
+        }
+        .Cancel(id) { amend_resting(engine, account = session.account, id, change = .Cancel, stamp) }
+        .Show {
+            (quote) = quotes.quote_of(book = engine.book.ref);
+            (reply = .Shown(quote), after = held)
+        }
+    }
+};
+
+// One console line of a session: an order, a cancel, or a look at the quote.
+// A line places a limit order; the console has no other kind.
+pub on_line = function (
+    heap: Heap,
+    engine: Ref(Engine),
+    held: 0 Engine,
+    access: Access(engine, held),
+    session: Session,
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    scale: Scale,
+    stamp: u64,
+) -> (heap, reply: Reply, session: Session, after: 0 Engine, access: Access(engine, after), read) {
+    .On = session.open else {
+        .Off { (reply = refusal(id = 0, reason = .Halted, stamp), session, after = held) }
+    };
+    line = cursor.start(len);
+    (parsed) = text.parse_command(buf, line, scale);
+    (reply = answer) = match parsed {
+        .Ok(value = command) { obey(engine, session, command, stamp) }
+        .Error(reason) { (reply = refusal(id = 0, reason, stamp), after = held) }
+    };
+    (reply = answer, session = after_reply(session, reply = answer))
+};
+
+// ---- Answers ---------------------------------------------------------------
+
+// A refusal written back as a sealed frame. Gives the length of the frame,
+// or nothing where the reply is no refusal or did not fit.
+pub encode_reply = function (
+    m: Nat,
+    out: Ref(Array(u8, m)),
+    bytes: 0 Array(u8, m),
+    whole: Filled(bytes),
+    access: Access(out, bytes),
+    len: u64,
+    len_ok: Eq(nat(len), m),
+    reply: Reply,
+) -> (length: Option(u64), after: 0 Array(u8, m), full: Filled(after), access: Access(out, after)) {
+    .Refused(reject) = reply else { _ { (length = .None, after = bytes) } };
+    (end, done, after = written) = codec.write_reject(buf = out, len, pos = 0, reject);
+    .Yes = done else { .No { (length = .None, after = written) } };
+    .Yes = end < len else { .No { (length = .None, after = written) } };
+    .No = len - end < digest.trailer_bytes else { .Yes { (length = .None, after = written) } };
+    (after = sealed) = digest.seal(buf = out, len, body = end);
+    (length = .Some(value = end + digest.trailer_bytes), after = sealed)
+};

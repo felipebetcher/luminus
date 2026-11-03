@@ -1,0 +1,220 @@
+// num/fixed.lus
+// Fixed-point decimals with four places: a count of 1/10000 units, bounded
+// so that any two of them add without overflow. Prices and quantities that
+// carry a fraction are these; products and quotients go through muldiv and
+// say how they were rounded.
+
+muldiv = tessera.num.muldiv;
+lemmas = tessera.num.lemmas;
+(least, saturating_sub) = tessera.num.bounds;
+
+// Units in one whole.
+pub one_units: u64 = 10000;
+
+// The largest count of units, 10^18: 10^14 wholes. Twice it fits a u64.
+pub max_units: u64 = 1000000000000000000;
+
+// The largest whole number a Fixed holds.
+pub max_whole: u64 = 100000000000000;
+
+pub Fixed = type {
+    pub Fixed(units: u64, bounded: Le(nat(units), 1000000000000000000)),
+};
+
+pub zero: Fixed = .Fixed(units = 0);
+pub one: Fixed = .Fixed(units = 10000);
+
+// The order of two decimals.
+pub Order = * type { pub Less, pub Equal, pub Greater };
+
+// ---- Making ---------------------------------------------------------------
+
+// A whole number as a decimal.
+pub from_whole = function (n: u64, n_ok: Le(nat(n), 100000000000000)) -> (
+    value: Fixed,
+    same: Eq(nat(value.units), mul(nat(n), 10000)),
+) {
+    (value = .Fixed(units = n * 10000))
+};
+
+// The same, or nothing where `n` is past max_whole.
+pub from_whole_checked = function (n: u64) -> Option(Fixed) {
+    .No = max_whole < n else { .Yes { .None } };
+    (value) = from_whole(n);
+    .Some(value)
+};
+
+// A count of units read from the wire, when it is in range.
+pub from_units = function (units: u64) -> Option(Fixed) {
+    .No = max_units < units else { .Yes { .None } };
+    .Some(value = .Fixed(units))
+};
+
+// The whole part and the fraction, in units below one.
+pub parts = function (x: Fixed) -> (
+    whole: u64,
+    fraction: u64,
+    small: Lt(nat(fraction), 10000),
+    same: Eq(nat(x.units), add(mul(nat(whole), 10000), nat(fraction))),
+) {
+    (whole = x.units / 10000, fraction = x.units % 10000)
+};
+
+// ---- Sums -----------------------------------------------------------------
+
+// x + y, or nothing past the range. The sum itself always fits a u64.
+pub plus = function (x: Fixed, y: Fixed) -> Option((value: Fixed, same: Eq(nat(value.units), add(nat(x.units), nat(y.units))))) {
+    total = x.units + y.units;
+    .No = max_units < total else { .Yes { .None } };
+    .Some(value = (value = .Fixed(units = total)))
+};
+
+// x - y where y is not the larger.
+pub minus = function (x: Fixed, y: Fixed, le: Le(nat(y.units), nat(x.units))) -> (
+    value: Fixed,
+    same: Eq(nat(value.units), sub(nat(x.units), nat(y.units))),
+) {
+    (value = .Fixed(units = x.units - y.units))
+};
+
+// x - y, or zero where y is the larger.
+pub minus_floor = function (x: Fixed, y: Fixed) -> (value: Fixed, below: Le(nat(value.units), nat(x.units))) {
+    (diff) = saturating_sub(a = x.units, b = y.units);
+    (value = .Fixed(units = diff))
+};
+
+// ---- Products and quotients -----------------------------------------------
+
+// x * y, rounded down, or nothing where it does not fit.
+pub times = function (x: Fixed, y: Fixed) -> Option((value: Fixed, same: Eq(nat(value.units), div(mul(nat(x.units), nat(y.units)), 10000)))) {
+    .Some(value = (q)) = muldiv.mul_div_checked(a = x.units, b = y.units, d = 10000) else { .None { .None } };
+    .No = max_units < q else { .Yes { .None } };
+    .Some(value = (value = .Fixed(units = q)))
+};
+
+// x * y where each is at most 100000 wholes: the product fits a u64 and the
+// result is in range, so nothing can fail. A notional of a bounded price and
+// a bounded quantity is one.
+pub times_bounded = function (
+    x: Fixed,
+    y: Fixed,
+    x_ok: Le(nat(x.units), 1000000000),
+    y_ok: Le(nat(y.units), 1000000000),
+) -> (
+    value: Fixed,
+    same: Eq(nat(value.units), div(mul(nat(x.units), nat(y.units)), 10000)),
+) {
+    fits = lemmas.mul_below(pow2(64), x_ok, y_ok, _);
+    both = lemmas.mul_le_both(x_ok, y_ok);
+    (q) = muldiv.mul_div_down(a = x.units, b = y.units, d = 10000);
+    (value = .Fixed(units = q))
+};
+
+// x / y, rounded down, or nothing where y is zero or the quotient is past the
+// range.
+pub divide = function (x: Fixed, y: Fixed) -> Option((value: Fixed, same: Eq(nat(value.units), div(mul(nat(x.units), 10000), nat(y.units))))) {
+    .Some(value = (q)) = muldiv.mul_div_checked(a = x.units, b = 10000, d = y.units) else { .None { .None } };
+    .No = max_units < q else { .Yes { .None } };
+    .Some(value = (value = .Fixed(units = q)))
+};
+
+// A decimal times a whole count, as the notional of a quantity at a price.
+pub by_count = function (x: Fixed, count: u64) -> Option((value: Fixed, same: Eq(nat(value.units), mul(nat(x.units), nat(count))))) {
+    match mul_checked(a = x.units, b = count) {
+        .Ok(value = done) {
+            .No = max_units < done.product else { .Yes { .None } };
+            .Some(value = (value = .Fixed(units = done.product)))
+        }
+        .Error { .None }
+    }
+};
+
+// A share of x in basis points, rounded down: a fee or a discount. It is
+// never more than x, so it stays in range.
+pub share_bps = function (x: Fixed, bps: u64, unit: Le(nat(bps), 10000)) -> (
+    value: Fixed,
+    same: Eq(nat(value.units), div(mul(nat(x.units), nat(bps)), 10000)),
+    below: Le(nat(value.units), nat(x.units)),
+) {
+    (share) = muldiv.scale_bps_down(amount = x.units, bps);
+    (value = .Fixed(units = share))
+};
+
+// The same rounded up, as a fee is charged.
+pub share_bps_up = function (x: Fixed, bps: u64, unit: Le(nat(bps), 10000)) -> (
+    value: Fixed,
+    below: Le(nat(value.units), nat(x.units)),
+) {
+    (share) = muldiv.scale_bps_up(amount = x.units, bps);
+    (value = .Fixed(units = share))
+};
+
+// ---- Steps ----------------------------------------------------------------
+// A tick size or a lot size: a step above zero, and a value on its grid.
+
+// x rounded down to a multiple of `step`.
+pub floor_to = function (x: Fixed, step: Fixed, some: Lt(0, nat(step.units))) -> (
+    value: Fixed,
+    steps: u64,
+    on_grid: Eq(nat(value.units), mul(nat(steps), nat(step.units))),
+    below: Le(nat(value.units), nat(x.units)),
+    close: Lt(nat(x.units), add(nat(value.units), nat(step.units))),
+) {
+    count = x.units / step.units;
+    known = div_rem(nat(step.units), some, a = nat(x.units));
+    count_same: Eq(nat(count), div(nat(x.units), nat(step.units))) = _;
+    scaled = cong(function (k) { mul(k, nat(step.units)) }, count_same);
+    fits: Le(mul(nat(count), nat(step.units)), nat(x.units)) = _;
+    snapped = count * step.units;
+    (value = .Fixed(units = snapped), steps = count)
+};
+
+// x rounded up to a multiple of `step`, or nothing past the range.
+pub ceil_to = function (x: Fixed, step: Fixed, some: Lt(0, nat(step.units))) -> Option((
+    value: Fixed,
+    above: Le(nat(x.units), nat(value.units)),
+    close: Lt(nat(value.units), add(nat(x.units), nat(step.units))),
+)) {
+    (value = down, close = near) = floor_to(x, step);
+    match down.units == x.units {
+        .Yes { .Some(value = (value = x)) }
+        .No {
+            up = down.units + step.units;
+            .No = max_units < up else { .Yes { .None } };
+            .Some(value = (value = .Fixed(units = up)))
+        }
+    }
+};
+
+// Whether x is on the grid of `step`: a price that is a whole number of ticks.
+pub on_step = function (x: Fixed, step: Fixed, some: Lt(0, nat(step.units))) -> Dec(Eq(rem(nat(x.units), nat(step.units)), 0)) {
+    left = x.units % step.units;
+    match left == 0 {
+        .Yes { .Yes }
+        .No { .No }
+    }
+};
+
+// ---- Order ----------------------------------------------------------------
+
+pub compare = function (x: Fixed, y: Fixed) -> Order {
+    match x.units < y.units {
+        .Yes { .Less }
+        .No {
+            match x.units == y.units {
+                .Yes { .Equal }
+                .No { .Greater }
+            }
+        }
+    }
+};
+
+pub below = function (x: Fixed, y: Fixed) -> Dec(Lt(nat(x.units), nat(y.units))) {
+    x.units < y.units
+};
+
+// The lesser of two decimals.
+pub lower = function (x: Fixed, y: Fixed) -> (value: Fixed, below_x: Le(nat(value.units), nat(x.units)), below_y: Le(nat(value.units), nat(y.units))) {
+    (low) = least(a = x.units, b = y.units);
+    (value = .Fixed(units = low))
+};

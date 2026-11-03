@@ -1,0 +1,267 @@
+// bourse/service/recovery.lus
+// The rebuild after a restart. The journal of the day is read back entry by
+// entry, in order; each entry has to be intact and the next in sequence.
+// Accepted orders rest again, fills trade the resting orders down and move
+// the cash, cancels take orders out. The walk stops at the first entry it
+// cannot trust or apply, and says which and why: everything before it is in
+// the rebuilt book and ledger, nothing after it.
+
+(Ref, Access, Heap) = std.memory;
+vec = std.vec;
+(Vec) = std.vec;
+(Fill, Flag, remaining) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(Account) = bourse.core.ids;
+ids = bourse.core.ids;
+(Book, open_book, close_book, insert, find, put, remove, sweep) = bourse.domain.book;
+orders = bourse.domain.order;
+ledger = bourse.domain.ledger;
+(Balance) = bourse.domain.ledger;
+(Tier) = bourse.domain.fees;
+journal = bourse.domain.journal;
+(Entry) = bourse.domain.journal;
+(book_cash) = bourse.service.engine;
+(saturating_add) = tessera.num.bounds;
+
+// ---- The rebuilt state -----------------------------------------------------
+
+// The book and the ledger being rebuilt. The ledger starts from the balances
+// of the start of the day, which the bank statement gives, not the journal.
+pub Replica = type {
+    pub Replica(book: Book, table: Vec(T = Balance), venue: Account, tier: Tier),
+};
+
+pub open_replica = function (heap: Heap, symbol: u32, accounts: u64, tier: Tier) -> (heap, made: Option(Replica)) {
+    .Some(value = book) = open_book(symbol, cap = 64).made else { .None { (made = .None) } };
+    .Some(value = table) = vec.new(cap = accounts, T = Balance).made else {
+        .None {
+            close_book(book);
+            (made = .None)
+        }
+    };
+    (opened) = ledger.open(table = table.ref, count = accounts);
+    (made = .Some(value = .Replica(book, table, venue = .Account(number = 0), tier)))
+};
+
+pub close_replica = function (heap: Heap, replica: Replica) -> (heap) {
+    .Replica(book, table) = replica;
+    close_book(book);
+    vec.clear(vector = table.ref);
+    vec.free(vector = table);
+};
+
+// An opening balance.
+pub fund = function (replica: Ref(Replica), held: 0 Replica, access: Access(replica, held), number: u32, amount: u64)
+    -> (done: Result(u64, Fault), after: 0 Replica, access: Access(replica, after)) {
+    .Some(value = account) = ids.check_account(number) else { .None { (done = .Error(reason = .UnknownAccount), after = held) } };
+    (done) = ledger.apply(table = replica.table.ref, account, change = .Credit, amount);
+    (done)
+};
+
+// ---- Where a walk stops ----------------------------------------------------
+
+pub Stop = * type {
+    // Every entry was applied.
+    pub End,
+    // An entry's checksum failed.
+    pub Corrupt,
+    // An entry is not the one after the last applied.
+    pub Gap,
+    // An entry checked but its payload did not decode.
+    pub Unreadable,
+    // The book or the ledger refused what the entry asks.
+    pub Refused,
+};
+
+pub Recovered = type {
+    pub Recovered(
+        applied: u64,
+        last_seq: u64,
+        stop: Stop,
+        fault: Option(Fault),
+        orders: u64,
+        fills: u64,
+        cancels: u64,
+        breaks: u64,
+    ),
+};
+
+// How far a walk got, as a status a process can exit with: 0 for the whole
+// journal, then one code per reason it stopped.
+pub status_of = function (recovered: Recovered) -> u64 {
+    match recovered.stop {
+        .End { 0 }
+        .Corrupt { 2 }
+        .Gap { 3 }
+        .Unreadable { 4 }
+        .Refused { 5 }
+    }
+};
+
+// ---- Applying one entry ----------------------------------------------------
+
+// `qty` more of a resting order filled, where it rests. An order no longer in
+// the book, such as an immediate-or-cancel taker, is passed over; one with
+// less left than the fill is refused.
+trade_down = function (book: Ref(Book), held: 0 Book, access: Access(book, held), id: u64, qty: u64)
+    -> (done: Result(Flag, Fault), after: 0 Book, access: Access(book, after)) {
+    (found) = find(book, id);
+    .Some(value = place) = found else { .None { (done = .Ok(value = .Off), after = held) } };
+    order = place.order;
+    (left) = remaining(order);
+    .No = left < qty else { .Yes { (done = .Error(reason = .BadQty), after = held) } };
+    (after = traded) = orders.add_fill(order, amount = qty);
+    (done = written) = put(book, side = place.side, index = place.index, order = traded);
+    .On = written else { .Off { (done = .Error(reason = .UnknownOrder)) } };
+    (done = .Ok(value = orders.live(order = traded)))
+};
+
+// A fill applied: the maker and, where it rests, the taker traded down, the
+// orders filled whole swept out, and the cash booked as the engine booked it.
+replay_fill = function (heap: Heap, replica: Ref(Replica), held: 0 Replica, access: Access(replica, held), fill: Fill)
+    -> (heap, done: Result(u64, Fault), after: 0 Replica, access: Access(replica, after)) {
+    (done = maker) = trade_down(book = replica.book.ref, id = fill.maker, qty = fill.qty);
+    .Ok = maker else { .Error(reason) { (done = .Error(reason)) } };
+    (done = taker) = trade_down(book = replica.book.ref, id = fill.taker, qty = fill.qty);
+    .Ok = taker else { .Error(reason) { (done = .Error(reason)) } };
+    sweep(book = replica.book.ref, side = .Buy);
+    sweep(book = replica.book.ref, side = .Sell);
+    (breaks) = book_cash(table = replica.table.ref, venue = replica.venue, tier = replica.tier, fill);
+    (done = .Ok(value = breaks))
+};
+
+// What one entry did to the replica.
+pub Applied = * type { pub Rested, pub Traded, pub Removed, pub Noted };
+
+apply = function (heap: Heap, replica: Ref(Replica), held: 0 Replica, access: Access(replica, held), entry: Entry)
+    -> (heap, done: Result((applied: Applied, breaks: u64), Fault), after: 0 Replica, access: Access(replica, after)) {
+    match entry.kind {
+        .Accepted {
+            .Ok(value = order) = journal.order_of(entry) else { .Error(reason) { (done = .Error(reason), after = held) } };
+            (done = placed) = insert(book = replica.book.ref, order);
+            .Ok = placed else { .Error(reason) { (done = .Error(reason)) } };
+            (done = .Ok(value = (applied = .Rested, breaks = 0)))
+        }
+        .Filled {
+            .Ok(value = fill) = journal.fill_of(entry) else { .Error(reason) { (done = .Error(reason), after = held) } };
+            (done = traded) = replay_fill(replica, fill);
+            .Ok(value = breaks) = traded else { .Error(reason) { (done = .Error(reason)) } };
+            (done = .Ok(value = (applied = .Traded, breaks)))
+        }
+        .Cancelled {
+            .Ok(value = order) = journal.order_of(entry) else { .Error(reason) { (done = .Error(reason), after = held) } };
+            (done = removed) = remove(book = replica.book.ref, id = order.id);
+            .Ok = removed else { .Error(reason) { (done = .Error(reason)) } };
+            (done = .Ok(value = (applied = .Removed, breaks = 0)))
+        }
+        // A reject changed nothing when it was sent, and changes nothing now.
+        .Rejected { (done = .Ok(value = (applied = .Noted, breaks = 0)), after = held) }
+    }
+};
+
+// The reason an entry that failed to apply stops the walk: a payload that
+// does not decode is unreadable, anything else a refusal.
+stop_of = function (fault: Fault) -> Stop {
+    match fault {
+        .Malformed { .Unreadable }
+        .Checksum { .Corrupt }
+        _ { .Refused }
+    }
+};
+
+// The counts after one more entry applied.
+tally = function (recovered: Recovered, applied: Applied, seq: u64, breaks: u64) -> Recovered {
+    .Recovered(applied = count, stop, fault, orders = placed, fills, cancels, breaks = broke) = recovered;
+    one = saturating_add(a = count, b = 1).sum;
+    broken = saturating_add(a = broke, b = breaks).sum;
+    match applied {
+        .Rested { .Recovered(applied = one, last_seq = seq, stop, fault, orders = saturating_add(a = placed, b = 1).sum, fills, cancels, breaks = broken) }
+        .Traded { .Recovered(applied = one, last_seq = seq, stop, fault, orders = placed, fills = saturating_add(a = fills, b = 1).sum, cancels, breaks = broken) }
+        .Removed { .Recovered(applied = one, last_seq = seq, stop, fault, orders = placed, fills, cancels = saturating_add(a = cancels, b = 1).sum, breaks = broken) }
+        .Noted { .Recovered(applied = one, last_seq = seq, stop, fault, orders = placed, fills, cancels, breaks = broken) }
+    }
+};
+
+halted = function (recovered: Recovered, stop: Stop, fault: Fault) -> Recovered {
+    .Recovered(applied, last_seq, orders, fills, cancels, breaks) = recovered;
+    .Recovered(applied, last_seq, stop, fault = .Some(value = fault), orders, fills, cancels, breaks)
+};
+
+// ---- The walk --------------------------------------------------------------
+
+pub nothing_recovered: Recovered = .Recovered(
+    applied = 0,
+    last_seq = 0,
+    stop = .End,
+    fault = .None,
+    orders = 0,
+    fills = 0,
+    cancels = 0,
+    breaks = 0,
+);
+
+// Every entry of the run applied to the replica in order, the first at
+// sequence `first`, until one cannot be.
+pub recover = function (
+    heap: Heap,
+    entries: Ref(Vec(T = Entry)),
+    list: 0 Vec(T = Entry),
+    read: Access(entries, list),
+    replica: Ref(Replica),
+    held: 0 Replica,
+    access: Access(replica, held),
+    first: u64,
+) -> (heap, recovered: Recovered, read, after: 0 Replica, access: Access(replica, after)) {
+    (count) = vec.size(vector = entries);
+    loop (i: u64 = 0, expected: u64 = first, now: Recovered = nothing_recovered, state: 0 Replica = held, access: Access(replica, state)) {
+        .Yes = i < count else { .No { (recovered = now, after = state) } };
+        (got = entry) = vec.get(vector = entries, index = i);
+        .On = journal.intact(entry) else { .Off { (recovered = halted(recovered = now, stop = .Corrupt, fault = .Checksum), after = state) } };
+        .Yes = entry.seq == expected else { .No { (recovered = halted(recovered = now, stop = .Gap, fault = .Malformed), after = state) } };
+        (done) = apply(replica, entry);
+        .Ok(value = step) = done else {
+            .Error(reason) { (recovered = halted(recovered = now, stop = stop_of(fault = reason), fault = reason)) }
+        };
+        self(
+            i = i + 1,
+            expected = add_wrap(a = expected, b = 1).sum,
+            now = tally(recovered = now, applied = step.applied, seq = entry.seq, breaks = step.breaks),
+        )
+    }
+};
+
+// ---- From disk -------------------------------------------------------------
+
+// The entries stored one after another in an array of words, read into
+// `entries`. Reading stops at the first entry that does not load, as the
+// end of a journal torn by a crash, or where the heap has no room. Gives how
+// many it read and the fault it stopped at.
+pub read_back = function (
+    heap: Heap,
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    words: Access(buf, items, part = _),
+    len: u64,
+    len_ok: Eq(nat(len), n),
+    entries: Ref(Vec(T = Entry)),
+    held: 0 Vec(T = Entry),
+    access: Access(entries, held),
+) -> (heap, read: u64, torn: Option(Fault), words, after: 0 Vec(T = Entry), access: Access(entries, after)) {
+    loop (pos: u64 = 0, read: u64 = 0, now: 0 Vec(T = Entry) = held, access: Access(entries, now)) {
+        .Yes = pos < len else { .No { (read, torn = .None, after = now) } };
+        .No = len - pos < journal.entry_words else { .Yes { (read, torn = .Some(value = .Malformed), after = now) } };
+        (loaded) = journal.load(buf, len, pos);
+        .Ok(value = entry) = loaded else { .Error(reason) { (read, torn = .Some(value = reason), after = now) } };
+        .Yes = vec.grow(vector = entries).room else { .No { (read, torn = .Some(value = .BookFull)) } };
+        vec.push(vector = entries, item = entry);
+        self(pos = pos + journal.entry_words, read = saturating_add(a = read, b = 1).sum)
+    }
+};
+
+// The cash of the rebuilt ledger, to be checked against the bank.
+pub cash_of = function (replica: Ref(Replica), held: 0 Replica, read: Access(replica, held)) -> (cash: u64, reserved: u64, read) {
+    (cash, reserved) = ledger.totals(table = replica.table.ref);
+    (cash, reserved)
+};

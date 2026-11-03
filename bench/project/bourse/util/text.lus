@@ -1,0 +1,310 @@
+// bourse/util/text.lus
+// Text for operators. A price is kept in ticks; on a screen it is written as
+// decimal digits with a point, `12345` at two places being `123.45`. A
+// console command such as `BUY 100 123.45` or `CANCEL 42` is read from a line
+// of bytes into a command whose numbers are already within their bounds.
+
+(Ref, Access) = std.memory;
+(Side, Flag) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(Bounded, check_price, check_qty) = bourse.core.limits;
+ascii = tessera.text.ascii;
+(Fold) = tessera.text.ascii;
+cursor = tessera.text.cursor;
+(Cursor, Span) = tessera.text.cursor;
+decimal = tessera.text.decimal;
+fields = tessera.text.fields;
+(checked_mul, checked_add) = tessera.num.bounds;
+
+// ---- Scales ----------------------------------------------------------------
+
+// How many decimal places a price of one symbol shows, and ten to that power:
+// the number of ticks in one unit of the quote currency.
+pub Scale = type {
+    pub Scale(
+        places: u64,
+        unit: u64,
+        places_ok: Le(nat(places), 9),
+        unit_ok: Lt(0, nat(unit)),
+        unit_le: Le(nat(unit), 1000000000),
+    ),
+};
+
+// The scale of `places` decimal places, at most nine.
+pub scale_of = function (places: u64) -> Option(Scale) {
+    .No = 9 < places else { .Yes { .None } };
+    made: Option((unit: u64, unit_ok: Lt(0, nat(unit)), unit_le: Le(nat(unit), 1000000000))) = loop (
+        i: u64 = 0,
+        unit: u64 = 1,
+        unit_ok: Lt(0, nat(unit)),
+        unit_le: Le(nat(unit), 1000000000),
+    ) {
+        .Yes = i < places else { .No { .Some(value = (unit)) } };
+        // Nine places reach 10^9 exactly; the test keeps the bound in hand.
+        .Yes = unit < 100000000 else { .No { .None } };
+        self(i = i + 1, unit = unit * 10)
+    };
+    .Some(value = found) = made else { .None { .None } };
+    .Some(value = .Scale(places, unit = found.unit))
+};
+
+// ---- Writing ---------------------------------------------------------------
+
+// One byte at the cursor, when there is room for it.
+pub put_byte = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    at: Cursor(n),
+    byte: u8,
+) -> (after: 0 Array(u8, n), full: Filled(after), access: Access(buf, after), rest: Cursor(n), done: Flag) {
+    .Cursor(pos, len) = at;
+    .Yes = pos < len else { .No { (rest = at, done = .Off, after = items) } };
+    mut buf[pos] = byte;
+    (rest = .Cursor(pos = pos + 1, len), done = .On)
+};
+
+// A price in ticks as `whole.fraction`, the fraction padded to the places of
+// the scale. Where the line is too short `done` is `.Off`, and the bytes
+// written so far are left: the caller drops the line.
+pub write_price = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    at: Cursor(n),
+    price: u64,
+    scale: Scale,
+) -> (after: 0 Array(u8, n), full: Filled(after), access: Access(buf, after), rest: Cursor(n), done: Flag) {
+    .Scale(places, unit) = scale;
+    whole = price / unit;
+    part = price % unit;
+    (rest = digits, done = wrote, after = first) = decimal.write_u64(buf, at, x = whole);
+    .Yes = wrote else { .No { (rest = at, done = .Off, after = first) } };
+    .No = places == 0 else { .Yes { (rest = digits, done = .On, after = first) } };
+    (rest = point, done = dotted, after = second) = put_byte(buf, at = digits, byte = 46);
+    .On = dotted else { .Off { (rest = at, done = .Off, after = second) } };
+    (left) = cursor.remaining(at = point);
+    .No = left < places else { .Yes { (rest = at, done = .Off, after = second) } };
+    (rest = end, after = third) = decimal.write_fixed(buf, at = point, digits = places, x = part);
+    (rest = end, done = .On, after = third)
+};
+
+// A quote as `bid/ask`, a missing side written as `-`.
+pub write_quote = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    at: Cursor(n),
+    bid: Option(u64),
+    ask: Option(u64),
+    scale: Scale,
+) -> (after: 0 Array(u8, n), full: Filled(after), access: Access(buf, after), rest: Cursor(n), done: Flag) {
+    (rest = left, done = one, after = first) = match bid {
+        .Some(value = price) { write_price(buf, at, price, scale) }
+        .None { put_byte(buf, at, byte = 45) }
+    };
+    .On = one else { .Off { (rest = left, done = .Off, after = first) } };
+    (rest = slash, done = two, after = second) = put_byte(buf, at = left, byte = 47);
+    .On = two else { .Off { (rest = slash, done = .Off, after = second) } };
+    match ask {
+        .Some(value = price) { write_price(buf, at = slash, price, scale) }
+        .None { put_byte(buf, at = slash, byte = 45) }
+    }
+};
+
+// ---- Reading prices --------------------------------------------------------
+
+// `value` times ten, `count` times, or nothing where that overflows.
+pad_places = function (value: u64, count: u64) -> (padded: Option(u64)) {
+    loop (i: u64 = 0, acc: u64 = value) {
+        .Yes = i < count else { .No { (padded = .Some(value = acc)) } };
+        .Some(value = next) = checked_mul(a = acc, b = 10) else { .None { (padded = .None) } };
+        self(i = i + 1, acc = next.value)
+    }
+};
+
+// The price in ticks that a span spells, `123.45` or `123`, with no more
+// fraction digits than the scale has places. Fewer are padded: at two places
+// `123.4` is 12340 ticks.
+pub parse_price = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    span: Span(n),
+    scale: Scale,
+) -> (parsed: Result(Bounded(1000000000), Fault), read) {
+    .Span(start, end) = span;
+    .No = start == end else { .Yes { (parsed = .Error(reason = .Malformed)) } };
+    // `frac` counts the digits after the point; `point` says whether one was seen.
+    scanned: Result((ticks: u64, frac: u64, frac_ok: Le(nat(frac), nat(scale.places))), Fault) = loop (
+        pos: u64 = start,
+        acc: u64 = 0,
+        frac: u64 = 0,
+        frac_ok: Le(nat(frac), nat(scale.places)),
+        point: Flag = .Off,
+    ) {
+        .Yes = pos < end else { .No { .Ok(value = (ticks = acc, frac)) } };
+        byte = buf[pos];
+        match byte == 46 {
+            .Yes {
+                .Off = point else { .On { .Error(reason = .Malformed) } };
+                self(pos = pos + 1, acc, frac, point = .On)
+            }
+            .No {
+                .Some(value = digit) = ascii.decimal_digit(b = byte) else { .None { .Error(reason = .Malformed) } };
+                .Some(value = pushed) = decimal.push_digit(acc, digit = digit.value) else {
+                    .None { .Error(reason = .BadPrice) }
+                };
+                match point {
+                    .On {
+                        .Yes = frac < scale.places else { .No { .Error(reason = .OffTick) } };
+                        self(pos = pos + 1, acc = pushed.value, frac = frac + 1, point)
+                    }
+                    .Off { self(pos = pos + 1, acc = pushed.value, frac, point) }
+                }
+            }
+        }
+    };
+    .Ok(value = got) = scanned else { .Error(reason) { (parsed = .Error(reason)) } };
+    (padded) = pad_places(value = got.ticks, count = scale.places - got.frac);
+    .Some(value = ticks) = padded else { .None { (parsed = .Error(reason = .BadPrice)) } };
+    .Some(value = price) = check_price(price = ticks) else { .None { (parsed = .Error(reason = .BadPrice)) } };
+    (parsed = .Ok(value = price))
+};
+
+// ---- Commands --------------------------------------------------------------
+
+// What an operator may type at the console.
+pub Command = type {
+    pub Place(side: Side, qty: Bounded(1000000000), price: Bounded(1000000000)),
+    pub Cancel(id: u64),
+    pub Show,
+};
+
+// Whether the bytes of a span are `word`, letters of either case.
+pub span_is = function (
+    n: Nat,
+    m: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    span: Span(n),
+    word: Ref(Array(u8, m)),
+    letters: 0 Array(u8, m),
+    letters_filled: Filled(letters),
+    word_read: Access(word, letters, part = _),
+    size: u64,
+    size_ok: Eq(nat(size), m),
+) -> (same: Fold, read, word_read) {
+    .Span(start, end) = span;
+    .Yes = end - start == size else { .No { (same = .Different) } };
+    verdict: Fold = loop (i: u64 = 0) {
+        .Yes = i < size else { .No { .Same } };
+        match ascii.fold_eq(a = buf[start + i], b = word[i]) {
+            .Same { self(i = i + 1) }
+            .Different { .Different }
+        }
+    };
+    (same = verdict)
+};
+
+// The k-th field of the line, separated by single spaces.
+field = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    line: Cursor(n),
+    k: u64,
+) -> (got: Result(Span(n), Fault), read) {
+    (found) = fields.field_at(buf, at = line, sep = 32, k);
+    match found {
+        .Some(value = span) { (got = .Ok(value = span)) }
+        .None { (got = .Error(reason = .Malformed)) }
+    }
+};
+
+// `BUY qty price` or `SELL qty price`, the verb already read.
+parse_place = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    line: Cursor(n),
+    side: Side,
+    scale: Scale,
+) -> (parsed: Result(Command, Fault), read) {
+    (parsed = amount) = fields.field_number(buf, at = line, sep = 32, k = 1);
+    .Ok(value = raw) = amount else { .Error { (parsed = .Error(reason = .BadQty)) } };
+    .Some(value = qty) = check_qty(qty = raw) else { .None { (parsed = .Error(reason = .BadQty)) } };
+    (got = third) = field(buf, line, k = 2);
+    .Ok(value = span) = third else { .Error(reason) { (parsed = .Error(reason)) } };
+    (parsed = priced) = parse_price(buf, span, scale);
+    .Ok(value = price) = priced else { .Error(reason) { (parsed = .Error(reason)) } };
+    (parsed = .Ok(value = .Place(side, qty, price)))
+};
+
+// A console line as a command. A line with more fields than its verb takes
+// is refused whole, so that a typo is not half obeyed.
+pub parse_command = function (
+    n: Nat,
+    buf: Ref(Array(u8, n)),
+    items: 0 Array(u8, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    line: Cursor(n),
+    scale: Scale,
+) -> (parsed: Result(Command, Fault), read) {
+    (got = first) = field(buf, line, k = 0);
+    .Ok(value = verb) = first else { .Error(reason) { (parsed = .Error(reason)) } };
+    (count = spaces) = fields.count_separators(buf, at = line, sep = 32);
+    // The verbs, in capitals; a typed verb matches in either case.
+    verb_buy: Array(u8, 3) = [66, 85, 89];
+    verb_sell: Array(u8, 4) = [83, 69, 76, 76];
+    verb_cancel: Array(u8, 6) = [67, 65, 78, 67, 69, 76];
+    verb_show: Array(u8, 4) = [83, 72, 79, 87];
+    (same = buy) = span_is(buf, span = verb, word = verb_buy.ref, size = 3);
+    (same = sell) = span_is(buf, span = verb, word = verb_sell.ref, size = 4);
+    (same = cancel) = span_is(buf, span = verb, word = verb_cancel.ref, size = 6);
+    (same = show) = span_is(buf, span = verb, word = verb_show.ref, size = 4);
+    match buy {
+        .Same {
+            .Yes = spaces == 2 else { .No { (parsed = .Error(reason = .Malformed)) } };
+            parse_place(buf, line, side = .Buy, scale)
+        }
+        .Different {
+            match sell {
+                .Same {
+                    .Yes = spaces == 2 else { .No { (parsed = .Error(reason = .Malformed)) } };
+                    parse_place(buf, line, side = .Sell, scale)
+                }
+                .Different {
+                    match cancel {
+                        .Same {
+                            .Yes = spaces == 1 else { .No { (parsed = .Error(reason = .Malformed)) } };
+                            (parsed = number) = fields.field_number(buf, at = line, sep = 32, k = 1);
+                            .Ok(value = id) = number else { .Error { (parsed = .Error(reason = .Malformed)) } };
+                            (parsed = .Ok(value = .Cancel(id)))
+                        }
+                        .Different {
+                            .Same = show else { .Different { (parsed = .Error(reason = .Malformed)) } };
+                            .Yes = spaces == 0 else { .No { (parsed = .Error(reason = .Malformed)) } };
+                            (parsed = .Ok(value = .Show))
+                        }
+                    }
+                }
+            }
+        }
+    }
+};

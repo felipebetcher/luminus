@@ -1,0 +1,179 @@
+// coll/bitset.lus
+// A set of small integers over an array of u64 words: bit `i % 64` of word
+// `i / 64` says whether `i` is in the set.
+//
+// The words are the caller's array; `Shape` is its count of words and of
+// bits, with the fact that the bits fit a u64. A member is located once,
+// with the proofs that its word is in the array and its bit in the word, and
+// every test and change after that is a load, a shift and a store.
+
+(Ref, Access) = std.memory;
+
+// An array of `words` words, `bits` bits in all.
+pub Shape = type (n: Nat) {
+    pub Shape(words: u64, bits: u64, words_ok: Eq(nat(words), n), bits_ok: Eq(nat(bits), mul(n, 64))),
+};
+
+// Where a member lives.
+pub Place = type (n: Nat) {
+    pub Place(word: u64, bit: u64, in_array: Lt(nat(word), n), in_word: Lt(nat(bit), 64)),
+};
+
+// Whether a number is in the set.
+pub Member = * type { pub In, pub Out };
+
+// ---- Shape and place -------------------------------------------------------
+
+// The shape of an array of `words` words, when its bits can be counted in a
+// u64.
+pub shape = function (n: Nat, words: u64, words_ok: Eq(nat(words), n)) -> Option(Shape(n)) {
+    .Yes = words < 288230376151711744 else { .No { .None } };
+    .Some(value = .Shape(words, bits = words * 64))
+};
+
+// The word and the bit of `i`, which is below the bits of the shape.
+pub locate = function (n: Nat, shape: Shape(n), i: u64, inside: Lt(nat(i), nat(shape.bits))) -> Place(n) {
+    .Place(word = i / 64, bit = i % 64)
+};
+
+// The place of `i`, or nothing when it is past the end of the set.
+pub find = function (n: Nat, shape: Shape(n), i: u64) -> Option(Place(n)) {
+    .Yes = i < shape.bits else { .No { .None } };
+    .Some(value = locate(shape, i))
+};
+
+// ---- One member ------------------------------------------------------------
+
+pub test = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    at: Place(n),
+) -> (member: Member, read) {
+    .Place(word, bit) = at;
+    match { buf[word] >> bit } % 2 == 1 {
+        .Yes { (member = .In) }
+        .No { (member = .Out) }
+    }
+};
+
+pub insert = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    at: Place(n),
+) -> (after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after)) {
+    .Place(word, bit) = at;
+    mask: u64 = 1 << bit;
+    mut buf[word] = buf[word] | mask;
+};
+
+pub remove = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    at: Place(n),
+) -> (after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after)) {
+    .Place(word, bit) = at;
+    mask: u64 = 1 << bit;
+    (result = keep) = not(a = mask);
+    mut buf[word] = buf[word] & keep;
+};
+
+// ---- The whole set ---------------------------------------------------------
+
+// How many numbers are in the set. Each word adds at most 64, so the sum is
+// at most the bits of the shape and never wraps.
+pub count = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    shape: Shape(n),
+) -> (members: u64, read, bounded: Le(nat(members), nat(shape.bits))) {
+    .Shape(words, bits) = shape;
+    sum: (total: u64, bounded: Le(nat(total), nat(bits))) = loop (
+        i: u64 = 0,
+        total: u64 = 0,
+        inside: Le(nat(i), nat(words)),
+        so_far: Le(nat(total), mul(nat(i), 64)),
+    ) {
+        .Yes = i < words else { .No { (total) } };
+        w = buf[i];
+        (count = set_bits) = popcount(a = w);
+        below: Le(ones(64, nat(w)), 64) = ones_below(nat(w));
+        self(i = i + 1, total = total + set_bits)
+    };
+    (members = sum.total)
+};
+
+// The least number in the set, or nothing for an empty set.
+pub first = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    read: Access(buf, items, part = _),
+    shape: Shape(n),
+) -> (least: Option(u64), read) {
+    .Shape(words, bits) = shape;
+    found: Option(u64) = loop (i: u64 = 0) {
+        .Yes = i < words else { .No { .None } };
+        w = buf[i];
+        match w == 0 {
+            .Yes { self(i = i + 1) }
+            .No {
+                (count = zeros) = ctz(a = w);
+                low: Lt(trailing_zeros(64, nat(w)), 64) = trailing_zeros_below(63, nat(w), _, _);
+                .Some(value = i * 64 + zeros)
+            }
+        }
+    };
+    (least = found)
+};
+
+// Empties the set.
+pub clear = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    shape: Shape(n),
+) -> (after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after)) {
+    words = shape.words;
+    loop (i: u64 = 0, now: 0 Array(u64, n) = items, full: Filled(now) = filled, access: Access(buf, now)) {
+        .Yes = i < words else { .No { (after = now) } };
+        mut buf[i] = 0;
+        self(i = i + 1)
+    }
+};
+
+// Adds every member of `other`, a set of the same shape, to the set: the
+// venues an order may route to, joined with those of a rule.
+pub union = function (
+    n: Nat,
+    buf: Ref(Array(u64, n)),
+    items: 0 Array(u64, n),
+    filled: Filled(items),
+    access: Access(buf, items),
+    other: Ref(Array(u64, n)),
+    others: 0 Array(u64, n),
+    others_filled: Filled(others),
+    other_read: Access(other, others, part = _),
+    shape: Shape(n),
+) -> (after: 0 Array(u64, n), full: Filled(after), access: Access(buf, after), other_read) {
+    words = shape.words;
+    loop (i: u64 = 0, now: 0 Array(u64, n) = items, full: Filled(now) = filled, access: Access(buf, now)) {
+        .Yes = i < words else { .No { (after = now) } };
+        mut buf[i] = buf[i] | other[i];
+        self(i = i + 1)
+    }
+};

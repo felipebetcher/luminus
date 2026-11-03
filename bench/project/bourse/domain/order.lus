@@ -1,0 +1,207 @@
+// bourse/domain/order.lus
+// The life of one resting order after it is accepted: amended down, cancelled
+// or replaced at a new price. An amend down keeps the order's place in the
+// queue; a replace takes a new stamp and so goes to the back of its new
+// price. Each change checks what it owes: the order is still live, the new
+// quantity is not below what is filled, the new price is on the grid.
+
+(Order, Status, Flag, status, remaining) = bourse.core.types;
+(Fault) = bourse.core.fault;
+(max_qty, notional_le) = bourse.core.limits;
+(owned_by) = bourse.core.ids;
+(Grid, check_price) = bourse.util.validate;
+(least) = tessera.num.bounds;
+
+// ---- What an order is now --------------------------------------------------
+
+// Whether something of the order is left to fill.
+pub live = function (order: Order) -> Flag {
+    match order.filled == order.qty {
+        .Yes { .Off }
+        .No { .On }
+    }
+};
+
+// What is left, as a fact the callers of a change reason with: above zero.
+pub open_left = function (order: Order) -> Result((left: u64, some: Lt(0, nat(left)), same: Eq(nat(left), sub(nat(order.qty), nat(order.filled)))), Fault) {
+    (left) = remaining(order);
+    .No = left == 0 else { .Yes { .Error(reason = .UnknownOrder) } };
+    .Ok(value = (left))
+};
+
+// The notional of what is left to fill: what a cancel gives back to the
+// margin of the account.
+pub open_notional = function (order: Order) -> (value: u64, below: Le(nat(value), 1000000000000000000)) {
+    (left, below = left_ok) = remaining(order);
+    price_ok: Le(nat(order.price), 1000000000) = _;
+    qty_ok: Le(nat(left), 1000000000) = _;
+    bound = notional_le(order.price, left, price_ok, qty_ok);
+    (value = order.price * left)
+};
+
+// What the gateway sends back to the client about one order.
+pub Ack = type {
+    pub Ack(id: u64, status: Status, filled: u64, left: u64, stamp: u64),
+};
+
+pub ack_of = function (order: Order) -> Ack {
+    (left) = remaining(order);
+    .Ack(id = order.id, status = status(order), filled = order.filled, left, stamp = order.stamp)
+};
+
+// A change may come only from the account that owns the order.
+pub check_owner = function (order: Order, account: u32) -> Result(Order, Fault) {
+    .Yes = order.account == account else { .No { .Error(reason = .UnknownOrder) } };
+    match owned_by(id = order.id, account) {
+        .On { .Ok(value = order) }
+        .Off { .Error(reason = .UnknownOrder) }
+    }
+};
+
+// ---- Fills ----------------------------------------------------------------
+
+// `amount` more of the order filled. The result says what the filled
+// quantity became, which a walk that adds up its trades reasons with.
+pub add_fill = function (order: Order, amount: u64, fits: Le(nat(amount), sub(nat(order.qty), nat(order.filled))))
+    -> (after: Order, gained: Eq(nat(after.filled), add(nat(order.filled), nat(amount))), same_qty: Eq(nat(after.qty), nat(order.qty))) {
+    .Order(id, account, side, kind, price, qty, filled, stamp) = order;
+    (after = .Order(id, account, side, kind, price, qty, filled = filled + amount, stamp))
+};
+
+// ---- Amend down ------------------------------------------------------------
+
+// The order with its quantity reduced to `qty`. The new quantity is below
+// the old one, so the order keeps its stamp and its place, and not below
+// what is filled. Down to exactly the filled quantity is a cancel of the
+// rest, and is refused here: the caller cancels instead. `removed` is what
+// leaves the level of the order.
+pub amend_down = function (order: Order, qty: u64) -> Result((after: Order, removed: u64), Fault) {
+    .Order(id, account, side, kind, price, qty = old, filled, stamp) = order;
+    .Yes = qty < old else { .No { .Error(reason = .BadQty) } };
+    .Yes = filled < qty else { .No { .Error(reason = .BadQty) } };
+    .Ok(value = (after = .Order(id, account, side, kind, price, qty, filled, stamp), removed = old - qty))
+};
+
+// The same by a reduction: `by` fewer lots, never below what is filled. A
+// reduction past the rest is cut at it, as venues do, and leaves the order
+// done.
+pub reduce_by = function (order: Order, by: u64) -> (after: Order, cut: u64, below: Le(nat(cut), nat(by))) {
+    (left) = remaining(order);
+    (low = taken) = least(a = by, b = left);
+    .Order(id, account, side, kind, price, qty, filled, stamp) = order;
+    (after = .Order(id, account, side, kind, price, qty = qty - taken, filled, stamp), cut = taken)
+};
+
+// ---- Cancel ----------------------------------------------------------------
+
+// The order closed, and what was released: the quantity that was still open.
+// A closed order has its quantity cut to what is filled, so its status is
+// `Done` with nothing left, and the journal keeps the fill history intact.
+pub Cancelled = type {
+    pub Cancelled(closed: Order, released: u64, some: Lt(0, nat(released))),
+};
+
+pub cancel = function (order: Order) -> Result(Cancelled, Fault) {
+    .Ok(value = (left)) = open_left(order) else { .Error(reason) { .Error(reason) } };
+    .Order(id, account, side, kind, price, qty, filled, stamp) = order;
+    closed: Order = .Order(id, account, side, kind, price, qty = filled, filled, stamp);
+    .Ok(value = .Cancelled(closed, released = left))
+};
+
+// The status a client sees: a cancelled order reads `Cancelled` and not
+// `Done`, which the venue tells from whether anything was released.
+pub reported = function (order: Order, released: u64) -> Status {
+    match released == 0 {
+        .Yes { status(order) }
+        .No { .Cancelled }
+    }
+};
+
+// ---- Replace ---------------------------------------------------------------
+
+// The order at a new price, with a new stamp and so a new place: last at its
+// price. The quantity may change too, but not below what is filled. The new
+// price is checked on the grid of the symbol.
+pub replace = function (rules: Grid, order: Order, price: u64, qty: u64, stamp: u64) -> Result(Order, Fault) {
+    .Yes = order.stamp < stamp else { .No { .Error(reason = .Malformed) } };
+    .Ok = open_left(order) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = priced) = check_price(rules, price) else { .Error(reason) { .Error(reason) } };
+    .No = max_qty < qty else { .Yes { .Error(reason = .BadQty) } };
+    .Order(id, account, side, kind, filled) = order;
+    .Yes = filled < qty else { .No { .Error(reason = .BadQty) } };
+    .Ok(value = .Order(id, account, side, kind, price = priced.value, qty, filled, stamp))
+};
+
+// Whether a replace keeps the order's place: only a smaller quantity at the
+// same price does, and that is an amend down, not a replace.
+pub keeps_place = function (order: Order, price: u64, qty: u64) -> Flag {
+    .Yes = order.price == price else { .No { .Off } };
+    match qty < order.qty {
+        .Yes { .On }
+        .No { .Off }
+    }
+};
+
+// ---- Requests --------------------------------------------------------------
+
+// A change a client asks for, as the gateway decoded it.
+pub Change = type {
+    pub Reduce(qty: u64),
+    pub Cancel,
+    pub Reprice(price: u64, qty: u64, stamp: u64),
+};
+
+// The wire codes of the three changes, one ASCII letter each.
+pub reduce_code: u8 = 68;
+pub cancel_code: u8 = 88;
+pub reprice_code: u8 = 82;
+
+// A change as the gateway reads it off the wire. A reduce carries the new
+// quantity, a reprice the new price, quantity and stamp; the other fields
+// are ignored.
+pub change_of = function (code: u8, price: u64, qty: u64, stamp: u64) -> Result(Change, Fault) {
+    .No = code == cancel_code else { .Yes { .Ok(value = .Cancel) } };
+    .No = qty == 0 else { .Yes { .Error(reason = .BadQty) } };
+    .No = code == reduce_code else { .Yes { .Ok(value = .Reduce(qty)) } };
+    .No = code == reprice_code else { .Yes { .Ok(value = .Reprice(price, qty, stamp)) } };
+    .Error(reason = .Malformed)
+};
+
+// What a change did: the order after it, and the quantity it took out of the
+// book, which the level of the order loses.
+pub Outcome = type {
+    pub Outcome(after: Order, removed: u64, moved: Flag),
+};
+
+// One change applied, with every check it owes. A reprice that only reduces
+// at the same price is an amend down and keeps the place.
+pub apply = function (rules: Grid, order: Order, account: u32, change: Change) -> Result(Outcome, Fault) {
+    .Ok(value = mine) = check_owner(order, account) else { .Error(reason) { .Error(reason) } };
+    match change {
+        .Reduce(qty) {
+            .Ok(value = (after, removed)) = amend_down(order = mine, qty) else { .Error(reason) { .Error(reason) } };
+            .Ok(value = .Outcome(after, removed, moved = .Off))
+        }
+        .Cancel {
+            .Ok(value = done) = cancel(order = mine) else { .Error(reason) { .Error(reason) } };
+            .Ok(value = .Outcome(after = done.closed, removed = done.released, moved = .Off))
+        }
+        .Reprice(price, qty, stamp) {
+            match keeps_place(order = mine, price, qty) {
+                .On {
+                    .Ok(value = (after, removed)) = amend_down(order = mine, qty) else {
+                        .Error(reason) { .Error(reason) }
+                    };
+                    .Ok(value = .Outcome(after, removed, moved = .Off))
+                }
+                .Off {
+                    .Ok(value = after) = replace(rules, order = mine, price, qty, stamp) else {
+                        .Error(reason) { .Error(reason) }
+                    };
+                    (left) = remaining(order = mine);
+                    .Ok(value = .Outcome(after, removed = left, moved = .On))
+                }
+            }
+        }
+    }
+};
