@@ -8653,6 +8653,11 @@ fn closed_under_scope<'r>(cx: &mut Cx<'r>, scope: &Scope<'r>, proof: TermId) -> 
 /// earlier meta takes the very binders the site's meta takes, each at its own
 /// place; the hypotheses and the refinements the site holds are written of
 /// those binders and stand as they are.
+///
+/// # Cost
+///
+/// One force of the site's metavariable, and a scan of the binders it
+/// takes.
 fn same_scope<'r>(cx: &Cx<'r>, site: &HoleSite<'r>, meta: MetaId, arity: u32) -> bool {
     if site.arity != Lvl(arity) {
         return false;
@@ -8688,6 +8693,10 @@ fn same_scope<'r>(cx: &Cx<'r>, site: &HoleSite<'r>, meta: MetaId, arity: u32) ->
 /// True when this metavariable, applied to the context it is a function of,
 /// is that one. A meta stands for a function, so it has to be applied before
 /// its head can be seen.
+///
+/// # Cost
+///
+/// One force of the metavariable.
 fn resolves_to_meta<'r>(cx: &Cx<'r>, site: MetaId, meta: MetaId) -> bool {
     if site == meta {
         return true;
