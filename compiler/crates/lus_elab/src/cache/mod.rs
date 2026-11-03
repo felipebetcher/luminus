@@ -201,7 +201,13 @@ pub(crate) struct GlobalOut {
     cell: Option<(u32, u32, Ref)>,
     /// The global of its device.
     device: Option<Ref>,
+    /// The shape of its type and what a read of its body finds, each with
+    /// what it names: a run that takes the statement reads them off this.
+    shapes: Option<(KeptShape, KeptShape)>,
 }
+
+/// A shape or what a read finds, with what it names as an entry names it.
+type KeptShape = (Hash, Vec<Ref>);
 
 lus_image::image_struct!(GlobalOut {
     name,
@@ -218,7 +224,8 @@ lus_image::image_struct!(GlobalOut {
     compile,
     objective,
     cell,
-    device
+    device,
+    shapes
 });
 
 /// What a statement taken whole leaves besides its body and its types: its
@@ -470,9 +477,15 @@ pub(crate) struct State {
     pub(crate) values: RefCell<BTreeMap<(Of, Entity), Option<slots::Value>>>,
     /// The shape of the type of each global a statement that ended made.
     pub(crate) type_shapes: RefCell<BTreeMap<GlobalId, Option<Shape>>>,
+    /// What a read of the declaration of each such global found, with the
+    /// flags it found.
+    pub(crate) decls: RefCell<BTreeMap<GlobalId, (values::DeclFlags, slots::Value)>>,
     /// What a name of the table of builtins holds, by its place in the
-    /// table, the version of the table and the module asking.
-    pub(crate) tables: RefCell<BTreeMap<(u32, u32, ModuleId), Option<slots::Value>>>,
+    /// table, what the table has for it and the module asking.
+    pub(crate) tables: RefCell<BTreeMap<BuiltinKey, Option<slots::Value>>>,
+    /// What a part of the table of builtins holds, by the part and what the
+    /// parts of the table are.
+    pub(crate) parts: RefCell<lus_core::ids::IdMap<(u8, values::Parts), Option<slots::Value>>>,
     /// Whether the attempts of the statement started from the fuels of an
     /// entry, and whether those fuels turned out not to hold.
     preset: bool,
@@ -653,6 +666,10 @@ pub(crate) fn equations_in(
 /// names them.
 pub(crate) type Shape = (Hash, Vec<Entity>);
 
+/// A name of the table of builtins by its place, what the table has for it,
+/// and the module asking.
+pub(crate) type BuiltinKey = (u32, Option<Found>, ModuleId);
+
 /// The shape of a term and the things it names.
 fn shape_of(ctx: &Ctx<'_, '_>, term: TermId) -> Option<Shape> {
     let text = |name| values::name_text(ctx, name);
@@ -792,12 +809,15 @@ pub(crate) fn end_statement(
     }
     // The global of an item declared before its definition gets its body
     // here: what was kept of it is read again.
-    if let Some(global) = item_global {
+    if let Some(global) =
+        item_global.filter(|global| global.index() < current.starts[Kind::Global as usize])
+    {
         state
             .values
             .borrow_mut()
             .retain(|(_, entity), _| *entity != Entity::Global(global));
         state.type_shapes.borrow_mut().remove(&global);
+        state.decls.borrow_mut().remove(&global);
     }
     match (held, relative.clone()) {
         (Some(mut whole), Some(fuels)) => {
@@ -1078,6 +1098,34 @@ fn apply_whole(
             lus_core::library::Kind::Ctor(_) => Found::Ctor(CtorId::new(index)),
         };
         crate::top::note_known(ctx, known, found);
+    }
+    // What a read of each global finds, as the run that kept the statement
+    // found it: no shape of what is taken is made again.
+    if let Some(state) = ctx.cache() {
+        for (at, made) in whole.globals.iter().enumerate() {
+            let Some(((ty, ty_named), (body, body_named))) = &made.shapes else {
+                continue;
+            };
+            let entities = |named: &[Ref]| -> Option<Vec<Entity>> {
+                named
+                    .iter()
+                    .map(|reference| ref_entity(binding, starts, limits, reference))
+                    .collect()
+            };
+            let (Some(ty_named), Some(body_named)) = (entities(ty_named), entities(body_named))
+            else {
+                continue;
+            };
+            let id = GlobalId::new(globals + count_of(at));
+            state
+                .type_shapes
+                .borrow_mut()
+                .insert(id, Some((*ty, ty_named)));
+            state.values.borrow_mut().insert(
+                (Of::Body, Entity::Global(id)),
+                Some((*body, Rc::from(body_named))),
+            );
+        }
     }
     if whole.absent {
         ctx.set_absent(item);
@@ -1569,6 +1617,41 @@ fn current_name(ctx: &Ctx<'_, '_>) -> String {
         .map_or_else(String::new, |current| current.name.clone())
 }
 
+/// The thing of this run an entry names, under its binding.
+fn ref_entity(
+    binding: &slots::Binding,
+    starts: [u32; 4],
+    limits: [u32; 4],
+    reference: &Ref,
+) -> Option<Entity> {
+    match reference {
+        Ref::Slot(slot) => binding.get(*slot),
+        Ref::Own(kind, _) => {
+            let index = resolved(binding, starts, limits, reference)?;
+            match *kind {
+                0 => Some(Entity::Global(GlobalId::new(index))),
+                1 => Some(Entity::TypeCon(TypeConId::new(index))),
+                2 => Some(Entity::Ctor(CtorId::new(index))),
+                3 => Some(Entity::Level(LevelId::new(index))),
+                _ => None,
+            }
+        }
+        Ref::Name(_) => None,
+    }
+}
+
+/// The thing outside a piece an entity is.
+fn outside_of(entity: Entity) -> Option<Outside> {
+    match entity {
+        Entity::Global(id) => Some(Outside::Global(id)),
+        Entity::TypeCon(id) => Some(Outside::TypeCon(id)),
+        Entity::Ctor(id) => Some(Outside::Ctor(id)),
+        Entity::Level(id) => Some(Outside::Level(id)),
+        Entity::Decided(id) => Some(Outside::Decided(id)),
+        Entity::Module(_) | Entity::Item(_) => None,
+    }
+}
+
 /// The id in this run of a thing an entry names, under its binding.
 fn resolved(
     binding: &slots::Binding,
@@ -1813,6 +1896,7 @@ fn made_since(starts: [u32; 4], entity: Entity) -> bool {
 fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: Option<GlobalId>) {
     let mut values = Vec::new();
     let mut tables = Vec::new();
+    let mut builtins = Vec::new();
     for read in reads {
         match read {
             Read::Name {
@@ -1845,12 +1929,8 @@ fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: Option<Globa
                 values.push((Of::Info, Entity::Global(id)));
             }
             Read::Derived("seen", id) => values.push((Of::Seen, Entity::Global(id))),
-            Read::Table(name) => tables.push(name.to_string()),
-            Read::Builtin(at) => {
-                if let Some(known) = Known::ALL.get(at as usize) {
-                    tables.push(values::known_table(*known));
-                }
-            }
+            Read::Table(name) => tables.push(name),
+            Read::Builtin(at) => builtins.push(at),
             Read::Body(_) | Read::HasBody(_) => {}
             Read::Derived(table, id) => {
                 // A table this record cannot check, or a read of the
@@ -1862,7 +1942,10 @@ fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: Option<Globa
         }
     }
     for name in tables {
-        recorder.table(&name);
+        recorder.table(name);
+    }
+    for at in builtins {
+        recorder.builtin(at);
     }
     // A value whose thing a read before it names goes first, so that fewer
     // things are found by anchors.
@@ -2243,6 +2326,34 @@ fn entry_of(
     });
     let piece = export.finish();
     let starts = pending.starts;
+    // What a read of each global the statement made finds, which a run that
+    // takes it reads off the entry.
+    let mut held_shapes: Vec<Option<(Shape, slots::Value)>> = Vec::new();
+    if let Some(whole) = &pending.whole {
+        let mut run = Run {
+            ctx,
+            closed: None,
+            state,
+            info: None,
+            sent: None,
+        };
+        for global in &whole.globals {
+            // A global the run changed after the statement, as the body a
+            // later definition gives a forward declaration, is read as it
+            // is when it is read.
+            let now = ctx.cx().signature().global(global.id).copied();
+            let same = now.is_some_and(|now| {
+                now.ty == global.decl.ty && now.body_unnoted() == global.decl.body_unnoted()
+            });
+            if !same {
+                held_shapes.push(None);
+                continue;
+            }
+            let ty = run.type_shape(global.id);
+            let body = slots::Answers::value(&mut run, Of::Body, Entity::Global(global.id));
+            held_shapes.push(ty.zip(body));
+        }
+    }
     let own = move |entity: Entity| made_since(starts, entity);
     let mut run = Run {
         ctx,
@@ -2270,7 +2381,26 @@ fn entry_of(
     let mut whole_out = None;
     if let Some(whole) = &pending.whole {
         let mut globals = Vec::with_capacity(whole.globals.len());
-        for (global, (ty, body, cell)) in whole.globals.iter().zip(&held_out) {
+        for (at, (global, (ty, body, cell))) in whole.globals.iter().zip(&held_out).enumerate() {
+            let shapes = match held_shapes.get(at).cloned().flatten() {
+                Some(((ty, ty_named), (body, body_named))) => {
+                    let mut refs = |named: &[Entity]| -> Option<Vec<Ref>> {
+                        named
+                            .iter()
+                            .map(|entity| {
+                                reference(&mut recorder, ctx, starts, ends, outside_of(*entity)?)
+                            })
+                            .collect()
+                    };
+                    match (refs(&ty_named), refs(&body_named)) {
+                        (Some(ty_refs), Some(body_refs)) => {
+                            Some(((ty, ty_refs), (body, body_refs)))
+                        }
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
             let cell = match (global.cell, cell) {
                 (Some(found), Some((ty, value))) => Some((
                     *ty,
@@ -2311,8 +2441,8 @@ fn entry_of(
                 objective: global.objective,
                 cell,
                 device,
+                shapes,
             });
-            let _ = global.id;
         }
         let mut knowns = Vec::with_capacity(whole.knowns.len());
         for (known, found) in &whole.knowns {
@@ -2895,12 +3025,9 @@ fn reads_of(reads: &Reads, binding: &slots::Binding) -> Vec<Read> {
                 };
                 found.push(read);
             }
+            slots::Rec::Builtin { at, .. } => found.push(Read::Builtin(*at)),
             slots::Rec::Table { name, .. } => {
-                if let Some(known) = name.strip_prefix("builtin ") {
-                    if let Some(known) = values::known_by_name(known) {
-                        found.push(Read::Builtin(*known as u32));
-                    }
-                } else if let Some(table) = [
+                if let Some(table) = [
                     "builtins",
                     "statics",
                     "devices",

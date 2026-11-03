@@ -123,12 +123,15 @@ pub(crate) enum Rec {
         hash: Hash,
         outs: Vec<u32>,
     },
-    /// What a table of the run, or a name of the table of builtins, holds.
+    /// What a table of the run holds.
     Table {
         name: String,
         hash: Hash,
         outs: Vec<u32>,
     },
+    /// What a name of the table of builtins holds, by its place in the
+    /// table: a store is of one compiler, whose table stays in one order.
+    Builtin { at: u32, hash: Hash, outs: Vec<u32> },
 }
 
 lus_image::image_enum!(Rec {
@@ -137,6 +140,7 @@ lus_image::image_enum!(Rec {
     2 = Anchor { slot, kind, key, local },
     3 = Value { of, at, hash, outs },
     4 = Table { name, hash, outs },
+    5 = Builtin { at, hash, outs },
 });
 
 /// A record of reads: the reads in the order to check them, and how many
@@ -212,6 +216,9 @@ pub(crate) trait Answers {
     fn value(&mut self, of: Of, entity: Entity) -> Option<Value>;
     /// The hash of what a table holds, and what it names.
     fn table(&mut self, name: &str) -> Option<Value>;
+    /// The hash of what a name of the table of builtins holds, by its
+    /// place, and what it names.
+    fn builtin(&mut self, at: u32) -> Option<Value>;
 }
 
 /// Checks a record against the run, from a binding with its seeds bound.
@@ -252,6 +259,11 @@ pub(crate) fn first_broken(
             if let Rec::Table { name, .. } = rec {
                 let found = answers.table(name);
                 return Some(format!("{rec:?}, now {found:?}"));
+            }
+            if let Rec::Builtin { at, .. } = rec {
+                let known = lus_core::library::Known::ALL.get(*at as usize);
+                let found = answers.builtin(*at);
+                return Some(format!("{rec:?} ({known:?}), now {found:?}"));
             }
             return Some(format!("{rec:?}"));
         }
@@ -308,6 +320,10 @@ fn holds(rec: &Rec, binding: &mut Binding, answers: &mut dyn Answers) -> bool {
             }
         }
         Rec::Table { name, hash, outs } => match answers.table(name) {
+            Some((now, named)) => now == *hash && bind_all(binding, outs, &named),
+            None => false,
+        },
+        Rec::Builtin { at, hash, outs } => match answers.builtin(*at) {
             Some((now, named)) => now == *hash && bind_all(binding, outs, &named),
             None => false,
         },
@@ -527,6 +543,16 @@ impl<'a> Recorder<'a> {
             hash,
             outs,
         });
+    }
+
+    /// A read of a name of the table of builtins, by its place.
+    pub(crate) fn builtin(&mut self, at: u32) {
+        let Some((hash, named)) = self.answers.builtin(at) else {
+            self.lost = true;
+            return;
+        };
+        let outs = self.outs(&named);
+        self.recs.push(Rec::Builtin { at, hash, outs });
     }
 
     /// The slots of what a value names, which the check binds or checks.

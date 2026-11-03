@@ -63,7 +63,7 @@ pub(crate) fn statement_key(text: &str, name: &str, part: &str) -> (Hash, Tokens
         let (start, end) = (token.span.start, token.span.end);
         found.starts.push(start);
         found.ends.push(end);
-        hasher.text(&format!("{:?}", token.kind));
+        std::hash::Hash::hash(&token.kind, &mut hasher);
         let bytes = text.get(start as usize..end as usize).unwrap_or("");
         hasher.text(bytes);
     }
