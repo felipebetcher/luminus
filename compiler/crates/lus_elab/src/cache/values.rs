@@ -16,7 +16,7 @@ use lus_core::signature::Visible;
 use lus_core::store::portable::{Export, Outside};
 use lus_image::hash::{Hash, Hasher};
 
-use super::slots::{Answers, Entity, Of, Value};
+use super::slots::{Answers, Entity, EntityKind, Of, Value};
 use super::{Kind, State};
 use crate::ctx::Ctx;
 use crate::lookup::Head;
@@ -41,7 +41,7 @@ pub(crate) struct Run<'c, 's, 'r> {
 #[derive(Default)]
 pub(crate) struct Finds {
     /// By what is read, then by the index of the thing.
-    by_of: [Vec<Option<Option<Value>>>; 8],
+    by_of: [Vec<Option<Option<Value>>>; Of::ALL.len()],
     /// The shape of the type of each global.
     types: Vec<Option<Option<super::Shape>>>,
     /// What a read of the declaration of each global found, with the flags
@@ -391,7 +391,7 @@ impl Answers for Run<'_, '_, '_> {
         )
     }
 
-    fn anchor(&mut self, kind: u8, key: &str, local: u32) -> Option<Entity> {
+    fn anchor(&mut self, kind: EntityKind, key: &str, local: u32) -> Option<Entity> {
         let signature = self.ctx.cx().signature();
         let count = |kind: Kind| match kind {
             Kind::Global => signature.global_count(),
@@ -401,8 +401,8 @@ impl Answers for Run<'_, '_, '_> {
         };
         let session = self.ctx.session();
         match kind {
-            0 => session.module_by_name(key).map(Entity::Module),
-            1 => {
+            EntityKind::Module => session.module_by_name(key).map(Entity::Module),
+            EntityKind::Item => {
                 let (module, name) = key.rsplit_once('.')?;
                 let module = session.module_by_name(module)?;
                 let index = session
@@ -412,28 +412,27 @@ impl Answers for Run<'_, '_, '_> {
                 let index = u32::try_from(index).ok()?;
                 (index == local).then_some(Entity::Item(crate::items::ItemRef { module, index }))
             }
-            2 => self
+            EntityKind::Global => self
                 .state
                 .resolve(Kind::Global, key, local, count(Kind::Global))
                 .map(|at| Entity::Global(GlobalId::new(at))),
-            3 => self
+            EntityKind::TypeCon => self
                 .state
                 .resolve(Kind::TypeCon, key, local, count(Kind::TypeCon))
                 .map(|at| Entity::TypeCon(TypeConId::new(at))),
-            4 => self
+            EntityKind::Ctor => self
                 .state
                 .resolve(Kind::Ctor, key, local, count(Kind::Ctor))
                 .map(|at| Entity::Ctor(CtorId::new(at))),
-            5 => self
+            EntityKind::Level => self
                 .state
                 .resolve(Kind::Level, key, local, count(Kind::Level))
                 .map(|at| Entity::Level(LevelId::new(at))),
-            6 => super::equations(self.ctx)
+            EntityKind::Decided => super::equations(self.ctx)
                 .into_iter()
                 .find(|(name, _)| name == key)
                 .and_then(|(_, id)| id)
                 .map(Entity::Decided),
-            _ => None,
         }
     }
 

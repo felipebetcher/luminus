@@ -47,8 +47,9 @@ pub enum Read {
         member: bool,
         /// The module the name was looked up from, or in.
         module: u32,
-        /// The text of the name.
-        name: String,
+        /// The text of the name, shared with the table of names that holds
+        /// it: noting a read makes no copy of it.
+        name: std::sync::Arc<str>,
         /// What it reached.
         answer: Option<(u32, u32)>,
     },

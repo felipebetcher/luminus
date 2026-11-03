@@ -800,6 +800,15 @@ impl<'r> Cx<'r> {
         std::mem::take(&mut self.program)
     }
 
+    /// Whether a variable of the program is in scope.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn has_program(&self) -> bool {
+        !self.program.is_empty()
+    }
+
     /// Puts back the variables of the program [`Cx::take_program`] took.
     ///
     /// # Cost

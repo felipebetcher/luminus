@@ -2825,13 +2825,13 @@ fn reference(
         Outside::TypeCon(id) => (Kind::TypeCon, id.index()),
         Outside::Ctor(id) => (Kind::Ctor, id.index()),
         Outside::Level(id) => (Kind::Level, id.index()),
-        Outside::Decided(id) => return recorder.refer(Entity::Decided(id)).map(Ref::Slot),
+        Outside::Decided(id) => return recorder.reach(Entity::Decided(id)).map(Ref::Slot),
     };
     let at = kind as usize;
     if index >= starts[at] && index < ends[at] {
         return Some(Ref::Own(u8::try_from(at).ok()?, index - starts[at]));
     }
-    recorder.refer(values::entity_of(outside)?).map(Ref::Slot)
+    recorder.reach(values::entity_of(outside)?).map(Ref::Slot)
 }
 
 /// The entry of a body whose statement ended clean, its terms read off its
@@ -3486,7 +3486,7 @@ struct IntoSlots<'r, 'a>(&'r mut Recorder<'a>);
 
 impl IntoSlots<'_, '_> {
     fn slot(&mut self, entity: Entity) -> Option<u32> {
-        self.0.refer(entity)
+        self.0.reach(entity)
     }
 }
 
@@ -3845,11 +3845,21 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
 pub(crate) struct TakenDecision {
     /// What the decision made: the piece the decider gave to keep.
     pub(crate) piece: Piece,
+    /// What the decision says of itself besides its terms.
+    pub(crate) trailer: crate::decisions::Trailer,
     /// The id in this run of each thing `piece` names outside, in the order
     /// of `piece.outside`, as `TermStore::import` takes them.
     pub(crate) outside: Vec<u32>,
     /// What the decision read, in the ids of this run, for the statement
     /// to note as its own reads.
+    pub(crate) reads: Vec<Read>,
+}
+
+/// A decision made in this run, to keep: what it made, in the ids of this
+/// run, and what it read.
+pub(crate) struct MadeDecision {
+    pub(crate) piece: Piece,
+    pub(crate) trailer: crate::decisions::Trailer,
     pub(crate) reads: Vec<Read>,
 }
 
@@ -3860,12 +3870,14 @@ pub(crate) struct TakenDecision {
 struct KeptDecision {
     reads: Reads,
     piece: Piece,
+    trailer: crate::decisions::Trailer,
     outside: Vec<Ref>,
 }
 
 lus_image::image_struct!(KeptDecision {
     reads,
     piece,
+    trailer,
     outside
 });
 
@@ -3931,7 +3943,7 @@ fn reads_of(reads: &Reads, binding: &slots::Binding) -> Vec<Read> {
                 found.push(Read::Name {
                     member,
                     module: module.index(),
-                    name: text.to_string(),
+                    name: text.into(),
                     answer,
                 });
             }
@@ -3988,6 +4000,7 @@ pub(crate) fn decision_candidates(
         found.push(TakenDecision {
             reads: reads_of(&kept.reads, &binding),
             piece: kept.piece,
+            trailer: kept.trailer,
             outside: ids,
         });
     }
@@ -4001,8 +4014,7 @@ pub(crate) fn keep_decision(
     ctx: &mut Ctx<'_, '_>,
     key: Hash,
     outside: Vec<Outside>,
-    piece: Piece,
-    reads: Vec<Read>,
+    made: MadeDecision,
 ) {
     let Some(state) = ctx.cache() else {
         return;
@@ -4017,13 +4029,13 @@ pub(crate) fn keep_decision(
         sent: None,
     };
     let mut recorder = Recorder::new(&mut run, &seeds, &own);
-    record_reads(&mut recorder, reads, &[]);
-    let mut references = Vec::with_capacity(piece.outside.len());
-    for found in &piece.outside {
+    record_reads(&mut recorder, made.reads, &[]);
+    let mut references = Vec::with_capacity(made.piece.outside.len());
+    for found in &made.piece.outside {
         let reference = match found {
             Outside::Name(name) => Some(Ref::Name(ctx.text_of(*name))),
             other => values::entity_of(*other)
-                .and_then(|entity| recorder.refer(entity))
+                .and_then(|entity| recorder.reach(entity))
                 .map(Ref::Slot),
         };
         let Some(reference) = reference else {
@@ -4036,7 +4048,8 @@ pub(crate) fn keep_decision(
     };
     let kept = KeptDecision {
         reads,
-        piece,
+        piece: made.piece,
+        trailer: made.trailer,
         outside: references,
     };
     let mut writer = Writer::new();

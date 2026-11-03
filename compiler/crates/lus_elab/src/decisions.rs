@@ -48,7 +48,7 @@ use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::read_set::{self, Read};
-use lus_core::store::portable::{Export, Op, Outside, Piece};
+use lus_core::store::portable::{Export, Outside, Piece};
 use lus_core::value::{Env, Spine, Value};
 use lus_core::zonk::zonk;
 use lus_image::hash::{Hash, Hasher};
@@ -58,7 +58,7 @@ use crate::ctx::{Ctx, HoleSite};
 use crate::holes::{FoundHole, GoalKind, Stages};
 
 /// The options of a decision, which its key holds with its problem.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Options {
     /// The work the search of one goal of 3.1 may do (LUS9003).
     pub(crate) budget: u64,
@@ -100,6 +100,7 @@ struct Made {
     key: Hash,
     outside: Vec<Outside>,
     piece: Piece,
+    trailer: Trailer,
     reads: Vec<Read>,
 }
 
@@ -195,7 +196,12 @@ pub(crate) fn close(ctx: &mut Ctx<'_, '_>) {
         return;
     };
     for made in frame.made {
-        crate::cache::keep_decision(ctx, made.key, made.outside, made.piece, made.reads);
+        let kept = crate::cache::MadeDecision {
+            piece: made.piece,
+            trailer: made.trailer,
+            reads: made.reads,
+        };
+        crate::cache::keep_decision(ctx, made.key, made.outside, kept);
     }
 }
 
@@ -297,13 +303,7 @@ pub(crate) fn problem<'r>(
     // A definition, a name or a variable of the program in force would be
     // read too, and no key holds them. The decisions the elaborator runs
     // put the scope aside first.
-    if cx.past_defs() != Lvl(0) {
-        return None;
-    }
-    let program = cx.take_program();
-    let none = program.is_empty();
-    cx.give_program(program);
-    if !none {
+    if cx.past_defs() != Lvl(0) || cx.has_program() {
         return None;
     }
     let paused = read_set::pause();
@@ -364,8 +364,7 @@ fn written<'r>(
     let piece = export.finish();
     let mut hasher = Hasher::new("luminus cache 1 problem");
     hasher.hash(&piece.shape(&|name| text_of(texts, name)));
-    hasher.u64(options.budget).u8(stages_code(options.stages));
-    hasher.u8(u8::from(options.quiet));
+    hasher.of(&options);
     hasher.u32(arity).u32(goal);
     match site {
         None => {
@@ -434,94 +433,37 @@ fn text_of(texts: &[String], name: Name) -> String {
         .unwrap_or_else(|| "_".to_string())
 }
 
-/// The number a key holds for the stages of a decision.
-fn stages_code(stages: Stages) -> u8 {
-    match stages {
-        Stages::Both => 0,
-        Stages::Alone => 1,
-        Stages::Scope => 2,
-    }
-}
-
-/// The number a trailer holds for the kind of a goal.
-fn kind_code(kind: GoalKind) -> u8 {
-    match kind {
-        GoalKind::Arithmetic => 0,
-        GoalKind::Equality => 1,
-        GoalKind::Layout => 2,
-        GoalKind::Objective => 3,
-        GoalKind::Depth => 4,
-        GoalKind::Parts => 5,
-        GoalKind::Masks => 6,
-        GoalKind::Bytes => 7,
-        GoalKind::Cells => 8,
-    }
-}
-
-/// The kind of a goal a trailer holds by [`kind_code`].
-fn kind_of_code(code: u8) -> Option<GoalKind> {
-    Some(match code {
-        0 => GoalKind::Arithmetic,
-        1 => GoalKind::Equality,
-        2 => GoalKind::Layout,
-        3 => GoalKind::Objective,
-        4 => GoalKind::Depth,
-        5 => GoalKind::Parts,
-        6 => GoalKind::Masks,
-        7 => GoalKind::Bytes,
-        8 => GoalKind::Cells,
-        _ => return None,
-    })
-}
-
-/// What a kept decision says of itself besides its terms, written as the
-/// last op of its piece: the kind of its goal, how deep into the work it
-/// went, the work it took, and the place of the proof in the piece.
-#[derive(Clone, Copy)]
-struct Trailer {
+/// What a kept decision says of itself besides its terms: the kind of its
+/// goal, how deep into the work it went, the work it took, and the place
+/// of the proof in its piece.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Trailer {
     kind: GoalKind,
     peak: u64,
     spent: u64,
     root: u32,
 }
 
-/// The version of the bytes of a [`Trailer`].
-const TRAILER: u8 = 1;
+lus_image::image_struct!(Trailer {
+    kind,
+    peak,
+    spent,
+    root
+});
+
+lus_image::image_enum!(GoalKind {
+    0 = Arithmetic,
+    1 = Equality,
+    2 = Layout,
+    3 = Objective,
+    4 = Depth,
+    5 = Parts,
+    6 = Masks,
+    7 = Bytes,
+    8 = Cells
+});
 
 impl Trailer {
-    /// The trailer as the bytes of the op that holds it.
-    fn bytes(self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(22);
-        bytes.push(TRAILER);
-        bytes.push(kind_code(self.kind));
-        bytes.extend_from_slice(&self.peak.to_le_bytes());
-        bytes.extend_from_slice(&self.spent.to_le_bytes());
-        bytes.extend_from_slice(&self.root.to_le_bytes());
-        bytes
-    }
-
-    /// The trailer of a piece, when its last op is one.
-    fn of(piece: &Piece) -> Option<Trailer> {
-        let Some(Op::Str(bytes)) = piece.ops.last() else {
-            return None;
-        };
-        let [version, kind, rest @ ..] = bytes.as_slice() else {
-            return None;
-        };
-        if *version != TRAILER || rest.len() != 20 {
-            return None;
-        }
-        let peak = u64::from_le_bytes(rest.get(0..8)?.try_into().ok()?);
-        let spent = u64::from_le_bytes(rest.get(8..16)?.try_into().ok()?);
-        let root = u32::from_le_bytes(rest.get(16..20)?.try_into().ok()?);
-        Some(Trailer {
-            kind: kind_of_code(*kind)?,
-            peak,
-            spent,
-            root,
-        })
-    }
-
     /// Whether the decision computes here as it did: with no limit, or with
     /// more work left than it went into.
     fn fits(self, left: u64) -> bool {
@@ -565,11 +507,17 @@ pub(crate) fn take<'r>(cx: &mut Cx<'r>, problem: &Problem) -> Option<(Value<'r>,
             .made
             .iter()
             .filter(|made| same(&made.key, made.outside.as_slice()))
-            .find_map(|made| {
-                let trailer = Trailer::of(&made.piece).filter(|trailer| trailer.fits(left))?;
+            .filter(|made| made.trailer.fits(left))
+            .map(|made| {
                 let outside: Vec<u32> = made.piece.outside.iter().map(|one| id_of(*one)).collect();
-                Some((made.piece.clone(), outside, made.reads.clone(), trailer))
-            });
+                (
+                    made.piece.clone(),
+                    outside,
+                    made.reads.clone(),
+                    made.trailer,
+                )
+            })
+            .next();
         if made.is_some() {
             return made;
         }
@@ -578,14 +526,14 @@ pub(crate) fn take<'r>(cx: &mut Cx<'r>, problem: &Problem) -> Option<(Value<'r>,
             .iter()
             .filter(|offered| same(&offered.key, offered.outside.as_slice()))
             .flat_map(|offered| offered.taken.iter())
-            .find_map(|taken| {
-                let trailer = Trailer::of(&taken.piece).filter(|trailer| trailer.fits(left))?;
-                Some((
+            .find(|taken| taken.trailer.fits(left))
+            .map(|taken| {
+                (
                     taken.piece.clone(),
                     taken.outside.clone(),
                     taken.reads.clone(),
-                    trailer,
-                ))
+                    taken.trailer,
+                )
             })
     });
     let (piece, outside, reads, trailer) = found?;
@@ -659,33 +607,34 @@ pub(crate) fn deciding<'r>(
         && cx.metas().changes() == changes
         && hole.error.is_none()
         && hole.set_aside.is_empty();
-    if let (Some(proof), true) = (decided, alone) {
+    if let (Some(proof), true) = (decided, alone)
+        && let Some((piece, root)) = made_piece(cx, proof)
+    {
         let trailer = Trailer {
             kind: hole.kind,
             peak: start.saturating_sub(lowest),
             spent: start.saturating_sub(cx.work_left()),
-            root: 0,
+            root,
         };
-        if let Some(piece) = made_piece(cx, proof, trailer) {
-            FRAMES.with(|frames| {
-                if let Some(frame) = frames.borrow_mut().last_mut() {
-                    frame.made.push(Made {
-                        key: problem.key,
-                        outside: problem.outside,
-                        piece,
-                        reads,
-                    });
-                }
-            });
-        }
+        FRAMES.with(|frames| {
+            if let Some(frame) = frames.borrow_mut().last_mut() {
+                frame.made.push(Made {
+                    key: problem.key,
+                    outside: problem.outside,
+                    piece,
+                    trailer,
+                    reads,
+                });
+            }
+        });
     }
     Ok(made)
 }
 
 /// The piece of what a decision made: its proof, the closed value the
 /// metavariable of the goal takes, with the decided hole, its evidence and
-/// every term they reach, and the trailer last.
-fn made_piece<'r>(cx: &mut Cx<'r>, proof: &Value<'r>, trailer: Trailer) -> Option<Piece> {
+/// every term they reach; and the place of the proof in it.
+fn made_piece<'r>(cx: &mut Cx<'r>, proof: &Value<'r>) -> Option<(Piece, u32)> {
     let paused = read_set::pause();
     let term = quote(cx, Lvl(0), proof, QuoteMode::Folded);
     let identified = identified(cx);
@@ -695,7 +644,5 @@ fn made_piece<'r>(cx: &mut Cx<'r>, proof: &Value<'r>, trailer: Trailer) -> Optio
     let unnamed = |_| String::new();
     let mut export = Export::new(cx.store(), &unnamed, &known).without_hashes();
     let root = export.term(term).ok()?;
-    let mut piece = export.finish();
-    piece.ops.push(Op::Str(Trailer { root, ..trailer }.bytes()));
-    Some(piece)
+    Some((export.finish(), root))
 }

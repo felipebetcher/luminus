@@ -387,7 +387,7 @@ pub(crate) struct Binders<'r> {
 /// hypothesis. A proof that reads no hypothesis is a proof under any of
 /// them, so a goal it proves has the answer the scope would give, and only
 /// a goal it does not prove reads the hypotheses (`lang.md` 3.1).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Stages {
     /// The goal alone, then the scope where that proves nothing.
     Both,

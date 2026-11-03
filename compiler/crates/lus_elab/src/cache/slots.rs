@@ -35,18 +35,62 @@ pub(crate) enum Entity {
     Decided(DecidedId),
 }
 
+/// The kinds of [`Entity`], numbered as a record writes them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum EntityKind {
+    Module = 0,
+    Item = 1,
+    Global = 2,
+    TypeCon = 3,
+    Ctor = 4,
+    Level = 5,
+    Decided = 6,
+}
+
+impl EntityKind {
+    /// Every kind, by its number.
+    const ALL: [EntityKind; 7] = [
+        EntityKind::Module,
+        EntityKind::Item,
+        EntityKind::Global,
+        EntityKind::TypeCon,
+        EntityKind::Ctor,
+        EntityKind::Level,
+        EntityKind::Decided,
+    ];
+
+    /// The kind a record writes as `code`.
+    fn of_code(code: u32) -> Option<EntityKind> {
+        EntityKind::ALL.get(usize::try_from(code).ok()?).copied()
+    }
+}
+
 impl Entity {
-    /// The kind, as a record writes it.
-    pub(crate) fn kind(self) -> u8 {
+    /// Its kind.
+    pub(crate) fn kind(self) -> EntityKind {
         match self {
-            Entity::Module(_) => 0,
-            Entity::Item(_) => 1,
-            Entity::Global(_) => 2,
-            Entity::TypeCon(_) => 3,
-            Entity::Ctor(_) => 4,
-            Entity::Level(_) => 5,
-            Entity::Decided(_) => 6,
+            Entity::Module(_) => EntityKind::Module,
+            Entity::Item(_) => EntityKind::Item,
+            Entity::Global(_) => EntityKind::Global,
+            Entity::TypeCon(_) => EntityKind::TypeCon,
+            Entity::Ctor(_) => EntityKind::Ctor,
+            Entity::Level(_) => EntityKind::Level,
+            Entity::Decided(_) => EntityKind::Decided,
         }
+    }
+
+    /// The thing of `kind` at `index` among those of its kind; an item is
+    /// none, as it is no index alone.
+    fn of_index(kind: EntityKind, index: u32) -> Option<Entity> {
+        Some(match kind {
+            EntityKind::Module => Entity::Module(ModuleId::new(index)),
+            EntityKind::Item => return None,
+            EntityKind::Global => Entity::Global(GlobalId::new(index)),
+            EntityKind::TypeCon => Entity::TypeCon(TypeConId::new(index)),
+            EntityKind::Ctor => Entity::Ctor(CtorId::new(index)),
+            EntityKind::Level => Entity::Level(LevelId::new(index)),
+            EntityKind::Decided => Entity::Decided(DecidedId::new(index)),
+        })
     }
 }
 
@@ -78,7 +122,7 @@ pub(crate) enum Of {
 
 impl Of {
     /// Every kind of value read, by the number a record writes.
-    const ALL: [Of; 8] = [
+    pub(crate) const ALL: [Of; 8] = [
         Of::Decl,
         Of::Body,
         Of::Has,
@@ -125,7 +169,7 @@ pub(crate) enum Rec<'a> {
     /// item made.
     Anchor {
         slot: u32,
-        kind: u8,
+        kind: EntityKind,
         key: &'a str,
         local: u32,
     },
@@ -248,7 +292,7 @@ impl Reads {
                 let (slot, kind, start, len, local) = (next()?, next()?, next()?, next()?, next()?);
                 Rec::Anchor {
                     slot,
-                    kind: u8::try_from(kind).ok()?,
+                    kind: EntityKind::of_code(kind)?,
                     key: text(start, len)?,
                     local,
                 }
@@ -315,7 +359,7 @@ struct Marks {
     /// The number of the latest binding.
     latest: u32,
     /// By kind, for each index: the binding that bound it, and the slot.
-    by_kind: [Vec<(u32, u32)>; 7],
+    by_kind: [Vec<(u32, u32)>; EntityKind::ALL.len()],
 }
 
 /// A map from slots to things of the run, one to one. Whether a thing is
@@ -391,8 +435,10 @@ impl Binding {
         for entity in bound {
             let (kind, a, b) = match *entity {
                 None => (NONE, 0, 0),
-                Some(Entity::Item(item)) => (1, item.module.index(), item.index),
-                Some(entity) => (u32::from(entity.kind()), entity.index().unwrap_or(NONE), 0),
+                Some(Entity::Item(item)) => {
+                    (EntityKind::Item as u32, item.module.index(), item.index)
+                }
+                Some(entity) => (entity.kind() as u32, entity.index().unwrap_or(NONE), 0),
             };
             words.extend_from_slice(&[kind, a, b]);
         }
@@ -408,20 +454,16 @@ impl Binding {
         triples
             .map(|triple| {
                 let (kind, a, b) = (triple[0], triple[1], triple[2]);
-                Some(match kind {
-                    NONE => None,
-                    0 => Some(Entity::Module(ModuleId::new(a))),
-                    1 => Some(Entity::Item(ItemRef {
+                if kind == NONE {
+                    return Some(None);
+                }
+                Some(Some(match EntityKind::of_code(kind)? {
+                    EntityKind::Item => Entity::Item(ItemRef {
                         module: ModuleId::new(a),
                         index: b,
-                    })),
-                    2 => Some(Entity::Global(GlobalId::new(a))),
-                    3 => Some(Entity::TypeCon(TypeConId::new(a))),
-                    4 => Some(Entity::Ctor(CtorId::new(a))),
-                    5 => Some(Entity::Level(LevelId::new(a))),
-                    6 => Some(Entity::Decided(DecidedId::new(a))),
-                    _ => return None,
-                })
+                    }),
+                    kind => Entity::of_index(kind, a)?,
+                }))
             })
             .collect()
     }
@@ -447,7 +489,7 @@ impl Binding {
                 return None;
             }
             let index = entity.mark()?;
-            let kind = &mut marks.by_kind[usize::from(entity.kind())];
+            let kind = &mut marks.by_kind[entity.kind() as usize];
             if kind.len() <= index {
                 kind.resize(index + 1, (0, 0));
             }
@@ -477,7 +519,7 @@ pub(crate) trait Answers {
     /// absent.
     fn made(&mut self, item: ItemRef) -> (Option<GlobalId>, Option<TypeConId>, bool);
     /// A thing by the module and name of the item that made it and its place.
-    fn anchor(&mut self, kind: u8, key: &str, local: u32) -> Option<Entity>;
+    fn anchor(&mut self, kind: EntityKind, key: &str, local: u32) -> Option<Entity>;
     /// The module and name of the item that made a thing, and its place.
     fn anchor_of(&mut self, entity: Entity) -> Option<(String, u32)>;
     /// The hash of what a read of a thing finds, and what it names.
@@ -518,12 +560,14 @@ pub(crate) fn first_broken(
         }
         broken = Some(match rec {
             // A value names the thing it is of, and what it finds now.
-            Rec::Value { of, at, .. } if binding.get(at).is_some() => {
-                let entity = binding.get(at).unwrap_or(Entity::Module(ModuleId::new(0)));
-                let found = answers.value(of, entity).map(|(hash, _)| hash);
-                let key = answers.anchor_of(entity);
-                format!("{rec:?}, of {key:?}, now {found:?}")
-            }
+            Rec::Value { of, at, .. } => match binding.get(at) {
+                Some(entity) => {
+                    let found = answers.value(of, entity).map(|(hash, _)| hash);
+                    let key = answers.anchor_of(entity);
+                    format!("{rec:?}, of {key:?}, now {found:?}")
+                }
+                None => format!("{rec:?}"),
+            },
             Rec::Table { name, .. } => format!("{rec:?}, now {:?}", answers.table(name)),
             Rec::Builtin { at, .. } => {
                 let known = lus_core::library::Known::ALL.get(at as usize);
@@ -620,10 +664,14 @@ fn bind_all(binding: &mut Binding, slots: &[u32], named: &[Entity]) -> bool {
 /// written out at the end of the run.
 #[derive(Default)]
 pub(crate) struct Parts {
+    /// The slot of each thing named.
     slots: BTreeMap<Entity, u32>,
+    /// The thing of each slot, in order.
     order: Vec<Entity>,
     recs: Reads,
+    /// Items whose `Made` is written.
     made: std::collections::BTreeSet<ItemRef>,
+    /// Whether a thing could not be found again.
     lost: bool,
 }
 
@@ -632,15 +680,9 @@ pub(crate) struct Parts {
 /// again.
 pub(crate) struct Recorder<'a> {
     answers: &'a mut dyn Answers,
-    slots: BTreeMap<Entity, u32>,
-    order: Vec<Entity>,
-    recs: Reads,
-    /// Items whose `Made` is written.
-    made: std::collections::BTreeSet<ItemRef>,
+    parts: Parts,
     /// What the record may not name by a slot: what the reader made itself.
     own: &'a dyn Fn(Entity) -> bool,
-    /// Whether a thing could not be found again.
-    lost: bool,
 }
 
 impl<'a> Recorder<'a> {
@@ -652,12 +694,8 @@ impl<'a> Recorder<'a> {
     ) -> Recorder<'a> {
         let mut recorder = Recorder {
             answers,
-            slots: BTreeMap::new(),
-            order: Vec::new(),
-            recs: Reads::default(),
-            made: std::collections::BTreeSet::new(),
+            parts: Parts::default(),
             own,
-            lost: false,
         };
         for seed in seeds {
             recorder.fresh(*seed);
@@ -673,42 +711,32 @@ impl<'a> Recorder<'a> {
     ) -> Recorder<'a> {
         Recorder {
             answers,
-            slots: parts.slots,
-            order: parts.order,
-            recs: parts.recs,
-            made: parts.made,
+            parts,
             own,
-            lost: parts.lost,
         }
     }
 
     /// The record so far, to take up again.
     pub(crate) fn into_parts(self) -> Parts {
-        Parts {
-            slots: self.slots,
-            order: self.order,
-            recs: self.recs,
-            made: self.made,
-            lost: self.lost,
-        }
+        self.parts
     }
 
     fn fresh(&mut self, entity: Entity) -> u32 {
-        let slot = u32::try_from(self.order.len()).unwrap_or(u32::MAX);
-        self.slots.insert(entity, slot);
-        self.order.push(entity);
+        let slot = u32::try_from(self.parts.order.len()).unwrap_or(u32::MAX);
+        self.parts.slots.insert(entity, slot);
+        self.parts.order.push(entity);
         slot
     }
 
     /// The slot of a thing already named.
     pub(crate) fn bound(&self, entity: Entity) -> Option<u32> {
-        self.slots.get(&entity).copied()
+        self.parts.slots.get(&entity).copied()
     }
 
     /// The slot of a thing named by what a read found: a new slot the read
     /// binds, or the slot it has.
     fn named(&mut self, entity: Entity) -> u32 {
-        match self.slots.get(&entity) {
+        match self.parts.slots.get(&entity) {
             Some(slot) => *slot,
             None => self.fresh(entity),
         }
@@ -717,19 +745,19 @@ impl<'a> Recorder<'a> {
     /// The slot of a thing a read is of: one a read before it bound, or one
     /// an anchor finds.
     pub(crate) fn reach(&mut self, entity: Entity) -> Option<u32> {
-        if let Some(slot) = self.slots.get(&entity) {
+        if let Some(slot) = self.parts.slots.get(&entity) {
             return Some(*slot);
         }
         let Some((key, local)) = self.answers.anchor_of(entity) else {
-            self.lost = true;
+            self.parts.lost = true;
             return None;
         };
         let slot = self.fresh(entity);
-        let (start, len) = self.recs.text_of(&key);
-        self.recs.data.extend_from_slice(&[
+        let (start, len) = self.parts.recs.text_of(&key);
+        self.parts.recs.data.extend_from_slice(&[
             ANCHOR,
             slot,
-            u32::from(entity.kind()),
+            entity.kind() as u32,
             start,
             len,
             local,
@@ -752,8 +780,8 @@ impl<'a> Recorder<'a> {
             return;
         };
         let answer = answer.map(|found| self.named(found));
-        let (start, len) = self.recs.text_of(text);
-        self.recs.data.extend_from_slice(&[
+        let (start, len) = self.parts.recs.text_of(text);
+        self.parts.recs.data.extend_from_slice(&[
             NAME,
             u32::from(member),
             scope,
@@ -762,7 +790,7 @@ impl<'a> Recorder<'a> {
             answer.unwrap_or(NONE),
         ]);
         if let Some(Entity::Item(item)) =
-            answer.and_then(|slot| self.order.get(slot as usize).copied())
+            answer.and_then(|slot| self.parts.order.get(slot as usize).copied())
         {
             self.made_of(item);
         }
@@ -770,7 +798,7 @@ impl<'a> Recorder<'a> {
 
     /// What an item made, once for each item the record names.
     fn made_of(&mut self, item: ItemRef) {
-        if !self.made.insert(item) {
+        if !self.parts.made.insert(item) {
             return;
         }
         let Some(at) = self.bound(Entity::Item(item)) else {
@@ -782,7 +810,7 @@ impl<'a> Recorder<'a> {
         let (global, type_con, absent) = self.answers.made(item);
         let global = global.map(|found| self.named(Entity::Global(found)));
         let type_con = type_con.map(|found| self.named(Entity::TypeCon(found)));
-        self.recs.data.extend_from_slice(&[
+        self.parts.recs.data.extend_from_slice(&[
             MADE,
             at,
             global.unwrap_or(NONE),
@@ -800,41 +828,48 @@ impl<'a> Recorder<'a> {
             return;
         };
         let Some((hash, named)) = self.answers.value(of, entity) else {
-            self.lost = true;
+            self.parts.lost = true;
             return;
         };
         let outs = self.outs(&named);
-        let hash = self.recs.hash_of(hash);
-        self.recs
+        let hash = self.parts.recs.hash_of(hash);
+        self.parts
+            .recs
             .data
             .extend_from_slice(&[VALUE, of as u32, at, hash]);
-        self.recs.outs_of(&outs);
+        self.parts.recs.outs_of(&outs);
     }
 
     /// A table read.
     pub(crate) fn table(&mut self, name: &str) {
         let Some((hash, named)) = self.answers.table(name) else {
-            self.lost = true;
+            self.parts.lost = true;
             return;
         };
         let outs = self.outs(&named);
-        let (start, len) = self.recs.text_of(name);
-        let hash = self.recs.hash_of(hash);
-        self.recs.data.extend_from_slice(&[TABLE, start, len, hash]);
-        self.recs.outs_of(&outs);
+        let (start, len) = self.parts.recs.text_of(name);
+        let hash = self.parts.recs.hash_of(hash);
+        self.parts
+            .recs
+            .data
+            .extend_from_slice(&[TABLE, start, len, hash]);
+        self.parts.recs.outs_of(&outs);
     }
 
     /// A read of a name of the table of builtins, by its place.
     pub(crate) fn builtin(&mut self, at: u32) {
         let Some(found) = self.answers.builtin(at) else {
-            self.lost = true;
+            self.parts.lost = true;
             return;
         };
         let found = match found {
             Some(entity) => self.outs(&[entity]).first().copied().unwrap_or(NONE),
             None => NONE,
         };
-        self.recs.data.extend_from_slice(&[BUILTIN, at, found]);
+        self.parts
+            .recs
+            .data
+            .extend_from_slice(&[BUILTIN, at, found]);
     }
 
     /// The slots of what a value names, which the check binds or checks.
@@ -844,39 +879,34 @@ impl<'a> Recorder<'a> {
             if (self.own)(*entity) && self.bound(*entity).is_none() {
                 // What the reader made is no slot, but for a seed: a read
                 // that names it cannot be checked by slots alone.
-                self.lost = true;
+                self.parts.lost = true;
             }
             outs.push(self.named(*entity));
         }
         outs
     }
 
-    /// The slot by which a kept term names a thing outside itself, reached
-    /// as a read is.
-    pub(crate) fn refer(&mut self, entity: Entity) -> Option<u32> {
-        self.reach(entity)
-    }
-
     /// Says the record cannot be checked: it read what no record holds.
     pub(crate) fn lose(&mut self) {
-        self.lost = true;
+        self.parts.lost = true;
     }
 
     /// The record, with the thing of this run each of its slots stands
     /// for, or `None` when a thing could not be found again.
     pub(crate) fn finish_bound(self) -> Option<(Reads, Vec<Entity>)> {
-        let order = self.order.clone();
+        let order = self.parts.order.clone();
         Some((self.finish()?, order))
     }
 
     /// The record, or `None` when a thing could not be found again.
     pub(crate) fn finish(self) -> Option<Reads> {
-        if self.lost {
+        let parts = self.parts;
+        if parts.lost {
             return None;
         }
         Some(Reads {
-            slots: u32::try_from(self.order.len()).ok()?,
-            ..self.recs
+            slots: u32::try_from(parts.order.len()).ok()?,
+            ..parts.recs
         })
     }
 }
