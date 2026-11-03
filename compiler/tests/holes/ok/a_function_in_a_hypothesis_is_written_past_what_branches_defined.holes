@@ -1,0 +1,57 @@
+hole compiler/tests/holes/ok/a_function_in_a_hypothesis_is_written_past_what_branches_defined/main.lus:9:17
+  goal Empty
+  hypothesis some: Lt(0, 0)
+  hypothesis admit: Empty
+  decided
+hole compiler/tests/holes/ok/a_function_in_a_hypothesis_is_written_past_what_branches_defined/main.lus:12:25
+  goal Empty
+  hypothesis some: Lt(0, Succ(m))
+  hypothesis admit: Empty
+  decided
+hole compiler/tests/holes/ok/a_function_in_a_hypothesis_is_written_past_what_branches_defined/main.lus:14:44
+  goal Empty
+  hypothesis some: Lt(0, Succ(m))
+  hypothesis admit: Empty
+  decided
+hole compiler/tests/holes/ok/a_function_in_a_hypothesis_is_written_past_what_branches_defined/main.lus:15:91
+  goal Empty
+  hypothesis some: Lt(0, Succ(m))
+  hypothesis admit: Empty
+  hypothesis pos: Lt(0, pow2(w1))
+  decided
+hole compiler/tests/holes/ok/a_function_in_a_hypothesis_is_written_past_what_branches_defined/main.lus:18:88
+  goal Empty
+  hypothesis some: Lt(0, Succ(m))
+  hypothesis admit: Empty
+  hypothesis pos: Lt(0, pow2(w1))
+  hypothesis same: Eq(add(mul(div(Succ(m), pow2(w1)), pow2(w1)), rem(Succ(m), pow2(w1))), Succ(m))
+  hypothesis the hypothesis of the branch `.Zero` at line 17: Eq(div(Succ(m), pow2(w1)), 0)
+  decided
+hole compiler/tests/holes/ok/a_function_in_a_hypothesis_is_written_past_what_branches_defined/main.lus:19:131
+  goal Empty
+  hypothesis some: Lt(0, Succ(m))
+  hypothesis admit: Empty
+  hypothesis pos: Lt(0, pow2(w1))
+  hypothesis same: Eq(add(mul(div(Succ(m), pow2(w1)), pow2(w1)), rem(Succ(m), pow2(w1))), Succ(m))
+  hypothesis the hypothesis of the branch `.Zero` at line 17: Eq(div(Succ(m), pow2(w1)), 0)
+  hypothesis rest: Le(pow2(sub(sub(w1, leading_zeros(w1, Succ(m))), 1)), Succ(m))
+  decided
+hole compiler/tests/holes/ok/a_function_in_a_hypothesis_is_written_past_what_branches_defined/main.lus:21:29
+  goal Le(pow2(sub(sub(Succ(w1), leading_zeros(Succ(w1), Succ(m))), 1)), Succ(m))
+  hypothesis some: Lt(0, Succ(m))
+  hypothesis admit: Empty
+  hypothesis pos: Lt(0, pow2(w1))
+  hypothesis same: Eq(add(mul(div(Succ(m), pow2(w1)), pow2(w1)), rem(Succ(m), pow2(w1))), Succ(m))
+  hypothesis the hypothesis of the branch `.Zero` at line 17: Eq(div(Succ(m), pow2(w1)), 0)
+  hypothesis rest: Le(pow2(sub(sub(w1, leading_zeros(w1, Succ(m))), 1)), Succ(m))
+  hypothesis exp: Eq(sub(sub(w1, leading_zeros(w1, Succ(m))), 1), sub(sub(Succ(w1), leading_zeros(Succ(w1), Succ(m))), 1))
+  hypothesis power: Eq(pow2(sub(sub(w1, leading_zeros(w1, Succ(m))), 1)), pow2(sub(sub(Succ(w1), leading_zeros(Succ(w1), Succ(m))), 1)))
+  decided
+hole compiler/tests/holes/ok/a_function_in_a_hypothesis_is_written_past_what_branches_defined/main.lus:23:36
+  goal Empty
+  hypothesis some: Lt(0, Succ(m))
+  hypothesis admit: Empty
+  hypothesis pos: Lt(0, pow2(w1))
+  hypothesis same: Eq(add(mul(div(Succ(m), pow2(w1)), pow2(w1)), rem(Succ(m), pow2(w1))), Succ(m))
+  hypothesis the hypothesis of the branch `.Succ(k)` at line 23: Eq(div(Succ(m), pow2(w1)), Succ(k))
+  decided
