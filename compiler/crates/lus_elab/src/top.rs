@@ -2032,7 +2032,7 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
                 }
                 None => None,
             };
-            let equations = &mut ctx.cx_mut().signature_mut().builtins_mut().equations();
+            let equations = &mut ctx.cx_mut().signature_mut().builtins_mut().equations_mut();
             equations.lt_yes = Some(yes);
             equations.lt_no = no;
         }
@@ -2043,7 +2043,7 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
                 ctx.cx_mut()
                     .signature_mut()
                     .builtins_mut()
-                    .equations()
+                    .equations_mut()
                     .eq_no = Some(no);
             }
         }
@@ -2053,7 +2053,7 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
             if let Some(form) = checked.iter().position(|slot| *slot == Some(id)) {
                 let refuted = pi(ctx, *reason);
                 let misses = decided(ctx, refuted);
-                let equations = &mut ctx.cx_mut().signature_mut().builtins_mut().equations();
+                let equations = &mut ctx.cx_mut().signature_mut().builtins_mut().equations_mut();
                 if let Some(slot) = equations.misses.get_mut(form) {
                     *slot = Some(misses);
                 }

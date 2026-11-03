@@ -771,9 +771,9 @@ impl Decisions {
         let builtins = fx.b.signature.builtins_mut();
         builtins.set(Operation::Lt.known(), Found::Global(lt));
         builtins.set(Operation::Eq.known(), Found::Global(eq));
-        builtins.equations().lt_yes = Some(lt_yes);
-        builtins.equations().lt_no = Some(lt_no);
-        builtins.equations().eq_no = Some(eq_no);
+        builtins.equations_mut().lt_yes = Some(lt_yes);
+        builtins.equations_mut().lt_no = Some(lt_no);
+        builtins.equations_mut().eq_no = Some(eq_no);
         Decisions {
             world,
             dec,
@@ -1018,7 +1018,7 @@ impl Checked {
         });
         let builtins = fx.b.signature.builtins_mut();
         builtins.set(Known::MachineAddChecked, Found::Global(add_checked));
-        builtins.equations().misses[0] = Some(misses);
+        builtins.equations_mut().misses[0] = Some(misses);
         Checked {
             world,
             result,

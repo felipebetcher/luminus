@@ -280,9 +280,9 @@ impl Fx {
         builtins.set(Operation::Eq.known(), Found::Global(self.equal));
         builtins.set(Operation::Add.known(), Found::Global(self.add));
         builtins.set(Operation::Sub.known(), Found::Global(self.sub));
-        builtins.equations().lt_yes = Some(lt_yes);
-        builtins.equations().lt_no = Some(lt_no);
-        builtins.equations().eq_no = Some(eq_no);
+        builtins.equations_mut().lt_yes = Some(lt_yes);
+        builtins.equations_mut().lt_no = Some(lt_no);
+        builtins.equations_mut().eq_no = Some(eq_no);
     }
 
     fn declare_externs(&mut self) {
