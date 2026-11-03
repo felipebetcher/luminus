@@ -30,7 +30,7 @@ use lus_core::children::children;
 use lus_core::components::components;
 use lus_core::error::CoreError;
 use lus_core::eval::Cx;
-use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::ids::{GlobalId, IdSet, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::print::PrintOptions;
 use lus_core::signature::GlobalKind;
@@ -460,7 +460,7 @@ fn field_types<'r>(ctx: &Ctx<'_, 'r>, id: TypeConId) -> Vec<TermId> {
 /// Every type former a term mentions, through the body of any name it meets.
 fn type_cons_in<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> BTreeSet<TypeConId> {
     let mut out = BTreeSet::new();
-    let mut seen: BTreeSet<u32> = BTreeSet::new();
+    let mut seen: IdSet<u32> = IdSet::default();
     let mut todo = vec![term];
     while let Some(root) = todo.pop() {
         for node in nodes(ctx.cx(), root) {
@@ -488,7 +488,7 @@ fn type_cons_in<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> BTreeSet<TypeConId> {
 /// decided hole is read too; the default of a binder is not.
 fn nodes<'r>(cx: &Cx<'r>, root: TermId) -> Vec<Term> {
     let store = cx.store();
-    let mut seen: BTreeSet<u32> = BTreeSet::new();
+    let mut seen: IdSet<u32> = IdSet::default();
     let mut todo = vec![root];
     let mut out = Vec::new();
     while let Some(id) = todo.pop() {
@@ -618,7 +618,7 @@ fn usage_met<'r>(ctx: &Ctx<'_, 'r>, one: &Found) -> Option<(u32, u32, u32)> {
 fn furthest<'r>(ctx: &Ctx<'_, 'r>, term: TermId, at: Loc) -> u32 {
     let store = ctx.cx().store();
     let signature = ctx.cx().signature();
-    let mut seen: BTreeSet<TermId> = BTreeSet::new();
+    let mut seen: IdSet<TermId> = IdSet::default();
     let mut stack = vec![term];
     let mut end = 0;
     while let Some(next) = stack.pop() {

@@ -14,7 +14,7 @@ use lus_core::check::closed::Table;
 use lus_core::check::recursion::{self, Unproved};
 use lus_core::class::{Class4, Locals};
 use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, IdSet, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::library::{Found, Kind, Known};
 use lus_core::region::Region;
 use lus_core::signature::{GlobalDecl, GlobalKind};
@@ -710,7 +710,7 @@ fn note_late_action<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef) {
 fn mentions_global<'r>(ctx: &Ctx<'_, 'r>, term: TermId, global: GlobalId) -> bool {
     let store = ctx.cx().store();
     let mut todo = vec![term];
-    let mut seen = BTreeSet::new();
+    let mut seen: IdSet<TermId> = IdSet::default();
     while let Some(at) = todo.pop() {
         if !seen.insert(at) {
             continue;

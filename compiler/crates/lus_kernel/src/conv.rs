@@ -33,6 +33,7 @@ use num_bigint::BigUint;
 use crate::eval::{
     self, begin, binder_count, binder_type, binders, end, enter, fresh, leave, open, whnf,
 };
+use crate::fx::FxMap;
 use crate::value::few;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, bound};
@@ -925,7 +926,7 @@ fn match_envs<S: Terms>(
     else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    let mut memo = BTreeMap::new();
+    let mut memo = FxMap::default();
     let mut read = BTreeMap::new();
     // The first part is the scrutinee, and the address and the access of a
     // `match` on an address come last.
@@ -1000,7 +1001,7 @@ fn taken<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: TermId,
     node: Term,
-    memo: &mut BTreeMap<TermId, Reads>,
+    memo: &mut FxMap<TermId, Reads>,
 ) -> Result<Reads, Refusal> {
     if let Some(known) = memo.get(&id) {
         return Ok(known.clone());
