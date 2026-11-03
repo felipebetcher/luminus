@@ -115,6 +115,7 @@ impl Walk<'_> {
     /// a node with the names of the node it stands under in scope.
     fn statement(&mut self, stmt: StmtId) {
         let mut stack = vec![Task::Node(NodeId::Stmt(stmt))];
+        let mut next = Vec::new();
         while let Some(task) = stack.pop() {
             let node = match task {
                 Task::Node(node) => node,
@@ -134,7 +135,6 @@ impl Walk<'_> {
                 continue;
             }
             let scope = self.ast.scope(node);
-            let mut next = Vec::new();
             let mut bound = 0;
             for child in &scope.children {
                 let names = scope.names.get(bound..child.under).unwrap_or_default();
@@ -145,13 +145,18 @@ impl Walk<'_> {
             if bound > 0 {
                 next.push(Task::Reset(self.scope.len()));
             }
-            stack.extend(next.into_iter().rev());
+            stack.extend(next.drain(..).rev());
         }
     }
 
     /// Keeps the expression when it is a path of names whose head is a root
     /// name that nothing in scope hides, and says whether it did.
     fn root_path(&mut self, stmt: StmtId, expr: ExprId) -> bool {
+        // A bare name is a path of one name, and no root path: most
+        // expressions are read off here, before anything is collected.
+        if !matches!(self.ast.expr(expr), Expr::Path { .. }) {
+            return false;
+        }
         let Some((parts, chain)) = names_of_path(self.ast, expr) else {
             return false;
         };
