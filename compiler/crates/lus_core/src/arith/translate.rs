@@ -983,16 +983,10 @@ impl<'a, 'r> Translation<'a, 'r> {
         cx: &mut Cx<'r>,
         ty: &Value<'r>,
     ) -> Result<Option<Read<'r>>, CoreError> {
-        let folded = force_at_with(cx, *ty, 0, Unfolding::No)?;
-        let mut negated = false;
-        let mut inner = *ty;
-        if let Some((id, args)) = global_call(cx.region(), &folded)
-            && self.builtins.global(Known::PreludeNot) == Some(id)
-            && let [only] = args.as_ref()
-        {
-            negated = true;
-            inner = *only;
-        }
+        let (negated, inner) = match negated_of(cx, &self.builtins, ty)? {
+            Some(only) => (true, only),
+            None => (false, *ty),
+        };
         // The orders of `Int` are definitions by cases on their arguments,
         // so they are read before anything unfolds them.
         if let Some((strict, left, right)) = int_order(cx, &inner)? {
@@ -2899,6 +2893,58 @@ fn order_call<'r>(
     Err(CoreError::TooDeep)
 }
 
+/// The `P` of a type that is `Not(P)` as written, or a call that computes
+/// to `Not(P)`: a proposition whose head is no goal form is computed one
+/// call at a time, and read as soon as its head is one (`lang.md` 3.1). So
+/// the `Misses(.Add, a, b)` an `.Error` of `add_checked` carries is
+/// `Not(Fits(.Add, a, b))` on an unsigned type. A call of an order of `Int`
+/// or of parts is a goal form where it stands, and is read there as no
+/// `Not`. `None` where no `Not` stands.
+///
+/// # Cost
+///
+/// As [`order_call`]: one [`force_at_with`] without unfolding, then one more
+/// for each call unfolded, at most `MAX_DEPTH`, past which it gives
+/// `TooDeep`.
+///
+/// # Called by
+///
+/// [`Translation::read_prop`], `why_not`.
+fn negated_of<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    ty: &Value<'r>,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let Some(not) = builtins.global(Known::PreludeNot) else {
+        return Ok(None);
+    };
+    let orders = [
+        builtins.global(Known::PreludeIntLe),
+        builtins.global(Known::PreludeIntLt),
+        builtins.global(Known::MemoryPartLe),
+        builtins.global(Known::MemoryPartLt),
+    ];
+    let mut at = force_at_with(cx, *ty, 0, Unfolding::No)?;
+    for _ in 0..MAX_DEPTH {
+        if let Some((id, args)) = global_call(cx.region(), &at) {
+            if id == not {
+                return Ok(match args.as_ref() {
+                    [only] => Some(*only),
+                    _ => None,
+                });
+            }
+            if orders.contains(&Some(id)) {
+                return Ok(None);
+            }
+        }
+        let Value::Unfold(_, _, work) = &at else {
+            return Ok(None);
+        };
+        at = force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?;
+    }
+    Err(CoreError::TooDeep)
+}
+
 /// True when this type is `Int` of the prelude, whose equations decided
 /// arithmetic reads (`lang.md` 3.1).
 ///
@@ -2981,16 +3027,10 @@ fn global_call<'r>(region: &'r Region, value: &Value<'r>) -> Option<(GlobalId, A
 
 /// Why a type is not of a goal form, in a sentence that needs no name.
 fn why_not<'r>(cx: &mut Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<String, CoreError> {
-    let folded = force_at_with(cx, *ty, 0, Unfolding::No)?;
-    let mut negated = false;
-    let mut inner = *ty;
-    if let Some((id, args)) = global_call(cx.region(), &folded)
-        && builtins.global(Known::PreludeNot) == Some(id)
-        && let [only] = args.as_ref()
-    {
-        negated = true;
-        inner = *only;
-    }
+    let (negated, inner) = match negated_of(cx, builtins, ty)? {
+        Some(only) => (true, only),
+        None => (false, *ty),
+    };
     let forced = force_at(cx, inner, 0)?;
     let at_another_type = matches!(
         &forced,

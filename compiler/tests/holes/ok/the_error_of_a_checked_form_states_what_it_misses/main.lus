@@ -1,0 +1,28 @@
+// The `.Error` of `add_checked` carries `Misses(.Add, a, b)`, which on an
+// unsigned type computes to `Not(Fits(.Add, a, b))` and then to `Not(Lt(...))`.
+// A proposition whose head is no goal form is computed one call at a time,
+// and read once its head is one (lang.md 3.1): the sum is past the range, so
+// the hole of `same` holds with no type written for the miss.
+
+top: u64 = 18446744073709551615;
+
+pub saturating_add = function (a: u64, b: u64) -> (
+    sum: u64,
+    same: Eq(nat(sum), lesser(add(nat(a), nat(b)), 18446744073709551615)),
+) {
+    match add_checked(a, b) {
+        .Ok(value = (sum = exact)) { (sum = exact) }
+        .Error(reason = miss) { (sum = top) }
+    }
+};
+
+// Left out, the miss stays in scope with no name, and is read the same.
+pub saturating_add_again = function (a: u64, b: u64) -> (
+    sum: u64,
+    same: Eq(nat(sum), lesser(add(nat(a), nat(b)), 18446744073709551615)),
+) {
+    match add_checked(a, b) {
+        .Ok(value = (sum = exact)) { (sum = exact) }
+        .Error { (sum = top) }
+    }
+};

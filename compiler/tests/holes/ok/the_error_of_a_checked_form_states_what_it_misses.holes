@@ -1,0 +1,20 @@
+hole compiler/tests/holes/ok/the_error_of_a_checked_form_states_what_it_misses/main.lus:14:38
+  goal Eq(nat(exact), lesser(add(nat(a), nat(b)), 18446744073709551615))
+  hypothesis the hypothesis of the branch `.Ok(value = (sum = exact))` at line 14: Eq(add_checked(a, b), Ok(value = (exact)))
+  hypothesis the `same` that `(sum = exact)` leaves out at line 14: Is(Add, exact, a, b)
+  decided
+hole compiler/tests/holes/ok/the_error_of_a_checked_form_states_what_it_misses/main.lus:15:33
+  goal Eq(18446744073709551615, lesser(add(nat(a), nat(b)), 18446744073709551615))
+  hypothesis miss: Misses(Add, a, b)
+  hypothesis the hypothesis of the branch `.Error(reason = miss)` at line 15: Eq(add_checked(a, b), Error(reason = miss))
+  decided
+hole compiler/tests/holes/ok/the_error_of_a_checked_form_states_what_it_misses/main.lus:25:38
+  goal Eq(nat(exact), lesser(add(nat(a), nat(b)), 18446744073709551615))
+  hypothesis the hypothesis of the branch `.Ok(value = (sum = exact))` at line 25: Eq(add_checked(a, b), Ok(value = (exact)))
+  hypothesis the `same` that `(sum = exact)` leaves out at line 25: Is(Add, exact, a, b)
+  decided
+hole compiler/tests/holes/ok/the_error_of_a_checked_form_states_what_it_misses/main.lus:26:18
+  goal Eq(18446744073709551615, lesser(add(nat(a), nat(b)), 18446744073709551615))
+  hypothesis the `reason` that `.Error` leaves out at line 26: Misses(Add, a, b)
+  hypothesis the hypothesis of the branch `.Error` at line 26: Eq(add_checked(a, b), Error(reason))
+  decided
