@@ -22,6 +22,7 @@ use lus_core::ids::{Class, FixId, GlobalId, Ix, Lvl, Origin, TelescopeId, TermId
 use lus_core::term::{FixKind, Form, PiClass, Term};
 
 use crate::eval::{binder_type, binders, eval, whnf};
+use crate::fx::FxSet;
 use crate::typing::{self, Closedness, Context, Position};
 use crate::value::{Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, class, ending, forms, running};
@@ -224,7 +225,7 @@ fn runs_loop_that_acts<S: Terms>(
 /// True when `body` binds a local with an address (`lang.md` 2.10).
 fn binds_cell_in<S: Terms>(kernel: &Kernel<'_, S>, body: TermId) -> Result<bool, Refusal> {
     let store = kernel.store;
-    let mut seen: BTreeSet<TermId> = BTreeSet::new();
+    let mut seen: FxSet<TermId> = FxSet::default();
     let mut todo = vec![body];
     let mut parts = Vec::new();
     while let Some(at) = todo.pop() {
