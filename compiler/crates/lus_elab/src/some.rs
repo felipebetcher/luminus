@@ -22,9 +22,10 @@
 
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{Mark, Name, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::eval::{Unfolding, force_at_with};
+use lus_core::ids::{GlobalId, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::term::{Binder, Role, SOME_VALUE, SortClass, Term, Written};
-use lus_core::value::{Closure, Env, Head, Value};
+use lus_core::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 use lus_syntax::ast::{Arg, ExprId, Ident, Range};
 
 use crate::call::{Binders, Call, match_leaving_out};
@@ -561,8 +562,61 @@ pub fn pack_found<'r>(
         return Ok(None);
     }
     pack(ctx, expected, origin, &mut |ctx, ty| {
+        read_off(ctx, found, ty, origin)?;
         crate::expr::check_against(ctx, term, found, ty, origin)
     })
+}
+
+/// Reads the parameters left out off the type of the value as written
+/// (`lang.md` 2.3): where that type and the one the some-type asks are calls
+/// of one global, or of one field of it, each argument of the first is made equal to the one in
+/// its place, before either call computes. `F.Output(args)` computes to a
+/// type that names no argument, and is still read so: the value of a field
+/// of type `one.Output((x = f#0))` packs at the `f#0` it is written at.
+/// Arguments that are not equal leave the unknowns as they were, for the
+/// check of the value to decide.
+fn read_off<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    found: &Value<'r>,
+    asked: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, ()> {
+    let left = force_at_with(ctx.cx(), *found, 0, Unfolding::No)?;
+    let right = force_at_with(ctx.cx(), *asked, 0, Unfolding::No)?;
+    let (Some((left_head, left_spine)), Some((right_head, right_spine))) =
+        (global_call(&left), global_call(&right))
+    else {
+        return Ok(());
+    };
+    if left_head != right_head || left_spine.len() != right_spine.len() {
+        return Ok(());
+    }
+    let mut pairs = Vec::new();
+    for (left, right) in left_spine.iter().zip(right_spine.iter()) {
+        match (left, right) {
+            (Elim::App(left), Elim::App(right)) if left.len() == right.len() => {
+                pairs.extend(left.iter().copied().zip(right.iter().copied()));
+            }
+            (Elim::Proj(left, _), Elim::Proj(right, _)) if left == right => {}
+            _ => return Ok(()),
+        }
+    }
+    let _ = ctx.attempt(|ctx| {
+        for (left, right) in &pairs {
+            ctx.unify(origin, left, right)?;
+        }
+        Ok(())
+    });
+    Ok(())
+}
+
+/// The global a stuck or glued call is a call of, with what waits on it.
+fn global_call<'a, 'r>(value: &'a Value<'r>) -> Option<(GlobalId, &'a Spine<'r>)> {
+    match value {
+        Value::Unfold(UnfoldHead::Global(id), spine, _) => Some((*id, spine)),
+        Value::Rigid(Head::Global(id), spine) => Some((*id, spine)),
+        _ => None,
+    }
 }
 
 /// `.name` or `.name(args)` where a some-type is expected (`lang.md` 2.3):
