@@ -7182,8 +7182,8 @@ mod tests {
     #[test]
     fn a_local_shares_the_data_of_a_loop() {
         // The data of the name of a loop is behind a count, so the kind of a
-        // local is no larger than the value of a definition.
-        assert_eq!(size_of::<LocalKind>(), size_of::<Value>());
-        assert_eq!(size_of::<Local>(), 208);
+        // local is the value of a definition and its tag.
+        assert_eq!((size_of::<Value>(), size_of::<LocalKind>()), (28, 32));
+        assert_eq!(size_of::<Local>(), 224);
     }
 }
