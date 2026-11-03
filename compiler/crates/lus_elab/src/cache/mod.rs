@@ -223,20 +223,23 @@ lus_image::image_struct!(GlobalOut {
 
 /// What a statement taken whole leaves besides its body and its types: its
 /// globals, the names of the table of builtins it declared as what it made,
-/// whether its item is absent and whether it is a definition of the run.
+/// whether its item is absent, whether it is a definition of the run, and
+/// for the plain function of an async function what it saw at each `await`.
 #[derive(Clone, Debug)]
 pub(crate) struct Whole {
     globals: Vec<GlobalOut>,
     knowns: Vec<(u32, Ref)>,
     absent: bool,
     defined: bool,
+    seen: Option<crate::machine::KeptSeen>,
 }
 
 lus_image::image_struct!(Whole {
     globals,
     knowns,
     absent,
-    defined
+    defined,
+    seen
 });
 
 /// A type former a statement made, with the places in the piece of its
@@ -369,6 +372,9 @@ struct Current {
     edges: u32,
     had_global: bool,
     machines: usize,
+    /// The async function the statement is a part of, or the record of,
+    /// and whether it is the plain function.
+    machine: Option<((ModuleId, lus_syntax::ast::ExprId), bool)>,
     /// Whether the reads of the whole statement are being noted.
     whole: bool,
 }
@@ -413,6 +419,8 @@ struct WholeHeld {
     knowns: Vec<(Known, Found)>,
     absent: bool,
     defined: bool,
+    /// The async function the statement is the plain function of.
+    plain: Option<(ModuleId, lus_syntax::ast::ExprId)>,
 }
 
 /// A global as the statement that made it left it.
@@ -601,7 +609,11 @@ fn counts(ctx: &Ctx<'_, '_>) -> [u32; 4] {
 
 /// The module, the name of the item and whether the statement is the
 /// item's forward declaration.
-fn statement_name(ctx: &Ctx<'_, '_>, item: ItemRef, stmt: StmtId) -> (String, &'static str) {
+fn statement_name(
+    ctx: &Ctx<'_, '_>,
+    item: ItemRef,
+    stmt: StmtId,
+) -> (String, &'static str, String) {
     let session = ctx.session();
     let module = session.name_of(item.module);
     let found = session.items(item.module).get(item.index as usize);
@@ -610,7 +622,7 @@ fn statement_name(ctx: &Ctx<'_, '_>, item: ItemRef, stmt: StmtId) -> (String, &'
         Some(found) if found.declaration == Some(stmt) => "decl",
         _ => "def",
     };
-    (format!("{module}.{name}/{part}"), part)
+    (format!("{module}.{name}/{part}"), part, name.to_string())
 }
 
 /// The decided holes the table of the library holds by their ids, each by
@@ -653,7 +665,7 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
     if ctx.cache().is_none() {
         return;
     }
-    let (name, part) = statement_name(ctx, item, stmt);
+    let (name, part, own) = statement_name(ctx, item, stmt);
     let (text, file, span) = ctx
         .session()
         .module(item.module)
@@ -668,7 +680,8 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
             (text, module.file, (span.start, span.end))
         })
         .unwrap_or_else(|| (String::new(), lus_diag::span::FileId::new(0), (0, 0)));
-    let (hash, tokens) = key::statement_key(&text, part);
+    let (hash, tokens) = key::statement_key(&text, &own, part);
+    let machine = crate::machine::of_statement(ctx, stmt);
     let starts = counts(ctx);
     let builtins = *ctx.cx().signature().builtins();
     let edges = ctx.levels().edge_count();
@@ -694,6 +707,7 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
             edges,
             had_global,
             machines,
+            machine,
             whole: false,
         });
         state.pending = None;
@@ -817,28 +831,13 @@ pub(crate) fn end_statement(
 
 // ---- statements taken whole -------------------------------------------------
 
-/// Whether a statement is a part of an async function, or its record: each
-/// part is built from a tree the checker makes across statements, so none
-/// is taken whole.
-fn lowered_statement(ctx: &Ctx<'_, '_>, stmt: StmtId) -> bool {
-    match ctx.stmt(stmt) {
-        lus_syntax::ast::Stmt::Def {
-            value: Some(value), ..
-        } => matches!(
-            ctx.expr(value),
-            lus_syntax::ast::Expr::Machine { .. } | lus_syntax::ast::Expr::Async(_)
-        ),
-        _ => false,
-    }
-}
-
 /// Takes the statement begun whole from an entry whose reads hold: what it
 /// made is made again from the entry and nothing of it is elaborated. When
 /// none holds, the reads and the writes of the whole statement are noted
 /// from here, for an entry of it, and the answer is false.
-pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>, stmt: StmtId) -> bool {
+pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
     let (ctx, closed) = run.ctx_and_closed();
-    if ctx.cache().is_none() || lowered_statement(ctx, stmt) {
+    if ctx.cache().is_none() {
         return false;
     }
     let clock = std::time::Instant::now();
@@ -914,6 +913,7 @@ fn apply_whole(
     let current = state.current.as_ref()?;
     let (starts, item, base) = (current.starts, current.item, current.base);
     let (start, tokens) = (current.span.0, current.tokens.clone());
+    let machine = current.machine;
     let [globals, type_cons, ctors, levels] = counts(ctx);
     if [globals, type_cons, ctors, levels] != starts {
         return None;
@@ -1118,6 +1118,26 @@ fn apply_whole(
         }
         run.set_item_fuels(item, fuels);
     }
+    // A part of an async function stands where its machine is made, and
+    // the plain function leaves what it saw at each `await`, which the
+    // other parts are built from. It comes last, so that a statement not
+    // made again leaves no machine behind.
+    let ctx = run.ctx_mut();
+    match machine {
+        Some((key, true)) => {
+            let term = |at: u32| imported.made.get(at as usize).map(|_| imported.term(at));
+            let site = |place: (u32, u32)| {
+                let (from, to) = tokens.span(place)?;
+                Some(lus_diag::span::Span {
+                    start: start.checked_add(from)?,
+                    end: start.checked_add(to)?,
+                })
+            };
+            crate::machine::restore_seen(ctx, key, whole.seen.as_ref()?, &term, &site)?;
+        }
+        Some((key, false)) => crate::machine::enter(ctx, key),
+        None => {}
+    }
     Some(())
 }
 
@@ -1146,9 +1166,13 @@ fn record_whole(
     if current.had_global {
         return refuse(ctx, "whole: defines what an earlier statement declared");
     }
-    // An async function is built from a tree the checker makes across
-    // statements: no entry holds it.
-    if ctx.machine_count() != current.machines {
+    // A part of an async function makes its machine, which a part taken
+    // whole makes again; no other statement adds one.
+    let own_machine = current
+        .machine
+        .is_some_and(|(key, _)| ctx.machines().contains_key(&key));
+    let added = ctx.machine_count().saturating_sub(current.machines);
+    if added > usize::from(own_machine) {
         return refuse(ctx, "whole: adds an async function");
     }
     let mine = journal.iter().all(|touched| match touched {
@@ -1251,6 +1275,9 @@ fn record_whole(
         current.tokens.clone(),
         current.edges,
     );
+    let plain = current
+        .machine
+        .and_then(|(key, plain)| plain.then_some(key));
     let item_global = ctx.global_of_item(item);
     let own = move |entity: Entity| made_since(starts, entity);
     let here = Entity::Module(ctx.module());
@@ -1291,6 +1318,7 @@ fn record_whole(
             knowns,
             absent: ctx.is_absent(item),
             defined,
+            plain,
         }),
         ends: Some(ends),
     })
@@ -1800,6 +1828,7 @@ fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: Option<Globa
             Read::Derived("info", id) if Some(id) != own => {
                 values.push((Of::Info, Entity::Global(id)));
             }
+            Read::Derived("seen", id) => values.push((Of::Seen, Entity::Global(id))),
             Read::Table(name) => tables.push(name.to_string()),
             Read::Builtin(at) => {
                 if let Some(known) = Known::ALL.get(at as usize) {
@@ -2048,6 +2077,7 @@ fn entry_of(
     // A statement kept whole holds every global it made; a body, its body,
     // and its type when the statement made its global.
     let mut held_out = Vec::new();
+    let mut seen_out = None;
     let made = match &pending.whole {
         None => {
             let decl = *ctx.cx().signature().global(pending.global)?;
@@ -2080,6 +2110,22 @@ fn entry_of(
                         made = Err(error);
                         break;
                     }
+                }
+            }
+            // What the plain function saw, by its terms in the piece and
+            // its sites in the statement.
+            if let Some(key) = whole.plain {
+                let site = |span: lus_diag::span::Span| {
+                    if span.start < start || span.end > end {
+                        return None;
+                    }
+                    tokens.place(span.start - start, span.end - start)
+                };
+                let kept =
+                    crate::machine::kept_seen(ctx, key, &mut |term| export.term(term).ok(), &site);
+                match kept {
+                    Some(kept) => seen_out = Some(kept),
+                    None => made = Err(lus_core::error::CoreError::BadId),
                 }
             }
             made
@@ -2266,6 +2312,7 @@ fn entry_of(
             globals,
             knowns,
             absent: whole.absent,
+            seen: seen_out,
             defined: whole.defined,
         });
     }
@@ -2801,6 +2848,7 @@ fn reads_of(reads: &Reads, binding: &slots::Binding) -> Vec<Read> {
                     (Of::Ctor, Some(Entity::Ctor(id))) => Read::Ctor(id),
                     (Of::Closed, Some(Entity::Global(id))) => Read::Derived("closed", id),
                     (Of::Info, Some(Entity::Global(id))) => Read::Derived("info", id),
+                    (Of::Seen, Some(Entity::Global(id))) => Read::Derived("seen", id),
                     _ => continue,
                 };
                 found.push(read);
