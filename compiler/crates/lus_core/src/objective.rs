@@ -280,12 +280,7 @@ impl<'r> Rules<'r> for Judge<'_, 'r> {
             Some(false) => return Ok(Objective::No(part(walk, whole))),
             None => {}
         }
-        if signature
-            .global(id)
-            .ok_or(CoreError::BadId)?
-            .presence()
-            .is_some()
-        {
+        if signature.global(id).ok_or(CoreError::BadId)?.has_body() {
             return Ok(Objective::Open(part(walk, whole)));
         }
         // Any other declared type: bytes and a fact are of no thread, and a
