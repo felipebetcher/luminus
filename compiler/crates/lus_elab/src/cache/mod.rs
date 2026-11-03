@@ -42,7 +42,7 @@ use crate::session::ModuleId;
 use crate::top::Elaboration;
 
 /// The version of the bytes of an entry.
-const VERSION: u32 = 6;
+const VERSION: u32 = 8;
 
 /// The identity of this compiler: a hash of the sources that build it, so
 /// two builds of the same sources share what they keep.
@@ -240,8 +240,8 @@ fn place_origins(
 }
 
 /// What the record of a piece keeps of one verdict: the globals it is of,
-/// the key and the sum of its row, and what each slot of its reads stood
-/// for.
+/// the key and the sum of the row of the kernel's bytes, and what each slot
+/// of its reads stood for.
 #[derive(Clone, Debug)]
 struct VerdictKept {
     members: Vec<u32>,
@@ -478,10 +478,9 @@ fn recorded_offers(key: &Hash) -> Option<(Vec<crate::verdicts::Offer>, PieceReco
             .iter()
             .map(|verdict| (verdict.key, verdict.sum))
             .collect();
-        let found = with_store(|store| store.rows_named(lus_cache::Table::Verdict, &named))?;
+        let found = with_store(|store| store.rows_named(lus_cache::Table::Entry, &named))?;
         for (verdict, row) in batch.iter().zip(found) {
             let row = row?;
-            let payload = KeptVerdict::payload_of(&row.bytes)?;
             let bound = slots::Binding::of_words(&verdict.binding.0)?;
             used.push(row.id);
             offers.push(crate::verdicts::Offer {
@@ -490,7 +489,7 @@ fn recorded_offers(key: &Hash) -> Option<(Vec<crate::verdicts::Offer>, PieceReco
                     .iter()
                     .map(|at| GlobalId::new(*at))
                     .collect(),
-                payload,
+                payload: row.bytes,
                 relocate: Box::new(IntoRun(bound)),
             });
         }
@@ -876,7 +875,9 @@ pub(crate) struct Passes {
     /// over the run once it ended: the two may read a definition apart,
     /// so what one found is taken only by the same.
     per_part: bool,
-    reads: Reads,
+    /// The image of what they read, read only when they are checked: the
+    /// record of a piece takes them with no read checked.
+    reads: lus_image::Bytes,
     erased: lus_core::check::Kind,
     may_not_end: bool,
     action: bool,
@@ -901,7 +902,8 @@ pub(crate) struct Taken {
     /// names the entry among those of its key.
     sum: Option<[u8; 16]>,
     per_part: bool,
-    reads: Reads,
+    /// The image of what the passes read, read only when checked.
+    reads: lus_image::Bytes,
     erased: lus_core::check::Kind,
     may_not_end: bool,
     action: bool,
@@ -1795,12 +1797,12 @@ fn apply_whole(
     if whole.absent {
         ctx.set_absent(item);
     }
-    if let (Some(passes), Some((global, _))) = (&entry.passes, item_global) {
+    if let (Some(passes), Some((global, _))) = (entry.passes.take(), item_global) {
         let made = |op: u32| imported.made.get(op as usize).copied();
         let taken = Taken {
             sum: Some(sum),
             per_part: passes.per_part,
-            reads: passes.reads.clone(),
+            reads: passes.reads,
             erased: passes.erased,
             may_not_end: passes.may_not_end,
             action: passes.action,
@@ -2413,12 +2415,12 @@ fn load(ctx: &mut Ctx<'_, '_>, mut entry: Entry, binding: &slots::Binding) -> Op
     {
         return None;
     }
-    if let Some(passes) = &entry.passes {
+    if let Some(passes) = entry.passes.take() {
         let made = |op: u32| imported.made.get(op as usize).copied();
         let taken = Taken {
             sum: None,
             per_part: passes.per_part,
-            reads: passes.reads.clone(),
+            reads: passes.reads,
             erased: passes.erased,
             may_not_end: passes.may_not_end,
             action: passes.action,
@@ -3016,7 +3018,7 @@ fn entry_of(
     let per_part = state.passed_per_part.get(&global).copied().unwrap_or(false);
     let passes = passes_reads.map(|reads| Passes {
         per_part,
-        reads,
+        reads: lus_image::Bytes(reads_image(&reads)),
         erased: info
             .erased
             .get(global.index() as usize)
@@ -3325,6 +3327,10 @@ pub(crate) fn passes_hold(
     if taken.per_part != state.per_part {
         return false;
     }
+    let mut reader = Reader::new(&taken.reads.0);
+    let Ok(reads) = Reads::get(&mut reader) else {
+        return false;
+    };
     let seeds = passes_seeds(ctx, group);
     let mut run = Run {
         ctx,
@@ -3334,7 +3340,14 @@ pub(crate) fn passes_hold(
         sent: None,
         asking: None,
     };
-    slots::check(&taken.reads, &seeds, &mut run).is_some()
+    reader.left() == 0 && slots::check(&reads, &seeds, &mut run).is_some()
+}
+
+/// The image of `reads`, as [`Reads::get`] reads it back.
+fn reads_image(reads: &Reads) -> Vec<u8> {
+    let mut writer = Writer::new();
+    reads.put(&mut writer);
+    writer.finish().unwrap_or_default()
 }
 
 /// Writes what the passes found of a body taken from an entry, as the passes
@@ -3413,13 +3426,14 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
 
 /// A verdict of the kernel as the store keeps it, under the key of each of
 /// its globals: the keys of all of them in order, what their check read in
-/// slots, the first slots being the globals, and the kernel's own bytes,
-/// with ids numbered by those slots.
+/// slots, the first slots being the globals, and the sum that names the
+/// kernel's own bytes, with ids numbered by those slots, in
+/// [`lus_cache::Table::Entry`] under the key of the first global.
 #[derive(Clone, Debug)]
 struct KeptVerdict {
     members: Vec<Hash>,
     reads: Reads,
-    payload: lus_image::Bytes,
+    payload: [u8; 16],
 }
 
 lus_image::image_struct!(KeptVerdict {
@@ -3427,21 +3441,6 @@ lus_image::image_struct!(KeptVerdict {
     reads,
     payload
 });
-
-impl KeptVerdict {
-    /// The kernel's bytes of the verdict the row `bytes` holds, as a record
-    /// takes it: the keys and the reads, which it does not check, are passed
-    /// over.
-    fn payload_of(bytes: &[u8]) -> Option<Vec<u8>> {
-        let mut reader = Reader::new(bytes);
-        (u32::get(&mut reader).ok()? == VERSION).then_some(())?;
-        let members = reader.length().ok()?;
-        reader.take(members.checked_mul(32)?).ok()?;
-        Reads::skip(&mut reader).ok()?;
-        let payload = reader.bytes().ok()?;
-        (reader.left() == 0).then(|| payload.to_vec())
-    }
-}
 
 /// The key of a global for a verdict: the shapes of its type and of its
 /// body, and what the tables of the passes say of it. Its own reads are
@@ -3624,6 +3623,7 @@ pub(crate) fn verdict_offers(
     let mut offered: BTreeSet<GlobalId> = BTreeSet::new();
     let mut offers = Vec::new();
     let mut recorded = Vec::new();
+    let mut held: Vec<Holding> = Vec::new();
     let batches = keys.chunks(lus_cache::AT_ONCE).flat_map(|batch| {
         let asked: Vec<Hash> = batch.iter().map(|(_, key)| *key).collect();
         let found = with_store(|store| store.rows_of(lus_cache::Table::Verdict, &asked))
@@ -3683,20 +3683,45 @@ pub(crate) fn verdict_offers(
             let bound: Vec<Option<Entity>> = (0..kept.reads.slots)
                 .map(|slot| binding.get(slot))
                 .collect();
+            let Some(first) = kept.members.first() else {
+                continue;
+            };
             with_store(|store| store.used(&[row.id]));
             offered.extend(members.iter().copied());
-            recorded.push(VerdictKept {
-                members: members.iter().map(|member| member.index()).collect(),
-                key: *key,
-                sum: row.sum,
-                binding: lus_image::Words(slots::Binding::words(&bound)),
-            });
-            offers.push(crate::verdicts::Offer {
-                globals: members,
-                payload: kept.payload.0,
-                relocate: Box::new(IntoRun(bound)),
+            held.push(Holding {
+                members,
+                bound,
+                named: (*first, kept.payload),
             });
             break;
+        }
+    }
+    // The kernel's bytes of the verdicts that hold, asked at once.
+    for batch in held.chunks(lus_cache::AT_ONCE) {
+        let named: Vec<(Hash, [u8; 16])> = batch.iter().map(|holding| holding.named).collect();
+        let found = with_store(|store| store.rows_named(lus_cache::Table::Entry, &named))
+            .unwrap_or_default();
+        for (holding, row) in batch.iter().zip(found) {
+            let Some(row) = row else {
+                continue;
+            };
+            with_store(|store| store.used(&[row.id]));
+            let (key, sum) = holding.named;
+            recorded.push(VerdictKept {
+                members: holding
+                    .members
+                    .iter()
+                    .map(|member| member.index())
+                    .collect(),
+                key,
+                sum,
+                binding: lus_image::Words(slots::Binding::words(&holding.bound)),
+            });
+            offers.push(crate::verdicts::Offer {
+                globals: holding.members.clone(),
+                payload: row.bytes,
+                relocate: Box::new(IntoRun(holding.bound.clone())),
+            });
         }
     }
     if let Some(key) = piece
@@ -3712,6 +3737,15 @@ pub(crate) fn verdict_offers(
     offers
 }
 
+/// A verdict whose reads hold, before the kernel's bytes of it are read:
+/// its globals, what each slot of its reads stood for, and the key and sum
+/// of the row of those bytes.
+struct Holding {
+    members: Vec<GlobalId>,
+    bound: Vec<Option<Entity>>,
+    named: (Hash, [u8; 16]),
+}
+
 /// Keeps what the kernel found, for a later run.
 pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::verdicts::Found>) {
     let info = run.check_info().clone();
@@ -3720,6 +3754,7 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
         return;
     };
     let mut rows = Vec::new();
+    let mut payloads = Vec::new();
     let mut accepted: Vec<VerdictKept> = Vec::new();
     for verdict in found {
         let keys: Option<Vec<Hash>> = verdict
@@ -3776,31 +3811,33 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
         let (Some(payload), Some((reads, bound))) = (payload, recorder.finish_bound()) else {
             continue;
         };
+        let Some(first) = keys.first().copied() else {
+            continue;
+        };
         let kept = KeptVerdict {
             members: keys.clone(),
             reads,
-            payload: lus_image::Bytes(payload),
+            payload: lus_cache::row_sum(&payload),
         };
         let mut writer = Writer::new();
         VERSION.put(&mut writer);
         kept.put(&mut writer);
         if let Ok(bytes) = writer.finish() {
-            if let Some(first) = keys.first() {
-                let bound: Vec<Option<Entity>> = bound.into_iter().map(Some).collect();
-                accepted.push(VerdictKept {
-                    members: verdict
-                        .globals
-                        .iter()
-                        .map(|global| global.index())
-                        .collect(),
-                    key: *first,
-                    sum: lus_cache::row_sum(&bytes),
-                    binding: lus_image::Words(slots::Binding::words(&bound)),
-                });
-            }
+            let bound: Vec<Option<Entity>> = bound.into_iter().map(Some).collect();
+            accepted.push(VerdictKept {
+                members: verdict
+                    .globals
+                    .iter()
+                    .map(|global| global.index())
+                    .collect(),
+                key: first,
+                sum: kept.payload,
+                binding: lus_image::Words(slots::Binding::words(&bound)),
+            });
             for key in keys {
                 rows.push((key, bytes.clone()));
             }
+            payloads.push((first, payload));
         }
     }
     // What the kernel accepted joins what the piece it was offered with
@@ -3839,6 +3876,9 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
         let mut write = store.write();
         for (key, bytes) in &rows {
             write.row(lus_cache::Table::Verdict, key, bytes, &[]);
+        }
+        for (key, bytes) in &payloads {
+            write.row(lus_cache::Table::Entry, key, bytes, &[]);
         }
         for (key, bytes) in &pieces {
             write.row(lus_cache::Table::Module, key, bytes, &[]);
