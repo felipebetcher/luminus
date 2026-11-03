@@ -84,7 +84,7 @@ pub fn declare<'r>(ctx: &mut Ctx<'_, 'r>, value: GlobalId) -> Elab<'r, ()> {
             Unfold::Transparent,
             GlobalKind::Def,
         ),
-    );
+    )?;
     ctx.cx_mut().signature_mut().set_device(value, made)?;
     Ok(())
 }

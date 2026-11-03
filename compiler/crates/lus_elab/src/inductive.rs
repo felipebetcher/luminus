@@ -251,7 +251,7 @@ fn type_def<'r>(
         && let Some(item) = item
         && ctx.global_of_item(item).is_none()
     {
-        let global = ctx.declare_item(item, name, self_ty, GlobalKind::Def);
+        let global = ctx.declare_item(item, name, self_ty, GlobalKind::Def)?;
         ctx.set_definition_global(global);
     }
     made
@@ -275,7 +275,7 @@ fn type_body<'r>(
     let names_itself =
         data.label.is_some() || ctx.ast().is_some_and(|ast| mentions_self_type(ast, data));
     let global = if names_itself {
-        let global = self_global(ctx, item, name, self_ty);
+        let global = self_global(ctx, item, name, self_ty)?;
         let text = match data.label {
             Some(label) => ctx.name(label.sym),
             None => ctx.no_name(),
@@ -981,20 +981,20 @@ fn self_global<'r>(
     item: Option<ItemRef>,
     name: Name,
     ty: TermId,
-) -> GlobalId {
+) -> Result<GlobalId, CoreError> {
     if item.is_some()
         && let Some(global) = ctx.definition().and_then(|definition| definition.global)
     {
-        return global;
+        return Ok(global);
     }
     let global = ctx.declare_global(
         item,
         GlobalDecl::new(name, ty, None, Unfold::Transparent, GlobalKind::Def),
-    );
+    )?;
     if item.is_some() {
         ctx.set_definition_global(global);
     }
-    global
+    Ok(global)
 }
 
 /// The item of the top-level definition whose value this very expression is,

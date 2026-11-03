@@ -87,7 +87,7 @@ pub fn define<'r>(
         None => {
             let ty = ctx.quote(ty)?;
             let ty = zonk(ctx.cx_mut(), depth, ty)?;
-            let global = ctx.declare_item(item, name, ty, GlobalKind::Extern);
+            let global = ctx.declare_item(item, name, ty, GlobalKind::Extern)?;
             ctx.set_definition_global(global);
             global
         }
@@ -118,7 +118,7 @@ pub fn define<'r>(
             Unfold::Transparent,
             GlobalKind::Extern,
         ),
-    );
+    )?;
     ctx.cx_mut().signature_mut().set_static(
         global,
         StaticCell {

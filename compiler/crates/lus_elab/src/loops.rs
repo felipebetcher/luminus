@@ -2217,7 +2217,7 @@ fn declare_signature<'r>(ctx: &mut Ctx<'_, 'r>, pi: TermId) -> Elab<'r, ()> {
     }
     let depth = ctx.depth();
     let pi = zonk(ctx.cx_mut(), depth, pi)?;
-    let global = ctx.declare_item(definition.item, definition.name, pi, GlobalKind::Def);
+    let global = ctx.declare_item(definition.item, definition.name, pi, GlobalKind::Def)?;
     ctx.set_definition_global(global);
     Ok(())
 }

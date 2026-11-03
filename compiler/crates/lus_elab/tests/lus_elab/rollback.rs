@@ -376,7 +376,9 @@ fn a_rewind_takes_back_a_global_and_the_type_given_to_an_older_one() {
     let checkpoint = ctx.checkpoint();
     // What a definition does to the top level: a global of its own, and a
     // type written out again on one that was there.
-    let other = ctx.declare_item(two.item, decl.name, decl.ty, decl.kind);
+    let other = ctx
+        .declare_item(two.item, decl.name, decl.ty, decl.kind)
+        .expect("the signature knows the global it made");
     assert_eq!(ctx.global_of_item(two.item), Some(other));
     let ty = ctx.cx().store().term_count();
     let ty = ctx.add(
