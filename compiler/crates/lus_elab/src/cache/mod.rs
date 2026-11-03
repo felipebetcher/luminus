@@ -1641,10 +1641,20 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
     let had_global = ctx.global_of_item(item).is_some();
     let machines = ctx.machine_count();
     // The fuels of a plain function are in the tree the checker builds for
-    // it, which its machine numbers.
+    // it, which its machine numbers, and those of its other parts in the
+    // tree of the parts.
     let base = match (ctx.stmt(stmt), machine) {
         (_, Some((key, true))) => Some((
             key.0.index() | (crate::machine::plain_tree(ctx, key) << 16),
+            0,
+        )),
+        (
+            lus_syntax::ast::Stmt::Def {
+                value: Some(value), ..
+            },
+            Some((key, false)),
+        ) if matches!(ctx.expr(value), lus_syntax::ast::Expr::Machine { .. }) => Some((
+            key.0.index() | (crate::machine::parts_tree(ctx, key) << 16),
             0,
         )),
         (

@@ -659,6 +659,12 @@ pub(crate) fn plain_tree(ctx: &Ctx<'_, '_>, key: (ModuleId, ExprId)) -> u32 {
     numbered(ctx, key).saturating_add(2)
 }
 
+/// The number of the tree of the parts of the machine at `key` but its
+/// plain function, which a source expression of one of them names.
+pub(crate) fn parts_tree(ctx: &Ctx<'_, '_>, key: (ModuleId, ExprId)) -> u32 {
+    numbered(ctx, key).saturating_add(3)
+}
+
 /// The tree of a part, built when it is first asked for: the plain
 /// function's, or the other parts' once the plain function is checked.
 #[allow(clippy::type_complexity)]
@@ -720,7 +726,7 @@ fn build_part<'s, 'r>(
                 // What the build reads is noted apart, for each part that
                 // reads the tree after it.
                 lus_core::read_set::start();
-                let made = build_parts(ctx, key, function, (src, root), number.saturating_add(3));
+                let made = build_parts(ctx, key, function, (src, root), parts_tree(ctx, key));
                 let reads = lus_core::read_set::finish();
                 let made = match made {
                     Ok(made) => made,
