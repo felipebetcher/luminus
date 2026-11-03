@@ -468,17 +468,31 @@ fn kernel(
     let answer = match pipeline.end(run, &globals, &mains) {
         Some(answer) => answer,
         None => {
-            let ctx = run.ctx();
-            let cx = ctx.cx();
-            let some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
-            lus_kernel::check_program(
-                cx.store(),
-                cx.signature(),
-                run.check_info(),
-                &globals,
-                &some_value,
-                &mains,
-            )
+            let offers = lus_elab::verdicts::offers(run, &globals)
+                .into_iter()
+                .map(pipeline::offered)
+                .collect();
+            let (answer, accepted) = {
+                let ctx = run.ctx();
+                let cx = ctx.cx();
+                let some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+                lus_kernel::check_program_offered(
+                    cx.store(),
+                    cx.signature(),
+                    run.check_info(),
+                    &globals,
+                    &some_value,
+                    &mains,
+                    offers,
+                )
+            };
+            // A refusal is never kept: the kernel gives nothing accepted
+            // with one.
+            if answer.is_ok() {
+                let found = accepted.into_iter().map(pipeline::found).collect();
+                lus_elab::verdicts::keep(run, found);
+            }
+            answer
         }
     };
     match answer {

@@ -209,6 +209,25 @@ impl Cache {
         self.reading_bound = false;
     }
 
+    /// Forgets everything [`Cache::clear`] forgets, and also the heights of
+    /// the globals and what the goals of decided holes hold, which are kept
+    /// across globals. The count of variables of closures stays, so that no
+    /// two closures share one.
+    ///
+    /// # Cost
+    ///
+    /// One [`Cache::clear`], and the drop of the two tables kept across
+    /// globals.
+    ///
+    /// # Called by
+    ///
+    /// `crate::Kernel::forget`.
+    pub(crate) fn forget(&mut self) {
+        self.clear();
+        self.heights.clear();
+        self.held.clear();
+    }
+
     /// How much work the kernel did since it was made: one for each time
     /// evaluation, conversion, substitution or typing went one step deeper,
     /// and one for each step counted against `MAX_STEPS`.

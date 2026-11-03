@@ -366,6 +366,7 @@ dependencies = [
  "lus_core",
  "lus_decide",
  "lus_elab",
+ "lus_image",
  "lus_testkit",
  "num-bigint",
 ]

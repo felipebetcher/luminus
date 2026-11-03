@@ -507,7 +507,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 // value is a call that stands in code whatever it gives
                 // (`lang.md` 2.7, rule 6 of 1.3).
                 let tracked = scale == Class::Tracked;
-                let in_code = self.kernel.code_bindings.contains(&id);
+                let in_code = self.kernel.code_bindings.contains(&(self.kernel.global, id));
                 let runs = typing::binding_scale_in(
                     self.kernel,
                     cx,

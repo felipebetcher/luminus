@@ -124,7 +124,11 @@ pub fn check_positivity<S: Terms>(
 
 /// The entry of the table of positive parameters for parameter `param` of
 /// `id`, false when the table has none.
+///
+/// The table is the checker's, so the read is noted as one of the checker's
+/// answers about the former.
 fn positive_param(info: &CheckInfo, id: TypeConId, param: u32) -> bool {
+    lus_core::read_set::note(|| lus_core::read_set::Read::TypeCon(id));
     info.positive_params
         .get(id.index() as usize)
         .and_then(|row| row.get(param as usize))

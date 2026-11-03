@@ -343,7 +343,7 @@ fn in_code<S: Terms>(kernel: &Kernel<'_, S>, value: TermId) -> bool {
     };
     match store.term(head) {
         Some(Term::Global(id)) => {
-            kernel.is_action(id) || kernel.info.may_not_end.get(id.index() as usize) == Some(&true)
+            kernel.is_action(id) || crate::listed_endless(kernel.info, id)
         }
         Some(Term::Var(_) | Term::Proj(..) | Term::App(..)) => true,
         _ => false,

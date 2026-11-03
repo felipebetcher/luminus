@@ -2869,7 +2869,7 @@ fn let_body<S: Terms>(
         && (action::is_action_call(kernel, cx, data.value)?
             || action::calls_tracked(kernel, cx, data.value)?)
     {
-        kernel.code_bindings.insert(id);
+        kernel.code_bindings.insert((kernel.global, id));
     }
     let class = binding_scale(kernel, cx, data.written, &ty, data.value)?;
     // A binding in the program holds no function type with a binder chosen
@@ -3044,7 +3044,7 @@ fn flows_in<S: Terms>(kernel: &Kernel<'_, S>, value: TermId) -> bool {
 /// [`crate::typing::binding_scale_in`].
 pub(crate) fn may_not_end<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
     let store = kernel.store;
-    let table = &kernel.info.may_not_end;
+    let info = kernel.info;
     let mut todo = vec![term];
     let mut seen: FxSet<TermId> = FxSet::default();
     let mut parts = Vec::new();
@@ -3056,7 +3056,7 @@ pub(crate) fn may_not_end<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> boo
             return true;
         };
         match node {
-            Term::Global(id) if table.get(id.index() as usize) == Some(&true) => return true,
+            Term::Global(id) if crate::listed_endless(info, id) => return true,
             Term::Fix(id)
                 if store.fix_data(id).map(|data| data.unfold) != Some(Unfold::Transparent) =>
             {
@@ -3778,7 +3778,7 @@ fn fix_type<S: Terms>(
     check(kernel, &body_cx, data.body, &result)?;
     if data.unfold == Unfold::Opaque {
         let global = kernel.global;
-        let may_not_end = kernel.info.may_not_end.get(global.index() as usize) == Some(&true);
+        let may_not_end = crate::listed_endless(kernel.info, global);
         if !may_not_end {
             return Err(kernel.refuse(at, Why::Ending(global)));
         }
@@ -4021,7 +4021,7 @@ fn check_global_parts<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Res
         };
     };
     let ty = eval(kernel, &Env::new(), decl.ty)?;
-    let body_cx = match kernel.info.erased.get(id.index() as usize) {
+    let body_cx = match crate::listed_kind(kernel.info, id) {
         Some(Kind::Erased) => cx.erased(),
         Some(Kind::Tracked) => cx.tracked_function(),
         Some(Kind::Runs) | None => cx,
