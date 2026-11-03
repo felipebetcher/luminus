@@ -1517,7 +1517,7 @@ fn translate<S: Terms>(
 
 /// Reads a type as a proposition of the fragment: `Le`, `Lt`, `Eq` at
 /// `Nat`, `IntLe`, `IntLt`, `Eq` at `Int`, `PartLe`, `PartLt`, `Eq` at
-/// `Part`, and `Not` of one of those. The orders of `Int` are functions
+/// `Part`, and `Not` of one of those, written or computed to. The orders of `Int` are functions
 /// with a body, so each is read where its call stands, before it unfolds. An
 /// `Eq` at another type, and its `Not`, state no fact. What they say of
 /// numbers is stated by hypotheses the checker makes, each with its proof:
@@ -1535,16 +1535,10 @@ fn read_proposition<S: Terms>(
     ty: &Value,
 ) -> Result<Option<Prop>, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
-    if is_not(kernel, ty)
-        && let ValueKind::Global(_, spine) = ty.kind()
-        && let [Elim::App(args)] = spine.as_slice()
-        && let [inner] = args.as_slice()
-    {
-        return Ok(match proposition(kernel, inner)? {
-            Some(Prop::Not(_)) | None => None,
-            Some(prop) => Some(Prop::Not(Box::new(prop))),
-        });
-    }
+    // A head that is no goal form is computed one call at a time, and read
+    // as soon as it is one: `Misses(.Add, a, b)` on an unsigned type is
+    // `Not(Fits(.Add, a, b))`, and `Not` is read before it computes to a
+    // function type (`lang.md` 3.1).
     let normal = whnf_to(
         kernel,
         ty,
@@ -1553,8 +1547,19 @@ fn read_proposition<S: Terms>(
             builtins.global(Known::PreludeIntLt),
             builtins.global(Known::MemoryPartLe),
             builtins.global(Known::MemoryPartLt),
+            builtins.global(Known::PreludeNot),
         ],
     )?;
+    if is_not(kernel, &normal)
+        && let ValueKind::Global(_, spine) = normal.kind()
+        && let [Elim::App(args)] = spine.as_slice()
+        && let [inner] = args.as_slice()
+    {
+        return Ok(match proposition(kernel, inner)? {
+            Some(Prop::Not(_)) | None => None,
+            Some(prop) => Some(Prop::Not(Box::new(prop))),
+        });
+    }
     let prop = match normal.kind() {
         ValueKind::Global(id, spine)
             if Some(*id) == builtins.global(Known::PreludeIntLe)
