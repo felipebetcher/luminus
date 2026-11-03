@@ -365,6 +365,8 @@ pub struct Decide<'a, 'r> {
     /// holes before it read of their scope is not read, so the decision
     /// notes every read of the signature it rests on.
     unkept: Cell<bool>,
+    /// What the store is asked with for the decisions of a problem.
+    asking: Option<crate::decisions::Asking<'a>>,
 }
 
 /// The binders of a goal with their types, as the first stage of its
@@ -551,7 +553,15 @@ impl<'a, 'r> Decide<'a, 'r> {
             ringed: Cell::new(false),
             unkept: Cell::new(false),
             measures: Vec::new(),
+            asking: None,
         }
+    }
+
+    /// The same solver, which asks the store with `asking` for what
+    /// earlier decisions of the problem of a goal made.
+    pub(crate) fn asking(mut self, asking: Option<crate::decisions::Asking<'a>>) -> Decide<'a, 'r> {
+        self.asking = asking;
+        self
     }
 
     /// The binders the first stage read of a goal it did not prove.
@@ -796,8 +806,12 @@ impl<'r> Decide<'_, 'r> {
             true => crate::decisions::problem(cx, self.texts, closed, arity, site, self.options()),
             false => None,
         };
+        let texts = self.texts;
         if let Some(problem) = &problem
-            && let Some((value, kind)) = crate::decisions::take(cx, problem)
+            && let Some((value, kind)) = crate::decisions::take(cx, problem, |cx| {
+                let asking = self.asking?;
+                Some(asking.offered(cx, levels, texts, problem))
+            })
         {
             return Ok((Some(value), crate::decisions::taken_hole(kind)));
         }
@@ -8641,7 +8655,7 @@ fn closed_under_scope<'r>(cx: &mut Cx<'r>, scope: &Scope<'r>, proof: TermId) -> 
 /// earlier meta takes the very binders the site's meta takes, each at its own
 /// place; the hypotheses and the refinements the site holds are written of
 /// those binders and stand as they are.
-pub(crate) fn same_scope<'r>(cx: &Cx<'r>, site: &HoleSite<'r>, meta: MetaId, arity: u32) -> bool {
+fn same_scope<'r>(cx: &Cx<'r>, site: &HoleSite<'r>, meta: MetaId, arity: u32) -> bool {
     if site.arity != Lvl(arity) {
         return false;
     }
@@ -8676,7 +8690,7 @@ pub(crate) fn same_scope<'r>(cx: &Cx<'r>, site: &HoleSite<'r>, meta: MetaId, ari
 /// True when this metavariable, applied to the context it is a function of,
 /// is that one. A meta stands for a function, so it has to be applied before
 /// its head can be seen.
-pub(crate) fn resolves_to_meta<'r>(cx: &Cx<'r>, site: MetaId, meta: MetaId) -> bool {
+fn resolves_to_meta<'r>(cx: &Cx<'r>, site: MetaId, meta: MetaId) -> bool {
     if site == meta {
         return true;
     }

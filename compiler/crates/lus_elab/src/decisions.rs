@@ -42,20 +42,21 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use lus_core::error::CoreError;
-use lus_core::eval::{Cx, eval_at, force};
-use lus_core::ids::{DecidedId, Lvl, MetaId, Name, Origin, TermId};
+use lus_core::eval::{Cx, eval_at};
+use lus_core::ids::{DecidedId, Lvl, Name, Origin, TermId};
 use lus_core::level::LevelGraph;
-use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::read_set::{self, Read};
 use lus_core::store::portable::{Export, Outside, Piece};
-use lus_core::value::{Env, Spine, Value};
+use lus_core::value::{Env, Value};
 use lus_core::zonk::zonk;
 use lus_image::hash::{Hash, Hasher};
 
 use crate::cache::TakenDecision;
+use crate::cache::values::View;
 use crate::ctx::{Ctx, HoleSite};
 use crate::holes::{FoundHole, GoalKind, Stages};
+use crate::session::Session;
 
 /// The options of a decision, which its key holds with its problem.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -67,22 +68,6 @@ pub(crate) struct Options {
     /// Whether a goal not proved is answered with its code alone. Only an
     /// error reads it, but writing an error out is work, and work is read.
     pub(crate) quiet: bool,
-}
-
-impl Options {
-    /// The options of a decider made with this budget of the caller's,
-    /// these stages and this way of answering a goal not proved.
-    ///
-    /// # Cost
-    ///
-    /// Constant.
-    pub(crate) fn of(budget: Option<u64>, stages: Stages, quiet: bool) -> Options {
-        Options {
-            budget: budget.unwrap_or(lus_decide::omega::BUDGET),
-            stages,
-            quiet,
-        }
-    }
 }
 
 /// The problem of one decision, by its key, and what it names outside
@@ -104,7 +89,8 @@ struct Made {
     reads: Vec<Read>,
 }
 
-/// The decisions of earlier runs for the problems a frame expects.
+/// The decisions kept for one problem, as the store offered them when a
+/// decision of the frame first asked.
 struct Offered {
     key: Hash,
     outside: Vec<Outside>,
@@ -112,7 +98,8 @@ struct Offered {
 }
 
 /// What the decisions of the holes one call of the elaborator decides see:
-/// the decisions offered for them, and the decisions made meanwhile.
+/// the decisions offered for the problems asked so far, and the decisions
+/// made meanwhile.
 #[derive(Default)]
 struct Frame {
     /// Whether the run keeps decisions at all: a run with no store opens
@@ -120,6 +107,96 @@ struct Frame {
     active: bool,
     offered: Vec<Offered>,
     made: Vec<Made>,
+}
+
+/// What a decider holds of the context to ask the store for the decisions
+/// of a problem: the parts of it the decider does not hold already.
+#[derive(Clone, Copy)]
+pub(crate) struct Asking<'a> {
+    state: &'a crate::cache::State,
+    by_text: &'a BTreeMap<String, Name>,
+    session: &'a Session,
+    statement: u32,
+}
+
+impl<'a> Asking<'a> {
+    /// What a decider asks with, from these parts of the context; `None`
+    /// when the run has no cache.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub(crate) fn of(
+        cache: Option<&'a crate::cache::State>,
+        by_text: &'a BTreeMap<String, Name>,
+        session: &'a Session,
+        statement: u32,
+    ) -> Option<Asking<'a>> {
+        Some(Asking {
+            state: cache?,
+            by_text,
+            session,
+            statement,
+        })
+    }
+
+    /// The decisions the store keeps for `problem` whose reads hold now,
+    /// with the context of the core at `cx`, these levels and these names.
+    ///
+    /// # Cost
+    ///
+    /// One [`crate::cache::decision_candidates`].
+    pub(crate) fn offered<'r>(
+        self,
+        cx: &Cx<'r>,
+        levels: &LevelGraph,
+        texts: &[String],
+        problem: &Problem,
+    ) -> Vec<TakenDecision> {
+        let view = Deciding {
+            asking: self,
+            cx,
+            levels,
+            texts,
+        };
+        crate::cache::decision_candidates(&view, &problem.key, &problem.outside)
+    }
+}
+
+/// The context as a decider holds it, which the answers of a record read
+/// while a hole is decided.
+struct Deciding<'c, 'r> {
+    asking: Asking<'c>,
+    cx: &'c Cx<'r>,
+    levels: &'c LevelGraph,
+    texts: &'c [String],
+}
+
+impl<'c, 'r> View<'c, 'r> for Deciding<'c, 'r> {
+    fn cx(&self) -> &Cx<'r> {
+        self.cx
+    }
+    fn session(&self) -> &'c Session {
+        self.asking.session
+    }
+    fn statement(&self) -> u32 {
+        self.asking.statement
+    }
+    fn text_of(&self, name: Name) -> String {
+        text_of(self.texts, name)
+    }
+    fn find_name(&self, text: &str) -> Option<Name> {
+        self.asking.by_text.get(text).copied()
+    }
+    fn level_count(&self) -> u32 {
+        self.levels.level_count()
+    }
+    fn cache(&self) -> Option<&crate::cache::State> {
+        Some(self.asking.state)
+    }
+    fn whole(&self) -> Option<&Ctx<'c, 'r>> {
+        None
+    }
 }
 
 thread_local! {
@@ -150,38 +227,18 @@ pub(crate) fn wanted(ctx: &Ctx<'_, '_>) -> bool {
     holes && ctx.cache().is_some_and(|state| state.again)
 }
 
-/// Opens a frame for the holes the elaborator decides next, with what the
-/// store has for each of `problems`. Each frame is closed by one
-/// [`close`].
+/// Opens a frame for the holes the elaborator decides next. Each frame is
+/// closed by one [`close`].
 ///
 /// # Cost
 ///
-/// One [`crate::cache::decision_candidates`] for each problem not asked
-/// already.
-pub(crate) fn open_with(ctx: &Ctx<'_, '_>, problems: Vec<Problem>) {
+/// Constant.
+pub(crate) fn open_frame(ctx: &Ctx<'_, '_>) {
     let active = wanted(ctx);
-    let mut offered: Vec<Offered> = Vec::new();
-    for problem in problems {
-        let asked = offered
-            .iter()
-            .any(|one| one.key == problem.key && one.outside == problem.outside);
-        if asked {
-            continue;
-        }
-        let taken = crate::cache::decision_candidates(ctx, &problem.key, &problem.outside);
-        if !taken.is_empty() {
-            offered.push(Offered {
-                key: problem.key,
-                outside: problem.outside,
-                taken,
-            });
-        }
-    }
     FRAMES.with(|frames| {
         frames.borrow_mut().push(Frame {
             active,
-            offered,
-            made: Vec::new(),
+            ..Frame::default()
         });
     });
 }
@@ -203,81 +260,6 @@ pub(crate) fn close(ctx: &mut Ctx<'_, '_>) {
         };
         crate::cache::keep_decision(ctx, made.key, made.outside, kept);
     }
-}
-
-/// The problems of the holes of these metavariables, as
-/// [`crate::holes::Decide`] will read each of them: its closed goal, and
-/// the site of its `_` when that stands in the scope of the metavariable.
-/// A hole that is solved, is no hole of the checker or has no key is left
-/// out.
-///
-/// # Cost
-///
-/// For each metavariable, one closed type, one quote, a scan of the sites
-/// from the last, and one [`problem`].
-pub(crate) fn of_holes<'r>(
-    cx: &mut Cx<'r>,
-    sites: &[HoleSite<'r>],
-    texts: &[String],
-    options: Options,
-    metas: &[MetaId],
-) -> Vec<Problem> {
-    let mut found = Vec::new();
-    for meta in metas {
-        if let Some(problem) = of_hole(cx, sites, texts, options, *meta) {
-            found.push(problem);
-        }
-    }
-    found
-}
-
-/// The problem of the hole of one metavariable (see [`of_holes`]).
-fn of_hole<'r>(
-    cx: &mut Cx<'r>,
-    sites: &[HoleSite<'r>],
-    texts: &[String],
-    options: Options,
-    meta: MetaId,
-) -> Option<Problem> {
-    if cx.metas().is_solved(meta) || cx.metas().mode(meta) != Some(MetaMode::Erased) {
-        return None;
-    }
-    cx.metas().ty(meta)?;
-    // As `Decide::solve` reads the goal and finds its site.
-    let ty = lus_core::meta::closed_type(cx, meta).ok()?;
-    let arity = match &ty {
-        Value::Pi(closure, _) => cx.store().telescope_len(closure.telescope),
-        _ => 0,
-    };
-    let closed = quote(cx, Lvl(0), &ty, QuoteMode::Folded).ok()?;
-    let site = sites.iter().rev().find(|site| {
-        site.meta
-            .is_some_and(|made| crate::holes::resolves_to_meta(cx, made, meta))
-    });
-    let mine = site.filter(|site| crate::holes::same_scope(cx, site, meta, arity));
-    problem(cx, texts, closed, arity, mine, options)
-}
-
-/// The metavariables the holes of these sites stand for now: each one's
-/// own, or the earlier one unification solved it with. Each once.
-///
-/// # Cost
-///
-/// One force of each metavariable.
-pub(crate) fn metas_of<'r>(cx: &Cx<'r>, sites: &[HoleSite<'r>]) -> Vec<MetaId> {
-    let mut found: Vec<MetaId> = Vec::new();
-    for site in sites {
-        let Some(made) = site.meta else {
-            continue;
-        };
-        let Ok(Value::Flex(meta, _)) = force(cx, Value::Flex(made, Spine::new())) else {
-            continue;
-        };
-        if !found.contains(&meta) {
-            found.push(meta);
-        }
-    }
-    found
 }
 
 /// The problem of a goal `closed` over `arity` binders, read at `site`,
@@ -489,13 +471,40 @@ fn id_of(outside: Outside) -> u32 {
 /// it took is taken from the work left. `None` when no decision is kept
 /// for the problem, or none fits the work left.
 ///
+/// The first time the frame meets the problem, `ask` gives what the store
+/// keeps for it, which the frame keeps for the goals of the same problem
+/// after it; `ask` gives `None` when there is nothing to ask with.
+///
 /// # Cost
 ///
-/// A scan of the frame for the problem; for a decision found, one import
-/// of its piece, one evaluation of its proof and a note of each of its
-/// reads.
-pub(crate) fn take<'r>(cx: &mut Cx<'r>, problem: &Problem) -> Option<(Value<'r>, GoalKind)> {
+/// A scan of the frame for the problem, and one `ask` the first time; for
+/// a decision found, one import of its piece, one evaluation of its proof
+/// and a note of each of its reads.
+pub(crate) fn take<'r>(
+    cx: &mut Cx<'r>,
+    problem: &Problem,
+    ask: impl FnOnce(&Cx<'r>) -> Option<Vec<TakenDecision>>,
+) -> Option<(Value<'r>, GoalKind)> {
     let left = cx.work_left();
+    let asked = FRAMES.with(|frames| {
+        frames.borrow().last().is_none_or(|frame| {
+            frame
+                .offered
+                .iter()
+                .any(|one| one.key == problem.key && one.outside == problem.outside)
+        })
+    });
+    if !asked && let Some(taken) = ask(cx) {
+        FRAMES.with(|frames| {
+            if let Some(frame) = frames.borrow_mut().last_mut() {
+                frame.offered.push(Offered {
+                    key: problem.key,
+                    outside: problem.outside.clone(),
+                    taken,
+                });
+            }
+        });
+    }
     let found = FRAMES.with(|frames| {
         let frames = frames.borrow();
         let frame = frames.last()?;
