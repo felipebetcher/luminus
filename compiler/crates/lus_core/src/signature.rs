@@ -363,6 +363,12 @@ impl Builtins {
         self.first_blocking = id;
     }
 
+    /// What the library declared for a name of the table, noted as
+    /// nothing: for what copies or compares the table.
+    pub fn found_unnoted(&self, known: Known) -> Option<Found> {
+        self.found[known as usize]
+    }
+
     /// What the library declared for a name of the table, as the checker
     /// reads it. `None` where the library declared nothing for it.
     pub fn found(&self, known: Known) -> Option<Found> {
@@ -589,6 +595,20 @@ enum Undo {
     Ctor(CtorId, CtorDecl),
 }
 
+/// An entry or a table of the signature a write touched.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Touched {
+    /// A global, or a table of the signature by a global: its body, its
+    /// type, its flags, its module, its cell or its device.
+    Global(GlobalId),
+    /// A type former.
+    TypeCon(TypeConId),
+    /// A constructor.
+    Ctor(CtorId),
+    /// The table of builtins.
+    Builtins,
+}
+
 /// A point in the history of a [`Signature`], which it can be taken back to:
 /// how many globals, formers and constructors it held, the builtins, and how
 /// many changes to older entries it had written down.
@@ -641,6 +661,10 @@ struct Watch {
 /// [`crate::eval::Cx`], `lus_elab::ctx::Ctx`.
 #[derive(Clone, Default)]
 pub struct Signature {
+    /// What was written since [`Signature::open_journal`]: each entry and
+    /// table touched, once or more, in order. `None` when no journal is
+    /// open.
+    journal: Option<Vec<Touched>>,
     globals: Vec<GlobalDecl>,
     type_cons: Vec<TypeConDecl>,
     ctors: Vec<CtorDecl>,
@@ -714,6 +738,24 @@ pub struct Signature {
 }
 
 impl Signature {
+    /// Starts writing down what each write touches, from nothing.
+    pub fn open_journal(&mut self) {
+        self.journal = Some(Vec::new());
+    }
+
+    /// What the writes since [`Signature::open_journal`] touched, and closes
+    /// the journal.
+    pub fn take_journal(&mut self) -> Vec<Touched> {
+        self.journal.take().unwrap_or_default()
+    }
+
+    /// Writes down that a write touched `what`, when a journal is open.
+    fn touch(&mut self, what: Touched) {
+        if let Some(journal) = &mut self.journal {
+            journal.push(what);
+        }
+    }
+
     /// A signature that holds nothing.
     pub fn new() -> Self {
         Signature::default()
@@ -734,6 +776,7 @@ impl Signature {
     /// `lus_elab::ctx::Ctx::declare_global`.
     pub fn add_global(&mut self, decl: GlobalDecl) -> GlobalId {
         let id = GlobalId::new(count(self.globals.len()));
+        self.touch(Touched::Global(id));
         self.globals.push(GlobalDecl { id, ..decl });
         self.compiles.push(Compile::default());
         self.code_binders.push(OnceLock::new());
@@ -861,6 +904,7 @@ impl Signature {
     ///
     /// `lus_elab::top::define`, `lus_elab::inductive::type_body`.
     pub fn set_global_body(&mut self, id: GlobalId, body: TermId) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         let decl = self
             .globals
             .get_mut(id.index() as usize)
@@ -921,6 +965,7 @@ impl Signature {
     ///
     /// `lus_elab::statics::define`.
     pub fn set_global_declared(&mut self, id: GlobalId) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         let decl = self
             .globals
             .get_mut(id.index() as usize)
@@ -951,6 +996,7 @@ impl Signature {
     ///
     /// `lus_elab::top::zonk_global_ty`.
     pub fn set_global_ty(&mut self, id: GlobalId, ty: TermId) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         let decl = self
             .globals
             .get_mut(id.index() as usize)
@@ -977,6 +1023,7 @@ impl Signature {
     ///
     /// `lus_elab::top::define`.
     pub fn set_ghost(&mut self, id: GlobalId) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
         }
@@ -1001,6 +1048,7 @@ impl Signature {
     ///
     /// `lus_elab::ctx::Ctx::declare_global`.
     pub fn set_module(&mut self, id: GlobalId, module: u32) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
         }
@@ -1027,6 +1075,7 @@ impl Signature {
     ///
     /// `lus_elab::top::mark_checker_function`.
     pub fn set_runs_in_checker(&mut self, id: GlobalId) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
         }
@@ -1052,6 +1101,7 @@ impl Signature {
     ///
     /// `lus_elab::top::mark_variadic`.
     pub fn set_variadic(&mut self, id: GlobalId, fixed: u32) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
         }
@@ -1067,6 +1117,7 @@ impl Signature {
     ///
     /// One insert into a table: logarithmic in its size.
     pub fn set_c_symbol(&mut self, id: GlobalId, symbol: Name) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
         }
@@ -1100,6 +1151,8 @@ impl Signature {
     ///
     /// `lus_elab::statics::define`.
     pub fn set_static(&mut self, id: GlobalId, cell: StaticCell) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
+        self.touch(Touched::Global(cell.access));
         let count = self.globals.len();
         if id.index() as usize >= count || cell.access.index() as usize >= count {
             return Err(CoreError::BadId);
@@ -1141,6 +1194,8 @@ impl Signature {
     ///
     /// `lus_elab::devices::declare`.
     pub fn set_device(&mut self, value: GlobalId, device: GlobalId) -> Result<(), CoreError> {
+        self.touch(Touched::Global(value));
+        self.touch(Touched::Global(device));
         let count = self.globals.len();
         if value.index() as usize >= count || device.index() as usize >= count {
             return Err(CoreError::BadId);
@@ -1184,6 +1239,7 @@ impl Signature {
     ///
     /// [`crate::check::action::fill_actions`], `lus_elab::ctx::Ctx::declare_global`.
     pub fn set_action(&mut self, id: GlobalId) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         let at = id.index() as usize;
         if self.globals.get(at).is_none() {
             return Err(CoreError::BadId);
@@ -1197,6 +1253,7 @@ impl Signature {
 
     /// Takes the global `id` out of the table of actions.
     pub fn unset_action(&mut self, id: GlobalId) {
+        self.touch(Touched::Global(id));
         if let Some(slot) = self.actions.get_mut(id.index() as usize) {
             *slot = false;
         }
@@ -1216,6 +1273,7 @@ impl Signature {
     ///
     /// `lus_elab::top::item_statement`.
     pub fn set_compile(&mut self, id: GlobalId, compile: Compile) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         let slot = self
             .compiles
             .get_mut(id.index() as usize)
@@ -1241,6 +1299,7 @@ impl Signature {
     /// Says whether a declared type of the library is objective, where its
     /// class alone does not say it (`lang.md` 3.8).
     pub fn set_objective(&mut self, id: GlobalId, objective: bool) {
+        self.touch(Touched::Global(id));
         self.objective.insert(id, objective);
     }
 
@@ -1355,6 +1414,7 @@ impl Signature {
     pub fn add_type_con(&mut self, mut decl: TypeConDecl) -> TypeConId {
         decl.ctors.clear();
         let id = TypeConId::new(count(self.type_cons.len()));
+        self.touch(Touched::TypeCon(id));
         self.type_cons.push(decl);
         self.forget_class_formulas();
         id
@@ -1417,6 +1477,7 @@ impl Signature {
     ///
     /// `lus_elab::inductive::type_body`.
     pub fn set_type_con_tagged(&mut self, id: TypeConId, width: u32) -> Result<(), CoreError> {
+        self.touch(Touched::TypeCon(id));
         let decl = self
             .type_cons
             .get_mut(id.index() as usize)
@@ -1449,6 +1510,7 @@ impl Signature {
     ///
     /// `lus_elab::inductive::add_constructors`.
     pub fn add_ctor(&mut self, mut decl: CtorDecl) -> Result<CtorId, CoreError> {
+        self.touch(Touched::TypeCon(decl.type_con));
         let owner = self
             .type_cons
             .get_mut(decl.type_con.index() as usize)
@@ -1460,6 +1522,7 @@ impl Signature {
         let id = CtorId::new(count(self.ctors.len()));
         owner.ctors.push(id);
         self.ctors.push(decl);
+        self.touch(Touched::Ctor(id));
         self.forget_class_formulas();
         Ok(id)
     }
@@ -1508,6 +1571,7 @@ impl Signature {
     ///
     /// One lookup and a write. It leaves the caches as they are.
     pub fn set_ctor_visible(&mut self, id: CtorId, visible: Visible) -> Result<(), CoreError> {
+        self.touch(Touched::Ctor(id));
         let decl = self
             .ctors
             .get_mut(id.index() as usize)
@@ -1678,6 +1742,7 @@ impl Signature {
     ///
     /// `lus_elab::top::note_known`, `lus_elab::top::declare_first_root`.
     pub fn builtins_mut(&mut self) -> &mut Builtins {
+        self.touch(Touched::Builtins);
         self.forget_class_formulas();
         &mut self.builtins
     }

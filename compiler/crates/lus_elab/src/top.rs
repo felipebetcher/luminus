@@ -200,6 +200,14 @@ impl<'s, 'r> Elaboration<'s, 'r> {
         }
     }
 
+    /// Says the fuels an item's statement ended with, for a statement taken
+    /// whole from what an earlier run kept.
+    pub(crate) fn set_item_fuels(&mut self, item: ItemRef, fuels: Vec<SourceExpr>) {
+        if !fuels.is_empty() {
+            self.fuels.0.insert(item, fuels);
+        }
+    }
+
     /// The errors of the run, in the order a run reports them.
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
@@ -492,10 +500,17 @@ fn module_items<'s>(
             let mut begun = crate::read_log::begin(run, item, stmt);
             let diagnostics = run.diagnostics.len();
             crate::cache::begin_statement(&mut run.ctx, item, stmt);
-            item_statement(run, item, stmt);
+            let defined = run.definitions.len();
+            // A statement an earlier run kept whole, whose reads read the
+            // same, is made again from what it left.
+            if !crate::cache::take_whole(run, stmt) {
+                item_statement(run, item, stmt);
+            }
             let clean = run.diagnostics.len() == diagnostics && !run.failed.contains(&item);
             let fuels = run.fuels.0.get(&item).cloned().unwrap_or_default();
-            crate::cache::end_statement(&mut run.ctx, clean, &fuels);
+            let defined = run.definitions.len() > defined;
+            let (ctx, closed) = run.ctx_and_closed();
+            crate::cache::end_statement(ctx, closed, clean, &fuels, defined);
             crate::read_log::elaborated(&mut begun);
             let so_far = Declared {
                 module,

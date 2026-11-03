@@ -229,6 +229,14 @@ pub(crate) fn first_broken(
     };
     for rec in &reads.recs {
         if !holds(rec, &mut binding, answers) {
+            // A value names the thing it is of, and what it finds now.
+            if let Rec::Value { of, at, .. } = rec
+                && let Some(entity) = binding.get(*at)
+            {
+                let found = answers.value(*of, entity).map(|(hash, _)| hash);
+                let key = answers.anchor_of(entity);
+                return Some(format!("{rec:?}, of {key:?}, now {found:?}"));
+            }
             return Some(format!("{rec:?}"));
         }
     }

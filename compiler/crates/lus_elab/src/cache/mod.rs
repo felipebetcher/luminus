@@ -42,7 +42,7 @@ use crate::session::ModuleId;
 use crate::top::Elaboration;
 
 /// The version of the bytes of an entry.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// The identity of this compiler: a hash of the sources that build it, so
 /// two builds of the same sources share what they keep.
@@ -157,6 +157,8 @@ pub(crate) struct Entry {
     passes: Option<Passes>,
     types: Vec<TypeOut>,
     ctors: Vec<CtorOut>,
+    /// What the statement left besides, when it is taken whole.
+    whole: Option<Whole>,
 }
 
 lus_image::image_struct!(Entry {
@@ -171,7 +173,70 @@ lus_image::image_struct!(Entry {
     fuels,
     passes,
     types,
-    ctors
+    ctors,
+    whole
+});
+
+/// A global a statement made, as a statement taken whole makes it again:
+/// its declaration by the places in the piece of its type and body, and
+/// every table of the signature that holds something of it.
+#[derive(Clone, Debug)]
+pub(crate) struct GlobalOut {
+    name: String,
+    ty: u32,
+    body: Option<u32>,
+    unfold: lus_core::term::Unfold,
+    kind: lus_core::signature::GlobalKind,
+    /// Whether it is the global of the statement's item.
+    of_item: bool,
+    ghost: bool,
+    checker: bool,
+    variadic: Option<u32>,
+    c_symbol: Option<String>,
+    action: bool,
+    compile: lus_core::signature::Compile,
+    objective: Option<bool>,
+    /// Its cell of static memory: the places of the type and the value, and
+    /// the global of its access.
+    cell: Option<(u32, u32, Ref)>,
+    /// The global of its device.
+    device: Option<Ref>,
+}
+
+lus_image::image_struct!(GlobalOut {
+    name,
+    ty,
+    body,
+    unfold,
+    kind,
+    of_item,
+    ghost,
+    checker,
+    variadic,
+    c_symbol,
+    action,
+    compile,
+    objective,
+    cell,
+    device
+});
+
+/// What a statement taken whole leaves besides its body and its types: its
+/// globals, the names of the table of builtins it declared as them, whether
+/// its item is absent and whether it is a definition of the run.
+#[derive(Clone, Debug)]
+pub(crate) struct Whole {
+    globals: Vec<GlobalOut>,
+    knowns: Vec<(u32, Ref)>,
+    absent: bool,
+    defined: bool,
+}
+
+lus_image::image_struct!(Whole {
+    globals,
+    knowns,
+    absent,
+    defined
 });
 
 /// A type former a statement made, with the places in the piece of its
@@ -296,6 +361,15 @@ struct Current {
     /// The tree of the statement and the place of its value in it, which
     /// the fuels of an entry are counted from.
     base: Option<(u32, u32)>,
+    /// What the run held when the statement began, to read off what it
+    /// left when it is kept whole: the table of builtins, how many level
+    /// constraints, and whether its item had a global already.
+    builtins: lus_core::signature::Builtins,
+    edges: u32,
+    had_global: bool,
+    side: [usize; 3],
+    /// Whether the reads of the whole statement are being noted.
+    whole: bool,
 }
 
 /// A body being elaborated, with what the run held when it began.
@@ -305,7 +379,7 @@ struct Recording {
     globals: u32,
     type_cons: u32,
     ctors: u32,
-    expected: Option<(Hash, Vec<Entity>)>,
+    expected: Option<Shape>,
 }
 
 /// What a body read and made, kept until its statement ends: the terms are
@@ -325,6 +399,35 @@ struct Pending {
     own_made: bool,
     levels: (u32, u32),
     edges: Vec<(LevelId, LevelId, bool)>,
+    /// What the statement left besides, when it is kept whole.
+    whole: Option<WholeHeld>,
+    /// The counts the statement ended with, set as it ends.
+    ends: Option<[u32; 4]>,
+}
+
+/// What a statement kept whole left, by the ids of this run, read when it
+/// ended: its terms are written out when the run ends.
+struct WholeHeld {
+    globals: Vec<HeldGlobal>,
+    knowns: Vec<(Known, GlobalId)>,
+    absent: bool,
+    defined: bool,
+}
+
+/// A global as the statement that made it left it.
+struct HeldGlobal {
+    id: GlobalId,
+    decl: lus_core::signature::GlobalDecl,
+    of_item: bool,
+    ghost: bool,
+    checker: bool,
+    variadic: Option<u32>,
+    c_symbol: Option<lus_core::ids::Name>,
+    action: bool,
+    compile: lus_core::signature::Compile,
+    objective: Option<bool>,
+    cell: Option<lus_core::signature::StaticCell>,
+    device: Option<GlobalId>,
 }
 
 /// What the run knows of the statements it went through, for the entries.
@@ -357,7 +460,7 @@ pub(crate) struct State {
     /// declarations, forgotten when the passes mark actions.
     pub(crate) values: RefCell<BTreeMap<(Of, Entity), Option<slots::Value>>>,
     /// The shape of the type of each global a statement that ended made.
-    pub(crate) type_shapes: RefCell<BTreeMap<GlobalId, Option<(Hash, Vec<Entity>)>>>,
+    pub(crate) type_shapes: RefCell<BTreeMap<GlobalId, Option<Shape>>>,
     /// What a part of the table of builtins holds, by the version of the
     /// table and the module asking.
     pub(crate) tables: RefCell<BTreeMap<(String, u32, ModuleId), Option<slots::Value>>>,
@@ -375,6 +478,9 @@ pub(crate) struct State {
     taken_passes: BTreeMap<GlobalId, Taken>,
     loaded_passes: Option<Taken>,
     passes_skipped: u32,
+    /// Statements kept whole, and taken whole.
+    kept_whole: u32,
+    taken_whole: u32,
     /// The decisions of holes made in this run, to write with the entries.
     decisions: Vec<(Hash, Vec<u8>)>,
     /// Whether the store held entries when the run began: a run that checks
@@ -521,8 +627,12 @@ pub(crate) fn equations(ctx: &Ctx<'_, '_>) -> Vec<(String, Option<lus_core::ids:
     found
 }
 
+/// The shape of a term, and the things it names in the order it first
+/// names them.
+pub(crate) type Shape = (Hash, Vec<Entity>);
+
 /// The shape of a term and the things it names.
-fn shape_of(ctx: &Ctx<'_, '_>, term: TermId) -> Option<(Hash, Vec<Entity>)> {
+fn shape_of(ctx: &Ctx<'_, '_>, term: TermId) -> Option<Shape> {
     let text = |name| values::name_text(ctx, name);
     let known = |id| values::identified(ctx, id);
     let mut export = Export::new(ctx.cx().store(), &text, &known);
@@ -543,7 +653,6 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
         return;
     }
     let (name, part) = statement_name(ctx, item, stmt);
-    let own = own_name_span(ctx, stmt);
     let (text, file, span) = ctx
         .session()
         .module(item.module)
@@ -558,10 +667,12 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
             (text, module.file, (span.start, span.end))
         })
         .unwrap_or_else(|| (String::new(), lus_diag::span::FileId::new(0), (0, 0)));
-    let own =
-        own.and_then(|(start, end)| Some((start.checked_sub(span.0)?, end.checked_sub(span.0)?)));
-    let (hash, tokens) = key::statement_key(&text, own, part);
+    let (hash, tokens) = key::statement_key(&text, part);
     let starts = counts(ctx);
+    let builtins = *ctx.cx().signature().builtins();
+    let edges = ctx.levels().edge_count();
+    let had_global = ctx.global_of_item(item).is_some();
+    let side = ctx.side_counts();
     let base = match ctx.stmt(stmt) {
         lus_syntax::ast::Stmt::Def {
             value: Some(value), ..
@@ -578,6 +689,11 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
             span,
             tokens,
             base,
+            builtins,
+            edges,
+            had_global,
+            side,
+            whole: false,
         });
         state.pending = None;
         state.recording = None;
@@ -589,20 +705,36 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
 }
 
 /// The bytes of the name a statement gives its item, in its file.
-fn own_name_span(ctx: &Ctx<'_, '_>, stmt: StmtId) -> Option<(u32, u32)> {
-    match ctx.stmt(stmt) {
-        lus_syntax::ast::Stmt::Extern { name, .. } | lus_syntax::ast::Stmt::Def { name, .. } => {
-            Some((name.span.start, name.span.end))
-        }
-        _ => None,
-    }
-}
-
 /// Ends the statement begun, and keeps its entry when it holds one and the
 /// statement left nothing an entry cannot hold.
-pub(crate) fn end_statement(ctx: &mut Ctx<'_, '_>, clean: bool, fuels: &[SourceExpr]) {
+pub(crate) fn end_statement(
+    ctx: &mut Ctx<'_, '_>,
+    closed: &mut Table,
+    clean: bool,
+    fuels: &[SourceExpr],
+    defined: bool,
+) {
     let ends = counts(ctx);
     let relative = ctx.cache().and_then(|state| relative_fuels(state, fuels));
+    // The reads and the writes of the whole statement, when it was noted
+    // whole: the body's own run, if still open, ends first.
+    let whole = ctx
+        .cache()
+        .and_then(|state| state.current.as_ref())
+        .is_some_and(|current| current.whole);
+    let mut held = None;
+    if whole {
+        if let Some(state) = ctx.cache_mut()
+            && state.recording.take().is_some()
+        {
+            read_set::finish();
+        }
+        let reads = read_set::finish();
+        let journal = ctx.cx_mut().signature_mut().take_journal();
+        if clean && relative.is_some() {
+            held = record_whole(ctx, closed, reads, &journal, ends, defined);
+        }
+    }
     let item_global = ctx
         .cache()
         .and_then(|state| state.current.as_ref())
@@ -635,14 +767,24 @@ pub(crate) fn end_statement(ctx: &mut Ctx<'_, '_>, clean: bool, fuels: &[SourceE
             .retain(|(_, entity), _| *entity != Entity::Global(global));
         state.type_shapes.borrow_mut().remove(&global);
     }
-    match (pending, relative) {
-        (Some(mut pending), Some(fuels)) if clean => {
-            pending.fuels = fuels;
-            state.finished.push((current.hash, pending));
+    match (held, relative.clone()) {
+        (Some(mut whole), Some(fuels)) => {
+            whole.fuels = fuels;
+            state.finished.push((current.hash, whole));
+            state.kept_whole += 1;
         }
-        (Some(_), None) => state.refuse("fuels of another tree"),
-        (Some(_), _) => state.refuse("not clean"),
-        (None, _) => {}
+        _ => match (pending, relative) {
+            (Some(mut pending), Some(fuels)) if clean => {
+                pending.fuels = fuels;
+                // What the statement made ends here, not where the
+                // statement that declared its global ended.
+                pending.ends = Some(ends);
+                state.finished.push((current.hash, pending));
+            }
+            (Some(_), None) => state.refuse("fuels of another tree"),
+            (Some(_), _) => state.refuse("not clean"),
+            (None, _) => {}
+        },
     }
     let stmt = count_of(state.keys.len());
     for kind in [Kind::Global, Kind::TypeCon, Kind::Ctor, Kind::Level] {
@@ -662,6 +804,484 @@ pub(crate) fn end_statement(ctx: &mut Ctx<'_, '_>, clean: bool, fuels: &[SourceE
         starts: current.starts,
         ends,
     });
+}
+
+// ---- statements taken whole -------------------------------------------------
+
+/// Whether a statement is a part of an async function, or its record: each
+/// part is built from a tree the checker makes across statements, so none
+/// is taken whole.
+fn lowered_statement(ctx: &Ctx<'_, '_>, stmt: StmtId) -> bool {
+    match ctx.stmt(stmt) {
+        lus_syntax::ast::Stmt::Def {
+            value: Some(value), ..
+        } => matches!(
+            ctx.expr(value),
+            lus_syntax::ast::Expr::Machine { .. } | lus_syntax::ast::Expr::Async(_)
+        ),
+        _ => false,
+    }
+}
+
+/// Takes the statement begun whole from an entry whose reads hold: what it
+/// made is made again from the entry and nothing of it is elaborated. When
+/// none holds, the reads and the writes of the whole statement are noted
+/// from here, for an entry of it, and the answer is false.
+pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>, stmt: StmtId) -> bool {
+    let (ctx, closed) = run.ctx_and_closed();
+    if ctx.cache().is_none() || lowered_statement(ctx, stmt) {
+        return false;
+    }
+    let clock = std::time::Instant::now();
+    let Some(entries) = entries_of(ctx) else {
+        return false;
+    };
+    let mut chosen = None;
+    for entry in entries.iter().filter(|entry| entry.whole.is_some()) {
+        match holds(ctx, closed, entry, None) {
+            Ok(binding) => {
+                chosen = Some((entry.clone(), binding));
+                break;
+            }
+            Err(why) => {
+                if debug() {
+                    eprintln!("cache: {} whole: {why}", current_name(ctx));
+                }
+            }
+        }
+    }
+    if let Some(state) = ctx.cache_mut() {
+        state.timing[1] += clock.elapsed();
+    }
+    if let Some((entry, binding)) = chosen {
+        let clock = std::time::Instant::now();
+        let mark = run.ctx().cx().signature().global_count();
+        let start = run.ctx_mut().checkpoint();
+        let definitions = run.definitions.len();
+        if apply_whole(run, &entry, &binding).is_some() {
+            if let Some(state) = run.ctx_mut().cache_mut() {
+                state.taken += 1;
+                state.taken_whole += 1;
+                state.timing[2] += clock.elapsed();
+                if let Some((_, taken)) = &mut state.clock {
+                    *taken = true;
+                }
+            }
+            return true;
+        }
+        // An entry that holds and cannot be made again is a fault of the
+        // cache; the statement is elaborated, from where it began.
+        run.ctx_mut().rewind(start);
+        run.definitions.truncate(definitions);
+        if debug() {
+            eprintln!(
+                "cache: {} whole: not made again at {mark}",
+                current_name(run.ctx())
+            );
+        }
+        return false;
+    }
+    let ctx = run.ctx_mut();
+    ctx.cx_mut().signature_mut().open_journal();
+    read_set::start();
+    if let Some(current) = ctx.cache_mut().and_then(|state| state.current.as_mut()) {
+        current.whole = true;
+    }
+    false
+}
+
+/// Makes again what a statement kept whole made: its levels, its terms, its
+/// type formers and constructors, its globals with every table that holds
+/// something of them, the names of the table of builtins it declared, and
+/// what the run says of its item.
+fn apply_whole(
+    run: &mut Elaboration<'_, '_>,
+    entry: &Entry,
+    binding: &slots::Binding,
+) -> Option<()> {
+    let whole = entry.whole.as_ref()?;
+    let ctx = run.ctx_mut();
+    let state = ctx.cache()?;
+    let current = state.current.as_ref()?;
+    let (starts, item, base) = (current.starts, current.item, current.base);
+    let (start, tokens) = (current.span.0, current.tokens.clone());
+    let [globals, type_cons, ctors, levels] = counts(ctx);
+    if [globals, type_cons, ctors, levels] != starts {
+        return None;
+    }
+    let limits = [
+        globals + count_of(whole.globals.len()),
+        type_cons + count_of(entry.types.len()),
+        ctors + count_of(entry.ctors.len()),
+        levels + entry.levels,
+    ];
+    let mut outside = Vec::with_capacity(entry.outside.len());
+    let mut names = Vec::new();
+    for reference in &entry.outside {
+        if let Ref::Name(text) = reference {
+            names.push((outside.len(), text.clone()));
+        }
+        outside.push(resolved(binding, starts, limits, reference)?);
+    }
+    let mut edges = Vec::with_capacity(entry.edges.len());
+    for (from, to, strict) in &entry.edges {
+        edges.push((
+            resolved(binding, starts, limits, from)?,
+            resolved(binding, starts, limits, to)?,
+            *strict,
+        ));
+    }
+    let mut type_levels = Vec::with_capacity(entry.types.len());
+    for made in &entry.types {
+        type_levels.push(resolved(binding, starts, limits, &made.level)?);
+    }
+    let mut cells = Vec::new();
+    let mut devices = Vec::new();
+    for (at, made) in whole.globals.iter().enumerate() {
+        if let Some((_, _, access)) = &made.cell {
+            cells.push((at, resolved(binding, starts, limits, access)?));
+        }
+        if let Some(device) = &made.device {
+            devices.push((at, resolved(binding, starts, limits, device)?));
+        }
+    }
+    let mut knowns = Vec::with_capacity(whole.knowns.len());
+    for (known, reference) in &whole.knowns {
+        let known = *Known::ALL.get(*known as usize)?;
+        knowns.push((known, resolved(binding, starts, limits, reference)?));
+    }
+    for (at, text) in names {
+        outside[at] = ctx.made_name(&text).0;
+    }
+    for _ in 0..entry.levels {
+        ctx.fresh_level();
+    }
+    for (from, to, strict) in edges {
+        let (from, to) = (LevelId::new(from), LevelId::new(to));
+        let added = if strict {
+            ctx.levels_mut().add_lt(from, to, Origin::CHECKER)
+        } else {
+            ctx.levels_mut().add_le(from, to, Origin::CHECKER)
+        };
+        added.ok()?;
+    }
+    let mut origins: BTreeMap<(u32, u32), Origin> = BTreeMap::new();
+    for (_, place) in &entry.piece.places {
+        if !origins.contains_key(place) {
+            let (from, to) = tokens.span(*place)?;
+            let span = lus_diag::span::Span {
+                start: start.checked_add(from)?,
+                end: start.checked_add(to)?,
+            };
+            origins.insert(*place, ctx.origin_of_span(span));
+        }
+    }
+    let imported = ctx
+        .cx_mut()
+        .store_mut()
+        .import_placed(&entry.piece, &outside, &mut |place| {
+            origins.get(&place).copied().unwrap_or(Origin::CHECKER)
+        })
+        .ok()?;
+    if !entry.types.is_empty()
+        && make_types(ctx, entry, &imported, (type_cons, ctors), &type_levels).is_none()
+    {
+        return None;
+    }
+    let mut item_global = None;
+    for (at, made) in whole.globals.iter().enumerate() {
+        let name = ctx.made_name(&made.name);
+        let decl = lus_core::signature::GlobalDecl::new(
+            name,
+            imported.term(made.ty),
+            made.body.map(|body| imported.term(body)),
+            made.unfold,
+            made.kind,
+        );
+        let id = ctx.declare_global(made.of_item.then_some(item), decl);
+        if id.index() != globals + count_of(at) {
+            return None;
+        }
+        if made.of_item {
+            item_global = Some((id, name));
+        }
+        let signature = ctx.cx_mut().signature_mut();
+        if made.ghost {
+            signature.set_ghost(id).ok()?;
+        }
+        if made.checker {
+            signature.set_runs_in_checker(id).ok()?;
+        }
+        if let Some(fixed) = made.variadic {
+            signature.set_variadic(id, fixed).ok()?;
+        }
+        signature.set_compile(id, made.compile).ok()?;
+        if let Some(answer) = made.objective {
+            signature.set_objective(id, answer);
+        }
+        // `declare_global` marks an action by its type; the entry holds
+        // what the statement left.
+        match (made.action, signature.is_action(id)) {
+            (true, false) => signature.set_action(id).ok()?,
+            (false, true) => signature.unset_action(id),
+            _ => {}
+        }
+        if let Some(symbol) = &made.c_symbol {
+            let symbol = ctx.made_name(symbol);
+            ctx.cx_mut().signature_mut().set_c_symbol(id, symbol).ok()?;
+        }
+    }
+    for (at, access) in cells {
+        let made = whole.globals.get(at)?;
+        let (ty, value, _) = made.cell.as_ref()?;
+        let cell = lus_core::signature::StaticCell {
+            ty: imported.term(*ty),
+            value: imported.term(*value),
+            access: GlobalId::new(access),
+        };
+        ctx.cx_mut()
+            .signature_mut()
+            .set_static(GlobalId::new(globals + count_of(at)), cell)
+            .ok()?;
+    }
+    for (at, device) in devices {
+        ctx.cx_mut()
+            .signature_mut()
+            .set_device(GlobalId::new(globals + count_of(at)), GlobalId::new(device))
+            .ok()?;
+    }
+    for (known, global) in knowns {
+        crate::top::note_known(
+            ctx,
+            known,
+            lus_core::library::Found::Global(GlobalId::new(global)),
+        );
+    }
+    if whole.absent {
+        ctx.set_absent(item);
+    }
+    if let (Some(passes), Some((global, _))) = (&entry.passes, item_global) {
+        let made = |op: u32| imported.made.get(op as usize).copied();
+        let taken = Taken {
+            per_part: passes.per_part,
+            reads: passes.reads.clone(),
+            erased: passes.erased,
+            may_not_end: passes.may_not_end,
+            action: passes.action,
+            lets: passes
+                .lets
+                .iter()
+                .filter_map(|(op, mark)| Some((lus_core::ids::LetId::new(made(*op)?), *mark)))
+                .collect(),
+            loops: passes
+                .loops
+                .iter()
+                .filter_map(|(op, marks)| {
+                    Some((lus_core::ids::FixId::new(made(*op)?), marks.clone()))
+                })
+                .collect(),
+        };
+        if let Some(state) = ctx.cache_mut() {
+            state.taken_passes.insert(global, taken);
+        }
+    }
+    let module = ctx.module();
+    if whole.defined
+        && let Some((global, name)) = item_global
+        && !run.definitions.iter().any(|defined| defined.item == item)
+    {
+        run.definitions.push(crate::top::Defined {
+            item,
+            module,
+            name,
+            global,
+        });
+    }
+    if let Some((tree, base)) = base {
+        let mut fuels = Vec::with_capacity(entry.fuels.len());
+        for at in &entry.fuels {
+            let expr = u32::try_from(i64::from(base) + at).ok()?;
+            fuels.push(SourceExpr::from_parts(tree, expr));
+        }
+        run.set_item_fuels(item, fuels);
+    }
+    Some(())
+}
+
+/// What a statement noted whole left, to keep when every write it made is
+/// of what it made itself or of names of the table of builtins it declared
+/// as them: a later run can then take it whole. `None` when it wrote
+/// anything else, which only elaborating it does again.
+fn record_whole(
+    ctx: &mut Ctx<'_, '_>,
+    closed: &mut Table,
+    reads: Vec<Read>,
+    journal: &[lus_core::signature::Touched],
+    ends: [u32; 4],
+    defined: bool,
+) -> Option<Pending> {
+    use lus_core::library::Found;
+    use lus_core::signature::Touched;
+    let state = ctx.cache()?;
+    let current = state.current.as_ref()?;
+    let starts = current.starts;
+    let refuse = |ctx: &mut Ctx<'_, '_>, why: &'static str| {
+        if let Some(state) = ctx.cache_mut() {
+            state.refuse(why);
+        }
+        None
+    };
+    if current.had_global {
+        return refuse(ctx, "whole: defines what an earlier statement declared");
+    }
+    // A type former carries what the context knows of it beside the
+    // signature, and a table of the context the statement added to is one
+    // no entry holds.
+    if ends[Kind::TypeCon as usize] != starts[Kind::TypeCon as usize]
+        || ends[Kind::Ctor as usize] != starts[Kind::Ctor as usize]
+    {
+        return refuse(ctx, "whole: makes a type former");
+    }
+    let side = ctx.side_counts();
+    if side[0] != current.side[0] || side[1] != current.side[1] {
+        return refuse(ctx, "whole: adds to a table of the context");
+    }
+    let mine = journal.iter().all(|touched| match touched {
+        Touched::Global(id) => id.index() >= starts[Kind::Global as usize],
+        Touched::TypeCon(id) => id.index() >= starts[Kind::TypeCon as usize],
+        Touched::Ctor(id) => id.index() >= starts[Kind::Ctor as usize],
+        Touched::Builtins => true,
+    });
+    if !mine {
+        return refuse(ctx, "whole: writes what an earlier statement made");
+    }
+    let signature = ctx.cx().signature();
+    let (before, now) = (current.builtins, *signature.builtins());
+    if before.parts_unnoted() != now.parts_unnoted() {
+        return refuse(ctx, "whole: changes the equations or the first thread");
+    }
+    let mut knowns = Vec::new();
+    for known in Known::ALL {
+        let (was, is) = (before.found_unnoted(*known), now.found_unnoted(*known));
+        if was == is {
+            continue;
+        }
+        match (was, is) {
+            (None, Some(Found::Global(id))) if id.index() >= starts[Kind::Global as usize] => {
+                knowns.push((*known, id));
+            }
+            (None, Some(Found::Type(id))) if id.index() >= starts[Kind::TypeCon as usize] => {}
+            (None, Some(Found::Ctor(id))) if id.index() >= starts[Kind::Ctor as usize] => {}
+            _ => return refuse(ctx, "whole: changes the builtins otherwise"),
+        }
+    }
+    let item = current.item;
+    let was = read_set::pause();
+    let mut globals = Vec::new();
+    for index in starts[Kind::Global as usize]..ends[Kind::Global as usize] {
+        let id = GlobalId::new(index);
+        let of = ctx.item_of_global(id);
+        if of.is_some_and(|of| of != item) {
+            read_set::resume(was);
+            return refuse(ctx, "whole: makes the global of another item");
+        }
+        let Some(decl) = signature.global(id).copied() else {
+            read_set::resume(was);
+            return None;
+        };
+        globals.push(HeldGlobal {
+            id,
+            decl,
+            of_item: of == Some(item),
+            ghost: signature.is_ghost(id),
+            checker: signature.runs_in_checker(id),
+            variadic: signature.variadic(id),
+            c_symbol: signature.c_symbol(id),
+            action: signature.is_action(id),
+            compile: signature.compile(id),
+            objective: signature.objective_by_name(id),
+            cell: signature.static_cell(id).copied(),
+            device: signature.device_of(id),
+        });
+    }
+    read_set::resume(was);
+    for index in starts[Kind::TypeCon as usize]..ends[Kind::TypeCon as usize] {
+        if ctx.type_info(TypeConId::new(index)).is_none() {
+            return refuse(ctx, "whole: a type with no info");
+        }
+    }
+    // A name of the table the statement gave itself is read of what it
+    // made: no earlier statement answers for it.
+    let reads: Vec<Read> = reads
+        .into_iter()
+        .filter(|read| match read {
+            Read::Builtin(at) => !Known::ALL
+                .get(*at as usize)
+                .and_then(|known| now.found_unnoted(*known))
+                .is_some_and(|found| {
+                    made_since(
+                        starts,
+                        match found {
+                            Found::Global(id) => Entity::Global(id),
+                            Found::Type(id) => Entity::TypeCon(id),
+                            Found::Ctor(id) => Entity::Ctor(id),
+                        },
+                    )
+                }),
+            _ => true,
+        })
+        .collect();
+    let state = ctx.cache()?;
+    let current = state.current.as_ref()?;
+    let (file, span, tokens, edges_at) = (
+        current.file,
+        current.span,
+        current.tokens.clone(),
+        current.edges,
+    );
+    let item_global = ctx.global_of_item(item);
+    let own = move |entity: Entity| made_since(starts, entity);
+    let here = Entity::Module(ctx.module());
+    let mut answers = Run {
+        ctx,
+        closed: Some(closed),
+        state,
+        info: None,
+    };
+    let mut recorder = Recorder::new(&mut answers, &[here], &own);
+    record_reads(&mut recorder, reads, None);
+    let parts = recorder.into_parts();
+    let edges: Vec<(LevelId, LevelId, bool)> = ctx
+        .levels()
+        .edges()
+        .get(edges_at as usize..)
+        .unwrap_or(&[])
+        .iter()
+        .map(|edge| (edge.from, edge.to, edge.strict))
+        .collect();
+    Some(Pending {
+        item,
+        starts,
+        type_cons: (starts[Kind::TypeCon as usize], ends[Kind::TypeCon as usize]),
+        ctors: (starts[Kind::Ctor as usize], ends[Kind::Ctor as usize]),
+        fuels: Vec::new(),
+        file,
+        span,
+        tokens,
+        parts,
+        expected: None,
+        global: item_global.unwrap_or_else(|| GlobalId::new(u32::MAX)),
+        own_made: true,
+        levels: (starts[Kind::Level as usize], ends[Kind::Level as usize]),
+        edges,
+        whole: Some(WholeHeld {
+            globals,
+            knowns,
+            absent: ctx.is_absent(item),
+            defined,
+        }),
+        ends: Some(ends),
+    })
 }
 
 /// The entries kept under the key of the statement being elaborated, read
@@ -827,7 +1447,7 @@ pub(crate) fn before_body(
     let mut chosen = None;
     let fuels_now = relative_fuels(ctx.cache()?, &ctx.fuelled_sites());
     for entry in entries.iter() {
-        if Some(&entry.fuels) != fuels_now.as_ref() {
+        if entry.whole.is_some() || Some(&entry.fuels) != fuels_now.as_ref() {
             continue;
         }
         match holds(ctx, closed, entry, expected_shape.as_ref()) {
@@ -1310,6 +1930,8 @@ pub(crate) fn after_body(
         own_made,
         levels: (recording.levels, levels),
         edges,
+        whole: None,
+        ends: None,
     };
     if let Some(state) = ctx.cache_mut() {
         state.elaborated += 1;
@@ -1391,15 +2013,8 @@ fn entry_of(
     info: &lus_core::check::CheckInfo,
     pending: Pending,
 ) -> Option<Entry> {
-    let decl = *ctx.cx().signature().global(pending.global)?;
-    let body = decl.body_unnoted()?;
     let state = ctx.cache()?;
-    let ends = state
-        .owners
-        .get(Kind::Global as usize)
-        .and_then(|owners| owners.get(pending.global.index() as usize))
-        .and_then(|&(stmt, _)| state.stmts.get(stmt as usize))
-        .map_or_else(|| counts(ctx), |stmt| stmt.ends);
+    let ends = pending.ends?;
     let text = |name| values::name_text(ctx, name);
     let known = |id| values::identified(ctx, id);
     // A node keeps where it came from by the tokens of its statement it
@@ -1418,14 +2033,46 @@ fn entry_of(
         tokens.place(loc.span.start - start, loc.span.end - start)
     };
     let mut export = Export::new(ctx.cx().store(), &text, &known).with_places(&place);
-    let made = export.term(body).and_then(|body| {
-        let ty = if pending.own_made {
-            Some(export.term(decl.ty)?)
-        } else {
-            None
-        };
-        Ok((body, ty))
-    });
+    // A statement kept whole holds every global it made; a body, its body,
+    // and its type when the statement made its global.
+    let mut held_out = Vec::new();
+    let made = match &pending.whole {
+        None => {
+            let decl = *ctx.cx().signature().global(pending.global)?;
+            let body = decl.body_unnoted()?;
+            export.term(body).and_then(|body| {
+                let ty = if pending.own_made {
+                    Some(export.term(decl.ty)?)
+                } else {
+                    None
+                };
+                Ok((body, ty))
+            })
+        }
+        Some(whole) => {
+            let mut made = Ok((0, None));
+            for global in &whole.globals {
+                let ty = export.term(global.decl.ty);
+                let body = global.decl.body_unnoted().map(|body| export.term(body));
+                let cell = global
+                    .cell
+                    .map(|cell| (export.term(cell.ty), export.term(cell.value)));
+                match (
+                    ty,
+                    body.transpose(),
+                    cell.map(|(ty, value)| Ok::<_, lus_core::error::CoreError>((ty?, value?)))
+                        .transpose(),
+                ) {
+                    (Ok(ty), Ok(body), Ok(cell)) => held_out.push((ty, body, cell)),
+                    (Err(error), ..) | (_, Err(error), _) | (.., Err(error)) => {
+                        made = Err(error);
+                        break;
+                    }
+                }
+            }
+            made
+        }
+    };
     let Ok((body_at, ty_at)) = made else {
         if let Some(state) = ctx.cache_mut() {
             state.refuse("an unknown in the body");
@@ -1544,6 +2191,67 @@ fn entry_of(
     for (made, level) in types.iter_mut().zip(type_levels) {
         made.level = reference(&mut recorder, ctx, starts, ends, Outside::Level(level))?;
     }
+    let mut whole_out = None;
+    if let Some(whole) = &pending.whole {
+        let mut globals = Vec::with_capacity(whole.globals.len());
+        for (global, (ty, body, cell)) in whole.globals.iter().zip(&held_out) {
+            let cell = match (global.cell, cell) {
+                (Some(found), Some((ty, value))) => Some((
+                    *ty,
+                    *value,
+                    reference(
+                        &mut recorder,
+                        ctx,
+                        starts,
+                        ends,
+                        Outside::Global(found.access),
+                    )?,
+                )),
+                _ => None,
+            };
+            let device = match global.device {
+                Some(device) => Some(reference(
+                    &mut recorder,
+                    ctx,
+                    starts,
+                    ends,
+                    Outside::Global(device),
+                )?),
+                None => None,
+            };
+            globals.push(GlobalOut {
+                name: ctx.text_of(global.decl.name),
+                ty: *ty,
+                body: *body,
+                unfold: global.decl.unfold,
+                kind: global.decl.kind,
+                of_item: global.of_item,
+                ghost: global.ghost,
+                checker: global.checker,
+                variadic: global.variadic,
+                c_symbol: global.c_symbol.map(|name| ctx.text_of(name)),
+                action: global.action,
+                compile: global.compile,
+                objective: global.objective,
+                cell,
+                device,
+            });
+            let _ = global.id;
+        }
+        let mut knowns = Vec::with_capacity(whole.knowns.len());
+        for (known, global) in &whole.knowns {
+            knowns.push((
+                *known as u32,
+                reference(&mut recorder, ctx, starts, ends, Outside::Global(*global))?,
+            ));
+        }
+        whole_out = Some(Whole {
+            globals,
+            knowns,
+            absent: whole.absent,
+            defined: whole.defined,
+        });
+    }
     let reads = recorder.finish();
     let Some(reads) = reads else {
         if let Some(state) = ctx.cache_mut() {
@@ -1564,6 +2272,7 @@ fn entry_of(
         passes,
         types,
         ctors,
+        whole: whole_out,
     })
 }
 
@@ -1715,8 +2424,10 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
         return;
     }
     eprintln!(
-        "lus: cache: {} bodies taken ({} with their passes), {} elaborated, {} written, refused {:?}; read {:?}, checked {:?}, taken in {:?}, written in {:?}; statements taken {:?}, others {:?}",
+        "lus: cache: {} bodies taken ({} statements whole, {} kept whole) ({} with their passes), {} elaborated, {} written, refused {:?}; read {:?}, checked {:?}, taken in {:?}, written in {:?}; statements taken {:?}, others {:?}",
         state.taken,
+        state.taken_whole,
+        state.kept_whole,
         state.passes_skipped,
         state.elaborated,
         state.written,
