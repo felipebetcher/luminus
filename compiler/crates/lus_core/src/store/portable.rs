@@ -83,8 +83,9 @@ pub enum Op {
     Outside(u32),
 }
 
-/// The tag [`Op::List`] is written with, which a reader of an image reads
-/// in one pass over its ids.
+/// The tags [`Op::Term`] and [`Op::List`] are written with, which a reader
+/// of an image reads with no op made around them.
+const TERM: u8 = 0;
 const LIST: u8 = 1;
 
 lus_image::image_enum!(Op { 0 = Term(a0), 1 = List(a0), 2 = Telescope(a0), 3 = Names(a0), 4 = Branches(a0), 5 = Let(a0), 6 = Match(a0), 7 = Fix(a0), 8 = Decided(a0), 9 = Evidence(a0), 10 = Form(a0), 11 = Nat(a0), 12 = Str(a0), 13 = Outside(a0) });
@@ -944,7 +945,23 @@ impl TermStore {
         let mut terms: Vec<TermId> = Vec::new();
         for at in 0..count {
             let from = place_origin(&mut placed, at, origins);
-            let index = if ops.peek() == Some(LIST) {
+            let tag = ops.peek();
+            let index = if tag == Some(TERM) {
+                // A node, the most of what a piece holds: read and added
+                // with no op made around it.
+                ops.u8().map_err(|_| CoreError::Malformed)?;
+                let mut term =
+                    <Term as lus_image::Image>::get(&mut ops).map_err(|_| CoreError::Malformed)?;
+                map_term(&mut term, &mut |slot, at, _, _| {
+                    let table = if slot == Slot::Outside {
+                        outside
+                    } else {
+                        &made[..]
+                    };
+                    table.get(at as usize).copied().ok_or(CoreError::BadId)
+                })?;
+                self.add(term, from).index()
+            } else if tag == Some(LIST) {
                 ops.u8().map_err(|_| CoreError::Malformed)?;
                 let len = ops.length().map_err(|_| CoreError::Malformed)?;
                 let words = len.checked_mul(4).ok_or(CoreError::Malformed)?;
