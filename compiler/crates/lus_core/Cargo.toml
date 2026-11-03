@@ -18,6 +18,11 @@ testing = []
 hashbrown = { workspace = true }
 num-bigint = { workspace = true }
 
+# The calls that reserve and map the pages of the cage of the regions, where
+# the cage maps them itself (`src/region.rs`).
+[target.'cfg(all(any(target_os = "linux", target_os = "macos"), target_pointer_width = "64"))'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 lus_core = { path = ".", features = ["testing"] }
 lus_testkit = { workspace = true }

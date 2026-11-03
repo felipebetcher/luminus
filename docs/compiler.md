@@ -29,7 +29,7 @@ of our own where one exists, and a module with unsafe is run under Miri
 | The checker knows the library by name | `Nat`, `Eq`, `Ref`, `Access` and the rest are definitions of `std/`. `lus_core::library` is the one table of the 364 names of `std/` the compiler knows; the elaborator fills `Builtins` from it as the library defines each, and a rule whose name is not set does not fire. |
 | Same input, same output | Every limit is a count, never a time. The one clock is the time `lus run` gives the program it starts, a year. Diagnostics are ordered by module and position (section 5). |
 | Targets: macOS arm64 and Linux x86-64 | One of each instruction set and of each C ABI. `musttail` works on both. A build for the other target stops at the object file. |
-| Crates from outside: `num-bigint`, and in tests `serde_json` and `libtest-mimic` | The snapshot helper, the two outputs of a diagnostic and the argument parser are each a page, which is less than the cost of a dependency whose interface moves. No parser generator, no SMT binding, no e-graph library. |
+| Crates from outside: `num-bigint`, `libc` on 64-bit Linux and macOS, and in tests `serde_json` and `libtest-mimic` | The snapshot helper, the two outputs of a diagnostic and the argument parser are each a page, which is less than the cost of a dependency whose interface moves. No parser generator, no SMT binding, no e-graph library. `libc` declares the calls that reserve and map the address space of the regions (`lus_core::region`), whose flags differ by system and architecture. |
 
 ## 2. Crates
 
@@ -1357,7 +1357,7 @@ a rule of the language.
 | Size of a source file | 2^32 - 1 bytes, since a span is a `u32` (`lus_diag::span`) | `lus_elab::files::MAX_BYTES` | the file is not read: "too large: a source file is at most 4294967295 bytes" |
 | Depth of evaluation, conversion, typing, a pass and a certificate | 10,000 | `lus_core::error::MAX_DEPTH` | LUS9002 |
 | Calls evaluated while one definition is checked | 10,000,000 | `lus_elab::ctx` | LUS9002 |
-| Values of the checker alive at once, in the regions of the definitions open | 16 GiB of address space on Linux and macOS, 1 GiB of memory elsewhere | `lus_core::region::CAGE` | the compiler stops with an internal error |
+| Values of the checker alive at once, in the regions of the definitions open | 16 GiB of address space on 64-bit Linux and macOS, 1 GiB of memory elsewhere | `lus_core::region::CAGE` | the compiler stops with an internal error |
 | Steps of one `const` | 10,000,000 | `lus_core::strict` | LUS9005 |
 | Nesting of calls not in tail position in one `const` | 2,000 | `lus_core::strict` | LUS9005 |
 | Cells and elements alive in the checker's memory | 2^24 | `lus_core::strict::memory` | LUS9005 |

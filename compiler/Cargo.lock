@@ -279,6 +279,7 @@ name = "lus_core"
 version = "0.0.0"
 dependencies = [
  "hashbrown",
+ "libc",
  "lus_core",
  "lus_testkit",
  "num-bigint",

@@ -62,18 +62,26 @@ const ALIGN: usize = 16;
 /// it reads, at no cost.
 const UNIT: usize = 4;
 
-/// The size of a page: every chunk starts and ends on one, so that its pages
-/// can be mapped and given back on their own.
-const PAGE: usize = 4096;
-
 /// How much address space the cage holds: all that a 32-bit offset in
-/// [`UNIT`]s reaches, on a system whose pages the cage maps itself.
-#[cfg(all(any(target_os = "linux", target_os = "macos"), not(miri)))]
+/// [`UNIT`]s reaches, 16 GiB, on a system whose pages the cage maps itself.
+/// Only a 64-bit target has that much address space, so a 32-bit one takes
+/// the plain allocation below.
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    target_pointer_width = "64",
+    not(miri)
+))]
 const CAGE: usize = (1 << 32) * UNIT;
 
 /// How much the cage holds where it is a plain allocation, which holds
 /// memory and not address space alone.
-#[cfg(all(not(any(target_os = "linux", target_os = "macos")), not(miri)))]
+#[cfg(all(
+    not(all(
+        any(target_os = "linux", target_os = "macos"),
+        target_pointer_width = "64"
+    )),
+    not(miri)
+))]
 const CAGE: usize = 1 << 30;
 
 /// How much the cage holds under Miri, which runs the tests of the region
@@ -81,16 +89,14 @@ const CAGE: usize = 1 << 30;
 #[cfg(miri)]
 const CAGE: usize = 64 << 20;
 
-// Every offset of the cage, counted in units, fits the `u32` of a `Ref`.
-const _: () = assert!(CAGE / UNIT <= 1 << 32);
+// Every offset of the cage, counted in units, fits the `u32` of a `Ref`. The
+// bound is in `u64`, which holds `1 << 32` on every target.
+const _: () = assert!((CAGE / UNIT) as u64 <= 1 << 32);
 
 /// Where the header of every run of no item sits in the cage: in the first
 /// page, aligned for any item. Offset zero is never handed out, so an offset
 /// is a `NonZeroU32`.
 const EMPTY_AT: usize = ALIGN;
-
-/// The first offset a chunk may take, past the page of the empty header.
-const FIRST_FREE: usize = PAGE;
 
 /// How many bytes of chunks given back the cage keeps in memory for the next
 /// regions. Past this, a chunk given back is returned to the system, which
@@ -133,59 +139,60 @@ fn base() -> NonNull<u8> {
 /// The address space of the cage and its pages, as the system gives them:
 /// reserved at once, mapped as chunks are first handed out, and given back
 /// with their contents dropped.
-#[cfg(all(any(target_os = "linux", target_os = "macos"), not(miri)))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    target_pointer_width = "64",
+    not(miri)
+))]
 mod pages {
-    use std::ffi::{c_int, c_void};
+    use std::ffi::c_int;
 
-    unsafe extern "C" {
-        fn mmap(
-            addr: *mut c_void,
-            len: usize,
-            prot: c_int,
-            flags: c_int,
-            fd: c_int,
-            offset: i64,
-        ) -> *mut c_void;
-        fn mprotect(addr: *mut c_void, len: usize, prot: c_int) -> c_int;
-        fn madvise(addr: *mut c_void, len: usize, advice: c_int) -> c_int;
-    }
-
-    const PROT_NONE: c_int = 0;
-    const PROT_READ: c_int = 1;
-    const PROT_WRITE: c_int = 2;
-    const MAP_PRIVATE: c_int = 2;
-    #[cfg(target_os = "linux")]
-    const MAP_ANONYMOUS: c_int = 0x20;
-    #[cfg(target_os = "macos")]
-    const MAP_ANONYMOUS: c_int = 0x1000;
-    #[cfg(target_os = "linux")]
-    const MAP_NORESERVE: c_int = 0x4000;
-    #[cfg(target_os = "macos")]
-    const MAP_NORESERVE: c_int = 0x40;
     /// The pages are dropped at once and read as zeros after.
     #[cfg(target_os = "linux")]
-    const GIVE_BACK: c_int = 4;
+    const GIVE_BACK: c_int = libc::MADV_DONTNEED;
     /// The system takes the pages when it needs them.
     #[cfg(target_os = "macos")]
-    const GIVE_BACK: c_int = 5;
+    const GIVE_BACK: c_int = libc::MADV_FREE;
+
+    /// The size of a page of the system. It is read and not assumed: a page
+    /// is 4 KiB on x86-64, 16 KiB on the arm64 of macOS and up to 64 KiB on
+    /// some arm64 and ppc64 kernels of Linux, and `mprotect` refuses an
+    /// address that does not start one.
+    ///
+    /// # Cost
+    ///
+    /// One call to the system, once, as the cage is made.
+    pub(super) fn size() -> usize {
+        // SAFETY: `sysconf` reads a setting of the system and touches no
+        // memory of the program.
+        let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        usize::try_from(size)
+            .ok()
+            .filter(|size| size.is_power_of_two())
+            .expect("the system gave no size of a page")
+    }
 
     /// `len` bytes of address space that nothing may read or write yet, and
     /// that count against no memory.
+    ///
+    /// # Cost
+    ///
+    /// One call to the system, once, as the cage is made. No page is touched.
     pub(super) fn reserve(len: usize) -> *mut u8 {
         // SAFETY: an anonymous private mapping with no address asked for
         // touches nothing the program holds.
         let at = unsafe {
-            mmap(
+            libc::mmap(
                 std::ptr::null_mut(),
                 len,
-                PROT_NONE,
-                MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE,
+                libc::PROT_NONE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
                 -1,
                 0,
             )
         };
         assert!(
-            at.addr() != usize::MAX && !at.is_null(),
+            at != libc::MAP_FAILED && !at.is_null(),
             "the system refused to reserve the address space of the regions"
         );
         at.cast()
@@ -193,34 +200,59 @@ mod pages {
 
     /// Makes the `len` bytes at `at`, inside the reservation and on whole
     /// pages, readable and writable.
+    ///
+    /// # Cost
+    ///
+    /// One call to the system. A page counts as memory once it is written.
     pub(super) fn map(at: *mut u8, len: usize) {
         // SAFETY: the range lies in the reservation, which nothing else uses.
-        let done = unsafe { mprotect(at.cast(), len, PROT_READ | PROT_WRITE) };
+        let done = unsafe { libc::mprotect(at.cast(), len, libc::PROT_READ | libc::PROT_WRITE) };
         if done != 0 {
             std::alloc::handle_alloc_error(
-                std::alloc::Layout::from_size_align(len, super::PAGE)
+                std::alloc::Layout::from_size_align(len, 1)
                     .unwrap_or(std::alloc::Layout::new::<u8>()),
             );
         }
     }
 
-    /// Gives the pages of the `len` bytes at `at` back to the system. What
-    /// they held is lost; they stay readable and writable.
+    /// Gives the pages of the `len` bytes at `at`, on whole pages, back to
+    /// the system. What they held is lost; they stay readable and writable.
+    ///
+    /// # Cost
+    ///
+    /// One call to the system.
     pub(super) fn give_back(at: *mut u8, len: usize) {
         // SAFETY: the range lies in the cage and no region holds it, so
         // nothing reads what the call drops. The call only advises: when the
         // system refuses, the pages stay as they are, which is no fault.
-        unsafe { madvise(at.cast(), len, GIVE_BACK) };
+        unsafe { libc::madvise(at.cast(), len, GIVE_BACK) };
     }
 }
 
 /// The cage as a plain allocation, where the cage does not map its pages
-/// itself: under Miri, and on a system the module above does not know.
-#[cfg(any(not(any(target_os = "linux", target_os = "macos")), miri))]
+/// itself: under Miri, on a 32-bit target, and on a system the module above
+/// does not know.
+#[cfg(any(
+    not(all(
+        any(target_os = "linux", target_os = "macos"),
+        target_pointer_width = "64"
+    )),
+    miri
+))]
 mod pages {
+    /// The size the chunks are rounded to. Nothing is mapped, so any size
+    /// serves; this one makes the chunks those of a system of 4 KiB pages.
+    pub(super) fn size() -> usize {
+        4096
+    }
+
     /// `len` bytes of memory that the cage never frees.
+    ///
+    /// # Cost
+    ///
+    /// One allocation of `len` bytes, once, as the cage is made.
     pub(super) fn reserve(len: usize) -> *mut u8 {
-        let layout = std::alloc::Layout::from_size_align(len, super::PAGE)
+        let layout = std::alloc::Layout::from_size_align(len, size())
             .unwrap_or(std::alloc::Layout::new::<u8>());
         // SAFETY: the layout has a nonzero size.
         let at = unsafe { std::alloc::alloc(layout) };
@@ -240,12 +272,17 @@ mod pages {
 /// The address space every region takes its chunks from, and the chunks
 /// given back.
 struct Cage {
+    /// The size of a page of the system, a power of two. Every chunk starts
+    /// and ends on a page, so that its pages are mapped and given back on
+    /// their own, and the first page holds the empty header.
+    page: usize,
     state: Mutex<CageState>,
 }
 
 /// What the cage has handed out and taken back. Offsets here are in bytes.
 struct CageState {
-    /// The first offset never handed out. Every page below it is mapped.
+    /// The first offset never handed out, a whole number of pages. Every
+    /// page below it is mapped.
     next: usize,
     /// The chunks given back whose pages are still in memory, by their size.
     kept: BTreeMap<usize, Vec<usize>>,
@@ -260,8 +297,9 @@ struct CageState {
 fn cage() -> &'static Cage {
     static MADE: OnceLock<Cage> = OnceLock::new();
     MADE.get_or_init(|| {
+        let page = pages::size();
         let start = pages::reserve(CAGE);
-        pages::map(start, FIRST_FREE);
+        pages::map(start, page);
         // SAFETY: the empty header lies in the first page, which is mapped,
         // at an offset aligned for it.
         unsafe {
@@ -274,8 +312,9 @@ fn cage() -> &'static Cage {
         // start while it is written; `get_or_init` runs this once.
         unsafe { *BASE.0.get() = NonNull::new(start).unwrap_or(NonNull::dangling()) };
         Cage {
+            page,
             state: Mutex::new(CageState {
-                next: FIRST_FREE,
+                next: page,
                 kept: BTreeMap::new(),
                 released: BTreeMap::new(),
                 retained: 0,
@@ -343,14 +382,20 @@ impl<T> Clone for Ref<'_, T> {
 impl<T> Copy for Ref<'_, T> {}
 
 impl<'r, T> Ref<'r, T> {
-    /// The place of `item`, which a region holds: every item of a region lies
-    /// in the cage, at a multiple of [`UNIT`].
+    /// The place of `item`.
+    ///
+    /// # Safety
+    ///
+    /// `item` is an item a region holds, or the empty header: it lies in the
+    /// cage, past its first byte, at a multiple of [`UNIT`] from its start.
+    /// The offset of anything else does not fit the `u32` of the place, or
+    /// reads back as another address, which `get` would dereference.
     ///
     /// # Cost
     ///
     /// Constant: a subtraction and a shift.
     #[inline]
-    fn new(item: &'r T) -> Ref<'r, T> {
+    unsafe fn new(item: &'r T) -> Ref<'r, T> {
         let at = ptr::from_ref(item)
             .addr()
             .wrapping_sub(base().as_ptr().addr());
@@ -416,6 +461,13 @@ impl<T: PartialEq> PartialEq for Ref<'_, T> {
 }
 
 impl<T: Eq> Eq for Ref<'_, T> {}
+
+/// Two places are ordered as the items they hold, as two references are.
+impl<T: PartialOrd> PartialOrd for Ref<'_, T> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        self.get().partial_cmp(other.get())
+    }
+}
 
 impl<T: fmt::Debug> fmt::Debug for Ref<'_, T> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -509,12 +561,12 @@ impl Region {
     /// pages.
     #[cold]
     fn space_in_new_chunk(&self, layout: Layout) -> NonNull<u8> {
+        let cage = cage();
         let mut chunks = self.chunks.borrow_mut();
         let grown = chunks
             .last()
             .map_or(FIRST_CHUNK, |(_, size)| (size * 2).min(LARGEST_CHUNK));
-        let size = grown.max(layout.size().next_multiple_of(PAGE));
-        let cage = cage();
+        let size = grown.max(layout.size()).next_multiple_of(cage.page);
         let at = cage.take(size);
         let raw = base().as_ptr().wrapping_add(at);
         chunks.push((at, size));
@@ -538,7 +590,10 @@ impl Region {
         unsafe { at.as_ptr().write(value) };
         // SAFETY: the value was written just above, is only read from here
         // on, and lives as long as the region.
-        Ref::new(unsafe { &*at.as_ptr() })
+        let item = unsafe { &*at.as_ptr() };
+        // SAFETY: `space` hands out space in a chunk of the cage, at a
+        // multiple of a unit and past the first page.
+        unsafe { Ref::new(item) }
     }
 
     /// A closed number, kept for as long as the region. A number above
@@ -553,7 +608,10 @@ impl Region {
     /// each of the same hash.
     pub fn nat(&self, value: BigUint) -> Ref<'_, BigUint> {
         if value.bits() <= SHARED_BITS {
-            return Ref::new(self.write_nat(value));
+            let held = self.write_nat(value);
+            // SAFETY: the number lies in a chunk of the region, where `space`
+            // put it.
+            return unsafe { Ref::new(held) };
         }
         let hash = large_hash(&value);
         let found = self
@@ -579,7 +637,9 @@ impl Region {
                 held
             }
         };
-        Ref::new(held)
+        // SAFETY: the number, found or written, lies in a chunk of the
+        // region, where `space` put it.
+        unsafe { Ref::new(held) }
     }
 
     /// `value`, written in the region and dropped with it.
@@ -639,12 +699,14 @@ impl Region {
         assert_eq!(written, len, "an iterator yielded fewer items than it said");
         // SAFETY: the header starts the space, which is aligned for it.
         unsafe { header.as_ptr().write(Header { len: len as u32 }) };
+        // SAFETY: the header was written above and lives as long as the
+        // region.
+        let held = unsafe { header.as_ref() };
+        // SAFETY: `space` hands out space in a chunk of the cage, at a
+        // multiple of a unit and past the first page.
+        let header = unsafe { Ref::new(held) };
         Thin {
-            header: Ref::new(
-                // SAFETY: the header was written above and lives as long as
-                // the region.
-                unsafe { header.as_ref() },
-            ),
+            header,
             _items: PhantomData,
         }
     }
@@ -670,10 +732,14 @@ impl fmt::Debug for Region {
     }
 }
 
-/// The hash of a large number, by its length and its outer words: a few
-/// words to read, whatever its length. Two numbers that differ inside share
-/// the hash and are told apart by comparing them. The keys are random, since
-/// a program may write large numbers.
+/// The hash of a large number, by its length and its outer words: three
+/// words to read, whatever its length. Numbers of one length that differ
+/// only in the words between share the hash, whatever the keys of the
+/// hasher, and are told apart by comparing them whole: a region that held
+/// many such numbers would compare each new one with all of them. A check
+/// makes few large numbers, and the same ones again (see [`SHARED_BITS`]),
+/// and a hash of every word would read the whole number each time one is
+/// made.
 fn large_hash(value: &BigUint) -> u64 {
     static KEYS: OnceLock<RandomState> = OnceLock::new();
     let mut digits = value.iter_u64_digits();
