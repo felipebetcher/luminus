@@ -46,7 +46,7 @@ use crate::matching::{self, BranchField};
 use crate::size;
 use crate::typing::{self, Closedness, Context, Local};
 use crate::value::{Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, statics};
+use crate::{Kernel, Refusal, Why, action, statics};
 
 /// Checks the uses of every binder of the global `id` against the classes of
 /// their types (`Why::Marks`, `Why::Capture`), and its entry in the table of
@@ -1300,7 +1300,11 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                     &ty,
                     data.value,
                 )?;
-                let value = eval(self.kernel, scope.typing.env(), data.value)?;
+                let env = scope.typing.env();
+                let value = match action::bound_new_value(self.kernel, env, data.value, at)? {
+                    Some(value) => value,
+                    None => eval(self.kernel, env, data.value)?,
+                };
                 let lvl = scope.depth();
                 let inner = scope.push(ty.clone(), Some(value), Bound::Value(class));
                 // A binding at the start of `main` binds a token `main`

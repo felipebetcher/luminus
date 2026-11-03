@@ -847,8 +847,8 @@ pub(crate) fn is_term<S: Terms>(
 ///
 /// [`lus_core::eval::gives_a_new_value`], a call that is no term, or a form of
 /// memory that makes or takes a token, gives a new value, rule 6 of `lang.md`
-/// 1.3 and 2.7. The core walks lets, tuples, constructors and branches to find
-/// such a call; this reads one term only, and typing reaches the inner ones.
+/// 1.3 and 2.7. This reads one term only; [`binds_action`] finds such a call
+/// below it.
 ///
 /// # Called by
 ///
@@ -874,6 +874,89 @@ pub(crate) fn is_action_call<S: Terms>(
     };
     let args = kernel.store.terms(args);
     Ok(!is_term(kernel, cx, fun, args)?)
+}
+
+/// True when `term`, the value of a binding, runs a call that is no term
+/// below its head: a block or a branch that binds one, or a tuple built of
+/// one. Such a binding gives its name a new value, as a binding of the call
+/// itself does (`lang.md` 2.7). Typing has checked every binding inside
+/// `term` already and put in `code_bindings` each one whose value stands in
+/// code, so the walk reads that set and needs no context.
+///
+/// # Cost
+///
+/// Walks the blocks, `match`es and tuples of `term` as a tree, with a stack
+/// of its own, and stops at the first binding in code. A part shared in two
+/// places is read at each. Every other node is a leaf.
+///
+/// # Mirrors
+///
+/// [`lus_core::eval::gives_a_new_value`], a binding whose value runs a call
+/// that is no term at any depth gives a new value, `lang.md` 2.7.
+///
+/// # Called by
+///
+/// [`bound_new_value`].
+pub(crate) fn binds_action<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
+    let store = kernel.store;
+    let mut todo = vec![term];
+    while let Some(at) = todo.pop() {
+        match store.term(at) {
+            Some(Term::Let(id)) => {
+                if kernel.code_bindings.contains(&id) {
+                    return true;
+                }
+                if let Some(data) = store.let_data(id) {
+                    todo.push(data.value);
+                    todo.push(data.body);
+                }
+            }
+            Some(Term::Match(id)) => {
+                let Some(data) = store.match_data(id) else {
+                    continue;
+                };
+                todo.push(data.scrutinee);
+                todo.extend(
+                    store
+                        .branches(data.branches)
+                        .iter()
+                        .map(|branch| branch.body),
+                );
+                todo.extend(data.default);
+            }
+            Some(Term::Tuple(_, fields)) => todo.extend(store.terms(fields)),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The value a binding gives its name when [`binds_action`] says its value
+/// `term` runs a call that is no term below its head: a new value for `term`
+/// under `env`, one value for every read under values that convert
+/// (`lang.md` 2.7). `None` for any other binding, whose name is its value.
+/// Every walk that binds a name to its value asks this first, so that each
+/// sees one value where the call gives another at each run.
+///
+/// # Cost
+///
+/// One [`binds_action`], then one [`crate::eval::new_value_for`] where it says
+/// yes.
+///
+/// # Called by
+///
+/// `crate::typing::let_body`, `crate::typing::checked_type`,
+/// `crate::marks::Walk::count_term`, `crate::atomic::Walk::walk_term`.
+pub(crate) fn bound_new_value<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    env: &Env,
+    term: TermId,
+    at: Origin,
+) -> Result<Option<Value>, Refusal> {
+    if !binds_action(kernel, term) {
+        return Ok(None);
+    }
+    crate::eval::new_value_for(kernel, at, term, env).map(Some)
 }
 
 /// True when `term` is a call of a tracked function. Such a call is no term

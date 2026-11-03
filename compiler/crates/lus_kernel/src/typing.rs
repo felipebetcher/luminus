@@ -929,7 +929,10 @@ pub(crate) fn checked_type<S: Terms>(
                 return Err(kernel.refuse(at, Why::Malformed));
             };
             let ty = eval(kernel, &env, data.ty)?;
-            let value = eval(kernel, &env, data.value)?;
+            let value = match action::bound_new_value(kernel, &env, data.value, at)? {
+                Some(value) => value,
+                None => eval(kernel, &env, data.value)?,
+            };
             let inner = cx.push(Local {
                 ty,
                 definition: Some(value),
@@ -2887,7 +2890,11 @@ fn let_body<S: Terms>(
     if matches!(forms::form_of(kernel, data.value), Some(Form::Cell(_))) {
         forms::frame_mark_ends(kernel, data.body)?;
     }
-    let value = value_at(kernel, &value_cx, data.value, &ty)?;
+    let at_value = place(kernel, data.value);
+    let value = match action::bound_new_value(kernel, value_cx.env(), data.value, at_value)? {
+        Some(value) => value,
+        None => value_at(kernel, &value_cx, data.value, &ty)?,
+    };
     // What a call that is no term gave has the type of its binding, which
     // says which of its fields are in the program (`lang.md` 2.10).
     if let ValueKind::Var(lvl, spine) = value.kind()

@@ -518,7 +518,10 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                     data.value,
                 )?;
                 self.walk(cx, data.value, times(scale, runs), state)?;
-                let value = eval(self.kernel, cx.env(), data.value)?;
+                let value = match action::bound_new_value(self.kernel, cx.env(), data.value, at)? {
+                    Some(value) => value,
+                    None => eval(self.kernel, cx.env(), data.value)?,
+                };
                 let inner = cx.push(Local {
                     ty,
                     definition: Some(value),

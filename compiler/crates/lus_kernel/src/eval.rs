@@ -1040,7 +1040,7 @@ fn machine_on_literals<S: Terms>(
 ///
 /// # Called by
 ///
-/// [`eval`], `crate::action::value_of`.
+/// [`eval`], `crate::action::value_of`, `crate::action::bound_new_value`.
 pub(crate) fn new_value_for<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     at: Origin,

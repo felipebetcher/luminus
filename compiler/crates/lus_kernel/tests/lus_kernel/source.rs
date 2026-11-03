@@ -876,6 +876,40 @@ fn a_local_with_an_address_is_read_beside_an_operator_in_a_branch() {
 }
 
 #[test]
+fn a_match_whose_branch_binds_a_call_is_bound_to_a_new_value() {
+    // The `match` statement moves the `Host`, so it is bound in front of the
+    // block, and the result reads the `Host` off that binding. Its branch
+    // binds a local with an address and a call that is no term, so the
+    // binding is a new value (`lang.md` 2.7): every read of it is one value,
+    // even where `mode` is known and the `match` could be unfolded.
+    let refused = kernel_says_over_the_library(
+        "(Host) = std.effects;\n\
+         effects = std.effects;\n\
+         (Ref, Access) = std.memory;\n\
+         pub extern take: function (\n\
+         \x20   done: List(effects.Event),\n\
+         \x20   host: Host(done),\n\
+         \x20   at: Ref(u64),\n\
+         \x20   old: 0 u64,\n\
+         \x20   access: Access(at, old),\n\
+         ) -> (host: Host(append(_, done)), access: Access(at, old));\n\
+         pub Mode = * type { pub Off, pub On };\n\
+         pub mode: Mode = .On;\n\
+         pub demo = function (done: List(effects.Event), host: Host(done))\n\
+         \x20   -> (host: Host(append(_, done))) {\n\
+         \x20   match mode {\n\
+         \x20       .Off { }\n\
+         \x20       .On {\n\
+         \x20           count: u64 = 0;\n\
+         \x20           take(at = count.ref);\n\
+         \x20       }\n\
+         \x20   };\n\
+         };\n",
+    );
+    assert_eq!(refused, Vec::new());
+}
+
+#[test]
 fn a_local_array_holds_the_contents_of_its_literal() {
     // The cell of a local array is written with its value, so its access
     // says the cell holds that value. An array in an erased position is
