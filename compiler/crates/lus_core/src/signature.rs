@@ -1475,6 +1475,7 @@ impl Signature {
         params: TelescopeId,
         indices: TelescopeId,
     ) -> Result<(), CoreError> {
+        self.touch(Touched::TypeCon(id));
         let decl = self
             .type_cons
             .get_mut(id.index() as usize)
@@ -1576,6 +1577,7 @@ impl Signature {
         fields: TelescopeId,
         result_indices: Range<TermId>,
     ) -> Result<(), CoreError> {
+        self.touch(Touched::Ctor(id));
         let decl = self
             .ctors
             .get_mut(id.index() as usize)
@@ -1704,7 +1706,8 @@ impl Signature {
     /// Writes each term, telescope, list and decided hole of the signature
     /// that stands past the mark of `tail` again from that mark: the store
     /// went back to the mark, and what a definition made that nothing reads
-    /// is gone (`TermStore::cut_back`).
+    /// is gone (`TermStore::cut_back`). The journal is not touched: the ids
+    /// move and every term holds what it held, which is all a read sees.
     ///
     /// # Cost
     ///
@@ -1799,6 +1802,7 @@ impl Signature {
     ///
     /// `lus_elab::ctx::Ctx::new`.
     pub fn set_some_value(&mut self, name: Name) {
+        self.touch(Touched::Builtins);
         self.forget_class_formulas();
         self.some_value = Some(name);
     }
@@ -1881,6 +1885,14 @@ impl Signature {
             let Some(undo) = self.undo.pop() else {
                 break;
             };
+            // What a rewind puts back is a write too: a mark taken before
+            // the journal was opened takes back entries no write since
+            // touched.
+            self.touch(match &undo {
+                Undo::Global(id, _) => Touched::Global(*id),
+                Undo::TypeCon(id, _) => Touched::TypeCon(*id),
+                Undo::Ctor(id, _) => Touched::Ctor(*id),
+            });
             match undo {
                 Undo::Global(id, decl) => {
                     if let Some(slot) = self.globals.get_mut(id.index() as usize) {
@@ -1925,6 +1937,9 @@ impl Signature {
             .retain(|device, value| value.index().max(device.index()) < count(mark.globals));
         self.type_cons.truncate(mark.type_cons);
         self.ctors.truncate(mark.ctors);
+        if !self.builtins.same(&mark.builtins) || self.some_value != mark.some_value {
+            self.touch(Touched::Builtins);
+        }
         self.builtins = mark.builtins;
         self.some_value = mark.some_value;
         self.forget_class_formulas();
@@ -2166,6 +2181,45 @@ mod tests {
         assert_eq!(signature.builtins().type_con(Known::PreludeNat), None);
         // The body can be given again, as if nothing had happened.
         assert_eq!(signature.set_global_body(older, body), Ok(()));
+    }
+
+    #[test]
+    fn the_journal_holds_every_entry_a_write_or_a_rewind_changed() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let nat = a_type(&mut signature, &mut store, 1);
+        let zero = signature
+            .add_ctor(a_ctor(nat, &mut store, 2))
+            .expect("the type is there");
+        let empty = store.add_telescope(&[]);
+        // A mark older than the journal: what the rewind puts back was
+        // changed by writes the journal did not see.
+        let mark = signature.mark();
+        signature
+            .builtins_mut()
+            .set(Known::PreludeNat, Found::Type(nat));
+        assert_eq!(signature.set_type_con_tagged(nat, 1), Ok(()));
+        signature.open_journal();
+        assert_eq!(signature.set_type_con_telescopes(nat, empty, empty), Ok(()));
+        assert_eq!(
+            signature.set_ctor_telescopes(zero, empty, Range::empty()),
+            Ok(())
+        );
+        assert_eq!(
+            signature.take_journal(),
+            vec![Touched::TypeCon(nat), Touched::Ctor(zero)]
+        );
+        signature.open_journal();
+        signature.rewind(mark);
+        assert_eq!(
+            signature.take_journal(),
+            vec![
+                Touched::Ctor(zero),
+                Touched::TypeCon(nat),
+                Touched::TypeCon(nat),
+                Touched::Builtins
+            ]
+        );
     }
 
     #[test]
