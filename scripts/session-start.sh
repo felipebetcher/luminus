@@ -30,13 +30,14 @@ fi
 # it, and a fresh clone is newer than everything. So every tracked file is
 # dated before the cached build, and only the files that differ from the
 # commit the cache was built at are dated now: cargo then recompiles what the
-# session's branch changed and nothing else.
+# session's branch changed and nothing else. The diff also names the files
+# the branch deleted, which `touch -c` does not make again, empty.
 if [ -f /opt/luminus/target/commit ]; then
     built=$(head -1 /opt/luminus/target/commit)
     git cat-file -e "$built" 2>/dev/null || git fetch -q origin "$built" 2>/dev/null || true
     if git cat-file -e "$built" 2>/dev/null; then
         git ls-files -z | xargs -0 touch -d '2001-01-01T00:00:00Z'
-        git diff --name-only -z "$built" HEAD | xargs -0 -r touch
+        git diff --name-only -z "$built" HEAD | xargs -0 -r touch -c
         git ls-files -z --others --exclude-standard | xargs -0 -r touch
         echo "session: build cache built at ${built:0:9}; $(git diff --name-only "$built" HEAD | wc -l | tr -d ' ') files changed since"
     fi
