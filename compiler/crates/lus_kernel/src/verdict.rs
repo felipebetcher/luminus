@@ -76,7 +76,7 @@ pub struct Accepted {
     pub reads: Vec<Read>,
     /// The bytes of their [`Left`], with every id moved through the map it
     /// is given; `None` when an id does not move.
-    pub payload: Box<dyn FnOnce(&mut dyn Relocate) -> Option<Vec<u8>> + Send>,
+    pub payload: lus_core::ids::Relocated,
 }
 
 /// What the check of a global, or of a cycle, left for the checks after it
@@ -857,10 +857,12 @@ mod tests {
     #[test]
     fn a_share_holds_only_while_the_answers_it_read_are_the_same() {
         let left = sample();
-        let mut info = CheckInfo::default();
-        info.erased = vec![Kind::Runs, Kind::Runs];
-        info.may_not_end = vec![false, false];
-        info.code_only = vec![Vec::new(), Vec::new(), Vec::new(), vec![true, false]];
+        let mut info = CheckInfo {
+            erased: vec![Kind::Runs, Kind::Runs],
+            may_not_end: vec![false, false],
+            code_only: vec![Vec::new(), Vec::new(), Vec::new(), vec![true, false]],
+            ..CheckInfo::default()
+        };
         assert!(left.holds(&info));
         info.may_not_end[1] = true;
         assert!(!left.holds(&info));

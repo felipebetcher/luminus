@@ -101,6 +101,11 @@ pub trait Relocate {
     fn decided(&mut self, id: DecidedId) -> Option<DecidedId>;
 }
 
+/// The bytes of a kept record, written once a map moves its ids: `None`
+/// when an id does not move. It is made on the thread that checked, and
+/// called on the one that keeps.
+pub type Relocated = Box<dyn FnOnce(&mut dyn Relocate) -> Option<Vec<u8>> + Send>;
+
 /// A hasher for keys made of ids and addresses: small numbers, which one
 /// multiply spreads well enough over a table. It is the hash of rustc's
 /// tables: each word is added and multiplied, and the end is rotated, since
