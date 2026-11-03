@@ -871,6 +871,52 @@ struct OriginSite {
     key: Option<NodeKey>,
 }
 
+/// The sites of the holes a decision may still read: those of the statement
+/// being elaborated. A site is numbered in the whole run; the sites of the
+/// statements before were decided with them and are gone with their
+/// regions, and `before` counts them.
+#[derive(Clone, Copy)]
+pub struct HoleSites<'a, 'r> {
+    before: usize,
+    live: &'a [HoleSite<'r>],
+}
+
+impl<'a, 'r> HoleSites<'a, 'r> {
+    /// No site, for a decision that reads none.
+    pub(crate) fn none() -> HoleSites<'a, 'r> {
+        HoleSites {
+            before: 0,
+            live: &[],
+        }
+    }
+
+    /// How many sites the run has made.
+    pub fn len(&self) -> usize {
+        self.before + self.live.len()
+    }
+
+    /// True when the run has made no site.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The site numbered `at`, while its statement is elaborated.
+    pub fn get(&self, at: usize) -> Option<&'a HoleSite<'r>> {
+        self.live.get(at.checked_sub(self.before)?)
+    }
+
+    /// The sites from the one numbered `first` on.
+    pub fn since(&self, first: usize) -> &'a [HoleSite<'r>] {
+        let first = first.saturating_sub(self.before).min(self.live.len());
+        self.live.get(first..).unwrap_or(&[])
+    }
+
+    /// The sites of the statement, in the order they were made.
+    pub fn iter(&self) -> std::slice::Iter<'a, HoleSite<'r>> {
+        self.live.iter()
+    }
+}
+
 /// A renaming from the context into the binders of a metavariable: which
 /// levels it keeps, and an environment that moves a value onto them.
 pub(crate) struct Abstraction<'r> {
@@ -882,32 +928,6 @@ pub(crate) struct Abstraction<'r> {
 }
 
 impl<'r> HoleSite<'r> {
-    /// The site over another region: what it read of its scope is left
-    /// behind, as [`HoleSite::forget_scope`] lets go of it.
-    ///
-    /// # Cost
-    ///
-    /// Constant: each part is moved or started empty.
-    fn rebrand<'q>(self) -> HoleSite<'q> {
-        HoleSite {
-            locals: Vec::new(),
-            defs: SavedDefs::default(),
-            env: Env::empty(),
-            defs_at: Vec::new(),
-            hypotheses: Vec::new(),
-            limits: Vec::new(),
-            uses: Vec::new(),
-            meta: self.meta,
-            origin: self.origin,
-            depth: self.depth,
-            arity: self.arity,
-            binders: self.binders,
-            asked_by: self.asked_by,
-            read: self.read,
-            settled: self.settled,
-        }
-    }
-
     /// Lets go of what the site copied of its scope, once the hole is
     /// decided for good: the locals, the definitions, the environment, the
     /// hypotheses and the uses. What says where the hole is and which
@@ -1179,7 +1199,11 @@ pub struct Ctx<'s, 'r> {
     /// The first metavariable of the definition being elaborated. Every
     /// unknown an error or a dump of it shows is numbered from this one.
     meta_base: u32,
+    /// The sites of the holes of the statement being elaborated, numbered
+    /// from `sites_before` ([`HoleSites`]).
     hole_sites: Vec<HoleSite<'r>>,
+    /// How many sites the statements before made.
+    sites_before: usize,
     /// True when the goal of every hole the checker decides is asked where
     /// the hole is made too. Only a test sets it.
     asks_holes_in_place: bool,
@@ -1493,6 +1517,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             definition: None,
             meta_base: 0,
             hole_sites: Vec::new(),
+            sites_before: 0,
             first_hole_site: 0,
             found_holes: Vec::new(),
             holes_decided: false,
@@ -1628,7 +1653,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
             definitions: self.definitions,
             definition: self.definition,
             meta_base: self.meta_base,
-            hole_sites: self.hole_sites.into_iter().map(HoleSite::rebrand).collect(),
+            // A statement is elaborated in a region of its own, and its holes
+            // are decided before it ends: their sites go with the region.
+            hole_sites: Vec::new(),
+            sites_before: self.sites_before + self.hole_sites.len(),
             first_hole_site: self.first_hole_site,
             found_holes: self.found_holes,
             holes_decided: self.holes_decided,
@@ -4966,7 +4994,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// are, the solutions, the rewrites of the store and the levels.
     fn hole_stamp(&self) -> HoleStamp {
         (
-            self.hole_sites.len(),
+            self.sites().len(),
             self.cx.metas().changes(),
             self.cx.store().rewrites(),
             self.levels.edge_count(),
@@ -4991,6 +5019,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
                 cx,
                 levels,
                 hole_sites,
+                sites_before,
                 tries,
                 found_holes,
                 hole_budget,
@@ -5003,14 +5032,23 @@ impl<'s, 'r> Ctx<'s, 'r> {
                 types,
                 ..
             } = self;
-            let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
-                .naming(crate::print::ModulePrefixes::of(
-                    session, *module, items, types,
-                ))
-                .within(*hole_budget)
-                .reporting(*reports_holes)
-                .keeping(hole_reads)
-                .searching(measures);
+            let mut holes = Decide::new(
+                HoleSites {
+                    before: *sites_before,
+                    live: hole_sites,
+                },
+                found_holes,
+                texts,
+                base,
+                tries.clone(),
+            )
+            .naming(crate::print::ModulePrefixes::of(
+                session, *module, items, types,
+            ))
+            .within(*hole_budget)
+            .reporting(*reports_holes)
+            .keeping(hole_reads)
+            .searching(measures);
             let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta);
             self.put_back(here);
             if solved? {
@@ -5116,6 +5154,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             cx,
             levels,
             hole_sites,
+            sites_before,
             tries,
             found_holes,
             hole_budget,
@@ -5128,17 +5167,26 @@ impl<'s, 'r> Ctx<'s, 'r> {
             types,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
-            .naming(crate::print::ModulePrefixes::of(
-                session, *module, items, types,
-            ))
-            .within(*hole_budget)
-            .reporting(*reports_holes)
-            .quiet(quiet)
-            .keeping(hole_reads)
-            .staged(stages)
-            .reading_on(binders)
-            .searching(measures);
+        let mut holes = Decide::new(
+            HoleSites {
+                before: *sites_before,
+                live: hole_sites,
+            },
+            found_holes,
+            texts,
+            base,
+            tries.clone(),
+        )
+        .naming(crate::print::ModulePrefixes::of(
+            session, *module, items, types,
+        ))
+        .within(*hole_budget)
+        .reporting(*reports_holes)
+        .quiet(quiet)
+        .keeping(hole_reads)
+        .staged(stages)
+        .reading_on(binders)
+        .searching(measures);
         let answered = holes.ask(cx, levels, closed, site);
         let binders = holes.take_binders();
         self.put_back(here);
@@ -5193,9 +5241,17 @@ impl<'s, 'r> Ctx<'s, 'r> {
         crate::holes::decides_a_hole(&self.cx, ty, 0).is_some()
     }
 
-    /// Every `_` of the source, in the order they were written.
-    pub fn hole_sites(&self) -> &[HoleSite<'r>] {
-        &self.hole_sites
+    /// Every `_` of the statement being elaborated, in the order they were
+    /// written, numbered in the whole run.
+    pub fn hole_sites(&self) -> HoleSites<'_, 'r> {
+        self.sites()
+    }
+
+    fn sites(&self) -> HoleSites<'_, 'r> {
+        HoleSites {
+            before: self.sites_before,
+            live: &self.hole_sites,
+        }
     }
 
     /// Every proof hole the run decided or failed to decide, in the order
@@ -5908,6 +5964,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             cx,
             levels,
             hole_sites,
+            sites_before,
             tries,
             found_holes,
             hole_budget,
@@ -5920,13 +5977,22 @@ impl<'s, 'r> Ctx<'s, 'r> {
             types,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
-            .naming(crate::print::ModulePrefixes::of(
-                session, *module, items, types,
-            ))
-            .within(*hole_budget)
-            .reporting(*reports_holes)
-            .keeping(hole_reads);
+        let mut holes = Decide::new(
+            HoleSites {
+                before: *sites_before,
+                live: hole_sites,
+            },
+            found_holes,
+            texts,
+            base,
+            tries.clone(),
+        )
+        .naming(crate::print::ModulePrefixes::of(
+            session, *module, items, types,
+        ))
+        .within(*hole_budget)
+        .reporting(*reports_holes)
+        .keeping(hole_reads);
         Ok(holes.attempt(cx, levels, sites)?)
     }
 
@@ -6000,6 +6066,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             levels,
             unifier,
             hole_sites,
+            sites_before,
             tries,
             found_holes,
             hole_budget,
@@ -6012,13 +6079,22 @@ impl<'s, 'r> Ctx<'s, 'r> {
             types,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
-            .naming(crate::print::ModulePrefixes::of(
-                session, *module, items, types,
-            ))
-            .within(*hole_budget)
-            .reporting(*reports_holes)
-            .keeping(hole_reads);
+        let mut holes = Decide::new(
+            HoleSites {
+                before: *sites_before,
+                live: hole_sites,
+            },
+            found_holes,
+            texts,
+            base,
+            tries.clone(),
+        )
+        .naming(crate::print::ModulePrefixes::of(
+            session, *module, items, types,
+        ))
+        .within(*hole_budget)
+        .reporting(*reports_holes)
+        .keeping(hole_reads);
         let ended = unifier.decide(cx, levels, &mut AtEnd(&mut holes));
         // A hole that was not decided leaves its metavariable unsolved, so the
         // unifier answers `Unsolved` for the very hole that has a better error
@@ -6076,8 +6152,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
             return None;
         }
         let mut sites: Vec<(Loc, usize)> = Vec::new();
-        for at in self.first_hole_site..self.hole_sites.len() {
-            let Some(site) = self.hole_sites.get(at) else {
+        for at in self.first_hole_site..self.sites().len() {
+            let Some(site) = self.sites().get(at) else {
                 continue;
             };
             if !matches!(site.asked_by, Some(AskedBy::Cast(_))) {
@@ -6096,7 +6172,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         sites.sort_by_key(|(loc, at)| (*loc, *at));
         let metas: Vec<MetaId> = sites
             .iter()
-            .filter_map(|(_, at)| self.hole_sites.get(*at).and_then(|site| site.meta))
+            .filter_map(|(_, at)| self.sites().get(*at).and_then(|site| site.meta))
             .collect();
         let base = self.meta_base;
         let first_hole = self.found_holes.len();
@@ -6104,6 +6180,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             cx,
             levels,
             hole_sites,
+            sites_before,
             tries,
             found_holes,
             hole_budget,
@@ -6116,13 +6193,22 @@ impl<'s, 'r> Ctx<'s, 'r> {
             types,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
-            .naming(crate::print::ModulePrefixes::of(
-                session, *module, items, types,
-            ))
-            .within(*hole_budget)
-            .reporting(*reports_holes)
-            .keeping(hole_reads);
+        let mut holes = Decide::new(
+            HoleSites {
+                before: *sites_before,
+                live: hole_sites,
+            },
+            found_holes,
+            texts,
+            base,
+            tries.clone(),
+        )
+        .naming(crate::print::ModulePrefixes::of(
+            session, *module, items, types,
+        ))
+        .within(*hole_budget)
+        .reporting(*reports_holes)
+        .keeping(hole_reads);
         // The error may leave a `match` branch with what it defined still in
         // force. The casts are decided as at the end of the definition, with
         // no such definition: what a branch says holds in it alone
@@ -6268,7 +6354,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             definition: self.definition,
             current: self.definition().copied(),
             meta_base: self.meta_base,
-            hole_sites: self.hole_sites.len(),
+            hole_sites: self.sites().len(),
             asked_in_place: self.asked_in_place.len(),
             first_hole_site: self.first_hole_site,
             found_holes: self.found_holes.len(),
@@ -6517,7 +6603,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
             *slot = current;
         }
         self.meta_base = meta_base;
-        self.hole_sites.truncate(hole_sites);
+        // A checkpoint is taken in the region of its statement, so it never
+        // reaches back past the sites of the statements before.
+        self.hole_sites
+            .truncate(hole_sites.saturating_sub(self.sites_before));
         self.asked_in_place.truncate(asked_in_place);
         self.first_hole_site = first_hole_site;
         self.found_holes.truncate(found_holes);
@@ -6807,7 +6896,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // and they read terms of its own (`lang.md` 2.15, section 8).
         self.const_sites.clear();
         self.key_sites.clear();
-        self.first_hole_site = self.hole_sites.len();
+        self.first_hole_site = self.sites().len();
         self.holes_decided = false;
         let at = u32::try_from(self.definitions.len().saturating_sub(1)).unwrap_or(u32::MAX);
         self.definition = Some(at);
