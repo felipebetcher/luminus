@@ -301,7 +301,7 @@ pub fn literal_at<'r>(
         return Ok(None);
     };
     Ok(match force_at(cx, *bits, rec)? {
-        Value::Integer(ty, bits) if ty == precision.bits_type() => Some((precision, bits)),
+        Value::Integer(ty, bits) if ty == precision.bits_type() => Some((precision, bits.get())),
         _ => None,
     })
 }

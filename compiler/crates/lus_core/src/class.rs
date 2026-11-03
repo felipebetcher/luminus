@@ -1162,7 +1162,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             // parameters is not known: the class waits on it, as it does on
             // the class of `T`.
             Value::Array(parts) => {
-                let (elem, len) = parts;
+                let (elem, len) = parts.get();
                 let len = force_at(self.cx, *len, next)?;
                 if let Value::Rigid(Head::Var(level), spine) = &len
                     && spine.is_empty()
@@ -1890,7 +1890,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             Head::Fix(..) | Head::Decided(_) | Head::Bound(..) => Ok(self.taken(Class4::One)),
             // The frame mark of a cell is a token: it is counted, and it is
             // not in the program (`lang.md` 2.10). No other form is a type.
-            Head::Form(form) => match form {
+            Head::Form(form) => match *form {
                 FormValue::Frame(_) => Ok(Sym::constant(Class4::Tracked)),
                 _ => Ok(self.taken(Class4::One)),
             },

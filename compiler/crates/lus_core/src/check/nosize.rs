@@ -305,7 +305,7 @@ impl<'r> Rules<'r> for Size<'_, 'r> {
     fn leaf(_: &mut Walk<'_, 'r, Self>, whole: Value<'r>, _: u32) -> Result<NoSize, CoreError> {
         Ok(match whole {
             Value::Rigid(Head::Form(form), spine)
-                if spine.is_empty() && matches!(form, FormValue::Frame(_)) =>
+                if spine.is_empty() && matches!(*form, FormValue::Frame(_)) =>
             {
                 NoSize::Yes
             }

@@ -27,7 +27,7 @@ use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::testing::Prelude;
-use lus_core::value::{Closure, Value};
+use lus_core::value::{Bits, Closure, Value};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
 use lus_testkit::{repo_root, with_big_stack};
@@ -748,7 +748,7 @@ fn a_type_argument_that_is_a_variable_of_class_zero_keeps_its_class() {
             None => value(cx, nat),
         };
         let proof = Value::var(scope.bind(arg, Mark::Erased, Presence::Erased));
-        let args = [arg, proof, Value::Integer(IntegerType::U64, 5)];
+        let args = [arg, proof, Value::Integer(IntegerType::U64, Bits::new(5))];
         let instance = match instances.instance_of(cx, levels, &scope, use_it, &args) {
             Ok(instance) => instance,
             Err(error) => panic!("{error:?}"),

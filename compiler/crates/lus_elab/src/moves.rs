@@ -3099,7 +3099,7 @@ fn forget_cells<'r>(
     let whole =
         |ctx: &mut Ctx<'_, 'r>, body: Rest<'_, 'r>| crate::memory::forget(ctx, made, token, body);
     let count = match ctx.force(&parts.1)? {
-        Value::Nat(count) => u32::try_from(count).ok(),
+        Value::Nat(count) => u32::try_from(count.get()).ok(),
         _ => None,
     };
     let Some(count) = count else {

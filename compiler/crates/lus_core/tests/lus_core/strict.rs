@@ -575,7 +575,7 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 /// The machine integer a run gave, and its steps.
 fn number(result: Result<(Value, u64), Stop>) -> (u64, u64) {
     match result {
-        Ok((Value::Integer(IntegerType::U64, number), steps)) => (number, steps),
+        Ok((Value::Integer(IntegerType::U64, number), steps)) => (number.get(), steps),
         Ok((other, _)) => panic!("no machine integer: {other:?}"),
         Err(stop) => panic!("the run stopped: {stop:?}"),
     }

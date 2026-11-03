@@ -531,7 +531,7 @@ pub fn keys_at<'r>(
 /// `crate::eval::converted`, `crate::eval::conversion_call`.
 pub fn literal_of<'r>(value: &Value<'r>) -> Option<(IntegerType, u64)> {
     match value {
-        Value::Integer(ty, bits) => Some((*ty, *bits)),
+        Value::Integer(ty, bits) => Some((*ty, bits.get())),
         _ => None,
     }
 }

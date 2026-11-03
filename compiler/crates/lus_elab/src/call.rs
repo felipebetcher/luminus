@@ -1891,8 +1891,9 @@ pub fn apply_binders<'r>(
 /// and the value itself otherwise.
 fn list_of_sized<'a, 'r>(value: &'a Value<'r>) -> &'a Value<'r> {
     match value {
-        Value::Rigid(Head::Form(lus_core::value::FormValue::Sized(list, _)), spine)
-            if spine.is_empty() =>
+        Value::Rigid(Head::Form(form), spine)
+            if spine.is_empty()
+                && let lus_core::value::FormValue::Sized(list, _) = form.get() =>
         {
             list
         }

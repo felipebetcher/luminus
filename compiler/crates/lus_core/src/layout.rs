@@ -487,11 +487,11 @@ fn shape_into<'r>(
             return Ok(true);
         }
         Value::Nat(n) => {
-            shape.push(Piece::Nat((*n).clone()));
+            shape.push(Piece::Nat(n.get().clone()));
             return Ok(true);
         }
         Value::Integer(ty, n) => {
-            shape.push(Piece::Integer(*ty, *n));
+            shape.push(Piece::Integer(*ty, n.get()));
             return Ok(true);
         }
         Value::Rigid(Head::Var(level), spine) => {
@@ -1615,7 +1615,9 @@ impl<'r> Walk<'_, 'r> {
                     _ => Ok(None),
                 }
             }
-            Value::Rigid(Head::Form(FormValue::Frame(_)), _) => Ok(Some(Laid::erased())),
+            Value::Rigid(Head::Form(form), _) if matches!(form.get(), FormValue::Frame(_)) => {
+                Ok(Some(Laid::erased()))
+            }
             Value::Sort(..) => Ok(Some(Laid::erased())),
             // A type variable of a sort of class `0` or `tracked` holds types
             // that have no byte (`lang.md` 3.3, section 5).

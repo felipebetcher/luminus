@@ -21,7 +21,7 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
 use lus_core::term::{SortClass, Term};
 use lus_core::testing::{Builder, Prelude};
-use lus_core::value::{Env, Head, Value};
+use lus_core::value::{Bits, Env, Head, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 
 /// The value, or a test that fails saying why.
@@ -306,7 +306,7 @@ fn with_a_solved_meta<'r>(region: &'r Region) -> (Cx<'r>, TermId, MetaId) {
     let goal = b.app(head, &[hole]);
     let term = b.decided(goal);
     let mut cx = b.take_cx(region);
-    let three = Value::Integer(IntegerType::U64, 3);
+    let three = Value::Integer(IntegerType::U64, Bits::new(3));
     let (store, signature, _) = cx.into_parts();
     cx = Cx::new(region, store, signature, metas);
     ok(lus_core::meta::solve_with_value(&mut cx, meta, three));

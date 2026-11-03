@@ -900,7 +900,7 @@ impl<'r> Walk<'_, 'r> {
         rec: u32,
     ) -> Result<Laid<'r>, CoreError> {
         let length = match force_at(cx, *length, rec)? {
-            Value::Nat(number) => u64::try_from(number).ok(),
+            Value::Nat(number) => u64::try_from(number.get()).ok(),
             Value::Ctor(id, args)
                 if cx.signature().builtins().ctor(Known::PreludeNatCtorZero) == Some(id)
                     && args.is_empty() =>
@@ -1394,7 +1394,7 @@ impl<'r> Judge<'_, 'r> {
                     }
                     [_, times, item] if builtins.global(Known::PreludeReplicate) == Some(id) => {
                         let count = match force_at(self.cx, *times, 0)? {
-                            Value::Nat(number) => u64::try_from(number).ok(),
+                            Value::Nat(number) => u64::try_from(number.get()).ok(),
                             _ => None,
                         };
                         let kind = self.entry(item, contents)?;
@@ -1461,7 +1461,7 @@ impl<'r> Judge<'_, 'r> {
                         false => None,
                     };
                     let count = match &cells {
-                        Some(Value::Nat(number)) => u64::try_from(*number).ok(),
+                        Some(Value::Nat(number)) => u64::try_from(number.get()).ok(),
                         _ => None,
                     };
                     let long = match (count, cells) {
@@ -1509,13 +1509,13 @@ impl<'r> Judge<'_, 'r> {
         Ok(match forced.call() {
             Some((id, [number])) if builtins.global(Known::BytesNumber) == Some(id) => {
                 Kind::Number(match force_at(self.cx, *number, 0)? {
-                    Value::Integer(_, bits) => u8::try_from(bits).ok(),
+                    Value::Integer(_, bits) => u8::try_from(bits.get()).ok(),
                     _ => None,
                 })
             }
             Some((id, [points, of, piece])) if builtins.global(Known::BytesPiece) == Some(id) => {
                 let piece = match force_at(self.cx, *piece, 0)? {
-                    Value::Nat(number) => u64::try_from(number).ok(),
+                    Value::Nat(number) => u64::try_from(number.get()).ok(),
                     Value::Ctor(id, args)
                         if builtins.ctor(Known::PreludeNatCtorZero) == Some(id)
                             && args.is_empty() =>
@@ -1848,7 +1848,7 @@ impl<'r> Judge<'_, 'r> {
                     }
                     [_, times, item] if builtins.global(Known::PreludeReplicate) == Some(id) => {
                         let count = match force_at(self.cx, *times, 0)? {
-                            Value::Nat(number) => u64::try_from(number).ok(),
+                            Value::Nat(number) => u64::try_from(number.get()).ok(),
                             _ => None,
                         };
                         let Some(count) = count else {

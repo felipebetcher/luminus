@@ -2536,7 +2536,7 @@ impl<'r> Ask<'_, '_, 'r> {
         let head = eval(self.cx, &Env::empty(), head).map_err(fail)?;
         let applied = apply(self.cx, head, self.cx.region().run(vec![element])).map_err(fail)?;
         match force(self.cx, applied).map_err(fail)? {
-            Value::Nat(number) => u64::try_from(number)
+            Value::Nat(number) => u64::try_from(number.get())
                 .map_err(|_| self.internal("a size or an alignment past 64 bits")),
             _ => Err(self.internal("the size or the alignment of a closed type does not compute")),
         }
@@ -3084,7 +3084,7 @@ fn indices_of<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Vec<u32>>, Co
             other => other,
         };
         Ok(match item {
-            Value::Integer(_, bits) => u32::try_from(bits).ok(),
+            Value::Integer(_, bits) => u32::try_from(bits.get()).ok(),
             _ => None,
         })
     };
@@ -3093,7 +3093,7 @@ fn indices_of<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Vec<u32>>, Co
         && builtins.global(Known::PreludeReplicate) == Some(id)
         && let [_, Value::Nat(count), item] = args
     {
-        let (Ok(count), Some(item)) = (usize::try_from(*count), index(item)?) else {
+        let (Ok(count), Some(item)) = (usize::try_from(count.get()), index(item)?) else {
             return Ok(None);
         };
         return Ok(Some(vec![item; count]));

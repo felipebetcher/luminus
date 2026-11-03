@@ -667,7 +667,7 @@ impl<'r> Lowering<'_, 'r> {
         let value = self.value_here(term, origin)?;
         let forced = force(self.cx, value).map_err(|error| core_error(origin, error))?;
         if let Value::Nat(number) = &forced
-            && let Ok(number) = u64::try_from(*number)
+            && let Ok(number) = u64::try_from(number.get())
         {
             return Ok(Count::Closed(number));
         }

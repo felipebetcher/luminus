@@ -525,7 +525,7 @@ impl<'r> Run<'_, '_, 'r> {
     fn count_of(&mut self, id: GlobalId, value: Value<'r>) -> Result<usize, Stop> {
         match self.whnf(value)? {
             Value::Integer(IntegerType::U64, number) => {
-                usize::try_from(number).map_err(|_| Stop::CutShort(Limit::Cells))
+                usize::try_from(number.get()).map_err(|_| Stop::CutShort(Limit::Cells))
             }
             Value::Rigid(Head::Var(level), _) if !is_symbol(level) => {
                 Err(Stop::Stuck(Stuck::Var(level)))

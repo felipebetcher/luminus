@@ -507,7 +507,13 @@ whose summary answers. A node made apart may be overwritten, so its summary,
 and that of every node above it, says nothing. Evaluation (`eval`) is
 normalization by evaluation with glued values: a call of a definition
 keeps the call as written and its unfolding. Conversion (`conv`) is one
-traversal and is unification too.
+traversal and is unification too. The values of one definition live in a
+region of their own (`region`), given back whole when the definition ends.
+Every chunk of every region lies in one range of address space the process
+reserves once and maps page by page, so a part a value shares is a 32-bit
+offset into that range, as pointer compression in V8 keeps the heap: a
+value is 28 bytes aligned at four. A chunk given back is kept in memory for
+the next region up to 64 MB, and returned to the system past that.
 A local function and a `loop` are one term, a `Fix`, and an `unbounded` one
 is opaque. The hypotheses of a branch are erased binders after its fields.
 The forms of memory the language has built in are `Term::Form` (section
@@ -1347,6 +1353,7 @@ a rule of the language.
 | Size of a source file | 2^32 - 1 bytes, since a span is a `u32` (`lus_diag::span`) | `lus_elab::files::MAX_BYTES` | the file is not read: "too large: a source file is at most 4294967295 bytes" |
 | Depth of evaluation, conversion, typing, a pass and a certificate | 10,000 | `lus_core::error::MAX_DEPTH` | LUS9002 |
 | Calls evaluated while one definition is checked | 10,000,000 | `lus_elab::ctx` | LUS9002 |
+| Values of the checker alive at once, in the regions of the definitions open | 16 GiB of address space on Linux and macOS, 1 GiB of memory elsewhere | `lus_core::region::CAGE` | the compiler stops with an internal error |
 | Steps of one `const` | 10,000,000 | `lus_core::strict` | LUS9005 |
 | Nesting of calls not in tail position in one `const` | 2,000 | `lus_core::strict` | LUS9005 |
 | Cells and elements alive in the checker's memory | 2^24 | `lus_core::strict::memory` | LUS9005 |

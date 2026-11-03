@@ -2518,7 +2518,7 @@ fn fields_of_the_value<'r>(
             args.iter().skip(params).cloned().collect()
         }
         (Value::Nat(number), Some(ctor)) if succ == Some(ctor) => {
-            match lus_core::nat::pred(number) {
+            match lus_core::nat::pred(number.get()) {
                 Some(before) => vec![Value::Nat(ctx.cx().region().nat(before))],
                 None => return Ok(false),
             }
