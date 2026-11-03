@@ -1163,6 +1163,9 @@ pub enum Work<'r> {
     Fix(FixId, Env<'r>, Args<'r>),
     /// The value of another cell, applied to those arguments.
     Apply(Lazy<'r>, Args<'r>),
+    /// A call of a global a rule is about, on those arguments: the rule, and
+    /// where it does not fire, the value of the global's cell applied to them.
+    Rule(GlobalId, Lazy<'r>, Args<'r>),
     /// One field of the value of another cell.
     Project(Lazy<'r>, u32, Name),
     /// A `match` on the value of another cell, with its environment.
@@ -1251,7 +1254,9 @@ impl<'r> Lazy<'r> {
     /// read a local definition is kept only for as long as that definition
     /// stands, so it runs again when the definition is gone and comes back. The
     /// work of a chain of `Apply`, `Project` and `Match` forces the cell it is
-    /// made on first, so a call built on a call pays for each link once.
+    /// made on first, so a call built on a call pays for each link once. The
+    /// work of a `Rule` tries the rule first ([`crate::eval::reduce_builtin`]),
+    /// and forces the global's cell only when the rule does not fire.
     ///
     /// # Mirrors
     ///
@@ -1282,6 +1287,40 @@ impl<'r> Lazy<'r> {
         Ok(value)
     }
 
+    /// True when the work of this cell is a rule that waits for the value
+    /// of its call to be asked (`Work::Rule`).
+    #[inline]
+    pub(crate) fn waits_on_rule(&self) -> bool {
+        matches!(self.glued.work, Work::Rule(..))
+    }
+
+    /// The cell of the call a glued value stands on, with `links`
+    /// eliminations after the call: this one when there are none, and
+    /// otherwise, one link at a time, the cell the work of an `Apply`, a
+    /// `Project` or a `Match` is made on. Each elimination of a glued value
+    /// makes one such cell.
+    ///
+    /// # Cost
+    ///
+    /// Linear in `links`.
+    ///
+    /// # Called by
+    ///
+    /// `crate::quote::quote_in`.
+    #[inline]
+    pub(crate) fn made_on(&self, links: usize) -> Option<Lazy<'r>> {
+        let mut cell = *self;
+        for _ in 0..links {
+            cell = match &cell.glued.work {
+                Work::Apply(made_on, _) | Work::Project(made_on, ..) | Work::Match(made_on, ..) => {
+                    *made_on
+                }
+                _ => return None,
+            };
+        }
+        Some(cell)
+    }
+
     /// The value the work computes.
     fn run(&self, cx: &Cx<'r>, depth: u32) -> Result<Value<'r>, CoreError> {
         match &self.glued.work {
@@ -1298,6 +1337,14 @@ impl<'r> Lazy<'r> {
                 let value = work.get(cx, depth)?;
                 eval::apply_at(cx, value, *args, depth)
             }
+            // The body runs only where the rule does not fire.
+            Work::Rule(id, work, args) => match eval::reduce_builtin(cx, *id, args, depth)? {
+                Some(value) => Ok(value),
+                None => {
+                    let value = work.get(cx, depth)?;
+                    eval::apply_at(cx, value, *args, depth)
+                }
+            },
             Work::Project(work, field, name) => {
                 let value = work.get(cx, depth)?;
                 eval::project_at(cx, value, *field, *name, depth)

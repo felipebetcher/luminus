@@ -26,6 +26,7 @@
 use std::fmt::Write as _;
 use std::rc::Rc;
 
+use crate::count;
 use crate::error::MAX_DEPTH;
 use crate::ids::{
     Class, CtorId, FixId, GlobalId, IdMap, IdSet, Ix, LetId, Mark, MatchId, MetaId, Name,
@@ -120,14 +121,47 @@ impl ModulePaths for NoModules {
     }
 }
 
+/// The innermost branch of a `match` a term stands in, by the `match` and
+/// the place of the branch, or `None` outside every branch. One term of the
+/// store may stand in several places, and a branch says what a variable is
+/// there (`lang.md` 2.6).
+pub type InBranch = Option<(MatchId, u32)>;
+
+/// A term the printer writes in the place of another, as a caller that
+/// computed what the term leaves waiting says: the number a call whose rule
+/// waited gives (`crate::quote::printed_calls`).
+pub trait WrittenAs {
+    /// The term written in the place of `id` where it stands in `branch`, or
+    /// `None` for `id` itself.
+    fn written_as(&self, id: TermId, branch: InBranch) -> Option<TermId>;
+}
+
+/// What a caller that computed nothing says: each term is written as itself.
+struct AsWritten;
+
+impl WrittenAs for AsWritten {
+    fn written_as(&self, _id: TermId, _branch: InBranch) -> Option<TermId> {
+        None
+    }
+}
+
+impl WrittenAs for crate::ids::IdMap<(InBranch, TermId), TermId> {
+    fn written_as(&self, id: TermId, branch: InBranch) -> Option<TermId> {
+        self.get(&(branch, id)).copied()
+    }
+}
+
 /// What a caller hands the printer beyond the term: the marks a pass
-/// inferred, and the module each definition is written behind.
+/// inferred, the module each definition is written behind, and the terms
+/// written in the place of others.
 #[derive(Clone, Copy)]
 pub struct Hooks<'a> {
     /// The marks of the binders the term carries no mark on.
     pub marks: &'a dyn InferredMarks,
     /// The module path of a definition of another module.
     pub modules: &'a dyn ModulePaths,
+    /// The term written in the place of another.
+    pub written_as: &'a dyn WrittenAs,
 }
 
 impl Hooks<'static> {
@@ -140,6 +174,7 @@ impl Hooks<'static> {
         Hooks {
             marks: &NothingInferred,
             modules: &NoModules,
+            written_as: &AsWritten,
         }
     }
 }
@@ -276,6 +311,7 @@ pub fn print_open_term_with_marks(
     let hooks = Hooks {
         marks,
         modules: &NoModules,
+        written_as: &AsWritten,
     };
     print_open_term_hooked(store, signature, names, scope, term, options, hooks)
 }
@@ -573,6 +609,10 @@ struct Printer<'a> {
     marks: &'a dyn InferredMarks,
     /// The module path a definition of another module is written behind.
     modules: &'a dyn ModulePaths,
+    /// The term written in the place of another.
+    written_as: &'a dyn WrittenAs,
+    /// The innermost branch of a `match` being written.
+    branch: InBranch,
     /// The arguments to write by name although a call leaves them out: the
     /// call, and the place of the argument in it. A mismatch whose two sides
     /// would read the same shows the first one that differs.
@@ -613,6 +653,8 @@ impl<'a> Printer<'a> {
             options,
             marks: hooks.marks,
             modules: hooks.modules,
+            written_as: hooks.written_as,
+            branch: None,
             reveal: Vec::new(),
             scope: scope.entries.clone(),
             out: String::new(),
@@ -629,6 +671,8 @@ impl<'a> Printer<'a> {
             options,
             marks: self.marks,
             modules: self.modules,
+            written_as: self.written_as,
+            branch: self.branch,
             reveal: Vec::new(),
             scope,
             out: String::new(),
@@ -649,6 +693,11 @@ impl<'a> Printer<'a> {
         if depth >= MAX_DEPTH {
             self.out.push_str(TOO_DEEP);
             return;
+        }
+        if let Some(other) = self.written_as.written_as(id, self.branch)
+            && other != id
+        {
+            return self.term(other, place, depth.saturating_add(1));
         }
         let Some(term) = self.store.term(id) else {
             let _ = write!(self.out, "<term #{}>", id.index());
@@ -1401,7 +1450,7 @@ impl<'a> Printer<'a> {
             return;
         };
         if self.options.surface {
-            self.match_as_written(&data, depth);
+            self.match_as_written(id, &data, depth);
             return;
         }
         self.out.push_str("match ");
@@ -1411,14 +1460,23 @@ impl<'a> Printer<'a> {
         }
         self.out.push_str(" {");
         let next = depth.saturating_add(1);
-        for branch in self.store.branches(data.branches).to_vec() {
+        let outer = self.branch;
+        for (at, branch) in self
+            .store
+            .branches(data.branches)
+            .to_vec()
+            .into_iter()
+            .enumerate()
+        {
             self.out.push(' ');
             let mut bound = self.pattern(&branch);
+            self.branch = Some((id, count(at)));
             if self.store.telescope_len(branch.hypotheses) > 0 {
                 bound = bound.saturating_add(self.telescope(branch.hypotheses, " with ", next));
             }
             self.out.push_str(" => ");
             self.term(branch.body, Place::Top, next);
+            self.branch = outer;
             self.out.push(',');
             self.unbind(bound);
         }
@@ -1447,12 +1505,20 @@ impl<'a> Printer<'a> {
     /// and a catch-all as `_ { body }`. The hypotheses of a branch have no
     /// name the program can write, so they are not written; the body still
     /// stands under them, so they are brought into scope.
-    fn match_as_written(&mut self, data: &MatchData, depth: u32) {
+    fn match_as_written(&mut self, id: MatchId, data: &MatchData, depth: u32) {
         self.out.push_str("match ");
         self.term(data.scrutinee, Place::Head, depth);
         self.out.push_str(" {");
         let next = depth.saturating_add(1);
-        for branch in self.store.branches(data.branches).to_vec() {
+        let outer = self.branch;
+        for (at, branch) in self
+            .store
+            .branches(data.branches)
+            .to_vec()
+            .into_iter()
+            .enumerate()
+        {
+            self.branch = Some((id, count(at)));
             self.out.push(' ');
             let mut bound = self.pattern_as_written(&branch);
             for binder in self
@@ -1469,6 +1535,7 @@ impl<'a> Printer<'a> {
             self.term(branch.body, Place::Top, next);
             self.out.push_str(" }");
             self.unbind(bound);
+            self.branch = outer;
         }
         if let Some(body) = data.default {
             self.out.push_str(" _ { ");

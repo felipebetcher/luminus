@@ -2088,8 +2088,9 @@ fn fields_of_node<'r>(
 /// Takes the text of the call from its source and lexes it once with
 /// `written_once`, so linear in the length of the text; where the text is not to
 /// be had it prints the whole core term of the call, which grows with the body
-/// before it (it names the tokens the call found by the calls that gave them).
-/// One [`Ctx::made_name`] either way.
+/// before it (it names the tokens the call found by the calls that gave them),
+/// and tries the rule of each call in it whose rule waited
+/// (`lus_core::quote::printed_calls`). One [`Ctx::made_name`] either way.
 ///
 /// # Called by
 ///
@@ -2109,7 +2110,7 @@ pub fn name_of_call<'r>(
         return ctx.made_name(&written);
     }
     let names = ctx.names();
-    let text = ctx.print(term, &names);
+    let text = ctx.print_computed(term, &names);
     ctx.made_name(&text)
 }
 

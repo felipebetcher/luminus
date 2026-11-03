@@ -467,7 +467,7 @@ fn pending<'r>(
                 Fact::Placed => (vec![*cell, *at], None),
                 Fact::Bounded => {
                     // The whole access says nothing: 1 is at most 1.
-                    if is_one(ctx.cx(), &part_forced) {
+                    if is_one(ctx, &part_forced)? {
                         continue;
                     }
                     (vec![*part], None)
@@ -533,15 +533,21 @@ fn fields_of<'r>(value: &Value<'r>, into: &mut Vec<Lvl>, rec: u32) {
     }
 }
 
-/// Whether a part is the literal `1`, `.Whole(0)`.
-fn is_one<'r>(cx: &lus_core::eval::Cx<'r>, part: &Value<'r>) -> bool {
-    let whole = cx.signature().builtins().ctor(Known::MemoryPartCtorWhole);
-    match part {
-        Value::Ctor(id, fields) if Some(*id) == whole => {
-            matches!(fields.as_ref(), [Value::Nat(n)] if **n == BigUint::from(0u32))
-        }
-        _ => false,
-    }
+/// Whether a part is the literal `1`, `.Whole(0)`. The field is forced: it
+/// may be a call whose rule waits for its value to be asked.
+fn is_one<'r>(ctx: &Ctx<'_, 'r>, part: &Value<'r>) -> Elab<'r, bool> {
+    let whole = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .ctor(Known::MemoryPartCtorWhole);
+    let Value::Ctor(id, fields) = part else {
+        return Ok(false);
+    };
+    let ([field], true) = (fields.as_ref(), Some(*id) == whole) else {
+        return Ok(false);
+    };
+    Ok(matches!(ctx.force(field)?, Value::Nat(n) if *n == BigUint::from(0u32)))
 }
 
 /// The proof that a cell of this type has a size, `Lt(0, size(T))`, and

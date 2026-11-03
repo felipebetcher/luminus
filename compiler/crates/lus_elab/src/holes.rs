@@ -5916,7 +5916,7 @@ impl<'r> Decide<'_, 'r> {
         names: &[Name],
         value: &Value<'r>,
     ) -> Result<String, CoreError> {
-        let term = quote(cx, depth, value, QuoteMode::Folded)?;
+        let term = cx.printing(|cx| quote(cx, depth, value, QuoteMode::Folded))?;
         self.show_term_at(cx, depth, names, term)
     }
 
@@ -5939,7 +5939,7 @@ impl<'r> Decide<'_, 'r> {
         // twice.
         for _ in 0..MAX_REFINEMENTS {
             let value = eval_at(cx, &refining_env(cx, depth), term, 0)?;
-            let next = quote(cx, depth, &value, QuoteMode::Folded)?;
+            let next = cx.printing(|cx| quote(cx, depth, &value, QuoteMode::Folded))?;
             let shown = self.print(cx, names, next);
             if shown == text {
                 break;

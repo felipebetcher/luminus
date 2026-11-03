@@ -431,6 +431,9 @@ pub struct Cx<'r> {
     /// How many runs of [`Cx::without_names`] are open. While one is, no
     /// value is written as a name.
     names_off: Cell<u32>,
+    /// How many runs of [`Cx::printing`] are open. While one is, a quote
+    /// writes a call whose rule waits as what the rule gives.
+    printing: Cell<u32>,
     /// How many glued values were unfolded. It is a count and not a borrow, so
     /// a `Content` keeps `eval` on a shared reference.
     forces: Cell<u64>,
@@ -506,6 +509,7 @@ impl<'r> Cx<'r> {
             names_on: Cell::new(0),
             hidden: Cell::new(None),
             names_off: Cell::new(0),
+            printing: Cell::new(0),
             forces: Cell::new(0),
             def_reads: Cell::new(0),
             def_asks: Cell::new(0),
@@ -569,6 +573,7 @@ impl<'r> Cx<'r> {
             names_on: self.names_on,
             hidden: self.hidden,
             names_off: self.names_off,
+            printing: self.printing,
             forces: self.forces,
             def_reads: self.def_reads,
             def_asks: self.def_asks,
@@ -619,13 +624,18 @@ impl<'r> Cx<'r> {
     ///
     /// # Called by
     ///
-    /// [`builtin_call`], [`force_borrowed`].
+    /// [`builtin_call`], [`apply_at`], [`force_borrowed`], [`Cx::has_rule`].
     fn rule_of(&self, id: GlobalId) -> Option<Rule> {
         self.knowns()
             .ruled
             .get(id.index() as usize)
             .copied()
             .flatten()
+    }
+
+    /// True when a rule of [`builtin_call`] is about the global.
+    pub(crate) fn has_rule(&self, id: GlobalId) -> bool {
+        self.rule_of(id).is_some()
     }
 
     /// The tables of [`Cx::known_of`] and [`Cx::rule_of`], built again when
@@ -1051,6 +1061,34 @@ impl<'r> Cx<'r> {
         let made = body(self);
         self.names_off.set(self.names_off.get().saturating_sub(1));
         made
+    }
+
+    /// Runs `body` as a printer: each quote in it writes a glued call whose
+    /// rule waits in its cell as what the rule gives, the number a reader
+    /// expects, and keeps no term it writes for a quote outside. Evaluation
+    /// leaves a rule waiting where reading its arguments would run a call,
+    /// and only what is printed computes it.
+    ///
+    /// # Cost
+    ///
+    /// That of `body`, with no quote memo, plus one try of the rule of each
+    /// waiting call it writes ([`waiting_rule_value`]).
+    ///
+    /// # Called by
+    ///
+    /// [`crate::quote::printed_calls`], `lus_elab::error::Ctx::written_term`,
+    /// `lus_elab::dump::written`, `lus_elab::holes::Decide::show_at`,
+    /// `lus_elab::holes::Decide::show_term_at`.
+    pub fn printing<T>(&mut self, body: impl FnOnce(&mut Cx<'r>) -> T) -> T {
+        self.printing.set(self.printing.get().saturating_add(1));
+        let made = body(self);
+        self.printing.set(self.printing.get().saturating_sub(1));
+        made
+    }
+
+    /// True inside a run of [`Cx::printing`].
+    pub(crate) fn is_printing(&self) -> bool {
+        self.printing.get() > 0
     }
 
     /// Writes every value out, never as a name, from here until the call of
@@ -2250,10 +2288,14 @@ pub fn apply<'r>(cx: &Cx<'r>, fun: Value<'r>, args: Args<'r>) -> Result<Value<'r
 /// ([`eval_at`]): the cost of the body, at every call. On a stuck value it
 /// pushes the call on the spine, which copies a spine of two or more
 /// ([`crate::value::Spine::push`]); on a glued call it builds a new cell and
-/// does not run it. A call of a global with an empty spine first tries the
-/// builtin rules ([`builtin_call`]) and asks whether the arguments are closed
+/// does not run it. A call of a global with an empty spine tries the builtin
+/// rules ([`builtin_call`]) and asks whether the arguments are closed
 /// ([`code_given`]), which forces the arguments that may hold a code address
-/// and reads the declared type of the global once, then keeps it.
+/// and reads the declared type of the global once, then keeps it. A stuck
+/// global tries its rule at once. A glued one tries it only where
+/// [`arguments_stand`] says reading the arguments runs no call, one
+/// [`force_at_with`] each without unfolding; elsewhere the cell of the call
+/// tries the rule when it is forced ([`crate::value::Lazy::get`]).
 ///
 /// # Mirrors
 ///
@@ -2314,11 +2356,19 @@ pub fn apply_at<'r>(
             if args.is_empty() && is_call_already(cx, &fix, &spine) {
                 return Ok(Value::Unfold(head, spine, work));
             }
+            // A rule is tried now only where reading its arguments runs no
+            // call. Otherwise it waits in the cell of the call, which tries
+            // it when the call's value is asked, and then the body.
+            let mut waits = None;
             if spine.is_empty()
                 && let UnfoldHead::Global(id) = &head
-                && let Some(value) = builtin_call(cx, *id, &args, next)?
+                && let Some(rule) = cx.rule_of(*id)
             {
-                return Ok(value);
+                if !arguments_stand(cx, &args, next)? {
+                    waits = Some(*id);
+                } else if let Some(value) = rule_call(cx, *id, rule, &args, next)? {
+                    return Ok(value);
+                }
             }
             // A call that is no term never reduces: it stays the call as it
             // is written, stuck on its head (rule 6 of `lang.md` 1.3).
@@ -2337,7 +2387,11 @@ pub fn apply_at<'r>(
                 spine.push(cx.region(), Elim::App(args));
                 return Ok(Value::Unfold(head, spine, glued));
             }
-            let glued = Lazy::new(cx.region(), Work::Apply(work, args));
+            let glued = match waits {
+                Some(id) => Work::Rule(id, work, args),
+                None => Work::Apply(work, args),
+            };
+            let glued = Lazy::new(cx.region(), glued);
             spine.push(cx.region(), Elim::App(args));
             Ok(Value::Unfold(head, spine, glued))
         }
@@ -2854,6 +2908,83 @@ fn is_call_already<'r>(cx: &Cx<'r>, fix: &Option<FixId>, spine: &Spine<'r>) -> b
         })
 }
 
+/// True when reading the arguments runs no call: none is a glued call whose
+/// cell is still empty. A constant stands, since it takes no argument and
+/// every mention shares its value, and so does a local function waiting for
+/// its arguments. A rule tried on arguments that stand unfolds no call to
+/// read them, so [`apply_at`] tries it at once; on any others the rule waits
+/// in the cell of the call, and runs only when that call's value is asked.
+///
+/// # Cost
+///
+/// One [`force_at_with`] of each argument without unfolding, which sees
+/// through a binding, a solved meta and a variable with a definition, and
+/// one look at the cell of a glued call.
+///
+/// # Called by
+///
+/// [`apply_at`].
+fn arguments_stand<'r>(cx: &Cx<'r>, args: &[Value<'r>], depth: u32) -> Result<bool, CoreError> {
+    for arg in args {
+        let Value::Unfold(head, spine, work) = force_at_with(cx, *arg, depth, Unfolding::No)?
+        else {
+            continue;
+        };
+        let stands = match &head {
+            UnfoldHead::Global(_) => spine.is_empty(),
+            UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, &spine),
+            // `force_at_with` reads through every binding.
+            UnfoldHead::Local(_) => false,
+        };
+        if !stands && work.peek(cx).is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// What a glued call whose rule waits in its cell is when the rule fires
+/// now, with the eliminations after the call run on what it gives: the value
+/// the call would have been had its rule fired when it was made. `None` for
+/// any other value, and where the rule does not fire. A printer writes this
+/// ([`Cx::printing`]), and a reader that walks a value reads it, as the
+/// value the call was before its rule waited. The body of the global never
+/// runs here, and the cell is left as it was.
+///
+/// # Cost
+///
+/// A look at the cell of the call, one step for each elimination after it
+/// ([`crate::value::Lazy::made_on`]). Where the rule waits, one
+/// [`builtin_call`], which forces the arguments the rule reads, and, when it
+/// fires, one [`apply_spine`] of the eliminations after the call.
+///
+/// # Called by
+///
+/// `crate::quote::quote_in`, [`crate::quote::printed_calls`],
+/// `lus_elab::hypotheses::speaks_of`.
+pub fn waiting_rule_value<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
+    depth: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let Value::Unfold(UnfoldHead::Global(id), spine, work) = value else {
+        return Ok(None);
+    };
+    let Some((Elim::App(args), rest)) = spine.split_first() else {
+        return Ok(None);
+    };
+    if !work
+        .made_on(rest.len())
+        .is_some_and(|call| call.waits_on_rule())
+    {
+        return Ok(None);
+    }
+    let Some(fired) = builtin_call(cx, *id, args, depth)? else {
+        return Ok(None);
+    };
+    apply_spine(cx, fired, Spine::of(cx.region(), rest), depth).map(Some)
+}
+
 /// The value of a stuck call of one of those globals, when its arguments are
 /// closed numbers now, with the eliminations that wait on it.
 ///
@@ -2894,7 +3025,7 @@ fn numbers_now<'r>(
 ///
 /// # Called by
 ///
-/// `crate::strict::Run::call_global`.
+/// `crate::strict::Run::call_global`, `crate::value::Lazy::run`.
 pub fn reduce_builtin<'r>(
     cx: &Cx<'r>,
     id: GlobalId,
@@ -3016,6 +3147,13 @@ fn machine_literal<'r>(
 /// unfolds the call as it would any other, with the arguments as they were
 /// written. When a builtin is not set, none of its rules fire.
 ///
+/// A glued call tries its rule when it is made only where reading its
+/// arguments runs no call ([`arguments_stand`]): forcing an argument that is
+/// a call runs it, and most such runs end on no number. Elsewhere its cell
+/// tries the rule when the call's value is asked
+/// ([`crate::value::Lazy::get`]), and a printer tries it to write what it
+/// gives ([`Cx::printing`]).
+///
 /// # Mirrors
 ///
 /// `lus_kernel::integers::int_value` checks this again: int of a literal has
@@ -3026,12 +3164,23 @@ fn builtin_call<'r>(
     args: &[Value<'r>],
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let builtins = cx.signature.builtins();
     // A global no rule is about is left as it is called, and that is most
     // of the calls of a global the checker knows by name.
-    let Some(rule) = cx.rule_of(id) else {
-        return Ok(None);
-    };
+    match cx.rule_of(id) {
+        Some(rule) => rule_call(cx, id, rule, args, depth),
+        None => Ok(None),
+    }
+}
+
+/// [`builtin_call`] with the rule about the global already found.
+fn rule_call<'r>(
+    cx: &Cx<'r>,
+    id: GlobalId,
+    rule: Rule,
+    args: &[Value<'r>],
+    depth: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let builtins = cx.signature.builtins();
     let two = |cx: &Cx<'r>| -> Result<Option<(BigUint, BigUint)>, CoreError> {
         let [left, right] = args else {
             return Ok(None);
@@ -5159,7 +5308,8 @@ pub fn close_body<'r>(
 ///
 /// # Called by
 ///
-/// [`force_loop`], [`see_through_local`], `crate::quote::quote_in`.
+/// [`force_loop`], [`see_through_local`], [`waiting_rule_value`],
+/// `crate::quote::quote_in`.
 pub fn apply_spine<'r>(
     cx: &Cx<'r>,
     value: Value<'r>,

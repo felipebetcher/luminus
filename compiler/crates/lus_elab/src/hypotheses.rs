@@ -712,6 +712,12 @@ fn speaks_of<'r>(
     if *left == 0 || rec >= 64 {
         return Ok(true);
     }
+    // A call whose rule waits is read as what the rule gives, the value the
+    // call was made as when its rule fired at once. A rule that cannot be
+    // tried here leaves the call as it is.
+    if let Ok(Some(ruled)) = lus_core::eval::waiting_rule_value(cx, value, 0) {
+        return speaks_of(cx, &ruled, names, types, left, rec);
+    }
     *left -= 1;
     let next = rec.saturating_add(1);
     let in_spine = |spine: &[Elim<'r>], left: &mut u32| -> Result<bool, CoreError> {

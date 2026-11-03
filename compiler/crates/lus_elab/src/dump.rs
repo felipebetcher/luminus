@@ -13,6 +13,7 @@ use std::fmt::Write as _;
 use lus_core::check::CheckInfo;
 use lus_core::ids::{FixId, GlobalId, LetId, Lvl, Mark, TermId};
 use lus_core::print::{InferredMarks, PrintOptions};
+use lus_core::quote::printed_calls;
 use lus_core::signature::GlobalKind;
 use lus_core::zonk::zonk;
 
@@ -159,13 +160,15 @@ pub fn print_holes<'r>(run: &mut Elaboration<'_, 'r>, file: FileId, sources: &So
 /// every implicit argument and every motive shown. The motive is
 /// the one thing a `match` cannot be read back from, so the dump carries it.
 fn written<'r>(run: &mut Elaboration<'_, 'r>, term: TermId) -> String {
-    let term = match zonk(run.ctx_mut().cx_mut(), Lvl(0), term) {
-        Ok(term) => term,
-        Err(_) => term,
-    };
+    // A call whose rule waited is written as what the rule gives, the number
+    // the source reader expects; the stored term keeps the call.
+    let (term, calls) = run.ctx_mut().cx_mut().printing(|cx| {
+        let term = zonk(cx, Lvl(0), term).unwrap_or(term);
+        (term, printed_calls(cx, Lvl(0), term).unwrap_or_default())
+    });
     let marks = Marks {
         info: run.check_info(),
     };
     run.ctx()
-        .print_with_marks(term, &[], PrintOptions::verbose(), &marks)
+        .print_with_marks(term, &[], PrintOptions::verbose(), &marks, &calls)
 }

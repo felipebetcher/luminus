@@ -8,9 +8,9 @@ use lus_core::conv::Step;
 use lus_core::error::CoreError;
 use lus_core::eval::{Unfolding, force_at_with};
 use lus_core::ids::{Lvl, MetaId, Name, Origin, TermId};
-use lus_core::print::{Hooks, InferredMarks, PrintOptions, print_open_pair};
+use lus_core::print::{Hooks, InferredMarks, PrintOptions, WrittenAs, print_open_pair};
 use lus_core::print::{print_open_term_hooked, print_open_term_in};
-use lus_core::quote::{QuoteMode, quote};
+use lus_core::quote::{QuoteMode, printed_calls, quote};
 use lus_core::value::Value;
 use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -423,7 +423,7 @@ impl<'r> Ctx<'_, 'r> {
             Err(_) => *value,
         };
         self.cx_mut()
-            .without_names(|cx| quote(cx, depth, &forced, QuoteMode::Folded))
+            .without_names(|cx| cx.printing(|cx| quote(cx, depth, &forced, QuoteMode::Folded)))
             .ok()
     }
 
@@ -496,18 +496,36 @@ impl<'r> Ctx<'_, 'r> {
         self.print_hooked(term, names, options, hooks)
     }
 
+    /// A term under the names of a context, as a printer writes it: each
+    /// call whose rule waited is written as what the rule gives
+    /// (`lus_core::quote::printed_calls`).
+    pub fn print_computed(&mut self, term: TermId, names: &[Name]) -> String {
+        let depth = Lvl(u32::try_from(names.len()).unwrap_or(u32::MAX));
+        let calls = printed_calls(self.cx_mut(), depth, term).unwrap_or_default();
+        let modules = ModulePrefixes::new(self);
+        let hooks = Hooks {
+            modules: &modules,
+            written_as: &calls,
+            ..Hooks::none()
+        };
+        self.print_hooked(term, names, PrintOptions::default(), hooks)
+    }
+
     /// The same, showing what the passes over the core inferred on the binders
-    /// the term carries no mark on. Only a dump asks for that, and a dump
-    /// writes every name bare: it is read one module at a time.
+    /// the term carries no mark on, and writing each term `written_as` names
+    /// in the place of another. Only a dump asks for that, and a dump writes
+    /// every name bare: it is read one module at a time.
     pub fn print_with_marks(
         &self,
         term: TermId,
         names: &[Name],
         options: PrintOptions,
         marks: &dyn InferredMarks,
+        written_as: &dyn WrittenAs,
     ) -> String {
         let hooks = Hooks {
             marks,
+            written_as,
             ..Hooks::none()
         };
         self.print_hooked(term, names, options, hooks)
