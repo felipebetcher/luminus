@@ -96,10 +96,13 @@ pub struct Piece {
     pub ops: Vec<Op>,
     /// What the entries name outside the piece.
     pub outside: Vec<Outside>,
-    /// For each op that is a node, where it came from as the writer gives
-    /// it, by the place of the op; a node with none came from no place the
-    /// writer can name.
-    pub places: Vec<(u32, (u32, u32))>,
+    /// Each place a node of the piece came from, as the writer gives it,
+    /// once, in the order the nodes first name it.
+    pub places: Vec<(u32, u32)>,
+    /// For each op that is a node with a place, by the place of the op,
+    /// the place of that place in [`Piece::places`]; a node with none came
+    /// from no place the writer can name.
+    pub placed: Vec<(u32, u32)>,
 }
 
 // The ops come last: a reader takes what the piece names outside and its
@@ -107,6 +110,7 @@ pub struct Piece {
 lus_image::image_struct!(Piece {
     outside,
     places,
+    placed,
     ops
 });
 
@@ -117,7 +121,9 @@ pub struct PieceImage<'a> {
     /// As [`Piece::outside`].
     pub outside: Vec<Outside>,
     /// As [`Piece::places`].
-    pub places: Vec<(u32, (u32, u32))>,
+    pub places: Vec<(u32, u32)>,
+    /// As [`Piece::placed`].
+    placed: Vec<(u32, u32)>,
     /// How many ops there are, and their bytes.
     count: usize,
     ops: lus_image::Reader<'a>,
@@ -134,10 +140,12 @@ impl<'a> PieceImage<'a> {
         let mut ops = lus_image::Reader::new(bytes);
         let outside = lus_image::Image::get(&mut ops).ok()?;
         let places = lus_image::Image::get(&mut ops).ok()?;
+        let placed = lus_image::Image::get(&mut ops).ok()?;
         let count = ops.length().ok()?;
         Some(PieceImage {
             outside,
             places,
+            placed,
             count,
             ops,
         })
@@ -501,6 +509,8 @@ pub struct Export<'a> {
     name_text: &'a dyn Fn(Name) -> String,
     identified: &'a dyn Fn(DecidedId) -> bool,
     place: Option<&'a dyn Fn(Origin) -> Option<(u32, u32)>>,
+    /// The place of each place in [`Piece::places`].
+    place_at: std::collections::BTreeMap<(u32, u32), u32>,
     outside_at: std::collections::BTreeMap<Outside, u32>,
     /// For each thing outside the piece, its place among those of its
     /// kind.
@@ -550,6 +560,7 @@ impl<'a> Export<'a> {
             name_text,
             identified,
             place: None,
+            place_at: Default::default(),
             outside_at: Default::default(),
             of_kind: Vec::new(),
             kinds: [0; 6],
@@ -790,7 +801,12 @@ impl<'a> Export<'a> {
             && let Some(origin) = store.origin(TermId::new(id))
             && let Some(found) = place(origin)
         {
-            self.piece.places.push((at, found));
+            let next = crate::count(self.piece.places.len());
+            let index = *self.place_at.entry(found).or_insert(next);
+            if index == next {
+                self.piece.places.push(found);
+            }
+            self.piece.placed.push((at, index));
         }
         let memo = match slot {
             Slot::Term => &mut self.terms,
@@ -822,17 +838,21 @@ impl<'a> Export<'a> {
     }
 }
 
-/// The origin of the op at `at`: the one `origin` makes of its place, when
-/// the next place is its own.
+/// The origin of the op at `at`: that of its place in `origins`, the
+/// origin of each place of the piece by its place, when the next op placed
+/// is this one; else the checker's.
 fn place_origin(
-    places: &mut std::iter::Peekable<std::slice::Iter<'_, (u32, (u32, u32))>>,
+    placed: &mut std::iter::Peekable<std::slice::Iter<'_, (u32, u32)>>,
     at: usize,
-    origin: &mut dyn FnMut((u32, u32)) -> Origin,
+    origins: &[Origin],
 ) -> Origin {
-    match places.peek() {
-        Some(&&(place_at, place)) if place_at == crate::count(at) => {
-            places.next();
-            origin(place)
+    match placed.peek() {
+        Some(&&(op, place)) if op == crate::count(at) => {
+            placed.next();
+            origins
+                .get(place as usize)
+                .copied()
+                .unwrap_or(Origin::CHECKER)
         }
         _ => Origin::CHECKER,
     }
@@ -871,44 +891,29 @@ impl TermStore {
     ///
     /// One add for each op, each linear in its fields.
     pub fn import(&mut self, piece: &Piece, outside: &[u32]) -> Result<Imported, CoreError> {
-        self.import_placed(piece, outside, &mut |_| Origin::CHECKER)
+        self.import_placed(piece, outside, &[])
     }
 
-    /// The same, with each node that came from a place given the origin
-    /// `origin` makes of that place.
+    /// The same, with each node that came from a place given the origin of
+    /// that place in `origins`, by the place of the place in
+    /// [`Piece::places`]; a place past its end gives the checker's origin.
     ///
     /// # Cost
     ///
-    /// The same as [`TermStore::import`], and one `origin` for each node with
-    /// a place.
+    /// The same as [`TermStore::import`].
     pub fn import_placed(
         &mut self,
         piece: &Piece,
         outside: &[u32],
-        origin: &mut dyn FnMut((u32, u32)) -> Origin,
+        origins: &[Origin],
     ) -> Result<Imported, CoreError> {
         self.import_ops(
             piece.ops.iter().cloned(),
             piece.ops.len(),
-            &piece.places,
+            &piece.placed,
             outside,
-            origin,
+            origins,
         )
-    }
-
-    /// The same, of a piece read once: its ops are moved in, not copied.
-    ///
-    /// # Cost
-    ///
-    /// The same as [`TermStore::import_placed`], with no copy of an op.
-    pub fn import_owned(
-        &mut self,
-        piece: Piece,
-        outside: &[u32],
-        origin: &mut dyn FnMut((u32, u32)) -> Origin,
-    ) -> Result<Imported, CoreError> {
-        let count = piece.ops.len();
-        self.import_ops(piece.ops.into_iter(), count, &piece.places, outside, origin)
     }
 
     /// The same, of a piece read from its image: each op is read as it is
@@ -924,21 +929,21 @@ impl TermStore {
         &mut self,
         piece: PieceImage<'_>,
         outside: &[u32],
-        origin: &mut dyn FnMut((u32, u32)) -> Origin,
+        origins: &[Origin],
     ) -> Result<Imported, CoreError> {
         let PieceImage {
-            places,
+            placed,
             count,
             mut ops,
             ..
         } = piece;
-        let mut places = places.iter().peekable();
+        let mut placed = placed.iter().peekable();
         let mut made: Vec<u32> = Vec::with_capacity(count);
         // The terms of a list are read in one pass over their bytes, into
         // a list kept from one to the next.
         let mut terms: Vec<TermId> = Vec::new();
         for at in 0..count {
-            let from = place_origin(&mut places, at, origin);
+            let from = place_origin(&mut placed, at, origins);
             let index = if ops.peek() == Some(LIST) {
                 ops.u8().map_err(|_| CoreError::Malformed)?;
                 let len = ops.length().map_err(|_| CoreError::Malformed)?;
@@ -969,14 +974,14 @@ impl TermStore {
         &mut self,
         ops: impl Iterator<Item = Op>,
         count: usize,
-        places: &[(u32, (u32, u32))],
+        placed: &[(u32, u32)],
         outside: &[u32],
-        origin: &mut dyn FnMut((u32, u32)) -> Origin,
+        origins: &[Origin],
     ) -> Result<Imported, CoreError> {
-        let mut places = places.iter().peekable();
+        let mut placed = placed.iter().peekable();
         let mut made: Vec<u32> = Vec::with_capacity(count);
         for (at, op) in ops.enumerate() {
-            let from = place_origin(&mut places, at, origin);
+            let from = place_origin(&mut placed, at, origins);
             let index = self.import_op(op, from, outside, &made)?;
             made.push(index);
         }
@@ -1061,12 +1066,20 @@ mod tests {
                 _ => 0,
             })
             .collect();
-        let origin = |place: (u32, u32)| Origin(place.0 + 10);
+        // One place for each node that came from one: two of the nodes
+        // came from places, each its own.
+        assert_eq!(piece.places.len(), 2);
+        assert_eq!(piece.placed.len(), 2);
+        let origins: Vec<Origin> = piece
+            .places
+            .iter()
+            .map(|place| Origin(place.0 + 10))
+            .collect();
         let mut owned = TermStore::new();
-        let moved = owned.import_owned(piece, &outside, &mut |place| origin(place));
+        let moved = owned.import_placed(&piece, &outside, &origins);
         let mut read = TermStore::new();
-        let image = PieceImage::read(&bytes)
-            .map(|image| read.import_image(image, &outside, &mut |place| origin(place)));
+        let image =
+            PieceImage::read(&bytes).map(|image| read.import_image(image, &outside, &origins));
         let (Ok(moved), Some(Ok(from_image))) = (moved, image) else {
             panic!("the piece is not read back");
         };
@@ -1091,9 +1104,8 @@ mod tests {
         let (_, _, bytes) = piece_of(&store, root);
         let outside = [4];
         for bytes in [&bytes[..bytes.len() - 1], &[&bytes[..], &[0]].concat()[..]] {
-            let added = PieceImage::read(bytes).map(|image| {
-                TermStore::new().import_image(image, &outside, &mut |_| Origin::CHECKER)
-            });
+            let added = PieceImage::read(bytes)
+                .map(|image| TermStore::new().import_image(image, &outside, &[]));
             assert!(!matches!(added, Some(Ok(_))));
         }
     }

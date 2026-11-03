@@ -42,7 +42,7 @@ use crate::session::ModuleId;
 use crate::top::Elaboration;
 
 /// The version of the bytes of an entry.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 /// The identity of this compiler: a hash of the sources that build it, so
 /// two builds of the same sources share what they keep.
@@ -224,38 +224,29 @@ lus_image::image_struct!(Entry {
     whole
 });
 
-/// One origin for each place of a piece, where the statement stands now,
-/// made in the order the places first come, sorted by place to be found.
+/// The origin of each place of a piece, where the statement that starts
+/// at `start` stands now, made in the order the piece names the places.
 ///
 /// # Cost
 ///
-/// Two sorts of the places of the piece, and one origin for each distinct
-/// place.
+/// One origin for each place.
 fn place_origins(
     ctx: &mut Ctx<'_, '_>,
-    places: &[(u32, (u32, u32))],
+    places: &[(u32, u32)],
     tokens: &Tokens,
     start: u32,
-) -> Option<Vec<((u32, u32), Origin)>> {
-    let mut first: Vec<((u32, u32), usize)> = places
+) -> Option<Vec<Origin>> {
+    places
         .iter()
-        .enumerate()
-        .map(|(at, (_, place))| (*place, at))
-        .collect();
-    first.sort_unstable();
-    first.dedup_by_key(|(place, _)| *place);
-    first.sort_unstable_by_key(|(_, at)| *at);
-    let mut origins = Vec::with_capacity(first.len());
-    for (place, _) in first {
-        let (from, to) = tokens.span(place)?;
-        let span = lus_diag::span::Span {
-            start: start.checked_add(from)?,
-            end: start.checked_add(to)?,
-        };
-        origins.push((place, ctx.origin_of_span(span)));
-    }
-    origins.sort_unstable_by_key(|(place, _)| *place);
-    Some(origins)
+        .map(|place| {
+            let (from, to) = tokens.span(*place)?;
+            let span = lus_diag::span::Span {
+                start: start.checked_add(from)?,
+                end: start.checked_add(to)?,
+            };
+            Some(ctx.origin_of_span(span))
+        })
+        .collect()
 }
 
 /// What the record of a piece keeps of one verdict: the globals it is of,
@@ -1703,11 +1694,7 @@ fn apply_whole(
     let imported = ctx
         .cx_mut()
         .store_mut()
-        .import_image(piece, &outside, &mut |place| {
-            origins
-                .binary_search_by_key(&place, |(at, _)| *at)
-                .map_or(Origin::CHECKER, |at| origins[at].1)
-        })
+        .import_image(piece, &outside, &origins)
         .ok()?;
     if !entry.types.is_empty()
         && make_types(ctx, &entry, &imported, (type_cons, ctors), &type_levels).is_none()
@@ -2420,11 +2407,7 @@ fn load(ctx: &mut Ctx<'_, '_>, mut entry: Entry, binding: &slots::Binding) -> Op
     let imported = ctx
         .cx_mut()
         .store_mut()
-        .import_image(piece, &outside, &mut |place| {
-            origins
-                .binary_search_by_key(&place, |(at, _)| *at)
-                .map_or(Origin::CHECKER, |at| origins[at].1)
-        })
+        .import_image(piece, &outside, &origins)
         .ok()?;
     if !entry.types.is_empty()
         && make_types(ctx, &entry, &imported, (type_cons, ctors), &type_levels).is_none()
