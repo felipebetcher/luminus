@@ -433,8 +433,8 @@ pub fn eval<S: Terms>(
         }) if !kernel.cache.exhausted && lus_core::read_set::replay(value_reads) => {
             return Ok(value.clone());
         }
-        Some(_) => facts(kernel, term)?.shared(),
-        None => facts(kernel, term)?.shared(),
+        Some(known) if lus_core::read_set::replay(&known.reads) => known.shared(),
+        _ => facts(kernel, term)?.shared(),
     };
     let made = kernel.cache.placeholders;
     let at = place(kernel, term);
