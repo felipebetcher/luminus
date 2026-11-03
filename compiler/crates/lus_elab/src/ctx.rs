@@ -2018,16 +2018,13 @@ impl<'s, 'r> Ctx<'s, 'r> {
         name
     }
 
-    /// How many entries the tables of the run hold that a statement may add
-    /// to besides the signature and the tables of items and types: the
-    /// names of type definitions, the async functions, the facts read of
-    /// tokens. A statement taken whole adds to none.
-    pub(crate) fn side_counts(&self) -> [usize; 3] {
-        [
-            self.type_names.len(),
-            self.machines.len(),
-            self.read_facts.len(),
-        ]
+    /// How many async functions the run holds: a statement taken whole
+    /// adds none. The other tables a statement adds to beside the
+    /// signature are made again with what it made (the types, the facts
+    /// read of tokens), or read only inside it (the names of the `type`s of
+    /// its blocks).
+    pub(crate) fn machine_count(&self) -> usize {
+        self.machines.len()
     }
 
     /// The name of that text, when the run has made it.

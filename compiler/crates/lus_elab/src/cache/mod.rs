@@ -26,7 +26,7 @@ use std::sync::OnceLock;
 
 use lus_core::check::closed::Table;
 use lus_core::ids::{CtorId, GlobalId, LevelId, Origin, TermId, TypeConId};
-use lus_core::library::Known;
+use lus_core::library::{Found, Known};
 use lus_core::read_set::{self, Read};
 use lus_core::store::portable::{Export, Outside, Piece};
 use lus_image::hash::{Hash, Hasher};
@@ -222,8 +222,8 @@ lus_image::image_struct!(GlobalOut {
 });
 
 /// What a statement taken whole leaves besides its body and its types: its
-/// globals, the names of the table of builtins it declared as them, whether
-/// its item is absent and whether it is a definition of the run.
+/// globals, the names of the table of builtins it declared as what it made,
+/// whether its item is absent and whether it is a definition of the run.
 #[derive(Clone, Debug)]
 pub(crate) struct Whole {
     globals: Vec<GlobalOut>,
@@ -363,11 +363,12 @@ struct Current {
     base: Option<(u32, u32)>,
     /// What the run held when the statement began, to read off what it
     /// left when it is kept whole: the table of builtins, how many level
-    /// constraints, and whether its item had a global already.
+    /// constraints, whether its item had a global already, and how many
+    /// async functions.
     builtins: lus_core::signature::Builtins,
     edges: u32,
     had_global: bool,
-    side: [usize; 3],
+    machines: usize,
     /// Whether the reads of the whole statement are being noted.
     whole: bool,
 }
@@ -409,7 +410,7 @@ struct Pending {
 /// ended: its terms are written out when the run ends.
 struct WholeHeld {
     globals: Vec<HeldGlobal>,
-    knowns: Vec<(Known, GlobalId)>,
+    knowns: Vec<(Known, Found)>,
     absent: bool,
     defined: bool,
 }
@@ -672,7 +673,7 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
     let builtins = *ctx.cx().signature().builtins();
     let edges = ctx.levels().edge_count();
     let had_global = ctx.global_of_item(item).is_some();
-    let side = ctx.side_counts();
+    let machines = ctx.machine_count();
     let base = match ctx.stmt(stmt) {
         lus_syntax::ast::Stmt::Def {
             value: Some(value), ..
@@ -692,7 +693,7 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
             builtins,
             edges,
             had_global,
-            side,
+            machines,
             whole: false,
         });
         state.pending = None;
@@ -746,7 +747,15 @@ pub(crate) fn end_statement(
         read_set::finish();
     }
     if let Some((began, taken)) = state.clock.take() {
-        state.timing[if taken { 4 } else { 5 }] += began.elapsed();
+        let spent = began.elapsed();
+        state.timing[if taken { 4 } else { 5 }] += spent;
+        if debug() && !taken {
+            let name = state
+                .current
+                .as_ref()
+                .map_or("", |current| current.name.as_str());
+            eprintln!("cache: {name}: elaborated in {spent:?}");
+        }
     }
     let pending = state.pending.take();
     let loaded_passes = state.loaded_passes.take();
@@ -1050,12 +1059,16 @@ fn apply_whole(
             .set_device(GlobalId::new(globals + count_of(at)), GlobalId::new(device))
             .ok()?;
     }
-    for (known, global) in knowns {
-        crate::top::note_known(
-            ctx,
-            known,
-            lus_core::library::Found::Global(GlobalId::new(global)),
-        );
+    // A name of the table is noted where the statement noted it: the name
+    // of a type or constructor as its type is made, from the definition
+    // being elaborated, which a statement taken whole has none of.
+    for (known, index) in knowns {
+        let found = match known.kind() {
+            lus_core::library::Kind::Global => Found::Global(GlobalId::new(index)),
+            lus_core::library::Kind::Type => Found::Type(TypeConId::new(index)),
+            lus_core::library::Kind::Ctor(_) => Found::Ctor(CtorId::new(index)),
+        };
+        crate::top::note_known(ctx, known, found);
     }
     if whole.absent {
         ctx.set_absent(item);
@@ -1120,7 +1133,6 @@ fn record_whole(
     ends: [u32; 4],
     defined: bool,
 ) -> Option<Pending> {
-    use lus_core::library::Found;
     use lus_core::signature::Touched;
     let state = ctx.cache()?;
     let current = state.current.as_ref()?;
@@ -1134,17 +1146,10 @@ fn record_whole(
     if current.had_global {
         return refuse(ctx, "whole: defines what an earlier statement declared");
     }
-    // A type former carries what the context knows of it beside the
-    // signature, and a table of the context the statement added to is one
-    // no entry holds.
-    if ends[Kind::TypeCon as usize] != starts[Kind::TypeCon as usize]
-        || ends[Kind::Ctor as usize] != starts[Kind::Ctor as usize]
-    {
-        return refuse(ctx, "whole: makes a type former");
-    }
-    let side = ctx.side_counts();
-    if side[0] != current.side[0] || side[1] != current.side[1] {
-        return refuse(ctx, "whole: adds to a table of the context");
+    // An async function is built from a tree the checker makes across
+    // statements: no entry holds it.
+    if ctx.machine_count() != current.machines {
+        return refuse(ctx, "whole: adds an async function");
     }
     let mine = journal.iter().all(|touched| match touched {
         Touched::Global(id) => id.index() >= starts[Kind::Global as usize],
@@ -1167,11 +1172,18 @@ fn record_whole(
             continue;
         }
         match (was, is) {
-            (None, Some(Found::Global(id))) if id.index() >= starts[Kind::Global as usize] => {
-                knowns.push((*known, id));
+            (None, Some(found))
+                if made_since(
+                    starts,
+                    match found {
+                        Found::Global(id) => Entity::Global(id),
+                        Found::Type(id) => Entity::TypeCon(id),
+                        Found::Ctor(id) => Entity::Ctor(id),
+                    },
+                ) =>
+            {
+                knowns.push((*known, found));
             }
-            (None, Some(Found::Type(id))) if id.index() >= starts[Kind::TypeCon as usize] => {}
-            (None, Some(Found::Ctor(id))) if id.index() >= starts[Kind::Ctor as usize] => {}
             _ => return refuse(ctx, "whole: changes the builtins otherwise"),
         }
     }
@@ -1879,9 +1891,9 @@ pub(crate) fn after_body(
                 .found(*known)
                 .is_some_and(|found| {
                     let entity = match found {
-                        lus_core::library::Found::Global(id) => Entity::Global(id),
-                        lus_core::library::Found::Type(id) => Entity::TypeCon(id),
-                        lus_core::library::Found::Ctor(id) => Entity::Ctor(id),
+                        Found::Global(id) => Entity::Global(id),
+                        Found::Type(id) => Entity::TypeCon(id),
+                        Found::Ctor(id) => Entity::Ctor(id),
                     };
                     made_since(starts, entity)
                 })
@@ -2239,10 +2251,15 @@ fn entry_of(
             let _ = global.id;
         }
         let mut knowns = Vec::with_capacity(whole.knowns.len());
-        for (known, global) in &whole.knowns {
+        for (known, found) in &whole.knowns {
+            let outside = match found {
+                Found::Global(id) => Outside::Global(*id),
+                Found::Type(id) => Outside::TypeCon(*id),
+                Found::Ctor(id) => Outside::Ctor(*id),
+            };
             knowns.push((
                 *known as u32,
-                reference(&mut recorder, ctx, starts, ends, Outside::Global(*global))?,
+                reference(&mut recorder, ctx, starts, ends, outside)?,
             ));
         }
         whole_out = Some(Whole {
