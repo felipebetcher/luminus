@@ -19,7 +19,7 @@ use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, FixKind, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Memory, Prelude};
-use lus_core::value::{Args, Elim, Env, Head, Spine, UnfoldHead, Value};
+use lus_core::value::{Args, Bits, Elim, Env, Head, Spine, UnfoldHead, Value};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -1734,8 +1734,8 @@ fn a_difference_says_where_it_is() {
     // A difference at the top of the two values, with no step at all.
     let answer = run.convert(
         2,
-        &Value::Integer(IntegerType::U64, 1),
-        &Value::Integer(IntegerType::U64, 2),
+        &Value::Integer(IntegerType::U64, Bits::new(1)),
+        &Value::Integer(IntegerType::U64, Bits::new(2)),
     );
     let text = run.difference(&answer, 2);
     cases.add("no step", &text);

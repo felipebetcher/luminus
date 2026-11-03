@@ -661,7 +661,7 @@ impl<'r> Build<'_, 'r> {
             let Value::Integer(_, byte) = self.force(&n, Unfolding::Yes)? else {
                 return Ok(None);
             };
-            number = (number << 8) | u128::from(byte & 0xff);
+            number = (number << 8) | u128::from(byte.get() & 0xff);
         }
         Ok(Some(number))
     }

@@ -31,7 +31,7 @@ use crate::store::TermStore;
 use crate::term::{FixKind, Form, MatchData, Range, Role, Term};
 use crate::term::{Unfold, Written};
 use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Lazy, Spine};
-use crate::value::{UnfoldHead, Value, Work};
+use crate::value::{Bits, UnfoldHead, Value, Work};
 
 /// A variable that a `match` gave a definition.
 #[derive(Clone)]
@@ -1694,7 +1694,7 @@ pub fn eval_at<'r>(
             .cloned()
             .map(|number| Value::Nat(cx.region().nat(number)))
             .ok_or(CoreError::BadId),
-        Term::Integer(ty, bits) => Ok(Value::Integer(ty, bits)),
+        Term::Integer(ty, bits) => Ok(Value::Integer(ty, Bits::new(bits))),
         Term::Str(id) => Ok(Value::Str(id)),
         // A decided hole has nothing to compute: it is a rigid head with no
         // spine, and a `match` on it is stuck.
@@ -2039,7 +2039,7 @@ fn closed_number<'r>(
         }
         let builtins = cx.signature.builtins();
         match force_at_with(cx, current, step, Unfolding::No)? {
-            Value::Nat(number) => return Ok(Some(nat::add(number, &layers))),
+            Value::Nat(number) => return Ok(Some(nat::add(number.get(), &layers))),
             Value::Ctor(id, args)
                 if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() =>
             {
@@ -2063,7 +2063,7 @@ fn closed_number<'r>(
                     return Ok(None);
                 };
                 match builtin_call(cx, id, args, step)? {
-                    Some(Value::Nat(number)) => return Ok(Some(nat::add(number, &layers))),
+                    Some(Value::Nat(number)) => return Ok(Some(nat::add(number.get(), &layers))),
                     Some(_) => return Ok(None),
                     // A function the checker knows by name is not run: the
                     // body of `add` counts in unary.
@@ -3349,7 +3349,7 @@ fn rule_call<'r>(
             let mut current = *of;
             let number = loop {
                 match force_at(cx, current, depth)? {
-                    Value::Nat(number) => break nat::add(number, &layers),
+                    Value::Nat(number) => break nat::add(number.get(), &layers),
                     Value::Ctor(id, args)
                         if builtins.ctor(Known::PreludeNatCtorZero) == Some(id)
                             && args.is_empty() =>
@@ -3374,7 +3374,7 @@ fn rule_call<'r>(
                 sign: crate::integer::Sign::Unsigned,
                 width: crate::integer::Width::W8,
             };
-            Ok(Some(Value::Integer(ty, low)))
+            Ok(Some(Value::Integer(ty, Bits::new(low))))
         }
         // `nat(x)` and `int(x)` of a literal are that literal as a `Nat` and as
         // an `Int` (`lang.md` 2.11).
@@ -3805,7 +3805,7 @@ fn mask_of(ty: IntegerType) -> u64 {
 
 /// A literal of the type with these bits, as a value.
 fn literal_value<'r>(ty: IntegerType, bits: u64) -> Value<'r> {
-    Value::Integer(ty, bits)
+    Value::Integer(ty, Bits::new(bits))
 }
 
 /// What an operation that gives an integer gives on two literals of the
@@ -4351,7 +4351,7 @@ fn tuple_with_refl<'r>(
     }
     // The last value is never read: no binder stands under it.
     let mut given = values.clone();
-    given.push(Value::Integer(IntegerType::U64, 0));
+    given.push(Value::Integer(IntegerType::U64, Bits::new(0)));
     let opened = open_telescope(cx, &closure, &given, depth)?;
     let Some(last) = opened.last() else {
         return Ok(None);
@@ -4564,7 +4564,7 @@ pub fn match_value<'r>(
         // A closed number is `zero` or `succ` of the number before it.
         Value::Nat(value) => {
             let builtins = cx.signature.builtins();
-            let (ctor, fields) = match nat::pred(value) {
+            let (ctor, fields) = match nat::pred(value.get()) {
                 None => (builtins.ctor(Known::PreludeNatCtorZero), Vec::new()),
                 Some(before) => (
                     builtins.ctor(Known::PreludeNatCtorSucc),
@@ -5059,12 +5059,12 @@ fn force_loop<'r>(
             // A list with the proof of its length is the list (`lang.md`
             // 2.10): the proof is carried for the types that name it.
             Value::Rigid(Head::Form(form), spine)
-                if through_lengths && matches!(form, FormValue::Sized(..)) =>
+                if through_lengths && matches!(*form, FormValue::Sized(..)) =>
             {
-                let FormValue::Sized(list, _) = form else {
+                let FormValue::Sized(list, _) = *form else {
                     return Err(CoreError::Malformed);
                 };
-                current = apply_spine(cx, *list, spine, step)?;
+                current = apply_spine(cx, list, spine, step)?;
             }
             other => return Ok(other),
         }
@@ -5417,11 +5417,11 @@ mod tests {
         let region = crate::region::Region::new();
         let mut cx = Cx::empty(&region);
         assert!(cx.def(Lvl(0)).is_none());
-        cx.push_def(Lvl(0), Value::Integer(IntegerType::U64, 1));
+        cx.push_def(Lvl(0), Value::Integer(IntegerType::U64, Bits::new(1)));
         assert_eq!(cx.def_count(), 1);
         assert!(matches!(
             cx.def(Lvl(0)),
-            Some(Value::Integer(IntegerType::U64, 1))
+            Some(Value::Integer(IntegerType::U64, bits)) if bits.get() == 1
         ));
         assert!(cx.pop_def());
         assert!(cx.def(Lvl(0)).is_none());
@@ -5432,16 +5432,16 @@ mod tests {
     fn the_innermost_definition_of_a_variable_wins() {
         let region = crate::region::Region::new();
         let mut cx = Cx::empty(&region);
-        cx.push_def(Lvl(2), Value::Integer(IntegerType::U64, 1));
-        cx.push_def(Lvl(2), Value::Integer(IntegerType::U64, 2));
+        cx.push_def(Lvl(2), Value::Integer(IntegerType::U64, Bits::new(1)));
+        cx.push_def(Lvl(2), Value::Integer(IntegerType::U64, Bits::new(2)));
         assert!(matches!(
             cx.def(Lvl(2)),
-            Some(Value::Integer(IntegerType::U64, 2))
+            Some(Value::Integer(IntegerType::U64, bits)) if bits.get() == 2
         ));
         cx.truncate_defs(1);
         assert!(matches!(
             cx.def(Lvl(2)),
-            Some(Value::Integer(IntegerType::U64, 1))
+            Some(Value::Integer(IntegerType::U64, bits)) if bits.get() == 1
         ));
         cx.truncate_defs(0);
         assert!(cx.def(Lvl(2)).is_none());
@@ -5478,7 +5478,7 @@ mod tests {
         assert_eq!(
             apply_at(
                 &cx,
-                Value::Integer(IntegerType::U64, 1),
+                Value::Integer(IntegerType::U64, Bits::new(1)),
                 no_values(),
                 MAX_DEPTH
             )
@@ -5488,7 +5488,7 @@ mod tests {
         assert_eq!(
             project_at(
                 &cx,
-                Value::Integer(IntegerType::U64, 1),
+                Value::Integer(IntegerType::U64, Bits::new(1)),
                 0,
                 Name(0),
                 MAX_DEPTH
@@ -5497,7 +5497,12 @@ mod tests {
             Some(CoreError::TooDeep)
         );
         assert_eq!(
-            force_at(&cx, Value::Integer(IntegerType::U64, 1), MAX_DEPTH).err(),
+            force_at(
+                &cx,
+                Value::Integer(IntegerType::U64, Bits::new(1)),
+                MAX_DEPTH
+            )
+            .err(),
             Some(CoreError::TooDeep)
         );
     }
@@ -5524,18 +5529,19 @@ mod tests {
         let cx = Cx::new(&region, store, signature, MetaStore::new());
 
         assert_eq!(cx.forces(), 0);
-        let value = eval(&cx, &Env::empty(), term).unwrap_or(Value::Integer(IntegerType::U64, 0));
+        let value = eval(&cx, &Env::empty(), term)
+            .unwrap_or(Value::Integer(IntegerType::U64, Bits::new(0)));
         // Evaluating a global glues it; nothing is unfolded yet.
         assert_eq!(cx.forces(), 0);
         assert!(matches!(
             force(&cx, value),
-            Ok(Value::Integer(IntegerType::U64, 7))
+            Ok(Value::Integer(IntegerType::U64, bits)) if bits.get() == 7
         ));
         assert_eq!(cx.forces(), 1);
         // The same value keeps its answer, so forcing it again is no work.
         assert!(matches!(
             force(&cx, value),
-            Ok(Value::Integer(IntegerType::U64, 7))
+            Ok(Value::Integer(IntegerType::U64, bits)) if bits.get() == 7
         ));
         assert_eq!(cx.forces(), 1);
     }
@@ -5573,7 +5579,7 @@ mod tests {
         for _ in 0..3 {
             assert!(matches!(
                 seven_of(&cx, term),
-                Ok(Value::Integer(IntegerType::U64, 7))
+                Ok(Value::Integer(IntegerType::U64, bits)) if bits.get() == 7
             ));
         }
         assert_eq!(cx.forces(), 1);
@@ -5587,11 +5593,11 @@ mod tests {
         assert_eq!(cx.signature_mut().set_global_body(later, seven), Ok(()));
         assert!(matches!(
             seven_of(&cx, forward),
-            Ok(Value::Integer(IntegerType::U64, 7))
+            Ok(Value::Integer(IntegerType::U64, bits)) if bits.get() == 7
         ));
         assert!(matches!(
             seven_of(&cx, term),
-            Ok(Value::Integer(IntegerType::U64, 7))
+            Ok(Value::Integer(IntegerType::U64, bits)) if bits.get() == 7
         ));
         assert_eq!(cx.forces(), 3);
     }
@@ -5603,16 +5609,16 @@ mod tests {
         assert_eq!(
             apply(
                 &cx,
-                Value::Integer(IntegerType::U64, 1),
-                region.run([Value::Integer(IntegerType::U64, 2)])
+                Value::Integer(IntegerType::U64, Bits::new(1)),
+                region.run([Value::Integer(IntegerType::U64, Bits::new(2))])
             )
             .err(),
             Some(CoreError::Arity)
         );
         // With no argument it stays what it was.
         assert!(matches!(
-            apply(&cx, Value::Integer(IntegerType::U64, 1), no_values()),
-            Ok(Value::Integer(IntegerType::U64, 1))
+            apply(&cx, Value::Integer(IntegerType::U64, Bits::new(1)), no_values()),
+            Ok(Value::Integer(IntegerType::U64, bits)) if bits.get() == 1
         ));
     }
 
@@ -5636,7 +5642,7 @@ mod tests {
 
         // `answer()` is 7, and `answer` alone is the function.
         let called = eval(&cx, &env, call).and_then(|value| force(&cx, value));
-        assert!(matches!(called, Ok(Value::Integer(IntegerType::U64, 7))));
+        assert!(matches!(called, Ok(Value::Integer(IntegerType::U64, bits)) if bits.get() == 7));
         let alone = eval(&cx, &env, head).and_then(|value| force(&cx, value));
         assert!(matches!(alone, Ok(Value::Lam(_))));
         // A call of a function with no body is stuck with its `()` kept, so

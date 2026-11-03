@@ -26,7 +26,7 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
 use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::testing::Tokens;
-use lus_core::value::{Env, Head, Value};
+use lus_core::value::{Bits, Env, Head, Value};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -784,7 +784,10 @@ fn twice_of_a_variable<'r>(checked: &mut Checked<'r>) -> (Value<'r>, bool) {
     let env = Env::empty().push(checked.cx.region(), Value::var(Lvl(0)));
     let value = ok(eval(&checked.cx, &env, call));
     let value = ok(force(&checked.cx, value));
-    let args = [Value::var(Lvl(0)), Value::Integer(IntegerType::U64, 1)];
+    let args = [
+        Value::var(Lvl(0)),
+        Value::Integer(IntegerType::U64, Bits::new(1)),
+    ];
     let term = ok(call_is_term(&checked.cx, twice, &args, 0));
     (value, term)
 }

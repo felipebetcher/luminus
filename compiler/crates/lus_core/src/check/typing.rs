@@ -1056,7 +1056,7 @@ pub fn content_length<'r>(
         return Ok(Some(of_rest));
     }
     if let Value::Nat(counted) = &of_rest {
-        let total = *counted + BigUint::from(written);
+        let total = counted.get() + BigUint::from(written);
         return Ok(Some(Value::Nat(cx.region().nat(total))));
     }
     call(
@@ -2335,7 +2335,7 @@ fn fields_of_the_value<'r>(
             bound.iter().cloned().zip(given.iter().cloned()).collect()
         }
         (Value::Nat(number), Value::Ctor(ctor, bound)) if succ == Some(*ctor) => {
-            match (crate::nat::pred(number), bound.as_ref()) {
+            match (crate::nat::pred(number.get()), bound.as_ref()) {
                 (Some(before), [only]) => vec![(*only, Value::Nat(cx.region().nat(before)))],
                 _ => Vec::new(),
             }
@@ -3015,17 +3015,18 @@ fn tuple_branch<'r>(
 mod tests {
     use super::*;
     use crate::integer::IntegerType;
+    use crate::value::Bits;
 
     #[test]
     fn leaving_a_scope_puts_the_environment_back() {
         let region = crate::region::Region::new();
         let mut locals = Locals::new(&region);
-        locals.push_bound(Value::Integer(IntegerType::U64, 1));
+        locals.push_bound(Value::Integer(IntegerType::U64, Bits::new(1)));
         let here = locals.len();
-        locals.push_bound(Value::Integer(IntegerType::U64, 2));
+        locals.push_bound(Value::Integer(IntegerType::U64, Bits::new(2)));
         locals.push_defined(
-            Value::Integer(IntegerType::U64, 3),
-            Value::Integer(IntegerType::U64, 9),
+            Value::Integer(IntegerType::U64, Bits::new(3)),
+            Value::Integer(IntegerType::U64, Bits::new(9)),
         );
         assert_eq!(locals.depth(), Lvl(3));
         locals.truncate(here);
@@ -3051,8 +3052,8 @@ mod tests {
         assert_eq!(
             field_type_at(
                 &cx,
-                &Value::Integer(IntegerType::U64, 1),
-                &Value::Integer(IntegerType::U64, 1),
+                &Value::Integer(IntegerType::U64, Bits::new(1)),
+                &Value::Integer(IntegerType::U64, Bits::new(1)),
                 0,
                 MAX_DEPTH
             )

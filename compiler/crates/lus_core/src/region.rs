@@ -8,23 +8,38 @@
 //! it. The borrow of the region is the lifetime `'r` of the values, so the
 //! types keep a value from outliving its region. Nothing a value holds has a
 //! destructor, so a part is never dropped one at a time; a closed number,
-//! whose digits are on the heap, is kept on a list the region drops with it.
+//! whose digits are on the heap, is dropped with the region.
 //!
 //! **Why a region and not counts.** A definition makes its values and drops
 //! nearly all of them before it ends. With counts every copy of a shared part
 //! wrote its count, every drop wrote it back and walked the value, and every
 //! part freed was its own call to the allocator. Here a copy is a copy of
 //! the bytes and a drop is nothing.
+//!
+//! **The cage.** Every chunk of every region lies in one range of address
+//! space, the cage, reserved once for the process and mapped page by page
+//! as regions grow into it. A part a value shares is then a [`Ref`]: its
+//! offset in the cage, four bytes where a reference takes eight, read by
+//! adding the start of the cage. So a value is 28 bytes and aligned at four,
+//! where it was 40 and aligned at eight, and so is a little more than half of
+//! every node and cell that holds one. Pointer compression in V8 and the
+//! compressed references of the JVM keep the parts of a heap the same way.
+//! A chunk given back is kept for the next region while the chunks kept so
+//! stay under [`RETAINED`], and returned to the system past that.
 #![allow(unsafe_code)]
 
-use std::alloc::{self, Layout};
+use std::alloc::Layout;
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
 use std::mem;
+use std::num::NonZeroU32;
 use std::ops::Deref;
 use std::ptr::{self, NonNull};
 use std::slice;
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use crate::nat::BigUint;
 
@@ -36,8 +51,345 @@ const FIRST_CHUNK: usize = 16 * 1024;
 /// this, so a region of `n` bytes takes about `log n` chunks.
 const LARGEST_CHUNK: usize = 1024 * 1024;
 
-/// The alignment of every chunk, and the most any item asks for.
+/// The most any item asks for as alignment.
 const ALIGN: usize = 16;
+
+/// What an offset counts in: every item starts at a multiple of it, so a
+/// 32-bit offset reaches four times as far, and the processor scales it as
+/// it reads, at no cost.
+const UNIT: usize = 4;
+
+/// The size of a page: every chunk starts and ends on one, so that its pages
+/// can be mapped and given back on their own.
+const PAGE: usize = 4096;
+
+/// How much address space the cage holds: all that a 32-bit offset in
+/// [`UNIT`]s reaches, on a system whose pages the cage maps itself.
+#[cfg(all(any(target_os = "linux", target_os = "macos"), not(miri)))]
+const CAGE: usize = (1 << 32) * UNIT;
+
+/// How much the cage holds where it is a plain allocation, which holds
+/// memory and not address space alone.
+#[cfg(all(not(any(target_os = "linux", target_os = "macos")), not(miri)))]
+const CAGE: usize = 1 << 30;
+
+/// How much the cage holds under Miri, which runs the tests of the region
+/// over a plain allocation.
+#[cfg(miri)]
+const CAGE: usize = 64 << 20;
+
+// Every offset of the cage, counted in units, fits the `u32` of a `Ref`.
+const _: () = assert!(CAGE / UNIT <= 1 << 32);
+
+/// Where the header of every run of no item sits in the cage: in the first
+/// page, aligned for any item. Offset zero is never handed out, so an offset
+/// is a `NonZeroU32`.
+const EMPTY_AT: usize = ALIGN;
+
+/// The first offset a chunk may take, past the page of the empty header.
+const FIRST_FREE: usize = PAGE;
+
+/// How many bytes of chunks given back the cage keeps in memory for the next
+/// regions. Past this, a chunk given back is returned to the system, which
+/// maps fresh pages at its next write. A check of the library peaks at a
+/// region of about 150 MB and most regions are far smaller: keeping none
+/// costs a fault for every page each region writes, and keeping every one
+/// keeps the pages of the largest region for the rest of the run.
+const RETAINED: usize = 64 << 20;
+
+/// The start of the cage, null until it is made.
+static BASE: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
+
+/// The start of the cage. It is made before any offset exists, since an
+/// offset is only ever taken of a place in a chunk or of the empty header.
+#[inline(always)]
+fn base() -> *mut u8 {
+    BASE.load(Ordering::Relaxed)
+}
+
+/// The address space of the cage and its pages, as the system gives them:
+/// reserved at once, mapped as chunks are first handed out, and given back
+/// with their contents dropped.
+#[cfg(all(any(target_os = "linux", target_os = "macos"), not(miri)))]
+mod pages {
+    use std::ffi::{c_int, c_void};
+
+    unsafe extern "C" {
+        fn mmap(
+            addr: *mut c_void,
+            len: usize,
+            prot: c_int,
+            flags: c_int,
+            fd: c_int,
+            offset: i64,
+        ) -> *mut c_void;
+        fn mprotect(addr: *mut c_void, len: usize, prot: c_int) -> c_int;
+        fn madvise(addr: *mut c_void, len: usize, advice: c_int) -> c_int;
+    }
+
+    const PROT_NONE: c_int = 0;
+    const PROT_READ: c_int = 1;
+    const PROT_WRITE: c_int = 2;
+    const MAP_PRIVATE: c_int = 2;
+    #[cfg(target_os = "linux")]
+    const MAP_ANONYMOUS: c_int = 0x20;
+    #[cfg(target_os = "macos")]
+    const MAP_ANONYMOUS: c_int = 0x1000;
+    #[cfg(target_os = "linux")]
+    const MAP_NORESERVE: c_int = 0x4000;
+    #[cfg(target_os = "macos")]
+    const MAP_NORESERVE: c_int = 0x40;
+    /// The pages are dropped at once and read as zeros after.
+    #[cfg(target_os = "linux")]
+    const GIVE_BACK: c_int = 4;
+    /// The system takes the pages when it needs them.
+    #[cfg(target_os = "macos")]
+    const GIVE_BACK: c_int = 5;
+
+    /// `len` bytes of address space that nothing may read or write yet, and
+    /// that count against no memory.
+    pub(super) fn reserve(len: usize) -> *mut u8 {
+        // SAFETY: an anonymous private mapping with no address asked for
+        // touches nothing the program holds.
+        let at = unsafe {
+            mmap(
+                std::ptr::null_mut(),
+                len,
+                PROT_NONE,
+                MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE,
+                -1,
+                0,
+            )
+        };
+        assert!(
+            at.addr() != usize::MAX && !at.is_null(),
+            "the system refused to reserve the address space of the regions"
+        );
+        at.cast()
+    }
+
+    /// Makes the `len` bytes at `at`, inside the reservation and on whole
+    /// pages, readable and writable.
+    pub(super) fn map(at: *mut u8, len: usize) {
+        // SAFETY: the range lies in the reservation, which nothing else uses.
+        let done = unsafe { mprotect(at.cast(), len, PROT_READ | PROT_WRITE) };
+        if done != 0 {
+            std::alloc::handle_alloc_error(
+                std::alloc::Layout::from_size_align(len, super::PAGE)
+                    .unwrap_or(std::alloc::Layout::new::<u8>()),
+            );
+        }
+    }
+
+    /// Gives the pages of the `len` bytes at `at` back to the system. What
+    /// they held is lost; they stay readable and writable.
+    pub(super) fn give_back(at: *mut u8, len: usize) {
+        // SAFETY: the range lies in the cage and no region holds it, so
+        // nothing reads what the call drops. The call only advises: when the
+        // system refuses, the pages stay as they are, which is no fault.
+        unsafe { madvise(at.cast(), len, GIVE_BACK) };
+    }
+}
+
+/// The cage as a plain allocation, where the cage does not map its pages
+/// itself: under Miri, and on a system the module above does not know.
+#[cfg(any(not(any(target_os = "linux", target_os = "macos")), miri))]
+mod pages {
+    /// `len` bytes of memory that the cage never frees.
+    pub(super) fn reserve(len: usize) -> *mut u8 {
+        let layout = std::alloc::Layout::from_size_align(len, super::PAGE)
+            .unwrap_or(std::alloc::Layout::new::<u8>());
+        // SAFETY: the layout has a nonzero size.
+        let at = unsafe { std::alloc::alloc(layout) };
+        if at.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        at
+    }
+
+    /// The memory is there already.
+    pub(super) fn map(_at: *mut u8, _len: usize) {}
+
+    /// The memory stays, to be used again.
+    pub(super) fn give_back(_at: *mut u8, _len: usize) {}
+}
+
+/// The address space every region takes its chunks from, and the chunks
+/// given back.
+struct Cage {
+    state: Mutex<CageState>,
+}
+
+/// What the cage has handed out and taken back. Offsets here are in bytes.
+struct CageState {
+    /// The first offset never handed out. Every page below it is mapped.
+    next: usize,
+    /// The chunks given back whose pages are still in memory, by their size.
+    kept: BTreeMap<usize, Vec<usize>>,
+    /// The chunks given back whose pages went back to the system, by their
+    /// size. One of `kept` is taken first, since it costs no fault.
+    released: BTreeMap<usize, Vec<usize>>,
+    /// How many bytes of the chunks given back are still in memory.
+    retained: usize,
+}
+
+/// The cage, made the first time it is asked for.
+fn cage() -> &'static Cage {
+    static MADE: OnceLock<Cage> = OnceLock::new();
+    MADE.get_or_init(|| {
+        let start = pages::reserve(CAGE);
+        pages::map(start, FIRST_FREE);
+        // SAFETY: the empty header lies in the first page, which is mapped,
+        // at an offset aligned for it.
+        unsafe {
+            start
+                .wrapping_add(EMPTY_AT)
+                .cast::<Header>()
+                .write(Header { len: 0 })
+        };
+        BASE.store(start, Ordering::Release);
+        Cage {
+            state: Mutex::new(CageState {
+                next: FIRST_FREE,
+                kept: BTreeMap::new(),
+                released: BTreeMap::new(),
+                retained: 0,
+            }),
+        }
+    })
+}
+
+impl Cage {
+    /// The offset in bytes of a chunk of `size` bytes, a whole number of
+    /// pages, mapped and free for the region that takes it.
+    fn take(&self, size: usize) -> usize {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = state.kept.get_mut(&size).and_then(Vec::pop) {
+            state.retained -= size;
+            return at;
+        }
+        if let Some(at) = state.released.get_mut(&size).and_then(Vec::pop) {
+            return at;
+        }
+        let at = state.next;
+        assert!(
+            at.checked_add(size).is_some_and(|end| end <= CAGE),
+            "the values of the checker outgrew their {} MB of address space",
+            CAGE >> 20
+        );
+        pages::map(base().wrapping_add(at), size);
+        state.next = at + size;
+        at
+    }
+
+    /// Takes back the chunk of `size` bytes at `at`. Its pages stay in memory
+    /// while the chunks kept so stay under [`RETAINED`].
+    fn give_back(&self, at: usize, size: usize) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.retained + size <= RETAINED {
+            state.retained += size;
+            state.kept.entry(size).or_default().push(at);
+        } else {
+            pages::give_back(base().wrapping_add(at), size);
+            state.released.entry(size).or_default().push(at);
+        }
+    }
+}
+
+/// A place in a region, as its offset in the cage, counted in [`UNIT`]s: four
+/// bytes where a reference takes eight. It reads as the reference it stands
+/// for, for as long as the region.
+///
+/// # Invariants
+///
+/// `at` times [`UNIT`] is the offset from the start of the cage of an item of
+/// type `T`, written in a region that lives for `'r`, or of the empty header.
+pub struct Ref<'r, T> {
+    at: NonZeroU32,
+    _of: PhantomData<&'r T>,
+}
+
+impl<T> Clone for Ref<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Ref<'_, T> {}
+
+impl<'r, T> Ref<'r, T> {
+    /// The place of `item`, which a region holds: every item of a region lies
+    /// in the cage, at a multiple of [`UNIT`].
+    ///
+    /// # Cost
+    ///
+    /// Constant: a subtraction and a shift.
+    #[inline]
+    fn new(item: &'r T) -> Ref<'r, T> {
+        let at = ptr::from_ref(item).addr().wrapping_sub(base().addr());
+        debug_assert!(
+            at != 0 && at < CAGE && at.is_multiple_of(UNIT),
+            "a reference outside the cage"
+        );
+        Ref {
+            at: NonZeroU32::new((at / UNIT) as u32).unwrap_or(NonZeroU32::MIN),
+            _of: PhantomData,
+        }
+    }
+
+    /// The item, for as long as the region.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one load of the start of the cage, which stays in the
+    /// cache, and one addition, scaled as the processor reads.
+    #[inline]
+    pub fn get(self) -> &'r T {
+        // SAFETY: by the invariant the place holds an item of type `T` that a
+        // region holds for `'r`, written and only read.
+        unsafe { &*self.place() }
+    }
+
+    /// The address of the place, derived from the start of the cage, so that
+    /// what follows the item in its region is in reach of it too.
+    #[inline]
+    fn place(self) -> *const T {
+        base()
+            .wrapping_add(self.at.get() as usize * UNIT)
+            .cast::<T>()
+    }
+
+    /// The offset: two copies of one place have the same, and no other place
+    /// of the cage alive with it has it.
+    #[inline]
+    pub fn offset(self) -> usize {
+        self.at.get() as usize
+    }
+}
+
+impl<T> Deref for Ref<'_, T> {
+    type Target = T;
+
+    #[inline]
+    fn deref(&self) -> &T {
+        self.get()
+    }
+}
+
+/// Two places compare as the items they hold, as two references do.
+impl<T: PartialEq> PartialEq for Ref<'_, T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.get() == other.get()
+    }
+}
+
+impl<T: Eq> Eq for Ref<'_, T> {}
+
+impl<T: fmt::Debug> fmt::Debug for Ref<'_, T> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.get(), out)
+    }
+}
 
 /// Space that values are made in, all of it given back when the region is
 /// dropped.
@@ -45,18 +397,18 @@ const ALIGN: usize = 16;
 /// # Invariants
 ///
 /// `next..end` is the free space of the last chunk of `chunks`, or both are
-/// null before the first chunk is made. Every chunk was allocated with
-/// [`Region::chunk_layout`] of its size and is freed when the region is
-/// dropped. Nothing written in a chunk has a destructor (`alloc` checks it),
-/// so dropping the region drops nothing but the closed numbers in `nats`.
+/// null before the first chunk is made. Every chunk was taken from the cage
+/// and is given back to it when the region is dropped. Every item starts at a
+/// multiple of [`UNIT`] from the start of the cage, so a [`Ref`] names it.
+/// Nothing written in a chunk has a destructor (`alloc` checks it), but the
+/// closed numbers in `nats`, which dropping the region drops.
 pub struct Region {
-    chunks: RefCell<Vec<(NonNull<u8>, usize)>>,
+    /// Each chunk by its offset in the cage, and its size.
+    chunks: RefCell<Vec<(usize, usize)>>,
     next: Cell<*mut u8>,
     end: Cell<*mut u8>,
-    /// The closed numbers made here. A box keeps the number where it was
-    /// put while the list grows, so a reference to one stays good.
-    #[allow(clippy::vec_box)]
-    nats: RefCell<Vec<Box<BigUint>>>,
+    /// The closed numbers written in the chunks, dropped with the region.
+    nats: RefCell<Vec<NonNull<BigUint>>>,
 }
 
 impl Default for Region {
@@ -99,21 +451,16 @@ impl Region {
         self.chunks.borrow().iter().map(|(_, size)| size).sum()
     }
 
-    /// The layout of a chunk of `size` bytes.
-    fn chunk_layout(size: usize) -> Layout {
-        Layout::from_size_align(size, ALIGN).expect("a chunk larger than the address space")
-    }
-
-    /// Space for `layout`, aligned as it asks.
+    /// Space for `layout`, aligned as it asks and at least at [`UNIT`].
     ///
     /// # Cost
     ///
     /// Constant: a pointer moves, but where the last chunk has no room left,
-    /// one allocation of a new chunk.
+    /// one chunk is taken from the cage.
     fn space(&self, layout: Layout) -> NonNull<u8> {
         assert!(layout.align() <= ALIGN, "an item aligned past a chunk");
         let next = self.next.get();
-        let start = next.wrapping_add(next.align_offset(layout.align()));
+        let start = next.wrapping_add(next.align_offset(layout.align().max(UNIT)));
         let room = self.end.get().addr().checked_sub(start.addr());
         if !next.is_null() && room.is_some_and(|room| room >= layout.size()) {
             self.next.set(start.wrapping_add(layout.size()));
@@ -123,24 +470,23 @@ impl Region {
         self.space_in_new_chunk(layout)
     }
 
-    /// Space for `layout` at the start of a new chunk.
+    /// Space for `layout` at the start of a new chunk, a whole number of
+    /// pages.
     #[cold]
     fn space_in_new_chunk(&self, layout: Layout) -> NonNull<u8> {
         let mut chunks = self.chunks.borrow_mut();
         let grown = chunks
             .last()
             .map_or(FIRST_CHUNK, |(_, size)| (size * 2).min(LARGEST_CHUNK));
-        let size = grown.max(layout.size().next_multiple_of(ALIGN));
-        let chunk_layout = Region::chunk_layout(size);
-        // SAFETY: the layout has a nonzero size.
-        let raw = unsafe { alloc::alloc(chunk_layout) };
-        let Some(chunk) = NonNull::new(raw) else {
-            alloc::handle_alloc_error(chunk_layout)
-        };
-        chunks.push((chunk, size));
+        let size = grown.max(layout.size().next_multiple_of(PAGE));
+        let cage = cage();
+        let at = cage.take(size);
+        let raw = base().wrapping_add(at);
+        chunks.push((at, size));
         self.next.set(raw.wrapping_add(layout.size()));
         self.end.set(raw.wrapping_add(size));
-        chunk
+        // SAFETY: the chunk lies inside the cage, which is not null.
+        unsafe { NonNull::new_unchecked(raw) }
     }
 
     /// `value`, moved into the region. A value with a destructor is refused
@@ -149,7 +495,7 @@ impl Region {
     /// # Cost
     ///
     /// Constant: as `space`, and one copy of the value.
-    pub fn alloc<T>(&self, value: T) -> &T {
+    pub fn alloc<T>(&self, value: T) -> Ref<'_, T> {
         const { assert!(!mem::needs_drop::<T>()) };
         let at = self.space(Layout::new::<T>()).cast::<T>();
         // SAFETY: `at` is fresh space of the layout of `T`, aligned, and
@@ -157,21 +503,22 @@ impl Region {
         unsafe { at.as_ptr().write(value) };
         // SAFETY: the value was written just above, is only read from here
         // on, and lives as long as the region.
-        unsafe { &*at.as_ptr() }
+        Ref::new(unsafe { &*at.as_ptr() })
     }
 
     /// A closed number, kept for as long as the region.
     ///
     /// # Cost
     ///
-    /// One allocation for the box, and a push onto the list of numbers.
-    pub fn nat(&self, value: BigUint) -> &BigUint {
-        let boxed = Box::new(value);
-        let at: *const BigUint = &*boxed;
-        self.nats.borrow_mut().push(boxed);
-        // SAFETY: the box is never moved out of nor dropped before the
-        // region is, and moving the box does not move the number.
-        unsafe { &*at }
+    /// As `space`, and a push onto the list of numbers.
+    pub fn nat(&self, value: BigUint) -> Ref<'_, BigUint> {
+        let at = self.space(Layout::new::<BigUint>()).cast::<BigUint>();
+        // SAFETY: `at` is fresh space of the layout of a number.
+        unsafe { at.as_ptr().write(value) };
+        self.nats.borrow_mut().push(at);
+        // SAFETY: the number was written above and is dropped only with the
+        // region.
+        Ref::new(unsafe { &*at.as_ptr() })
     }
 
     /// A run of the items `items` yields, in order.
@@ -221,7 +568,11 @@ impl Region {
         // SAFETY: the header starts the space, which is aligned for it.
         unsafe { header.as_ptr().write(Header { len: len as u32 }) };
         Thin {
-            header,
+            header: Ref::new(
+                // SAFETY: the header was written above and lives as long as
+                // the region.
+                unsafe { header.as_ref() },
+            ),
             _items: PhantomData,
         }
     }
@@ -229,11 +580,14 @@ impl Region {
 
 impl Drop for Region {
     fn drop(&mut self) {
-        for (chunk, size) in self.chunks.get_mut().drain(..) {
-            // SAFETY: each chunk was allocated with this layout and nothing
-            // reads it once the region is gone: every value made in it
-            // borrowed the region.
-            unsafe { alloc::dealloc(chunk.as_ptr(), Region::chunk_layout(size)) };
+        for number in self.nats.get_mut().drain(..) {
+            // SAFETY: each number was written in a chunk of this region and
+            // is dropped here once: nothing reads it once the region is gone.
+            unsafe { ptr::drop_in_place(number.as_ptr()) };
+        }
+        let cage = cage();
+        for (at, size) in self.chunks.get_mut().drain(..) {
+            cage.give_back(at, size);
         }
     }
 }
@@ -246,32 +600,24 @@ impl fmt::Debug for Region {
 
 /// What a run starts with. The items follow, at the first offset their
 /// alignment allows. It is aligned as its one `u32` is, so a run of values,
-/// which are aligned at eight, spends eight bytes before its items and
-/// starts at an address aligned at eight.
+/// which are aligned at four, spends four bytes before its items.
 #[repr(C)]
 struct Header {
     len: u32,
 }
 
-/// The header of every run of no item, at an address aligned for any item,
-/// so that the place of the items after it is aligned for theirs.
-#[repr(C, align(16))]
-struct Empty(Header);
-
-/// The header of every run of no item.
-static EMPTY: Empty = Empty(Header { len: 0 });
-
-/// A run of items in a region, behind one word: a copy is a copy of the
-/// word, and the items are never written again.
+/// A run of items in a region, behind the four bytes of a [`Ref`] to its
+/// header: a copy is a copy of those bytes, and the items are never written
+/// again.
 ///
 /// # Invariants
 ///
-/// `header` points to a header whose `len` items follow it, written and
-/// alive for `'r`; or to the header of `EMPTY`, of no item, which is aligned
-/// for any item, so its items, of which there are none, start at an address
-/// aligned for `T` too.
+/// `header` is a header whose `len` items follow it, written and alive for
+/// `'r`; or the empty header at [`EMPTY_AT`] in the cage, of no item, which is
+/// aligned for any item, so its items, of which there are none, start at an
+/// address aligned for `T` too.
 pub struct Thin<'r, T> {
-    header: NonNull<Header>,
+    header: Ref<'r, Header>,
     _items: PhantomData<&'r [T]>,
 }
 
@@ -296,10 +642,16 @@ impl<'r, T> Thin<'r, T> {
     ///
     /// # Cost
     ///
-    /// Constant: every run of no item shares one header, outside any region.
+    /// Constant: every run of no item shares one header, in the first page of
+    /// the cage, outside any region.
     pub fn empty() -> Thin<'r, T> {
+        // The empty header is written when the cage is made.
+        let _ = cage();
         Thin {
-            header: NonNull::from(&EMPTY.0),
+            header: Ref {
+                at: NonZeroU32::new((EMPTY_AT / UNIT) as u32).unwrap_or(NonZeroU32::MIN),
+                _of: PhantomData,
+            },
             _items: PhantomData,
         }
     }
@@ -327,29 +679,37 @@ impl<'r, T> Thin<'r, T> {
             .cast::<T>()
     }
 
+    /// Where the header is, derived from the start of the cage: the items
+    /// that follow the header are reached from it.
+    #[inline]
+    fn header_at(self) -> NonNull<Header> {
+        // SAFETY: the place is inside the cage, which is not null.
+        unsafe { NonNull::new_unchecked(self.header.place().cast_mut()) }
+    }
+
     /// The items, for as long as the region.
     ///
     /// # Cost
     ///
     /// Constant: it reads the length in the header and borrows the items.
+    #[inline]
     pub fn as_slice(self) -> &'r [T] {
-        // SAFETY: by the invariant the header is alive for `'r`.
-        let len = unsafe { self.header.as_ref() }.len as usize;
+        let len = self.header.get().len as usize;
         // SAFETY: by the invariant `len` items follow the header, written and
         // alive for `'r`, and only read. A run of no item reads nothing, at
         // an address aligned for `T`.
-        unsafe { slice::from_raw_parts(Self::items_at(self.header), len) }
+        unsafe { slice::from_raw_parts(Self::items_at(self.header_at()), len) }
     }
 
     /// The address of the run: two copies of one run have the same one, and
     /// no other run of the region has it.
     pub fn address(self) -> usize {
-        self.header.as_ptr().addr()
+        self.header.offset()
     }
 
     /// True when the two are one run.
     pub fn ptr_eq(this: Self, other: Self) -> bool {
-        this.header == other.header
+        this.header.offset() == other.header.offset()
     }
 }
 
@@ -378,7 +738,7 @@ impl<T: fmt::Debug> fmt::Debug for Thin<'_, T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Region, Thin};
+    use super::{Ref, Region, Thin, UNIT};
 
     #[test]
     fn the_items_of_a_run_start_at_the_first_place_their_alignment_allows() {
@@ -391,9 +751,36 @@ mod tests {
     }
 
     #[test]
-    fn a_run_is_one_word_and_its_option_too() {
-        assert_eq!(std::mem::size_of::<Thin<'_, u64>>(), 8);
-        assert_eq!(std::mem::size_of::<Option<Thin<'_, u64>>>(), 8);
+    fn a_run_and_a_place_are_four_bytes_and_their_options_too() {
+        assert_eq!(std::mem::size_of::<Thin<'_, u64>>(), 4);
+        assert_eq!(std::mem::size_of::<Option<Thin<'_, u64>>>(), 4);
+        assert_eq!(std::mem::size_of::<Ref<'_, [u64; 9]>>(), 4);
+        assert_eq!(std::mem::size_of::<Option<Ref<'_, u8>>>(), 4);
+    }
+
+    #[test]
+    fn a_place_reads_back_the_item_written_there_and_tells_it_from_another() {
+        let region = Region::new();
+        let first = region.alloc((7u64, 8u8));
+        let second = region.alloc((7u64, 8u8));
+        let one = region.alloc(1u8);
+        assert_eq!(*first.get(), (7, 8));
+        assert_eq!(first, second);
+        assert_ne!(first.offset(), second.offset());
+        // An item aligned below a unit still starts at a unit.
+        assert_eq!(*one.get(), 1);
+        assert!(std::ptr::from_ref(one.get()).addr().is_multiple_of(UNIT));
+    }
+
+    #[test]
+    fn regions_made_one_after_another_read_what_each_wrote() {
+        for round in 0u64..64 {
+            let region = Region::new();
+            let runs: Vec<_> = (0..2_000u64).map(|n| region.run([n, round])).collect();
+            for (n, run) in (0u64..).zip(&runs) {
+                assert_eq!(&**run, &[n, round]);
+            }
+        }
     }
 
     #[test]

@@ -2303,7 +2303,7 @@ fn count_of<'r>(ask: &mut Ask<'_, 'r>, depth: Lvl, length: &Value<'r>) -> Result
     for _ in 0..MAX_DEPTH {
         match current {
             Value::Nat(number) => {
-                return u64::try_from(number)
+                return u64::try_from(number.get())
                     .ok()
                     .and_then(|base| base.checked_add(layers))
                     .ok_or(LeafError::TooDeep);
@@ -2338,6 +2338,7 @@ fn former_text<'r>(ask: &Ask<'_, 'r>, id: TypeConId) -> Result<String, LeafError
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lus_core::value::Bits;
 
     #[test]
     fn a_taken_name_gets_a_number() {
@@ -2377,7 +2378,7 @@ mod tests {
     #[test]
     fn the_depth_above_the_fields_is_past_the_last() {
         let field = |level| Field {
-            ty: Value::Integer(lus_core::integer::IntegerType::U64, 0),
+            ty: Value::Integer(lus_core::integer::IntegerType::U64, Bits::new(0)),
             mark: lus_core::ids::Mark::Many,
             level: Lvl(level),
             presence: Presence::Leaves,

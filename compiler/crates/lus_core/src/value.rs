@@ -14,9 +14,12 @@
 //! **A value lives in the region of its definition** ([`Region`]): every part
 //! it shares, a run of values, a node of an environment, the cell of a glued
 //! call, is a reference into the region, so a value is copied by its bytes
-//! and dropped by nothing. A list of values is a [`Thin`] run, one word in
-//! the value that holds it. With a `Vec` the copy of a constructor copied
-//! every field and the field's fields, and a unary `add` was quadratic.
+//! and dropped by nothing. A reference into a region is a [`Ref`], the
+//! four-byte offset of the part in the address space every region takes its
+//! chunks from, so a value is 28 bytes aligned at four, and a list of values
+//! is a [`Thin`] run, four bytes in the value that holds it. With a `Vec` the
+//! copy of a constructor copied every field and the field's fields, and a
+//! unary `add` was quadratic.
 //!
 //! The crate is single-threaded, so the glued part of an `Unfold` is a shared
 //! cell with the work to run: `Lazy`. **A cache is an inference rule**, so the
@@ -33,7 +36,7 @@ use crate::ids::{MetaId, Name, StrId, TelescopeId, TermId, TypeConId};
 use crate::integer::IntegerType;
 use crate::meta::ScopeId;
 use crate::nat::BigUint;
-use crate::region::{Region, Thin};
+use crate::region::{Ref, Region, Thin};
 use crate::term::{PiClass, SortClass};
 
 /// What a term evaluates to. A value is in weak head normal form only after
@@ -70,13 +73,50 @@ pub enum Value<'r> {
     /// fields. It may hold fewer than it takes, and never more.
     Ctor(CtorId, Args<'r>),
     /// A closed natural number, in binary (`lang.md` 2.11).
-    Nat(&'r BigUint),
+    Nat(Ref<'r, BigUint>),
     /// A literal of an integer type: the type and the bits (`lang.md` 2.11).
-    Integer(IntegerType, u64),
+    Integer(IntegerType, Bits),
     /// A string literal, by the id the store interned it under.
     Str(StrId),
     /// The array type `[T; n]`: the element type and the length.
-    Array(&'r (Value<'r>, Value<'r>)),
+    Array(Ref<'r, (Value<'r>, Value<'r>)>),
+}
+
+/// The bits of an integer literal, in two halves: a `u64` would align every
+/// value at eight, and a value is otherwise made of four-byte parts.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Bits {
+    low: u32,
+    high: u32,
+}
+
+impl Bits {
+    /// The bits of `word`.
+    #[inline]
+    pub fn new(word: u64) -> Bits {
+        Bits {
+            low: word as u32,
+            high: (word >> 32) as u32,
+        }
+    }
+
+    /// The bits, as one `u64`.
+    #[inline]
+    pub fn get(self) -> u64 {
+        u64::from(self.high) << 32 | u64::from(self.low)
+    }
+}
+
+impl From<u64> for Bits {
+    fn from(word: u64) -> Bits {
+        Bits::new(word)
+    }
+}
+
+impl fmt::Debug for Bits {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.get(), out)
+    }
 }
 
 impl<'r> Value<'r> {
@@ -157,7 +197,7 @@ impl Value<'_> {
                     Head::Fix(id, env) => (2, id.index() as usize, env.address()),
                     Head::Decided(id) => (3, id.index() as usize, 0),
                     Head::Bound(id, env) => (4, id.index() as usize, env.address()),
-                    Head::Form(form) => (5, std::ptr::from_ref(*form).addr(), 0),
+                    Head::Form(form) => (5, form.offset(), 0),
                 };
                 (tag, a, b, 0, Some(spine))
             }
@@ -186,7 +226,7 @@ impl Value<'_> {
             Value::TypeCon(_, args) | Value::Ctor(_, args) if args.is_empty() => return None,
             Value::TypeCon(id, args) => (18, id.index() as usize, args.as_ptr().addr(), 0, None),
             Value::Ctor(id, args) => (19, id.index() as usize, args.as_ptr().addr(), 0, None),
-            Value::Array(parts) => (20, std::ptr::from_ref(*parts).addr(), 0, 0, None),
+            Value::Array(parts) => (20, parts.offset(), 0, 0, None),
             Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => return None,
         };
         let (d, e) = spine.map_or((0, 0), Spine::identity);
@@ -216,7 +256,7 @@ pub enum Head<'r> {
     Bound(LetId, Env<'r>),
     /// A built-in form of memory (`lang.md` 2.10), with its parts evaluated.
     /// Nothing computes on one.
-    Form(&'r FormValue<'r>),
+    Form(Ref<'r, FormValue<'r>>),
 }
 
 /// A built-in form of memory with its parts evaluated: what `Form` of the
@@ -316,7 +356,7 @@ pub enum UnfoldHead<'r> {
 }
 
 /// The arguments of one call. They are a run in the region, so putting them
-/// on a spine and keeping them for a glued call costs a copy of one word.
+/// on a spine and keeping them for a glued call costs a copy of four bytes.
 pub type Args<'r> = Thin<'r, Value<'r>>;
 
 /// A former of tokens the checker knows by name: a declared one, a global
@@ -338,7 +378,7 @@ impl Former {
     /// # Cost
     ///
     /// Constant: it reads the head and the spine, and copies the run of the
-    /// arguments, one word.
+    /// arguments, four bytes.
     ///
     /// # Called by
     ///
@@ -451,7 +491,7 @@ enum Run<'r> {
     /// Two or more, up to [`LONG`] when made by pushes.
     Many(Thin<'r, Elim<'r>>),
     /// More than [`LONG`]: the spine it extends and one elimination after it.
-    Long(&'r Long<'r>),
+    Long(Ref<'r, Long<'r>>),
 }
 
 /// A spine that shares the spine it extends.
@@ -604,7 +644,7 @@ impl<'r> Spine<'r> {
             Run::One(Elim::Match(id, env)) => (3 | (id.index() as usize) << 2, env.address()),
             Run::One(Elim::Scope(args)) => (5, args.address()),
             Run::Many(elims) => (4, elims.address()),
-            Run::Long(long) => (6, std::ptr::from_ref(*long).addr()),
+            Run::Long(long) => (6, long.offset()),
         }
     }
 
@@ -740,7 +780,7 @@ impl Closure<'_> {
 /// variables each at its own level. A metavariable made in a scope on that
 /// path reads its scope here as it was ([`Env::lineage`]).
 #[derive(Clone, Copy, Default)]
-pub struct Env<'r>(Option<&'r Node<'r>>);
+pub struct Env<'r>(Option<Ref<'r, Node<'r>>>);
 
 /// Which scope an environment is: the values the elaborator gave the
 /// binders of the scope ending at `top`, none where `top` is `None`, then
@@ -777,7 +817,7 @@ enum Held<'r> {
     /// One value, with the type of the variable it is when whoever brought
     /// the binder into scope said it: what a call through the variable is
     /// read by (rule 6 of `lang.md` 1.3).
-    One(Value<'r>, Option<&'r Value<'r>>),
+    One(Value<'r>, Option<Ref<'r, Value<'r>>>),
     /// The values of a shared run, at least one, the first outermost. The
     /// run is the one its maker holds, so pushing it copies no value. A
     /// variable among them has no said type.
@@ -807,7 +847,7 @@ impl<'r> Held<'r> {
     /// The type of the variable, when it is one and it was said.
     fn ty(&self) -> Option<&'r Value<'r>> {
         match self {
-            Held::One(_, ty) => *ty,
+            Held::One(_, ty) => ty.map(Ref::get),
             Held::Many(_) => None,
         }
     }
@@ -841,7 +881,7 @@ impl<'r> Env<'r> {
     /// Constant: one pointer comparison, never a walk of the values.
     pub fn is_same(&self, other: &Env<'r>) -> bool {
         match (self.0, other.0) {
-            (Some(one), Some(two)) => std::ptr::eq(one, two),
+            (Some(one), Some(two)) => one.offset() == two.offset(),
             (None, None) => true,
             _ => false,
         }
@@ -851,7 +891,7 @@ impl<'r> Env<'r> {
     /// of one environment have the same one, and no other environment of
     /// its region has it.
     pub fn address(&self) -> usize {
-        self.0.map_or(0, |node| std::ptr::from_ref(node).addr())
+        self.0.map_or(0, Ref::offset)
     }
 
     /// The level a new binder over this environment would have.
@@ -1111,7 +1151,7 @@ impl<'r> Env<'r> {
 
     /// The node this environment starts with.
     fn first(&self) -> Option<&'r Node<'r>> {
-        self.0
+        self.0.map(Ref::get)
     }
 }
 
@@ -1206,7 +1246,7 @@ struct Glued<'r> {
 /// so a work that asks for its own cell finds it empty and computes it again.
 #[derive(Clone, Copy)]
 pub struct Lazy<'r> {
-    glued: &'r Glued<'r>,
+    glued: Ref<'r, Glued<'r>>,
 }
 
 impl<'r> Lazy<'r> {
@@ -1402,7 +1442,7 @@ impl<'r> Lazy<'r> {
     /// of one value have the same one, and no other `Lazy` of the region has
     /// it.
     pub fn address(&self) -> usize {
-        std::ptr::from_ref(self.glued).addr()
+        self.glued.offset()
     }
 
     /// True when the cell holds a value, whatever it rests on. Only the
@@ -1427,13 +1467,25 @@ mod tests {
     use super::*;
     use std::rc::Rc;
 
+    #[test]
+    fn a_value_and_what_holds_one_are_made_of_four_byte_parts() {
+        assert_eq!((size_of::<Value>(), align_of::<Value>()), (28, 4));
+        assert_eq!(size_of::<Option<Value>>(), 28);
+        assert_eq!(size_of::<Node>(), 64);
+        // The cell of a glued value; its work is wider in a test, which has a
+        // work of its own.
+        assert_eq!(size_of::<Cell<Option<Cache>>>(), 40);
+        assert_eq!(size_of::<FormValue>(), 60);
+        assert_eq!(Bits::new(u64::MAX - 3).get(), u64::MAX - 3);
+    }
+
     fn nat<'r>(value: u64) -> Value<'r> {
-        Value::Integer(IntegerType::U64, value)
+        Value::Integer(IntegerType::U64, Bits::new(value))
     }
 
     fn as_u64(value: Option<&Value>) -> Option<u64> {
         match value {
-            Some(Value::Integer(IntegerType::U64, value)) => Some(*value),
+            Some(Value::Integer(IntegerType::U64, value)) => Some(value.get()),
             _ => None,
         }
     }

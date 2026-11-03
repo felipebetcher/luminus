@@ -2573,7 +2573,7 @@ fn static_element<'r>(
     // (`lang.md` 2.10): one that is not is left to the call of `index`,
     // which refuses it.
     match ctx.force(&parts.1)? {
-        Value::Nat(count) if number < count => {}
+        Value::Nat(count) if number.get() < count.get() => {}
         _ => return Ok(None),
     }
     let index = Value::Nat(number);
@@ -4980,7 +4980,7 @@ fn is_local_constant<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> bool {
 fn local_constant_value<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, (TermId, TermId)> {
     if let Expr::Name(name) = ctx.expr(expr)
         && let Some(local) = ctx.lookup_local(name.sym).and_then(|at| ctx.local(at))
-        && let Some(&written) = local.constant
+        && let Some(written) = local.constant.map(|constant| *constant.get())
     {
         let ty = local.ty;
         let depth = ctx.depth();

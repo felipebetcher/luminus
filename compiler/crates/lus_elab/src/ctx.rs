@@ -374,7 +374,7 @@ pub struct Local<'r> {
     /// (2.10). `.ref` of it is the address of that value. Few locals are
     /// constants, so the value sits in the region and the local holds a
     /// reference to it.
-    pub constant: Option<&'r Value<'r>>,
+    pub constant: Option<lus_core::region::Ref<'r, Value<'r>>>,
     /// True for a variable of the program: a binder held at `1` or `*` and
     /// no key (`lang.md` 2.15). Evaluation is told of each, since a function
     /// value stuck on one is not closed (rule 6 of `lang.md` 1.3).
@@ -5312,7 +5312,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             .iter()
             .rev()
             .find(|local| local.level == level && local.kind.binds())
-            .and_then(|local| local.constant.copied())
+            .and_then(|local| local.constant.map(|constant| *constant.get()))
     }
 
     /// Puts off a literal whose integer type is not fixed yet.

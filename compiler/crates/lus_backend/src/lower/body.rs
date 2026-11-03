@@ -121,7 +121,7 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, Stop};
 use lus_core::term::{FixKind, InPlace, PiClass, Range, Term, Written};
-use lus_core::value::{Closure, Env, Head, UnfoldHead, Value};
+use lus_core::value::{Bits, Closure, Env, Head, UnfoldHead, Value};
 
 use super::elide::{Role, Roles};
 use super::erase::{
@@ -2616,7 +2616,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                     .locals()
                     .ty(Lvl(level))
                     .cloned()
-                    .unwrap_or(Value::Integer(IntegerType::U64, 0))
+                    .unwrap_or(Value::Integer(IntegerType::U64, Bits::new(0)))
             })
             .collect();
         let env = *self.scope.env();

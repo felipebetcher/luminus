@@ -926,7 +926,7 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
             let id = sink.nat(cx, number);
             Ok(sink.term(cx, Term::Nat(id)))
         }
-        Value::Integer(ty, bits) => Ok(sink.term(cx, Term::Integer(*ty, *bits))),
+        Value::Integer(ty, bits) => Ok(sink.term(cx, Term::Integer(*ty, bits.get()))),
         Value::Str(id) => Ok(sink.term(cx, Term::Str(*id))),
         Value::Array(parts) => {
             let elem = quote_in(cx, sink, vars, depth, &parts.0, mode, next)?;
@@ -1814,14 +1814,15 @@ mod tests {
     use crate::meta::MetaMode;
     use crate::region::Region;
     use crate::value::Args;
+    use crate::value::Bits;
 
     /// An unknown applied to one argument, which is a value with a shared
     /// part, and the context it was made in.
     fn applied_unknown(region: &Region) -> (Cx<'_>, Value<'_>) {
         let mut cx = Cx::empty(region);
-        let ty = Value::Integer(IntegerType::U64, 0);
+        let ty = Value::Integer(IntegerType::U64, Bits::new(0));
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
-        let args: Args = region.run([Value::Integer(IntegerType::U64, 1)]);
+        let args: Args = region.run([Value::Integer(IntegerType::U64, Bits::new(1))]);
         (cx, Value::Flex(meta, Spine::one(Elim::App(args))))
     }
 
@@ -1843,10 +1844,13 @@ mod tests {
         let region = Region::new();
         let (mut cx, value) = applied_unknown(&region);
         let first = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
-        let ty = Value::Integer(IntegerType::U64, 0);
+        let ty = Value::Integer(IntegerType::U64, Bits::new(0));
         let other = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
-        let solved =
-            crate::meta::solve_with_value(&mut cx, other, Value::Integer(IntegerType::U64, 2));
+        let solved = crate::meta::solve_with_value(
+            &mut cx,
+            other,
+            Value::Integer(IntegerType::U64, Bits::new(2)),
+        );
         assert!(solved.is_ok());
         let before = cx.store().mark();
         let again = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
@@ -1861,17 +1865,23 @@ mod tests {
     fn a_quote_that_found_every_meta_solved_outlives_a_solution_given_since() {
         let region = Region::new();
         let (mut cx, _) = applied_unknown(&region);
-        let ty = Value::Integer(IntegerType::U64, 0);
+        let ty = Value::Integer(IntegerType::U64, Bits::new(0));
         let solved = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
-        let given =
-            crate::meta::solve_with_value(&mut cx, solved, Value::Integer(IntegerType::U64, 2));
+        let given = crate::meta::solve_with_value(
+            &mut cx,
+            solved,
+            Value::Integer(IntegerType::U64, Bits::new(2)),
+        );
         assert!(given.is_ok());
         let args: Args = region.run([Value::Flex(solved, Spine::new())]);
         let value = Value::Ctor(crate::ids::CtorId::new(0), args);
         let first = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
         let other = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
-        let given =
-            crate::meta::solve_with_value(&mut cx, other, Value::Integer(IntegerType::U64, 3));
+        let given = crate::meta::solve_with_value(
+            &mut cx,
+            other,
+            Value::Integer(IntegerType::U64, Bits::new(3)),
+        );
         assert!(given.is_ok());
         let again = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
         assert!(first.is_ok());
@@ -1999,7 +2009,7 @@ mod tests {
     fn quoting_stops_at_the_depth_limit() {
         let region = Region::new();
         let mut cx = Cx::empty(&region);
-        let value = Value::Integer(IntegerType::U64, 1);
+        let value = Value::Integer(IntegerType::U64, Bits::new(1));
         assert_eq!(
             quote_at(&mut cx, Lvl(0), &value, QuoteMode::Folded, MAX_DEPTH).err(),
             Some(CoreError::TooDeep)

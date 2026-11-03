@@ -1538,6 +1538,7 @@ mod tests {
     use lus_core::meta::MetaMode;
     use lus_core::region::{Region, Thin};
     use lus_core::testing::Prelude;
+    use lus_core::value::Bits;
     use lus_core::value::{Args, Env};
 
     /// `?m() = 5`, with `?m` of an empty context, solves `?m` with the
@@ -1550,7 +1551,8 @@ mod tests {
         let u64_ty = b.sort();
         let fun_ty = b.pi(&[], u64_ty);
         let mut cx = b.take_cx(&region);
-        let ty = eval(&cx, &Env::empty(), fun_ty).unwrap_or(Value::Integer(IntegerType::U64, 0));
+        let ty = eval(&cx, &Env::empty(), fun_ty)
+            .unwrap_or(Value::Integer(IntegerType::U64, Bits::new(0)));
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let nowhere = BTreeMap::new();
         let mut solver = Solver::new(&nowhere);
@@ -1564,7 +1566,7 @@ mod tests {
             &mut cx,
             at,
             (meta, &spine),
-            &Value::Integer(IntegerType::U64, 5),
+            &Value::Integer(IntegerType::U64, Bits::new(5)),
         );
         assert!(matches!(answer, Ok(Some(Conv::Equal))), "{answer:?}");
         let solution = cx.metas().lookup(meta).cloned();
@@ -1574,7 +1576,7 @@ mod tests {
         assert_eq!(cx.store().telescope_len(closure.telescope), 0);
         let called = lus_core::eval::apply(&cx, Value::Lam(closure), Thin::empty());
         assert!(
-            matches!(called, Ok(Value::Integer(IntegerType::U64, 5))),
+            matches!(called, Ok(Value::Integer(IntegerType::U64, bits)) if bits.get() == 5),
             "{called:?}"
         );
     }
@@ -1610,7 +1612,8 @@ mod tests {
         let mut p = Prelude::new(true);
         let nat_ty = p.nat_ty;
         let mut cx = p.b.take_cx(&region);
-        let nat = eval(&cx, &Env::empty(), nat_ty).unwrap_or(Value::Integer(IntegerType::U64, 0));
+        let nat = eval(&cx, &Env::empty(), nat_ty)
+            .unwrap_or(Value::Integer(IntegerType::U64, Bits::new(0)));
         let first = cx
             .metas_mut()
             .push_scope(None, Name(0), nat, Mark::Many, None);
@@ -1675,7 +1678,7 @@ mod tests {
         // A projection on a meta is no pattern.
         assert_eq!(of(vec![Elim::Proj(0, Name(0))]), Ok(None));
         // An argument that is not a variable is no pattern.
-        let literal = region.run([Value::Integer(IntegerType::U64, 1)]);
+        let literal = region.run([Value::Integer(IntegerType::U64, Bits::new(1))]);
         assert_eq!(of(vec![Elim::App(literal)]), Ok(None));
     }
 }

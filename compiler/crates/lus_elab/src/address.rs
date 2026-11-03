@@ -280,7 +280,7 @@ pub(crate) fn cells_of<'r>(
         let Value::Nat(from) = ctx.force(from)? else {
             return Ok(None);
         };
-        start += from;
+        start += from.get();
         count = match cells {
             Some(cells) => match ctx.force(cells)? {
                 Value::Nat(cells) => Some(cells),
@@ -292,7 +292,7 @@ pub(crate) fn cells_of<'r>(
             }
         };
     }
-    Ok(count.map(|count| (start, count.clone(), cell)))
+    Ok(count.map(|count| (start, count.get().clone(), cell)))
 }
 
 /// Whether `asked` lies below `held` on one path, through a field, a cell

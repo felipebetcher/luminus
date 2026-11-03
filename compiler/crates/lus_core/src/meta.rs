@@ -16,7 +16,7 @@ use crate::error::CoreError;
 use crate::eval::Cx;
 use crate::ids::{Lvl, Mark, MetaId, Name, Origin, TermId};
 use crate::term::{Binder, PiClass, Term, Written};
-use crate::value::{Env, Lineage, Value};
+use crate::value::{Bits, Env, Lineage, Value};
 
 /// Whether the value a meta stands for exists at runtime (`lang.md` 1.1).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -1043,7 +1043,7 @@ impl<'r> MetaStore<'r> {
             values.env = Env::empty();
             values.closed = None;
         }
-        let blank = Value::Integer(crate::integer::IntegerType::U64, 0);
+        let blank = Value::Integer(crate::integer::IntegerType::U64, Bits::new(0));
         let skip = scopes.saturating_sub(self.first_scope) as usize;
         for held in self.scope_values.iter_mut().skip(skip) {
             held.ty = blank;
@@ -1121,7 +1121,7 @@ pub fn closed_type<'r>(cx: &mut Cx<'r>, meta: MetaId) -> Result<Value<'r>, CoreE
         .filter(|(_, binder)| binder.kept || defined)
         .map(|(id, binder)| {
             let ty = cx.metas().scope_values(id).map_or(
-                Value::Integer(crate::integer::IntegerType::U64, 0),
+                Value::Integer(crate::integer::IntegerType::U64, Bits::new(0)),
                 |held| held.ty,
             );
             (binder.level, binder.name, ty, binder.mark)

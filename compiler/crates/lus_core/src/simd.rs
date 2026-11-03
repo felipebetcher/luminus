@@ -251,13 +251,15 @@ fn link_of_value<'r>(
     let insert = match insert {
         None => None,
         Some((i, v)) => match force_at(cx, *i, rec)? {
-            Value::Integer(IntegerType::U64, at) if at < u64::from(lanes.count()) => Some((at, *v)),
+            Value::Integer(IntegerType::U64, at) if at.get() < u64::from(lanes.count()) => {
+                Some((at.get(), *v))
+            }
             _ => return Ok(None),
         },
     };
     Ok(Some(Link {
         keys: (sign, width, lanes),
-        item,
+        item: item.get(),
         insert,
     }))
 }
