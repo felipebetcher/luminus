@@ -470,9 +470,9 @@ pub(crate) struct State {
     pub(crate) values: RefCell<BTreeMap<(Of, Entity), Option<slots::Value>>>,
     /// The shape of the type of each global a statement that ended made.
     pub(crate) type_shapes: RefCell<BTreeMap<GlobalId, Option<Shape>>>,
-    /// What a part of the table of builtins holds, by the version of the
-    /// table and the module asking.
-    pub(crate) tables: RefCell<BTreeMap<(String, u32, ModuleId), Option<slots::Value>>>,
+    /// What a name of the table of builtins holds, by its place in the
+    /// table, the version of the table and the module asking.
+    pub(crate) tables: RefCell<BTreeMap<(u32, u32, ModuleId), Option<slots::Value>>>,
     /// Whether the attempts of the statement started from the fuels of an
     /// entry, and whether those fuels turned out not to hold.
     preset: bool,
@@ -1362,6 +1362,10 @@ fn entries_of(ctx: &mut Ctx<'_, '_>) -> Option<Rc<Vec<Entry>>> {
 /// The fuels of a statement counted from the place of its value, or `None`
 /// for one of another tree.
 fn relative_fuels(state: &State, fuels: &[SourceExpr]) -> Option<Vec<i64>> {
+    // A statement with no value, as an `extern`, has no fuels to count.
+    if fuels.is_empty() {
+        return Some(Vec::new());
+    }
     let (tree, base) = state.current.as_ref()?.base?;
     let mut found = Vec::with_capacity(fuels.len());
     for fuel in fuels {
@@ -1844,7 +1848,7 @@ fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: Option<Globa
             Read::Table(name) => tables.push(name.to_string()),
             Read::Builtin(at) => {
                 if let Some(known) = Known::ALL.get(at as usize) {
-                    tables.push(format!("builtin {}", known.name()));
+                    tables.push(values::known_table(*known));
                 }
             }
             Read::Body(_) | Read::HasBody(_) => {}
