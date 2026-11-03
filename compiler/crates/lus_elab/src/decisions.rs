@@ -585,7 +585,7 @@ pub(crate) fn deciding<'r>(
     let Some(problem) = problem else {
         return run(cx, levels);
     };
-    let edges = levels.edge_count();
+    let (level_count, edges) = (levels.level_count(), levels.edge_count());
     let metas = cx.metas().count();
     let changes = cx.metas().changes();
     let start = cx.work_left();
@@ -598,10 +598,11 @@ pub(crate) fn deciding<'r>(
     let made = made?;
     let (decided, hole) = &made;
     // A decision that met the limit of work, made or solved an unknown,
-    // added a constraint between levels, or read a hypothesis that still
-    // waits rests on more than its problem.
+    // made a level or added a constraint between levels, or read a
+    // hypothesis that still waits rests on more than its problem.
     let alone = start != u64::MAX
         && lowest > 0
+        && levels.level_count() == level_count
         && levels.edge_count() == edges
         && cx.metas().count() == metas
         && cx.metas().changes() == changes
