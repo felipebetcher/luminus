@@ -454,6 +454,31 @@ impl Store {
         false
     }
 
+    /// Whether any store holds a row of `table`.
+    ///
+    /// # Cost
+    ///
+    /// One query a store asked, which stops at the first row.
+    pub fn has_rows(&self, table: Table) -> bool {
+        for (schema, local) in self.schemas() {
+            let sql = format!("SELECT 1 FROM {schema}.{} LIMIT 1", table.name());
+            let found = self
+                .conn
+                .prepare_cached(&sql)
+                .and_then(|mut statement| statement.exists(params![]));
+            match found {
+                Ok(true) => return true,
+                Ok(false) => {}
+                Err(error) => {
+                    if local {
+                        self.failed(&error);
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// What the local store knows of the file at `path`, an absolute path.
     /// The read-only stores are not asked: their rows are of another
     /// machine's files.

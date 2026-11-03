@@ -789,9 +789,9 @@ pub fn check_program<S: Terms>(
 
 /// As [`check_program`], taking each offered verdict as
 /// [`Checking::module_offered`] does, with what was checked and accepted. A
-/// program the kernel refuses is checked again with no verdict taken, and
-/// the answer is that check's, with nothing accepted: a refusal is never
-/// kept, and it names the places the check with no verdict names.
+/// refusal is never kept, and what was accepted beside it is. A refusal at
+/// the end of the check, or of a global taken, is placed by a check of the
+/// program again with no verdict taken.
 ///
 /// # Cost
 ///
@@ -810,12 +810,34 @@ pub fn check_program_offered<S: Terms>(
     let mut checking = Checking::new();
     checking.module_offered(store, signature, info, globals, some_value, mains, offered);
     let accepted = checking.accepted();
+    let taken = checking.taken.clone();
+    let of_globals = checking.refusals.len();
     match checking.finish(store, signature, info, some_value, mains) {
         Ok(()) => (Ok(()), accepted),
-        Err(_) => (
-            check_program(store, signature, info, globals, some_value, mains),
-            Vec::new(),
-        ),
+        Err(refusals) => {
+            // What was accepted stands beside a refusal of another global:
+            // each check is of its own global, and the end of the check runs
+            // again in every run.
+            let refused: BTreeSet<GlobalId> =
+                refusals.iter().map(|refusal| refusal.global).collect();
+            let accepted = accepted
+                .into_iter()
+                .filter(|one| one.globals.iter().all(|global| !refused.contains(global)))
+                .collect();
+            // A refusal of a global checked here names its own places. One of
+            // the end of the check may name what a taken global left, which
+            // keeps no place, so the program is checked again with none
+            // taken for the answer.
+            let placed = refusals.len() == of_globals
+                && refused.iter().all(|global| !taken.contains(global));
+            match placed {
+                true => (Err(refusals), accepted),
+                false => (
+                    check_program(store, signature, info, globals, some_value, mains),
+                    accepted,
+                ),
+            }
+        }
     }
 }
 
