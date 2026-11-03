@@ -7,6 +7,7 @@ use lus_core::ids::{
     CtorId, DecidedId, FixId, GlobalId, LetId, LevelId, MatchId, Relocate, TelescopeId, TermId,
     TypeConId,
 };
+use lus_core::testing::Same;
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::{Offered, check_program_offered};
 
@@ -22,42 +23,6 @@ pub flip = function (b: Bit) -> Bit {
 };
 pub one = function (b: Bit) -> Bit { flip(b) };
 ";
-
-/// The map of the same run: each id stands for itself.
-struct Same;
-
-impl Relocate for Same {
-    fn global(&mut self, id: GlobalId) -> Option<GlobalId> {
-        Some(id)
-    }
-    fn type_con(&mut self, id: TypeConId) -> Option<TypeConId> {
-        Some(id)
-    }
-    fn ctor(&mut self, id: CtorId) -> Option<CtorId> {
-        Some(id)
-    }
-    fn level(&mut self, id: LevelId) -> Option<LevelId> {
-        Some(id)
-    }
-    fn term(&mut self, id: TermId) -> Option<TermId> {
-        Some(id)
-    }
-    fn telescope(&mut self, id: TelescopeId) -> Option<TelescopeId> {
-        Some(id)
-    }
-    fn let_id(&mut self, id: LetId) -> Option<LetId> {
-        Some(id)
-    }
-    fn match_id(&mut self, id: MatchId) -> Option<MatchId> {
-        Some(id)
-    }
-    fn fix(&mut self, id: FixId) -> Option<FixId> {
-        Some(id)
-    }
-    fn decided(&mut self, id: DecidedId) -> Option<DecidedId> {
-        Some(id)
-    }
-}
 
 /// A map that moves no global: no verdict can be written through it.
 struct Nowhere;
