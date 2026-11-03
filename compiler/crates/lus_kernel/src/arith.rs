@@ -81,11 +81,16 @@ pub fn check_once<S: Terms>(
     id: DecidedId,
     at: Origin,
 ) -> Result<(), Refusal> {
-    if kernel.decided.contains(&id) {
+    if kernel
+        .decided
+        .get(&id)
+        .is_some_and(lus_core::read_set::replay)
+    {
         return Ok(());
     }
-    check_evidence(kernel, id, at)?;
-    kernel.decided.insert(id);
+    let (checked, reads) = lus_core::read_set::capture(|| check_evidence(kernel, id, at));
+    checked?;
+    kernel.decided.insert(id, reads);
     Ok(())
 }
 

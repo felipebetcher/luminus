@@ -2590,6 +2590,9 @@ fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: &[GlobalId])
                 values.push((Of::Info, Entity::Global(id)));
             }
             Read::Derived(Derived::Seen, id) => values.push((Of::Seen, Entity::Global(id))),
+            Read::Derived(Derived::NotBuiltin, id) => {
+                values.push((Of::NotBuiltin, Entity::Global(id)));
+            }
             Read::Table(table) => tables.push(table),
             Read::Builtin(at) => builtins.push(at),
             // A read of the reader's own global, which is what it keeps.
@@ -3937,6 +3940,9 @@ fn reads_of(reads: &Reads, binding: &slots::Binding) -> Option<Vec<Read>> {
                 (Of::Closed, Some(Entity::Global(id))) => Read::Derived(Derived::Closed, id),
                 (Of::Info, Some(Entity::Global(id))) => Read::Derived(Derived::Info, id),
                 (Of::Seen, Some(Entity::Global(id))) => Read::Derived(Derived::Seen, id),
+                (Of::NotBuiltin, Some(Entity::Global(id))) => {
+                    Read::Derived(Derived::NotBuiltin, id)
+                }
                 // A read the reader could not note again would leave it
                 // trusting what it no longer reads.
                 _ => return false,

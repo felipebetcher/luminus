@@ -15,9 +15,10 @@
 //!   and of formers, the kinds of functions, the heights of globals, what
 //!   evaluation learned of terms and of the bodies of loops, the holes and
 //!   goals checked once, the cache of the global at hand. None of it is in
-//!   a [`Left`]. A check that keeps its verdict forgets all of it first
-//!   ([`crate::Kernel::forget`]), since what another check found there was
-//!   read in that check, and would not be noted in this one.
+//!   a [`Left`]. Each answer is kept with the reads that found it
+//!   (`lus_core::read_set::capture`), and a check that reads the answer
+//!   notes those reads again, so a check that keeps its verdict notes what
+//!   another check found for it.
 //! - What later checks read: the constraints between universe levels, which
 //!   the end of the check reads whole (`lang.md` 1.4), and the calls with
 //!   keys of each global typed, which the walk of the orders of a later
@@ -330,14 +331,15 @@ pub(crate) struct Runs {
     pub(crate) rest: Option<Run>,
 }
 
-/// Runs `check` as one part of the check of a global whose verdict is kept:
-/// with what spares work forgotten, so that every read is made and noted
-/// here, and with what it read and left.
+/// Runs `check` as one part of the check of a global whose verdict is kept,
+/// and gives what it read and left. A memo of the kernel that answers in it
+/// notes again the reads that found the answer, so what was found in the
+/// check of another global is read here too.
 ///
 /// # Cost
 ///
-/// One [`Kernel::forget`], then `check`, then the reads it noted, put in
-/// order.
+/// One [`Kernel::start_global`], then `check`, then the reads it noted, put
+/// in order.
 ///
 /// # Called by
 ///
@@ -346,7 +348,7 @@ pub(crate) fn traced<'a, S: Terms, T>(
     kernel: &mut Kernel<'a, S>,
     check: impl FnOnce(&mut Kernel<'a, S>) -> T,
 ) -> (T, Run) {
-    kernel.forget();
+    kernel.start_global();
     kernel.depends.clear();
     kernel.typed_here.clear();
     let (nodes, constraints) = kernel.levels.mark();

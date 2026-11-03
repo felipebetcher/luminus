@@ -446,8 +446,8 @@ pub(crate) fn erased_part<'r>(cx: &Cx<'r>, node: Term, at: usize) -> Result<bool
                 // for the next call of the same global.
                 Term::Global(id) => {
                     if cx.signature().erased_binders(id).is_none() {
-                        let found = erased_arguments(cx, id)?;
-                        cx.signature().keep_erased_binders(id, found);
+                        let (found, reads) = crate::read_set::capture(|| erased_arguments(cx, id));
+                        cx.signature().keep_erased_binders(id, found?, reads);
                     }
                     let flags = cx.signature().erased_binders(id).unwrap_or_default();
                     Ok(flags.get(arg).copied().unwrap_or(false))

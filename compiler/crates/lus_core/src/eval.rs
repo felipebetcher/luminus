@@ -22,7 +22,7 @@ use crate::ids::TypeConId;
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
 use crate::ids::{IdMap, Ix, TelescopeId, TermId};
 use crate::integer::{IntegerType, Named, Operation, Width, literal_of};
-use crate::library::Known;
+use crate::library::{Found, Known};
 use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
 use crate::region::{Region, Thin};
@@ -430,6 +430,8 @@ struct Kept<'r> {
     _ty: Value<'r>,
     /// The formers its layout read.
     read: Rc<[TypeConId]>,
+    /// What finding the layout read, which a later finding notes again.
+    reads: crate::read_set::Kept,
 }
 
 /// The name of the table each global is, by the global.
@@ -533,6 +535,16 @@ pub struct Cx<'r> {
     apart: RefCell<crate::conv::Apart>,
     /// The work of the decisions of holes, counted.
     decisions: Decisions,
+}
+
+/// Notes what the table of builtins says the global `id` is: the read of
+/// the name it is, or that it is none.
+#[inline]
+fn note_known(id: GlobalId, known: Option<Known>) {
+    crate::read_set::note(|| match known {
+        Some(known) => crate::read_set::Read::Builtin(known as u32),
+        None => crate::read_set::Read::Derived(crate::read_set::Derived::NotBuiltin, id),
+    });
 }
 
 impl<'r> Cx<'r> {
@@ -657,11 +669,14 @@ impl<'r> Cx<'r> {
     ///
     /// [`owes_what_fails`].
     pub fn known_of(&self, id: GlobalId) -> Option<Known> {
-        self.knowns()
+        let known = self
+            .knowns()
             .by_global
             .get(id.index() as usize)
             .copied()
-            .flatten()
+            .flatten();
+        note_known(id, known);
+        known
     }
 
     /// The rule of [`builtin_call`] about a global, when one is: what
@@ -677,11 +692,10 @@ impl<'r> Cx<'r> {
     ///
     /// [`builtin_call`], [`apply_at`], [`force_borrowed`], [`Cx::has_rule`].
     fn rule_of(&self, id: GlobalId) -> Option<Rule> {
-        self.knowns()
-            .ruled
-            .get(id.index() as usize)
-            .copied()
-            .flatten()
+        let knowns = self.knowns();
+        let at = id.index() as usize;
+        note_known(id, knowns.by_global.get(at).copied().flatten());
+        knowns.ruled.get(at).copied().flatten()
     }
 
     /// True when a rule of [`builtin_call`] is about the global.
@@ -700,8 +714,9 @@ impl<'r> Cx<'r> {
             } = &mut *knowns;
             by_global.clear();
             ruled.clear();
+            // What each global is, is noted where it is asked.
             for known in Known::ALL.iter().copied().rev() {
-                if let Some(global) = builtins.global(known) {
+                if let Some(Found::Global(global)) = builtins.found_unnoted(known) {
                     let at = global.index() as usize;
                     if by_global.len() <= at {
                         by_global.resize(at.saturating_add(1), None);
@@ -1388,20 +1403,6 @@ impl<'r> Cx<'r> {
         lowest
     }
 
-    /// Forgets the tables that answer without reading the signature again:
-    /// the pairs found apart and the layouts kept. A computation that has
-    /// to note every read it makes of the signature starts so; what it
-    /// computes is the same, since each table only gives what computing
-    /// again gives.
-    ///
-    /// # Cost
-    ///
-    /// Constant, and what was kept is computed again when it is asked.
-    pub fn forget_unnoted(&self) {
-        *self.apart.borrow_mut() = crate::conv::Apart::default();
-        self.layouts.borrow_mut().values.clear();
-    }
-
     /// How many local definitions have been read. A `Lazy` notes it before and
     /// after its work.
     pub fn def_reads(&self) -> u64 {
@@ -1549,10 +1550,13 @@ impl<'r> Cx<'r> {
             layouts.values.clear();
             layouts.stands = stands;
         }
-        let Kept { found, read, .. } = layouts.values.get(shape)?;
+        let Kept {
+            found, read, reads, ..
+        } = layouts.values.get(shape)?;
         if read
             .iter()
             .any(|former| self.sizing.borrow().contains(former))
+            || !crate::read_set::replay(reads)
         {
             return None;
         }
@@ -1571,7 +1575,7 @@ impl<'r> Cx<'r> {
         &self,
         shape: Vec<crate::layout::Piece>,
         (found, ty): (Option<crate::layout::Laid>, Value<'r>),
-        read: Rc<[TypeConId]>,
+        (read, reads): (Rc<[TypeConId]>, crate::read_set::Kept),
     ) {
         let stands = self.stands();
         let mut layouts = self.layouts.borrow_mut();
@@ -1585,6 +1589,7 @@ impl<'r> Cx<'r> {
                 found,
                 _ty: ty,
                 read,
+                reads,
             },
         );
     }
@@ -2835,8 +2840,8 @@ fn code_flags<'s>(
         return Ok(None);
     }
     if cx.signature.code_binders(id).is_none() {
-        let found = code_binders(cx, id, depth)?;
-        cx.signature.keep_code_binders(id, found);
+        let (found, reads) = crate::read_set::capture(|| code_binders(cx, id, depth));
+        cx.signature.keep_code_binders(id, found?, reads);
     }
     Ok(cx.signature.code_binders(id))
 }

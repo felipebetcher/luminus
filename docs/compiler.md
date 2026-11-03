@@ -1109,8 +1109,10 @@ function.
 A decided hole is kept only by a check whose store held entries when it
 began: keeping a decision makes it dearer, and pays where its statement is
 elaborated again. A verdict is kept for every global the kernel accepted,
-beside a refusal of another. The kernel, keeping verdicts, computes each
-value it reads in the check that reads it, so that every read is noted.
+beside a refusal of another. Each memo of the checker and of the kernel
+keeps the reads that found its answer and notes them again where it
+answers (`read_set::capture`), so a check that takes an answer found in
+another check notes what that answer read.
 
 A record holds because elaborating a module reads only what the run made
 before it: the same prefix makes the same things under the same ids, so the

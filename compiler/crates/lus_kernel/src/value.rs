@@ -45,6 +45,16 @@ struct Node {
     step: OnceCell<Value>,
     /// The weak head normal form, when it is another value.
     normal: OnceCell<Value>,
+    /// What finding the step and the normal form read, when reads were
+    /// noted then: a read of either notes them again.
+    reads: OnceCell<Box<NodeReads>>,
+}
+
+/// What the answers kept in a node read to be found.
+#[derive(Debug, Default)]
+struct NodeReads {
+    step: OnceCell<std::sync::Arc<[lus_core::read_set::Read]>>,
+    normal: OnceCell<std::sync::Arc<[lus_core::read_set::Read]>>,
 }
 
 /// A [`Reach`] that may not be known yet, in twelve bytes where an
@@ -396,7 +406,37 @@ impl Value {
             own_normal: Cell::new(false),
             step: OnceCell::new(),
             normal: OnceCell::new(),
+            reads: OnceCell::new(),
         }))
+    }
+
+    /// Keeps `reads` as what finding an answer of the node read.
+    fn keep_reads(
+        &self,
+        reads: lus_core::read_set::Kept,
+        which: fn(&NodeReads) -> &OnceCell<std::sync::Arc<[lus_core::read_set::Read]>>,
+    ) {
+        if let Some(reads) = reads {
+            let _ = which(self.0.reads.get_or_init(Box::default)).set(reads);
+        }
+    }
+
+    /// Notes again what finding an answer of the node read: false when a
+    /// run notes reads and the answer was found with none noted.
+    fn replay(
+        &self,
+        which: fn(&NodeReads) -> &OnceCell<std::sync::Arc<[lus_core::read_set::Read]>>,
+    ) -> bool {
+        if !lus_core::read_set::on() {
+            return true;
+        }
+        match self.0.reads.get().and_then(|reads| which(reads).get()) {
+            Some(reads) => {
+                lus_core::read_set::note_all(reads);
+                true
+            }
+            None => false,
+        }
     }
 
     /// The weak head normal form of the value, when `whnf` found it.
@@ -409,10 +449,12 @@ impl Value {
     ///
     /// [`crate::eval::whnf`].
     pub(crate) fn known_normal(&self) -> Option<Value> {
-        match self.0.normal.get() {
-            Some(normal) => Some(normal.clone()),
-            None => self.0.own_normal.get().then(|| self.clone()),
-        }
+        let found = match self.0.normal.get() {
+            Some(normal) => normal.clone(),
+            None if self.0.own_normal.get() => self.clone(),
+            None => return None,
+        };
+        self.replay(|reads| &reads.normal).then_some(found)
     }
 
     /// What one step at the head of the value gives, when a step was
@@ -422,18 +464,22 @@ impl Value {
     ///
     /// One read of the node and a clone of a pointer.
     pub(crate) fn known_step(&self) -> Option<Option<Value>> {
-        match self.0.step.get() {
-            Some(step) => Some(Some(step.clone())),
-            None => self.0.no_step.get().then_some(None),
-        }
+        let found = match self.0.step.get() {
+            Some(step) => Some(step.clone()),
+            None if self.0.no_step.get() => None,
+            None => return None,
+        };
+        self.replay(|reads| &reads.step).then_some(found)
     }
 
-    /// Keeps what one step at the head of the value gives.
+    /// Keeps what one step at the head of the value gives, and what taking
+    /// it read.
     ///
     /// # Cost
     ///
     /// One read and one write of the node, and a clone of a pointer.
-    pub(crate) fn keep_step(&self, step: Option<&Value>) {
+    pub(crate) fn keep_step(&self, step: Option<&Value>, reads: lus_core::read_set::Kept) {
+        self.keep_reads(reads, |reads| &reads.step);
         if self.0.step.get().is_some() || self.0.no_step.get() {
             return;
         }
@@ -460,10 +506,13 @@ impl Value {
     /// # Called by
     ///
     /// [`crate::eval::whnf`].
-    pub(crate) fn keep_normal(&self, normal: &Value) {
+    pub(crate) fn keep_normal(&self, normal: &Value, reads: lus_core::read_set::Kept) {
+        // That the form found takes no step was read in finding it.
+        normal.keep_reads(reads.clone(), |reads| &reads.normal);
         if normal.same(self) {
             self.0.keep_own_normal();
         } else {
+            self.keep_reads(reads, |reads| &reads.normal);
             normal.0.keep_own_normal();
             if !self.0.normal_known() {
                 let _ = self.0.normal.set(normal.clone());
@@ -1643,10 +1692,10 @@ mod tests {
     }
 
     #[test]
-    fn a_node_is_ninety_six_bytes() {
-        // With the two counts of its `Rc` it takes 112 bytes, a size class
+    fn a_node_is_a_hundred_and_four_bytes() {
+        // With the two counts of its `Rc` it takes 120 bytes, a size class
         // of the allocator below 128.
-        assert_eq!(size_of::<Node>(), 96);
+        assert_eq!(size_of::<Node>(), 104);
     }
 
     #[test]
@@ -1668,19 +1717,19 @@ mod tests {
         let value = number(1);
         let other = number(2);
         assert!(value.known_step().is_none());
-        value.keep_step(None);
-        value.keep_step(Some(&other));
+        value.keep_step(None, None);
+        value.keep_step(Some(&other), None);
         assert!(matches!(value.known_step(), Some(None)));
         assert!(value.known_normal().is_none());
-        value.keep_normal(&value);
-        value.keep_normal(&other);
+        value.keep_normal(&value, None);
+        value.keep_normal(&other, None);
         assert!(
             value
                 .known_normal()
                 .is_some_and(|normal| normal.same(&value))
         );
         let third = number(3);
-        third.keep_normal(&other);
+        third.keep_normal(&other, None);
         assert!(
             third
                 .known_normal()

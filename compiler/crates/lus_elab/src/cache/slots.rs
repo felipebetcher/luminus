@@ -75,11 +75,13 @@ pub(crate) enum Of {
     /// What the plain function of an async function, this global, saw at
     /// each `await`: the other parts are built from it.
     Seen,
+    /// That a global is no name of the table of builtins.
+    NotBuiltin,
 }
 
 impl Of {
     /// Every kind of value read, by the number a record writes.
-    const ALL: [Of; 8] = [
+    const ALL: [Of; 9] = [
         Of::Decl,
         Of::Body,
         Of::Has,
@@ -88,6 +90,7 @@ impl Of {
         Of::Closed,
         Of::Info,
         Of::Seen,
+        Of::NotBuiltin,
     ];
 }
 
@@ -99,7 +102,8 @@ lus_image::image_enum!(Of {
     4 = Ctor,
     5 = Closed,
     6 = Info,
-    7 = Seen
+    7 = Seen,
+    8 = NotBuiltin
 });
 
 /// One read of a record, in slots, as a record holds it.

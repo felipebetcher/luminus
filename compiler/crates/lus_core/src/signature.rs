@@ -12,6 +12,7 @@ use crate::ids::TypeConId;
 use crate::ids::{Class, CtorId, DecidedId, GlobalId, LevelId, Name, TelescopeId, TermId};
 use crate::integer::{Named, Operation};
 use crate::library::{Found, Known};
+use crate::read_set::{Kept, Memo};
 use crate::store::TermStore;
 use crate::term::{Range, Term, Unfold};
 
@@ -55,6 +56,10 @@ pub struct GlobalDecl {
 
 impl GlobalDecl {
     /// A declaration, before the signature holds it.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn new(
         name: Name,
         ty: TermId,
@@ -84,6 +89,10 @@ impl GlobalDecl {
     }
 
     /// The body, noted as read.
+    ///
+    /// # Cost
+    ///
+    /// One load of the flag of the notes, and a note when reads are noted.
     #[inline]
     pub fn body(&self) -> Option<TermId> {
         if let Some(id) = self.id() {
@@ -108,6 +117,10 @@ impl GlobalDecl {
     /// as [`GlobalDecl::has_body`] is. A reader of this crate that goes on
     /// to read the body notes that read where it makes it, as evaluation
     /// does when it unfolds the global.
+    ///
+    /// # Cost
+    ///
+    /// As [`GlobalDecl::body`].
     #[inline]
     pub(crate) fn presence(&self) -> Option<TermId> {
         if let Some(id) = self.id() {
@@ -696,14 +709,14 @@ pub struct Signature {
     /// first time a class asks for it. Any change to a former, a constructor,
     /// the type or the body of a global, or the builtins empties every one: a
     /// formula reads all of those through the types of its fields.
-    formulas: Vec<OnceLock<ClassFormula>>,
+    formulas: Vec<Memo<ClassFormula>>,
     /// The same, as a value held `tracked` reads its fields: there a
     /// `0 type` has the class its fields give (`lang.md` 2.4).
-    held_formulas: Vec<OnceLock<ClassFormula>>,
+    held_formulas: Vec<Memo<ClassFormula>>,
     /// The same, with only what is known counted: a field whose class only
     /// counts as one, by the sort of a variable or of a field, adds nothing
     /// (rule 2 of `lang.md` 1.3).
-    known_formulas: Vec<OnceLock<ClassFormula>>,
+    known_formulas: Vec<Memo<ClassFormula>>,
     /// The top-level definitions written `0 T`: ghost constants, erased
     /// whatever the class of `T`, with no place in code (`lang.md` 1.2).
     ghosts: BTreeSet<GlobalId>,
@@ -743,17 +756,17 @@ pub struct Signature {
     /// may hold a code address: the arguments a call is read at to know
     /// whether it is a term. Computed the first time a call asks, and
     /// emptied with the class formulas, which it reads.
-    code_binders: Vec<OnceLock<Vec<bool>>>,
+    code_binders: Vec<Memo<Vec<bool>>>,
     /// For each global whose type is a function type, which of the binders
     /// of its first `Pi` hold their argument at `0`: the arguments of a call
     /// that stand in an erased position. Computed the first time a call
     /// asks, and emptied with the class formulas, which it reads.
-    erased_binders: Vec<OnceLock<Vec<bool>>>,
+    erased_binders: Vec<Memo<Vec<bool>>>,
     /// The definitional height of each global, computed the first time a
     /// conversion asks for it. A height reads the bodies and nothing else
     /// of the signature, so it is kept until a body is replaced or put
     /// back.
-    heights: Vec<OnceLock<u32>>,
+    heights: Vec<Memo<u32>>,
 }
 
 impl Signature {
@@ -801,9 +814,9 @@ impl Signature {
             ..decl
         });
         self.compiles.push(Compile::default());
-        self.code_binders.push(OnceLock::new());
-        self.erased_binders.push(OnceLock::new());
-        self.heights.push(OnceLock::new());
+        self.code_binders.push(Memo::default());
+        self.erased_binders.push(Memo::default());
+        self.heights.push(Memo::default());
         id
     }
 
@@ -834,31 +847,45 @@ impl Signature {
     /// `crate::conv::Conversion::higher`, where two glued calls are compared: it asks the height of
     /// each of the two heads.
     pub fn height(&self, store: &TermStore, id: GlobalId) -> u32 {
-        crate::read_set::note(|| crate::read_set::Read::Body(id));
         let mut asking = Vec::new();
         self.height_asking(store, id, &mut asking).0
     }
 
     /// The same, with the globals whose height is being asked, and whether
     /// the height holds for good: it reads no definition whose body has not
-    /// come yet. Only such a height is kept, so giving a body forgets none.
+    /// come yet. Only such a height is kept, with the reads that found it:
+    /// the declaration and the body of each global it reaches. So giving a
+    /// body forgets none.
     fn height_asking(
         &self,
         store: &TermStore,
         id: GlobalId,
         asking: &mut Vec<GlobalId>,
     ) -> (u32, bool) {
-        if let Some(known) = self
-            .heights
-            .get(id.index() as usize)
-            .and_then(OnceLock::get)
-        {
+        let cell = self.heights.get(id.index() as usize);
+        if let Some(known) = cell.and_then(Memo::get) {
             return (*known, true);
         }
+        let ((height, holds), reads) =
+            crate::read_set::capture(|| self.height_of(store, id, asking));
+        if holds && let Some(cell) = cell {
+            cell.keep(height, reads);
+        }
+        (height, holds)
+    }
+
+    /// The height of `id` found by a walk of its body, and whether it holds
+    /// for good, as [`Signature::height_asking`] gives them.
+    fn height_of(
+        &self,
+        store: &TermStore,
+        id: GlobalId,
+        asking: &mut Vec<GlobalId>,
+    ) -> (u32, bool) {
         let Some(decl) = self.global(id) else {
             return (0, true);
         };
-        let body = match (decl.body, decl.unfold, decl.kind) {
+        let body = match (decl.body(), decl.unfold, decl.kind) {
             (Some(body), Unfold::Transparent, _) => body,
             (None, _, GlobalKind::Def) => return (0, false),
             _ => return (0, true),
@@ -890,11 +917,7 @@ impl Signature {
             }
         }
         asking.pop();
-        let height = highest.saturating_add(1);
-        if holds && let Some(cell) = self.heights.get(id.index() as usize) {
-            let _ = cell.set(height);
-        }
-        (height, holds)
+        (highest.saturating_add(1), holds)
     }
 
     /// What is known about a global, or `None` when there is no such global.
@@ -1274,6 +1297,10 @@ impl Signature {
     }
 
     /// Takes the global `id` out of the table of actions.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one write.
     pub fn unset_action(&mut self, id: GlobalId) {
         self.touch(Touched::Global(id));
         if let Some(slot) = self.actions.get_mut(id.index() as usize) {
@@ -1378,11 +1405,12 @@ impl Signature {
         )
     }
 
-    /// Keeps which binders of a global may hold a code address. It takes a
-    /// shared borrow, as [`Signature::keep_class_formula`] does.
-    pub fn keep_code_binders(&self, id: GlobalId, binders: Vec<bool>) {
+    /// Keeps which binders of a global may hold a code address, with the
+    /// reads that found it. It takes a shared borrow, as
+    /// [`Signature::keep_class_formula`] does.
+    pub fn keep_code_binders(&self, id: GlobalId, binders: Vec<bool>, reads: Kept) {
         if let Some(cell) = self.code_binders.get(id.index() as usize) {
-            let _ = cell.set(binders);
+            cell.keep(binders, reads);
         }
     }
 
@@ -1409,9 +1437,9 @@ impl Signature {
 
     /// Keeps which binders of a global hold their argument at `0`, as
     /// [`Signature::keep_code_binders`] keeps the others.
-    pub fn keep_erased_binders(&self, id: GlobalId, binders: Vec<bool>) {
+    pub fn keep_erased_binders(&self, id: GlobalId, binders: Vec<bool>, reads: Kept) {
         if let Some(cell) = self.erased_binders.get(id.index() as usize) {
-            let _ = cell.set(binders);
+            cell.keep(binders, reads);
         }
     }
 
@@ -1621,12 +1649,12 @@ impl Signature {
         self.formulas.get(id.index() as usize)?.get()
     }
 
-    /// Keeps the class formula of a type former. It takes a shared borrow, so
-    /// that a class can be asked for where evaluation only reads; a formula
-    /// that is already there stays.
-    pub fn keep_class_formula(&self, id: TypeConId, formula: ClassFormula) {
+    /// Keeps the class formula of a type former, with the reads that found
+    /// it. It takes a shared borrow, so that a class can be asked for where
+    /// evaluation only reads; a formula that is already there stays.
+    pub fn keep_class_formula(&self, id: TypeConId, formula: ClassFormula, reads: Kept) {
         if let Some(cell) = self.formulas.get(id.index() as usize) {
-            let _ = cell.set(formula);
+            cell.keep(formula, reads);
         }
     }
 
@@ -1639,9 +1667,9 @@ impl Signature {
 
     /// Keeps the class formula of a type former as a value held `tracked`
     /// reads it, as [`Signature::keep_class_formula`] keeps the other.
-    pub fn keep_held_formula(&self, id: TypeConId, formula: ClassFormula) {
+    pub fn keep_held_formula(&self, id: TypeConId, formula: ClassFormula, reads: Kept) {
         if let Some(cell) = self.held_formulas.get(id.index() as usize) {
-            let _ = cell.set(formula);
+            cell.keep(formula, reads);
         }
     }
 
@@ -1654,9 +1682,9 @@ impl Signature {
 
     /// Keeps the class formula of a type former with only what is known
     /// counted, as [`Signature::keep_class_formula`] keeps the other.
-    pub fn keep_known_formula(&self, id: TypeConId, formula: ClassFormula) {
+    pub fn keep_known_formula(&self, id: TypeConId, formula: ClassFormula, reads: Kept) {
         if let Some(cell) = self.known_formulas.get(id.index() as usize) {
-            let _ = cell.set(formula);
+            cell.keep(formula, reads);
         }
     }
 
@@ -1664,13 +1692,13 @@ impl Signature {
     fn forget_class_formulas(&mut self) {
         self.formulas.clear();
         self.formulas
-            .resize_with(self.type_cons.len(), OnceLock::new);
+            .resize_with(self.type_cons.len(), Memo::default);
         self.held_formulas.clear();
         self.held_formulas
-            .resize_with(self.type_cons.len(), OnceLock::new);
+            .resize_with(self.type_cons.len(), Memo::default);
         self.known_formulas.clear();
         self.known_formulas
-            .resize_with(self.type_cons.len(), OnceLock::new);
+            .resize_with(self.type_cons.len(), Memo::default);
         self.forget_binder_classes();
     }
 
@@ -1681,17 +1709,17 @@ impl Signature {
         // its type.
         self.code_binders.clear();
         self.code_binders
-            .resize_with(self.globals.len(), OnceLock::new);
+            .resize_with(self.globals.len(), Memo::default);
         // So is whether a binder holds its argument at `0`.
         self.erased_binders.clear();
         self.erased_binders
-            .resize_with(self.globals.len(), OnceLock::new);
+            .resize_with(self.globals.len(), Memo::default);
     }
 
     /// Empties every cached height, one cell for each global.
     fn forget_heights(&mut self) {
         self.heights.clear();
-        self.heights.resize_with(self.globals.len(), OnceLock::new);
+        self.heights.resize_with(self.globals.len(), Memo::default);
     }
 
     // ---- builtins ----------------------------------------------------------
@@ -2298,13 +2326,13 @@ mod tests {
         let mut signature = Signature::new();
         let nat = a_type(&mut signature, &mut store, 1);
         assert_eq!(signature.class_formula(nat), None);
-        signature.keep_class_formula(nat, ClassFormula::Constant(Class::Many));
+        signature.keep_class_formula(nat, ClassFormula::Constant(Class::Many), None);
         assert_eq!(
             signature.class_formula(nat),
             Some(&ClassFormula::Constant(Class::Many))
         );
         // A formula that is there stays when another one is offered.
-        signature.keep_class_formula(nat, ClassFormula::Constant(Class::One));
+        signature.keep_class_formula(nat, ClassFormula::Constant(Class::One), None);
         assert_eq!(
             signature.class_formula(nat),
             Some(&ClassFormula::Constant(Class::Many))
@@ -2313,7 +2341,7 @@ mod tests {
         let _ = signature.add_ctor(a_ctor(nat, &mut store, 2));
         assert_eq!(signature.class_formula(nat), None);
         // A former the signature does not hold keeps nothing.
-        signature.keep_class_formula(TypeConId::new(7), ClassFormula::Constant(Class::Zero));
+        signature.keep_class_formula(TypeConId::new(7), ClassFormula::Constant(Class::Zero), None);
         assert_eq!(signature.class_formula(TypeConId::new(7)), None);
     }
 
@@ -2322,12 +2350,12 @@ mod tests {
         let mut store = TermStore::new();
         let mut signature = Signature::new();
         let first = a_type(&mut signature, &mut store, 1);
-        signature.keep_class_formula(first, ClassFormula::Constant(Class::Zero));
+        signature.keep_class_formula(first, ClassFormula::Constant(Class::Zero), None);
         let second = a_type(&mut signature, &mut store, 2);
         // The first may mention the second through a parameter, and nothing
         // tells the signature it does not.
         assert_eq!(signature.class_formula(first), None);
-        signature.keep_class_formula(second, ClassFormula::Constant(Class::One));
+        signature.keep_class_formula(second, ClassFormula::Constant(Class::One), None);
         assert_eq!(
             signature.class_formula(second),
             Some(&ClassFormula::Constant(Class::One))
@@ -2348,8 +2376,8 @@ mod tests {
             GlobalKind::Def,
         ));
         let kept = ClassFormula::Constant(Class::One);
-        signature.keep_class_formula(nat, kept.clone());
-        signature.keep_code_binders(id, vec![true]);
+        signature.keep_class_formula(nat, kept.clone(), None);
+        signature.keep_code_binders(id, vec![true], None);
         let body = a_term(&mut store);
         assert_eq!(signature.set_global_body(id, body), Ok(()));
         // A formula that read the global without its body was not kept.
@@ -2358,13 +2386,13 @@ mod tests {
         let other = a_term(&mut store);
         assert_eq!(signature.set_global_ty(id, other), Ok(()));
         assert_eq!(signature.class_formula(nat), None);
-        signature.keep_class_formula(nat, kept.clone());
+        signature.keep_class_formula(nat, kept.clone(), None);
         signature
             .builtins_mut()
             .set(Known::EffectsStr, Found::Global(id));
         assert_eq!(signature.class_formula(nat), None);
         // A body refused keeps what is there.
-        signature.keep_class_formula(nat, kept.clone());
+        signature.keep_class_formula(nat, kept.clone(), None);
         assert_eq!(
             signature.set_global_body(id, body),
             Err(CoreError::BodyAlreadySet)
