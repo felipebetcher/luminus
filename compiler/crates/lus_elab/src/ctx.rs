@@ -5147,6 +5147,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             .asking(crate::decisions::Asking::of(
                 cache.as_deref(),
                 by_text,
+                texts,
                 session,
                 *statement,
             ))
@@ -5291,6 +5292,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         .asking(crate::decisions::Asking::of(
             cache.as_deref(),
             by_text,
+            texts,
             session,
             *statement,
         ))
@@ -6217,6 +6219,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         .asking(crate::decisions::Asking::of(
             cache.as_deref(),
             by_text,
+            texts,
             session,
             *statement,
         ));

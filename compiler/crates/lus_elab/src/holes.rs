@@ -806,11 +806,9 @@ impl<'r> Decide<'_, 'r> {
             true => crate::decisions::problem(cx, self.texts, closed, arity, site, self.options()),
             false => None,
         };
-        let texts = self.texts;
         if let Some(problem) = &problem
             && let Some((value, kind)) = crate::decisions::take(cx, problem, |cx| {
-                let asking = self.asking?;
-                Some(asking.offered(cx, levels, texts, problem))
+                Some(self.asking?.offered(cx, levels, problem))
             })
         {
             return Ok((Some(value), crate::decisions::taken_hole(kind)));
@@ -827,7 +825,7 @@ impl<'r> Decide<'_, 'r> {
             }
         }
         let was = self.unkept.replace(problem.is_some());
-        let made = crate::decisions::deciding(cx, levels, problem, |cx, levels| {
+        let made = crate::decisions::deciding(cx, levels, problem, self.asking, |cx, levels| {
             self.run(cx, levels, closed, parts, site, shown)
         });
         self.unkept.set(was);

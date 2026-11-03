@@ -1065,6 +1065,9 @@ pub(crate) struct State {
     by_record: u32,
     /// The decisions of holes made in this run, to write with the entries.
     decisions: Vec<(Hash, Vec<u8>)>,
+    /// The same, by the key of their problem, for a later problem of the
+    /// same key in this run.
+    made_decisions: BTreeMap<Hash, Vec<KeptDecision>>,
     /// Whether the store held entries when the run began: a run that checks
     /// again, where a statement elaborated again is likely to be elaborated
     /// once more, so its decisions are worth what keeping them costs.
@@ -3869,10 +3872,10 @@ pub(crate) struct MadeDecision {
 /// being what its problem names outside, and its piece, naming outside
 /// things by slot and names by their text.
 #[derive(Clone, Debug)]
-struct KeptDecision {
+pub(crate) struct KeptDecision {
     reads: Reads,
-    piece: Piece,
-    trailer: crate::decisions::Trailer,
+    pub(crate) piece: Piece,
+    pub(crate) trailer: crate::decisions::Trailer,
     outside: Vec<Ref>,
 }
 
@@ -3957,7 +3960,13 @@ fn reads_of(reads: &Reads, binding: &slots::Binding) -> Vec<Read> {
 }
 
 /// The decisions kept for a problem whose shape hashes to `key`, which
-/// names `outside` outside itself in this run, whose reads hold.
+/// names `outside` outside itself in this run, whose reads hold: those of
+/// the store, then those made earlier in this run.
+///
+/// # Cost
+///
+/// One read of the rows of the key; for each decision of the key, one
+/// check of its reads and one lookup of each thing its piece names.
 pub(crate) fn decision_candidates(
     ctx: &dyn values::View<'_, '_>,
     key: &Hash,
@@ -3968,14 +3977,7 @@ pub(crate) fn decision_candidates(
     };
     let seeds = problem_seeds(outside);
     let mut found = Vec::new();
-    for row in rows(lus_cache::Table::Hole, key) {
-        let mut reader = Reader::new(&row.bytes);
-        if u32::get(&mut reader).ok() != Some(VERSION) {
-            continue;
-        }
-        let Ok(kept) = KeptDecision::get(&mut reader) else {
-            continue;
-        };
+    let mut offer = |kept: &KeptDecision| {
         let mut run = Run {
             ctx,
             closed: None,
@@ -3983,9 +3985,7 @@ pub(crate) fn decision_candidates(
             info: None,
             sent: None,
         };
-        let Some(binding) = slots::check(&kept.reads, &seeds, &mut run) else {
-            continue;
-        };
+        let binding = slots::check(&kept.reads, &seeds, &mut run)?;
         let ids: Option<Vec<u32>> = kept
             .outside
             .iter()
@@ -3995,33 +3995,47 @@ pub(crate) fn decision_candidates(
                 Ref::Slot(_) => resolved(&binding, [0; 4], [0; 4], reference),
             })
             .collect();
-        let Some(ids) = ids else {
-            continue;
-        };
-        with_store(|store| store.used(&[row.id]));
         found.push(TakenDecision {
             reads: reads_of(&kept.reads, &binding),
-            piece: kept.piece,
+            piece: kept.piece.clone(),
             trailer: kept.trailer,
-            outside: ids,
+            outside: ids?,
         });
+        Some(())
+    };
+    for row in rows(lus_cache::Table::Hole, key) {
+        let mut reader = Reader::new(&row.bytes);
+        if u32::get(&mut reader).ok() != Some(VERSION) {
+            continue;
+        }
+        let Ok(kept) = KeptDecision::get(&mut reader) else {
+            continue;
+        };
+        if offer(&kept).is_some() {
+            with_store(|store| store.used(&[row.id]));
+        }
+    }
+    for kept in state.made_decisions.get(key).into_iter().flatten() {
+        offer(kept);
     }
     found
 }
 
-/// Keeps a decision: the problem's key and what it names outside in this
-/// run, what the decision made, and what it read. It is written with the
-/// entries when the run ends.
-pub(crate) fn keep_decision(
-    ctx: &mut Ctx<'_, '_>,
-    key: Hash,
-    outside: Vec<Outside>,
+/// A decision as the store keeps it, made as the decision is: the
+/// problem's key and what it names outside in this run, what the decision
+/// made, and what it read, each value read as the decision read it.
+/// `None` when a thing it names cannot be found again.
+///
+/// # Cost
+///
+/// One value of each thing read and an anchor of each thing reached.
+pub(crate) fn record_decision(
+    ctx: &dyn values::View<'_, '_>,
+    outside: &[Outside],
     made: MadeDecision,
-) {
-    let Some(state) = ctx.cache() else {
-        return;
-    };
-    let seeds = problem_seeds(&outside);
+) -> Option<KeptDecision> {
+    let state = ctx.cache()?;
+    let seeds = problem_seeds(outside);
     let own = |_: Entity| false;
     let mut run = Run {
         ctx,
@@ -4035,31 +4049,35 @@ pub(crate) fn keep_decision(
     let mut references = Vec::with_capacity(made.piece.outside.len());
     for found in &made.piece.outside {
         let reference = match found {
-            Outside::Name(name) => Some(Ref::Name(ctx.text_of(*name))),
-            other => values::entity_of(*other)
-                .and_then(|entity| recorder.reach(entity))
-                .map(Ref::Slot),
-        };
-        let Some(reference) = reference else {
-            return;
+            Outside::Name(name) => Ref::Name(ctx.text_of(*name)),
+            other => Ref::Slot(recorder.reach(values::entity_of(*other)?)?),
         };
         references.push(reference);
     }
-    let Some(reads) = recorder.finish() else {
-        return;
-    };
-    let kept = KeptDecision {
-        reads,
+    Some(KeptDecision {
+        reads: recorder.finish()?,
         piece: made.piece,
         trailer: made.trailer,
         outside: references,
+    })
+}
+
+/// Keeps a decision for the problem of key `key`: for a later problem of
+/// the same key in this run, and in the store, where it is written with
+/// the entries when the run ends.
+///
+/// # Cost
+///
+/// One write of the decision into bytes.
+pub(crate) fn keep_decision(ctx: &mut Ctx<'_, '_>, key: Hash, kept: KeptDecision) {
+    let Some(state) = ctx.cache_mut() else {
+        return;
     };
     let mut writer = Writer::new();
     VERSION.put(&mut writer);
     kept.put(&mut writer);
-    if let Ok(bytes) = writer.finish()
-        && let Some(state) = ctx.cache_mut()
-    {
+    if let Ok(bytes) = writer.finish() {
         state.decisions.push((key, bytes));
     }
+    state.made_decisions.entry(key).or_default().push(kept);
 }

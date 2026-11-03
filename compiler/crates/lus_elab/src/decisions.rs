@@ -34,9 +34,11 @@
 //!   took is taken from the work left as the decision would have.
 //!
 //! **What is kept.** A goal proved, by a decision that made no unknown,
-//! solved none, added no constraint between levels and set no hypothesis
-//! aside. A goal not proved, or one that waits, is decided again: its error
-//! is the one a reader sees.
+//! solved none, made no level, added no constraint between levels and set
+//! no hypothesis aside. What it read is valued as it read it, and checked
+//! again before a later goal of the same problem takes it, whether in this
+//! run or a later one. A goal not proved, or one that waits, is decided
+//! again: its error is the one a reader sees.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -52,8 +54,8 @@ use lus_core::value::{Env, Value};
 use lus_core::zonk::zonk;
 use lus_image::hash::{Hash, Hasher};
 
-use crate::cache::TakenDecision;
 use crate::cache::values::View;
+use crate::cache::{KeptDecision, MadeDecision, TakenDecision};
 use crate::ctx::{Ctx, HoleSite};
 use crate::holes::{FoundHole, GoalKind, Stages};
 use crate::session::Session;
@@ -80,13 +82,14 @@ pub(crate) struct Problem {
     pub(crate) outside: Vec<Outside>,
 }
 
-/// A decision made while a frame is open, to keep when it closes.
+/// A decision made while a frame is open, to keep when it closes: the key
+/// of its problem and what that names, what it read in this run, and the
+/// decision as the store keeps it.
 struct Made {
     key: Hash,
     outside: Vec<Outside>,
-    piece: Piece,
-    trailer: Trailer,
     reads: Vec<Read>,
+    kept: KeptDecision,
 }
 
 /// The decisions kept for one problem, as the store offered them when a
@@ -110,11 +113,13 @@ struct Frame {
 }
 
 /// What a decider holds of the context to ask the store for the decisions
-/// of a problem: the parts of it the decider does not hold already.
+/// of a problem and to keep its own: the parts of it besides the context
+/// of the core and the levels.
 #[derive(Clone, Copy)]
 pub(crate) struct Asking<'a> {
     state: &'a crate::cache::State,
     by_text: &'a BTreeMap<String, Name>,
+    texts: &'a [String],
     session: &'a Session,
     statement: u32,
 }
@@ -129,19 +134,21 @@ impl<'a> Asking<'a> {
     pub(crate) fn of(
         cache: Option<&'a crate::cache::State>,
         by_text: &'a BTreeMap<String, Name>,
+        texts: &'a [String],
         session: &'a Session,
         statement: u32,
     ) -> Option<Asking<'a>> {
         Some(Asking {
             state: cache?,
             by_text,
+            texts,
             session,
             statement,
         })
     }
 
-    /// The decisions the store keeps for `problem` whose reads hold now,
-    /// with the context of the core at `cx`, these levels and these names.
+    /// The decisions kept for `problem` whose reads hold now, with the
+    /// context of the core at `cx` and these levels.
     ///
     /// # Cost
     ///
@@ -150,16 +157,36 @@ impl<'a> Asking<'a> {
         self,
         cx: &Cx<'r>,
         levels: &LevelGraph,
-        texts: &[String],
         problem: &Problem,
     ) -> Vec<TakenDecision> {
         let view = Deciding {
             asking: self,
             cx,
             levels,
-            texts,
         };
         crate::cache::decision_candidates(&view, &problem.key, &problem.outside)
+    }
+
+    /// A decision of `problem` as the store keeps it, each read valued as
+    /// the decision read it, with the context of the core at `cx` and these
+    /// levels.
+    ///
+    /// # Cost
+    ///
+    /// One [`crate::cache::record_decision`].
+    fn record<'r>(
+        self,
+        cx: &Cx<'r>,
+        levels: &LevelGraph,
+        problem: &Problem,
+        made: MadeDecision,
+    ) -> Option<KeptDecision> {
+        let view = Deciding {
+            asking: self,
+            cx,
+            levels,
+        };
+        crate::cache::record_decision(&view, &problem.outside, made)
     }
 }
 
@@ -169,7 +196,6 @@ struct Deciding<'c, 'r> {
     asking: Asking<'c>,
     cx: &'c Cx<'r>,
     levels: &'c LevelGraph,
-    texts: &'c [String],
 }
 
 impl<'c, 'r> View<'c, 'r> for Deciding<'c, 'r> {
@@ -183,7 +209,7 @@ impl<'c, 'r> View<'c, 'r> for Deciding<'c, 'r> {
         self.asking.statement
     }
     fn text_of(&self, name: Name) -> String {
-        text_of(self.texts, name)
+        text_of(self.asking.texts, name)
     }
     fn find_name(&self, text: &str) -> Option<Name> {
         crate::cache::values::named(self.asking.by_text.get(text).copied(), text)
@@ -218,9 +244,10 @@ pub(crate) fn open() -> bool {
 /// entries when the run began, and `LUS_CACHE_HOLES=off` does not ask every
 /// hole to be decided afresh, as a measure of the cache of holes apart
 /// does. A first check of a program keeps none: keeping a decision makes
-/// deciding it dearer, and pays only when its statement is elaborated
-/// again, as statements edited are.
-pub(crate) fn wanted(ctx: &Ctx<'_, '_>) -> bool {
+/// deciding it dearer, by more than a later problem of the same key in the
+/// run gives back, and pays only when its statement is elaborated again,
+/// as statements edited are.
+fn wanted(ctx: &Ctx<'_, '_>) -> bool {
     static HOLES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let holes =
         *HOLES.get_or_init(|| !std::env::var("LUS_CACHE_HOLES").is_ok_and(|value| value == "off"));
@@ -253,12 +280,7 @@ pub(crate) fn close(ctx: &mut Ctx<'_, '_>) {
         return;
     };
     for made in frame.made {
-        let kept = crate::cache::MadeDecision {
-            piece: made.piece,
-            trailer: made.trailer,
-            reads: made.reads,
-        };
-        crate::cache::keep_decision(ctx, made.key, made.outside, kept);
+        crate::cache::keep_decision(ctx, made.key, made.kept);
     }
 }
 
@@ -516,14 +538,15 @@ pub(crate) fn take<'r>(
             .made
             .iter()
             .filter(|made| same(&made.key, made.outside.as_slice()))
-            .filter(|made| made.trailer.fits(left))
+            .filter(|made| made.kept.trailer.fits(left))
             .map(|made| {
-                let outside: Vec<u32> = made.piece.outside.iter().map(|one| id_of(*one)).collect();
+                let piece = &made.kept.piece;
+                let outside: Vec<u32> = piece.outside.iter().map(|one| id_of(*one)).collect();
                 (
-                    made.piece.clone(),
+                    piece.clone(),
                     outside,
                     made.reads.clone(),
-                    made.trailer,
+                    made.kept.trailer,
                 )
             })
             .next();
@@ -574,24 +597,26 @@ pub(crate) fn taken_hole(kind: GoalKind) -> FoundHole {
     }
 }
 
-/// Runs the decision `run` of a goal, and, when the goal has a `problem`,
-/// makes it the kind of decision a later goal of that problem may take:
-/// in a read run of its own, with the tables of the context that answer
-/// without a read forgotten, its work watched. A goal it proves in a way
-/// that rests on nothing else is kept in the frame open now.
+/// Runs the decision `run` of a goal, and, when the goal has a `problem`
+/// and there is `asking` to keep it with, makes it the kind of decision a
+/// later goal of that problem may take: in a read run of its own, with the
+/// tables of the context that answer without a read forgotten, its work
+/// watched. A goal it proves in a way that rests on nothing else is kept
+/// in the frame open now, with what it read valued as it read it.
 ///
 /// # Cost
 ///
 /// That of `run`. With a problem, also one read run, one export of the
-/// proof into a piece where it is kept, and what forgetting the tables
-/// costs the computations after it.
+/// proof into a piece where it is kept, one record of what it read, and
+/// what forgetting the tables costs the computations after it.
 pub(crate) fn deciding<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     problem: Option<Problem>,
+    asking: Option<Asking<'_>>,
     run: impl FnOnce(&mut Cx<'r>, &mut LevelGraph) -> Result<(Option<Value<'r>>, FoundHole), CoreError>,
 ) -> Result<(Option<Value<'r>>, FoundHole), CoreError> {
-    let Some(problem) = problem else {
+    let (Some(problem), Some(asking)) = (problem, asking) else {
         return run(cx, levels);
     };
     let (level_count, edges) = (levels.level_count(), levels.edge_count());
@@ -626,17 +651,23 @@ pub(crate) fn deciding<'r>(
             spent: start.saturating_sub(cx.work_left()),
             root,
         };
-        FRAMES.with(|frames| {
-            if let Some(frame) = frames.borrow_mut().last_mut() {
-                frame.made.push(Made {
-                    key: problem.key,
-                    outside: problem.outside,
-                    piece,
-                    trailer,
-                    reads,
-                });
-            }
-        });
+        let made = MadeDecision {
+            piece,
+            trailer,
+            reads: reads.clone(),
+        };
+        if let Some(kept) = asking.record(cx, levels, &problem, made) {
+            FRAMES.with(|frames| {
+                if let Some(frame) = frames.borrow_mut().last_mut() {
+                    frame.made.push(Made {
+                        key: problem.key,
+                        outside: problem.outside,
+                        reads,
+                        kept,
+                    });
+                }
+            });
+        }
     }
     Ok(made)
 }
