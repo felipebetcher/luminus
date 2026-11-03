@@ -817,6 +817,49 @@ pub struct Definition {
     pub global: Option<GlobalId>,
 }
 
+/// The key of a node of a tree: the tree ([`Ctx::tree_key`]), the kind of
+/// node (`0` an expression, `1` a pattern, `2` a statement) and its index.
+type NodeKey = (u32, u8, u32);
+
+/// The origin made for each node, one table for each tree and kind of node,
+/// at the index of the node. The indexes of a tree are dense, so a lookup is
+/// one hash of the tree and one index. [`Origin::CHECKER`], which no place in
+/// the source has, stands for a node given none yet.
+#[derive(Default)]
+struct NodeOrigins(IdMap<u32, [Vec<Origin>; 3]>);
+
+impl NodeOrigins {
+    fn get(&self, (tree, kind, index): NodeKey) -> Option<Origin> {
+        let tables = self.0.get(&tree)?;
+        let found = *tables.get(usize::from(kind))?.get(index as usize)?;
+        (!found.is_checker()).then_some(found)
+    }
+
+    fn insert(&mut self, (tree, kind, index): NodeKey, origin: Origin) {
+        let Some(table) = self.0.entry(tree).or_default().get_mut(usize::from(kind)) else {
+            return;
+        };
+        let at = index as usize;
+        if table.len() <= at {
+            table.resize(at + 1, Origin::CHECKER);
+        }
+        if let Some(slot) = table.get_mut(at) {
+            *slot = origin;
+        }
+    }
+
+    fn remove(&mut self, (tree, kind, index): NodeKey) {
+        let slot = self
+            .0
+            .get_mut(&tree)
+            .and_then(|tables| tables.get_mut(usize::from(kind)))
+            .and_then(|table| table.get_mut(index as usize));
+        if let Some(slot) = slot {
+            *slot = Origin::CHECKER;
+        }
+    }
+}
+
 /// Where one `Origin` points: the place in the source, and the definition that
 /// was being elaborated, which is what a universe cycle names (LUS2006). A
 /// site made for a node of a tree holds the node's key, which a rewind that
@@ -825,7 +868,7 @@ pub struct Definition {
 struct OriginSite {
     loc: Loc,
     definition: Option<u32>,
-    key: Option<(u32, u8, u32)>,
+    key: Option<NodeKey>,
 }
 
 /// A renaming from the context into the binders of a metavariable: which
@@ -1130,7 +1173,7 @@ pub struct Ctx<'s, 'r> {
     print_scopes: RefCell<Vec<(Vec<Name>, Rc<PrintScope>)>>,
     position: Position,
     origins: Vec<OriginSite>,
-    origin_of: BTreeMap<(u32, u8, u32), Origin>,
+    origin_of: NodeOrigins,
     definitions: Vec<Definition>,
     definition: Option<u32>,
     /// The first metavariable of the definition being elaborated. Every
@@ -1445,7 +1488,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             print_scopes: RefCell::new(Vec::new()),
             position: Position::Runtime,
             origins: Vec::new(),
-            origin_of: BTreeMap::new(),
+            origin_of: NodeOrigins::default(),
             definitions: Vec::new(),
             definition: None,
             meta_base: 0,
@@ -2122,9 +2165,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
     ///
     /// # Cost
     ///
-    /// One lookup of the span of the node and one lookup in a map by key:
-    /// logarithmic in the number of origins made. A node seen the first time
-    /// makes one origin.
+    /// Constant: one lookup of the span of the node and one of its origin
+    /// in the table of its tree. A node seen the first time makes one
+    /// origin.
     pub fn origin_of_expr(&mut self, expr: ExprId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.expr_span(expr));
         let key = (self.tree_key(), 0, index_of(expr.index()));
@@ -2135,9 +2178,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
     ///
     /// # Cost
     ///
-    /// One lookup of the span of the node and one lookup in a map by key:
-    /// logarithmic in the number of origins made. A node seen the first time
-    /// makes one origin.
+    /// Constant: one lookup of the span of the node and one of its origin
+    /// in the table of its tree. A node seen the first time makes one
+    /// origin.
     pub fn origin_of_pat(&mut self, pat: PatId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.pat_span(pat));
         let key = (self.tree_key(), 1, index_of(pat.index()));
@@ -2148,9 +2191,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
     ///
     /// # Cost
     ///
-    /// One lookup of the span of the node and one lookup in a map by key:
-    /// logarithmic in the number of origins made. A node seen the first time
-    /// makes one origin.
+    /// Constant: one lookup of the span of the node and one of its origin
+    /// in the table of its tree. A node seen the first time makes one
+    /// origin.
     pub fn origin_of_stmt(&mut self, stmt: StmtId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.stmt_span(stmt));
         let key = (self.tree_key(), 2, index_of(stmt.index()));
@@ -2243,9 +2286,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.module.index() | (tree << 16)
     }
 
-    fn origin(&mut self, key: (u32, u8, u32), span: Span) -> Origin {
-        if let Some(found) = self.origin_of.get(&key) {
-            return *found;
+    fn origin(&mut self, key: NodeKey, span: Span) -> Origin {
+        if let Some(found) = self.origin_of.get(key) {
+            return found;
         }
         let made = self.new_origin(span);
         if let Some(site) = self.origins.last_mut() {
@@ -6462,7 +6505,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // its site, so the keys to drop are those of the sites dropped.
         for site in self.origins.drain(origins.min(self.origins.len())..) {
             if let Some(key) = site.key {
-                self.origin_of.remove(&key);
+                self.origin_of.remove(key);
             }
         }
         self.definitions.truncate(definitions);
