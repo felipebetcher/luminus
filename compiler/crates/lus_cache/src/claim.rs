@@ -26,6 +26,11 @@ const FIRST_PAUSE: Duration = Duration::from_millis(5);
 /// The longest pause of a wait.
 const LAST_PAUSE: Duration = Duration::from_millis(100);
 
+/// How long a caller waits for the holder of a claim. Past it the caller
+/// does the work itself: a holder may be slow, or hold another key of the
+/// same lock file, and no run should wait long on another.
+pub const CLAIM_WAIT: Duration = Duration::from_secs(3);
+
 /// What [`crate::Store::claim`] found.
 pub enum Claimed {
     /// The lock is this caller's until the claim is dropped.

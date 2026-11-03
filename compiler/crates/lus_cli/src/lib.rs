@@ -304,8 +304,19 @@ fn check_kept(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut 
     let Some(key) = runs::key(check) else {
         return check_files(check, settings, &DiskFiles, out, err);
     };
-    let kept = runs::replay(&key);
+    let mut kept = runs::replay(&key);
     let verify = lus_elab::kept::verifies();
+    // Another process running this check is waited for, a few seconds at
+    // most: what it kept is then taken here. The claim is held until what
+    // this check makes is kept.
+    let mut _claim = None;
+    if kept.is_none() {
+        let (claim, waited) = runs::claim(&key);
+        _claim = claim;
+        if waited {
+            kept = runs::replay(&key);
+        }
+    }
     if let Some((wrote, said, status)) = &kept
         && !verify
     {
@@ -349,13 +360,6 @@ fn check_files(
     let mut clock = Clock::new();
     let target = check.target.unwrap_or_else(build::default_target);
     let session = session_from(files, &check.roots, &check.paths, target);
-    // Another process checking the same sources is waited for: what it keeps
-    // is then taken here.
-    let _claim = runs::claim(
-        check,
-        &session.sources,
-        std::time::Duration::from_secs(1800),
-    );
     clock.lap("modules and names");
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);

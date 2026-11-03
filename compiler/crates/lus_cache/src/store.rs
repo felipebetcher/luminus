@@ -66,8 +66,10 @@ const MMAP_SIZE: u64 = 256 << 20;
 /// asked, kind of query and size of a run of keys, and the writes.
 const STATEMENTS: usize = 256;
 
-/// How long a write waits for the lock of the writer.
-const BUSY: Duration = Duration::from_secs(30);
+/// How long a write waits for the lock of the writer. A batch that waits
+/// longer is dropped: the store is never needed for a run to be right, and
+/// a run must not wait on another's long write.
+const BUSY: Duration = Duration::from_secs(2);
 
 /// The most read-only stores attached. SQLite attaches at most ten files
 /// to a connection by default, and the local one is one of them.
@@ -933,7 +935,7 @@ impl Write<'_> {
 
     /// Writes the batch in one `BEGIN IMMEDIATE` transaction. False when it
     /// could not be written, and then nothing of it is; never a panic. The
-    /// writer waits up to 30 s for another writer.
+    /// writer waits up to [`BUSY`] for another writer, then drops the batch.
     ///
     /// # Cost
     ///

@@ -383,6 +383,22 @@ fn a_run_keeps_its_latest_row() {
 }
 
 #[test]
+fn a_write_while_another_holds_the_lock_is_dropped_soon() {
+    let scratch = Scratch::new("busy");
+    let store = open(scratch.path());
+    let conn = raw(&store);
+    conn.execute_batch("BEGIN IMMEDIATE")
+        .expect("the lock of the writer is taken");
+    let start = std::time::Instant::now();
+    let mut write = store.write();
+    write.row(Table::Hole, &key(1), b"late");
+    assert!(!write.commit());
+    assert!(start.elapsed() < BUSY + Duration::from_secs(2));
+    conn.execute_batch("ROLLBACK").expect("the lock is let go");
+    assert!(store.rows(Table::Hole, &key(1)).is_empty());
+}
+
+#[test]
 fn gc_removes_the_oldest_past_the_size() {
     let scratch = Scratch::new("gc-size");
     let store = open(scratch.path());
