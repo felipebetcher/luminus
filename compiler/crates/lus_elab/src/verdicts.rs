@@ -9,7 +9,6 @@
 //! the globals again.
 
 use lus_core::ids::{GlobalId, Relocate};
-use lus_core::read_set::Read;
 
 use crate::top::Elaboration;
 
@@ -30,7 +29,7 @@ pub struct Found {
     pub globals: Vec<GlobalId>,
     /// What the kernel read of the signature while it checked them, as
     /// `lus_core::read_set` noted it on the kernel's thread.
-    pub reads: Vec<Read>,
+    pub reads: lus_core::read_set::Packed,
     /// What the kernel keeps, written with the ids the map it is given
     /// moves them to; `None` when an id does not move.
     pub payload: lus_core::ids::Relocated,
