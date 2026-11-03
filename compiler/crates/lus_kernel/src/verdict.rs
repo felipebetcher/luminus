@@ -50,7 +50,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::CheckInfo;
 use lus_core::ids::{CtorId, GlobalId, LevelId, Origin, Relocate, TypeConId};
-use lus_core::read_set::{self, Read};
+use lus_core::read_set::{self, Packed, Read};
 use lus_core::store::Terms;
 use lus_image::{Image, Reader, Writer};
 
@@ -76,7 +76,7 @@ pub struct Accepted {
     pub globals: Vec<GlobalId>,
     /// What their check read of the signature and of the answers of the
     /// checker, each once, in order.
-    pub reads: Vec<Read>,
+    pub reads: Packed,
     /// The bytes of their [`Left`], with every id moved through the map it
     /// is given; `None` when an id does not move.
     pub payload: lus_core::ids::Relocated,
@@ -124,13 +124,42 @@ struct Step {
     global: GlobalId,
 }
 
-/// A node of the level graph, as a verdict names it.
+/// A node of the level graph, as a verdict names it, in one word: the index
+/// of a level of the core, or with [`OWN`] set, the order of a node the
+/// check made.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-enum Node {
+struct Node(u32);
+
+/// The bit of a [`Node`] the check made.
+const OWN: u32 = 1 << 31;
+
+/// What a [`Node`] stands for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum NodeIs {
     /// The node of a level of the core, the same at every use.
     Core(LevelId),
     /// A node the check made for itself, by the order it was made in.
     Own(u32),
+}
+
+impl Node {
+    /// The node of a level of the core; `None` past the levels a word holds.
+    fn core(id: LevelId) -> Option<Node> {
+        (id.index() < OWN).then_some(Node(id.index()))
+    }
+
+    /// The node the check made in the order `at`; `None` past the nodes a
+    /// word holds.
+    fn own(at: u32) -> Option<Node> {
+        (at < OWN).then_some(Node(at | OWN))
+    }
+
+    fn is(self) -> NodeIs {
+        match self.0 & OWN {
+            0 => NodeIs::Core(LevelId::new(self.0)),
+            _ => NodeIs::Own(self.0 & !OWN),
+        }
+    }
 }
 
 /// One answer of the checker a check read.
@@ -165,7 +194,7 @@ lus_image::image_struct!(Step {
     strict,
     global
 });
-lus_image::image_enum!(Node { 0 = Core(level), 1 = Own(at) });
+lus_image::image_tuple!(Node(0: word));
 lus_image::image_enum!(Answer {
     0 = Ctor { id, fields },
     1 = Former { id, params },
@@ -275,9 +304,9 @@ fn relocate_steps(steps: &[Step], map: &mut dyn Relocate) -> Option<Vec<Step>> {
 /// The node with its level of the core moved through `map`. A node the
 /// check made is named by its order, which does not move.
 fn relocate_node(node: Node, map: &mut dyn Relocate) -> Option<Node> {
-    match node {
-        Node::Core(id) => map.level(id).map(Node::Core),
-        Node::Own(at) => Some(Node::Own(at)),
+    match node.is() {
+        NodeIs::Core(id) => Node::core(map.level(id)?),
+        NodeIs::Own(_) => Some(node),
     }
 }
 
@@ -287,10 +316,10 @@ fn relocate_node(node: Node, map: &mut dyn Relocate) -> Option<Node> {
 /// is counted too, which only asks more of a later run. A read of what the
 /// checker says of a global is not here: the record of the verdict holds it
 /// as a read, and checks it with the others.
-fn answers_of(info: &CheckInfo, reads: &[Read]) -> Vec<Answer> {
+fn answers_of(info: &CheckInfo, reads: &Packed) -> Vec<Answer> {
     reads
         .iter()
-        .filter_map(|read| match read {
+        .filter_map(|read| match &read {
             Read::Ctor(id) => Some(Answer::Ctor {
                 id: *id,
                 fields: info.code_only.get(id.index() as usize).cloned(),
@@ -309,7 +338,7 @@ fn answers_of(info: &CheckInfo, reads: &[Read]) -> Vec<Answer> {
 #[derive(Default)]
 pub(crate) struct Run {
     /// What it read, each once, in order.
-    reads: Vec<Read>,
+    reads: Packed,
     /// The nodes of the level graph it made: from the first to before the
     /// second.
     nodes: (u32, u32),
@@ -354,7 +383,7 @@ pub(crate) fn traced<'a, S: Terms, T>(
     let (nodes, constraints) = kernel.levels.mark();
     read_set::start();
     let answer = check(kernel);
-    let reads = read_set::finish();
+    let reads = Packed::new(read_set::finish());
     let (nodes_end, constraints_end) = kernel.levels.mark();
     let run = Run {
         reads,
@@ -422,9 +451,9 @@ fn replay(graph: &mut Graph, steps: &[Step], own: &mut BTreeMap<u32, Level>) {
 
 /// The node of the graph `node` stands for.
 fn node_in(graph: &mut Graph, node: Node, own: &mut BTreeMap<u32, Level>) -> Level {
-    match node {
-        Node::Core(id) => graph.of_core(id),
-        Node::Own(at) => *own.entry(at).or_insert_with(|| graph.fresh()),
+    match node.is() {
+        NodeIs::Core(id) => graph.of_core(id),
+        NodeIs::Own(at) => *own.entry(at).or_insert_with(|| graph.fresh()),
     }
 }
 
@@ -581,7 +610,6 @@ fn accept<S: Terms>(
         .collect();
     let constraints = kernel.levels.constraints();
     let mut members = Vec::with_capacity(parts.len());
-    let mut reads: BTreeSet<Read> = BTreeSet::new();
     let mut depends: BTreeSet<GlobalId> = BTreeSet::new();
     let mut typed_here: BTreeSet<GlobalId> = BTreeSet::new();
     for (id, typing, rest) in &parts {
@@ -592,7 +620,6 @@ fn accept<S: Terms>(
             rest: steps_of(constraints, rest, core, &made)?,
         });
         for run in [*typing, *rest] {
-            reads.extend(run.reads.iter().cloned());
             depends.extend(run.depends.iter().copied());
             typed_here.extend(run.typed_here.iter().copied());
         }
@@ -601,7 +628,11 @@ fn accept<S: Terms>(
         .into_iter()
         .filter(|id| !unit.contains(id) && !typed_here.contains(id))
         .collect();
-    let reads: Vec<Read> = reads.into_iter().collect();
+    let reads = Packed::union(
+        parts
+            .iter()
+            .flat_map(|(_, typing, rest)| [&typing.reads, &rest.reads]),
+    );
     let left = Left {
         members,
         depends,
@@ -640,12 +671,12 @@ fn steps_of(
 /// its order among the nodes made in the parts `made`, taken in turn.
 fn node_of(level: Level, core: &BTreeMap<Level, LevelId>, made: &[(u32, u32)]) -> Option<Node> {
     if let Some(id) = core.get(&level) {
-        return Some(Node::Core(*id));
+        return Node::core(*id);
     }
     let mut before = 0u32;
     for &(start, end) in made {
         if (start..end).contains(&level.0) {
-            return Some(Node::Own(before.saturating_add(level.0 - start)));
+            return Node::own(before.saturating_add(level.0 - start));
         }
         before = before.saturating_add(end.saturating_sub(start));
     }
@@ -708,8 +739,8 @@ mod tests {
                     global: one,
                     main: false,
                     typing: vec![Step {
-                        lower: Node::Core(LevelId::new(0)),
-                        upper: Node::Own(0),
+                        lower: Node(0),
+                        upper: Node(OWN),
                         strict: true,
                         global: one,
                     }],
@@ -720,8 +751,8 @@ mod tests {
                     main: true,
                     typing: Vec::new(),
                     rest: vec![Step {
-                        lower: Node::Own(0),
-                        upper: Node::Own(1),
+                        lower: Node(OWN),
+                        upper: Node(OWN | 1),
                         strict: false,
                         global: two,
                     }],
@@ -770,11 +801,8 @@ mod tests {
             .expect("every id moves");
         assert_eq!(moved.globals(), vec![GlobalId::new(11), GlobalId::new(12)]);
         assert_eq!(moved.depends, vec![GlobalId::new(10)]);
-        assert_eq!(
-            moved.members[0].typing[0].lower,
-            Node::Core(LevelId::new(10))
-        );
-        assert_eq!(moved.members[1].rest[0].upper, Node::Own(1));
+        assert_eq!(moved.members[0].typing[0].lower, Node(10));
+        assert_eq!(moved.members[1].rest[0].upper, Node(OWN | 1));
         assert_eq!(
             moved.answers[0],
             Answer::Ctor {
@@ -972,12 +1000,9 @@ mod tests {
     fn a_node_is_named_by_the_part_of_the_check_that_made_it() {
         let core: BTreeMap<Level, LevelId> = [(Level(3), LevelId::new(7))].into_iter().collect();
         let made = [(2, 5), (9, 11)];
-        assert_eq!(
-            node_of(Level(3), &core, &made),
-            Some(Node::Core(LevelId::new(7)))
-        );
-        assert_eq!(node_of(Level(2), &core, &made), Some(Node::Own(0)));
-        assert_eq!(node_of(Level(10), &core, &made), Some(Node::Own(4)));
+        assert_eq!(node_of(Level(3), &core, &made), Node::core(LevelId::new(7)));
+        assert_eq!(node_of(Level(2), &core, &made), Some(Node(OWN)));
+        assert_eq!(node_of(Level(10), &core, &made), Node::own(4));
         // Made by another check.
         assert_eq!(node_of(Level(6), &core, &made), None);
     }

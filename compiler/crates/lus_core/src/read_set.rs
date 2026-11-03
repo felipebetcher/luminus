@@ -568,9 +568,162 @@ impl<T> Memo<T> {
     }
 }
 
+/// Reads kept one word each, in the order of [`Read`], each once: what a
+/// reader that keeps many sets of reads holds, as the kernel's verdicts do,
+/// in a sixth of the bytes of a `Vec<Read>`. A read of a name, which takes
+/// text, is kept whole beside the words.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Packed {
+    words: Box<[u64]>,
+    names: Box<[Read]>,
+}
+
+impl Packed {
+    /// The reads, each once.
+    ///
+    /// # Cost
+    ///
+    /// A sort of their words.
+    pub fn new(reads: impl IntoIterator<Item = Read>) -> Packed {
+        let mut words = Vec::new();
+        let mut names = Vec::new();
+        for read in reads {
+            match pack(&read) {
+                Some(word) => words.push(word),
+                None => names.push(read),
+            }
+        }
+        Packed::of(words, names)
+    }
+
+    /// The reads of every one of `parts`, each once.
+    ///
+    /// # Cost
+    ///
+    /// A sort of the words of all of them.
+    pub fn union<'p>(parts: impl IntoIterator<Item = &'p Packed>) -> Packed {
+        let mut words = Vec::new();
+        let mut names = Vec::new();
+        for part in parts {
+            words.extend_from_slice(&part.words);
+            names.extend(part.names.iter().cloned());
+        }
+        Packed::of(words, names)
+    }
+
+    fn of(mut words: Vec<u64>, mut names: Vec<Read>) -> Packed {
+        words.sort_unstable();
+        words.dedup();
+        names.sort();
+        names.dedup();
+        Packed {
+            words: words.into_boxed_slice(),
+            names: names.into_boxed_slice(),
+        }
+    }
+
+    /// Each read, in order.
+    ///
+    /// # Cost
+    ///
+    /// Constant for each read given.
+    pub fn iter(&self) -> impl Iterator<Item = Read> + '_ {
+        self.words
+            .iter()
+            .filter_map(|word| unpack(*word))
+            .chain(self.names.iter().cloned())
+    }
+
+    /// Whether `read` is among them.
+    ///
+    /// # Cost
+    ///
+    /// A binary search of the words, or a scan of the names.
+    pub fn contains(&self, read: &Read) -> bool {
+        match pack(read) {
+            Some(word) => self.words.binary_search(&word).is_ok(),
+            None => self.names.contains(read),
+        }
+    }
+
+    /// How many reads there are.
+    pub fn len(&self) -> usize {
+        self.words.len() + self.names.len()
+    }
+
+    /// Whether there is none.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// A read as one word: its kind in the top byte, the table it names in the
+/// byte below, and its id in the low half. The kinds go in the order of the
+/// cases of [`Read`], so the words sort as the reads do. `None` for a name.
+fn pack(read: &Read) -> Option<u64> {
+    let (kind, table, id): (u64, u64, u32) = match read {
+        Read::Decl(id) => (0, 0, id.index()),
+        Read::Body(id) => (1, 0, id.index()),
+        Read::HasBody(id) => (2, 0, id.index()),
+        Read::TypeCon(id) => (3, 0, id.index()),
+        Read::Ctor(id) => (4, 0, id.index()),
+        Read::Table(table) => (5, *table as u64, 0),
+        Read::Builtin(at) => (6, 0, *at),
+        Read::Derived(table, id) => (7, *table as u64, id.index()),
+        Read::Name { .. } => return None,
+    };
+    Some(kind << 56 | table << 32 | u64::from(id))
+}
+
+/// The read [`pack`] made `word` of.
+fn unpack(word: u64) -> Option<Read> {
+    let (kind, table, id) = (word >> 56, (word >> 32) & 0xff, word as u32);
+    Some(match kind {
+        0 => Read::Decl(GlobalId::new(id)),
+        1 => Read::Body(GlobalId::new(id)),
+        2 => Read::HasBody(GlobalId::new(id)),
+        3 => Read::TypeCon(TypeConId::new(id)),
+        4 => Read::Ctor(CtorId::new(id)),
+        5 => Read::Table(*Table::ALL.get(table as usize)?),
+        6 => Read::Builtin(id),
+        7 => Read::Derived(*Derived::ALL.get(table as usize)?, GlobalId::new(id)),
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_reads_come_back_each_once_in_order() {
+        let name = Read::Name {
+            member: false,
+            module: 1,
+            name: "x".to_string(),
+            answer: None,
+        };
+        let reads = vec![
+            Read::Derived(Derived::NotBuiltin, GlobalId::new(2)),
+            Read::Body(GlobalId::new(7)),
+            name.clone(),
+            Read::Table(Table::Roots),
+            Read::Decl(GlobalId::new(u32::MAX - 1)),
+            Read::Builtin(3),
+            Read::Body(GlobalId::new(7)),
+            Read::Ctor(CtorId::new(0)),
+        ];
+        let packed = Packed::new(reads.clone());
+        let mut sorted = reads;
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(packed.iter().collect::<Vec<_>>(), sorted);
+        assert!(packed.contains(&name));
+        assert!(packed.contains(&Read::Builtin(3)));
+        assert!(!packed.contains(&Read::Builtin(4)));
+        let other = Packed::new([Read::Builtin(4), Read::Builtin(3)]);
+        assert_eq!(Packed::union([&packed, &other]).len(), packed.len() + 1);
+    }
 
     #[test]
     fn a_memo_notes_again_what_it_read_where_it_answers() {

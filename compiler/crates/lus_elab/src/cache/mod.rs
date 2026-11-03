@@ -3799,7 +3799,7 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
         // The kernel's reads of the members are what the key holds.
         let reads: Vec<Read> = verdict
             .reads
-            .into_iter()
+            .iter()
             .filter(|read| match read {
                 Read::Decl(id) | Read::Body(id) | Read::HasBody(id) | Read::Derived(_, id) => {
                     !members.contains(id)
