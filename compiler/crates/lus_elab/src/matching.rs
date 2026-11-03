@@ -465,7 +465,7 @@ fn walk<'r>(
     // which a mismatch in a branch prints, and the head of the path of a field
     // a pattern on a path leaves out.
     let names = ctx.names();
-    let text = ctx.print(subject.term, &names);
+    let text = ctx.print_computed(subject.term, &names);
     let path = is_path(ctx, subject.term, 0);
     let bound_name = if path {
         ctx.no_name()

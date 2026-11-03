@@ -1209,6 +1209,56 @@ fn a_glued_argument_is_forced_before_the_binary_rule() {
     }
 }
 
+/// `same(n) = n`: a global whose call is glued, so reading one runs it.
+fn define_same(p: &mut Prelude) -> GlobalId {
+    let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+    let ty = p.b.pi(&[n], p.nat_ty);
+    let body = p.b.var(0);
+    let value = p.b.lam(&[n], body);
+    p.b.define("same", ty, value)
+}
+
+#[test]
+fn a_rule_on_a_call_fires_when_its_own_call_is_forced() {
+    let region = Region::new();
+    // Reading `same(3)` runs a call, so making `add(same(3), 4)` tries no
+    // rule. Forcing it runs the rule, which reads `same(3)`, and not the
+    // body of `add`.
+    let mut p = Prelude::new(true);
+    let same = define_same(&mut p);
+    let three = p.b.nat_lit(3);
+    let inner = p.call(same, &[three]);
+    let four = p.b.nat_lit(4);
+    let sum = p.call(p.add, &[inner, four]);
+    let mut cx = p.b.take_cx(&region);
+    let value = ok(eval(&cx, &Env::empty(), sum));
+    assert_eq!(cx.forces(), 0);
+    assert_eq!(
+        p.show(&mut cx, &value, QuoteMode::Folded),
+        "add(same(3), 4)"
+    );
+    let forced = ok(force(&cx, value));
+    assert!(matches!(forced, Value::Nat(_)), "{forced:?}");
+    assert_eq!(p.show(&mut cx, &forced, QuoteMode::Folded), "7");
+    // The cell of the call and the cell of `same(3)`.
+    assert_eq!(cx.forces(), 2);
+}
+
+#[test]
+fn a_call_on_a_call_that_gives_no_number_is_made_unfolding_nothing() {
+    let region = Region::new();
+    let mut p = Prelude::new(true);
+    let same = define_same(&mut p);
+    let x = p.b.var(0);
+    let inner = p.call(same, &[x]);
+    let one = p.b.nat_lit(1);
+    let sum = p.call(p.add, &[inner, one]);
+    let cx = p.b.take_cx(&region);
+    let value = ok(eval(&cx, &context(&region, 1), sum));
+    assert!(matches!(value, Value::Unfold(..)), "{value:?}");
+    assert_eq!(cx.forces(), 0, "`same(x)` was run to try the rule");
+}
+
 #[test]
 fn a_call_on_a_variable_unfolds_as_any_global_does() {
     let region = Region::new();
