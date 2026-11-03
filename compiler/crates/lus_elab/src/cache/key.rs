@@ -1,15 +1,18 @@
 //! The key of a statement, read off its tokens, and its places, counted in
 //! tokens.
 //!
-//! A statement is keyed by what it says, not by where it stands or how it is
-//! laid out: its tokens, each by its kind and its text, without comments or
-//! whitespace, and with the name of its item: the names it makes come from
-//! that name, as the symbol of an `extern` does, so an entry of one name
-//! holds nothing another name can take, and each part of an async
-//! function, which the parser writes at the span of the function, has a key
-//! of its own. A place of the statement is the token it starts
-//! at and the token it ends at, so whitespace or a comment added inside it
-//! moves no place an entry keeps.
+//! A statement is keyed by what it says, not by where it stands in its file
+//! or how it is laid out: its tokens, each by its kind and its text, without
+//! comments or whitespace, with the name of its item and with the name of
+//! its module. The names it makes come from the name of its item, as the
+//! symbol of an `extern` does, so an entry of one name holds nothing another
+//! name can take, and each part of an async function, which the parser
+//! writes at the span of the function, has a key of its own. What it makes
+//! of the table of builtins comes from its module (a name of `std.*` is
+//! one, by its path), and is no read an entry checks, so a statement of one
+//! module takes no entry of another. A place of the statement is the token
+//! it starts at and the token it ends at, so whitespace or a comment added
+//! inside it moves no place an entry keeps.
 
 use lus_diag::span::FileId;
 use lus_image::hash::{Hash, Hasher};
@@ -64,17 +67,18 @@ impl Tokens {
     }
 }
 
-/// The key of a statement whose text is `text`, of the item named `name`,
-/// and the part of its item it is (`"def"`, `"decl"`).
+/// The key of a statement whose text is `text`, of the module named
+/// `module` and the item named `name`, and the part of its item it is
+/// (`"def"`, `"decl"`).
 ///
 /// # Cost
 ///
 /// One lexing of the text, and one hash of its tokens, laid out in one run
 /// of bytes: each token is its kind, the length of its text and the text.
-pub(crate) fn statement_key(text: &str, name: &str, part: &str) -> (Hash, Tokens) {
+pub(crate) fn statement_key(text: &str, module: &str, name: &str, part: &str) -> (Hash, Tokens) {
     let (tokens, _) = lex(FileId::new(0), text);
     let mut hasher = Hasher::new("luminus cache 1 statement");
-    hasher.text(part).text(name);
+    hasher.text(module).text(part).text(name);
     let mut found = Tokens::default();
     let mut laid = Vec::with_capacity(text.len() + 8 * tokens.len());
     for token in &tokens {
@@ -99,29 +103,38 @@ mod tests {
 
     #[test]
     fn layout_and_comments_keep_the_key() {
-        let one = statement_key("def f(x: Nat) -> Nat = x", "f", "def").0;
-        let two = statement_key("def f(x: Nat)   // a note\n    -> Nat\n  = x", "f", "def").0;
+        let one = statement_key("def f(x: Nat) -> Nat = x", "m", "f", "def").0;
+        let two = statement_key(
+            "def f(x: Nat)   // a note\n    -> Nat\n  = x",
+            "m",
+            "f",
+            "def",
+        )
+        .0;
         assert_eq!(one, two);
     }
 
     #[test]
     fn every_name_is_in_the_key() {
-        let one = statement_key("def f(x: Nat) -> Nat = x", "f", "def").0;
-        let two = statement_key("def gg(x: Nat) -> Nat = x", "gg", "def").0;
+        let one = statement_key("def f(x: Nat) -> Nat = x", "m", "f", "def").0;
+        let two = statement_key("def gg(x: Nat) -> Nat = x", "m", "gg", "def").0;
         assert_ne!(one, two);
-        let three = statement_key("def f(y: Nat) -> Nat = y", "f", "def").0;
+        let three = statement_key("def f(y: Nat) -> Nat = y", "m", "f", "def").0;
         assert_ne!(one, three);
         // Two parts of one async function have one text.
-        let four = statement_key("def f(x: Nat) -> Nat = x", "f#step", "def").0;
+        let four = statement_key("def f(x: Nat) -> Nat = x", "m", "f#step", "def").0;
         assert_ne!(one, four);
+        // A statement of `std` names the table of builtins by its module.
+        let five = statement_key("def f(x: Nat) -> Nat = x", "std.m", "f", "def").0;
+        assert_ne!(one, five);
     }
 
     #[test]
     fn a_place_is_kept_in_tokens() {
-        let (_, tokens) = statement_key("def f = add(1, 2)", "f", "def");
+        let (_, tokens) = statement_key("def f = add(1, 2)", "m", "f", "def");
         let place = tokens.place(8, 17);
         assert_eq!(place, Some((3, 8)));
-        let (_, moved) = statement_key("def f =   add( 1, 2 )", "f", "def");
+        let (_, moved) = statement_key("def f =   add( 1, 2 )", "m", "f", "def");
         assert_eq!(place.and_then(|place| moved.span(place)), Some((10, 21)));
     }
 }

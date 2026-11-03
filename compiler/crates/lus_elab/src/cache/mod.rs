@@ -1,9 +1,10 @@
 //! Entries of the bodies of top-level definitions, kept for a later run that
 //! takes them in place of elaborating a body again.
 //!
-//! An entry is found by the key of its statement: its tokens, without
-//! layout and without its own name (`key`). It holds the body's terms as a
-//! piece of the store (`lus_core::store::portable`), the universe levels it
+//! An entry is found by the key of its statement: its tokens without
+//! layout, the name of its item and the name of its module (`key`). It
+//! holds the body's terms as a piece of the store
+//! (`lus_core::store::portable`), the universe levels it
 //! made with their constraints, what the passes found of it, and every read
 //! its elaboration made of what earlier statements made, in slots
 //! (`slots`): a later run takes the entry when every read reads the same
@@ -1296,13 +1297,13 @@ fn counts(ctx: &Ctx<'_, '_>) -> [u32; 4] {
     ]
 }
 
-/// The module, the name of the item and whether the statement is the
-/// item's forward declaration.
+/// The name of the statement, `module.item/part`, the part (whether it is
+/// the item's forward declaration), the module and the name of the item.
 fn statement_name(
     ctx: &Ctx<'_, '_>,
     item: ItemRef,
     stmt: StmtId,
-) -> (String, &'static str, String) {
+) -> (String, &'static str, String, String) {
     let session = ctx.session();
     let module = session.name_of(item.module);
     let found = session.items(item.module).get(item.index as usize);
@@ -1311,7 +1312,12 @@ fn statement_name(
         Some(found) if found.declaration == Some(stmt) => "decl",
         _ => "def",
     };
-    (format!("{module}.{name}/{part}"), part, name.to_string())
+    (
+        format!("{module}.{name}/{part}"),
+        part,
+        module.to_string(),
+        name.to_string(),
+    )
 }
 
 /// The decided holes the table of the library holds by their ids, each by
@@ -1367,7 +1373,7 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
     {
         module_begins(ctx, item.module);
     }
-    let (name, part, own) = statement_name(ctx, item, stmt);
+    let (name, part, module, own) = statement_name(ctx, item, stmt);
     let (file, span) = ctx
         .session()
         .module(item.module)
@@ -1383,7 +1389,7 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
     let (hash, tokens) = found.unwrap_or_else(|| {
         let text = ctx.session().sources.text(file);
         let text = text.get(span.0 as usize..span.1 as usize).unwrap_or("");
-        key::statement_key(text, &own, part)
+        key::statement_key(text, &module, &own, part)
     });
     let machine = crate::machine::of_statement(ctx, stmt);
     let starts = counts(ctx);
