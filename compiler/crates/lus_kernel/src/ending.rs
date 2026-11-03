@@ -729,9 +729,10 @@ pub(crate) fn holds_endless<S: Terms>(
     code_only: Option<&[Vec<bool>]>,
     id: GlobalId,
 ) -> bool {
-    let mut seen_globals: FxSet<GlobalId> = FxSet::default();
-    seen_globals.insert(id);
+    // Most globals are no record, so the set is made only for one that is.
     record_of(store, signature, id).is_some_and(|record| {
+        let mut seen_globals: FxSet<GlobalId> = FxSet::default();
+        seen_globals.insert(id);
         record_endless(store, signature, table, code_only, record, seen_globals)
     })
 }
