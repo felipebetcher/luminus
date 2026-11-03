@@ -9,6 +9,7 @@
 //! it does not read again.
 
 use lus_core::check::closed::Table;
+use lus_core::eval::Cx;
 use lus_core::ids::{CtorId, GlobalId, LevelId, Name, TypeConId};
 use lus_core::library::{Found, Known};
 use lus_core::read_set;
@@ -20,11 +21,61 @@ use super::slots::{Answers, Entity, EntityKind, Of, Value};
 use super::{Kind, State};
 use crate::ctx::Ctx;
 use crate::lookup::Head;
-use crate::session::ModuleId;
+use crate::session::{ModuleId, Session};
+
+/// What the answers of a run read of the elaborator: the whole context, or,
+/// while a hole is decided, the parts of it the decider does not hold. A
+/// read that only the whole context answers is answered by nothing there,
+/// and a record that holds one does not hold.
+pub(crate) trait View<'s, 'r> {
+    /// The context of the core.
+    fn cx(&self) -> &Cx<'r>;
+    /// The session of the run.
+    fn session(&self) -> &'s Session;
+    /// The top-level statement being elaborated.
+    fn statement(&self) -> u32;
+    /// The text of a name of the run.
+    fn text_of(&self, name: Name) -> String;
+    /// The name of the run with this text.
+    fn find_name(&self, text: &str) -> Option<Name>;
+    /// How many levels the run made.
+    fn level_count(&self) -> u32;
+    /// The cache of the run, when it has one.
+    fn cache(&self) -> Option<&State>;
+    /// The whole context, when this is it.
+    fn whole(&self) -> Option<&Ctx<'s, 'r>>;
+}
+
+impl<'s, 'r> View<'s, 'r> for Ctx<'s, 'r> {
+    fn cx(&self) -> &Cx<'r> {
+        Ctx::cx(self)
+    }
+    fn session(&self) -> &'s Session {
+        Ctx::session(self)
+    }
+    fn statement(&self) -> u32 {
+        Ctx::statement(self)
+    }
+    fn text_of(&self, name: Name) -> String {
+        Ctx::text_of(self, name)
+    }
+    fn find_name(&self, text: &str) -> Option<Name> {
+        Ctx::find_name(self, text)
+    }
+    fn level_count(&self) -> u32 {
+        self.levels().level_count()
+    }
+    fn cache(&self) -> Option<&State> {
+        Ctx::cache(self)
+    }
+    fn whole(&self) -> Option<&Ctx<'s, 'r>> {
+        Some(self)
+    }
+}
 
 /// The run's answers, for the statement being elaborated.
 pub(crate) struct Run<'c, 's, 'r> {
-    pub(crate) ctx: &'c Ctx<'s, 'r>,
+    pub(crate) ctx: &'c dyn View<'s, 'r>,
     /// The table of what may not end, where a read of it may be checked.
     pub(crate) closed: Option<&'c mut Table>,
     pub(crate) state: &'c State,
@@ -179,12 +230,12 @@ pub(crate) fn entity_of(outside: Outside) -> Option<Entity> {
 }
 
 /// The text of a name of the run.
-pub(crate) fn name_text(ctx: &Ctx<'_, '_>, name: Name) -> String {
+pub(crate) fn name_text(ctx: &dyn View<'_, '_>, name: Name) -> String {
     ctx.text_of(name)
 }
 
 /// Whether a table of the run holds the decided hole by its id.
-pub(crate) fn identified(ctx: &Ctx<'_, '_>, id: lus_core::ids::DecidedId) -> bool {
+pub(crate) fn identified(ctx: &dyn View<'_, '_>, id: lus_core::ids::DecidedId) -> bool {
     super::equations(ctx)
         .iter()
         .any(|(_, found)| *found == Some(id))
@@ -304,13 +355,14 @@ impl Run<'_, '_, '_> {
             }
             (Of::Info, Entity::Global(id)) => Some((self.info?.global_hash(id), Vec::new())),
             (Of::Seen, Entity::Global(id)) => {
-                let key = crate::machine::of_plain(self.ctx, id)?;
+                let whole = self.ctx.whole()?;
+                let key = crate::machine::of_plain(whole, id)?;
                 // Each term counts by its shape, in the order the kept form
                 // names it; a site is where the text puts it.
                 let mut shapes = Vec::new();
                 let (bytes, named) = self.shapes(|export| {
                     let kept = crate::machine::kept_seen(
-                        self.ctx,
+                        whole,
                         key,
                         &mut |term| {
                             let at = export.term(term).ok()?;
@@ -383,12 +435,16 @@ impl Answers for Run<'_, '_, '_> {
         found.map(head_entity)
     }
 
-    fn made(&mut self, item: crate::items::ItemRef) -> (Option<GlobalId>, Option<TypeConId>, bool) {
-        (
-            self.ctx.global_of_item(item),
-            self.ctx.type_of_item(item),
-            self.ctx.is_absent(item),
-        )
+    fn made(
+        &mut self,
+        item: crate::items::ItemRef,
+    ) -> Option<(Option<GlobalId>, Option<TypeConId>, bool)> {
+        let ctx = self.ctx.whole()?;
+        Some((
+            ctx.global_of_item(item),
+            ctx.type_of_item(item),
+            ctx.is_absent(item),
+        ))
     }
 
     fn anchor(&mut self, kind: EntityKind, key: &str, local: u32) -> Option<Entity> {
@@ -397,7 +453,7 @@ impl Answers for Run<'_, '_, '_> {
             Kind::Global => signature.global_count(),
             Kind::TypeCon => signature.type_con_count(),
             Kind::Ctor => signature.ctor_count(),
-            Kind::Level => self.ctx.levels().level_count(),
+            Kind::Level => self.ctx.level_count(),
         };
         let session = self.ctx.session();
         match kind {

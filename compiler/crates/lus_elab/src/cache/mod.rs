@@ -17,7 +17,7 @@
 
 mod key;
 mod slots;
-mod values;
+pub(crate) mod values;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1222,7 +1222,9 @@ fn statement_name(
 
 /// The decided holes the table of the library holds by their ids, each by
 /// a name of its place in the table.
-pub(crate) fn equations(ctx: &Ctx<'_, '_>) -> Vec<(String, Option<lus_core::ids::DecidedId>)> {
+pub(crate) fn equations(
+    ctx: &dyn values::View<'_, '_>,
+) -> Vec<(String, Option<lus_core::ids::DecidedId>)> {
     equations_in(ctx.cx().signature().builtins())
 }
 
@@ -3957,7 +3959,7 @@ fn reads_of(reads: &Reads, binding: &slots::Binding) -> Vec<Read> {
 /// The decisions kept for a problem whose shape hashes to `key`, which
 /// names `outside` outside itself in this run, whose reads hold.
 pub(crate) fn decision_candidates(
-    ctx: &Ctx<'_, '_>,
+    ctx: &dyn values::View<'_, '_>,
     key: &Hash,
     outside: &[Outside],
 ) -> Vec<TakenDecision> {

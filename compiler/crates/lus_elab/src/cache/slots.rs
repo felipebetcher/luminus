@@ -516,8 +516,8 @@ pub(crate) trait Answers {
     /// What `text` reaches from the module, or among its `pub` names.
     fn name(&mut self, member: bool, scope: ModuleId, text: &str) -> Option<Entity>;
     /// What an item made: its global, its type former, whether it is
-    /// absent.
-    fn made(&mut self, item: ItemRef) -> (Option<GlobalId>, Option<TypeConId>, bool);
+    /// absent; `None` when the run cannot say.
+    fn made(&mut self, item: ItemRef) -> Option<(Option<GlobalId>, Option<TypeConId>, bool)>;
     /// A thing by the module and name of the item that made it and its place.
     fn anchor(&mut self, kind: EntityKind, key: &str, local: u32) -> Option<Entity>;
     /// The module and name of the item that made a thing, and its place.
@@ -610,7 +610,9 @@ fn holds(rec: Rec<'_>, binding: &mut Binding, answers: &mut dyn Answers) -> bool
             let Some(Entity::Item(item)) = binding.get(item) else {
                 return false;
             };
-            let (now_global, now_type, now_absent) = answers.made(item);
+            let Some((now_global, now_type, now_absent)) = answers.made(item) else {
+                return false;
+            };
             now_absent == absent
                 && same(binding, global, now_global.map(Entity::Global))
                 && same(binding, type_con, now_type.map(Entity::TypeCon))
@@ -807,7 +809,10 @@ impl<'a> Recorder<'a> {
         // What the reader's own item made gets a slot like any other: the
         // binding checks it is what the item made, and no read of it is
         // written.
-        let (global, type_con, absent) = self.answers.made(item);
+        let Some((global, type_con, absent)) = self.answers.made(item) else {
+            self.parts.lost = true;
+            return;
+        };
         let global = global.map(|found| self.named(Entity::Global(found)));
         let type_con = type_con.map(|found| self.named(Entity::TypeCon(found)));
         self.parts.recs.data.extend_from_slice(&[

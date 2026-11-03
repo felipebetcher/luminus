@@ -5085,30 +5085,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
         Ok(decided)
     }
 
-    /// Opens the decisions of holes by their problem for the holes of
-    /// `metas`, which are decided next: what an earlier run decided of each
-    /// of their problems is offered ([`crate::decisions`]). The caller
-    /// closes them with [`crate::decisions::close`] once they are decided.
-    ///
-    /// # Cost
-    ///
-    /// One [`crate::decisions::of_holes`] and one lookup of each problem
-    /// in the store; nothing while every hole is reported.
-    fn open_decisions(&mut self, metas: &[MetaId]) {
-        let options = crate::decisions::Options::of(self.hole_budget, Stages::Both, false);
-        let problems = match self.reports_holes || !crate::decisions::wanted(self) {
-            true => Vec::new(),
-            false => crate::decisions::of_holes(
-                &mut self.cx,
-                &self.hole_sites,
-                &self.texts,
-                options,
-                metas,
-            ),
-        };
-        crate::decisions::open_with(self, problems);
-    }
-
     /// What deciding a hole reads besides its site: how many sites there
     /// are, the solutions, the rewrites of the store and the levels.
     fn hole_stamp(&self) -> HoleStamp {
@@ -5134,7 +5110,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             // at the end of the definition: what this scope defines is put
             // away meanwhile.
             let here = self.put_aside();
-            self.open_decisions(&[meta]);
+            crate::decisions::open_frame(self);
             let Ctx {
                 cx,
                 levels,
@@ -5150,6 +5126,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
                 module,
                 items,
                 types,
+                cache,
+                by_text,
+                statement,
                 ..
             } = self;
             let mut holes = Decide::new(
@@ -5165,6 +5144,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
             .within(*hole_budget)
             .reporting(*reports_holes)
             .keeping(hole_reads)
+            .asking(crate::decisions::Asking::of(
+                cache.as_deref(),
+                by_text,
+                session,
+                *statement,
+            ))
             .searching(measures);
             let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta);
             crate::decisions::close(self);
@@ -5266,19 +5251,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // branches define and which of its variables run are named by
         // levels of their own, and are put away meanwhile.
         let here = self.put_aside();
-        let options = crate::decisions::Options::of(self.hole_budget, stages, quiet);
-        let asked = match crate::decisions::wanted(self) {
-            true => crate::decisions::problem(
-                &mut self.cx,
-                &self.texts,
-                closed,
-                site.arity.0,
-                Some(site),
-                options,
-            ),
-            false => None,
-        };
-        crate::decisions::open_with(self, asked.into_iter().collect());
+        crate::decisions::open_frame(self);
         let base = self.meta_base;
         let measures = self.searched_measures();
         let Ctx {
@@ -5296,6 +5269,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
             module,
             items,
             types,
+            cache,
+            by_text,
+            statement,
             ..
         } = self;
         let mut holes = Decide::new(
@@ -5312,6 +5288,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
         .reporting(*reports_holes)
         .quiet(quiet)
         .keeping(hole_reads)
+        .asking(crate::decisions::Asking::of(
+            cache.as_deref(),
+            by_text,
+            session,
+            *statement,
+        ))
         .staged(stages)
         .reading_on(binders)
         .searching(measures);
@@ -6197,9 +6179,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.holes_decided = true;
         let base = self.meta_base;
         let first_hole = self.found_holes.len();
-        let sites = self.hole_sites.get(self.first_hole_site..).unwrap_or(&[]);
-        let metas = crate::decisions::metas_of(&self.cx, sites);
-        self.open_decisions(&metas);
+        crate::decisions::open_frame(self);
         let Ctx {
             cx,
             levels,
@@ -6216,6 +6196,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
             module,
             items,
             types,
+            cache,
+            by_text,
+            statement,
             ..
         } = self;
         let mut holes = Decide::new(
@@ -6230,7 +6213,13 @@ impl<'s, 'r> Ctx<'s, 'r> {
         ))
         .within(*hole_budget)
         .reporting(*reports_holes)
-        .keeping(hole_reads);
+        .keeping(hole_reads)
+        .asking(crate::decisions::Asking::of(
+            cache.as_deref(),
+            by_text,
+            session,
+            *statement,
+        ));
         let ended = unifier.decide(cx, levels, &mut AtEnd(&mut holes));
         crate::decisions::close(self);
         // A hole that was not decided leaves its metavariable unsolved, so the
