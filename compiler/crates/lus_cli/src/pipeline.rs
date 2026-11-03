@@ -220,7 +220,7 @@ impl Pipeline {
             .map(GlobalId::new)
             .collect();
         let offers = lus_elab::verdicts::kept(run).then(|| {
-            lus_elab::verdicts::offers(run, &ids)
+            lus_elab::verdicts::offers(run, &ids, lus_elab::verdicts::At::Sent)
                 .into_iter()
                 .map(offered)
                 .collect()
@@ -281,7 +281,11 @@ impl Pipeline {
         // say again, and the run reports that one. What the thread accepted
         // is kept, though a refusal leaves its answer to the run.
         let (answer, accepted) = self.answer.take()?.join().ok().flatten()?;
-        lus_elab::verdicts::keep(run, accepted.into_iter().map(found).collect());
+        lus_elab::verdicts::keep(
+            run,
+            accepted.into_iter().map(found).collect(),
+            lus_elab::verdicts::At::Sent,
+        );
         answer
     }
 

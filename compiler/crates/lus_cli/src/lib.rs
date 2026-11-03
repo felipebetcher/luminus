@@ -535,7 +535,7 @@ fn kernel(
             )
         }
         None => {
-            let offers = lus_elab::verdicts::offers(run, &globals)
+            let offers = lus_elab::verdicts::offers(run, &globals, lus_elab::verdicts::At::End)
                 .into_iter()
                 .map(pipeline::offered)
                 .collect();
@@ -555,7 +555,7 @@ fn kernel(
             };
             // A refusal is never kept; what was accepted beside it is.
             let found = accepted.into_iter().map(pipeline::found).collect();
-            lus_elab::verdicts::keep(run, found);
+            lus_elab::verdicts::keep(run, found, lus_elab::verdicts::At::End);
             answer
         }
     };

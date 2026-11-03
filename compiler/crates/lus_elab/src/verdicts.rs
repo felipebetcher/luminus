@@ -49,8 +49,19 @@ pub fn kept(run: &Elaboration<'_, '_>) -> bool {
 ///
 /// One lookup in the store for each global, and one check of the reads of
 /// each verdict found.
-pub fn offers(run: &mut Elaboration<'_, '_>, globals: &[GlobalId]) -> Vec<Offer> {
-    crate::cache::verdict_offers(run, globals)
+pub fn offers(run: &mut Elaboration<'_, '_>, globals: &[GlobalId], at: At) -> Vec<Offer> {
+    crate::cache::verdict_offers(run, globals, at)
+}
+
+/// When the kernel checks the globals a verdict is offered or kept for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum At {
+    /// As their piece of a module goes to the kernel's thread: the kernel
+    /// reads what the run made up to there, and a run made of the same
+    /// sources up to there gives the same verdicts.
+    Sent,
+    /// At the end of the run, over all of it.
+    End,
 }
 
 /// Keeps what the kernel found, for a later run.
@@ -59,6 +70,6 @@ pub fn offers(run: &mut Elaboration<'_, '_>, globals: &[GlobalId]) -> Vec<Offer>
 ///
 /// One export of the ids of each verdict, and one write to the store for
 /// all of them.
-pub fn keep(run: &mut Elaboration<'_, '_>, found: Vec<Found>) {
-    crate::cache::keep_verdicts(run, found);
+pub fn keep(run: &mut Elaboration<'_, '_>, found: Vec<Found>, at: At) {
+    crate::cache::keep_verdicts(run, found, at);
 }
