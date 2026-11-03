@@ -77,9 +77,29 @@ impl Hasher {
     ///
     /// # Cost
     ///
-    /// Constant: BLAKE3 derives the key of the context.
+    /// Constant: BLAKE3 derives the key of a context once on each thread,
+    /// and a scan of the few contexts derived finds it again.
     pub fn new(context: &'static str) -> Hasher {
-        Hasher(blake3::Hasher::new_derive_key(context))
+        use blake3::hazmat::HasherExt;
+        thread_local! {
+            static KEYS: std::cell::RefCell<Vec<(&'static str, blake3::hazmat::ContextKey)>> =
+                const { std::cell::RefCell::new(Vec::new()) };
+        }
+        let key = KEYS.with(|keys| {
+            let mut keys = keys.borrow_mut();
+            let found = keys
+                .iter()
+                .find(|(known, _)| std::ptr::eq(*known, context) || *known == context);
+            match found {
+                Some((_, key)) => *key,
+                None => {
+                    let key = blake3::hazmat::hash_derive_key_context(context);
+                    keys.push((context, key));
+                    key
+                }
+            }
+        });
+        Hasher(blake3::Hasher::new_from_context_key(&key))
     }
 
     /// Adds bytes as they are.
@@ -196,6 +216,18 @@ pub fn hash_bytes(context: &'static str, bytes: &[u8]) -> Hash {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_context_derived_once_hashes_as_one_derived_each_time() {
+        for _ in 0..2 {
+            let mut kept = Hasher::new("luminus cache 1 test");
+            kept.bytes(b"some bytes");
+            let fresh = blake3::Hasher::new_derive_key("luminus cache 1 test")
+                .update(b"some bytes")
+                .finalize();
+            assert_eq!(kept.finish_hash().0, *fresh.as_bytes());
+        }
+    }
+
     use super::*;
 
     #[test]

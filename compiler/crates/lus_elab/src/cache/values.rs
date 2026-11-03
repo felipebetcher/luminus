@@ -35,6 +35,43 @@ pub(crate) struct Run<'c, 's, 'r> {
     pub(crate) sent: Option<&'c Sent>,
 }
 
+/// What a read of a declaration finds beside the shape of its type: its
+/// kind, how it unfolds, and its flags.
+pub(crate) type DeclFlags = (
+    lus_core::signature::GlobalKind,
+    lus_core::term::Unfold,
+    bool,
+    bool,
+    bool,
+    Option<u32>,
+    lus_core::signature::Compile,
+);
+
+fn decl_flags(
+    signature: &lus_core::signature::Signature,
+    id: GlobalId,
+    decl: &lus_core::signature::GlobalDecl,
+) -> DeclFlags {
+    (
+        decl.kind,
+        decl.unfold,
+        signature.is_action(id),
+        signature.is_ghost(id),
+        signature.runs_in_checker(id),
+        signature.variadic(id),
+        signature.compile(id),
+    )
+}
+
+/// The parts of the table of builtins, past its names: what a read of a
+/// part depends on. The name of the value of a some-type is the run's and
+/// does not move within it, so it is not among them.
+pub(crate) type Parts = (
+    lus_core::signature::Equations,
+    Option<GlobalId>,
+    Option<GlobalId>,
+);
+
 /// What the tables a read may name held when a module went to the kernel:
 /// the table of builtins, the module, and the tables of the signature. The
 /// kernel reads them as they were then, and a verdict of the module is
@@ -92,27 +129,6 @@ pub(crate) fn identified(ctx: &Ctx<'_, '_>, id: lus_core::ids::DecidedId) -> boo
         .any(|(_, found)| *found == Some(id))
 }
 
-/// The table a read of a name of the table of builtins is: the name by
-/// what it is in the table, since two names of the library may share a
-/// text, as the type `Array` and the constructor `Array` of `Layout` do.
-pub(crate) fn known_table(known: Known) -> String {
-    format!("builtin {known:?}")
-}
-
-/// A name of the table of builtins, by what [`known_table`] writes of it.
-pub(crate) fn known_by_name(text: &str) -> Option<&'static Known> {
-    static BY_NAME: std::sync::OnceLock<std::collections::BTreeMap<String, usize>> =
-        std::sync::OnceLock::new();
-    let by_name = BY_NAME.get_or_init(|| {
-        Known::ALL
-            .iter()
-            .enumerate()
-            .map(|(at, known)| (format!("{known:?}"), at))
-            .collect()
-    });
-    by_name.get(text).and_then(|at| Known::ALL.get(*at))
-}
-
 /// The entity a head of a lookup is.
 pub(crate) fn head_entity(head: Head) -> Entity {
     match head {
@@ -147,36 +163,10 @@ impl Run<'_, '_, '_> {
                 // The shape of the type is kept once its statement ended; the
                 // flags are read each time, since the passes mark actions
                 // after the statement.
-                let kept = self.state.final_entity(entity);
-                let found = kept
-                    .then(|| self.state.type_shapes.borrow().get(&id).cloned())
-                    .flatten();
-                let found = match found {
-                    Some(found) => found,
-                    None => {
-                        let found = self.shapes(|export| {
-                            let at = export.term(decl.ty).ok()?;
-                            Some(export.hash_of(at))
-                        });
-                        if kept {
-                            self.state
-                                .type_shapes
-                                .borrow_mut()
-                                .insert(id, found.clone());
-                        }
-                        found
-                    }
-                };
-                let (shape, named) = found?;
+                let (shape, named) = self.type_shape(id)?;
                 let mut hasher = Hasher::new("luminus cache 1 decl");
-                hasher
-                    .hash(&shape)
-                    .text(&format!("{:?} {:?}", decl.kind, decl.unfold))
-                    .u8(u8::from(signature.is_action(id)))
-                    .u8(u8::from(signature.is_ghost(id)))
-                    .u8(u8::from(signature.runs_in_checker(id)))
-                    .text(&format!("{:?}", signature.variadic(id)))
-                    .text(&format!("{:?}", signature.compile(id)));
+                hasher.hash(&shape);
+                std::hash::Hash::hash(&decl_flags(signature, id, &decl), &mut hasher);
                 Some((hasher.finish_hash(), named))
             }
             (Of::Body, Entity::Global(id)) => {
@@ -324,6 +314,31 @@ impl Run<'_, '_, '_> {
     }
 }
 
+impl Run<'_, '_, '_> {
+    /// The shape of the type of `global`, kept once its statement ended.
+    pub(crate) fn type_shape(&self, global: GlobalId) -> Option<super::Shape> {
+        let ty = self.ctx.cx().signature().global(global)?.ty;
+        let kept = self.state.final_entity(Entity::Global(global));
+        let found = kept
+            .then(|| self.state.type_shapes.borrow().get(&global).cloned())
+            .flatten();
+        if let Some(found) = found {
+            return found;
+        }
+        let found = self.shapes(|export| {
+            let at = export.term(ty).ok()?;
+            Some(export.hash_of(at))
+        });
+        if kept {
+            self.state
+                .type_shapes
+                .borrow_mut()
+                .insert(global, found.clone());
+        }
+        found
+    }
+}
+
 impl Answers for Run<'_, '_, '_> {
     fn name(&mut self, member: bool, scope: ModuleId, text: &str) -> Option<Entity> {
         let session = self.ctx.session();
@@ -416,8 +431,38 @@ impl Answers for Run<'_, '_, '_> {
     }
 
     fn value(&mut self, of: Of, entity: Entity) -> Option<Value> {
-        // What the tables of the passes say, and a declaration's flags,
-        // change after the statement: neither is kept whole.
+        // A declaration is kept with its flags, which the passes change
+        // after the statement: it holds while they are the same.
+        if let (Of::Decl, Entity::Global(id)) = (of, entity)
+            && self.state.final_entity(entity)
+        {
+            let signature = self.ctx.cx().signature();
+            let was = read_set::pause();
+            let flags = signature
+                .global(id)
+                .map(|decl| decl_flags(signature, id, decl));
+            read_set::resume(was);
+            let flags = flags?;
+            if let Some((kept, value)) = self.state.decls.borrow().get(&id)
+                && *kept == flags
+            {
+                return Some(value.clone());
+            }
+            let was = read_set::pause();
+            let found = self
+                .computed(of, entity)
+                .map(|(hash, named)| (hash, std::rc::Rc::from(named)));
+            read_set::resume(was);
+            if let Some(value) = &found {
+                self.state
+                    .decls
+                    .borrow_mut()
+                    .insert(id, (flags, value.clone()));
+            }
+            return found;
+        }
+        // What the tables of the passes say changes after the statement: it
+        // is not kept.
         let kept = !matches!(of, Of::Info | Of::Decl) && self.state.final_entity(entity);
         if kept && let Some(found) = self.state.values.borrow().get(&(of, entity)) {
             return found.clone();
@@ -437,40 +482,72 @@ impl Answers for Run<'_, '_, '_> {
     }
 
     fn table(&mut self, name: &str) -> Option<Value> {
-        // What a name of the builtins holds moves only with the names of
-        // the table, which its version counts, and what the statement
-        // reaches with its module. The parts of the table change with no
-        // new version, and are read afresh: each is a few fields.
-        let (builtins, module) = match self.sent {
-            Some(sent) => (sent.builtins, sent.module),
-            None => (*self.ctx.cx().signature().builtins(), self.ctx.module()),
+        // A part of the table of builtins holds what the parts are.
+        let builtins = match self.sent {
+            Some(sent) => &sent.builtins,
+            None => self.ctx.cx().signature().builtins(),
         };
-        let memo = name
-            .strip_prefix("builtin ")
-            .and_then(known_by_name)
-            .map(|known| (*known as u32, builtins.version(), module));
-        if let Some(at) = memo
-            && let Some(found) = self.state.tables.borrow().get(&at)
+        let part = match name {
+            "builtins" => Some(0),
+            "equations" => Some(1),
+            "roots" => Some(2),
+            "some value" => Some(3),
+            _ => None,
+        };
+        let part = part.map(|part| (part, builtins.parts_unnoted()));
+        if let Some(at) = &part
+            && let Some(found) = self.state.parts.borrow().get(at)
         {
             return found.clone();
         }
-        let found = self.table_now(name, &builtins, module);
-        if let Some(at) = memo {
-            self.state.tables.borrow_mut().insert(at, found.clone());
+        let found = self.table_now(name, builtins);
+        if let Some(at) = part {
+            self.state.parts.borrow_mut().insert(at, found.clone());
         }
         found
+    }
+
+    fn builtin(&mut self, at: u32) -> Option<Value> {
+        // What a name holds moves only with what the table has for it, and
+        // what the statement reaches with its module.
+        let (builtins, module) = match self.sent {
+            Some(sent) => (&sent.builtins, sent.module),
+            None => (self.ctx.cx().signature().builtins(), self.ctx.module()),
+        };
+        let known = *Known::ALL.get(at as usize)?;
+        let found = builtins.found_unnoted(known);
+        let key = (at, found, module);
+        if let Some(value) = self.state.tables.borrow().get(&key) {
+            return value.clone();
+        }
+        let entity = found.map(|found| match found {
+            Found::Global(id) => Entity::Global(id),
+            Found::Type(id) => Entity::TypeCon(id),
+            Found::Ctor(id) => Entity::Ctor(id),
+        });
+        // A name of a module the statement does not reach is one it cannot
+        // meet: the run that has it and the run that has not read the same
+        // for the statement.
+        let was = read_set::pause();
+        let entity = entity.filter(|entity| {
+            self.module_of(*entity)
+                .is_none_or(|of| self.reaches(module, of))
+        });
+        read_set::resume(was);
+        let mut hasher = Hasher::new("luminus cache 1 builtin");
+        hasher.u32(at).u8(u8::from(entity.is_some()));
+        let value = Some((
+            hasher.finish_hash(),
+            std::rc::Rc::from(entity.into_iter().collect::<Vec<_>>()),
+        ));
+        self.state.tables.borrow_mut().insert(key, value.clone());
+        value
     }
 }
 
 impl Run<'_, '_, '_> {
-    /// What the table `name` holds, with the table of builtins `builtins`
-    /// as the module `here` reads it.
-    fn table_now(
-        &mut self,
-        name: &str,
-        builtins: &lus_core::signature::Builtins,
-        here: ModuleId,
-    ) -> Option<Value> {
+    /// What the table `name` holds, with the table of builtins `builtins`.
+    fn table_now(&mut self, name: &str, builtins: &lus_core::signature::Builtins) -> Option<Value> {
         let signature = self.ctx.cx().signature();
         let was = read_set::pause();
         let mut hasher = Hasher::new("luminus cache 1 table");
@@ -566,34 +643,7 @@ impl Run<'_, '_, '_> {
                 hasher.u8(u8::from(actions));
                 Some(())
             }
-            _ => match name.strip_prefix("builtin ") {
-                Some(known) => {
-                    let known = known_by_name(known)?;
-                    let entity = builtins.found(*known).map(|found| match found {
-                        Found::Global(id) => Entity::Global(id),
-                        Found::Type(id) => Entity::TypeCon(id),
-                        Found::Ctor(id) => Entity::Ctor(id),
-                    });
-                    // A name of a module the statement does not reach is one
-                    // it cannot meet: the run that has it and the run that
-                    // has not read the same for the statement.
-                    let entity = entity.filter(|entity| {
-                        self.module_of(*entity)
-                            .is_none_or(|module| self.reaches(here, module))
-                    });
-                    match entity {
-                        Some(entity) => {
-                            hasher.u8(1);
-                            named.push(entity);
-                        }
-                        None => {
-                            hasher.u8(0);
-                        }
-                    }
-                    Some(())
-                }
-                None => None,
-            },
+            _ => None,
         };
         read_set::resume(was);
         found.map(|()| (hasher.finish_hash(), std::rc::Rc::from(named)))
