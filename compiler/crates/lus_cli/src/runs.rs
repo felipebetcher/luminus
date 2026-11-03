@@ -15,6 +15,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use lus_elab::files::{DiskFiles, Files, ReadError};
+use lus_elab::kept::Cache;
 use lus_image::hash::{Hash, Hasher};
 use lus_image::{Image, Reader, Writer};
 
@@ -150,7 +151,7 @@ impl Files for Recorded {
 
 /// The key of a check: this compiler, its arguments and the directory it
 /// runs in. `None` when the check writes what changes from run to run, the
-/// time of its phases, or when there is no store.
+/// time of its phases.
 pub(crate) fn key(check: &Check) -> Option<Hash> {
     // `LUS_CACHE_RUNS=off` checks again, taking only what each statement
     // kept, so the cache of statements can be measured alone.
@@ -158,7 +159,6 @@ pub(crate) fn key(check: &Check) -> Option<Hash> {
     if check.timings || off {
         return None;
     }
-    lus_elab::kept::with_store(|_| ())?;
     let dir = std::env::current_dir().ok()?;
     let mut hasher = Hasher::new("luminus cache 1 run");
     hasher
@@ -205,8 +205,9 @@ fn reads_as(
 /// What a check with this key wrote, when every question it asked of the
 /// file system has the same answer now: standard output, standard error
 /// and the status.
-pub(crate) fn replay(key: &Hash) -> Option<(Vec<u8>, Vec<u8>, u8)> {
-    lus_elab::kept::with_store(|store| {
+pub(crate) fn replay(cache: &Cache, key: &Hash) -> Option<(Vec<u8>, Vec<u8>, u8)> {
+    let store = cache.store();
+    {
         let mut stats = Vec::new();
         let rows = store.rows(lus_cache::Table::Run, key);
         let mut found = None;
@@ -238,12 +239,18 @@ pub(crate) fn replay(key: &Hash) -> Option<(Vec<u8>, Vec<u8>, u8)> {
             write.commit();
         }
         found
-    })
-    .flatten()
+    }
 }
 
 /// Keeps what a check wrote, with the questions it asked.
-pub(crate) fn keep(key: &Hash, files: &Recorded, out: &[u8], err: &[u8], status: u8) {
+pub(crate) fn keep(
+    cache: &Cache,
+    key: &Hash,
+    files: &Recorded,
+    out: &[u8],
+    err: &[u8],
+    status: u8,
+) {
     let calls = files.calls.borrow().clone();
     let stats = files.stats.borrow().clone();
     let kept = Kept {
@@ -258,14 +265,12 @@ pub(crate) fn keep(key: &Hash, files: &Recorded, out: &[u8], err: &[u8], status:
     let Ok(bytes) = writer.finish() else {
         return;
     };
-    lus_elab::kept::with_store(|store| {
-        let mut write = store.write();
-        write.row(lus_cache::Table::Run, key, &bytes);
-        for row in &stats {
-            write.stat(row);
-        }
-        write.commit();
-    });
+    let mut write = cache.store().write();
+    write.row(lus_cache::Table::Run, key, &bytes);
+    for row in &stats {
+        write.stat(row);
+    }
+    write.commit();
 }
 
 /// The lock of the check of `key`, so that another process running the same
@@ -274,30 +279,28 @@ pub(crate) fn keep(key: &Hash, files: &Recorded, out: &[u8], err: &[u8], status:
 /// holder: no check waits long on another, which may be slow or hold
 /// another key of the same lock file. Gives the claim when it was had, and
 /// whether this caller waited, after which what the holder kept is to be
-/// asked again. No claim when there is no store or the wait ran out.
-pub(crate) fn claim(key: &Hash) -> (Option<lus_cache::Claim>, bool) {
+/// asked again. No claim when the wait ran out.
+pub(crate) fn claim(cache: &Cache, key: &Hash) -> (Option<lus_cache::Claim>, bool) {
     let deadline = std::time::Instant::now() + lus_cache::CLAIM_WAIT;
     let mut waited = false;
-    let claim = lus_elab::kept::with_store(|store| {
-        loop {
-            match store.claim(key) {
-                lus_cache::Claimed::Mine(claim) => return Some(claim),
-                lus_cache::Claimed::Busy(waiter) => {
-                    waited = true;
-                    let left = deadline.saturating_duration_since(std::time::Instant::now());
-                    if !waiter.wait(left) {
-                        return None;
-                    }
+    loop {
+        match cache.store().claim(key) {
+            lus_cache::Claimed::Mine(claim) => return (Some(claim), waited),
+            lus_cache::Claimed::Busy(waiter) => {
+                waited = true;
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if !waiter.wait(left) {
+                    return (None, waited);
                 }
             }
         }
-    })
-    .flatten();
-    (claim, waited)
+    }
 }
 
 /// Removes from the store what was not used for [`lus_cache::KEEP_DAYS`]
 /// and what passes [`lus_cache::MAX_BYTES`], at most once a day.
-pub(crate) fn collect() {
-    lus_elab::kept::with_store(|store| store.gc(lus_cache::KEEP_DAYS, lus_cache::MAX_BYTES, false));
+pub(crate) fn collect(cache: &Cache) {
+    cache
+        .store()
+        .gc(lus_cache::KEEP_DAYS, lus_cache::MAX_BYTES, false);
 }

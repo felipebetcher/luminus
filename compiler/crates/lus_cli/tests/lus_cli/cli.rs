@@ -151,11 +151,12 @@ fn a_wrong_use_prints_the_usage_and_returns_two() {
     }
 }
 
-/// Runs the `lus` executable itself in a directory, and gives the status and
-/// the standard error.
+/// Runs the `lus` executable itself in a directory, with no cache, and gives
+/// the status and the standard error.
 fn binary(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_lus"))
         .args(args)
+        .env("LUS_CACHE", "off")
         .current_dir(dir)
         .output()
         .unwrap_or_else(|error| panic!("cannot run lus: {error}"));
