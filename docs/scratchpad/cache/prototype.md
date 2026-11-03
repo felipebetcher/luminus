@@ -8,7 +8,9 @@ the compiler needs.
 
 | Layer | Where | State |
 |---|---|---|
-| The store: SQLite per compiler, WAL, read-only stores, stat rows, locks, GC; an XXH3 sum on every row, rows asked 256 keys at a time | `lus_cache` | done, 19 tests |
+| The store: SQLite per compiler, WAL, read-only stores, stat rows, locks, GC; an XXH3 sum on every row, rows asked 256 keys or key-and-sum pairs at a time, one record a key, the rows a record stands for marked with it | `lus_cache` | done, 21 tests |
+| Entries and the kernel's bytes of verdicts in rows of their own, named by their sums from the rows of their reads | `Table::Entry`, `cache::entry_named` | done |
+| A piece read into the store as its image is read: ops last, nodes and lists with no op made, each place once | `PieceImage`, `TermStore::import_image` | done |
 | Identity of the compiler: BLAKE3 of the sources that check a program | `lus_elab/build.rs` | done |
 | A whole `check`: what it wrote, by the questions it asked of the file system | `lus_cli/src/runs.rs` | done; `LUS_CACHE=verify` compares |
 | A lock on the sources of a check, so a second process waits and takes | `runs::claim` | done |
@@ -59,14 +61,14 @@ a store written by the first line:
 
 | Case | Time |
 |---|--:|
-| no cache | 27.9 s |
-| first check, writing the store | 34.8 s |
+| no cache | 28.8 s |
+| first check, writing the store | 36.0 s |
 | the same check again | 0.01 s |
-| the same check, its whole check left out (`LUS_CACHE_RUNS=off`) | 1.2 s |
-| a local of `std.vec.lend` renamed (against 22.2 s with no cache) | 2.6 s |
-| `std/vec.lus` alone, from that store | 0.23 s |
-| `std/evented.lus` alone | 0.64 s |
-| `examples/hello.lus` | 0.09 s |
+| the same check, its whole check left out (`LUS_CACHE_RUNS=off`) | 1.0 s |
+| a binding of `std.vec` renamed but at one use, an error (22.7 s with no cache) | 2.2 s |
+| `std/vec.lus` alone, from that store | 0.19 s |
+| `std/evented.lus` alone | 0.54 s |
+| `examples/hello.lus` | 0.07 s |
 
 The machine was slower than when the first times were taken: the check
 with no cache went from 25.2 s to 27.9 s with no change to it.
@@ -74,21 +76,31 @@ with no cache went from 25.2 s to 27.9 s with no change to it.
 The first check costs more than one with no cache since it keeps every
 statement whole and writes its terms out.
 
-A warm check of `examples/hello.lus` is 434 M instructions: the cache's
-own share, reading rows, decoding entries and importing their terms, is
-about 120 M of it. Reading and decoding the piece of each entry and
-importing it into the store is the most of that (about 65 M). The rest is
-the parser, the regions each statement runs in, and the kernel's own
-replay of what a verdict left. A check whose kernel refuses a global, as std
+A warm check of `examples/hello.lus` is 397 M instructions (524 M before
+the records of modules, passes and verdicts). Of it, taking the 569
+statements is 72 M, a third of which is the store's own adding of terms;
+reading rows is 17 M for the records of modules and 9 M for verdicts.
+The rest is the parser, the regions each statement runs in, and the
+kernel's own replay of what a verdict left.
+
+The edit above costs 2.2 s for the elaborator, which elaborates the two
+statements again and reports the error: 9.3 G of its 14.9 G instructions.
+
+A first check of `std/vec.lus` costs 21 % more than one with no cache
+(27 % before hashing in runs and exporting entries with no hash of each
+op). Most of what is left is the shapes of what reads read, a BLAKE3 of
+each op of each value, and noting the reads. A check whose kernel refuses a global, as std
 and examples do, checks the whole at the end, and takes those verdicts
 from the record of the end of the run.
 
 ## Left
 
-- The piece of an entry read straight into the store, with no list of ops
-  made first, in a layout whose ids are read in bulk.
-- The reads of an entry apart from its terms, so a record reads only the
-  terms: half the bytes of a statement's row are its reads.
-- A module after a statement not kept whole, still taken by its record.
+- A module after a statement not kept whole, still taken by its record:
+  it needs every id the statement makes to be the one it made when the
+  record was written, which a statement taken as its body only does not
+  promise.
+- The shapes of a first check: BLAKE3 on one small block for each op is
+  most of their cost; hashing the ops of a level together, many lanes at
+  once, would take it down.
 - The default: the cache is on only with `LUS_CACHE=on` or
   `LUS_CACHE_DIR`.
