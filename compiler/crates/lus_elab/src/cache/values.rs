@@ -565,12 +565,12 @@ impl Answers for Run<'_, '_, '_> {
         found
     }
 
-    fn table(&mut self, name: &str) -> Option<Value> {
+    fn table(&mut self, table: read_set::Table) -> Option<Value> {
         let builtins = match self.sent {
             Some(sent) => &sent.builtins,
             None => self.ctx.cx().signature().builtins(),
         };
-        self.table_now(name, builtins)
+        Some(self.table_now(table, builtins))
     }
 
     fn builtin(&mut self, at: u32) -> Option<Option<Entity>> {
@@ -597,17 +597,22 @@ impl Answers for Run<'_, '_, '_> {
 }
 
 impl Run<'_, '_, '_> {
-    /// What the table `name` holds, with the table of builtins `builtins`.
-    fn table_now(&mut self, name: &str, builtins: &lus_core::signature::Builtins) -> Option<Value> {
+    /// What `table` holds, with the table of builtins `builtins`.
+    fn table_now(
+        &mut self,
+        table: read_set::Table,
+        builtins: &lus_core::signature::Builtins,
+    ) -> Value {
+        use read_set::Table as T;
         let signature = self.ctx.cx().signature();
         let was = read_set::pause();
         let mut hasher = Hasher::new("luminus cache 1 table");
-        hasher.text(name);
+        hasher.text(table.name());
         let mut named = Vec::new();
-        let found = match name {
+        match table {
             // What the table holds past its names, each of which is a read
             // of its own.
-            "builtins" => {
+            T::Builtins => {
                 hasher.text(&format!(
                     "{:?}",
                     signature.some_value().map(|name| self.ctx.text_of(name))
@@ -626,16 +631,12 @@ impl Run<'_, '_, '_> {
                         }
                     }
                 }
-                Some(())
             }
-            "statics" => {
-                match self.sent {
-                    Some(sent) => named.extend(sent.statics.iter().map(|id| Entity::Global(*id))),
-                    None => named.extend(signature.statics().map(|(id, _)| Entity::Global(id))),
-                }
-                Some(())
-            }
-            "devices" => {
+            T::Statics => match self.sent {
+                Some(sent) => named.extend(sent.statics.iter().map(|id| Entity::Global(*id))),
+                None => named.extend(signature.statics().map(|(id, _)| Entity::Global(id))),
+            },
+            T::Devices => {
                 let devices = match self.sent {
                     Some(sent) => sent.devices.clone(),
                     None => signature.devices().collect(),
@@ -644,11 +645,10 @@ impl Run<'_, '_, '_> {
                     named.push(Entity::Global(value));
                     named.push(Entity::Global(device));
                 }
-                Some(())
             }
             // The decided holes of the equations of machine externs, which
             // a reader compares by id.
-            "equations" => {
+            T::Equations => {
                 for (name, found) in super::equations_in(builtins) {
                     hasher.text(&name);
                     match found {
@@ -661,10 +661,9 @@ impl Run<'_, '_, '_> {
                         }
                     }
                 }
-                Some(())
             }
             // The tokens a program's first thread starts with.
-            "roots" => {
+            T::Roots => {
                 for global in [builtins.first_root(), builtins.first_blocking()] {
                     match global {
                         Some(id) => {
@@ -676,27 +675,23 @@ impl Run<'_, '_, '_> {
                         }
                     }
                 }
-                Some(())
             }
             // The name a tuple type ends with when it is a some-type.
-            "some value" => {
+            T::SomeValue => {
                 hasher.text(&format!(
                     "{:?}",
                     signature.some_value().map(|name| self.ctx.text_of(name))
                 ));
-                Some(())
             }
             // What a reader of the table asks is whether there is an action.
-            "actions" => {
+            T::Actions => {
                 let actions = self
                     .sent
                     .map_or_else(|| signature.has_actions(), |sent| sent.actions);
                 hasher.u8(u8::from(actions));
-                Some(())
             }
-            _ => None,
-        };
+        }
         read_set::resume(was);
-        found.map(|()| (hasher.finish_hash(), std::rc::Rc::from(named)))
+        (hasher.finish_hash(), std::rc::Rc::from(named))
     }
 }

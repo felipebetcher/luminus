@@ -27,7 +27,7 @@ use std::sync::OnceLock;
 use lus_core::check::closed::Table;
 use lus_core::ids::{CtorId, GlobalId, LevelId, Origin, TermId, TypeConId};
 use lus_core::library::{Found, Known};
-use lus_core::read_set::{self, Read};
+use lus_core::read_set::{self, Derived, Read};
 use lus_core::store::portable::{Export, Outside, Piece, PieceImage};
 use lus_image::hash::{Hash, Hasher};
 use lus_image::{Image, Reader, Writer};
@@ -2583,27 +2583,23 @@ fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: &[GlobalId])
             Read::HasBody(id) if !own.contains(&id) => values.push((Of::Has, Entity::Global(id))),
             Read::TypeCon(id) => values.push((Of::TypeCon, Entity::TypeCon(id))),
             Read::Ctor(id) => values.push((Of::Ctor, Entity::Ctor(id))),
-            Read::Derived("closed", id) if !own.contains(&id) => {
+            Read::Derived(Derived::Closed, id) if !own.contains(&id) => {
                 values.push((Of::Closed, Entity::Global(id)));
             }
-            Read::Derived("info", id) if !own.contains(&id) => {
+            Read::Derived(Derived::Info, id) if !own.contains(&id) => {
                 values.push((Of::Info, Entity::Global(id)));
             }
-            Read::Derived("seen", id) => values.push((Of::Seen, Entity::Global(id))),
-            Read::Table(name) => tables.push(name),
+            Read::Derived(Derived::Seen, id) => values.push((Of::Seen, Entity::Global(id))),
+            Read::Table(table) => tables.push(table),
             Read::Builtin(at) => builtins.push(at),
-            Read::Body(_) | Read::HasBody(_) => {}
-            Read::Derived(table, id) => {
-                // A table this record cannot check, or a read of the
-                // reader's own global, which is what it keeps.
-                if table != "closed" && table != "info" || !own.contains(&id) {
-                    recorder.lose();
-                }
-            }
+            // A read of the reader's own global, which is what it keeps.
+            Read::Body(_)
+            | Read::HasBody(_)
+            | Read::Derived(Derived::Closed | Derived::Info, _) => {}
         }
     }
-    for name in tables {
-        recorder.table(name);
+    for table in tables {
+        recorder.table(table);
     }
     for at in builtins {
         recorder.builtin(at);
@@ -3928,41 +3924,25 @@ fn problem_seeds(outside: &[Outside]) -> Vec<Entity> {
 
 /// The reads of a record as the reads of this run, under its binding, for
 /// a reader that takes what the record kept in place of reading it.
-fn reads_of(reads: &Reads, binding: &slots::Binding) -> Vec<Read> {
+fn reads_of(reads: &Reads, binding: &slots::Binding) -> Option<Vec<Read>> {
     let mut found = Vec::new();
-    reads.each(|rec| {
-        match rec {
-            slots::Rec::Value { of, at, .. } => {
-                let read = match (of, binding.get(at)) {
-                    (Of::Decl, Some(Entity::Global(id))) => Read::Decl(id),
-                    (Of::Body, Some(Entity::Global(id))) => Read::Body(id),
-                    (Of::Has, Some(Entity::Global(id))) => Read::HasBody(id),
-                    (Of::TypeCon, Some(Entity::TypeCon(id))) => Read::TypeCon(id),
-                    (Of::Ctor, Some(Entity::Ctor(id))) => Read::Ctor(id),
-                    (Of::Closed, Some(Entity::Global(id))) => Read::Derived("closed", id),
-                    (Of::Info, Some(Entity::Global(id))) => Read::Derived("info", id),
-                    (Of::Seen, Some(Entity::Global(id))) => Read::Derived("seen", id),
-                    _ => return true,
-                };
-                found.push(read);
-            }
-            slots::Rec::Builtin { at, .. } => found.push(Read::Builtin(at)),
-            slots::Rec::Table { name, .. } => {
-                if let Some(table) = [
-                    "builtins",
-                    "statics",
-                    "devices",
-                    "actions",
-                    "equations",
-                    "roots",
-                    "some value",
-                ]
-                .into_iter()
-                .find(|table| *table == name)
-                {
-                    found.push(Read::Table(table));
-                }
-            }
+    let whole = reads.each(|rec| {
+        let read = match rec {
+            slots::Rec::Value { of, at, .. } => match (of, binding.get(at)) {
+                (Of::Decl, Some(Entity::Global(id))) => Read::Decl(id),
+                (Of::Body, Some(Entity::Global(id))) => Read::Body(id),
+                (Of::Has, Some(Entity::Global(id))) => Read::HasBody(id),
+                (Of::TypeCon, Some(Entity::TypeCon(id))) => Read::TypeCon(id),
+                (Of::Ctor, Some(Entity::Ctor(id))) => Read::Ctor(id),
+                (Of::Closed, Some(Entity::Global(id))) => Read::Derived(Derived::Closed, id),
+                (Of::Info, Some(Entity::Global(id))) => Read::Derived(Derived::Info, id),
+                (Of::Seen, Some(Entity::Global(id))) => Read::Derived(Derived::Seen, id),
+                // A read the reader could not note again would leave it
+                // trusting what it no longer reads.
+                _ => return false,
+            },
+            slots::Rec::Builtin { at, .. } => Read::Builtin(at),
+            slots::Rec::Table { table, .. } => Read::Table(table),
             slots::Rec::Name {
                 member,
                 scope,
@@ -3970,25 +3950,26 @@ fn reads_of(reads: &Reads, binding: &slots::Binding) -> Vec<Read> {
                 answer,
             } => {
                 let Some(Entity::Module(module)) = binding.get(scope) else {
-                    return true;
+                    return false;
                 };
                 let answer = match answer.and_then(|slot| binding.get(slot)) {
                     Some(Entity::Item(item)) => Some((item.module.index(), item.index)),
                     Some(Entity::Module(target)) => Some((target.index(), u32::MAX)),
                     _ => None,
                 };
-                found.push(Read::Name {
+                Read::Name {
                     member,
                     module: module.index(),
                     name: text.to_string(),
                     answer,
-                });
+                }
             }
-            slots::Rec::Made { .. } | slots::Rec::Anchor { .. } => {}
-        }
+            slots::Rec::Made { .. } | slots::Rec::Anchor { .. } => return true,
+        };
+        found.push(read);
         true
     });
-    found
+    whole.then_some(found)
 }
 
 /// The decisions kept for a problem whose shape hashes to `key`, which
@@ -4034,9 +4015,12 @@ pub(crate) fn decision_candidates(
         let Some(ids) = ids else {
             continue;
         };
+        let Some(reads) = reads_of(&kept.reads, &binding) else {
+            continue;
+        };
         with_store(|store| store.used(&[row.id]));
         found.push(TakenDecision {
-            reads: reads_of(&kept.reads, &binding),
+            reads,
             piece: kept.piece,
             outside: ids,
         });

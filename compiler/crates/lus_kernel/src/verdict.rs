@@ -304,7 +304,7 @@ fn answers_of(info: &CheckInfo, reads: &[Read]) -> Vec<Answer> {
     reads
         .iter()
         .filter_map(|read| match read {
-            Read::Derived(table, id) if *table == "info" => {
+            Read::Derived(read_set::Derived::Info, id) => {
                 let at = id.index() as usize;
                 Some(Answer::Global {
                     id: *id,

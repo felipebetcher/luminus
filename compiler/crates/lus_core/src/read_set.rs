@@ -31,14 +31,14 @@ pub enum Read {
     /// A constructor, with its fields.
     Ctor(CtorId),
     /// A whole table of the signature or of the run.
-    Table(&'static str),
+    Table(Table),
     /// What the library declared for a name of the table of builtins, by
     /// the place of the name in the table.
     Builtin(u32),
     /// What a table of the run derives about a global, such as whether it
     /// may not end: the reader depends on the answer, not on what the table
     /// read to find it.
-    Derived(&'static str, GlobalId),
+    Derived(Derived, GlobalId),
     /// A name of the top level looked up in a module: the module, the name,
     /// and what it reached as the module and place of an item, or a module.
     Name {
@@ -53,6 +53,93 @@ pub enum Read {
         answer: Option<(u32, u32)>,
     },
 }
+
+/// A table of the signature or of the run, read whole.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub enum Table {
+    /// The table of builtins past its names: the equations, the roots and
+    /// the name of a some-type.
+    Builtins,
+    /// The decided holes of the equations of machine externs.
+    Equations,
+    /// The tokens a program's first thread starts with.
+    Roots,
+    /// The name a tuple type ends with when it is a some-type.
+    SomeValue,
+    /// The cells of static memory.
+    Statics,
+    /// The declared values of devices.
+    Devices,
+    /// Whether the program declares an action.
+    Actions,
+}
+
+impl Table {
+    /// Every table, in the order of their tags.
+    pub const ALL: [Table; 7] = [
+        Table::Builtins,
+        Table::Equations,
+        Table::Roots,
+        Table::SomeValue,
+        Table::Statics,
+        Table::Devices,
+        Table::Actions,
+    ];
+
+    /// The name a log of reads gives the table.
+    pub fn name(self) -> &'static str {
+        match self {
+            Table::Builtins => "builtins",
+            Table::Equations => "equations",
+            Table::Roots => "roots",
+            Table::SomeValue => "some value",
+            Table::Statics => "statics",
+            Table::Devices => "devices",
+            Table::Actions => "actions",
+        }
+    }
+}
+
+lus_image::image_enum!(Table {
+    0 = Builtins,
+    1 = Equations,
+    2 = Roots,
+    3 = SomeValue,
+    4 = Statics,
+    5 = Devices,
+    6 = Actions,
+});
+
+/// A table of the run that derives something of a global.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub enum Derived {
+    /// What `check::closed` derives of the global.
+    Closed,
+    /// What the tables of the passes say of the global.
+    Info,
+    /// What the plain function of an async function saw at each `await`.
+    Seen,
+}
+
+impl Derived {
+    /// Every table, in the order of their tags.
+    pub const ALL: [Derived; 3] = [Derived::Closed, Derived::Info, Derived::Seen];
+
+    /// The name a log of reads gives the table.
+    pub fn name(self) -> &'static str {
+        match self {
+            Derived::Closed => "closed",
+            Derived::Info => "info",
+            Derived::Seen => "seen",
+        }
+    }
+}
+
+lus_image::image_enum!(Derived {
+    0 = Closed,
+    1 = Info,
+    2 = Seen,
+});
 
 /// A set of ids, one bit each.
 #[derive(Default)]
@@ -94,9 +181,12 @@ struct Noted {
     has: Bits,
     type_cons: Bits,
     ctors: Bits,
-    closed: Bits,
+    /// By table, in the order of [`Derived::ALL`].
+    derived: [Bits; 3],
     builtins: Bits,
-    rest: BTreeSet<Read>,
+    /// By table, one bit each in the order of [`Table::ALL`].
+    tables: u8,
+    names: BTreeSet<Read>,
 }
 
 thread_local! {
@@ -187,15 +277,21 @@ fn finish_alone() -> Vec<Read> {
             .into_iter()
             .map(|at| Read::Ctor(CtorId::new(at))),
     );
-    reads.extend(
-        noted
-            .closed
-            .take()
-            .into_iter()
-            .map(|at| Read::Derived("closed", GlobalId::new(at))),
-    );
+    for (table, bits) in Derived::ALL.into_iter().zip(&mut noted.derived) {
+        reads.extend(
+            bits.take()
+                .into_iter()
+                .map(|at| Read::Derived(table, GlobalId::new(at))),
+        );
+    }
     reads.extend(noted.builtins.take().into_iter().map(Read::Builtin));
-    reads.extend(std::mem::take(&mut noted.rest));
+    reads.extend(
+        Table::ALL
+            .into_iter()
+            .filter(|table| noted.tables & (1 << *table as u8) != 0)
+            .map(Read::Table),
+    );
+    reads.extend(std::mem::take(&mut noted.names));
     reads.sort();
     reads
 }
@@ -211,7 +307,7 @@ pub fn on() -> bool {
 /// # Cost
 ///
 /// One read of a flag; when reads are noted, `read` and a bit set, or an
-/// insert in an ordered set for a table or a name.
+/// insert in an ordered set for a name.
 #[inline]
 pub fn note(read: impl FnOnce() -> Read) {
     NOTED.with(|noted| {
@@ -225,10 +321,15 @@ pub fn note(read: impl FnOnce() -> Read) {
                     Read::HasBody(id) => noted.has.insert(id.index()),
                     Read::TypeCon(id) => noted.type_cons.insert(id.index()),
                     Read::Ctor(id) => noted.ctors.insert(id.index()),
-                    Read::Derived("closed", id) => noted.closed.insert(id.index()),
+                    Read::Derived(table, id) => {
+                        if let Some(bits) = noted.derived.get_mut(table as usize) {
+                            bits.insert(id.index());
+                        }
+                    }
                     Read::Builtin(at) => noted.builtins.insert(at),
-                    other => {
-                        noted.rest.insert(other);
+                    Read::Table(table) => noted.tables |= 1 << table as u8,
+                    name @ Read::Name { .. } => {
+                        noted.names.insert(name);
                     }
                 }
             }

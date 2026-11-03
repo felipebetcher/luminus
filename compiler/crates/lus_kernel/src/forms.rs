@@ -624,7 +624,9 @@ fn some_type<'b, S: Terms>(
     let named = match &telescope.made {
         Some(made) => made.some,
         None => {
-            lus_core::read_set::note(|| lus_core::read_set::Read::Table("some value"));
+            lus_core::read_set::note(|| {
+                lus_core::read_set::Read::Table(lus_core::read_set::Table::SomeValue)
+            });
             (kernel.some_value)(last.name)
         }
     };
