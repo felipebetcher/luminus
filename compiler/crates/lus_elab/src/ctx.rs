@@ -159,8 +159,11 @@ pub enum LocalKind<'r> {
     /// The self name of the enclosing function.
     SelfFunction(SelfFunction),
     /// The name of the enclosing `loop`, which is only legal as the callee of
-    /// a call (`lang.md` 2.14). Loop elaboration creates one.
-    SelfLoop(SelfLoopData<'r>),
+    /// a call (`lang.md` 2.14). Loop elaboration creates one. Its data is
+    /// the largest of any kind and few locals have it, so it is shared: it
+    /// takes eight bytes in every local, and a copy of a scope copies a
+    /// count.
+    SelfLoop(Rc<SelfLoopData<'r>>),
     /// A name a block binds to a module, or to a name of a module, which the
     /// resolver reads and no term holds (`lang.md` 2.9).
     FromModule(FromModule),
@@ -2645,7 +2648,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             level,
             ty,
             mark: None,
-            kind: LocalKind::SelfLoop(data),
+            kind: LocalKind::SelfLoop(Rc::new(data)),
             anonymous: None,
             key: false,
             constant: None,
@@ -7004,4 +7007,17 @@ fn origin_index(origin: Origin) -> usize {
 /// The index of a node of the tree as a number, for the table of origins.
 fn index_of(index: usize) -> u32 {
     u32::try_from(index).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_local_shares_the_data_of_a_loop() {
+        // The data of the name of a loop is behind a count, so the kind of a
+        // local is no larger than the value of a definition.
+        assert_eq!(size_of::<LocalKind>(), size_of::<Value>());
+        assert_eq!(size_of::<Local>(), 208);
+    }
 }
