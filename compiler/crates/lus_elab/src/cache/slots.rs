@@ -249,6 +249,10 @@ pub(crate) fn first_broken(
                 let key = answers.anchor_of(entity);
                 return Some(format!("{rec:?}, of {key:?}, now {found:?}"));
             }
+            if let Rec::Table { name, .. } = rec {
+                let found = answers.table(name);
+                return Some(format!("{rec:?}, now {found:?}"));
+            }
             return Some(format!("{rec:?}"));
         }
     }

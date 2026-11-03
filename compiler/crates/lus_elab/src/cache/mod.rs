@@ -503,6 +503,8 @@ pub(crate) struct State {
     passed_per_part: BTreeMap<GlobalId, bool>,
     /// The modules each module reaches, once asked.
     pub(crate) reaches: RefCell<BTreeMap<ModuleId, Rc<BTreeSet<ModuleId>>>>,
+    /// What the tables held as each module went to the kernel, in order.
+    sent: Vec<values::Sent>,
     refused: BTreeMap<&'static str, u32>,
 }
 
@@ -628,7 +630,14 @@ fn statement_name(
 /// The decided holes the table of the library holds by their ids, each by
 /// a name of its place in the table.
 pub(crate) fn equations(ctx: &Ctx<'_, '_>) -> Vec<(String, Option<lus_core::ids::DecidedId>)> {
-    let equations = &ctx.cx().signature().builtins().equations();
+    equations_in(ctx.cx().signature().builtins())
+}
+
+/// The same, of a table of builtins.
+pub(crate) fn equations_in(
+    builtins: &lus_core::signature::Builtins,
+) -> Vec<(String, Option<lus_core::ids::DecidedId>)> {
+    let equations = &builtins.equations();
     let mut found = vec![
         ("lt_yes".to_string(), equations.lt_yes),
         ("lt_no".to_string(), equations.lt_no),
@@ -1286,6 +1295,7 @@ fn record_whole(
         closed: Some(closed),
         state,
         info: None,
+        sent: None,
     };
     let mut recorder = Recorder::new(&mut answers, &[here], &own);
     record_reads(&mut recorder, reads, None);
@@ -1380,6 +1390,7 @@ fn holds(
         closed: Some(closed),
         state,
         info: None,
+        sent: None,
     };
     let Some(mut binding) = slots::check(&entry.reads, &[here], &mut run) else {
         let why = slots::first_broken(&entry.reads, &[here], &mut run);
@@ -1420,6 +1431,7 @@ pub(crate) fn fuels_to_try(ctx: &mut Ctx<'_, '_>, closed: &mut Table) -> Option<
         closed: Some(closed),
         state,
         info: None,
+        sent: None,
     };
     let found = entries.iter().find(|entry| {
         !entry.fuels.is_empty() && slots::check(&entry.reads, &[here], &mut run).is_some()
@@ -1940,6 +1952,7 @@ pub(crate) fn after_body(
         closed: Some(closed),
         state,
         info: None,
+        sent: None,
     };
     let mut recorder = Recorder::new(&mut run, &[here], &own);
     record_reads(&mut recorder, reads, Some(global));
@@ -2232,6 +2245,7 @@ fn entry_of(
         closed: None,
         state,
         info: None,
+        sent: None,
     };
     let mut recorder = Recorder::resume(&mut run, pending.parts, &own);
     let mut outside = Vec::with_capacity(piece.outside.len());
@@ -2382,6 +2396,7 @@ pub(crate) fn passes_end(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: Glob
         closed: Some(closed),
         state,
         info: None,
+        sent: None,
     };
     let mut recorder = Recorder::new(&mut run, &[here], &own);
     record_reads(&mut recorder, reads, Some(global));
@@ -2430,6 +2445,7 @@ pub(crate) fn passes_hold(ctx: &Ctx<'_, '_>, closed: &mut Table, taken: &Taken) 
         closed: Some(closed),
         state,
         info: None,
+        sent: None,
     };
     slots::check(&taken.reads, &[here], &mut run).is_some()
 }
@@ -2538,6 +2554,7 @@ fn verdict_key(
         closed: None,
         state,
         info: None,
+        sent: None,
     };
     let entity = Entity::Global(global);
     let (decl, decl_named) = slots::Answers::value(&mut answers, Of::Decl, entity)?;
@@ -2649,6 +2666,14 @@ pub(crate) fn verdict_offers(
     run: &mut Elaboration<'_, '_>,
     globals: &[GlobalId],
 ) -> Vec<crate::verdicts::Offer> {
+    // The kernel reads the tables as they are now; a verdict it accepts is
+    // kept with what they held then.
+    if let (Some(first), Some(last)) = (globals.first(), globals.last()) {
+        let sent = values::Sent::now(run.ctx(), (first.index(), last.index() + 1));
+        if let Some(state) = run.ctx_mut().cache_mut() {
+            state.sent.push(sent);
+        }
+    }
     let info = run.check_info().clone();
     let ctx = run.ctx();
     let Some(state) = ctx.cache() else {
@@ -2702,6 +2727,7 @@ pub(crate) fn verdict_offers(
                 closed: None,
                 state,
                 info: Some(&info),
+                sent: None,
             };
             let Some(binding) = slots::check(&kept.reads, &seeds, &mut answers) else {
                 if debug() {
@@ -2750,11 +2776,23 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
             .iter()
             .map(|global| Entity::Global(*global))
             .collect();
+        // The module of the verdict, as it went to the kernel: the latest,
+        // for a run made again from an earlier statement.
+        let first = verdict
+            .globals
+            .first()
+            .map_or(u32::MAX, |global| global.index());
+        let sent = state
+            .sent
+            .iter()
+            .rev()
+            .find(|sent| (sent.globals.0..sent.globals.1).contains(&first));
         let mut answers = Run {
             ctx,
             closed: None,
             state,
             info: Some(&info),
+            sent,
         };
         let mut recorder = Recorder::new(&mut answers, &seeds, &own);
         // The kernel's reads of the members are what the key holds.
@@ -2925,6 +2963,7 @@ pub(crate) fn decision_candidates(
             closed: None,
             state,
             info: None,
+            sent: None,
         };
         let Some(binding) = slots::check(&kept.reads, &seeds, &mut run) else {
             continue;
@@ -2971,6 +3010,7 @@ pub(crate) fn keep_decision(
         closed: None,
         state,
         info: None,
+        sent: None,
     };
     let mut recorder = Recorder::new(&mut run, &seeds, &own);
     record_reads(&mut recorder, reads, None);

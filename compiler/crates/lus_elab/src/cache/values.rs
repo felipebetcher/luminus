@@ -30,6 +30,42 @@ pub(crate) struct Run<'c, 's, 'r> {
     pub(crate) state: &'c State,
     /// The tables of the passes, where a read of them may be checked.
     pub(crate) info: Option<&'c lus_core::check::CheckInfo>,
+    /// What the tables held when a module went to the kernel, for a read
+    /// the kernel made of them there; `None` reads them as they are now.
+    pub(crate) sent: Option<&'c Sent>,
+}
+
+/// What the tables a read may name held when a module went to the kernel:
+/// the table of builtins, the module, and the tables of the signature. The
+/// kernel reads them as they were then, and a verdict of the module is
+/// kept with what it read, though the run goes on to change them.
+#[derive(Clone)]
+pub(crate) struct Sent {
+    /// The globals of the module, from the first to past the last.
+    pub(crate) globals: (u32, u32),
+    builtins: lus_core::signature::Builtins,
+    module: ModuleId,
+    statics: Vec<GlobalId>,
+    devices: Vec<(GlobalId, GlobalId)>,
+    actions: bool,
+}
+
+impl Sent {
+    /// What the tables hold now, for the module of the globals `globals`.
+    pub(crate) fn now(ctx: &Ctx<'_, '_>, globals: (u32, u32)) -> Sent {
+        let was = read_set::pause();
+        let signature = ctx.cx().signature();
+        let sent = Sent {
+            globals,
+            builtins: *signature.builtins(),
+            module: ctx.module(),
+            statics: signature.statics().map(|(id, _)| id).collect(),
+            devices: signature.devices().collect(),
+            actions: signature.has_actions(),
+        };
+        read_set::resume(was);
+        sent
+    }
 }
 
 /// What a thing outside a piece is as an entity; a name is none.
@@ -249,11 +285,10 @@ impl Run<'_, '_, '_> {
         }
     }
 
-    /// Whether the statement being elaborated reaches `module`: its own, the
-    /// silent ones, and what they import, all the way down.
-    fn reaches(&self, module: ModuleId) -> bool {
+    /// Whether the module `here` reaches `module`: its own, the silent
+    /// ones, and what they import, all the way down.
+    fn reaches(&self, here: ModuleId, module: ModuleId) -> bool {
         let session = self.ctx.session();
-        let here = self.ctx.module();
         let found = self.state.reaches.borrow().get(&here).cloned();
         let reaches = found.unwrap_or_else(|| {
             let mut seen = std::collections::BTreeSet::new();
@@ -395,20 +430,20 @@ impl Answers for Run<'_, '_, '_> {
     }
 
     fn table(&mut self, name: &str) -> Option<Value> {
-        // What a name of the builtins and the parts of the table hold moves
-        // only with the table, and what the statement reaches with its
-        // module.
-        let memo =
-            name.starts_with("builtin ") || matches!(name, "equations" | "roots" | "some value");
-        let at = (
-            name.to_string(),
-            self.ctx.cx().signature().builtins().version(),
-            self.ctx.module(),
-        );
+        // What a name of the builtins holds moves only with the names of
+        // the table, which its version counts, and what the statement
+        // reaches with its module. The parts of the table change with no
+        // new version, and are read afresh: each is a few fields.
+        let memo = name.starts_with("builtin ");
+        let (builtins, module) = match self.sent {
+            Some(sent) => (sent.builtins, sent.module),
+            None => (*self.ctx.cx().signature().builtins(), self.ctx.module()),
+        };
+        let at = (name.to_string(), builtins.version(), module);
         if memo && let Some(found) = self.state.tables.borrow().get(&at) {
             return found.clone();
         }
-        let found = self.table_now(name);
+        let found = self.table_now(name, &builtins, module);
         if memo {
             self.state.tables.borrow_mut().insert(at, found.clone());
         }
@@ -417,7 +452,14 @@ impl Answers for Run<'_, '_, '_> {
 }
 
 impl Run<'_, '_, '_> {
-    fn table_now(&mut self, name: &str) -> Option<Value> {
+    /// What the table `name` holds, with the table of builtins `builtins`
+    /// as the module `here` reads it.
+    fn table_now(
+        &mut self,
+        name: &str,
+        builtins: &lus_core::signature::Builtins,
+        here: ModuleId,
+    ) -> Option<Value> {
         let signature = self.ctx.cx().signature();
         let was = read_set::pause();
         let mut hasher = Hasher::new("luminus cache 1 table");
@@ -427,12 +469,11 @@ impl Run<'_, '_, '_> {
             // What the table holds past its names, each of which is a read
             // of its own.
             "builtins" => {
-                let builtins = signature.builtins();
                 hasher.text(&format!(
                     "{:?}",
                     builtins.some_value().map(|name| self.ctx.text_of(name))
                 ));
-                for (name, found) in super::equations(self.ctx) {
+                for (name, found) in super::equations_in(builtins) {
                     hasher.text(&name).u8(u8::from(found.is_some()));
                 }
                 for global in [builtins.first_root(), builtins.first_blocking()] {
@@ -449,13 +490,18 @@ impl Run<'_, '_, '_> {
                 Some(())
             }
             "statics" => {
-                for (id, _) in signature.statics() {
-                    named.push(Entity::Global(id));
+                match self.sent {
+                    Some(sent) => named.extend(sent.statics.iter().map(|id| Entity::Global(*id))),
+                    None => named.extend(signature.statics().map(|(id, _)| Entity::Global(id))),
                 }
                 Some(())
             }
             "devices" => {
-                for (value, device) in signature.devices() {
+                let devices = match self.sent {
+                    Some(sent) => sent.devices.clone(),
+                    None => signature.devices().collect(),
+                };
+                for (value, device) in devices {
                     named.push(Entity::Global(value));
                     named.push(Entity::Global(device));
                 }
@@ -464,7 +510,7 @@ impl Run<'_, '_, '_> {
             // The decided holes of the equations of machine externs, which
             // a reader compares by id.
             "equations" => {
-                for (name, found) in super::equations(self.ctx) {
+                for (name, found) in super::equations_in(builtins) {
                     hasher.text(&name);
                     match found {
                         Some(id) => {
@@ -480,7 +526,6 @@ impl Run<'_, '_, '_> {
             }
             // The tokens a program's first thread starts with.
             "roots" => {
-                let builtins = signature.builtins();
                 for global in [builtins.first_root(), builtins.first_blocking()] {
                     match global {
                         Some(id) => {
@@ -496,7 +541,6 @@ impl Run<'_, '_, '_> {
             }
             // The name a tuple type ends with when it is a some-type.
             "some value" => {
-                let builtins = signature.builtins();
                 hasher.text(&format!(
                     "{:?}",
                     builtins.some_value().map(|name| self.ctx.text_of(name))
@@ -505,13 +549,16 @@ impl Run<'_, '_, '_> {
             }
             // What a reader of the table asks is whether there is an action.
             "actions" => {
-                hasher.u8(u8::from(signature.has_actions()));
+                let actions = self
+                    .sent
+                    .map_or_else(|| signature.has_actions(), |sent| sent.actions);
+                hasher.u8(u8::from(actions));
                 Some(())
             }
             _ => match name.strip_prefix("builtin ") {
                 Some(known) => {
                     let known = known_by_name(known)?;
-                    let entity = signature.builtins().found(*known).map(|found| match found {
+                    let entity = builtins.found(*known).map(|found| match found {
                         Found::Global(id) => Entity::Global(id),
                         Found::Type(id) => Entity::TypeCon(id),
                         Found::Ctor(id) => Entity::Ctor(id),
@@ -521,7 +568,7 @@ impl Run<'_, '_, '_> {
                     // has not read the same for the statement.
                     let entity = entity.filter(|entity| {
                         self.module_of(*entity)
-                            .is_none_or(|module| self.reaches(module))
+                            .is_none_or(|module| self.reaches(here, module))
                     });
                     match entity {
                         Some(entity) => {
