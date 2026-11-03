@@ -67,8 +67,22 @@ impl Image for Hash {
 /// A hash being made. It is also a [`std::hash::Hasher`], so a type that
 /// derives `Hash` can be hashed by it; [`Hasher::finish_hash`] gives the
 /// whole hash, and `finish` its first eight bytes.
+///
+/// Most of what is added comes a few bytes at a time, and each call into
+/// BLAKE3 costs more than such bytes do. The bytes wait in a buffer of
+/// [`BUFFER`] bytes and go to BLAKE3 together; BLAKE3 hashes a stream, so
+/// the hash is the same however its bytes are cut.
 #[derive(Clone)]
-pub struct Hasher(blake3::Hasher);
+pub struct Hasher {
+    /// The BLAKE3 state, and the bytes not given to it yet.
+    state: blake3::Hasher,
+    waiting: [u8; BUFFER],
+    len: usize,
+}
+
+/// The bytes a [`Hasher`] keeps before it gives them to BLAKE3: four of its
+/// blocks.
+const BUFFER: usize = 256;
 
 impl Hasher {
     /// A hash of the kind `context` names, with nothing in it yet. The
@@ -99,12 +113,37 @@ impl Hasher {
                 }
             }
         });
-        Hasher(blake3::Hasher::new_from_context_key(&key))
+        Hasher {
+            state: blake3::Hasher::new_from_context_key(&key),
+            waiting: [0; BUFFER],
+            len: 0,
+        }
+    }
+
+    /// Adds bytes: to the buffer, or to BLAKE3 with the buffer before them.
+    fn add(&mut self, bytes: &[u8]) {
+        if bytes.len() > BUFFER - self.len {
+            self.drain();
+            if bytes.len() >= BUFFER {
+                self.state.update(bytes);
+                return;
+            }
+        }
+        self.waiting[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+        self.len += bytes.len();
+    }
+
+    /// Gives the buffer to BLAKE3.
+    fn drain(&mut self) {
+        if self.len > 0 {
+            self.state.update(&self.waiting[..self.len]);
+            self.len = 0;
+        }
     }
 
     /// Adds bytes as they are.
     pub fn bytes(&mut self, bytes: &[u8]) -> &mut Hasher {
-        self.0.update(bytes);
+        self.add(bytes);
         self
     }
 
@@ -112,7 +151,7 @@ impl Hasher {
     /// cannot be read as other two.
     pub fn sized(&mut self, bytes: &[u8]) -> &mut Hasher {
         self.u64(bytes.len() as u64);
-        self.0.update(bytes);
+        self.add(bytes);
         self
     }
 
@@ -123,25 +162,25 @@ impl Hasher {
 
     /// Adds a byte.
     pub fn u8(&mut self, n: u8) -> &mut Hasher {
-        self.0.update(&[n]);
+        self.add(&[n]);
         self
     }
 
     /// Adds a number, in little-endian.
     pub fn u32(&mut self, n: u32) -> &mut Hasher {
-        self.0.update(&n.to_le_bytes());
+        self.add(&n.to_le_bytes());
         self
     }
 
     /// Adds a number, in little-endian.
     pub fn u64(&mut self, n: u64) -> &mut Hasher {
-        self.0.update(&n.to_le_bytes());
+        self.add(&n.to_le_bytes());
         self
     }
 
     /// Adds another hash.
     pub fn hash(&mut self, hash: &Hash) -> &mut Hasher {
-        self.0.update(&hash.0);
+        self.add(&hash.0);
         self
     }
 
@@ -151,61 +190,63 @@ impl Hasher {
         self
     }
 
-    /// The hash of what was added.
-    pub fn finish_hash(&self) -> Hash {
+    /// The hash of what was added. More may be added after, and hashed with
+    /// what came before.
+    pub fn finish_hash(&mut self) -> Hash {
+        self.drain();
         let mut out = [0u8; 32];
-        out.copy_from_slice(self.0.finalize().as_bytes());
+        out.copy_from_slice(self.state.finalize().as_bytes());
         Hash(out)
     }
 }
 
 impl std::hash::Hasher for Hasher {
     fn finish(&self) -> u64 {
-        self.finish_hash().short()
+        self.clone().finish_hash().short()
     }
 
     fn write(&mut self, bytes: &[u8]) {
-        self.0.update(bytes);
+        self.add(bytes);
     }
 
     fn write_u16(&mut self, n: u16) {
-        self.0.update(&n.to_le_bytes());
+        self.add(&n.to_le_bytes());
     }
 
     fn write_u32(&mut self, n: u32) {
-        self.0.update(&n.to_le_bytes());
+        self.add(&n.to_le_bytes());
     }
 
     fn write_u64(&mut self, n: u64) {
-        self.0.update(&n.to_le_bytes());
+        self.add(&n.to_le_bytes());
     }
 
     fn write_u128(&mut self, n: u128) {
-        self.0.update(&n.to_le_bytes());
+        self.add(&n.to_le_bytes());
     }
 
     fn write_usize(&mut self, n: usize) {
-        self.0.update(&(n as u64).to_le_bytes());
+        self.add(&(n as u64).to_le_bytes());
     }
 
     fn write_i16(&mut self, n: i16) {
-        self.0.update(&n.to_le_bytes());
+        self.add(&n.to_le_bytes());
     }
 
     fn write_i32(&mut self, n: i32) {
-        self.0.update(&n.to_le_bytes());
+        self.add(&n.to_le_bytes());
     }
 
     fn write_i64(&mut self, n: i64) {
-        self.0.update(&n.to_le_bytes());
+        self.add(&n.to_le_bytes());
     }
 
     fn write_i128(&mut self, n: i128) {
-        self.0.update(&n.to_le_bytes());
+        self.add(&n.to_le_bytes());
     }
 
     fn write_isize(&mut self, n: isize) {
-        self.0.update(&(n as i64).to_le_bytes());
+        self.add(&(n as i64).to_le_bytes());
     }
 }
 
@@ -229,6 +270,25 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn bytes_cut_any_way_hash_as_one_run() {
+        let all: Vec<u8> = (0..2000u32).map(|n| (n % 251) as u8).collect();
+        let whole = blake3::Hasher::new_derive_key("luminus cache 1 test")
+            .update(&all)
+            .finalize();
+        for cut in [1, 7, 64, 255, 256, 257, 300, 1999] {
+            let mut hasher = Hasher::new("luminus cache 1 test");
+            for (at, piece) in all.chunks(cut).enumerate() {
+                hasher.bytes(piece);
+                // A hash asked on the way leaves the rest to come.
+                if at == 3 {
+                    let _ = hasher.finish_hash();
+                }
+            }
+            assert_eq!(hasher.finish_hash().0, *whole.as_bytes(), "cut {cut}");
+        }
+    }
 
     #[test]
     fn contexts_keep_kinds_apart() {
