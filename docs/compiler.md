@@ -1132,12 +1132,16 @@ goes into the store as it is read.
 
 | Variable | What it does |
 |---|---|
-| `LUS_CACHE` | `on`, `off` or `verify`. `verify` checks as with no cache and compares with what a whole check kept: a difference is said on standard error, and the status is 3 |
-| `LUS_CACHE_DIR` | The directory of the stores; naming one turns the cache on |
+| `LUS_CACHE` | `on` (the default of `lus check`), `off` or `verify`. `verify` checks as with no cache and compares with what a whole check kept: a difference is said on standard error, and the status is 3 |
+| `LUS_CACHE_DIR` | The directory of the stores, in place of the user's cache directory |
 | `LUS_CACHE_FROM` | Stores of other machines, read only, asked after the local one |
 | `LUS_CACHE_SAY` | Says what a run took and wrote |
 | `LUS_CACHE_DEBUG` | Says why an entry was not taken |
 | `LUS_CACHE_RUNS=off`, `LUS_CACHE_HOLES=off` | Leave out whole checks or decided holes, so the rest can be measured |
+
+Only `lus check` uses the cache: the driver opens it and hands it to the
+elaborator. `lus build`, `lus run`, `lus dump` and the tests take none, and
+a run that reports its holes takes nothing.
 
 A check that takes from the store writes what a check with no cache
 writes. The tests of the repository run with no store.

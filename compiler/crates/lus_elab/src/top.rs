@@ -7,6 +7,7 @@
 //! the ones that mention it are listed as not checked.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use lus_core::check::CheckInfo;
 use lus_core::check::action::fill_actions;
@@ -27,6 +28,7 @@ use lus_diag::span::Loc;
 use lus_syntax::ast::{Expr, ExprId, MachinePart, Mark, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
+use crate::cache::Cache;
 use crate::ctx::{Ctx, Definition, Position, SourceExpr};
 use crate::error::{Elab, ElabError, NotCheckedBecause};
 use crate::expr::{check, infer};
@@ -324,7 +326,7 @@ pub fn elaborate_with(
     session: &Session,
     prepare: impl Fn(&mut Ctx<'_, 'static>),
 ) -> Elaboration<'_, 'static> {
-    elaborate_all(session, Fuels::default(), prepare, &mut |_, _, _| {})
+    elaborate_all(session, None, Fuels::default(), prepare, &mut |_, _, _| {})
 }
 
 /// [`elaborate_with`], handing each statement to `left` as
@@ -339,7 +341,7 @@ pub fn elaborate_with_each<'s>(
     prepare: impl Fn(&mut Ctx<'_, 'static>),
     left: &mut Left<'_, 's>,
 ) -> Elaboration<'s, 'static> {
-    elaborate_all(session, Fuels::default(), prepare, left)
+    elaborate_all(session, None, Fuels::default(), prepare, left)
 }
 
 /// [`elaborate`], handing the run to `left` each time a top-level statement
@@ -350,6 +352,9 @@ pub fn elaborate_with_each<'s>(
 /// declaration waits: its body comes with a later statement of its module,
 /// which may change the signature until then. A run made again from the
 /// start (see [`elaborate_all`]) hands its first module again.
+///
+/// The run takes from and keeps into `cache` when it is given one; a run
+/// given none checks everything and keeps nothing.
 ///
 /// # Cost
 ///
@@ -362,10 +367,12 @@ pub fn elaborate_with_each<'s>(
 /// The driver of the command line.
 pub fn elaborate_each<'s>(
     session: &'s Session,
+    cache: Option<Rc<Cache>>,
     left: &mut Left<'_, 's>,
 ) -> Elaboration<'s, 'static> {
     elaborate_all(
         session,
+        cache.as_ref(),
         Fuels::default(),
         |ctx| ctx.compact_definitions(),
         left,
@@ -388,7 +395,7 @@ pub fn elaborate_from_with<'s>(
     fuels: &Fuels,
     prepare: impl Fn(&mut Ctx<'_, 'static>),
 ) -> Elaboration<'s, 'static> {
-    elaborate_all(session, fuels.clone(), prepare, &mut |_, _, _| {})
+    elaborate_all(session, None, fuels.clone(), prepare, &mut |_, _, _| {})
 }
 
 /// The run itself. In a cycle of forward declarations a definition may call
@@ -398,6 +405,7 @@ pub fn elaborate_from_with<'s>(
 /// statement as any call of an action is. Actions only grow, so this ends.
 fn elaborate_all<'s>(
     session: &'s Session,
+    cache: Option<&Rc<Cache>>,
     given: Fuels,
     prepare: impl Fn(&mut Ctx<'_, 'static>),
     left: &mut Left<'_, 's>,
@@ -406,7 +414,7 @@ fn elaborate_all<'s>(
     let mut actions = BTreeSet::new();
     loop {
         crate::read_log::clear();
-        let mut run = elaborate_once(session, given, actions.clone(), &prepare, left);
+        let mut run = elaborate_once(session, cache, given, actions.clone(), &prepare, left);
         if run.late_actions.is_subset(&actions) {
             crate::read_log::write(&mut run);
             crate::cache::finish_run(&mut run.ctx, &run.check);
@@ -421,6 +429,7 @@ fn elaborate_all<'s>(
 /// One run, with the forward declarations known to be actions.
 fn elaborate_once<'s>(
     session: &'s Session,
+    cache: Option<&Rc<Cache>>,
     given: Fuels,
     given_actions: BTreeSet<ItemRef>,
     prepare: &impl Fn(&mut Ctx<'_, 'static>),
@@ -442,6 +451,13 @@ fn elaborate_once<'s>(
         late_actions: BTreeSet::new(),
     };
     prepare(&mut run.ctx);
+    // A run that reports its holes says what each hole is, which only
+    // deciding it says: it takes nothing.
+    if let Some(cache) = cache
+        && !run.ctx.reports_holes()
+    {
+        run.ctx.use_cache(cache.clone());
+    }
     // A run made again from fuels or actions an earlier attempt found does
     // not elaborate as a first one does: it keeps and takes no record of a
     // module.

@@ -73,13 +73,19 @@ pub struct Settings {
     /// The C compiler that `$LUS_CLANG` names, if it names one. With none,
     /// `clang` is looked for on the path.
     pub clang: Option<std::ffi::OsString>,
+    /// Whether `lus check` takes from the cache and keeps into it, as the
+    /// environment then says (`lus_cache::Config::from_env`). The `lus`
+    /// executable does; a test, which checks what the compiler does with no
+    /// cache, does not.
+    pub cache: bool,
 }
 
 impl Settings {
-    /// What the environment of this process says.
+    /// What the environment of this process says, with no cache.
     pub fn from_env() -> Settings {
         Settings {
             clang: std::env::var_os(lus_backend::driver::CLANG_VARIABLE),
+            cache: false,
         }
     }
 }
@@ -297,15 +303,23 @@ enum OneFile {
 }
 
 /// `lus check`, or what a check of the same arguments over the same files
-/// wrote, when the store kept it (`runs`). Under `LUS_CACHE=verify` the
-/// check runs, and a difference from what was kept is said on standard
-/// error and ends the run with the status of an error of the compiler.
+/// wrote, when the store kept it (`runs`). The check takes from the cache
+/// unless `LUS_CACHE=off`. Under `LUS_CACHE=verify` the check runs and takes
+/// nothing, and a difference from what was kept, or from what the cache
+/// would have given, is said on standard error and ends the run with the
+/// status of an error of the compiler.
 fn check_kept(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    let Some(key) = runs::key(check) else {
-        return check_files(check, settings, &DiskFiles, out, err);
+    let cache = settings
+        .cache
+        .then(lus_elab::kept::Cache::for_check)
+        .flatten();
+    let key = cache.as_ref().and_then(|_| runs::key(check));
+    let (Some(cache), Some(key)) = (cache.clone(), key) else {
+        let status = check_files(check, settings, &DiskFiles, cache.clone(), out, err);
+        return verified(cache.as_deref(), status, err);
     };
-    let kept = runs::replay(&key);
-    let verify = lus_elab::kept::verifies();
+    let kept = runs::replay(&cache, &key);
+    let verify = cache.verifies();
     if let Some((wrote, said, status)) = &kept
         && !verify
     {
@@ -316,9 +330,22 @@ fn check_kept(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut 
     let files = runs::Recorded::new();
     let mut wrote = Vec::new();
     let mut said = Vec::new();
-    let status = check_files(check, settings, &files, &mut wrote, &mut said);
+    let status = check_files(
+        check,
+        settings,
+        &files,
+        Some(cache.clone()),
+        &mut wrote,
+        &mut said,
+    );
     let _ = out.write_all(&wrote);
     let _ = err.write_all(&said);
+    // A check that made otherwise than the cache would have given is kept by
+    // no one.
+    let differences = cache.take_differences();
+    if !differences.is_empty() {
+        return verified_by(&differences, err);
+    }
     match kept {
         Some(found) if found != (wrote.clone(), said.clone(), status) => {
             let _ = writeln!(
@@ -329,11 +356,33 @@ fn check_kept(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut 
         }
         Some(_) => status,
         None => {
-            runs::keep(&key, &files, &wrote, &said, status);
-            runs::collect();
+            runs::keep(&cache, &key, &files, &wrote, &said, status);
+            runs::collect(&cache);
             status
         }
     }
+}
+
+/// The status of a check given `cache`: `status`, or that of an error of
+/// the compiler when the check, under `LUS_CACHE=verify`, made otherwise
+/// than the cache would have given, which is said on standard error.
+fn verified(cache: Option<&lus_elab::kept::Cache>, status: u8, err: &mut dyn Write) -> u8 {
+    let differences = cache
+        .map(|cache| cache.take_differences())
+        .unwrap_or_default();
+    if differences.is_empty() {
+        return status;
+    }
+    verified_by(&differences, err)
+}
+
+/// Says each difference a check under `LUS_CACHE=verify` found, and gives
+/// the status of an error of the compiler.
+fn verified_by(differences: &[String], err: &mut dyn Write) -> u8 {
+    for difference in differences {
+        let _ = writeln!(err, "lus: verify: {difference}");
+    }
+    3
 }
 
 /// `lus check`: finds the modules of the run, names their top level, checks
@@ -343,6 +392,7 @@ fn check_files(
     check: &Check,
     _settings: Settings,
     files: &dyn lus_elab::files::Files,
+    cache: Option<std::rc::Rc<lus_elab::kept::Cache>>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
@@ -351,16 +401,19 @@ fn check_files(
     let session = session_from(files, &check.roots, &check.paths, target);
     // Another process checking the same sources is waited for: what it keeps
     // is then taken here.
-    let _claim = runs::claim(
-        check,
-        &session.sources,
-        std::time::Duration::from_secs(1800),
-    );
+    let _claim = cache.as_deref().and_then(|cache| {
+        runs::claim(
+            cache,
+            check,
+            &session.sources,
+            std::time::Duration::from_secs(1800),
+        )
+    });
     clock.lap("modules and names");
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }
-    let (mut run, passed, pipeline) = elaborate_beside_kernel(&session);
+    let (mut run, passed, pipeline) = elaborate_beside_kernel(&session, cache);
     clock.lap("types and holes");
     // A hole the checker could not decide is the error of the definition it
     // stands in (`lang.md` section 3), so it is already among the errors of
@@ -571,17 +624,18 @@ fn kernel(
     }
 }
 
-/// Elaborates the session, runs the passes over each closed part of a module
-/// as it is left, and keeps the kernel a part behind on a thread of its own,
-/// which
-/// [`kernel`] asks for its answer. What the passes found is reported by
+/// Elaborates the session, taking from `cache` when there is one, runs the
+/// passes over each closed part of a module as it is left, and keeps the
+/// kernel a part behind on a thread of its own, which [`kernel`] asks for
+/// its answer. What the passes found is reported by
 /// `lus_elab::passes::finish`.
 fn elaborate_beside_kernel(
     session: &Session,
+    cache: Option<std::rc::Rc<lus_elab::kept::Cache>>,
 ) -> (Elaboration<'_, 'static>, lus_elab::passes::Passed, Pipeline) {
     let mut pipeline = Pipeline::start();
     let mut passed = lus_elab::passes::Passed::default();
-    let run = lus_elab::top::elaborate_each(session, &mut |run, so_far, whole| {
+    let run = lus_elab::top::elaborate_each(session, cache, &mut |run, so_far, whole| {
         if !pipeline.wants(run, whole) {
             return;
         }

@@ -22,7 +22,6 @@ mod values;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
-use std::sync::OnceLock;
 
 use lus_core::check::closed::Table;
 use lus_core::ids::{CtorId, GlobalId, LevelId, Origin, TermId, TypeConId};
@@ -60,68 +59,89 @@ pub fn identity() -> Hash {
     hasher.finish_hash()
 }
 
-/// Whether the cache checks what it keeps instead of taking it.
-pub fn verifies() -> bool {
-    config().is_some_and(|config| config.store.mode == lus_cache::Mode::Verify)
-}
-
-/// What the environment asks of the cache, read once. The cache is on when
-/// `LUS_CACHE` says `on` or `verify`, or `LUS_CACHE_DIR` names a directory.
-struct Config {
-    store: lus_cache::Config,
+/// The cache a run takes from and keeps into: the store, opened once for a
+/// command, and how the run uses it. The driver makes one and hands it to
+/// the elaborator; a run given none takes and keeps nothing.
+pub struct Cache {
+    store: lus_cache::Store,
+    verify: bool,
+    say: bool,
     debug: bool,
+    /// Whether the store held entries when it was opened: a run that checks
+    /// again, where a statement elaborated again is likely to be elaborated
+    /// once more, so its decisions are worth what keeping them costs.
+    again: bool,
+    /// What a run under `verify` made that differs from what it would have
+    /// taken, one line each.
+    differences: RefCell<Vec<String>>,
 }
 
-fn config() -> Option<&'static Config> {
-    static CONFIG: OnceLock<Option<Config>> = OnceLock::new();
-    CONFIG
-        .get_or_init(|| {
-            let named = std::env::var_os("LUS_CACHE_DIR").is_some_and(|dir| !dir.is_empty());
-            let default = if named {
-                lus_cache::Mode::On
-            } else {
-                lus_cache::Mode::Off
-            };
-            let store = lus_cache::Config::from_env(identity(), default);
-            if store.mode == lus_cache::Mode::Off {
-                return None;
-            }
-            Some(Config {
-                store,
-                debug: std::env::var_os("LUS_CACHE_DEBUG").is_some(),
-            })
-        })
-        .as_ref()
-}
+impl Cache {
+    /// The cache of `lus check`: on unless `LUS_CACHE` says `off`, in the
+    /// directory `LUS_CACHE_DIR` names or the user's cache directory, and
+    /// comparing in place of taking when `LUS_CACHE` says `verify`. `None`
+    /// when it is off or the store cannot be opened.
+    ///
+    /// # Cost
+    ///
+    /// A few reads of the environment and one opening of the store.
+    pub fn for_check() -> Option<Rc<Cache>> {
+        Cache::open(&lus_cache::Config::from_env(
+            identity(),
+            lus_cache::Mode::On,
+        ))
+    }
 
-fn debug() -> bool {
-    config().is_some_and(|config| config.debug)
-}
+    /// The cache `config` describes; `None` when it is off or its store
+    /// cannot be opened.
+    ///
+    /// # Cost
+    ///
+    /// One opening of the store, and one look at whether it holds entries.
+    pub fn open(config: &lus_cache::Config) -> Option<Rc<Cache>> {
+        if config.mode == lus_cache::Mode::Off {
+            return None;
+        }
+        let store = lus_cache::Store::open(config)?;
+        let again = store.has_rows(lus_cache::Table::Statement);
+        Some(Rc::new(Cache {
+            store,
+            verify: config.mode == lus_cache::Mode::Verify,
+            say: config.say,
+            debug: std::env::var_os("LUS_CACHE_DEBUG").is_some(),
+            again,
+            differences: RefCell::new(Vec::new()),
+        }))
+    }
 
-fn say() -> bool {
-    config().is_some_and(|config| config.store.say)
-}
+    /// The store.
+    pub fn store(&self) -> &lus_cache::Store {
+        &self.store
+    }
 
-thread_local! {
-    /// The store of this thread, opened the first time it is asked.
-    static STORE: RefCell<Option<Option<lus_cache::Store>>> = const { RefCell::new(None) };
-}
+    /// Whether the cache checks what it keeps instead of taking it.
+    pub fn verifies(&self) -> bool {
+        self.verify
+    }
 
-/// Runs `work` on the store of this thread, when there is one.
-pub fn with_store<T>(work: impl FnOnce(&lus_cache::Store) -> T) -> Option<T> {
-    let config = config()?;
-    STORE.with(|store| {
-        let mut store = store.borrow_mut();
-        let opened = store.get_or_insert_with(|| lus_cache::Store::open(&config.store));
-        opened.as_ref().map(work)
-    })
+    /// What the runs under `verify` made that differs from what they would
+    /// have taken, one line each, since the last call.
+    pub fn take_differences(&self) -> Vec<String> {
+        std::mem::take(&mut *self.differences.borrow_mut())
+    }
 }
 
 // ---- the store -------------------------------------------------------------
 
+/// Whether the cache says on standard error why it takes or refuses
+/// each thing, as `LUS_CACHE_DEBUG` asks.
+fn debugs(ctx: &Ctx<'_, '_>) -> bool {
+    ctx.cache().is_some_and(|state| state.cache.debug)
+}
+
 /// The rows kept under a key, oldest first, each with its id to mark used.
-fn rows(table: lus_cache::Table, key: &Hash) -> Vec<lus_cache::Row> {
-    with_store(|store| store.rows(table, key)).unwrap_or_default()
+fn rows(cache: &Cache, table: lus_cache::Table, key: &Hash) -> Vec<lus_cache::Row> {
+    cache.store.rows(table, key)
 }
 
 // ---- what an entry holds ------------------------------------------------------
@@ -167,11 +187,13 @@ lus_image::image_struct!(Kept {
 
 /// The entry of the statement of `key` its row names by `sum`, read once
 /// the reads of the row hold; its row is marked used.
-fn entry_named(key: &Hash, sum: &[u8; 16]) -> Option<Entry> {
-    let row = with_store(|store| store.rows_named(lus_cache::Table::Entry, &[(*key, *sum)]))?
+fn entry_named(cache: &Cache, key: &Hash, sum: &[u8; 16]) -> Option<Entry> {
+    let row = cache
+        .store
+        .rows_named(lus_cache::Table::Entry, &[(*key, *sum)])
         .pop()
         .flatten()?;
-    with_store(|store| store.used(&[row.id]));
+    cache.store.used(&[row.id]);
     open_entry(&row.bytes)
 }
 
@@ -334,7 +356,8 @@ pub(crate) fn passes_groups(
         return None;
     }
     let key = passes_key(state, piece)?;
-    let recorded = rows(lus_cache::Table::Module, &key)
+    let cache = state.cache.clone();
+    let recorded = rows(&cache, lus_cache::Table::Module, &key)
         .into_iter()
         .find_map(|row| {
             let mut reader = Reader::new(&row.bytes);
@@ -353,7 +376,7 @@ pub(crate) fn passes_groups(
             members.iter().copied().eq(piece.globals.0..piece.globals.1)
         });
     let groups = recorded.as_ref().map(|(record, id)| {
-        with_store(|store| store.used(&[*id]));
+        cache.store.used(&[*id]);
         record
             .groups
             .iter()
@@ -462,8 +485,11 @@ fn end_key(state: &State, count: usize) -> Option<Hash> {
 /// The verdicts of a piece as the record an earlier run kept of it offers
 /// them, with no read checked; `None` when there is none, or a row it
 /// names is gone.
-fn recorded_offers(key: &Hash) -> Option<(Vec<crate::verdicts::Offer>, PieceRecord)> {
-    let (record, id) = rows(lus_cache::Table::Module, key)
+fn recorded_offers(
+    cache: &Cache,
+    key: &Hash,
+) -> Option<(Vec<crate::verdicts::Offer>, PieceRecord)> {
+    let (record, id) = rows(cache, lus_cache::Table::Module, key)
         .into_iter()
         .find_map(|row| {
             let mut reader = Reader::new(&row.bytes);
@@ -478,7 +504,7 @@ fn recorded_offers(key: &Hash) -> Option<(Vec<crate::verdicts::Offer>, PieceReco
             .iter()
             .map(|verdict| (verdict.key, verdict.sum))
             .collect();
-        let found = with_store(|store| store.rows_named(lus_cache::Table::Entry, &named))?;
+        let found = cache.store.rows_named(lus_cache::Table::Entry, &named);
         for (verdict, row) in batch.iter().zip(found) {
             let row = row?;
             let bound = slots::Binding::of_words(&verdict.binding.0)?;
@@ -494,7 +520,7 @@ fn recorded_offers(key: &Hash) -> Option<(Vec<crate::verdicts::Offer>, PieceReco
             });
         }
     }
-    with_store(|store| store.used(&used));
+    cache.store.used(&used);
     Some((offers, record))
 }
 
@@ -626,7 +652,8 @@ fn module_begins(ctx: &mut Ctx<'_, '_>, module: ModuleId) {
     let Some(prefix) = prefix else {
         return;
     };
-    let record = rows(lus_cache::Table::Module, &prefix)
+    let cache = state.cache.clone();
+    let record = rows(&cache, lus_cache::Table::Module, &prefix)
         .into_iter()
         .find_map(|row| {
             let mut reader = Reader::new(&row.bytes);
@@ -646,10 +673,11 @@ fn module_begins(ctx: &mut Ctx<'_, '_>, module: ModuleId) {
         .iter()
         .map(|stmt| (stmt.key, stmt.sum))
         .collect();
-    let found =
-        with_store(|store| store.rows_named(lus_cache::Table::Entry, &named)).unwrap_or_default();
+    let found = cache.store.rows_named(lus_cache::Table::Entry, &named);
     let keys: Vec<Hash> = named.iter().map(|(key, _)| *key).collect();
-    with_store(|store| store.used_along(id, lus_cache::Table::Statement, &keys));
+    cache
+        .store
+        .used_along(id, lus_cache::Table::Statement, &keys);
     let mut used = Vec::new();
     let rows = found
         .into_iter()
@@ -659,7 +687,7 @@ fn module_begins(ctx: &mut Ctx<'_, '_>, module: ModuleId) {
             Some(row.bytes)
         })
         .collect();
-    with_store(|store| store.used(&used));
+    cache.store.used(&used);
     if let Some(state) = ctx.cache_mut() {
         state.taking = Some(Taking {
             record,
@@ -1020,8 +1048,9 @@ struct HeldGlobal {
 }
 
 /// What the run knows of the statements it went through, for the entries.
-#[derive(Default)]
 pub(crate) struct State {
+    /// The cache the run was given.
+    cache: Rc<Cache>,
     stmts: Vec<Stmt>,
     by_key: BTreeMap<String, usize>,
     owners: [Vec<(u32, u32)>; 4],
@@ -1106,22 +1135,55 @@ pub(crate) struct State {
 }
 
 impl State {
-    /// A state when `LUS_CACHE_DIR` names a directory, and `LUS_READS`
-    /// does not ask for the reads of every statement, which share the same
-    /// notes.
-    pub(crate) fn from_env() -> Option<Box<State>> {
-        // Whether the store held entries is asked once, as the process
-        // begins its first check: every run of the process is one check
-        // again or none.
-        static AGAIN: OnceLock<Option<bool>> = OnceLock::new();
-        let again = (*AGAIN
-            .get_or_init(|| with_store(|store| store.has_rows(lus_cache::Table::Statement))))?;
+    /// The state of a run given `cache`, unless `LUS_READS` asks for the
+    /// reads of every statement, which share the same notes.
+    pub(crate) fn new(cache: Rc<Cache>) -> Option<Box<State>> {
         if std::env::var_os("LUS_READS").is_some() {
             return None;
         }
         Some(Box::new(State {
-            again,
-            ..State::default()
+            again: cache.again,
+            cache,
+            stmts: Default::default(),
+            by_key: Default::default(),
+            owners: Default::default(),
+            keys: Default::default(),
+            current: Default::default(),
+            recording: Default::default(),
+            pending: Default::default(),
+            finished: Default::default(),
+            taken: Default::default(),
+            elaborated: Default::default(),
+            written: Default::default(),
+            timing: Default::default(),
+            clock: Default::default(),
+            found: Default::default(),
+            preset: Default::default(),
+            wrong: Default::default(),
+            entries: Default::default(),
+            passed: Default::default(),
+            taken_passes: Default::default(),
+            loaded_passes: Default::default(),
+            passes_skipped: Default::default(),
+            kept_whole: Default::default(),
+            taken_whole: Default::default(),
+            by_record: Default::default(),
+            decisions: Default::default(),
+            per_part: Default::default(),
+            passed_per_part: Default::default(),
+            reach: Default::default(),
+            sent: Default::default(),
+            refused: Default::default(),
+            chain: Default::default(),
+            at_module: Default::default(),
+            taking: Default::default(),
+            making: Default::default(),
+            records: Default::default(),
+            taken_now: Default::default(),
+            pieces: Default::default(),
+            passing: Default::default(),
+            passes_records: Default::default(),
+            ended: Default::default(),
         }))
     }
 
@@ -1421,7 +1483,7 @@ pub(crate) fn end_statement(
     if let Some((began, taken)) = state.clock.take() {
         let spent = began.elapsed();
         state.timing[if taken { 4 } else { 5 }] += spent;
-        if debug() && !taken {
+        if state.cache.debug && !taken {
             let name = state
                 .current
                 .as_ref()
@@ -1513,9 +1575,9 @@ pub(crate) fn end_statement(
 /// from here, for an entry of it, and the answer is false.
 pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
     let (ctx, closed) = run.ctx_and_closed();
-    if ctx.cache().is_none() {
+    let Some(cache) = ctx.cache().map(|state| state.cache.clone()) else {
         return false;
-    }
+    };
     let clock = std::time::Instant::now();
     // A module whose sources and those of every module before it are as
     // an earlier run had them is made again as that run made it: each of
@@ -1538,7 +1600,7 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
         .filter(|(kept, _)| kept.whole && chosen.is_none())
     {
         match holds(ctx, closed, kept, None) {
-            Ok(binding) => match entry_named(&key, &kept.entry) {
+            Ok(binding) => match entry_named(&cache, &key, &kept.entry) {
                 Some(entry) if terms_bound(&entry, &binding) => {
                     let tokens = ctx
                         .cache()
@@ -1556,13 +1618,13 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
                     chosen = Some((entry, binding, kept.fuels.clone(), taken));
                     break;
                 }
-                _ if debug() => {
+                _ if cache.debug => {
                     eprintln!("cache: {} whole: its terms do not hold", current_name(ctx));
                 }
                 _ => {}
             },
             Err(why) => {
-                if debug() {
+                if cache.debug {
                     eprintln!("cache: {} whole: {why}", current_name(ctx));
                 }
             }
@@ -1592,7 +1654,7 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
         // cache; the statement is elaborated, from where it began.
         run.ctx_mut().rewind(start);
         run.definitions.truncate(definitions);
-        if debug() {
+        if cache.debug {
             eprintln!(
                 "cache: {} whole: not made again at {mark}",
                 current_name(run.ctx())
@@ -2059,7 +2121,7 @@ fn entries_of(ctx: &mut Ctx<'_, '_>) -> Option<Entries> {
         return Some(found.clone());
     }
     let hash = state.current.as_ref()?.hash;
-    let found: Vec<(Kept, [u8; 16])> = rows(lus_cache::Table::Statement, &hash)
+    let found: Vec<(Kept, [u8; 16])> = rows(&state.cache, lus_cache::Table::Statement, &hash)
         .iter()
         .filter_map(|row| {
             let mut reader = Reader::new(&row.bytes);
@@ -2206,10 +2268,11 @@ pub(crate) fn before_body(
         }
         None => None,
     };
+    let cache = state.cache.clone();
     let clock = std::time::Instant::now();
     let entries = entries_of(ctx)?;
     let read_time = clock.elapsed();
-    if debug() && entries.is_empty() {
+    if cache.debug && entries.is_empty() {
         eprintln!("cache: {}: no entry", current_name(ctx));
     }
     let mut chosen = None;
@@ -2220,16 +2283,18 @@ pub(crate) fn before_body(
             continue;
         }
         match holds(ctx, closed, kept, expected_shape.as_ref()) {
-            Ok(binding) => match entry_named(&key, &kept.entry) {
+            Ok(binding) => match entry_named(&cache, &key, &kept.entry) {
                 Some(entry) if terms_bound(&entry, &binding) => {
                     chosen = Some((entry, binding));
                     break;
                 }
-                _ if debug() => eprintln!("cache: {}: its terms do not hold", current_name(ctx)),
+                _ if cache.debug => {
+                    eprintln!("cache: {}: its terms do not hold", current_name(ctx))
+                }
                 _ => {}
             },
             Err(why) => {
-                if debug() {
+                if cache.debug {
                     eprintln!("cache: {}: {why}", current_name(ctx));
                 }
             }
@@ -2256,7 +2321,7 @@ pub(crate) fn before_body(
                 }
                 return Some(loaded);
             }
-            None if debug() => eprintln!("cache: {}: not read back", current_name(ctx)),
+            None if cache.debug => eprintln!("cache: {}: not read back", current_name(ctx)),
             None => {}
         }
     }
@@ -2824,8 +2889,11 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
             modules.push((prefix, bytes));
         }
     }
-    let written = with_store(|store| {
-        let mut write = store.write();
+    let Some(cache) = ctx.cache().map(|state| state.cache.clone()) else {
+        return;
+    };
+    let written = {
+        let mut write = cache.store.write();
         for (hash, bytes) in &rows {
             write.row(lus_cache::Table::Statement, hash, bytes, &[]);
         }
@@ -2839,8 +2907,7 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
             write.row(lus_cache::Table::Hole, hash, bytes, &[]);
         }
         if write.commit() { rows.len() } else { 0 }
-    })
-    .unwrap_or(0);
+    };
     if let Some(state) = ctx.cache_mut() {
         state.written += count_of(written);
         state.timing[3] += clock.elapsed();
@@ -2972,7 +3039,7 @@ fn entry_of(
         let id = TypeConId::new(at);
         let decl = ctx.cx().signature().type_con(id)?.clone();
         let Some(info) = ctx.type_info(id) else {
-            if debug() {
+            if debugs(ctx) {
                 eprintln!("cache: a type with no info");
             }
             return None;
@@ -2996,7 +3063,7 @@ fn entry_of(
         let type_con = decl.type_con.index().checked_sub(pending.type_cons.0);
         let Some(type_con) = type_con.filter(|_| decl.type_con.index() < pending.type_cons.1)
         else {
-            if debug() {
+            if debugs(ctx) {
                 eprintln!("cache: a constructor of a type made elsewhere");
             }
             return None;
@@ -3402,7 +3469,7 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
     let Some(state) = run.ctx().cache() else {
         return;
     };
-    if !say() {
+    if !state.cache.say {
         return;
     }
     eprintln!(
@@ -3595,7 +3662,8 @@ pub(crate) fn verdict_offers(
             .and_then(|state| end_key(state, globals.len())),
     };
     if let Some(key) = piece
-        && let Some((offers, record)) = recorded_offers(&key)
+        && let Some(cache) = run.ctx().cache().map(|state| state.cache.clone())
+        && let Some((offers, record)) = recorded_offers(&cache, &key)
     {
         if let Some(state) = run.ctx_mut().cache_mut() {
             state.pieces.push(PieceMade {
@@ -3628,8 +3696,7 @@ pub(crate) fn verdict_offers(
     let mut held: Vec<Holding> = Vec::new();
     let batches = keys.chunks(lus_cache::AT_ONCE).flat_map(|batch| {
         let asked: Vec<Hash> = batch.iter().map(|(_, key)| *key).collect();
-        let found = with_store(|store| store.rows_of(lus_cache::Table::Verdict, &asked))
-            .unwrap_or_default();
+        let found = state.cache.store.rows_of(lus_cache::Table::Verdict, &asked);
         batch.iter().zip(found)
     });
     for ((global, key), rows) in batches {
@@ -3676,7 +3743,7 @@ pub(crate) fn verdict_offers(
                 asking: state.module_of(Entity::Global(*global)),
             };
             let Some(binding) = slots::check(&kept.reads, &seeds, &mut answers) else {
-                if debug() {
+                if debugs(ctx) {
                     let why = slots::first_broken(&kept.reads, &seeds, &mut answers);
                     eprintln!("cache: verdict of {global:?}: {}", why.unwrap_or_default());
                 }
@@ -3688,7 +3755,7 @@ pub(crate) fn verdict_offers(
             let Some(first) = kept.members.first() else {
                 continue;
             };
-            with_store(|store| store.used(&[row.id]));
+            state.cache.store.used(&[row.id]);
             offered.extend(members.iter().copied());
             held.push(Holding {
                 members,
@@ -3701,13 +3768,15 @@ pub(crate) fn verdict_offers(
     // The kernel's bytes of the verdicts that hold, asked at once.
     for batch in held.chunks(lus_cache::AT_ONCE) {
         let named: Vec<(Hash, [u8; 16])> = batch.iter().map(|holding| holding.named).collect();
-        let found = with_store(|store| store.rows_named(lus_cache::Table::Entry, &named))
-            .unwrap_or_default();
+        let found = state
+            .cache
+            .store
+            .rows_named(lus_cache::Table::Entry, &named);
         for (holding, row) in batch.iter().zip(found) {
             let Some(row) = row else {
                 continue;
             };
-            with_store(|store| store.used(&[row.id]));
+            state.cache.store.used(&[row.id]);
             let (key, sum) = holding.named;
             recorded.push(VerdictKept {
                 members: holding
@@ -3874,8 +3943,11 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
             }
         }
     }
-    with_store(|store| {
-        let mut write = store.write();
+    let Some(cache) = run.ctx().cache().map(|state| state.cache.clone()) else {
+        return;
+    };
+    {
+        let mut write = cache.store.write();
         for (key, bytes) in &rows {
             write.row(lus_cache::Table::Verdict, key, bytes, &[]);
         }
@@ -3886,7 +3958,7 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
             write.row(lus_cache::Table::Module, key, bytes, &[]);
         }
         write.commit();
-    });
+    }
 }
 
 /// A decision of a hole an earlier run kept for a problem of the same
@@ -4003,7 +4075,7 @@ pub(crate) fn decision_candidates(
     };
     let seeds = problem_seeds(outside);
     let mut found = Vec::new();
-    for row in rows(lus_cache::Table::Hole, key) {
+    for row in rows(&state.cache, lus_cache::Table::Hole, key) {
         let mut reader = Reader::new(&row.bytes);
         if u32::get(&mut reader).ok() != Some(VERSION) {
             continue;
@@ -4034,7 +4106,7 @@ pub(crate) fn decision_candidates(
         let Some(ids) = ids else {
             continue;
         };
-        with_store(|store| store.used(&[row.id]));
+        state.cache.store.used(&[row.id]);
         found.push(TakenDecision {
             reads: reads_of(&kept.reads, &binding),
             piece: kept.piece,

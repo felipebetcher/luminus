@@ -610,7 +610,7 @@ later = function (b: Bit) -> Bit { b };
         like: &str,
     ) -> (Elaboration<'s, 'static>, Vec<Diagnostic>) {
         let mut passed = passes::Passed::default();
-        let mut run = elaborate_each(session, &mut |run, so_far, whole| {
+        let mut run = elaborate_each(session, None, &mut |run, so_far, whole| {
             swap_type(session, run, so_far, of, like);
             if !pipeline.wants(run, whole) {
                 return;
@@ -715,7 +715,7 @@ later = function (b: Bit) -> Bit { b };
         let mut pipeline = Pipeline::start_with(0);
         let mut passed = passes::Passed::default();
         let mut pieces: Vec<Declared> = Vec::new();
-        let mut run = elaborate_each(&session, &mut |run, so_far, whole| {
+        let mut run = elaborate_each(&session, None, &mut |run, so_far, whole| {
             if let Some(piece) = passes::part(run, &mut passed, so_far, whole) {
                 pieces.push(piece);
                 pipeline.left(&session, run, &piece);

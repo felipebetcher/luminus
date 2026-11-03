@@ -1552,7 +1552,7 @@ pub struct Ctx<'s, 'r> {
     /// module and its `async` node (`lang.md` 2.5).
     machines: BTreeMap<(ModuleId, ExprId), crate::machine::Machine<'s>>,
     /// What the run knows of its statements for the entries of bodies, when
-    /// `LUS_CACHE_DIR` names where they are kept.
+    /// the driver gave the run a cache ([`Ctx::use_cache`]).
     cache: Option<Box<crate::cache::State>>,
 }
 
@@ -1679,7 +1679,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             by_text: BTreeMap::new(),
             lowered: None,
             machines: BTreeMap::new(),
-            cache: crate::cache::State::from_env(),
+            cache: None,
         };
         // The core tells a some-type by the name of its value
         // (`lang.md` 2.13).
@@ -1820,6 +1820,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
             machines: self.machines,
             cache: self.cache,
         }
+    }
+
+    /// Takes from and keeps into `cache` from here on: what the run knows
+    /// of its statements starts empty.
+    pub(crate) fn use_cache(&mut self, cache: std::rc::Rc<crate::cache::Cache>) {
+        self.cache = crate::cache::State::new(cache);
     }
 
     /// What the run knows of its statements for the entries of bodies.
