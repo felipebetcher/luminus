@@ -1265,17 +1265,17 @@ impl Ast {
             }
             NodeId::Branch(id) => {
                 if let Some(branch) = self.branch(id) {
-                    out.nodes.push(NodeId::Pat(branch.pat));
+                    out.push(NodeId::Pat(branch.pat));
                     out.expr(branch.body);
                 }
             }
             NodeId::FieldPat(id) => {
                 if let Some(field) = self.field_pat(id) {
-                    out.nodes.push(NodeId::Pat(field.pat));
+                    out.push(NodeId::Pat(field.pat));
                 }
             }
         }
-        out.nodes.into_iter()
+        out.into_iter()
     }
 
     /// The children of a statement. The arguments of its attributes come
@@ -1299,7 +1299,7 @@ impl Ast {
                 value,
                 exits,
             } => {
-                out.nodes.push(NodeId::Pat(pat));
+                out.push(NodeId::Pat(pat));
                 out.opt_expr(ty);
                 out.expr(value);
                 if let Some(exits) = exits {
@@ -1363,7 +1363,7 @@ impl Ast {
             }
             Expr::Block { stmts, tail } => {
                 for &stmt in self.stmt_list(stmts) {
-                    out.nodes.push(NodeId::Stmt(stmt));
+                    out.push(NodeId::Stmt(stmt));
                 }
                 out.opt_expr(tail);
             }
@@ -1371,7 +1371,7 @@ impl Ast {
                 if let Some(data) = self.type_def(data) {
                     self.push_binders(data.params, out);
                     let ids = ids(self.ctors.len(), data.ctors, CtorId::from_index);
-                    out.nodes.extend(ids.map(NodeId::Ctor));
+                    out.extend(ids.map(NodeId::Ctor));
                 }
             }
             Expr::Function(data) => {
@@ -1395,7 +1395,7 @@ impl Ast {
             Expr::Loop(data) => {
                 if let Some(data) = self.loop_data(data) {
                     let ids = ids(self.loop_states.len(), data.states, StateId::from_index);
-                    out.nodes.extend(ids.map(NodeId::State));
+                    out.extend(ids.map(NodeId::State));
                     out.expr(data.body);
                 }
             }
@@ -1407,45 +1407,80 @@ impl Ast {
         match *self.pat(id) {
             Pat::Error | Pat::Wildcard | Pat::Name(_) => {}
             Pat::Ctor { fields, .. } | Pat::Tuple(fields) => self.push_field_pats(fields, out),
-            Pat::As { pat, .. } => out.nodes.push(NodeId::Pat(pat)),
+            Pat::As { pat, .. } => out.push(NodeId::Pat(pat)),
         }
     }
 
     /// Hands out every binder of a list.
     fn push_binders(&self, range: Range<Binder>, out: &mut Children) {
         let ids = ids(self.binders.len(), range, BinderId::from_index);
-        out.nodes.extend(ids.map(NodeId::Binder));
+        out.extend(ids.map(NodeId::Binder));
     }
 
     /// Hands out every argument of a list.
     fn push_args(&self, range: Range<Arg>, out: &mut Children) {
         let ids = ids(self.args.len(), range, ArgId::from_index);
-        out.nodes.extend(ids.map(NodeId::Arg));
+        out.extend(ids.map(NodeId::Arg));
     }
 
     /// Hands out every branch of a list.
     fn push_branches(&self, range: Range<Branch>, out: &mut Children) {
         let ids = ids(self.branches.len(), range, BranchId::from_index);
-        out.nodes.extend(ids.map(NodeId::Branch));
+        out.extend(ids.map(NodeId::Branch));
     }
 
     /// Hands out every field of a pattern, or every parameter of a lambda.
     fn push_field_pats(&self, range: Range<FieldPat>, out: &mut Children) {
         let ids = ids(self.field_pats.len(), range, FieldPatId::from_index);
-        out.nodes.extend(ids.map(NodeId::FieldPat));
+        out.extend(ids.map(NodeId::FieldPat));
     }
 }
 
-/// The children of one node, as [`Ast::children`] collects them.
+/// How many children of a node are kept in place. Most nodes have fewer,
+/// so collecting them allocates nothing.
+const FEW: usize = 8;
+
+/// The children of one node, as [`Ast::children`] collects them: the first
+/// [`FEW`] in place, the rest on the heap.
 #[derive(Default)]
 struct Children {
-    nodes: Vec<NodeId>,
+    few: [Option<NodeId>; FEW],
+    len: usize,
+    more: Vec<NodeId>,
 }
 
 impl Children {
+    /// Adds a node after the others.
+    fn push(&mut self, node: NodeId) {
+        match self.few.get_mut(self.len) {
+            Some(slot) => {
+                *slot = Some(node);
+                self.len += 1;
+            }
+            None => self.more.push(node),
+        }
+    }
+
+    /// Adds nodes after the others, in order.
+    fn extend(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
+        for node in nodes {
+            self.push(node);
+        }
+    }
+
+    /// The nodes, in the order they were added.
+    fn into_iter(self) -> ChildNodes {
+        ChildNodes {
+            few: self.few,
+            at: 0,
+            len: self.len,
+            more: self.more.into_iter(),
+        }
+    }
+
     /// Adds an expression.
     fn expr(&mut self, id: ExprId) {
-        self.nodes.push(NodeId::Expr(id));
+        self.push(NodeId::Expr(id));
     }
 
     /// Adds an expression when there is one.
@@ -1455,6 +1490,35 @@ impl Children {
         }
     }
 }
+
+/// The children [`Ast::children`] hands out, in order. It knows how many are
+/// left, so a vector they are put in grows once.
+struct ChildNodes {
+    few: [Option<NodeId>; FEW],
+    at: usize,
+    len: usize,
+    more: std::vec::IntoIter<NodeId>,
+}
+
+impl Iterator for ChildNodes {
+    type Item = NodeId;
+
+    fn next(&mut self) -> Option<NodeId> {
+        if self.at < self.len {
+            let node = self.few.get(self.at).copied().flatten();
+            self.at += 1;
+            return node;
+        }
+        self.more.next()
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let left = self.len - self.at + self.more.len();
+        (left, Some(left))
+    }
+}
+
+impl ExactSizeIterator for ChildNodes {}
 
 /// The ids of the entries of `range` in a side vector of `stored` entries.
 /// A range from another tree gives only the ids this tree holds.
