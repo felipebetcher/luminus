@@ -6913,6 +6913,18 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// `crate::function::self_global`, `crate::inductive::self_global`,
     /// `crate::statics::define`.
     pub fn declare_global(&mut self, item: Option<ItemRef>, decl: GlobalDecl) -> GlobalId {
+        self.declare_global_as(item, decl, None)
+    }
+
+    /// The same, for a global whose being an action is known already, as
+    /// that of a statement made again from what an earlier run kept: the
+    /// type is not walked for it.
+    pub(crate) fn declare_global_as(
+        &mut self,
+        item: Option<ItemRef>,
+        decl: GlobalDecl,
+        action: Option<bool>,
+    ) -> GlobalId {
         let global = self.cx.signature_mut().add_global(decl);
         // The constructors a definition sees are those of its module and the
         // ones exported (`lang.md` 2.9).
@@ -6925,7 +6937,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // here on: in its own body, and in whatever is elaborated after it.
         // A type that is not read yet says nothing; the definition is asked
         // again once it is whole.
-        if lus_core::check::action::action_by_type(&self.cx, decl.ty).unwrap_or(false) {
+        let action = action.unwrap_or_else(|| {
+            lus_core::check::action::action_by_type(&self.cx, decl.ty).unwrap_or(false)
+        });
+        if action {
             let _ = self.cx.signature_mut().set_action(global);
         }
         if let Some(item) = item {

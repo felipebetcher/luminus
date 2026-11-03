@@ -1102,7 +1102,7 @@ fn apply_whole(
             made.unfold,
             made.kind,
         );
-        let id = ctx.declare_global(made.of_item.then_some(item), decl);
+        let id = ctx.declare_global_as(made.of_item.then_some(item), decl, Some(made.action));
         if id.index() != globals + count_of(at) {
             return None;
         }
@@ -1122,13 +1122,6 @@ fn apply_whole(
         signature.set_compile(id, made.compile).ok()?;
         if let Some(answer) = made.objective {
             signature.set_objective(id, answer);
-        }
-        // `declare_global` marks an action by its type; the entry holds
-        // what the statement left.
-        match (made.action, signature.is_action(id)) {
-            (true, false) => signature.set_action(id).ok()?,
-            (false, true) => signature.unset_action(id),
-            _ => {}
         }
         if let Some(symbol) = &made.c_symbol {
             let symbol = ctx.made_name(symbol);
@@ -1412,7 +1405,7 @@ fn record_whole(
         asking: None,
     };
     let mut recorder = Recorder::new(&mut answers, &[here], &own);
-    record_reads(&mut recorder, reads, None);
+    record_reads(&mut recorder, reads, &[]);
     let parts = recorder.into_parts();
     let edges: Vec<(LevelId, LevelId, bool)> = ctx
         .levels()
@@ -1958,7 +1951,7 @@ fn made_since(starts: [u32; 4], entity: Entity) -> bool {
 /// Writes the reads noted into a record: the names first, so that the
 /// things they reach have slots, then the values, each once its thing has a
 /// slot when it can.
-fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: Option<GlobalId>) {
+fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: &[GlobalId]) {
     let mut values = Vec::new();
     let mut tables = Vec::new();
     let mut builtins = Vec::new();
@@ -1983,14 +1976,14 @@ fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: Option<Globa
                 recorder.name(member, ModuleId::new(module), &name, answer);
             }
             Read::Decl(id) => values.push((Of::Decl, Entity::Global(id))),
-            Read::Body(id) if Some(id) != own => values.push((Of::Body, Entity::Global(id))),
-            Read::HasBody(id) if Some(id) != own => values.push((Of::Has, Entity::Global(id))),
+            Read::Body(id) if !own.contains(&id) => values.push((Of::Body, Entity::Global(id))),
+            Read::HasBody(id) if !own.contains(&id) => values.push((Of::Has, Entity::Global(id))),
             Read::TypeCon(id) => values.push((Of::TypeCon, Entity::TypeCon(id))),
             Read::Ctor(id) => values.push((Of::Ctor, Entity::Ctor(id))),
-            Read::Derived("closed", id) if Some(id) != own => {
+            Read::Derived("closed", id) if !own.contains(&id) => {
                 values.push((Of::Closed, Entity::Global(id)));
             }
-            Read::Derived("info", id) if Some(id) != own => {
+            Read::Derived("info", id) if !own.contains(&id) => {
                 values.push((Of::Info, Entity::Global(id)));
             }
             Read::Derived("seen", id) => values.push((Of::Seen, Entity::Global(id))),
@@ -2000,7 +1993,7 @@ fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: Option<Globa
             Read::Derived(table, id) => {
                 // A table this record cannot check, or a read of the
                 // reader's own global, which is what it keeps.
-                if table != "closed" && table != "info" || Some(id) != own {
+                if table != "closed" && table != "info" || !own.contains(&id) {
                     recorder.lose();
                 }
             }
@@ -2108,7 +2101,7 @@ pub(crate) fn after_body(
         asking: None,
     };
     let mut recorder = Recorder::new(&mut run, &[here], &own);
-    record_reads(&mut recorder, reads, Some(global));
+    record_reads(&mut recorder, reads, &[global]);
     let expected = recording
         .expected
         .as_ref()
@@ -2566,23 +2559,32 @@ fn entry_of(
 
 /// Whether the reads of the passes over `global` are to be noted: its
 /// statement keeps an entry.
-pub(crate) fn passes_begin(ctx: &Ctx<'_, '_>, global: GlobalId) -> bool {
+pub(crate) fn passes_begin(ctx: &Ctx<'_, '_>, group: &[GlobalId]) -> bool {
     let Some(state) = ctx.cache() else {
         return false;
     };
-    let kept = state
-        .finished
-        .iter()
-        .any(|(_, pending)| pending.global == global);
+    let kept = group.iter().all(|global| {
+        state
+            .finished
+            .iter()
+            .any(|(_, pending)| pending.global == *global)
+    });
     if kept {
         read_set::start();
     }
     kept
 }
 
-/// Ends the passes over `global`, begun with its reads noted: what they read
-/// is kept for its entry when they found nothing wrong.
-pub(crate) fn passes_end(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: GlobalId, clean: bool) {
+/// Ends the passes over the group `group`, begun with its reads noted: what
+/// they read is kept for the entry of each member when they found nothing
+/// wrong. What the passes read of the members is theirs: the members are
+/// passed together, and nothing else is.
+pub(crate) fn passes_end(
+    ctx: &mut Ctx<'_, '_>,
+    closed: &mut Table,
+    group: &[GlobalId],
+    clean: bool,
+) {
     let reads = read_set::finish();
     if !clean {
         return;
@@ -2590,15 +2592,8 @@ pub(crate) fn passes_end(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: Glob
     let Some(state) = ctx.cache() else {
         return;
     };
-    let Some(stmt) = state.owners[Kind::Global as usize]
-        .get(global.index() as usize)
-        .and_then(|&(stmt, _)| state.stmts.get(stmt as usize))
-    else {
-        return;
-    };
-    let starts = stmt.starts;
-    let own = move |entity: Entity| made_since(starts, entity);
-    let here = Entity::Module(ctx.module());
+    let own = |entity: Entity| matches!(entity, Entity::Global(id) if group.contains(&id));
+    let seeds = passes_seeds(ctx, group);
     let mut run = Run {
         ctx,
         closed: Some(closed),
@@ -2607,15 +2602,17 @@ pub(crate) fn passes_end(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: Glob
         sent: None,
         asking: None,
     };
-    let mut recorder = Recorder::new(&mut run, &[here], &own);
-    record_reads(&mut recorder, reads, Some(global));
+    let mut recorder = Recorder::new(&mut run, &seeds, &own);
+    record_reads(&mut recorder, reads, group);
     let Some(reads) = recorder.finish() else {
         return;
     };
     if let Some(state) = ctx.cache_mut() {
-        state.passed.insert(global, reads);
         let per_part = state.per_part;
-        state.passed_per_part.insert(global, per_part);
+        for global in group {
+            state.passed.insert(*global, reads.clone());
+            state.passed_per_part.insert(*global, per_part);
+        }
     }
 }
 
@@ -2639,16 +2636,29 @@ pub(crate) fn passes_taken(ctx: &mut Ctx<'_, '_>, global: GlobalId) -> Option<Ta
     taken
 }
 
-/// Whether what the passes over a body taken from an entry read holds now,
-/// when they would run.
-pub(crate) fn passes_hold(ctx: &Ctx<'_, '_>, closed: &mut Table, taken: &Taken) -> bool {
+/// The first slots of what the passes over a group read: the module, then
+/// the members, which the reads of others may name.
+fn passes_seeds(ctx: &Ctx<'_, '_>, group: &[GlobalId]) -> Vec<Entity> {
+    std::iter::once(Entity::Module(ctx.module()))
+        .chain(group.iter().map(|global| Entity::Global(*global)))
+        .collect()
+}
+
+/// Whether what the passes over the group `group`, whose bodies were taken
+/// from entries, read holds now, when they would run.
+pub(crate) fn passes_hold(
+    ctx: &Ctx<'_, '_>,
+    closed: &mut Table,
+    taken: &Taken,
+    group: &[GlobalId],
+) -> bool {
     let Some(state) = ctx.cache() else {
         return false;
     };
     if taken.per_part != state.per_part {
         return false;
     }
-    let here = Entity::Module(ctx.module());
+    let seeds = passes_seeds(ctx, group);
     let mut run = Run {
         ctx,
         closed: Some(closed),
@@ -2657,7 +2667,7 @@ pub(crate) fn passes_hold(ctx: &Ctx<'_, '_>, closed: &mut Table, taken: &Taken) 
         sent: None,
         asking: None,
     };
-    slots::check(&taken.reads, &[here], &mut run).is_some()
+    slots::check(&taken.reads, &seeds, &mut run).is_some()
 }
 
 /// Writes what the passes found of a body taken from an entry, as the passes
@@ -2898,13 +2908,21 @@ pub(crate) fn verdict_offers(
     for (global, key) in &keys {
         by_key.entry(*key).or_default().push(*global);
     }
+    // The rows of the globals, asked a batch of keys at a time: a batch's
+    // rows are held only while its globals are offered.
     let mut offered: BTreeSet<GlobalId> = BTreeSet::new();
     let mut offers = Vec::new();
-    for (global, key) in &keys {
+    let batches = keys.chunks(lus_cache::AT_ONCE).flat_map(|batch| {
+        let asked: Vec<Hash> = batch.iter().map(|(_, key)| *key).collect();
+        let found = with_store(|store| store.rows_of(lus_cache::Table::Verdict, &asked))
+            .unwrap_or_default();
+        batch.iter().zip(found)
+    });
+    for ((global, key), rows) in batches {
         if offered.contains(global) {
             continue;
         }
-        for row in rows(lus_cache::Table::Verdict, key) {
+        for row in rows {
             let mut reader = Reader::new(&row.bytes);
             if u32::get(&mut reader).ok() != Some(VERSION) {
                 continue;
@@ -3024,7 +3042,7 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
                 _ => true,
             })
             .collect();
-        record_reads(&mut recorder, reads, None);
+        record_reads(&mut recorder, reads, &[]);
         let payload = (verdict.payload)(&mut IntoSlots(&mut recorder));
         let (Some(payload), Some(reads)) = (payload, recorder.finish()) else {
             continue;
@@ -3231,7 +3249,7 @@ pub(crate) fn keep_decision(
         asking: None,
     };
     let mut recorder = Recorder::new(&mut run, &seeds, &own);
-    record_reads(&mut recorder, reads, None);
+    record_reads(&mut recorder, reads, &[]);
     let mut references = Vec::with_capacity(piece.outside.len());
     for found in &piece.outside {
         let reference = match found {

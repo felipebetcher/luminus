@@ -260,28 +260,32 @@ fn globals_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut 
 /// recursive call is allowed to be, then the table of what may not end and
 /// the table of actions, then the count of the uses, which reads both.
 fn one_group<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut Vec<Found>) {
-    // A body an earlier run made, taken with what its passes found: that
-    // is written in place of passing it again.
-    if let [only] = group
-        && let Some(taken) = crate::cache::passes_taken(run.ctx_mut(), *only)
+    // Bodies an earlier run made, each taken with what the passes found of
+    // its group: that is written in place of passing them again.
+    let taken: Option<Vec<crate::cache::Taken>> = group
+        .iter()
+        .map(|global| crate::cache::passes_taken(run.ctx_mut(), *global))
+        .collect();
+    if let Some(taken) = taken
         && {
             let (ctx, closed) = run.ctx_and_closed();
-            crate::cache::passes_hold(ctx, closed, &taken)
+            taken
+                .iter()
+                .all(|taken| crate::cache::passes_hold(ctx, closed, taken, group))
         }
     {
         let (ctx, info) = run.checking();
-        crate::cache::apply_passes(ctx, info, *only, &taken);
+        for (global, taken) in group.iter().zip(&taken) {
+            crate::cache::apply_passes(ctx, info, *global, taken);
+        }
         return;
     }
-    let noted = match group {
-        [only] => crate::cache::passes_begin(run.ctx(), *only),
-        _ => false,
-    };
+    let noted = crate::cache::passes_begin(run.ctx(), group);
     let before = found.len();
     passes_of(run, group, found);
-    if noted && let [only] = group {
+    if noted {
         let (ctx, closed) = run.ctx_and_closed();
-        crate::cache::passes_end(ctx, closed, *only, found.len() == before);
+        crate::cache::passes_end(ctx, closed, group, found.len() == before);
     }
 }
 
