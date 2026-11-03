@@ -1,12 +1,12 @@
 # How much a cache of one entry per statement keeps
 
-Measured at main 4a99ba362 on the 4-core machine. A release build of the
-probe (`LUS_READS=<file>`, `lus_core::read_set`, `lus_elab::read_log`)
-writes, for each top-level statement, what it read of what earlier
-statements made, and a fingerprint of every global, type former,
-constructor and table at the end of the run. `simulate.py` reads those
-files. `sites.py` says which places that read a declaration go on to read
-its body.
+Measured at main 4a99ba362 on the 4-core machine. A release build of a
+probe wrote, for each top-level statement, what it read of what earlier
+statements made (`lus_core::read_set`), and a fingerprint of every global,
+type former, constructor and table at the end of the run; a script read
+those files. The probe and the script are gone since the cache was built;
+git has them at that commit. `sites.py` says which places that read a
+declaration go on to read its body.
 
 ## What a statement reads
 

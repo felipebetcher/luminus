@@ -319,10 +319,11 @@ done again, from the probe's times, and the costs measured below.
 | `dump core` | 26 s | 9 s | about 1 s: every piece read, no kernel |
 | a new compiler build | 26 s | 26 s | 26 s: a new store; `verify` is for this |
 
-The two rows of an edit come from `bench/edit_cost.py`, over every
-statement of std at 80533e06a: the statement and each statement that read
-what it made are elaborated and checked by the kernel again, and their
-share of the probe's time is taken of a 26 s check. The statements that
+The two rows of an edit come from a script over the probe's files, gone
+since and kept in git, over every statement of std at 80533e06a: the
+statement and each statement that read what it made are elaborated and
+checked by the kernel again, and their share of the probe's time is taken
+of a 26 s check. The statements that
 read only those, and everything else, stay as in the first row. Before the
 holes are kept; with them, a statement done again keeps the decisions of
 the problems that did not change, about half of its time.
