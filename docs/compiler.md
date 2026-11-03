@@ -1070,7 +1070,8 @@ and a build of other sources never meets what another kept.
 | Part | Key | Taken when |
 |---|---|---|
 | A whole `check` | the compiler, the arguments, the directory | every question the check asked of the file system has the same answer: the text of each file it read, what each path it asked of is, the files under each directory it listed. A file whose size, times and inode are those the store saw it with is not read again, but for one changed less than 2 s before the store saw it. What it wrote and its status are written again |
-| The body of a top-level definition | its tokens, without layout and without its own name | every read its elaboration made of what earlier statements made reads the same |
+| A top-level statement, whole | its tokens, without layout | every read the statement made of what earlier statements made reads the same. What it left is made again: its levels, terms, globals with what the signature says of each, the names of the table of builtins it declared, its fuels. One that makes a type former, defines what an earlier statement declared, adds to a table of the context or changes the equations or the first thread is kept as its body only |
+| The body of a top-level definition | its tokens, without layout | every read its elaboration made reads the same; its declaration is elaborated again |
 | A decided hole | its problem: the goal and the hypotheses as the decider reads them, the options of the decision | every read the decision made reads the same |
 | The verdict of the kernel on a global or a cycle | the shapes of its type and body, what the passes say of it | every read the kernel made of other globals reads the same |
 
@@ -1086,8 +1087,10 @@ or checks the slots of what that value names. So the same text in another
 program takes the same entry, and two types declared alike stay two types.
 A value is the shape of the terms read: a hash of each node from its kind,
 its data and the hashes of what it holds, with a thing outside the term
-counted by its place in the order the term first names it and a name by
-its text.
+counted by its kind and its place among those of its kind in the order the
+term first names them, and a name by its text. The own name of a
+statement is in its key: what it makes is named from it, as the symbol of
+an `extern` is.
 
 A decided hole is kept only by a check whose store held entries when it
 began: keeping a decision makes it dearer, and pays where its statement is

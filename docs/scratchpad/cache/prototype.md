@@ -12,10 +12,11 @@ the compiler needs.
 | Identity of the compiler: BLAKE3 of the sources that check a program | `lus_elab/build.rs` | done |
 | A whole `check`: what it wrote, by the questions it asked of the file system | `lus_cli/src/runs.rs` | done; `LUS_CACHE=verify` compares |
 | A lock on the sources of a check, so a second process waits and takes | `runs::claim` | done |
-| The body of a definition, by its tokens, reads in slots under a one-to-one binding | `lus_elab/src/cache/` | done; the declaration is still elaborated each run |
+| The body of a definition, by its tokens, reads in slots under a one-to-one binding | `lus_elab/src/cache/` | done |
+| A statement whole: its declaration, its globals and the tables that hold something of them made again from the entry | `cache::take_whole`, `apply_whole`, `record_whole`; the journal of `Signature` | done; 2102 of 2437 statements of std and examples |
 | Decided holes by their problem | `lus_elab/src/decisions.rs`, `cache::decision_*` | done; kept only by a check whose store held entries |
 | Verdicts of the kernel | `lus_kernel/src/verdict.rs`, `cache::verdict_*`, `lus_cli/src/pipeline.rs` | done |
-| Terms read when asked (a base layer of the store) | branch `worktree-agent-ae6c34e80a5305d64` | written, not merged: nothing uses it until a statement is taken whole |
+| Terms read when asked (a base layer of the store) | branch `worktree-agent-ae6c34e80a5305d64` | written, not merged |
 
 Every read is noted where it is made. The body of a global is private
 behind `GlobalDecl::body()`; the parts of the table of builtins are behind
@@ -31,10 +32,24 @@ entry of the prelude holds in a program whose first thread differs.
   vec, evented, rounding, channel, memory and `examples/widths` is the same.
 - Two renames of a local of `std.vec.lend`, a comment added at the end of
   `std/vec.lus`: the same diagnostics as with no cache.
+- A second and a third check from the same store take the same entries:
+  nothing kept by one check makes another statement miss in the next.
 - A fault found this way: a rewrite of the writes of the equations of the
   builtins went to a copy, and four errors appeared in std and examples. A
   check with no cache was compared only with the check with a cache, which
   both had the fault; now every comparison includes the output from before.
+- Faults found by the comparison of cores and of what each check takes:
+  - a statement taken whole under an entry of another name printed the
+    other name (`no_seat` as `most`). The key masked the own name; it no
+    longer does, since names a statement makes (a symbol of an `extern`,
+    the name of a loop) come from it and no mark can tell which.
+  - a definition of a type declared by an earlier statement (`SpawnOp:
+    Type;` then `SpawnOp = type {...}`) counted what it made up to the end
+    of the declaration, so it named its own type former by an anchor that
+    never holds.
+  - the shape of a type numbered the things outside it among the names, so
+    two names of one text with two ids moved every place after them, and a
+    decision taken from the store made `std.uring.unmap` read otherwise.
 
 ## Times
 
@@ -43,14 +58,17 @@ a store written by the first line:
 
 | Case | Time |
 |---|--:|
-| no cache | 24.3 s |
-| first check, writing the store | 22.8 s |
+| no cache | 25.2 s |
+| first check, writing the store | 31.8 s |
 | the same check again | 0.01 s |
-| a local of `std.vec.lend` renamed | 6.0 to 6.4 s |
-| a comment added to `std/vec.lus` | 4.8 s |
-| `std/vec.lus` alone, from that store | 0.61 s |
-| `std/evented.lus` alone | 1.24 s |
-| `examples/hello.lus` | 0.42 s |
+| the same check, its whole check left out (`LUS_CACHE_RUNS=off`) | 5.7 s |
+| a local of `std.vec.lend` renamed (against 19.2 s with no cache) | 5.9 s |
+| `std/vec.lus` alone, from that store | 0.42 s |
+| `std/evented.lus` alone | 1.78 s |
+| `examples/hello.lus` | 0.46 s |
+
+The first check costs more than one with no cache since it keeps every
+statement whole and writes its terms out.
 
 Of a check with every statement and verdict taken, the kernel is 0 ms.
 The rest is the elaborator going through every statement: checking its
@@ -60,9 +78,8 @@ recursion check of the attempts, the compaction of the store.
 
 ## Left
 
-- A statement taken whole: its declaration and every step around it
-  replaced by what it left in the signature, the tables of the context
-  and the store. Then the terms read when asked pay too.
+- Statements that make a type former, about 300: a type former carries
+  what the context knows of it beside the signature.
 - The passes of a group or a type former kept as those of one body are.
 - Reads checked once for a module instead of once for each statement.
 - The default: the cache is on only with `LUS_CACHE=on` or
