@@ -140,20 +140,48 @@ pub(crate) enum Ref {
 
 lus_image::image_enum!(Ref { 0 = Slot(a0), 1 = Own(a0, a1), 2 = Name(a0) });
 
-/// The body of one definition, as a later run takes it.
+/// An entry of a statement as the store keeps it: what a check of it
+/// reads, then what it holds, which only the entry taken reads.
 #[derive(Clone, Debug)]
-pub(crate) struct Entry {
+pub(crate) struct Kept {
     reads: Reads,
     /// The shape of the type the body was checked against, and the slots of
     /// what it names, when its global was declared before the body.
     expected: Option<(Hash, Vec<u32>)>,
+    fuels: Vec<i64>,
+    /// Whether it is of the statement whole.
+    whole: bool,
+    /// The [`Entry`], as bytes.
+    held: lus_image::Bytes,
+}
+
+lus_image::image_struct!(Kept {
+    reads,
+    expected,
+    fuels,
+    whole,
+    held
+});
+
+impl Kept {
+    /// What the entry holds.
+    fn open(&self) -> Option<Entry> {
+        let mut reader = Reader::new(&self.held.0);
+        let entry = Entry::get(&mut reader).ok()?;
+        (reader.left() == 0).then_some(entry)
+    }
+}
+
+/// What an entry holds: the terms of a body or of a statement, in slots,
+/// and what the statement made.
+#[derive(Clone, Debug)]
+pub(crate) struct Entry {
     piece: Piece,
     outside: Vec<Ref>,
     body: u32,
     ty: Option<u32>,
     levels: u32,
     edges: Vec<(Ref, Ref, bool)>,
-    fuels: Vec<i64>,
     passes: Option<Passes>,
     types: Vec<TypeOut>,
     ctors: Vec<CtorOut>,
@@ -162,20 +190,25 @@ pub(crate) struct Entry {
 }
 
 lus_image::image_struct!(Entry {
-    reads,
-    expected,
     piece,
     outside,
     body,
     ty,
     levels,
     edges,
-    fuels,
     passes,
     types,
     ctors,
     whole
 });
+
+/// Whether every slot the terms of an entry name is bound.
+fn terms_bound(entry: &Entry, binding: &slots::Binding) -> bool {
+    entry.outside.iter().all(|reference| match reference {
+        Ref::Slot(slot) => binding.get(*slot).is_some(),
+        _ => true,
+    })
+}
 
 /// A global a statement made, as a statement taken whole makes it again:
 /// its declaration by the places in the piece of its type and body, and
@@ -354,6 +387,7 @@ pub(crate) enum Kind {
 struct Stmt {
     starts: [u32; 4],
     ends: [u32; 4],
+    module: ModuleId,
 }
 
 /// The statement being elaborated.
@@ -470,19 +504,8 @@ pub(crate) struct State {
     /// When the statement being elaborated began, and whether its body
     /// was taken.
     clock: Option<(std::time::Instant, bool)>,
-    /// What a read finds of a thing a statement that ended made, once
-    /// asked: that stays as it is, but for the global of an item whose
-    /// definition comes later, forgotten when the definition ends, and the
-    /// declarations, forgotten when the passes mark actions.
-    pub(crate) values: RefCell<BTreeMap<(Of, Entity), Option<slots::Value>>>,
-    /// The shape of the type of each global a statement that ended made.
-    pub(crate) type_shapes: RefCell<BTreeMap<GlobalId, Option<Shape>>>,
-    /// What a read of the declaration of each such global found, with the
-    /// flags it found.
-    pub(crate) decls: RefCell<BTreeMap<GlobalId, (values::DeclFlags, slots::Value)>>,
-    /// What a name of the table of builtins holds, by its place in the
-    /// table, what the table has for it and the module asking.
-    pub(crate) tables: RefCell<BTreeMap<BuiltinKey, Option<slots::Value>>>,
+    /// What a read finds of each thing a statement that ended made.
+    pub(crate) found: RefCell<values::Finds>,
     /// What a part of the table of builtins holds, by the part and what the
     /// parts of the table are.
     pub(crate) parts: RefCell<lus_core::ids::IdMap<(u8, values::Parts), Option<slots::Value>>>,
@@ -491,7 +514,7 @@ pub(crate) struct State {
     preset: bool,
     wrong: bool,
     /// The entries of the statement being elaborated, once read.
-    entries: Option<Rc<Vec<Entry>>>,
+    entries: Option<Rc<Vec<Kept>>>,
     /// The reads of the passes over each global whose statement wrote an
     /// entry, when they found nothing wrong.
     passed: BTreeMap<GlobalId, Reads>,
@@ -514,8 +537,9 @@ pub(crate) struct State {
     per_part: bool,
     /// The same, for the passes that noted their reads for each global.
     passed_per_part: BTreeMap<GlobalId, bool>,
-    /// The modules each module reaches, once asked.
-    pub(crate) reaches: RefCell<BTreeMap<ModuleId, Rc<BTreeSet<ModuleId>>>>,
+    /// For each module, the modules it reaches as a bitset, made once a
+    /// read asks.
+    pub(crate) reach: std::cell::OnceCell<Vec<Vec<u64>>>,
     /// What the tables held as each module went to the kernel, in order.
     sent: Vec<values::Sent>,
     refused: BTreeMap<&'static str, u32>,
@@ -526,7 +550,12 @@ impl State {
     /// does not ask for the reads of every statement, which share the same
     /// notes.
     pub(crate) fn from_env() -> Option<Box<State>> {
-        let again = with_store(|store| store.has_rows(lus_cache::Table::Statement))?;
+        // Whether the store held entries is asked once, as the process
+        // begins its first check: every run of the process is one check
+        // again or none.
+        static AGAIN: OnceLock<Option<bool>> = OnceLock::new();
+        let again = (*AGAIN
+            .get_or_init(|| with_store(|store| store.has_rows(lus_cache::Table::Statement))))?;
         if std::env::var_os("LUS_READS").is_some() {
             return None;
         }
@@ -556,6 +585,29 @@ impl State {
             ),
             _ => (String::new(), index),
         }
+    }
+
+    /// The module of the statement that made a thing, when one did.
+    ///
+    /// # Cost
+    ///
+    /// Two lookups in flat tables: the owner of the thing, and the
+    /// statement.
+    pub(crate) fn module_of(&self, entity: Entity) -> Option<ModuleId> {
+        let (kind, index) = match entity {
+            Entity::Global(id) => (Kind::Global, id.index()),
+            Entity::TypeCon(id) => (Kind::TypeCon, id.index()),
+            Entity::Ctor(id) => (Kind::Ctor, id.index()),
+            Entity::Level(id) => (Kind::Level, id.index()),
+            Entity::Module(_) | Entity::Item(_) | Entity::Decided(_) => return None,
+        };
+        if let Some(current) = &self.current
+            && index >= current.starts[kind as usize]
+        {
+            return Some(current.item.module);
+        }
+        let &(stmt, _) = self.owners[kind as usize].get(index as usize)?;
+        self.stmts.get(stmt as usize).map(|stmt| stmt.module)
     }
 
     /// How an anchor finds a thing a statement made.
@@ -665,10 +717,6 @@ pub(crate) fn equations_in(
 /// The shape of a term, and the things it names in the order it first
 /// names them.
 pub(crate) type Shape = (Hash, Vec<Entity>);
-
-/// A name of the table of builtins by its place, what the table has for it,
-/// and the module asking.
-pub(crate) type BuiltinKey = (u32, Option<Found>, ModuleId);
 
 /// The shape of a term and the things it names.
 fn shape_of(ctx: &Ctx<'_, '_>, term: TermId) -> Option<Shape> {
@@ -812,12 +860,7 @@ pub(crate) fn end_statement(
     if let Some(global) =
         item_global.filter(|global| global.index() < current.starts[Kind::Global as usize])
     {
-        state
-            .values
-            .borrow_mut()
-            .retain(|(_, entity), _| *entity != Entity::Global(global));
-        state.type_shapes.borrow_mut().remove(&global);
-        state.decls.borrow_mut().remove(&global);
+        state.found.borrow_mut().forget(global);
     }
     match (held, relative.clone()) {
         (Some(mut whole), Some(fuels)) => {
@@ -855,6 +898,7 @@ pub(crate) fn end_statement(
     state.stmts.push(Stmt {
         starts: current.starts,
         ends,
+        module: current.item.module,
     });
 }
 
@@ -874,12 +918,18 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
         return false;
     };
     let mut chosen = None;
-    for entry in entries.iter().filter(|entry| entry.whole.is_some()) {
-        match holds(ctx, closed, entry, None) {
-            Ok(binding) => {
-                chosen = Some((entry.clone(), binding));
-                break;
-            }
+    for kept in entries.iter().filter(|kept| kept.whole) {
+        match holds(ctx, closed, kept, None) {
+            Ok(binding) => match kept.open() {
+                Some(entry) if terms_bound(&entry, &binding) => {
+                    chosen = Some((entry, binding, kept.fuels.clone()));
+                    break;
+                }
+                _ if debug() => {
+                    eprintln!("cache: {} whole: its terms do not hold", current_name(ctx));
+                }
+                _ => {}
+            },
             Err(why) => {
                 if debug() {
                     eprintln!("cache: {} whole: {why}", current_name(ctx));
@@ -890,12 +940,12 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
     if let Some(state) = ctx.cache_mut() {
         state.timing[1] += clock.elapsed();
     }
-    if let Some((entry, binding)) = chosen {
+    if let Some((entry, binding, fuels)) = chosen {
         let clock = std::time::Instant::now();
         let mark = run.ctx().cx().signature().global_count();
         let start = run.ctx_mut().checkpoint();
         let definitions = run.definitions.len();
-        if apply_whole(run, &entry, &binding).is_some() {
+        if apply_whole(run, &entry, &binding, &fuels).is_some() {
             if let Some(state) = run.ctx_mut().cache_mut() {
                 state.taken += 1;
                 state.taken_whole += 1;
@@ -935,6 +985,7 @@ fn apply_whole(
     run: &mut Elaboration<'_, '_>,
     entry: &Entry,
     binding: &slots::Binding,
+    fuels_at: &[i64],
 ) -> Option<()> {
     let whole = entry.whole.as_ref()?;
     let ctx = run.ctx_mut();
@@ -1117,12 +1168,11 @@ fn apply_whole(
                 continue;
             };
             let id = GlobalId::new(globals + count_of(at));
-            state
-                .type_shapes
-                .borrow_mut()
-                .insert(id, Some((*ty, ty_named)));
-            state.values.borrow_mut().insert(
-                (Of::Body, Entity::Global(id)),
+            let mut found = state.found.borrow_mut();
+            found.set_type(id, Some((*ty, ty_named)));
+            found.set(
+                Of::Body,
+                Entity::Global(id),
                 Some((*body, Rc::from(body_named))),
             );
         }
@@ -1168,8 +1218,8 @@ fn apply_whole(
         });
     }
     if let Some((tree, base)) = base {
-        let mut fuels = Vec::with_capacity(entry.fuels.len());
-        for at in &entry.fuels {
+        let mut fuels = Vec::with_capacity(fuels_at.len());
+        for at in fuels_at {
             let expr = u32::try_from(i64::from(base) + at).ok()?;
             fuels.push(SourceExpr::from_parts(tree, expr));
         }
@@ -1384,13 +1434,13 @@ fn record_whole(
 
 /// The entries kept under the key of the statement being elaborated, read
 /// once.
-fn entries_of(ctx: &mut Ctx<'_, '_>) -> Option<Rc<Vec<Entry>>> {
+fn entries_of(ctx: &mut Ctx<'_, '_>) -> Option<Rc<Vec<Kept>>> {
     let state = ctx.cache_mut()?;
     if let Some(found) = &state.entries {
         return Some(found.clone());
     }
     let hash = state.current.as_ref()?.hash;
-    let found: Vec<Entry> = rows(lus_cache::Table::Statement, &hash)
+    let found: Vec<Kept> = rows(lus_cache::Table::Statement, &hash)
         .iter()
         .filter_map(|row| {
             let mut reader = Reader::new(&row.bytes);
@@ -1398,8 +1448,8 @@ fn entries_of(ctx: &mut Ctx<'_, '_>) -> Option<Rc<Vec<Entry>>> {
             if version != VERSION {
                 return None;
             }
-            let entry = Entry::get(&mut reader).ok()?;
-            (reader.left() == 0).then_some(entry)
+            let kept = Kept::get(&mut reader).ok()?;
+            (reader.left() == 0).then_some(kept)
         })
         .collect();
     let found = Rc::new(found);
@@ -1432,7 +1482,7 @@ fn relative_fuels(state: &State, fuels: &[SourceExpr]) -> Option<Vec<i64>> {
 fn holds(
     ctx: &Ctx<'_, '_>,
     closed: &mut Table,
-    entry: &Entry,
+    entry: &Kept,
     expected: Option<&(Hash, Vec<Entity>)>,
 ) -> Result<slots::Binding, String> {
     let state = ctx.cache().ok_or_else(String::new)?;
@@ -1458,13 +1508,6 @@ fn holds(
                     .zip(named)
                     .all(|(slot, entity)| binding.bind(*slot, *entity)) => {}
         _ => return Err("checked against another type".to_string()),
-    }
-    for reference in &entry.outside {
-        if let Ref::Slot(slot) = reference
-            && binding.get(*slot).is_none()
-        {
-            return Err("a term names a slot no read binds".to_string());
-        }
     }
     Ok(binding)
 }
@@ -1550,15 +1593,19 @@ pub(crate) fn before_body(
     }
     let mut chosen = None;
     let fuels_now = relative_fuels(ctx.cache()?, &ctx.fuelled_sites());
-    for entry in entries.iter() {
-        if entry.whole.is_some() || Some(&entry.fuels) != fuels_now.as_ref() {
+    for kept in entries.iter() {
+        if kept.whole || Some(&kept.fuels) != fuels_now.as_ref() {
             continue;
         }
-        match holds(ctx, closed, entry, expected_shape.as_ref()) {
-            Ok(binding) => {
-                chosen = Some((entry.clone(), binding));
-                break;
-            }
+        match holds(ctx, closed, kept, expected_shape.as_ref()) {
+            Ok(binding) => match kept.open() {
+                Some(entry) if terms_bound(&entry, &binding) => {
+                    chosen = Some((entry, binding));
+                    break;
+                }
+                _ if debug() => eprintln!("cache: {}: its terms do not hold", current_name(ctx)),
+                _ => {}
+            },
             Err(why) => {
                 if debug() {
                     eprintln!("cache: {}: {why}", current_name(ctx));
@@ -2091,12 +2138,12 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
     let decisions = std::mem::take(&mut state.decisions);
     let mut rows = Vec::new();
     for (hash, pending) in finished {
-        let Some(entry) = entry_of(ctx, info, pending) else {
+        let Some(kept) = entry_of(ctx, info, pending) else {
             continue;
         };
         let mut writer = Writer::new();
         VERSION.put(&mut writer);
-        entry.put(&mut writer);
+        kept.put(&mut writer);
         match writer.finish() {
             Ok(bytes) => rows.push((hash, bytes)),
             Err(_) => {
@@ -2153,7 +2200,7 @@ fn entry_of(
     ctx: &mut Ctx<'_, '_>,
     info: &lus_core::check::CheckInfo,
     pending: Pending,
-) -> Option<Entry> {
+) -> Option<Kept> {
     let state = ctx.cache()?;
     let ends = pending.ends?;
     let text = |name| values::name_text(ctx, name);
@@ -2471,20 +2518,26 @@ fn entry_of(
         }
         return None;
     };
-    Some(Entry {
-        reads,
-        expected: pending.expected,
+    let entry = Entry {
         piece,
         outside,
         body: body_at,
         ty: ty_at,
         levels: pending.levels.1 - pending.levels.0,
         edges,
-        fuels: pending.fuels,
         passes,
         types,
         ctors,
         whole: whole_out,
+    };
+    let mut writer = Writer::new();
+    entry.put(&mut writer);
+    Some(Kept {
+        reads,
+        expected: pending.expected,
+        fuels: pending.fuels,
+        whole: entry.whole.is_some(),
+        held: lus_image::Bytes(writer.finish().ok()?),
     })
 }
 
@@ -2665,7 +2718,7 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
 struct KeptVerdict {
     members: Vec<Hash>,
     reads: Reads,
-    payload: Vec<u8>,
+    payload: lus_image::Bytes,
 }
 
 lus_image::image_struct!(KeptVerdict {
@@ -2877,7 +2930,7 @@ pub(crate) fn verdict_offers(
             offered.extend(members.iter().copied());
             offers.push(crate::verdicts::Offer {
                 globals: members,
-                payload: kept.payload,
+                payload: kept.payload.0,
                 relocate: Box::new(IntoRun(bound)),
             });
             break;
@@ -2948,7 +3001,7 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
         let kept = KeptVerdict {
             members: keys.clone(),
             reads,
-            payload,
+            payload: lus_image::Bytes(payload),
         };
         let mut writer = Writer::new();
         VERSION.put(&mut writer);
@@ -3009,10 +3062,10 @@ fn problem_seeds(outside: &[Outside]) -> Vec<Entity> {
 /// a reader that takes what the record kept in place of reading it.
 fn reads_of(reads: &Reads, binding: &slots::Binding) -> Vec<Read> {
     let mut found = Vec::new();
-    for rec in &reads.recs {
+    reads.each(|rec| {
         match rec {
             slots::Rec::Value { of, at, .. } => {
-                let read = match (of, binding.get(*at)) {
+                let read = match (of, binding.get(at)) {
                     (Of::Decl, Some(Entity::Global(id))) => Read::Decl(id),
                     (Of::Body, Some(Entity::Global(id))) => Read::Body(id),
                     (Of::Has, Some(Entity::Global(id))) => Read::HasBody(id),
@@ -3021,11 +3074,11 @@ fn reads_of(reads: &Reads, binding: &slots::Binding) -> Vec<Read> {
                     (Of::Closed, Some(Entity::Global(id))) => Read::Derived("closed", id),
                     (Of::Info, Some(Entity::Global(id))) => Read::Derived("info", id),
                     (Of::Seen, Some(Entity::Global(id))) => Read::Derived("seen", id),
-                    _ => continue,
+                    _ => return true,
                 };
                 found.push(read);
             }
-            slots::Rec::Builtin { at, .. } => found.push(Read::Builtin(*at)),
+            slots::Rec::Builtin { at, .. } => found.push(Read::Builtin(at)),
             slots::Rec::Table { name, .. } => {
                 if let Some(table) = [
                     "builtins",
@@ -3037,7 +3090,7 @@ fn reads_of(reads: &Reads, binding: &slots::Binding) -> Vec<Read> {
                     "some value",
                 ]
                 .into_iter()
-                .find(|table| table == name)
+                .find(|table| *table == name)
                 {
                     found.push(Read::Table(table));
                 }
@@ -3048,8 +3101,8 @@ fn reads_of(reads: &Reads, binding: &slots::Binding) -> Vec<Read> {
                 text,
                 answer,
             } => {
-                let Some(Entity::Module(module)) = binding.get(*scope) else {
-                    continue;
+                let Some(Entity::Module(module)) = binding.get(scope) else {
+                    return true;
                 };
                 let answer = match answer.and_then(|slot| binding.get(slot)) {
                     Some(Entity::Item(item)) => Some((item.module.index(), item.index)),
@@ -3057,15 +3110,16 @@ fn reads_of(reads: &Reads, binding: &slots::Binding) -> Vec<Read> {
                     _ => None,
                 };
                 found.push(Read::Name {
-                    member: *member,
+                    member,
                     module: module.index(),
-                    name: text.clone(),
+                    name: text.to_string(),
                     answer,
                 });
             }
             slots::Rec::Made { .. } | slots::Rec::Anchor { .. } => {}
         }
-    }
+        true
+    });
     found
 }
 

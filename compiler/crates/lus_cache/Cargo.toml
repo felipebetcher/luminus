@@ -11,3 +11,4 @@ workspace = true
 [dependencies]
 lus_image = { workspace = true }
 rusqlite = { workspace = true }
+xxhash-rust = { workspace = true }

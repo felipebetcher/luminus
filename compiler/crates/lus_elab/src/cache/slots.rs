@@ -76,6 +76,20 @@ pub(crate) enum Of {
     Seen,
 }
 
+impl Of {
+    /// Every kind of value read, by the number a record writes.
+    const ALL: [Of; 8] = [
+        Of::Decl,
+        Of::Body,
+        Of::Has,
+        Of::TypeCon,
+        Of::Ctor,
+        Of::Closed,
+        Of::Info,
+        Of::Seen,
+    ];
+}
+
 lus_image::image_enum!(Of {
     0 = Decl,
     1 = Body,
@@ -87,15 +101,15 @@ lus_image::image_enum!(Of {
     7 = Seen
 });
 
-/// One read of a record, in slots.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub(crate) enum Rec {
+/// One read of a record, in slots, as a record holds it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Rec<'a> {
     /// A name looked up from the module at `scope`, or among its `pub`
     /// names when `member`: what it reached, or nothing.
     Name {
         member: bool,
         scope: u32,
-        text: String,
+        text: &'a str,
         answer: Option<u32>,
     },
     /// What the item at `item` made: its global and its type former, and
@@ -112,7 +126,7 @@ pub(crate) enum Rec {
     Anchor {
         slot: u32,
         kind: u8,
-        key: String,
+        key: &'a str,
         local: u32,
     },
     /// What a read of the thing at `at` found: a hash, and the slots of
@@ -120,53 +134,232 @@ pub(crate) enum Rec {
     Value {
         of: Of,
         at: u32,
-        hash: Hash,
-        outs: Vec<u32>,
+        hash: &'a Hash,
+        outs: &'a [u32],
     },
     /// What a table of the run holds.
     Table {
-        name: String,
-        hash: Hash,
-        outs: Vec<u32>,
+        name: &'a str,
+        hash: &'a Hash,
+        outs: &'a [u32],
     },
     /// What a name of the table of builtins holds, by its place in the
-    /// table: a store is of one compiler, whose table stays in one order.
-    Builtin { at: u32, hash: Hash, outs: Vec<u32> },
+    /// table, which a store of one compiler keeps: the slot of what it
+    /// declared, or none.
+    Builtin { at: u32, found: Option<u32> },
 }
 
-lus_image::image_enum!(Rec {
-    0 = Name { member, scope, text, answer },
-    1 = Made { item, global, type_con, absent },
-    2 = Anchor { slot, kind, key, local },
-    3 = Value { of, at, hash, outs },
-    4 = Table { name, hash, outs },
-    5 = Builtin { at, hash, outs },
-});
+/// The tag of each kind of read in a record.
+const NAME: u32 = 0;
+const MADE: u32 = 1;
+const ANCHOR: u32 = 2;
+const VALUE: u32 = 3;
+const TABLE: u32 = 4;
+const BUILTIN: u32 = 5;
 
-/// A record of reads: the reads in the order to check them, and how many
-/// slots they use.
+/// What stands for no slot in a record.
+const NONE: u32 = u32::MAX;
+
+fn some(at: u32) -> Option<u32> {
+    (at != NONE).then_some(at)
+}
+
+/// A record of reads, laid out flat: each read is a tag and its operands in
+/// `data`, a hash by its place in `hashes`, a text by its place in `text`.
+/// Read back, it is three arrays and a string, and checking it makes
+/// nothing.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub(crate) struct Reads {
-    pub(crate) recs: Vec<Rec>,
+    data: Vec<u32>,
+    hashes: Vec<Hash>,
+    text: String,
+    /// How many slots the reads use.
     pub(crate) slots: u32,
 }
 
-lus_image::image_struct!(Reads { recs, slots });
+// The operands are read back in one pass over their bytes.
+impl lus_image::Image for Reads {
+    fn put(&self, w: &mut lus_image::Writer) {
+        w.length(self.data.len());
+        for word in &self.data {
+            w.u32(*word);
+        }
+        self.hashes.put(w);
+        self.text.put(w);
+        self.slots.put(w);
+    }
+    fn get(r: &mut lus_image::Reader) -> lus_image::Read<Self> {
+        Ok(Reads {
+            data: lus_image::Words::get(r)?.0,
+            hashes: Vec::get(r)?,
+            text: String::get(r)?,
+            slots: u32::get(r)?,
+        })
+    }
+}
 
-/// A map from slots to things of the run, one to one. A record has tens of
-/// slots, so whether a thing is bound already is a scan of what is bound.
+impl Reads {
+    /// Calls `each` on every read in order, while it says true. False when
+    /// a read said false, or the record is not well formed: a record cut
+    /// short holds nothing.
+    pub(crate) fn each<'a>(&'a self, mut each: impl FnMut(Rec<'a>) -> bool) -> bool {
+        let mut at = 0;
+        while at < self.data.len() {
+            match self.read(&mut at) {
+                Some(rec) if each(rec) => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    fn read(&self, at: &mut usize) -> Option<Rec<'_>> {
+        let mut next = || {
+            let found = *self.data.get(*at)?;
+            *at += 1;
+            Some(found)
+        };
+        let tag = next()?;
+        let text = |start: u32, len: u32| {
+            self.text
+                .get(start as usize..start.checked_add(len)? as usize)
+        };
+        Some(match tag {
+            NAME => {
+                let (member, scope, start, len, answer) =
+                    (next()?, next()?, next()?, next()?, next()?);
+                Rec::Name {
+                    member: member != 0,
+                    scope,
+                    text: text(start, len)?,
+                    answer: some(answer),
+                }
+            }
+            MADE => {
+                let (item, global, type_con, absent) = (next()?, next()?, next()?, next()?);
+                Rec::Made {
+                    item,
+                    global: some(global),
+                    type_con: some(type_con),
+                    absent: absent != 0,
+                }
+            }
+            ANCHOR => {
+                let (slot, kind, start, len, local) = (next()?, next()?, next()?, next()?, next()?);
+                Rec::Anchor {
+                    slot,
+                    kind: u8::try_from(kind).ok()?,
+                    key: text(start, len)?,
+                    local,
+                }
+            }
+            VALUE => {
+                let (of, at_slot, hash, n) = (next()?, next()?, next()?, next()?);
+                let of = Of::ALL.get(of as usize).copied()?;
+                let outs = self.data.get(*at..at.checked_add(n as usize)?)?;
+                *at += n as usize;
+                Rec::Value {
+                    of,
+                    at: at_slot,
+                    hash: self.hashes.get(hash as usize)?,
+                    outs,
+                }
+            }
+            TABLE => {
+                let (start, len, hash, n) = (next()?, next()?, next()?, next()?);
+                let outs = self.data.get(*at..at.checked_add(n as usize)?)?;
+                *at += n as usize;
+                Rec::Table {
+                    name: text(start, len)?,
+                    hash: self.hashes.get(hash as usize)?,
+                    outs,
+                }
+            }
+            BUILTIN => {
+                let (known, found) = (next()?, next()?);
+                Rec::Builtin {
+                    at: known,
+                    found: some(found),
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    fn text_of(&mut self, text: &str) -> (u32, u32) {
+        let start = u32::try_from(self.text.len()).unwrap_or(NONE);
+        self.text.push_str(text);
+        (start, u32::try_from(text.len()).unwrap_or(NONE))
+    }
+
+    fn hash_of(&mut self, hash: Hash) -> u32 {
+        self.hashes.push(hash);
+        u32::try_from(self.hashes.len() - 1).unwrap_or(NONE)
+    }
+
+    fn outs_of(&mut self, outs: &[u32]) {
+        self.data.push(u32::try_from(outs.len()).unwrap_or(NONE));
+        self.data.extend_from_slice(outs);
+    }
+}
+
+thread_local! {
+    /// For each kind of thing, by its index, the binding that bound it and
+    /// its slot there. A binding is known by the number its check began
+    /// with, so no mark is cleared between two checks.
+    static MARKS: std::cell::RefCell<Marks> = std::cell::RefCell::new(Marks::default());
+}
+
+#[derive(Default)]
+struct Marks {
+    /// The number of the latest binding.
+    latest: u32,
+    /// By kind, for each index: the binding that bound it, and the slot.
+    by_kind: [Vec<(u32, u32)>; 7],
+}
+
+/// A map from slots to things of the run, one to one. Whether a thing is
+/// bound already is a look in the marks of its kind, by its index.
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Binding {
     to: Vec<Option<Entity>>,
-    bound: Vec<Entity>,
+    /// The number of this binding among the marks.
+    number: u32,
+}
+
+impl Entity {
+    /// The index of the thing among those of its kind, but for an item.
+    pub(crate) fn index(self) -> Option<u32> {
+        self.mark().and_then(|at| u32::try_from(at).ok())
+    }
+
+    /// The place of the thing among the marks of its kind. An item counts
+    /// by its module and its place, which no mark holds: items are few, and
+    /// a scan finds them.
+    fn mark(self) -> Option<usize> {
+        match self {
+            Entity::Module(id) => Some(id.index() as usize),
+            Entity::Global(id) => Some(id.index() as usize),
+            Entity::TypeCon(id) => Some(id.index() as usize),
+            Entity::Ctor(id) => Some(id.index() as usize),
+            Entity::Level(id) => Some(id.index() as usize),
+            Entity::Decided(id) => Some(id.index() as usize),
+            Entity::Item(_) => None,
+        }
+    }
 }
 
 impl Binding {
     /// A binding of `slots` slots, the first `seeds` bound in order.
     pub(crate) fn new(slots: u32, seeds: &[Entity]) -> Option<Binding> {
+        let number = MARKS.with(|marks| {
+            let mut marks = marks.borrow_mut();
+            marks.latest = marks.latest.wrapping_add(1);
+            marks.latest
+        });
         let mut binding = Binding {
             to: vec![None; slots as usize],
-            bound: Vec::with_capacity(slots as usize),
+            number,
         };
         for (at, seed) in seeds.iter().enumerate() {
             if !binding.bind(u32::try_from(at).ok()?, *seed) {
@@ -183,21 +376,44 @@ impl Binding {
 
     /// Binds a slot, or checks it: false when it is bound to another thing,
     /// or the thing to another slot.
+    ///
+    /// # Cost
+    ///
+    /// Constant, by the marks, while this is the latest binding; a scan of
+    /// its slots for an item, or once a later binding began.
     pub(crate) fn bind(&mut self, slot: u32, entity: Entity) -> bool {
-        let Some(place) = self.to.get_mut(slot as usize) else {
+        let Some(place) = self.to.get(slot as usize).copied() else {
             return false;
         };
-        match *place {
-            Some(bound) => bound == entity,
-            None => {
-                if self.bound.contains(&entity) {
-                    return false;
-                }
-                *place = Some(entity);
-                self.bound.push(entity);
-                true
-            }
+        if let Some(bound) = place {
+            return bound == entity;
         }
+        let number = self.number;
+        let marked = MARKS.with(|marks| {
+            let mut marks = marks.borrow_mut();
+            if marks.latest != number {
+                return None;
+            }
+            let index = entity.mark()?;
+            let kind = &mut marks.by_kind[usize::from(entity.kind())];
+            if kind.len() <= index {
+                kind.resize(index + 1, (0, 0));
+            }
+            let mark = &mut kind[index];
+            if mark.0 == number {
+                return Some(false);
+            }
+            *mark = (number, slot);
+            Some(true)
+        });
+        let free = match marked {
+            Some(free) => free,
+            None => !self.to.contains(&Some(entity)),
+        };
+        if free {
+            self.to[slot as usize] = Some(entity);
+        }
+        free
     }
 }
 
@@ -216,9 +432,9 @@ pub(crate) trait Answers {
     fn value(&mut self, of: Of, entity: Entity) -> Option<Value>;
     /// The hash of what a table holds, and what it names.
     fn table(&mut self, name: &str) -> Option<Value>;
-    /// The hash of what a name of the table of builtins holds, by its
-    /// place, and what it names.
-    fn builtin(&mut self, at: u32) -> Option<Value>;
+    /// What a name of the table of builtins, by its place, declared, as the
+    /// statement reaching it meets it; `None` for no name of the table.
+    fn builtin(&mut self, at: u32) -> Option<Option<Entity>>;
 }
 
 /// Checks a record against the run, from a binding with its seeds bound.
@@ -229,12 +445,9 @@ pub(crate) trait Answers {
 /// One answer for each read, and one bind for each slot it names.
 pub(crate) fn check(reads: &Reads, seeds: &[Entity], answers: &mut dyn Answers) -> Option<Binding> {
     let mut binding = Binding::new(reads.slots, seeds)?;
-    for rec in &reads.recs {
-        if !holds(rec, &mut binding, answers) {
-            return None;
-        }
-    }
-    Some(binding)
+    reads
+        .each(|rec| holds(rec, &mut binding, answers))
+        .then_some(binding)
 }
 
 /// The first read of a record that does not hold, for a message.
@@ -246,32 +459,36 @@ pub(crate) fn first_broken(
     let Some(mut binding) = Binding::new(reads.slots, seeds) else {
         return Some("its seeds".to_string());
     };
-    for rec in &reads.recs {
-        if !holds(rec, &mut binding, answers) {
-            // A value names the thing it is of, and what it finds now.
-            if let Rec::Value { of, at, .. } = rec
-                && let Some(entity) = binding.get(*at)
-            {
-                let found = answers.value(*of, entity).map(|(hash, _)| hash);
-                let key = answers.anchor_of(entity);
-                return Some(format!("{rec:?}, of {key:?}, now {found:?}"));
-            }
-            if let Rec::Table { name, .. } = rec {
-                let found = answers.table(name);
-                return Some(format!("{rec:?}, now {found:?}"));
-            }
-            if let Rec::Builtin { at, .. } = rec {
-                let known = lus_core::library::Known::ALL.get(*at as usize);
-                let found = answers.builtin(*at);
-                return Some(format!("{rec:?} ({known:?}), now {found:?}"));
-            }
-            return Some(format!("{rec:?}"));
+    let mut broken = None;
+    let held = reads.each(|rec| {
+        if holds(rec, &mut binding, answers) {
+            return true;
         }
+        broken = Some(match rec {
+            // A value names the thing it is of, and what it finds now.
+            Rec::Value { of, at, .. } if binding.get(at).is_some() => {
+                let entity = binding.get(at).unwrap_or(Entity::Module(ModuleId::new(0)));
+                let found = answers.value(of, entity).map(|(hash, _)| hash);
+                let key = answers.anchor_of(entity);
+                format!("{rec:?}, of {key:?}, now {found:?}")
+            }
+            Rec::Table { name, .. } => format!("{rec:?}, now {:?}", answers.table(name)),
+            Rec::Builtin { at, .. } => {
+                let known = lus_core::library::Known::ALL.get(at as usize);
+                format!("{rec:?} ({known:?}), now {:?}", answers.builtin(at))
+            }
+            _ => format!("{rec:?}"),
+        });
+        false
+    });
+    match (held, broken) {
+        (true, _) => None,
+        (false, Some(broken)) => Some(broken),
+        (false, None) => Some("a record not well formed".to_string()),
     }
-    None
 }
 
-fn holds(rec: &Rec, binding: &mut Binding, answers: &mut dyn Answers) -> bool {
+fn holds(rec: Rec<'_>, binding: &mut Binding, answers: &mut dyn Answers) -> bool {
     match rec {
         Rec::Name {
             member,
@@ -279,12 +496,12 @@ fn holds(rec: &Rec, binding: &mut Binding, answers: &mut dyn Answers) -> bool {
             text,
             answer,
         } => {
-            let Some(Entity::Module(module)) = binding.get(*scope) else {
+            let Some(Entity::Module(module)) = binding.get(scope) else {
                 return false;
             };
-            match (answer, answers.name(*member, module, text)) {
+            match (answer, answers.name(member, module, text)) {
                 (None, None) => true,
-                (Some(slot), Some(found)) => binding.bind(*slot, found),
+                (Some(slot), Some(found)) => binding.bind(slot, found),
                 _ => false,
             }
         }
@@ -294,13 +511,13 @@ fn holds(rec: &Rec, binding: &mut Binding, answers: &mut dyn Answers) -> bool {
             type_con,
             absent,
         } => {
-            let Some(Entity::Item(item)) = binding.get(*item) else {
+            let Some(Entity::Item(item)) = binding.get(item) else {
                 return false;
             };
             let (now_global, now_type, now_absent) = answers.made(item);
-            now_absent == *absent
-                && same(binding, *global, now_global.map(Entity::Global))
-                && same(binding, *type_con, now_type.map(Entity::TypeCon))
+            now_absent == absent
+                && same(binding, global, now_global.map(Entity::Global))
+                && same(binding, type_con, now_type.map(Entity::TypeCon))
         }
         Rec::Anchor {
             slot,
@@ -308,13 +525,13 @@ fn holds(rec: &Rec, binding: &mut Binding, answers: &mut dyn Answers) -> bool {
             key,
             local,
         } => answers
-            .anchor(*kind, key, *local)
-            .is_some_and(|found| found.kind() == *kind && binding.bind(*slot, found)),
+            .anchor(kind, key, local)
+            .is_some_and(|found| found.kind() == kind && binding.bind(slot, found)),
         Rec::Value { of, at, hash, outs } => {
-            let Some(entity) = binding.get(*at) else {
+            let Some(entity) = binding.get(at) else {
                 return false;
             };
-            match answers.value(*of, entity) {
+            match answers.value(of, entity) {
                 Some((now, named)) => now == *hash && bind_all(binding, outs, &named),
                 None => false,
             }
@@ -323,8 +540,8 @@ fn holds(rec: &Rec, binding: &mut Binding, answers: &mut dyn Answers) -> bool {
             Some((now, named)) => now == *hash && bind_all(binding, outs, &named),
             None => false,
         },
-        Rec::Builtin { at, hash, outs } => match answers.builtin(*at) {
-            Some((now, named)) => now == *hash && bind_all(binding, outs, &named),
+        Rec::Builtin { at, found } => match answers.builtin(at) {
+            Some(now) => same(binding, found, now),
             None => false,
         },
     }
@@ -353,7 +570,7 @@ fn bind_all(binding: &mut Binding, slots: &[u32], named: &[Entity]) -> bool {
 pub(crate) struct Parts {
     slots: BTreeMap<Entity, u32>,
     order: Vec<Entity>,
-    recs: Vec<Rec>,
+    recs: Reads,
     made: std::collections::BTreeSet<ItemRef>,
     lost: bool,
 }
@@ -365,7 +582,7 @@ pub(crate) struct Recorder<'a> {
     answers: &'a mut dyn Answers,
     slots: BTreeMap<Entity, u32>,
     order: Vec<Entity>,
-    recs: Vec<Rec>,
+    recs: Reads,
     /// Items whose `Made` is written.
     made: std::collections::BTreeSet<ItemRef>,
     /// What the record may not name by a slot: what the reader made itself.
@@ -385,7 +602,7 @@ impl<'a> Recorder<'a> {
             answers,
             slots: BTreeMap::new(),
             order: Vec::new(),
-            recs: Vec::new(),
+            recs: Reads::default(),
             made: std::collections::BTreeSet::new(),
             own,
             lost: false,
@@ -456,12 +673,15 @@ impl<'a> Recorder<'a> {
             return None;
         };
         let slot = self.fresh(entity);
-        self.recs.push(Rec::Anchor {
+        let (start, len) = self.recs.text_of(&key);
+        self.recs.data.extend_from_slice(&[
+            ANCHOR,
             slot,
-            kind: entity.kind(),
-            key,
+            u32::from(entity.kind()),
+            start,
+            len,
             local,
-        });
+        ]);
         if let Entity::Item(item) = entity {
             self.made_of(item);
         }
@@ -480,12 +700,15 @@ impl<'a> Recorder<'a> {
             return;
         };
         let answer = answer.map(|found| self.named(found));
-        self.recs.push(Rec::Name {
-            member,
+        let (start, len) = self.recs.text_of(text);
+        self.recs.data.extend_from_slice(&[
+            NAME,
+            u32::from(member),
             scope,
-            text: text.to_string(),
-            answer,
-        });
+            start,
+            len,
+            answer.unwrap_or(NONE),
+        ]);
         if let Some(Entity::Item(item)) =
             answer.and_then(|slot| self.order.get(slot as usize).copied())
         {
@@ -507,12 +730,13 @@ impl<'a> Recorder<'a> {
         let (global, type_con, absent) = self.answers.made(item);
         let global = global.map(|found| self.named(Entity::Global(found)));
         let type_con = type_con.map(|found| self.named(Entity::TypeCon(found)));
-        self.recs.push(Rec::Made {
-            item: at,
-            global,
-            type_con,
-            absent,
-        });
+        self.recs.data.extend_from_slice(&[
+            MADE,
+            at,
+            global.unwrap_or(NONE),
+            type_con.unwrap_or(NONE),
+            u32::from(absent),
+        ]);
     }
 
     /// A value read of a thing.
@@ -528,7 +752,11 @@ impl<'a> Recorder<'a> {
             return;
         };
         let outs = self.outs(&named);
-        self.recs.push(Rec::Value { of, at, hash, outs });
+        let hash = self.recs.hash_of(hash);
+        self.recs
+            .data
+            .extend_from_slice(&[VALUE, of as u32, at, hash]);
+        self.recs.outs_of(&outs);
     }
 
     /// A table read.
@@ -538,21 +766,23 @@ impl<'a> Recorder<'a> {
             return;
         };
         let outs = self.outs(&named);
-        self.recs.push(Rec::Table {
-            name: name.to_string(),
-            hash,
-            outs,
-        });
+        let (start, len) = self.recs.text_of(name);
+        let hash = self.recs.hash_of(hash);
+        self.recs.data.extend_from_slice(&[TABLE, start, len, hash]);
+        self.recs.outs_of(&outs);
     }
 
     /// A read of a name of the table of builtins, by its place.
     pub(crate) fn builtin(&mut self, at: u32) {
-        let Some((hash, named)) = self.answers.builtin(at) else {
+        let Some(found) = self.answers.builtin(at) else {
             self.lost = true;
             return;
         };
-        let outs = self.outs(&named);
-        self.recs.push(Rec::Builtin { at, hash, outs });
+        let found = match found {
+            Some(entity) => self.outs(&[entity]).first().copied().unwrap_or(NONE),
+            None => NONE,
+        };
+        self.recs.data.extend_from_slice(&[BUILTIN, at, found]);
     }
 
     /// The slots of what a value names, which the check binds or checks.
@@ -586,8 +816,8 @@ impl<'a> Recorder<'a> {
             return None;
         }
         Some(Reads {
-            recs: self.recs,
             slots: u32::try_from(self.order.len()).ok()?,
+            ..self.recs
         })
     }
 }
