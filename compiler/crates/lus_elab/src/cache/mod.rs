@@ -41,8 +41,9 @@ use crate::items::ItemRef;
 use crate::session::ModuleId;
 use crate::top::Elaboration;
 
-/// The version of the bytes of an entry.
-const VERSION: u32 = 8;
+/// The version of the bytes of what the cache keeps. It is part of the
+/// identity of the compiler, which names the store, so no row repeats it.
+const VERSION: u32 = 9;
 
 /// The identity of this compiler: a hash of the sources that build it, so
 /// two builds of the same sources share what they keep.
@@ -252,6 +253,20 @@ fn outside_id(outside: Outside) -> u32 {
 
 // ---- the store -------------------------------------------------------------
 
+/// What the bytes of a row hold, when they hold one whole and nothing after.
+fn read_row<T: Image>(bytes: &[u8]) -> Option<T> {
+    let mut reader = Reader::new(bytes);
+    let value = T::get(&mut reader).ok()?;
+    (reader.left() == 0).then_some(value)
+}
+
+/// The bytes of a row that holds `value`.
+fn row_bytes<T: Image>(value: &T) -> Option<Vec<u8>> {
+    let mut writer = Writer::new();
+    value.put(&mut writer);
+    writer.finish().ok()
+}
+
 /// Whether the cache says on standard error why it takes or refuses
 /// each thing, as `LUS_CACHE_DEBUG` asks.
 fn debugs(ctx: &Ctx<'_, '_>) -> bool {
@@ -318,9 +333,7 @@ fn entry_named(cache: &Cache, key: &Hash, sum: &[u8; 16]) -> Option<Entry> {
 
 /// The entry `bytes` hold.
 fn open_entry(bytes: &[u8]) -> Option<Entry> {
-    let mut reader = Reader::new(bytes);
-    let entry = Entry::get(&mut reader).ok()?;
-    (reader.left() == 0).then_some(entry)
+    read_row(bytes)
 }
 
 /// What an entry holds: the terms of a body or of a statement, in slots,
@@ -478,12 +491,7 @@ pub(crate) fn passes_groups(
     let cache = state.cache.clone();
     let recorded = rows(&cache, lus_cache::Table::Module, &key)
         .into_iter()
-        .find_map(|row| {
-            let mut reader = Reader::new(&row.bytes);
-            (u32::get(&mut reader).ok()? == VERSION).then_some(())?;
-            let record = PassesRecord::get(&mut reader).ok()?;
-            (reader.left() == 0).then_some((record, row.id))
-        })
+        .find_map(|row| Some((read_row::<PassesRecord>(&row.bytes)?, row.id)))
         // The groups are the globals of the piece, each once, in order.
         .filter(|(record, _)| {
             let mut members: Vec<u32> = record
@@ -592,10 +600,7 @@ pub(crate) fn passes_piece_done(ctx: &mut Ctx<'_, '_>) {
     if passing.recorded.as_ref() == Some(&passing.made) || passing.made.groups.is_empty() {
         return;
     }
-    let mut writer = Writer::new();
-    VERSION.put(&mut writer);
-    passing.made.put(&mut writer);
-    if let Ok(bytes) = writer.finish() {
+    if let Some(bytes) = row_bytes(&passing.made) {
         state.passes_records.push((passing.key, bytes));
     }
 }
@@ -628,12 +633,7 @@ fn recorded_offers(
 ) -> Option<(Vec<crate::verdicts::Offer>, PieceRecord)> {
     let (record, id) = rows(cache, lus_cache::Table::Module, key)
         .into_iter()
-        .find_map(|row| {
-            let mut reader = Reader::new(&row.bytes);
-            (u32::get(&mut reader).ok()? == VERSION).then_some(())?;
-            let record = PieceRecord::get(&mut reader).ok()?;
-            (reader.left() == 0).then_some((record, row.id))
-        })?;
+        .find_map(|row| Some((read_row::<PieceRecord>(&row.bytes)?, row.id)))?;
     let mut used = vec![id];
     let mut offers = Vec::with_capacity(record.verdicts.len());
     for batch in record.verdicts.chunks(lus_cache::AT_ONCE) {
@@ -798,12 +798,7 @@ fn module_begins(ctx: &mut Ctx<'_, '_>, module: ModuleId) {
     let cache = state.cache.clone();
     let record = rows(&cache, lus_cache::Table::Module, &prefix)
         .into_iter()
-        .find_map(|row| {
-            let mut reader = Reader::new(&row.bytes);
-            (u32::get(&mut reader).ok()? == VERSION).then_some(())?;
-            let record = ModuleRecord::get(&mut reader).ok()?;
-            (reader.left() == 0).then_some((record, row.id))
-        });
+        .find_map(|row| Some((read_row::<ModuleRecord>(&row.bytes)?, row.id)));
     let Some((record, id)) = record else {
         return;
     };
@@ -1294,6 +1289,23 @@ struct HeldGlobal {
     device: Option<GlobalId>,
 }
 
+/// Where the time of the cache went in a run.
+#[derive(Default)]
+struct Timing {
+    /// Reading the entries of statements.
+    read: std::time::Duration,
+    /// Checking their reads.
+    checked: std::time::Duration,
+    /// Reading the entries taken back into the run.
+    taken: std::time::Duration,
+    /// Writing what the run kept.
+    written: std::time::Duration,
+    /// The statements taken, whole or their body, from begin to end.
+    statements_taken: std::time::Duration,
+    /// The other statements, from begin to end.
+    statements_elaborated: std::time::Duration,
+}
+
 /// What the run knows of the statements it went through, for the entries.
 pub(crate) struct State {
     /// The cache the run was given.
@@ -1314,9 +1326,8 @@ pub(crate) struct State {
     taken: u32,
     elaborated: u32,
     written: u32,
-    /// Time spent reading entries, checking their reads, and reading them
-    /// back, for `LUS_CACHE_SAY`.
-    timing: [std::time::Duration; 6],
+    /// Where the time of the cache went, for `LUS_CACHE_SAY`.
+    timing: Timing,
     /// What a read finds of each thing a statement that ended made.
     pub(crate) found: RefCell<values::Finds>,
     /// The reads of the passes over each global whose statement wrote an
@@ -1742,7 +1753,11 @@ pub(crate) fn end_statement(
     };
     let taken = stmt.taken();
     let spent = stmt.began.elapsed();
-    state.timing[if taken { 4 } else { 5 }] += spent;
+    if taken {
+        state.timing.statements_taken += spent;
+    } else {
+        state.timing.statements_elaborated += spent;
+    }
     if state.cache.debug && !taken {
         eprintln!("cache: {}: elaborated in {spent:?}", stmt.current.name);
     }
@@ -1917,7 +1932,7 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
         }
     }
     if let Some(state) = ctx.cache_mut() {
-        state.timing[1] += clock.elapsed();
+        state.timing.checked += clock.elapsed();
     }
     if let Some((entry, binding, fuels, taken)) = chosen {
         if cache.verify {
@@ -1954,7 +1969,7 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
                         taking.took += 1;
                         state.by_record += 1;
                     }
-                    state.timing[2] += clock.elapsed();
+                    state.timing.taken += clock.elapsed();
                     if let Some(stmt) = &mut state.stmt {
                         stmt.taken_now = Some(taken);
                     }
@@ -2489,15 +2504,7 @@ fn entries_of(ctx: &mut Ctx<'_, '_>) -> Option<Entries> {
     let hash = stmt.current.hash;
     let found: Vec<(Kept, [u8; 16])> = rows(&state.cache, lus_cache::Table::Statement, &hash)
         .iter()
-        .filter_map(|row| {
-            let mut reader = Reader::new(&row.bytes);
-            let version = u32::get(&mut reader).ok()?;
-            if version != VERSION {
-                return None;
-            }
-            let kept = Kept::get(&mut reader).ok()?;
-            (reader.left() == 0).then_some((kept, row.sum))
-        })
+        .filter_map(|row| Some((read_row::<Kept>(&row.bytes)?, row.sum)))
         .collect();
     let found = Rc::new(found);
     state.stmt.as_mut()?.entries = Some(found.clone());
@@ -2676,8 +2683,8 @@ pub(crate) fn before_body(
     }
     let checked_time = clock.elapsed() - read_time;
     if let Some(state) = ctx.cache_mut() {
-        state.timing[0] += read_time;
-        state.timing[1] += checked_time;
+        state.timing.read += read_time;
+        state.timing.checked += checked_time;
     }
     // Under `verify` nothing is taken: the first entry that would be is
     // compared with what the statement makes.
@@ -2699,7 +2706,7 @@ pub(crate) fn before_body(
         let start = ctx.checkpoint();
         let loaded = load(ctx, entry, &binding, name, expected);
         if let Some(state) = ctx.cache_mut() {
-            state.timing[2] += clock.elapsed();
+            state.timing.taken += clock.elapsed();
         }
         match loaded {
             Some((loaded, passes)) => {
@@ -3117,13 +3124,7 @@ fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: &[GlobalId])
 /// After the body of the definition of `item` is elaborated into `body`
 /// for `global`, with its type when none was written: the entry the
 /// statement will write if it ends with nothing an entry cannot hold.
-pub(crate) fn after_body(
-    ctx: &mut Ctx<'_, '_>,
-    closed: &mut Table,
-    global: GlobalId,
-    _body: TermId,
-    _ty: Option<TermId>,
-) {
+pub(crate) fn after_body(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: GlobalId) {
     let Some(stmt) = ctx.cache_mut().and_then(|state| state.stmt.as_mut()) else {
         return;
     };
@@ -3263,11 +3264,8 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
             made.push(None);
             continue;
         };
-        let mut writer = Writer::new();
-        VERSION.put(&mut writer);
-        kept.put(&mut writer);
-        match writer.finish() {
-            Ok(bytes) => {
+        match row_bytes(&kept) {
+            Some(bytes) => {
                 let bound: Vec<Option<Entity>> = bound.into_iter().map(Some).collect();
                 made.push(Some(ModuleStmt {
                     key: hash,
@@ -3280,7 +3278,7 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
                 rows.push((hash, bytes));
                 held_rows.push((hash, held));
             }
-            Err(_) => {
+            None => {
                 made.push(None);
                 if let Some(state) = ctx.cache_mut() {
                     state.refuse("unwritable");
@@ -3316,10 +3314,7 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
         let Some(stmts) = stmts else {
             continue;
         };
-        let mut writer = Writer::new();
-        VERSION.put(&mut writer);
-        ModuleRecord { stmts }.put(&mut writer);
-        if let Ok(bytes) = writer.finish() {
+        if let Some(bytes) = row_bytes(&ModuleRecord { stmts }) {
             modules.push((prefix, bytes));
         }
     }
@@ -3344,7 +3339,7 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
     };
     if let Some(state) = ctx.cache_mut() {
         state.written += count_of(written);
-        state.timing[3] += clock.elapsed();
+        state.timing.written += clock.elapsed();
     }
 }
 
@@ -3854,13 +3849,18 @@ fn reads_image(reads: &Reads) -> Vec<u8> {
 }
 
 /// Writes what the passes found of a body taken from an entry, as the passes
-/// would.
+/// would. False, with nothing written, when the global is not of this run:
+/// the passes then run.
 pub(crate) fn apply_passes(
     ctx: &mut Ctx<'_, '_>,
     info: &mut lus_core::check::CheckInfo,
     global: GlobalId,
     taken: &Taken,
-) {
+) -> bool {
+    // An action is marked first: it is the one write that can fail.
+    if taken.action && ctx.cx_mut().signature_mut().set_action(global).is_err() {
+        return false;
+    }
     fn put<T: Clone>(list: &mut Vec<T>, at: u32, value: T, empty: T) {
         let at = at as usize;
         if list.len() <= at {
@@ -3893,9 +3893,7 @@ pub(crate) fn apply_passes(
     for (id, marks) in &taken.loops {
         put(&mut info.loop_marks, id.index(), marks.clone(), Vec::new());
     }
-    if taken.action {
-        let _ = ctx.cx_mut().signature_mut().set_action(global);
-    }
+    true
 }
 
 /// Says what the run took and wrote, when `LUS_CACHE_SAY` asks.
@@ -3916,12 +3914,12 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
         state.elaborated,
         state.written,
         state.refused,
-        state.timing[0],
-        state.timing[1],
-        state.timing[2],
-        state.timing[3],
-        state.timing[4],
-        state.timing[5]
+        state.timing.read,
+        state.timing.checked,
+        state.timing.taken,
+        state.timing.written,
+        state.timing.statements_taken,
+        state.timing.statements_elaborated
     );
 }
 
@@ -4145,11 +4143,7 @@ pub(crate) fn verdict_offers(
             continue;
         }
         for row in rows {
-            let mut reader = Reader::new(&row.bytes);
-            if u32::get(&mut reader).ok() != Some(VERSION) {
-                continue;
-            }
-            let Ok(kept) = KeptVerdict::get(&mut reader) else {
+            let Some(kept) = read_row::<KeptVerdict>(&row.bytes) else {
                 continue;
             };
             // Each member is the one global of this run with its key; the
@@ -4363,10 +4357,7 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
             reads,
             payload: lus_cache::row_sum(&payload),
         };
-        let mut writer = Writer::new();
-        VERSION.put(&mut writer);
-        kept.put(&mut writer);
-        if let Ok(bytes) = writer.finish() {
+        if let Some(bytes) = row_bytes(&kept) {
             let bound: Vec<Option<Entity>> = bound.into_iter().map(Some).collect();
             accepted.push(VerdictKept {
                 members: verdict
@@ -4413,13 +4404,10 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
             if piece.as_recorded {
                 continue;
             }
-            let mut writer = Writer::new();
-            VERSION.put(&mut writer);
-            PieceRecord {
+            let record = PieceRecord {
                 verdicts: piece.verdicts,
-            }
-            .put(&mut writer);
-            if let Ok(bytes) = writer.finish() {
+            };
+            if let Some(bytes) = row_bytes(&record) {
                 pieces.push((piece.key, bytes));
             }
         }
@@ -4581,11 +4569,7 @@ fn decisions_holding(ctx: &Ctx<'_, '_>, key: &Hash, outside: &[Outside]) -> Vec<
     let seeds = problem_seeds(outside);
     let mut found = Vec::new();
     for row in rows(&state.cache, lus_cache::Table::Hole, key) {
-        let mut reader = Reader::new(&row.bytes);
-        if u32::get(&mut reader).ok() != Some(VERSION) {
-            continue;
-        }
-        let Ok(kept) = KeptDecision::get(&mut reader) else {
+        let Some(kept) = read_row::<KeptDecision>(&row.bytes) else {
             continue;
         };
         let mut run = Run {
@@ -4687,10 +4671,7 @@ pub(crate) fn keep_decision(
         piece,
         outside: references,
     };
-    let mut writer = Writer::new();
-    VERSION.put(&mut writer);
-    kept.put(&mut writer);
-    if let Ok(bytes) = writer.finish()
+    if let Some(bytes) = row_bytes(&kept)
         && let Some(state) = ctx.cache_mut()
     {
         state.decisions.push((key, bytes));

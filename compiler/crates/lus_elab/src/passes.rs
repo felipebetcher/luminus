@@ -287,11 +287,14 @@ fn one_group<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut 
                     .iter()
                     .all(|taken| crate::cache::passes_hold(ctx, closed, taken, group))
         }
-    {
-        let (ctx, info) = run.checking();
-        for (global, taken) in group.iter().zip(&taken) {
-            crate::cache::apply_passes(ctx, info, *global, taken);
+        && {
+            let (ctx, info) = run.checking();
+            group
+                .iter()
+                .zip(&taken)
+                .all(|(global, taken)| crate::cache::apply_passes(ctx, info, *global, taken))
         }
+    {
         crate::cache::passes_group_done(run.ctx_mut(), group, Some(&taken));
         return;
     }

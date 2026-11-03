@@ -1486,14 +1486,12 @@ fn define<'r>(
         let loc = ctx.expr_loc(value);
         crate::constant::top_level_value(ctx, closed, term, loc)?;
     }
-    let mut inferred = None;
     let global = match ctx.global_of_item(item) {
         Some(global) => global,
         None => {
             // A definition with no declared type takes the type of its value.
             let ty = ctx.quote(&ty)?;
             let ty = zonked(ctx, ty)?;
-            inferred = Some(ty);
             let global = ctx.declare_item(item, name, ty, GlobalKind::Def);
             ctx.set_definition_global(global);
             global
@@ -1509,7 +1507,7 @@ fn define<'r>(
     if !has_body {
         ctx.cx_mut().signature_mut().set_global_body(global, term)?;
     }
-    crate::cache::after_body(ctx, closed, global, term, inferred);
+    crate::cache::after_body(ctx, closed, global);
     finish_definition(ctx, global, declared, value)
 }
 
