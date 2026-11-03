@@ -2827,16 +2827,16 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
     let written = with_store(|store| {
         let mut write = store.write();
         for (hash, bytes) in &rows {
-            write.row(lus_cache::Table::Statement, hash, bytes, &[]);
+            write.row(lus_cache::Table::Statement, hash, bytes);
         }
         for (hash, bytes) in &held_rows {
-            write.row(lus_cache::Table::Entry, hash, bytes, &[]);
+            write.row(lus_cache::Table::Entry, hash, bytes);
         }
         for (prefix, bytes) in modules.iter().chain(&passes) {
-            write.row(lus_cache::Table::Module, prefix, bytes, &[]);
+            write.row(lus_cache::Table::Module, prefix, bytes);
         }
         for (hash, bytes) in &decisions {
-            write.row(lus_cache::Table::Hole, hash, bytes, &[]);
+            write.row(lus_cache::Table::Hole, hash, bytes);
         }
         if write.commit() { rows.len() } else { 0 }
     })
@@ -3877,13 +3877,13 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
     with_store(|store| {
         let mut write = store.write();
         for (key, bytes) in &rows {
-            write.row(lus_cache::Table::Verdict, key, bytes, &[]);
+            write.row(lus_cache::Table::Verdict, key, bytes);
         }
         for (key, bytes) in &payloads {
-            write.row(lus_cache::Table::Entry, key, bytes, &[]);
+            write.row(lus_cache::Table::Entry, key, bytes);
         }
         for (key, bytes) in &pieces {
-            write.row(lus_cache::Table::Module, key, bytes, &[]);
+            write.row(lus_cache::Table::Module, key, bytes);
         }
         write.commit();
     });

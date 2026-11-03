@@ -140,10 +140,10 @@ fn on_a_big_stack_with(work: impl FnOnce() -> Made + Send + 'static) -> Made {
         Ok(handle) => handle.join().map_err(|panic| panic_reason(&*panic)),
         Err(error) => Err(format!("cannot start the thread of the run: {error}")),
     };
-    // Status 3 and not 2: a caller has to tell "the command was wrong" from
-    // "the compiler broke, the program may be fine".
+    // Not 2: a caller has to tell "the command was wrong" from "the compiler
+    // broke, the program may be fine".
     joined.unwrap_or_else(|reason| Made {
-        status: 3,
+        status: BROKE,
         out: Vec::new(),
         err: format!("lus: internal error: {reason}\n").into_bytes(),
     })
@@ -325,7 +325,7 @@ fn check_kept(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut 
                 err,
                 "lus: verify: the kept check of these files wrote otherwise"
             );
-            3
+            BROKE
         }
         Some(_) => status,
         None => {
@@ -798,6 +798,10 @@ fn dump_file(what: OneFile, file: &str, out: &mut dyn Write, err: &mut dyn Write
     output::write_diagnostics(err, &diags, &sources, Format::Text);
     status(false, diags.len())
 }
+
+/// The exit status of a run the compiler could not finish, or whose cache
+/// was found wrong: the program may be fine.
+const BROKE: u8 = 3;
 
 /// The exit status of a run: 2 when a file could not be read, 1 when the
 /// files gave errors, 0 when nothing went wrong.
