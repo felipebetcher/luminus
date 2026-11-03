@@ -50,6 +50,10 @@ impl Entity {
     }
 }
 
+/// What a read finds: a hash, and the things it names, in order, shared
+/// by every reader of the same value.
+pub(crate) type Value = (Hash, std::rc::Rc<[Entity]>);
+
 /// What a value read reads of a thing.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(crate) enum Of {
@@ -133,11 +137,12 @@ pub(crate) struct Reads {
 
 lus_image::image_struct!(Reads { recs, slots });
 
-/// A map from slots to things of the run, one to one.
+/// A map from slots to things of the run, one to one. A record has tens of
+/// slots, so whether a thing is bound already is a scan of what is bound.
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Binding {
     to: Vec<Option<Entity>>,
-    from: BTreeMap<Entity, u32>,
+    bound: Vec<Entity>,
 }
 
 impl Binding {
@@ -145,7 +150,7 @@ impl Binding {
     pub(crate) fn new(slots: u32, seeds: &[Entity]) -> Option<Binding> {
         let mut binding = Binding {
             to: vec![None; slots as usize],
-            from: BTreeMap::new(),
+            bound: Vec::with_capacity(slots as usize),
         };
         for (at, seed) in seeds.iter().enumerate() {
             if !binding.bind(u32::try_from(at).ok()?, *seed) {
@@ -169,11 +174,11 @@ impl Binding {
         match *place {
             Some(bound) => bound == entity,
             None => {
-                if self.from.contains_key(&entity) {
+                if self.bound.contains(&entity) {
                     return false;
                 }
                 *place = Some(entity);
-                self.from.insert(entity, slot);
+                self.bound.push(entity);
                 true
             }
         }
@@ -192,9 +197,9 @@ pub(crate) trait Answers {
     /// The module and name of the item that made a thing, and its place.
     fn anchor_of(&mut self, entity: Entity) -> Option<(String, u32)>;
     /// The hash of what a read of a thing finds, and what it names.
-    fn value(&mut self, of: Of, entity: Entity) -> Option<(Hash, Vec<Entity>)>;
+    fn value(&mut self, of: Of, entity: Entity) -> Option<Value>;
     /// The hash of what a table holds, and what it names.
-    fn table(&mut self, name: &str) -> Option<(Hash, Vec<Entity>)>;
+    fn table(&mut self, name: &str) -> Option<Value>;
 }
 
 /// Checks a record against the run, from a binding with its seeds bound.
