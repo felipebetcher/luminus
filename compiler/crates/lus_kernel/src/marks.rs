@@ -1054,9 +1054,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 whnf(self.kernel, &ty)?.kind(),
                 ValueKind::Pi(_, _, PiClass::Zero)
             );
-            if written_zero
-                || crate::listed_kind(info, id) == Some(lus_core::check::Kind::Erased)
-            {
+            if written_zero || crate::listed_kind(info, id) == Some(lus_core::check::Kind::Erased) {
                 return Err(self.refuse(at, Why::ErasedUse));
             }
             return Ok(());
@@ -1290,7 +1288,10 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 // end runs where it is written, whatever the class of the
                 // binding (2.8), and so does a call that is no term (rule 6
                 // of 1.3).
-                let in_code = self.kernel.code_bindings.contains(&(self.kernel.global, id));
+                let in_code = self
+                    .kernel
+                    .code_bindings
+                    .contains(&(self.kernel.global, id));
                 let runs = typing::binding_scale_in(
                     self.kernel,
                     &scope.typing,

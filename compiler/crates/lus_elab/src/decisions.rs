@@ -145,7 +145,11 @@ pub(crate) fn open() -> bool {
 /// One [`crate::cache::decision_candidates`] for each problem not asked
 /// already.
 pub(crate) fn open_with(ctx: &Ctx<'_, '_>, problems: Vec<Problem>) {
-    let active = ctx.cache().is_some();
+    // `LUS_CACHE_HOLES=off` decides every hole afresh, so the cache of
+    // holes can be measured apart.
+    static HOLES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let holes = *HOLES.get_or_init(|| !std::env::var("LUS_CACHE_HOLES").is_ok_and(|v| v == "off"));
+    let active = holes && ctx.cache().is_some();
     let mut offered: Vec<Offered> = Vec::new();
     for problem in problems {
         let asked = offered

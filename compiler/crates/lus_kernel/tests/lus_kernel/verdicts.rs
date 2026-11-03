@@ -164,9 +164,7 @@ fn verdicts_kept_and_offered_back_are_all_taken_with_the_same_answer() {
         for verdict in &accepted {
             for id in &verdict.globals {
                 assert!(
-                    verdict
-                        .reads
-                        .contains(&lus_core::read_set::Read::Decl(*id)),
+                    verdict.reads.contains(&lus_core::read_set::Read::Decl(*id)),
                     "{id:?}"
                 );
             }
