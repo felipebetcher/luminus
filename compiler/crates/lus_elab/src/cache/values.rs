@@ -56,6 +56,20 @@ pub(crate) fn identified(ctx: &Ctx<'_, '_>, id: lus_core::ids::DecidedId) -> boo
         .any(|(_, found)| *found == Some(id))
 }
 
+/// A name of the table of builtins, by its text.
+pub(crate) fn known_by_name(text: &str) -> Option<&'static Known> {
+    static BY_NAME: std::sync::OnceLock<std::collections::BTreeMap<&'static str, usize>> =
+        std::sync::OnceLock::new();
+    let by_name = BY_NAME.get_or_init(|| {
+        Known::ALL
+            .iter()
+            .enumerate()
+            .map(|(at, known)| (known.name(), at))
+            .collect()
+    });
+    by_name.get(text).and_then(|at| Known::ALL.get(*at))
+}
+
 /// The entity a head of a lookup is.
 pub(crate) fn head_entity(head: Head) -> Entity {
     match head {
@@ -87,10 +101,30 @@ impl Run<'_, '_, '_> {
         match (of, entity) {
             (Of::Decl, Entity::Global(id)) => {
                 let decl = *signature.global(id)?;
-                let (shape, named) = self.shapes(|export| {
-                    let at = export.term(decl.ty).ok()?;
-                    Some(export.hash_of(at))
-                })?;
+                // The shape of the type is kept once its statement ended; the
+                // flags are read each time, since the passes mark actions
+                // after the statement.
+                let kept = self.state.final_entity(entity);
+                let found = kept
+                    .then(|| self.state.type_shapes.borrow().get(&id).cloned())
+                    .flatten();
+                let found = match found {
+                    Some(found) => found,
+                    None => {
+                        let found = self.shapes(|export| {
+                            let at = export.term(decl.ty).ok()?;
+                            Some(export.hash_of(at))
+                        });
+                        if kept {
+                            self.state
+                                .type_shapes
+                                .borrow_mut()
+                                .insert(id, found.clone());
+                        }
+                        found
+                    }
+                };
+                let (shape, named) = found?;
                 let mut hasher = Hasher::new("luminus cache 1 decl");
                 hasher
                     .hash(&shape)
@@ -313,7 +347,9 @@ impl Answers for Run<'_, '_, '_> {
     }
 
     fn value(&mut self, of: Of, entity: Entity) -> Option<(Hash, Vec<Entity>)> {
-        let kept = of != Of::Info && self.state.final_entity(entity);
+        // What the tables of the passes say, and a declaration's flags,
+        // change after the statement: neither is kept whole.
+        let kept = !matches!(of, Of::Info | Of::Decl) && self.state.final_entity(entity);
         if kept && let Some(found) = self.state.values.borrow().get(&(of, entity)) {
             return found.clone();
         }
@@ -330,6 +366,29 @@ impl Answers for Run<'_, '_, '_> {
     }
 
     fn table(&mut self, name: &str) -> Option<(Hash, Vec<Entity>)> {
+        // What a name of the builtins and the parts of the table hold moves
+        // only with the table, and what the statement reaches with its
+        // module.
+        let memo =
+            name.starts_with("builtin ") || matches!(name, "equations" | "roots" | "some value");
+        let at = (
+            name.to_string(),
+            self.ctx.cx().signature().builtins().version(),
+            self.ctx.module(),
+        );
+        if memo && let Some(found) = self.state.tables.borrow().get(&at) {
+            return found.clone();
+        }
+        let found = self.table_now(name);
+        if memo {
+            self.state.tables.borrow_mut().insert(at, found.clone());
+        }
+        found
+    }
+}
+
+impl Run<'_, '_, '_> {
+    fn table_now(&mut self, name: &str) -> Option<(Hash, Vec<Entity>)> {
         let signature = self.ctx.cx().signature();
         let was = read_set::pause();
         let mut hasher = Hasher::new("luminus cache 1 table");
@@ -422,7 +481,7 @@ impl Answers for Run<'_, '_, '_> {
             }
             _ => match name.strip_prefix("builtin ") {
                 Some(known) => {
-                    let known = Known::ALL.iter().find(|found| found.name() == known)?;
+                    let known = known_by_name(known)?;
                     let entity = signature.builtins().found(*known).map(|found| match found {
                         Found::Global(id) => Entity::Global(id),
                         Found::Type(id) => Entity::TypeCon(id),

@@ -356,6 +356,11 @@ pub(crate) struct State {
     /// definition comes later, forgotten when the definition ends, and the
     /// declarations, forgotten when the passes mark actions.
     pub(crate) values: RefCell<BTreeMap<(Of, Entity), Option<(Hash, Vec<Entity>)>>>,
+    /// The shape of the type of each global a statement that ended made.
+    pub(crate) type_shapes: RefCell<BTreeMap<GlobalId, Option<(Hash, Vec<Entity>)>>>,
+    /// What a part of the table of builtins holds, by the version of the
+    /// table and the module asking.
+    pub(crate) tables: RefCell<BTreeMap<(String, u32, ModuleId), Option<(Hash, Vec<Entity>)>>>,
     /// Whether the attempts of the statement started from the fuels of an
     /// entry, and whether those fuels turned out not to hold.
     preset: bool,
@@ -628,6 +633,7 @@ pub(crate) fn end_statement(ctx: &mut Ctx<'_, '_>, clean: bool, fuels: &[SourceE
             .values
             .borrow_mut()
             .retain(|(_, entity), _| *entity != Entity::Global(global));
+        state.type_shapes.borrow_mut().remove(&global);
     }
     match (pending, relative) {
         (Some(mut pending), Some(fuels)) if clean => {
@@ -1622,10 +1628,6 @@ pub(crate) fn passes_end(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: Glob
 pub(crate) fn passes_per_part(ctx: &mut Ctx<'_, '_>, per_part: bool) {
     if let Some(state) = ctx.cache_mut() {
         state.per_part = per_part;
-        state
-            .values
-            .borrow_mut()
-            .retain(|(of, _), _| *of != Of::Decl);
     }
 }
 
@@ -1702,12 +1704,6 @@ pub(crate) fn apply_passes(
     if taken.action {
         let _ = ctx.cx_mut().signature_mut().set_action(global);
     }
-    if let Some(state) = ctx.cache_mut() {
-        state
-            .values
-            .borrow_mut()
-            .remove(&(Of::Decl, Entity::Global(global)));
-    }
 }
 
 /// Says what the run took and wrote, when `LUS_CACHE_SAY` asks.
@@ -1761,25 +1757,22 @@ fn verdict_key(
     info: &lus_core::check::CheckInfo,
     global: GlobalId,
 ) -> Option<Hash> {
-    let decl = *ctx.cx().signature().global(global)?;
-    let was = read_set::pause();
-    let ty = shape_of(ctx, decl.ty);
-    let body = decl.body_unnoted().map(|body| shape_of(ctx, body));
-    read_set::resume(was);
-    let (ty, ty_named) = ty?;
+    let state = ctx.cache()?;
+    let mut answers = Run {
+        ctx,
+        closed: None,
+        state,
+        info: None,
+    };
+    let entity = Entity::Global(global);
+    let (decl, decl_named) = slots::Answers::value(&mut answers, Of::Decl, entity)?;
+    let (body, body_named) = slots::Answers::value(&mut answers, Of::Body, entity)?;
     let mut hasher = Hasher::new("luminus cache 1 verdict");
-    hasher.hash(&ty).u64(ty_named.len() as u64);
-    match body {
-        Some(found) => {
-            let (body, body_named) = found?;
-            hasher.u8(1).hash(&body).u64(body_named.len() as u64);
-        }
-        None => {
-            hasher.u8(0);
-        }
-    }
     hasher
-        .text(&format!("{:?} {:?}", decl.kind, decl.unfold))
+        .hash(&decl)
+        .u64(decl_named.len() as u64)
+        .hash(&body)
+        .u64(body_named.len() as u64)
         .hash(&info.global_hash(global));
     Some(hasher.finish_hash())
 }
@@ -2086,8 +2079,8 @@ fn reads_of(reads: &Reads, binding: &slots::Binding) -> Vec<Read> {
             }
             slots::Rec::Table { name, .. } => {
                 if let Some(known) = name.strip_prefix("builtin ") {
-                    if let Some(at) = Known::ALL.iter().position(|found| found.name() == known) {
-                        found.push(Read::Builtin(count_of(at)));
+                    if let Some(known) = values::known_by_name(known) {
+                        found.push(Read::Builtin(*known as u32));
                     }
                 } else if let Some(table) = [
                     "builtins",
