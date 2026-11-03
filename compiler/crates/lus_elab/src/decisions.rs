@@ -284,7 +284,7 @@ pub(crate) fn close(ctx: &mut Ctx<'_, '_>) {
         return;
     };
     for made in frame.made {
-        crate::cache::keep_decision(ctx, made.key, made.kept);
+        crate::cache::keep_decision(ctx, made.key, &made.outside, made.kept);
     }
 }
 

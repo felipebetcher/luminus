@@ -130,9 +130,137 @@ impl Cache {
     pub fn take_differences(&self) -> Vec<String> {
         std::mem::take(&mut *self.differences.borrow_mut())
     }
+
+    /// Notes that what a run made differs from what it would have taken.
+    fn differ(&self, what: String) {
+        self.differences.borrow_mut().push(what);
+    }
+}
+
+/// What a run under `verify` would have taken for a statement in place of
+/// elaborating it, to compare with what it made.
+struct Would {
+    /// The name of the statement, to say.
+    name: String,
+    /// Whether it is an entry of the statement whole.
+    whole: bool,
+    entry: Entry,
+    binding: slots::Binding,
+    fuels: Vec<i64>,
+}
+
+/// Every reference an entry holds, to change.
+fn entry_refs(entry: &mut Entry) -> Vec<&mut Ref> {
+    let mut refs: Vec<&mut Ref> = entry.outside.iter_mut().collect();
+    for (from, to, _) in &mut entry.edges {
+        refs.push(from);
+        refs.push(to);
+    }
+    refs.extend(entry.types.iter_mut().map(|made| &mut made.level));
+    if let Some(whole) = &mut entry.whole {
+        for global in &mut whole.globals {
+            refs.extend(global.cell.as_mut().map(|(_, _, access)| access));
+            refs.extend(global.device.as_mut());
+            if let Some(((_, ty), (_, body))) = &mut global.shapes {
+                refs.extend(ty.iter_mut());
+                refs.extend(body.iter_mut());
+            }
+        }
+        refs.extend(whole.knowns.iter_mut().map(|(_, reference)| reference));
+    }
+    refs
+}
+
+/// The entry with each slot it names replaced by what the slot stands for
+/// under `binding`: two entries whose reads number their slots apart then
+/// compare alike when they name the same things.
+fn bound_entry(entry: &Entry, binding: &slots::Binding) -> Entry {
+    let mut entry = entry.clone();
+    for reference in entry_refs(&mut entry) {
+        if let Ref::Slot(slot) = reference {
+            *reference = Ref::Name(format!("{:?}", binding.get(*slot)));
+        }
+    }
+    entry
+}
+
+/// How what a statement made differs from what a run would have taken for
+/// it, when it does: the entry the statement made is `kept`, whose bytes
+/// are `held` and whose slots stand for `bound`.
+fn difference(would: &Would, kept: &Kept, held: &[u8], bound: &[Entity]) -> Option<String> {
+    if would.whole != kept.whole {
+        return Some("is taken whole and made as a body, or the other way".to_string());
+    }
+    if would.fuels != kept.fuels {
+        return Some("is made with other fuels".to_string());
+    }
+    let Some(made) = open_entry(held) else {
+        return Some("keeps an entry that cannot be read".to_string());
+    };
+    fn same<T: Image>(one: &T, other: &T) -> bool {
+        row_bytes(one) == row_bytes(other)
+    }
+    let was = bound_entry(&would.entry, &would.binding);
+    let made = bound_entry(
+        &made,
+        &slots::Binding::known(bound.iter().copied().map(Some).collect()),
+    );
+    let fields = [
+        ("terms", same(&was.piece, &made.piece)),
+        ("things its terms name", same(&was.outside, &made.outside)),
+        ("body", was.body == made.body && was.ty == made.ty),
+        (
+            "levels",
+            was.levels == made.levels && same(&was.edges, &made.edges),
+        ),
+        ("passes", same(&was.passes, &made.passes)),
+        (
+            "types",
+            same(&was.types, &made.types) && same(&was.ctors, &made.ctors),
+        ),
+        ("globals", same(&was.whole, &made.whole)),
+    ];
+    let differ: Vec<&str> = fields
+        .iter()
+        .filter(|(_, same)| !same)
+        .map(|(name, _)| *name)
+        .collect();
+    (!differ.is_empty()).then(|| format!("makes other {}", differ.join(", ")))
+}
+
+/// What a run under `verify` would have taken for a decision of a hole:
+/// its problem, and each decision kept for it, by its piece and the ids its
+/// piece names outside in this run. A decision is the same as another by
+/// its ops and those ids: the places its nodes came from move with any edit
+/// above them, and the ids the piece kept are those of the run it was made
+/// in.
+struct WouldDecide {
+    key: Hash,
+    outside: Vec<Outside>,
+    taken: Vec<(Piece, Vec<u32>)>,
+}
+
+/// The id in this run of a thing a piece names outside, as
+/// `TermStore::import` takes it.
+fn outside_id(outside: Outside) -> u32 {
+    match outside {
+        Outside::Global(id) => id.index(),
+        Outside::TypeCon(id) => id.index(),
+        Outside::Ctor(id) => id.index(),
+        Outside::Level(id) => id.index(),
+        Outside::Name(name) => name.0,
+        Outside::Decided(id) => id.index(),
+    }
 }
 
 // ---- the store -------------------------------------------------------------
+
+/// The bytes of a row that holds `value`.
+fn row_bytes<T: Image>(value: &T) -> Option<Vec<u8>> {
+    let mut writer = Writer::new();
+    value.put(&mut writer);
+    writer.finish().ok()
+}
 
 /// Whether the cache says on standard error why it takes or refuses
 /// each thing, as `LUS_CACHE_DEBUG` asks.
@@ -376,14 +504,19 @@ pub(crate) fn passes_groups(
             members.sort_unstable();
             members.iter().copied().eq(piece.globals.0..piece.globals.1)
         });
-    let groups = recorded.as_ref().map(|(record, id)| {
-        cache.store.used(&[*id]);
-        record
-            .groups
-            .iter()
-            .map(|group| group.members.iter().map(|at| GlobalId::new(*at)).collect())
-            .collect()
-    });
+    // Under `verify` the groups are found again, and compared with these
+    // as the piece is done.
+    let groups = recorded
+        .as_ref()
+        .filter(|_| !cache.verify)
+        .map(|(record, id)| {
+            cache.store.used(&[*id]);
+            record
+                .groups
+                .iter()
+                .map(|group| group.members.iter().map(|at| GlobalId::new(*at)).collect())
+                .collect()
+        });
     let state = ctx.cache_mut()?;
     state.passing = Some(Passing {
         key,
@@ -453,6 +586,19 @@ pub(crate) fn passes_piece_done(ctx: &mut Ctx<'_, '_>) {
     let Some(passing) = state.passing.take() else {
         return;
     };
+    if state.cache.verify
+        && let Some(recorded) = &passing.recorded
+        && !recorded
+            .groups
+            .iter()
+            .map(|group| &group.members)
+            .eq(passing.made.groups.iter().map(|group| &group.members))
+    {
+        state.cache.differ(
+            "the groups of the passes over a piece would be taken, and the passes find others"
+                .to_string(),
+        );
+    }
     if passing.recorded.as_ref() == Some(&passing.made) || passing.made.groups.is_empty() {
         return;
     }
@@ -1062,6 +1208,8 @@ struct Statement {
     wrong: bool,
     /// What it was taken whole from.
     taken_now: Option<ModuleStmt>,
+    /// Under `verify`, what the first lookup that would take it found.
+    would: Option<Would>,
     /// When it began.
     began: std::time::Instant,
 }
@@ -1124,6 +1272,8 @@ struct Pending {
     whole: Option<WholeHeld>,
     /// The counts the statement ended with, set as it ends.
     ends: Option<[u32; 4]>,
+    /// Under `verify`, what the run would have taken for the statement.
+    would: Option<Would>,
 }
 
 /// What a statement kept whole left, by the ids of this run, read when it
@@ -1227,6 +1377,10 @@ pub(crate) struct State {
     passes_records: Vec<(Hash, Vec<u8>)>,
     /// Whether the run ended: the passes over a piece after keep no record.
     ended: bool,
+    /// Under `verify`, the verdicts the kernel would have been offered, and
+    /// the decisions of holes that would have been taken.
+    would_offers: Vec<VerdictKept>,
+    would_decide: RefCell<Vec<WouldDecide>>,
 }
 
 impl State {
@@ -1268,6 +1422,8 @@ impl State {
             passing: Default::default(),
             passes_records: Default::default(),
             ended: Default::default(),
+            would_offers: Default::default(),
+            would_decide: Default::default(),
         }))
     }
 
@@ -1518,6 +1674,7 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
             preset: false,
             wrong: false,
             taken_now: None,
+            would: None,
             began: std::time::Instant::now(),
         });
     }
@@ -1577,6 +1734,7 @@ pub(crate) fn end_statement(
         current,
         body,
         taken_now,
+        would,
         ..
     } = stmt;
     // What the statement took or made counts once it stands.
@@ -1626,9 +1784,13 @@ pub(crate) fn end_statement(
         (None, Some(_)) => module_done(state),
         _ => {}
     }
+    // What the run would have taken for the statement under `verify` is
+    // compared with the entry it keeps once the run ends.
+    let mut would = would;
     match (held, relative.clone()) {
         (Some(mut whole), Some(fuels)) => {
             whole.fuels = fuels;
+            whole.would = would.take();
             state.finished.push((current.hash, whole));
             state.kept_whole += 1;
         }
@@ -1638,12 +1800,20 @@ pub(crate) fn end_statement(
                 // What the statement made ends here, not where the
                 // statement that declared its global ended.
                 pending.ends = Some(ends);
+                pending.would = would.take();
                 state.finished.push((current.hash, pending));
             }
             (Some(_), None) => state.refuse("fuels of another tree"),
             (Some(_), _) => state.refuse("not clean"),
             (None, _) => {}
         },
+    }
+    if would.is_some() {
+        state.cache.differ(format!(
+            "{}: an entry would be taken, and the statement leaves none{}",
+            current.name,
+            if clean { "" } else { ": it has an error" }
+        ));
     }
     let stmt = count_of(state.keys.len());
     for kind in [Kind::Global, Kind::TypeCon, Kind::Ctor, Kind::Level] {
@@ -1733,6 +1903,29 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
         state.timing[1] += clock.elapsed();
     }
     if let Some((entry, binding, fuels, taken)) = chosen {
+        if cache.verify {
+            // Under `verify` nothing is taken: the statement is elaborated
+            // and noted whole, and what it makes is compared with this.
+            if let Some(stmt) = run
+                .ctx_mut()
+                .cache_mut()
+                .and_then(|state| state.stmt.as_mut())
+            {
+                stmt.would = Some(Would {
+                    name: stmt.current.name.clone(),
+                    whole: true,
+                    entry,
+                    binding,
+                    fuels,
+                });
+            }
+            let ctx = run.ctx_mut();
+            ctx.cx_mut().signature_mut().open_journal();
+            if let Some(stmt) = ctx.cache_mut().and_then(|state| state.stmt.as_mut()) {
+                stmt.whole = Some(ReadRun::start());
+            }
+            return false;
+        }
         let clock = std::time::Instant::now();
         let mark = run.ctx().cx().signature().global_count();
         let start = run.ctx_mut().checkpoint();
@@ -2263,6 +2456,7 @@ fn record_whole(
             plain,
         }),
         ends: Some(ends),
+        would: None,
     })
 }
 
@@ -2445,7 +2639,7 @@ pub(crate) fn before_body(
                     if terms_bound(&entry, &binding)
                         && entry.ty.is_some() == expected.is_none() =>
                 {
-                    chosen = Some((entry, binding));
+                    chosen = Some((entry, binding, kept.fuels.clone()));
                     break;
                 }
                 _ if cache.debug => {
@@ -2465,7 +2659,22 @@ pub(crate) fn before_body(
         state.timing[0] += read_time;
         state.timing[1] += checked_time;
     }
-    if let Some((entry, binding)) = chosen {
+    // Under `verify` nothing is taken: the first entry that would be is
+    // compared with what the statement makes.
+    if cache.verify
+        && let Some((entry, binding, fuels)) = chosen.take()
+        && let Some(stmt) = ctx.cache_mut().and_then(|state| state.stmt.as_mut())
+        && stmt.would.is_none()
+    {
+        stmt.would = Some(Would {
+            name: stmt.current.name.clone(),
+            whole: false,
+            entry,
+            binding,
+            fuels,
+        });
+    }
+    if let Some((entry, binding, _)) = chosen {
         let clock = std::time::Instant::now();
         let start = ctx.checkpoint();
         let loaded = load(ctx, entry, &binding, name, expected);
@@ -2988,6 +3197,7 @@ pub(crate) fn after_body(
         edges,
         whole: None,
         ends: None,
+        would: None,
     };
     if let Some(stmt) = ctx.cache_mut().and_then(|state| state.stmt.as_mut()) {
         stmt.body = Some((epoch, Body::Made(Box::new(pending))));
@@ -3011,8 +3221,22 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
     // What each entry finished is kept as, for the records of modules.
     let mut made: Vec<Option<ModuleStmt>> = Vec::with_capacity(finished.len());
     let mut held_rows = Vec::new();
-    for (hash, pending) in finished {
+    let cache = state.cache.clone();
+    for (hash, mut pending) in finished {
+        let would = pending.would.take();
         let found = entry_of(ctx, info, pending);
+        if let Some(would) = &would {
+            let differs = match &found {
+                Some((kept, held, bound)) => difference(would, kept, held, bound),
+                None => Some("keeps no entry".to_string()),
+            };
+            if let Some(why) = differs {
+                cache.differ(format!(
+                    "{}: an entry would be taken, and the statement {why}",
+                    would.name
+                ));
+            }
+        }
         let Some((kept, held, bound)) = found else {
             made.push(None);
             continue;
@@ -3851,6 +4075,11 @@ pub(crate) fn verdict_offers(
         && let Some((offers, record)) = recorded_offers(&cache, &key)
     {
         if let Some(state) = run.ctx_mut().cache_mut() {
+            // Under `verify` the kernel checks every global, and what it
+            // finds is compared with what it would have been offered.
+            if cache.verify {
+                state.would_offers.extend(record.verdicts.iter().cloned());
+            }
             state.pieces.push(PieceMade {
                 key,
                 globals: range,
@@ -3858,7 +4087,7 @@ pub(crate) fn verdict_offers(
                 as_recorded: true,
             });
         }
-        return offers;
+        return if cache.verify { Vec::new() } else { offers };
     }
     let info = run.check_info().clone();
     let ctx = run.ctx();
@@ -3977,17 +4206,49 @@ pub(crate) fn verdict_offers(
             });
         }
     }
-    if let Some(key) = piece
-        && let Some(state) = run.ctx_mut().cache_mut()
-    {
-        state.pieces.push(PieceMade {
-            key,
-            globals: range,
-            verdicts: recorded,
-            as_recorded: false,
-        });
+    if let Some(state) = run.ctx_mut().cache_mut() {
+        if cache.verify {
+            state.would_offers.extend(recorded.iter().cloned());
+        }
+        if let Some(key) = piece {
+            state.pieces.push(PieceMade {
+                key,
+                globals: range,
+                verdicts: recorded,
+                as_recorded: false,
+            });
+        }
     }
-    offers
+    if cache.verify { Vec::new() } else { offers }
+}
+
+/// How what the kernel accepted differs from a verdict it would have been
+/// offered, when it does. A verdict none of whose globals the kernel
+/// accepted is not said: the kernel stopped before them, or refused one,
+/// which the run says.
+fn verdict_difference(would: &VerdictKept, accepted: &[VerdictKept]) -> Option<&'static str> {
+    let Some(made) = accepted.iter().find(|made| made.members == would.members) else {
+        let any = would
+            .members
+            .iter()
+            .any(|member| accepted.iter().any(|made| made.members.contains(member)));
+        return any.then_some("accepts its globals in other groups");
+    };
+    if made.sum != would.sum {
+        return Some("finds another verdict");
+    }
+    let (Some(was), Some(now)) = (
+        slots::Binding::of_words(&would.binding.0),
+        slots::Binding::of_words(&made.binding.0),
+    ) else {
+        return Some("finds a verdict that names other things");
+    };
+    let same = was.len() == now.len()
+        && was
+            .iter()
+            .zip(&now)
+            .all(|(was, now)| was.is_none() || was == now);
+    (!same).then_some("finds a verdict that names other things")
 }
 
 /// A verdict whose reads hold, before the kernel's bytes of it are read:
@@ -4094,6 +4355,14 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
     // holds every global.
     let mut pieces = Vec::new();
     if let Some(state) = run.ctx_mut().cache_mut() {
+        for would in std::mem::take(&mut state.would_offers) {
+            if let Some(why) = verdict_difference(&would, &accepted) {
+                state.cache.differ(format!(
+                    "the verdict of the globals {:?} would be taken, and the kernel {why}",
+                    would.members
+                ));
+            }
+        }
         for verdict in accepted {
             let first = verdict.members.first().copied().unwrap_or(u32::MAX);
             let piece = state
@@ -4243,13 +4512,41 @@ fn reads_of(reads: &Reads, binding: &slots::Binding) -> Option<Vec<Read>> {
 
 /// The decisions kept for a problem whose shape hashes to `key`, which
 /// names `outside` outside itself in this run, whose reads hold: those of
-/// the store, then those made earlier in this run.
+/// the store, then those made earlier in this run. Under `verify` none is
+/// given: they are noted, and the decision made is compared with them
+/// ([`keep_decision`]).
 ///
 /// # Cost
 ///
 /// One read of the rows of the key; for each decision of the key, one
 /// check of its reads and one lookup of each thing its piece names.
 pub(crate) fn decision_candidates(
+    ctx: &dyn values::View<'_, '_>,
+    key: &Hash,
+    outside: &[Outside],
+) -> Vec<TakenDecision> {
+    let found = decisions_holding(ctx, key, outside);
+    let Some(state) = ctx.cache() else {
+        return found;
+    };
+    if !state.cache.verify {
+        return found;
+    }
+    if !found.is_empty() {
+        state.would_decide.borrow_mut().push(WouldDecide {
+            key: *key,
+            outside: outside.to_vec(),
+            taken: found
+                .into_iter()
+                .map(|taken| (taken.piece, taken.outside))
+                .collect(),
+        });
+    }
+    Vec::new()
+}
+
+/// The decisions kept for a problem, whose reads hold.
+fn decisions_holding(
     ctx: &dyn values::View<'_, '_>,
     key: &Hash,
     outside: &[Outside],
@@ -4344,17 +4641,48 @@ pub(crate) fn record_decision(
     })
 }
 
-/// Keeps a decision for the problem of key `key`: for a later problem of
-/// the same key in this run, and in the store, where it is written with
-/// the entries when the run ends.
+/// Keeps a decision for the problem of key `key`, which names `outside`
+/// outside itself in this run: for a later problem of the same key in this
+/// run, and in the store, where it is written with the entries when the
+/// run ends. Under `verify`, a decision noted for the same problem whose
+/// reads held is what the decider makes again, or the run differs.
 ///
 /// # Cost
 ///
-/// One write of the decision into bytes.
-pub(crate) fn keep_decision(ctx: &mut Ctx<'_, '_>, key: Hash, kept: KeptDecision) {
+/// One write of the decision into bytes; under `verify`, one comparison
+/// with each decision noted for the problem.
+pub(crate) fn keep_decision(
+    ctx: &mut Ctx<'_, '_>,
+    key: Hash,
+    outside: &[Outside],
+    kept: KeptDecision,
+) {
     let Some(state) = ctx.cache_mut() else {
         return;
     };
+    let same = state
+        .would_decide
+        .borrow()
+        .iter()
+        .find(|would| would.key == key && would.outside == outside)
+        .map(|would| {
+            let ids: Vec<u32> = kept
+                .piece
+                .outside
+                .iter()
+                .map(|one| outside_id(*one))
+                .collect();
+            would
+                .taken
+                .iter()
+                .any(|(taken, taken_ids)| taken.ops == kept.piece.ops && *taken_ids == ids)
+        });
+    if same == Some(false) {
+        state.cache.differ(format!(
+            "a decision of a hole would be taken in {}, and the decider makes another",
+            state.current().map_or("", |current| current.name.as_str())
+        ));
+    }
     let mut writer = Writer::new();
     VERSION.put(&mut writer);
     kept.put(&mut writer);
