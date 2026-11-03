@@ -97,7 +97,8 @@ static SAID_DROPPED: AtomicBool = AtomicBool::new(false);
 pub enum Table {
     /// What elaborating a statement made, by the key of the statement.
     Statement,
-    /// What a module made, by the key of the module.
+    /// The record of a module or of a piece of one, by its key: one row a
+    /// key, the one written last, which knows the most.
     Module,
     /// A verdict of the kernel, by the key of what it checked.
     Verdict,
@@ -126,6 +127,11 @@ impl Table {
             Table::Hole => "hole",
             Table::Run => "run",
         }
+    }
+
+    /// Whether a row written replaces the other rows of its key.
+    fn replaces(self) -> bool {
+        matches!(self, Table::Module)
     }
 
     /// The number of the table in `uses`.
@@ -810,6 +816,20 @@ impl Store {
         }
         for (table, key, bytes, pieces) in &batch.rows {
             let sum = row_sum(bytes);
+            if table.replaces() {
+                let name = table.name();
+                transaction
+                    .prepare_cached(&format!(
+                        "DELETE FROM main.uses WHERE row_table = ?1 AND row_id IN
+                         (SELECT id FROM main.{name} WHERE key = ?2 AND sum != ?3)"
+                    ))?
+                    .execute(params![table.code(), key.0, sum])?;
+                transaction
+                    .prepare_cached(&format!(
+                        "DELETE FROM main.{name} WHERE key = ?1 AND sum != ?2"
+                    ))?
+                    .execute(params![key.0, sum])?;
+            }
             let sql = format!(
                 "INSERT OR IGNORE INTO main.{}(key, sum, bytes, used) VALUES (?1, ?2, ?3, ?4)",
                 table.name()
@@ -899,7 +919,8 @@ pub struct Write<'s> {
 impl Write<'_> {
     /// A row of `table` under `key`, with the pieces it uses, which the GC
     /// keeps while the row lives. A row with the same bytes under the same
-    /// key is not written twice. The pieces should be written in the same
+    /// key is not written twice; a row of [`Table::Module`] takes the place
+    /// of the others of its key. The pieces should be written in the same
     /// batch or be in the store: a piece no row uses is removed by the GC.
     ///
     /// # Cost
@@ -1025,7 +1046,6 @@ fn make_schema(conn: &Connection, identity: &Hash) -> rusqlite::Result<()> {
             "CREATE TABLE IF NOT EXISTS main.{name}(
                  id INTEGER PRIMARY KEY, key BLOB NOT NULL, sum BLOB NOT NULL,
                  bytes BLOB NOT NULL, used INTEGER NOT NULL);
-             CREATE INDEX IF NOT EXISTS main.{name}_key ON {name}(key);
              CREATE UNIQUE INDEX IF NOT EXISTS main.{name}_sum ON {name}(key, sum);"
         ));
     }

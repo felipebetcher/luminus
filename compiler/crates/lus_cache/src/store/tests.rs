@@ -149,6 +149,32 @@ fn a_row_written_twice_is_kept_once() {
 }
 
 #[test]
+fn a_record_written_takes_the_place_of_the_one_before() {
+    let scratch = Scratch::new("record");
+    let store = open(scratch.path());
+    let mut write = store.write();
+    write.row(Table::Module, &key(1), b"first", &[]);
+    write.row(Table::Module, &key(2), b"other", &[]);
+    assert!(write.commit());
+    let mut write = store.write();
+    write.row(Table::Module, &key(1), b"second", &[]);
+    assert!(write.commit());
+    assert_eq!(
+        bytes_of(&store.rows(Table::Module, &key(1))),
+        [b"second".to_vec()]
+    );
+    assert_eq!(
+        bytes_of(&store.rows(Table::Module, &key(2))),
+        [b"other".to_vec()]
+    );
+    // The same record again leaves it as it is.
+    let mut write = store.write();
+    write.row(Table::Module, &key(1), b"second", &[]);
+    assert!(write.commit());
+    assert_eq!(store.rows(Table::Module, &key(1)).len(), 1);
+}
+
+#[test]
 fn pieces_are_checked_against_their_hash() {
     let scratch = Scratch::new("pieces");
     let store = open(scratch.path());
