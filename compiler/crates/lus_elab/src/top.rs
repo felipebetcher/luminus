@@ -490,17 +490,12 @@ fn module_items<'s>(
         };
         in_own_region(run, |run| {
             let mut begun = crate::read_log::begin(run, item, stmt);
-            let first_global = run.ctx.cx().signature().global_count();
-            let own = run.ctx.global_of_item(item);
             let diagnostics = run.diagnostics.len();
             crate::cache::begin_statement(&mut run.ctx, item, stmt);
             item_statement(run, item, stmt);
             let clean = run.diagnostics.len() == diagnostics && !run.failed.contains(&item);
             let fuels = run.fuels.0.get(&item).cloned().unwrap_or_default();
             crate::cache::end_statement(&mut run.ctx, clean, &fuels);
-            if crate::cache::self_test_on() {
-                crate::cache::self_test(run, first_global, own);
-            }
             crate::read_log::elaborated(&mut begun);
             let so_far = Declared {
                 module,
