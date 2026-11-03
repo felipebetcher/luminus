@@ -1926,7 +1926,7 @@ fn future_awaits<'r>(
         {
             bound.insert(name.sym);
         }
-        todo.extend(src.children(node));
+        src.children_into(node, &mut todo);
     }
     lus_syntax::ast::async_awaits(src, body)
         .into_iter()
@@ -2890,7 +2890,7 @@ fn bound_in(src: &Ast, looped: ExprId) -> BTreeSet<Symbol> {
             }
             _ => {}
         }
-        todo.extend(src.children(node));
+        src.children_into(node, &mut todo);
     }
     out
 }
@@ -3096,7 +3096,7 @@ fn frame_cells_of<'r>(
         {
             continue;
         }
-        todo.extend(src.children(node));
+        src.children_into(node, &mut todo);
     }
     // A type of a cell names the keys and the parameters, which every part
     // reaches, and no other local.
@@ -4506,6 +4506,7 @@ fn loop_name_after(src: &Ast, body: ExprId) -> Option<(ExprId, Ident)> {
     let mut parents: BTreeMap<NodeId, NodeId> = BTreeMap::new();
     let mut loops = Vec::new();
     let mut todo = vec![NodeId::Expr(body)];
+    let mut kids = Vec::new();
     while let Some(node) = todo.pop() {
         if let NodeId::Expr(id) = node
             && matches!(src.expr(id), Expr::Loop(_))
@@ -4513,7 +4514,8 @@ fn loop_name_after(src: &Ast, body: ExprId) -> Option<(ExprId, Ident)> {
         {
             loops.push(id);
         }
-        for child in src.children(node) {
+        src.children_into(node, &mut kids);
+        for child in kids.drain(..) {
             parents.insert(child, node);
             todo.push(child);
         }
@@ -4525,10 +4527,11 @@ fn loop_name_after(src: &Ast, body: ExprId) -> Option<(ExprId, Ident)> {
         while let Some(parent) = parents.get(&node).copied() {
             match parent {
                 NodeId::Expr(id) if matches!(src.expr(id), Expr::Block { .. }) => {
-                    let kids: Vec<NodeId> = src.children(parent).collect();
+                    src.children_into(parent, &mut kids);
                     if let Some(place) = kids.iter().position(|kid| *kid == node) {
-                        after.extend(kids.into_iter().skip(place + 1));
+                        after.extend(kids.iter().skip(place + 1).copied());
                     }
+                    kids.clear();
                 }
                 NodeId::Stmt(id) => {
                     if let Stmt::Let { pat, .. } = *src.stmt(id) {
@@ -4561,7 +4564,7 @@ fn loop_name_after(src: &Ast, body: ExprId) -> Option<(ExprId, Ident)> {
             {
                 first = Some(name);
             }
-            todo.extend(src.children(node));
+            src.children_into(node, &mut todo);
         }
         if let Some(name) = first {
             return Some((looped, name));
@@ -4582,15 +4585,15 @@ fn misplaced_in_loop(src: &Ast, looped: ExprId) -> Option<ExprId> {
 /// The first `await` under a node, in the order of the source.
 fn first_await(src: &Ast, node: lus_syntax::ast::NodeId) -> Option<ExprId> {
     let mut todo = vec![node];
+    let mut kids = Vec::new();
     while let Some(node) = todo.pop() {
         if let lus_syntax::ast::NodeId::Expr(id) = node
             && matches!(src.expr(id), Expr::Await(_))
         {
             return Some(id);
         }
-        let mut kids: Vec<_> = src.children(node).collect();
-        kids.reverse();
-        todo.extend(kids);
+        src.children_into(node, &mut kids);
+        todo.extend(kids.drain(..).rev());
     }
     None
 }
@@ -4611,7 +4614,7 @@ fn calls_a_loop(src: &Ast, node: ExprId) -> bool {
         {
             continue;
         }
-        todo.extend(src.children(node));
+        src.children_into(node, &mut todo);
     }
     false
 }
@@ -7682,7 +7685,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 if node == NodeId::Expr(looped) {
                     return true;
                 }
-                todo.extend(src.children(node));
+                src.children_into(node, &mut todo);
             }
             false
         };

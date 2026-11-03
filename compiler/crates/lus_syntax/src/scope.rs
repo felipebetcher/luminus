@@ -5,8 +5,8 @@
 use crate::ast::{Ast, Expr, Ident, NodeId, Pat, PatId, Stmt};
 use crate::intern::Symbol;
 
-/// The children of one node, as [`Ast::children`] hands them out, with the
-/// names of the node each one stands under.
+/// The children of one node, as [`Ast::children_into`] hands them out, with
+/// the names of the node each one stands under.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Scope {
     /// The names the node binds, in the order they come into scope.
@@ -77,7 +77,7 @@ impl Ast {
         let mut todo = nodes;
         std::iter::from_fn(move || {
             while let Some(node) = todo.pop() {
-                todo.extend(self.children(node));
+                self.children_into(node, &mut todo);
                 if let NodeId::Expr(expr) = node
                     && let Expr::Name(name) = *self.expr(expr)
                 {
@@ -108,17 +108,15 @@ impl Ast {
                     .loop_data(id)
                     .and_then(|data| Some((data.label?, NodeId::Expr(data.body)))),
                 Expr::TypeDef(id) => self.type_def(id).and_then(|data| {
-                    let first = self
-                        .children(node)
-                        .find(|child| matches!(child, NodeId::Ctor(_)));
-                    Some((data.label?, first?))
+                    let first = self.ctor_ids(data.ctors).next()?;
+                    Some((data.label?, NodeId::Ctor(first)))
                 }),
                 _ => None,
             },
             _ => None,
         };
         let binds = self.binds_for_what_follows(node);
-        for child in self.children(node) {
+        self.for_each_child(node, &mut |child| {
             if let Some((name, at)) = label
                 && at == child
             {
@@ -131,7 +129,7 @@ impl Ast {
             if binds {
                 scope.names.extend(self.names_of(child));
             }
-        }
+        });
         scope
     }
 

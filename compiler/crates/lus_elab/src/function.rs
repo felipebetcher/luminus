@@ -1359,7 +1359,7 @@ fn mentions_self(ast: &Ast, expr: ExprId) -> bool {
                 _ => {}
             }
         }
-        todo.extend(ast.children(node));
+        ast.children_into(node, &mut todo);
     }
     false
 }

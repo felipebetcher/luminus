@@ -672,12 +672,14 @@ impl<'r> Walk<'_, '_, 'r> {
             return false;
         };
         let mut todo = vec![(node, false)];
+        let mut kids = Vec::new();
         while let Some((node, inner)) = todo.pop() {
             if let NodeId::Expr(expr) = node {
                 match *ast.expr(expr) {
                     Expr::Lambda { .. } | Expr::Function(_) => continue,
                     Expr::Loop(_) => {
-                        todo.extend(ast.children(node).map(|one| (one, true)));
+                        ast.children_into(node, &mut kids);
+                        todo.extend(kids.drain(..).map(|one| (one, true)));
                         continue;
                     }
                     Expr::Call { head, .. }
@@ -692,7 +694,8 @@ impl<'r> Walk<'_, '_, 'r> {
                     _ => {}
                 }
             }
-            todo.extend(ast.children(node).map(|one| (one, inner)));
+            ast.children_into(node, &mut kids);
+            todo.extend(kids.drain(..).map(|one| (one, inner)));
         }
         false
     }

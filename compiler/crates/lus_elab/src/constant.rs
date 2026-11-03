@@ -635,6 +635,7 @@ fn is_parameter<'r>(ctx: &Ctx<'_, 'r>, sym: Symbol, loc: Loc) -> bool {
         .rev()
         .map(|stmt| NodeId::Stmt(*stmt))
         .collect();
+    let mut kids = Vec::new();
     while let Some(node) = todo.pop() {
         match node {
             NodeId::Stmt(stmt) => {
@@ -686,8 +687,8 @@ fn is_parameter<'r>(ctx: &Ctx<'_, 'r>, sym: Symbol, loc: Loc) -> bool {
             NodeId::Pat(_) | NodeId::FieldPat(_) => continue,
             NodeId::Binder(_) | NodeId::Arg(_) | NodeId::Ctor(_) | NodeId::State(_) => {}
         }
-        let children: Vec<NodeId> = ast.children(node).collect();
-        todo.extend(children.into_iter().rev());
+        ast.children_into(node, &mut kids);
+        todo.extend(kids.drain(..).rev());
     }
     found
 }
@@ -1194,6 +1195,7 @@ fn one_block(text: &str) -> bool {
 fn expression_block<'r>(ctx: &Ctx<'_, 'r>, root: ExprId, start: u32) -> Option<ExprId> {
     let ast = ctx.ast()?;
     let mut todo = vec![(NodeId::Expr(root), None)];
+    let mut kids = Vec::new();
     while let Some((node, parent)) = todo.pop() {
         if let NodeId::Expr(expr) = node
             && let Expr::Block { stmts, .. } = ast.expr(expr)
@@ -1213,7 +1215,8 @@ fn expression_block<'r>(ctx: &Ctx<'_, 'r>, root: ExprId, start: u32) -> Option<E
             };
             return (!body).then_some(expr);
         }
-        todo.extend(ast.children(node).map(|child| (child, Some(node))));
+        ast.children_into(node, &mut kids);
+        todo.extend(kids.drain(..).map(|child| (child, Some(node))));
     }
     None
 }

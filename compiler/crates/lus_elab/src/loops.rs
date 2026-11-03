@@ -1184,7 +1184,7 @@ fn written_names<'r>(ctx: &Ctx<'_, 'r>, data: &LoopData) -> Vec<Symbol> {
             }
             _ => {}
         }
-        todo.extend(ast.children(node));
+        ast.children_into(node, &mut todo);
     }
     found
 }
@@ -1220,7 +1220,7 @@ fn outer_rebinds<'r>(ctx: &mut Ctx<'_, 'r>, data: &LoopData, depth: Lvl) -> Elab
             }
             _ => {}
         }
-        todo.extend(ast.children(node));
+        ast.children_into(node, &mut todo);
     }
     targets.sort_by_key(|target| ctx.expr_loc(*target).span.start);
     for target in targets {
@@ -1288,7 +1288,7 @@ fn used_ones<'r>(ctx: &Ctx<'_, 'r>, data: &LoopData, depth: Lvl) -> Elab<'r, Vec
                 _ => {}
             }
         }
-        todo.extend(ast.children(node));
+        ast.children_into(node, &mut todo);
     }
     let mut found = Vec::new();
     for sym in named {

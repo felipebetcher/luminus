@@ -1002,7 +1002,7 @@ fn address_taken<'r>(ctx: &Ctx<'_, 'r>, sym: Symbol, is_ref: bool, nodes: &[Node
         {
             return true;
         }
-        todo.extend(ast.children(node));
+        ast.children_into(node, &mut todo);
     }
     false
 }

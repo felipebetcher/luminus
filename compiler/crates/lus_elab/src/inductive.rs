@@ -968,7 +968,7 @@ fn mentions_self_type(ast: &Ast, data: &TypeDefData) -> bool {
                 _ => {}
             }
         }
-        todo.extend(ast.children(node));
+        ast.children_into(node, &mut todo);
     }
     false
 }
@@ -1098,7 +1098,7 @@ fn captured<'r>(
             {
                 syms.insert(name.sym);
             }
-            todo.extend(ast.children(node));
+            ast.children_into(node, &mut todo);
         }
     }
     let mut levels = BTreeSet::new();

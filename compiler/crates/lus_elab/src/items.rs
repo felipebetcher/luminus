@@ -154,7 +154,7 @@ fn labels_never_mentioned(
         .map(|stmt| NodeId::Stmt(*stmt))
         .collect();
     while let Some(node) = work.pop() {
-        work.extend(ast.children(node));
+        ast.children_into(node, &mut work);
         let NodeId::Expr(expr) = node else {
             continue;
         };

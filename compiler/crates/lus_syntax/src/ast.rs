@@ -769,15 +769,15 @@ pub fn async_body(ast: &Ast, function: ExprId) -> Option<ExprId> {
 pub fn async_awaits(ast: &Ast, body: ExprId) -> Vec<ExprId> {
     let mut found = Vec::new();
     let mut todo = vec![NodeId::Expr(body)];
+    let mut kids = Vec::new();
     while let Some(node) = todo.pop() {
         if let NodeId::Expr(id) = node
             && matches!(ast.expr(id), Expr::Await(_))
         {
             found.push(id);
         }
-        let mut kids: Vec<_> = ast.children(node).collect();
-        kids.reverse();
-        todo.extend(kids);
+        ast.children_into(node, &mut kids);
+        todo.extend(kids.drain(..).rev());
     }
     found
 }
@@ -787,6 +787,7 @@ pub fn async_awaits(ast: &Ast, body: ExprId) -> Vec<ExprId> {
 pub fn async_loops(ast: &Ast, body: ExprId) -> Vec<ExprId> {
     let mut found = Vec::new();
     let mut todo = vec![NodeId::Expr(body)];
+    let mut kids = Vec::new();
     while let Some(node) = todo.pop() {
         if let NodeId::Expr(id) = node
             && matches!(ast.expr(id), Expr::Loop(_))
@@ -794,9 +795,8 @@ pub fn async_loops(ast: &Ast, body: ExprId) -> Vec<ExprId> {
         {
             found.push(id);
         }
-        let mut kids: Vec<_> = ast.children(node).collect();
-        kids.reverse();
-        todo.extend(kids);
+        ast.children_into(node, &mut kids);
+        todo.extend(kids.drain(..).rev());
     }
     found
 }
@@ -1229,93 +1229,113 @@ impl Ast {
         self.attr_lists.get(at).map(|&(_, _, span)| span)
     }
 
-    /// The children of a node, in the order they were written. Every node of
-    /// a tree is the child of exactly one other, but the statements of the
-    /// file, which are in [`Ast::top`]. A name is no node, so a label, a
-    /// binder's name or a field name is not handed out: a walk that needs it
-    /// reads it on the node.
+    /// The children of a node, in the order they were written, pushed onto
+    /// the end of `out`. Every node of a tree is the child of exactly one
+    /// other, but the statements of the file, which are in [`Ast::top`]. A
+    /// name is no node, so a label, a binder's name or a field name is not
+    /// handed out: a walk that needs it reads it on the node. A walk passes
+    /// the stack of the nodes it has yet to visit, or one buffer it reuses,
+    /// so it allocates nothing for each node.
+    pub fn children_into(&self, node: NodeId, out: &mut Vec<NodeId>) {
+        self.for_each_child(node, &mut |child| out.push(child));
+    }
+
+    /// The children of a node, as [`Ast::children_into`] pushes them, in a
+    /// vector of their own.
     pub fn children(&self, node: NodeId) -> impl Iterator<Item = NodeId> + use<> {
-        let mut out = Children::default();
+        let mut out = Vec::new();
+        self.children_into(node, &mut out);
+        out.into_iter()
+    }
+
+    /// Hands the children of a node to `visit`, in the order
+    /// [`Ast::children_into`] pushes them, for a caller that keeps no buffer
+    /// of nodes.
+    pub(crate) fn for_each_child(&self, node: NodeId, visit: &mut impl FnMut(NodeId)) {
         match node {
-            NodeId::Stmt(id) => self.stmt_children(id, &mut out),
-            NodeId::Expr(id) => self.expr_children(id, &mut out),
-            NodeId::Pat(id) => self.pat_children(id, &mut out),
+            NodeId::Stmt(id) => self.stmt_children(id, visit),
+            NodeId::Expr(id) => self.expr_children(id, visit),
+            NodeId::Pat(id) => self.pat_children(id, visit),
             NodeId::Binder(id) => {
                 if let Some(binder) = self.binder(id) {
-                    out.expr(binder.ty);
-                    out.opt_expr(binder.default);
+                    visit(NodeId::Expr(binder.ty));
+                    visit_opt(visit, binder.default);
                 }
             }
             NodeId::Arg(id) => {
                 if let Some(arg) = self.arg(id) {
-                    out.expr(arg.value);
+                    visit(NodeId::Expr(arg.value));
                 }
             }
             NodeId::Ctor(id) => {
                 if let Some(ctor) = self.ctor(id) {
-                    self.push_binders(ctor.fields, &mut out);
-                    out.opt_expr(ctor.ty);
+                    self.visit_binders(ctor.fields, visit);
+                    visit_opt(visit, ctor.ty);
                 }
             }
             NodeId::State(id) => {
                 if let Some(state) = self.loop_state(id) {
-                    out.opt_expr(state.ty);
-                    out.opt_expr(state.start);
+                    visit_opt(visit, state.ty);
+                    visit_opt(visit, state.start);
                 }
             }
             NodeId::Branch(id) => {
                 if let Some(branch) = self.branch(id) {
-                    out.push(NodeId::Pat(branch.pat));
-                    out.expr(branch.body);
+                    visit(NodeId::Pat(branch.pat));
+                    visit(NodeId::Expr(branch.body));
                 }
             }
             NodeId::FieldPat(id) => {
                 if let Some(field) = self.field_pat(id) {
-                    out.push(NodeId::Pat(field.pat));
+                    visit(NodeId::Pat(field.pat));
                 }
             }
         }
-        out.into_iter()
+    }
+
+    /// The ids of the constructors of a `type`, in order.
+    pub(crate) fn ctor_ids(&self, range: Range<CtorDecl>) -> impl Iterator<Item = CtorId> {
+        ids(self.ctors.len(), range, CtorId::from_index)
     }
 
     /// The children of a statement. The arguments of its attributes come
     /// first, as they are written before it.
-    fn stmt_children(&self, id: StmtId, out: &mut Children) {
+    fn stmt_children(&self, id: StmtId, visit: &mut impl FnMut(NodeId)) {
         for attr in self.attributes(id) {
             for &arg in self.expr_list(attr.args) {
-                out.expr(arg);
+                visit(NodeId::Expr(arg));
             }
         }
         match *self.stmt(id) {
             Stmt::Error => {}
             Stmt::Def { ty, value, .. } => {
-                out.opt_expr(ty);
-                out.opt_expr(value);
+                visit_opt(visit, ty);
+                visit_opt(visit, value);
             }
-            Stmt::Extern { ty, .. } => out.expr(ty),
+            Stmt::Extern { ty, .. } => visit(NodeId::Expr(ty)),
             Stmt::Let {
                 pat,
                 ty,
                 value,
                 exits,
             } => {
-                out.push(NodeId::Pat(pat));
-                out.opt_expr(ty);
-                out.expr(value);
+                visit(NodeId::Pat(pat));
+                visit_opt(visit, ty);
+                visit(NodeId::Expr(value));
                 if let Some(exits) = exits {
-                    self.push_branches(exits, out);
+                    self.visit_branches(exits, visit);
                 }
             }
             Stmt::Write { target, value } => {
-                out.expr(target);
-                out.expr(value);
+                visit(NodeId::Expr(target));
+                visit(NodeId::Expr(value));
             }
-            Stmt::Expr(value) => out.expr(value),
+            Stmt::Expr(value) => visit(NodeId::Expr(value)),
         }
     }
 
     /// The children of an expression.
-    fn expr_children(&self, id: ExprId, out: &mut Children) {
+    fn expr_children(&self, id: ExprId, visit: &mut impl FnMut(NodeId)) {
         match *self.expr(id) {
             Expr::Error
             | Expr::Type
@@ -1336,189 +1356,118 @@ impl Ast {
             | Expr::AddressOf(inner)
             | Expr::Async(inner)
             | Expr::Await(inner)
-            | Expr::InFrame(inner) => out.expr(inner),
-            Expr::Path { base, .. } => out.expr(base),
+            | Expr::InFrame(inner) => visit(NodeId::Expr(inner)),
+            Expr::Path { base, .. } => visit(NodeId::Expr(base)),
             Expr::Index { base, index } => {
-                out.expr(base);
-                out.expr(index);
+                visit(NodeId::Expr(base));
+                visit(NodeId::Expr(index));
             }
             Expr::Call { head, args } => {
-                out.expr(head);
-                self.push_args(args, out);
+                visit(NodeId::Expr(head));
+                self.visit_args(args, visit);
             }
             Expr::Binary { lhs, rhs, .. } => {
-                out.expr(lhs);
-                out.expr(rhs);
+                visit(NodeId::Expr(lhs));
+                visit(NodeId::Expr(rhs));
             }
-            Expr::TupleType(binders) => self.push_binders(binders, out),
-            Expr::Tuple(args) => self.push_args(args, out),
+            Expr::TupleType(binders) => self.visit_binders(binders, visit),
+            Expr::Tuple(args) => self.visit_args(args, visit),
             Expr::List(elems) => {
                 for &elem in self.expr_list(elems) {
-                    out.expr(elem);
+                    visit(NodeId::Expr(elem));
                 }
             }
             Expr::Repeat { value, count } => {
-                out.expr(value);
-                out.expr(count);
+                visit(NodeId::Expr(value));
+                visit(NodeId::Expr(count));
             }
             Expr::Block { stmts, tail } => {
                 for &stmt in self.stmt_list(stmts) {
-                    out.push(NodeId::Stmt(stmt));
+                    visit(NodeId::Stmt(stmt));
                 }
-                out.opt_expr(tail);
+                visit_opt(visit, tail);
             }
             Expr::TypeDef(data) => {
                 if let Some(data) = self.type_def(data) {
-                    self.push_binders(data.params, out);
-                    let ids = ids(self.ctors.len(), data.ctors, CtorId::from_index);
-                    out.extend(ids.map(NodeId::Ctor));
+                    self.visit_binders(data.params, visit);
+                    for id in self.ctor_ids(data.ctors) {
+                        visit(NodeId::Ctor(id));
+                    }
                 }
             }
             Expr::Function(data) => {
                 if let Some(data) = self.function(data) {
-                    self.push_binders(data.params, out);
-                    out.opt_expr(data.result);
-                    out.opt_expr(data.body);
+                    self.visit_binders(data.params, visit);
+                    visit_opt(visit, data.result);
+                    visit_opt(visit, data.body);
                 }
             }
             Expr::Lambda { params, body } => {
-                self.push_field_pats(params, out);
-                out.expr(body);
+                self.visit_field_pats(params, visit);
+                visit(NodeId::Expr(body));
             }
             Expr::Match {
                 scrutinee,
                 branches,
             } => {
-                out.expr(scrutinee);
-                self.push_branches(branches, out);
+                visit(NodeId::Expr(scrutinee));
+                self.visit_branches(branches, visit);
             }
             Expr::Loop(data) => {
                 if let Some(data) = self.loop_data(data) {
-                    let ids = ids(self.loop_states.len(), data.states, StateId::from_index);
-                    out.extend(ids.map(NodeId::State));
-                    out.expr(data.body);
+                    for id in ids(self.loop_states.len(), data.states, StateId::from_index) {
+                        visit(NodeId::State(id));
+                    }
+                    visit(NodeId::Expr(data.body));
                 }
             }
         }
     }
 
     /// The children of a pattern.
-    fn pat_children(&self, id: PatId, out: &mut Children) {
+    fn pat_children(&self, id: PatId, visit: &mut impl FnMut(NodeId)) {
         match *self.pat(id) {
             Pat::Error | Pat::Wildcard | Pat::Name(_) => {}
-            Pat::Ctor { fields, .. } | Pat::Tuple(fields) => self.push_field_pats(fields, out),
-            Pat::As { pat, .. } => out.push(NodeId::Pat(pat)),
+            Pat::Ctor { fields, .. } | Pat::Tuple(fields) => self.visit_field_pats(fields, visit),
+            Pat::As { pat, .. } => visit(NodeId::Pat(pat)),
         }
     }
 
     /// Hands out every binder of a list.
-    fn push_binders(&self, range: Range<Binder>, out: &mut Children) {
-        let ids = ids(self.binders.len(), range, BinderId::from_index);
-        out.extend(ids.map(NodeId::Binder));
+    fn visit_binders(&self, range: Range<Binder>, visit: &mut impl FnMut(NodeId)) {
+        for id in ids(self.binders.len(), range, BinderId::from_index) {
+            visit(NodeId::Binder(id));
+        }
     }
 
     /// Hands out every argument of a list.
-    fn push_args(&self, range: Range<Arg>, out: &mut Children) {
-        let ids = ids(self.args.len(), range, ArgId::from_index);
-        out.extend(ids.map(NodeId::Arg));
+    fn visit_args(&self, range: Range<Arg>, visit: &mut impl FnMut(NodeId)) {
+        for id in ids(self.args.len(), range, ArgId::from_index) {
+            visit(NodeId::Arg(id));
+        }
     }
 
     /// Hands out every branch of a list.
-    fn push_branches(&self, range: Range<Branch>, out: &mut Children) {
-        let ids = ids(self.branches.len(), range, BranchId::from_index);
-        out.extend(ids.map(NodeId::Branch));
+    fn visit_branches(&self, range: Range<Branch>, visit: &mut impl FnMut(NodeId)) {
+        for id in ids(self.branches.len(), range, BranchId::from_index) {
+            visit(NodeId::Branch(id));
+        }
     }
 
     /// Hands out every field of a pattern, or every parameter of a lambda.
-    fn push_field_pats(&self, range: Range<FieldPat>, out: &mut Children) {
-        let ids = ids(self.field_pats.len(), range, FieldPatId::from_index);
-        out.extend(ids.map(NodeId::FieldPat));
-    }
-}
-
-/// How many children of a node are kept in place. Most nodes have fewer,
-/// so collecting them allocates nothing.
-const FEW: usize = 8;
-
-/// The children of one node, as [`Ast::children`] collects them: the first
-/// [`FEW`] in place, the rest on the heap.
-#[derive(Default)]
-struct Children {
-    few: [Option<NodeId>; FEW],
-    len: usize,
-    more: Vec<NodeId>,
-}
-
-impl Children {
-    /// Adds a node after the others.
-    fn push(&mut self, node: NodeId) {
-        match self.few.get_mut(self.len) {
-            Some(slot) => {
-                *slot = Some(node);
-                self.len += 1;
-            }
-            None => self.more.push(node),
-        }
-    }
-
-    /// Adds nodes after the others, in order.
-    fn extend(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
-        for node in nodes {
-            self.push(node);
-        }
-    }
-
-    /// The nodes, in the order they were added.
-    fn into_iter(self) -> ChildNodes {
-        ChildNodes {
-            few: self.few,
-            at: 0,
-            len: self.len,
-            more: self.more.into_iter(),
-        }
-    }
-
-    /// Adds an expression.
-    fn expr(&mut self, id: ExprId) {
-        self.push(NodeId::Expr(id));
-    }
-
-    /// Adds an expression when there is one.
-    fn opt_expr(&mut self, id: Option<ExprId>) {
-        if let Some(id) = id {
-            self.expr(id);
+    fn visit_field_pats(&self, range: Range<FieldPat>, visit: &mut impl FnMut(NodeId)) {
+        for id in ids(self.field_pats.len(), range, FieldPatId::from_index) {
+            visit(NodeId::FieldPat(id));
         }
     }
 }
 
-/// The children [`Ast::children`] hands out, in order. It knows how many are
-/// left, so a vector they are put in grows once.
-struct ChildNodes {
-    few: [Option<NodeId>; FEW],
-    at: usize,
-    len: usize,
-    more: std::vec::IntoIter<NodeId>,
-}
-
-impl Iterator for ChildNodes {
-    type Item = NodeId;
-
-    fn next(&mut self) -> Option<NodeId> {
-        if self.at < self.len {
-            let node = self.few.get(self.at).copied().flatten();
-            self.at += 1;
-            return node;
-        }
-        self.more.next()
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = self.len - self.at + self.more.len();
-        (left, Some(left))
+/// Hands an expression to `visit` when there is one.
+fn visit_opt(visit: &mut impl FnMut(NodeId), id: Option<ExprId>) {
+    if let Some(id) = id {
+        visit(NodeId::Expr(id));
     }
 }
-
-impl ExactSizeIterator for ChildNodes {}
 
 /// The ids of the entries of `range` in a side vector of `stored` entries.
 /// A range from another tree gives only the ids this tree holds.
