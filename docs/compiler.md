@@ -1132,7 +1132,7 @@ goes into the store as it is read.
 
 | Variable | What it does |
 |---|---|
-| `LUS_CACHE` | `on` (the default of `lus check`), `off` or `verify`. `verify` checks as with no cache and compares with what a whole check kept: a difference is said on standard error, and the status is 3 |
+| `LUS_CACHE` | `on` (the default of `lus check`), `off` or `verify`. `verify` takes nothing: it checks as with no cache and compares what it makes with what the cache would have given (each statement, verdict, decision of a hole and group of the passes) and with what a whole check kept: a difference is said on standard error, and the status is 3 |
 | `LUS_CACHE_DIR` | The directory of the stores, in place of the user's cache directory |
 | `LUS_CACHE_FROM` | Stores of other machines, read only, asked after the local one |
 | `LUS_CACHE_SAY` | Says what a run took and wrote |
