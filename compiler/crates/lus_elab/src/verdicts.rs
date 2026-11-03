@@ -43,12 +43,15 @@ pub fn kept(run: &Elaboration<'_, '_>) -> bool {
 }
 
 /// The verdicts kept for `globals`, among those of this run, whose reads
-/// read the same now. A global with none is not in the answer.
+/// read the same now. A global with none is not in the answer. A first
+/// attempt over the same sources as an earlier run, up to the piece or to
+/// the end, is offered what the record of that run keeps.
 ///
 /// # Cost
 ///
-/// One lookup in the store for each global, and one check of the reads of
-/// each verdict found.
+/// With a record, one lookup in the store for each verdict. Else one
+/// lookup for each global, and one check of the reads of each verdict
+/// found.
 pub fn offers(run: &mut Elaboration<'_, '_>, globals: &[GlobalId], at: At) -> Vec<Offer> {
     crate::cache::verdict_offers(run, globals, at)
 }
@@ -60,7 +63,8 @@ pub enum At {
     /// reads what the run made up to there, and a run made of the same
     /// sources up to there gives the same verdicts.
     Sent,
-    /// At the end of the run, over all of it.
+    /// At the end of the run, over all of it: a run made of the same
+    /// sources gives the same verdicts.
     End,
 }
 
@@ -70,6 +74,6 @@ pub enum At {
 ///
 /// One export of the ids of each verdict, and one write to the store for
 /// all of them.
-pub fn keep(run: &mut Elaboration<'_, '_>, found: Vec<Found>, at: At) {
-    crate::cache::keep_verdicts(run, found, at);
+pub fn keep(run: &mut Elaboration<'_, '_>, found: Vec<Found>) {
+    crate::cache::keep_verdicts(run, found);
 }

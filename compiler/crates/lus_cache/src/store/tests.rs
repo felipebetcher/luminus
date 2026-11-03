@@ -149,6 +149,35 @@ fn a_row_written_twice_is_kept_once() {
 }
 
 #[test]
+fn a_row_is_asked_by_its_key_and_its_sum() {
+    let scratch = Scratch::new("named");
+    let store = open(scratch.path());
+    let mut write = store.write();
+    for n in 0..=255u8 {
+        write.row(Table::Verdict, &key(n), &[n], &[]);
+    }
+    write.row(Table::Verdict, &key(7), b"later", &[]);
+    assert!(write.commit());
+    // More pairs than one query asks, one asked twice, one of a key with
+    // another sum, one of no key.
+    let mut named: Vec<(Hash, [u8; 16])> = (0..=255u8).map(|n| (key(n), row_sum(&[n]))).collect();
+    named.push((key(7), row_sum(b"later")));
+    named.push((key(3), row_sum(&[3])));
+    named.push((key(3), row_sum(b"other")));
+    named.push((hash_bytes("luminus test key", b"none"), row_sum(&[0])));
+    let found = store.rows_named(Table::Verdict, &named);
+    assert_eq!(found.len(), named.len());
+    let bytes = |at: usize| found[at].as_ref().map(|row| row.bytes.clone());
+    assert_eq!(bytes(7), Some(vec![7]));
+    assert_eq!(bytes(255), Some(vec![255]));
+    assert_eq!(bytes(256), Some(b"later".to_vec()));
+    assert_eq!(bytes(257), Some(vec![3]));
+    assert_eq!(bytes(3), Some(vec![3]));
+    assert_eq!(bytes(258), None);
+    assert_eq!(bytes(259), None);
+}
+
+#[test]
 fn a_record_written_takes_the_place_of_the_one_before() {
     let scratch = Scratch::new("record");
     let store = open(scratch.path());

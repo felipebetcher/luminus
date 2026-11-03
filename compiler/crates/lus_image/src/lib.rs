@@ -176,6 +176,11 @@ impl<'a> Reader<'a> {
         Ok(taken)
     }
 
+    /// The next byte, left to be read.
+    pub fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.at).copied()
+    }
+
     /// One byte.
     pub fn u8(&mut self) -> Read<u8> {
         Ok(*self.take(1)?.first().ok_or(Bad)?)

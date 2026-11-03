@@ -281,11 +281,7 @@ impl Pipeline {
         // say again, and the run reports that one. What the thread accepted
         // is kept, though a refusal leaves its answer to the run.
         let (answer, accepted) = self.answer.take()?.join().ok().flatten()?;
-        lus_elab::verdicts::keep(
-            run,
-            accepted.into_iter().map(found).collect(),
-            lus_elab::verdicts::At::Sent,
-        );
+        lus_elab::verdicts::keep(run, accepted.into_iter().map(found).collect());
         answer
     }
 
