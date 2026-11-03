@@ -594,8 +594,10 @@ enum Making {
 }
 
 /// The prefix of each module of the session, by its id: a hash of the
-/// sources and the states of the modules up to it, in the order a run
-/// elaborates them, under the way the run elaborates.
+/// names, sources and states of the modules up to it, in the order a run
+/// elaborates them, and of the module each of their imports reaches, under
+/// the way the run elaborates. Two files outside every root may share a
+/// name, so the text of an import does not say which one it reaches.
 fn prefixes(ctx: &Ctx<'_, '_>) -> Vec<Hash> {
     let session = ctx.session();
     let mut hasher = Hasher::new("luminus cache 1 run");
@@ -612,7 +614,11 @@ fn prefixes(ctx: &Ctx<'_, '_>) -> Vec<Hash> {
                 .hash(&at)
                 .text(&module.name)
                 .text(&format!("{:?}", module.state))
-                .sized(session.sources.text(module.file).as_bytes());
+                .sized(session.sources.text(module.file).as_bytes())
+                .u64(module.imports.len() as u64);
+            for import in &module.imports {
+                hasher.u32(import.target.map_or(u32::MAX, |target| target.index()));
+            }
             at = hasher.finish_hash();
             at
         })
