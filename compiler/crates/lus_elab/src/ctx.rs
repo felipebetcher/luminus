@@ -2015,6 +2015,11 @@ impl<'s, 'r> Ctx<'s, 'r> {
         name
     }
 
+    /// The name of that text, when the run has made it.
+    pub fn find_name(&self, text: &str) -> Option<Name> {
+        self.by_text.get(text).copied()
+    }
+
     /// The name a binding the checker made carries. It prints as `_`.
     pub fn no_name(&self) -> Name {
         Name(0)

@@ -370,6 +370,8 @@ pub(crate) struct State {
     taken_passes: BTreeMap<GlobalId, Taken>,
     loaded_passes: Option<Taken>,
     passes_skipped: u32,
+    /// The decisions of holes made in this run, to write with the entries.
+    decisions: Vec<(Hash, Vec<u8>)>,
     /// Whether the passes running now run over a part as the elaborator
     /// left it.
     per_part: bool,
@@ -1297,6 +1299,7 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
         return;
     };
     let finished = std::mem::take(&mut state.finished);
+    let decisions = std::mem::take(&mut state.decisions);
     let mut rows = Vec::new();
     for (hash, pending) in finished {
         let Some(entry) = entry_of(ctx, info, pending) else {
@@ -1318,6 +1321,9 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
         let mut write = store.write();
         for (hash, bytes) in &rows {
             write.row(lus_cache::Table::Statement, hash, bytes, &[]);
+        }
+        for (hash, bytes) in &decisions {
+            write.row(lus_cache::Table::Hole, hash, bytes, &[]);
         }
         if write.commit() { rows.len() } else { 0 }
     })
@@ -1721,7 +1727,6 @@ pub(crate) fn keep_verdicts(_run: &mut Elaboration<'_, '_>, _found: Vec<crate::v
 
 /// A decision of a hole an earlier run kept for a problem of the same
 /// shape, whose reads hold now, moved into this run.
-#[allow(dead_code)]
 pub(crate) struct TakenDecision {
     /// What the decision made: the piece the decider gave to keep.
     pub(crate) piece: Piece,
@@ -1733,27 +1738,186 @@ pub(crate) struct TakenDecision {
     pub(crate) reads: Vec<Read>,
 }
 
+/// A decision as the store keeps it: its reads in slots, the first slots
+/// being what its problem names outside, and its piece, naming outside
+/// things by slot and names by their text.
+#[derive(Clone, Debug)]
+struct KeptDecision {
+    reads: Reads,
+    piece: Piece,
+    outside: Vec<Ref>,
+}
+
+lus_image::image_struct!(KeptDecision {
+    reads,
+    piece,
+    outside
+});
+
+/// What a problem names outside itself, as the first slots of a decision.
+fn problem_seeds(outside: &[Outside]) -> Vec<Entity> {
+    outside
+        .iter()
+        .filter_map(|found| values::entity_of(*found))
+        .collect()
+}
+
+/// The reads of a record as the reads of this run, under its binding, for
+/// a reader that takes what the record kept in place of reading it.
+fn reads_of(reads: &Reads, binding: &slots::Binding) -> Vec<Read> {
+    let mut found = Vec::new();
+    for rec in &reads.recs {
+        match rec {
+            slots::Rec::Value { of, at, .. } => {
+                let read = match (of, binding.get(*at)) {
+                    (Of::Decl, Some(Entity::Global(id))) => Read::Decl(id),
+                    (Of::Body, Some(Entity::Global(id))) => Read::Body(id),
+                    (Of::Has, Some(Entity::Global(id))) => Read::HasBody(id),
+                    (Of::TypeCon, Some(Entity::TypeCon(id))) => Read::TypeCon(id),
+                    (Of::Ctor, Some(Entity::Ctor(id))) => Read::Ctor(id),
+                    (Of::Closed, Some(Entity::Global(id))) => Read::Derived("closed", id),
+                    _ => continue,
+                };
+                found.push(read);
+            }
+            slots::Rec::Table { name, .. } => {
+                if let Some(known) = name.strip_prefix("builtin ") {
+                    if let Some(at) = Known::ALL.iter().position(|found| found.name() == known) {
+                        found.push(Read::Builtin(count_of(at)));
+                    }
+                } else if let Some(table) = ["builtins", "statics", "devices", "actions"]
+                    .into_iter()
+                    .find(|table| table == name)
+                {
+                    found.push(Read::Table(table));
+                }
+            }
+            slots::Rec::Name {
+                member,
+                scope,
+                text,
+                answer,
+            } => {
+                let Some(Entity::Module(module)) = binding.get(*scope) else {
+                    continue;
+                };
+                let answer = match answer.and_then(|slot| binding.get(slot)) {
+                    Some(Entity::Item(item)) => Some((item.module.index(), item.index)),
+                    Some(Entity::Module(target)) => Some((target.index(), u32::MAX)),
+                    _ => None,
+                };
+                found.push(Read::Name {
+                    member: *member,
+                    module: module.index(),
+                    name: text.clone(),
+                    answer,
+                });
+            }
+            slots::Rec::Made { .. } | slots::Rec::Anchor { .. } => {}
+        }
+    }
+    found
+}
+
 /// The decisions kept for a problem whose shape hashes to `key`, which
-/// names `outside` outside itself in this run, whose reads hold. None yet:
-/// the store of decisions comes with the store of entries.
-#[allow(dead_code)]
+/// names `outside` outside itself in this run, whose reads hold.
 pub(crate) fn decision_candidates(
-    _ctx: &Ctx<'_, '_>,
-    _key: &Hash,
-    _outside: &[Outside],
+    ctx: &Ctx<'_, '_>,
+    key: &Hash,
+    outside: &[Outside],
 ) -> Vec<TakenDecision> {
-    Vec::new()
+    let Some(state) = ctx.cache() else {
+        return Vec::new();
+    };
+    let seeds = problem_seeds(outside);
+    let mut found = Vec::new();
+    for row in rows(lus_cache::Table::Hole, key) {
+        let mut reader = Reader::new(&row.bytes);
+        if u32::get(&mut reader).ok() != Some(VERSION) {
+            continue;
+        }
+        let Ok(kept) = KeptDecision::get(&mut reader) else {
+            continue;
+        };
+        let mut run = Run {
+            ctx,
+            closed: None,
+            state,
+        };
+        let Some(binding) = slots::check(&kept.reads, &seeds, &mut run) else {
+            continue;
+        };
+        let ids: Option<Vec<u32>> = kept
+            .outside
+            .iter()
+            .map(|reference| match reference {
+                Ref::Name(text) => ctx.find_name(text).map(|name| name.0),
+                Ref::Own(..) => None,
+                Ref::Slot(_) => resolved(&binding, [0; 4], [0; 4], reference),
+            })
+            .collect();
+        let Some(ids) = ids else {
+            continue;
+        };
+        with_store(|store| store.used(&[row.id]));
+        found.push(TakenDecision {
+            reads: reads_of(&kept.reads, &binding),
+            piece: kept.piece,
+            outside: ids,
+        });
+    }
+    found
 }
 
 /// Keeps a decision: the problem's key and what it names outside in this
-/// run, what the decision made, and what it read. Nothing yet: see
-/// [`decision_candidates`].
-#[allow(dead_code)]
+/// run, what the decision made, and what it read. It is written with the
+/// entries when the run ends.
 pub(crate) fn keep_decision(
-    _ctx: &mut Ctx<'_, '_>,
-    _key: Hash,
-    _outside: Vec<Outside>,
-    _piece: Piece,
-    _reads: Vec<Read>,
+    ctx: &mut Ctx<'_, '_>,
+    key: Hash,
+    outside: Vec<Outside>,
+    piece: Piece,
+    reads: Vec<Read>,
 ) {
+    let Some(state) = ctx.cache() else {
+        return;
+    };
+    let seeds = problem_seeds(&outside);
+    let own = |_: Entity| false;
+    let mut run = Run {
+        ctx,
+        closed: None,
+        state,
+    };
+    let mut recorder = Recorder::new(&mut run, &seeds, &own);
+    record_reads(&mut recorder, reads, None);
+    let mut references = Vec::with_capacity(piece.outside.len());
+    for found in &piece.outside {
+        let reference = match found {
+            Outside::Name(name) => Some(Ref::Name(ctx.text_of(*name))),
+            other => values::entity_of(*other)
+                .and_then(|entity| recorder.refer(entity))
+                .map(Ref::Slot),
+        };
+        let Some(reference) = reference else {
+            return;
+        };
+        references.push(reference);
+    }
+    let Some(reads) = recorder.finish() else {
+        return;
+    };
+    let kept = KeptDecision {
+        reads,
+        piece,
+        outside: references,
+    };
+    let mut writer = Writer::new();
+    VERSION.put(&mut writer);
+    kept.put(&mut writer);
+    if let Ok(bytes) = writer.finish()
+        && let Some(state) = ctx.cache_mut()
+    {
+        state.decisions.push((key, bytes));
+    }
 }

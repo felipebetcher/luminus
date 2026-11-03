@@ -321,7 +321,10 @@ fn check_kept(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut 
     let _ = err.write_all(&said);
     match kept {
         Some(found) if found != (wrote.clone(), said.clone(), status) => {
-            let _ = writeln!(err, "lus: verify: the kept check of these files wrote otherwise");
+            let _ = writeln!(
+                err,
+                "lus: verify: the kept check of these files wrote otherwise"
+            );
             3
         }
         Some(_) => status,

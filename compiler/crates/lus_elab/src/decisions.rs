@@ -330,8 +330,8 @@ fn written<'r>(
     }
     let identified = identified(cx);
     let known = |id: DecidedId| identified.contains(&id);
-    let unhashed = |_: Outside| 0u64;
-    let mut export = Export::new(cx.store(), &unhashed, &known);
+    let name_text = |name| text_of(texts, name);
+    let mut export = Export::new(cx.store(), &name_text, &known);
     // A term that names an unknown left unsolved cannot be written: the
     // problem has no key.
     let goal = export.term(terms.goal).ok()?;
@@ -614,10 +614,7 @@ pub(crate) fn deciding<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     problem: Option<Problem>,
-    run: impl FnOnce(
-        &mut Cx<'r>,
-        &mut LevelGraph,
-    ) -> Result<(Option<Value<'r>>, FoundHole), CoreError>,
+    run: impl FnOnce(&mut Cx<'r>, &mut LevelGraph) -> Result<(Option<Value<'r>>, FoundHole), CoreError>,
 ) -> Result<(Option<Value<'r>>, FoundHole), CoreError> {
     let Some(problem) = problem else {
         return run(cx, levels);
@@ -677,8 +674,8 @@ fn made_piece<'r>(cx: &mut Cx<'r>, proof: &Value<'r>, trailer: Trailer) -> Optio
     read_set::resume(paused);
     let term = term.ok()?;
     let known = |id: DecidedId| identified.contains(&id);
-    let unhashed = |_: Outside| 0u64;
-    let mut export = Export::new(cx.store(), &unhashed, &known);
+    let unnamed = |_| String::new();
+    let mut export = Export::new(cx.store(), &unnamed, &known);
     let root = export.term(term).ok()?;
     let mut piece = export.finish();
     piece.ops.push(Op::Str(Trailer { root, ..trailer }.bytes()));
