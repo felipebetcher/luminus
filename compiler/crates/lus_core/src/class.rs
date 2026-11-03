@@ -63,7 +63,7 @@
 //! field is kept in the formula as [`ClassFormula::Field`] and read at each
 //! instance, with the arguments in place of the parameters.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::check::typing::field_type_at;
 use crate::count;
@@ -786,6 +786,117 @@ fn fields_class<'r>(cx: &Cx<'r>, id: TypeConId, fixpoint: &mut Fixpoint) -> Resu
     Ok(found)
 }
 
+/// The places of some parameters of a former, a bit for each. A former may
+/// have any number of parameters, so the set grows past one word; the first
+/// 64 places are kept in place, since a set is made and dropped for every
+/// type a field reads and nearly every former has fewer parameters.
+///
+/// # Invariants
+///
+/// `high` holds the places from 64 on, 64 to a word, and its last word is
+/// not zero: two equal sets are equal field by field.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+struct Places {
+    low: u64,
+    high: Box<[u64]>,
+}
+
+impl Places {
+    fn one(place: u32) -> Places {
+        let mut places = Places::default();
+        places.insert(place);
+        places
+    }
+
+    fn is_empty(&self) -> bool {
+        self.low == 0 && self.high.is_empty()
+    }
+
+    fn insert(&mut self, place: u32) {
+        match place.checked_sub(64) {
+            None => self.low |= 1 << place,
+            Some(above) => {
+                let word = above as usize / 64;
+                if word >= self.high.len() {
+                    let mut high = std::mem::take(&mut self.high).into_vec();
+                    high.resize(word + 1, 0);
+                    self.high = high.into_boxed_slice();
+                }
+                if let Some(bits) = self.high.get_mut(word) {
+                    *bits |= 1 << (above % 64);
+                }
+            }
+        }
+    }
+
+    /// Adds the places of `other`.
+    #[inline]
+    fn add(&mut self, other: &Places) {
+        self.low |= other.low;
+        if !other.high.is_empty() {
+            self.add_high(&other.high);
+        }
+    }
+
+    /// Adds places from 64 on: the rare side of [`Places::add`], kept apart
+    /// so that the common one is a few instructions where it is used.
+    #[cold]
+    fn add_high(&mut self, other: &[u64]) {
+        if other.len() > self.high.len() {
+            let mut high = std::mem::take(&mut self.high).into_vec();
+            high.resize(other.len(), 0);
+            self.high = high.into_boxed_slice();
+        }
+        for (mine, theirs) in self.high.iter_mut().zip(other) {
+            *mine |= *theirs;
+        }
+    }
+
+    /// Takes out the places of `other`.
+    #[inline]
+    fn remove(&mut self, other: &Places) {
+        self.low &= !other.low;
+        if !self.high.is_empty() {
+            self.remove_high(&other.high);
+        }
+    }
+
+    /// Takes out places from 64 on, as [`Places::add_high`] adds them.
+    #[cold]
+    fn remove_high(&mut self, other: &[u64]) {
+        for (mine, theirs) in self.high.iter_mut().zip(other) {
+            *mine &= !*theirs;
+        }
+        let kept = self
+            .high
+            .iter()
+            .rposition(|&bits| bits != 0)
+            .map_or(0, |at| at + 1);
+        if kept < self.high.len() {
+            let mut high = std::mem::take(&mut self.high).into_vec();
+            high.truncate(kept);
+            self.high = high.into_boxed_slice();
+        }
+    }
+
+    /// The places, the lowest first.
+    fn iter(&self) -> impl Iterator<Item = u32> + '_ {
+        std::iter::once(self.low)
+            .chain(self.high.iter().copied())
+            .zip(0u32..)
+            .flat_map(|(mut bits, word)| {
+                std::iter::from_fn(move || {
+                    if bits == 0 {
+                        return None;
+                    }
+                    let at = bits.trailing_zeros();
+                    bits &= bits - 1;
+                    Some(word * 64 + at)
+                })
+            })
+    }
+}
+
 /// A class that may still wait on the arguments of the former being
 /// computed: the join of `base`, of the classes of the arguments at
 /// `params`, of `Tag` of those at `tagged`, of `Runs` of those at `runs`, of
@@ -797,16 +908,17 @@ fn fields_class<'r>(cx: &Cx<'r>, id: TypeConId, fixpoint: &mut Fixpoint) -> Resu
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Sym {
     base: Class4,
-    params: BTreeSet<u32>,
-    tagged: BTreeSet<u32>,
-    runs: BTreeSet<u32>,
-    takes: BTreeSet<u32>,
+    params: Places,
+    tagged: Places,
+    runs: Places,
+    takes: Places,
     /// The class of the elements of an array whose length is the parameter at
-    /// the key: `*` when that length is `0`, this class otherwise.
-    arrays: BTreeMap<u32, Sym>,
+    /// the key: `*` when that length is `0`, this class otherwise. Sorted by
+    /// the key, with no key twice.
+    arrays: Vec<(u32, Sym)>,
     /// The fields, by constructor and place, whose class is read at the
-    /// instance ([`ClassFormula::Field`]).
-    fields: BTreeSet<(CtorId, u32)>,
+    /// instance ([`ClassFormula::Field`]). Sorted, with none twice.
+    fields: Vec<(CtorId, u32)>,
     /// Whether the class waits on a parameter itself, and not only on its
     /// class: what is read is a parameter applied, projected or taken apart.
     /// The rest of the class is then what it counts as with the parameter
@@ -822,14 +934,26 @@ impl Sym {
     fn constant(base: Class4) -> Sym {
         Sym {
             base,
-            params: BTreeSet::new(),
-            tagged: BTreeSet::new(),
-            runs: BTreeSet::new(),
-            takes: BTreeSet::new(),
-            arrays: BTreeMap::new(),
-            fields: BTreeSet::new(),
+            params: Places::default(),
+            tagged: Places::default(),
+            runs: Places::default(),
+            takes: Places::default(),
+            arrays: Vec::new(),
+            fields: Vec::new(),
             open: false,
         }
+    }
+
+    /// True when it is the constant `base` and waits on nothing.
+    fn is_constant(&self, base: Class4) -> bool {
+        self.base == base
+            && !self.open
+            && self.params.is_empty()
+            && self.tagged.is_empty()
+            && self.runs.is_empty()
+            && self.takes.is_empty()
+            && self.arrays.is_empty()
+            && self.fields.is_empty()
     }
 
     /// The class of `[T; n]` where `n` is the parameter at `length` and `elem`
@@ -837,20 +961,21 @@ impl Sym {
     fn array(length: u32, elem: Sym) -> Sym {
         let mut sym = Sym::zero();
         sym.open = elem.open;
-        sym.arrays.insert(length, elem);
+        sym.arrays.push((length, elem));
         sym
     }
 
     fn param(index: u32) -> Sym {
-        let mut sym = Sym::zero();
-        sym.params.insert(index);
-        sym
+        Sym {
+            params: Places::one(index),
+            ..Sym::zero()
+        }
     }
 
     /// The field at `place` of `ctor`, read at the instance.
     fn field(ctor: CtorId, place: u32) -> Sym {
         let mut sym = Sym::zero();
-        sym.fields.insert((ctor, place));
+        sym.fields.push((ctor, place));
         sym
     }
 
@@ -862,20 +987,20 @@ impl Sym {
 
     fn join(mut self, other: Sym) -> Sym {
         self.base = self.base.join(other.base);
-        self.params.extend(other.params);
-        self.tagged.extend(other.tagged);
-        self.runs.extend(other.runs);
-        self.takes.extend(other.takes);
-        self.fields.extend(other.fields);
+        self.params.add(&other.params);
+        self.tagged.add(&other.tagged);
+        self.runs.add(&other.runs);
+        self.takes.add(&other.takes);
         self.open |= other.open;
+        if !other.fields.is_empty() {
+            self.fields.extend(other.fields);
+            self.fields.sort_unstable();
+            self.fields.dedup();
+        }
         // Two arrays of one length are `*` at zero and the join of their
         // classes elsewhere.
-        for (length, elem) in other.arrays {
-            let joined = match self.arrays.remove(&length) {
-                Some(mine) => mine.join(elem),
-                None => elem,
-            };
-            self.arrays.insert(length, joined);
+        if !other.arrays.is_empty() {
+            self.arrays = merge_arrays(std::mem::take(&mut self.arrays), other.arrays);
         }
         self.normal()
     }
@@ -885,7 +1010,7 @@ impl Sym {
     /// through `Runs`, which is `0` or `*` and so is below `*`. A `Tag` is
     /// `0` only when what it holds is, and a `Takes` is `0` or `*` already.
     fn runs(self) -> Sym {
-        if self == Sym::zero() {
+        if self.is_constant(Class4::Zero) {
             return self;
         }
         let open = self.open;
@@ -894,8 +1019,8 @@ impl Sym {
             return Sym::constant(Class4::Many).opened(open);
         }
         let mut runs = self.runs;
-        runs.extend(self.params);
-        runs.extend(self.tagged);
+        runs.add(&self.params);
+        runs.add(&self.tagged);
         Sym {
             runs,
             takes: self.takes,
@@ -914,12 +1039,10 @@ impl Sym {
             return Sym::constant(Class4::One).opened(self.open);
         }
         let params = std::mem::take(&mut self.params);
-        self.tagged.extend(params);
-        self.arrays = self
-            .arrays
-            .into_iter()
-            .map(|(length, elem)| (length, elem.tag()))
-            .collect();
+        self.tagged.add(&params);
+        for (_, elem) in &mut self.arrays {
+            *elem = std::mem::replace(elem, Sym::zero()).tag();
+        }
         self.normal()
     }
 
@@ -938,11 +1061,11 @@ impl Sym {
         }
         let mut found = Sym::zero().opened(self.open);
         found.takes = self.params;
-        found.takes.extend(self.tagged);
+        found.takes.add(&self.tagged);
         // An array of no element is `*`, which takes nothing; at any other
         // length it is its elements. Reading it as its elements at every
         // length can only say that a function runs where it does not.
-        for elem in self.arrays.into_values() {
+        for (_, elem) in self.arrays {
             found = found.join(elem.takes());
         }
         found
@@ -961,14 +1084,13 @@ impl Sym {
             return Sym::constant(Class4::One).opened(self.open);
         }
         if matches!(self.base, Class4::Many | Class4::Unknown) {
-            self.runs.clear();
-            self.takes.clear();
+            self.runs = Places::default();
+            self.takes = Places::default();
             let tagged = std::mem::take(&mut self.tagged);
-            self.params.extend(tagged);
+            self.params.add(&tagged);
         }
-        let tagged = &self.tagged;
-        self.params.retain(|index| !tagged.contains(index));
-        self.runs.retain(|index| !tagged.contains(index));
+        self.params.remove(&self.tagged);
+        self.runs.remove(&self.tagged);
         self
     }
 
@@ -982,8 +1104,8 @@ impl Sym {
         if base != Class::Zero {
             parts.push(ClassFormula::Constant(base));
         }
-        let param = |index: &u32| Box::new(ClassFormula::Param(*index));
-        parts.extend(self.params.iter().map(|&index| ClassFormula::Param(index)));
+        let param = |index: u32| Box::new(ClassFormula::Param(index));
+        parts.extend(self.params.iter().map(ClassFormula::Param));
         parts.extend(
             self.tagged
                 .iter()
@@ -992,7 +1114,7 @@ impl Sym {
         parts.extend(
             self.runs
                 .iter()
-                .map(|&index| ClassFormula::Runs(Box::new(ClassFormula::Param(index)))),
+                .map(|index| ClassFormula::Runs(param(index))),
         );
         parts.extend(
             self.takes
@@ -1002,7 +1124,7 @@ impl Sym {
         parts.extend(
             self.arrays
                 .iter()
-                .map(|(&length, elem)| ClassFormula::NonEmpty(length, Box::new(elem.formula()))),
+                .map(|(length, elem)| ClassFormula::NonEmpty(*length, Box::new(elem.formula()))),
         );
         parts.extend(
             self.fields
@@ -1014,6 +1136,26 @@ impl Sym {
         }
         parts.pop().unwrap_or(ClassFormula::Constant(Class::Zero))
     }
+}
+
+/// The arrays of two classes, by length: one length in both is the join of
+/// the two classes of its elements. Both are sorted by length, and so is
+/// what comes out.
+fn merge_arrays(mine: Vec<(u32, Sym)>, theirs: Vec<(u32, Sym)>) -> Vec<(u32, Sym)> {
+    let mut merged = Vec::with_capacity(mine.len() + theirs.len());
+    let mut theirs = theirs.into_iter().peekable();
+    for (length, elem) in mine {
+        while let Some(pair) = theirs.next_if(|(other, _)| *other < length) {
+            merged.push(pair);
+        }
+        let elem = match theirs.next_if(|(other, _)| *other == length) {
+            Some((_, other)) => elem.join(other),
+            None => elem,
+        };
+        merged.push((length, elem));
+    }
+    merged.extend(theirs);
+    merged
 }
 
 /// One walk over a type. The variables below `outer.depth()` are the
@@ -1196,9 +1338,9 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         let next = rec.saturating_add(1);
         match force_at(self.cx, ty, rec)? {
             // A function value that runs is a code address, always.
-            Value::Pi(closure, class) => {
-                Ok(self.function(&closure, class, next)? == Sym::constant(Class4::Many))
-            }
+            Value::Pi(closure, class) => Ok(self
+                .function(&closure, class, next)?
+                .is_constant(Class4::Many)),
             Value::TupleTy(closure, _) => {
                 let binders = self
                     .cx
@@ -1318,7 +1460,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             return Ok(Sym::zero());
         }
         let mut found = self.class(result, rec)?.runs();
-        if found == Sym::constant(Class4::Many) {
+        if found.is_constant(Class4::Many) {
             return Ok(found);
         }
         let first = self.inner.len().saturating_sub(fresh.len());
@@ -1505,7 +1647,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         self.known = known;
         let found = found?;
         Ok(
-            match found == Sym::zero() || found == Sym::constant(Class4::Many) {
+            match found.is_constant(Class4::Zero) || found.is_constant(Class4::Many) {
                 true => Sym::zero(),
                 false => Sym::constant(Class4::Tracked).opened(found.open),
             },
@@ -1552,7 +1694,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         let found = self.instance(&formula, args, rec)?;
         // What is in the program already needs no tag to be there.
         if matches!(found.base, Class4::One | Class4::Many | Class4::Unknown)
-            || found == Sym::zero()
+            || found.is_constant(Class4::Zero)
         {
             return Ok(found);
         }
@@ -2488,5 +2630,31 @@ mod tests {
             ClassFormula::Constant(Class::One)
         );
         assert_eq!(Sym::zero().formula(), ClassFormula::Constant(Class::Zero));
+    }
+
+    #[test]
+    fn a_set_of_places_holds_places_past_one_word() {
+        let mut places = Places::one(3);
+        places.insert(64);
+        places.insert(200);
+        assert_eq!(places.iter().collect::<Vec<_>>(), [3, 64, 200]);
+        places.remove(&Places::one(200));
+        let mut below = Places::one(64);
+        below.add(&Places::one(3));
+        assert_eq!(places, below);
+        places.remove(&below);
+        assert!(places.is_empty());
+        assert_eq!(places, Places::default());
+    }
+
+    #[test]
+    fn a_class_waits_on_a_parameter_past_the_first_word() {
+        assert_eq!(
+            Sym::param(70).join(Sym::param(1)).formula(),
+            ClassFormula::Max(vec![ClassFormula::Param(1), ClassFormula::Param(70)])
+        );
+        // The tag of a parameter covers its own class, past the first word too.
+        let tagged = Sym::param(70).tag();
+        assert_eq!(tagged.clone().join(Sym::param(70)), tagged);
     }
 }
