@@ -3728,22 +3728,21 @@ fn entry_of(
 
 // ---- the passes ------------------------------------------------------------------
 
-/// Whether the reads of the passes over `global` are to be noted: its
-/// statement keeps an entry.
-pub(crate) fn passes_begin(ctx: &Ctx<'_, '_>, group: &[GlobalId]) -> bool {
-    let Some(state) = ctx.cache() else {
-        return false;
-    };
+/// The reads of the passes over a group, noted while it lives: dropped,
+/// as by passes that stop before their end, it closes its read run.
+pub(crate) struct PassesReads(ReadRun);
+
+/// The reads of the passes over `group` noted from here, when each member's
+/// statement keeps an entry; then [`passes_end`] takes them.
+pub(crate) fn passes_begin(ctx: &Ctx<'_, '_>, group: &[GlobalId]) -> Option<PassesReads> {
+    let state = ctx.cache()?;
     let kept = group.iter().all(|global| {
         state
             .finished
             .iter()
             .any(|(_, pending)| pending.global == *global)
     });
-    if kept {
-        read_set::start();
-    }
-    kept
+    kept.then(|| PassesReads(ReadRun::start()))
 }
 
 /// Ends the passes over the group `group`, begun with its reads noted: what
@@ -3754,9 +3753,10 @@ pub(crate) fn passes_end(
     ctx: &mut Ctx<'_, '_>,
     closed: &mut Table,
     group: &[GlobalId],
+    noted: PassesReads,
     clean: bool,
 ) {
-    let reads = read_set::finish();
+    let reads = noted.0.finish();
     if !clean {
         return;
     }

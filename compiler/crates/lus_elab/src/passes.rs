@@ -302,9 +302,9 @@ fn one_group<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut 
     let noted = crate::cache::passes_begin(run.ctx(), group);
     let before = found.len();
     passes_of(run, group, found);
-    if noted {
+    if let Some(noted) = noted {
         let (ctx, closed) = run.ctx_and_closed();
-        crate::cache::passes_end(ctx, closed, group, found.len() == before);
+        crate::cache::passes_end(ctx, closed, group, noted, found.len() == before);
     }
 }
 
