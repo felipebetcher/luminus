@@ -36,6 +36,12 @@ pub struct Found {
     pub payload: Box<dyn FnOnce(&mut dyn Relocate) -> Option<Vec<u8>> + Send>,
 }
 
+/// Whether this run keeps verdicts: a run with no store checks every global
+/// as the kernel does with no verdict to take.
+pub fn kept(run: &Elaboration<'_, '_>) -> bool {
+    run.ctx().cache().is_some()
+}
+
 /// The verdicts kept for `globals`, among those of this run, whose reads
 /// read the same now. A global with none is not in the answer.
 ///

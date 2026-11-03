@@ -513,6 +513,19 @@ fn kernel(
         .collect();
     let answer = match pipeline.end(run, &globals, &mains) {
         Some(answer) => answer,
+        None if !lus_elab::verdicts::kept(run) => {
+            let ctx = run.ctx();
+            let cx = ctx.cx();
+            let some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+            lus_kernel::check_program(
+                cx.store(),
+                cx.signature(),
+                run.check_info(),
+                &globals,
+                &some_value,
+                &mains,
+            )
+        }
         None => {
             let offers = lus_elab::verdicts::offers(run, &globals)
                 .into_iter()

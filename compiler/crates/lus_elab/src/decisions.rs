@@ -136,6 +136,16 @@ pub(crate) fn open() -> bool {
     FRAMES.with(|frames| frames.borrow().last().is_some_and(|frame| frame.active))
 }
 
+/// Whether the run takes and keeps decisions: it has a store, and
+/// `LUS_CACHE_HOLES=off` does not ask every hole to be decided afresh, as
+/// a measure of the cache of holes apart does.
+pub(crate) fn wanted(ctx: &Ctx<'_, '_>) -> bool {
+    static HOLES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let holes =
+        *HOLES.get_or_init(|| !std::env::var("LUS_CACHE_HOLES").is_ok_and(|value| value == "off"));
+    holes && ctx.cache().is_some()
+}
+
 /// Opens a frame for the holes the elaborator decides next, with what the
 /// store has for each of `problems`. Each frame is closed by one
 /// [`close`].
@@ -145,11 +155,7 @@ pub(crate) fn open() -> bool {
 /// One [`crate::cache::decision_candidates`] for each problem not asked
 /// already.
 pub(crate) fn open_with(ctx: &Ctx<'_, '_>, problems: Vec<Problem>) {
-    // `LUS_CACHE_HOLES=off` decides every hole afresh, so the cache of
-    // holes can be measured apart.
-    static HOLES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let holes = *HOLES.get_or_init(|| !std::env::var("LUS_CACHE_HOLES").is_ok_and(|v| v == "off"));
-    let active = holes && ctx.cache().is_some();
+    let active = wanted(ctx);
     let mut offered: Vec<Offered> = Vec::new();
     for problem in problems {
         let asked = offered

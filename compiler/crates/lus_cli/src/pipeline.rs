@@ -117,7 +117,9 @@ struct Module {
     /// The globals of the module that are `main` (`lang.md` 4.2).
     mains: Vec<GlobalId>,
     /// The verdicts an earlier run kept for globals of the piece.
-    offers: Vec<Offered>,
+    /// The verdicts offered for the module, or `None` when the run keeps
+    /// none and the kernel checks as it does with no verdict.
+    offers: Option<Vec<Offered>>,
 }
 
 /// The run as it ended.
@@ -208,10 +210,12 @@ impl Pipeline {
         let ids: Vec<GlobalId> = (piece.globals.0..piece.globals.1)
             .map(GlobalId::new)
             .collect();
-        let offers = lus_elab::verdicts::offers(run, &ids)
-            .into_iter()
-            .map(offered)
-            .collect();
+        let offers = lus_elab::verdicts::kept(run).then(|| {
+            lus_elab::verdicts::offers(run, &ids)
+                .into_iter()
+                .map(offered)
+                .collect()
+        });
         let ctx = run.ctx();
         let globals = piece.globals.0..piece.globals.1;
         let module = Module {
@@ -430,15 +434,25 @@ impl Copy {
             .collect();
         let some_value = self.signature.some_value();
         let some_value = |name: Name| Some(name) == some_value;
-        self.checking.module_offered(
-            &self.store,
-            &self.signature,
-            &self.info,
-            &globals,
-            &some_value,
-            &self.mains,
-            offers,
-        );
+        match offers {
+            Some(offers) => self.checking.module_offered(
+                &self.store,
+                &self.signature,
+                &self.info,
+                &globals,
+                &some_value,
+                &self.mains,
+                offers,
+            ),
+            None => self.checking.module(
+                &self.store,
+                &self.signature,
+                &self.info,
+                &globals,
+                &some_value,
+                &self.mains,
+            ),
+        }
         self.accepted.extend(self.checking.accepted());
         self.globals.extend(globals);
         (!self.checking.refused() && !self.store.missed()).then_some(())
