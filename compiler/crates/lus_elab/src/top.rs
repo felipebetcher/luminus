@@ -1856,7 +1856,10 @@ fn declare_first_root<'r>(ctx: &mut Ctx<'_, 'r>, mask: GlobalId) {
         None,
         GlobalDecl::new(name, ty, None, Unfold::Transparent, GlobalKind::Extern),
     );
-    ctx.cx_mut().signature_mut().builtins_mut().first_root = Some(global);
+    ctx.cx_mut()
+        .signature_mut()
+        .builtins_mut()
+        .set_first_root(Some(global));
 }
 
 /// Declares the `Blocking` of the first thread once the library has
@@ -1878,7 +1881,10 @@ fn declare_first_blocking<'r>(ctx: &mut Ctx<'_, 'r>, blocking: GlobalId) {
         None,
         GlobalDecl::new(name, ty, None, Unfold::Transparent, GlobalKind::Extern),
     );
-    ctx.cx_mut().signature_mut().builtins_mut().first_blocking = Some(global);
+    ctx.cx_mut()
+        .signature_mut()
+        .builtins_mut()
+        .set_first_blocking(Some(global));
 }
 
 /// What the checker knows by name (`lang.md` 2.11).
@@ -2026,7 +2032,7 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
                 }
                 None => None,
             };
-            let equations = &mut ctx.cx_mut().signature_mut().builtins_mut().equations;
+            let equations = &mut ctx.cx_mut().signature_mut().builtins_mut().equations();
             equations.lt_yes = Some(yes);
             equations.lt_no = no;
         }
@@ -2034,7 +2040,11 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
             if let Some(body) = negated(ctx, *proposition) {
                 let refuted = pi(ctx, body);
                 let no = decided(ctx, refuted);
-                ctx.cx_mut().signature_mut().builtins_mut().equations.eq_no = Some(no);
+                ctx.cx_mut()
+                    .signature_mut()
+                    .builtins_mut()
+                    .equations()
+                    .eq_no = Some(no);
             }
         }
         (_, [_, reason]) => {
@@ -2043,7 +2053,7 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
             if let Some(form) = checked.iter().position(|slot| *slot == Some(id)) {
                 let refuted = pi(ctx, *reason);
                 let misses = decided(ctx, refuted);
-                let equations = &mut ctx.cx_mut().signature_mut().builtins_mut().equations;
+                let equations = &mut ctx.cx_mut().signature_mut().builtins_mut().equations();
                 if let Some(slot) = equations.misses.get_mut(form) {
                     *slot = Some(misses);
                 }

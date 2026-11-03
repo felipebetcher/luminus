@@ -2021,8 +2021,8 @@ impl<'a, 'r> Walk<'a, 'r> {
         }
         // The `Mask` and the `Blocking` of the first thread are bound
         // around the body of `main` and nowhere else (`lang.md` 4.2, 4.8).
-        let first_root = self.cx.signature().builtins().first_root;
-        let first_blocking = self.cx.signature().builtins().first_blocking;
+        let first_root = self.cx.signature().builtins().first_root();
+        let first_blocking = self.cx.signature().builtins().first_blocking();
         // The access to each cell of static memory and the `Device` of each
         // declared value are bound there too (`lang.md` 4.2).
         let signature = self.cx.signature();
@@ -2339,7 +2339,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             // The `Blocking` of the first thread ends with the thread
             // (`lang.md` 4.2).
             Value::Rigid(Head::Global(id), spine)
-                if builtins.first_blocking.is_some()
+                if builtins.first_blocking().is_some()
                     && Some(id) == builtins.global(Known::EffectsBlocking)
                     && spine.is_empty() =>
             {
@@ -2349,7 +2349,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             // the thread is closed, and the mask ends with the thread
             // (`lang.md` 4.2).
             Value::Rigid(Head::Global(id), spine)
-                if builtins.first_root.is_some()
+                if builtins.first_root().is_some()
                     && Some(id) == builtins.global(Known::InvariantMask) =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {

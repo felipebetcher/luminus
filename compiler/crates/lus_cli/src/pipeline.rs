@@ -334,7 +334,7 @@ fn roots_in(signature: &Signature, globals: (u32, u32), type_cons: (u32, u32)) -
             }
         }
     }
-    let equations = signature.builtins().equations;
+    let equations = signature.builtins().equations();
     roots.decided.extend(
         [equations.lt_yes, equations.lt_no, equations.eq_no]
             .into_iter()

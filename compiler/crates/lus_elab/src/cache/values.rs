@@ -347,7 +347,7 @@ impl Answers for Run<'_, '_, '_> {
                 for (name, found) in super::equations(self.ctx) {
                     hasher.text(&name).u8(u8::from(found.is_some()));
                 }
-                for global in [builtins.first_root, builtins.first_blocking] {
+                for global in [builtins.first_root(), builtins.first_blocking()] {
                     match global {
                         Some(id) => {
                             hasher.u8(1);
@@ -371,6 +371,47 @@ impl Answers for Run<'_, '_, '_> {
                     named.push(Entity::Global(value));
                     named.push(Entity::Global(device));
                 }
+                Some(())
+            }
+            // The decided holes of the equations of machine externs, which
+            // a reader compares by id.
+            "equations" => {
+                for (name, found) in super::equations(self.ctx) {
+                    hasher.text(&name);
+                    match found {
+                        Some(id) => {
+                            hasher.u8(1);
+                            named.push(Entity::Decided(id));
+                        }
+                        None => {
+                            hasher.u8(0);
+                        }
+                    }
+                }
+                Some(())
+            }
+            // The tokens a program's first thread starts with.
+            "roots" => {
+                let builtins = signature.builtins();
+                for global in [builtins.first_root(), builtins.first_blocking()] {
+                    match global {
+                        Some(id) => {
+                            hasher.u8(1);
+                            named.push(Entity::Global(id));
+                        }
+                        None => {
+                            hasher.u8(0);
+                        }
+                    }
+                }
+                Some(())
+            }
+            // The name a tuple type ends with when it is a some-type.
+            "some value" => {
+                hasher.text(&format!(
+                    "{:?}",
+                    signature.some_value().map(|name| self.ctx.text_of(name))
+                ));
                 Some(())
             }
             // What a reader of the table asks is whether there is an action.

@@ -3799,7 +3799,7 @@ fn operation_call<'r>(
         return Ok(None);
     };
     let (x, y) = (number(ty, a_bits), number(ty, b_bits));
-    let equations = cx.signature.builtins().equations;
+    let equations = cx.signature.builtins().equations();
     let bits = match operation {
         Operation::Lt => {
             let proof = match x < y {
@@ -4032,7 +4032,7 @@ fn checked_call<'r>(
             pair_with_refl(cx, held, literal_value(ty, bits), depth)?,
         ),
         None => {
-            let misses = cx.signature.builtins().equations.misses;
+            let misses = cx.signature.builtins().equations().misses;
             (
                 error,
                 decided_proof(cx.region(), misses.get(form).copied().flatten(), args),

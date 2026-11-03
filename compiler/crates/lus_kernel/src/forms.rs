@@ -623,7 +623,10 @@ fn some_type<'b, S: Terms>(
         .all(|binder| binder.written == Written::Ghost);
     let named = match &telescope.made {
         Some(made) => made.some,
-        None => (kernel.some_value)(last.name),
+        None => {
+            lus_core::read_set::note(|| lus_core::read_set::Read::Table("some value"));
+            (kernel.some_value)(last.name)
+        }
     };
     (named && erased).then_some((last, left_out))
 }

@@ -194,7 +194,7 @@ impl Fx {
             fx.not_of(fact)
         });
         let add_misses = self.hole(|fx| fx.on_two(lt, 0, 1));
-        let equations = &mut self.b.signature.builtins_mut().equations;
+        let equations = &mut self.b.signature.builtins_mut().equations();
         equations.lt_yes = Some(lt_yes);
         equations.lt_no = Some(lt_no);
         equations.eq_no = Some(eq_no);

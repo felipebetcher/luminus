@@ -225,7 +225,7 @@ impl Lib {
         builtins.set(Known::InvariantMask, Found::Global(mask));
         builtins.set(Known::InvariantBound, Found::Type(bound));
         builtins.set(Known::InvariantBoundCtorTop, Found::Ctor(top));
-        builtins.first_root = Some(first_root);
+        builtins.set_first_root(Some(first_root));
 
         Lib {
             b,

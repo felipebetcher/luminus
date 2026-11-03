@@ -230,7 +230,7 @@ pub fn infer_function_of_class<'r>(
     let (root, blocking) = match is_main {
         true => {
             let builtins = ctx.cx().signature().builtins();
-            (builtins.first_root, builtins.first_blocking)
+            (builtins.first_root(), builtins.first_blocking())
         }
         false => (None, None),
     };
