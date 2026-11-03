@@ -1111,9 +1111,11 @@ before under its key, and one made again as it was read is not written.
 Every row carries an XXH3 sum of its bytes,
 which drops a row written wrong and names a row among those of one key. A
 record asks the rows it names by key and sum, up to 256 in one query, and
-reads of each only what it takes. The terms of a statement are a row of
-their own beside the row of its reads, which names them by their sum, so a
-record reads no read; of a verdict it reads the kernel's bytes. A row a
+reads of each only what it takes. The terms of a statement and the
+kernel's bytes of a verdict are rows of their own beside the row of their
+reads, which names them by their sum, so a record reads no read, and a
+check reads them only once the reads hold. The reads of the passes in an
+entry are read only when they are checked. A row a
 record takes is marked used as one a check finds is, and the rows of reads
 it stands for are marked with the record, once a day. The piece of an entry keeps its ops last, and each op
 goes into the store as it is read.

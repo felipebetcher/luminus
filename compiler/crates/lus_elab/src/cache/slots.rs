@@ -199,18 +199,6 @@ impl lus_image::Image for Reads {
 }
 
 impl Reads {
-    /// Passes over the reads `r` holds next, as [`Reads::get`] would read
-    /// them, with nothing read into memory.
-    pub(crate) fn skip(r: &mut lus_image::Reader) -> lus_image::Read<()> {
-        let words = r.length()?;
-        r.take(words.checked_mul(4).ok_or(lus_image::Bad)?)?;
-        let hashes = r.length()?;
-        r.take(hashes.checked_mul(32).ok_or(lus_image::Bad)?)?;
-        r.bytes()?;
-        r.u32()?;
-        Ok(())
-    }
-
     /// Calls `each` on every read in order, while it says true. False when
     /// a read said false, or the record is not well formed: a record cut
     /// short holds nothing.

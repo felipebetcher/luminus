@@ -100,9 +100,10 @@ pub enum Table {
     /// The record of a module or of a piece of one, by its key: one row a
     /// key, the one written last, which knows the most.
     Module,
-    /// The terms a statement made, by the key of the statement, each named
-    /// by its sum from the statement's row and from records: a record reads
-    /// these and not the reads beside them.
+    /// What a row of another table holds beside what checks it, by that
+    /// row's key, named by its sum from that row and from records: the
+    /// terms a statement made, the kernel's bytes of a verdict. A record
+    /// reads these and not the reads beside them.
     Entry,
     /// A verdict of the kernel, by the key of what it checked.
     Verdict,
