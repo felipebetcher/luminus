@@ -100,6 +100,10 @@ pub enum Table {
     /// The record of a module or of a piece of one, by its key: one row a
     /// key, the one written last, which knows the most.
     Module,
+    /// The terms a statement made, by the key of the statement, each named
+    /// by its sum from the statement's row and from records: a record reads
+    /// these and not the reads beside them.
+    Entry,
     /// A verdict of the kernel, by the key of what it checked.
     Verdict,
     /// A decided hole, by the key of its problem.
@@ -110,9 +114,10 @@ pub enum Table {
 
 impl Table {
     /// Every table.
-    pub const ALL: [Table; 5] = [
+    pub const ALL: [Table; 6] = [
         Table::Statement,
         Table::Module,
+        Table::Entry,
         Table::Verdict,
         Table::Hole,
         Table::Run,
@@ -123,6 +128,7 @@ impl Table {
         match self {
             Table::Statement => "statement",
             Table::Module => "module",
+            Table::Entry => "entry",
             Table::Verdict => "verdict",
             Table::Hole => "hole",
             Table::Run => "run",
@@ -142,6 +148,7 @@ impl Table {
             Table::Verdict => 2,
             Table::Hole => 3,
             Table::Run => 4,
+            Table::Entry => 5,
         }
     }
 }
@@ -206,8 +213,10 @@ pub struct Store {
     /// Whether the local file reported itself broken. It is then set aside,
     /// and this connection reads nothing more of it and writes nothing.
     broken: Cell<bool>,
-    /// The rows marked used and not written yet.
+    /// The rows marked used and not written yet, and the keys whose rows
+    /// of a table are.
     marks: RefCell<Vec<RowId>>,
+    key_marks: RefCell<Vec<(Table, Hash)>>,
 }
 
 impl Store {
@@ -284,6 +293,7 @@ impl Store {
             attached: Vec::new(),
             broken: Cell::new(false),
             marks: RefCell::new(Vec::new()),
+            key_marks: RefCell::new(Vec::new()),
         };
         store.attach(&read_only);
         Ok(store)
@@ -311,6 +321,7 @@ impl Store {
             attached: Vec::new(),
             broken: Cell::new(false),
             marks: RefCell::new(Vec::new()),
+            key_marks: RefCell::new(Vec::new()),
         };
         store.attach(&read_only);
         Some(store)
@@ -695,32 +706,61 @@ impl Store {
         );
     }
 
-    /// Writes the marks of [`Store::used`], in one transaction. Marks that
-    /// cannot be written are dropped.
+    /// Marks `row` used as [`Store::used`] does, and when it is marked, the
+    /// rows of `table` under `keys` with it: the rows a record stands for
+    /// and never reads live as long as the record.
     ///
     /// # Cost
     ///
-    /// Nothing with no marks; else one write transaction, one update a row.
+    /// Constant when `row` is not marked; else a copy of `keys`.
+    pub fn used_along(&self, row: RowId, table: Table, keys: &[Hash]) {
+        if !row.local || now_secs().saturating_sub(row.used) < DAY {
+            return;
+        }
+        self.marks.borrow_mut().push(row);
+        let mut key_marks = self.key_marks.borrow_mut();
+        key_marks.extend(keys.iter().map(|key| (table, *key)));
+    }
+
+    /// Writes the marks of [`Store::used`] and [`Store::used_along`], in one
+    /// transaction. Marks that cannot be written are dropped.
+    ///
+    /// # Cost
+    ///
+    /// Nothing with no marks; else one write transaction, one update a row
+    /// or a key.
     pub fn flush(&self) {
         let mut marks = std::mem::take(&mut *self.marks.borrow_mut());
-        if marks.is_empty() || self.broken.get() {
+        let mut keys = std::mem::take(&mut *self.key_marks.borrow_mut());
+        if (marks.is_empty() && keys.is_empty()) || self.broken.get() {
             return;
         }
         marks.sort_by_key(|row| (row.table.code(), row.id));
         marks.dedup_by_key(|row| (row.table.code(), row.id));
-        if let Err(error) = self.mark(&marks, now_secs()) {
+        keys.sort_by_key(|(table, key)| (table.code(), key.0));
+        keys.dedup();
+        if let Err(error) = self.mark(&marks, &keys, now_secs()) {
             self.dropped(&error);
         }
     }
 
-    /// Writes the date `now` on `marks`.
-    fn mark(&self, marks: &[RowId], now: i64) -> rusqlite::Result<()> {
+    /// Writes the date `now` on `marks`, and on the rows under `keys` not
+    /// marked in the last day.
+    fn mark(&self, marks: &[RowId], keys: &[(Table, Hash)], now: i64) -> rusqlite::Result<()> {
         let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         for table in Table::ALL {
             let sql = format!("UPDATE main.{} SET used = ?1 WHERE id = ?2", table.name());
             let mut statement = transaction.prepare_cached(&sql)?;
             for row in marks.iter().filter(|row| row.table == table) {
                 statement.execute(params![now, row.id])?;
+            }
+            let sql = format!(
+                "UPDATE main.{} SET used = ?1 WHERE key = ?2 AND used < ?3",
+                table.name()
+            );
+            let mut statement = transaction.prepare_cached(&sql)?;
+            for (_, key) in keys.iter().filter(|(of, _)| *of == table) {
+                statement.execute(params![now, key.0, now - DAY])?;
             }
         }
         transaction.commit()
