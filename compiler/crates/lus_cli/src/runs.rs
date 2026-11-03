@@ -267,3 +267,46 @@ pub(crate) fn keep(key: &Hash, files: &Recorded, out: &[u8], err: &[u8], status:
         write.commit();
     });
 }
+
+/// Waits while another process checks the same sources, so that this check
+/// takes what that one kept in place of making it a second time. The key is
+/// the compiler, the arguments and the text of every file the check reads,
+/// so two worktrees of one commit meet. The lock is held until it is
+/// dropped; `None` when there is no store, or when the other process holds
+/// it past `limit`.
+pub(crate) fn claim(
+    check: &Check,
+    sources: &lus_diag::source::SourceMap,
+    limit: std::time::Duration,
+) -> Option<lus_cache::Claim> {
+    let mut hasher = Hasher::new("luminus cache 1 sources");
+    hasher.hash(&lus_elab::kept::identity()).text(&format!(
+        "{:?} {:?} {:?}",
+        check.target, check.format, check.timings
+    ));
+    for file in sources.ids() {
+        hasher
+            .text(sources.path(file))
+            .sized(sources.text(file).as_bytes());
+    }
+    let key = hasher.finish_hash();
+    lus_elab::kept::with_store(|store| {
+        loop {
+            match store.claim(&key) {
+                lus_cache::Claimed::Mine(claim) => return Some(claim),
+                lus_cache::Claimed::Busy(waiter) => {
+                    if !waiter.wait(limit) {
+                        return None;
+                    }
+                }
+            }
+        }
+    })
+    .flatten()
+}
+
+/// Removes from the store what was not used for a month, at most once a
+/// day.
+pub(crate) fn collect() {
+    lus_elab::kept::with_store(|store| store.gc(30, 8 << 30, false));
+}
