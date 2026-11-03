@@ -414,6 +414,34 @@ fn gc_removes_the_oldest_past_the_size() {
 }
 
 #[test]
+fn the_rows_a_record_names_are_marked_with_it() {
+    let scratch = Scratch::new("along");
+    let store = open(scratch.path());
+    let mut write = store.write();
+    write.row(Table::Module, &key(0), b"record", &[]);
+    write.row(Table::Statement, &key(1), b"named", &[]);
+    write.row(Table::Statement, &key(2), b"other", &[]);
+    assert!(write.commit());
+    let record = |store: &Store| store.rows(Table::Module, &key(0))[0].id;
+    let used = |store: &Store, n: u8| store.rows(Table::Statement, &key(n))[0].id.used;
+    // A record marked in the last day marks nothing with it.
+    store.used_along(record(&store), Table::Statement, &[key(1)]);
+    assert!(store.key_marks.borrow().is_empty());
+
+    raw(&store)
+        .execute("UPDATE module SET used = used - ?1", params![2 * DAY])
+        .expect("the record is aged");
+    raw(&store)
+        .execute("UPDATE statement SET used = used - ?1", params![2 * DAY])
+        .expect("the rows are aged");
+    store.used_along(record(&store), Table::Statement, &[key(1)]);
+    store.flush();
+    assert!(now_secs() - record(&store).used < DAY);
+    assert!(now_secs() - used(&store, 1) < DAY);
+    assert!(now_secs() - used(&store, 2) >= 2 * DAY);
+}
+
+#[test]
 fn marks_are_written_once_a_day() {
     let scratch = Scratch::new("marks");
     let store = open(scratch.path());

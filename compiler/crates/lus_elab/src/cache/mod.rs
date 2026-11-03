@@ -42,7 +42,7 @@ use crate::session::ModuleId;
 use crate::top::Elaboration;
 
 /// The version of the bytes of an entry.
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 /// The identity of this compiler: a hash of the sources that build it, so
 /// two builds of the same sources share what they keep.
@@ -141,7 +141,8 @@ pub(crate) enum Ref {
 lus_image::image_enum!(Ref { 0 = Slot(a0), 1 = Own(a0, a1), 2 = Name(a0) });
 
 /// An entry of a statement as the store keeps it: what a check of it
-/// reads, then what it holds, which only the entry taken reads.
+/// reads, and the sum that names what it holds, which only the entry taken
+/// reads.
 #[derive(Clone, Debug)]
 pub(crate) struct Kept {
     reads: Reads,
@@ -151,8 +152,9 @@ pub(crate) struct Kept {
     fuels: Vec<i64>,
     /// Whether it is of the statement whole.
     whole: bool,
-    /// The [`Entry`], as bytes.
-    held: lus_image::Bytes,
+    /// The sum of the row of its [`Entry`] in [`lus_cache::Table::Entry`],
+    /// under the same key.
+    entry: [u8; 16],
 }
 
 lus_image::image_struct!(Kept {
@@ -160,29 +162,17 @@ lus_image::image_struct!(Kept {
     expected,
     fuels,
     whole,
-    held
+    entry
 });
 
-impl Kept {
-    /// What the entry holds.
-    fn open(&self) -> Option<Entry> {
-        open_entry(&self.held.0)
-    }
-
-    /// The fuels and the entry of the kept statement whole the row `bytes`
-    /// holds, as a record takes it: its reads, which it does not check, are
-    /// passed over, and the entry is read in place.
-    fn whole_of(bytes: &[u8]) -> Option<(Vec<i64>, Entry)> {
-        let mut reader = Reader::new(bytes);
-        (u32::get(&mut reader).ok()? == VERSION).then_some(())?;
-        Reads::skip(&mut reader).ok()?;
-        Option::<(Hash, Vec<u32>)>::get(&mut reader).ok()?;
-        let fuels = Vec::<i64>::get(&mut reader).ok()?;
-        bool::get(&mut reader).ok()?.then_some(())?;
-        let held = reader.bytes().ok()?;
-        (reader.left() == 0).then_some(())?;
-        Some((fuels, open_entry(held)?))
-    }
+/// The entry of the statement of `key` its row names by `sum`, read once
+/// the reads of the row hold; its row is marked used.
+fn entry_named(key: &Hash, sum: &[u8; 16]) -> Option<Entry> {
+    let row = with_store(|store| store.rows_named(lus_cache::Table::Entry, &[(*key, *sum)]))?
+        .pop()
+        .flatten()?;
+    with_store(|store| store.used(&[row.id]));
+    open_entry(&row.bytes)
 }
 
 /// The entry `bytes` hold.
@@ -519,7 +509,9 @@ type Entries = Rc<Vec<(Kept, [u8; 16])>>;
 #[derive(Clone, Debug)]
 struct ModuleStmt {
     key: Hash,
+    /// The sum of the row of its entry in [`lus_cache::Table::Entry`].
     sum: [u8; 16],
+    fuels: Vec<i64>,
     binding: lus_image::Words,
     /// The bytes of the statement in its file and its tokens, which the
     /// same prefix lays out alike: no lexing makes them again.
@@ -530,6 +522,7 @@ struct ModuleStmt {
 lus_image::image_struct!(ModuleStmt {
     key,
     sum,
+    fuels,
     binding,
     span,
     tokens
@@ -647,15 +640,18 @@ fn module_begins(ctx: &mut Ctx<'_, '_>, module: ModuleId) {
     };
     // The entries of every statement of the module, asked at once by the
     // keys and sums the record names. The rows a record takes are marked
-    // used as those a check finds are.
+    // used as those a check finds are, and the rows of the statements'
+    // reads, which it does not read, with the record.
     let named: Vec<(Hash, [u8; 16])> = record
         .stmts
         .iter()
         .map(|stmt| (stmt.key, stmt.sum))
         .collect();
-    let found = with_store(|store| store.rows_named(lus_cache::Table::Statement, &named))
-        .unwrap_or_default();
-    let mut used = vec![id];
+    let found =
+        with_store(|store| store.rows_named(lus_cache::Table::Entry, &named)).unwrap_or_default();
+    let keys: Vec<Hash> = named.iter().map(|(key, _)| *key).collect();
+    with_store(|store| store.used_along(id, lus_cache::Table::Statement, &keys));
+    let mut used = Vec::new();
     let rows = found
         .into_iter()
         .map(|row| {
@@ -724,8 +720,9 @@ fn recorded(ctx: &mut Ctx<'_, '_>) -> Option<(Entry, slots::Binding, Vec<i64>, M
         .filter(|stmt| stmt.key == key && stmt.span == span)
         .zip(bytes)
         .and_then(|(stmt, bytes)| {
-            let (fuels, entry) = Kept::whole_of(&bytes)?;
+            let entry = open_entry(&bytes).filter(|entry| entry.whole.is_some())?;
             let binding = slots::Binding::known(slots::Binding::of_words(&stmt.binding.0)?);
+            let fuels = stmt.fuels.clone();
             terms_bound(&entry, &binding).then_some((entry, binding, fuels, stmt))
         });
     // A record that misses one statement holds for none after it.
@@ -1534,12 +1531,12 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
         Some(current) => (current.hash, current.span),
         None => return false,
     };
-    for (kept, sum) in entries
+    for (kept, _) in entries
         .iter()
         .filter(|(kept, _)| kept.whole && chosen.is_none())
     {
         match holds(ctx, closed, kept, None) {
-            Ok(binding) => match kept.open() {
+            Ok(binding) => match entry_named(&key, &kept.entry) {
                 Some(entry) if terms_bound(&entry, &binding) => {
                     let tokens = ctx
                         .cache()
@@ -1548,7 +1545,8 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
                         .unwrap_or_default();
                     let taken = ModuleStmt {
                         key,
-                        sum: *sum,
+                        sum: kept.entry,
+                        fuels: kept.fuels.clone(),
                         binding: lus_image::Words(slots::Binding::words(binding.bound())),
                         span,
                         tokens: lus_image::Words(tokens),
@@ -2214,12 +2212,13 @@ pub(crate) fn before_body(
     }
     let mut chosen = None;
     let fuels_now = relative_fuels(ctx.cache()?, &ctx.fuelled_sites());
+    let key = ctx.cache()?.current.as_ref()?.hash;
     for (kept, _) in entries.iter() {
         if kept.whole || Some(&kept.fuels) != fuels_now.as_ref() {
             continue;
         }
         match holds(ctx, closed, kept, expected_shape.as_ref()) {
-            Ok(binding) => match kept.open() {
+            Ok(binding) => match entry_named(&key, &kept.entry) {
                 Some(entry) if terms_bound(&entry, &binding) => {
                     chosen = Some((entry, binding));
                     break;
@@ -2757,8 +2756,9 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
     let mut rows = Vec::new();
     // What each entry finished is kept as, for the records of modules.
     let mut made: Vec<Option<ModuleStmt>> = Vec::with_capacity(finished.len());
+    let mut held_rows = Vec::new();
     for (hash, pending) in finished {
-        let Some((kept, bound)) = entry_of(ctx, info, pending) else {
+        let Some((kept, held, bound)) = entry_of(ctx, info, pending) else {
             made.push(None);
             continue;
         };
@@ -2770,12 +2770,14 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
                 let bound: Vec<Option<Entity>> = bound.into_iter().map(Some).collect();
                 made.push(Some(ModuleStmt {
                     key: hash,
-                    sum: lus_cache::row_sum(&bytes),
+                    sum: kept.entry,
+                    fuels: kept.fuels.clone(),
                     binding: lus_image::Words(slots::Binding::words(&bound)),
                     span: (0, 0),
                     tokens: lus_image::Words(Vec::new()),
                 }));
                 rows.push((hash, bytes));
+                held_rows.push((hash, held));
             }
             Err(_) => {
                 made.push(None);
@@ -2825,6 +2827,9 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
         for (hash, bytes) in &rows {
             write.row(lus_cache::Table::Statement, hash, bytes, &[]);
         }
+        for (hash, bytes) in &held_rows {
+            write.row(lus_cache::Table::Entry, hash, bytes, &[]);
+        }
         for (prefix, bytes) in modules.iter().chain(&passes) {
             write.row(lus_cache::Table::Module, prefix, bytes, &[]);
         }
@@ -2864,13 +2869,14 @@ fn reference(
     recorder.refer(values::entity_of(outside)?).map(Ref::Slot)
 }
 
-/// The entry of a body whose statement ended clean: its terms read off its
-/// global as the statement left them.
+/// The entry of a body whose statement ended clean, its terms read off its
+/// global as the statement left them: the row that checks it, the bytes of
+/// the entry, and what each slot of the row's reads stood for.
 fn entry_of(
     ctx: &mut Ctx<'_, '_>,
     info: &lus_core::check::CheckInfo,
     pending: Pending,
-) -> Option<(Kept, Vec<Entity>)> {
+) -> Option<(Kept, Vec<u8>, Vec<Entity>)> {
     let state = ctx.cache()?;
     let ends = pending.ends?;
     let text = |name| values::name_text(ctx, name);
@@ -3205,14 +3211,15 @@ fn entry_of(
     };
     let mut writer = Writer::new();
     entry.put(&mut writer);
+    let held = writer.finish().ok()?;
     let kept = Kept {
         reads,
         expected: pending.expected,
         fuels: pending.fuels,
         whole: entry.whole.is_some(),
-        held: lus_image::Bytes(writer.finish().ok()?),
+        entry: lus_cache::row_sum(&held),
     };
-    Some((kept, bound))
+    Some((kept, held, bound))
 }
 
 // ---- the passes ------------------------------------------------------------------
