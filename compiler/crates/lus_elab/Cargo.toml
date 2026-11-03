@@ -14,12 +14,16 @@ workspace = true
 testing = ["dep:lus_testkit"]
 
 [dependencies]
+lus_cache = { workspace = true }
 lus_image = { workspace = true }
 lus_core = { workspace = true }
 lus_decide = { workspace = true }
 lus_diag = { workspace = true }
 lus_syntax = { workspace = true }
 lus_testkit = { workspace = true, optional = true }
+
+[build-dependencies]
+blake3 = { workspace = true }
 
 [dev-dependencies]
 # The tests name the machine of `std.target` as the command does.

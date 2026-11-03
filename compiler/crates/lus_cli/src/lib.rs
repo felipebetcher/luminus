@@ -15,6 +15,7 @@ mod layouts;
 mod lowering;
 mod output;
 mod pipeline;
+mod runs;
 
 use std::io::Write;
 
@@ -169,7 +170,7 @@ fn work(command: Command, settings: Settings, out: &mut dyn Write, err: &mut dyn
         return status;
     }
     match command {
-        Command::Check(check) => check_files(&check, settings, out, err),
+        Command::Check(check) => check_kept(&check, settings, out, err),
         Command::Build(what) => build::build(&what, &settings, err),
         Command::Run(running) => build::run(&running, &settings, out, err),
         Command::Dump(Dump::Rir(entry, target)) => build::dump_rir(&entry, target, out, err),
@@ -295,13 +296,55 @@ enum OneFile {
     Tree,
 }
 
+/// `lus check`, or what a check of the same arguments over the same files
+/// wrote, when the store kept it (`runs`). Under `LUS_CACHE=verify` the
+/// check runs, and a difference from what was kept is said on standard
+/// error and ends the run with the status of an error of the compiler.
+fn check_kept(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let Some(key) = runs::key(check) else {
+        return check_files(check, settings, &DiskFiles, out, err);
+    };
+    let kept = runs::replay(&key);
+    let verify = lus_elab::kept::verifies();
+    if let Some((wrote, said, status)) = &kept
+        && !verify
+    {
+        let _ = out.write_all(wrote);
+        let _ = err.write_all(said);
+        return *status;
+    }
+    let files = runs::Recorded::new();
+    let mut wrote = Vec::new();
+    let mut said = Vec::new();
+    let status = check_files(check, settings, &files, &mut wrote, &mut said);
+    let _ = out.write_all(&wrote);
+    let _ = err.write_all(&said);
+    match kept {
+        Some(found) if found != (wrote.clone(), said.clone(), status) => {
+            let _ = writeln!(err, "lus: verify: the kept check of these files wrote otherwise");
+            3
+        }
+        Some(_) => status,
+        None => {
+            runs::keep(&key, &files, &wrote, &said, status);
+            status
+        }
+    }
+}
+
 /// `lus check`: finds the modules of the run, names their top level, checks
 /// the types of every definition, runs the kernel on those with no error,
 /// and prints the diagnostics to standard output in the order of the modules.
-fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+fn check_files(
+    check: &Check,
+    _settings: Settings,
+    files: &dyn lus_elab::files::Files,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
     let mut clock = Clock::new();
     let target = check.target.unwrap_or_else(build::default_target);
-    let session = session_of(&check.roots, &check.paths, target);
+    let session = session_from(files, &check.roots, &check.paths, target);
     clock.lap("modules and names");
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
@@ -570,17 +613,27 @@ fn dump_modules(
 /// `std` the module `std.target` is the one the compiler writes for `target`
 /// (`lang.md` 6).
 fn session_of(roots: &[(String, String)], paths: &[String], target: Target) -> Session {
+    session_from(&DiskFiles, roots, paths, target)
+}
+
+/// The same, over the files `below`.
+fn session_from(
+    below: &dyn lus_elab::files::Files,
+    roots: &[(String, String)],
+    paths: &[String],
+    target: Target,
+) -> Session {
     let library = roots.iter().find(|(name, _)| name == "std");
     let mut session = match library {
         Some((_, dir)) => {
             let overlay = Overlay {
-                below: &DiskFiles,
+                below,
                 path: files::target_path(dir),
                 text: target_module(target.constructor()),
             };
             load(&overlay, roots, paths)
         }
-        None => load(&DiskFiles, roots, paths),
+        None => load(below, roots, paths),
     };
     collect(&mut session);
     session
