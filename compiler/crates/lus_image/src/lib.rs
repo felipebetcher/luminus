@@ -17,7 +17,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 #[allow(clippy::disallowed_types)]
 use std::collections::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
-use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::num::NonZeroU32;
 use std::ops::Range;
 use std::rc::Rc;
@@ -454,20 +454,6 @@ impl Image for &'static str {
     }
 }
 
-/// A list the program holds for good, such as the orders an instruction
-/// admits. One read is kept for the rest of the process.
-impl<T: Image + 'static> Image for &'static [T] {
-    fn put(&self, w: &mut Writer) {
-        w.length(self.len());
-        for item in self.iter() {
-            item.put(w);
-        }
-    }
-    fn get(r: &mut Reader) -> Read<Self> {
-        Ok(Box::leak(Vec::<T>::get(r)?.into_boxed_slice()))
-    }
-}
-
 impl<T: Image> Image for Box<T> {
     fn put(&self, w: &mut Writer) {
         (**self).put(w);
@@ -710,29 +696,6 @@ impl<K: Image + Ord> Image for BTreeSet<K> {
     }
 }
 
-/// A map by hash is written in the order it iterates, and read back by
-/// inserting in that order. No reader of a map by hash depends on its order.
-#[allow(clippy::disallowed_types)]
-impl<K: Image + Eq + Hash, V: Image, S: BuildHasher + Default> Image for HashMap<K, V, S> {
-    fn put(&self, w: &mut Writer) {
-        w.length(self.len());
-        for (key, value) in self {
-            key.put(w);
-            value.put(w);
-        }
-    }
-    fn get(r: &mut Reader) -> Read<Self> {
-        let len = r.length()?;
-        let mut map = HashMap::with_capacity_and_hasher(len, S::default());
-        for _ in 0..len {
-            let key = K::get(r)?;
-            let value = V::get(r)?;
-            map.insert(key, value);
-        }
-        Ok(map)
-    }
-}
-
 macro_rules! image_tuples {
     ($(($($t:ident),+);)*) => {$(
         #[allow(non_snake_case)]
@@ -787,27 +750,6 @@ impl Image for BigInt {
     }
 }
 
-/// A sum of `bytes` that a change to any of them changes, almost surely: a
-/// file cut short, or with bits flipped, gives another sum. It guards
-/// against damage, not against a writer that means harm, and reads eight
-/// bytes at a step.
-pub fn checksum(bytes: &[u8]) -> u64 {
-    const K: u64 = 0x9E37_79B9_7F4A_7C15;
-    let mut sum: u64 = (bytes.len() as u64).wrapping_mul(K);
-    let mut words = bytes.chunks_exact(8);
-    for word in &mut words {
-        let mut eight = [0u8; 8];
-        eight.copy_from_slice(word);
-        sum = (sum.rotate_left(23) ^ u64::from_le_bytes(eight)).wrapping_mul(K);
-    }
-    let mut last = [0u8; 8];
-    for (to, from) in last.iter_mut().zip(words.remainder()) {
-        *to = *from;
-    }
-    sum = (sum.rotate_left(23) ^ u64::from_le_bytes(last)).wrapping_mul(K);
-    sum ^ (sum >> 29)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -846,18 +788,6 @@ mod tests {
         let back = Vec::<Rc<u32>>::get(&mut Reader::new(&bytes)).unwrap();
         assert!(Rc::ptr_eq(&back[0], &back[1]));
         assert_eq!(*back[2], 8);
-    }
-
-    #[test]
-    fn a_flipped_bit_changes_the_sum() {
-        let bytes: Vec<u8> = (0..1000u32).map(|n| (n * 7) as u8).collect();
-        let sum = checksum(&bytes);
-        for at in [0, 7, 8, 500, 999] {
-            let mut changed = bytes.clone();
-            changed[at] ^= 1;
-            assert_ne!(checksum(&changed), sum);
-        }
-        assert_ne!(checksum(&bytes[..999]), sum);
     }
 
     #[test]
