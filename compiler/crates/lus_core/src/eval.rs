@@ -419,7 +419,16 @@ struct Globals<'r> {
 struct Layouts<'r> {
     stands: Stands,
     values: IdMap<Vec<crate::layout::Piece>, Kept<'r>>,
+    /// The shape of each forced type laid out, by its identity and the
+    /// local definitions in force: a type of one identity is one value of
+    /// the region, whose arguments force the same under the same
+    /// definitions, so its shape is found without a walk.
+    shapes: IdMap<ShapeKey, Vec<crate::layout::Piece>>,
 }
+
+/// What a shape is kept under: the identity of the forced type, the level
+/// past the local definitions, and the innermost definition in force.
+pub(crate) type ShapeKey = (crate::value::Identity, u32, Option<DefStamp>);
 
 /// One layout kept.
 struct Kept<'r> {
@@ -1548,6 +1557,7 @@ impl<'r> Cx<'r> {
         let mut layouts = self.layouts.borrow_mut();
         if layouts.stands != stands {
             layouts.values.clear();
+            layouts.shapes.clear();
             layouts.stands = stands;
         }
         let Kept {
@@ -1581,6 +1591,7 @@ impl<'r> Cx<'r> {
         let mut layouts = self.layouts.borrow_mut();
         if layouts.stands != stands {
             layouts.values.clear();
+            layouts.shapes.clear();
             layouts.stands = stands;
         }
         layouts.values.insert(
@@ -1592,6 +1603,36 @@ impl<'r> Cx<'r> {
                 reads,
             },
         );
+    }
+
+    /// The shape kept for a forced type of this identity, under the local
+    /// definitions in force now.
+    ///
+    /// # Cost
+    ///
+    /// One lookup and a copy of the shape.
+    pub(crate) fn kept_shape(&self, key: &ShapeKey) -> Option<Vec<crate::layout::Piece>> {
+        let layouts = self.layouts.borrow();
+        if layouts.stands != self.stands() {
+            return None;
+        }
+        layouts.shapes.get(key).cloned()
+    }
+
+    /// Keeps the shape found for a forced type of this identity.
+    ///
+    /// # Cost
+    ///
+    /// One hash of the key and a copy of the shape.
+    pub(crate) fn keep_shape(&self, key: ShapeKey, shape: &[crate::layout::Piece]) {
+        let stands = self.stands();
+        let mut layouts = self.layouts.borrow_mut();
+        if layouts.stands != stands {
+            layouts.values.clear();
+            layouts.shapes.clear();
+            layouts.stands = stands;
+        }
+        layouts.shapes.insert(key, shape.to_vec());
     }
 
     /// Says that a layout was cut short because its type held itself.
