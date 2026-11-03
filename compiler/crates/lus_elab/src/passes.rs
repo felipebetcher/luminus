@@ -205,7 +205,7 @@ fn types_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut Ve
     if ids.is_empty() {
         return;
     }
-    let edges = type_edges(run.ctx(), &ids);
+    let edges = type_edges(run.ctx(), &ids, module.globals);
     for group in components(ids.len(), &edges) {
         let group: Vec<TypeConId> = group
             .iter()
@@ -474,8 +474,10 @@ fn global_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[GlobalId]) -> Vec<Vec<usize>> {
 /// A mention may stand behind a name: a forward declaration `Odd: Type;` is a
 /// global with no body while the fields of the other type are elaborated, and
 /// only later does that global become the type former. So the walk follows
-/// the body of every global it meets.
-fn type_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[TypeConId]) -> Vec<Vec<usize>> {
+/// the body of every global of the module it meets, `globals`; a global of
+/// another module comes from one this module imports, which cannot name a
+/// type former of this one.
+fn type_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[TypeConId], globals: (u32, u32)) -> Vec<Vec<usize>> {
     let places: BTreeMap<u32, usize> = ids
         .iter()
         .enumerate()
@@ -485,7 +487,7 @@ fn type_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[TypeConId]) -> Vec<Vec<usize>> {
         .map(|id| {
             let mut out = BTreeSet::new();
             for ty in field_types(ctx, *id) {
-                for other in type_cons_in(ctx, ty) {
+                for other in type_cons_in(ctx, ty, globals) {
                     if let Some(at) = places.get(&other.index()) {
                         out.insert(*at);
                     }
@@ -515,8 +517,9 @@ fn field_types<'r>(ctx: &Ctx<'_, 'r>, id: TypeConId) -> Vec<TermId> {
     out
 }
 
-/// Every type former a term mentions, through the body of any name it meets.
-fn type_cons_in<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> BTreeSet<TypeConId> {
+/// Every type former a term mentions, through the body of any name it meets
+/// among `globals`.
+fn type_cons_in<'r>(ctx: &Ctx<'_, 'r>, term: TermId, globals: (u32, u32)) -> BTreeSet<TypeConId> {
     let mut out = BTreeSet::new();
     let mut seen: IdSet<u32> = IdSet::default();
     let mut todo = vec![term];
@@ -527,7 +530,7 @@ fn type_cons_in<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> BTreeSet<TypeConId> {
                     out.insert(id);
                 }
                 Term::Global(id) => {
-                    if !seen.insert(id.index()) {
+                    if !(globals.0..globals.1).contains(&id.index()) || !seen.insert(id.index()) {
                         continue;
                     }
                     if let Some(body) = ctx.cx().signature().global(id).and_then(|decl| decl.body())
