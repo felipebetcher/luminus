@@ -13,7 +13,7 @@ the compiler needs.
 | A whole `check`: what it wrote, by the questions it asked of the file system | `lus_cli/src/runs.rs` | done; `LUS_CACHE=verify` compares |
 | A lock on the sources of a check, so a second process waits and takes | `runs::claim` | done |
 | The body of a definition, by its tokens, reads in slots under a one-to-one binding | `lus_elab/src/cache/` | done |
-| A statement whole: its declaration, its globals and the tables that hold something of them made again from the entry | `cache::take_whole`, `apply_whole`, `record_whole`; the journal of `Signature` | done; 2102 of 2437 statements of std and examples |
+| A statement whole: its declaration, its globals and the tables that hold something of them made again from the entry | `cache::take_whole`, `apply_whole`, `record_whole`; the journal of `Signature` | done; 2468 of 2470 statements of std and examples, type formers and the parts of async functions included |
 | Decided holes by their problem | `lus_elab/src/decisions.rs`, `cache::decision_*` | done; kept only by a check whose store held entries |
 | Verdicts of the kernel | `lus_kernel/src/verdict.rs`, `cache::verdict_*`, `lus_cli/src/pipeline.rs` | done |
 | Terms read when asked (a base layer of the store) | branch `worktree-agent-ae6c34e80a5305d64` | written, not merged |
@@ -61,8 +61,8 @@ a store written by the first line:
 | no cache | 25.2 s |
 | first check, writing the store | 31.8 s |
 | the same check again | 0.01 s |
-| the same check, its whole check left out (`LUS_CACHE_RUNS=off`) | 5.7 s |
-| a local of `std.vec.lend` renamed (against 19.2 s with no cache) | 5.9 s |
+| the same check, its whole check left out (`LUS_CACHE_RUNS=off`) | 4.6 s |
+| a local of `std.vec.lend` renamed (against 18.4 s with no cache) | 5.1 s |
 | `std/vec.lus` alone, from that store | 0.42 s |
 | `std/evented.lus` alone | 1.78 s |
 | `examples/hello.lus` | 0.46 s |
@@ -78,8 +78,12 @@ recursion check of the attempts, the compaction of the store.
 
 ## Left
 
-- Statements that make a type former, about 300: a type former carries
-  what the context knows of it beside the signature.
+- The parts of async functions, the 1.75 s of the 1.8 s a warm check still
+  spent elaborating, are taken whole. A part elaborated after a plain
+  function taken whole is built from what the plain function kept, and a
+  part taken after a plain function elaborated holds while what it saw
+  hashes the same: both checked by forcing each case, with the same
+  diagnostics and the same runtime IR of five async programs.
 - The passes of a group or a type former kept as those of one body are.
 - Reads checked once for a module instead of once for each statement.
 - The default: the cache is on only with `LUS_CACHE=on` or
