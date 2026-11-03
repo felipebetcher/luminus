@@ -28,6 +28,8 @@ pub(crate) struct Run<'c, 's, 'r> {
     /// The table of what may not end, where a read of it may be checked.
     pub(crate) closed: Option<&'c mut Table>,
     pub(crate) state: &'c State,
+    /// The tables of the passes, where a read of them may be checked.
+    pub(crate) info: Option<&'c lus_core::check::CheckInfo>,
 }
 
 /// What a thing outside a piece is as an entity; a name is none.
@@ -172,6 +174,7 @@ impl Run<'_, '_, '_> {
                 }
                 Some((hasher.finish_hash(), named))
             }
+            (Of::Info, Entity::Global(id)) => Some((self.info?.global_hash(id), Vec::new())),
             (Of::Closed, Entity::Global(id)) => {
                 let closed = self.closed.as_deref_mut()?;
                 let facts = (
@@ -310,7 +313,7 @@ impl Answers for Run<'_, '_, '_> {
     }
 
     fn value(&mut self, of: Of, entity: Entity) -> Option<(Hash, Vec<Entity>)> {
-        let kept = self.state.final_entity(entity);
+        let kept = of != Of::Info && self.state.final_entity(entity);
         if kept && let Some(found) = self.state.values.borrow().get(&(of, entity)) {
             return found.clone();
         }

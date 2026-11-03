@@ -706,6 +706,7 @@ fn holds(
         ctx,
         closed: Some(closed),
         state,
+        info: None,
     };
     let Some(mut binding) = slots::check(&entry.reads, &[here], &mut run) else {
         let why = slots::first_broken(&entry.reads, &[here], &mut run);
@@ -745,6 +746,7 @@ pub(crate) fn fuels_to_try(ctx: &mut Ctx<'_, '_>, closed: &mut Table) -> Option<
         ctx,
         closed: Some(closed),
         state,
+        info: None,
     };
     let found = entries.iter().find(|entry| {
         !entry.fuels.is_empty() && slots::check(&entry.reads, &[here], &mut run).is_some()
@@ -1150,13 +1152,23 @@ fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: Option<Globa
             Read::Derived("closed", id) if Some(id) != own => {
                 values.push((Of::Closed, Entity::Global(id)));
             }
+            Read::Derived("info", id) if Some(id) != own => {
+                values.push((Of::Info, Entity::Global(id)));
+            }
             Read::Table(name) => tables.push(name.to_string()),
             Read::Builtin(at) => {
                 if let Some(known) = Known::ALL.get(at as usize) {
                     tables.push(format!("builtin {}", known.name()));
                 }
             }
-            Read::Body(_) | Read::HasBody(_) | Read::Derived(..) => {}
+            Read::Body(_) | Read::HasBody(_) => {}
+            Read::Derived(table, id) => {
+                // A table this record cannot check, or a read of the
+                // reader's own global, which is what it keeps.
+                if table != "closed" && table != "info" || Some(id) != own {
+                    recorder.lose();
+                }
+            }
         }
     }
     for name in tables {
@@ -1253,6 +1265,7 @@ pub(crate) fn after_body(
         ctx,
         closed: Some(closed),
         state,
+        info: None,
     };
     let mut recorder = Recorder::new(&mut run, &[here], &own);
     record_reads(&mut recorder, reads, Some(global));
@@ -1500,6 +1513,7 @@ fn entry_of(
         ctx,
         closed: None,
         state,
+        info: None,
     };
     let mut recorder = Recorder::resume(&mut run, pending.parts, &own);
     let mut outside = Vec::with_capacity(piece.outside.len());
@@ -1581,6 +1595,7 @@ pub(crate) fn passes_end(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: Glob
         ctx,
         closed: Some(closed),
         state,
+        info: None,
     };
     let mut recorder = Recorder::new(&mut run, &[here], &own);
     record_reads(&mut recorder, reads, Some(global));
@@ -1632,6 +1647,7 @@ pub(crate) fn passes_hold(ctx: &Ctx<'_, '_>, closed: &mut Table, taken: &Taken) 
         ctx,
         closed: Some(closed),
         state,
+        info: None,
     };
     slots::check(&taken.reads, &[here], &mut run).is_some()
 }
@@ -1713,17 +1729,297 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
 
 // ---- verdicts of the kernel and decided holes -------------------------------------
 
-/// The verdicts kept for globals of this run whose reads hold. None yet:
-/// the store of verdicts comes with the store of entries.
-pub(crate) fn verdict_offers(
-    _run: &mut Elaboration<'_, '_>,
-    _globals: &[GlobalId],
-) -> Vec<crate::verdicts::Offer> {
-    Vec::new()
+/// A verdict of the kernel as the store keeps it, under the key of each of
+/// its globals: the keys of all of them in order, what their check read in
+/// slots, the first slots being the globals, and the kernel's own bytes,
+/// with ids numbered by those slots.
+#[derive(Clone, Debug)]
+struct KeptVerdict {
+    members: Vec<Hash>,
+    reads: Reads,
+    payload: Vec<u8>,
 }
 
-/// Keeps what the kernel found. Nothing yet: see [`verdict_offers`].
-pub(crate) fn keep_verdicts(_run: &mut Elaboration<'_, '_>, _found: Vec<crate::verdicts::Found>) {}
+lus_image::image_struct!(KeptVerdict {
+    members,
+    reads,
+    payload
+});
+
+/// The key of a global for a verdict: the shapes of its type and of its
+/// body, and what the tables of the passes say of it. Its own reads are
+/// what the verdict's record holds.
+fn verdict_key(
+    ctx: &Ctx<'_, '_>,
+    info: &lus_core::check::CheckInfo,
+    global: GlobalId,
+) -> Option<Hash> {
+    let decl = *ctx.cx().signature().global(global)?;
+    let was = read_set::pause();
+    let ty = shape_of(ctx, decl.ty);
+    let body = decl.body_unnoted().map(|body| shape_of(ctx, body));
+    read_set::resume(was);
+    let (ty, ty_named) = ty?;
+    let mut hasher = Hasher::new("luminus cache 1 verdict");
+    hasher.hash(&ty).u64(ty_named.len() as u64);
+    match body {
+        Some(found) => {
+            let (body, body_named) = found?;
+            hasher.u8(1).hash(&body).u64(body_named.len() as u64);
+        }
+        None => {
+            hasher.u8(0);
+        }
+    }
+    hasher
+        .text(&format!("{:?} {:?}", decl.kind, decl.unfold))
+        .hash(&info.global_hash(global));
+    Some(hasher.finish_hash())
+}
+
+/// Moves the ids of a kept verdict into this run, by the binding of its
+/// slots.
+struct IntoRun(Vec<Option<Entity>>);
+
+impl lus_core::ids::Relocate for IntoRun {
+    fn global(&mut self, id: GlobalId) -> Option<GlobalId> {
+        match self.0.get(id.index() as usize).copied().flatten()? {
+            Entity::Global(found) => Some(found),
+            _ => None,
+        }
+    }
+    fn type_con(&mut self, id: TypeConId) -> Option<TypeConId> {
+        match self.0.get(id.index() as usize).copied().flatten()? {
+            Entity::TypeCon(found) => Some(found),
+            _ => None,
+        }
+    }
+    fn ctor(&mut self, id: CtorId) -> Option<CtorId> {
+        match self.0.get(id.index() as usize).copied().flatten()? {
+            Entity::Ctor(found) => Some(found),
+            _ => None,
+        }
+    }
+    fn level(&mut self, id: LevelId) -> Option<LevelId> {
+        match self.0.get(id.index() as usize).copied().flatten()? {
+            Entity::Level(found) => Some(found),
+            _ => None,
+        }
+    }
+    fn term(&mut self, _: TermId) -> Option<TermId> {
+        None
+    }
+    fn telescope(&mut self, _: lus_core::ids::TelescopeId) -> Option<lus_core::ids::TelescopeId> {
+        None
+    }
+    fn let_id(&mut self, _: lus_core::ids::LetId) -> Option<lus_core::ids::LetId> {
+        None
+    }
+    fn match_id(&mut self, _: lus_core::ids::MatchId) -> Option<lus_core::ids::MatchId> {
+        None
+    }
+    fn fix(&mut self, _: lus_core::ids::FixId) -> Option<lus_core::ids::FixId> {
+        None
+    }
+    fn decided(&mut self, _: lus_core::ids::DecidedId) -> Option<lus_core::ids::DecidedId> {
+        None
+    }
+}
+
+/// Moves the ids of this run into the slots of a record being written.
+struct IntoSlots<'r, 'a>(&'r mut Recorder<'a>);
+
+impl IntoSlots<'_, '_> {
+    fn slot(&mut self, entity: Entity) -> Option<u32> {
+        self.0.refer(entity)
+    }
+}
+
+impl lus_core::ids::Relocate for IntoSlots<'_, '_> {
+    fn global(&mut self, id: GlobalId) -> Option<GlobalId> {
+        self.slot(Entity::Global(id)).map(GlobalId::new)
+    }
+    fn type_con(&mut self, id: TypeConId) -> Option<TypeConId> {
+        self.slot(Entity::TypeCon(id)).map(TypeConId::new)
+    }
+    fn ctor(&mut self, id: CtorId) -> Option<CtorId> {
+        self.slot(Entity::Ctor(id)).map(CtorId::new)
+    }
+    fn level(&mut self, id: LevelId) -> Option<LevelId> {
+        self.slot(Entity::Level(id)).map(LevelId::new)
+    }
+    fn term(&mut self, _: TermId) -> Option<TermId> {
+        None
+    }
+    fn telescope(&mut self, _: lus_core::ids::TelescopeId) -> Option<lus_core::ids::TelescopeId> {
+        None
+    }
+    fn let_id(&mut self, _: lus_core::ids::LetId) -> Option<lus_core::ids::LetId> {
+        None
+    }
+    fn match_id(&mut self, _: lus_core::ids::MatchId) -> Option<lus_core::ids::MatchId> {
+        None
+    }
+    fn fix(&mut self, _: lus_core::ids::FixId) -> Option<lus_core::ids::FixId> {
+        None
+    }
+    fn decided(&mut self, _: lus_core::ids::DecidedId) -> Option<lus_core::ids::DecidedId> {
+        None
+    }
+}
+
+/// The verdicts kept for `globals`, among those of this run, whose reads
+/// read the same now, each once.
+pub(crate) fn verdict_offers(
+    run: &mut Elaboration<'_, '_>,
+    globals: &[GlobalId],
+) -> Vec<crate::verdicts::Offer> {
+    let info = run.check_info().clone();
+    let ctx = run.ctx();
+    let Some(state) = ctx.cache() else {
+        return Vec::new();
+    };
+    let keys: Vec<(GlobalId, Hash)> = globals
+        .iter()
+        .filter_map(|global| Some((*global, verdict_key(ctx, &info, *global)?)))
+        .collect();
+    let mut by_key: BTreeMap<Hash, Vec<GlobalId>> = BTreeMap::new();
+    for (global, key) in &keys {
+        by_key.entry(*key).or_default().push(*global);
+    }
+    let mut offered: BTreeSet<GlobalId> = BTreeSet::new();
+    let mut offers = Vec::new();
+    for (global, key) in &keys {
+        if offered.contains(global) {
+            continue;
+        }
+        for row in rows(lus_cache::Table::Verdict, key) {
+            let mut reader = Reader::new(&row.bytes);
+            if u32::get(&mut reader).ok() != Some(VERSION) {
+                continue;
+            }
+            let Ok(kept) = KeptVerdict::get(&mut reader) else {
+                continue;
+            };
+            // Each member is the one global of this run with its key; the
+            // global asked for is the member whose key it has.
+            let members: Option<Vec<GlobalId>> = kept
+                .members
+                .iter()
+                .map(|member| match by_key.get(member).map(Vec::as_slice) {
+                    Some([one]) => Some(*one),
+                    Some(many) if member == key && many.contains(global) => Some(*global),
+                    _ => None,
+                })
+                .collect();
+            let Some(members) = members.filter(|members| members.contains(global)) else {
+                continue;
+            };
+            if members.iter().any(|member| offered.contains(member)) {
+                continue;
+            }
+            let seeds: Vec<Entity> = members
+                .iter()
+                .map(|member| Entity::Global(*member))
+                .collect();
+            let mut answers = Run {
+                ctx,
+                closed: None,
+                state,
+                info: Some(&info),
+            };
+            let Some(binding) = slots::check(&kept.reads, &seeds, &mut answers) else {
+                if debug() {
+                    let why = slots::first_broken(&kept.reads, &seeds, &mut answers);
+                    eprintln!("cache: verdict of {global:?}: {}", why.unwrap_or_default());
+                }
+                continue;
+            };
+            let bound: Vec<Option<Entity>> = (0..kept.reads.slots)
+                .map(|slot| binding.get(slot))
+                .collect();
+            with_store(|store| store.used(&[row.id]));
+            offered.extend(members.iter().copied());
+            offers.push(crate::verdicts::Offer {
+                globals: members,
+                payload: kept.payload,
+                relocate: Box::new(IntoRun(bound)),
+            });
+            break;
+        }
+    }
+    offers
+}
+
+/// Keeps what the kernel found, for a later run.
+pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::verdicts::Found>) {
+    let info = run.check_info().clone();
+    let ctx = run.ctx();
+    let Some(state) = ctx.cache() else {
+        return;
+    };
+    let mut rows = Vec::new();
+    for verdict in found {
+        let keys: Option<Vec<Hash>> = verdict
+            .globals
+            .iter()
+            .map(|global| verdict_key(ctx, &info, *global))
+            .collect();
+        let Some(keys) = keys else {
+            continue;
+        };
+        let members: BTreeSet<GlobalId> = verdict.globals.iter().copied().collect();
+        let own = |entity: Entity| matches!(entity, Entity::Global(id) if members.contains(&id));
+        let seeds: Vec<Entity> = verdict
+            .globals
+            .iter()
+            .map(|global| Entity::Global(*global))
+            .collect();
+        let mut answers = Run {
+            ctx,
+            closed: None,
+            state,
+            info: Some(&info),
+        };
+        let mut recorder = Recorder::new(&mut answers, &seeds, &own);
+        // The kernel's reads of the members are what the key holds.
+        let reads: Vec<Read> = verdict
+            .reads
+            .into_iter()
+            .filter(|read| match read {
+                Read::Decl(id) | Read::Body(id) | Read::HasBody(id) | Read::Derived(_, id) => {
+                    !members.contains(id)
+                }
+                _ => true,
+            })
+            .collect();
+        record_reads(&mut recorder, reads, None);
+        let payload = (verdict.payload)(&mut IntoSlots(&mut recorder));
+        let (Some(payload), Some(reads)) = (payload, recorder.finish()) else {
+            continue;
+        };
+        let kept = KeptVerdict {
+            members: keys.clone(),
+            reads,
+            payload,
+        };
+        let mut writer = Writer::new();
+        VERSION.put(&mut writer);
+        kept.put(&mut writer);
+        if let Ok(bytes) = writer.finish() {
+            for key in keys {
+                rows.push((key, bytes.clone()));
+            }
+        }
+    }
+    with_store(|store| {
+        let mut write = store.write();
+        for (key, bytes) in &rows {
+            write.row(lus_cache::Table::Verdict, key, bytes, &[]);
+        }
+        write.commit();
+    });
+}
 
 /// A decision of a hole an earlier run kept for a problem of the same
 /// shape, whose reads hold now, moved into this run.
@@ -1776,6 +2072,7 @@ fn reads_of(reads: &Reads, binding: &slots::Binding) -> Vec<Read> {
                     (Of::TypeCon, Some(Entity::TypeCon(id))) => Read::TypeCon(id),
                     (Of::Ctor, Some(Entity::Ctor(id))) => Read::Ctor(id),
                     (Of::Closed, Some(Entity::Global(id))) => Read::Derived("closed", id),
+                    (Of::Info, Some(Entity::Global(id))) => Read::Derived("info", id),
                     _ => continue,
                 };
                 found.push(read);
@@ -1843,6 +2140,7 @@ pub(crate) fn decision_candidates(
             ctx,
             closed: None,
             state,
+            info: None,
         };
         let Some(binding) = slots::check(&kept.reads, &seeds, &mut run) else {
             continue;
@@ -1888,6 +2186,7 @@ pub(crate) fn keep_decision(
         ctx,
         closed: None,
         state,
+        info: None,
     };
     let mut recorder = Recorder::new(&mut run, &seeds, &own);
     record_reads(&mut recorder, reads, None);

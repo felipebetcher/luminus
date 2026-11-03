@@ -140,7 +140,10 @@ enum Answer {
         endless: Option<bool>,
     },
     /// The fields of a constructor that only code that runs calls.
-    Ctor { id: CtorId, fields: Option<Vec<bool>> },
+    Ctor {
+        id: CtorId,
+        fields: Option<Vec<bool>>,
+    },
     /// The parameters of a type former used only strictly positively.
     Former {
         id: TypeConId,

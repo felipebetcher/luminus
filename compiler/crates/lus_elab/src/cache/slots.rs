@@ -65,9 +65,11 @@ pub(crate) enum Of {
     Ctor,
     /// What `check::closed` derives of a global.
     Closed,
+    /// What the tables of the passes say of a global.
+    Info,
 }
 
-lus_image::image_enum!(Of { 0 = Decl, 1 = Body, 2 = Has, 3 = TypeCon, 4 = Ctor, 5 = Closed });
+lus_image::image_enum!(Of { 0 = Decl, 1 = Body, 2 = Has, 3 = TypeCon, 4 = Ctor, 5 = Closed, 6 = Info });
 
 /// One read of a record, in slots.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -516,6 +518,11 @@ impl<'a> Recorder<'a> {
     /// as a read is.
     pub(crate) fn refer(&mut self, entity: Entity) -> Option<u32> {
         self.reach(entity)
+    }
+
+    /// Says the record cannot be checked: it read what no record holds.
+    pub(crate) fn lose(&mut self) {
+        self.lost = true;
     }
 
     /// The record, or `None` when a thing could not be found again.
