@@ -7754,7 +7754,11 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                         // A value the checker bound for itself and the
                         // program named, `first = reply#0`, is read by the
                         // program's name.
-                        if let Some(alias) = self.alias_of(&seen, at).filter(|alias| named(alias)) {
+                        if let Some(alias) = self
+                            .aliases_of(&seen, at)
+                            .into_iter()
+                            .find(|alias| named(alias))
+                        {
                             through.insert(at, alias);
                             continue;
                         }
@@ -7906,6 +7910,33 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 ty: local.ty,
             });
         }
+        // Two names the program gave one value of an `await`, `first =
+        // reply#0` and `second = first`, are one value. Where a stop keeps
+        // them, it reads the value by one of them, and keeps the definition
+        // of each other one as its equation to that one (`lang.md` 2.5).
+        let store = self.ctx.cx().store();
+        let roots: Vec<u32> = kept
+            .keys()
+            .filter_map(|level| {
+                let value = seen.locals.get(level)?.value?;
+                let Some(Term::Var(Ix(ix))) = store.term(value) else {
+                    return None;
+                };
+                level.checked_sub(ix.checked_add(1)?)
+            })
+            .collect();
+        for root in roots {
+            if aliased.contains_key(&root) || self.named_alias(&seen, root).is_none() {
+                continue;
+            }
+            if let Some(alias) = self
+                .aliases_of(&seen, root)
+                .into_iter()
+                .find(|alias| kept.contains_key(alias))
+            {
+                aliased.insert(root, alias);
+            }
+        }
         // The definition of each kept local bound to a value whose value
         // names only kept values, as an equation kept erased.
         let mut eqs = Vec::new();
@@ -7922,10 +7953,13 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 continue;
             }
             let names = self.through_values(&seen, value, field.level)?;
-            if !names
-                .iter()
-                .all(|named| *named < keys || kept.contains_key(named))
-            {
+            if !names.iter().all(|named| {
+                *named < keys
+                    || kept.contains_key(named)
+                    || aliased
+                        .get(named)
+                        .is_some_and(|alias| *alias != field.level && kept.contains_key(alias))
+            }) {
                 continue;
             }
             if eqs.len() >= MACHINE_LIMIT / 4 {
@@ -8681,39 +8715,43 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         None
     }
 
-    /// A local whose value is the local at `level`, as `first = reply#0`
-    /// makes one: the name the program gave that value.
-    fn alias_of(&self, seen: &Seen, level: u32) -> Option<u32> {
+    /// The locals whose value is the local at `level`, as `first = reply#0`
+    /// makes one: the names the program gave that value, the innermost
+    /// first. `second = first` reads `reply#0` as well, and the code after
+    /// it writes `second`, so a stop keeps the value by the innermost name,
+    /// and every stop by the same one.
+    fn aliases_of(&self, seen: &Seen, level: u32) -> Vec<u32> {
         let store = self.ctx.cx().store();
-        seen.locals.iter().find_map(|(alias, local)| {
-            let value = local.value?;
-            let Some(Term::Var(Ix(ix))) = store.term(value) else {
-                return None;
-            };
-            (alias.checked_sub(ix.checked_add(1)?)? == level).then_some(*alias)
-        })
+        seen.locals
+            .iter()
+            .rev()
+            .filter_map(|(alias, local)| {
+                let value = local.value?;
+                let Some(Term::Var(Ix(ix))) = store.term(value) else {
+                    return None;
+                };
+                (alias.checked_sub(ix.checked_add(1)?)? == level).then_some(*alias)
+            })
+            .collect()
     }
 
     /// The local the program bound to the local at `level`, where the
     /// lowering bound that one for itself: `first` for `reply#0` after
-    /// `first = reply#0`. A name with a `#` is bound only by the part that
-    /// made it; the program's name is bound by every part the value lives
-    /// in.
+    /// `first = reply#0`, the innermost of them (see [`Lowering::aliases_of`]).
+    /// A name with a `#` is bound only by the part that made it; the
+    /// program's name is bound by every part the value lives in.
     fn named_alias(&self, seen: &Seen, level: u32) -> Option<u32> {
         let made = seen.locals.get(&level)?.sym?;
         if !self.tree.interner.get(made).contains('#') {
             return None;
         }
-        let store = self.ctx.cx().store();
-        seen.locals.iter().find_map(|(alias, local)| {
-            let user = local.sym?;
-            let Some(Term::Var(Ix(ix))) = store.term(local.value?) else {
-                return None;
-            };
-            let named = alias.checked_sub(ix.checked_add(1)?)? == level
-                && visible(seen, *alias, user)
-                && !self.tree.interner.get(user).contains('#');
-            named.then_some(*alias)
+        self.aliases_of(seen, level).into_iter().find(|alias| {
+            seen.locals
+                .get(alias)
+                .and_then(|local| local.sym)
+                .is_some_and(|user| {
+                    visible(seen, *alias, user) && !self.tree.interner.get(user).contains('#')
+                })
         })
     }
 
