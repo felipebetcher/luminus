@@ -4958,7 +4958,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// in the store; nothing while every hole is reported.
     fn open_decisions(&mut self, metas: &[MetaId]) {
         let options = crate::decisions::Options::of(self.hole_budget, Stages::Both, false);
-        let problems = match self.reports_holes {
+        let problems = match self.reports_holes || self.cache.is_none() {
             true => Vec::new(),
             false => crate::decisions::of_holes(
                 &mut self.cx,
@@ -5122,14 +5122,17 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // levels of their own, and are put away meanwhile.
         let here = self.put_aside();
         let options = crate::decisions::Options::of(self.hole_budget, stages, quiet);
-        let asked = crate::decisions::problem(
-            &mut self.cx,
-            &self.texts,
-            closed,
-            site.arity.0,
-            Some(site),
-            options,
-        );
+        let asked = match self.cache.is_some() {
+            true => crate::decisions::problem(
+                &mut self.cx,
+                &self.texts,
+                closed,
+                site.arity.0,
+                Some(site),
+                options,
+            ),
+            false => None,
+        };
         crate::decisions::open_with(self, asked.into_iter().collect());
         let base = self.meta_base;
         let measures = self.searched_measures();
