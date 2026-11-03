@@ -57,14 +57,14 @@ struct Def<'r> {
 ///
 /// A glued value keeps the stamp its value rests on beside the value, so the
 /// stamp is twelve bytes and its `Option` too: the place is kept plus one, and
-/// the number in two halves at the alignment of a `u32`.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+/// the number as [`Bits`], at the alignment of a `u32`. Stamps are only ever
+/// compared for equality.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct DefStamp {
     /// The place on the stack, plus one.
     position: NonZeroU32,
-    /// The number, high half first, so that two stamps order as their
-    /// places and then their numbers do.
-    number: [u32; 2],
+    /// The number, read back in one load.
+    number: Bits,
 }
 
 impl DefStamp {
@@ -72,11 +72,9 @@ impl DefStamp {
     /// `number`. The stack never holds `u32::MAX` definitions, so the place
     /// plus one does not overflow.
     fn new(position: u32, number: u64) -> DefStamp {
-        let high = u32::try_from(number >> 32).unwrap_or(u32::MAX);
-        let low = u32::try_from(number & u64::from(u32::MAX)).unwrap_or(u32::MAX);
         DefStamp {
             position: NonZeroU32::new(position.saturating_add(1)).unwrap_or(NonZeroU32::MAX),
-            number: [high, low],
+            number: Bits::new(number),
         }
     }
 
@@ -87,7 +85,7 @@ impl DefStamp {
 
     /// The number the definition was pushed with.
     fn number(self) -> u64 {
-        (u64::from(self.number[0]) << 32) | u64::from(self.number[1])
+        self.number.get()
     }
 }
 
@@ -5220,9 +5218,8 @@ mod tests {
         assert_eq!(size_of::<Option<DefStamp>>(), 12);
         let stamp = DefStamp::new(3, (7 << 32) | 9);
         assert_eq!((stamp.position(), stamp.number()), (3, (7 << 32) | 9));
-        // Stamps order by their place, then by their number.
-        assert!(DefStamp::new(3, 1 << 32) > DefStamp::new(3, u64::from(u32::MAX)));
-        assert!(DefStamp::new(4, 0) > DefStamp::new(3, u64::MAX));
+        assert_ne!(stamp, DefStamp::new(3, 7 << 32));
+        assert_ne!(stamp, DefStamp::new(4, (7 << 32) | 9));
     }
 
     #[test]

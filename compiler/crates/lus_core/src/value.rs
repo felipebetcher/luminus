@@ -83,8 +83,11 @@ pub enum Value<'r> {
 }
 
 /// The bits of an integer literal, in two halves: a `u64` would align every
-/// value at eight, and a value is otherwise made of four-byte parts.
+/// value at eight, and a value is otherwise made of four-byte parts. The low
+/// half comes first in memory, so on a little-endian machine the two halves
+/// read back as one load of eight bytes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(C)]
 pub struct Bits {
     low: u32,
     high: u32,
