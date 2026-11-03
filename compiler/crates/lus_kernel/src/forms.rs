@@ -1709,9 +1709,9 @@ fn constant_type<S: Terms>(
     let Some(decl) = kernel.signature.global(global) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let defined = decl.kind == GlobalKind::Def && decl.body.is_some();
+    let defined = decl.kind == GlobalKind::Def && decl.has_body();
     let named = decl.kind == GlobalKind::Extern
-        && decl.body.is_none()
+        && decl.lacks_body()
         && crate::statics::points_to(kernel, global)?.is_some();
     if !defined && !named {
         return Err(kernel.refuse(at, Why::Mismatch));
@@ -2868,7 +2868,7 @@ fn fixed_by_type<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<boo
     let declared = kernel
         .signature
         .global(id)
-        .is_some_and(|decl| decl.kind == GlobalKind::Extern && decl.body.is_none());
+        .is_some_and(|decl| decl.kind == GlobalKind::Extern && decl.lacks_body());
     if !declared || !spine.iter().all(|elim| matches!(elim, Elim::App(_))) {
         return Ok(false);
     }

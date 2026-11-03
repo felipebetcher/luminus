@@ -103,6 +103,36 @@ lus_image::image_struct!(Piece {
     places
 });
 
+impl Piece {
+    /// The hash of what the piece is apart from what it names outside: its
+    /// ops, and for each thing outside its kind, or for a name its text, as
+    /// `name_text` gives it. Two pieces of one shape that name other things
+    /// outside are the same terms over those things. Places are not in it.
+    ///
+    /// # Cost
+    ///
+    /// One write of the ops as bytes and one BLAKE3 of them.
+    pub fn shape(&self, name_text: &dyn Fn(Name) -> String) -> lus_image::hash::Hash {
+        let mut writer = lus_image::Writer::new();
+        lus_image::Image::put(&self.ops, &mut writer);
+        let bytes = writer.finish().unwrap_or_default();
+        let mut hasher = lus_image::hash::Hasher::new("luminus cache 1 shape");
+        hasher.sized(&bytes);
+        hasher.u64(self.outside.len() as u64);
+        for outside in &self.outside {
+            match outside {
+                Outside::Global(_) => hasher.u8(0),
+                Outside::TypeCon(_) => hasher.u8(1),
+                Outside::Ctor(_) => hasher.u8(2),
+                Outside::Level(_) => hasher.u8(3),
+                Outside::Name(name) => hasher.u8(4).text(&name_text(*name)),
+                Outside::Decided(_) => hasher.u8(5),
+            };
+        }
+        hasher.finish_hash()
+    }
+}
+
 /// The kind of an id inside an op.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Slot {

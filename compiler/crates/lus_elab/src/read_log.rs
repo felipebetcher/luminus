@@ -430,7 +430,7 @@ fn write_globals(run: &mut Elaboration<'_, '_>, names: &Names, out: &mut String)
         };
         let ty = crate::dump::written_under(run, decl.ty, &[]);
         let body = decl
-            .body
+            .body()
             .map(|body| crate::dump::written_under(run, body, &[]));
         let closed = {
             let (table, cx) = run.closed_with_cx();

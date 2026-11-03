@@ -319,13 +319,7 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
     let body = ctx.add(Term::TypeCon(type_con), Origin::CHECKER);
     ctx.declare_global(
         Some(item),
-        GlobalDecl {
-            name,
-            ty: sort,
-            body: Some(body),
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        },
+        GlobalDecl::new(name, sort, Some(body), Unfold::Transparent, GlobalKind::Def),
     );
     let mut infos = Vec::new();
     for (sym, ctor) in [zero, succ].iter().zip(ctors.iter()) {
@@ -397,13 +391,7 @@ pub fn with_unit(ctx: &mut Ctx, unit: Symbol) {
     let body = ctx.add(Term::TypeCon(type_con), Origin::CHECKER);
     ctx.declare_global(
         Some(item),
-        GlobalDecl {
-            name,
-            ty: sort,
-            body: Some(body),
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        },
+        GlobalDecl::new(name, sort, Some(body), Unfold::Transparent, GlobalKind::Def),
     );
     let ctors = match ctor {
         Some(ctor) => vec![CtorInfo {

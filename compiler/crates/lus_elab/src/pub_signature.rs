@@ -261,7 +261,7 @@ fn private_global<'r>(ctx: &Ctx<'_, 'r>, global: GlobalId) -> Option<ItemRef> {
         if is_pub(session, item) {
             return None;
         }
-        let body = ctx.cx().signature().global(at)?.body;
+        let body = ctx.cx().signature().global(at)?.body();
         match body.and_then(|body| ctx.cx().store().term(body)) {
             Some(Term::Global(next)) => at = next,
             _ => return Some(first),

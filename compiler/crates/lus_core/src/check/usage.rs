@@ -309,7 +309,7 @@ pub fn check_global<'r>(
     // What the checker runs is compiled nowhere, so nothing in it is
     // chosen at compile time (`lang.md` 2.15).
     let checker = cx.signature().runs_in_checker(id);
-    let checked = match decl.body {
+    let checked = match decl.body() {
         Some(body) => check_typed(cx, levels, info, body, (Some(decl.ty), checker)),
         None => check_declared(cx, levels, info, (decl.ty, checker)),
     };
@@ -367,7 +367,7 @@ pub fn captures_in_erased<'r>(
     id: GlobalId,
 ) -> Result<Vec<UsageError>, CoreError> {
     let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
-    let Some(body) = decl.body else {
+    let Some(body) = decl.body() else {
         return Ok(Vec::new());
     };
     let before = cx.set_here(cx.signature().module(id));

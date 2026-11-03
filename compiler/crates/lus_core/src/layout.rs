@@ -2095,7 +2095,7 @@ fn bound<'r>(
         crate::term::Term::Global(id)
             if {
                 crate::read_set::body(id);
-                cx.signature().global(id)?.body.is_some_and(le)
+                cx.signature().global(id)?.body().is_some_and(le)
             } =>
         {
             false

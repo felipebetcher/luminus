@@ -2101,9 +2101,7 @@ pub fn reducible<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
 pub fn unfoldable<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     !kernel.is_action(id)
         && kernel.signature.global(id).is_some_and(|decl| {
-            decl.kind == GlobalKind::Def
-                && decl.unfold == Unfold::Transparent
-                && decl.body.is_some()
+            decl.kind == GlobalKind::Def && decl.unfold == Unfold::Transparent && decl.has_body()
         })
 }
 
@@ -2333,7 +2331,7 @@ fn global_height<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<u
         return Ok(known);
     }
     let body = match kernel.signature.global(id) {
-        Some(decl) if unfoldable(kernel, id) => decl.body,
+        Some(decl) if unfoldable(kernel, id) => decl.body(),
         _ => None,
     };
     let Some(body) = body else {
@@ -2390,7 +2388,7 @@ fn unfold_global<S: Terms>(
     let Some(decl) = kernel.signature.global(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    let (GlobalKind::Def, Unfold::Transparent, Some(body)) = (decl.kind, decl.unfold, decl.body)
+    let (GlobalKind::Def, Unfold::Transparent, Some(body)) = (decl.kind, decl.unfold, decl.body())
     else {
         return Ok(None);
     };
@@ -2449,7 +2447,7 @@ pub(crate) fn names_constant<S: Terms>(
     let defined = kernel
         .signature
         .global(*id)
-        .is_some_and(|decl| decl.kind == GlobalKind::Def && decl.body.is_some());
+        .is_some_and(|decl| decl.kind == GlobalKind::Def && decl.has_body());
     Ok(defined && constant_type(kernel, *id)?.is_some())
 }
 

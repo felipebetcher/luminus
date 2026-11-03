@@ -280,7 +280,10 @@ impl<'r> Rules<'r> for Judge<'_, 'r> {
             Some(false) => return Ok(Objective::No(part(walk, whole))),
             None => {}
         }
-        if crate::read_set::has_body(id, signature.global(id).ok_or(CoreError::BadId)?.body)
+        if signature
+            .global(id)
+            .ok_or(CoreError::BadId)?
+            .presence()
             .is_some()
         {
             return Ok(Objective::Open(part(walk, whole)));

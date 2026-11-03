@@ -93,7 +93,7 @@ fn checker_says_with(fm: &mut Fm, id: GlobalId, marks: Marks) -> Result<(), Stri
                 }
             }
         }
-        let Some(body) = cx.signature().global(id).and_then(|decl| decl.body) else {
+        let Some(body) = cx.signature().global(id).and_then(|decl| decl.body()) else {
             return Err("the definition has no body".to_string());
         };
         type_of(cx, levels, &mut Locals::new(cx.region()), body)
@@ -1443,7 +1443,7 @@ fn the_kernel_takes_the_fixture_where_u64_is_an_integer_as_machine_lus_defines_i
     let fm = Fm::new();
     let decl = fm.c.b.signature.global(fm.c.u64);
     assert!(
-        decl.is_some_and(|decl| decl.body.is_some()),
+        decl.is_some_and(|decl| decl.has_body()),
         "`u64` is a definition"
     );
     fm.accepted();

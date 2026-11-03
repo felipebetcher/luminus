@@ -188,7 +188,7 @@ fn successors<S: Terms>(store: &S, signature: &Signature, node: Node) -> Option<
             }
         }
         Node::Global(id) => {
-            if let Some(body) = signature.global(id)?.body {
+            if let Some(body) = signature.global(id)?.body() {
                 mentions(store, signature, body, &mut out)?;
             }
         }
@@ -607,7 +607,7 @@ impl<S: Terms> Walker<'_, '_, S> {
                 return Ok(true);
             }
             let mut out = Vec::new();
-            if let Some(body) = signature.global(at).ok_or(malformed)?.body {
+            if let Some(body) = signature.global(at).ok_or(malformed)?.body() {
                 mentions(store, signature, body, &mut out).ok_or(malformed)?;
             }
             for node in out {
@@ -651,7 +651,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             let decl = signature.global(at).ok_or(malformed)?;
             let mut out = Vec::new();
             mentions(store, signature, decl.ty, &mut out).ok_or(malformed)?;
-            if let Some(body) = decl.body {
+            if let Some(body) = decl.body() {
                 mentions(store, signature, body, &mut out).ok_or(malformed)?;
             }
             for node in out {
@@ -745,7 +745,7 @@ impl<S: Terms> Walker<'_, '_, S> {
                 match store.term(head).ok_or_else(|| self.malformed(head))? {
                     Term::TypeCon(id) => self.former(id, items),
                     Term::Global(id)
-                        if signature.global(id).is_some_and(|decl| decl.body.is_none()) =>
+                        if signature.global(id).is_some_and(|decl| decl.lacks_body()) =>
                     {
                         self.declared(id, items)
                     }
@@ -774,9 +774,7 @@ impl<S: Terms> Walker<'_, '_, S> {
     fn positive_value(&mut self, value: Value) -> Result<bool, Refusal> {
         let signature = self.kernel.signature;
         let unfolds = match value.kind() {
-            ValueKind::Global(id, _) => signature
-                .global(*id)
-                .is_some_and(|decl| decl.body.is_some()),
+            ValueKind::Global(id, _) => signature.global(*id).is_some_and(|decl| decl.has_body()),
             ValueKind::Fix(..) => true,
             _ => false,
         };
@@ -812,9 +810,7 @@ impl<S: Terms> Walker<'_, '_, S> {
                 None => Ok(false),
             },
             ValueKind::Global(id, spine)
-                if signature
-                    .global(*id)
-                    .is_some_and(|decl| decl.body.is_none()) =>
+                if signature.global(*id).is_some_and(|decl| decl.lacks_body()) =>
             {
                 match applied(spine) {
                     Some(args) => self.declared(*id, args),

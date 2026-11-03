@@ -928,7 +928,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                         && decl.unfold == Unfold::Transparent
                         && !(self.scope.may_not_end)(id);
                     crate::read_set::body(id);
-                    match decl.body.map(|body| store.term(body)) {
+                    match decl.body().map(|body| store.term(body)) {
                         Some(Some(Term::Lam(_, inner))) if reduces => {
                             if within.contains(&id) {
                                 return Ok(None);
@@ -1316,7 +1316,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             return Ok(name);
         }
         crate::read_set::body(id);
-        let Some(body) = decl.body else {
+        let Some(body) = decl.body() else {
             // A declared value: a symbol, or a ghost. Either is its name.
             return Ok(name);
         };
@@ -1618,7 +1618,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             return Err(Stop::Stuck(Stuck::MayNotEnd(id)));
         }
         crate::read_set::body(id);
-        match (decl.kind, decl.body) {
+        match (decl.kind, decl.body()) {
             (GlobalKind::Def, Some(body)) => {
                 self.step()?;
                 let fun = match self.globals.get(&id) {
@@ -1662,7 +1662,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
     /// True for a declared value that is not a function or a type.
     fn declared_value(&mut self, id: GlobalId) -> Result<bool, Stop> {
         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
-        if crate::read_set::has_body(id, decl.body).is_some() {
+        if decl.has_body() {
             return Ok(false);
         }
         let ty = self.global_type(id)?;
@@ -2032,7 +2032,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             Value::Rigid(Head::Var(level), _) => Ok(Stuck::Var(*level)),
             Value::Rigid(Head::Global(id), _) => {
                 let decl = self.cx.signature().global(*id).ok_or(CoreError::BadId)?;
-                if crate::read_set::has_body(*id, decl.body).is_some() {
+                if decl.has_body() {
                     Ok(Stuck::MayNotEnd(*id))
                 } else {
                     Ok(Stuck::Extern(*id))

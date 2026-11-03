@@ -1727,7 +1727,7 @@ fn restates_definition<S: Terms>(kernel: &Kernel<'_, S>, id: FixId, chosen: &[us
     let Some(Term::Lam(outer, body)) = kernel
         .signature
         .global(kernel.global)
-        .and_then(|decl| decl.body)
+        .and_then(|decl| decl.body())
         .and_then(|body| store.term(body))
     else {
         return false;
@@ -1826,7 +1826,7 @@ fn is_definition_value<S: Terms>(kernel: &Kernel<'_, S>, telescope: TelescopeId)
     kernel
         .signature
         .global(kernel.global)
-        .and_then(|decl| decl.body)
+        .and_then(|decl| decl.body())
         .is_some_and(
             |body| matches!(store.term(body), Some(Term::Lam(first, _)) if first == telescope),
         )
@@ -1866,7 +1866,7 @@ pub(crate) fn global_type<S: Terms>(
     let Some(decl) = kernel.signature.global(id).copied() else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    if decl.kind == GlobalKind::Def && decl.body.is_none() {
+    if decl.kind == GlobalKind::Def && decl.lacks_body() {
         return Err(kernel.refuse(at, Why::NoBody));
     }
     eval::declared_type(kernel, id, at)
@@ -4021,7 +4021,7 @@ fn check_global_parts<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Res
     };
     let cx = Context::new();
     is_type(kernel, &cx.erased(), decl.ty)?;
-    let Some(body) = decl.body else {
+    let Some(body) = decl.body() else {
         return match decl.kind {
             GlobalKind::Def => Err(kernel.refuse_at(decl.ty, Why::NoBody)),
             GlobalKind::Extern => Ok(()),

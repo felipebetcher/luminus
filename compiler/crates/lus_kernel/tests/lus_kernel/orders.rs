@@ -150,7 +150,7 @@ fn give_order(
     from: CtorId,
     to: CtorId,
 ) {
-    let Some(body) = signature.global(within).and_then(|decl| decl.body) else {
+    let Some(body) = signature.global(within).and_then(|decl| decl.body()) else {
         panic!("the global has a body");
     };
     let mut changed = 0;

@@ -53,7 +53,7 @@ impl<'r> Lowering<'_, 'r> {
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
         let ty = self.eval_closed(decl.ty, origin)?;
         let runs = decl.kind == GlobalKind::Def && self.runs(global, origin)?;
-        let value = match (decl.kind, &ty, decl.body) {
+        let value = match (decl.kind, &ty, decl.body()) {
             (GlobalKind::Def, Value::Pi(..), _) => None,
             (GlobalKind::Def, _, Some(body)) if runs => Some(body),
             _ => None,
@@ -137,7 +137,7 @@ impl<'r> Lowering<'_, 'r> {
             .global(global)
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
         let ty = self.eval_closed(decl.ty, origin)?;
-        let (lay, data) = match decl.body {
+        let (lay, data) = match decl.body() {
             Some(value) => self.static_data(leaves, value, &ty, rec)?,
             // The name of a cell of static memory, and a declared value,
             // is a constant whose value is the address it names: the place
@@ -250,7 +250,7 @@ impl<'r> Lowering<'_, 'r> {
                 .cx
                 .signature()
                 .global(next)
-                .is_some_and(|decl| decl.body.is_some());
+                .is_some_and(|decl| decl.has_body());
             if next == at || !defined {
                 return at;
             }

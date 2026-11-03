@@ -287,7 +287,7 @@ fn roots_in(signature: &Signature, globals: (u32, u32), type_cons: (u32, u32)) -
         let id = GlobalId::new(at);
         if let Some(decl) = signature.global(id) {
             roots.terms.push(decl.ty);
-            roots.terms.extend(decl.body);
+            roots.terms.extend(decl.body());
         }
         if let Some(cell) = signature.static_cell(id) {
             roots.terms.extend([cell.ty, cell.value]);

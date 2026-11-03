@@ -31,6 +31,11 @@ pub enum GlobalKind {
 }
 
 /// A definition or a declaration.
+///
+/// Its body is read through [`GlobalDecl::body`], which notes the read
+/// (`crate::read_set`), so a reader that depends on a body says so wherever
+/// it reads it; [`GlobalDecl::has_body`] notes only that it asked whether
+/// there is one.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct GlobalDecl {
     /// The name, for printing only.
@@ -39,11 +44,89 @@ pub struct GlobalDecl {
     pub ty: TermId,
     /// Its body. `None` for an `extern`, or a forward declaration whose
     /// definition has not come yet.
-    pub body: Option<TermId>,
+    body: Option<TermId>,
     /// `Opaque` for what may not end.
     pub unfold: Unfold,
     /// Which of the two it is.
     pub kind: GlobalKind,
+    /// The global it is, once the signature holds it; [`GlobalDecl::unset`]
+    /// before.
+    id: GlobalId,
+}
+
+impl GlobalDecl {
+    /// The id of a declaration the signature does not hold yet: one no
+    /// signature reaches.
+    fn unset() -> GlobalId {
+        GlobalId::new(u32::MAX)
+    }
+
+    /// A declaration, before the signature holds it.
+    pub fn new(
+        name: Name,
+        ty: TermId,
+        body: Option<TermId>,
+        unfold: Unfold,
+        kind: GlobalKind,
+    ) -> GlobalDecl {
+        GlobalDecl {
+            name,
+            ty,
+            body,
+            unfold,
+            kind,
+            id: GlobalDecl::unset(),
+        }
+    }
+
+    /// The same declaration with another body.
+    pub fn with_body(self, body: Option<TermId>) -> GlobalDecl {
+        GlobalDecl { body, ..self }
+    }
+
+    /// The global this declaration is, or `None` before the signature
+    /// holds it.
+    pub fn id(&self) -> Option<GlobalId> {
+        (self.id != GlobalDecl::unset()).then_some(self.id)
+    }
+
+    /// The body, noted as read.
+    #[inline]
+    pub fn body(&self) -> Option<TermId> {
+        if let Some(id) = self.id() {
+            crate::read_set::body(id);
+        }
+        self.body
+    }
+
+    /// Whether there is a body, noted as read; the body itself is not.
+    #[inline]
+    pub fn has_body(&self) -> bool {
+        self.presence().is_some()
+    }
+
+    /// Whether there is no body, noted as [`GlobalDecl::has_body`] is.
+    #[inline]
+    pub fn lacks_body(&self) -> bool {
+        self.presence().is_none()
+    }
+
+    /// The body, for a reader that reads only whether there is one: noted
+    /// as [`GlobalDecl::has_body`] is.
+    #[inline]
+    pub fn presence(&self) -> Option<TermId> {
+        if let Some(id) = self.id() {
+            crate::read_set::note(|| crate::read_set::Read::HasBody(id));
+        }
+        self.body
+    }
+
+    /// The body, not noted: for what copies, writes or prints the
+    /// signature, and reads no body to decide anything.
+    #[inline]
+    pub fn body_unnoted(&self) -> Option<TermId> {
+        self.body
+    }
 }
 
 /// Whether the calls of a function are inlined, as the attributes of its
@@ -633,7 +716,7 @@ impl Signature {
     /// `lus_elab::ctx::Ctx::declare_global`.
     pub fn add_global(&mut self, decl: GlobalDecl) -> GlobalId {
         let id = GlobalId::new(count(self.globals.len()));
-        self.globals.push(decl);
+        self.globals.push(GlobalDecl { id, ..decl });
         self.compiles.push(Compile::default());
         self.code_binders.push(OnceLock::new());
         self.erased_binders.push(OnceLock::new());
@@ -1863,7 +1946,8 @@ lus_image::image_struct!(GlobalDecl {
     ty,
     body,
     unfold,
-    kind
+    kind,
+    id
 });
 lus_image::image_struct!(StaticCell { ty, value, access });
 lus_image::image_struct!(TypeConDecl {
@@ -1922,13 +2006,13 @@ mod tests {
         let ty = a_term(&mut store);
         let body = a_term(&mut store);
         let other = a_term(&mut store);
-        let id = signature.add_global(GlobalDecl {
-            name: Name(1),
+        let id = signature.add_global(GlobalDecl::new(
+            Name(1),
             ty,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        });
+            None,
+            Unfold::Transparent,
+            GlobalKind::Def,
+        ));
         assert_eq!(signature.set_global_body(id, body), Ok(()));
         assert_eq!(
             signature.set_global_body(id, other),
@@ -1944,13 +2028,13 @@ mod tests {
         let mut signature = Signature::new();
         let ty = a_term(&mut store);
         let body = a_term(&mut store);
-        let older = signature.add_global(GlobalDecl {
-            name: Name(1),
+        let older = signature.add_global(GlobalDecl::new(
+            Name(1),
             ty,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        });
+            None,
+            Unfold::Transparent,
+            GlobalKind::Def,
+        ));
         let nat = a_type(&mut signature, &mut store, 2);
         let zero = signature.add_ctor(a_ctor(nat, &mut store, 3)).ok();
         let mark = signature.mark();
@@ -2096,13 +2180,13 @@ mod tests {
         let mut signature = Signature::new();
         let nat = a_type(&mut signature, &mut store, 1);
         let ty = a_term(&mut store);
-        let id = signature.add_global(GlobalDecl {
-            name: Name(2),
+        let id = signature.add_global(GlobalDecl::new(
+            Name(2),
             ty,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        });
+            None,
+            Unfold::Transparent,
+            GlobalKind::Def,
+        ));
         let kept = ClassFormula::Constant(Class::One);
         signature.keep_class_formula(nat, kept.clone());
         signature.keep_code_binders(id, vec![true]);
@@ -2134,13 +2218,13 @@ mod tests {
         let mut signature = Signature::new();
         let ty = a_term(&mut store);
         let declare = |signature: &mut Signature| {
-            signature.add_global(GlobalDecl {
-                name: Name(1),
+            signature.add_global(GlobalDecl::new(
+                Name(1),
                 ty,
-                body: None,
-                unfold: Unfold::Transparent,
-                kind: GlobalKind::Extern,
-            })
+                None,
+                Unfold::Transparent,
+                GlobalKind::Extern,
+            ))
         };
         let plain = declare(&mut signature);
         let mark = signature.mark();
@@ -2163,13 +2247,13 @@ mod tests {
         let mut signature = Signature::new();
         let ty = a_term(&mut store);
         let declare = |signature: &mut Signature| {
-            signature.add_global(GlobalDecl {
-                name: Name(1),
+            signature.add_global(GlobalDecl::new(
+                Name(1),
                 ty,
-                body: None,
-                unfold: Unfold::Transparent,
-                kind: GlobalKind::Extern,
-            })
+                None,
+                Unfold::Transparent,
+                GlobalKind::Extern,
+            ))
         };
         let plain = declare(&mut signature);
         let mark = signature.mark();
@@ -2203,13 +2287,13 @@ mod tests {
         let mut signature = Signature::new();
         let ty = a_term(&mut store);
         let declare = |signature: &mut Signature| {
-            signature.add_global(GlobalDecl {
-                name: Name(1),
+            signature.add_global(GlobalDecl::new(
+                Name(1),
                 ty,
-                body: None,
-                unfold: Unfold::Transparent,
-                kind: GlobalKind::Extern,
-            })
+                None,
+                Unfold::Transparent,
+                GlobalKind::Extern,
+            ))
         };
         let plain = declare(&mut signature);
         assert!(!signature.has_actions());
@@ -2256,13 +2340,7 @@ mod tests {
         let mut store = TermStore::new();
         let mut earlier = Signature::new();
         let ty = a_term(&mut store);
-        let decl = GlobalDecl {
-            name: Name(1),
-            ty,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        };
+        let decl = GlobalDecl::new(Name(1), ty, None, Unfold::Transparent, GlobalKind::Def);
         let old = earlier.add_global(decl);
         let mut later = earlier.clone();
         let new = later.add_global(decl);

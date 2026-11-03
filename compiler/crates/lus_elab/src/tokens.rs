@@ -3140,10 +3140,11 @@ fn other_former<'r>(
 /// Whether a global with no body is a type former, and no function that
 /// gives a value.
 fn declared_former<'r>(ctx: &Ctx<'_, 'r>, global: GlobalId) -> bool {
-    let no_body = matches!(
-        ctx.cx().signature().global(global),
-        Some(lus_core::signature::GlobalDecl { body: None, .. })
-    );
+    let no_body = ctx
+        .cx()
+        .signature()
+        .global(global)
+        .is_some_and(|decl| decl.lacks_body());
     no_body && crate::roles::is_former(ctx, global, 0)
 }
 

@@ -169,7 +169,7 @@ fn body_match<'r>(
 ) -> Option<lus_core::ids::MatchId> {
     let store = ctx.cx().store();
     lus_core::read_set::body(global);
-    let body = ctx.cx().signature().global(global)?.body?;
+    let body = ctx.cx().signature().global(global)?.body()?;
     let Some(Term::Lam(_, inner)) = store.term(body) else {
         return None;
     };

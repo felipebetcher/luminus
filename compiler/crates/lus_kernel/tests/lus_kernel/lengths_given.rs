@@ -733,7 +733,7 @@ fn nodes_of_f(
     let decl = signature.global(find("f")).expect("`f` is declared");
     let mut found = Vec::new();
     let mut walk = vec![(decl.ty, 0u32)];
-    walk.extend(decl.body.map(|body| (body, 0)));
+    walk.extend(decl.body().map(|body| (body, 0)));
     while let Some((term, depth)) = walk.pop() {
         let Some(node) = store.term(term) else {
             continue;

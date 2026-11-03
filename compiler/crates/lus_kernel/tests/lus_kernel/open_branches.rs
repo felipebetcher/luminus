@@ -123,7 +123,7 @@ fn kernel_says_past(
 fn body_of(signature: &Signature, id: GlobalId) -> TermId {
     signature
         .global(id)
-        .and_then(|decl| decl.body)
+        .and_then(|decl| decl.body())
         .expect("the definition has a body")
 }
 

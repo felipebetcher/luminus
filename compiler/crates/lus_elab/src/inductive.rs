@@ -989,13 +989,7 @@ fn self_global<'r>(
     }
     let global = ctx.declare_global(
         item,
-        GlobalDecl {
-            name,
-            ty,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        },
+        GlobalDecl::new(name, ty, None, Unfold::Transparent, GlobalKind::Def),
     );
     if item.is_some() {
         ctx.set_definition_global(global);

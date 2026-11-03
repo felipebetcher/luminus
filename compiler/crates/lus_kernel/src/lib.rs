@@ -1139,7 +1139,7 @@ pub fn mentions<S: Terms>(store: &S, signature: &Signature, id: GlobalId) -> Men
     let Some(decl) = signature.global(id) else {
         return Mentions::default();
     };
-    let terms: Vec<TermId> = [Some(decl.ty), decl.body].into_iter().flatten().collect();
+    let terms: Vec<TermId> = [Some(decl.ty), decl.body()].into_iter().flatten().collect();
     mentions_of(store, signature, terms)
 }
 
@@ -1206,7 +1206,7 @@ fn mentions_of<S: Terms>(store: &S, signature: &Signature, terms: Vec<TermId>) -
 fn bound_type_con<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<TypeConId> {
     use lus_core::term::Term;
     let store = kernel.store;
-    let body = kernel.signature.global(id)?.body?;
+    let body = kernel.signature.global(id)?.body()?;
     let head = match store.term(body)? {
         Term::Lam(_, inner) => match store.term(inner)? {
             Term::App(head, _) => head,

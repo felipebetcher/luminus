@@ -118,7 +118,7 @@ fn waits<'r>(run: &Elaboration<'_, 'r>, part: &Declared) -> bool {
     (part.globals.0..part.globals.1).any(|at| {
         signature
             .global(GlobalId::new(at))
-            .is_some_and(|decl| decl.kind == GlobalKind::Def && decl.body.is_none())
+            .is_some_and(|decl| decl.kind == GlobalKind::Def && decl.lacks_body())
     })
 }
 
@@ -425,7 +425,11 @@ fn global_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[GlobalId]) -> Vec<Vec<usize>> {
         .collect();
     ids.iter()
         .map(|id| {
-            let body = ctx.cx().signature().global(*id).and_then(|decl| decl.body);
+            let body = ctx
+                .cx()
+                .signature()
+                .global(*id)
+                .and_then(|decl| decl.body());
             let mut out = BTreeSet::new();
             if let Some(body) = body {
                 for term in nodes(ctx.cx(), body) {
@@ -503,7 +507,8 @@ fn type_cons_in<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> BTreeSet<TypeConId> {
                     if !seen.insert(id.index()) {
                         continue;
                     }
-                    if let Some(body) = ctx.cx().signature().global(id).and_then(|decl| decl.body) {
+                    if let Some(body) = ctx.cx().signature().global(id).and_then(|decl| decl.body())
+                    {
                         todo.push(body);
                     }
                 }
@@ -972,7 +977,7 @@ fn names_around<'r>(ctx: &Ctx<'_, 'r>, error: &CheckError) -> Vec<Name> {
     // parameter of an `axiom` does, and the type is walked for it the same
     // way as the body.
     let mut found = Place::default();
-    for root in [decl.body, Some(decl.ty)].into_iter().flatten() {
+    for root in [decl.body(), Some(decl.ty)].into_iter().flatten() {
         let mut scope = Vec::new();
         if in_scope(ctx, root, &wanted, &mut scope, &mut found, 0) {
             return found.exact;

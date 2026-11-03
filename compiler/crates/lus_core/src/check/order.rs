@@ -220,7 +220,7 @@ pub fn check_global<'r>(
     orders: &mut Orders,
     id: GlobalId,
 ) -> Result<Vec<CheckError>, CoreError> {
-    let Some(body) = cx.signature().global(id).ok_or(CoreError::BadId)?.body else {
+    let Some(body) = cx.signature().global(id).ok_or(CoreError::BadId)?.body() else {
         return Ok(Vec::new());
     };
     let mut walk = Walk {
@@ -468,7 +468,7 @@ impl<'r> Walk<'_, 'r> {
         let id = instance.0;
         let decl = *self.cx.signature().global(id).ok_or(CoreError::BadId)?;
         let Some(Term::Lam(telescope, body)) =
-            decl.body.and_then(|body| self.cx.store().term(body))
+            decl.body().and_then(|body| self.cx.store().term(body))
         else {
             return Ok(Vec::new());
         };

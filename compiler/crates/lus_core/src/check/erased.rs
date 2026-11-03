@@ -204,7 +204,7 @@ pub fn check_group<'r>(
             // body to count.
             _ if matches!(by_type, ByType::Tracked) => {
                 set_kind(info, id, Kind::Tracked);
-                member.body = decl.body;
+                member.body = decl.body();
             }
             // A declaration has no body to count. A `0 function` is checked
             // for the sizes it would hand over (`lang.md` 2.2).
@@ -243,7 +243,7 @@ pub fn check_group<'r>(
             }
             // What may not end runs whatever its type, and keeps every error
             // (`lang.md` 2.8).
-            GlobalKind::Def if global_may_not_end(info, id) => member.body = decl.body,
+            GlobalKind::Def if global_may_not_end(info, id) => member.body = decl.body(),
             // A definition written `0 T` is a ghost constant: erased whatever
             // the class of `T`, as a declared one of class `0` is, and a
             // runtime mention of it is LUS4002 (`lang.md` 1.2).
@@ -258,7 +258,7 @@ pub fn check_group<'r>(
                     set_kind(info, id, Kind::Erased);
                     causes.push((id, cause));
                 }
-                ByType::Runs | ByType::Tracked => member.body = decl.body,
+                ByType::Runs | ByType::Tracked => member.body = decl.body(),
             },
         }
         members.push(member);
@@ -317,7 +317,7 @@ pub fn check_group<'r>(
 /// LUS4021 for the first call that is no term in the body of an erased
 /// definition: nothing runs there (rule 6 of `lang.md` 1.3).
 fn action_in_erased<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Option<CheckError>, CoreError> {
-    let Some(body) = cx.signature().global(id).ok_or(CoreError::BadId)?.body else {
+    let Some(body) = cx.signature().global(id).ok_or(CoreError::BadId)?.body() else {
         return Ok(None);
     };
     // An erased function holds every binder at `0`, so no variable of the

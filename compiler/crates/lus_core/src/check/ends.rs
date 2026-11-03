@@ -100,7 +100,7 @@ pub fn fill_may_not_end<'r>(
     let mut bodies = Vec::with_capacity(group.len());
     for &id in group {
         let decl = signature.global(id).ok_or(CoreError::BadId)?;
-        let (ty, body) = (decl.ty, decl.body);
+        let (ty, body) = (decl.ty, decl.body());
         if let Some(body) = body {
             let fields = match runs_by_type(cx, ty)? {
                 true => Fields::All,
@@ -572,7 +572,7 @@ pub fn held_field(
     let mut at = base;
     for _ in 0..MAX_HELD {
         match store.term(at)? {
-            Term::Global(id) => at = signature.global(id)?.body?,
+            Term::Global(id) => at = signature.global(id)?.body()?,
             Term::App(head, args) => {
                 let Some(Term::Ctor(ctor)) = store.term(head) else {
                     return None;
@@ -705,10 +705,10 @@ fn record_holds(
 /// The record a global is, through the bodies of the globals it is an alias
 /// of: a constructor applied or a tuple.
 fn record_of(store: &TermStore, signature: &Signature, id: GlobalId) -> Option<TermId> {
-    let mut at = signature.global(id)?.body?;
+    let mut at = signature.global(id)?.body()?;
     for _ in 0..MAX_HELD {
         match store.term(at)? {
-            Term::Global(other) => at = signature.global(other)?.body?,
+            Term::Global(other) => at = signature.global(other)?.body()?,
             _ if is_record(store, at) => return Some(at),
             _ => return None,
         }

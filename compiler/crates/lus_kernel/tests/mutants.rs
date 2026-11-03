@@ -1406,7 +1406,7 @@ fn order_refused_at(
         let number = binders[..at].iter().filter(|binder| binder.key).count();
         return list.get(number).copied().flatten();
     }
-    let body = program.signature.global(callee)?.body?;
+    let body = program.signature.global(callee)?.body()?;
     let level = u32::try_from(at).ok()?;
     passed_on(program, body, 0, level, seen)
 }
@@ -1771,7 +1771,9 @@ fn length_computes(program: &Program, list: TermId) -> bool {
         Some(Term::Global(id)) => program.signature.global(id).is_some_and(|decl| {
             decl.kind == GlobalKind::Def
                 && decl.unfold == Unfold::Transparent
-                && decl.body.is_some_and(|body| length_computes(program, body))
+                && decl
+                    .body()
+                    .is_some_and(|body| length_computes(program, body))
         }),
         _ => false,
     }
@@ -2032,7 +2034,11 @@ fn mutants(program: &Program) -> Vec<Mutant> {
     }
     let mut out = Vec::new();
     for &global in &program.targets {
-        let Some(body) = program.signature.global(global).and_then(|decl| decl.body) else {
+        let Some(body) = program
+            .signature
+            .global(global)
+            .and_then(|decl| decl.body())
+        else {
             continue;
         };
         let mut finder = Finder {
@@ -2073,7 +2079,7 @@ fn mutants(program: &Program) -> Vec<Mutant> {
         let has_body = program
             .signature
             .global(global)
-            .is_some_and(|decl| decl.body.is_some());
+            .is_some_and(|decl| decl.has_body());
         if has_body && (program.signature.is_action(global) || !erased) {
             out.push(Mutant {
                 mutation: Mutation::ActionFlipped,
@@ -2710,7 +2716,7 @@ fn former_of(program: &Program, ty: TermId) -> Option<TypeConId> {
     for _ in 0..=program.signature.global_count() {
         match program.store.term(ty)? {
             Term::TypeCon(id) => return Some(id),
-            Term::Global(id) => ty = program.signature.global(id)?.body?,
+            Term::Global(id) => ty = program.signature.global(id)?.body()?,
             _ => return None,
         }
     }
@@ -2833,7 +2839,10 @@ fn judge(program: &Program, store: &mut TermStore, mutant: &Mutant) -> Verdict {
             for (holder, slot) in path.iter().rev() {
                 part = replaced(store, &mut info, *holder, *slot, part);
             }
-            let Some(original) = program.signature.global(*global).and_then(|decl| decl.body)
+            let Some(original) = program
+                .signature
+                .global(*global)
+                .and_then(|decl| decl.body())
             else {
                 panic!("the global has no body");
             };

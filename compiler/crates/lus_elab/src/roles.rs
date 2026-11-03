@@ -13,7 +13,6 @@ use lus_core::children::children;
 use lus_core::class::{Class4, Locals, class_held_tracked, class_of};
 use lus_core::ids::{Class, Ix, TelescopeId, TermId, TypeConId};
 use lus_core::nat::BigUint;
-use lus_core::signature::GlobalDecl;
 use lus_core::term::{Binder, PiClass, Role, Term, Written};
 use lus_core::value::{Env, Value};
 use lus_diag::codes;
@@ -339,7 +338,7 @@ pub fn states_a_fact<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r
             let Some(decl) = ctx.cx().signature().global(id) else {
                 return Ok(false);
             };
-            lus_core::read_set::has_body(id, decl.body).is_none()
+            decl.lacks_body()
                 && ends_in_sort(ctx, decl.ty)
                 && matches!(
                     ctx.cx().store().term(decl.ty),
@@ -396,12 +395,12 @@ pub(crate) fn is_former<'r>(ctx: &Ctx<'_, 'r>, global: lus_core::ids::GlobalId, 
         return false;
     }
     let signature = ctx.cx().signature();
-    let Some(GlobalDecl { body, ty, .. }) = signature.global(global) else {
+    let Some(decl) = signature.global(global) else {
         return false;
     };
     let store = ctx.cx().store();
-    let Some(mut body) = *body else {
-        return ends_in_sort(ctx, *ty);
+    let Some(mut body) = decl.body() else {
+        return ends_in_sort(ctx, decl.ty);
     };
     if let Some(Term::Lam(_, inner)) = store.term(body) {
         body = inner;

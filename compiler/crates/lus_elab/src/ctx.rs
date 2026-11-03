@@ -7063,13 +7063,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     ) -> GlobalId {
         self.declare_global(
             Some(item),
-            GlobalDecl {
-                name,
-                ty,
-                body: None,
-                unfold: Unfold::Transparent,
-                kind,
-            },
+            GlobalDecl::new(name, ty, None, Unfold::Transparent, kind),
         )
     }
 

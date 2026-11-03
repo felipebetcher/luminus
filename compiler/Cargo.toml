@@ -30,6 +30,7 @@ lus_backend = { path = "crates/lus_backend" }
 lus_decide = { path = "crates/lus_decide" }
 lus_kernel = { path = "crates/lus_kernel" }
 lus_image = { path = "crates/lus_image" }
+blake3 = "1.8.2"
 hashbrown = { version = "0.17.1", default-features = false }
 libtest-mimic = "0.8.2"
 libc = { version = "0.2.191", default-features = false }

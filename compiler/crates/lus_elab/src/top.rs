@@ -728,7 +728,7 @@ fn note_late_action<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef) {
             .global(other)
             .and_then(|decl| {
                 lus_core::read_set::body(other);
-                decl.body
+                decl.body()
             })
             .is_some_and(|body| mentions_global(&run.ctx, body, global))
     });
@@ -1490,7 +1490,7 @@ fn define<'r>(
         .cx()
         .signature()
         .global(global)
-        .is_some_and(|decl| decl.body.is_some());
+        .is_some_and(|decl| decl.has_body());
     if !has_body {
         ctx.cx_mut().signature_mut().set_global_body(global, term)?;
     }
@@ -1859,13 +1859,7 @@ fn declare_first_root<'r>(ctx: &mut Ctx<'_, 'r>, mask: GlobalId) {
     let name = ctx.made_name("Mask(invariant.first, .Top)");
     let global = ctx.declare_global(
         None,
-        GlobalDecl {
-            name,
-            ty,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Extern,
-        },
+        GlobalDecl::new(name, ty, None, Unfold::Transparent, GlobalKind::Extern),
     );
     ctx.cx_mut().signature_mut().builtins_mut().first_root = Some(global);
 }
@@ -1887,13 +1881,7 @@ fn declare_first_blocking<'r>(ctx: &mut Ctx<'_, 'r>, blocking: GlobalId) {
     let name = ctx.made_name("Blocking");
     let global = ctx.declare_global(
         None,
-        GlobalDecl {
-            name,
-            ty,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Extern,
-        },
+        GlobalDecl::new(name, ty, None, Unfold::Transparent, GlobalKind::Extern),
     );
     ctx.cx_mut().signature_mut().builtins_mut().first_blocking = Some(global);
 }

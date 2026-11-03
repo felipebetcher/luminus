@@ -219,7 +219,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         if self.passes_opened(&ty, self.kernel.store.origin(decl.ty))? {
             return Err(self.kernel.refuse_at(decl.ty, Why::Atomic));
         }
-        let Some(body) = decl.body else {
+        let Some(body) = decl.body() else {
             return Ok(());
         };
         self.tracked = self

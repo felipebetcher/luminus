@@ -100,7 +100,7 @@ fn run(text: &str) -> Left {
                 continue;
             };
             let name = ctx.text_of(decl.name);
-            for term in [Some(decl.ty), decl.body].into_iter().flatten() {
+            for term in [Some(decl.ty), decl.body()].into_iter().flatten() {
                 // A solved unknown comes back as its solution, so a term that
                 // holds one is another term once it is written again.
                 let open = has_unsolved_meta(ctx.cx(), term).is_some();

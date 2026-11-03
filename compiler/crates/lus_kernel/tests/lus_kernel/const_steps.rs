@@ -156,7 +156,7 @@ fn kernel_says(name: &str, text: &str, names: &[&str], change: Change) -> Vec<(S
 fn constant(store: &TermStore, signature: &Signature, name: GlobalId) -> (TermId, TermId) {
     let body = signature
         .global(name)
-        .and_then(|decl| decl.body)
+        .and_then(|decl| decl.body())
         .expect("the constant has a body");
     let found = under(store, signature, body, |_, node| match node {
         Term::Const(written, form) => Some((written, form)),

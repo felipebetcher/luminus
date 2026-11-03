@@ -679,7 +679,7 @@ impl Fx {
                 == Some(*declared);
             let may_not_end = info.may_not_end.get(entry) == Some(&true);
             let pinned = self.pinned.contains(&id);
-            if pinned || !left_alone || *declared || may_not_end || decl.body.is_none() {
+            if pinned || !left_alone || *declared || may_not_end || decl.lacks_body() {
                 continue;
             }
             let by_type = eval(&mut kernel, &Env::new(), decl.ty)
