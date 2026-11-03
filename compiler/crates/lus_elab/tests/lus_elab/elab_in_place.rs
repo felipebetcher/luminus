@@ -298,7 +298,6 @@ fn run_with(text: &str, in_place: bool, budget: Option<u64>) -> Out {
                 let sites: Vec<_> = ctx
                     .hole_sites()
                     .iter()
-                    .enumerate()
                     .filter_map(|(at, site)| Some((at, site.origin, site.meta?, site.arity)))
                     .collect();
                 for (at, origin, meta, arity) in sites {

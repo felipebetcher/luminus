@@ -872,9 +872,10 @@ struct OriginSite {
 }
 
 /// The sites of the holes a decision may still read: those of the statement
-/// being elaborated. A site is numbered in the whole run; the sites of the
-/// statements before were decided with them and are gone with their
-/// regions, and `before` counts them.
+/// being elaborated. A site is numbered in the whole run, and every method
+/// takes and gives that number. The sites of the statements before were
+/// decided with them and are gone with their regions; `before` counts them,
+/// and no number below it is ever asked for.
 #[derive(Clone, Copy)]
 pub struct HoleSites<'a, 'r> {
     before: usize,
@@ -882,12 +883,14 @@ pub struct HoleSites<'a, 'r> {
 }
 
 impl<'a, 'r> HoleSites<'a, 'r> {
+    /// The sites `live`, the first of them numbered `before`.
+    pub(crate) fn new(before: usize, live: &'a [HoleSite<'r>]) -> HoleSites<'a, 'r> {
+        HoleSites { before, live }
+    }
+
     /// No site, for a decision that reads none.
     pub(crate) fn none() -> HoleSites<'a, 'r> {
-        HoleSites {
-            before: 0,
-            live: &[],
-        }
+        HoleSites::new(0, &[])
     }
 
     /// How many sites the run has made.
@@ -902,18 +905,36 @@ impl<'a, 'r> HoleSites<'a, 'r> {
 
     /// The site numbered `at`, while its statement is elaborated.
     pub fn get(&self, at: usize) -> Option<&'a HoleSite<'r>> {
-        self.live.get(at.checked_sub(self.before)?)
+        debug_assert!(at >= self.before, "site {at} is of a statement before");
+        self.live.get(at - self.before)
     }
 
-    /// The sites from the one numbered `first` on.
-    pub fn since(&self, first: usize) -> &'a [HoleSite<'r>] {
-        let first = first.saturating_sub(self.before).min(self.live.len());
-        self.live.get(first..).unwrap_or(&[])
+    /// The sites from the one numbered `first` on, each with its number.
+    ///
+    /// # Cost
+    ///
+    /// Constant to make; each site is one step of the iterator.
+    pub fn since(self, first: usize) -> impl DoubleEndedIterator<Item = (usize, &'a HoleSite<'r>)> {
+        debug_assert!(
+            first >= self.before,
+            "site {first} is of a statement before"
+        );
+        let live = self.live.get(first - self.before..).unwrap_or(&[]);
+        HoleSites::new(first, live).iter()
     }
 
-    /// The sites of the statement, in the order they were made.
-    pub fn iter(&self) -> std::slice::Iter<'a, HoleSite<'r>> {
-        self.live.iter()
+    /// The sites of the statement, each with its number, in the order they
+    /// were made.
+    ///
+    /// # Cost
+    ///
+    /// Constant to make; each site is one step of the iterator.
+    pub fn iter(self) -> impl DoubleEndedIterator<Item = (usize, &'a HoleSite<'r>)> {
+        let before = self.before;
+        self.live
+            .iter()
+            .enumerate()
+            .map(move |(at, site)| (before + at, site))
     }
 }
 
@@ -5035,10 +5056,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
                 ..
             } = self;
             let mut holes = Decide::new(
-                HoleSites {
-                    before: *sites_before,
-                    live: hole_sites,
-                },
+                HoleSites::new(*sites_before, hole_sites),
                 found_holes,
                 texts,
                 base,
@@ -5170,10 +5188,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             ..
         } = self;
         let mut holes = Decide::new(
-            HoleSites {
-                before: *sites_before,
-                live: hole_sites,
-            },
+            HoleSites::new(*sites_before, hole_sites),
             found_holes,
             texts,
             base,
@@ -5250,10 +5265,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     }
 
     fn sites(&self) -> HoleSites<'_, 'r> {
-        HoleSites {
-            before: self.sites_before,
-            live: &self.hole_sites,
-        }
+        HoleSites::new(self.sites_before, &self.hole_sites)
     }
 
     /// Every proof hole the run decided or failed to decide, in the order
@@ -5982,10 +5994,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             ..
         } = self;
         let mut holes = Decide::new(
-            HoleSites {
-                before: *sites_before,
-                live: hole_sites,
-            },
+            HoleSites::new(*sites_before, hole_sites),
             found_holes,
             texts,
             base,
@@ -6084,10 +6093,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             ..
         } = self;
         let mut holes = Decide::new(
-            HoleSites {
-                before: *sites_before,
-                live: hole_sites,
-            },
+            HoleSites::new(*sites_before, hole_sites),
             found_holes,
             texts,
             base,
@@ -6156,10 +6162,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             return None;
         }
         let mut sites: Vec<(Loc, usize)> = Vec::new();
-        for at in self.first_hole_site..self.sites().len() {
-            let Some(site) = self.sites().get(at) else {
-                continue;
-            };
+        for (at, site) in self.sites().since(self.first_hole_site) {
             if !matches!(site.asked_by, Some(AskedBy::Cast(_))) {
                 continue;
             }
@@ -6198,10 +6201,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             ..
         } = self;
         let mut holes = Decide::new(
-            HoleSites {
-                before: *sites_before,
-                live: hole_sites,
-            },
+            HoleSites::new(*sites_before, hole_sites),
             found_holes,
             texts,
             base,
@@ -6609,8 +6609,11 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.meta_base = meta_base;
         // A checkpoint is taken in the region of its statement, so it never
         // reaches back past the sites of the statements before.
-        self.hole_sites
-            .truncate(hole_sites.saturating_sub(self.sites_before));
+        debug_assert!(
+            hole_sites >= self.sites_before,
+            "a checkpoint reaches back past the sites of the statements before"
+        );
+        self.hole_sites.truncate(hole_sites - self.sites_before);
         self.asked_in_place.truncate(asked_in_place);
         self.first_hole_site = first_hole_site;
         self.found_holes.truncate(found_holes);

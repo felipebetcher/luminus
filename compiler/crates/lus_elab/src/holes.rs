@@ -703,9 +703,10 @@ impl<'r> HoleSolver<'r> for Decide<'_, 'r> {
         // The site of the `_` says what was in scope and what a `match` branch
         // refined there. The meta that survived may be an earlier one that a
         // call made for a binder, and then its own binders are the scope.
-        let site = self.sites.iter().rev().find(|site| {
+        let site = self.sites.iter().rev().find_map(|(_, site)| {
             site.meta
                 .is_some_and(|made| resolves_to_meta(cx, made, meta))
+                .then_some(site)
         });
         let mine = site.filter(|site| same_scope(cx, site, meta, arity));
         let (decided, hole) = self.decide(cx, levels, closed, &parts, mine, true)?;

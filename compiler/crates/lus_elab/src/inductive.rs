@@ -1300,8 +1300,7 @@ fn constructors_and_holes<'r>(
         let holes: Vec<MetaId> = ctx
             .hole_sites()
             .since(first_site)
-            .iter()
-            .filter_map(|site| site.meta)
+            .filter_map(|(_, site)| site.meta)
             .collect();
         for hole in holes {
             ctx.decide_hole_here(hole)?;

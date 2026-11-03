@@ -2329,12 +2329,11 @@ pub fn call_of_self<'r>(
         // The decrease this call owes is what the search for the measure
         // judges each candidate by (`lang.md` 2.14).
         if let Some(search) = loop_data.search {
-            let owed: Vec<usize> = (before..ctx.hole_sites().len())
-                .filter(|at| {
-                    ctx.hole_sites()
-                        .get(*at)
-                        .is_some_and(|site| site.asked_by == Some(AskedBy::Measure))
-                })
+            let owed: Vec<usize> = ctx
+                .hole_sites()
+                .since(before)
+                .filter(|(_, site)| site.asked_by == Some(AskedBy::Measure))
+                .map(|(at, _)| at)
                 .collect();
             for at in owed {
                 ctx.note_search_site(search, at);
