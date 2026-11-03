@@ -150,9 +150,12 @@ mod pages {
     /// The pages are dropped at once and read as zeros after.
     #[cfg(target_os = "linux")]
     const GIVE_BACK: c_int = libc::MADV_DONTNEED;
-    /// The system takes the pages when it needs them.
+    /// The system takes the pages when it needs them, and stops counting
+    /// them as memory of the process at once. With `MADV_FREE` they would
+    /// count until the system took them; the allocator of macOS gives its
+    /// pages back the same way.
     #[cfg(target_os = "macos")]
-    const GIVE_BACK: c_int = libc::MADV_FREE;
+    const GIVE_BACK: c_int = libc::MADV_FREE_REUSABLE;
 
     /// The size of a page of the system. It is read and not assumed: a page
     /// is 4 KiB on x86-64, 16 KiB on the arm64 of macOS and up to 64 KiB on
@@ -227,6 +230,20 @@ mod pages {
         // system refuses, the pages stay as they are, which is no fault.
         unsafe { libc::madvise(at.cast(), len, GIVE_BACK) };
     }
+
+    /// Counts the pages of the `len` bytes at `at`, given back before, as
+    /// memory of the process again, before a region writes them. Linux
+    /// counts a page as it is written, so there it is nothing.
+    #[cfg(target_os = "macos")]
+    pub(super) fn reuse(at: *mut u8, len: usize) {
+        // SAFETY: the range lies in the cage and was given back; the call
+        // only changes how its pages are counted.
+        unsafe { libc::madvise(at.cast(), len, libc::MADV_FREE_REUSE) };
+    }
+
+    /// Linux counts a page as it is written.
+    #[cfg(target_os = "linux")]
+    pub(super) fn reuse(_at: *mut u8, _len: usize) {}
 }
 
 /// The cage as a plain allocation, where the cage does not map its pages
@@ -267,6 +284,9 @@ mod pages {
 
     /// The memory stays, to be used again.
     pub(super) fn give_back(_at: *mut u8, _len: usize) {}
+
+    /// The memory was never given back.
+    pub(super) fn reuse(_at: *mut u8, _len: usize) {}
 }
 
 /// The address space every region takes its chunks from, and the chunks
@@ -333,6 +353,7 @@ impl Cage {
             return at;
         }
         if let Some(at) = state.released.get_mut(&size).and_then(Vec::pop) {
+            pages::reuse(base().as_ptr().wrapping_add(at), size);
             return at;
         }
         let at = state.next;
