@@ -35,6 +35,78 @@ pub(crate) struct Run<'c, 's, 'r> {
     pub(crate) sent: Option<&'c Sent>,
 }
 
+/// What a read finds of each thing a statement that ended made, by the
+/// index of the thing: filled as a statement taken whole is made again, or
+/// as a read first asks, and kept while the thing stays as it is.
+#[derive(Default)]
+pub(crate) struct Finds {
+    /// By what is read, then by the index of the thing.
+    by_of: [Vec<Option<Option<Value>>>; 8],
+    /// The shape of the type of each global.
+    types: Vec<Option<Option<super::Shape>>>,
+    /// What a read of the declaration of each global found, with the flags
+    /// it found.
+    decls: Vec<Option<(DeclFlags, Value)>>,
+}
+
+fn at<T>(list: &[Option<T>], index: u32) -> Option<&T> {
+    list.get(index as usize).and_then(Option::as_ref)
+}
+
+fn put<T>(list: &mut Vec<Option<T>>, index: u32, value: T) {
+    let index = index as usize;
+    if list.len() <= index {
+        list.resize_with(index + 1, || None);
+    }
+    list[index] = Some(value);
+}
+
+impl Finds {
+    /// What a read of `of` of the thing found, when it was asked.
+    pub(crate) fn get(&self, of: Of, entity: Entity) -> Option<&Option<Value>> {
+        at(&self.by_of[of as usize], entity.index()?)
+    }
+
+    pub(crate) fn set(&mut self, of: Of, entity: Entity, value: Option<Value>) {
+        if let Some(index) = entity.index() {
+            put(&mut self.by_of[of as usize], index, value);
+        }
+    }
+
+    pub(crate) fn ty(&self, global: GlobalId) -> Option<&Option<super::Shape>> {
+        at(&self.types, global.index())
+    }
+
+    pub(crate) fn set_type(&mut self, global: GlobalId, shape: Option<super::Shape>) {
+        put(&mut self.types, global.index(), shape);
+    }
+
+    pub(crate) fn decl(&self, global: GlobalId) -> Option<&(DeclFlags, Value)> {
+        at(&self.decls, global.index())
+    }
+
+    pub(crate) fn set_decl(&mut self, global: GlobalId, value: (DeclFlags, Value)) {
+        put(&mut self.decls, global.index(), value);
+    }
+
+    /// Forgets what was read of a global whose definition came after its
+    /// declaration.
+    pub(crate) fn forget(&mut self, global: GlobalId) {
+        let index = global.index() as usize;
+        for list in &mut self.by_of {
+            if let Some(found) = list.get_mut(index) {
+                *found = None;
+            }
+        }
+        if let Some(found) = self.types.get_mut(index) {
+            *found = None;
+        }
+        if let Some(found) = self.decls.get_mut(index) {
+            *found = None;
+        }
+    }
+}
+
 /// What a read of a declaration finds beside the shape of its type: its
 /// kind, how it unfolds, and its flags.
 pub(crate) type DeclFlags = (
@@ -285,33 +357,54 @@ impl Run<'_, '_, '_> {
     /// Whether the module `here` reaches `module`: its own, the silent
     /// ones, and what they import, all the way down.
     fn reaches(&self, here: ModuleId, module: ModuleId) -> bool {
-        let session = self.ctx.session();
-        let found = self.state.reaches.borrow().get(&here).cloned();
-        let reaches = found.unwrap_or_else(|| {
-            let mut seen = std::collections::BTreeSet::new();
-            let mut todo = vec![here];
+        let reach = self
+            .state
+            .reach
+            .get_or_init(|| reach_of(self.ctx.session()));
+        let (at, of) = (here.index() as usize, module.index() as usize);
+        reach
+            .get(at)
+            .and_then(|bits| bits.get(of / 64))
+            .is_some_and(|word| word & (1 << (of % 64)) != 0)
+    }
+}
+
+/// For each module, by its id, the modules it reaches as a bitset: its own,
+/// the silent ones, and what they import, all the way down.
+///
+/// # Cost
+///
+/// For each module, a walk of the imports of what it reaches: the graph of
+/// a program is of tens of modules.
+fn reach_of(session: &crate::session::Session) -> Vec<Vec<u64>> {
+    let count = session.modules().len();
+    let words = count.div_ceil(64);
+    (0..count)
+        .map(|from| {
+            let mut bits = vec![0u64; words];
+            let mut todo = vec![from];
             while let Some(at) = todo.pop() {
-                if !seen.insert(at) {
+                let (word, bit) = (at / 64, 1u64 << (at % 64));
+                if bits.get(word).is_none_or(|found| found & bit != 0) {
                     continue;
                 }
-                if let Some(found) = session.module(at) {
-                    todo.extend(found.imports.iter().filter_map(|import| import.target));
+                bits[word] |= bit;
+                let module = u32::try_from(at)
+                    .ok()
+                    .and_then(|at| session.module(ModuleId::new(at)));
+                if let Some(module) = module {
+                    todo.extend(
+                        module
+                            .imports
+                            .iter()
+                            .filter_map(|import| import.target)
+                            .map(|target| target.index() as usize),
+                    );
                 }
             }
-            let made = std::rc::Rc::new(seen);
-            self.state.reaches.borrow_mut().insert(here, made.clone());
-            made
-        });
-        reaches.contains(&module)
-    }
-
-    /// The module of the item that made a thing, when a statement made it.
-    fn module_of(&self, entity: Entity) -> Option<ModuleId> {
-        let (key, _) = self.state.anchor_key(entity)?;
-        let head = key.split('/').next()?;
-        let module = head.rfind('.').map(|at| &head[..at])?;
-        self.ctx.session().module_by_name(module)
-    }
+            bits
+        })
+        .collect()
 }
 
 impl Run<'_, '_, '_> {
@@ -320,7 +413,7 @@ impl Run<'_, '_, '_> {
         let ty = self.ctx.cx().signature().global(global)?.ty;
         let kept = self.state.final_entity(Entity::Global(global));
         let found = kept
-            .then(|| self.state.type_shapes.borrow().get(&global).cloned())
+            .then(|| self.state.found.borrow().ty(global).cloned())
             .flatten();
         if let Some(found) = found {
             return found;
@@ -331,9 +424,9 @@ impl Run<'_, '_, '_> {
         });
         if kept {
             self.state
-                .type_shapes
+                .found
                 .borrow_mut()
-                .insert(global, found.clone());
+                .set_type(global, found.clone());
         }
         found
     }
@@ -443,7 +536,7 @@ impl Answers for Run<'_, '_, '_> {
                 .map(|decl| decl_flags(signature, id, decl));
             read_set::resume(was);
             let flags = flags?;
-            if let Some((kept, value)) = self.state.decls.borrow().get(&id)
+            if let Some((kept, value)) = self.state.found.borrow().decl(id)
                 && *kept == flags
             {
                 return Some(value.clone());
@@ -455,16 +548,16 @@ impl Answers for Run<'_, '_, '_> {
             read_set::resume(was);
             if let Some(value) = &found {
                 self.state
-                    .decls
+                    .found
                     .borrow_mut()
-                    .insert(id, (flags, value.clone()));
+                    .set_decl(id, (flags, value.clone()));
             }
             return found;
         }
         // What the tables of the passes say changes after the statement: it
         // is not kept.
         let kept = !matches!(of, Of::Info | Of::Decl) && self.state.final_entity(entity);
-        if kept && let Some(found) = self.state.values.borrow().get(&(of, entity)) {
+        if kept && let Some(found) = self.state.found.borrow().get(of, entity) {
             return found.clone();
         }
         let was = read_set::pause();
@@ -473,10 +566,7 @@ impl Answers for Run<'_, '_, '_> {
             .map(|(hash, named)| (hash, std::rc::Rc::from(named)));
         read_set::resume(was);
         if kept {
-            self.state
-                .values
-                .borrow_mut()
-                .insert((of, entity), found.clone());
+            self.state.found.borrow_mut().set(of, entity, found.clone());
         }
         found
     }
@@ -507,20 +597,13 @@ impl Answers for Run<'_, '_, '_> {
         found
     }
 
-    fn builtin(&mut self, at: u32) -> Option<Value> {
-        // What a name holds moves only with what the table has for it, and
-        // what the statement reaches with its module.
-        let (builtins, module) = match self.sent {
+    fn builtin(&mut self, at: u32) -> Option<Option<Entity>> {
+        let (builtins, here) = match self.sent {
             Some(sent) => (&sent.builtins, sent.module),
             None => (self.ctx.cx().signature().builtins(), self.ctx.module()),
         };
         let known = *Known::ALL.get(at as usize)?;
-        let found = builtins.found_unnoted(known);
-        let key = (at, found, module);
-        if let Some(value) = self.state.tables.borrow().get(&key) {
-            return value.clone();
-        }
-        let entity = found.map(|found| match found {
+        let entity = builtins.found_unnoted(known).map(|found| match found {
             Found::Global(id) => Entity::Global(id),
             Found::Type(id) => Entity::TypeCon(id),
             Found::Ctor(id) => Entity::Ctor(id),
@@ -528,20 +611,11 @@ impl Answers for Run<'_, '_, '_> {
         // A name of a module the statement does not reach is one it cannot
         // meet: the run that has it and the run that has not read the same
         // for the statement.
-        let was = read_set::pause();
-        let entity = entity.filter(|entity| {
-            self.module_of(*entity)
-                .is_none_or(|of| self.reaches(module, of))
-        });
-        read_set::resume(was);
-        let mut hasher = Hasher::new("luminus cache 1 builtin");
-        hasher.u32(at).u8(u8::from(entity.is_some()));
-        let value = Some((
-            hasher.finish_hash(),
-            std::rc::Rc::from(entity.into_iter().collect::<Vec<_>>()),
-        ));
-        self.state.tables.borrow_mut().insert(key, value.clone());
-        value
+        Some(entity.filter(|entity| {
+            self.state
+                .module_of(*entity)
+                .is_none_or(|of| self.reaches(here, of))
+        }))
     }
 }
 

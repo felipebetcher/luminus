@@ -23,10 +23,15 @@ mod tests;
 
 /// The version of the layout of the file. A change makes a new file, so no
 /// reader meets a layout it does not know.
-pub const SCHEMA: u32 = 1;
+pub const SCHEMA: u32 = 2;
 
-/// The context of the hash of the bytes of a row.
-const ROW: &str = "luminus cache 1 row";
+/// The sum a row is written with, to find a row whose bytes went wrong on
+/// the disk: it is no key, and no one chooses the bytes against it, so a
+/// sum of 128 bits that costs a tenth of a key's hash is enough. Two rows of
+/// one key with one sum are kept once, which at worst loses one.
+fn row_sum(bytes: &[u8]) -> [u8; 16] {
+    xxhash_rust::xxh3::xxh3_128(bytes).to_le_bytes()
+}
 
 /// The context of the hash of the bytes of a piece.
 const PIECE: &str = "luminus cache 1 piece";
@@ -388,7 +393,7 @@ impl Store {
         })?;
         for each in found {
             let (id, sum, bytes, used) = each?;
-            if hash_bytes(ROW, &bytes).0[..] == sum[..] {
+            if row_sum(&bytes)[..] == sum[..] {
                 let id = RowId {
                     table,
                     id,
@@ -747,14 +752,14 @@ impl Store {
             }
         }
         for (table, key, bytes, pieces) in &batch.rows {
-            let sum = hash_bytes(ROW, bytes);
+            let sum = row_sum(bytes);
             let sql = format!(
                 "INSERT OR IGNORE INTO main.{}(key, sum, bytes, used) VALUES (?1, ?2, ?3, ?4)",
                 table.name()
             );
             let added = transaction
                 .prepare_cached(&sql)?
-                .execute(params![key.0, sum.0, bytes, now])?;
+                .execute(params![key.0, sum, bytes, now])?;
             if added == 1 {
                 let id = transaction.last_insert_rowid();
                 let mut statement = transaction.prepare_cached(

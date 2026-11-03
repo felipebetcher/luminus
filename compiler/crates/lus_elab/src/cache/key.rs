@@ -50,12 +50,14 @@ impl Tokens {
 ///
 /// # Cost
 ///
-/// One lexing of the text, and one hash of its tokens.
+/// One lexing of the text, and one hash of its tokens, laid out in one run
+/// of bytes: each token is its kind, the length of its text and the text.
 pub(crate) fn statement_key(text: &str, name: &str, part: &str) -> (Hash, Tokens) {
     let (tokens, _) = lex(FileId::new(0), text);
     let mut hasher = Hasher::new("luminus cache 1 statement");
     hasher.text(part).text(name);
     let mut found = Tokens::default();
+    let mut laid = Vec::with_capacity(text.len() + 8 * tokens.len());
     for token in &tokens {
         if token.kind == TokenKind::Eof {
             break;
@@ -63,10 +65,12 @@ pub(crate) fn statement_key(text: &str, name: &str, part: &str) -> (Hash, Tokens
         let (start, end) = (token.span.start, token.span.end);
         found.starts.push(start);
         found.ends.push(end);
-        std::hash::Hash::hash(&token.kind, &mut hasher);
         let bytes = text.get(start as usize..end as usize).unwrap_or("");
-        hasher.text(bytes);
+        laid.extend_from_slice(&(token.kind as u16).to_le_bytes());
+        laid.extend_from_slice(&u32::try_from(bytes.len()).unwrap_or(u32::MAX).to_le_bytes());
+        laid.extend_from_slice(bytes.as_bytes());
     }
+    hasher.sized(&laid);
     (hasher.finish_hash(), found)
 }
 

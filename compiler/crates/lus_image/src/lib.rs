@@ -501,6 +501,43 @@ impl<T: Image, const N: usize> Image for [T; N] {
     }
 }
 
+/// Bytes, written as a `Vec<u8>` is and read back in one copy.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Bytes(pub Vec<u8>);
+
+impl Image for Bytes {
+    fn put(&self, w: &mut Writer) {
+        w.bytes(&self.0);
+    }
+    fn get(r: &mut Reader) -> Read<Self> {
+        Ok(Bytes(r.bytes()?.to_vec()))
+    }
+}
+
+/// Numbers of 32 bits, written as a `Vec<u32>` is and read back in one
+/// pass over their bytes.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Words(pub Vec<u32>);
+
+impl Image for Words {
+    fn put(&self, w: &mut Writer) {
+        w.length(self.0.len());
+        for word in &self.0 {
+            w.u32(*word);
+        }
+    }
+    fn get(r: &mut Reader) -> Read<Self> {
+        let len = r.length()?;
+        let bytes = r.take(len.checked_mul(4).ok_or(Bad)?)?;
+        Ok(Words(
+            bytes
+                .chunks_exact(4)
+                .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+                .collect(),
+        ))
+    }
+}
+
 /// An optional value given by reference, written as [`Option`] writes it.
 pub fn put_option<T: Image>(value: Option<&T>, w: &mut Writer) {
     match value {
@@ -754,6 +791,30 @@ pub fn checksum(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bytes_and_words_are_written_as_their_vectors() {
+        let (bytes, words) = (vec![1u8, 2, 255], vec![7u32, u32::MAX, 0]);
+        let image = |put: &dyn Fn(&mut Writer)| {
+            let mut w = Writer::new();
+            put(&mut w);
+            w.finish().unwrap()
+        };
+        let plain = image(&|w| {
+            bytes.put(w);
+            words.put(w);
+        });
+        let bulk = image(&|w| {
+            Bytes(bytes.clone()).put(w);
+            Words(words.clone()).put(w);
+        });
+        assert_eq!(plain, bulk);
+        let mut r = Reader::new(&bulk);
+        assert_eq!(Bytes::get(&mut r).unwrap().0, bytes);
+        assert_eq!(Words::get(&mut r).unwrap().0, words);
+        // A length past the end is refused, not read.
+        assert!(Words::get(&mut Reader::new(&[9, 0, 0, 0, 1])).is_err());
+    }
 
     #[test]
     fn a_shared_value_is_read_back_shared() {
