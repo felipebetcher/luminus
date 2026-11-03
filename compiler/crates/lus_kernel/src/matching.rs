@@ -243,8 +243,8 @@ fn field_types<S: Terms>(
 /// # Invariants
 ///
 /// Reads the table `kernel.sorts_asked` for the sort the `match` stands for.
-/// Writes `kernel.refinements` for each branch, keeping the first answer for a
-/// body typed twice at one depth.
+/// Writes `kernel.refinements` for each branch, under the global being
+/// checked, keeping the first answer for a body typed twice at one depth.
 ///
 /// # Mirrors
 ///
@@ -1153,7 +1153,10 @@ fn learned<S: Terms>(
         .iter()
         .map(|(lvl, value)| (*lvl, value.clone()))
         .collect();
-    kernel.refinements.entry((body, depth)).or_insert(found);
+    kernel
+        .refinements
+        .entry((kernel.global, body, depth))
+        .or_insert(found);
 }
 
 /// Adds to `map` the definition of the scrutinee as `taken`, when the

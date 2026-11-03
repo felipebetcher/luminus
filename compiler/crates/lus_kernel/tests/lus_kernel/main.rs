@@ -54,3 +54,4 @@ mod strict;
 mod table;
 mod tracked_fields;
 mod vector_constants;
+mod verdicts;

@@ -1220,7 +1220,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
     /// True when the global is a definition that may not end: the table says
     /// so, or it is opaque (`lang.md` 2.8).
     fn may_not_end(&self, id: GlobalId) -> bool {
-        let table = self.kernel.info.may_not_end.get(id.index() as usize) == Some(&true);
+        let table = crate::listed_endless(self.kernel.info, id);
         table
             || self
                 .kernel

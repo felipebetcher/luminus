@@ -633,7 +633,11 @@ fn ctor_params<S: Terms>(store: &S, signature: &Signature, ctor: Option<CtorId>)
 /// Whether the table of the fields only code that runs calls says yes of
 /// the field `field` of the constructor. A constructor or a field it does
 /// not reach is a no.
+///
+/// The table is the checker's, so the read is noted as one of the checker's
+/// answers about the constructor.
 fn code_only_at(table: &[Vec<bool>], ctor: CtorId, field: usize) -> bool {
+    lus_core::read_set::note(|| lus_core::read_set::Read::Ctor(ctor));
     table
         .get(ctor.index() as usize)
         .and_then(|fields| fields.get(field))
@@ -1199,6 +1203,7 @@ pub fn check_code_only<S: Terms>(
     };
     let (params, ctors) = (decl.params, decl.ctors.clone());
     let says = |kernel: &Kernel<'_, S>, ctor: CtorId| {
+        lus_core::read_set::note(|| lus_core::read_set::Read::Ctor(ctor));
         kernel
             .info
             .code_only
@@ -1449,7 +1454,11 @@ fn must_end(cx: &Context) -> bool {
 }
 
 /// The entry of `id` in a table by global, false past its end.
+///
+/// Every table by global it is given is the checker's table of what may not
+/// end, so the read is noted as one of the checker's answers.
 fn entry(table: &[bool], id: GlobalId) -> bool {
+    crate::note_info(id);
     table.get(id.index() as usize).copied().unwrap_or(false)
 }
 
@@ -1471,7 +1480,7 @@ fn check_entry<S: Terms>(
     };
     let info = kernel.info;
     let given = entry(&info.may_not_end, id);
-    let kind = info.erased.get(id.index() as usize).copied();
+    let kind = crate::listed_kind(info, id);
     let ends = matches!(
         kind,
         Some(lus_core::check::Kind::Erased | lus_core::check::Kind::Tracked)
@@ -1491,7 +1500,7 @@ fn check_entry<S: Terms>(
     // calls holds nothing there (`lang.md` 2.8, rule 6 of 1.3).
     let code_only_in = |member: GlobalId| {
         let runs = !matches!(
-            info.erased.get(member.index() as usize),
+            crate::listed_kind(info, member),
             Some(lus_core::check::Kind::Erased | lus_core::check::Kind::Tracked)
         );
         (!runs).then_some(info.code_only.as_slice())
@@ -2058,6 +2067,7 @@ impl<S: Terms> Rules<'_, S> {
                 self.signature,
                 self.refinements,
                 self.global,
+                self.global,
                 Target::Fix,
                 kinds,
                 data.body,
@@ -2127,6 +2137,9 @@ struct Pieces<'w, S: Terms> {
     /// a piece is a piece.
     refinements: &'w Refinements,
     global: GlobalId,
+    /// The global whose body is walked, whose typing learned what its
+    /// branches define.
+    owner: GlobalId,
     target: Target<'w>,
     /// What each variable in scope is, the first bound first.
     kinds: Vec<Kind>,
@@ -2136,12 +2149,15 @@ struct Pieces<'w, S: Terms> {
 }
 
 impl<'w, S: Terms> Pieces<'w, S> {
-    /// The recursive calls of `body`, with `kinds` the variables in scope.
+    /// The recursive calls of `body`, a part of the body of `owner`, with
+    /// `kinds` the variables in scope. A refusal names `global`.
+    #[allow(clippy::too_many_arguments)]
     fn run(
         store: &'w S,
         signature: &'w Signature,
         refinements: &'w Refinements,
         global: GlobalId,
+        owner: GlobalId,
         target: Target<'w>,
         kinds: Vec<Kind>,
         body: TermId,
@@ -2151,6 +2167,7 @@ impl<'w, S: Terms> Pieces<'w, S> {
             signature,
             refinements,
             global,
+            owner,
             target,
             kinds,
             sites: Vec::new(),
@@ -2225,7 +2242,7 @@ impl<'w, S: Terms> Pieces<'w, S> {
     /// a piece, so this repeats until nothing changes.
     fn refine(&mut self, body: TermId, base: usize) {
         let depth = Lvl(u32::try_from(base).unwrap_or(u32::MAX));
-        let Some(learned) = self.refinements.get(&(body, depth)) else {
+        let Some(learned) = self.refinements.get(&(self.owner, body, depth)) else {
             return;
         };
         for _ in 0..=learned.len() {
@@ -2443,6 +2460,7 @@ fn structural_cycle<S: Terms>(
                     signature,
                     refinements,
                     id,
+                    *member,
                     Target::Cycle(cycle),
                     kinds,
                     inner,

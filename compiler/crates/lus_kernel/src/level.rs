@@ -165,6 +165,31 @@ impl Graph {
         &self.constraints
     }
 
+    /// How many nodes and how many constraints the graph holds: where one
+    /// part of a check starts, so that the nodes it makes and the
+    /// constraints it records are those past it.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    pub(crate) fn mark(&self) -> (u32, usize) {
+        (self.nodes, self.constraints.len())
+    }
+
+    /// The level of the core that each node stands for, for the nodes that
+    /// stand for one.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the levels of the core seen, times the logarithm of their
+    /// number.
+    pub(crate) fn core_nodes(&self) -> BTreeMap<Level, LevelId> {
+        self.of_core
+            .iter()
+            .map(|(core, level)| (*level, *core))
+            .collect()
+    }
+
     /// The cycle through a strict step that the constraints close first, or
     /// `None` when the levels can be given numbers. It is found in the
     /// shortest run of constraints, from the first recorded, that holds one,

@@ -64,6 +64,33 @@ pub struct CheckInfo {
     pub orders: order::Orders,
 }
 
+impl CheckInfo {
+    /// The hash of what the tables say of the global `id`: its kind and
+    /// whether it may not end, each with whether the table reaches it. Two
+    /// runs whose tables say the same of a global give it the same hash,
+    /// whatever its id.
+    ///
+    /// # Cost
+    ///
+    /// Two lookups and one hash of a few bytes.
+    pub fn global_hash(&self, id: GlobalId) -> lus_image::hash::Hash {
+        let at = id.index() as usize;
+        let mut hasher = lus_image::hash::Hasher::new("luminus cache 1 info");
+        match self.erased.get(at) {
+            None => hasher.u8(0),
+            Some(Kind::Runs) => hasher.u8(1),
+            Some(Kind::Tracked) => hasher.u8(2),
+            Some(Kind::Erased) => hasher.u8(3),
+        };
+        match self.may_not_end.get(at) {
+            None => hasher.u8(0),
+            Some(false) => hasher.u8(1),
+            Some(true) => hasher.u8(2),
+        };
+        hasher.finish_hash()
+    }
+}
+
 /// The least table over one group of globals, a cycle of forward
 /// declarations or one definition, for a fact that a member has when what
 /// its body mentions has it: what may not end (`lang.md` 2.8), an action

@@ -955,7 +955,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             return Ok(());
         };
         let place = self.origin(body);
-        let may_not_end = info.may_not_end.get(id.index() as usize) == Some(&true);
+        let may_not_end = crate::listed_endless(info, id);
         let ty = eval(self.kernel, &Env::new(), decl.ty)?;
         // A definition written `0 T` is a ghost constant: erased whatever the
         // class of `T` (`lang.md` 1.2).
@@ -971,7 +971,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             .filter(|(global, _, _)| *global == id)
             .map(|(_, term, cx)| (*term, cx.clone()))
             .collect();
-        let table = info.erased.get(id.index() as usize).copied();
+        let table = crate::listed_kind(info, id);
         match table.unwrap_or_default() {
             Kind::Erased => {
                 if may_not_end || matches!(by_type, Some(Kind::Runs | Kind::Tracked)) {
@@ -1055,7 +1055,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 ValueKind::Pi(_, _, PiClass::Zero)
             );
             if written_zero
-                || info.erased.get(id.index() as usize) == Some(&lus_core::check::Kind::Erased)
+                || crate::listed_kind(info, id) == Some(lus_core::check::Kind::Erased)
             {
                 return Err(self.refuse(at, Why::ErasedUse));
             }
@@ -1290,7 +1290,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 // end runs where it is written, whatever the class of the
                 // binding (2.8), and so does a call that is no term (rule 6
                 // of 1.3).
-                let in_code = self.kernel.code_bindings.contains(&id);
+                let in_code = self.kernel.code_bindings.contains(&(self.kernel.global, id));
                 let runs = typing::binding_scale_in(
                     self.kernel,
                     &scope.typing,
