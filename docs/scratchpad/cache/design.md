@@ -461,21 +461,49 @@ a few thousand rows.
 
 Each step keeps the evidence of `prototype.md`. Diagnostics and core dumps
 must be the same as with no cache, over std and examples, the three edit
-pairs and the tests of `lus_elab` and `lus_core`.
+pairs and the tests of `lus_elab` and `lus_core`. Each step says what it
+gives.
 
-1. BLAKE3-256 in place of `DefaultHasher`; places as tokens; reads under a
-   binding, with slots.
-2. The SQLite store, in place of a file per entry; one transaction per
-   module; the read-only stores.
-3. Declarations and statements with diagnostics kept too.
-4. The `interface` and `name` tables, and pieces read when asked.
-5. Verdicts of the kernel, with the kernel's own record of what it reads,
-   written in `lus_kernel` apart from `lus_core`.
-6. Module entries with their reads (step 3 of a run), the `stat` table, and
-   fixed libraries.
-7. The locks of work in progress.
-8. Decided holes by their problem.
-9. `LUS_CACHE=verify`, and GC.
+1. **The base.** A crate `lus_cache` holds the store and knows only bytes
+   and hashes: SQLite through `rusqlite` (bundled), BLAKE3, the schema,
+   the connections, one transaction per module, the read-only stores, and
+   the locks (`std::fs::File::lock`, in std since Rust 1.89). `lus_core`
+   gets `Hash` and a hasher with a context for each kind, in place of
+   `DefaultHasher`. Places are kept as tokens. `LUS_CACHE=verify` comes
+   now, since it is what finds a missed read in every later step. Gives
+   the prototype in one store shared by every process of the machine.
+2. **Verdicts of the kernel.** `lus_kernel` reads the signature and the
+   terms of other globals through a record of its own: type, body, whether
+   there is a body, type former, constructor, the entry in the table of
+   actions. `check_program` gives each global's reads and takes the
+   globals whose verdict was found. A cycle is one verdict. The key is the
+   shape hashes of type and body and the hash of what `CheckInfo` holds
+   of the global. The checks of the whole program (levels, `main`) run
+   every time over what the entries keep. Gives std with everything found
+   in about 3.5 s instead of 8.9 s.
+3. **Declarations and statements with diagnostics** in entries. Gives
+   about 2.3 s.
+4. **Modules.** The module row with the reads of its statements, the
+   `stat` table, the std of the compiler as a fixed library. A module that
+   holds makes its entities from the interface rows, with their types and
+   no bodies. The first statement of the run that has to be elaborated
+   brings in the bodies of what it can reach, as the prototype does now
+   (about 0.34 s for all of std). Gives a check with nothing changed
+   under 0.1 s, and an edit at about 0.4 s plus its own work.
+5. **Slots and the binding.** Reads and pieces name entities by slot, and
+   an entry is taken under a one-to-one binding. Gives the same entry to
+   the same text in any program, renames and moves that keep their
+   entries, and two types declared alike kept apart.
+6. **Locks for work in progress.** Gives N worktrees on one commit at the
+   cost of one.
+7. **Decided holes** by their problem, keyed in `lus_decide`'s canonical
+   form, with the definitions the decision unfolded and the lemmas it
+   asked. Gives about half of what an edit elaborates again.
+8. **Bodies when asked.** Pieces read into a base layer of the store:
+   ids of their own, added through a shared reference, never undone by a
+   rewind, so the evaluator can bring a body in while it runs. Gives a
+   program over a library the cost of what it reads, not of the library.
+9. **GC.**
 
 ## Sources
 
