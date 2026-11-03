@@ -21,7 +21,7 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
 use lus_core::term::{SortClass, Term};
 use lus_core::testing::{Builder, Prelude};
-use lus_core::value::{Bits, Env, Head, Value};
+use lus_core::value::{Bits, Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 
 /// The value, or a test that fails saying why.
@@ -110,10 +110,7 @@ fn forcing_a_decided_hole_gives_it_back() {
     let region = Region::new();
     let cx = g.p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), hole));
-    assert!(matches!(
-        ok(force(&cx, value)),
-        Value::Rigid(Head::Decided(_), _)
-    ));
+    assert!(matches!(ok(force(&cx, value)), Value::Decided(_, _)));
     assert_eq!(cx.forces(), 0, "nothing was unfolded");
 }
 
@@ -144,7 +141,7 @@ fn a_decided_hole_applied_to_its_context_is_a_stuck_call() {
     let region = Region::new();
     let mut cx = g.p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), call));
-    let Value::Rigid(Head::Decided(_), spine) = &value else {
+    let Value::Decided(_, spine) = &value else {
         panic!("a call of a decided hole is not stuck: {value:?}");
     };
     assert_eq!(spine.len(), 1);
@@ -259,7 +256,7 @@ fn a_match_on_a_decided_hole_is_stuck() {
     let region = Region::new();
     let cx = g.p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), taken));
-    let Value::Rigid(Head::Decided(_), spine) = &value else {
+    let Value::Decided(_, spine) = &value else {
         panic!("a match on a decided hole is not stuck: {value:?}");
     };
     assert_eq!(spine.len(), 1, "the match waits on the hole");
@@ -447,6 +444,6 @@ fn a_decided_hole_the_store_does_not_hold_is_an_error_and_not_a_panic() {
     // Evaluation never reads the goal, so it answers all the same.
     assert!(matches!(
         eval(&cx, &Env::empty(), term),
-        Ok(Value::Rigid(Head::Decided(_), _))
+        Ok(Value::Decided(_, _))
     ));
 }

@@ -16,12 +16,13 @@
 //! call, is a reference into the region, so a value is copied by its bytes
 //! and dropped by nothing. A reference into a region is a [`Ref`], the
 //! four-byte offset of the part in the address space every region takes its
-//! chunks from, so a value is 28 bytes aligned at four, and a list of values
-//! is a [`Thin`] run, four bytes in the value that holds it. With a `Vec` the
+//! chunks from. With the head of a stuck value one of its variants, a value
+//! is 24 bytes aligned at four, and a list of values is a [`Thin`] run, four
+//! bytes in the value that holds it. With a `Vec` the
 //! copy of a constructor copied every field and the field's fields, and a
 //! unary `add` was quadratic.
 //!
-//! The crate is single-threaded, so the glued part of an `Unfold` is a shared
+//! The crate is single-threaded, so the glued part of a glued call is a shared
 //! cell with the work to run: `Lazy`. **A cache is an inference rule**, so the
 //! cell knows what its value rests on: see `Lazy::get`.
 
@@ -40,19 +41,54 @@ use crate::region::{Ref, Region, Thin};
 use crate::term::{PiClass, SortClass};
 
 /// What a term evaluates to. A value is in weak head normal form only after
-/// `force`: `Unfold`, a solved `Flex` and a defined variable are
+/// `force`: a glued call, a solved `Flex` and a defined variable are
 /// what `force` sees through. It lives in the region `'r` and is copied by
 /// its bytes.
+///
+/// A stuck value is one variant for each thing it is stuck on, with the
+/// eliminations that wait on it, and a glued call one for each thing it
+/// calls: the head is not a value of its own. So one tag says both what the
+/// value is and what its head is, and the value is 24 bytes where a head of
+/// its own, with its own tag, made it 28. Code that handles every head alike
+/// takes the head apart with [`Value::rigid_parts`] and
+/// [`Value::unfold_parts`], and makes a value of one with [`Value::rigid`]
+/// and [`Value::unfold`].
 #[derive(Clone, Copy, Debug)]
 pub enum Value<'r> {
-    /// A variable or a stuck thing, with the eliminations that wait on it.
-    Rigid(Head<'r>, Spine<'r>),
+    /// A local variable, by de Bruijn level, and what waits on it.
+    Var(Lvl, Spine<'r>),
+    /// A global with no body, or an opaque one, and what waits on it.
+    Global(GlobalId, Spine<'r>),
+    /// An opaque `Fix`: a loop that is `unbounded`, which never unfolds. The
+    /// environment is the one it was made in, so that quoting can write it
+    /// back out.
+    Fix(FixId, Env<'r>, Spine<'r>),
+    /// A hole the checker decided. It has nothing to compute and
+    /// its goal is closed, so it carries no environment; two of them are
+    /// convertible whatever their ids (`lang.md` 3.1).
+    Decided(DecidedId, Spine<'r>),
+    /// What a binding whose value is a call that is no term names: a new
+    /// value that only its type speaks of (rule 6 of `lang.md` 1.3). It is
+    /// the binding and the environment it was read in, so two bindings are
+    /// two values whatever they call, and it never unfolds.
+    Bound(LetId, Env<'r>, Spine<'r>),
+    /// A built-in form of memory (`lang.md` 2.10), with its parts evaluated.
+    /// Nothing computes on one.
+    Form(Ref<'r, FormValue<'r>>, Spine<'r>),
     /// An unsolved metavariable, with the eliminations that wait on it.
     Flex(MetaId, Spine<'r>),
-    /// Glued: the call as it was written, and what it unfolds to. Printing,
-    /// and conversion in its first attempt, read the head and the spine and
-    /// never force the third part.
-    Unfold(UnfoldHead<'r>, Spine<'r>, Lazy<'r>),
+    /// Glued: a call of a transparent global with a body as it was written,
+    /// and what it unfolds to. Printing, and conversion in its first
+    /// attempt, read the global and the spine and never force the third part.
+    UnfoldGlobal(GlobalId, Spine<'r>, Lazy<'r>),
+    /// Glued: a call of a transparent `Fix`, with the environment it was made
+    /// in, and what it unfolds to.
+    UnfoldFix(FixId, Env<'r>, Spine<'r>, Lazy<'r>),
+    /// Glued: a binding of the scope, by its level, and its value. It reads
+    /// as that value everywhere, but where a branch gave its level a
+    /// definition: there it is the constructor the branch takes, in every
+    /// value that read the binding (`lang.md` 2.6, 2.7).
+    UnfoldLocal(Lvl, Spine<'r>, Lazy<'r>),
     /// `Type` at a level, and the types it admits.
     Sort(LevelId, SortClass),
     /// A function type: its telescope and its result, with the environment,
@@ -125,7 +161,165 @@ impl fmt::Debug for Bits {
 impl<'r> Value<'r> {
     /// The value of a variable that nothing has defined.
     pub fn var(level: Lvl) -> Value<'r> {
-        Value::Rigid(Head::Var(level), Spine::new())
+        Value::Var(level, Spine::new())
+    }
+
+    /// The value stuck on `head`, with `spine` waiting on it.
+    ///
+    /// # Cost
+    ///
+    /// Constant: the parts are moved, and the tag of the head picks the
+    /// variant.
+    #[inline]
+    pub fn rigid(head: Head<'r>, spine: Spine<'r>) -> Value<'r> {
+        match head {
+            Head::Var(level) => Value::Var(level, spine),
+            Head::Global(id) => Value::Global(id, spine),
+            Head::Fix(id, env) => Value::Fix(id, env, spine),
+            Head::Decided(id) => Value::Decided(id, spine),
+            Head::Bound(id, env) => Value::Bound(id, env, spine),
+            Head::Form(form) => Value::Form(form, spine),
+        }
+    }
+
+    /// What a stuck value is stuck on and what waits on it, or `None` for a
+    /// value that is not stuck on a head: a `Flex`, a glued call, and any
+    /// value with a former at its head.
+    ///
+    /// # Cost
+    ///
+    /// Constant: the parts are copied, and the tag of the value picks the
+    /// head.
+    #[inline]
+    pub fn rigid_parts(&self) -> Option<(Head<'r>, Spine<'r>)> {
+        Some(match *self {
+            Value::Var(level, spine) => (Head::Var(level), spine),
+            Value::Global(id, spine) => (Head::Global(id), spine),
+            Value::Fix(id, env, spine) => (Head::Fix(id, env), spine),
+            Value::Decided(id, spine) => (Head::Decided(id), spine),
+            Value::Bound(id, env, spine) => (Head::Bound(id, env), spine),
+            Value::Form(form, spine) => (Head::Form(form), spine),
+            _ => return None,
+        })
+    }
+
+    /// True for a value stuck on a head: from [`Value::Var`] to
+    /// [`Value::Form`].
+    #[inline]
+    pub fn is_rigid(&self) -> bool {
+        matches!(
+            self,
+            Value::Var(..)
+                | Value::Global(..)
+                | Value::Fix(..)
+                | Value::Decided(..)
+                | Value::Bound(..)
+                | Value::Form(..)
+        )
+    }
+
+    /// True for a glued call.
+    #[inline]
+    pub fn is_unfold(&self) -> bool {
+        matches!(
+            self,
+            Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..)
+        )
+    }
+
+    /// What waits on a stuck value, a `Flex` or a glued call, or `None` for
+    /// a value with a former at its head.
+    ///
+    /// # Cost
+    ///
+    /// Constant: the tag of the value says where the spine is, and nothing is
+    /// copied.
+    #[inline]
+    pub fn spine(&self) -> Option<&Spine<'r>> {
+        match self {
+            Value::Var(_, spine)
+            | Value::Global(_, spine)
+            | Value::Fix(_, _, spine)
+            | Value::Decided(_, spine)
+            | Value::Bound(_, _, spine)
+            | Value::Form(_, spine)
+            | Value::Flex(_, spine)
+            | Value::UnfoldGlobal(_, spine, _)
+            | Value::UnfoldFix(_, _, spine, _)
+            | Value::UnfoldLocal(_, spine, _) => Some(spine),
+            _ => None,
+        }
+    }
+
+    /// [`Value::spine`], to add to.
+    #[inline]
+    pub fn spine_mut(&mut self) -> Option<&mut Spine<'r>> {
+        match self {
+            Value::Var(_, spine)
+            | Value::Global(_, spine)
+            | Value::Fix(_, _, spine)
+            | Value::Decided(_, spine)
+            | Value::Bound(_, _, spine)
+            | Value::Form(_, spine)
+            | Value::Flex(_, spine)
+            | Value::UnfoldGlobal(_, spine, _)
+            | Value::UnfoldFix(_, _, spine, _)
+            | Value::UnfoldLocal(_, spine, _) => Some(spine),
+            _ => None,
+        }
+    }
+
+    /// What a glued call unfolds to, or `None` for any other value.
+    #[inline]
+    pub fn lazy(&self) -> Option<Lazy<'r>> {
+        match self {
+            Value::UnfoldGlobal(_, _, lazy)
+            | Value::UnfoldFix(_, _, _, lazy)
+            | Value::UnfoldLocal(_, _, lazy) => Some(*lazy),
+            _ => None,
+        }
+    }
+
+    /// [`Value::lazy`], to replace.
+    #[inline]
+    pub fn lazy_mut(&mut self) -> Option<&mut Lazy<'r>> {
+        match self {
+            Value::UnfoldGlobal(_, _, lazy)
+            | Value::UnfoldFix(_, _, _, lazy)
+            | Value::UnfoldLocal(_, _, lazy) => Some(lazy),
+            _ => None,
+        }
+    }
+
+    /// The glued call of `head`, with `spine` waiting on it, that unfolds to
+    /// what `lazy` computes.
+    ///
+    /// # Cost
+    ///
+    /// Constant, as [`Value::rigid`].
+    #[inline]
+    pub fn unfold(head: UnfoldHead<'r>, spine: Spine<'r>, lazy: Lazy<'r>) -> Value<'r> {
+        match head {
+            UnfoldHead::Global(id) => Value::UnfoldGlobal(id, spine, lazy),
+            UnfoldHead::Fix(id, env) => Value::UnfoldFix(id, env, spine, lazy),
+            UnfoldHead::Local(level) => Value::UnfoldLocal(level, spine, lazy),
+        }
+    }
+
+    /// What a glued call calls, what waits on it and what it unfolds to, or
+    /// `None` for any other value.
+    ///
+    /// # Cost
+    ///
+    /// Constant, as [`Value::rigid_parts`].
+    #[inline]
+    pub fn unfold_parts(&self) -> Option<(UnfoldHead<'r>, Spine<'r>, Lazy<'r>)> {
+        Some(match *self {
+            Value::UnfoldGlobal(id, spine, lazy) => (UnfoldHead::Global(id), spine, lazy),
+            Value::UnfoldFix(id, env, spine, lazy) => (UnfoldHead::Fix(id, env), spine, lazy),
+            Value::UnfoldLocal(level, spine, lazy) => (UnfoldHead::Local(level), spine, lazy),
+            _ => return None,
+        })
     }
 
     /// The global a stuck value is stuck on and what waits on it, glued or
@@ -141,8 +335,8 @@ impl<'r> Value<'r> {
     /// [`Value::call`], `crate::strict::memory::call_of`.
     pub fn global_spine(&self) -> Option<(GlobalId, &[Elim<'r>])> {
         match self {
-            Value::Rigid(Head::Global(id), spine) => Some((*id, spine)),
-            Value::Unfold(UnfoldHead::Global(id), spine, _) => Some((*id, spine)),
+            Value::Global(id, spine) => Some((*id, spine)),
+            Value::UnfoldGlobal(id, spine, _) => Some((*id, spine)),
             _ => None,
         }
     }
@@ -188,25 +382,22 @@ impl Value<'_> {
     /// `crate::arith::translate::identities`.
     pub(crate) fn identity(&self) -> Option<Identity> {
         let (tag, a, b, c, spine) = match self {
-            Value::Rigid(Head::Var(_) | Head::Global(_) | Head::Decided(_), spine)
+            Value::Var(_, spine) | Value::Global(_, spine) | Value::Decided(_, spine)
                 if spine.is_empty() =>
             {
                 return None;
             }
-            Value::Rigid(head, spine) => {
-                let (tag, a, b) = match head {
-                    Head::Var(level) => (0, level.0 as usize, 0),
-                    Head::Global(id) => (1, id.index() as usize, 0),
-                    Head::Fix(id, env) => (2, id.index() as usize, env.address()),
-                    Head::Decided(id) => (3, id.index() as usize, 0),
-                    Head::Bound(id, env) => (4, id.index() as usize, env.address()),
-                    Head::Form(form) => (5, form.offset(), 0),
-                };
-                (tag, a, b, 0, Some(spine))
-            }
+            Value::Var(level, spine) => (0, level.0 as usize, 0, 0, Some(spine)),
+            Value::Global(id, spine) => (1, id.index() as usize, 0, 0, Some(spine)),
+            Value::Fix(id, env, spine) => (2, id.index() as usize, env.address(), 0, Some(spine)),
+            Value::Decided(id, spine) => (3, id.index() as usize, 0, 0, Some(spine)),
+            Value::Bound(id, env, spine) => (4, id.index() as usize, env.address(), 0, Some(spine)),
+            Value::Form(form, spine) => (5, form.offset(), 0, 0, Some(spine)),
             Value::Flex(meta, spine) => (6, meta.index() as usize, 0, 0, Some(spine)),
             // The cell is made with the call, so it tells the call apart.
-            Value::Unfold(_, spine, lazy) => (7, lazy.address(), 0, 0, Some(spine)),
+            Value::UnfoldGlobal(_, spine, lazy)
+            | Value::UnfoldFix(_, _, spine, lazy)
+            | Value::UnfoldLocal(_, spine, lazy) => (7, lazy.address(), 0, 0, Some(spine)),
             Value::Pi(closure, class) => {
                 let (a, b, c) = closure.identity();
                 (8 + *class as usize, a, b, c, None)
@@ -237,28 +428,22 @@ impl Value<'_> {
     }
 }
 
-/// What a stuck value is stuck on.
+/// What a stuck value is stuck on, apart from what waits on it: one for each
+/// of the variants of [`Value`] from [`Value::Var`] to [`Value::Form`], for
+/// code that handles every head alike. A value does not hold one.
 #[derive(Clone, Copy, Debug)]
 pub enum Head<'r> {
-    /// A local variable, by de Bruijn level.
+    /// [`Value::Var`].
     Var(Lvl),
-    /// A global with no body, or an opaque one.
+    /// [`Value::Global`].
     Global(GlobalId),
-    /// An opaque `Fix`: a loop that is `unbounded`, which never unfolds. The
-    /// environment is the one it was made in, so that quoting can write it
-    /// back out.
+    /// [`Value::Fix`].
     Fix(FixId, Env<'r>),
-    /// A hole the checker decided. It has nothing to compute and
-    /// its goal is closed, so it carries no environment; two of them are
-    /// convertible whatever their ids (`lang.md` 3.1).
+    /// [`Value::Decided`].
     Decided(DecidedId),
-    /// What a binding whose value is a call that is no term names: a new
-    /// value that only its type speaks of (rule 6 of `lang.md` 1.3). It is
-    /// the binding and the environment it was read in, so two bindings are
-    /// two values whatever they call, and it never unfolds.
+    /// [`Value::Bound`].
     Bound(LetId, Env<'r>),
-    /// A built-in form of memory (`lang.md` 2.10), with its parts evaluated.
-    /// Nothing computes on one.
+    /// [`Value::Form`].
     Form(Ref<'r, FormValue<'r>>),
 }
 
@@ -341,20 +526,19 @@ impl<'r> FormValue<'r> {
     }
 }
 
-/// What a glued value would unfold to if someone asked. A variable with a
-/// local definition is not one of these: it stays `Rigid` and `force` looks it
-/// up, because when the variable is evaluated the definition may not be in
-/// force yet.
+/// What a glued call calls, apart from what waits on it and what it unfolds
+/// to: one for each of [`Value::UnfoldGlobal`], [`Value::UnfoldFix`] and
+/// [`Value::UnfoldLocal`], for code that handles every call alike. A value
+/// does not hold one. A variable with a local definition is not one of these:
+/// it stays a [`Value::Var`] and `force` looks it up, because when the
+/// variable is evaluated the definition may not be in force yet.
 #[derive(Clone, Copy, Debug)]
 pub enum UnfoldHead<'r> {
-    /// A transparent global with a body.
+    /// [`Value::UnfoldGlobal`].
     Global(GlobalId),
-    /// A transparent `Fix`, with the environment it was made in.
+    /// [`Value::UnfoldFix`].
     Fix(FixId, Env<'r>),
-    /// A binding of the scope, by its level, glued to its value. It reads
-    /// as that value everywhere, but where a branch gave its level a
-    /// definition: there it is the constructor the branch takes, in every
-    /// value that read the binding (`lang.md` 2.6, 2.7).
+    /// [`Value::UnfoldLocal`].
     Local(Lvl),
 }
 
@@ -389,7 +573,7 @@ impl Former {
     /// `lus_elab::moves::parted_of`.
     pub fn of<'r>(forced: &Value<'r>) -> Option<(Former, Args<'r>)> {
         match forced {
-            Value::Rigid(Head::Global(id), spine) => match spine.as_slice() {
+            Value::Global(id, spine) => match spine.as_slice() {
                 [Elim::App(args)] => Some((Former::Global(*id), *args)),
                 _ => None,
             },
@@ -418,7 +602,7 @@ impl Former {
     /// Constant: it builds the value of one call from the shared arguments.
     pub fn applied<'r>(self, args: Args<'r>) -> Value<'r> {
         match self {
-            Former::Global(id) => Value::Rigid(Head::Global(id), Spine::one(Elim::App(args))),
+            Former::Global(id) => Value::Global(id, Spine::one(Elim::App(args))),
             Former::Type(id) => Value::TypeCon(id, args),
         }
     }
@@ -972,7 +1156,7 @@ impl<'r> Env<'r> {
         let Lineage { top, vars } = self.lineage()?;
         let len = self.len();
         let itself = |at: u32, value: &Value| {
-            matches!(value, Value::Rigid(Head::Var(level), spine)
+            matches!(value, Value::Var(level, spine)
                 if level.0 == at && spine.is_empty())
         };
         let all = match held {
@@ -1425,13 +1609,15 @@ mod tests {
 
     #[test]
     fn a_value_and_what_holds_one_are_made_of_four_byte_parts() {
-        assert_eq!((size_of::<Value>(), align_of::<Value>()), (28, 4));
-        assert_eq!(size_of::<Option<Value>>(), 28);
-        assert_eq!(size_of::<Node>(), 64);
+        // The tag of a value says its head too: a head of its own would make
+        // it 28.
+        assert_eq!((size_of::<Value>(), align_of::<Value>()), (24, 4));
+        assert_eq!(size_of::<Option<Value>>(), 24);
+        assert_eq!(size_of::<Node>(), 60);
         // The cell of a glued value; its work is wider in a test, which has a
         // work of its own.
-        assert_eq!(size_of::<Cell<Option<Cache>>>(), 40);
-        assert_eq!(size_of::<FormValue>(), 60);
+        assert_eq!(size_of::<Cell<Option<Cache>>>(), 36);
+        assert_eq!(size_of::<FormValue>(), 52);
         assert_eq!(Bits::new(u64::MAX - 3).get(), u64::MAX - 3);
     }
 
@@ -1689,16 +1875,10 @@ mod tests {
         // definition pushed after it does not make the work run a third time:
         // whoever forces the variable reads the definition then.
         assert!(cx.pop_def());
-        assert!(matches!(
-            lazy.get(&cx, 0),
-            Ok(Value::Rigid(Head::Var(_), _))
-        ));
+        assert!(matches!(lazy.get(&cx, 0), Ok(Value::Var(_, _))));
         assert_eq!(runs.get(), 2);
         cx.push_def(Lvl(0), nat(5));
-        assert!(matches!(
-            lazy.get(&cx, 0),
-            Ok(Value::Rigid(Head::Var(_), _))
-        ));
+        assert!(matches!(lazy.get(&cx, 0), Ok(Value::Var(_, _))));
         assert_eq!(runs.get(), 2);
     }
 

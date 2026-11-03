@@ -27,7 +27,7 @@ use crate::unify::Scope;
 use lus_core::ids::{FixId, Ix, LetId, Lvl, MatchId, MetaId, Origin, TelescopeId, TermId};
 use lus_core::quote::{QuoteMode, quote_at};
 use lus_core::term::{Binder, BranchData, FixData, Form, LetData, MatchData, Term};
-use lus_core::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use lus_core::value::{Closure, Elim, Env, FormValue, Spine, UnfoldHead, Value};
 
 /// Why a renaming could not go on. Neither is an error yet.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -243,7 +243,7 @@ impl<'r> Rename<'r> {
         match value {
             // A built-in form of memory is renamed part by part
             // (`lang.md` 2.10).
-            Value::Rigid(Head::Form(form), spine) => {
+            Value::Form(form, spine) => {
                 let base = self.form(cx, depth, form, next)?;
                 self.spine(cx, depth, base, spine, next)
             }
@@ -253,23 +253,23 @@ impl<'r> Rename<'r> {
                 let len = self.value(cx, depth, &parts.1, next)?;
                 Ok(add(cx, Term::Array(elem, len)))
             }
-            Value::Rigid(Head::Var(level), spine) => self.variable(cx, depth, *level, spine, next),
-            Value::Rigid(Head::Global(id), spine) => {
+            Value::Var(level, spine) => self.variable(cx, depth, *level, spine, next),
+            Value::Global(id, spine) => {
                 let base = add(cx, Term::Global(*id));
                 self.spine(cx, depth, base, spine, next)
             }
             // The goal of a decided hole is closed, so the head needs no
             // renaming and only its spine is moved.
-            Value::Rigid(Head::Decided(id), spine) => {
+            Value::Decided(id, spine) => {
                 let base = add(cx, Term::Decided(*id));
                 self.spine(cx, depth, base, spine, next)
             }
-            Value::Rigid(Head::Fix(id, env), spine) => {
+            Value::Fix(id, env, spine) => {
                 let (id, env) = (*id, *env);
                 let base = self.fix(cx, depth, id, &env, next)?;
                 self.spine(cx, depth, base, spine, next)
             }
-            Value::Rigid(Head::Bound(id, env), spine) => {
+            Value::Bound(id, env, spine) => {
                 let (id, env) = (*id, *env);
                 let base = self.bound(cx, depth, id, &env, next)?;
                 self.spine(cx, depth, base, spine, next)
@@ -286,27 +286,15 @@ impl<'r> Rename<'r> {
                 self.other_meta(cx, depth, *meta, spine, next)
             }
             // A binding is renamed as what it stands for: no term names it.
-            Value::Unfold(UnfoldHead::Local(_), _, _) => {
+            Value::UnfoldLocal(_, _, _) => {
                 let value = lus_core::eval::see_through_local(cx, *value, next)?;
                 self.value(cx, depth, &value, next)
             }
-            Value::Unfold(head, spine, _) => {
-                let folded = self.folded(cx, depth, head, spine, next);
-                match folded {
-                    // A glued call is kept as it was written. Only a check it
-                    // fails makes the pass look at what it unfolds to.
-                    Err(RenameError::Blocked(blocked)) => {
-                        let forced = force_at(cx, *value, rec)?;
-                        // A local function that is waiting for its arguments
-                        // is a value: forcing gives it back, and
-                        // the folded form was all there was to look at.
-                        if matches!(forced, Value::Unfold(..)) {
-                            return Err(blocked.into());
-                        }
-                        self.value(cx, depth, &forced, next)
-                    }
-                    other => other,
-                }
+            Value::UnfoldGlobal(id, spine, _) => {
+                self.glued(cx, depth, value, &UnfoldHead::Global(*id), spine, rec)
+            }
+            Value::UnfoldFix(id, env, spine, _) => {
+                self.glued(cx, depth, value, &UnfoldHead::Fix(*id, *env), spine, rec)
             }
             Value::Sort(level, class) => Ok(add(cx, Term::Sort(*level, *class))),
             Value::Pi(closure, class) => {
@@ -393,7 +381,7 @@ impl<'r> Rename<'r> {
             | FormValue::Frozen(_)
             | FormValue::ConstantRef(_)
             | FormValue::ConstantFrozen(_) => {
-                let value = Value::Rigid(Head::Form(cx.region().alloc(*form)), Spine::new());
+                let value = Value::Form(cx.region().alloc(*form), Spine::new());
                 return Ok(quote_at(cx, depth, &value, QuoteMode::Folded, rec)?);
             }
             FormValue::Cell(_) => Form::Cell(TermId::new(0)),
@@ -421,6 +409,36 @@ impl<'r> Rename<'r> {
             .ok_or(CoreError::Malformed)?;
         let id = cx.store_mut().add_form(made);
         Ok(add(cx, Term::Form(id)))
+    }
+
+    /// [`Rename::value`] of `value`, a glued call of `head` with `spine`
+    /// waiting on it: the call as it was written, and what it unfolds to only
+    /// where a check on the call as written fails.
+    fn glued(
+        &self,
+        cx: &mut Cx<'r>,
+        depth: Lvl,
+        value: &Value<'r>,
+        head: &UnfoldHead<'r>,
+        spine: &Spine<'r>,
+        rec: u32,
+    ) -> Result<TermId, RenameError> {
+        let next = rec.saturating_add(1);
+        match self.folded(cx, depth, head, spine, next) {
+            // A glued call is kept as it was written. Only a check it fails
+            // makes the pass look at what it unfolds to.
+            Err(RenameError::Blocked(blocked)) => {
+                let forced = force_at(cx, *value, rec)?;
+                // A local function that is waiting for its arguments is a
+                // value: forcing gives it back, and the folded form was all
+                // there was to look at.
+                if forced.is_unfold() {
+                    return Err(blocked.into());
+                }
+                self.value(cx, depth, &forced, next)
+            }
+            other => other,
+        }
     }
 
     /// A glued call as it was written: its head, then its spine.

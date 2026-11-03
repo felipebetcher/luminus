@@ -49,7 +49,7 @@ use crate::ids::{CtorId, GlobalId, Lvl, MatchId, Name, Origin, TermId, TypeConId
 use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::term::{Binder, Term};
-use crate::value::{Closure, Elim, Env, Head, Value};
+use crate::value::{Closure, Elim, Env, Value};
 
 /// How many applications of `type`s one walk stands inside at once. A `type`
 /// that holds itself at parameters that never come back, `Self(.Succ(n))`,
@@ -500,7 +500,12 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
         }
         let forced = force_at(self.cx, ty, rec)?;
         if R::BRANCHES
-            && let Value::Rigid(_, spine) = &forced
+            && let Value::Var(_, spine)
+            | Value::Global(_, spine)
+            | Value::Fix(_, _, spine)
+            | Value::Decided(_, spine)
+            | Value::Bound(_, _, spine)
+            | Value::Form(_, spine) = &forced
             && let Some(Elim::Match(id, env)) = spine.last()
         {
             let (id, env) = (*id, *env);
@@ -515,7 +520,7 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
                 Some(answer) => Ok(answer),
                 None => self.function(closure, next),
             },
-            Value::Rigid(Head::Global(id), spine) => {
+            Value::Global(id, spine) => {
                 let id = *id;
                 let args: Vec<Value> = match spine.as_slice() {
                     [] => Vec::new(),
@@ -666,7 +671,7 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
         rec: u32,
     ) -> Result<bool, CoreError> {
         let stuck = |value: &Value<'r>| match value {
-            Value::Rigid(Head::Var(lvl), spine) => match spine.as_slice() {
+            Value::Var(lvl, spine) => match spine.as_slice() {
                 [Elim::Match(id, env)] => Some((*lvl, *id, *env)),
                 _ => None,
             },
@@ -694,7 +699,8 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
             }
             // Where the two differ, `held` has the whole and `whole` a
             // variable bound inside the walk of `held`.
-            let inside = matches!(&other, Value::Rigid(Head::Var(lvl), spine) if spine.is_empty() && lvl.0 >= opened.0);
+            let inside =
+                matches!(&other, Value::Var(lvl, spine) if spine.is_empty() && lvl.0 >= opened.0);
             if inside && self.same(&one, &outer, rec)? {
                 continue;
             }
@@ -713,7 +719,15 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
     /// with what waits on it.
     fn stuck(&mut self, value: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
         let forced = force_at_with(self.cx, *value, rec, Unfolding::All)?;
-        Ok(matches!(forced, Value::Rigid(..)))
+        Ok(matches!(
+            forced,
+            Value::Var(..)
+                | Value::Global(..)
+                | Value::Fix(..)
+                | Value::Decided(..)
+                | Value::Bound(..)
+                | Value::Form(..)
+        ))
     }
 
     /// A tuple type: its fields.
@@ -1155,14 +1169,11 @@ pub(crate) fn argument_of<'r>(
     // written, before it unfolds.
     let folded = crate::eval::force_at_with(cx, *value, rec, crate::eval::Unfolding::No)?;
     let (id, spine) = match &folded {
-        Value::Rigid(Head::Global(id), spine)
-        | Value::Unfold(crate::value::UnfoldHead::Global(id), spine, _)
-            if Some(*id) == former =>
-        {
+        Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _) if Some(*id) == former => {
             (*id, *spine)
         }
         _ => match force_at(cx, folded, rec)? {
-            Value::Rigid(Head::Global(id), spine) => (id, spine),
+            Value::Global(id, spine) => (id, spine),
             _ => return Ok(None),
         },
     };
@@ -1214,10 +1225,9 @@ enum Again<'r> {
 /// and spines of two lengths are different.
 fn apart<'r>(one: &Value<'r>, other: &Value<'r>) -> bool {
     match (one, other) {
-        (
-            Value::Rigid(Head::Var(left), left_spine),
-            Value::Rigid(Head::Var(right), right_spine),
-        ) => left != right || left_spine.len() != right_spine.len(),
+        (Value::Var(left, left_spine), Value::Var(right, right_spine)) => {
+            left != right || left_spine.len() != right_spine.len()
+        }
         _ => false,
     }
 }

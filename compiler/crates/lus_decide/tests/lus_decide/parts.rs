@@ -22,7 +22,7 @@ use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
 use lus_core::region::Region;
 use lus_core::testing::Prelude;
-use lus_core::value::{Elim, Env, Head, Value};
+use lus_core::value::{Elim, Env, Value};
 use lus_decide::omega::{Decision, decide};
 use num_bigint::BigInt;
 
@@ -416,7 +416,7 @@ fn answer(translated: &Translated) -> Answer {
 /// The level of a name, when the value is one.
 fn level_of(value: &Value) -> Option<u32> {
     match value {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(level.0),
+        Value::Var(level, spine) if spine.is_empty() => Some(level.0),
         _ => None,
     }
 }
@@ -436,7 +436,7 @@ fn given(translated: &Translated, values: &[Rational]) -> Given {
                 given.names.insert(level, number);
             }
             Kind::Product => {
-                let Value::Rigid(Head::Global(_), spine) = unknown else {
+                let Value::Global(_, spine) = unknown else {
                     panic!("a product that is no call: {unknown:?}");
                 };
                 let [Elim::App(args)] = spine.as_slice() else {

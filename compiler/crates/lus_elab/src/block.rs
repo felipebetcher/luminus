@@ -1228,7 +1228,7 @@ pub(crate) fn settled<'r>(
     // A call of a global whose arguments are settled is settled as it is
     // written. Unfolding it would only write its value out, and a content
     // such as `replicate(n, x)` would become a list of `n` cells.
-    if let Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) = ty
+    if let Value::UnfoldGlobal(id, spine, _) = ty
         && let Some(made) = settled_call(ctx, *id, spine, depth, rec)?
     {
         return Ok(Some(made));
@@ -1242,12 +1242,10 @@ pub(crate) fn settled<'r>(
         Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Some(forced),
         // A part is a number, and the bytes of a literal are a constant: a
         // built-in form that holds no value names nothing (`lang.md` 2.10).
-        Value::Rigid(Head::Form(form), spine) if spine.is_empty() && form.values().is_empty() => {
-            Some(forced)
-        }
-        Value::Rigid(head, spine) => {
+        Value::Form(form, spine) if spine.is_empty() && form.values().is_empty() => Some(forced),
+        stuck if let Some((head, spine)) = stuck.rigid_parts() => {
             let below = match head {
-                Head::Var(level) => *level < depth,
+                Head::Var(level) => level < depth,
                 Head::Global(_) => true,
                 _ => false,
             };
@@ -1258,7 +1256,7 @@ pub(crate) fn settled<'r>(
                 return settled_match(ctx, &forced, depth);
             }
             let mut made = Vec::with_capacity(spine.len());
-            for elim in spine {
+            for elim in spine.iter() {
                 let list = match elim {
                     Elim::App(list) => list,
                     Elim::Proj(number, name) => {
@@ -1272,7 +1270,7 @@ pub(crate) fn settled<'r>(
                     None => return Ok(None),
                 }
             }
-            Some(Value::Rigid(*head, Spine::of(ctx.cx().region(), &made)))
+            Some(Value::rigid(head, Spine::of(ctx.cx().region(), &made)))
         }
         Value::Array(parts) => {
             let elem = settled(ctx, &parts.0, depth, rec + 1)?;
@@ -1654,12 +1652,9 @@ fn local_rebind<'r>(
 /// literal, a type, or a constructor or a tuple of those.
 fn copies<'r>(value: &Value<'r>, depth: Lvl) -> bool {
     match value {
-        Value::Rigid(lus_core::value::Head::Var(level), spine) => {
-            *level < depth && spine.is_empty()
-        }
+        Value::Var(level, spine) => *level < depth && spine.is_empty(),
         // A top-level definition read whole is a constant.
-        Value::Rigid(lus_core::value::Head::Global(_), spine)
-        | Value::Unfold(lus_core::value::UnfoldHead::Global(_), spine, _) => spine.is_empty(),
+        Value::Global(_, spine) | Value::UnfoldGlobal(_, spine, _) => spine.is_empty(),
         Value::Integer(..) | Value::Nat(_) | Value::Str(_) => true,
         Value::Sort(..) | Value::TypeCon(..) | Value::Pi(..) | Value::TupleTy(..) => true,
         Value::Ctor(_, items) | Value::Tuple(_, items) => {

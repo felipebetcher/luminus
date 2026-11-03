@@ -21,7 +21,7 @@ use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Builder, Memory, Prelude};
-use lus_core::value::{Env, Head, Spine, Value};
+use lus_core::value::{Env, Spine, Value};
 
 // ---- helpers ----------------------------------------------------------------
 
@@ -803,7 +803,7 @@ fn an_id_the_signature_does_not_hold_is_an_error_and_not_a_panic() {
         no_size(&mut cx, &mut levels, Lvl(0), &former, &[], &[]).err(),
         Some(CoreError::BadId)
     );
-    let declared = Value::Rigid(Head::Global(GlobalId::new(0)), Spine::new());
+    let declared = Value::Global(GlobalId::new(0), Spine::new());
     assert_eq!(
         no_size(&mut cx, &mut levels, Lvl(0), &declared, &[], &[]).err(),
         Some(CoreError::BadId)

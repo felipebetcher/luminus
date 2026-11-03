@@ -21,9 +21,10 @@
 //! space, the cage, reserved once for the process and mapped page by page
 //! as regions grow into it. A part a value shares is then a [`Ref`]: its
 //! offset in the cage, four bytes where a reference takes eight, read by
-//! adding the start of the cage. So a value is 28 bytes and aligned at four,
-//! where it was 40 and aligned at eight, and so is a little more than half of
-//! every node and cell that holds one. Pointer compression in V8 and the
+//! adding the start of the cage. So a value is aligned at four, where it was
+//! aligned at eight, and with its head one of its variants it is 24 bytes,
+//! where it was 40, and so is a little more than half of every node and cell
+//! that holds one. Pointer compression in V8 and the
 //! compressed references of the JVM keep the parts of a heap the same way.
 //! A chunk given back is kept for the next region while the chunks kept so
 //! stay under [`RETAINED`], and returned to the system past that.

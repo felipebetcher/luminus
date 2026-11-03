@@ -37,7 +37,7 @@ use lus_core::signature::GlobalKind;
 use lus_core::term::{
     Binder, BranchData, FixData, LetData, MatchData, Range as TermRange, Role, Term, Written,
 };
-use lus_core::value::{Closure, Env, Head, Lazy, UnfoldHead, Value};
+use lus_core::value::{Closure, Env, Lazy, Value};
 use lus_core::zonk::has_unsolved_meta;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -419,7 +419,7 @@ fn walk<'r>(
     // (`lang.md` 2.6). A name an enclosing branch refined is no binding: it
     // is the constructor that branch took.
     let glued = match (ctx.cx().store().term(subject.term), &evaluated) {
-        (Some(Term::Var(ix)), Value::Unfold(UnfoldHead::Local(level), spine, value))
+        (Some(Term::Var(ix)), Value::UnfoldLocal(level, spine, value))
             if spine.is_empty() && Lvl::of_index(ctx.depth(), ix) == Some(*level) =>
         {
             Some((*level, value.address()))
@@ -447,7 +447,7 @@ fn walk<'r>(
     let named_value = !refined_before
         && match ctx.cx().store().term(subject.term) {
             Some(Term::Var(ix)) => Lvl::of_index(ctx.depth(), ix).is_some_and(|level| {
-                !matches!(&outer_value, Value::Rigid(Head::Var(found), spine)
+                !matches!(&outer_value, Value::Var(found, spine)
                 if *found == level && spine.is_empty())
             }),
             _ => false,
@@ -1234,9 +1234,7 @@ impl<'r> Shape<'_, 'r> {
 /// one a branch can define as its constructor.
 fn undefined_variable<'r>(ctx: &Ctx<'_, 'r>, value: &Value<'r>) -> Option<Lvl> {
     match value {
-        Value::Rigid(Head::Var(level), spine)
-            if spine.is_empty() && ctx.cx().def(*level).is_none() =>
-        {
+        Value::Var(level, spine) if spine.is_empty() && ctx.cx().def(*level).is_none() => {
             Some(*level)
         }
         _ => None,
@@ -2294,7 +2292,7 @@ fn hold_fields<'r>(
     // It comes out where the cell is cut (`lang.md` 2.6, 2.10).
     if shape.subject.place.is_some() {
         for value in values {
-            if let Value::Rigid(Head::Var(level), _) = value {
+            if let Value::Var(level, _) = value {
                 ctx.set_held(*level, false, false);
                 ctx.hold_out_of_program(*level);
             }
@@ -2313,7 +2311,7 @@ fn hold_fields<'r>(
     let at = ctx.loc(origin);
     crate::tokens::taken_apart(ctx, root, &chain, at);
     for (binder, value) in binders.iter().zip(values) {
-        let Value::Rigid(Head::Var(level), _) = value else {
+        let Value::Var(level, _) = value else {
             continue;
         };
         let Some(ty) = ctx.local_at(*level).map(|local| local.ty) else {
@@ -2529,7 +2527,7 @@ fn fields_of_the_value<'r>(
         return Ok(false);
     }
     for (field, value) in fields.iter().zip(given) {
-        if let Value::Rigid(Head::Var(level), spine) = field
+        if let Value::Var(level, spine) = field
             && spine.is_empty()
             && ctx.cx().def(*level).is_none()
         {
@@ -2558,9 +2556,14 @@ fn define_scrutinee<'r>(
         // constructor in the branch too, and conversion reads it so. A
         // variable nothing defined is that constructor wherever it stands.
         match ctx.force(&shape.value)? {
-            stuck @ Value::Rigid(..) => {
+            stuck @ (Value::Var(..)
+            | Value::Global(..)
+            | Value::Fix(..)
+            | Value::Decided(..)
+            | Value::Bound(..)
+            | Value::Form(..)) => {
                 let named = match &stuck {
-                    Value::Rigid(Head::Var(named), spine) if spine.is_empty() => Some(*named),
+                    Value::Var(named, spine) if spine.is_empty() => Some(*named),
                     _ => None,
                 };
                 ctx.cx_mut().push_glued_def(level, applied, glue);
@@ -4207,7 +4210,7 @@ fn no_constructors<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, origin: Origin) ->
     let text = ctx.show(ty, &names);
     let loc = ctx.loc(origin);
     let declared = match ty {
-        Value::Rigid(Head::Global(global), _) => {
+        Value::Global(global, _) => {
             ctx.cx()
                 .signature()
                 .global(*global)

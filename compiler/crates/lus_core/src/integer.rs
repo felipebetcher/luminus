@@ -11,7 +11,7 @@ use crate::ids::CtorId;
 use crate::library::Known;
 use crate::nat::BigUint;
 use crate::signature::Builtins;
-use crate::value::{Elim, Head, Value};
+use crate::value::{Elim, Value};
 
 /// The sign of an integer type.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -464,7 +464,7 @@ pub enum Integer {
 /// `crate::filled::Types::holds`.
 pub fn integer_at<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Integer, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
+    let Value::Global(id, spine) = force_at(cx, *ty, rec)? else {
         return Ok(Integer::Other);
     };
     if builtins.global(Known::MachineInteger) != Some(id) {
@@ -498,7 +498,7 @@ pub fn keys_at<'r>(
     rec: u32,
 ) -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
+    let Value::Global(id, spine) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
     if builtins.global(Known::MachineInteger) != Some(id) {
@@ -627,7 +627,7 @@ pub fn closed_width_at<'r>(
     rec: u32,
 ) -> Result<Option<Width>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
+    let Value::Global(id, spine) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
     if builtins.global(Known::MachineInteger) != Some(id) {

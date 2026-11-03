@@ -67,7 +67,7 @@ use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote};
 use crate::signature::Builtins;
 use crate::strict::variables_named;
-use crate::value::{Args, Elim, Head, Identity, UnfoldHead, Value};
+use crate::value::{Args, Elim, Identity, Value};
 
 /// A goal and its hypotheses read as a problem, with what the reading stands
 /// for.
@@ -2167,7 +2167,7 @@ fn through_body<'r>(
     let mut folded = force_at_with(cx, *value, 0, Unfolding::No)?;
     // Each step goes through one of them, so a longer chain is a cycle.
     for _ in 0..read.len() {
-        let Value::Unfold(UnfoldHead::Global(id), _, work) = &folded else {
+        let Value::UnfoldGlobal(id, _, work) = &folded else {
             break;
         };
         if !read.contains(&Some(*id)) {
@@ -2204,14 +2204,19 @@ fn unfolded_once<'r>(
         if builtins.global(Known::PreludeBitwise) == Some(id) {
             return Ok(None);
         }
-        let Value::Unfold(_, _, work) = force_at_with(cx, *value, 0, Unfolding::No)? else {
+        let (Value::UnfoldGlobal(_, _, work)
+        | Value::UnfoldFix(_, _, _, work)
+        | Value::UnfoldLocal(_, _, work)) = force_at_with(cx, *value, 0, Unfolding::No)?
+        else {
             return Ok(None);
         };
         let body = force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?;
         return Ok((!is_stuck(&body)).then_some(body));
     }
     match force_at_with(cx, *value, 0, Unfolding::No)? {
-        Value::Unfold(_, _, work) => {
+        Value::UnfoldGlobal(_, _, work)
+        | Value::UnfoldFix(_, _, _, work)
+        | Value::UnfoldLocal(_, _, work) => {
             let body = work.get(cx, 0)?;
             Ok(Some(force_at_with(cx, body, 0, Unfolding::No)?))
         }
@@ -2224,7 +2229,12 @@ fn unfolded_once<'r>(
 /// further.
 fn is_stuck<'r>(value: &Value<'r>) -> bool {
     match value {
-        Value::Rigid(_, spine) => spine.iter().any(|elim| matches!(elim, Elim::Match(..))),
+        Value::Var(_, spine)
+        | Value::Global(_, spine)
+        | Value::Fix(_, _, spine)
+        | Value::Decided(_, spine)
+        | Value::Bound(_, _, spine)
+        | Value::Form(_, spine) => spine.iter().any(|elim| matches!(elim, Elim::Match(..))),
         Value::Flex(..) => true,
         _ => false,
     }
@@ -2302,7 +2312,7 @@ fn shape_of<'r>(
 /// Otherwise the term stays the atom it was written as.
 fn one_step<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
     let folded = force_at_with(cx, *value, 0, Unfolding::No)?;
-    let Value::Unfold(UnfoldHead::Global(id), _, work) = &folded else {
+    let Value::UnfoldGlobal(id, _, work) = &folded else {
         return Ok(None);
     };
     // A function the table names, and `length`, was read through already
@@ -2891,7 +2901,10 @@ fn order_call<'r>(
                 return Ok(Some((true, *left, *right)));
             }
         }
-        let Value::Unfold(_, _, work) = &at else {
+        let (Value::UnfoldGlobal(_, _, work)
+        | Value::UnfoldFix(_, _, _, work)
+        | Value::UnfoldLocal(_, _, work)) = &at
+        else {
             return Ok(None);
         };
         at = force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?;
@@ -2946,9 +2959,7 @@ fn array_parts<'r>(
 ) -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
     Ok(match force_at(cx, *ty, 0)? {
         Value::Array(parts) => Some((parts.0, parts.1)),
-        Value::Rigid(Head::Global(former), spine)
-            if builtins.global(Known::PreludeArray) == Some(former) =>
-        {
+        Value::Global(former, spine) if builtins.global(Known::PreludeArray) == Some(former) => {
             match spine.as_slice() {
                 [Elim::App(parts)] => match parts.as_ref() {
                     [elem, length] => Some((*elem, *length)),
@@ -2965,8 +2976,8 @@ fn array_parts<'r>(
 /// A global applied to nothing gives an empty list.
 fn global_call<'r>(region: &'r Region, value: &Value<'r>) -> Option<(GlobalId, Args<'r>)> {
     let (id, spine) = match value {
-        Value::Rigid(Head::Global(id), spine) => (*id, spine),
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => (*id, spine),
+        Value::Global(id, spine) => (*id, spine),
+        Value::UnfoldGlobal(id, spine, _) => (*id, spine),
         _ => return None,
     };
     let args = match spine.as_slice() {
@@ -3147,8 +3158,8 @@ fn print_into<'r>(
             print_into(cx, &parts.1, left, hasher)?;
             return Some(());
         }
-        Value::Rigid(Head::Var(level), spine) => ((1, u64::from(level.0)), spine),
-        Value::Rigid(Head::Global(id), spine) => ((2, id.index() as u64), spine),
+        Value::Var(level, spine) => ((1, u64::from(level.0)), spine),
+        Value::Global(id, spine) => ((2, id.index() as u64), spine),
         _ => return None,
     };
     hasher.write_u64(head.0);
@@ -3193,10 +3204,10 @@ fn identities<'r>(args: &[Value<'r>]) -> Option<Vec<Identity>> {
     args.iter()
         .map(|arg| {
             arg.identity().or(match arg {
-                Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
+                Value::Var(level, spine) if spine.is_empty() => {
                     Some([usize::MAX, level.0 as usize, 0, 0, 0, 0])
                 }
-                Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
+                Value::Global(id, spine) if spine.is_empty() => {
                     Some([usize::MAX - 1, id.index() as usize, 0, 0, 0, 0])
                 }
                 Value::Ctor(id, args) if args.is_empty() => {
@@ -3247,7 +3258,7 @@ mod tests {
     }
 
     fn local<'r>(level: u32) -> Value<'r> {
-        Value::Rigid(Head::Var(Lvl(level)), crate::value::Spine::new())
+        Value::Var(Lvl(level), crate::value::Spine::new())
     }
 
     #[test]

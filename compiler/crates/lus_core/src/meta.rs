@@ -1274,7 +1274,7 @@ mod tests {
 
     fn level_of(value: Option<&Value>) -> Option<Lvl> {
         match value {
-            Some(Value::Rigid(crate::value::Head::Var(level), _)) => Some(*level),
+            Some(Value::Var(level, _)) => Some(*level),
             _ => None,
         }
     }

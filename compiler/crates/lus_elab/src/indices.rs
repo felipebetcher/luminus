@@ -16,7 +16,7 @@
 
 use lus_core::ids::{CtorId, GlobalId, Lvl, Origin, TermId};
 use lus_core::term::Written;
-use lus_core::value::{Elim, Env, Head, UnfoldHead, Value};
+use lus_core::value::{Elim, Env, Value};
 
 use crate::ctx::Ctx;
 use crate::error::Elab;
@@ -96,7 +96,7 @@ fn collect<'r>(
     let args: Vec<Value> = match &value {
         Value::TypeCon(_, args) | Value::Ctor(_, args) => args.to_vec(),
         Value::Tuple(_, fields) => fields.to_vec(),
-        Value::Rigid(Head::Global(_), spine) => match spine.as_slice() {
+        Value::Global(_, spine) => match spine.as_slice() {
             [Elim::App(args)] => args.to_vec(),
             _ => return Ok(()),
         },
@@ -113,7 +113,7 @@ fn collect<'r>(
 /// variable, an unknown and a constructor of no such field are none.
 fn built<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>) -> Elab<'r, Option<Part<'r>>> {
     let ty = match value {
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => match spine.as_slice() {
+        Value::UnfoldGlobal(id, spine, _) => match spine.as_slice() {
             [Elim::App(args)] => call_type(ctx, *id, args)?,
             _ => None,
         },

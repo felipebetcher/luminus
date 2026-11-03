@@ -30,7 +30,7 @@ use crate::nat::BigUint;
 use crate::signature::GlobalKind;
 use crate::simd::{Vector, vector_at};
 use crate::term::{Binder, Written};
-use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, FormValue, Spine, Value};
 
 /// What the bits of a scalar are, as `Scalar` of the prelude names them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -370,7 +370,7 @@ pub fn value<'r>(cx: &Cx<'r>, of: &Value<'r>, depth: u32) -> Result<Option<Value
     // and the call is stuck. Evaluation asks this of a `layout(T)` of a
     // type parameter each time it forces the call, so it is answered
     // before anything is set up.
-    if let Value::Rigid(Head::Var(_), spine) = &forced
+    if let Value::Var(_, spine) = &forced
         && spine.is_empty()
     {
         return Ok(None);
@@ -385,7 +385,7 @@ pub fn value<'r>(cx: &Cx<'r>, of: &Value<'r>, depth: u32) -> Result<Option<Value
                 writer.array(writer.call(cx.region(), &parts.0), parts.1),
             ));
         }
-        Value::Rigid(Head::Global(id), spine) => {
+        Value::Global(id, spine) => {
             let args: &[Value] = match spine.as_slice() {
                 [Elim::App(args)] => args,
                 _ => &[],
@@ -465,7 +465,7 @@ fn shape_into<'r>(
             shape.push(Piece::Ctor(*id, args.len()));
             args
         }
-        Value::Rigid(Head::Global(id), spine) => match spine.as_slice() {
+        Value::Global(id, spine) => match spine.as_slice() {
             [] => {
                 shape.push(Piece::Global(*id, 0));
                 &[]
@@ -494,7 +494,7 @@ fn shape_into<'r>(
             shape.push(Piece::Integer(*ty, n.get()));
             return Ok(true);
         }
-        Value::Rigid(Head::Var(level), spine) => {
+        Value::Var(level, spine) => {
             shape.push(Piece::Local(level.0));
             for elim in spine.iter() {
                 match elim {
@@ -660,7 +660,7 @@ pub fn rep<'r>(
     let forced = force_at(cx, *of, depth)?;
     match &forced {
         Value::Array(parts) => return Ok(Some(reps.cells(cx, &parts.0, value)?)),
-        Value::Rigid(Head::Global(id), spine) => {
+        Value::Global(id, spine) => {
             let args: &[Value] = match spine.as_slice() {
                 [Elim::App(args)] => args,
                 _ => &[],
@@ -672,15 +672,13 @@ pub fn rep<'r>(
                 (Some(Declared::Unaligned), [inner]) => {
                     let pack = cx.signature().builtins().global(Known::BytesPack);
                     return Ok(match force_at(cx, *value, depth)? {
-                        Value::Rigid(Head::Global(id), spine) if Some(id) == pack => {
-                            match spine.as_slice() {
-                                [Elim::App(args)] => match args.as_ref() {
-                                    [_, item] => Some(reps.call(inner, item)),
-                                    _ => None,
-                                },
+                        Value::Global(id, spine) if Some(id) == pack => match spine.as_slice() {
+                            [Elim::App(args)] => match args.as_ref() {
+                                [_, item] => Some(reps.call(inner, item)),
                                 _ => None,
-                            }
-                        }
+                            },
+                            _ => None,
+                        },
                         _ => None,
                     });
                 }
@@ -744,7 +742,7 @@ fn scalar_bytes<'r>(
     value: &Value<'r>,
 ) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = forced else {
+    let Value::Global(id, spine) = forced else {
         return Ok(None);
     };
     let args: &[Value] = match spine.as_slice() {
@@ -921,7 +919,7 @@ impl<'r> Reps<'r> {
     }
 
     fn global(region: &'r Region, id: GlobalId, args: Vec<Value<'r>>) -> Value<'r> {
-        Value::Rigid(Head::Global(id), Spine::one(Elim::App(region.run(args))))
+        Value::Global(id, Spine::one(Elim::App(region.run(args))))
     }
 
     /// A call of a definition, which unfolds where it is forced.
@@ -1094,7 +1092,7 @@ fn former_at_head<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Result<bool, CoreError
         | Value::Pi(..)
         | Value::TupleTy(..)
         | Value::Sort(..) => true,
-        Value::Rigid(Head::Global(id), spine) => {
+        Value::Global(id, spine) => {
             let decl = cx.signature().global(*id).ok_or(CoreError::BadId)?;
             decl.kind == GlobalKind::Extern && spine.iter().all(|elim| matches!(elim, Elim::App(_)))
         }
@@ -1166,7 +1164,7 @@ fn names_below<'r>(
     };
     Ok(match force_at(cx, *value, next)? {
         Value::Nat(_) | Value::Integer(..) | Value::Str(_) | Value::Sort(..) => false,
-        Value::Rigid(Head::Var(level), spine) => {
+        Value::Var(level, spine) => {
             let head = match made.get(&level) {
                 _ if level.0 < below => true,
                 Some(defined) => names_below(cx, defined, below, made, next)?,
@@ -1174,11 +1172,11 @@ fn names_below<'r>(
             };
             head || in_spine(&spine)?
         }
-        Value::Rigid(Head::Global(_), spine) => in_spine(&spine)?,
-        Value::Rigid(Head::Form(form), spine) => any(&form.values())? || in_spine(&spine)?,
-        Value::Rigid(..) | Value::Flex(..) => true,
-        Value::Unfold(UnfoldHead::Global(_), spine, _) => in_spine(&spine)?,
-        Value::Unfold(..) => true,
+        Value::Global(_, spine) => in_spine(&spine)?,
+        Value::Form(form, spine) => any(&form.values())? || in_spine(&spine)?,
+        Value::Fix(..) | Value::Decided(..) | Value::Bound(..) | Value::Flex(..) => true,
+        Value::UnfoldGlobal(_, spine, _) => in_spine(&spine)?,
+        Value::UnfoldFix(..) | Value::UnfoldLocal(..) => true,
         // An index counts here: a value of it may make an equation that
         // stopped equal, and the unification go on (`lang.md` 2.10).
         Value::Ctor(_, list) | Value::Tuple(_, list) | Value::TypeCon(_, list) => any(&list)?,
@@ -1233,24 +1231,17 @@ fn highest<'r>(value: &Value<'r>, rec: u32) -> Result<u32, CoreError> {
         Ok(found)
     };
     Ok(match value {
-        Value::Rigid(head, waits) => {
-            let head = match head {
-                Head::Var(level) => level.0.saturating_add(1),
-                Head::Fix(_, held) | Head::Bound(_, held) => env(held)?,
-                Head::Form(form) => all(&form.values())?,
-                Head::Global(_) | Head::Decided(_) => 0,
-            };
-            head.max(spine(waits)?)
+        Value::Var(level, waits) | Value::UnfoldLocal(level, waits, _) => {
+            level.0.saturating_add(1).max(spine(waits)?)
         }
-        Value::Flex(_, waits) => spine(waits)?,
-        Value::Unfold(head, waits, _) => {
-            let head = match head {
-                UnfoldHead::Local(level) => level.0.saturating_add(1),
-                UnfoldHead::Fix(_, held) => env(held)?,
-                UnfoldHead::Global(_) => 0,
-            };
-            head.max(spine(waits)?)
-        }
+        Value::Fix(_, held, waits)
+        | Value::Bound(_, held, waits)
+        | Value::UnfoldFix(_, held, waits, _) => env(held)?.max(spine(waits)?),
+        Value::Form(form, waits) => all(&form.values())?.max(spine(waits)?),
+        Value::Global(_, waits)
+        | Value::Decided(_, waits)
+        | Value::Flex(_, waits)
+        | Value::UnfoldGlobal(_, waits, _) => spine(waits)?,
         Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => 0,
         Value::Pi(closure, _) | Value::Lam(closure) | Value::TupleTy(closure, _) => {
             env(&closure.env)?
@@ -1421,6 +1412,21 @@ fn alike<'r>(cx: &Cx<'r>, one: &Value<'r>, other: &Value<'r>, rec: u32) -> Resul
         }
         Ok(true)
     };
+    // Two spines of calls alone, of arguments that are alike.
+    let calls = |spine: &Spine<'r>, other: &Spine<'r>| -> Result<bool, CoreError> {
+        if spine.len() != other.len() {
+            return Ok(false);
+        }
+        for (one, other) in spine.iter().zip(other.iter()) {
+            let (Elim::App(one), Elim::App(other)) = (one, other) else {
+                return Ok(false);
+            };
+            if !all(one, other)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
     let one = force_at(cx, *one, next)?;
     let other = force_at(cx, *other, next)?;
     Ok(match (&one, &other) {
@@ -1438,25 +1444,11 @@ fn alike<'r>(cx: &Cx<'r>, one: &Value<'r>, other: &Value<'r>, rec: u32) -> Resul
         (Value::TupleTy(one, class), Value::TupleTy(other, same)) => {
             class == same && closures(cx, one, other, next)?
         }
-        (Value::Rigid(head, spine), Value::Rigid(same, other_spine)) => {
-            let heads = match (head, same) {
-                (Head::Var(one), Head::Var(other)) => one == other,
-                (Head::Global(one), Head::Global(other)) => one == other,
-                _ => false,
-            };
-            heads && spine.len() == other_spine.len() && {
-                let mut agree = true;
-                for (one, other) in spine.iter().zip(other_spine.iter()) {
-                    agree = match (one, other) {
-                        (Elim::App(one), Elim::App(other)) => all(one, other)?,
-                        _ => false,
-                    };
-                    if !agree {
-                        break;
-                    }
-                }
-                agree
-            }
+        (Value::Var(head, spine), Value::Var(same, other_spine)) if head == same => {
+            calls(spine, other_spine)?
+        }
+        (Value::Global(head, spine), Value::Global(same, other_spine)) if head == same => {
+            calls(spine, other_spine)?
         }
         _ => false,
     })
@@ -1500,7 +1492,7 @@ fn inside<'r>(
     let parts: Vec<Value> = match force_at(cx, *big, next)? {
         Value::TypeCon(_, parts) | Value::Ctor(_, parts) => parts.to_vec(),
         Value::Array(parts) => vec![parts.0, parts.1],
-        Value::Rigid(Head::Var(_) | Head::Global(_), spine) => spine
+        Value::Var(_, spine) | Value::Global(_, spine) => spine
             .iter()
             .filter_map(|elim| match elim {
                 Elim::App(args) => Some(args.to_vec()),
@@ -1584,7 +1576,7 @@ impl<'r> Walk<'_, 'r> {
         }
         match &forced {
             Value::Array(parts) => self.array(cx, &parts.0, &parts.1, next),
-            Value::Rigid(Head::Global(id), spine) => {
+            Value::Global(id, spine) => {
                 let args: &[Value] = match spine.as_slice() {
                     [] => &[],
                     [Elim::App(args)] => args,
@@ -1615,18 +1607,16 @@ impl<'r> Walk<'_, 'r> {
                     _ => Ok(None),
                 }
             }
-            Value::Rigid(Head::Form(form), _) if matches!(form.get(), FormValue::Frame(_)) => {
+            Value::Form(form, _) if matches!(form.get(), FormValue::Frame(_)) => {
                 Ok(Some(Laid::erased()))
             }
             Value::Sort(..) => Ok(Some(Laid::erased())),
             // A type variable of a sort of class `0` or `tracked` holds types
             // that have no byte (`lang.md` 3.3, section 5).
-            Value::Rigid(Head::Var(_), spine) if spine.is_empty() => {
-                Ok(match self.in_program(cx, &forced)? {
-                    Some(false) => Some(Laid::erased()),
-                    _ => None,
-                })
-            }
+            Value::Var(_, spine) if spine.is_empty() => Ok(match self.in_program(cx, &forced)? {
+                Some(false) => Some(Laid::erased()),
+                _ => None,
+            }),
             Value::Pi(..) => Ok(match self.in_program(cx, &forced)? {
                 Some(true) => Some(Laid::Scalar(Scalar::Code, WORD)),
                 Some(false) => Some(Laid::erased()),
@@ -2178,10 +2168,7 @@ impl<'r> Writer<'r> {
 
     /// The call `layout(of)`, which computes where it is forced.
     fn call(&self, region: &'r Region, of: &Value<'r>) -> Value<'r> {
-        Value::Rigid(
-            Head::Global(self.layout),
-            Spine::one(Elim::App(region.run([*of]))),
-        )
+        Value::Global(self.layout, Spine::one(Elim::App(region.run([*of]))))
     }
 
     fn array(&self, element: Value<'r>, count: Value<'r>) -> Value<'r> {

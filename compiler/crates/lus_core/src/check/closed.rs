@@ -448,14 +448,14 @@ pub fn is_static_address_value<'r>(
     value: &Value<'r>,
     rec: u32,
 ) -> Result<bool, CoreError> {
-    use crate::value::{Elim, FormValue, Head, UnfoldHead};
+    use crate::value::{Elim, FormValue};
     let at_cell = cx.signature().builtins().global(Known::MemoryAtCell);
     // Each address is forced, but a call of `at_cell` is kept as it is
     // written: its index says which element.
     let forced = |value: Value<'r>| -> Result<Value<'r>, CoreError> {
         match force_at_with(cx, value, rec, Unfolding::No)? {
-            Value::Unfold(UnfoldHead::Global(id), spine, work) if Some(id) == at_cell => {
-                Ok(Value::Unfold(UnfoldHead::Global(id), spine, work))
+            Value::UnfoldGlobal(id, spine, work) if Some(id) == at_cell => {
+                Ok(Value::UnfoldGlobal(id, spine, work))
             }
             other => force_at(cx, other, rec),
         }
@@ -463,20 +463,19 @@ pub fn is_static_address_value<'r>(
     let mut at = forced(*value)?;
     for _ in 0..MAX_DEPTH {
         let outer = match &at {
-            Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
+            Value::Global(id, spine) if spine.is_empty() => {
                 return Ok(cx.signature().global(*id).is_some_and(|decl| {
                     decl.kind == GlobalKind::Extern
                         && decl.body.is_none()
                         && !matches!(cx.store().term(decl.ty), Some(Term::Pi(..)))
                 }));
             }
-            Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
+            Value::Form(form, spine) if spine.is_empty() => match &**form {
                 FormValue::ConstantRef(_) | FormValue::ValueRef(..) => return Ok(true),
                 FormValue::Field(base, ..) | FormValue::Arm(base, ..) => *base,
                 _ => return Ok(false),
             },
-            Value::Rigid(Head::Global(id), spine)
-            | Value::Unfold(UnfoldHead::Global(id), spine, _)
+            Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _)
                 if Some(*id) == at_cell =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {

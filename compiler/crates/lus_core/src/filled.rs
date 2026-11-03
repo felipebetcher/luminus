@@ -41,7 +41,7 @@ use crate::quote::{QuoteMode, quote};
 use crate::region::Region;
 use crate::signature::GlobalKind;
 use crate::term::{Binder, PiClass, Unfold, Written};
-use crate::value::{Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, Lazy, Spine, Value};
 
 /// The most cells one list is read as.
 const MAX_CELLS: usize = 1 << 16;
@@ -126,9 +126,7 @@ pub fn filled_of<'r>(
     };
     // `Filled` is a definition, so the goal is read as it is written.
     let (id, spine) = match force_at_with(cx, *ty, rec, Unfolding::No)? {
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
-            (id, spine)
-        }
+        Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _) => (id, spine),
         _ => return Ok(None),
     };
     if id != former {
@@ -183,7 +181,7 @@ pub fn known_of<'r>(
     };
     let is_binder = matches!(
         force_at(cx, value, rec)?,
-        Value::Rigid(Head::Var(level), spine) if level == depth && spine.is_empty()
+        Value::Var(level, spine) if level == depth && spine.is_empty()
     );
     if !is_binder {
         return Ok(None);
@@ -430,7 +428,7 @@ impl<'r> Types<'_, 'r> {
                 self.formers.pop();
                 Ok(found)
             }
-            Value::Rigid(Head::Global(id), spine) => {
+            Value::Global(id, spine) => {
                 let args: &[Value] = match spine.as_slice() {
                     [] => &[],
                     [Elim::App(args)] => args,
@@ -545,18 +543,18 @@ pub fn in_hand<'r>(
     rec: u32,
 ) -> Result<bool, CoreError> {
     let (mut base, spine, mut ty) = match force_at_with(cx, *value, rec, Unfolding::No)? {
-        Value::Rigid(Head::Var(level), spine) => {
+        Value::Var(level, spine) => {
             if !held(level) {
                 return Ok(false);
             }
             let Some(ty) = locals.type_of(level) else {
                 return Ok(false);
             };
-            (Value::Rigid(Head::Var(level), Spine::new()), spine, ty)
+            (Value::Var(level, Spine::new()), spine, ty)
         }
         // A call of a function that runs, given values, gives values
         // (`lang.md` 2.10).
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)
+        Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _)
             if matches!(spine.first(), Some(Elim::App(_))) =>
         {
             let Some(Elim::App(args)) = spine.first() else {
@@ -575,7 +573,7 @@ pub fn in_hand<'r>(
         }
         // A type keeps the name of a constant, and the name is a value in
         // hand that is closed (`lang.md` 2.10).
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+        Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _) => {
             let Some(ty) = constant_type(cx, id, rec)? else {
                 return Ok(false);
             };
@@ -875,7 +873,7 @@ impl Steps {
     }
 
     fn call<'r>(region: &'r Region, id: GlobalId, args: Vec<Value<'r>>) -> Value<'r> {
-        Value::Rigid(Head::Global(id), Spine::one(Elim::App(region.run(args))))
+        Value::Global(id, Spine::one(Elim::App(region.run(args))))
     }
 
     /// `.Unit`, the proof where nothing is asked.
@@ -964,15 +962,13 @@ impl<'r> Read<'_, 'r> {
             };
             let of = match force_at(self.cx, *of, 0)? {
                 Value::Array(parts) => parts.0,
-                Value::Rigid(Head::Global(id), spine) if array == Some(id) => {
-                    match spine.as_slice() {
-                        [Elim::App(args)] => match &args[..] {
-                            [of, _] => *of,
-                            _ => continue,
-                        },
+                Value::Global(id, spine) if array == Some(id) => match spine.as_slice() {
+                    [Elim::App(args)] => match &args[..] {
+                        [of, _] => *of,
                         _ => continue,
-                    }
-                }
+                    },
+                    _ => continue,
+                },
                 _ => continue,
             };
             if self.same(held, list)? && self.same(&of, elem)? {
@@ -1103,7 +1099,7 @@ impl<'r> Read<'_, 'r> {
                 let elem = parts.0;
                 self.cells(&elem, *value, Some(ty), &mut 0, next)
             }
-            Value::Rigid(Head::Global(id), spine) => {
+            Value::Global(id, spine) => {
                 let args: &[Value] = match spine.as_slice() {
                     [Elim::App(args)] => args,
                     _ => return unwritten(self),
@@ -1389,7 +1385,10 @@ impl<'r> Read<'_, 'r> {
                 let held = Steps::call(self.cx.region(), self.steps.held, vec![*array, folded]);
                 return Ok(Ok(finish(wraps, held)));
             }
-            if let Value::Unfold(_, _, work) = &folded {
+            if let Value::UnfoldGlobal(_, _, work)
+            | Value::UnfoldFix(_, _, _, work)
+            | Value::UnfoldLocal(_, _, work) = &folded
+            {
                 list = work.get(self.cx, 0)?;
                 continue;
             }

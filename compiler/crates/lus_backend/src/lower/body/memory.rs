@@ -44,7 +44,7 @@ use lus_core::ids::{CtorId, FormId, Lvl, Origin, TermId};
 use lus_core::integer::Width;
 use lus_core::library::Known;
 use lus_core::term::{Binder, Form, Term};
-use lus_core::value::{Elim, Env, Head, Value};
+use lus_core::value::{Elim, Env, Value};
 
 use super::super::erase::core_error;
 use super::super::leaves::Leaves;
@@ -1100,7 +1100,7 @@ impl<'r> Lowering<'_, 'r> {
 
 /// The type a `Ref` points to, when the forced type is one.
 fn ref_pointee<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Option<Value<'r>> {
-    let Value::Rigid(Head::Global(id), spine) = forced else {
+    let Value::Global(id, spine) = forced else {
         return None;
     };
     let [Elim::App(args)] = spine.as_slice() else {

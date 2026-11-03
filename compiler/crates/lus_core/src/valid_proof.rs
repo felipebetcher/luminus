@@ -27,7 +27,7 @@ use crate::library::Known;
 use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote};
 use crate::term::Term;
-use crate::value::{Elim, Env, Head, Lazy, UnfoldHead, Value};
+use crate::value::{Elim, Env, Lazy, Value};
 
 /// What proves the goals that are not the builder's own.
 pub trait Prover<'r> {
@@ -749,13 +749,11 @@ impl<'r> Build<'_, 'r> {
     /// The arguments of a declared type former `id`.
     fn declared_args(&self, forced: &Value<'r>, id: Option<GlobalId>) -> Option<Vec<Value<'r>>> {
         match forced {
-            Value::Rigid(Head::Global(found), spine) if Some(*found) == id => {
-                match spine.as_slice() {
-                    [Elim::App(args)] => Some(args.to_vec()),
-                    [] => Some(Vec::new()),
-                    _ => None,
-                }
-            }
+            Value::Global(found, spine) if Some(*found) == id => match spine.as_slice() {
+                [Elim::App(args)] => Some(args.to_vec()),
+                [] => Some(Vec::new()),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -885,7 +883,9 @@ impl<'r> Build<'_, 'r> {
                 }
             }
             match &folded {
-                Value::Unfold(_, _, work) => {
+                Value::UnfoldGlobal(_, _, work)
+                | Value::UnfoldFix(_, _, _, work)
+                | Value::UnfoldLocal(_, _, work) => {
                     current = work.get(self.cx, 0)?;
                 }
                 _ => break,
@@ -1169,8 +1169,8 @@ impl<'r> Build<'_, 'r> {
         for _ in 0..MAX_DEPTH {
             let folded = self.force(&current, Unfolding::No)?;
             let (id, spine) = match &folded {
-                Value::Rigid(Head::Global(id), spine) => (Some(*id), spine.as_slice()),
-                Value::Unfold(UnfoldHead::Global(id), spine, _) => (Some(*id), spine.as_slice()),
+                Value::Global(id, spine) => (Some(*id), spine.as_slice()),
+                Value::UnfoldGlobal(id, spine, _) => (Some(*id), spine.as_slice()),
                 _ => (None, &[][..]),
             };
             match (id, spine) {
@@ -1183,7 +1183,9 @@ impl<'r> Build<'_, 'r> {
                 _ => {}
             }
             match folded {
-                Value::Unfold(_, _, work) => current = work.get(self.cx, 0)?,
+                Value::UnfoldGlobal(_, _, work)
+                | Value::UnfoldFix(_, _, _, work)
+                | Value::UnfoldLocal(_, _, work) => current = work.get(self.cx, 0)?,
                 _ => return Ok(None),
             }
         }
@@ -1410,7 +1412,9 @@ fn numbers_of<'r>(cx: &Cx<'r>, list: &Value<'r>) -> Result<Option<Value<'r>>, Co
             return Ok(Some(*values));
         }
         match folded {
-            Value::Unfold(_, _, work) => current = work.get(cx, 0)?,
+            Value::UnfoldGlobal(_, _, work)
+            | Value::UnfoldFix(_, _, _, work)
+            | Value::UnfoldLocal(_, _, work) => current = work.get(cx, 0)?,
             _ => return Ok(None),
         }
     }
@@ -1422,7 +1426,7 @@ fn array_of<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Option<(Value<'r>, Value<'r>
     if let Value::Array(parts) = forced {
         return Some((parts.0, parts.1));
     }
-    let Value::Rigid(Head::Global(found), spine) = forced else {
+    let Value::Global(found, spine) = forced else {
         return None;
     };
     if Some(*found) != cx.signature().builtins().global(Known::PreludeArray) {

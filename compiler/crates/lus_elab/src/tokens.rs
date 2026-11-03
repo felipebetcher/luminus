@@ -36,7 +36,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Lvl, MetaId, Name, Origin, TermId, TypeConId};
 use lus_core::library::Known;
 use lus_core::term::{Binder, Role, Term, Written};
-use lus_core::value::{Elim, Head, Value};
+use lus_core::value::{Elim, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
@@ -538,7 +538,7 @@ pub(crate) fn open_access<'r>(
         return Ok(None);
     }
     let access = ctx.cx().signature().builtins().global(Known::MemoryAccess);
-    let Value::Rigid(Head::Global(id), spine) = ctx.force(&request.ty)? else {
+    let Value::Global(id, spine) = ctx.force(&request.ty)? else {
         return Ok(None);
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -1134,8 +1134,8 @@ fn proposition<'r>(
 fn same_head<'r>(asked: &Value<'r>, held: &Value<'r>) -> bool {
     match (asked, held) {
         (Value::TypeCon(one, _), Value::TypeCon(other, _)) => one == other,
-        (Value::Rigid(Head::Global(one), _), Value::Rigid(Head::Global(other), _)) => one == other,
-        (Value::Rigid(Head::Var(one), _), Value::Rigid(Head::Var(other), _)) => one == other,
+        (Value::Global(one, _), Value::Global(other, _)) => one == other,
+        (Value::Var(one, _), Value::Var(other, _)) => one == other,
         (Value::Pi(..), Value::Pi(..)) | (Value::TupleTy(..), Value::TupleTy(..)) => true,
         _ => false,
     }
@@ -1205,7 +1205,7 @@ fn is_device<'r>(ctx: &Ctx<'_, 'r>, asked: &Value<'r>) -> bool {
 fn fit_by_address<'r>(ctx: &Ctx<'_, 'r>, asked: &Value<'r>) -> bool {
     let access = ctx.cx().signature().builtins().global(Known::MemoryAccess);
     crate::memory::addresses_are_values(ctx)
-        && matches!(asked, Value::Rigid(Head::Global(id), _) if Some(*id) == access)
+        && matches!(asked, Value::Global(id, _) if Some(*id) == access)
 }
 
 /// Whether the type a request asks mentions an unknown that the rest of the
@@ -1290,7 +1290,7 @@ fn through_aliases<'r>(ctx: &Ctx<'_, 'r>, root: Lvl, fields: Vec<u32>) -> (Lvl, 
 
 /// The path a value is, when it is a variable under projections.
 fn path_of_value<'r>(value: &Value<'r>) -> Option<(Lvl, Vec<u32>)> {
-    let Value::Rigid(Head::Var(level), spine) = value else {
+    let Value::Var(level, spine) = value else {
         return None;
     };
     let mut fields = Vec::with_capacity(spine.len());
@@ -2607,7 +2607,7 @@ fn answers<'r>(
             }
             arguments(ctx, request, (asked, left), right, last, fit)
         }
-        (Value::Rigid(Head::Global(one), left), Value::Rigid(Head::Global(other), right)) => {
+        (Value::Global(one, left), Value::Global(other, right)) => {
             if one != other {
                 return Ok(Answer::No);
             }
@@ -2632,10 +2632,9 @@ fn answers<'r>(
         (_, Value::Flex(..)) => Ok(Answer::Unknown),
         // A token of a declared former is no tuple and no built-in mark of a
         // frame, whatever the request leaves open.
-        (
-            Value::TypeCon(..) | Value::Rigid(Head::Global(_), _),
-            Value::TupleTy(..) | Value::Rigid(Head::Form(_), _),
-        ) => Ok(Answer::No),
+        (Value::TypeCon(..) | Value::Global(_, _), Value::TupleTy(..) | Value::Form(_, _)) => {
+            Ok(Answer::No)
+        }
         // A declared type, a type with constructors and a tuple type are
         // three formers: a value of one is never a value of another,
         // whatever the arguments.
@@ -2649,10 +2648,9 @@ fn answers<'r>(
         // A token whose type is a variable, or a field of one as `A.State`
         // is, is of no former, and no tuple, whatever the request leaves
         // open.
-        (
-            Value::TypeCon(..) | Value::Rigid(Head::Global(_), _) | Value::TupleTy(..),
-            Value::Rigid(Head::Var(_), _),
-        ) => Ok(Answer::No),
+        (Value::TypeCon(..) | Value::Global(_, _) | Value::TupleTy(..), Value::Var(_, _)) => {
+            Ok(Answer::No)
+        }
         // Two tuple types of other numbers of fields are two types, whatever
         // their fields leave open: a hole decided later inside one does not
         // make them one.
@@ -2691,7 +2689,7 @@ impl From<lus_core::value::Former> for Former {
 fn former_of<'r>(forced: &Value<'r>) -> Former {
     match forced {
         Value::TypeCon(id, _) => Former::Type(*id),
-        Value::Rigid(Head::Global(id), _) => Former::Declared(*id),
+        Value::Global(id, _) => Former::Declared(*id),
         _ => Former::Other,
     }
 }
@@ -2708,7 +2706,7 @@ fn may_answer(asked: Former, held: Former) -> bool {
 fn former_kind<'r>(ty: &Value<'r>) -> Option<u8> {
     match ty {
         Value::TypeCon(..) => Some(0),
-        Value::Rigid(Head::Global(_), _) => Some(1),
+        Value::Global(_, _) => Some(1),
         Value::TupleTy(..) => Some(2),
         _ => None,
     }
@@ -3005,8 +3003,8 @@ fn same_argument<'r>(
     // it so first (`lang.md` 2.15). Only a name that computes to something
     // else is written apart from what it computes to.
     let computes = match &written {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
-            !matches!(&asked, Value::Rigid(Head::Var(other), rest) if other == level && rest.is_empty())
+        Value::Var(level, spine) if spine.is_empty() => {
+            !matches!(&asked, Value::Var(other, rest) if other == level && rest.is_empty())
         }
         _ => false,
     };
@@ -3086,7 +3084,7 @@ fn other_former<'r>(
             }
             (left.to_vec(), right.to_vec())
         }
-        (Value::Rigid(Head::Global(one), left), Value::Rigid(Head::Global(other), right)) => {
+        (Value::Global(one, left), Value::Global(other, right)) => {
             if !declared_former(ctx, *one) || !declared_former(ctx, *other) {
                 return Ok(false);
             }
@@ -3122,8 +3120,8 @@ fn other_former<'r>(
         (Value::TupleTy(..), Value::TypeCon(..)) | (Value::TypeCon(..), Value::TupleTy(..)) => {
             return Ok(true);
         }
-        (Value::TupleTy(..) | Value::TypeCon(..), Value::Rigid(Head::Global(id), _))
-        | (Value::Rigid(Head::Global(id), _), Value::TupleTy(..) | Value::TypeCon(..)) => {
+        (Value::TupleTy(..) | Value::TypeCon(..), Value::Global(id, _))
+        | (Value::Global(id, _), Value::TupleTy(..) | Value::TypeCon(..)) => {
             return Ok(declared_former(ctx, *id));
         }
         _ => return Ok(false),
@@ -4010,7 +4008,7 @@ fn holds_the_former<'r>(ctx: &Ctx<'_, 'r>, ctor: CtorId, asked: &Value<'r>, rec:
         };
         match (head, asked) {
             (Some(Term::TypeCon(one)), Value::TypeCon(other, _)) if one == *other => true,
-            (Some(Term::Global(one)), Value::Rigid(Head::Global(other), _)) => one == *other,
+            (Some(Term::Global(one)), Value::Global(other, _)) => one == *other,
             (Some(Term::TypeCon(inner)), _) => {
                 ctx.cx().signature().type_con(inner).is_some_and(|decl| {
                     decl.ctors

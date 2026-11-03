@@ -51,7 +51,7 @@ use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::nat::BigUint;
 use crate::term::{Binder, Term, Written};
-use crate::value::{Elim, Env, Head, Spine, Value};
+use crate::value::{Elim, Env, Spine, Value};
 
 /// The most runs a layout or a list of bytes is read as. A type or a list
 /// past it is not decided.
@@ -842,7 +842,7 @@ impl<'r> Walk<'_, 'r> {
         // and no declared scalar is laid out with a part no byte holds,
         // wherever it stands (`lang.md` 3.5, section 5).
         let laid_by_class = !matches!(&forced, Value::Array(..))
-            && !matches!(&forced, Value::Rigid(Head::Global(id), _)
+            && !matches!(&forced, Value::Global(id, _)
                 if crate::layout::declared(cx, *id).is_some());
         if laid_by_class {
             match self.class(cx, &forced)? {
@@ -859,7 +859,7 @@ impl<'r> Walk<'_, 'r> {
             }
             Value::TypeCon(id, args) => self.former(cx, *id, args, forced, next),
             Value::Array(parts) => self.array(cx, parts.0, &parts.1, forced, next),
-            Value::Rigid(Head::Global(id), spine) => {
+            Value::Global(id, spine) => {
                 let args: &[Value] = match spine.as_slice() {
                     [] => &[],
                     [Elim::App(args)] => args,
@@ -1288,7 +1288,7 @@ impl<'r> Judge<'_, 'r> {
             builtins.global(Known::PreludeByte),
         ) {
             (Some(content), Some(byte)) => {
-                let byte = Value::Rigid(Head::Global(byte), Spine::new());
+                let byte = Value::Global(byte, Spine::new());
                 Some(Value::TypeCon(content, self.cx.region().run(vec![byte])))
             }
             _ => None,
@@ -1299,7 +1299,7 @@ impl<'r> Judge<'_, 'r> {
     /// The `n` of a list that is a variable of type `Array(T, n)`: the
     /// content of an array, which has `n` cells.
     fn cells_of(&mut self, list: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
-        let Value::Rigid(Head::Var(level), spine) = list else {
+        let Value::Var(level, spine) = list else {
             return Ok(None);
         };
         if !spine.is_empty() {
@@ -1311,7 +1311,7 @@ impl<'r> Judge<'_, 'r> {
         let array = self.cx.signature().builtins().global(Known::PreludeArray);
         let length = match force_at(self.cx, ty, 0)? {
             Value::Array(parts) => parts.1,
-            Value::Rigid(Head::Global(id), spine) if array == Some(id) => match spine.as_slice() {
+            Value::Global(id, spine) if array == Some(id) => match spine.as_slice() {
                 [Elim::App(args)] => match &args[..] {
                     [_, length] => *length,
                     _ => return Ok(None),
@@ -1420,7 +1420,10 @@ impl<'r> Judge<'_, 'r> {
                     _ => {}
                 }
             }
-            if let Value::Unfold(_, _, work) = &folded {
+            if let Value::UnfoldGlobal(_, _, work)
+            | Value::UnfoldFix(_, _, _, work)
+            | Value::UnfoldLocal(_, _, work) = &folded
+            {
                 list = work.get(self.cx, 0)?;
                 written.get_or_insert(folded);
                 continue;
@@ -1629,7 +1632,7 @@ impl<'r> Judge<'_, 'r> {
         let array = self.cx.signature().builtins().global(Known::PreludeArray);
         let cells = match &forced {
             Value::Array(parts) => Some((parts.0, parts.1)),
-            Value::Rigid(Head::Global(id), spine) if array == Some(*id) => match spine.as_slice() {
+            Value::Global(id, spine) if array == Some(*id) => match spine.as_slice() {
                 [Elim::App(args)] => match &args[..] {
                     [elem, length] => Some((*elem, *length)),
                     _ => None,
@@ -1732,7 +1735,7 @@ impl<'r> Judge<'_, 'r> {
         // An `Unaligned` of an address is no `Ref`: no term of it is one.
         let is_ref = matches!(
             &forced,
-            Value::Rigid(Head::Global(id), _)
+            Value::Global(id, _)
                 if self.cx.signature().builtins().global(Known::MemoryRef) == Some(*id)
         );
         let whole = is_ref && matches!(laid.runs.as_slice(), [only] if only.need == Need::Address);
@@ -1880,7 +1883,10 @@ impl<'r> Judge<'_, 'r> {
                     _ => {}
                 }
             }
-            if let Value::Unfold(_, _, work) = &folded {
+            if let Value::UnfoldGlobal(_, _, work)
+            | Value::UnfoldFix(_, _, _, work)
+            | Value::UnfoldLocal(_, _, work) = &folded
+            {
                 list = work.get(self.cx, 0)?;
                 continue;
             }

@@ -11,7 +11,7 @@ use lus_core::eval::Unfolding;
 use lus_core::ids::{GlobalId, Name, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::term::{Binder, Term};
-use lus_core::value::{Elim, Env, Head, UnfoldHead, Value};
+use lus_core::value::{Elim, Env, Value};
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
@@ -159,16 +159,14 @@ fn written_cells<'r>(
     let init = builtin(builtins.ctor(Known::PreludeContentCtorInit))?;
     // A list that carries its length is the list.
     let mut seen = lus_core::eval::force_at_with(ctx.cx(), *value, 0, Unfolding::No)?;
-    if let Value::Rigid(Head::Form(form), spine) = &seen
+    if let Value::Form(form, spine) = &seen
         && spine.is_empty()
         && let lus_core::value::FormValue::Sized(list, _) = &**form
     {
         let list = *list;
         seen = lus_core::eval::force_at_with(ctx.cx(), list, 0, Unfolding::No)?;
     }
-    let (Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)) =
-        &seen
-    else {
+    let (Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _)) = &seen else {
         return Ok(None);
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -262,9 +260,7 @@ fn named_cast<'r>(
 ) -> Elab<'r, Option<Value<'r>>> {
     let builtins = *ctx.cx().signature().builtins();
     let seen = lus_core::eval::force_at_with(ctx.cx(), *value, 0, Unfolding::No)?;
-    let (Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)) =
-        &seen
-    else {
+    let (Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _)) = &seen else {
         return Ok(None);
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -313,8 +309,7 @@ fn named_cells<'r>(
     let builtins = *ctx.cx().signature().builtins();
     // A repeat is read as it is written, before it unfolds.
     let seen = lus_core::eval::force_at_with(ctx.cx(), *value, 0, Unfolding::No)?;
-    if let Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) =
-        &seen
+    if let Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _) = &seen
         && builtins.global(Known::PreludeReplicate) == Some(*id)
         && let [Elim::App(args)] = spine.as_slice()
         && let [of, count, item] = args.as_ref()

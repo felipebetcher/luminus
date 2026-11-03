@@ -13,7 +13,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId};
 use lus_core::library::Known;
 use lus_core::nat::BigUint;
-use lus_core::value::{FormValue, Head, Value};
+use lus_core::value::{FormValue, Value};
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
@@ -76,7 +76,7 @@ pub(crate) fn written_step<'r>(
     at: &Value<'r>,
 ) -> Elab<'r, Option<Step<'r>>> {
     let at = written(ctx, at)?;
-    if let Value::Rigid(Head::Form(form), spine) = &at
+    if let Value::Form(form, spine) = &at
         && spine.is_empty()
     {
         match &**form {
@@ -145,7 +145,7 @@ pub(crate) fn written_step<'r>(
 
 /// Whether an address is a local or a path of one.
 pub(crate) fn of_a_local<'r>(ctx: &Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, bool> {
-    Ok(matches!(ctx.force(at)?, Value::Rigid(Head::Var(_), _)))
+    Ok(matches!(ctx.force(at)?, Value::Var(_, _)))
 }
 
 /// The step an address is: as it is written, or for a local as an equation

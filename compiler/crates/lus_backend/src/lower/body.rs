@@ -121,7 +121,7 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, Stop};
 use lus_core::term::{FixKind, InPlace, PiClass, Range, Term, Written};
-use lus_core::value::{Bits, Closure, Env, Head, UnfoldHead, Value};
+use lus_core::value::{Bits, Closure, Env, Value};
 
 use super::elide::{Role, Roles};
 use super::erase::{
@@ -2777,8 +2777,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         // A repeat is read as it is written, before it unfolds, so that
         // `[e; n]` stays one element and a count (`lang.md` 2.10).
         let seen = force_at_with(self.cx, *value, 0, Unfolding::No).map_err(fail)?;
-        if let Value::Rigid(Head::Global(id), spine)
-        | Value::Unfold(UnfoldHead::Global(id), spine, _) = &seen
+        if let Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _) = &seen
             && builtins.global(Known::PreludeReplicate) == Some(*id)
             && let [lus_core::value::Elim::App(args)] = spine.as_slice()
             && let [_, count, item] = args.as_ref()
@@ -3038,7 +3037,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             // A declared value whose type is a `Ref(T)` is the address the
             // linker gives its name, a data symbol the program does not
             // define (`lang.md` 2.2 and 5).
-            (GlobalKind::Extern, Value::Rigid(Head::Global(former), spine), _)
+            (GlobalKind::Extern, Value::Global(former, spine), _)
                 if Some(*former) == self.cx.signature().builtins().global(Known::MemoryRef) =>
             {
                 let [lus_core::value::Elim::App(args)] = spine.as_slice() else {
@@ -3209,8 +3208,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let value = force_at_with(self.cx, value, 0, Unfolding::No)
             .map_err(|error| core_error(origin, error))?;
         Ok(match value {
-            Value::Unfold(UnfoldHead::Global(global), spine, _) if spine.is_empty() => Some(global),
-            Value::Rigid(Head::Global(global), spine) if spine.is_empty() => Some(global),
+            Value::UnfoldGlobal(global, spine, _) if spine.is_empty() => Some(global),
+            Value::Global(global, spine) if spine.is_empty() => Some(global),
             _ => None,
         })
     }

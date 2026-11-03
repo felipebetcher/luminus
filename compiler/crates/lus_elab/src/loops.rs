@@ -1876,7 +1876,7 @@ fn holds_a_host<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r,
     }
     let host = ctx.cx().signature().builtins().global(Known::EffectsHost);
     match ctx.force(ty)? {
-        Value::Rigid(lus_core::value::Head::Global(global), _) if Some(global) == host => Ok(true),
+        Value::Global(global, _) if Some(global) == host => Ok(true),
         Value::TypeCon(_, args) => {
             for arg in args.iter() {
                 if holds_a_host(ctx, arg, rec + 1)? {

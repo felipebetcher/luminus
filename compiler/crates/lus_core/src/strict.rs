@@ -61,7 +61,7 @@ use crate::quote::{QuoteMode, quote};
 use crate::signature::{Computed, GlobalKind};
 use crate::store::TermStore;
 use crate::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
-use crate::value::{Args, Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
+use crate::value::{Args, Closure, Elim, Env, Lazy, Spine, Value};
 
 mod memory;
 
@@ -1309,7 +1309,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             return Ok(value);
         }
         let decl = *self.cx.signature().global(id).ok_or(CoreError::BadId)?;
-        let name = Value::Rigid(Head::Global(id), Spine::new());
+        let name = Value::Global(id, Spine::new());
         let ty = self.global_type(id)?;
         if matches!(ty, Value::Pi(..)) {
             return Ok(name);
@@ -1384,18 +1384,14 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         };
         match head {
             Value::Lam(closure) => Ok((closure.env, telescope(closure.telescope)?, 0, true)),
-            Value::Unfold(UnfoldHead::Fix(id, made_in), spine, _) if spine.is_empty() => {
+            Value::UnfoldFix(id, made_in, spine, _) if spine.is_empty() => {
                 let data = store.fix_data(*id).ok_or(CoreError::BadId)?;
                 Ok((*made_in, telescope(data.telescope)?, 0, true))
             }
-            Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
-                match self.global_type(*id)? {
-                    Value::Pi(closure, _) => {
-                        Ok((closure.env, telescope(closure.telescope)?, 0, true))
-                    }
-                    _ => Ok((Env::empty(), Vec::new(), 0, true)),
-                }
-            }
+            Value::Global(id, spine) if spine.is_empty() => match self.global_type(*id)? {
+                Value::Pi(closure, _) => Ok((closure.env, telescope(closure.telescope)?, 0, true)),
+                _ => Ok((Env::empty(), Vec::new(), 0, true)),
+            },
             Value::Ctor(id, held) if held.is_empty() => {
                 let decl = self.cx.signature().ctor(*id).ok_or(CoreError::BadId)?;
                 let owner = self
@@ -1457,31 +1453,27 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
     fn apply_tail(&mut self, fun: Value<'r>, args: Vec<Slot<'r>>) -> Result<Next<'r>, Stop> {
         match fun {
             Value::Lam(closure) => self.enter(&closure, args),
-            Value::Unfold(UnfoldHead::Fix(id, made_in), spine, work) if spine.is_empty() => {
+            Value::UnfoldFix(id, made_in, spine, work) if spine.is_empty() => {
                 let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
                 if self.cx.store().telescope_len(data.telescope) as usize != args.len() {
                     return Err(Stop::Core(CoreError::Arity));
                 }
                 self.step()?;
-                let itself = Value::Unfold(UnfoldHead::Fix(id, made_in), spine, work);
+                let itself = Value::UnfoldFix(id, made_in, spine, work);
                 let vars = Vars::over(made_in).extend(args).push(Slot::Ready(itself));
                 self.eval_tail(vars, data.body)
             }
-            Value::Rigid(Head::Global(id), spine) if spine.is_empty() => self.call_global(id, args),
-            Value::Rigid(Head::Fix(id, _), _) => Err(Stop::Stuck(Stuck::Unbounded(id))),
-            Value::Ctor(..) | Value::TypeCon(..) | Value::Rigid(Head::Decided(_), _) => {
+            Value::Global(id, spine) if spine.is_empty() => self.call_global(id, args),
+            Value::Fix(id, _, _) => Err(Stop::Stuck(Stuck::Unbounded(id))),
+            Value::Ctor(..) | Value::TypeCon(..) | Value::Decided(_, _) => {
                 let values = self.values(&args)?;
                 Ok(Next::Done(eval::apply(self.cx, fun, values)?))
             }
             other => {
                 let other = self.whnf(other)?;
                 match other {
-                    Value::Lam(_) | Value::Unfold(UnfoldHead::Fix(..), _, _) => {
-                        self.apply_tail(other, args)
-                    }
-                    Value::Rigid(Head::Global(_), ref spine) if spine.is_empty() => {
-                        self.apply_tail(other, args)
-                    }
+                    Value::Lam(_) | Value::UnfoldFix(_, _, _, _) => self.apply_tail(other, args),
+                    Value::Global(_, ref spine) if spine.is_empty() => self.apply_tail(other, args),
                     stuck => Err(Stop::Stuck(self.stuck_at(&stuck)?)),
                 }
             }
@@ -1565,11 +1557,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             }
             // `from_bits` of an integer literal is a float literal: the call
             // stands as its own value form (`lang.md` 2.11).
-            let call = eval::apply(
-                self.cx,
-                Value::Rigid(Head::Global(id), Spine::new()),
-                values,
-            )?;
+            let call = eval::apply(self.cx, Value::Global(id, Spine::new()), values)?;
             if crate::float::literal_call(self.cx, &call, 0)? {
                 self.step()?;
                 return Ok(Next::Done(call));
@@ -1582,11 +1570,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             // `splat` and `insert` of closed keys and literals are a vector
             // literal, which stands as its own value form (`lang.md` 2.15).
             let values = self.values(&args)?;
-            let call = eval::apply(
-                self.cx,
-                Value::Rigid(Head::Global(id), Spine::new()),
-                values,
-            )?;
+            let call = eval::apply(self.cx, Value::Global(id, Spine::new()), values)?;
             if crate::simd::literal_call(self.cx, &call, 0)? {
                 self.step()?;
                 return Ok(Next::Done(call));
@@ -1608,7 +1592,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             let values = self.values(&args)?;
             return Ok(Next::Done(eval::apply(
                 self.cx,
-                Value::Rigid(Head::Global(id), Spine::new()),
+                Value::Global(id, Spine::new()),
                 values,
             )?));
         }
@@ -1636,14 +1620,12 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                     match arg {
                         // A symbol of the checker's memory is no variable
                         // of the scope: the function is what has no equation.
-                        Slot::Ready(Value::Rigid(Head::Var(level), _))
-                            if !memory::is_symbol(*level) =>
-                        {
+                        Slot::Ready(Value::Var(level, _)) if !memory::is_symbol(*level) => {
                             return Err(Stop::Stuck(Stuck::Var(*level)));
                         }
                         // A declared value is a symbol whose value only the
                         // linker knows.
-                        Slot::Ready(Value::Rigid(Head::Global(value), spine))
+                        Slot::Ready(Value::Global(value, spine))
                             if spine.is_empty() && self.declared_value(*value)? =>
                         {
                             return Err(Stop::Stuck(Stuck::Extern(*value)));
@@ -1716,9 +1698,9 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
     /// definition that may not end is never unfolded (`lang.md` 2.8).
     fn opened(&mut self, value: Value<'r>) -> Result<Value<'r>, Stop> {
         match value {
-            Value::Rigid(Head::Global(id), spine) if !spine.is_empty() => {
+            Value::Global(id, spine) if !spine.is_empty() => {
                 if self.may_not_end(id)? {
-                    return Ok(Value::Rigid(Head::Global(id), spine));
+                    return Ok(Value::Global(id, spine));
                 }
                 let head = eval::global_value(self.cx, id)?;
                 Ok(force(self.cx, eval::apply_spine(self.cx, head, spine, 0)?)?)
@@ -1924,25 +1906,25 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         let mut current = value;
         for _ in 0..SEEING_LIMIT {
             match current {
-                Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+                Value::UnfoldGlobal(id, spine, _) => {
                     let mut value = self.global(id)?;
                     for elim in spine.iter().copied() {
                         value = self.eliminate(value, elim)?;
                     }
                     current = value;
-                    if !matches!(current, Value::Unfold(UnfoldHead::Global(_), _, _)) {
+                    if !matches!(current, Value::UnfoldGlobal(_, _, _)) {
                         return Ok(current);
                     }
                 }
-                Value::Unfold(UnfoldHead::Local(level), spine, work) => {
+                Value::UnfoldLocal(level, spine, work) => {
                     let found = eval::local_value(self.cx, level, &work, 0)?;
                     current = eval::apply_spine(self.cx, found, spine, 0)?;
                 }
-                Value::Unfold(UnfoldHead::Fix(id, made_in), spine, work) => {
+                Value::UnfoldFix(id, made_in, spine, work) => {
                     if spine.is_empty() {
-                        return Ok(Value::Unfold(UnfoldHead::Fix(id, made_in), spine, work));
+                        return Ok(Value::UnfoldFix(id, made_in, spine, work));
                     }
-                    let mut value = Value::Unfold(UnfoldHead::Fix(id, made_in), Spine::new(), work);
+                    let mut value = Value::UnfoldFix(id, made_in, Spine::new(), work);
                     for elim in spine.iter().copied() {
                         value = self.eliminate(value, elim)?;
                     }
@@ -1952,25 +1934,23 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                     Some(value) => current = value,
                     None => return Ok(Value::Flex(meta, spine)),
                 },
-                Value::Rigid(Head::Var(level), spine) => {
-                    match self.cx.def_or_name(level).cloned() {
-                        Some(value) => current = eval::apply_spine(self.cx, value, spine, 0)?,
-                        None => return Ok(Value::Rigid(Head::Var(level), spine)),
-                    }
-                }
+                Value::Var(level, spine) => match self.cx.def_or_name(level).cloned() {
+                    Some(value) => current = eval::apply_spine(self.cx, value, spine, 0)?,
+                    None => return Ok(Value::Var(level, spine)),
+                },
                 // A float literal and a vector literal are value forms, made
                 // already: neither is called again, so its steps are counted
                 // once (`lang.md` 2.11 and 2.15).
-                Value::Rigid(Head::Global(_), _)
+                Value::Global(_, _)
                     if crate::float::literal_call(self.cx, &current, 0)?
                         || crate::simd::literal_call(self.cx, &current, 0)? =>
                 {
                     return Ok(current);
                 }
-                Value::Rigid(Head::Global(id), spine) if !spine.is_empty() => {
+                Value::Global(id, spine) if !spine.is_empty() => {
                     // A call the lazy evaluator left stuck: the rule of a
                     // machine extern fires once its arguments are literals.
-                    let mut value = Value::Rigid(Head::Global(id), Spine::new());
+                    let mut value = Value::Global(id, Spine::new());
                     for elim in spine.iter().copied() {
                         value = self.eliminate(value, elim)?;
                     }
@@ -2015,7 +1995,10 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
     /// its head unless a lazy part left one.
     fn whnf_once(&mut self, value: Value<'r>) -> Result<Value<'r>, Stop> {
         match value {
-            Value::Unfold(..) | Value::Flex(..) => self.whnf(value),
+            Value::UnfoldGlobal(..)
+            | Value::UnfoldFix(..)
+            | Value::UnfoldLocal(..)
+            | Value::Flex(..) => self.whnf(value),
             other => Ok(other),
         }
     }
@@ -2025,9 +2008,9 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         match value {
             // An address inside a cell of the checker's memory.
             _ if self.inside_memory(value) => Ok(Stuck::Memory),
-            Value::Rigid(Head::Var(level), _) if memory::is_symbol(*level) => Ok(Stuck::Memory),
-            Value::Rigid(Head::Var(level), _) => Ok(Stuck::Var(*level)),
-            Value::Rigid(Head::Global(id), _) => {
+            Value::Var(level, _) if memory::is_symbol(*level) => Ok(Stuck::Memory),
+            Value::Var(level, _) => Ok(Stuck::Var(*level)),
+            Value::Global(id, _) => {
                 let decl = self.cx.signature().global(*id).ok_or(CoreError::BadId)?;
                 if decl.body.is_some() {
                     Ok(Stuck::MayNotEnd(*id))
@@ -2035,7 +2018,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                     Ok(Stuck::Extern(*id))
                 }
             }
-            Value::Rigid(Head::Fix(id, _), _) => Ok(Stuck::Unbounded(*id)),
+            Value::Fix(id, _, _) => Ok(Stuck::Unbounded(*id)),
             Value::Flex(meta, _) => Ok(Stuck::Meta(*meta)),
             _ => Err(Stop::Core(CoreError::Malformed)),
         }
@@ -2073,11 +2056,11 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             // A function is a code address only when it captures no runtime
             // variable (`lang.md` 2.5, 2.15).
             Value::Lam(closure) => self.captures_of_lambda(&closure, todo),
-            Value::Unfold(UnfoldHead::Fix(id, made_in), spine, _) if spine.is_empty() => {
+            Value::UnfoldFix(id, made_in, spine, _) if spine.is_empty() => {
                 self.captures_of_fix(id, &made_in, todo)
             }
-            Value::Unfold(UnfoldHead::Global(_), spine, _) if spine.is_empty() => Ok(()),
-            Value::Rigid(Head::Global(_) | Head::Decided(_), spine) if spine.is_empty() => Ok(()),
+            Value::UnfoldGlobal(_, spine, _) if spine.is_empty() => Ok(()),
+            Value::Global(_, spine) | Value::Decided(_, spine) if spine.is_empty() => Ok(()),
             Value::Ctor(id, args) => {
                 for field in self.running_fields(id, &args)? {
                     todo.push(Look::Form(field));
@@ -2120,7 +2103,16 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 }
                 if matches!(
                     forced,
-                    Value::Rigid(..) | Value::Flex(..) | Value::Unfold(..)
+                    Value::Var(..)
+                        | Value::Global(..)
+                        | Value::Fix(..)
+                        | Value::Decided(..)
+                        | Value::Bound(..)
+                        | Value::Form(..)
+                        | Value::Flex(..)
+                        | Value::UnfoldGlobal(..)
+                        | Value::UnfoldFix(..)
+                        | Value::UnfoldLocal(..)
                 ) {
                     return Err(Stop::Stuck(self.stuck_at(&forced)?));
                 }
@@ -2136,14 +2128,14 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
     fn captured(&mut self, value: Value<'r>, todo: &mut Vec<Look<'r>>) -> Result<(), Stop> {
         match value {
             ref other if self.inside_memory(other) => Err(Stop::Stuck(Stuck::Memory)),
-            Value::Rigid(Head::Var(level), _) => {
+            Value::Var(level, _) => {
                 if self.runs(level)? {
                     return Err(Stop::Stuck(Stuck::Var(level)));
                 }
                 Ok(())
             }
             Value::Lam(closure) => self.captures_of_lambda(&closure, todo),
-            Value::Unfold(UnfoldHead::Fix(id, made_in), spine, _) if spine.is_empty() => {
+            Value::UnfoldFix(id, made_in, spine, _) if spine.is_empty() => {
                 self.captures_of_fix(id, &made_in, todo)
             }
             Value::Ctor(id, args) => {
@@ -2168,9 +2160,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
     fn no_symbol(&mut self, value: Value<'r>, todo: &mut Vec<Look<'r>>) -> Result<(), Stop> {
         match value {
             ref other if self.inside_memory(other) => Err(Stop::Stuck(Stuck::Memory)),
-            Value::Rigid(Head::Var(level), _) if memory::is_symbol(level) => {
-                Err(Stop::Stuck(Stuck::Memory))
-            }
+            Value::Var(level, _) if memory::is_symbol(level) => Err(Stop::Stuck(Stuck::Memory)),
             Value::Ctor(_, parts) | Value::Tuple(_, parts) => {
                 todo.extend(parts.iter().cloned().map(Look::Erased));
                 Ok(())

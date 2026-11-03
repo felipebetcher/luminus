@@ -40,7 +40,7 @@ use lus_core::region::Region;
 use lus_core::signature::Builtins;
 use lus_core::store::{Evidence, Refutation};
 use lus_core::term::{Binder, BranchData, DecidedData, MatchData, PiClass, Term, Written};
-use lus_core::value::{Elim, Head, UnfoldHead, Value};
+use lus_core::value::{Elim, Value};
 
 use crate::closure::{Closure, Node, Reason};
 use crate::omega::{Decision, decide};
@@ -1511,8 +1511,7 @@ impl<'r> Run<'_, '_, 'r> {
         let next = rec.saturating_add(1);
         let forced = force_at_with(self.cx, *value, rec, Unfolding::No)?;
         let args: Vec<Value> = match &forced {
-            Value::Rigid(Head::Global(id), spine)
-            | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+            Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _) => {
                 if *id == self.scope.names.length {
                     into.push(forced);
                     return Ok(());
@@ -2208,20 +2207,18 @@ fn reads_in<'r>(
     let next = rec.saturating_add(1);
     let forced = force_at_with(cx, *value, rec, Unfolding::No)?;
     let args: Vec<Value> = match &forced {
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
-            match spine.as_slice() {
-                [Elim::App(_)] if *id == names.content_at => {
-                    into.push(forced);
-                    return Ok(());
-                }
-                [Elim::App(args)] if *id == names.length && of_a_content(cx, names, args)? => {
-                    into.push(forced);
-                    return Ok(());
-                }
-                [Elim::App(args)] => args.to_vec(),
-                _ => Vec::new(),
+        Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _) => match spine.as_slice() {
+            [Elim::App(_)] if *id == names.content_at => {
+                into.push(forced);
+                return Ok(());
             }
-        }
+            [Elim::App(args)] if *id == names.length && of_a_content(cx, names, args)? => {
+                into.push(forced);
+                return Ok(());
+            }
+            [Elim::App(args)] => args.to_vec(),
+            _ => Vec::new(),
+        },
         Value::Ctor(_, args) | Value::TypeCon(_, args) => args.to_vec(),
         _ => Vec::new(),
     };

@@ -12,7 +12,7 @@ use lus_core::integer::{IntegerType, Sign, Width};
 use lus_core::library::Known;
 use lus_core::simd::{Vector, vector_at};
 use lus_core::term::{Term, Written};
-use lus_core::value::{Elim, Head, Value};
+use lus_core::value::{Elim, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::ExprId;
@@ -33,7 +33,7 @@ pub(crate) fn check_literal<'r>(
     expected: &Value<'r>,
 ) -> Elab<'r, Option<TermId>> {
     let builtins = *ctx.cx().signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = forced else {
+    let Value::Global(id, spine) = forced else {
         return Ok(None);
     };
     if builtins.global(Known::SimdVector) != Some(*id) {

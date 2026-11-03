@@ -12,7 +12,7 @@ use lus_core::library::Known;
 use lus_core::nat::{self, BigUint};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{BranchData, MatchData, Term};
-use lus_core::value::{Head, Value};
+use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::ExprId;
@@ -260,7 +260,13 @@ fn float<'r>(
 
 /// The precision of a float type, where it is a key of the definition.
 fn precision_key<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Lvl>> {
-    let Value::Rigid(_, spine) = ctx.force(ty)? else {
+    let (Value::Var(_, spine)
+    | Value::Global(_, spine)
+    | Value::Fix(_, _, spine)
+    | Value::Decided(_, spine)
+    | Value::Bound(_, _, spine)
+    | Value::Form(_, spine)) = ctx.force(ty)?
+    else {
         return Ok(None);
     };
     let Some(lus_core::value::Elim::App(args)) = spine.first() else {
@@ -270,7 +276,7 @@ fn precision_key<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<L
         return Ok(None);
     };
     match ctx.force(precision)? {
-        Value::Rigid(Head::Var(level), spine)
+        Value::Var(level, spine)
             if spine.is_empty() && ctx.local_at(level).is_some_and(|local| local.key) =>
         {
             Ok(Some(level))
@@ -363,7 +369,7 @@ fn open_key<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Lvl>> 
     for key in [sign, width] {
         match ctx.force(&key)? {
             Value::Ctor(..) => {}
-            Value::Rigid(Head::Var(level), spine)
+            Value::Var(level, spine)
                 if spine.is_empty() && ctx.local_at(level).is_some_and(|local| local.key) =>
             {
                 return Ok(Some(level));

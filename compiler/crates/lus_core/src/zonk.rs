@@ -33,7 +33,7 @@ use crate::eval::{Cx, eval_at};
 use crate::ids::{CtorId, DecidedId, FixId, Lvl, MetaId, TelescopeId, TermId, TypeConId};
 use crate::quote::{QuoteMode, quote_at};
 use crate::term::{Binder, DecidedData, Form, Range, Term};
-use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, FormValue, Spine, Value};
 
 /// A copy of `term`, which stands under `depth` variables, with every solved
 /// metavariable replaced by its solution and nothing else changed.
@@ -650,24 +650,27 @@ fn unsolved_in_value<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Option<Met
     }
     let next = rec.saturating_add(1);
     match value {
-        Value::Rigid(head, spine) => {
-            let inside = match head {
-                Head::Var(_) | Head::Global(_) => None,
-                Head::Fix(id, env) => unsolved_in_closed_fix(cx, *id, env, next),
-                Head::Bound(_, env) => unsolved_in_env(cx, env, next),
-                // The goal is a term of this store, and `zonk` goes into it,
-                // so what is left open there is left open here.
-                Head::Decided(id) => cx.store().decided(*id).and_then(|data| {
-                    unsolved_in_term(cx, data.goal, next)
-                        .or_else(|| unsolved_in_terms(cx, cx.store().terms(data.hypotheses), next))
-                }),
-                Head::Form(form) => match &**form {
-                    FormValue::Sized(list, _) => unsolved_in_value(cx, list, next),
-                    _ => unsolved_in_values(cx, &form.values(), next),
-                },
-            };
-            inside.or_else(|| unsolved_in_spine(cx, spine, next))
+        Value::Var(_, spine) | Value::Global(_, spine) => unsolved_in_spine(cx, spine, next),
+        Value::Fix(id, env, spine) => unsolved_in_closed_fix(cx, *id, env, next)
+            .or_else(|| unsolved_in_spine(cx, spine, next)),
+        Value::Bound(_, env, spine) => {
+            unsolved_in_env(cx, env, next).or_else(|| unsolved_in_spine(cx, spine, next))
         }
+        // The goal is a term of this store, and `zonk` goes into it, so what
+        // is left open there is left open here.
+        Value::Decided(id, spine) => cx
+            .store()
+            .decided(*id)
+            .and_then(|data| {
+                unsolved_in_term(cx, data.goal, next)
+                    .or_else(|| unsolved_in_terms(cx, cx.store().terms(data.hypotheses), next))
+            })
+            .or_else(|| unsolved_in_spine(cx, spine, next)),
+        Value::Form(form, spine) => match &**form {
+            FormValue::Sized(list, _) => unsolved_in_value(cx, list, next),
+            _ => unsolved_in_values(cx, &form.values(), next),
+        }
+        .or_else(|| unsolved_in_spine(cx, spine, next)),
         Value::Flex(meta, spine) => match cx.metas().lookup(*meta) {
             Some(solution) => {
                 unsolved_in_value(cx, solution, next).or_else(|| unsolved_in_spine(cx, spine, next))
@@ -679,16 +682,13 @@ fn unsolved_in_value<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Option<Met
                 None => Some(*meta),
             },
         },
-        Value::Unfold(head, spine, work) => {
-            let inside = match head {
-                UnfoldHead::Global(_) => None,
-                UnfoldHead::Fix(id, env) => unsolved_in_closed_fix(cx, *id, env, next),
-                UnfoldHead::Local(level) => crate::eval::local_value(cx, *level, work, next)
-                    .ok()
-                    .and_then(|value| unsolved_in_value(cx, &value, next)),
-            };
-            inside.or_else(|| unsolved_in_spine(cx, spine, next))
-        }
+        Value::UnfoldGlobal(_, spine, _) => unsolved_in_spine(cx, spine, next),
+        Value::UnfoldFix(id, env, spine, _) => unsolved_in_closed_fix(cx, *id, env, next)
+            .or_else(|| unsolved_in_spine(cx, spine, next)),
+        Value::UnfoldLocal(level, spine, work) => crate::eval::local_value(cx, *level, work, next)
+            .ok()
+            .and_then(|value| unsolved_in_value(cx, &value, next))
+            .or_else(|| unsolved_in_spine(cx, spine, next)),
         Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => None,
         Value::Pi(closure, _) | Value::Lam(closure) | Value::TupleTy(closure, _) => {
             unsolved_in_closure(cx, closure, next)

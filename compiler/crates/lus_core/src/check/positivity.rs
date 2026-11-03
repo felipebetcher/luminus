@@ -40,7 +40,7 @@ use crate::ids::{
 };
 use crate::library::Known;
 use crate::term::{Binder, MatchData, Term};
-use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
 
 /// Checks every constructor of every type former of one group and fills
 /// `positive_params` for each of them. The errors come back in the order the
@@ -465,19 +465,16 @@ impl<'r> Run<'_, 'r> {
             Value::TupleTy(closure, _) => self.in_tuple(closure, at),
             // Rule 2 for a parameter: the variable itself, with nothing
             // applied to it, is where the parameter may stand.
-            Value::Rigid(Head::Var(level), spine)
-                if self.look.is_param(*level) && spine.is_empty() =>
-            {
-                Ok(None)
-            }
+            Value::Var(level, spine) if self.look.is_param(*level) && spine.is_empty() => Ok(None),
             // Rule 8: a `match` stuck on its scrutinee.
-            Value::Rigid(head, spine)
-                if matches!(spine.as_slice().last(), Some(Elim::Match(..))) =>
+            stuck
+                if let Some((head, spine)) = stuck.rigid_parts()
+                    && matches!(spine.as_slice().last(), Some(Elim::Match(..))) =>
             {
-                self.in_match(head, spine, hit, at)
+                self.in_match(&head, &spine, hit, at)
             }
             // Rule 6.
-            Value::Rigid(Head::Global(id), spine) => self.in_declared(*id, spine, hit, at),
+            Value::Global(id, spine) => self.in_declared(*id, spine, hit, at),
             // Rule 6 for the array type: an array holds its element
             // (`lang.md` 2.10).
             Value::Array(parts) => self.in_memory(&parts.0, std::slice::from_ref(&parts.1), at),
@@ -616,7 +613,7 @@ impl<'r> Run<'_, 'r> {
             Some(hit) => Ok(Some(hit)),
             None => strict.occurs(value, at),
         };
-        let scrutinee = Value::Rigid(*head, Spine::of(self.cx.region(), before));
+        let scrutinee = Value::rigid(*head, Spine::of(self.cx.region(), before));
         if let Some(found) = chosen(self, scrutinee)? {
             return Ok(Some(under_match(found, IN_THE_SCRUTINEE)));
         }
@@ -854,23 +851,12 @@ impl<'r> Run<'_, 'r> {
             // The type a tuple was written with is not compared anywhere,
             // and every field of it is a field of the tuple.
             Value::Tuple(_, fields) => self.occurs_in_all(&fields, at),
-            Value::Rigid(head, spine) => {
-                if let Head::Var(level) = head
-                    && self.look.is_param(level)
-                {
-                    return Ok(Some(Hit::Param));
-                }
-                if let Some(hit) = self.strictly_at(&head)? {
-                    return Ok(Some(hit));
-                }
-                // A built-in form of memory holds its parts.
-                if let Head::Form(form) = &head
-                    && let Some(hit) = self.occurs_in_all(&form.values(), at)?
-                {
-                    return Ok(Some(hit));
-                }
-                self.occurs_in_spine(&spine, at)
-            }
+            Value::Var(level, spine) => self.occurs_in_stuck(Head::Var(level), spine, at),
+            Value::Global(id, spine) => self.occurs_in_stuck(Head::Global(id), spine, at),
+            Value::Fix(id, env, spine) => self.occurs_in_stuck(Head::Fix(id, env), spine, at),
+            Value::Decided(id, spine) => self.occurs_in_stuck(Head::Decided(id), spine, at),
+            Value::Bound(id, env, spine) => self.occurs_in_stuck(Head::Bound(id, env), spine, at),
+            Value::Form(form, spine) => self.occurs_in_stuck(Head::Form(form), spine, at),
             Value::Flex(_, spine) => {
                 if self.strict.is_some() {
                     return Ok(Some(Hit::Hidden));
@@ -882,37 +868,14 @@ impl<'r> Run<'_, 'r> {
             // is caught. One the walk already stands inside is read as its
             // head instead: the opening above walked its body, and all this
             // call changes is the arguments.
-            Value::Unfold(head, spine, work) => {
-                // Where nothing being defined may stand, neither may a call of
-                // a definition whose type or body holds it (rule 8).
-                if let UnfoldHead::Global(id) = &head
-                    && self.strict.is_some()
-                    && self.may_hold(*id)?
-                {
-                    return Ok(Some(Hit::Global(*id)));
-                }
-                // What the call opens to is made of what its definition
-                // names and of what it is given: a definition that names
-                // nothing the run looks for, and is given nothing that
-                // holds it, opens to nothing that holds it.
-                if let UnfoldHead::Global(id) = &head
-                    && !self.may_hold(*id)?
-                    && self.occurs_in_spine(&spine, at)?.is_none()
-                {
-                    return Ok(None);
-                }
-                if !self.enter(Opened::of(&head)) {
-                    return self.occurs_in_spine(&spine, at);
-                }
-                let shared = Shared::Call(head, spine);
-                let found = match self.read_before(&shared) {
-                    Some(found) => Ok(found),
-                    None => {
-                        self.read_once(shared, |run| run.occurs(work.get(run.cx, at.depth)?, at))
-                    }
-                };
-                self.leave();
-                found
+            Value::UnfoldGlobal(id, spine, work) => {
+                self.occurs_in_call(UnfoldHead::Global(id), spine, work, at)
+            }
+            Value::UnfoldFix(id, env, spine, work) => {
+                self.occurs_in_call(UnfoldHead::Fix(id, env), spine, work, at)
+            }
+            Value::UnfoldLocal(level, spine, work) => {
+                self.occurs_in_call(UnfoldHead::Local(level), spine, work, at)
             }
             Value::Pi(closure, _) | Value::Lam(closure) => {
                 let (binders, fresh) = self.open(&closure, at)?;
@@ -940,6 +903,70 @@ impl<'r> Run<'_, 'r> {
             Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Ok(None),
             Value::Array(parts) => self.occurs_in_all(&[parts.0, parts.1], at),
         }
+    }
+
+    /// [`Run::occurs`] in a value stuck on `head`, with `spine` waiting on
+    /// it.
+    fn occurs_in_stuck(
+        &self,
+        head: Head<'r>,
+        spine: Spine<'r>,
+        at: At,
+    ) -> Result<Option<Hit>, CoreError> {
+        if let Head::Var(level) = head
+            && self.look.is_param(level)
+        {
+            return Ok(Some(Hit::Param));
+        }
+        if let Some(hit) = self.strictly_at(&head)? {
+            return Ok(Some(hit));
+        }
+        // A built-in form of memory holds its parts.
+        if let Head::Form(form) = &head
+            && let Some(hit) = self.occurs_in_all(&form.values(), at)?
+        {
+            return Ok(Some(hit));
+        }
+        self.occurs_in_spine(&spine, at)
+    }
+
+    /// [`Run::occurs`] in a glued call of `head`, with `spine` waiting on it,
+    /// that unfolds to what `work` computes.
+    fn occurs_in_call(
+        &self,
+        head: UnfoldHead<'r>,
+        spine: Spine<'r>,
+        work: Lazy<'r>,
+        at: At,
+    ) -> Result<Option<Hit>, CoreError> {
+        // Where nothing being defined may stand, neither may a call of
+        // a definition whose type or body holds it (rule 8).
+        if let UnfoldHead::Global(id) = &head
+            && self.strict.is_some()
+            && self.may_hold(*id)?
+        {
+            return Ok(Some(Hit::Global(*id)));
+        }
+        // What the call opens to is made of what its definition
+        // names and of what it is given: a definition that names
+        // nothing the run looks for, and is given nothing that
+        // holds it, opens to nothing that holds it.
+        if let UnfoldHead::Global(id) = &head
+            && !self.may_hold(*id)?
+            && self.occurs_in_spine(&spine, at)?.is_none()
+        {
+            return Ok(None);
+        }
+        if !self.enter(Opened::of(&head)) {
+            return self.occurs_in_spine(&spine, at);
+        }
+        let shared = Shared::Call(head, spine);
+        let found = match self.read_before(&shared) {
+            Some(found) => Ok(found),
+            None => self.read_once(shared, |run| run.occurs(work.get(run.cx, at.depth)?, at)),
+        };
+        self.leave();
+        found
     }
 
     /// What the head of a stuck value holds where nothing being defined may
@@ -1061,10 +1088,10 @@ impl<'r> Run<'_, 'r> {
             }
             depth = depth.saturating_add(1);
             value = force_at_with(self.cx, value, depth, Unfolding::No)?;
-            let Value::Unfold(head, _, work) = &value else {
+            let Some((head, _, work)) = value.unfold_parts() else {
                 return Ok(value);
             };
-            let what = Opened::of(head);
+            let what = Opened::of(&head);
             if opened.contains(&what) {
                 return Ok(value);
             }

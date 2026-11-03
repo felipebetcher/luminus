@@ -130,7 +130,7 @@ impl<'r> Leaving<'r> {
     ///
     /// `crate::loops::carried_tuple`, [`ask_leaving`].
     pub fn with_contents(&self, ctx: &Ctx<'_, 'r>, contents: &[Value<'r>]) -> Elab<'r, Value<'r>> {
-        let Value::Rigid(head, spine) = &self.ty else {
+        let Some((head, spine)) = self.ty.rigid_parts() else {
             return Ok(self.ty);
         };
         let [Elim::App(args)] = spine.as_slice() else {
@@ -152,8 +152,8 @@ impl<'r> Leaving<'r> {
                 };
             }
         }
-        Ok(Value::Rigid(
-            *head,
+        Ok(Value::rigid(
+            head,
             Spine::one(Elim::App(ctx.cx().region().run(args))),
         ))
     }
@@ -845,7 +845,13 @@ pub fn contents_by_branch<'r>(
             }
             continue;
         }
-        let Value::Rigid(_, spine) = &token.ty else {
+        let (Value::Var(_, spine)
+        | Value::Global(_, spine)
+        | Value::Fix(_, _, spine)
+        | Value::Decided(_, spine)
+        | Value::Bound(_, _, spine)
+        | Value::Form(_, spine)) = &token.ty
+        else {
             continue;
         };
         let [Elim::App(args)] = spine.as_slice() else {
@@ -938,8 +944,11 @@ pub fn contents_by_branch<'r>(
                 None => open.push(field),
             }
         }
-        if let Value::Rigid(head, _) = &token.ty {
-            token.ty = Value::Rigid(*head, Spine::one(Elim::App(ctx.cx().region().run(ty_args))));
+        if token.ty.is_rigid() {
+            let args = ctx.cx().region().run(ty_args);
+            if let Some(spine) = token.ty.spine_mut() {
+                *spine = Spine::one(Elim::App(args));
+            }
         }
         token.open = open;
     }
@@ -958,7 +967,7 @@ fn host_at_start<'r>(
     let Some(before) = before else {
         return Ok(None);
     };
-    let Value::Rigid(head, spine) = ctx.force(&token.ty)? else {
+    let Some((head, spine)) = ctx.force(&token.ty)?.rigid_parts() else {
         return Ok(None);
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -967,7 +976,7 @@ fn host_at_start<'r>(
     let [left] = &**args else {
         return Ok(None);
     };
-    let ty = Value::Rigid(
+    let ty = Value::rigid(
         head,
         Spine::one(Elim::App(ctx.cx().region().run([*before]))),
     );
@@ -1014,7 +1023,7 @@ pub(crate) fn host_of_state<'r>(
     ) else {
         return Ok(None);
     };
-    let Value::Rigid(head, spine) = ctx.force(ty)? else {
+    let Some((head, spine)) = ctx.force(ty)?.rigid_parts() else {
         return Ok(None);
     };
     let ([Elim::App(args)], Head::Global(global)) = (spine.as_slice(), &head) else {
@@ -1033,9 +1042,9 @@ pub(crate) fn host_of_state<'r>(
         }
         _ => *trace,
     };
-    let at_start = Value::Rigid(head, Spine::one(Elim::App(ctx.cx().region().run([before]))));
+    let at_start = Value::rigid(head, Spine::one(Elim::App(ctx.cx().region().run([before]))));
     // Any other trace says which argument is the trace, and its type.
-    let elsewhere = Value::Rigid(
+    let elsewhere = Value::rigid(
         head,
         Spine::one(Elim::App(ctx.cx().region().run([Value::var(Lvl(1 << 30))]))),
     );
@@ -1368,7 +1377,7 @@ struct Former<'r> {
 
 impl<'r> Former<'r> {
     fn of(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Former<'r>>> {
-        let Value::Rigid(Head::Global(global), spine) = ctx.force(ty)? else {
+        let Value::Global(global, spine) = ctx.force(ty)? else {
             return Ok(None);
         };
         let [Elim::App(asked)] = spine.as_slice() else {
@@ -1412,7 +1421,7 @@ impl<'r> Former<'r> {
         let (global, asked, closure, binders) =
             (self.global, &self.asked, &self.closure, &self.binders);
         let (content, host) = (self.content, self.host);
-        let Value::Rigid(Head::Global(other), spine) = ctx.force(held)? else {
+        let Value::Global(other, spine) = ctx.force(held)? else {
             return Ok(None);
         };
         let [Elim::App(held)] = spine.as_slice() else {

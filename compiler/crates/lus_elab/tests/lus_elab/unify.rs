@@ -923,7 +923,15 @@ fn waiting_on_lists_the_equations_of_that_meta_and_no_other() {
     // Each meta gets its own equation and not the other one's.
     let waiting = run.unifier.waiting_on(first);
     assert_eq!(waiting.len(), 1);
-    assert!(matches!(waiting[0].right, Value::Rigid(..)));
+    assert!(matches!(
+        waiting[0].right,
+        Value::Var(..)
+            | Value::Global(..)
+            | Value::Fix(..)
+            | Value::Decided(..)
+            | Value::Bound(..)
+            | Value::Form(..)
+    ));
     let waiting = run.unifier.waiting_on(second);
     assert_eq!(waiting.len(), 1);
     assert!(matches!(waiting[0].right, Value::Ctor(..)));

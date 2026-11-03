@@ -12,7 +12,7 @@ use lus_core::ids::{GlobalId, Lvl, Mark, TermId};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
 use lus_core::testing::Prelude;
-use lus_core::value::{Env, Head, UnfoldHead, Value};
+use lus_core::value::{Env, Value};
 use lus_decide::proof::computed;
 
 /// How many variables every value of these tests stands under.
@@ -107,7 +107,7 @@ fn a_call_that_computes_to_a_variable_is_read_as_the_variable() {
     let run = Run::of(&region, p);
     let read = ok(run.computed(call));
     assert!(
-        matches!(&read, Value::Rigid(Head::Var(Lvl(1)), spine) if spine.is_empty()),
+        matches!(&read, Value::Var(Lvl(1), spine) if spine.is_empty()),
         "{read:?}"
     );
 }
@@ -128,7 +128,7 @@ fn a_call_that_unfolds_to_a_match_on_a_variable_stays_as_it_was_written() {
     let mut run = Run::of(&region, p);
     let read = ok(run.computed(call));
     assert!(
-        matches!(&read, Value::Unfold(UnfoldHead::Global(id), ..) if *id == add),
+        matches!(&read, Value::UnfoldGlobal(id, ..) if *id == add),
         "{read:?}"
     );
     // `x` stands at level 0 of two, so it is written as index 1.
@@ -156,10 +156,7 @@ fn sixty_four_unfoldings_are_the_budget() {
     let call = p.call(first, &[x]);
     let run = Run::of(&region, p);
     let read = ok(run.computed(call));
-    assert!(
-        matches!(&read, Value::Unfold(UnfoldHead::Global(_), ..)),
-        "{read:?}"
-    );
+    assert!(matches!(&read, Value::UnfoldGlobal(..)), "{read:?}");
 }
 
 #[test]

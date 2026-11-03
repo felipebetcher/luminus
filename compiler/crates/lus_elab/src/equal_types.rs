@@ -20,7 +20,7 @@ use lus_core::ids::{GlobalId, Ix, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder, Term, Written};
-use lus_core::value::{Elim, Env, Head, Spine, Value};
+use lus_core::value::{Elim, Env, Spine, Value};
 
 use crate::ctx::{Ctx, DeferredCast};
 use crate::error::{CastFailure, Elab, ElabError};
@@ -484,16 +484,12 @@ fn formed<'r>(ctx: &Ctx<'_, 'r>, former: Former, args: Vec<Value<'r>>) -> Value<
         {
             match <[Value; 2]>::try_from(args) {
                 Ok([of, count]) => Value::Array(ctx.cx().region().alloc((of, count))),
-                Err(args) => Value::Rigid(
-                    Head::Global(id),
-                    Spine::one(Elim::App(ctx.cx().region().run(args))),
-                ),
+                Err(args) => Value::Global(id, Spine::one(Elim::App(ctx.cx().region().run(args)))),
             }
         }
-        Former::Declared(id) => Value::Rigid(
-            Head::Global(id),
-            Spine::one(Elim::App(ctx.cx().region().run(args))),
-        ),
+        Former::Declared(id) => {
+            Value::Global(id, Spine::one(Elim::App(ctx.cx().region().run(args))))
+        }
     }
 }
 
@@ -779,7 +775,7 @@ fn applied<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Applied
     }
     // A call of a defined former whose body is stuck, on a `match` of an
     // argument: the call is the former at its arguments (`lang.md` 3.4).
-    if let Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) = ty
+    if let Value::UnfoldGlobal(id, spine, _) = ty
         && ends_in_a_type(ctx, *id)
         && let [Elim::App(args)] = spine.as_slice()
     {
@@ -801,12 +797,10 @@ fn applied_pair<'r>(
     other: &Value<'r>,
 ) -> Elab<'r, (Option<Applied<'r>>, Option<Applied<'r>>)> {
     let glued = |ty: &Value<'r>| match ty {
-        Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) => {
-            match spine.as_slice() {
-                [Elim::App(args)] => Some((*id, args.to_vec())),
-                _ => None,
-            }
-        }
+        Value::UnfoldGlobal(id, spine, _) => match spine.as_slice() {
+            [Elim::App(args)] => Some((*id, args.to_vec())),
+            _ => None,
+        },
         _ => None,
     };
     if let (Some((a, left)), Some((b, right))) = (glued(one), glued(other))
@@ -837,19 +831,17 @@ fn applied_forced<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<
         // declaration of one. A global whose type ends in anything else gives
         // back a value, so a difference found in a call of it is a difference
         // of that value and not of a type former.
-        Value::Rigid(Head::Global(id), spine) if ends_in_a_type(ctx, id) => {
-            match spine.as_slice() {
-                [] => Some(Applied {
-                    former: Former::Declared(id),
-                    args: Vec::new(),
-                }),
-                [Elim::App(args)] => Some(Applied {
-                    former: Former::Declared(id),
-                    args: args.to_vec(),
-                }),
-                _ => None,
-            }
-        }
+        Value::Global(id, spine) if ends_in_a_type(ctx, id) => match spine.as_slice() {
+            [] => Some(Applied {
+                former: Former::Declared(id),
+                args: Vec::new(),
+            }),
+            [Elim::App(args)] => Some(Applied {
+                former: Former::Declared(id),
+                args: args.to_vec(),
+            }),
+            _ => None,
+        },
         // `Array(T, n)` is the former of the prelude at its two arguments.
         Value::Array(of) => ctx
             .cx()

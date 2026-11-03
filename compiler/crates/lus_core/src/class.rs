@@ -74,7 +74,7 @@ use crate::library::Known;
 use crate::nat::BigUint;
 use crate::signature::GlobalKind;
 use crate::term::{Binder, BranchData, PiClass, SortClass, Written};
-use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, Value};
 
 /// The class of a type, or `Unknown` when nothing says it: a variable whose
 /// type ends in bare `Type`, or a type that is still an unknown of the
@@ -1141,7 +1141,12 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             Value::TupleTy(_, Some(class)) => Ok(Sym::constant(class.into())),
             Value::TupleTy(closure, None) => self.tuple(&closure, next),
             Value::TypeCon(id, args) => self.type_con(id, &args, next),
-            Value::Rigid(head, spine) => self.stuck(head, &spine, next),
+            Value::Var(level, spine) => self.stuck(Head::Var(level), &spine, next),
+            Value::Global(id, spine) => self.stuck(Head::Global(id), &spine, next),
+            Value::Fix(id, env, spine) => self.stuck(Head::Fix(id, env), &spine, next),
+            Value::Decided(id, spine) => self.stuck(Head::Decided(id), &spine, next),
+            Value::Bound(id, env, spine) => self.stuck(Head::Bound(id, env), &spine, next),
+            Value::Form(form, spine) => self.stuck(Head::Form(form), &spine, next),
             // A type the elaborator has not found yet.
             Value::Flex(..) => {
                 self.taint();
@@ -1150,7 +1155,9 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             // What forcing leaves glued is a local function waiting for its
             // arguments, and nothing else here is a type: what is not known
             // is treated as owned.
-            Value::Unfold(..)
+            Value::UnfoldGlobal(..)
+            | Value::UnfoldFix(..)
+            | Value::UnfoldLocal(..)
             | Value::Lam(_)
             | Value::Tuple(..)
             | Value::Ctor(..)
@@ -1164,7 +1171,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             Value::Array(parts) => {
                 let (elem, len) = parts.get();
                 let len = force_at(self.cx, *len, next)?;
-                if let Value::Rigid(Head::Var(level), spine) = &len
+                if let Value::Var(level, spine) = &len
                     && spine.is_empty()
                     && let Some(index) = self.param_of(*level)
                 {
@@ -1734,7 +1741,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         }
         let next = rec.saturating_add(1);
         match force_at(self.cx, *value, next)? {
-            Value::Rigid(Head::Var(level), spine) if spine.is_empty() => match made.get(&level) {
+            Value::Var(level, spine) if spine.is_empty() => match made.get(&level) {
                 Some(defined) => self.put_in(defined, made, next),
                 None => Ok(Value::var(level)),
             },
@@ -1823,7 +1830,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
                     return Ok(Sym::constant(Class4::One));
                 };
                 let length = force_at(self.cx, *length, next)?;
-                if let Value::Rigid(Head::Var(level), spine) = &length
+                if let Value::Var(level, spine) = &length
                     && spine.is_empty()
                     && let Some(index) = self.param_of(*level)
                 {
@@ -1935,7 +1942,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
                 },
                 Elim::Proj(field, _) => {
                     let before = Spine::of(self.cx.region(), spine.get(..at).unwrap_or_default());
-                    let base = Value::Rigid(head, before);
+                    let base = Value::rigid(head, before);
                     match field_type_at(self.cx, &base, &ty, *field, rec) {
                         Ok((_, found)) => found,
                         // The base is no record the core reads a field of.
@@ -2128,7 +2135,12 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
     /// the walk is reading.
     fn is_open_match(&self, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
         Ok(match force_at(self.cx, *ty, rec)? {
-            Value::Rigid(_, spine) => matches!(
+            Value::Var(_, spine)
+            | Value::Global(_, spine)
+            | Value::Fix(_, _, spine)
+            | Value::Decided(_, spine)
+            | Value::Bound(_, _, spine)
+            | Value::Form(_, spine) => matches!(
                 spine.last(),
                 Some(Elim::Match(id, _)) if self.matches.contains(id)
             ),
@@ -2158,10 +2170,19 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         let call = a_call(&glued).is_some();
         let forced = force_at(self.cx, glued, rec)?;
         let (id, env) = match &forced {
-            Value::Rigid(_, spine) if !call => match spine.last() {
-                Some(Elim::Match(id, env)) => (*id, *env),
-                _ => return self.whole_misfit(ty, sort, under, term, rec),
-            },
+            Value::Var(_, spine)
+            | Value::Global(_, spine)
+            | Value::Fix(_, _, spine)
+            | Value::Decided(_, spine)
+            | Value::Bound(_, _, spine)
+            | Value::Form(_, spine)
+                if !call =>
+            {
+                match spine.last() {
+                    Some(Elim::Match(id, env)) => (*id, *env),
+                    _ => return self.whole_misfit(ty, sort, under, term, rec),
+                }
+            }
             _ => return self.whole_misfit(ty, sort, under, term, rec),
         };
         self.matches.push(id);
@@ -2319,7 +2340,7 @@ pub(crate) fn branch_bodies<'r>(
 /// nothing but arguments waits on it.
 fn a_call<'r>(glued: &Value<'r>) -> Option<(GlobalId, Spine<'r>)> {
     match glued {
-        Value::Unfold(UnfoldHead::Global(id), spine, _)
+        Value::UnfoldGlobal(id, spine, _)
             if spine.iter().all(|elim| matches!(elim, Elim::App(_))) =>
         {
             Some((*id, *spine))
@@ -2333,10 +2354,10 @@ fn a_call<'r>(glued: &Value<'r>) -> Option<(GlobalId, Spine<'r>)> {
 /// of which is a type.
 fn does_not_reduce<'r>(forced: &Value<'r>) -> bool {
     match forced {
-        Value::Rigid(head, spine) => {
-            matches!(spine.last(), Some(Elim::Match(..)))
-                || matches!(head, Head::Fix(..) | Head::Decided(_) | Head::Bound(..))
-        }
+        Value::Fix(..) | Value::Decided(..) | Value::Bound(..) => true,
+        stuck if stuck.is_rigid() => stuck
+            .spine()
+            .is_some_and(|spine| matches!(spine.last(), Some(Elim::Match(..)))),
         _ => false,
     }
 }
@@ -2345,7 +2366,7 @@ fn does_not_reduce<'r>(forced: &Value<'r>) -> bool {
 /// of `lang.md` 2.6 solve.
 fn variable<'r>(value: &Value<'r>) -> Option<Lvl> {
     match value {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(*level),
+        Value::Var(level, spine) if spine.is_empty() => Some(*level),
         _ => None,
     }
 }

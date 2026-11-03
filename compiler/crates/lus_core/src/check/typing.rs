@@ -47,7 +47,7 @@ use crate::quote::{QuoteMode, quote_at};
 use crate::term::{
     Binder, BranchData, FixKind, MatchData, PiClass, Role, SortClass, Term, Written,
 };
-use crate::value::{Args, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
+use crate::value::{Args, Elim, Env, Lazy, Spine, Value};
 
 // ---- the context ------------------------------------------------------------
 
@@ -219,11 +219,7 @@ impl<'r> Locals<'r> {
             env_before: self.env,
             stamp: next_stamp(),
         });
-        let glued = Value::Unfold(
-            UnfoldHead::Local(level),
-            Spine::new(),
-            Lazy::ready(self.region, value),
-        );
+        let glued = Value::UnfoldLocal(level, Spine::new(), Lazy::ready(self.region, value));
         self.env = self.env.push(self.region, glued);
         level
     }
@@ -1206,9 +1202,7 @@ fn array_type<'r>(
 /// not: a fact is read by its head before its definition is opened.
 fn call_args<'r>(value: &Value<'r>, global: GlobalId) -> Option<Args<'r>> {
     match value {
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)
-            if *id == global =>
-        {
+        Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _) if *id == global => {
             match spine.as_slice() {
                 [Elim::App(args)] => Some(*args),
                 _ => None,
@@ -1354,10 +1348,7 @@ fn layout_at<'r>(
             let former = (Former::Type(*left_id), binders.as_slice(), Env::empty());
             args_layout(cx, levels, locals, former, args, walk, next)
         }
-        (
-            Value::Rigid(Head::Global(left_id), left),
-            Value::Rigid(Head::Global(right_id), right),
-        ) if left_id == right_id => {
+        (Value::Global(left_id, left), Value::Global(right_id, right)) if left_id == right_id => {
             let (left, right) = match (left.as_slice(), right.as_slice()) {
                 ([Elim::App(left)], [Elim::App(right)]) => (*left, *right),
                 _ => return Ok(false),
@@ -2198,7 +2189,7 @@ fn open_branch<'r>(
     // The scrutinee is a path (`lang.md` 2.10), and only a bare variable that
     // nothing has defined learns what the branch says it is.
     let variable = match &scrutinee {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(*level),
+        Value::Var(level, spine) if spine.is_empty() => Some(*level),
         _ => None,
     };
     // A name a binding gave a value stands for that value. A parameter does
@@ -2306,7 +2297,7 @@ fn open_branch<'r>(
 /// One lookup of the environment at `level`: logarithmic in its length.
 pub fn glue_of(env: &Env, level: Lvl) -> Option<usize> {
     match env.at_level(level)? {
-        Value::Unfold(UnfoldHead::Local(own), _, value) if *own == level => Some(value.address()),
+        Value::UnfoldLocal(own, _, value) if *own == level => Some(value.address()),
         _ => None,
     }
 }
@@ -2343,7 +2334,7 @@ fn fields_of_the_value<'r>(
         _ => Vec::new(),
     };
     for (bound, given) in pairs {
-        if let Value::Rigid(Head::Var(level), spine) = &bound
+        if let Value::Var(level, spine) = &bound
             && spine.is_empty()
             && *level >= outer
             && cx.def(*level).is_none()
@@ -2652,7 +2643,7 @@ pub fn typed_against<'r>(
     let array = cx.signature().builtins().global(Known::PreludeArray);
     match force_at(cx, *expected, next)? {
         Value::Sort(..) | Value::Array(..) => return Ok(true),
-        Value::Rigid(Head::Global(id), _) if Some(id) == array => return Ok(true),
+        Value::Global(id, _) if Some(id) == array => return Ok(true),
         _ => {}
     }
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;

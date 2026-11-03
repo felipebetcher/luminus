@@ -16,7 +16,7 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
 use lus_core::term::{Range, SortClass, Term, Unfold};
 use lus_core::testing::{Arm, Builder};
-use lus_core::value::{Elim, Env, Head, Spine, Value};
+use lus_core::value::{Elim, Env, Spine, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk, zonk_telescope, zonk_terms, zonk_type_con};
 
 /// The value, or a test that fails saying why.
@@ -625,8 +625,8 @@ fn what_zonking_writes_where_binders_stand() {
     solve_next(&mut cx, 4, Value::var(Lvl(0)));
     // In the body of the `Fix` the binder is level 0 and the function is level
     // 1, so this is `again(m)`.
-    let itself = Value::Rigid(
-        Head::Var(Lvl(1)),
+    let itself = Value::Var(
+        Lvl(1),
         Spine::of(&region, &[Elim::App(region.run([Value::var(Lvl(0))]))]),
     );
     solve_next(&mut cx, 5, itself);

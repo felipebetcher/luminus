@@ -43,7 +43,7 @@ use crate::ids::{FixId, Lvl, MatchId, Origin, TermId};
 use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::term::{FixKind, Term};
-use crate::value::{Elim, Head, Value};
+use crate::value::{Elim, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What LUS4024 says of a second instruction.
@@ -219,7 +219,7 @@ pub fn is_opened<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<bool, Core
     let Some(opened) = builtins.global(Known::InvariantOpened) else {
         return Ok(false);
     };
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
+    let Value::Global(id, spine) = force_at(cx, *ty, rec)? else {
         return Ok(false);
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -466,7 +466,7 @@ impl<'r> Follow<'_, 'r> {
     /// `.Sequential(cells)`.
     fn cells_of(&mut self, ty: &Value<'r>, rec: u32) -> Result<Option<Value<'r>>, CoreError> {
         let builtins = *self.cx.signature().builtins();
-        let Value::Rigid(Head::Global(id), spine) = force_at(self.cx, *ty, rec)? else {
+        let Value::Global(id, spine) = force_at(self.cx, *ty, rec)? else {
             return Ok(None);
         };
         let [Elim::App(args)] = spine.as_slice() else {

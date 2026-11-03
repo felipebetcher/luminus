@@ -25,7 +25,7 @@ use lus_core::region::Region;
 use lus_core::signature::{GlobalDecl, GlobalKind, SignatureMark};
 use lus_core::store::StoreMark;
 use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
-use lus_core::value::{Closure, Elim, Env, Lazy, Spine, UnfoldHead, Value};
+use lus_core::value::{Closure, Elim, Env, Lazy, Spine, Value};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, Expr, ExprId, FunctionData, FunctionId};
 use lus_syntax::ast::{Pat, PatId, Range, Stmt, StmtId, TypeDefId};
@@ -3490,9 +3490,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             return Ok(false);
         }
         Ok(match self.force(ty)? {
-            Value::Rigid(lus_core::value::Head::Global(global), _) => {
-                self.read_facts.contains(&global)
-            }
+            Value::Global(global, _) => self.read_facts.contains(&global),
             _ => false,
         })
     }
@@ -3941,8 +3939,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
             // environment does.
             let defined = match &local.kind {
                 LocalKind::Defined(value) if self.may_be_taken_apart(&local.ty) => {
-                    Some(Value::Unfold(
-                        UnfoldHead::Local(local.level),
+                    Some(Value::UnfoldLocal(
+                        local.level,
                         Spine::new(),
                         Lazy::ready(self.cx.region(), *value),
                     ))
@@ -5507,9 +5505,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // index under the new binders.
         let env = &abstraction.env;
         let onto = |level: Lvl| match env.lookup(level.to_index(here)?) {
-            Some(Value::Rigid(lus_core::value::Head::Var(place), spine)) if spine.is_empty() => {
-                Some(*place)
-            }
+            Some(Value::Var(place, spine)) if spine.is_empty() => Some(*place),
             _ => None,
         };
         let written = quote_onto(&mut self.cx, here, value, QuoteMode::Folded, depth, &onto);

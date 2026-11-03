@@ -36,7 +36,7 @@ use lus_core::ids::{GlobalId, TypeConId};
 use lus_core::ids::{Lvl, Name, TermId};
 use lus_core::quote::{QuoteMode, quote, quote_onto};
 use lus_core::term::Term;
-use lus_core::value::{Elim, Env, Head, UnfoldHead, Value};
+use lus_core::value::{Elim, Env, Value};
 use lus_diag::span::Loc;
 
 use crate::ctx::{Ctx, HoleSite, Local, LocalKind, OpenedField, SelfFunction};
@@ -727,16 +727,20 @@ fn speaks_of<'r>(
         Ok(false)
     };
     Ok(match value {
-        Value::Unfold(UnfoldHead::Global(id), spine, body) => {
+        Value::UnfoldGlobal(id, spine, body) => {
             names.contains(id)
                 || in_spine(spine, left)?
                 || speaks_of(cx, &body.get(cx, 0)?, names, types, left, next)?
         }
-        Value::Unfold(_, spine, body) => {
+        Value::UnfoldFix(_, _, spine, body) | Value::UnfoldLocal(_, spine, body) => {
             in_spine(spine, left)? || speaks_of(cx, &body.get(cx, 0)?, names, types, left, next)?
         }
-        Value::Rigid(Head::Global(id), spine) => names.contains(id) || in_spine(spine, left)?,
-        Value::Rigid(_, spine) => in_spine(spine, left)?,
+        Value::Global(id, spine) => names.contains(id) || in_spine(spine, left)?,
+        Value::Var(_, spine)
+        | Value::Fix(_, _, spine)
+        | Value::Decided(_, spine)
+        | Value::Bound(_, _, spine)
+        | Value::Form(_, spine) => in_spine(spine, left)?,
         // An unknown may be solved with anything.
         Value::Flex(..) => match force_at_with(cx, *value, 0, Unfolding::No)? {
             Value::Flex(..) => true,
@@ -1280,7 +1284,7 @@ fn onto_the_binders<'r>(
     let here = site.depth;
     let env = &site.env;
     let onto = |level: Lvl| match env.lookup(level.to_index(here)?) {
-        Some(Value::Rigid(Head::Var(place), spine)) if spine.is_empty() => Some(*place),
+        Some(Value::Var(place, spine)) if spine.is_empty() => Some(*place),
         _ => None,
     };
     quote_onto(

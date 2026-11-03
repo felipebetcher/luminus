@@ -12,7 +12,7 @@ use lus_core::ids::{GlobalId, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{LetData, Term, Unfold, Written};
-use lus_core::value::{Elim, Env, Former, Head, Value};
+use lus_core::value::{Elim, Env, Former, Value};
 use lus_core::zonk::zonk;
 
 use crate::ctx::Ctx;
@@ -44,7 +44,7 @@ pub fn declare<'r>(ctx: &mut Ctx<'_, 'r>, value: GlobalId) -> Elab<'r, ()> {
         return Ok(());
     }
     let ty = ctx.eval_in(&Env::empty(), decl.ty)?;
-    let Value::Rigid(Head::Global(former), spine) = ctx.force(&ty)? else {
+    let Value::Global(former, spine) = ctx.force(&ty)? else {
         return Ok(());
     };
     let [Elim::App(args)] = spine.as_slice() else {

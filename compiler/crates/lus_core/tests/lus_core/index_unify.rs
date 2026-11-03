@@ -14,7 +14,7 @@ use lus_core::nat::BigUint;
 use lus_core::region::Region;
 use lus_core::term::{Binder, DecidedData, PiClass, Range, Term, Written};
 use lus_core::testing::Prelude;
-use lus_core::value::{Args, Env, UnfoldHead, Value};
+use lus_core::value::{Args, Env, Value};
 
 /// The answer, or a test that fails saying what the core said.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -220,10 +220,7 @@ fn a_variable_against_a_call_that_does_not_compute_is_defined_as_the_call() {
         panic!("expected a fit, found {answer:?}");
     };
     assert!(
-        matches!(
-            made.as_slice(),
-            [(Lvl(2), Value::Unfold(UnfoldHead::Global(_), _, _))]
-        ),
+        matches!(made.as_slice(), [(Lvl(2), Value::UnfoldGlobal(_, _, _))]),
         "found {made:?}"
     );
 }
@@ -524,7 +521,7 @@ fn an_open_answer_carries_the_equation_as_it_stood() {
     };
     assert!(matches!(left, Value::Ctor(..)), "found {left:?}");
     assert!(
-        matches!(right, Value::Unfold(UnfoldHead::Global(_), _, _)),
+        matches!(right, Value::UnfoldGlobal(_, _, _)),
         "found {right:?}"
     );
 }

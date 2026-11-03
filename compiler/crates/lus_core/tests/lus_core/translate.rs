@@ -24,7 +24,7 @@ use lus_core::nat::BigUint;
 use lus_core::region::Region;
 use lus_core::term::Unfold;
 use lus_core::testing::Prelude;
-use lus_core::value::{Elim, Env, Head, Spine, Value};
+use lus_core::value::{Elim, Env, Spine, Value};
 
 // ---- the fixture ------------------------------------------------------------
 
@@ -1198,7 +1198,7 @@ fn a_term_deeper_than_the_checker_allows_is_an_error() {
     let mut deep = Value::var(Lvl(0));
     for _ in 0..(MAX_DEPTH + 16) {
         let args = region.run([Value::var(Lvl(0)), deep]);
-        deep = Value::Rigid(Head::Global(add), Spine::one(Elim::App(args)));
+        deep = Value::Global(add, Spine::one(Elim::App(args)));
     }
     let goal = Value::TypeCon(
         le_con,

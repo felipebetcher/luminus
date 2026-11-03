@@ -21,7 +21,7 @@ use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::nat::BigUint;
 use lus_core::term::{Form, Term, Written};
-use lus_core::value::{Closure, Former, Head, Lazy, UnfoldHead, Value};
+use lus_core::value::{Closure, Former, Lazy, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 
@@ -1101,7 +1101,7 @@ fn content_variable<'r>(
     let Some(value) = held_value(ctx, content)? else {
         return Ok(None);
     };
-    let Value::Rigid(Head::Var(level), spine) = ctx.force(&value)? else {
+    let Value::Var(level, spine) = ctx.force(&value)? else {
         return Ok(None);
     };
     if !spine.is_empty() || ctx.cx().def(level).is_some() {
@@ -2969,7 +2969,7 @@ fn part_variable<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<L
         let Some(part) = args.get(3) else {
             continue;
         };
-        if let Value::Rigid(Head::Var(level), spine) = ctx.force(part)?
+        if let Value::Var(level, spine) = ctx.force(part)?
             && spine.is_empty()
         {
             return Ok(Some(level));
@@ -2983,7 +2983,7 @@ fn field_depth<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, usize> {
     let mut depth = 0;
     let mut at = ctx.force(at)?;
     loop {
-        let Value::Rigid(Head::Form(form), spine) = &at else {
+        let Value::Form(form, spine) = &at else {
             return Ok(depth);
         };
         let (lus_core::value::FormValue::Field(base, ..), true) = (&**form, spine.is_empty())
@@ -3977,7 +3977,7 @@ fn sized_cells<'r>(
     block: &Block<'r>,
     cells: &Value<'r>,
 ) -> Elab<'r, Value<'r>> {
-    if matches!(ctx.force(cells)?, Value::Rigid(Head::Var(_), ref spine) if spine.is_empty()) {
+    if matches!(ctx.force(cells)?, Value::Var(_, ref spine) if spine.is_empty()) {
         return Ok(*cells);
     }
     let builtins = *ctx.cx().signature().builtins();
@@ -4983,8 +4983,8 @@ fn folded_call<'r>(
 ) -> Elab<'r, Option<(lus_core::ids::GlobalId, Vec<Value<'r>>)>> {
     let folded = lus_core::eval::force_at_with(ctx.cx(), *value, 0, lus_core::eval::Unfolding::No)?;
     let (id, spine) = match &folded {
-        Value::Rigid(Head::Global(id), spine) => (*id, spine),
-        Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) => (*id, spine),
+        Value::Global(id, spine) => (*id, spine),
+        Value::UnfoldGlobal(id, spine, _) => (*id, spine),
         _ => return Ok(None),
     };
     Ok(match spine.as_slice() {
@@ -6297,9 +6297,7 @@ fn value_of_its_bytes<'r>(
     };
     // Forcing stops at a call of `to_bytes`: it is read as it is written.
     let folded = ctx.force(&bytes)?;
-    let (Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)) =
-        &folded
-    else {
+    let (Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _)) = &folded else {
         return Ok(None);
     };
     let [lus_core::value::Elim::App(args)] = spine.as_slice() else {

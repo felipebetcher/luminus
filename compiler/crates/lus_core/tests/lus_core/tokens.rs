@@ -32,7 +32,7 @@ use lus_core::region::Region;
 use lus_core::signature::Visible;
 use lus_core::term::{Binder, CELL_ACCESS, CELL_AT, CELL_FRAME, PiClass, SortClass, Term, Written};
 use lus_core::testing::{Cells, Scope};
-use lus_core::value::{Env, Head, Value};
+use lus_core::value::{Env, Value};
 use lus_core::zonk::zonk;
 
 /// The value, or a test that fails saying why.
@@ -2370,7 +2370,7 @@ fn two_cuts_of_one_access_are_two_values() {
         .push(&region, Value::var(Lvl(1)))
         .push(&region, Value::var(Lvl(2)));
     let (one, other) = (ok(eval(&cx, &env, first)), ok(eval(&cx, &env, second)));
-    assert!(matches!(&one, Value::Rigid(Head::Bound(..), _)));
+    assert!(matches!(&one, Value::Bound(_, _, _)));
     let at = ConvAt {
         depth: Lvl(3),
         mode: ConvMode::Full,

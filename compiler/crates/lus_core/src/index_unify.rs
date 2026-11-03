@@ -13,7 +13,7 @@
 //! `No` and `Open` pop what they pushed before they return, so a failed
 //! attempt leaves the stack as it found it.
 //!
-//! **A variable here** is a `Rigid(Var(l))` with an empty spine. `force` has
+//! **A variable here** is a `Var(l)` with an empty spine. `force` has
 //! already replaced every variable that has a local definition, so what is
 //! left is a variable nothing has defined, which is what the rule of 2.6
 //! means.
@@ -30,7 +30,7 @@ use crate::ids::{CtorId, Ix, Lvl, Origin};
 use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::nat::{self, BigUint};
-use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, FormValue, Spine, Value};
 
 /// What index unification says about one constructor.
 #[derive(Clone, Debug)]
@@ -227,7 +227,7 @@ fn one<'r>(
 /// already.
 fn variable<'r>(value: &Value<'r>) -> Option<Lvl> {
     match value {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(*level),
+        Value::Var(level, spine) if spine.is_empty() => Some(*level),
         _ => None,
     }
 }
@@ -258,15 +258,11 @@ fn against_variable<'r>(
     match occurs(cx, level, depth, other, true, rec)? {
         Occurs::Absent => {
             let kept = match written {
-                Value::Unfold(UnfoldHead::Global(_), ..)
-                    if written_without(cx, level, written, rec)? =>
-                {
-                    written
-                }
+                Value::UnfoldGlobal(..) if written_without(cx, level, written, rec)? => written,
                 // A list given for an array keeps the proof of its length,
                 // which the types that name the variable name too (`lang.md`
                 // 2.10).
-                Value::Rigid(Head::Form(form), spine)
+                Value::Form(form, spine)
                     if spine.is_empty()
                         && let FormValue::Sized(_, proof) = &**form
                         && occurs(cx, level, depth, proof, false, rec)? == Occurs::Absent =>
@@ -318,10 +314,8 @@ fn written_without<'r>(
         Ok(true)
     };
     match force_at_with(cx, *value, next, Unfolding::No)? {
-        Value::Rigid(Head::Var(found), spine) => Ok(found != level && spine_without(&spine)?),
-        Value::Rigid(Head::Global(_), spine) | Value::Unfold(UnfoldHead::Global(_), spine, _) => {
-            spine_without(&spine)
-        }
+        Value::Var(found, spine) => Ok(found != level && spine_without(&spine)?),
+        Value::Global(_, spine) | Value::UnfoldGlobal(_, spine, _) => spine_without(&spine),
         Value::Ctor(_, held) | Value::TypeCon(_, held) => all(&held),
         Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Ok(true),
         _ => Ok(false),
@@ -509,7 +503,7 @@ pub(crate) fn occurs<'r>(
         return in_values(cx, level, depth, &held, rigid, next);
     }
     match force_at(cx, *value, next)? {
-        Value::Rigid(Head::Var(found), spine) => {
+        Value::Var(found, spine) => {
             if found == level {
                 // The variable applied to something is no longer the variable
                 // itself, and nothing reads it back out.
@@ -528,25 +522,23 @@ pub(crate) fn occurs<'r>(
         // was closed over and does not read are no part of the term the
         // program wrote, and a variable that stands only there is solved
         // (`lang.md` 2.6).
-        Value::Rigid(Head::Decided(id), spine) => match decided_goal(cx, id, &spine, next)? {
+        Value::Decided(id, spine) => match decided_goal(cx, id, &spine, next)? {
             Some(goal) => occurs(cx, level, depth, &goal, false, next),
             None => in_spine(cx, level, depth, &spine, next),
         },
-        Value::Rigid(Head::Global(_), spine) => in_spine(cx, level, depth, &spine, next),
-        Value::Rigid(Head::Fix(_, env) | Head::Bound(_, env), spine) => {
+        Value::Global(_, spine) => in_spine(cx, level, depth, &spine, next),
+        Value::Fix(_, env, spine) | Value::Bound(_, env, spine) => {
             let captured = in_values(cx, level, depth, &values_of(&env), false, next)?;
             Ok(captured.and(in_spine(cx, level, depth, &spine, next)?))
         }
         // A local function that waits for its arguments: `force` stops there.
-        Value::Unfold(head, spine, _) => {
-            let captured = match head {
-                UnfoldHead::Fix(_, env) => {
-                    in_values(cx, level, depth, &values_of(&env), false, next)?
-                }
-                // `force` reads a binding through, so none is met here.
-                UnfoldHead::Global(_) | UnfoldHead::Local(_) => Occurs::Absent,
-            };
+        Value::UnfoldFix(_, env, spine, _) => {
+            let captured = in_values(cx, level, depth, &values_of(&env), false, next)?;
             Ok(captured.and(in_spine(cx, level, depth, &spine, next)?))
+        }
+        // `force` reads a binding through, so none is met here.
+        Value::UnfoldGlobal(_, spine, _) | Value::UnfoldLocal(_, spine, _) => {
+            Ok(Occurs::Absent.and(in_spine(cx, level, depth, &spine, next)?))
         }
         // An unsolved metavariable may be solved with anything, so nothing
         // below it can be read.
@@ -572,7 +564,7 @@ pub(crate) fn occurs<'r>(
         Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Ok(Occurs::Absent),
         // A built-in form of memory holds its parts, and nothing reads them
         // back out of it.
-        Value::Rigid(Head::Form(form), spine) => {
+        Value::Form(form, spine) => {
             let held = in_values(cx, level, depth, &form.values(), false, next)?;
             Ok(held.and(in_spine(cx, level, depth, &spine, next)?))
         }

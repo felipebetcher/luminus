@@ -62,7 +62,7 @@ use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
 use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
-use lus_core::value::{Elim, Env, Head, Spine, Value};
+use lus_core::value::{Elim, Env, Spine, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 
@@ -191,7 +191,7 @@ enum Stop {
 /// unknown left to solve, which is bound with no name first.
 fn split_on<'r>(ctx: &mut Ctx<'_, 'r>, scrutinee: &Value<'r>) -> Elab<'r, Option<On<'r>>> {
     let scrutinee = ctx.force(scrutinee)?;
-    if let Value::Rigid(Head::Var(level), spine) = &scrutinee
+    if let Value::Var(level, spine) = &scrutinee
         && spine.is_empty()
         && ctx.cx().def(*level).is_none()
     {
@@ -780,9 +780,9 @@ fn stable<'r>(value: &Value<'r>, rec: u32) -> bool {
         })
     };
     match value {
-        Value::Rigid(Head::Var(_) | Head::Global(_), spine) => spine_stable(spine),
-        Value::Rigid(Head::Form(form), spine) => all(&form.values()) && spine_stable(spine),
-        Value::Unfold(lus_core::value::UnfoldHead::Global(_), spine, _) => spine_stable(spine),
+        Value::Var(_, spine) | Value::Global(_, spine) => spine_stable(spine),
+        Value::Form(form, spine) => all(&form.values()) && spine_stable(spine),
+        Value::UnfoldGlobal(_, spine, _) => spine_stable(spine),
         Value::Ctor(_, args) | Value::TypeCon(_, args) => all(args),
         Value::Nat(_) | Value::Integer(..) | Value::Str(_) | Value::Sort(..) => true,
         _ => false,
@@ -823,7 +823,7 @@ fn former_of<'r>(
     ty: &Value<'r>,
 ) -> Elab<'r, Option<(GlobalId, Vec<Value<'r>>)>> {
     Ok(match ctx.force(ty)? {
-        Value::Rigid(Head::Global(id), spine) => match spine.as_slice() {
+        Value::Global(id, spine) => match spine.as_slice() {
             [Elim::App(args)] => Some((id, args.to_vec())),
             _ => None,
         },
@@ -948,11 +948,11 @@ fn stuck_on<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>, rec: u32) -> Elab<'r, 
     }
     let next = rec.saturating_add(1);
     let args: Vec<Value> = match ctx.force(value)? {
-        Value::Rigid(head, spine) => {
+        stuck if let Some((head, spine)) = stuck.rigid_parts() => {
             for (number, elim) in spine.iter().enumerate() {
                 if let Elim::Match(..) = elim {
                     let before = spine.get(..number).unwrap_or_default().to_vec();
-                    let scrutinee = Value::Rigid(head, Spine::of(ctx.cx().region(), &before));
+                    let scrutinee = Value::rigid(head, Spine::of(ctx.cx().region(), &before));
                     if let Some(on) = stuck_on(ctx, &scrutinee, next)? {
                         return Ok(Some(on));
                     }
@@ -1229,7 +1229,7 @@ fn token_in_case<'r>(
             let proof = ctx.add(Term::Var(ix), origin);
             let before = ty;
             let family = |ctx: &mut Ctx<'_, 'r>, at: &Value<'r>| -> Elab<'r, Value<'r>> {
-                let Value::Rigid(Head::Var(level), _) = at else {
+                let Value::Var(level, _) = at else {
                     return Err(ElabError::Core(CoreError::Malformed));
                 };
                 Ok(read_as_binding(ctx, &before, &one.value, *level)?.0)
@@ -1546,9 +1546,7 @@ impl Shape {
         match self.head {
             ShapeHead::TypeCon(id) => Value::TypeCon(id, region.run(args)),
             ShapeHead::Ctor(id) => Value::Ctor(id, region.run(args)),
-            ShapeHead::Global(id) => {
-                Value::Rigid(Head::Global(id), Spine::one(Elim::App(region.run(args))))
-            }
+            ShapeHead::Global(id) => Value::Global(id, Spine::one(Elim::App(region.run(args)))),
         }
     }
 }
@@ -1559,7 +1557,7 @@ fn shape_of<'r>(value: &Value<'r>) -> Option<Shape> {
     let (head, arity) = match value {
         Value::TypeCon(id, args) => (ShapeHead::TypeCon(*id), args.len()),
         Value::Ctor(id, args) => (ShapeHead::Ctor(*id), args.len()),
-        Value::Rigid(Head::Global(id), spine) => match spine.as_slice() {
+        Value::Global(id, spine) => match spine.as_slice() {
             [Elim::App(args)] => (ShapeHead::Global(*id), args.len()),
             _ => return None,
         },
@@ -1572,7 +1570,7 @@ fn shape_of<'r>(value: &Value<'r>) -> Option<Shape> {
 fn arguments<'r>(value: &Value<'r>) -> Option<Vec<Value<'r>>> {
     match value {
         Value::TypeCon(_, args) | Value::Ctor(_, args) => Some(args.to_vec()),
-        Value::Rigid(Head::Global(_), spine) => match spine.as_slice() {
+        Value::Global(_, spine) => match spine.as_slice() {
             [Elim::App(args)] => Some(args.to_vec()),
             _ => None,
         },

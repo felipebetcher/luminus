@@ -880,13 +880,12 @@ fn see<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Seen> {
 /// the stop and never kept in a state.
 fn given<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     use lus_core::library::Known;
-    use lus_core::value::Head;
+
     let builtins = ctx.cx().signature().builtins();
     let host = builtins.global(Known::EffectsHost);
     let mask = builtins.global(Known::InvariantMask);
     Ok(match ctx.force(ty)? {
-        Value::Rigid(Head::Global(id), _)
-        | Value::Unfold(lus_core::value::UnfoldHead::Global(id), _, _) => {
+        Value::Global(id, _) | Value::UnfoldGlobal(id, _, _) => {
             Some(id) == host || Some(id) == mask
         }
         _ => false,

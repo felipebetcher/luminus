@@ -45,7 +45,7 @@ use lus_core::print::print_term;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::store::TermStore;
 use lus_core::term::{Binder, PiClass, Range, SortClass, Term, Written};
-use lus_core::value::{Env, UnfoldHead, Value};
+use lus_core::value::{Env, Value};
 use lus_core::zonk::has_unsolved_meta;
 
 use super::TypeKey;
@@ -202,7 +202,7 @@ impl<'r> TypeKeys<'r> {
         // environment of its own, so the call reads the same under the
         // placeholder as what it unfolds to.
         let as_written = match ty {
-            Value::Unfold(UnfoldHead::Global(_), ..) => quoted(cx, ty)?,
+            Value::UnfoldGlobal(..) => quoted(cx, ty)?,
             _ => written,
         };
         // The placeholder is a variable nothing defines. A local definition

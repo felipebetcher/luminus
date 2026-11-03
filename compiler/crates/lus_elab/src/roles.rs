@@ -335,7 +335,7 @@ pub fn states_a_fact<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r
         Value::TypeCon(id, _) => ctx.cx().signature().type_con(id).is_some_and(|decl| {
             decl.ctors.is_empty() || takes_a_value(decl.params) || takes_a_value(decl.indices)
         }),
-        Value::Rigid(lus_core::value::Head::Global(id), _) => {
+        Value::Global(id, _) => {
             let Some(decl) = ctx.cx().signature().global(id) else {
                 return Ok(false);
             };

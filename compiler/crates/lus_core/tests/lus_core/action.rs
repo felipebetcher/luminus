@@ -26,7 +26,7 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
 use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::testing::Tokens;
-use lus_core::value::{Bits, Env, Head, Value};
+use lus_core::value::{Bits, Env, Value};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -804,7 +804,7 @@ fn twice_of_a_parameter_does_not_reduce() {
     checked.cx.hold_in_program(Lvl(0));
     let (value, term) = twice_of_a_variable(&mut checked);
     assert!(!term);
-    assert!(matches!(&value, Value::Rigid(Head::Global(id), _) if *id == twice));
+    assert!(matches!(&value, Value::Global(id, _) if *id == twice));
     checked.cx.leave_program(Lvl(0));
 }
 
@@ -818,7 +818,7 @@ fn twice_of_an_erased_variable_reduces() {
     let mut checked = w.check(&region);
     let (value, term) = twice_of_a_variable(&mut checked);
     assert!(term);
-    assert!(matches!(&value, Value::Rigid(Head::Var(Lvl(0)), _)));
+    assert!(matches!(&value, Value::Var(Lvl(0), _)));
 }
 
 /// An argument that holds an action makes the call no term: `twice(burn, 1)`
@@ -841,7 +841,7 @@ fn a_call_that_is_given_an_action_never_reduces() {
     let call = checked.call(twice, &[handed, one]);
     let value = ok(eval(&checked.cx, &Env::empty(), call));
     let value = ok(force(&checked.cx, value));
-    assert!(matches!(&value, Value::Rigid(Head::Global(id), _) if *id == twice));
+    assert!(matches!(&value, Value::Global(id, _) if *id == twice));
     // A lambda whose body runs an action is one too.
     let (mint, spend, num) = (checked.w.mint, checked.w.t.spend, checked.w.t.u64_ty);
     let arg = checked.add(Term::Var(Ix(0)));
@@ -854,12 +854,12 @@ fn a_call_that_is_given_an_action_never_reduces() {
     let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let call = checked.call(twice, &[lambda, one]);
     let value = ok(eval(&checked.cx, &Env::empty(), call));
-    assert!(matches!(&value, Value::Rigid(Head::Global(id), _) if *id == twice));
+    assert!(matches!(&value, Value::Global(id, _) if *id == twice));
     // And the action itself never unfolds, though it has a body.
     let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let call = checked.call(burn, &[one]);
     let value = ok(eval(&checked.cx, &Env::empty(), call));
-    assert!(matches!(&value, Value::Rigid(Head::Global(id), _) if *id == burn));
+    assert!(matches!(&value, Value::Global(id, _) if *id == burn));
 }
 
 /// `cast`-shaped and `absurd`-shaped functions are no actions, so a call of
@@ -968,8 +968,8 @@ fn two_calls_of_one_action_with_equal_arguments_are_two_values() {
     let second = checked.add(Term::Var(Ix(1)));
     let (a, b) = two_bindings(&mut checked, (mint, first), (mint, second));
     // Each name is a variable of its own, with no definition.
-    assert!(matches!(&a, Value::Rigid(Head::Var(Lvl(1)), _)));
-    assert!(matches!(&b, Value::Rigid(Head::Var(Lvl(2)), _)));
+    assert!(matches!(&a, Value::Var(Lvl(1), _)));
+    assert!(matches!(&b, Value::Var(Lvl(2), _)));
     assert!(!checked.same_values(Lvl(3), &a, &b));
 }
 
@@ -1034,8 +1034,8 @@ fn a_binding_of_an_action_is_a_new_value_wherever_it_is_evaluated() {
         panic!("the block gives a tuple");
     };
     let (a, b) = (fields[0], fields[1]);
-    assert!(matches!(&a, Value::Rigid(Head::Bound(..), _)));
-    assert!(matches!(&b, Value::Rigid(Head::Bound(..), _)));
+    assert!(matches!(&a, Value::Bound(_, _, _)));
+    assert!(matches!(&b, Value::Bound(_, _, _)));
     assert!(!checked.same_values(Lvl(1), &a, &b));
     // Each is itself, and is written back as the binding it is.
     assert!(checked.same_values(Lvl(1), &a, &a));
@@ -1571,10 +1571,7 @@ fn a_binding_of_a_loop_that_takes_or_gives_a_token_is_a_new_value() {
     });
     let block = checked.add(Term::Let(bound));
     let found = ok(eval(&checked.cx, locals.env(), block));
-    assert!(
-        matches!(&found, Value::Rigid(Head::Bound(..), _)),
-        "{found:?}"
-    );
+    assert!(matches!(&found, Value::Bound(_, _, _)), "{found:?}");
 }
 
 /// A loop that carries a token is a call that is no term, so in a type it

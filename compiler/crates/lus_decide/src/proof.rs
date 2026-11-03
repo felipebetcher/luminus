@@ -58,7 +58,7 @@ use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote_at};
 use lus_core::region::Region;
 use lus_core::term::{Binder, Term, Written};
-use lus_core::value::{Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use lus_core::value::{Elim, Env, FormValue, Head, Spine, Value};
 
 use crate::closure::{Closure, Node, Reason, Shape, Step};
 use crate::{app, apply};
@@ -123,7 +123,7 @@ impl HeadKey {
             (HeadKind::Global(id), _) => HeadKey::Global(id),
             (HeadKind::Ctor(id), _) => HeadKey::Ctor(id),
             (HeadKind::TypeCon(id), _) => HeadKey::TypeCon(id),
-            (HeadKind::Opaque, Value::Rigid(Head::Var(level), _)) => HeadKey::Var(*level),
+            (HeadKind::Opaque, Value::Var(level, _)) => HeadKey::Var(*level),
             (HeadKind::Opaque, _) => HeadKey::Other,
         }
     }
@@ -477,20 +477,14 @@ enum Bare {
 impl Bare {
     fn of<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Option<Bare> {
         match value {
-            Value::Rigid(Head::Var(level), _) if cx.def(*level).is_none() => {
-                Some(Bare::Var(*level))
-            }
+            Value::Var(level, _) if cx.def(*level).is_none() => Some(Bare::Var(*level)),
             // A call of a known global, such as an operation on numbers, is
             // computed when it is forced.
-            Value::Rigid(Head::Global(id), spine)
-                if !matches!(spine.first(), Some(Elim::App(_))) =>
-            {
+            Value::Global(id, spine) if !matches!(spine.first(), Some(Elim::App(_))) => {
                 Some(Bare::Global(*id))
             }
-            Value::Rigid(Head::Decided(_), _) => Some(Bare::Decided),
-            Value::Rigid(Head::Form(form), _) if !matches!(**form, FormValue::Sized(..)) => {
-                Some(Bare::Form)
-            }
+            Value::Decided(_, _) => Some(Bare::Decided),
+            Value::Form(form, _) if !matches!(**form, FormValue::Sized(..)) => Some(Bare::Form),
             Value::Ctor(id, _) => Some(Bare::Ctor(*id)),
             Value::TypeCon(id, _) => Some(Bare::TypeCon(*id)),
             Value::Nat(_) => Some(Bare::Nat),
@@ -650,24 +644,24 @@ impl<'r> Currying<'_, 'r> {
         rec: u32,
     ) -> Result<Option<(Value<'r>, u32, Name)>, CoreError> {
         let (number, name, base) = match forced {
-            Value::Rigid(head, spine) => {
+            stuck if let Some((head, spine)) = stuck.rigid_parts() => {
                 let Some((Elim::Proj(number, name), before)) = spine.split_last() else {
                     return Ok(None);
                 };
                 (
-                    number,
-                    name,
-                    Value::Rigid(*head, Spine::of(self.cx.region(), before)),
+                    *number,
+                    *name,
+                    Value::rigid(head, Spine::of(self.cx.region(), before)),
                 )
             }
-            Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+            Value::UnfoldGlobal(id, spine, _) => {
                 let Some((Elim::Proj(number, name), before)) = spine.split_last() else {
                     return Ok(None);
                 };
                 let global = self.cx.store_mut().add(Term::Global(*id), Origin::CHECKER);
                 let head = eval_at(self.cx, &Env::empty(), global, rec)?;
                 let base = apply_spine(self.cx, head, Spine::of(self.cx.region(), before), rec)?;
-                (number, name, base)
+                (*number, *name, base)
             }
             _ => return Ok(None),
         };
@@ -675,13 +669,13 @@ impl<'r> Currying<'_, 'r> {
         if let Some(path) = &path
             && let Some(&free) = terms.free_fields.get(path)
         {
-            return Ok(free.then_some((base, *number, *name)));
+            return Ok(free.then_some((base, number, name)));
         }
-        let free = self.free_field(&base, *number, rec)?;
+        let free = self.free_field(&base, number, rec)?;
         if let Some(path) = path {
             terms.free_fields.insert(path, free);
         }
-        Ok(free.then_some((base, *number, *name)))
+        Ok(free.then_some((base, number, name)))
     }
 
     /// Whether the type of a field of a base does not depend on the base.
@@ -738,7 +732,7 @@ fn type_term<'r>(
 /// A value that is fields of a variable, as the level of the variable and the
 /// number of each field, the outermost last.
 fn fields_of_a_variable<'r>(value: &Value<'r>) -> Option<(Lvl, Vec<u32>)> {
-    let Value::Rigid(Head::Var(level), spine) = value else {
+    let Value::Var(level, spine) = value else {
         return None;
     };
     let mut numbers = Vec::with_capacity(spine.len());
@@ -786,7 +780,7 @@ pub fn computed<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Value<'r>
     // its body counts down a closed width, and each step names both
     // arguments twice, so what it unfolds to is a tree of `pow2` of the
     // width nodes.
-    if let Value::Unfold(UnfoldHead::Global(id), _, _) = &value
+    if let Value::UnfoldGlobal(id, _, _) = &value
         && cx
             .signature()
             .builtins()
@@ -822,7 +816,7 @@ fn kept_written<'r>(cx: &Cx<'r>, value: &Value<'r>) -> bool {
         .signature()
         .builtins()
         .global(library::Known::BytesToBytes);
-    matches!(value, Value::Unfold(UnfoldHead::Global(id), _, _)
+    matches!(value, Value::UnfoldGlobal(id, _, _)
         if to_bytes == Some(*id))
 }
 
@@ -836,8 +830,8 @@ fn computed_within<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Value<
     let mut current = value;
     for step in 0..MAX_UNFOLDINGS {
         let work = match &current {
-            Value::Unfold(UnfoldHead::Global(_), _, work) => work,
-            Value::Unfold(UnfoldHead::Fix(..), spine, work) if !spine.is_empty() => work,
+            Value::UnfoldGlobal(_, _, work) => work,
+            Value::UnfoldFix(_, _, spine, work) if !spine.is_empty() => work,
             _ => return Ok(written),
         };
         let at = rec.saturating_add(step);
@@ -852,16 +846,14 @@ fn computed_within<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Value<
             // A call as the source writes it has one list of arguments and
             // nothing waiting on it. A `match` waiting on a call is read on:
             // it is stuck only where that call is.
-            Value::Unfold(UnfoldHead::Global(_), spine, _)
-                if matches!(spine.as_slice(), [Elim::App(_)]) =>
-            {
+            Value::UnfoldGlobal(_, spine, _) if matches!(spine.as_slice(), [Elim::App(_)]) => {
                 if kept_written(cx, &next) || cells_of(cx, &next, at)?.is_some() {
                     return Ok(next);
                 }
                 written = next;
             }
-            Value::Unfold(..) => {}
-            Value::Rigid(Head::Var(_) | Head::Global(_), spine)
+            Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..) => {}
+            Value::Var(_, spine) | Value::Global(_, spine)
                 if !spine.iter().any(|elim| matches!(elim, Elim::Match(..))) =>
             {
                 return Ok(next);
@@ -886,9 +878,9 @@ fn split<'r>(region: &'r Region, forced: &Value<'r>) -> (Value<'r>, HeadKind, Ve
         // no body to unfold, so it stands as a leaf like an `axiom` does, and
         // the whole call is `Global`: congruence may be taken at the positions
         // its telescope leaves free (`lang.md` 3.2).
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => match spine.as_slice() {
+        Value::UnfoldGlobal(id, spine, _) => match spine.as_slice() {
             [Elim::App(args)] => (
-                Value::Rigid(Head::Global(*id), Spine::new()),
+                Value::Global(*id, Spine::new()),
                 HeadKind::Global(*id),
                 args.to_vec(),
             ),
@@ -900,8 +892,8 @@ fn split<'r>(region: &'r Region, forced: &Value<'r>) -> (Value<'r>, HeadKind, Ve
         // A decided hole is one leaf with what it is applied to: two of them
         // are the same when their goals are, and the arguments of each are the
         // scope it was decided under, which says nothing (`lang.md` 3.1).
-        Value::Rigid(Head::Decided(_), _) => (*forced, HeadKind::Opaque, Vec::new()),
-        Value::Rigid(head, spine) => {
+        Value::Decided(_, _) => (*forced, HeadKind::Opaque, Vec::new()),
+        stuck if let Some((head, spine)) = stuck.rigid_parts() => {
             let mut trailing = 0;
             for elim in spine.iter().rev() {
                 match elim {
@@ -918,10 +910,10 @@ fn split<'r>(region: &'r Region, forced: &Value<'r>) -> (Value<'r>, HeadKind, Ve
             }
             let before = spine.get(..cut).unwrap_or(&[]).to_vec();
             let kind = match (cut, head) {
-                (0, Head::Global(id)) => HeadKind::Global(*id),
+                (0, Head::Global(id)) => HeadKind::Global(id),
                 _ => HeadKind::Opaque,
             };
-            (Value::Rigid(*head, Spine::of(region, &before)), kind, args)
+            (Value::rigid(head, Spine::of(region, &before)), kind, args)
         }
         Value::Ctor(id, held) => (
             Value::Ctor(*id, region.run(Vec::new())),
@@ -2160,9 +2152,7 @@ pub fn evaluate<'r>(
 /// value is one: an atom of this form is a term once the closure proves an
 /// argument a literal.
 pub fn read_by_a_literal_on<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Option<Vec<Value<'r>>> {
-    let (Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)) =
-        value
-    else {
+    let (Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _)) = value else {
         return None;
     };
     if !read_by_a_literal(cx).contains(id) {
@@ -2209,9 +2199,9 @@ fn is_read_by_a_literal<'r>(
         return false;
     };
     match terms.head_value(leaf) {
-        Some(
-            Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _),
-        ) if spine.is_empty() => interpreted.contains(id),
+        Some(Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _)) if spine.is_empty() => {
+            interpreted.contains(id)
+        }
         _ => false,
     }
 }

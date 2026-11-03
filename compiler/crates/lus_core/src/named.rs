@@ -11,7 +11,7 @@ use crate::eval::{Cx, Unfolding, apply_at, eval_at, force_at, force_at_with, glo
 use crate::ids::{CtorId, GlobalId, TypeConId};
 use crate::library::Known;
 use crate::term::{Binder, Term};
-use crate::value::{Closure, Elim, Env, Head, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, Value};
 
 /// The value of the constant `id` as a type reads it: `value`, its value
 /// form, named at its type. A function names nothing, and neither does a
@@ -108,8 +108,7 @@ fn named_cells<'r>(
     };
     // A repeat is read as it is written, before it unfolds.
     let seen = force_at_with(cx, *value, depth, Unfolding::No)?;
-    if let Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) =
-        &seen
+    if let Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _) = &seen
         && *id == replicate
         && let [Elim::App(args)] = spine.as_slice()
         && let [of, count, item] = args.as_ref()

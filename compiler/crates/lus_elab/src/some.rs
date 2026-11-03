@@ -24,7 +24,7 @@ use lus_core::class::Class4;
 use lus_core::error::CoreError;
 use lus_core::ids::{Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::term::{Binder, Role, SOME_VALUE, SortClass, Term, Written};
-use lus_core::value::{Closure, Env, Head, Value};
+use lus_core::value::{Closure, Env, Value};
 use lus_syntax::ast::{Arg, ExprId, Ident, Range};
 
 use crate::call::{Binders, Call, match_leaving_out};
@@ -529,7 +529,7 @@ fn former_text<'r>(
             .type_con(id)
             .map(|decl| ctx.text_of(decl.name))
             .unwrap_or_default(),
-        Value::Rigid(Head::Global(id), _) => ctx
+        Value::Global(id, _) => ctx
             .cx()
             .signature()
             .global(id)
@@ -554,7 +554,7 @@ pub fn pack_found<'r>(
     };
     let same = match (ctx.force(found)?, value) {
         (Value::TypeCon(one, _), Value::TypeCon(other, _)) => one == other,
-        (Value::Rigid(Head::Global(one), _), Value::Rigid(Head::Global(other), _)) => one == other,
+        (Value::Global(one, _), Value::Global(other, _)) => one == other,
         _ => false,
     };
     if !same {

@@ -213,7 +213,7 @@ impl<'r> Lowering<'_, 'r> {
             .global(global)
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
         let held = match ty {
-            Value::Rigid(lus_core::value::Head::Global(former), spine)
+            Value::Global(former, spine)
                 if decl.kind == GlobalKind::Extern
                     && Some(*former) == self.cx.signature().builtins().global(Known::MemoryRef) =>
             {

@@ -29,8 +29,8 @@ use crate::ids::{Origin, TelescopeId, TermId};
 use crate::library::Known;
 use crate::nat::BigUint;
 use crate::term::{Binder, BranchData, FixData, Form, InPlace, LetData, MatchData, Range, Term};
-use crate::value::{Closure, Elim, Env, FormValue, Head, Identity, Spine};
-use crate::value::{UnfoldHead, Value};
+use crate::value::Value;
+use crate::value::{Closure, Elim, Env, FormValue, Identity, Spine};
 
 /// How much of a glued value a quoted term shows.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -669,24 +669,31 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
         value
     };
     match value {
-        Value::Rigid(head, spine) => {
-            let base = match head {
-                Head::Var(level) => {
-                    let ix = vars.index_in(cx, *level, depth).ok_or(CoreError::BadId)?;
-                    sink.term(cx, Term::Var(ix))
-                }
-                Head::Global(id) => sink.term(cx, Term::Global(*id)),
-                Head::Fix(id, env) => {
-                    quote_fix(cx, sink, vars, depth, *id, &env.clone(), mode, next)?
-                }
-                // Its goal is closed, so the term it came from stands here as
-                // it stood there and nothing is built again.
-                Head::Decided(id) => sink.term(cx, Term::Decided(*id)),
-                Head::Bound(id, env) => {
-                    quote_bound(cx, sink, vars, depth, *id, &env.clone(), mode, next)?
-                }
-                Head::Form(form) => quote_form(cx, sink, vars, depth, form, mode, next)?,
-            };
+        Value::Var(level, spine) => {
+            let ix = vars.index_in(cx, *level, depth).ok_or(CoreError::BadId)?;
+            let base = sink.term(cx, Term::Var(ix));
+            quote_spine(cx, sink, vars, depth, base, spine, mode, next)
+        }
+        Value::Global(id, spine) => {
+            let base = sink.term(cx, Term::Global(*id));
+            quote_spine(cx, sink, vars, depth, base, spine, mode, next)
+        }
+        Value::Fix(id, env, spine) => {
+            let base = quote_fix(cx, sink, vars, depth, *id, &env.clone(), mode, next)?;
+            quote_spine(cx, sink, vars, depth, base, spine, mode, next)
+        }
+        // Its goal is closed, so the term it came from stands here as it stood
+        // there and nothing is built again.
+        Value::Decided(id, spine) => {
+            let base = sink.term(cx, Term::Decided(*id));
+            quote_spine(cx, sink, vars, depth, base, spine, mode, next)
+        }
+        Value::Bound(id, env, spine) => {
+            let base = quote_bound(cx, sink, vars, depth, *id, &env.clone(), mode, next)?;
+            quote_spine(cx, sink, vars, depth, base, spine, mode, next)
+        }
+        Value::Form(form, spine) => {
+            let base = quote_form(cx, sink, vars, depth, form, mode, next)?;
             quote_spine(cx, sink, vars, depth, base, spine, mode, next)
         }
         // A solved meta is written as its solution in either mode: `?n` is not
@@ -700,20 +707,18 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
             }
         },
         // A binding is quoted as what it stands for: no term names it.
-        Value::Unfold(UnfoldHead::Local(_), _, _) => {
+        Value::UnfoldLocal(_, _, _) => {
             let value = crate::eval::see_through_local(cx, *value, rec)?;
             quote_in(cx, sink, vars, depth, &value, mode, next)
         }
         // `Unfolded` reaches this only for a local function that is waiting
         // for its arguments, which `force` leaves as it is.
-        Value::Unfold(head, spine, _) => {
-            let base = match head {
-                UnfoldHead::Global(id) => sink.term(cx, Term::Global(*id)),
-                UnfoldHead::Fix(id, env) => {
-                    quote_fix(cx, sink, vars, depth, *id, &env.clone(), mode, next)?
-                }
-                UnfoldHead::Local(_) => return Err(CoreError::Malformed),
-            };
+        Value::UnfoldGlobal(id, spine, _) => {
+            let base = sink.term(cx, Term::Global(*id));
+            quote_spine(cx, sink, vars, depth, base, spine, mode, next)
+        }
+        Value::UnfoldFix(id, env, spine, _) => {
+            let base = quote_fix(cx, sink, vars, depth, *id, &env.clone(), mode, next)?;
             quote_spine(cx, sink, vars, depth, base, spine, mode, next)
         }
         Value::Sort(level, class) => Ok(sink.term(cx, Term::Sort(*level, *class))),

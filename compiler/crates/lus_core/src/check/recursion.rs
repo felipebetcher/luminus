@@ -38,7 +38,7 @@ use crate::eval::{Cx, SavedDefs, eval_at};
 use crate::ids::{FixId, GlobalId, Ix, Lvl, Name, Origin, TelescopeId, TermId};
 use crate::level::LevelGraph;
 use crate::term::{BranchData, FixKind, MatchData, Term, Unfold};
-use crate::value::{Elim, Head, Value};
+use crate::value::{Elim, Value};
 
 /// How many ways of giving one parameter to each function of a cycle the pass
 /// tries before it gives up. One function never comes near it; a long cycle of
@@ -1469,7 +1469,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                 changed |= self.set_rank(place, there);
                 // The value is the whole of another variable, so what one of
                 // them is worth the other is worth.
-                if let Value::Rigid(Head::Var(other), spine) = &value
+                if let Value::Var(other, spine) = &value
                     && spine.is_empty()
                 {
                     changed |= self.set_rank(other.0 as usize, here);
@@ -1500,7 +1500,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// term. Only a variable, with fields taken of it and calls made on it,
     /// can be a piece.
     fn rank_of_value(&self, value: &Value<'r>) -> Rank {
-        let Value::Rigid(Head::Var(level), spine) = value else {
+        let Value::Var(level, spine) = value else {
             return Rank::PLAIN;
         };
         let mut rank = self

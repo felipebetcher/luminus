@@ -19,7 +19,7 @@ use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, FixKind, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Memory, Prelude};
-use lus_core::value::{Args, Bits, Elim, Env, Head, Spine, UnfoldHead, Value};
+use lus_core::value::{Args, Bits, Elim, Env, Spine, Value};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -198,7 +198,7 @@ impl<'r> FlexHandler<'r> for SolveIdentity {
         for (place, argument) in spine.iter().enumerate() {
             let level = Lvl(place as u32);
             match force(cx, *argument)? {
-                Value::Rigid(Head::Var(found), rest) if rest.is_empty() && found == level => {}
+                Value::Var(found, rest) if rest.is_empty() && found == level => {}
                 _ => return Ok(None),
             }
         }
@@ -329,7 +329,10 @@ fn an_unapplied_local_function_is_a_function() {
         run.value(bigger, 0),
     );
     assert!(
-        matches!(again, Value::Unfold(..)),
+        matches!(
+            again,
+            Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..)
+        ),
         "an unapplied local function is a glued value: {again:?}"
     );
     assert_eq!(run.both_ways(0, &again, &identity), "equal");
@@ -363,7 +366,7 @@ fn two_opaque_local_functions_compare_what_they_captured() {
         spin,
     ));
     assert!(
-        matches!(here, Value::Rigid(Head::Fix(..), _)),
+        matches!(here, Value::Fix(_, _, _)),
         "an unbounded loop stays rigid: {here:?}"
     );
     assert_eq!(run.both_ways(1, &here, &here), "equal");
@@ -418,8 +421,8 @@ fn local(p: &mut Prelude, it: Local<'_>) -> TermId {
 /// The id of a local function value, glued or stuck.
 fn fix_id(value: &Value<'_>) -> Option<FixId> {
     match value {
-        Value::Unfold(UnfoldHead::Fix(id, _), _, _) => Some(*id),
-        Value::Rigid(Head::Fix(id, _), _) => Some(*id),
+        Value::UnfoldFix(id, _, _, _) => Some(*id),
+        Value::Fix(id, _, _) => Some(*id),
         _ => None,
     }
 }
@@ -944,7 +947,7 @@ fn an_opaque_global_is_only_itself() {
     let mut run = Run::of(p, &region);
     let (call, body) = (run.value(call, 0), run.value(body, 0));
     assert!(
-        matches!(call, Value::Rigid(Head::Global(_), _)),
+        matches!(call, Value::Global(_, _)),
         "an opaque global stays rigid: {call:?}"
     );
     assert_eq!(run.both_ways(0, &call, &call), "equal");
@@ -1086,7 +1089,7 @@ fn two_stuck_matches_are_equal_by_their_id_or_by_their_branches() {
     let other_id = run.value(two, 2);
     let other_branches = run.value(other, 2);
     assert!(
-        matches!(&first, Value::Rigid(Head::Var(_), spine) if spine.len() == 1),
+        matches!(&first, Value::Var(_, spine) if spine.len() == 1),
         "the match waits on the variable: {first:?}"
     );
     assert_eq!(run.both_ways(2, &first, &same_id), "equal");
@@ -1253,10 +1256,7 @@ fn a_meta_the_handler_does_not_solve_is_stuck_and_one_it_solves_is_equal() {
     // The solution stands: the meta now is that very function.
     assert!(run.cx.metas().is_solved(meta));
     let forced = ok(force(&run.cx, applied));
-    assert!(
-        matches!(forced, Value::Rigid(Head::Var(Lvl(0)), _)),
-        "{forced:?}"
-    );
+    assert!(matches!(forced, Value::Var(Lvl(0), _)), "{forced:?}");
     // And the comparison that was stuck is now equal with no handler at all.
     assert_eq!(run.both_ways(2, &applied, &target), "equal");
 }
@@ -1321,8 +1321,20 @@ fn two_calls_that_unfold_to_the_same_meta_compare_the_meta_with_itself() {
     // both are unfolded, and each is `?m`.
     let left = ok(apply(&run.cx, one, args(&region, vec![unknown])));
     let right = ok(apply(&run.cx, other, args(&region, vec![unknown])));
-    assert!(matches!(left, Value::Unfold(..)), "{left:?}");
-    assert!(matches!(right, Value::Unfold(..)), "{right:?}");
+    assert!(
+        matches!(
+            left,
+            Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..)
+        ),
+        "{left:?}"
+    );
+    assert!(
+        matches!(
+            right,
+            Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..)
+        ),
+        "{right:?}"
+    );
     assert_eq!(run.both_ways(0, &left, &right), "equal");
     // No handler is asked: the meta meets itself and not the other call,
     // which holds it and would be no solution.
@@ -1343,8 +1355,8 @@ fn two_calls_that_unfold_to_the_same_meta_compare_the_meta_with_itself() {
 /// `f(left, right)`, where `f` is the variable at level 0: a stuck call, so
 /// that the two arguments are compared one after the other.
 fn call_of<'r>(region: &'r Region, left: Value<'r>, right: Value<'r>) -> Value<'r> {
-    Value::Rigid(
-        Head::Var(Lvl(0)),
+    Value::Var(
+        Lvl(0),
         Spine::of(region, &[Elim::App(args(region, vec![left, right]))]),
     )
 }

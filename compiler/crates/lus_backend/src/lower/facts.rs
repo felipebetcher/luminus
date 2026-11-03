@@ -38,7 +38,7 @@ use lus_core::eval::Cx;
 use lus_core::ids::{GlobalId, Lvl};
 use lus_core::library::Known;
 use lus_core::signature::{self, Compile};
-use lus_core::value::{Elim, Head, UnfoldHead, Value};
+use lus_core::value::{Elim, Value};
 
 use crate::layout::{Layouts, Target};
 use crate::rir::{
@@ -190,7 +190,7 @@ pub fn power_of_two<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Option<Lvl> {
     let pow2 = builtins.global(Known::PreludePow2)?;
     let value_of = |side: &Value<'r>| match applied(side) {
         Some((id, [_, x])) if id == nat => match x {
-            Value::Rigid(Head::Var(level), spine) if spine.as_slice().is_empty() => Some(*level),
+            Value::Var(level, spine) if spine.as_slice().is_empty() => Some(*level),
             _ => None,
         },
         _ => None,
@@ -208,9 +208,7 @@ pub fn power_of_two<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Option<Lvl> {
 /// A global and what it is applied to, whether it unfolds or not.
 fn applied<'a, 'r>(value: &'a Value<'r>) -> Option<(GlobalId, &'a [Value<'r>])> {
     let (id, spine) = match value {
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
-            (*id, spine)
-        }
+        Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _) => (*id, spine),
         _ => return None,
     };
     match spine.as_slice() {

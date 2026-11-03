@@ -40,7 +40,7 @@ use crate::ids::{CtorId, GlobalId, Lvl, TermId};
 use crate::integer::IntegerType;
 use crate::library::Known;
 use crate::term::Written;
-use crate::value::{Elim, Env, FormValue, Head, Lazy, Value, Work};
+use crate::value::{Elim, Env, FormValue, Lazy, Value, Work};
 
 /// The level of the first symbol. No scope is that deep.
 pub(super) const SYMBOL_BASE: u32 = 1 << 30;
@@ -185,7 +185,7 @@ pub(super) fn is_symbol(level: Lvl) -> bool {
 /// The number of a symbol.
 fn number_of_symbol<'r>(value: &Value<'r>) -> Option<u32> {
     match value {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() && is_symbol(*level) => {
+        Value::Var(level, spine) if spine.is_empty() && is_symbol(*level) => {
             Some(level.0.saturating_sub(SYMBOL_BASE))
         }
         _ => None,
@@ -469,9 +469,9 @@ impl<'r> Run<'_, '_, 'r> {
     /// [`crate::strict::Run::project`], [`crate::strict::Run::branch`].
     pub(super) fn is_a_name(&mut self, value: &Value<'r>) -> Result<bool, Stop> {
         match value {
-            Value::Rigid(Head::Var(level), _) => Ok(is_symbol(*level)),
-            Value::Rigid(Head::Form(_), _) => Ok(true),
-            Value::Rigid(Head::Global(id), spine) if !spine.is_empty() => {
+            Value::Var(level, _) => Ok(is_symbol(*level)),
+            Value::Form(_, _) => Ok(true),
+            Value::Global(id, spine) if !spine.is_empty() => {
                 let ty = self.global_type(*id)?;
                 self.erased_global(*id, &ty)
             }
@@ -501,7 +501,7 @@ impl<'r> Run<'_, '_, 'r> {
                 return true;
             }
             current = match &current {
-                Value::Rigid(Head::Form(form), _) => match &**form {
+                Value::Form(form, _) => match &**form {
                     FormValue::Field(base, ..) | FormValue::Arm(base, ..) => *base,
                     _ => return false,
                 },
@@ -527,9 +527,7 @@ impl<'r> Run<'_, '_, 'r> {
             Value::Integer(IntegerType::U64, number) => {
                 usize::try_from(number.get()).map_err(|_| Stop::CutShort(Limit::Cells))
             }
-            Value::Rigid(Head::Var(level), _) if !is_symbol(level) => {
-                Err(Stop::Stuck(Stuck::Var(level)))
-            }
+            Value::Var(level, _) if !is_symbol(level) => Err(Stop::Stuck(Stuck::Var(level))),
             other => match eval::number_of(self.cx, other, 0)? {
                 Some(number) => usize::try_from(number).map_err(|_| Stop::CutShort(Limit::Cells)),
                 None => Err(Stop::Stuck(Stuck::Extern(id))),
@@ -552,10 +550,10 @@ impl<'r> Run<'_, '_, 'r> {
                 return Ok((number, normalized(steps.into_iter().rev())));
             }
             match &current {
-                Value::Rigid(Head::Var(level), _) if !is_symbol(*level) => {
+                Value::Var(level, _) if !is_symbol(*level) => {
                     return Err(Stop::Stuck(Stuck::Var(*level)));
                 }
-                Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
+                Value::Form(form, spine) if spine.is_empty() => match &**form {
                     FormValue::Field(base, field, _) => {
                         steps.push(Step::Field(*field));
                         current = *base;
@@ -581,7 +579,10 @@ impl<'r> Run<'_, '_, 'r> {
                 }
             }
             match current {
-                Value::Unfold(..) | Value::Flex(..) => current = self.whnf(current)?,
+                Value::UnfoldGlobal(..)
+                | Value::UnfoldFix(..)
+                | Value::UnfoldLocal(..)
+                | Value::Flex(..) => current = self.whnf(current)?,
                 _ => return Err(Stop::Stuck(Stuck::Extern(id))),
             }
         }

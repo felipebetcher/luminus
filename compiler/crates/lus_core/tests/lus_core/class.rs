@@ -15,7 +15,7 @@ use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{PiClass, SortClass, Unfold, Written};
 use lus_core::testing::{Builder, Tokens};
-use lus_core::value::{Env, Head, Spine, Value};
+use lus_core::value::{Env, Spine, Value};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -1044,10 +1044,10 @@ fn a_stuck_loop_or_a_decided_hole_is_one() {
     let mut b = f.b;
     let region = Region::new();
     let cx = b.take_cx(&region);
-    let fix = Value::Rigid(Head::Fix(FixId::new(0), Env::empty()), Spine::new());
+    let fix = Value::Fix(FixId::new(0), Env::empty(), Spine::new());
     assert_eq!(ok(class_of(&cx, Locals::closed(), &fix)), Class4::One);
     let decided = ok(eval(&cx, &Env::empty(), hole));
-    assert!(matches!(decided, Value::Rigid(Head::Decided(_), _)));
+    assert!(matches!(decided, Value::Decided(_, _)));
     assert_eq!(ok(class_of(&cx, Locals::closed(), &decided)), Class4::One);
 }
 

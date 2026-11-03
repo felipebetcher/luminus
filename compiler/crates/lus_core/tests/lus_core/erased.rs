@@ -35,7 +35,7 @@ use lus_core::term::{
     Written,
 };
 use lus_core::testing::{Builder, Tokens};
-use lus_core::value::{Bits, Env, Head, Value};
+use lus_core::value::{Bits, Env, Value};
 
 // ---- making terms with origins ----------------------------------------------
 
@@ -398,9 +398,7 @@ impl<'r> Run<'r> {
                 }
             }
             Ok(match value {
-                Value::Rigid(Head::Global(id), spine) if spine.is_empty() && ids.contains(id) => {
-                    None
-                }
+                Value::Global(id, spine) if spine.is_empty() && ids.contains(id) => None,
                 _ => Some(SizeReason::Unknown),
             })
         };

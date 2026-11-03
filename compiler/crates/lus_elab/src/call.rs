@@ -13,7 +13,7 @@ use lus_core::ids::{Lvl, Mark, Origin, TelescopeId, TermId};
 use lus_core::library::Known;
 use lus_core::meta::MetaMode;
 use lus_core::term::{Binder, PiClass, Role, Term};
-use lus_core::value::{Closure, Env, Head, Value};
+use lus_core::value::{Closure, Env, Value};
 use lus_core::zonk::zonk;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -78,9 +78,7 @@ impl<'r> Binders<'r> {
                 other => *other,
             };
             forced.push(match seen {
-                Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
-                    Value::Rigid(Head::Var(level), spine)
-                }
+                Value::Var(level, spine) if spine.is_empty() => Value::Var(level, spine),
                 _ => *value,
             });
         }
@@ -1096,7 +1094,7 @@ fn match_with<'r>(
         ctx, binders, &list, &mut metas, &mut terms, &every, origin, call,
     )?;
     for (value, carried) in values.iter_mut().zip(&metas) {
-        if let Value::Rigid(Head::Form(form), spine) = carried
+        if let Value::Form(form, spine) = carried
             && spine.is_empty()
             && matches!(&**form, lus_core::value::FormValue::Sized(..))
         {
@@ -1891,7 +1889,7 @@ pub fn apply_binders<'r>(
 /// and the value itself otherwise.
 fn list_of_sized<'a, 'r>(value: &'a Value<'r>) -> &'a Value<'r> {
     match value {
-        Value::Rigid(Head::Form(form), spine)
+        Value::Form(form, spine)
             if spine.is_empty()
                 && let lus_core::value::FormValue::Sized(list, _) = form.get() =>
         {
@@ -2711,7 +2709,7 @@ fn array_parts<'r>(
         .global(Known::PreludeArray)?;
     let head = ctx.eval(fun).and_then(|head| ctx.force(&head)).ok()?;
     match head {
-        Value::Rigid(Head::Global(id), ref spine) if id == array && spine.is_empty() => {}
+        Value::Global(id, ref spine) if id == array && spine.is_empty() => {}
         _ => return None,
     }
     match matched.terms.as_slice() {

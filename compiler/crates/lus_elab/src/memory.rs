@@ -24,7 +24,7 @@ use lus_core::nat::BigUint;
 use lus_core::term::{
     Binder, BranchData, CELL_ACCESS, CELL_AT, CELL_FRAME, Form, LetData, MatchData, Term, Written,
 };
-use lus_core::value::{Elim, FormValue, Former, Head, Lazy, Value};
+use lus_core::value::{Elim, FormValue, Former, Lazy, Value};
 use lus_decide::contents::{Blocked, Normal};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -419,14 +419,13 @@ pub fn left_out_with_length<'r>(
     ) {
         return Ok(term);
     }
-    if let Value::Rigid(Head::Form(form), spine) =
-        lus_core::eval::force_keeping_lengths(ctx.cx(), *value, 0)?
+    if let Value::Form(form, spine) = lus_core::eval::force_keeping_lengths(ctx.cx(), *value, 0)?
         && spine.is_empty()
         && matches!(*form, FormValue::Sized(..))
     {
         return Ok(term);
     }
-    if let Value::Rigid(Head::Var(level), spine) = ctx.force(value)?
+    if let Value::Var(level, spine) = ctx.force(value)?
         && spine.is_empty()
         && matches!(
             ctx.force(&crate::moves::local_type(ctx, level)?)?,
@@ -3104,7 +3103,7 @@ fn full<'r>(ctx: &mut Ctx<'_, 'r>, made: &Applied<'r>, text: &str, origin: Origi
     };
     // The access that answered says where it was emptied.
     let since = made.argument(ctx, "access").and_then(|(access, _)| {
-        let Ok(Value::Rigid(Head::Var(level), _)) = ctx.force(&access) else {
+        let Ok(Value::Var(level, _)) = ctx.force(&access) else {
             return None;
         };
         let state = ctx.memory_now();
@@ -3275,8 +3274,7 @@ fn full_in_hand<'r>(
     let folded =
         lus_core::eval::force_at_with(ctx.cx(), *content, 0, lus_core::eval::Unfolding::No)?;
     let (head, spine) = match &folded {
-        Value::Rigid(Head::Global(head), spine)
-        | Value::Unfold(lus_core::value::UnfoldHead::Global(head), spine, _) => (*head, spine),
+        Value::Global(head, spine) | Value::UnfoldGlobal(head, spine, _) => (*head, spine),
         _ => return Ok(None),
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -3432,7 +3430,7 @@ fn side_not_full_by_case<'r>(
     };
     let written =
         lus_core::eval::force_at_with(ctx.cx(), *content, 0, lus_core::eval::Unfolding::No)?;
-    let Value::Rigid(Head::Var(level), spine) = written else {
+    let Value::Var(level, spine) = written else {
         return Ok(None);
     };
     let [Elim::Match(id, env)] = spine.as_slice() else {
@@ -3679,8 +3677,8 @@ fn length_of_cells<'r>(
             let folded =
                 lus_core::eval::force_at_with(ctx.cx(), current, 0, lus_core::eval::Unfolding::No)?;
             let (id, spine) = match &folded {
-                Value::Rigid(Head::Global(id), spine) => (*id, spine),
-                Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) => (*id, spine),
+                Value::Global(id, spine) => (*id, spine),
+                Value::UnfoldGlobal(id, spine, _) => (*id, spine),
                 _ => break,
             };
             let [Elim::App(written)] = spine.as_slice() else {
@@ -5550,24 +5548,22 @@ fn placed<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, Option<Placed>>
     let mut at = ctx.force(at)?;
     for _ in 0..crate::path::MAX_PATH {
         let outer = match &at {
-            Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
+            Value::Global(id, spine) if spine.is_empty() => {
                 let cell = ctx.cx().signature().static_cell(*id).is_some();
                 return Ok(cell.then_some(Placed::Static(*id)));
             }
             // `x.ref`, the address of what the cell of a local gave.
-            Value::Rigid(Head::Var(level), spine)
-                if matches!(spine.as_slice(), [Elim::Proj(CELL_AT, _)]) =>
-            {
+            Value::Var(level, spine) if matches!(spine.as_slice(), [Elim::Proj(CELL_AT, _)]) => {
                 return Ok(gave_a_cell(ctx, *level)?.then_some(Placed::Frame));
             }
-            Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
+            Value::Form(form, spine) if spine.is_empty() => match &**form {
                 FormValue::ConstantRef(id) => return Ok(Some(Placed::Constant(*id))),
                 FormValue::Field(base, ..) => *base,
                 _ => return Ok(None),
             },
             // A cell, a range, or the same address at another type: each
             // names its base third.
-            Value::Rigid(Head::Global(id), spine)
+            Value::Global(id, spine)
                 if Some(*id) == builtins.global(Known::MemoryAtCell)
                     || Some(*id) == builtins.global(Known::MemoryAtOffset)
                     || Some(*id) == builtins.global(Known::MemoryRetype) =>
@@ -6237,7 +6233,12 @@ pub fn forget<'r>(
     let result = applied(ctx, forget, vec![*cell, *at, *content, value])?;
     // The result of a declared function is read off its type.
     let result = match ctx.force(&result)? {
-        Value::Rigid(..) => {
+        Value::Var(..)
+        | Value::Global(..)
+        | Value::Fix(..)
+        | Value::Decided(..)
+        | Value::Bound(..)
+        | Value::Form(..) => {
             let mut locals = ctx.scope_locals();
             let (cx, levels) = ctx.core_mut();
             lus_core::check::typing::type_of(cx, levels, &mut locals, call)?
@@ -6715,7 +6716,7 @@ pub(crate) fn field_of_any<'r>(
 
 /// The address of the record, when an address is that of a field of it.
 pub(crate) fn field_base<'r>(at: &Value<'r>) -> Option<Value<'r>> {
-    let Value::Rigid(Head::Form(form), spine) = at else {
+    let Value::Form(form, spine) = at else {
         return None;
     };
     match (&**form, spine.is_empty()) {
@@ -6912,8 +6913,7 @@ fn stated_view<'r>(
     for token in tokens {
         let forced = ctx.force(&token.ty)?;
         let args = match &forced {
-            Value::Rigid(Head::Global(id), spine)
-            | Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _)
+            Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _)
                 if *id == access || *id == shell =>
             {
                 // An access has four arguments, and a shell five.

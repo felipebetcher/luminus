@@ -22,7 +22,7 @@ use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
 use lus_core::term::{BranchData, MatchData, Term, Written};
-use lus_core::value::{Elim, Env, Head, Spine, Value};
+use lus_core::value::{Elim, Env, Spine, Value};
 
 use lus_syntax::ast::{Expr, ExprId};
 
@@ -136,9 +136,17 @@ fn as_append<'r>(
     // binders: a stuck one is that `match` at the end of a spine.
     let value = &ctx.force(value)?;
     let (spine, rebuild): (&[Elim], Rebuild) = match value {
-        Value::Rigid(_, spine) => (spine.as_slice(), |region, elims, value| match value {
-            Value::Rigid(head, _) => Value::Rigid(*head, Spine::of(region, &elims)),
-            other => *other,
+        Value::Var(_, spine)
+        | Value::Global(_, spine)
+        | Value::Fix(_, _, spine)
+        | Value::Decided(_, spine)
+        | Value::Bound(_, _, spine)
+        | Value::Form(_, spine) => (spine.as_slice(), |region, elims, value| {
+            let mut value = *value;
+            if let Some(spine) = value.spine_mut() {
+                *spine = Spine::of(region, &elims);
+            }
+            value
         }),
         Value::Flex(_, spine) => (spine.as_slice(), |region, elims, value| match value {
             Value::Flex(meta, _) => Value::Flex(*meta, Spine::of(region, &elims)),
@@ -208,7 +216,7 @@ pub(crate) fn hides_trace<'r>(ctx: &Ctx<'_, 'r>, tuple: &Value<'r>, depth: Lvl) 
         if let Some((global, [trace])) = ty.call()
             && global == host
             && let Some((_, front, _)) = as_append(ctx, trace)?
-            && let Value::Rigid(Head::Var(level), spine) = ctx.force(&front)?
+            && let Value::Var(level, spine) = ctx.force(&front)?
             && spine.is_empty()
             && level >= depth
             && level.0 < depth.0.saturating_add(at)
@@ -332,12 +340,10 @@ fn step<'r>(
                 });
                 now = *tail;
             }
-            forced @ Value::Rigid(Head::Var(_), _) => {
-                match cases(ctx, at, &forced, done, item, budget, rec)? {
-                    Some((did, proof)) => break (did, proof.map(|proof| (proof, false))),
-                    None => return Ok(None),
-                }
-            }
+            forced @ Value::Var(_, _) => match cases(ctx, at, &forced, done, item, budget, rec)? {
+                Some((did, proof)) => break (did, proof.map(|proof| (proof, false))),
+                None => return Ok(None),
+            },
             _ => return Ok(None),
         }
     };
@@ -551,7 +557,7 @@ fn cases<'r>(
     if rec >= MAX_CASES {
         return Ok(None);
     }
-    let Value::Rigid(Head::Var(level), spine) = held else {
+    let Value::Var(level, spine) = held else {
         return Ok(None);
     };
     let [Elim::Match(id, env)] = spine.as_slice() else {
@@ -878,8 +884,8 @@ fn given_back<'r>(
         let mut env = have_tuple.env;
         for (number, field) in (0u32..).zip(&have_fields) {
             let ty = ctx.eval_in(&env, field.ty)?;
-            let value = Value::Rigid(
-                Head::Var(result),
+            let value = Value::Var(
+                result,
                 lus_core::value::Spine::one(Elim::Proj(number, field.name)),
             );
             held.push((field.name, number, value, ty));

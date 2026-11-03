@@ -30,7 +30,7 @@ use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::Term;
-use lus_core::value::{Elim, Head, Spine, UnfoldHead, Value};
+use lus_core::value::{Elim, Spine, Value};
 
 use rename::{RenameError, rename};
 
@@ -1034,7 +1034,7 @@ type Parts<'r> = Vec<(Value<'r>, Value<'r>)>;
 ///
 /// "Forced" here is forcing that stops at a glued call (`Unfolding::No`): it
 /// sees through solved metas and defined variables, which is what leaves two
-/// calls of one global as the two `Unfold` values the step is about. Forcing
+/// calls of one global as the two glued calls the step is about. Forcing
 /// all the way would run the two calls and there would be no call left to
 /// compare.
 fn pinned_parts<'r>(
@@ -1097,8 +1097,8 @@ fn former_parts<'r>(cx: &mut Cx<'r>, left: &Value<'r>, right: &Value<'r>) -> Opt
 /// The global a stuck or glued call is a call of, with what waits on it.
 fn global_call<'a, 'r>(value: &'a Value<'r>) -> Option<(GlobalId, &'a Spine<'r>)> {
     match value {
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => Some((*id, spine)),
-        Value::Rigid(Head::Global(id), spine) => Some((*id, spine)),
+        Value::UnfoldGlobal(id, spine, _) => Some((*id, spine)),
+        Value::Global(id, spine) => Some((*id, spine)),
         _ => None,
     }
 }
@@ -1152,7 +1152,7 @@ fn waits_on_its_arguments<'r>(
     value: &Value<'r>,
 ) -> Result<bool, CoreError> {
     let forced = force_at_with(cx, *value, 0, Unfolding::No)?;
-    let Value::Rigid(Head::Global(id), spine) = forced else {
+    let Value::Global(id, spine) = forced else {
         return Ok(false);
     };
     let has_body = cx
@@ -1514,7 +1514,7 @@ fn inner_telescope<'r>(
 /// branch is still solved inside it, as a function of `n`, where `n` is
 /// `succ(k)`. Only something else is forced.
 fn spine_variable<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Lvl>, CoreError> {
-    if let Value::Rigid(Head::Var(level), spine) = value
+    if let Value::Var(level, spine) = value
         && spine.is_empty()
     {
         return Ok(Some(*level));
@@ -1524,7 +1524,7 @@ fn spine_variable<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Lvl>, Cor
         return Ok(Some(level));
     }
     match force(cx, *value)? {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Ok(Some(level)),
+        Value::Var(level, spine) if spine.is_empty() => Ok(Some(level)),
         _ => Ok(None),
     }
 }

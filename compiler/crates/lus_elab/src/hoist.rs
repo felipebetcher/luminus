@@ -1318,7 +1318,13 @@ fn float_entries<'r>(
     if lus_core::float::float_at(ctx.cx(), &forced, 0)? == lus_core::float::Float::Other {
         return Ok(None);
     }
-    let Value::Rigid(_, spine) = forced else {
+    let (Value::Var(_, spine)
+    | Value::Global(_, spine)
+    | Value::Fix(_, _, spine)
+    | Value::Decided(_, spine)
+    | Value::Bound(_, _, spine)
+    | Value::Form(_, spine)) = forced
+    else {
         return Ok(None);
     };
     let Some(lus_core::value::Elim::App(args)) = spine.first() else {
@@ -1404,7 +1410,7 @@ fn no_integer<'r>(
 fn is_address<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let ref_type = ctx.cx().signature().builtins().global(Known::MemoryRef);
     Ok(match ctx.force(ty)? {
-        Value::Rigid(lus_core::value::Head::Global(id), _) => Some(id) == ref_type,
+        Value::Global(id, _) => Some(id) == ref_type,
         _ => false,
     })
 }

@@ -87,7 +87,7 @@ use crate::objective::{Objective, objective_captured};
 use crate::strict::{HolePaths, lambdas_in, mentions_outside};
 use crate::term::{BranchData, FixData, FixKind, Form, MatchData, PiClass};
 use crate::term::{Range, Term, Written};
-use crate::value::{Elim, Env, Head, Value};
+use crate::value::{Elim, Env, Value};
 
 /// The three errors of a use that only an erased definition could make
 /// (`lang.md` 1.2).
@@ -1770,7 +1770,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     fn access_or_full(&self, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
         let builtins = self.cx.signature().builtins();
         Ok(match force_at(self.cx, *ty, rec)? {
-            Value::Rigid(Head::Global(id), _) => builtins.global(Known::MemoryAccess) == Some(id),
+            Value::Global(id, _) => builtins.global(Known::MemoryAccess) == Some(id),
             Value::TypeCon(id, _) => builtins.type_con(Known::PreludeFull) == Some(id),
             _ => false,
         })
@@ -2320,7 +2320,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             // now and whatever its part: the cell does not end
             // (`lang.md` 4.2).
             // So does a field, a cell or a range of it, and its `Shell`.
-            Value::Rigid(Head::Global(id), spine)
+            Value::Global(id, spine)
                 if Some(id) == builtins.global(Known::MemoryAccess)
                     || Some(id) == builtins.global(Known::MemoryShell) =>
             {
@@ -2338,7 +2338,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             Value::TypeCon(id, _) if Some(id) == builtins.type_con(Known::DeviceDevice) => Ok(true),
             // The `Blocking` of the first thread ends with the thread
             // (`lang.md` 4.2).
-            Value::Rigid(Head::Global(id), spine)
+            Value::Global(id, spine)
                 if builtins.first_blocking.is_some()
                     && Some(id) == builtins.global(Known::EffectsBlocking)
                     && spine.is_empty() =>
@@ -2348,7 +2348,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             // The `Mask` of the first thread at `.Top`: every invariant of
             // the thread is closed, and the mask ends with the thread
             // (`lang.md` 4.2).
-            Value::Rigid(Head::Global(id), spine)
+            Value::Global(id, spine)
                 if builtins.first_root.is_some()
                     && Some(id) == builtins.global(Known::InvariantMask) =>
             {
@@ -2362,7 +2362,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                 let bound = force_at(self.cx, *bound, rec)?;
                 Ok(matches!(
                     thread,
-                    Value::Rigid(Head::Global(id), ref spine)
+                    Value::Global(id, ref spine)
                         if Some(id) == builtins.global(Known::InvariantFirst) && spine.is_empty()
                 ) && matches!(
                     bound,
@@ -2426,7 +2426,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         let next = rec.saturating_add(1);
         let builtins = *self.cx.signature().builtins();
         match force_at(self.cx, *ty, rec)? {
-            Value::Rigid(Head::Global(id), spine)
+            Value::Global(id, spine)
                 if Some(id) == builtins.global(Known::MemoryAccess)
                     || Some(id) == builtins.global(Known::MemoryShell) =>
             {
@@ -3048,9 +3048,9 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// former, or a variable of the scope.
     fn head_of(&self, ty: &Value<'r>) -> Option<Datum> {
         match ty {
-            Value::Rigid(Head::Global(id), _) => Some(Datum::Global(*id)),
+            Value::Global(id, _) => Some(Datum::Global(*id)),
             Value::TypeCon(id, _) => Some(Datum::TypeCon(*id)),
-            Value::Rigid(Head::Var(level), _) => {
+            Value::Var(level, _) => {
                 let slot = self.slots.get(level.0 as usize)?;
                 Some(Datum::Name(slot.name))
             }
@@ -4166,20 +4166,20 @@ fn static_cell_of<'r>(
     let mut at = force_at(cx, *at, rec)?;
     for _ in 0..MAX_DEPTH {
         let inner = match &at {
-            Value::Rigid(Head::Global(cell), spine) if spine.is_empty() => {
+            Value::Global(cell, spine) if spine.is_empty() => {
                 return Ok(cx.signature().static_cell(*cell).map(|_| *cell));
             }
-            Value::Rigid(Head::Form(form), spine)
+            Value::Form(form, spine)
                 if spine.is_empty()
                     && let crate::value::FormValue::Field(base, ..)
                     | crate::value::FormValue::Arm(base, ..) = form.get() =>
             {
                 *base
             }
-            Value::Rigid(Head::Form(_), spine) if spine.is_empty() => return Ok(None),
+            Value::Form(_, spine) if spine.is_empty() => return Ok(None),
             // A cell, a range, or the same address at another type: each
             // names its base third.
-            Value::Rigid(Head::Global(id), spine)
+            Value::Global(id, spine)
                 if Some(*id) == builtins.global(Known::MemoryAtCell)
                     || Some(*id) == builtins.global(Known::MemoryAtOffset)
                     || Some(*id) == builtins.global(Known::MemoryRetype) =>

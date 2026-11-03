@@ -56,7 +56,7 @@ use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote, quote_at};
 use crate::signature::GlobalKind;
 use crate::term::{Binder, Written};
-use crate::value::{Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use crate::value::{Elim, Env, FormValue, Spine, Value};
 use crate::walk::{Field, Rules, SelfAt, Walk, argument_of};
 
 /// Whether a type occupies nothing at runtime.
@@ -304,7 +304,7 @@ impl<'r> Rules<'r> for Size<'_, 'r> {
     /// what answers those.
     fn leaf(_: &mut Walk<'_, 'r, Self>, whole: Value<'r>, _: u32) -> Result<NoSize, CoreError> {
         Ok(match whole {
-            Value::Rigid(Head::Form(form), spine)
+            Value::Form(form, spine)
                 if spine.is_empty() && matches!(*form, FormValue::Frame(_)) =>
             {
                 NoSize::Yes
@@ -761,7 +761,7 @@ fn depth_at_most<'r>(
     }
     let of_depth = |cx: &Cx<'r>, value: &Value<'r>| -> Result<Option<Value<'r>>, CoreError> {
         Ok(match force_at(cx, *value, rec)? {
-            Value::Rigid(Head::Global(id), spine) if id == depth => match spine.as_slice() {
+            Value::Global(id, spine) if id == depth => match spine.as_slice() {
                 [Elim::App(of)] if of.len() == 1 => of.first().cloned(),
                 _ => None,
             },
@@ -953,28 +953,25 @@ impl<'r> Matcher<'r> {
         let pattern = force_at_with(cx, *pattern, rec, Unfolding::No)?;
         let forced = force_at_with(cx, *target, rec, Unfolding::No)?;
         match (&pattern, &forced) {
-            (Value::Rigid(Head::Var(level), spine), _) => match self.unknown(*level) {
+            (Value::Var(level, spine), _) => match self.unknown(*level) {
                 // An unknown applied to arguments asks for a function, which
                 // no first-order answer gives.
                 Some(_) if !spine.is_empty() => Ok(false),
                 Some(place) => self.bind(cx, levels, place, target, rec),
                 None => match &forced {
-                    Value::Rigid(Head::Var(other), second) if other == level => {
+                    Value::Var(other, second) if other == level => {
                         self.spines(cx, levels, spine, second, rec)
                     }
                     _ => Ok(false),
                 },
             },
-            (Value::Rigid(Head::Global(one), first), Value::Rigid(Head::Global(other), second)) => {
+            (Value::Global(one, first), Value::Global(other, second)) => {
                 if one != other {
                     return Ok(false);
                 }
                 self.spines(cx, levels, first, second, rec)
             }
-            (
-                Value::Unfold(UnfoldHead::Global(one), first, _),
-                Value::Unfold(UnfoldHead::Global(other), second, _),
-            ) => {
+            (Value::UnfoldGlobal(one, first, _), Value::UnfoldGlobal(other, second, _)) => {
                 if one != other {
                     return Ok(false);
                 }

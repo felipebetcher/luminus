@@ -47,7 +47,7 @@ use lus_core::print::print_term;
 use lus_core::signature::GlobalKind;
 use lus_core::store::TermStore;
 use lus_core::term::{PiClass, Term, Written};
-use lus_core::value::{Env, Head, UnfoldHead, Value};
+use lus_core::value::{Env, Value};
 
 use super::erase::{Scope, core_error, global_exists, internal, is_type_or_family, origin_of};
 use super::names::rewrite;
@@ -63,7 +63,7 @@ use super::{Instance, InstanceArg, LowerError, TypeKey};
 fn key_value<'r>(cx: &Cx<'r>, arg: &Value<'r>) -> Result<Value<'r>, CoreError> {
     let mut at = *arg;
     for _ in 0..MAX_DEPTH {
-        let Value::Unfold(UnfoldHead::Global(id), spine, work) = &at else {
+        let Value::UnfoldGlobal(id, spine, work) = &at else {
             return Ok(at);
         };
         let Some(decl) = cx.signature().global(*id) else {
@@ -631,7 +631,7 @@ fn takes_and_gives_host<'r>(
     Ok(match host_at(cx, &given, host)? {
         Some(done) => matches!(
             force(cx, done)?,
-            Value::Rigid(Head::Var(Lvl(1)), spine) if spine.is_empty()
+            Value::Var(Lvl(1), spine) if spine.is_empty()
         ),
         None => false,
     })

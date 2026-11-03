@@ -30,8 +30,8 @@ use crate::signature::{Builtins, Computed, Signature};
 use crate::store::TermStore;
 use crate::term::{FixKind, Form, MatchData, Range, Role, Term};
 use crate::term::{Unfold, Written};
-use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Lazy, Spine};
-use crate::value::{Bits, UnfoldHead, Value, Work};
+use crate::value::{Args, Closure, Elim, Env, FormValue, Lazy, Spine};
+use crate::value::{Bits, Value, Work};
 
 /// A variable that a `match` gave a definition.
 #[derive(Clone)]
@@ -1390,8 +1390,8 @@ impl<'r> Cx<'r> {
             .is_some_and(|def| def.number == stamp.number())
     }
 
-    /// How many glued values `force` has unfolded: the number of `Unfold`
-    /// values whose lazy part it ran for the first time. A value that was
+    /// How many glued values `force` has unfolded: the number of glued calls
+    /// whose lazy part it ran for the first time. A value that was
     /// already unfolded is not counted again. Conversion is tested with it,
     /// and `--timings` will report it.
     pub fn forces(&self) -> u64 {
@@ -1619,7 +1619,7 @@ pub fn eval_at<'r>(
         Term::Let(id) => {
             let data = cx.store.let_data(id).ok_or(CoreError::BadId)?;
             let value = match gives_a_new_value(cx, env, data.value, next)? {
-                true => Value::Rigid(Head::Bound(id, *env), Spine::new()),
+                true => Value::Bound(id, *env, Spine::new()),
                 false => eval_at(cx, env, data.value, next)?,
             };
             eval_at(cx, &env.push(cx.region(), value), data.body, next)
@@ -1658,7 +1658,7 @@ pub fn eval_at<'r>(
         Term::Str(id) => Ok(Value::Str(id)),
         // A decided hole has nothing to compute: it is a rigid head with no
         // spine, and a `match` on it is stuck.
-        Term::Decided(id) => Ok(Value::Rigid(Head::Decided(id), Spine::new())),
+        Term::Decided(id) => Ok(Value::Decided(id, Spine::new())),
         Term::Array(elem, len) => Ok(Value::Array(
             cx.region()
                 .alloc((eval_at(cx, env, elem, next)?, eval_at(cx, env, len, next)?)),
@@ -1740,7 +1740,7 @@ fn form_parts<'r>(
 ///
 /// Constant: one allocation of the form.
 pub fn form_value<'r>(region: &'r Region, form: FormValue<'r>) -> Value<'r> {
-    Value::Rigid(Head::Form(region.alloc(form)), Spine::new())
+    Value::Form(region.alloc(form), Spine::new())
 }
 
 /// `[a, b]` as the prelude's list of its elements.
@@ -1838,12 +1838,10 @@ fn no_values<'r>() -> Args<'r> {
 pub(crate) fn global_value<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Value<'r>, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
     match (decl.body, decl.unfold) {
-        (Some(body), Unfold::Transparent) if !cx.signature.is_action(id) => Ok(Value::Unfold(
-            UnfoldHead::Global(id),
-            Spine::new(),
-            cx.global_work(id, body),
-        )),
-        _ => Ok(Value::Rigid(Head::Global(id), Spine::new())),
+        (Some(body), Unfold::Transparent) if !cx.signature.is_action(id) => Ok(
+            Value::UnfoldGlobal(id, Spine::new(), cx.global_work(id, body)),
+        ),
+        _ => Ok(Value::Global(id, Spine::new())),
     }
 }
 
@@ -1866,13 +1864,13 @@ fn fix_value<'r>(
     }
     let data = cx.store.fix_data(id).ok_or(CoreError::BadId)?;
     if data.unfold == Unfold::Opaque {
-        return Ok(Value::Rigid(Head::Fix(id, *env), Spine::new()));
+        return Ok(Value::Fix(id, *env, Spine::new()));
     }
     // A loop of no state is called as soon as it is written (`lang.md` 2.14),
     // so its work is its body. A function waits for `apply`, even one of no
     // parameter (`lang.md` 2.3), and `force` leaves it.
     let work = Lazy::new(cx.region(), Work::Fix(id, *env, no_values()));
-    Ok(Value::Unfold(UnfoldHead::Fix(id, *env), Spine::new(), work))
+    Ok(Value::UnfoldFix(id, *env, Spine::new(), work))
 }
 
 /// The body of a transparent local function with its arguments. The
@@ -1991,7 +1989,7 @@ fn closed_number<'r>(
         // value, which would be a number already had it been closed: the
         // walk stops there, and does not go down every name of the chain
         // (`lang.md` 4.2).
-        if let Value::Rigid(Head::Var(level), spine) = &current
+        if let Value::Var(level, spine) = &current
             && spine.is_empty()
             && cx.is_name(*level)
         {
@@ -2015,10 +2013,10 @@ fn closed_number<'r>(
                 }
             }
             // A constant takes no argument, so unfolding it runs no call.
-            glued @ Value::Unfold(UnfoldHead::Global(_), _, _) if glued_constant(&glued) => {
+            glued @ Value::UnfoldGlobal(_, _, _) if glued_constant(&glued) => {
                 current = force_at(cx, glued, step)?;
             }
-            Value::Unfold(UnfoldHead::Global(id), spine, glued) => {
+            Value::UnfoldGlobal(id, spine, glued) => {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(None);
                 };
@@ -2035,20 +2033,19 @@ fn closed_number<'r>(
                 // of the program on closed arguments (`lang.md` 3.1): its
                 // body runs, and what it gives is read again. A call stuck
                 // on what is not closed is no number.
-                let unfolded = force_at(
-                    cx,
-                    Value::Unfold(UnfoldHead::Global(id), spine, glued),
-                    step,
-                )?;
-                if matches!(unfolded, Value::Unfold(UnfoldHead::Global(_), _, _)) {
+                let unfolded = force_at(cx, Value::UnfoldGlobal(id, spine, glued), step)?;
+                if matches!(unfolded, Value::UnfoldGlobal(_, _, _)) {
                     return Ok(None);
                 }
                 current = unfolded;
             }
             // `self` of a definition, a loop or a local function, on closed
             // arguments, is read the same way.
-            fix @ Value::Unfold(UnfoldHead::Fix(..), _, _) => {
-                let Value::Unfold(_, spine, _) = &fix else {
+            fix @ Value::UnfoldFix(_, _, _, _) => {
+                let (Value::UnfoldGlobal(_, spine, _)
+                | Value::UnfoldFix(_, _, spine, _)
+                | Value::UnfoldLocal(_, spine, _)) = &fix
+                else {
                     return Ok(None);
                 };
                 let closed = match spine.as_slice() {
@@ -2059,7 +2056,7 @@ fn closed_number<'r>(
                     return Ok(None);
                 }
                 let unfolded = force_at(cx, fix, step)?;
-                if matches!(unfolded, Value::Unfold(UnfoldHead::Fix(..), _, _)) {
+                if matches!(unfolded, Value::UnfoldFix(_, _, _, _)) {
                     return Ok(None);
                 }
                 current = unfolded;
@@ -2089,7 +2086,7 @@ fn is_closed<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<bool, Cor
     Ok(match force_at_with(cx, *value, step, Unfolding::No)? {
         Value::Nat(_) | Value::Integer(..) => true,
         Value::Ctor(_, args) => args_closed(cx, &args, step)?,
-        Value::Unfold(UnfoldHead::Global(_) | UnfoldHead::Fix(..), spine, _) => {
+        Value::UnfoldGlobal(_, spine, _) | Value::UnfoldFix(_, _, spine, _) => {
             match spine.as_slice() {
                 [] => true,
                 [Elim::App(args)] => args_closed(cx, args, step)?,
@@ -2102,7 +2099,7 @@ fn is_closed<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<bool, Cor
 
 /// True for a glued global with nothing applied to it.
 fn glued_constant<'r>(value: &Value<'r>) -> bool {
-    matches!(value, Value::Unfold(UnfoldHead::Global(_), spine, _) if spine.is_empty())
+    matches!(value, Value::UnfoldGlobal(_, spine, _) if spine.is_empty())
 }
 
 /// An argument of a builtin as a closed number, when it is one: forced, and
@@ -2149,9 +2146,7 @@ pub fn repeat_of<'r>(
     let Some(replicate) = cx.signature.builtins().global(Known::PreludeReplicate) else {
         return Ok(None);
     };
-    let Value::Unfold(UnfoldHead::Global(id), spine, _) =
-        force_at_with(cx, *value, depth, Unfolding::No)?
-    else {
+    let Value::UnfoldGlobal(id, spine, _) = force_at_with(cx, *value, depth, Unfolding::No)? else {
         return Ok(None);
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -2229,8 +2224,7 @@ pub fn cells_of<'r>(
     let mut writes = Vec::new();
     let mut current = *value;
     loop {
-        let Value::Unfold(UnfoldHead::Global(id), spine, _) =
-            force_at_with(cx, current, depth, Unfolding::No)?
+        let Value::UnfoldGlobal(id, spine, _) = force_at_with(cx, current, depth, Unfolding::No)?
         else {
             return Ok(None);
         };
@@ -2319,57 +2313,74 @@ pub fn apply_at<'r>(
             let env = closure.env.extend_shared(cx.region, &args);
             eval_at(cx, &env, closure.body, next)
         }
-        Value::Rigid(head, mut spine) => {
-            if args.is_empty() && is_call_already(cx, &head_fix(&head), &spine) {
-                return Ok(Value::Rigid(head, spine));
-            }
-            if spine.is_empty()
-                && let Head::Global(id) = &head
-                && let Some(value) = builtin_call(cx, *id, &args, next)?
-            {
-                return Ok(value);
-            }
-            spine.push(cx.region(), Elim::App(args));
-            Ok(Value::Rigid(head, spine))
-        }
         Value::Flex(meta, mut spine) => {
             spine.push(cx.region(), Elim::App(args));
             Ok(Value::Flex(meta, spine))
         }
-        Value::Unfold(head, mut spine, work) => {
-            let fix = match &head {
-                UnfoldHead::Fix(id, _) => Some(*id),
-                UnfoldHead::Global(_) | UnfoldHead::Local(_) => None,
+        mut stuck if stuck.is_rigid() => {
+            let fix = match stuck {
+                Value::Fix(id, ..) => Some(id),
+                _ => None,
             };
-            if args.is_empty() && is_call_already(cx, &fix, &spine) {
-                return Ok(Value::Unfold(head, spine, work));
+            if args.is_empty()
+                && stuck
+                    .spine()
+                    .is_some_and(|spine| is_call_already(cx, &fix, spine))
+            {
+                return Ok(stuck);
             }
-            if spine.is_empty()
-                && let UnfoldHead::Global(id) = &head
-                && let Some(value) = builtin_call(cx, *id, &args, next)?
+            if let Value::Global(id, spine) = stuck
+                && spine.is_empty()
+                && let Some(value) = builtin_call(cx, id, &args, next)?
             {
                 return Ok(value);
             }
-            // A call that is no term never reduces: it stays the call as it
-            // is written, stuck on its head (rule 6 of `lang.md` 1.3).
-            if spine.is_empty()
-                && let UnfoldHead::Global(id) = &head
-                && !arguments_are_known(cx, *id, &args, next)?
+            if let Some(spine) = stuck.spine_mut() {
+                spine.push(cx.region(), Elim::App(args));
+            }
+            Ok(stuck)
+        }
+        mut glued if glued.is_unfold() => {
+            let fix = match glued {
+                Value::UnfoldFix(id, ..) => Some(id),
+                _ => None,
+            };
+            if args.is_empty()
+                && glued
+                    .spine()
+                    .is_some_and(|spine| is_call_already(cx, &fix, spine))
             {
-                return Ok(Value::Rigid(Head::Global(*id), Spine::one(Elim::App(args))));
+                return Ok(glued);
+            }
+            if let Value::UnfoldGlobal(id, spine, _) = glued
+                && spine.is_empty()
+            {
+                if let Some(value) = builtin_call(cx, id, &args, next)? {
+                    return Ok(value);
+                }
+                // A call that is no term never reduces: it stays the call as
+                // it is written, stuck on its head (rule 6 of `lang.md` 1.3).
+                if !arguments_are_known(cx, id, &args, next)? {
+                    return Ok(Value::Global(id, Spine::one(Elim::App(args))));
+                }
             }
             // A local function runs its body here and not through the value it
             // was: only a call knows what to put under its binders.
-            if spine.is_empty()
-                && let UnfoldHead::Fix(id, made_in) = &head
-            {
-                let glued = Lazy::new(cx.region(), Work::Fix(*id, *made_in, args));
-                spine.push(cx.region(), Elim::App(args));
-                return Ok(Value::Unfold(head, spine, glued));
+            let fresh_fix = match glued {
+                Value::UnfoldFix(id, made_in, spine, _) if spine.is_empty() => Some((id, made_in)),
+                _ => None,
+            };
+            if let Some(lazy) = glued.lazy_mut() {
+                let work = match fresh_fix {
+                    Some((id, made_in)) => Work::Fix(id, made_in, args),
+                    None => Work::Apply(*lazy, args),
+                };
+                *lazy = Lazy::new(cx.region(), work);
             }
-            let glued = Lazy::new(cx.region(), Work::Apply(work, args));
-            spine.push(cx.region(), Elim::App(args));
-            Ok(Value::Unfold(head, spine, glued))
+            if let Some(spine) = glued.spine_mut() {
+                spine.push(cx.region(), Elim::App(args));
+            }
+            Ok(glued)
         }
         Value::Ctor(id, held) => ctor_value(cx, id, joined(cx.region, &held, &args), next),
         Value::TypeCon(id, held) => Ok(Value::TypeCon(id, joined(cx.region, &held, &args))),
@@ -2573,7 +2584,7 @@ fn call_gives_a_new_value<'r>(
     // which one is not known.
     let callee = eval_at(cx, env, fun, depth)?;
     Ok(match force_at(cx, callee, depth)? {
-        Value::Rigid(Head::Var(level), spine) => {
+        Value::Var(level, spine) => {
             cx.in_program(level) && spine.iter().all(|elim| matches!(elim, Elim::Proj(..)))
         }
         _ => false,
@@ -2605,12 +2616,12 @@ pub fn callee_global<'r>(
         let at = depth.saturating_add(step);
         current = force_at_with(cx, current, at, Unfolding::No)?;
         match &current {
-            Value::Rigid(Head::Global(id), spine) if spine.is_empty() => return Ok(Some(*id)),
-            Value::Unfold(UnfoldHead::Global(id), spine, _) if spine.is_empty() => {
+            Value::Global(id, spine) if spine.is_empty() => return Ok(Some(*id)),
+            Value::UnfoldGlobal(id, spine, _) if spine.is_empty() => {
                 return Ok(Some(*id));
             }
             // A path of fields on a definition: the definition is read.
-            Value::Unfold(UnfoldHead::Global(_), spine, work)
+            Value::UnfoldGlobal(_, spine, work)
                 if spine.iter().all(|elim| matches!(elim, Elim::Proj(..))) =>
             {
                 current = work.get(cx, at)?;
@@ -2799,12 +2810,9 @@ fn code_in<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<Code, CoreE
     // 2.15). A function is its code address. Any other value holds what
     // its value form holds: the name of a record of functions stands for
     // the record, and holds the actions it holds.
-    if matches!(value, Value::Unfold(UnfoldHead::Global(_), spine, _) if spine.is_empty()) {
+    if matches!(value, Value::UnfoldGlobal(_, spine, _) if spine.is_empty()) {
         let forced = force_at(cx, *value, next)?;
-        if matches!(
-            forced,
-            Value::Lam(_) | Value::Unfold(UnfoldHead::Fix(..), ..)
-        ) {
+        if matches!(forced, Value::Lam(_) | Value::UnfoldFix(..)) {
             return Ok(Code::Closed);
         }
         return Ok(match code_in(cx, &forced, next)? {
@@ -2835,19 +2843,24 @@ fn code_in<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<Code, CoreE
         }
         // The body of a local function stands under its binders and the
         // function itself.
-        Value::Unfold(UnfoldHead::Fix(id, made_in), spine, _) if spine.is_empty() => {
+        Value::UnfoldFix(id, made_in, spine, _) if spine.is_empty() => {
             let data = cx.store.fix_data(id).ok_or(CoreError::BadId)?;
             let binders = cx.store.telescope_len(data.telescope).saturating_add(1);
             runs(&made_in, binders, data.body)
         }
-        Value::Rigid(Head::Global(id), spine) if cx.signature.is_action(id) || spine.is_empty() => {
+        Value::Global(id, spine) if cx.signature.is_action(id) || spine.is_empty() => {
             Ok(match cx.signature.is_action(id) {
                 true => Code::Action,
                 false => Code::Closed,
             })
         }
-        Value::Rigid(Head::Var(level), _) if !cx.in_program(level) => Ok(Code::Closed),
-        Value::Rigid(..) => Ok(Code::Open),
+        Value::Var(level, _) if !cx.in_program(level) => Ok(Code::Closed),
+        Value::Var(..)
+        | Value::Global(..)
+        | Value::Fix(..)
+        | Value::Decided(..)
+        | Value::Bound(..)
+        | Value::Form(..) => Ok(Code::Open),
         Value::Tuple(_, fields) | Value::Ctor(_, fields) => {
             let mut worst = Code::Closed;
             for field in fields.iter() {
@@ -2856,14 +2869,6 @@ fn code_in<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<Code, CoreE
             Ok(worst)
         }
         _ => Ok(Code::Closed),
-    }
-}
-
-/// The local function a stuck head stands for, when it is one.
-fn head_fix<'r>(head: &Head<'r>) -> Option<FixId> {
-    match head {
-        Head::Fix(id, _) => Some(*id),
-        _ => None,
     }
 }
 
@@ -3307,7 +3312,7 @@ fn lane_call<'r>(
         apply_at(cx, head, args, depth).map(Some)
     };
     loop {
-        let Value::Rigid(Head::Global(id), spine) = force_at(cx, vector, depth)? else {
+        let Value::Global(id, spine) = force_at(cx, vector, depth)? else {
             return stuck(passed);
         };
         let [Elim::App(call), Elim::Proj(0, _)] = &spine[..] else {
@@ -4085,8 +4090,8 @@ fn decided_proof<'r>(
     args: &[Value<'r>],
 ) -> Option<Value<'r>> {
     let id = id?;
-    Some(Value::Rigid(
-        Head::Decided(id),
+    Some(Value::Decided(
+        id,
         Spine::one(Elim::App(region.run(args.to_vec()))),
     ))
 }
@@ -4256,6 +4261,29 @@ fn decision<'r>(
     )))
 }
 
+/// `stuck`, a stuck value, a `Flex` or a glued call, with `elim` added to
+/// what waits on it. A glued call unfolds then to what `work` makes of what
+/// it unfolded to before.
+///
+/// # Cost
+///
+/// Constant: one push onto the spine, and for a glued call one cell in the
+/// region. The head is left where it is.
+fn push_onto<'r>(
+    cx: &Cx<'r>,
+    mut stuck: Value<'r>,
+    elim: Elim<'r>,
+    work: impl FnOnce(Lazy<'r>) -> Work<'r>,
+) -> Value<'r> {
+    if let Some(lazy) = stuck.lazy_mut() {
+        *lazy = Lazy::new(cx.region(), work(*lazy));
+    }
+    if let Some(spine) = stuck.spine_mut() {
+        spine.push(cx.region(), elim);
+    }
+    stuck
+}
+
 /// One field of a tuple or of a one-constructor value, by its number. The name
 /// rides along so that a stuck projection can be written back out.
 ///
@@ -4308,18 +4336,10 @@ pub fn project_at<'r>(
             let (params, _) = ctor_arity(cx, id)?;
             at(&args, params.saturating_add(field as usize))
         }
-        Value::Rigid(head, mut spine) => {
-            spine.push(cx.region(), Elim::Proj(field, name));
-            Ok(Value::Rigid(head, spine))
-        }
-        Value::Flex(meta, mut spine) => {
-            spine.push(cx.region(), Elim::Proj(field, name));
-            Ok(Value::Flex(meta, spine))
-        }
-        Value::Unfold(head, mut spine, work) => {
-            let glued = Lazy::new(cx.region(), Work::Project(work, field, name));
-            spine.push(cx.region(), Elim::Proj(field, name));
-            Ok(Value::Unfold(head, spine, glued))
+        stuck if stuck.spine().is_some() => {
+            Ok(push_onto(cx, stuck, Elim::Proj(field, name), |work| {
+                Work::Project(work, field, name)
+            }))
         }
         // A projection of anything else is a term that cannot be: `Proj` is
         // for a tuple and for a type with one constructor (2.10).
@@ -4430,18 +4450,10 @@ pub fn match_value<'r>(
         }
         // A tuple has one branch, which binds every field.
         Value::Tuple(_, fields) => take_branch(cx, &data, None, fields.to_vec(), &env, next),
-        Value::Rigid(head, mut spine) => {
-            spine.push(cx.region(), Elim::Match(id, env));
-            Ok(Value::Rigid(head, spine))
-        }
-        Value::Flex(meta, mut spine) => {
-            spine.push(cx.region(), Elim::Match(id, env));
-            Ok(Value::Flex(meta, spine))
-        }
-        Value::Unfold(head, mut spine, work) => {
-            let glued = Lazy::new(cx.region(), Work::Match(work, id, env));
-            spine.push(cx.region(), Elim::Match(id, env));
-            Ok(Value::Unfold(head, spine, glued))
+        stuck if stuck.spine().is_some() => {
+            Ok(push_onto(cx, stuck, Elim::Match(id, env), |work| {
+                Work::Match(work, id, env)
+            }))
         }
         // A `match` on a function or on a sort is a term that cannot be.
         _ => Err(CoreError::Malformed),
@@ -4563,7 +4575,7 @@ pub fn force_written<'r>(
     let mut current = value;
     for _ in 0..MAX_DEPTH {
         match force_at_with(cx, current, depth, Unfolding::No)? {
-            Value::Unfold(UnfoldHead::Global(_), spine, work) if spine.is_empty() => {
+            Value::UnfoldGlobal(_, spine, work) if spine.is_empty() => {
                 current = work.get(cx, depth)?;
             }
             other => return Ok(other),
@@ -4590,12 +4602,10 @@ pub fn written_call<'r>(
     depth: u32,
 ) -> Result<Option<(GlobalId, Args<'r>)>, CoreError> {
     Ok(match force_written(cx, *value, depth)? {
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
-            match spine.as_slice() {
-                [Elim::App(args)] => Some((id, *args)),
-                _ => None,
-            }
-        }
+        Value::Global(id, spine) | Value::UnfoldGlobal(id, spine, _) => match spine.as_slice() {
+            [Elim::App(args)] => Some((id, *args)),
+            _ => None,
+        },
         _ => None,
     })
 }
@@ -4680,7 +4690,7 @@ pub fn see_through_local<'r>(
 ) -> Result<Value<'r>, CoreError> {
     let mut current = value;
     let mut step = depth;
-    while let Value::Unfold(UnfoldHead::Local(level), spine, work) = current {
+    while let Value::UnfoldLocal(level, spine, work) = current {
         if step >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -4756,15 +4766,14 @@ pub fn force_keeping_lengths_with<'r>(
 /// numbers.
 fn read_as_written<'r>(
     cx: &Cx<'r>,
-    head: &UnfoldHead<'r>,
-    spine: &Spine<'r>,
+    glued: &Value<'r>,
     unfolding: Unfolding,
     depth: u32,
 ) -> Result<bool, CoreError> {
     if unfolding != Unfolding::Yes {
         return Ok(false);
     }
-    let UnfoldHead::Global(id) = head else {
+    let Value::UnfoldGlobal(id, spine, _) = glued else {
         return Ok(false);
     };
     let builtins = cx.signature().builtins();
@@ -4811,24 +4820,22 @@ pub fn force_borrowed<'a, 'r>(
         return Err(CoreError::TooDeep);
     }
     let forced = match value {
-        Value::Unfold(UnfoldHead::Local(_), _, _) => false,
-        Value::Unfold(head, spine, _) => {
-            let waiting = match head {
-                UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, spine),
-                UnfoldHead::Global(_) | UnfoldHead::Local(_) => false,
+        Value::UnfoldLocal(_, _, _) => false,
+        glued @ (Value::UnfoldGlobal(..) | Value::UnfoldFix(..)) => {
+            let waiting = match glued {
+                Value::UnfoldFix(id, _, spine, _) => fix_is_waiting(cx, *id, spine),
+                _ => false,
             };
-            let written = read_as_written(cx, head, spine, unfolding, depth)?;
+            let written = read_as_written(cx, glued, unfolding, depth)?;
             waiting || written || unfolding == Unfolding::No
         }
         // A meta of a definition left behind finds no value but is solved.
         Value::Flex(meta, _) => cx.metas.lookup(*meta).is_none() && !cx.metas.has_solution(*meta),
-        Value::Rigid(Head::Var(level), _) => cx.def_or_name(*level).is_none(),
-        Value::Rigid(Head::Global(id), spine) => {
+        Value::Var(level, _) => cx.def_or_name(*level).is_none(),
+        Value::Global(id, spine) => {
             cx.rule_of(*id).is_none() || !matches!(spine.first(), Some(Elim::App(_)))
         }
-        Value::Rigid(Head::Form(form), _) => {
-            !(through_lengths && matches!(&**form, FormValue::Sized(..)))
-        }
+        Value::Form(form, _) => !(through_lengths && matches!(&**form, FormValue::Sized(..))),
         _ => true,
     };
     if forced {
@@ -4856,20 +4863,20 @@ fn force_loop<'r>(
             // A binding is read through whatever the unfolding: what is
             // written is its name, and it stands for its value or for what a
             // branch made of it.
-            Value::Unfold(UnfoldHead::Local(level), spine, work) => {
+            Value::UnfoldLocal(level, spine, work) => {
                 let found = local_value(cx, level, &work, step)?;
                 current = apply_spine(cx, found, spine, step)?;
             }
-            Value::Unfold(head, spine, work) => {
+            glued @ (Value::UnfoldGlobal(_, _, work) | Value::UnfoldFix(_, _, _, work)) => {
                 // A local function that has no arguments yet is a value: there
                 // is nothing to compute until it is called.
-                let waiting = match &head {
-                    UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, &spine),
-                    UnfoldHead::Global(_) | UnfoldHead::Local(_) => false,
+                let waiting = match glued {
+                    Value::UnfoldFix(id, _, spine, _) => fix_is_waiting(cx, id, &spine),
+                    _ => false,
                 };
-                let written = read_as_written(cx, &head, &spine, unfolding, step)?;
+                let written = read_as_written(cx, &glued, unfolding, step)?;
                 if waiting || written || unfolding == Unfolding::No {
-                    return Ok(Value::Unfold(head, spine, work));
+                    return Ok(glued);
                 }
                 // A value that was unfolded once keeps its answer, so only the
                 // first time is work and only that is counted. The cell is
@@ -4887,9 +4894,9 @@ fn force_loop<'r>(
                 Some(value) => current = value,
                 None => return Ok(Value::Flex(meta, spine)),
             },
-            Value::Rigid(Head::Var(level), spine) => match cx.def_or_name(level).cloned() {
+            Value::Var(level, spine) => match cx.def_or_name(level).cloned() {
                 Some(value) => current = apply_spine(cx, value, spine, step)?,
-                None => return Ok(Value::Rigid(Head::Var(level), spine)),
+                None => return Ok(Value::Var(level, spine)),
             },
             // A rule of `lang.md` 2.11 fires on closed numbers, and an argument
             // that was an unknown when the call was made is a number once the
@@ -4899,13 +4906,13 @@ fn force_loop<'r>(
             // unfolding and `Unfolding::No` does it too. The rest of the spine
             // waited on the call and runs on what the rule gives, as it does
             // for a variable with a definition right above.
-            Value::Rigid(Head::Global(id), spine) => match numbers_now(cx, id, &spine, step)? {
+            Value::Global(id, spine) => match numbers_now(cx, id, &spine, step)? {
                 Some((value, rest)) => current = apply_spine(cx, value, rest, step)?,
-                None => return Ok(Value::Rigid(Head::Global(id), spine)),
+                None => return Ok(Value::Global(id, spine)),
             },
             // A list with the proof of its length is the list (`lang.md`
             // 2.10): the proof is carried for the types that name it.
-            Value::Rigid(Head::Form(form), spine)
+            Value::Form(form, spine)
                 if through_lengths && matches!(*form, FormValue::Sized(..)) =>
             {
                 let FormValue::Sized(list, _) = *form else {
@@ -4949,10 +4956,10 @@ fn meta_value<'r>(cx: &Cx<'r>, env: &Env<'r>, meta: MetaId) -> Result<Value<'r>,
         // A level stands for itself where `env` gives it what the scope
         // gave it: the variable, or the very value of a name.
         same &= match (value, made_in.at_level(*level)) {
-            (Value::Rigid(Head::Var(at), spine), _) if spine.is_empty() => {
+            (Value::Var(at, spine), _) if spine.is_empty() => {
                 at == level
                     && matches!(made_in.at_level(*level),
-                        Some(Value::Rigid(Head::Var(was), rest)) if was == level && rest.is_empty())
+                        Some(Value::Var(was, rest)) if was == level && rest.is_empty())
             }
             (value, Some(given)) => {
                 value.identity().is_some() && value.identity() == given.identity()
@@ -5431,10 +5438,7 @@ mod tests {
 
         // A forward declaration is stuck until it is given its body, and the
         // body is read from then on.
-        assert!(matches!(
-            seven_of(&cx, forward),
-            Ok(Value::Rigid(Head::Global(_), _))
-        ));
+        assert!(matches!(seven_of(&cx, forward), Ok(Value::Global(_, _))));
         assert_eq!(cx.signature_mut().set_global_body(later, seven), Ok(()));
         assert!(matches!(
             seven_of(&cx, forward),
@@ -5493,7 +5497,7 @@ mod tests {
         // A call of a function with no body is stuck with its `()` kept, so
         // it is never the same value as the function.
         let stuck = eval(&cx, &env, loose_call).and_then(|value| force(&cx, value));
-        let Ok(Value::Rigid(Head::Global(id), spine)) = stuck else {
+        let Ok(Value::Global(id, spine)) = stuck else {
             panic!("a call of an axiom is stuck");
         };
         assert_eq!(id, loose);

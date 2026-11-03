@@ -19,7 +19,7 @@ use lus_core::library::Known;
 use lus_core::nat::BigUint;
 use lus_core::signature::Builtins;
 use lus_core::strict::variables_named;
-use lus_core::value::{Head, Value};
+use lus_core::value::Value;
 use lus_decide::omega::{Decision, decide};
 use lus_diag::codes;
 use lus_diag::diagnostic::Diagnostic;
@@ -417,7 +417,7 @@ fn pending<'r>(
             continue;
         };
         let part_forced = ctx.force(part)?;
-        if let Value::Rigid(Head::Var(part), _) = &part_forced
+        if let Value::Var(part, _) = &part_forced
             && thawed.contains(part)
         {
             continue;
@@ -527,7 +527,7 @@ fn fields_of<'r>(value: &Value<'r>, into: &mut Vec<Lvl>, rec: u32) {
     };
     for field in fields.iter() {
         match field {
-            Value::Rigid(Head::Var(level), _) => into.push(*level),
+            Value::Var(level, _) => into.push(*level),
             other => fields_of(other, into, rec.saturating_add(1)),
         }
     }
@@ -777,7 +777,7 @@ fn accesses<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Vec<Held<'r>>> {
         let [cell, at, content, part] = args.as_slice() else {
             continue;
         };
-        if let Value::Rigid(Head::Var(part), _) = ctx.force(part)?
+        if let Value::Var(part, _) = ctx.force(part)?
             && thawed.contains(&part)
         {
             continue;

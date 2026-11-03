@@ -52,7 +52,7 @@ use lus_core::index_unify::{Indices, unify_indices_at};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, BranchData, MatchData, PiClass, SortClass, Term, Written};
-use lus_core::value::{Closure, Elim, Env, Head, Value};
+use lus_core::value::{Closure, Elim, Env, Value};
 
 use super::types::{PLACEHOLDER, TypeKeys};
 use super::{ErasedUse, Instance, InstanceArg, LowerError};
@@ -964,7 +964,7 @@ fn stands_in_code<'r>(cx: &Cx<'r>, scope: &Scope<'r>, value: TermId) -> Result<b
     }
     let callee = force(cx, eval(cx, scope.env(), fun)?)?;
     Ok(match callee {
-        Value::Rigid(Head::Var(level), spine) => {
+        Value::Var(level, spine) => {
             scope.held(level) == Some(Held::Program)
                 && spine.iter().all(|elim| matches!(elim, Elim::Proj(..)))
         }

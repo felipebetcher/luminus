@@ -85,7 +85,7 @@ use lus_core::valid::{
     Bound, Fails, Found, Leaf, Length, Placed, Valid, Why, kept, kept_goal, valid, valid_of,
 };
 use lus_core::valid_proof::{Unread, array_over_numbers, kept_proof, valid_proof};
-use lus_core::value::{Args, Elim, Env, Head, Spine, UnfoldHead, Value};
+use lus_core::value::{Args, Elim, Env, Spine, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_decide::closure::{Closure, Node, Reason};
 use lus_decide::contents::{self, ContentNames};
@@ -2837,8 +2837,7 @@ impl<'r> Decide<'_, 'r> {
         let called = |cx: &mut Cx<'r>,
                       value: &Value<'r>|
          -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
-            let Value::Unfold(UnfoldHead::Global(id), spine, _) =
-                force_at_with(cx, *value, 0, Unfolding::No)?
+            let Value::UnfoldGlobal(id, spine, _) = force_at_with(cx, *value, 0, Unfolding::No)?
             else {
                 return Ok(None);
             };
@@ -6938,7 +6937,11 @@ fn number_terms<'r>(
         // A call that is no number and computes to a value written with its
         // fields is read as that value: the closure holds its normal form
         // (`lang.md` 3.2), and the numbers to compare are the fields of it.
-        None if matches!(folded, Value::Unfold(..)) => {
+        None if matches!(
+            folded,
+            Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..)
+        ) =>
+        {
             let computed = force_at_with(cx, folded, 0, Unfolding::Yes)?;
             if matches!(computed, Value::Ctor(..) | Value::Tuple(..)) {
                 folded = computed;
@@ -7046,7 +7049,15 @@ fn arguments_of<'r>(value: &Value<'r>) -> Vec<Value<'r>> {
         Value::TypeCon(_, args) | Value::Ctor(_, args) | Value::Tuple(_, args) => {
             return args.to_vec();
         }
-        Value::Rigid(_, spine) | Value::Unfold(_, spine, _) => spine,
+        Value::Var(_, spine)
+        | Value::Global(_, spine)
+        | Value::Fix(_, _, spine)
+        | Value::Decided(_, spine)
+        | Value::Bound(_, _, spine)
+        | Value::Form(_, spine)
+        | Value::UnfoldGlobal(_, spine, _)
+        | Value::UnfoldFix(_, _, spine, _)
+        | Value::UnfoldLocal(_, spine, _) => spine,
         _ => return Vec::new(),
     };
     match spine.as_slice() {
@@ -8615,7 +8626,7 @@ fn same_scope<'r>(cx: &Cx<'r>, site: &HoleSite<'r>, meta: MetaId, arity: u32) ->
         [Elim::Scope(args)] => {
             args.len() == binders.len()
                 && args.iter().zip(binders.iter()).all(|(value, at)| {
-                    matches!(value, Value::Rigid(Head::Var(level), rest)
+                    matches!(value, Value::Var(level, rest)
                         if rest.is_empty() && level == at)
                 })
         }
@@ -8808,24 +8819,22 @@ pub(crate) fn goal_kind<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Option<Goa
         ref forced @ Value::TypeCon(..) if is_empty_type(cx, forced) => Some(GoalKind::Arithmetic),
         Value::TypeCon(id, _) => type_con_kind(&builtins, id),
         // `Objective` is declared, and stays stuck as well (`lang.md` 3.8).
-        Value::Rigid(Head::Global(id), _)
+        Value::Global(id, _)
             if builtins.global(Known::PreludeObjective) == Some(id)
                 || builtins.global(Known::PreludeCapturable) == Some(id) =>
         {
             Some(GoalKind::Objective)
         }
         // `Splits` is declared the same way (`lang.md` 3.7).
-        Value::Rigid(Head::Global(id), _) if builtins.global(Known::PreludeSplits) == Some(id) => {
+        Value::Global(id, _) if builtins.global(Known::PreludeSplits) == Some(id) => {
             Some(GoalKind::Parts)
         }
         // And so is `NoMask` (`lang.md` 4.8).
-        Value::Rigid(Head::Global(id), _) if builtins.global(Known::PreludeNoMask) == Some(id) => {
+        Value::Global(id, _) if builtins.global(Known::PreludeNoMask) == Some(id) => {
             Some(GoalKind::Masks)
         }
         // The orders of parts are declared, and stay stuck as well.
-        Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
-            Some(GoalKind::Arithmetic)
-        }
+        Value::Global(id, _) if is_part_order(&builtins, id) => Some(GoalKind::Arithmetic),
         _ => None,
     }
 }
@@ -9049,30 +9058,24 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
             }
             Ok(None)
         }
-        Value::Rigid(Head::Global(id), spine)
-            if builtins.global(Known::PreludeSplits) == Some(id) =>
-        {
+        Value::Global(id, spine) if builtins.global(Known::PreludeSplits) == Some(id) => {
             let [Elim::App(args)] = &spine[..] else {
                 return Ok(None);
             };
             Ok(args.first().map(|ty| Shape::Splits(*ty)))
         }
-        Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
-            Ok(Some(Shape::Arithmetic))
-        }
-        ref forced @ Value::Rigid(Head::Global(id), _)
+        Value::Global(id, _) if is_part_order(&builtins, id) => Ok(Some(Shape::Arithmetic)),
+        ref forced @ Value::Global(id, _)
             if builtins.global(Known::PreludeObjective) == Some(id) =>
         {
             Ok(objective_of(cx, forced, 0)?.map(Shape::Objective))
         }
-        ref forced @ Value::Rigid(Head::Global(id), _)
+        ref forced @ Value::Global(id, _)
             if builtins.global(Known::PreludeCapturable) == Some(id) =>
         {
             Ok(capturable_of(cx, forced, 0)?.map(Shape::Capturable))
         }
-        ref forced @ Value::Rigid(Head::Global(id), _)
-            if builtins.global(Known::PreludeNoMask) == Some(id) =>
-        {
+        ref forced @ Value::Global(id, _) if builtins.global(Known::PreludeNoMask) == Some(id) => {
             Ok(no_mask_of(cx, forced, 0)?.map(Shape::NoMask))
         }
         _ => Ok(None),
@@ -9098,8 +9101,8 @@ fn kind_of<'r>(shape: &Shape<'r>) -> GoalKind {
 /// A global that is applied to nothing gives an empty list.
 fn global_call<'r>(value: &Value<'r>) -> Option<(GlobalId, Args<'r>)> {
     let (id, spine) = match value {
-        Value::Rigid(Head::Global(id), spine) => (*id, spine),
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => (*id, spine),
+        Value::Global(id, spine) => (*id, spine),
+        Value::UnfoldGlobal(id, spine, _) => (*id, spine),
         _ => return None,
     };
     let args = match spine.as_slice() {

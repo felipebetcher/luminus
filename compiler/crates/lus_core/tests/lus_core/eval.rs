@@ -19,7 +19,7 @@ use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{FixKind, SortClass, Unfold};
 use lus_core::testing::{Arm, Builder, Memory};
-use lus_core::value::{Bits, Elim, Env, Head, Spine, Value};
+use lus_core::value::{Bits, Elim, Env, Spine, Value};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -584,10 +584,7 @@ fn an_opaque_global_stays_rigid() {
     let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     let forced = ok(force(&cx, value));
-    assert!(
-        matches!(forced, Value::Rigid(Head::Global(_), _)),
-        "{forced:?}"
-    );
+    assert!(matches!(forced, Value::Global(_, _)), "{forced:?}");
     // Its body is never reached, however hard a caller looks.
     assert_eq!(p.show(&mut cx, &forced, QuoteMode::Unfolded), "slow");
 }
@@ -640,7 +637,13 @@ fn an_unapplied_local_function_is_a_value() {
     let cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     let forced = ok(force(&cx, value));
-    assert!(matches!(forced, Value::Unfold(..)), "{forced:?}");
+    assert!(
+        matches!(
+            forced,
+            Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..)
+        ),
+        "{forced:?}"
+    );
 
     let zero = Value::Ctor(p.zero, region.run(Vec::new()));
     let called = ok(apply(&cx, forced, region.run([zero])));
@@ -661,7 +664,13 @@ fn a_local_function_of_no_parameter_waits_for_its_call() {
     let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), fix));
     let forced = ok(force(&cx, value));
-    assert!(matches!(forced, Value::Unfold(..)), "{forced:?}");
+    assert!(
+        matches!(
+            forced,
+            Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..)
+        ),
+        "{forced:?}"
+    );
     assert_eq!(p.number(&cx, value), None);
     assert_eq!(
         p.show(&mut cx, &forced, QuoteMode::Unfolded),
@@ -714,10 +723,7 @@ fn an_opaque_fix_stays_rigid() {
     let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     let forced = ok(force(&cx, value));
-    assert!(
-        matches!(forced, Value::Rigid(Head::Fix(..), _)),
-        "{forced:?}"
-    );
+    assert!(matches!(forced, Value::Fix(_, _, _)), "{forced:?}");
     assert_eq!(
         p.show(&mut cx, &forced, QuoteMode::Unfolded),
         "(function spin(n: Nat) -> Nat unbounded { spin(n); })(zero)"
@@ -761,10 +767,7 @@ fn force_sees_a_local_definition_until_it_is_popped() {
     // `n` is a variable of the context: nothing is known about it yet.
     let n = Value::var(Lvl(0));
     let before = ok(force(&cx, n));
-    assert!(
-        matches!(before, Value::Rigid(Head::Var(_), _)),
-        "{before:?}"
-    );
+    assert!(matches!(before, Value::Var(_, _)), "{before:?}");
 
     // Entering the branch for `succ(k)` teaches that `n` is `succ(k)`.
     cx.push_def(Lvl(0), definition);
@@ -774,7 +777,7 @@ fn force_sees_a_local_definition_until_it_is_popped() {
     // Leaving it forgets that again, and the value made before still forces.
     assert!(cx.pop_def());
     let after = ok(force(&cx, n));
-    assert!(matches!(after, Value::Rigid(Head::Var(_), _)), "{after:?}");
+    assert!(matches!(after, Value::Var(_, _)), "{after:?}");
 }
 
 #[test]
@@ -1028,10 +1031,7 @@ fn the_nat_of_u64_rule_reads_a_machine_integer_as_a_number() {
     let term = unary.b.nat_of(unary.nat_of, seven);
     let mut cx = unary.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
-    assert!(
-        matches!(value, Value::Rigid(Head::Global(_), _)),
-        "{value:?}"
-    );
+    assert!(matches!(value, Value::Global(_, _)), "{value:?}");
     assert_eq!(
         unary.show(&mut cx, &value, QuoteMode::Folded),
         "nat(W64, 7)"
@@ -1148,7 +1148,13 @@ fn bitwise_at_a_closed_width_over_an_open_operand_stays_the_call() {
         (value, cx.forces() - before)
     };
     let (kept, unfolded) = forced(open_operand);
-    assert!(matches!(kept, Value::Unfold(..)), "{kept:?}");
+    assert!(
+        matches!(
+            kept,
+            Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..)
+        ),
+        "{kept:?}"
+    );
     assert_eq!(unfolded, 0, "a call over an open operand was unfolded");
     let (value, _) = forced(closed);
     assert!(matches!(value, Value::Nat(_)), "{value:?}");
@@ -1243,7 +1249,13 @@ fn a_builtin_that_is_not_set_fires_no_rule() {
     let value = ok(eval(&cx, &Env::empty(), term));
     // The call is glued, and nothing computed it: `add` is an ordinary
     // definition here.
-    assert!(matches!(value, Value::Unfold(..)), "{value:?}");
+    assert!(
+        matches!(
+            value,
+            Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..)
+        ),
+        "{value:?}"
+    );
     assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "add(3, 4)");
 
     // With the same term and the builtin set, the rule answers at once.
@@ -1293,10 +1305,7 @@ fn a_glued_value_does_not_keep_what_a_local_definition_made_it() {
     cx.truncate_defs(0);
     assert_eq!(p.number(&cx, value), None);
     let forced = ok(force(&cx, value));
-    assert!(
-        matches!(forced, Value::Rigid(Head::Var(_), _)),
-        "{forced:?}"
-    );
+    assert!(matches!(forced, Value::Var(_, _)), "{forced:?}");
 
     // In another branch that says the same, it is 7 again.
     cx.push_def(Lvl(0), Value::Nat(region.nat(big(3))));
@@ -1739,7 +1748,7 @@ fn a_repeat_literal_is_replicate() {
     let literal = m.b.repeat(m.u64_ty, nine, three);
     let cx = memory_cx(&region, &mut m);
     let value = forced(&cx, 0, literal);
-    let Value::Rigid(Head::Global(id), spine) = &value else {
+    let Value::Global(id, spine) = &value else {
         panic!("`replicate` is an extern here, so its call stays");
     };
     assert_eq!(*id, m.replicate);
@@ -1924,7 +1933,7 @@ fn ctor_of<'r>(value: &Value<'r>) -> Option<(CtorId, Value<'r>)> {
 /// True when a value is a call of `global` that no rule computed, or a field
 /// of one.
 fn stuck_at(value: &Value, global: GlobalId) -> bool {
-    matches!(value, Value::Rigid(Head::Global(id), _) if *id == global)
+    matches!(value, Value::Global(id, _) if *id == global)
 }
 
 #[test]
@@ -2018,10 +2027,7 @@ fn lt_decides_at_every_edge() {
     // literals.
     for value in &values {
         let proof = ctor_of(value).map(|(_, proof)| proof);
-        assert!(
-            matches!(proof, Some(Value::Rigid(Head::Decided(_), _))),
-            "{proof:?}"
-        );
+        assert!(matches!(proof, Some(Value::Decided(_, _))), "{proof:?}");
     }
 }
 

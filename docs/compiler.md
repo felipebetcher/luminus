@@ -511,8 +511,9 @@ traversal and is unification too. The values of one definition live in a
 region of their own (`region`), given back whole when the definition ends.
 Every chunk of every region lies in one range of address space the process
 reserves once and maps page by page, so a part a value shares is a 32-bit
-offset into that range, as pointer compression in V8 keeps the heap: a
-value is 28 bytes aligned at four. A chunk given back is kept in memory for
+offset into that range, as pointer compression in V8 keeps the heap, and
+the head of a stuck value is one of its variants, so one tag says both: a
+value is 24 bytes aligned at four. A chunk given back is kept in memory for
 the next region up to 64 MB, and returned to the system past that. A closed
 number of more than 1024 bits is kept once in its region: the library's
 `length_of` divides by 2^65536, and a `div` the checker unfolds on a

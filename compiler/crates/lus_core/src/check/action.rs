@@ -265,7 +265,7 @@ fn path_type<'r>(
     path: &Value<'r>,
     rec: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let Value::Rigid(crate::value::Head::Var(level), spine) = path else {
+    let Value::Var(level, spine) = path else {
         return Ok(None);
     };
     let Some(ty) = env.type_at(*level) else {

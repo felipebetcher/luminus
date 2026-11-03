@@ -1459,7 +1459,7 @@ pub fn apply_constructor<'r>(
             other => *other,
         };
         forced.push(match seen {
-            var @ Value::Rigid(lus_core::value::Head::Var(_), _) => var,
+            var @ Value::Var(_, _) => var,
             _ => *param,
         });
     }

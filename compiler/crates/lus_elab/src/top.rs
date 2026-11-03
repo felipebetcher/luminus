@@ -19,7 +19,7 @@ use lus_core::library::{Found, Kind, Known};
 use lus_core::region::Region;
 use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{PiClass, SortClass, Term, Unfold, Written};
-use lus_core::value::{Env, Head, Value};
+use lus_core::value::{Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk, zonk_type_con};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic, sort};
@@ -1100,7 +1100,7 @@ fn value_kind<'r>(
         Class4::Many | Class4::Unknown => {
             let reference = ctx.cx().signature().builtins().global(Known::MemoryRef);
             match &forced {
-                Value::Rigid(Head::Global(former), _) if Some(*former) == reference => Ok(kind),
+                Value::Global(former, _) if Some(*former) == reference => Ok(kind),
                 _ => Err(value_from_a_symbol(ctx, &value, loc)),
             }
         }

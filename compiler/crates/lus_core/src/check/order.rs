@@ -24,7 +24,7 @@ use crate::integer::IntegerType;
 use crate::library::Known;
 use crate::signature::Builtins;
 use crate::term::{FixKind, Term};
-use crate::value::{Env, Head, UnfoldHead, Value};
+use crate::value::{Env, Value};
 
 /// A memory order, a constructor of `Order` of `atomic.lus`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -560,8 +560,7 @@ fn key_form<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<KeyFo
     let next = rec.saturating_add(1);
     // The name of a definition is held as it is written, and not as the
     // function it unfolds to.
-    if let Value::Unfold(UnfoldHead::Global(id), spine, _) | Value::Rigid(Head::Global(id), spine) =
-        value
+    if let Value::UnfoldGlobal(id, spine, _) | Value::Global(id, spine) = value
         && spine.is_empty()
     {
         return Ok(Some(KeyForm::Global(*id)));

@@ -580,7 +580,7 @@ impl<'r> Conversion<'_, 'r> {
     /// branch defined; `None` where it is not.
     fn read_bound(&mut self, at: At, value: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
         let forced = force_at(self.cx, *value, at.rec)?;
-        let Value::Rigid(head, spine) = &forced else {
+        let Some((head, spine)) = forced.rigid_parts() else {
             return Ok(None);
         };
         // A comparison under no more binders than the binding stands at is
@@ -594,15 +594,15 @@ impl<'r> Conversion<'_, 'r> {
             .collect();
         let region = self.cx.region();
         for (bound, taken) in bound {
-            let Value::Rigid(bound_head, bound_spine) = &bound else {
+            let Some((bound_head, bound_spine)) = bound.rigid_parts() else {
                 continue;
             };
             let length = bound_spine.len();
-            if length > spine.len() || !same_rigid_head(head, bound_head) {
+            if length > spine.len() || !same_rigid_head(&head, &bound_head) {
                 continue;
             }
             let elims = spine.as_slice();
-            let start = Value::Rigid(*head, Spine::of(region, &elims[..length]));
+            let start = Value::rigid(head, Spine::of(region, &elims[..length]));
             if self.is_bound_value(at, &start, &bound)? {
                 let rest = Spine::of(region, &elims[length..]);
                 return apply_spine(self.cx, taken, rest, at.rec).map(Some);
@@ -657,7 +657,7 @@ impl<'r> Conversion<'_, 'r> {
         // name: it is short where the value is long, and means the value
         // wherever it is in scope (`lang.md` 4.2).
         let name = |value: &Value<'r>| match value {
-            Value::Rigid(Head::Var(level), spine) => spine.is_empty() && self.cx.is_name(*level),
+            Value::Var(level, spine) => spine.is_empty() && self.cx.is_name(*level),
             _ => false,
         };
         if name(left) || name(right) {
@@ -708,8 +708,8 @@ impl<'r> Conversion<'_, 'r> {
         // 2.3). The arguments are compared where the calls stand, and an
         // unknown among them is found there: nothing is unfolded.
         if let (
-            Value::Unfold(UnfoldHead::Global(left_id), left_spine, _),
-            Value::Unfold(UnfoldHead::Global(right_id), right_spine, _),
+            Value::UnfoldGlobal(left_id, left_spine, _),
+            Value::UnfoldGlobal(right_id, right_spine, _),
         ) = (left, right)
             && left_id == right_id
             && Some(*left_id)
@@ -726,8 +726,8 @@ impl<'r> Conversion<'_, 'r> {
         // unfolding them runs into the unknown inside the layout, where the
         // equation can no longer wait for it (`lang.md` 2.3).
         if let (
-            Value::Unfold(UnfoldHead::Global(left_id), left_spine, _),
-            Value::Unfold(UnfoldHead::Global(right_id), right_spine, _),
+            Value::UnfoldGlobal(left_id, left_spine, _),
+            Value::UnfoldGlobal(right_id, right_spine, _),
         ) = (left, right)
             && left_id == right_id
             && Some(*left_id) == self.cx.signature().builtins().global(Known::PreludeFilled)
@@ -763,7 +763,13 @@ impl<'r> Conversion<'_, 'r> {
         {
             return self.values(at, &values, &items);
         }
-        if matches!(left, Value::Unfold(..)) || matches!(right, Value::Unfold(..)) {
+        if matches!(
+            left,
+            Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..)
+        ) || matches!(
+            right,
+            Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..)
+        ) {
             return self.calls(at, left, right);
         }
         self.shapes(at, left, right)
@@ -837,10 +843,12 @@ impl<'r> Conversion<'_, 'r> {
         left: &Value<'r>,
         right: &Value<'r>,
     ) -> Result<Conv<'r>, CoreError> {
-        if let (Value::Unfold(left_head, left_spine, _), Value::Unfold(right_head, right_spine, _)) =
-            (left, right)
-            && same_head(left_head, right_head)
+        if let (Some((left_head, left_spine, _)), Some((right_head, right_spine, _))) =
+            (left.unfold_parts(), right.unfold_parts())
+            && same_head(&left_head, &right_head)
         {
+            let (left_head, right_head) = (&left_head, &right_head);
+            let (left_spine, right_spine) = (&left_spine, &right_spine);
             let attempt = self.attempt(at, |run, at| {
                 run.glued(
                     at,
@@ -892,7 +900,7 @@ impl<'r> Conversion<'_, 'r> {
         at: At,
         value: &Value<'r>,
     ) -> Result<Option<Value<'r>>, CoreError> {
-        let Value::Unfold(UnfoldHead::Global(id), spine, _) = value else {
+        let Value::UnfoldGlobal(id, spine, _) = value else {
             return Ok(None);
         };
         if Some(*id)
@@ -990,7 +998,13 @@ impl<'r> Conversion<'_, 'r> {
         right: &Value<'r>,
     ) -> Result<Conv<'r>, CoreError> {
         let captured = matches!(self.path.last(), Some(Step::Captured(_)));
-        let glued = matches!((left, right), (Value::Unfold(..), Value::Unfold(..)));
+        let glued = matches!(
+            (left, right),
+            (
+                Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..),
+                Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..)
+            )
+        );
         if !glued || (!captured && self.same.is_empty()) {
             return self.unfolded(at, left, right);
         }
@@ -1047,8 +1061,14 @@ impl<'r> Conversion<'_, 'r> {
         left: &Value<'r>,
         right: &Value<'r>,
     ) -> Result<Conv<'r>, CoreError> {
-        let left_glued = matches!(left, Value::Unfold(..));
-        let right_glued = matches!(right, Value::Unfold(..));
+        let left_glued = matches!(
+            left,
+            Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..)
+        );
+        let right_glued = matches!(
+            right,
+            Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..)
+        );
         if left_glued && right_glued {
             let forced = force_at_with(self.cx, *left, at.rec, Unfolding::All)?;
             let other = force_at_with(self.cx, *right, at.rec, Unfolding::All)?;
@@ -1079,10 +1099,8 @@ impl<'r> Conversion<'_, 'r> {
     /// for the left, `Some(false)` for the right, `None` for one height or
     /// for a call that is no constant's.
     fn higher(&self, left: &Value<'r>, right: &Value<'r>) -> Option<bool> {
-        let (
-            Value::Unfold(UnfoldHead::Global(left_id), _, _),
-            Value::Unfold(UnfoldHead::Global(right_id), _, _),
-        ) = (left, right)
+        let (Value::UnfoldGlobal(left_id, _, _), Value::UnfoldGlobal(right_id, _, _)) =
+            (left, right)
         else {
             return None;
         };
@@ -1297,10 +1315,8 @@ impl<'r> Conversion<'_, 'r> {
     fn arity(&self, value: &Value<'r>) -> Option<u32> {
         match value {
             Value::Lam(closure) => Some(self.cx.store().telescope_len(closure.telescope)),
-            Value::Unfold(UnfoldHead::Fix(id, _), spine, _) if spine.is_empty() => {
-                self.waiting_fix(*id)
-            }
-            Value::Rigid(Head::Fix(id, _), spine) if spine.is_empty() => self.waiting_fix(*id),
+            Value::UnfoldFix(id, _, spine, _) if spine.is_empty() => self.waiting_fix(*id),
+            Value::Fix(id, _, spine) if spine.is_empty() => self.waiting_fix(*id),
             _ => None,
         }
     }
@@ -1333,7 +1349,12 @@ impl<'r> Conversion<'_, 'r> {
         // two types is owed an answer: a call that computes to a function of
         // another count of binders, or to no function, is another value.
         for (own, other) in [(left_arity, left), (right_arity, right)] {
-            if own.is_some() || !matches!(other, Value::Unfold(..)) {
+            if own.is_some()
+                || !matches!(
+                    other,
+                    Value::UnfoldGlobal(..) | Value::UnfoldFix(..) | Value::UnfoldLocal(..)
+                )
+            {
                 continue;
             }
             let computed = force_at_with(self.cx, *other, at.rec, Unfolding::All)?;
@@ -1373,7 +1394,7 @@ impl<'r> Conversion<'_, 'r> {
     fn names_of(&self, value: &Value<'r>, count: u32) -> Vec<Name> {
         let telescope = match value {
             Value::Lam(closure) => Some(closure.telescope),
-            Value::Unfold(UnfoldHead::Fix(id, _), _, _) | Value::Rigid(Head::Fix(id, _), _) => {
+            Value::UnfoldFix(id, _, _, _) | Value::Fix(id, _, _) => {
                 self.cx.store().fix_data(*id).map(|data| data.telescope)
             }
             _ => None,
@@ -1437,20 +1458,23 @@ impl<'r> Conversion<'_, 'r> {
         match (left, right) {
             // Two decided holes are the same when their goals are, whatever
             // each is applied to (`lang.md` 3.1).
-            (
-                Value::Rigid(Head::Decided(left_id), left_spine),
-                Value::Rigid(Head::Decided(right_id), right_spine),
-            ) if let (Some(left_goal), Some(right_goal)) = (
-                decided_goal(self.cx, *left_id, left_spine, at.rec)?,
-                decided_goal(self.cx, *right_id, right_spine, at.rec)?,
-            ) =>
+            (Value::Decided(left_id, left_spine), Value::Decided(right_id, right_spine))
+                if let (Some(left_goal), Some(right_goal)) = (
+                    decided_goal(self.cx, *left_id, left_spine, at.rec)?,
+                    decided_goal(self.cx, *right_id, right_spine, at.rec)?,
+                ) =>
             {
                 match self.values(at, &left_goal, &right_goal)? {
                     Conv::Different { .. } => Ok(self.different(left, right)),
                     answer => Ok(answer),
                 }
             }
-            (Value::Rigid(left_head, left_spine), Value::Rigid(right_head, right_spine)) => {
+            (left_stuck, right_stuck)
+                if let (Some((left_head, left_spine)), Some((right_head, right_spine))) =
+                    (left_stuck.rigid_parts(), right_stuck.rigid_parts()) =>
+            {
+                let (left_head, right_head) = (&left_head, &right_head);
+                let (left_spine, right_spine) = (&left_spine, &right_spine);
                 // `lane` of a vector that is still an unknown may compute to
                 // any other call once the vector is known (`lang.md` 2.10):
                 // against another head it waits, and is no difference yet.
@@ -1568,7 +1592,7 @@ impl<'r> Conversion<'_, 'r> {
 
     /// The unknown a call of `lane` waits on, when its vector is one.
     fn lane_waits(&self, value: &Value<'r>, at: At) -> Result<Option<MetaId>, CoreError> {
-        let Value::Rigid(Head::Global(id), spine) = value else {
+        let Value::Global(id, spine) = value else {
             return Ok(None);
         };
         if self.cx.signature().builtins().global(Known::SimdLane) != Some(*id) {
@@ -2225,7 +2249,7 @@ pub fn decided_goal<'r>(
 fn same_variable<'r>(left: &Value<'r>, right: &Value<'r>) -> bool {
     matches!(
         (left, right),
-        (Value::Rigid(Head::Var(one), one_spine), Value::Rigid(Head::Var(two), two_spine))
+        (Value::Var(one, one_spine), Value::Var(two, two_spine))
             if one == two && one_spine.is_empty() && two_spine.is_empty()
     )
 }
@@ -2257,7 +2281,17 @@ fn same_head<'r>(left: &UnfoldHead<'r>, right: &UnfoldHead<'r>) -> bool {
 fn takes_arguments<'r>(value: &Value<'r>) -> bool {
     matches!(
         value,
-        Value::Lam(_) | Value::Rigid(..) | Value::Unfold(..) | Value::Flex(..)
+        Value::Lam(_)
+            | Value::Var(..)
+            | Value::Global(..)
+            | Value::Fix(..)
+            | Value::Decided(..)
+            | Value::Bound(..)
+            | Value::Form(..)
+            | Value::UnfoldGlobal(..)
+            | Value::UnfoldFix(..)
+            | Value::UnfoldLocal(..)
+            | Value::Flex(..)
     )
 }
 
@@ -2273,7 +2307,7 @@ fn nameless(count: u32) -> Vec<Name> {
 /// The head of a stuck value on its own, which is what a difference between
 /// two heads shows.
 fn bare<'r>(head: &Head<'r>) -> Value<'r> {
-    Value::Rigid(*head, Spine::new())
+    Value::rigid(*head, Spine::new())
 }
 
 /// `count` fresh variables, the first one at `depth`.
@@ -2321,7 +2355,7 @@ pub fn full_cells<'r>(
     let mut heads: Vec<(Value, Value)> = Vec::new();
     let mut rest = *list;
     let mut end = loop {
-        if let Value::Unfold(UnfoldHead::Global(id), spine, _) = &rest
+        if let Value::UnfoldGlobal(id, spine, _) = &rest
             && Some(*id) == builtins.global(Known::PreludeContents)
             && let [Elim::App(args)] = spine.as_slice()
             && let [_, items] = args.as_ref()
@@ -2391,7 +2425,15 @@ fn holds_unknown<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<bool, C
     };
     Ok(match force_at_with(cx, *value, rec, Unfolding::No)? {
         Value::Flex(..) => true,
-        Value::Rigid(_, spine) | Value::Unfold(_, spine, _) => spine_holds(&spine)?,
+        Value::Var(_, spine)
+        | Value::Global(_, spine)
+        | Value::Fix(_, _, spine)
+        | Value::Decided(_, spine)
+        | Value::Bound(_, _, spine)
+        | Value::Form(_, spine)
+        | Value::UnfoldGlobal(_, spine, _)
+        | Value::UnfoldFix(_, _, spine, _)
+        | Value::UnfoldLocal(_, spine, _) => spine_holds(&spine)?,
         Value::Ctor(_, args) | Value::TypeCon(_, args) | Value::Tuple(_, args) => {
             let mut found = false;
             for arg in args.iter() {
@@ -2552,8 +2594,8 @@ mod tests {
         let mut cx = Cx::empty(&region);
         let mut levels = LevelGraph::new();
         let env = Env::empty().push(&region, Value::var(Lvl(0)));
-        let stuck = Value::Rigid(
-            Head::Var(Lvl(1)),
+        let stuck = Value::Var(
+            Lvl(1),
             Spine::of(&region, &[Elim::Match(MatchId::new(0), env)]),
         );
         cx.push_def(Lvl(0), stuck);

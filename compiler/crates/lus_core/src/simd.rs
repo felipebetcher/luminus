@@ -15,7 +15,7 @@ use crate::ids::TermId;
 use crate::integer::{IntegerType, Sign, Width, sign_at, width_at};
 use crate::library::Known;
 use crate::term::Term;
-use crate::value::{Elim, Head, Value};
+use crate::value::{Elim, Value};
 
 /// A count of lanes, `Lanes` of `simd.lus`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -117,7 +117,7 @@ pub enum Vector {
 /// the cost of each is that of forcing the value.
 pub fn vector_at<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Vector, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
+    let Value::Global(id, spine) = force_at(cx, *ty, rec)? else {
         return Ok(Vector::Other);
     };
     if builtins.global(Known::SimdVector) != Some(id) {
@@ -217,7 +217,7 @@ fn link_of_value<'r>(
     rec: u32,
 ) -> Result<Option<Link<Value<'r>>>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = value else {
+    let Value::Global(id, spine) = value else {
         return Ok(None);
     };
     let args = match &spine[..] {

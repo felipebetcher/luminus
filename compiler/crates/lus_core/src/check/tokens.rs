@@ -90,7 +90,7 @@ use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
 use crate::strict;
 use crate::term::{Binder, CELL_FRAME, Form, SortClass, Term, Written};
-use crate::value::{Args, Closure, Elim, Env, FormValue, Former, Head, Lazy, Value};
+use crate::value::{Args, Closure, Elim, Env, FormValue, Former, Lazy, Value};
 
 /// The name of a field the checker made, which the source never writes.
 const NO_NAME: Name = Name(0);
@@ -484,7 +484,7 @@ pub fn whole_by_type<'r>(
             }
             return Ok(true);
         }
-        Value::Rigid(Head::Global(id), spine) => (id, spine),
+        Value::Global(id, spine) => (id, spine),
         Value::TypeCon(type_con, _) => {
             let Some(decl) = cx.signature().type_con(type_con) else {
                 return Ok(false);
@@ -1629,7 +1629,7 @@ impl<'r> At<'_, 'r> {
     /// and the whole access, whose content may die.
     fn end(&mut self, frame: TermId, access: TermId) -> Result<Judged<'r>, CoreError> {
         let mark = self.type_of(frame)?;
-        let Value::Rigid(Head::Form(form), spine) = force_at(self.cx, mark, self.rec)? else {
+        let Value::Form(form, spine) = force_at(self.cx, mark, self.rec)? else {
             return Err(CoreError::Malformed);
         };
         let FormValue::Frame(marked) = form.get() else {
@@ -2257,7 +2257,7 @@ impl<'r> At<'_, 'r> {
         // the address it names.
         if decl.body.is_none() {
             let address = decl.kind == GlobalKind::Extern
-                && matches!(&forced, Value::Rigid(Head::Global(former), _) if *former == self.names.ref_type);
+                && matches!(&forced, Value::Global(former, _) if *former == self.names.ref_type);
             if !address {
                 return Err(CoreError::Malformed);
             }
@@ -2778,7 +2778,7 @@ pub(crate) fn allocator_token<'r>(
     let Some(allocator) = cx.signature().builtins().type_con(Known::MemoryAllocator) else {
         return Ok(None);
     };
-    let Value::Rigid(Head::Var(level), spine) = force_at(cx, *ty, rec)? else {
+    let Value::Var(level, spine) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
     let [Elim::Proj(field, name), Elim::App(args)] = spine.as_slice() else {
@@ -2818,6 +2818,6 @@ impl OwnedHead {
             Elim::Proj(self.field, self.name),
             Elim::App(region.run(args)),
         ];
-        Value::Rigid(Head::Var(self.level), Spine::of(region, &spine))
+        Value::Var(self.level, Spine::of(region, &spine))
     }
 }

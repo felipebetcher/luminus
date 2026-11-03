@@ -14,7 +14,7 @@ use crate::eval::{Cx, force_at};
 use crate::integer::{IntegerType, Sign, Width};
 use crate::library::Known;
 use crate::signature::Builtins;
-use crate::value::{Elim, Head, Value};
+use crate::value::{Elim, Value};
 
 /// The precision of a float type.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -203,7 +203,7 @@ pub enum Float {
 /// `crate::layout::Walk::lay`.
 pub fn float_at<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Float, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
+    let Value::Global(id, spine) = force_at(cx, *ty, rec)? else {
         return Ok(Float::Other);
     };
     if builtins.global(Known::FloatsFloat) != Some(id) {
@@ -285,7 +285,7 @@ pub fn literal_at<'r>(
 ) -> Result<Option<(Precision, u64)>, CoreError> {
     let builtins = *cx.signature().builtins();
     let forced = force_at(cx, *value, rec)?;
-    let Value::Rigid(Head::Global(id), spine) = &forced else {
+    let Value::Global(id, spine) = &forced else {
         return Ok(None);
     };
     if builtins.global(Known::FloatsFromBits) != Some(*id) {
@@ -328,7 +328,7 @@ pub fn literal_at<'r>(
 pub fn literal_call<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
     let builtins = *cx.signature().builtins();
     let forced = force_at(cx, *value, rec)?;
-    let Value::Rigid(Head::Global(id), spine) = &forced else {
+    let Value::Global(id, spine) = &forced else {
         return Ok(false);
     };
     if builtins.global(Known::FloatsFromBits) != Some(*id) {

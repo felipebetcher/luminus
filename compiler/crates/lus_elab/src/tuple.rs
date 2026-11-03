@@ -13,7 +13,7 @@ use lus_core::class::Class4;
 use lus_core::ids::Mark;
 use lus_core::ids::{Class, LevelId, TermId};
 use lus_core::term::{Binder, Role, SortClass, Term};
-use lus_core::value::{Head, Value};
+use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Arg, Binder as AstBinder, Expr, ExprId, Ident, Range};
@@ -301,7 +301,7 @@ fn synthesized_fields<'r>(
             .map(|local| {
                 // A name bound to another local is held as that local is.
                 let held = match &local.kind {
-                    crate::ctx::LocalKind::Defined(Value::Rigid(Head::Var(other), spine))
+                    crate::ctx::LocalKind::Defined(Value::Var(other, spine))
                         if spine.is_empty() =>
                     {
                         ctx.locals()
@@ -513,7 +513,7 @@ fn is_loop_state<'r>(ctx: &Ctx<'_, 'r>, level: lus_core::ids::Lvl) -> bool {
         crate::ctx::LocalKind::SelfLoop(data) => data
             .entry
             .iter()
-            .any(|value| matches!(value, Value::Rigid(Head::Var(at), _) if *at == level)),
+            .any(|value| matches!(value, Value::Var(at, _) if *at == level)),
         _ => false,
     })
 }
