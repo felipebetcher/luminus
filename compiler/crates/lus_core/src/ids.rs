@@ -114,6 +114,11 @@ impl Hasher for IdHasher {
         }
     }
 
+    /// A flag or a small number is one word, not a run of bytes.
+    fn write_u8(&mut self, byte: u8) {
+        self.add(u64::from(byte));
+    }
+
     fn write_u32(&mut self, word: u32) {
         self.add(u64::from(word));
     }
