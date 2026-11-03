@@ -236,6 +236,91 @@ fn place_origins(
     Some(origins)
 }
 
+/// What the record of a piece keeps of one verdict: the globals it is of,
+/// the key and the sum of its row, and what each slot of its reads stood
+/// for.
+#[derive(Clone, Debug)]
+struct VerdictKept {
+    members: Vec<u32>,
+    key: Hash,
+    sum: [u8; 16],
+    binding: lus_image::Words,
+}
+
+lus_image::image_struct!(VerdictKept {
+    members,
+    key,
+    sum,
+    binding
+});
+
+/// The record of the verdicts of a piece sent to the kernel's thread,
+/// under the prefix of its module and its globals: each verdict offered or
+/// accepted for it.
+#[derive(Clone, Debug, Default)]
+struct PieceRecord {
+    verdicts: Vec<VerdictKept>,
+}
+
+lus_image::image_struct!(PieceRecord { verdicts });
+
+/// A piece sent this run, and what its record keeps.
+struct PieceMade {
+    key: Hash,
+    globals: (u32, u32),
+    verdicts: Vec<VerdictKept>,
+    /// Whether it was offered from a record, and has nothing new since.
+    as_recorded: bool,
+}
+
+/// The key of the record of the verdicts of the piece of `module` holding
+/// `globals`, when the run keeps records.
+fn piece_key(state: &State, module: ModuleId, globals: (u32, u32)) -> Option<Hash> {
+    let prefix = state.chain.as_ref()?.get(module.index() as usize)?;
+    let mut hasher = Hasher::new("luminus cache 1 verdicts");
+    hasher.hash(prefix).u32(globals.0).u32(globals.1);
+    Some(hasher.finish_hash())
+}
+
+/// The verdicts of a piece as the record an earlier run kept of it offers
+/// them, with no read checked; `None` when there is none, or a row it
+/// names is gone.
+fn recorded_offers(key: &Hash) -> Option<(Vec<crate::verdicts::Offer>, PieceRecord)> {
+    let (record, id) = rows(lus_cache::Table::Module, key)
+        .into_iter()
+        .find_map(|row| {
+            let mut reader = Reader::new(&row.bytes);
+            (u32::get(&mut reader).ok()? == VERSION).then_some(())?;
+            let record = PieceRecord::get(&mut reader).ok()?;
+            (reader.left() == 0).then_some((record, row.id))
+        })?;
+    let mut used = vec![id];
+    let mut offers = Vec::with_capacity(record.verdicts.len());
+    for batch in record.verdicts.chunks(lus_cache::AT_ONCE) {
+        let keys: Vec<Hash> = batch.iter().map(|verdict| verdict.key).collect();
+        let found = with_store(|store| store.rows_of(lus_cache::Table::Verdict, &keys))?;
+        for (verdict, rows) in batch.iter().zip(found) {
+            let row = rows.into_iter().find(|row| row.sum == verdict.sum)?;
+            let mut reader = Reader::new(&row.bytes);
+            (u32::get(&mut reader).ok()? == VERSION).then_some(())?;
+            let kept = KeptVerdict::get(&mut reader).ok()?;
+            let bound = slots::Binding::of_words(&verdict.binding.0)?;
+            used.push(row.id);
+            offers.push(crate::verdicts::Offer {
+                globals: verdict
+                    .members
+                    .iter()
+                    .map(|at| GlobalId::new(*at))
+                    .collect(),
+                payload: kept.payload.0,
+                relocate: Box::new(IntoRun(bound)),
+            });
+        }
+    }
+    with_store(|store| store.used(&used));
+    Some((offers, record))
+}
+
 /// The entries kept under the key of a statement, each with the sum of its
 /// row, which names it among them.
 type Entries = Rc<Vec<(Kept, [u8; 16])>>;
@@ -332,6 +417,9 @@ pub(crate) fn begin_run(ctx: &mut Ctx<'_, '_>, first: bool) {
     let chain = first.then(|| prefixes(ctx));
     if let Some(state) = ctx.cache_mut() {
         state.chain = chain;
+        // What an attempt before sent the kernel's thread holds for none of
+        // this one.
+        state.pieces.clear();
     }
 }
 
@@ -355,30 +443,33 @@ fn module_begins(ctx: &mut Ctx<'_, '_>, module: ModuleId) {
         return;
     };
     let record = rows(lus_cache::Table::Module, &prefix)
-        .iter()
+        .into_iter()
         .find_map(|row| {
             let mut reader = Reader::new(&row.bytes);
             (u32::get(&mut reader).ok()? == VERSION).then_some(())?;
             let record = ModuleRecord::get(&mut reader).ok()?;
-            (reader.left() == 0).then_some(record)
+            (reader.left() == 0).then_some((record, row.id))
         });
-    let Some(record) = record else {
+    let Some((record, id)) = record else {
         return;
     };
-    // The entries of every statement of the module, asked at once.
+    // The entries of every statement of the module, asked at once. The
+    // rows a record takes are marked used as those a check finds are.
     let keys: Vec<Hash> = record.stmts.iter().map(|stmt| stmt.key).collect();
     let found =
         with_store(|store| store.rows_of(lus_cache::Table::Statement, &keys)).unwrap_or_default();
+    let mut used = vec![id];
     let rows = record
         .stmts
         .iter()
         .zip(found)
         .map(|(stmt, rows)| {
-            rows.into_iter()
-                .find(|row| row.sum == stmt.sum)
-                .map(|row| row.bytes)
+            let row = rows.into_iter().find(|row| row.sum == stmt.sum)?;
+            used.push(row.id);
+            Some(row.bytes)
         })
         .collect();
+    with_store(|store| store.used(&used));
     if let Some(state) = ctx.cache_mut() {
         state.taking = Some(Taking {
             record,
@@ -802,6 +893,8 @@ pub(crate) struct State {
     records: Vec<(Hash, Vec<Making>)>,
     /// What the statement begun was taken whole from.
     taken_now: Option<ModuleStmt>,
+    /// The pieces sent to the kernel's thread this run, in order.
+    pieces: Vec<PieceMade>,
 }
 
 impl State {
@@ -3242,14 +3335,39 @@ impl lus_core::ids::Relocate for IntoSlots<'_, '_> {
 pub(crate) fn verdict_offers(
     run: &mut Elaboration<'_, '_>,
     globals: &[GlobalId],
+    at: crate::verdicts::At,
 ) -> Vec<crate::verdicts::Offer> {
+    let range = match (globals.first(), globals.last()) {
+        (Some(first), Some(last)) => (first.index(), last.index() + 1),
+        _ => return Vec::new(),
+    };
     // The kernel reads the tables as they are now; a verdict it accepts is
     // kept with what they held then.
-    if let (Some(first), Some(last)) = (globals.first(), globals.last()) {
-        let sent = values::Sent::now(run.ctx(), (first.index(), last.index() + 1));
+    let sent = values::Sent::now(run.ctx(), range);
+    if let Some(state) = run.ctx_mut().cache_mut() {
+        state.sent.push(sent);
+    }
+    // A piece of a module whose sources and those of every module before
+    // it are as an earlier run had them gets the verdicts it got then.
+    let piece = match at {
+        crate::verdicts::At::Sent => run
+            .ctx()
+            .cache()
+            .and_then(|state| piece_key(state, run.ctx().module(), range)),
+        crate::verdicts::At::End => None,
+    };
+    if let Some(key) = piece
+        && let Some((offers, record)) = recorded_offers(&key)
+    {
         if let Some(state) = run.ctx_mut().cache_mut() {
-            state.sent.push(sent);
+            state.pieces.push(PieceMade {
+                key,
+                globals: range,
+                verdicts: record.verdicts,
+                as_recorded: true,
+            });
         }
+        return offers;
     }
     let info = run.check_info().clone();
     let ctx = run.ctx();
@@ -3268,6 +3386,7 @@ pub(crate) fn verdict_offers(
     // rows are held only while its globals are offered.
     let mut offered: BTreeSet<GlobalId> = BTreeSet::new();
     let mut offers = Vec::new();
+    let mut recorded = Vec::new();
     let batches = keys.chunks(lus_cache::AT_ONCE).flat_map(|batch| {
         let asked: Vec<Hash> = batch.iter().map(|(_, key)| *key).collect();
         let found = with_store(|store| store.rows_of(lus_cache::Table::Verdict, &asked))
@@ -3329,6 +3448,12 @@ pub(crate) fn verdict_offers(
                 .collect();
             with_store(|store| store.used(&[row.id]));
             offered.extend(members.iter().copied());
+            recorded.push(VerdictKept {
+                members: members.iter().map(|member| member.index()).collect(),
+                key: *key,
+                sum: row.sum,
+                binding: lus_image::Words(slots::Binding::words(&bound)),
+            });
             offers.push(crate::verdicts::Offer {
                 globals: members,
                 payload: kept.payload.0,
@@ -3337,17 +3462,32 @@ pub(crate) fn verdict_offers(
             break;
         }
     }
+    if let Some(key) = piece
+        && let Some(state) = run.ctx_mut().cache_mut()
+    {
+        state.pieces.push(PieceMade {
+            key,
+            globals: range,
+            verdicts: recorded,
+            as_recorded: false,
+        });
+    }
     offers
 }
 
 /// Keeps what the kernel found, for a later run.
-pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::verdicts::Found>) {
+pub(crate) fn keep_verdicts(
+    run: &mut Elaboration<'_, '_>,
+    found: Vec<crate::verdicts::Found>,
+    at: crate::verdicts::At,
+) {
     let info = run.check_info().clone();
     let ctx = run.ctx();
     let Some(state) = ctx.cache() else {
         return;
     };
     let mut rows = Vec::new();
+    let mut accepted: Vec<VerdictKept> = Vec::new();
     for verdict in found {
         let keys: Option<Vec<Hash>> = verdict
             .globals
@@ -3400,7 +3540,7 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
             .collect();
         record_reads(&mut recorder, reads, &[]);
         let payload = (verdict.payload)(&mut IntoSlots(&mut recorder));
-        let (Some(payload), Some(reads)) = (payload, recorder.finish()) else {
+        let (Some(payload), Some((reads, bound))) = (payload, recorder.finish_bound()) else {
             continue;
         };
         let kept = KeptVerdict {
@@ -3412,8 +3552,54 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
         VERSION.put(&mut writer);
         kept.put(&mut writer);
         if let Ok(bytes) = writer.finish() {
+            if let Some(first) = keys.first() {
+                let bound: Vec<Option<Entity>> = bound.into_iter().map(Some).collect();
+                accepted.push(VerdictKept {
+                    members: verdict
+                        .globals
+                        .iter()
+                        .map(|global| global.index())
+                        .collect(),
+                    key: *first,
+                    sum: lus_cache::row_sum(&bytes),
+                    binding: lus_image::Words(slots::Binding::words(&bound)),
+                });
+            }
             for key in keys {
                 rows.push((key, bytes.clone()));
+            }
+        }
+    }
+    // What the thread accepted joins what each piece was offered, for the
+    // records of the pieces; a check at the end keeps none.
+    let mut pieces = Vec::new();
+    if at == crate::verdicts::At::Sent
+        && let Some(state) = run.ctx_mut().cache_mut()
+    {
+        for verdict in accepted {
+            let first = verdict.members.first().copied().unwrap_or(u32::MAX);
+            let piece = state
+                .pieces
+                .iter_mut()
+                .rev()
+                .find(|piece| (piece.globals.0..piece.globals.1).contains(&first));
+            if let Some(piece) = piece {
+                piece.verdicts.push(verdict);
+                piece.as_recorded = false;
+            }
+        }
+        for piece in std::mem::take(&mut state.pieces) {
+            if piece.as_recorded {
+                continue;
+            }
+            let mut writer = Writer::new();
+            VERSION.put(&mut writer);
+            PieceRecord {
+                verdicts: piece.verdicts,
+            }
+            .put(&mut writer);
+            if let Ok(bytes) = writer.finish() {
+                pieces.push((piece.key, bytes));
             }
         }
     }
@@ -3421,6 +3607,9 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
         let mut write = store.write();
         for (key, bytes) in &rows {
             write.row(lus_cache::Table::Verdict, key, bytes, &[]);
+        }
+        for (key, bytes) in &pieces {
+            write.row(lus_cache::Table::Module, key, bytes, &[]);
         }
         write.commit();
     });
