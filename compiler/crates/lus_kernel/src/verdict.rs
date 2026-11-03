@@ -373,10 +373,6 @@ pub(crate) fn traced<'a, S: Terms, T>(
     kernel.typed_here.clear();
     let (nodes, constraints) = kernel.levels.mark();
     read_set::start();
-    // The kernel reads the table of the globals a rule of evaluation
-    // computes off the table of the names of the library, once, before any
-    // check: every check reads it.
-    read_set::note(|| Read::Table("builtins"));
     let answer = check(kernel);
     let reads = read_set::finish();
     let (nodes_end, constraints_end) = kernel.levels.mark();

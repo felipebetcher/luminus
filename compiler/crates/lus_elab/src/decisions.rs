@@ -417,7 +417,7 @@ fn in_hand(site: &HoleSite<'_>, arity: u32) -> Vec<bool> {
 /// The decided holes a table of the library holds by their ids: a piece
 /// names them outside itself.
 fn identified(cx: &Cx<'_>) -> Vec<DecidedId> {
-    let equations = &cx.signature().builtins().equations;
+    let equations = &cx.signature().builtins().equations();
     let mut found: Vec<DecidedId> = [equations.lt_yes, equations.lt_no, equations.eq_no]
         .into_iter()
         .flatten()

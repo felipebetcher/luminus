@@ -429,7 +429,8 @@ pub fn operation<S: Terms>(
     let Some(result) = eval::result_type(kernel, id, args)? else {
         return Ok(None);
     };
-    let equations = kernel.signature.builtins().equations;
+    lus_core::read_set::note(|| lus_core::read_set::Read::Table("equations"));
+    let equations = kernel.signature.builtins().equations();
     let held = |hole: Option<_>| {
         let applied = args.get(..4)?.to_vec();
         Some(Value::new(ValueKind::Decided(

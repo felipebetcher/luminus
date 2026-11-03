@@ -504,7 +504,7 @@ fn statement_name(ctx: &Ctx<'_, '_>, item: ItemRef, stmt: StmtId) -> (String, &'
 /// The decided holes the table of the library holds by their ids, each by
 /// a name of its place in the table.
 pub(crate) fn equations(ctx: &Ctx<'_, '_>) -> Vec<(String, Option<lus_core::ids::DecidedId>)> {
-    let equations = &ctx.cx().signature().builtins().equations;
+    let equations = &ctx.cx().signature().builtins().equations();
     let mut found = vec![
         ("lt_yes".to_string(), equations.lt_yes),
         ("lt_no".to_string(), equations.lt_no),
@@ -2089,9 +2089,17 @@ fn reads_of(reads: &Reads, binding: &slots::Binding) -> Vec<Read> {
                     if let Some(at) = Known::ALL.iter().position(|found| found.name() == known) {
                         found.push(Read::Builtin(count_of(at)));
                     }
-                } else if let Some(table) = ["builtins", "statics", "devices", "actions"]
-                    .into_iter()
-                    .find(|table| table == name)
+                } else if let Some(table) = [
+                    "builtins",
+                    "statics",
+                    "devices",
+                    "actions",
+                    "equations",
+                    "roots",
+                    "some value",
+                ]
+                .into_iter()
+                .find(|table| table == name)
                 {
                     found.push(Read::Table(table));
                 }

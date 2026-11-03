@@ -54,9 +54,12 @@ impl Held {
 
     /// True when the global `id` is a token of this kind.
     fn holds(self, signature: &Signature, id: GlobalId) -> bool {
+        if matches!(self, Held::Root | Held::Blocking) {
+            lus_core::read_set::note(|| lus_core::read_set::Read::Table("roots"));
+        }
         match self {
-            Held::Root => signature.builtins().first_root == Some(id),
-            Held::Blocking => signature.builtins().first_blocking == Some(id),
+            Held::Root => signature.builtins().first_root() == Some(id),
+            Held::Blocking => signature.builtins().first_blocking() == Some(id),
             Held::Access => signature.static_of_access(id).is_some(),
             Held::Device => signature.value_of_device(id).is_some(),
         }
@@ -597,10 +600,13 @@ fn check_kind<S: Terms>(
     held: Held,
 ) -> Result<(), Refusal> {
     let mut more = Vec::new();
+    if matches!(held, Held::Root | Held::Blocking) {
+        lus_core::read_set::note(|| lus_core::read_set::Read::Table("roots"));
+    }
     match held {
-        Held::Root if kernel.signature.builtins().first_root.is_none() => return Ok(()),
+        Held::Root if kernel.signature.builtins().first_root().is_none() => return Ok(()),
         Held::Root => {}
-        Held::Blocking if kernel.signature.builtins().first_blocking.is_none() => return Ok(()),
+        Held::Blocking if kernel.signature.builtins().first_blocking().is_none() => return Ok(()),
         Held::Blocking => {}
         Held::Access => more = check_cell(kernel, id)?,
         Held::Device => check_device(kernel, id)?,

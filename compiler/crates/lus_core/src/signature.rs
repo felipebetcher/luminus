@@ -276,18 +276,18 @@ pub struct Builtins {
     /// The name of the value among the fields of a some-type, `self`
     /// (`lang.md` 2.3 and 2.13): a tuple type is one when its last field has
     /// this name.
-    pub some_value: Option<Name>,
+    some_value: Option<Name>,
     /// The proofs the equations of the machine externs give on literals,
     /// which no term of the program holds (`lang.md` 2.15).
-    pub equations: Equations,
+    equations: Equations,
     /// The `Mask` of the first thread, which no name of a program
     /// reaches: it is in scope in `main` from its first statement, and
     /// `main` may leave it (`lang.md` 4.2 and 4.8).
-    pub first_root: Option<GlobalId>,
+    first_root: Option<GlobalId>,
     /// The `Blocking` of the first thread, which no name of a program
     /// reaches: it is in scope in `main` from its first statement, and
     /// `main` may leave it (`lang.md` 4.2).
-    pub first_blocking: Option<GlobalId>,
+    first_blocking: Option<GlobalId>,
 }
 
 impl Default for Builtins {
@@ -304,6 +304,65 @@ impl Default for Builtins {
 }
 
 impl Builtins {
+    /// The name of the value among the fields of a some-type, noted as a
+    /// read of the table `some value`.
+    pub fn some_value(&self) -> Option<Name> {
+        crate::read_set::note(|| crate::read_set::Read::Table("some value"));
+        self.some_value
+    }
+
+    /// The proofs the equations of the machine externs give on literals,
+    /// noted as a read of the table `equations`.
+    pub fn equations(&self) -> Equations {
+        crate::read_set::note(|| crate::read_set::Read::Table("equations"));
+        self.equations
+    }
+
+    /// The `Mask` of the first thread, noted as a read of the table
+    /// `roots`.
+    pub fn first_root(&self) -> Option<GlobalId> {
+        crate::read_set::note(|| crate::read_set::Read::Table("roots"));
+        self.first_root
+    }
+
+    /// The `Blocking` of the first thread, noted as a read of the table
+    /// `roots`.
+    pub fn first_blocking(&self) -> Option<GlobalId> {
+        crate::read_set::note(|| crate::read_set::Read::Table("roots"));
+        self.first_blocking
+    }
+
+    /// The four parts of the table past its names, noted as nothing: for
+    /// what copies, writes or prints the table.
+    pub fn parts_unnoted(&self) -> (Option<Name>, Equations, Option<GlobalId>, Option<GlobalId>) {
+        (
+            self.some_value,
+            self.equations,
+            self.first_root,
+            self.first_blocking,
+        )
+    }
+
+    /// Sets the name of the value of a some-type.
+    pub fn set_some_value(&mut self, name: Option<Name>) {
+        self.some_value = name;
+    }
+
+    /// The equations, to change.
+    pub fn equations_mut(&mut self) -> &mut Equations {
+        &mut self.equations
+    }
+
+    /// Sets the `Mask` of the first thread.
+    pub fn set_first_root(&mut self, id: Option<GlobalId>) {
+        self.first_root = id;
+    }
+
+    /// Sets the `Blocking` of the first thread.
+    pub fn set_first_blocking(&mut self, id: Option<GlobalId>) {
+        self.first_blocking = id;
+    }
+
     /// What the library declared for a name of the table, as the checker
     /// reads it. `None` where the library declared nothing for it.
     pub fn found(&self, known: Known) -> Option<Found> {
@@ -1551,7 +1610,6 @@ impl Signature {
 
     /// The names the checker treats specially.
     pub fn builtins(&self) -> &Builtins {
-        crate::read_set::note(|| crate::read_set::Read::Table("builtins"));
         &self.builtins
     }
 

@@ -594,7 +594,7 @@ impl<'r> Run<'_, '_, 'r> {
         let Value::TupleTy(closure, _) = force(self.cx, *ty)? else {
             return Ok(None);
         };
-        let Some(self_name) = self.cx.signature().builtins().some_value else {
+        let Some(self_name) = self.cx.signature().builtins().some_value() else {
             return Ok(None);
         };
         let binders = self
