@@ -78,6 +78,10 @@ pub fn check_positivity<S: Terms>(
     let marked: Vec<u32> = (0..params)
         .filter(|param| positive_param(kernel.info, id, *param))
         .collect();
+    // Whether a global reaches a type of the cycle does not hang on the
+    // field asked about, so every field reads one table.
+    let mut reach = BTreeMap::new();
+    let mut reach_typed = BTreeMap::new();
     for ctor in &decl.ctors {
         let fields = signature.ctor(*ctor).ok_or(malformed)?.fields;
         let binders = store.telescope(fields).ok_or(malformed)?;
@@ -103,8 +107,8 @@ pub fn check_positivity<S: Terms>(
                 let mut walker = Walker {
                     kernel: &mut *kernel,
                     target,
-                    reach: BTreeMap::new(),
-                    reach_typed: BTreeMap::new(),
+                    reach: std::mem::take(&mut reach),
+                    reach_typed: std::mem::take(&mut reach_typed),
                     next: bound,
                     depth: Depth::default(),
                     skip_params: false,
@@ -113,7 +117,10 @@ pub fn check_positivity<S: Terms>(
                     strict: None,
                 };
                 let env = fresh_env(bound);
-                if !walker.positive(Item::Term(env, binder.ty))? {
+                let positive = walker.positive(Item::Term(env, binder.ty))?;
+                reach = walker.reach;
+                reach_typed = walker.reach_typed;
+                if !positive {
                     return Err(refused);
                 }
             }
