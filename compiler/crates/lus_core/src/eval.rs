@@ -2420,7 +2420,9 @@ fn arguments_are_known<'r>(
 /// # Mirrors
 ///
 /// `lus_kernel::action::is_action_call` checks this again: a call that is no
-/// term gives a new value (`lang.md` 1.3).
+/// term gives a new value (`lang.md` 1.3). `lus_kernel::action::binds_action`
+/// checks the rest: a block, a branch or a tuple that binds such a call gives
+/// one too (`lang.md` 2.7).
 ///
 /// # Called by
 ///
