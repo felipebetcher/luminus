@@ -8,7 +8,7 @@ use super::{Evidence, StoreMark, TermStore};
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, NatId, Origin};
-use crate::ids::{IdMap, TelescopeId, TermId};
+use crate::ids::{TelescopeId, TermId};
 use crate::term::{
     Binder, BranchData, DecidedData, FixData, Form, InPlace, LetData, MatchData, Range, Term,
 };
@@ -20,7 +20,7 @@ use crate::term::{
 ///
 /// Each list holds the entries of the store from `mark` on, in order, so
 /// the entry of an id at or past the mark is at `id - mark` in its list.
-/// The maps hold only ids at or past the mark.
+/// The tables of what moved hold only ids at or past the mark.
 pub struct Tail {
     mark: StoreMark,
     terms: Vec<Term>,
@@ -37,9 +37,40 @@ pub struct Tail {
     evidence: Vec<Evidence>,
     forms: Vec<Form>,
     nats: Vec<BigUint>,
-    moved_terms: IdMap<u32, TermId>,
-    moved_telescopes: IdMap<u32, TelescopeId>,
-    moved_decided: IdMap<u32, DecidedId>,
+    moved_terms: Moved<TermId>,
+    moved_telescopes: Moved<TelescopeId>,
+    moved_decided: Moved<DecidedId>,
+}
+
+/// The id each entry past the mark was written again at, by its place past
+/// the mark. The ids past a mark are dense, so this is a list and a lookup
+/// is one index.
+struct Moved<T> {
+    from: usize,
+    at: Vec<Option<T>>,
+}
+
+impl<T: Copy> Moved<T> {
+    /// A table for the `len` entries from `from` on, none moved yet.
+    fn new(from: usize, len: usize) -> Moved<T> {
+        Moved {
+            from,
+            at: vec![None; len],
+        }
+    }
+
+    fn get(&self, index: u32) -> Option<T> {
+        *self.at.get((index as usize).checked_sub(self.from)?)?
+    }
+
+    fn insert(&mut self, index: u32, moved: T) {
+        let slot = (index as usize)
+            .checked_sub(self.from)
+            .and_then(|at| self.at.get_mut(at));
+        if let Some(slot) = slot {
+            *slot = Some(moved);
+        }
+    }
 }
 
 /// The entry of `list` for the id `at`, read past `from`.
@@ -87,25 +118,28 @@ impl TermStore {
         // No checkpoint lives past the definition, so the log of what was
         // overwritten since the mark is read no more.
         self.overwritten.truncate(mark.overwritten);
+        let terms = self.terms.split_off(mark.terms);
+        let telescopes = self.telescopes.split_off(mark.telescopes);
+        let decided = self.decided.split_off(mark.decided);
         let tail = Tail {
             mark,
-            terms: self.terms.split_off(mark.terms),
+            moved_terms: Moved::new(mark.terms, terms.len()),
+            moved_telescopes: Moved::new(mark.telescopes, telescopes.len()),
+            moved_decided: Moved::new(mark.decided, decided.len()),
+            terms,
             origins: self.origins.split_off(mark.terms),
             binders: self.binders.split_off(mark.binders),
-            telescopes: self.telescopes.split_off(mark.telescopes),
+            telescopes,
             term_lists: self.term_lists.split_off(mark.term_lists),
             branch_lists: self.branch_lists.split_off(mark.branch_lists),
             name_lists: self.name_lists.split_off(mark.name_lists),
             lets: self.lets.split_off(mark.lets),
             matches: self.matches.split_off(mark.matches),
             fixes: self.fixes.split_off(mark.fixes),
-            decided: self.decided.split_off(mark.decided),
+            decided,
             evidence: self.evidence.split_off(mark.evidence),
             forms: self.forms.split_off(mark.forms),
             nats: self.nats.split_off(mark.nats),
-            moved_terms: IdMap::default(),
-            moved_telescopes: IdMap::default(),
-            moved_decided: IdMap::default(),
         };
         self.hashes.truncate(mark.terms);
         self.summaries.truncate(mark.terms);
@@ -120,7 +154,7 @@ impl Tail {
     /// # Cost
     ///
     /// Each node past the mark that the term reaches is written once, with
-    /// its side lists; a node met again is one look in a map.
+    /// its side lists; a node met again is one index into the table of what moved.
     pub fn term(&mut self, store: &mut TermStore, term: TermId) -> Result<TermId, CoreError> {
         self.term_at(store, term, 0)
     }
@@ -134,7 +168,7 @@ impl Tail {
         if (term.index() as usize) < self.mark.terms {
             return Ok(term);
         }
-        if let Some(&moved) = self.moved_terms.get(&term.index()) {
+        if let Some(moved) = self.moved_terms.get(term.index()) {
             return Ok(moved);
         }
         if rec >= MAX_DEPTH {
@@ -252,7 +286,7 @@ impl Tail {
         if (telescope.index() as usize) < self.mark.telescopes {
             return Ok(telescope);
         }
-        if let Some(&moved) = self.moved_telescopes.get(&telescope.index()) {
+        if let Some(moved) = self.moved_telescopes.get(telescope.index()) {
             return Ok(moved);
         }
         let run = past(&self.telescopes, self.mark.telescopes, telescope.index())?;
@@ -392,7 +426,7 @@ impl Tail {
         if (id.index() as usize) < self.mark.decided {
             return Ok(id);
         }
-        if let Some(&moved) = self.moved_decided.get(&id.index()) {
+        if let Some(moved) = self.moved_decided.get(id.index()) {
             return Ok(moved);
         }
         let data = past(&self.decided, self.mark.decided, id.index())?;
