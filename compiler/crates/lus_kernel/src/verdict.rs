@@ -37,15 +37,17 @@
 //! of it is in a [`Left`] either.
 //!
 //! A [`Left`] also holds what it cannot take on trust: whether each member
-//! is `main` (`lang.md` 4.2), and each answer of the checker the check read,
-//! which the kernel checks again when it is offered. The places of the
+//! is `main` (`lang.md` 4.2), and each answer of the checker about a
+//! constructor or a type former the check read, which no read of the record
+//! checks, so the kernel checks it again when it is offered. What the
+//! checker says of a global is a read of its own, checked with the others. The places of the
 //! terms that asked for each constraint are not kept: a place is read only
 //! by a refusal, and a run that refuses is checked again with no verdict
 //! taken ([`crate::check_program_offered`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::check::{CheckInfo, Kind};
+use lus_core::check::CheckInfo;
 use lus_core::ids::{CtorId, GlobalId, LevelId, Origin, Relocate, TypeConId};
 use lus_core::read_set::{self, Read};
 use lus_core::store::Terms;
@@ -89,7 +91,8 @@ pub struct Left {
     /// The globals of other verdicts whose calls with keys the check read:
     /// it holds only while each was taken in the same run.
     depends: Vec<GlobalId>,
-    /// Each answer of the checker the check read, as it read it.
+    /// Each answer of the checker about a constructor or a type former the
+    /// check read, as it read it.
     answers: Vec<Answer>,
 }
 
@@ -132,13 +135,6 @@ enum Node {
 /// One answer of the checker a check read.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Answer {
-    /// The entries of a global in the table of kinds and in the table of
-    /// what may not end.
-    Global {
-        id: GlobalId,
-        kind: Option<Kind>,
-        endless: Option<bool>,
-    },
     /// The fields of a constructor that only code that runs calls.
     Ctor {
         id: CtorId,
@@ -170,9 +166,8 @@ lus_image::image_struct!(Step {
 });
 lus_image::image_enum!(Node { 0 = Core(level), 1 = Own(at) });
 lus_image::image_enum!(Answer {
-    0 = Global { id, kind, endless },
-    1 = Ctor { id, fields },
-    2 = Former { id, params },
+    0 = Ctor { id, fields },
+    1 = Former { id, params },
 });
 
 impl Left {
@@ -204,11 +199,6 @@ impl Left {
         let mut answers = Vec::with_capacity(self.answers.len());
         for answer in &self.answers {
             answers.push(match answer {
-                Answer::Global { id, kind, endless } => Answer::Global {
-                    id: map.global(*id)?,
-                    kind: *kind,
-                    endless: *endless,
-                },
                 Answer::Ctor { id, fields } => Answer::Ctor {
                     id: map.ctor(*id)?,
                     fields: fields.clone(),
@@ -257,11 +247,6 @@ impl Left {
     /// constructor or a former.
     fn holds(&self, info: &CheckInfo) -> bool {
         self.answers.iter().all(|answer| match answer {
-            Answer::Global { id, kind, endless } => {
-                let at = id.index() as usize;
-                info.erased.get(at).copied() == *kind
-                    && info.may_not_end.get(at).copied() == *endless
-            }
             Answer::Ctor { id, fields } => {
                 info.code_only.get(id.index() as usize) == fields.as_ref()
             }
@@ -296,22 +281,15 @@ fn relocate_node(node: Node, map: &mut dyn Relocate) -> Option<Node> {
 }
 
 /// The answers of the checker that `reads` read, as `info` gives them: for a
-/// read of the answers about a global, its kind and whether it may not end;
-/// for a constructor, its fields only code that runs calls; for a type
-/// former, its positive parameters. A read of a constructor or a former of
-/// the signature is counted too, which only asks more of a later run.
+/// constructor, its fields only code that runs calls; for a type former, its
+/// positive parameters. A read of a constructor or a former of the signature
+/// is counted too, which only asks more of a later run. A read of what the
+/// checker says of a global is not here: the record of the verdict holds it
+/// as a read, and checks it with the others.
 fn answers_of(info: &CheckInfo, reads: &[Read]) -> Vec<Answer> {
     reads
         .iter()
         .filter_map(|read| match read {
-            Read::Derived(read_set::Derived::Info, id) => {
-                let at = id.index() as usize;
-                Some(Answer::Global {
-                    id: *id,
-                    kind: info.erased.get(at).copied(),
-                    endless: info.may_not_end.get(at).copied(),
-                })
-            }
             Read::Ctor(id) => Some(Answer::Ctor {
                 id: *id,
                 fields: info.code_only.get(id.index() as usize).cloned(),
@@ -674,46 +652,9 @@ fn node_of(level: Level, core: &BTreeMap<Level, LevelId>, made: &[(u32, u32)]) -
 
 #[cfg(test)]
 mod tests {
+    use lus_core::testing::Same;
+
     use super::*;
-
-    /// The map that moves no id: each stays as it is.
-    struct Same;
-
-    impl Relocate for Same {
-        fn global(&mut self, id: GlobalId) -> Option<GlobalId> {
-            Some(id)
-        }
-        fn type_con(&mut self, id: TypeConId) -> Option<TypeConId> {
-            Some(id)
-        }
-        fn ctor(&mut self, id: CtorId) -> Option<CtorId> {
-            Some(id)
-        }
-        fn level(&mut self, id: LevelId) -> Option<LevelId> {
-            Some(id)
-        }
-        fn term(&mut self, id: lus_core::ids::TermId) -> Option<lus_core::ids::TermId> {
-            Some(id)
-        }
-        fn telescope(
-            &mut self,
-            id: lus_core::ids::TelescopeId,
-        ) -> Option<lus_core::ids::TelescopeId> {
-            Some(id)
-        }
-        fn let_id(&mut self, id: lus_core::ids::LetId) -> Option<lus_core::ids::LetId> {
-            Some(id)
-        }
-        fn match_id(&mut self, id: lus_core::ids::MatchId) -> Option<lus_core::ids::MatchId> {
-            Some(id)
-        }
-        fn fix(&mut self, id: lus_core::ids::FixId) -> Option<lus_core::ids::FixId> {
-            Some(id)
-        }
-        fn decided(&mut self, id: lus_core::ids::DecidedId) -> Option<lus_core::ids::DecidedId> {
-            Some(id)
-        }
-    }
 
     /// A map that moves every id but the global it keeps out.
     struct Without(GlobalId);
@@ -786,11 +727,6 @@ mod tests {
             ],
             depends: vec![GlobalId::new(0)],
             answers: vec![
-                Answer::Global {
-                    id: one,
-                    kind: Some(Kind::Runs),
-                    endless: Some(false),
-                },
                 Answer::Ctor {
                     id: CtorId::new(3),
                     fields: Some(vec![true, false]),
@@ -838,7 +774,7 @@ mod tests {
         );
         assert_eq!(moved.members[1].rest[0].upper, Node::Own(1));
         assert_eq!(
-            moved.answers[1],
+            moved.answers[0],
             Answer::Ctor {
                 id: CtorId::new(13),
                 fields: Some(vec![true, false]),
@@ -858,18 +794,176 @@ mod tests {
     fn a_share_holds_only_while_the_answers_it_read_are_the_same() {
         let left = sample();
         let mut info = CheckInfo {
-            erased: vec![Kind::Runs, Kind::Runs],
-            may_not_end: vec![false, false],
             code_only: vec![Vec::new(), Vec::new(), Vec::new(), vec![true, false]],
             ..CheckInfo::default()
         };
         assert!(left.holds(&info));
-        info.may_not_end[1] = true;
+        info.code_only[3] = vec![true, true];
         assert!(!left.holds(&info));
-        info.may_not_end[1] = false;
+        info.code_only[3] = vec![true, false];
         info.positive_params = vec![Vec::new(); 5];
         // The former had no entry, and has one now.
         assert!(!left.holds(&info));
+    }
+
+    /// A program of three declarations with no body, each a cycle of one,
+    /// and the globals.
+    fn three() -> (crate::testing::Program, Vec<GlobalId>) {
+        use lus_core::signature::{GlobalDecl, GlobalKind};
+        use lus_core::term::{SortClass, Term, Unfold};
+        let mut program = crate::testing::Program::new();
+        let ty = program
+            .store
+            .add(Term::Sort(LevelId::new(0), SortClass::Any), Origin::CHECKER);
+        let globals = (0..3)
+            .map(|name| {
+                program.signature.add_global(GlobalDecl::new(
+                    lus_core::ids::Name(name),
+                    ty,
+                    None,
+                    Unfold::Transparent,
+                    GlobalKind::Extern,
+                ))
+            })
+            .collect();
+        (program, globals)
+    }
+
+    /// What the check of `members` left: no constraint, and what it read.
+    fn left_of(members: &[GlobalId], depends: &[GlobalId], answers: Vec<Answer>) -> Left {
+        Left {
+            members: members
+                .iter()
+                .map(|global| Member {
+                    global: *global,
+                    main: false,
+                    typing: Vec::new(),
+                    rest: Vec::new(),
+                })
+                .collect(),
+            depends: depends.to_vec(),
+            answers,
+        }
+    }
+
+    /// The globals of each verdict `choose` takes of `offers`, beside
+    /// `refusals`.
+    fn chosen(
+        program: &crate::testing::Program,
+        globals: &[GlobalId],
+        refusals: &[Refusal],
+        offers: &[Left],
+    ) -> Vec<Vec<GlobalId>> {
+        let kernel = program.kernel();
+        let cycles = Cycles::of(&kernel, globals).expect("declarations have cycles");
+        let offered = offers
+            .iter()
+            .map(|left| Offered {
+                globals: left.globals(),
+                payload: left.to_bytes().expect("a share is written"),
+                relocate: Box::new(Same),
+            })
+            .collect();
+        choose(
+            &kernel,
+            &cycles,
+            globals,
+            refusals,
+            &BTreeSet::new(),
+            offered,
+        )
+        .iter()
+        .map(Taking::globals)
+        .collect()
+    }
+
+    #[test]
+    fn a_verdict_that_reads_as_it_was_is_taken() {
+        let (program, g) = three();
+        let offers = [
+            left_of(&[g[0]], &[], Vec::new()),
+            left_of(&[g[1]], &[g[0]], Vec::new()),
+        ];
+        assert_eq!(
+            chosen(&program, &g, &[], &offers),
+            vec![vec![g[0]], vec![g[1]]]
+        );
+    }
+
+    #[test]
+    fn a_verdict_whose_answer_of_the_checker_changed_is_refused() {
+        let (mut program, g) = three();
+        let read = Answer::Ctor {
+            id: CtorId::new(0),
+            fields: Some(vec![true]),
+        };
+        let offers = [
+            left_of(&[g[0]], &[], vec![read]),
+            left_of(&[g[1]], &[], Vec::new()),
+        ];
+        // The checker has no entry for the constructor now.
+        assert_eq!(chosen(&program, &g, &[], &offers), vec![vec![g[1]]]);
+        program.info.code_only = vec![vec![false]];
+        assert_eq!(chosen(&program, &g, &[], &offers), vec![vec![g[1]]]);
+        program.info.code_only = vec![vec![true]];
+        assert_eq!(
+            chosen(&program, &g, &[], &offers),
+            vec![vec![g[0]], vec![g[1]]]
+        );
+    }
+
+    #[test]
+    fn a_verdict_whose_dependency_is_dropped_is_dropped_too() {
+        let (program, g) = three();
+        // The first is not offered: the second depends on it, the third on
+        // the second.
+        let offers = [
+            left_of(&[g[1]], &[g[0]], Vec::new()),
+            left_of(&[g[2]], &[g[1]], Vec::new()),
+        ];
+        assert!(chosen(&program, &g, &[], &offers).is_empty());
+    }
+
+    #[test]
+    fn a_verdict_for_another_cycle_is_refused() {
+        let (program, g) = three();
+        // Each declaration is a cycle of its own, not one of two.
+        let offers = [left_of(&[g[0], g[1]], &[], Vec::new())];
+        assert!(chosen(&program, &g, &[], &offers).is_empty());
+        // Nor is a verdict taken for the globals it does not name.
+        let mut renamed = left_of(&[g[2]], &[], Vec::new());
+        renamed.members[0].global = g[1];
+        let offered = Offered {
+            globals: vec![g[2]],
+            payload: renamed.to_bytes().expect("a share is written"),
+            relocate: Box::new(Same),
+        };
+        let kernel = program.kernel();
+        let cycles = Cycles::of(&kernel, &g).expect("declarations have cycles");
+        assert!(choose(&kernel, &cycles, &g, &[], &BTreeSet::new(), vec![offered]).is_empty());
+    }
+
+    #[test]
+    fn a_verdict_beside_a_refusal_of_its_global_is_refused() {
+        let (program, g) = three();
+        let refusal = Refusal {
+            origin: Origin::CHECKER,
+            global: g[0],
+            why: crate::Why::Malformed,
+        };
+        let offers = [
+            left_of(&[g[0]], &[], Vec::new()),
+            left_of(&[g[1]], &[], Vec::new()),
+        ];
+        assert_eq!(chosen(&program, &g, &[refusal], &offers), vec![vec![g[1]]]);
+    }
+
+    #[test]
+    fn a_verdict_of_main_for_a_global_that_is_not_main_is_refused() {
+        let (program, g) = three();
+        let mut left = left_of(&[g[0]], &[], Vec::new());
+        left.members[0].main = true;
+        assert!(chosen(&program, &g, &[], &[left]).is_empty());
     }
 
     #[test]

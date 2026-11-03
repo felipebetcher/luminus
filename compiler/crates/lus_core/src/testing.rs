@@ -25,6 +25,42 @@ use crate::term::{
     SortClass, Term, Unfold, Written,
 };
 
+/// The map of ids of one run into itself: each id stands for itself.
+pub struct Same;
+
+impl crate::ids::Relocate for Same {
+    fn global(&mut self, id: GlobalId) -> Option<GlobalId> {
+        Some(id)
+    }
+    fn type_con(&mut self, id: TypeConId) -> Option<TypeConId> {
+        Some(id)
+    }
+    fn ctor(&mut self, id: CtorId) -> Option<CtorId> {
+        Some(id)
+    }
+    fn level(&mut self, id: LevelId) -> Option<LevelId> {
+        Some(id)
+    }
+    fn term(&mut self, id: TermId) -> Option<TermId> {
+        Some(id)
+    }
+    fn telescope(&mut self, id: TelescopeId) -> Option<TelescopeId> {
+        Some(id)
+    }
+    fn let_id(&mut self, id: LetId) -> Option<LetId> {
+        Some(id)
+    }
+    fn match_id(&mut self, id: MatchId) -> Option<MatchId> {
+        Some(id)
+    }
+    fn fix(&mut self, id: FixId) -> Option<FixId> {
+        Some(id)
+    }
+    fn decided(&mut self, id: crate::ids::DecidedId) -> Option<crate::ids::DecidedId> {
+        Some(id)
+    }
+}
+
 /// One branch of a `match` a test writes.
 pub struct Arm<'a> {
     /// The constructor it takes, or `None` for the branch of a tuple.
