@@ -927,7 +927,6 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                     let reduces = decl.kind == GlobalKind::Def
                         && decl.unfold == Unfold::Transparent
                         && !(self.scope.may_not_end)(id);
-                    crate::read_set::body(id);
                     match decl.body().map(|body| store.term(body)) {
                         Some(Some(Term::Lam(_, inner))) if reduces => {
                             if within.contains(&id) {
@@ -1315,7 +1314,6 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         if matches!(ty, Value::Pi(..)) {
             return Ok(name);
         }
-        crate::read_set::body(id);
         let Some(body) = decl.body() else {
             // A declared value: a symbol, or a ghost. Either is its name.
             return Ok(name);
@@ -1617,7 +1615,6 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         if self.may_not_end(id)? {
             return Err(Stop::Stuck(Stuck::MayNotEnd(id)));
         }
-        crate::read_set::body(id);
         match (decl.kind, decl.body()) {
             (GlobalKind::Def, Some(body)) => {
                 self.step()?;
