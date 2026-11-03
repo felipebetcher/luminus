@@ -1,75 +1,69 @@
-# The cache of elaboration as built
+# The cache of checking as built
 
-`LUS_CACHE_DIR=<dir>` turns it on; every worktree can name the same
-directory. `LUS_CACHE_SAY=1` says what a run took and wrote, and
-`LUS_CACHE_DEBUG=1` why an entry was not taken. With neither set, nothing
-changes: the tests of `lus_elab` (1794) and `lus_core` (1236) pass.
+`design.md` is the design; this is what stands in the tree now, how it was
+checked, and what it costs. `docs/compiler.md` 3.10 says what a reader of
+the compiler needs.
 
-## What an entry holds
+## What is built
 
-One file per entry, under a directory named by a hash of the compiler
-(its version and the size and time of its binary), the statement's key
-(module, item, declaration or definition) and its text. An entry holds:
+| Layer | Where | State |
+|---|---|---|
+| The store: SQLite per compiler, WAL, read-only stores, stat rows, locks, GC | `lus_cache` | done, 17 tests |
+| Identity of the compiler: BLAKE3 of the sources that check a program | `lus_elab/build.rs` | done |
+| A whole `check`: what it wrote, by the questions it asked of the file system | `lus_cli/src/runs.rs` | done; `LUS_CACHE=verify` compares |
+| A lock on the sources of a check, so a second process waits and takes | `runs::claim` | done |
+| The body of a definition, by its tokens, reads in slots under a one-to-one binding | `lus_elab/src/cache/` | done; the declaration is still elaborated each run |
+| Decided holes by their problem | `lus_elab/src/decisions.rs`, `cache::decision_*` | done; kept only by a check whose store held entries |
+| Verdicts of the kernel | `lus_kernel/src/verdict.rs`, `cache::verdict_*`, `lus_cli/src/pipeline.rs` | done |
+| Terms read when asked (a base layer of the store) | branch `worktree-agent-ae6c34e80a5305d64` | written, not merged: nothing uses it until a statement is taken whole |
 
-- the body, and the type when the statement wrote none, as a piece of the
-  store (`lus_core::store::portable`), each node with the bytes of its
-  statement it came from;
-- the type formers and constructors the statement made;
-- the universe levels the body made and their constraints;
-- the fuels its statement ended with, counted from the place of its value;
-- what the passes found of it when it is alone in its group, and which way
-  the passes ran;
-- every read the elaboration made of what earlier statements made, and of
-  the passes over it, each with a hash of what it read.
-
-A thing a statement makes is known by the statement and its place among
-what the statement made. A decided hole the table of builtins holds by its
-id, an equation of a machine extern, is known by its place in the table.
-
-## When an entry is taken
-
-The statement's text and the hash of the type its declaration gave are the
-same, and every read reads the same now; the reads of the passes are asked
-when the passes would run. Then the body, the types and the levels are made
-again at the ids the piece named them by, and the run goes on: the steps
-after the body and the kernel run on it.
-
-Not kept: a part of an `async` function, a statement that says anything, a
-body that makes a global other than its own.
+Every read is noted where it is made. The body of a global is private
+behind `GlobalDecl::body()`; the parts of the table of builtins are behind
+accessors that note each part as a table of its own, so a verdict or an
+entry of the prelude holds in a program whose first thread differs.
 
 ## Evidence
 
-- std and examples, checked with no cache, with a cache being written and
-  with the cache written: the same diagnostics, byte for byte; the same
-  core for vec, evented, rounding, prelude, memory, channel, bytes, ring and
-  examples/widths.
-- Three commits of main, the cache written by the version before:
-  diagnostics and the core of the module changed the same as with no cache.
-- std/evented.lus alone from a cache written by std and examples: every
-  statement taken.
+- std and examples with no cache are byte for byte what they were before
+  any of this: one error, the known refusal of `std.poller.clear_doorbell`.
+  The check with no cache, the check writing the store, the check taking
+  from it, the whole check written again: the same diagnostics. The core of
+  vec, evented, rounding, channel, memory and `examples/widths` is the same.
+- Two renames of a local of `std.vec.lend`, a comment added at the end of
+  `std/vec.lus`: the same diagnostics as with no cache.
+- A fault found this way: a rewrite of the writes of the equations of the
+  builtins went to a copy, and four errors appeared in std and examples. A
+  check with no cache was compared only with the check with a cache, which
+  both had the fault; now every comparison includes the output from before.
 
 ## Times
 
-Best of two on the 4-core machine, one check each:
+4-core machine, std and examples (`check --root std=std std examples`),
+a store written by the first line:
 
-| | no cache | writing | taken |
-|---|--:|--:|--:|
-| std/vec.lus | 1.89 s | 2.24 s | 0.66 s |
-| std/channel.lus | 5.03 s | 6.62 s | 2.14 s |
-| std/evented.lus | 9.73 s | 11.77 s | 3.42 s |
-| std and examples | 28 s | 35 s | 10.4 s |
+| Case | Time |
+|---|--:|
+| no cache | 24.3 s |
+| first check, writing the store | 22.8 s |
+| the same check again | 0.01 s |
+| a local of `std.vec.lend` renamed | 6.0 to 6.4 s |
+| a comment added to `std/vec.lus` | 4.8 s |
+| `std/vec.lus` alone, from that store | 0.61 s |
+| `std/evented.lus` alone | 1.24 s |
+| `examples/hello.lus` | 0.42 s |
 
-After the commit that changed the file, from the cache of the version
-before: memory.lus 18.7 s to 4.0 s, stream.lus 22.4 s to 6.8 s,
-rounding.lus 28.6 s to 12.3 s.
-
-Of a check of evented from the cache, the kernel is 2.4 s and the
-elaborator 1.1 s.
+Of a check with every statement and verdict taken, the kernel is 0 ms.
+The rest is the elaborator going through every statement: checking its
+reads (about a third), the passes over pieces whose bodies were taken
+(a fifth), and the steps every statement still runs: the declaration, the
+recursion check of the attempts, the compaction of the store.
 
 ## Left
 
-- Decided holes by their problem, for the statements elaborated again: the
-  decision reads its whole scope, the definitions in force and the lemmas
-  of the library, and the key must be all of it.
-- The kernel checks every definition again in every run.
-- No entry is ever removed from the directory.
+- A statement taken whole: its declaration and every step around it
+  replaced by what it left in the signature, the tables of the context
+  and the store. Then the terms read when asked pay too.
+- The passes of a group or a type former kept as those of one body are.
+- Reads checked once for a module instead of once for each statement.
+- The default: the cache is on only with `LUS_CACHE=on` or
+  `LUS_CACHE_DIR`.
