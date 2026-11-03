@@ -8,14 +8,15 @@ the compiler needs.
 
 | Layer | Where | State |
 |---|---|---|
-| The store: SQLite per compiler, WAL, read-only stores, stat rows, locks, GC | `lus_cache` | done, 17 tests |
+| The store: SQLite per compiler, WAL, read-only stores, stat rows, locks, GC; an XXH3 sum on every row, rows asked 256 keys at a time | `lus_cache` | done, 19 tests |
 | Identity of the compiler: BLAKE3 of the sources that check a program | `lus_elab/build.rs` | done |
 | A whole `check`: what it wrote, by the questions it asked of the file system | `lus_cli/src/runs.rs` | done; `LUS_CACHE=verify` compares |
 | A lock on the sources of a check, so a second process waits and takes | `runs::claim` | done |
 | The body of a definition, by its tokens, reads in slots under a one-to-one binding | `lus_elab/src/cache/` | done |
 | A statement whole: its declaration, its globals and the tables that hold something of them made again from the entry | `cache::take_whole`, `apply_whole`, `record_whole`; the journal of `Signature` | done; 2468 of 2470 statements of std and examples, type formers and the parts of async functions included |
 | Decided holes by their problem | `lus_elab/src/decisions.rs`, `cache::decision_*` | done; kept only by a check whose store held entries |
-| Verdicts of the kernel | `lus_kernel/src/verdict.rs`, `cache::verdict_*`, `lus_cli/src/pipeline.rs` | done |
+| Verdicts of the kernel | `lus_kernel/src/verdict.rs`, `cache::verdict_*`, `lus_cli/src/pipeline.rs` | done; what the thread accepted before a refusal is kept |
+| Records by prefix: the statements of a module, the passes over a piece (its groups, and which took their passes from entries), the verdicts of a piece and of the end of a run, each taken with no read checked | `cache::prefixes`, `module_begins`, `passes_groups`, `recorded_offers` | done; 2458 of 2825 statements of std and examples by the records of modules |
 | Terms read when asked (a base layer of the store) | branch `worktree-agent-ae6c34e80a5305d64` | written, not merged |
 
 Every read is noted where it is made. The body of a global is private
@@ -58,33 +59,36 @@ a store written by the first line:
 
 | Case | Time |
 |---|--:|
-| no cache | 25.2 s |
-| first check, writing the store | 31.8 s |
+| no cache | 27.9 s |
+| first check, writing the store | 34.8 s |
 | the same check again | 0.01 s |
-| the same check, its whole check left out (`LUS_CACHE_RUNS=off`) | 4.6 s |
-| a local of `std.vec.lend` renamed (against 18.4 s with no cache) | 5.1 s |
-| `std/vec.lus` alone, from that store | 0.42 s |
-| `std/evented.lus` alone | 1.78 s |
-| `examples/hello.lus` | 0.46 s |
+| the same check, its whole check left out (`LUS_CACHE_RUNS=off`) | 1.2 s |
+| a local of `std.vec.lend` renamed (against 22.2 s with no cache) | 2.6 s |
+| `std/vec.lus` alone, from that store | 0.23 s |
+| `std/evented.lus` alone | 0.64 s |
+| `examples/hello.lus` | 0.09 s |
+
+The machine was slower than when the first times were taken: the check
+with no cache went from 25.2 s to 27.9 s with no change to it.
 
 The first check costs more than one with no cache since it keeps every
 statement whole and writes its terms out.
 
-Of a check with every statement and verdict taken, the kernel is 0 ms.
-The rest is the elaborator going through every statement: checking its
-reads (about a third), the passes over pieces whose bodies were taken
-(a fifth), and the steps every statement still runs: the declaration, the
-recursion check of the attempts, the compaction of the store.
+A warm check of `examples/hello.lus` is 434 M instructions: the cache's
+own share, reading rows, decoding entries and importing their terms, is
+about 120 M of it. Reading and decoding the piece of each entry and
+importing it into the store is the most of that (about 65 M). The rest is
+the parser, the regions each statement runs in, and the kernel's own
+replay of what a verdict left. A check whose kernel refuses a global, as std
+and examples do, checks the whole at the end, and takes those verdicts
+from the record of the end of the run.
 
 ## Left
 
-- The parts of async functions, the 1.75 s of the 1.8 s a warm check still
-  spent elaborating, are taken whole. A part elaborated after a plain
-  function taken whole is built from what the plain function kept, and a
-  part taken after a plain function elaborated holds while what it saw
-  hashes the same: both checked by forcing each case, with the same
-  diagnostics and the same runtime IR of five async programs.
-- The passes of a group or a type former kept as those of one body are.
-- Reads checked once for a module instead of once for each statement.
+- The piece of an entry read straight into the store, with no list of ops
+  made first, in a layout whose ids are read in bulk.
+- The reads of an entry apart from its terms, so a record reads only the
+  terms: half the bytes of a statement's row are its reads.
+- A module after a statement not kept whole, still taken by its record.
 - The default: the cache is on only with `LUS_CACHE=on` or
   `LUS_CACHE_DIR`.

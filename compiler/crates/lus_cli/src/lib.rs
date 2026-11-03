@@ -555,7 +555,7 @@ fn kernel(
             };
             // A refusal is never kept; what was accepted beside it is.
             let found = accepted.into_iter().map(pipeline::found).collect();
-            lus_elab::verdicts::keep(run, found, lus_elab::verdicts::At::End);
+            lus_elab::verdicts::keep(run, found);
             answer
         }
     };

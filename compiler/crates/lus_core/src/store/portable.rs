@@ -83,6 +83,10 @@ pub enum Op {
     Outside(u32),
 }
 
+/// The tag [`Op::List`] is written with, which a reader of an image reads
+/// in one pass over its ids.
+const LIST: u8 = 1;
+
 lus_image::image_enum!(Op { 0 = Term(a0), 1 = List(a0), 2 = Telescope(a0), 3 = Names(a0), 4 = Branches(a0), 5 = Let(a0), 6 = Match(a0), 7 = Fix(a0), 8 = Decided(a0), 9 = Evidence(a0), 10 = Form(a0), 11 = Nat(a0), 12 = Str(a0), 13 = Outside(a0) });
 
 /// The nodes some roots reach, with their ids local.
@@ -98,11 +102,47 @@ pub struct Piece {
     pub places: Vec<(u32, (u32, u32))>,
 }
 
+// The ops come last: a reader takes what the piece names outside and its
+// places, then reads each op as it adds it (`PieceImage`).
 lus_image::image_struct!(Piece {
-    ops,
     outside,
-    places
+    places,
+    ops
 });
+
+/// A piece read from its image in place: what it names outside and its
+/// places are read whole, its ops one at a time as they are added, so no
+/// list of them is made.
+pub struct PieceImage<'a> {
+    /// As [`Piece::outside`].
+    pub outside: Vec<Outside>,
+    /// As [`Piece::places`].
+    pub places: Vec<(u32, (u32, u32))>,
+    /// How many ops there are, and their bytes.
+    count: usize,
+    ops: lus_image::Reader<'a>,
+}
+
+impl<'a> PieceImage<'a> {
+    /// The piece whose image is `bytes`, as [`Piece`] writes it; `None`
+    /// when they do not start as one does.
+    ///
+    /// # Cost
+    ///
+    /// A read of what it names outside and of its places.
+    pub fn read(bytes: &'a [u8]) -> Option<PieceImage<'a>> {
+        let mut ops = lus_image::Reader::new(bytes);
+        let outside = lus_image::Image::get(&mut ops).ok()?;
+        let places = lus_image::Image::get(&mut ops).ok()?;
+        let count = ops.length().ok()?;
+        Some(PieceImage {
+            outside,
+            places,
+            count,
+            ops,
+        })
+    }
+}
 
 impl Piece {
     /// The hash of what the piece is apart from what it names outside: its
@@ -157,9 +197,9 @@ enum Slot {
 /// and writes back what `f` gives. A global, a type former, a constructor,
 /// a level and a name go to `f` as [`Slot::Outside`] with the kind in
 /// `outside`, which `f` reads off the id it is given.
-fn map_ids(
+fn map_ids<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>(
     op: &mut Op,
-    f: &mut dyn FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>,
+    f: &mut F,
 ) -> Result<(), CoreError> {
     match op {
         Op::Term(term) => map_term(term, f),
@@ -266,13 +306,11 @@ fn map_ids(
     }
 }
 
-fn map_term(
+fn map_term<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>(
     term: &mut Term,
-    f: &mut dyn FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>,
+    f: &mut F,
 ) -> Result<(), CoreError> {
-    let t = |id: &mut TermId,
-             f: &mut dyn FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>|
-     -> Result<(), CoreError> {
+    let t = |id: &mut TermId, f: &mut F| -> Result<(), CoreError> {
         *id = TermId::new(f(Slot::Term, id.index(), 0, None)?);
         Ok(())
     };
@@ -344,9 +382,9 @@ fn map_term(
     Ok(())
 }
 
-fn map_binder(
+fn map_binder<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>(
     binder: &mut Binder,
-    f: &mut dyn FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>,
+    f: &mut F,
 ) -> Result<(), CoreError> {
     binder.name = Name(f(
         Slot::Outside,
@@ -361,9 +399,9 @@ fn map_binder(
     Ok(())
 }
 
-fn map_evidence(
+fn map_evidence<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>(
     evidence: &mut Evidence,
-    f: &mut dyn FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>,
+    f: &mut F,
 ) -> Result<(), CoreError> {
     match evidence {
         Evidence::Term(proof) => *proof = TermId::new(f(Slot::Term, proof.index(), 0, None)?),
@@ -377,13 +415,11 @@ fn map_evidence(
     Ok(())
 }
 
-fn map_form(
+fn map_form<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>(
     form: &mut Form,
-    f: &mut dyn FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>,
+    f: &mut F,
 ) -> Result<(), CoreError> {
-    let t = |id: &mut TermId,
-             f: &mut dyn FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>|
-     -> Result<(), CoreError> {
+    let t = |id: &mut TermId, f: &mut F| -> Result<(), CoreError> {
         *id = TermId::new(f(Slot::Term, id.index(), 0, None)?);
         Ok(())
     };
@@ -786,6 +822,22 @@ impl<'a> Export<'a> {
     }
 }
 
+/// The origin of the op at `at`: the one `origin` makes of its place, when
+/// the next place is its own.
+fn place_origin(
+    places: &mut std::iter::Peekable<std::slice::Iter<'_, (u32, (u32, u32))>>,
+    at: usize,
+    origin: &mut dyn FnMut((u32, u32)) -> Origin,
+) -> Origin {
+    match places.peek() {
+        Some(&&(place_at, place)) if place_at == crate::count(at) => {
+            places.next();
+            origin(place)
+        }
+        _ => Origin::CHECKER,
+    }
+}
+
 /// What reading a piece back made: for each op, the index of what stands
 /// for it in the store, a term, the start of a list, a telescope and so on.
 pub struct Imported {
@@ -835,7 +887,13 @@ impl TermStore {
         outside: &[u32],
         origin: &mut dyn FnMut((u32, u32)) -> Origin,
     ) -> Result<Imported, CoreError> {
-        self.import_ops(piece.ops.iter().cloned(), &piece.places, outside, origin)
+        self.import_ops(
+            piece.ops.iter().cloned(),
+            piece.ops.len(),
+            &piece.places,
+            outside,
+            origin,
+        )
     }
 
     /// The same, of a piece read once: its ops are moved in, not copied.
@@ -849,52 +907,194 @@ impl TermStore {
         outside: &[u32],
         origin: &mut dyn FnMut((u32, u32)) -> Origin,
     ) -> Result<Imported, CoreError> {
-        self.import_ops(piece.ops.into_iter(), &piece.places, outside, origin)
+        let count = piece.ops.len();
+        self.import_ops(piece.ops.into_iter(), count, &piece.places, outside, origin)
+    }
+
+    /// The same, of a piece read from its image: each op is read as it is
+    /// added. Bytes that do not read as the ops the image counts are
+    /// [`CoreError::Malformed`], and what was added before stays in the
+    /// store, as it does for an op that names an id not before it.
+    ///
+    /// # Cost
+    ///
+    /// The same as [`TermStore::import_placed`], with each op read from the
+    /// bytes in place of a copy.
+    pub fn import_image(
+        &mut self,
+        piece: PieceImage<'_>,
+        outside: &[u32],
+        origin: &mut dyn FnMut((u32, u32)) -> Origin,
+    ) -> Result<Imported, CoreError> {
+        let PieceImage {
+            places,
+            count,
+            mut ops,
+            ..
+        } = piece;
+        let mut places = places.iter().peekable();
+        let mut made: Vec<u32> = Vec::with_capacity(count);
+        // The terms of a list are read in one pass over their bytes, into
+        // a list kept from one to the next.
+        let mut terms: Vec<TermId> = Vec::new();
+        for at in 0..count {
+            let from = place_origin(&mut places, at, origin);
+            let index = if ops.peek() == Some(LIST) {
+                ops.u8().map_err(|_| CoreError::Malformed)?;
+                let len = ops.length().map_err(|_| CoreError::Malformed)?;
+                let words = len.checked_mul(4).ok_or(CoreError::Malformed)?;
+                let bytes = ops.take(words).map_err(|_| CoreError::Malformed)?;
+                terms.clear();
+                for word in bytes.chunks_exact(4) {
+                    let number = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+                    let at = number.checked_sub(1).ok_or(CoreError::Malformed)?;
+                    let index = made.get(at as usize).copied().ok_or(CoreError::BadId)?;
+                    terms.push(TermId::new(index));
+                }
+                self.add_terms(&terms).start
+            } else {
+                let op =
+                    <Op as lus_image::Image>::get(&mut ops).map_err(|_| CoreError::Malformed)?;
+                self.import_op(op, from, outside, &made)?
+            };
+            made.push(index);
+        }
+        if ops.left() != 0 {
+            return Err(CoreError::Malformed);
+        }
+        Ok(Imported { made })
     }
 
     fn import_ops(
         &mut self,
-        ops: impl ExactSizeIterator<Item = Op>,
+        ops: impl Iterator<Item = Op>,
+        count: usize,
         places: &[(u32, (u32, u32))],
         outside: &[u32],
         origin: &mut dyn FnMut((u32, u32)) -> Origin,
     ) -> Result<Imported, CoreError> {
         let mut places = places.iter().peekable();
-        let mut made: Vec<u32> = Vec::with_capacity(ops.len());
-        for (at, mut op) in ops.enumerate() {
-            let here = crate::count(at);
-            let mut from = Origin::CHECKER;
-            if let Some(&&(place_at, place)) = places.peek()
-                && place_at == here
-            {
-                from = origin(place);
-                places.next();
-            }
-            map_ids(&mut op, &mut |slot, at, _, _| match slot {
-                Slot::Outside => outside.get(at as usize).copied().ok_or(CoreError::BadId),
-                _ => made.get(at as usize).copied().ok_or(CoreError::BadId),
-            })?;
-            let index = match op {
-                Op::Term(term) => self.add(term, from).index(),
-                Op::List(terms) => self.add_terms(&terms).start,
-                Op::Telescope(binders) => self.add_telescope(&binders).index(),
-                Op::Names(names) => self.add_names(&names).start,
-                Op::Branches(branches) => self.add_branches(&branches).start,
-                Op::Let(data) => self.add_let(data).index(),
-                Op::Match(data) => self.add_match(data).index(),
-                Op::Fix(data) => self.add_fix(data).index(),
-                Op::Decided(data) => self.add_decided(data).index(),
-                Op::Evidence(evidence) => self.add_evidence(evidence).index(),
-                Op::Form(form) => self.add_form(form).index(),
-                Op::Nat(value) => self.add_nat(value).index(),
-                Op::Str(bytes) => self.add_str(&bytes).index(),
-                Op::Outside(place) => outside
-                    .get(place as usize)
-                    .copied()
-                    .ok_or(CoreError::BadId)?,
-            };
+        let mut made: Vec<u32> = Vec::with_capacity(count);
+        for (at, op) in ops.enumerate() {
+            let from = place_origin(&mut places, at, origin);
+            let index = self.import_op(op, from, outside, &made)?;
             made.push(index);
         }
         Ok(Imported { made })
+    }
+
+    /// Adds one op, its ids read through `made`, what the ops before it were
+    /// added as, and through `outside`: the index of what stands for it.
+    fn import_op(
+        &mut self,
+        mut op: Op,
+        from: Origin,
+        outside: &[u32],
+        made: &[u32],
+    ) -> Result<u32, CoreError> {
+        map_ids(&mut op, &mut |slot, at, _, _| match slot {
+            Slot::Outside => outside.get(at as usize).copied().ok_or(CoreError::BadId),
+            _ => made.get(at as usize).copied().ok_or(CoreError::BadId),
+        })?;
+        Ok(match op {
+            Op::Term(term) => self.add(term, from).index(),
+            Op::List(terms) => self.add_terms(&terms).start,
+            Op::Telescope(binders) => self.add_telescope(&binders).index(),
+            Op::Names(names) => self.add_names(&names).start,
+            Op::Branches(branches) => self.add_branches(&branches).start,
+            Op::Let(data) => self.add_let(data).index(),
+            Op::Match(data) => self.add_match(data).index(),
+            Op::Fix(data) => self.add_fix(data).index(),
+            Op::Decided(data) => self.add_decided(data).index(),
+            Op::Evidence(evidence) => self.add_evidence(evidence).index(),
+            Op::Form(form) => self.add_form(form).index(),
+            Op::Nat(value) => self.add_nat(value).index(),
+            Op::Str(bytes) => self.add_str(&bytes).index(),
+            Op::Outside(place) => outside
+                .get(place as usize)
+                .copied()
+                .ok_or(CoreError::BadId)?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::Ix;
+    use crate::integer::IntegerType;
+
+    /// A global applied to a list of three terms, one of them twice, and the
+    /// store that holds it.
+    fn sample() -> (TermStore, TermId) {
+        let mut store = TermStore::new();
+        let x = store.add(Term::Var(Ix(0)), Origin::CHECKER);
+        let one = store.add(Term::Integer(IntegerType::U64, 1), Origin(3));
+        let args = store.add_terms(&[x, one, x]);
+        let head = store.add(Term::Global(GlobalId::new(4)), Origin::CHECKER);
+        let root = store.add(Term::App(head, args), Origin(5));
+        (store, root)
+    }
+
+    /// The piece of `root` and its image.
+    fn piece_of(store: &TermStore, root: TermId) -> (Piece, u32, Vec<u8>) {
+        let name_text = |_: Name| String::new();
+        let identified = |_: DecidedId| false;
+        let place = |origin: Origin| (origin != Origin::CHECKER).then_some((origin.0, 0));
+        let mut export = Export::new(store, &name_text, &identified).with_places(&place);
+        let at = export.term(root).ok().unwrap_or(u32::MAX);
+        let piece = export.finish();
+        let mut writer = lus_image::Writer::new();
+        lus_image::Image::put(&piece, &mut writer);
+        (piece, at, writer.finish().unwrap_or_default())
+    }
+
+    #[test]
+    fn a_piece_read_from_its_image_is_added_as_the_piece_itself() {
+        let (store, root) = sample();
+        let (piece, at, bytes) = piece_of(&store, root);
+        let outside: Vec<u32> = piece
+            .outside
+            .iter()
+            .map(|outside| match outside {
+                Outside::Global(global) => global.index(),
+                _ => 0,
+            })
+            .collect();
+        let origin = |place: (u32, u32)| Origin(place.0 + 10);
+        let mut owned = TermStore::new();
+        let moved = owned.import_owned(piece, &outside, &mut |place| origin(place));
+        let mut read = TermStore::new();
+        let image = PieceImage::read(&bytes)
+            .map(|image| read.import_image(image, &outside, &mut |place| origin(place)));
+        let (Ok(moved), Some(Ok(from_image))) = (moved, image) else {
+            panic!("the piece is not read back");
+        };
+        assert_eq!(from_image.made, moved.made);
+        let (Some(Term::App(head, args)), Some(again)) =
+            (read.term(from_image.term(at)), owned.term(moved.term(at)))
+        else {
+            panic!("the root is not an application");
+        };
+        assert_eq!(Some(Term::App(head, args)), Some(again));
+        assert_eq!(read.term(head), Some(Term::Global(GlobalId::new(4))));
+        let terms = read.terms(args);
+        assert_eq!(terms.len(), 3);
+        assert_eq!(terms[0], terms[2]);
+        assert_eq!(read.origin(terms[1]), Some(Origin(13)));
+        assert_eq!(read.origin(from_image.term(at)), Some(Origin(15)));
+    }
+
+    #[test]
+    fn an_image_cut_short_or_left_over_is_malformed() {
+        let (store, root) = sample();
+        let (_, _, bytes) = piece_of(&store, root);
+        let outside = [4];
+        for bytes in [&bytes[..bytes.len() - 1], &[&bytes[..], &[0]].concat()[..]] {
+            let added = PieceImage::read(bytes).map(|image| {
+                TermStore::new().import_image(image, &outside, &mut |_| Origin::CHECKER)
+            });
+            assert!(!matches!(added, Some(Ok(_))));
+        }
     }
 }

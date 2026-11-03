@@ -414,6 +414,89 @@ impl Store {
         out
     }
 
+    /// For each key and sum of `named`, the row of `table` that has them,
+    /// as [`Store::rows`] gives it, from the first store that holds it: the
+    /// row a record names, with no other row of its key read.
+    ///
+    /// # Cost
+    ///
+    /// One query for each store asked and each run of up to [`AT_ONCE`]
+    /// pairs, each a search of the index on key and sum. A read-only store
+    /// is asked only for the pairs the stores before it lack.
+    pub fn rows_named(&self, table: Table, named: &[(Hash, [u8; 16])]) -> Vec<Option<Row>> {
+        let mut out: Vec<Option<Row>> = named.iter().map(|_| None).collect();
+        let mut by_pair: BTreeMap<([u8; 32], [u8; 16]), Vec<usize>> = BTreeMap::new();
+        for (at, (key, sum)) in named.iter().enumerate() {
+            by_pair.entry((key.0, *sum)).or_default().push(at);
+        }
+        for (schema, local) in self.schemas() {
+            let asked: Vec<([u8; 32], [u8; 16])> = by_pair.keys().copied().collect();
+            if asked.is_empty() {
+                break;
+            }
+            let mut found = Vec::new();
+            let result = asked
+                .chunks(AT_ONCE)
+                .try_for_each(|run| self.named_in(schema, local, table, run, &mut found));
+            match result {
+                Ok(()) => {
+                    for (key, row) in found {
+                        // A pair asked once takes its row; one asked again
+                        // takes a copy for each place but the last.
+                        let Some(places) = by_pair.remove(&(key, row.sum)) else {
+                            continue;
+                        };
+                        if let Some((last, others)) = places.split_last() {
+                            for at in others {
+                                out[*at] = Some(row.clone());
+                            }
+                            out[*last] = Some(row);
+                        }
+                    }
+                }
+                Err(error) if local => self.failed(&error),
+                Err(_) => {}
+            }
+        }
+        out
+    }
+
+    /// The rows of `table` with the keys and sums `run` in one store, with
+    /// their keys, added to `found`.
+    fn named_in(
+        &self,
+        schema: &str,
+        local: bool,
+        table: Table,
+        run: &[([u8; 32], [u8; 16])],
+        found: &mut Vec<([u8; 32], Row)>,
+    ) -> rusqlite::Result<()> {
+        // As in `rows_in`: one statement for each size of a run, a short
+        // run asking its last pair again.
+        let size = run.len().next_power_of_two();
+        let pairs = vec!["(?, ?)"; size].join(", ");
+        let sql = format!(
+            "SELECT key, id, sum, bytes, used FROM {schema}.{}
+             WHERE (key, sum) IN (VALUES {pairs})",
+            table.name()
+        );
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        let last = run.last().copied().unwrap_or(([0; 32], [0; 16]));
+        let mut asked: Vec<&[u8]> = Vec::with_capacity(2 * size);
+        for at in 0..size {
+            let (key, sum) = run.get(at).unwrap_or(&last);
+            asked.push(&key[..]);
+            asked.push(&sum[..]);
+        }
+        let rows = statement.query_map(rusqlite::params_from_iter(asked), read_row)?;
+        for each in rows {
+            if let Some((key, row)) = each?.and_then(|read| checked(read, table, local)) {
+                found.push((key, row));
+            }
+        }
+        Ok(())
+    }
+
     /// The rows of `table` under the keys `run` in one store, with their
     /// keys, added to `found` oldest first.
     fn rows_in(
@@ -439,31 +522,10 @@ impl Store {
         let asked: Vec<&[u8]> = (0..size)
             .map(|at| run.get(at).map_or(&last[..], |key| &key[..]))
             .collect();
-        let rows = statement.query_map(rusqlite::params_from_iter(asked), |row| {
-            Ok((
-                row.get::<_, Vec<u8>>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, Vec<u8>>(2)?,
-                row.get::<_, Vec<u8>>(3)?,
-                row.get::<_, i64>(4)?,
-            ))
-        })?;
+        let rows = statement.query_map(rusqlite::params_from_iter(asked), read_row)?;
         for each in rows {
-            let (key, id, sum, bytes, used) = each?;
-            let Ok(key) = <[u8; 32]>::try_from(key.as_slice()) else {
-                continue;
-            };
-            let Ok(sum) = <[u8; 16]>::try_from(sum.as_slice()) else {
-                continue;
-            };
-            if row_sum(&bytes) == sum {
-                let id = RowId {
-                    table,
-                    id,
-                    local,
-                    used,
-                };
-                found.push((key, Row { id, bytes, sum }));
+            if let Some((key, row)) = each?.and_then(|read| checked(read, table, local)) {
+                found.push((key, row));
             }
         }
         Ok(())
@@ -976,6 +1038,34 @@ impl Write<'_> {
             }
         }
     }
+}
+
+/// A row as a query of `key, id, sum, bytes, used` reads it.
+type ReadRow = ([u8; 32], i64, [u8; 16], Vec<u8>, i64);
+
+/// Reads a row of a query of `key, id, sum, bytes, used`: `None` when its
+/// key or its sum is not of its size.
+fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<ReadRow>> {
+    let key = row.get_ref(0)?.as_blob().ok();
+    let key = key.and_then(|key| <[u8; 32]>::try_from(key).ok());
+    let sum = row.get_ref(2)?.as_blob().ok();
+    let sum = sum.and_then(|sum| <[u8; 16]>::try_from(sum).ok());
+    let (Some(key), Some(sum)) = (key, sum) else {
+        return Ok(None);
+    };
+    Ok(Some((key, row.get(1)?, sum, row.get(3)?, row.get(4)?)))
+}
+
+/// The row read, when its bytes match their sum.
+fn checked(read: ReadRow, table: Table, local: bool) -> Option<([u8; 32], Row)> {
+    let (key, id, sum, bytes, used) = read;
+    let id = RowId {
+        table,
+        id,
+        local,
+        used,
+    };
+    (row_sum(&bytes) == sum).then_some((key, Row { id, bytes, sum }))
 }
 
 /// The hash of the bytes of a piece, which a piece is stored under.
