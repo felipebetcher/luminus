@@ -18,6 +18,7 @@
 use std::collections::BTreeMap;
 
 use lus_core::ids::{CtorId, DecidedId, GlobalId, LevelId, TypeConId};
+use lus_core::read_set::Table;
 use lus_image::hash::Hash;
 
 use crate::items::ItemRef;
@@ -139,7 +140,7 @@ pub(crate) enum Rec<'a> {
     },
     /// What a table of the run holds.
     Table {
-        name: &'a str,
+        table: Table,
         hash: &'a Hash,
         outs: &'a [u32],
     },
@@ -266,11 +267,11 @@ impl Reads {
                 }
             }
             TABLE => {
-                let (start, len, hash, n) = (next()?, next()?, next()?, next()?);
+                let (table, hash, n) = (next()?, next()?, next()?);
                 let outs = self.data.get(*at..at.checked_add(n as usize)?)?;
                 *at += n as usize;
                 Rec::Table {
-                    name: text(start, len)?,
+                    table: Table::ALL.get(table as usize).copied()?,
                     hash: self.hashes.get(hash as usize)?,
                     outs,
                 }
@@ -483,7 +484,7 @@ pub(crate) trait Answers {
     /// The hash of what a read of a thing finds, and what it names.
     fn value(&mut self, of: Of, entity: Entity) -> Option<Value>;
     /// The hash of what a table holds, and what it names.
-    fn table(&mut self, name: &str) -> Option<Value>;
+    fn table(&mut self, table: Table) -> Option<Value>;
     /// What a name of the table of builtins, by its place, declared, as the
     /// statement reaching it meets it; `None` for no name of the table.
     fn builtin(&mut self, at: u32) -> Option<Option<Entity>>;
@@ -524,7 +525,7 @@ pub(crate) fn first_broken(
                 let key = answers.anchor_of(entity);
                 format!("{rec:?}, of {key:?}, now {found:?}")
             }
-            Rec::Table { name, .. } => format!("{rec:?}, now {:?}", answers.table(name)),
+            Rec::Table { table, .. } => format!("{rec:?}, now {:?}", answers.table(table)),
             Rec::Builtin { at, .. } => {
                 let known = lus_core::library::Known::ALL.get(at as usize);
                 format!("{rec:?} ({known:?}), now {:?}", answers.builtin(at))
@@ -588,7 +589,7 @@ fn holds(rec: Rec<'_>, binding: &mut Binding, answers: &mut dyn Answers) -> bool
                 None => false,
             }
         }
-        Rec::Table { name, hash, outs } => match answers.table(name) {
+        Rec::Table { table, hash, outs } => match answers.table(table) {
             Some((now, named)) => now == *hash && bind_all(binding, outs, &named),
             None => false,
         },
@@ -812,15 +813,16 @@ impl<'a> Recorder<'a> {
     }
 
     /// A table read.
-    pub(crate) fn table(&mut self, name: &str) {
-        let Some((hash, named)) = self.answers.table(name) else {
+    pub(crate) fn table(&mut self, table: Table) {
+        let Some((hash, named)) = self.answers.table(table) else {
             self.lost = true;
             return;
         };
         let outs = self.outs(&named);
-        let (start, len) = self.recs.text_of(name);
         let hash = self.recs.hash_of(hash);
-        self.recs.data.extend_from_slice(&[TABLE, start, len, hash]);
+        self.recs
+            .data
+            .extend_from_slice(&[TABLE, table as u32, hash]);
         self.recs.outs_of(&outs);
     }
 
@@ -855,11 +857,6 @@ impl<'a> Recorder<'a> {
     /// as a read is.
     pub(crate) fn refer(&mut self, entity: Entity) -> Option<u32> {
         self.reach(entity)
-    }
-
-    /// Says the record cannot be checked: it read what no record holds.
-    pub(crate) fn lose(&mut self) {
-        self.lost = true;
     }
 
     /// The record, with the thing of this run each of its slots stands

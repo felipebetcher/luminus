@@ -777,7 +777,9 @@ fn build_part<'s, 'r>(
             if let Some(global) =
                 plain_item(ctx, function).and_then(|item| ctx.global_of_item(item))
             {
-                lus_core::read_set::note(|| lus_core::read_set::Read::Derived("seen", global));
+                lus_core::read_set::note(|| {
+                    lus_core::read_set::Read::Derived(lus_core::read_set::Derived::Seen, global)
+                });
             }
             // A part that failed and left no type is the cause of what the
             // parts after it, which read it, would say: they are not

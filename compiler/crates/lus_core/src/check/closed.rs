@@ -119,7 +119,9 @@ impl Table {
     /// some member reaches what never reduces. An answer that reaches a
     /// definition with no body yet is not kept, since the body may change it.
     fn facts<'r>(&mut self, cx: &Cx<'r>, id: GlobalId) -> Result<Facts, CoreError> {
-        crate::read_set::note(|| crate::read_set::Read::Derived("closed", id));
+        crate::read_set::note(|| {
+            crate::read_set::Read::Derived(crate::read_set::Derived::Closed, id)
+        });
         let was = crate::read_set::pause();
         let found = self.facts_of(cx, id);
         crate::read_set::resume(was);

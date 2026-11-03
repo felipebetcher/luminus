@@ -1465,7 +1465,9 @@ fn mentions_of<S: Terms>(store: &S, signature: &Signature, terms: Vec<TermId>) -
 ///
 /// One read of a flag of the thread, and a bit set when reads are noted.
 pub(crate) fn note_info(id: GlobalId) {
-    lus_core::read_set::note(|| lus_core::read_set::Read::Derived("info", id));
+    lus_core::read_set::note(|| {
+        lus_core::read_set::Read::Derived(lus_core::read_set::Derived::Info, id)
+    });
 }
 
 /// The entry of `id` in the checker's table of what may not end, false past

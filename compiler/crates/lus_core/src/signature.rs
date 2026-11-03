@@ -303,21 +303,21 @@ impl Builtins {
     /// The proofs the equations of the machine externs give on literals,
     /// noted as a read of the table `equations`.
     pub fn equations(&self) -> Equations {
-        crate::read_set::note(|| crate::read_set::Read::Table("equations"));
+        crate::read_set::note(|| crate::read_set::Read::Table(crate::read_set::Table::Equations));
         self.equations
     }
 
     /// The `Mask` of the first thread, noted as a read of the table
     /// `roots`.
     pub fn first_root(&self) -> Option<GlobalId> {
-        crate::read_set::note(|| crate::read_set::Read::Table("roots"));
+        crate::read_set::note(|| crate::read_set::Read::Table(crate::read_set::Table::Roots));
         self.first_root
     }
 
     /// The `Blocking` of the first thread, noted as a read of the table
     /// `roots`.
     pub fn first_blocking(&self) -> Option<GlobalId> {
-        crate::read_set::note(|| crate::read_set::Read::Table("roots"));
+        crate::read_set::note(|| crate::read_set::Read::Table(crate::read_set::Table::Roots));
         self.first_blocking
     }
 
@@ -1201,7 +1201,7 @@ impl Signature {
 
     /// Every cell of static memory, in the order they were declared.
     pub fn statics(&self) -> impl Iterator<Item = (GlobalId, &StaticCell)> {
-        crate::read_set::note(|| crate::read_set::Read::Table("statics"));
+        crate::read_set::note(|| crate::read_set::Read::Table(crate::read_set::Table::Statics));
         self.statics.iter().map(|(id, cell)| (*id, cell))
     }
 
@@ -1244,7 +1244,7 @@ impl Signature {
     /// Every declared value that has a `Device`, with it, in the order the
     /// values were declared.
     pub fn devices(&self) -> impl Iterator<Item = (GlobalId, GlobalId)> {
-        crate::read_set::note(|| crate::read_set::Read::Table("devices"));
+        crate::read_set::note(|| crate::read_set::Read::Table(crate::read_set::Table::Devices));
         self.devices.iter().map(|(value, device)| (*value, *device))
     }
 
@@ -1355,7 +1355,7 @@ impl Signature {
     /// Scans the whole table of actions: linear in the number of globals, on every
     /// call.
     pub fn has_actions(&self) -> bool {
-        crate::read_set::note(|| crate::read_set::Read::Table("actions"));
+        crate::read_set::note(|| crate::read_set::Read::Table(crate::read_set::Table::Actions));
         self.actions.contains(&true)
     }
 
@@ -1782,7 +1782,7 @@ impl Signature {
     /// (`lang.md` 2.3 and 2.13), once it is set, noted as a read of the table
     /// `some value`.
     pub fn some_value(&self) -> Option<Name> {
-        crate::read_set::note(|| crate::read_set::Read::Table("some value"));
+        crate::read_set::note(|| crate::read_set::Read::Table(crate::read_set::Table::SomeValue));
         self.some_value
     }
 

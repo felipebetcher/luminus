@@ -362,10 +362,10 @@ fn write_record(run: &Elaboration<'_, '_>, names: &Names, record: &Record, out: 
             Read::Ctor(id) if id.index() < record.ctors => {
                 format!("[\"ctor\",{}]", quoted(of(&names.ctors, id.index())))
             }
-            Read::Table(table) => format!("[\"table\",{}]", quoted(table)),
+            Read::Table(table) => format!("[\"table\",{}]", quoted(table.name())),
             Read::Derived(table, id) if !own(*id) => format!(
                 "[\"derived\",{},{}]",
-                quoted(table),
+                quoted(table.name()),
                 quoted(of(&names.globals, id.index()))
             ),
             Read::Name {
