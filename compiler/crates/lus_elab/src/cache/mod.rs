@@ -2898,7 +2898,9 @@ fn entry_of(
         }
         tokens.place(loc.span.start - start, loc.span.end - start)
     };
-    let mut export = Export::new(ctx.cx().store(), &text, &known).with_places(&place);
+    let mut export = Export::new(ctx.cx().store(), &text, &known)
+        .with_places(&place)
+        .without_hashes();
     // A statement kept whole holds every global it made; a body, its body,
     // and its type when the statement made its global.
     let mut held_out = Vec::new();

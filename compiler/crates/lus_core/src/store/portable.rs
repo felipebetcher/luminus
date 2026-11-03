@@ -510,6 +510,10 @@ pub struct Export<'a> {
     name_text: &'a dyn Fn(Name) -> String,
     identified: &'a dyn Fn(DecidedId) -> bool,
     place: Option<&'a dyn Fn(Origin) -> Option<(u32, u32)>>,
+    /// Whether each op gets its hash, and the hashes of the children of the
+    /// ops being made, innermost last.
+    hashed: bool,
+    children: Vec<Hash>,
     /// The place of each place in [`Piece::places`].
     place_at: std::collections::BTreeMap<(u32, u32), u32>,
     outside_at: std::collections::BTreeMap<Outside, u32>,
@@ -561,6 +565,8 @@ impl<'a> Export<'a> {
             name_text,
             identified,
             place: None,
+            hashed: true,
+            children: Vec::new(),
             place_at: Default::default(),
             outside_at: Default::default(),
             of_kind: Vec::new(),
@@ -626,8 +632,16 @@ impl<'a> Export<'a> {
         found
     }
 
+    /// An export whose ops get no hash, for a piece written to be read
+    /// back and never compared: [`Export::hash_of`] gives none.
+    pub fn without_hashes(mut self) -> Export<'a> {
+        self.hashed = false;
+        self
+    }
+
     /// The hash of the op at `at`: its shape.
     pub fn hash_of(&self, at: u32) -> Hash {
+        debug_assert!(self.hashed, "an export without hashes was asked one");
         self.hashes.get(at as usize).copied().unwrap_or_default()
     }
 
@@ -695,17 +709,23 @@ impl<'a> Export<'a> {
         at
     }
 
-    fn push(&mut self, op: Op, children: Vec<Hash>) -> u32 {
+    /// Pushes `op`, with its hash when ops get one: the hashes of its
+    /// children are those from `start` in [`Export::children`].
+    fn push(&mut self, op: Op, start: usize) -> u32 {
         let at = crate::count(self.piece.ops.len());
-        let mut skeleton = op.clone();
-        let _ = map_ids(&mut skeleton, &mut |_, _, _, _| Ok(0));
-        let mut hasher = ContentHasher::new("luminus cache 1 op");
-        hash_skeleton(&skeleton, &mut hasher);
-        hasher.u64(children.len() as u64);
-        for child in &children {
-            hasher.hash(child);
+        if self.hashed {
+            let mut skeleton = op.clone();
+            let _ = map_ids(&mut skeleton, &mut |_, _, _, _| Ok(0));
+            let mut hasher = ContentHasher::new("luminus cache 1 op");
+            hash_skeleton(&skeleton, &mut hasher);
+            let children = self.children.get(start..).unwrap_or(&[]);
+            hasher.u64(children.len() as u64);
+            for child in children {
+                hasher.hash(child);
+            }
+            self.hashes.push(hasher.finish_hash());
+            self.children.truncate(start);
         }
-        self.hashes.push(hasher.finish_hash());
         self.piece.ops.push(op);
         at
     }
@@ -745,8 +765,12 @@ impl<'a> Export<'a> {
         if slot == Slot::Decided && (self.identified)(DecidedId::new(id)) {
             let outside = Outside::Decided(DecidedId::new(id));
             let place = self.outside(outside);
-            let child = self.outside_child(place);
-            let at = self.push(Op::Outside(place), vec![child]);
+            let start = self.children.len();
+            if self.hashed {
+                let child = self.outside_child(place);
+                self.children.push(child);
+            }
+            let at = self.push(Op::Outside(place), start);
             self.decided.insert(id, at);
             return Ok(at);
         }
@@ -785,18 +809,24 @@ impl<'a> Export<'a> {
             Slot::Outside => return Err(CoreError::Malformed),
         };
         self.depth += 1;
-        let mut children = Vec::new();
+        let start = self.children.len();
         let mapped = map_ids(&mut op, &mut |slot, id, len, outside| {
             let at = self.slot(slot, id, len, outside)?;
-            children.push(match slot {
-                Slot::Outside => self.outside_child(at),
-                _ => self.hash_of(at),
-            });
+            if self.hashed {
+                let child = match slot {
+                    Slot::Outside => self.outside_child(at),
+                    _ => self.hash_of(at),
+                };
+                self.children.push(child);
+            }
             Ok(at)
         });
         self.depth -= 1;
+        if mapped.is_err() {
+            self.children.truncate(start);
+        }
         mapped?;
-        let at = self.push(op, children);
+        let at = self.push(op, start);
         if slot == Slot::Term
             && let Some(place) = self.place
             && let Some(origin) = store.origin(TermId::new(id))

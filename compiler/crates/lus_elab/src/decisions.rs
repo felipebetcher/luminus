@@ -349,7 +349,7 @@ fn written<'r>(
     let identified = identified(cx);
     let known = |id: DecidedId| identified.contains(&id);
     let name_text = |name| text_of(texts, name);
-    let mut export = Export::new(cx.store(), &name_text, &known);
+    let mut export = Export::new(cx.store(), &name_text, &known).without_hashes();
     // A term that names an unknown left unsolved cannot be written: the
     // problem has no key.
     let goal = export.term(terms.goal).ok()?;
@@ -693,7 +693,7 @@ fn made_piece<'r>(cx: &mut Cx<'r>, proof: &Value<'r>, trailer: Trailer) -> Optio
     let term = term.ok()?;
     let known = |id: DecidedId| identified.contains(&id);
     let unnamed = |_| String::new();
-    let mut export = Export::new(cx.store(), &unnamed, &known);
+    let mut export = Export::new(cx.store(), &unnamed, &known).without_hashes();
     let root = export.term(term).ok()?;
     let mut piece = export.finish();
     piece.ops.push(Op::Str(Trailer { root, ..trailer }.bytes()));
