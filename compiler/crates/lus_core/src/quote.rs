@@ -543,8 +543,18 @@ fn scanned<'r>(cx: &mut Cx<'r>, depth: Lvl, value: &Value<'r>) -> Result<Vec<Met
 
 /// Every unsolved meta of a term as [`unsolved_metas`] reads it. A term
 /// nested past `MAX_DEPTH` is not reached: quoting it was `TooDeep` first.
+///
+/// # Cost
+///
+/// A walk of the term as a tree that does not enter a node whose summary in
+/// the store says it holds no meta, decided holes included: a term with no
+/// meta costs one read, and a shared part with none is not read again at
+/// each place.
 fn metas_of_term<'r>(cx: &Cx<'r>, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
     if rec >= MAX_DEPTH {
+        return;
+    }
+    if cx.store().holds_no_meta(term) {
         return;
     }
     let next = rec.saturating_add(1);

@@ -347,7 +347,7 @@ impl TermStore {
     ///
     /// # Called by
     ///
-    /// `crate::zonk::has_unsolved_meta`.
+    /// `crate::zonk::has_unsolved_meta`, `crate::quote::metas_of_term`.
     pub fn holds_no_meta(&self, id: TermId) -> bool {
         self.summary_of(id).holds_no_meta()
     }
