@@ -344,10 +344,13 @@ impl<'r> Rename<'r> {
                 self.call(cx, depth, base, args, next)
             }
             Value::Nat(number) => {
-                let id = cx.store_mut().add_nat(number.get().clone());
+                let id = cx.store_mut().add_nat((**number).clone());
                 Ok(add(cx, Term::Nat(id)))
             }
-            Value::Integer(ty, bits) => Ok(add(cx, Term::Integer(*ty, bits.get()))),
+            Value::Integer(..) => {
+                let (ty, bits) = value.as_integer().ok_or(CoreError::Malformed)?;
+                Ok(add(cx, Term::Integer(ty, bits)))
+            }
             Value::Str(id) => Ok(add(cx, Term::Str(*id))),
         }
     }

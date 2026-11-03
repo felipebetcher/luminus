@@ -86,6 +86,9 @@ pub enum Value<'r> {
 /// value at eight, and a value is otherwise made of four-byte parts. The low
 /// half comes first in memory, so on a little-endian machine the two halves
 /// read back as one load of eight bytes.
+///
+/// Only this module splits and joins the halves: a literal is made with
+/// [`Value::integer`] and read with [`Value::as_integer`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(C)]
 pub struct Bits {
@@ -96,7 +99,7 @@ pub struct Bits {
 impl Bits {
     /// The bits of `word`.
     #[inline]
-    pub fn new(word: u64) -> Bits {
+    const fn new(word: u64) -> Bits {
         Bits {
             low: word as u32,
             high: (word >> 32) as u32,
@@ -105,14 +108,8 @@ impl Bits {
 
     /// The bits, as one `u64`.
     #[inline]
-    pub fn get(self) -> u64 {
+    fn get(self) -> u64 {
         u64::from(self.high) << 32 | u64::from(self.low)
-    }
-}
-
-impl From<u64> for Bits {
-    fn from(word: u64) -> Bits {
-        Bits::new(word)
     }
 }
 
@@ -126,6 +123,59 @@ impl<'r> Value<'r> {
     /// The value of a variable that nothing has defined.
     pub fn var(level: Lvl) -> Value<'r> {
         Value::Rigid(Head::Var(level), Spine::new())
+    }
+
+    /// The literal of the integer type `ty` with these bits (`lang.md`
+    /// 2.11).
+    ///
+    /// # Cost
+    ///
+    /// Constant: the bits are split in two halves.
+    #[inline]
+    pub const fn integer(ty: IntegerType, bits: u64) -> Value<'r> {
+        Value::Integer(ty, Bits::new(bits))
+    }
+
+    /// The type and the bits of an integer literal, or `None` for any other
+    /// value.
+    ///
+    /// # Cost
+    ///
+    /// Constant: the two halves are joined.
+    #[inline]
+    pub fn as_integer(&self) -> Option<(IntegerType, u64)> {
+        match self {
+            Value::Integer(ty, bits) => Some((*ty, bits.get())),
+            _ => None,
+        }
+    }
+
+    /// The closed number, for as long as its region, or `None` for any other
+    /// value.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it reads the place of the number.
+    #[inline]
+    pub fn as_nat(&self) -> Option<&'r BigUint> {
+        match self {
+            Value::Nat(number) => Some(number.get()),
+            _ => None,
+        }
+    }
+
+    /// The built-in form of memory, for as long as its region, when the
+    /// value is one that nothing waits on, and `None` otherwise.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it reads the head and the length of the spine.
+    #[inline]
+    pub fn as_form(&self) -> Option<&'r FormValue<'r>> {
+        match self {
+            Value::Rigid(Head::Form(form), spine) if spine.is_empty() => Some(form.get()),
+            _ => None,
+        }
     }
 
     /// The global a stuck value is stuck on and what waits on it, glued or

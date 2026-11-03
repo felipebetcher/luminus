@@ -1632,7 +1632,7 @@ impl<'r> At<'_, 'r> {
         let Value::Rigid(Head::Form(form), spine) = force_at(self.cx, mark, self.rec)? else {
             return Err(CoreError::Malformed);
         };
-        let FormValue::Frame(marked) = form.get() else {
+        let FormValue::Frame(marked) = &*form else {
             return Err(CoreError::Malformed);
         };
         let found = self.type_of(access)?;

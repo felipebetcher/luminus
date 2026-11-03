@@ -1894,13 +1894,8 @@ pub fn apply_binders<'r>(
 /// The list a value stands for: the list of a list that carries its length,
 /// and the value itself otherwise.
 fn list_of_sized<'a, 'r>(value: &'a Value<'r>) -> &'a Value<'r> {
-    match value {
-        Value::Rigid(Head::Form(form), spine)
-            if spine.is_empty()
-                && let lus_core::value::FormValue::Sized(list, _) = form.get() =>
-        {
-            list
-        }
+    match value.as_form() {
+        Some(lus_core::value::FormValue::Sized(list, _)) => list,
         _ => value,
     }
 }

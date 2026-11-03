@@ -1747,7 +1747,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 let (params, _) = self.ctor_arity(ctor)?;
                 (Some(ctor), args.iter().skip(params).cloned().collect())
             }
-            Value::Nat(value) => match nat::pred(value.get()) {
+            Value::Nat(value) => match nat::pred(&value) {
                 None => (builtins.ctor(Known::PreludeNatCtorZero), Vec::new()),
                 Some(before) => (
                     builtins.ctor(Known::PreludeNatCtorSucc),

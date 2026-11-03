@@ -28,7 +28,7 @@ use lus_core::signature::GlobalKind;
 use lus_core::term::Written;
 use lus_core::term::{Binder, BranchData, FixKind, MatchData, Range, SortClass, Term, Unfold};
 use lus_core::testing::{Arm, Memory, Prelude};
-use lus_core::value::{Bits, Value};
+use lus_core::value::Value;
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -2362,7 +2362,7 @@ fn the_binders_of_a_callee_have_the_class_of_their_instance() {
     let num = run.value(m.num);
     let heap = run.value(m.heap);
     let nat = run.value(nat_ty);
-    let any = Value::Integer(IntegerType::U64, Bits::new(0));
+    let any = Value::integer(IntegerType::U64, 0);
 
     // `x: T` is the class of what `T` is at the call; `y` is written `0` and
     // `z` is written `1`, whatever the call gives.
@@ -2518,13 +2518,7 @@ fn the_type_of_a_field_comes_with_what_is_written_on_it() {
     );
     // A field of something that is neither a tuple nor a record.
     assert_eq!(
-        field_type(
-            &run.cx,
-            &base,
-            &Value::Integer(IntegerType::U64, Bits::new(1)),
-            0
-        )
-        .err(),
+        field_type(&run.cx, &base, &Value::integer(IntegerType::U64, 1), 0).err(),
         Some(CoreError::Malformed)
     );
 }

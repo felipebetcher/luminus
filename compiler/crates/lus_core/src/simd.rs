@@ -242,7 +242,7 @@ fn link_of_value<'r>(
         return Ok(None);
     };
     let lane = IntegerType { sign, width };
-    let Value::Integer(ty, item) = force_at(cx, *item, rec)? else {
+    let Some((ty, item)) = force_at(cx, *item, rec)?.as_integer() else {
         return Ok(None);
     };
     if ty != lane {
@@ -250,16 +250,14 @@ fn link_of_value<'r>(
     }
     let insert = match insert {
         None => None,
-        Some((i, v)) => match force_at(cx, *i, rec)? {
-            Value::Integer(IntegerType::U64, at) if at.get() < u64::from(lanes.count()) => {
-                Some((at.get(), *v))
-            }
+        Some((i, v)) => match force_at(cx, *i, rec)?.as_integer() {
+            Some((IntegerType::U64, at)) if at < u64::from(lanes.count()) => Some((at, *v)),
             _ => return Ok(None),
         },
     };
     Ok(Some(Link {
         keys: (sign, width, lanes),
-        item: item.get(),
+        item,
         insert,
     }))
 }

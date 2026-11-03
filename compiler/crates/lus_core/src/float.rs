@@ -300,8 +300,8 @@ pub fn literal_at<'r>(
     let Some(precision) = precision_at(cx, precision, rec)? else {
         return Ok(None);
     };
-    Ok(match force_at(cx, *bits, rec)? {
-        Value::Integer(ty, bits) if ty == precision.bits_type() => Some((precision, bits.get())),
+    Ok(match force_at(cx, *bits, rec)?.as_integer() {
+        Some((ty, bits)) if ty == precision.bits_type() => Some((precision, bits)),
         _ => None,
     })
 }

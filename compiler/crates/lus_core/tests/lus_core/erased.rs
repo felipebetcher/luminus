@@ -35,7 +35,7 @@ use lus_core::term::{
     Written,
 };
 use lus_core::testing::{Builder, Tokens};
-use lus_core::value::{Bits, Env, Head, Value};
+use lus_core::value::{Env, Head, Value};
 
 // ---- making terms with origins ----------------------------------------------
 
@@ -1390,7 +1390,7 @@ fn the_binders_of_a_callee_are_read_at_the_depth_it_was_found() {
     let run = Run::of(&region, s);
     let value = ok(eval_at(&run.cx, &Env::empty(), ty, 0));
     // `h: Heap` is `1` whatever the argument is.
-    let args = [Value::Integer(IntegerType::U64, Bits::new(0))];
+    let args = [Value::integer(IntegerType::U64, 0)];
     let locals = Locals::new(&region);
     assert_eq!(
         ok(callee_binders_at(&run.cx, &locals, &value, &args, 1)),

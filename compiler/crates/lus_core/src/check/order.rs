@@ -580,8 +580,10 @@ fn key_form<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<KeyFo
         Value::Ctor(id, args) => all(&args)?.map(|forms| KeyForm::Ctor(id, forms)),
         Value::TypeCon(id, args) => all(&args)?.map(|forms| KeyForm::TypeCon(id, forms)),
         Value::Tuple(_, fields) => all(&fields)?.map(KeyForm::Tuple),
-        Value::Nat(n) => Some(KeyForm::Nat(n.get().clone())),
-        Value::Integer(ty, bits) => Some(KeyForm::Integer(ty, bits.get())),
+        Value::Nat(n) => Some(KeyForm::Nat((*n).clone())),
+        forced @ Value::Integer(..) => forced
+            .as_integer()
+            .map(|(ty, bits)| KeyForm::Integer(ty, bits)),
         Value::Str(id) => Some(KeyForm::Str(id)),
         _ => None,
     })

@@ -2573,7 +2573,7 @@ fn static_element<'r>(
     // (`lang.md` 2.10): one that is not is left to the call of `index`,
     // which refuses it.
     match ctx.force(&parts.1)? {
-        Value::Nat(count) if number.get() < count.get() => {}
+        Value::Nat(count) if number < count => {}
         _ => return Ok(None),
     }
     let index = Value::Nat(number);

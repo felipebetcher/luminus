@@ -1304,7 +1304,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             // parameters is not known: the class waits on it, as it does on
             // the class of `T`.
             Value::Array(parts) => {
-                let (elem, len) = parts.get();
+                let (elem, len) = &*parts;
                 let len = force_at(self.cx, *len, next)?;
                 if let Value::Rigid(Head::Var(level), spine) = &len
                     && spine.is_empty()

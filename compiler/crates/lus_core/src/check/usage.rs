@@ -4169,14 +4169,11 @@ fn static_cell_of<'r>(
             Value::Rigid(Head::Global(cell), spine) if spine.is_empty() => {
                 return Ok(cx.signature().static_cell(*cell).map(|_| *cell));
             }
-            Value::Rigid(Head::Form(form), spine)
-                if spine.is_empty()
-                    && let crate::value::FormValue::Field(base, ..)
-                    | crate::value::FormValue::Arm(base, ..) = form.get() =>
-            {
-                *base
-            }
-            Value::Rigid(Head::Form(_), spine) if spine.is_empty() => return Ok(None),
+            Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match **form {
+                crate::value::FormValue::Field(base, ..)
+                | crate::value::FormValue::Arm(base, ..) => base,
+                _ => return Ok(None),
+            },
             // A cell, a range, or the same address at another type: each
             // names its base third.
             Value::Rigid(Head::Global(id), spine)

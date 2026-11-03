@@ -666,8 +666,8 @@ impl<'r> Lowering<'_, 'r> {
     fn count_of(&mut self, term: TermId, origin: Origin) -> Result<Count, LowerError> {
         let value = self.value_here(term, origin)?;
         let forced = force(self.cx, value).map_err(|error| core_error(origin, error))?;
-        if let Value::Nat(number) = &forced
-            && let Ok(number) = u64::try_from(number.get())
+        if let Some(number) = forced.as_nat()
+            && let Ok(number) = u64::try_from(number)
         {
             return Ok(Count::Closed(number));
         }

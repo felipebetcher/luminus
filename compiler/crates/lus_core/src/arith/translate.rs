@@ -2384,7 +2384,7 @@ fn shape_by_head<'r>(
             || builtins.global(Known::MemoryAlign) == Some(id))
         && let Value::Nat(number) = force_at(cx, *folded, 0)?
     {
-        return Ok(Some(Shape::Number(number.get().clone())));
+        return Ok(Some(Shape::Number((*number).clone())));
     }
     // A call of closed numbers is the number it computes to, before any
     // rule below reads it (`lang.md` 3.1): `sub(3, 5)` is `0` and no
@@ -2704,7 +2704,7 @@ fn closed_nat_at<'r>(
     let next = rec.saturating_add(1);
     let forced = force_at(cx, *value, 0)?;
     match &forced {
-        Value::Nat(number) => return Ok(Some(number.get().clone())),
+        Value::Nat(number) => return Ok(Some((**number).clone())),
         Value::Ctor(id, args)
             if builtins.ctor(Known::PreludeNatCtorZero) == Some(*id) && args.is_empty() =>
         {
@@ -2775,7 +2775,7 @@ fn closed_int<'r>(
 /// read here as well, for a value that was built without going through it.
 fn number_shape<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Shape<'r>> {
     match value {
-        Value::Nat(number) => Some(Shape::Number(number.get().clone())),
+        Value::Nat(number) => Some(Shape::Number((**number).clone())),
         Value::Ctor(id, args)
             if builtins.ctor(Known::PreludeNatCtorZero) == Some(*id) && args.is_empty() =>
         {
@@ -3211,7 +3211,6 @@ fn identities<'r>(args: &[Value<'r>]) -> Option<Vec<Identity>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::Bits;
 
     #[test]
     fn empty_under_hypotheses_of_no_goal_form_is_a_problem_of_no_fact() {
@@ -3220,10 +3219,7 @@ mod tests {
         let region = Region::new();
         let mut cx = Cx::empty(&region);
         let mut levels = LevelGraph::new();
-        let hypotheses = [(
-            TermId::new(0),
-            Value::Integer(IntegerType::U64, Bits::new(1)),
-        )];
+        let hypotheses = [(TermId::new(0), Value::integer(IntegerType::U64, 1))];
         let translated = translate_empty(&mut cx, &mut levels, Lvl(0), &hypotheses);
         let Ok(translated) = translated else {
             panic!("the reading failed: {translated:?}");

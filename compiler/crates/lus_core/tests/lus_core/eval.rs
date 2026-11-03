@@ -19,7 +19,7 @@ use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{FixKind, SortClass, Unfold};
 use lus_core::testing::{Arm, Builder, Memory};
-use lus_core::value::{Bits, Elim, Env, Head, Spine, Value};
+use lus_core::value::{Elim, Env, Head, Spine, Value};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -170,7 +170,7 @@ impl Prelude {
         let mut current = force(cx, value).ok()?;
         loop {
             match current {
-                Value::Nat(number) => return Some(total + number.get()),
+                Value::Nat(number) => return Some(total + &*number),
                 Value::Ctor(ctor, ref args) if ctor == self.zero && args.is_empty() => {
                     return Some(total);
                 }
@@ -740,11 +740,7 @@ fn a_term_that_loops_stops_at_the_depth_limit() {
         let region = Region::new();
         let cx = p.b.take_cx(&region);
         let value = eval(&cx, &Env::empty(), term);
-        force(
-            &cx,
-            value.unwrap_or(Value::Integer(IntegerType::U64, Bits::new(0))),
-        )
-        .err()
+        force(&cx, value.unwrap_or(Value::integer(IntegerType::U64, 0))).err()
     });
     assert_eq!(error, Some(CoreError::TooDeep));
 }
@@ -1709,7 +1705,7 @@ fn succ_of_a_sum_with_an_unknown_is_one_step_and_not_a_million() {
         &cx,
         args.first()
             .copied()
-            .unwrap_or(Value::Integer(IntegerType::U64, Bits::new(0))),
+            .unwrap_or(Value::integer(IntegerType::U64, 0)),
     ));
     assert!(
         matches!(&inner, Value::Ctor(id, _) if *id == binary.succ),
@@ -1766,16 +1762,16 @@ fn a_list_literal_is_the_list_of_the_prelude() {
     };
     assert_eq!(*first, m.cons);
     assert!(matches!(
-        outer.get(1),
-        Some(Value::Integer(IntegerType::U64, bits)) if bits.get() == 1
+        outer.get(1).and_then(Value::as_integer),
+        Some((IntegerType::U64, 1))
     ));
     let Some(Value::Ctor(second, inner)) = outer.get(2) else {
         panic!("the tail is no constructor");
     };
     assert_eq!(*second, m.cons);
     assert!(matches!(
-        inner.get(1),
-        Some(Value::Integer(IntegerType::U64, bits)) if bits.get() == 2
+        inner.get(1).and_then(Value::as_integer),
+        Some((IntegerType::U64, 2))
     ));
     assert!(matches!(inner.get(2), Some(Value::Ctor(id, _)) if *id == m.nil));
 }
@@ -1798,8 +1794,8 @@ fn a_repeat_literal_is_replicate() {
     };
     assert!(matches!(args.get(1), Some(Value::Nat(count)) if **count == big(3)));
     assert!(matches!(
-        args.get(2),
-        Some(Value::Integer(IntegerType::U64, bits)) if bits.get() == 9
+        args.get(2).and_then(Value::as_integer),
+        Some((IntegerType::U64, 9))
     ));
 }
 
@@ -1867,7 +1863,10 @@ fn the_cells_of_writes_over_a_repeat_are_read_as_written() {
         panic!("two writes over a repeat of a closed count have cells");
     };
     assert_eq!(cells.count, big(4));
-    assert!(matches!(cells.item, Value::Integer(IntegerType::U64, bits) if bits.get() == 9));
+    assert!(matches!(
+        cells.item.as_integer(),
+        Some((IntegerType::U64, 9))
+    ));
     let writes: Vec<_> = cells
         .writes
         .iter()
@@ -1883,10 +1882,7 @@ fn the_cells_of_writes_over_a_repeat_are_read_as_written() {
 
 /// The bits of an integer literal, or `None` for any other value.
 fn literal_bits(value: &Value) -> Option<u64> {
-    match value {
-        Value::Integer(_, bits) => Some(bits.get()),
-        _ => None,
-    }
+    value.as_integer().map(|(_, bits)| bits)
 }
 
 #[test]
@@ -1898,8 +1894,8 @@ fn a_const_is_its_value_form() {
     let term = m.b.const_of(written, value_form);
     let cx = memory_cx(&region, &mut m);
     assert!(matches!(
-        forced(&cx, 0, term),
-        Value::Integer(IntegerType::U64, bits) if bits.get() == 5
+        forced(&cx, 0, term).as_integer(),
+        Some((IntegerType::U64, 5))
     ));
 }
 
@@ -1956,8 +1952,8 @@ fn all_forced<'r>(region: &'r Region, fx: &mut machine::Fx, terms: &[TermId]) ->
 
 /// The machine integer a value is, if it is one.
 fn word_of(value: &Value) -> Option<u64> {
-    match value {
-        Value::Integer(IntegerType::U64, number) => Some(number.get()),
+    match value.as_integer() {
+        Some((IntegerType::U64, number)) => Some(number),
         _ => None,
     }
 }

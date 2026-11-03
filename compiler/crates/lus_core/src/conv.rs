@@ -2430,7 +2430,6 @@ mod tests {
     use crate::ids::StrId;
     use crate::integer::IntegerType;
     use crate::term::SortClass;
-    use crate::value::Bits;
 
     /// A comparison at the top of an empty context, made by the checker.
     fn top() -> ConvAt {
@@ -2468,11 +2467,7 @@ mod tests {
     fn a_meta_with_no_handler_is_stuck() {
         let region = Region::new();
         let meta = Value::Flex(MetaId::new(3), Spine::new());
-        let answer = compare(
-            &region,
-            &meta,
-            &Value::Integer(IntegerType::U64, Bits::new(1)),
-        );
+        let answer = compare(&region, &meta, &Value::integer(IntegerType::U64, 1));
         assert!(matches!(answer, Ok(Conv::Stuck(_))));
     }
 
@@ -2533,8 +2528,8 @@ mod tests {
             &mut cx,
             &mut levels,
             top(),
-            &Value::Integer(IntegerType::U64, Bits::new(1)),
-            &Value::Integer(IntegerType::U64, Bits::new(1)),
+            &Value::integer(IntegerType::U64, 1),
+            &Value::integer(IntegerType::U64, 1),
             &mut NoSolving,
             MAX_DEPTH,
         );

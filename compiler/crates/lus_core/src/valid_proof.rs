@@ -658,10 +658,10 @@ impl<'r> Build<'_, 'r> {
             let Some(n) = self.number_at(read, at.saturating_add(k))? else {
                 return Ok(None);
             };
-            let Value::Integer(_, byte) = self.force(&n, Unfolding::Yes)? else {
+            let Some((_, byte)) = self.force(&n, Unfolding::Yes)?.as_integer() else {
                 return Ok(None);
             };
-            number = (number << 8) | u128::from(byte.get() & 0xff);
+            number = (number << 8) | u128::from(byte & 0xff);
         }
         Ok(Some(number))
     }

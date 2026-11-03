@@ -487,11 +487,12 @@ fn shape_into<'r>(
             return Ok(true);
         }
         Value::Nat(n) => {
-            shape.push(Piece::Nat(n.get().clone()));
+            shape.push(Piece::Nat((**n).clone()));
             return Ok(true);
         }
-        Value::Integer(ty, n) => {
-            shape.push(Piece::Integer(*ty, n.get()));
+        Value::Integer(..) => {
+            let (ty, n) = forced.as_integer().ok_or(CoreError::Malformed)?;
+            shape.push(Piece::Integer(ty, n));
             return Ok(true);
         }
         Value::Rigid(Head::Var(level), spine) => {
@@ -1615,7 +1616,7 @@ impl<'r> Walk<'_, 'r> {
                     _ => Ok(None),
                 }
             }
-            Value::Rigid(Head::Form(form), _) if matches!(form.get(), FormValue::Frame(_)) => {
+            Value::Rigid(Head::Form(form), _) if matches!(**form, FormValue::Frame(_)) => {
                 Ok(Some(Laid::erased()))
             }
             Value::Sort(..) => Ok(Some(Laid::erased())),

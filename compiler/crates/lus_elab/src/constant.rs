@@ -21,7 +21,7 @@ use lus_core::signature::Computed;
 use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, Limit, STEP_LIMIT, Scope, Stop, Stuck};
 use lus_core::term::Term;
-use lus_core::value::{Bits, Value};
+use lus_core::value::Value;
 use lus_core::zonk::zonk;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -289,7 +289,7 @@ fn put_as<'r>(ctx: &mut Ctx<'_, 'r>, node: TermId, term: TermId) -> Elab<'r, ()>
 /// Runs a term of the scope strictly to its value form (`lang.md` 2.15).
 fn run<'r>(ctx: &mut Ctx<'_, 'r>, table: &mut Table, term: TermId) -> Result<Value<'r>, Stop> {
     let depth = ctx.depth();
-    let mut types = vec![Value::Integer(IntegerType::U64, Bits::new(0)); depth.0 as usize];
+    let mut types = vec![Value::integer(IntegerType::U64, 0); depth.0 as usize];
     for local in ctx.locals() {
         if local.kind.binds()
             && let Some(slot) = types.get_mut(local.level.0 as usize)

@@ -530,10 +530,7 @@ pub fn keys_at<'r>(
 /// `crate::eval::two_literals`, `crate::eval::named_literals`,
 /// `crate::eval::converted`, `crate::eval::conversion_call`.
 pub fn literal_of<'r>(value: &Value<'r>) -> Option<(IntegerType, u64)> {
-    match value {
-        Value::Integer(ty, bits) => Some((*ty, bits.get())),
-        _ => None,
-    }
+    value.as_integer()
 }
 
 /// What `nat` of `machine.lus` takes before a value of this type: its width
