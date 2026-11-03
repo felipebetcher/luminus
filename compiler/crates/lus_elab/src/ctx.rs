@@ -2143,6 +2143,18 @@ impl<'s, 'r> Ctx<'s, 'r> {
         name
     }
 
+    /// How many entries the tables of the run hold that a statement may add
+    /// to besides the signature and the tables of items and types: the
+    /// names of type definitions, the async functions, the facts read of
+    /// tokens. A statement taken whole adds to none.
+    pub(crate) fn side_counts(&self) -> [usize; 3] {
+        [
+            self.type_names.len(),
+            self.machines.len(),
+            self.read_facts.len(),
+        ]
+    }
+
     /// The name of that text, when the run has made it.
     pub fn find_name(&self, text: &str) -> Option<Name> {
         self.by_text.get(text).copied()

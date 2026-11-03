@@ -3,8 +3,9 @@
 //!
 //! A statement is keyed by what it says, not by where it stands or how it is
 //! laid out: its tokens, each by its kind and its text, without comments or
-//! whitespace, and with its own name replaced by a mark, so a statement
-//! renamed keeps its entry. A place of the statement is the token it starts
+//! whitespace. Its own name is in the key: the names it makes come from it,
+//! as the symbol of an `extern` does, so an entry of one name holds nothing
+//! another name can take. A place of the statement is the token it starts
 //! at and the token it ends at, so whitespace or a comment added inside it
 //! moves no place an entry keeps.
 
@@ -42,13 +43,13 @@ impl Tokens {
     }
 }
 
-/// The key of a statement whose text is `text`, with its own name at the
-/// bytes `own` of it, and the part of its item it is (`"def"`, `"decl"`).
+/// The key of a statement whose text is `text`, and the part of its item it
+/// is (`"def"`, `"decl"`).
 ///
 /// # Cost
 ///
 /// One lexing of the text, and one hash of its tokens.
-pub(crate) fn statement_key(text: &str, own: Option<(u32, u32)>, part: &str) -> (Hash, Tokens) {
+pub(crate) fn statement_key(text: &str, part: &str) -> (Hash, Tokens) {
     let (tokens, _) = lex(FileId::new(0), text);
     let mut hasher = Hasher::new("luminus cache 1 statement");
     hasher.text(part);
@@ -60,11 +61,7 @@ pub(crate) fn statement_key(text: &str, own: Option<(u32, u32)>, part: &str) -> 
         let (start, end) = (token.span.start, token.span.end);
         found.starts.push(start);
         found.ends.push(end);
-        if own == Some((start, end)) {
-            hasher.u8(0);
-            continue;
-        }
-        hasher.u8(1).text(&format!("{:?}", token.kind));
+        hasher.text(&format!("{:?}", token.kind));
         let bytes = text.get(start as usize..end as usize).unwrap_or("");
         hasher.text(bytes);
     }
@@ -77,31 +74,26 @@ mod tests {
 
     #[test]
     fn layout_and_comments_keep_the_key() {
-        let one = statement_key("def f(x: Nat) -> Nat = x", Some((4, 5)), "def").0;
-        let two = statement_key(
-            "def f(x: Nat)   // a note\n    -> Nat\n  = x",
-            Some((4, 5)),
-            "def",
-        )
-        .0;
+        let one = statement_key("def f(x: Nat) -> Nat = x", "def").0;
+        let two = statement_key("def f(x: Nat)   // a note\n    -> Nat\n  = x", "def").0;
         assert_eq!(one, two);
     }
 
     #[test]
-    fn the_own_name_is_not_in_the_key() {
-        let one = statement_key("def f(x: Nat) -> Nat = x", Some((4, 5)), "def").0;
-        let two = statement_key("def gg(x: Nat) -> Nat = x", Some((4, 6)), "def").0;
-        assert_eq!(one, two);
-        let three = statement_key("def f(y: Nat) -> Nat = y", Some((4, 5)), "def").0;
+    fn every_name_is_in_the_key() {
+        let one = statement_key("def f(x: Nat) -> Nat = x", "def").0;
+        let two = statement_key("def gg(x: Nat) -> Nat = x", "def").0;
+        assert_ne!(one, two);
+        let three = statement_key("def f(y: Nat) -> Nat = y", "def").0;
         assert_ne!(one, three);
     }
 
     #[test]
     fn a_place_is_kept_in_tokens() {
-        let (_, tokens) = statement_key("def f = add(1, 2)", Some((4, 5)), "def");
+        let (_, tokens) = statement_key("def f = add(1, 2)", "def");
         let place = tokens.place(8, 17);
         assert_eq!(place, Some((3, 8)));
-        let (_, moved) = statement_key("def f =   add( 1, 2 )", Some((4, 5)), "def");
+        let (_, moved) = statement_key("def f =   add( 1, 2 )", "def");
         assert_eq!(place.and_then(|place| moved.span(place)), Some((10, 21)));
     }
 }
