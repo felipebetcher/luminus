@@ -619,15 +619,14 @@ pub(crate) fn taken_hole(kind: GoalKind) -> FoundHole {
 
 /// Runs the decision `run` of a goal, and, when the goal has a `problem`,
 /// makes it the kind of decision a later goal of that problem may take:
-/// in a read run of its own, with the tables of the context that answer
-/// without a read forgotten, its work watched. A goal it proves in a way
+/// in a read run of its own, where each table of the context that answers
+/// notes again the reads it rests on, its work watched. A goal it proves in a way
 /// that rests on nothing else is kept in the frame open now.
 ///
 /// # Cost
 ///
 /// That of `run`. With a problem, also one read run, one export of the
-/// proof into a piece where it is kept, and what forgetting the tables
-/// costs the computations after it.
+/// proof into a piece where it is kept.
 pub(crate) fn deciding<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
@@ -641,7 +640,6 @@ pub(crate) fn deciding<'r>(
     let metas = cx.metas().count();
     let changes = cx.metas().changes();
     let start = cx.work_left();
-    cx.forget_unnoted();
     let watch = cx.watch_work();
     read_set::start();
     let made = run(cx, levels);

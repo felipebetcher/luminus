@@ -525,10 +525,13 @@ pub(crate) fn loop_acts_at<S: Terms>(
         return Ok(false);
     }
     let (named, outside) = match kernel.loop_bodies.get(&id) {
-        Some(known) => known.clone(),
-        None => {
-            let read = read_loop_body(kernel, data.body, data.telescope, env.len())?;
-            kernel.loop_bodies.insert(id, read.clone());
+        Some((known, reads)) if lus_core::read_set::replay(reads) => known.clone(),
+        _ => {
+            let (read, reads) = lus_core::read_set::capture(|| {
+                read_loop_body(kernel, data.body, data.telescope, env.len())
+            });
+            let read = read?;
+            kernel.loop_bodies.insert(id, (read.clone(), reads));
             read
         }
     };

@@ -139,11 +139,12 @@ pub struct Cache {
     /// does not unfold, and one more than the highest global its body names
     /// for one that does. The top level does not change during a check, so
     /// it is kept across globals.
-    heights: BTreeMap<GlobalId, u32>,
+    heights: BTreeMap<GlobalId, (u32, lus_core::read_set::Kept)>,
     /// What each decided hole applied to so many arguments names of its
     /// locals, as the rule of capture reads it. The goal of a hole is
     /// closed, so it is kept across globals.
-    pub(crate) held: BTreeMap<(DecidedId, usize), Option<crate::typing::Held>>,
+    pub(crate) held:
+        BTreeMap<(DecidedId, usize), (Option<crate::typing::Held>, lus_core::read_set::Kept)>,
     /// True while conversion compares what two calls of one head unfold
     /// to, after their arguments were found to differ.
     pub(crate) arguments_differ: bool,
@@ -207,25 +208,6 @@ impl Cache {
         self.place = Origin::CHECKER;
         self.bound_values.clear();
         self.reading_bound = false;
-    }
-
-    /// Forgets everything [`Cache::clear`] forgets, and also the heights of
-    /// the globals and what the goals of decided holes hold, which are kept
-    /// across globals. The count of variables of closures stays, so that no
-    /// two closures share one.
-    ///
-    /// # Cost
-    ///
-    /// One [`Cache::clear`], and the drop of the two tables kept across
-    /// globals.
-    ///
-    /// # Called by
-    ///
-    /// `crate::Kernel::forget`.
-    pub(crate) fn forget(&mut self) {
-        self.clear();
-        self.heights.clear();
-        self.held.clear();
     }
 
     /// How much work the kernel did since it was made: one for each time
@@ -445,16 +427,24 @@ pub fn eval<S: Terms>(
     }
     let shared = match kernel.terms.get(&term) {
         Some(TermFacts {
-            value: Some(value), ..
-        }) if !kernel.cache.exhausted => return Ok(value.clone()),
-        Some(known) => known.shared(),
+            value: Some(value),
+            value_reads,
+            ..
+        }) if !kernel.cache.exhausted && lus_core::read_set::replay(value_reads) => {
+            return Ok(value.clone());
+        }
+        Some(_) => facts(kernel, term)?.shared(),
         None => facts(kernel, term)?.shared(),
     };
     let made = kernel.cache.placeholders;
     let at = place(kernel, term);
     enter(kernel, at)?;
     begin(kernel);
-    let value = eval_term(kernel, env, term, node, at);
+    // Only a value kept for the run keeps what finding it read.
+    let (value, reads) = match shared {
+        true => lus_core::read_set::capture(|| eval_term(kernel, env, term, node, at)),
+        false => (eval_term(kernel, env, term, node, at), None),
+    };
     end(kernel);
     leave(kernel);
     if shared
@@ -467,6 +457,7 @@ pub fn eval<S: Terms>(
         // a later question of it is a read.
         value.reach();
         known.value = Some(value.clone());
+        known.value_reads = reads;
     }
     value
 }
@@ -531,6 +522,10 @@ pub(crate) struct TermFacts {
     /// The value of a term that is `shared`, once it was evaluated to one
     /// that is the same at every evaluation.
     value: Option<Value>,
+    /// What finding `loose` and `closes` read.
+    reads: lus_core::read_set::Kept,
+    /// What evaluating the term to `value` read.
+    value_reads: lus_core::read_set::Kept,
 }
 
 impl TermFacts {
@@ -1362,17 +1357,22 @@ pub fn declared_type<S: Terms>(
     at: Origin,
 ) -> Result<Value, Refusal> {
     let index = id.index() as usize;
-    if let Some(Some(known)) = kernel.declared_types.get(index) {
+    if let Some(Some((known, reads))) = kernel.declared_types.get(index)
+        && lus_core::read_set::replay(reads)
+    {
         return Ok(known.clone());
     }
-    let Some(decl) = kernel.signature.global(id).copied() else {
-        return Err(kernel.refuse(at, Why::Malformed));
-    };
-    let ty = eval(kernel, &Env::new(), decl.ty)?;
+    let (ty, reads) = lus_core::read_set::capture(|| {
+        let Some(decl) = kernel.signature.global(id).copied() else {
+            return Err(kernel.refuse(at, Why::Malformed));
+        };
+        eval(kernel, &Env::new(), decl.ty)
+    });
+    let ty = ty?;
     if kernel.declared_types.len() <= index {
         kernel.declared_types.resize(index.saturating_add(1), None);
     }
-    kernel.declared_types[index] = Some(ty.clone());
+    kernel.declared_types[index] = Some((ty.clone(), reads));
     Ok(ty)
 }
 
@@ -1464,9 +1464,26 @@ pub fn binder_type<S: Terms>(
 /// What `term` names past its own binders, and whether it makes a
 /// closure, read off the term once for the run.
 fn facts<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<TermFacts, Refusal> {
-    if let Some(known) = kernel.terms.get(&term) {
+    if let Some(known) = kernel.terms.get(&term)
+        && lus_core::read_set::replay(&known.reads)
+    {
         return Ok(known.clone());
     }
+    let (known, reads) = lus_core::read_set::capture(|| facts_of(kernel, term));
+    let mut known = known?;
+    known.reads = reads;
+    match kernel.terms.get_mut(&term) {
+        // The value found stays: what the term names does not change.
+        Some(kept) => kept.reads = known.reads.clone(),
+        None => {
+            kernel.terms.insert(term, known.clone());
+        }
+    }
+    Ok(known)
+}
+
+/// What [`facts`] finds of a term not kept.
+fn facts_of<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<TermFacts, Refusal> {
     let at = place(kernel, term);
     let Some(node) = kernel.store.term(term) else {
         return Err(kernel.refuse(at, Why::Malformed));
@@ -1478,6 +1495,8 @@ fn facts<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<TermFacts
             Term::Pi(..) | Term::Lam(..) | Term::TupleTy(..) | Term::Fix(_) | Term::Match(_)
         ),
         value: None,
+        reads: None,
+        value_reads: None,
     };
     match node {
         Term::Var(ix) => known.loose = ix.0.saturating_add(1),
@@ -1496,7 +1515,6 @@ fn facts<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<TermFacts
             }
         }
     }
-    kernel.terms.insert(term, known.clone());
     Ok(known)
 }
 
@@ -2029,8 +2047,9 @@ pub fn whnf<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<Value
     if let Some(known) = value.known_normal() {
         return Ok(known);
     }
-    let found = whnf_to(kernel, value, &[])?;
-    value.keep_normal(&found);
+    let (found, reads) = lus_core::read_set::capture(|| whnf_to(kernel, value, &[]));
+    let found = found?;
+    value.keep_normal(&found, reads);
     Ok(found)
 }
 
@@ -2248,8 +2267,9 @@ pub(crate) fn unfold_once<S: Terms>(
     if let Some(known) = value.known_step() {
         return Ok(known);
     }
-    let step = step_at_head(kernel, value)?;
-    value.keep_step(step.as_ref());
+    let (step, reads) = lus_core::read_set::capture(|| step_at_head(kernel, value));
+    let step = step?;
+    value.keep_step(step.as_ref(), reads);
     Ok(step)
 }
 
@@ -2346,23 +2366,33 @@ pub(crate) fn height<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Res
 
 /// The definitional height of the global `id`.
 fn global_height<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<u32, Refusal> {
-    if let Some(&known) = kernel.cache.heights.get(&id) {
-        return Ok(known);
+    if let Some((known, reads)) = kernel.cache.heights.get(&id)
+        && lus_core::read_set::replay(reads)
+    {
+        return Ok(*known);
     }
+    let (height, reads) = lus_core::read_set::capture(|| global_height_of(kernel, id));
+    let height = height?;
+    kernel.cache.heights.insert(id, (height, reads));
+    Ok(height)
+}
+
+/// [`global_height`] of a global not kept.
+fn global_height_of<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<u32, Refusal> {
     let body = match kernel.signature.global(id) {
         Some(decl) if unfoldable(kernel, id) => decl.body(),
         _ => None,
     };
     let Some(body) = body else {
-        kernel.cache.heights.insert(id, 0);
         return Ok(0);
     };
     // A body that names its own global, through a forward declaration,
     // reads it as 0 while it is read.
-    kernel.cache.heights.insert(id, 0);
-    let height = term_height(kernel, body)?.saturating_add(1);
-    kernel.cache.heights.insert(id, height);
-    Ok(height)
+    kernel
+        .cache
+        .heights
+        .insert(id, (0, lus_core::read_set::nothing()));
+    Ok(term_height(kernel, body)?.saturating_add(1))
 }
 
 /// The highest definitional height of the globals the term `term` names.
@@ -2634,7 +2664,7 @@ fn repeat_rule<S: Terms>(
 /// computes on a list kept as calls with or without a body (`lang.md`
 /// 2.11).
 fn reads_kept<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Reads> {
-    kernel.specials.get(&id).and_then(|special| special.reads)
+    special(kernel, id).and_then(|special| special.reads)
 }
 
 /// [`reads_kept`], read off the table of the names of the library.
@@ -2807,10 +2837,7 @@ fn of_kept<S: Terms>(
 /// True for `layout` and `rep`, which compute by the rules of `lang.md`
 /// 2.10 and have no body.
 fn layout_primitive<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
-    kernel
-        .specials
-        .get(&id)
-        .is_some_and(|special| special.layout)
+    special(kernel, id).is_some_and(|special| special.layout)
 }
 
 /// What the rules of evaluation read of a global that one of them computes:
@@ -2823,6 +2850,53 @@ pub(crate) struct Special {
     builtin: Option<Builtin>,
     layout: bool,
     reads: Option<Reads>,
+}
+
+/// The entry of `id` in the table of the globals the rules of evaluation
+/// compute, with what the table of builtins says `id` is noted as read: the
+/// names of the table it is, or that it is none.
+///
+/// # Cost
+///
+/// One lookup, and when reads are noted one more and a note for each name.
+fn special<'k, S: Terms>(kernel: &'k Kernel<'_, S>, id: GlobalId) -> Option<&'k Special> {
+    if lus_core::read_set::on() {
+        match kernel.names.get(&id) {
+            Some(reads) => lus_core::read_set::note_all(reads),
+            None => lus_core::read_set::note(|| {
+                lus_core::read_set::Read::Derived(lus_core::read_set::Derived::NotBuiltin, id)
+            }),
+        }
+    }
+    kernel.specials.get(&id)
+}
+
+/// For each global the table of the names of the library names, the read
+/// of each name it is.
+///
+/// # Cost
+///
+/// One look at each name of the table.
+///
+/// # Called by
+///
+/// `crate::Kernel::resume`.
+pub(crate) fn names(
+    builtins: &lus_core::signature::Builtins,
+) -> FxMap<GlobalId, Box<[lus_core::read_set::Read]>> {
+    let mut found: FxMap<GlobalId, Vec<lus_core::read_set::Read>> = FxMap::default();
+    for known in Known::ALL.iter().copied() {
+        if let Some(lus_core::library::Found::Global(id)) = builtins.found_unnoted(known) {
+            found
+                .entry(id)
+                .or_default()
+                .push(lus_core::read_set::Read::Builtin(known as u32));
+        }
+    }
+    found
+        .into_iter()
+        .map(|(id, reads)| (id, reads.into_boxed_slice()))
+        .collect()
 }
 
 /// The globals the rules of evaluation compute, each with what they read of
@@ -2979,7 +3053,7 @@ fn lane_rule<S: Terms>(
 
 /// Which literal rule computes a call of this global, if one does.
 fn builtin<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Builtin> {
-    kernel.specials.get(&id).and_then(|special| special.builtin)
+    special(kernel, id).and_then(|special| special.builtin)
 }
 
 /// Each global a literal rule computes, by the table of the names of the
@@ -3216,9 +3290,11 @@ fn read_closed<S: Terms>(
                 if let Some(which) = builtin(kernel, *id)
                     && let [Elim::App(args)] = spine.as_slice()
                 {
-                    let computed = compute(kernel, which, args)?;
+                    let (computed, reads) =
+                        lus_core::read_set::capture(|| compute(kernel, which, args));
+                    let computed = computed?;
                     if let Some(computed) = &computed {
-                        at.keep_normal(computed);
+                        at.keep_normal(computed, reads);
                     }
                     return Ok(match computed {
                         Some(computed) => match computed.kind() {
@@ -3319,7 +3395,7 @@ const CHECKED: [Operation; 7] = [
 ///
 /// [`reducible`], [`machine_rule`], `crate::strict::Machine::call_global`.
 pub fn machine<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Machine> {
-    kernel.specials.get(&id).and_then(|special| special.machine)
+    special(kernel, id).and_then(|special| special.machine)
 }
 
 /// [`machine`], read off the table of the names of the library.

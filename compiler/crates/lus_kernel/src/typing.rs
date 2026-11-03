@@ -2151,11 +2151,17 @@ fn held_paths<S: Terms>(
 ) -> Result<Option<Held>, Refusal> {
     // A goal is closed, so what it names of its locals is read once: a hole
     // inside another hole's goal is met again at every lambda around both.
-    if let Some(known) = kernel.cache.held.get(&(id, count)) {
+    if let Some((known, reads)) = kernel.cache.held.get(&(id, count))
+        && lus_core::read_set::replay(reads)
+    {
         return Ok(known.clone());
     }
-    let found = read_held_paths(kernel, id, count)?;
-    kernel.cache.held.insert((id, count), found.clone());
+    let (found, reads) = lus_core::read_set::capture(|| read_held_paths(kernel, id, count));
+    let found = found?;
+    kernel
+        .cache
+        .held
+        .insert((id, count), (found.clone(), reads));
     Ok(found)
 }
 
@@ -3847,15 +3853,19 @@ pub(crate) fn decided_goal<S: Terms>(
 /// Whether the goal of a hole is a type over its own binders, found once
 /// for each hole (`lang.md` 3, "Who checks it").
 fn goal_typed_once<S: Terms>(kernel: &mut Kernel<'_, S>, id: DecidedId) -> bool {
-    if kernel.goals.contains(&id) {
+    if kernel
+        .goals
+        .get(&id)
+        .is_some_and(lus_core::read_set::replay)
+    {
         return true;
     }
     let Some(goal) = kernel.store.decided(id).map(|data| data.goal) else {
         return false;
     };
-    let typed = goal_is_type(kernel, goal).is_ok();
+    let (typed, reads) = lus_core::read_set::capture(|| goal_is_type(kernel, goal).is_ok());
     if typed {
-        kernel.goals.insert(id);
+        kernel.goals.insert(id, reads);
     }
     typed
 }

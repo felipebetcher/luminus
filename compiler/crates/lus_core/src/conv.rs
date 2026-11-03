@@ -55,8 +55,8 @@ use crate::eval::{
 };
 use crate::eval::{OpenBinder, open_telescope};
 use crate::ids::{
-    CtorId, DecidedId, FixId, IdMap, IdSet, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin,
-    TelescopeId, TermId,
+    CtorId, DecidedId, FixId, IdMap, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin, TelescopeId,
+    TermId,
 };
 use crate::level::LevelGraph;
 use crate::library::Known;
@@ -223,7 +223,9 @@ impl<'r> FlexHandler<'r> for NoSolving {
 #[derive(Default)]
 pub struct Apart {
     under: Option<ApartUnder>,
-    pairs: IdSet<(TermId, TermId, Lvl)>,
+    /// Each pair found apart, with the reads of the comparison that found
+    /// it, which a later finding notes again.
+    pairs: IdMap<(TermId, TermId, Lvl), crate::read_set::Kept>,
 }
 
 /// What a pair kept in [`Apart`] was compared under.
@@ -294,11 +296,13 @@ pub fn converts_unsolved<'r>(
         mode: ConvMode::Full,
         origin: Origin::CHECKER,
     };
-    match convert(cx, levels, at, left, right, &mut NoSolving) {
+    let (answer, reads) =
+        crate::read_set::capture(|| convert(cx, levels, at, left, right, &mut NoSolving));
+    match answer {
         Ok(answer) if answer.is_equal() => Ok(true),
         Ok(_) => {
             if let Some((one, other)) = written {
-                note_apart(cx, depth, one, other);
+                note_apart(cx, depth, one, other, reads);
             }
             Ok(false)
         }
@@ -308,22 +312,33 @@ pub fn converts_unsolved<'r>(
 }
 
 /// Whether the values written `left` and `right` under `depth` binders were
-/// found not to convert, with nothing solved, under what stands now.
+/// found not to convert, with nothing solved, under what stands now, with
+/// the reads that found it noted again.
 fn known_apart<'r>(cx: &Cx<'r>, depth: Lvl, left: TermId, right: TermId) -> bool {
     let apart = cx.apart().borrow();
-    apart.under == Some(ApartUnder::now(cx)) && apart.pairs.contains(&(left, right, depth))
+    apart.under == Some(ApartUnder::now(cx))
+        && apart
+            .pairs
+            .get(&(left, right, depth))
+            .is_some_and(crate::read_set::replay)
 }
 
 /// Keeps that the values written `left` and `right` under `depth` binders
 /// do not convert, with nothing solved, under what stands now.
-fn note_apart<'r>(cx: &Cx<'r>, depth: Lvl, left: TermId, right: TermId) {
+fn note_apart<'r>(
+    cx: &Cx<'r>,
+    depth: Lvl,
+    left: TermId,
+    right: TermId,
+    reads: crate::read_set::Kept,
+) {
     let now = ApartUnder::now(cx);
     let mut apart = cx.apart().borrow_mut();
     if apart.under != Some(now) {
         apart.pairs.clear();
         apart.under = Some(now);
     }
-    apart.pairs.insert((left, right, depth));
+    apart.pairs.insert((left, right, depth), reads);
 }
 
 /// Whether two values are the same, where `at` says they stand.

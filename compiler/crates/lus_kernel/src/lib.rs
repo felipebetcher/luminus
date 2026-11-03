@@ -365,7 +365,8 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// erased, tracked or runs (`lang.md` 1.2, 2.5). The type of a global
     /// is closed and the signature never changes, so it holds for the whole
     /// run.
-    pub function_kinds: BTreeMap<GlobalId, Option<lus_core::check::Kind>>,
+    pub function_kinds:
+        BTreeMap<GlobalId, (Option<lus_core::check::Kind>, lus_core::read_set::Kept)>,
     /// What typing learned in each branch of a `match`: the locals the
     /// branch defines, by the global whose typing met it, the body of the
     /// branch and the depth of the context it stands in. The rules of
@@ -407,12 +408,12 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// loop that is an
     /// action never unfolds (rule 6 of `lang.md` 1.3, 2.14). It is read off
     /// the term when first asked, so no order of typing changes it.
-    pub(crate) loop_bodies: BTreeMap<FixId, (bool, Vec<u32>)>,
+    pub(crate) loop_bodies: BTreeMap<FixId, ((bool, Vec<u32>), lus_core::read_set::Kept)>,
     /// The declared type of each global asked so far, evaluated, by the
     /// index of the global. It is a closed term of a signature that never
     /// changes, so its value is the same at every mention, and is kept for
     /// the whole run.
-    pub(crate) declared_types: Vec<Option<value::Value>>,
+    pub(crate) declared_types: Vec<Option<(value::Value, lus_core::read_set::Kept)>>,
     /// The value of the name of each global met so far, with nothing
     /// applied, by the index of the global. A value never changes, so one
     /// value stands for every mention, and what `whnf` found of it is found
@@ -425,6 +426,9 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// each, by the signature's table of the names of the library: read at
     /// every call evaluation unfolds.
     pub(crate) specials: fx::FxMap<GlobalId, eval::Special>,
+    /// For each global the table of the names of the library names, the
+    /// read of each name it is: what a lookup in `specials` reads.
+    pub(crate) names: fx::FxMap<GlobalId, Box<[lus_core::read_set::Read]>>,
     /// How many terms of the checker's evidence are being typed around the
     /// term at hand: the proof of the length of a list given for an array,
     /// and the hypotheses a decided hole holds. A decided hole mentions what
@@ -459,10 +463,10 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// The decided holes whose evidence was checked, each once, over the
     /// binders of its own goal (`lang.md` 3): a hole stands applied to many
     /// arguments, and each instance proves its goal by substitution.
-    pub(crate) decided: BTreeSet<lus_core::ids::DecidedId>,
+    pub(crate) decided: BTreeMap<lus_core::ids::DecidedId, lus_core::read_set::Kept>,
     /// The decided holes whose goal was found a type once, over its own
     /// binders (`lang.md` 3): a goal that is one there is one at every site.
-    pub(crate) goals: BTreeSet<lus_core::ids::DecidedId>,
+    pub(crate) goals: BTreeMap<lus_core::ids::DecidedId, lus_core::read_set::Kept>,
     /// The scopes of goals opened in the check of the global at hand.
     pub(crate) scopes: typing::Scopes,
     /// The facts of the locals of the global at hand, as lambdas asked.
@@ -470,12 +474,18 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// The classes [`class::class_of`] found last, each with the type and
     /// the context it was asked of, the latest used first. The values they
     /// hold keep their addresses.
-    pub(crate) last_classes: Vec<(value::Value, typing::Context, class::Class4)>,
+    pub(crate) last_classes: Vec<(
+        value::Value,
+        typing::Context,
+        class::Class4,
+        lus_core::read_set::Kept,
+    )>,
     /// The class [`class::class_of`] found of each type that mentions no
     /// variable, by the address of the type, which the entry keeps alive.
     /// Such a type reads nothing of its context, so its class is the same in
     /// every context, and it holds for the whole run.
-    pub(crate) closed_classes: fx::FxMap<usize, (value::Value, class::Class4)>,
+    pub(crate) closed_classes:
+        fx::FxMap<usize, (value::Value, class::Class4, lus_core::read_set::Kept)>,
     /// What evaluation learned of each term of the store it met: which
     /// variables it names, whether it makes a closure, and the value of one
     /// whose value is the same under any environment. Terms never change,
@@ -510,7 +520,7 @@ struct Kept {
     cache: eval::Cache,
     global: GlobalId,
     formulas: class::Formulas,
-    function_kinds: BTreeMap<GlobalId, Option<lus_core::check::Kind>>,
+    function_kinds: BTreeMap<GlobalId, (Option<lus_core::check::Kind>, lus_core::read_set::Kept)>,
     refinements: Refinements,
     tracked_functions: Vec<(GlobalId, TermId, typing::Context)>,
     code_bindings: BTreeSet<(GlobalId, LetId)>,
@@ -518,19 +528,24 @@ struct Kept {
     key_calls: BTreeMap<GlobalId, Vec<order::KeyCall>>,
     typed: BTreeSet<GlobalId>,
     given: BTreeMap<lus_core::ids::Lvl, Option<value::Value>>,
-    loop_bodies: BTreeMap<FixId, (bool, Vec<u32>)>,
-    declared_types: Vec<Option<value::Value>>,
+    loop_bodies: BTreeMap<FixId, ((bool, Vec<u32>), lus_core::read_set::Kept)>,
+    declared_types: Vec<Option<(value::Value, lus_core::read_set::Kept)>>,
     global_values: Vec<Option<value::Value>>,
     in_evidence: u32,
     sorts_asked: BTreeMap<MatchId, SortClass>,
     sizing: Vec<TypeConId>,
     readings: Option<Vec<Option<lus_core::arith::problem::Problem>>>,
-    decided: BTreeSet<lus_core::ids::DecidedId>,
-    goals: BTreeSet<lus_core::ids::DecidedId>,
+    decided: BTreeMap<lus_core::ids::DecidedId, lus_core::read_set::Kept>,
+    goals: BTreeMap<lus_core::ids::DecidedId, lus_core::read_set::Kept>,
     scopes: typing::Scopes,
     local_facts: typing::LocalFacts,
-    last_classes: Vec<(value::Value, typing::Context, class::Class4)>,
-    closed_classes: fx::FxMap<usize, (value::Value, class::Class4)>,
+    last_classes: Vec<(
+        value::Value,
+        typing::Context,
+        class::Class4,
+        lus_core::read_set::Kept,
+    )>,
+    closed_classes: fx::FxMap<usize, (value::Value, class::Class4, lus_core::read_set::Kept)>,
     terms: fx::FxMap<TermId, eval::TermFacts>,
 }
 
@@ -557,8 +572,8 @@ impl Kept {
             sorts_asked: BTreeMap::new(),
             sizing: Vec::new(),
             readings: None,
-            decided: BTreeSet::new(),
-            goals: BTreeSet::new(),
+            decided: BTreeMap::new(),
+            goals: BTreeMap::new(),
             scopes: typing::Scopes::default(),
             local_facts: typing::LocalFacts::default(),
             last_classes: Vec::new(),
@@ -598,6 +613,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
                 .map(|at| signature.is_action(GlobalId::new(at)))
                 .collect(),
             specials: eval::specials(signature.builtins()),
+            names: eval::names(signature.builtins()),
             some_value: &no_name,
             mains: &[],
             levels: kept.levels,
@@ -631,14 +647,11 @@ impl<'a, S: Terms> Kernel<'a, S> {
         }
     }
 
-    /// Forgets every value and answer kept from one global to the next,
-    /// which only spare the kernel work: what it computed of other globals,
-    /// their types, values, classes and heights, the holes it checked, and
-    /// what evaluation learned of terms. What was found then read the
-    /// signature in the check of another global, and a check that took it
-    /// would not note those reads as its own. What a check of one global
-    /// leaves for the checks after it stays: the level graph, what typing
-    /// learned by global, the calls with keys and the globals typed.
+    /// Drops what the kernel keeps of the global at hand only: the values
+    /// `whnf` found under its environments, the values it was given, the
+    /// scopes of its goals and the facts of its locals. What is kept from
+    /// one global to the next stays, each answer with the reads that found
+    /// it, which a read of the answer notes again.
     ///
     /// # Cost
     ///
@@ -647,21 +660,11 @@ impl<'a, S: Terms> Kernel<'a, S> {
     /// # Called by
     ///
     /// [`verdict::traced`].
-    pub(crate) fn forget(&mut self) {
-        self.cache.forget();
-        self.formulas.clear();
-        self.function_kinds.clear();
+    pub(crate) fn start_global(&mut self) {
+        self.cache.clear();
         self.given.clear();
-        self.loop_bodies.clear();
-        self.declared_types.clear();
-        self.global_values.clear();
-        self.decided.clear();
-        self.goals.clear();
         self.scopes = typing::Scopes::default();
         self.local_facts = typing::LocalFacts::default();
-        self.last_classes.clear();
-        self.closed_classes.clear();
-        self.terms.clear();
     }
 
     /// What this kernel keeps for the next part of the program.
@@ -712,6 +715,10 @@ impl<'a, S: Terms> Kernel<'a, S> {
 
     /// True when the global `id` is an action: a call of it is no term
     /// (rule 6 of `lang.md` 1.3).
+    ///
+    /// # Cost
+    ///
+    /// One lookup in the table read ahead, and a note of the read.
     pub fn is_action(&self, id: GlobalId) -> bool {
         // The table is the signature's, read ahead: the read is noted as
         // the signature notes it.
@@ -941,15 +948,15 @@ impl Checking {
     /// where every read it made reads the same now.
     ///
     /// Each global checked is checked on its own: what the kernel kept of
-    /// the globals before it only to spare work is forgotten first
-    /// ([`Kernel::forget`]), so its check notes every read it makes. Each
+    /// the globals before it only to spare work is kept with the reads that
+    /// found it, and its check notes them again where it reads it. Each
     /// cycle whose members are all accepted is then given by
     /// [`Checking::accepted`].
     ///
     /// # Cost
     ///
-    /// That of [`Checking::module`], with each value computed again in each
-    /// global that asks it, and one [`cycles_of`] before typing when a
+    /// That of [`Checking::module`], with the reads of each answer a memo
+    /// gives noted again in each global that asks it, and one [`cycles_of`] before typing when a
     /// verdict is offered. Each offer costs the read of its bytes, the move
     /// of its ids and a lookup of each answer of the checker it holds; a
     /// taken global costs the constraints of levels its check left.

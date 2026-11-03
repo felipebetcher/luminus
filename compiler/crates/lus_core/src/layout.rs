@@ -583,7 +583,7 @@ pub(crate) fn closed_laid<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Result<Option<
     }
     let start = cx.laid.borrow().len();
     let cuts = cx.layout_cuts();
-    let found = laid_now(cx, forced);
+    let (found, reads) = crate::read_set::capture(|| laid_now(cx, forced));
     let mut read: Vec<TypeConId> = cx.laid.borrow().get(start..).unwrap_or_default().to_vec();
     if outermost {
         cx.laid.borrow_mut().truncate(start);
@@ -592,7 +592,7 @@ pub(crate) fn closed_laid<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Result<Option<
     if cx.layout_cuts() == cuts {
         read.sort_unstable();
         read.dedup();
-        cx.keep_layout(shape, (found.clone(), *forced), Rc::from(read));
+        cx.keep_layout(shape, (found.clone(), *forced), (Rc::from(read), reads));
     }
     Ok(found)
 }

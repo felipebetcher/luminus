@@ -684,6 +684,43 @@ fn structural_as<'r>(
         ..Fixpoint::default()
     };
     fixpoint.guesses.insert(id, Sym::zero());
+    // Every formula of the fixed point rests on what the whole of it read:
+    // the formers its fields reach, their constructors and what the types
+    // of the fields name.
+    let (found, reads) = crate::read_set::capture(|| fixed_point(cx, &mut fixpoint));
+    found?;
+    // A formula that read an unknown of the elaborator, a global with no
+    // body yet or an unset name may change with no change to the signature's
+    // formers, so it is given but not kept.
+    if !fixpoint.tainted {
+        for (former, guess) in &fixpoint.guesses {
+            let declared = cx.signature().type_con(*former).and_then(|decl| decl.class);
+            let reads = reads.clone();
+            match (held, known, declared) {
+                (false, false, None) => {
+                    cx.signature()
+                        .keep_class_formula(*former, guess.formula(), reads);
+                }
+                (false, true, None) => {
+                    cx.signature()
+                        .keep_known_formula(*former, guess.formula(), reads);
+                }
+                (true, false, None | Some(Class::Zero)) => {
+                    cx.signature()
+                        .keep_held_formula(*former, guess.formula(), reads);
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(fixpoint
+        .guesses
+        .get(&id)
+        .map_or(ClassFormula::Constant(Class::Zero), Sym::formula))
+}
+
+/// Raises the guesses of `fixpoint` until no field raises one.
+fn fixed_point<'r>(cx: &Cx<'r>, fixpoint: &mut Fixpoint) -> Result<(), CoreError> {
     let mut rounds: u32 = 0;
     loop {
         rounds = rounds.saturating_add(1);
@@ -693,7 +730,7 @@ fn structural_as<'r>(
         fixpoint.changed = false;
         let formers: Vec<TypeConId> = fixpoint.guesses.keys().copied().collect();
         for former in formers {
-            let body = fields_class(cx, former, &mut fixpoint)?;
+            let body = fields_class(cx, former, fixpoint)?;
             let guess = fixpoint
                 .guesses
                 .get(&former)
@@ -706,29 +743,9 @@ fn structural_as<'r>(
             }
         }
         if !fixpoint.changed {
-            break;
+            return Ok(());
         }
     }
-    // A formula that read an unknown of the elaborator, a global with no
-    // body yet or an unset name may change with no change to the signature's
-    // formers, so it is given but not kept.
-    if !fixpoint.tainted {
-        for (former, guess) in &fixpoint.guesses {
-            let declared = cx.signature().type_con(*former).and_then(|decl| decl.class);
-            match (held, known, declared) {
-                (false, false, None) => cx.signature().keep_class_formula(*former, guess.formula()),
-                (false, true, None) => cx.signature().keep_known_formula(*former, guess.formula()),
-                (true, false, None | Some(Class::Zero)) => {
-                    cx.signature().keep_held_formula(*former, guess.formula());
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok(fixpoint
-        .guesses
-        .get(&id)
-        .map_or(ClassFormula::Constant(Class::Zero), Sym::formula))
 }
 
 /// The formers of one structural computation and their classes so far.

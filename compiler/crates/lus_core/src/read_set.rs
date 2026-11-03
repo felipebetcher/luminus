@@ -2,18 +2,24 @@
 //!
 //! A run started with [`start`] notes every read of a global, a type former,
 //! a constructor, a builtin, a table of the signature or a name of the top
-//! level, until [`finish`]. A run that is not watched pays one read of a
-//! flag at each place a read is noted. A read is noted once however often
-//! it is made: the reads of the declarations, bodies, type formers and
-//! constructors are bits by id.
+//! level, until [`finish`]. A thread with no run open pays one load of a
+//! flag and a branch at each place a read is noted. A read is noted once
+//! however often it is made: the reads of the declarations, bodies, type
+//! formers and constructors are bits by id.
 //!
 //! Runs nest: a [`start`] inside a run begins one that notes the reads of a
 //! part, such as one decided hole, and its [`finish`] gives them and notes
 //! them in the run around it too, since the whole read what its part read.
 //! Each thread notes its own reads.
+//!
+//! A memo, which answers without making the reads its answer rests on,
+//! keeps those reads ([`capture`]) and notes them again where it answers
+//! ([`replay`]): a run that reads a memo filled in another run reads what
+//! the memo read.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use crate::ids::{CtorId, GlobalId, TypeConId};
 
@@ -87,6 +93,10 @@ impl Table {
     ];
 
     /// The name a log of reads gives the table.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn name(self) -> &'static str {
         match self {
             Table::Builtins => "builtins",
@@ -119,18 +129,31 @@ pub enum Derived {
     Info,
     /// What the plain function of an async function saw at each `await`.
     Seen,
+    /// That the global is no name of the table of builtins: what a name of
+    /// the table is, is the read of that name.
+    NotBuiltin,
 }
 
 impl Derived {
     /// Every table, in the order of their tags.
-    pub const ALL: [Derived; 3] = [Derived::Closed, Derived::Info, Derived::Seen];
+    pub const ALL: [Derived; 4] = [
+        Derived::Closed,
+        Derived::Info,
+        Derived::Seen,
+        Derived::NotBuiltin,
+    ];
 
     /// The name a log of reads gives the table.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn name(self) -> &'static str {
         match self {
             Derived::Closed => "closed",
             Derived::Info => "info",
             Derived::Seen => "seen",
+            Derived::NotBuiltin => "not builtin",
         }
     }
 }
@@ -139,6 +162,7 @@ lus_image::image_enum!(Derived {
     0 = Closed,
     1 = Info,
     2 = Seen,
+    3 = NotBuiltin,
 });
 
 /// A set of ids, one bit each.
@@ -182,31 +206,143 @@ struct Noted {
     type_cons: Bits,
     ctors: Bits,
     /// By table, in the order of [`Derived::ALL`].
-    derived: [Bits; 3],
+    derived: [Bits; 4],
     builtins: Bits,
     /// By table, one bit each in the order of [`Table::ALL`].
     tables: u8,
     names: BTreeSet<Read>,
 }
 
+impl Noted {
+    fn insert(&mut self, read: Read) {
+        match read {
+            Read::Decl(id) => self.decls.insert(id.index()),
+            Read::Body(id) => self.bodies.insert(id.index()),
+            Read::HasBody(id) => self.has.insert(id.index()),
+            Read::TypeCon(id) => self.type_cons.insert(id.index()),
+            Read::Ctor(id) => self.ctors.insert(id.index()),
+            Read::Derived(table, id) => {
+                if let Some(bits) = self.derived.get_mut(table as usize) {
+                    bits.insert(id.index());
+                }
+            }
+            Read::Builtin(at) => self.builtins.insert(at),
+            Read::Table(table) => self.tables |= 1 << table as u8,
+            name @ Read::Name { .. } => {
+                self.names.insert(name);
+            }
+        }
+    }
+
+    /// The reads, each once, in order.
+    fn into_reads(mut self) -> Vec<Read> {
+        let mut reads: Vec<Read> = Vec::new();
+        let ids = |bits: &mut Bits| bits.take().into_iter();
+        reads.extend(ids(&mut self.decls).map(|at| Read::Decl(GlobalId::new(at))));
+        reads.extend(ids(&mut self.bodies).map(|at| Read::Body(GlobalId::new(at))));
+        reads.extend(ids(&mut self.has).map(|at| Read::HasBody(GlobalId::new(at))));
+        reads.extend(ids(&mut self.type_cons).map(|at| Read::TypeCon(TypeConId::new(at))));
+        reads.extend(ids(&mut self.ctors).map(|at| Read::Ctor(CtorId::new(at))));
+        for (table, bits) in Derived::ALL.into_iter().zip(&mut self.derived) {
+            reads.extend(ids(bits).map(|at| Read::Derived(table, GlobalId::new(at))));
+        }
+        reads.extend(ids(&mut self.builtins).map(Read::Builtin));
+        reads.extend(
+            Table::ALL
+                .into_iter()
+                .filter(|table| self.tables & (1 << *table as u8) != 0)
+                .map(Read::Table),
+        );
+        reads.extend(std::mem::take(&mut self.names));
+        reads.sort();
+        reads
+    }
+}
+
+/// The runs of a thread, and the reads a memo being filled has made.
+struct Notes {
+    runs: Vec<Noted>,
+    /// Every read noted since the outermost [`capture`] open began, as many
+    /// times as it was noted. A capture that ends keeps what it added, once
+    /// each, for the captures around it.
+    tape: Vec<Read>,
+    /// How many captures are open.
+    capturing: u32,
+}
+
+impl Notes {
+    /// What [`NOTING`] says now: whether a run notes, and whether a
+    /// capture listens.
+    fn state(&self) -> u8 {
+        match self.runs.last() {
+            Some(run) if !run.paused => NOTES | if self.capturing > 0 { TAPES } else { 0 },
+            _ => 0,
+        }
+    }
+
+    /// Notes `read` in the innermost run, and on the tape when a capture
+    /// listens. The caller has checked that a run notes.
+    fn note(&mut self, read: Read) {
+        if self.capturing > 0 {
+            self.tape.push(read.clone());
+        }
+        if let Some(run) = self.runs.last_mut() {
+            run.insert(read);
+        }
+    }
+}
+
+/// A run notes the reads made now.
+const NOTES: u8 = 1;
+/// A capture keeps the reads made now on the tape.
+const TAPES: u8 = 2;
+
 thread_local! {
-    static NOTED: RefCell<Vec<Noted>> = const { RefCell::new(Vec::new()) };
+    /// What [`Notes::state`] gives, kept apart from the notes so that a read
+    /// noted with no run open costs one load: a constant with no destructor
+    /// needs no check that the thread's copy was made.
+    static NOTING: Cell<u8> = const { Cell::new(0) };
+    static NOTED: RefCell<Notes> = const {
+        RefCell::new(Notes {
+            runs: Vec::new(),
+            tape: Vec::new(),
+            capturing: 0,
+        })
+    };
+}
+
+/// Runs `change` on the notes of the thread, and sets the flag again.
+fn with_notes<T>(change: impl FnOnce(&mut Notes) -> T) -> T {
+    NOTED.with(|noted| {
+        let mut noted = noted.borrow_mut();
+        let found = change(&mut noted);
+        NOTING.set(noted.state());
+        found
+    })
 }
 
 /// Starts noting reads, with none noted yet, inside the run open now if
 /// there is one.
 pub fn start() {
-    NOTED.with(|noted| noted.borrow_mut().push(Noted::default()));
+    with_notes(|notes| notes.runs.push(Noted::default()));
 }
 
 /// Stops every run of this thread, and forgets what they noted.
+///
+/// # Cost
+///
+/// The drop of what the runs noted.
 pub fn clear() {
-    NOTED.with(|noted| noted.borrow_mut().clear());
+    with_notes(|notes| {
+        notes.runs.clear();
+        notes.tape.clear();
+        notes.capturing = 0;
+    });
 }
 
 /// How many runs are open on this thread.
 pub fn depth() -> usize {
-    NOTED.with(|noted| noted.borrow().len())
+    NOTED.with(|noted| noted.borrow().runs.len())
 }
 
 /// Stops the innermost run and gives the reads it noted, each once, in
@@ -217,124 +353,65 @@ pub fn depth() -> usize {
 /// Linear in the ids read and in the words of their sets, twice when a run
 /// is around it.
 pub fn finish() -> Vec<Read> {
-    let reads = finish_alone();
-    let around = NOTED.with(|noted| !noted.borrow().is_empty());
-    if around {
-        for read in &reads {
-            note(|| read.clone());
+    with_notes(|notes| {
+        let Some(run) = notes.runs.pop() else {
+            return Vec::new();
+        };
+        let reads = run.into_reads();
+        if notes.state() & NOTES != 0 {
+            for read in &reads {
+                notes.note(read.clone());
+            }
         }
-    }
-    reads
+        reads
+    })
 }
 
 /// Notes in the innermost run reads noted elsewhere, such as those an
 /// entry recorded for a part this run takes in place of doing it.
+///
+/// # Cost
+///
+/// One look at the flag; when a run notes, linear in `reads`.
 pub fn note_all(reads: &[Read]) {
-    for read in reads {
-        note(|| read.clone());
+    if NOTING.get() == 0 {
+        return;
     }
-}
-
-/// Stops the innermost run and gives its reads, without noting them in the
-/// run around it.
-fn finish_alone() -> Vec<Read> {
-    let Some(mut noted) = NOTED.with(|noted| noted.borrow_mut().pop()) else {
-        return Vec::new();
-    };
-    let mut reads: Vec<Read> = Vec::new();
-    reads.extend(
-        noted
-            .decls
-            .take()
-            .into_iter()
-            .map(|at| Read::Decl(GlobalId::new(at))),
-    );
-    reads.extend(
-        noted
-            .bodies
-            .take()
-            .into_iter()
-            .map(|at| Read::Body(GlobalId::new(at))),
-    );
-    reads.extend(
-        noted
-            .has
-            .take()
-            .into_iter()
-            .map(|at| Read::HasBody(GlobalId::new(at))),
-    );
-    reads.extend(
-        noted
-            .type_cons
-            .take()
-            .into_iter()
-            .map(|at| Read::TypeCon(TypeConId::new(at))),
-    );
-    reads.extend(
-        noted
-            .ctors
-            .take()
-            .into_iter()
-            .map(|at| Read::Ctor(CtorId::new(at))),
-    );
-    for (table, bits) in Derived::ALL.into_iter().zip(&mut noted.derived) {
-        reads.extend(
-            bits.take()
-                .into_iter()
-                .map(|at| Read::Derived(table, GlobalId::new(at))),
-        );
-    }
-    reads.extend(noted.builtins.take().into_iter().map(Read::Builtin));
-    reads.extend(
-        Table::ALL
-            .into_iter()
-            .filter(|table| noted.tables & (1 << *table as u8) != 0)
-            .map(Read::Table),
-    );
-    reads.extend(std::mem::take(&mut noted.names));
-    reads.sort();
-    reads
+    with_notes(|notes| {
+        for read in reads {
+            notes.note(read.clone());
+        }
+    });
 }
 
 /// Whether reads are being noted.
+///
+/// # Cost
+///
+/// One load of the flag of the thread.
 #[inline]
 pub fn on() -> bool {
-    NOTED.with(|noted| noted.borrow().last().is_some_and(|noted| !noted.paused))
+    NOTING.get() != 0
 }
 
 /// Notes one read, when reads are being noted.
 ///
 /// # Cost
 ///
-/// One read of a flag; when reads are noted, `read` and a bit set, or an
-/// insert in an ordered set for a name.
+/// One load of the flag of the thread and a branch; when reads are noted,
+/// `read` and a bit set, or an insert in an ordered set for a name, and a
+/// push on the tape while a memo is filled.
 #[inline]
 pub fn note(read: impl FnOnce() -> Read) {
-    NOTED.with(|noted| {
-        if let Some(noted) = noted.borrow_mut().last_mut()
-            && !noted.paused
-        {
-            {
-                match read() {
-                    Read::Decl(id) => noted.decls.insert(id.index()),
-                    Read::Body(id) => noted.bodies.insert(id.index()),
-                    Read::HasBody(id) => noted.has.insert(id.index()),
-                    Read::TypeCon(id) => noted.type_cons.insert(id.index()),
-                    Read::Ctor(id) => noted.ctors.insert(id.index()),
-                    Read::Derived(table, id) => {
-                        if let Some(bits) = noted.derived.get_mut(table as usize) {
-                            bits.insert(id.index());
-                        }
-                    }
-                    Read::Builtin(at) => noted.builtins.insert(at),
-                    Read::Table(table) => noted.tables |= 1 << table as u8,
-                    name @ Read::Name { .. } => {
-                        noted.names.insert(name);
-                    }
-                }
-            }
-        }
-    });
+    if NOTING.get() != 0 {
+        note_one(read());
+    }
+}
+
+/// Notes one read in the run open now.
+#[inline(never)]
+fn note_one(read: Read) {
+    NOTED.with(|noted| noted.borrow_mut().note(read));
 }
 
 /// Notes a read of the body of `id`.
@@ -356,8 +433,8 @@ pub fn has_body<T: Copy>(id: GlobalId, body: Option<T>) -> Option<T> {
 ///
 /// Constant: one look at the thread's notes.
 pub fn pause() -> bool {
-    NOTED.with(|noted| match noted.borrow_mut().last_mut() {
-        Some(noted) => !std::mem::replace(&mut noted.paused, true),
+    with_notes(|notes| match notes.runs.last_mut() {
+        Some(run) => !std::mem::replace(&mut run.paused, true),
         None => false,
     })
 }
@@ -369,10 +446,152 @@ pub fn pause() -> bool {
 /// Constant: one look at the thread's notes.
 pub fn resume(was: bool) {
     if was {
-        NOTED.with(|noted| {
-            if let Some(noted) = noted.borrow_mut().last_mut() {
-                noted.paused = false;
+        with_notes(|notes| {
+            if let Some(run) = notes.runs.last_mut() {
+                run.paused = false;
             }
         });
+    }
+}
+
+/// The reads a memo made to find an answer it keeps, each once, in order;
+/// `None` when it was filled with no read noted, and so knows none.
+pub type Kept = Option<Arc<[Read]>>;
+
+/// The reads of a memo that read nothing: a guess that stands while the
+/// answer is found, as a height of `0` stands for a global met again
+/// inside its own height.
+pub fn nothing() -> Kept {
+    Some(Arc::from(Vec::new()))
+}
+
+/// Runs `make`, the work that fills a memo, and gives what it read, to keep
+/// with the answer: `None` when no run notes reads now, so that the work
+/// costs nothing more then.
+///
+/// # Cost
+///
+/// One load of the flag when no run notes. Otherwise a push on the tape of
+/// each read `make` notes, and a sort of them at the end.
+#[inline]
+pub fn capture<T>(make: impl FnOnce() -> T) -> (T, Kept) {
+    if NOTING.get() == 0 {
+        return (make(), None);
+    }
+    let mark = with_notes(|notes| {
+        notes.capturing = notes.capturing.saturating_add(1);
+        notes.tape.len()
+    });
+    let made = make();
+    let kept = with_notes(|notes| {
+        notes.capturing = notes.capturing.saturating_sub(1);
+        let mut reads: Vec<Read> = notes.tape.drain(mark.min(notes.tape.len())..).collect();
+        reads.sort();
+        reads.dedup();
+        if notes.capturing > 0 {
+            notes.tape.extend(reads.iter().cloned());
+        }
+        Arc::from(reads)
+    });
+    (made, Some(kept))
+}
+
+/// Notes again the reads a memo kept, where it answers: true when the
+/// answer may be used, which is when no run notes or the memo knows its
+/// reads. A memo that answers false is filled again by its caller, under
+/// [`capture`], and keeps the reads then.
+///
+/// # Cost
+///
+/// One load of the flag when no run notes; otherwise one note for each
+/// read kept.
+#[inline]
+pub fn replay(kept: &Kept) -> bool {
+    if NOTING.get() == 0 {
+        return true;
+    }
+    match kept {
+        Some(reads) => {
+            note_all(reads);
+            true
+        }
+        None => false,
+    }
+}
+
+/// An answer kept once, with the reads that found it, which a read of the
+/// answer notes again.
+#[derive(Clone, Debug)]
+pub struct Memo<T> {
+    answer: std::sync::OnceLock<T>,
+    reads: std::sync::OnceLock<Arc<[Read]>>,
+}
+
+impl<T> Default for Memo<T> {
+    fn default() -> Self {
+        Memo {
+            answer: std::sync::OnceLock::new(),
+            reads: std::sync::OnceLock::new(),
+        }
+    }
+}
+
+impl<T> Memo<T> {
+    /// The answer, with its reads noted again; `None` when there is none,
+    /// or when a run notes and the reads that found it are not known.
+    ///
+    /// # Cost
+    ///
+    /// A look at the answer and a load of the flag; when a run notes, one
+    /// note for each read kept.
+    #[inline]
+    pub fn get(&self) -> Option<&T> {
+        let answer = self.answer.get()?;
+        if NOTING.get() == 0 {
+            return Some(answer);
+        }
+        note_all(self.reads.get()?);
+        Some(answer)
+    }
+
+    /// Keeps `answer` and the reads that found it. An answer kept already
+    /// stays, and takes the reads if it had none.
+    ///
+    /// # Cost
+    ///
+    /// Constant: two cells set at most.
+    pub fn keep(&self, answer: T, reads: Kept) {
+        let _ = self.answer.set(answer);
+        if let Some(reads) = reads {
+            let _ = self.reads.set(reads);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_memo_notes_again_what_it_read_where_it_answers() {
+        start();
+        let (answer, kept) = capture(|| {
+            note(|| Read::Body(GlobalId::new(1)));
+            1
+        });
+        let first = finish();
+        assert_eq!(answer, 1);
+        assert_eq!(first, vec![Read::Body(GlobalId::new(1))]);
+        start();
+        assert!(replay(&kept));
+        assert_eq!(finish(), first);
+        // A memo filled with no run open knows no reads, and a run that
+        // reads it fills it again.
+        let (_, none) = capture(|| note(|| Read::Body(GlobalId::new(1))));
+        assert!(none.is_none());
+        start();
+        assert!(!replay(&none));
+        finish();
+        assert!(replay(&none));
     }
 }

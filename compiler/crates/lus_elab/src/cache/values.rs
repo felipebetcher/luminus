@@ -44,7 +44,7 @@ pub(crate) struct Run<'c, 's, 'r> {
 #[derive(Default)]
 pub(crate) struct Finds {
     /// By what is read, then by the index of the thing.
-    by_of: [Vec<Option<Option<Value>>>; 8],
+    by_of: [Vec<Option<Option<Value>>>; 9],
     /// The shape of the type of each global.
     types: Vec<Option<Option<super::Shape>>>,
     /// What a read of the declaration of each global found, with the flags
@@ -308,6 +308,18 @@ impl Run<'_, '_, '_> {
                 Some((hasher.finish_hash(), named))
             }
             (Of::Info, Entity::Global(id)) => Some((self.info?.global_hash(id), Vec::new())),
+            (Of::NotBuiltin, Entity::Global(id)) => {
+                let builtins = match self.sent {
+                    Some(sent) => &sent.builtins,
+                    None => self.ctx.cx().signature().builtins(),
+                };
+                let not = Known::ALL
+                    .iter()
+                    .all(|known| builtins.found_unnoted(*known) != Some(Found::Global(id)));
+                let mut hasher = Hasher::new("luminus cache 1 not builtin");
+                hasher.u8(u8::from(not));
+                Some((hasher.finish_hash(), Vec::new()))
+            }
             (Of::Seen, Entity::Global(id)) => {
                 let key = crate::machine::of_plain(self.ctx, id)?;
                 // Each term counts by its shape, in the order the kept form
