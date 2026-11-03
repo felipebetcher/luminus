@@ -495,6 +495,10 @@ pub struct Cx<'r> {
     /// no limit.
     /// `None` is no limit, which is what a context is made with.
     work: Cell<Option<u64>>,
+    /// The least work left any call has left since [`Cx::watch_work`]:
+    /// how deep into the limit a computation went, which the work it gives
+    /// back does not show.
+    lowest: Cell<u64>,
     /// The number the next `push_def` takes. It only ever goes up.
     next_number: Cell<u64>,
     /// The variables of the program in scope, by level, the outermost
@@ -559,6 +563,7 @@ impl<'r> Cx<'r> {
             def_reads: Cell::new(0),
             def_asks: Cell::new(0),
             work: Cell::new(None),
+            lowest: Cell::new(u64::MAX),
             next_number: Cell::new(0),
             program: Vec::new(),
             sizing: RefCell::new(Vec::new()),
@@ -623,6 +628,7 @@ impl<'r> Cx<'r> {
             def_reads: self.def_reads,
             def_asks: self.def_asks,
             work: self.work,
+            lowest: self.lowest,
             next_number: self.next_number,
             program: self.program,
             sizing: self.sizing,
@@ -1344,12 +1350,56 @@ impl<'r> Cx<'r> {
     fn spend(&self) -> Result<(), CoreError> {
         match self.work.get() {
             None => Ok(()),
-            Some(0) => Err(CoreError::TooDeep),
+            Some(0) => {
+                self.lowest.set(0);
+                Err(CoreError::TooDeep)
+            }
             Some(left) => {
-                self.work.set(Some(left - 1));
+                let now = left - 1;
+                self.work.set(Some(now));
+                if now < self.lowest.get() {
+                    self.lowest.set(now);
+                }
                 Ok(())
             }
         }
+    }
+
+    /// Starts watching the least work left, from the work left now, and
+    /// gives the mark of the watch around it, which
+    /// [`Cx::watched_work`] takes back. Watches nest.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn watch_work(&self) -> u64 {
+        self.lowest.replace(self.work_left())
+    }
+
+    /// The least work left since the [`Cx::watch_work`] that gave `was`,
+    /// which the watch around it reads as its own too.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn watched_work(&self, was: u64) -> u64 {
+        let lowest = self.lowest.get();
+        self.lowest.set(was.min(lowest));
+        lowest
+    }
+
+    /// Forgets the tables that answer without reading the signature again:
+    /// the pairs found apart and the layouts kept. A computation that has
+    /// to note every read it makes of the signature starts so; what it
+    /// computes is the same, since each table only gives what computing
+    /// again gives.
+    ///
+    /// # Cost
+    ///
+    /// Constant, and what was kept is computed again when it is asked.
+    pub fn forget_unnoted(&self) {
+        *self.apart.borrow_mut() = crate::conv::Apart::default();
+        self.layouts.borrow_mut().values.clear();
     }
 
     /// How many local definitions have been read. A `Lazy` notes it before and

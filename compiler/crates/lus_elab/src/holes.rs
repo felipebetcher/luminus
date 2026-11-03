@@ -361,6 +361,10 @@ pub struct Decide<'a, 'r> {
     /// ([`Decide::rings`]): what is read of those facts is kept with that
     /// scope alone, and never for the holes after it.
     ringed: Cell<bool>,
+    /// True while a goal is decided to be kept by its problem: what the
+    /// holes before it read of their scope is not read, so the decision
+    /// notes every read of the signature it rests on.
+    unkept: Cell<bool>,
 }
 
 /// The binders of a goal with their types, as the first stage of its
@@ -545,6 +549,7 @@ impl<'a, 'r> Decide<'a, 'r> {
             stages: Stages::Both,
             binders: RefCell::new(None),
             ringed: Cell::new(false),
+            unkept: Cell::new(false),
             measures: Vec::new(),
         }
     }
@@ -612,7 +617,22 @@ impl<'a, 'r> Decide<'a, 'r> {
 
     /// What is kept, where it may be read: no local definition is in force.
     fn kept(&self, cx: &Cx<'r>) -> Option<&'a crate::reads::Reads<'r>> {
-        self.reads.filter(|reads| reads.stands(cx))
+        self.kept_reads().filter(|reads| reads.stands(cx))
+    }
+
+    /// What the holes before this one read of their scope, unless the goal
+    /// is decided to be kept by its problem.
+    fn kept_reads(&self) -> Option<&'a crate::reads::Reads<'r>> {
+        self.reads.filter(|_| !self.unkept.get())
+    }
+
+    /// The options of a decision that the key of its problem holds.
+    fn options(&self) -> crate::decisions::Options {
+        crate::decisions::Options {
+            budget: self.budget,
+            stages: self.stages,
+            quiet: self.quiet,
+        }
     }
 
     /// The same solver, while the checker still searches these measures.
@@ -768,13 +788,35 @@ impl<'r> Decide<'_, 'r> {
         site: Option<&HoleSite<'r>>,
         shown: bool,
     ) -> Result<(Option<Value<'r>>, FoundHole), CoreError> {
+        // A goal whose problem an earlier decision decided takes what that
+        // decision made. A report writes out every hole it decides, and
+        // what it writes is no part of the problem.
+        let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
+        let problem = match crate::decisions::open() && !(shown && self.reporting) {
+            true => crate::decisions::problem(cx, self.texts, closed, arity, site, self.options()),
+            false => None,
+        };
+        if let Some(problem) = &problem
+            && let Some((value, kind)) = crate::decisions::take(cx, problem)
+        {
+            return Ok((Some(value), crate::decisions::taken_hole(kind)));
+        }
+        if problem.is_some() {
+            // The binders a first stage read were read in a decision of
+            // its own, whose reads are not this one's.
+            drop(self.binders.take());
+        }
         let held = cx.def_count();
         if let Some(site) = site {
             for (level, value) in &site.defs_at {
                 cx.push_def(*level, *value);
             }
         }
-        let made = self.run(cx, levels, closed, parts, site, shown);
+        let was = self.unkept.replace(problem.is_some());
+        let made = crate::decisions::deciding(cx, levels, problem, |cx, levels| {
+            self.run(cx, levels, closed, parts, site, shown)
+        });
+        self.unkept.set(was);
         // What the binders of this hole are written as says nothing of the
         // next one.
         self.by_origin.borrow_mut().clear();
@@ -1969,7 +2011,7 @@ impl<'r> Decide<'_, 'r> {
         binders: Scope<'r>,
     ) -> Result<(Scope<'r>, Option<Rc<Prepared<'r>>>), CoreError> {
         let key = self.scope_key(cx, parts, site);
-        let kept = match (self.reads, &key) {
+        let kept = match (self.kept_reads(), &key) {
             (Some(reads), Some(key)) => reads.prepared(cx, key),
             _ => None,
         };
@@ -1989,7 +2031,7 @@ impl<'r> Decide<'_, 'r> {
         let mut scope = binders;
         self.read_hypotheses(cx, parts, site, &mut scope)?;
         // A read the limit of work cut short is not the scope.
-        let prepared = match (self.reads, key) {
+        let prepared = match (self.kept_reads(), key) {
             (Some(reads), Some(key)) if cx.work_left() > 0 => {
                 let prepared = Rc::new(Prepared {
                     key,
@@ -2159,7 +2201,7 @@ impl<'r> Decide<'_, 'r> {
         for (at, ty) in parts.types.iter().enumerate() {
             let here = u32::try_from(at).unwrap_or(u32::MAX);
             let known = self
-                .reads
+                .kept_reads()
                 .and_then(|reads| reads.binder_type(cx, *ty, here));
             let (value, unknown) = match known {
                 Some(value) => {
@@ -2174,7 +2216,10 @@ impl<'r> Decide<'_, 'r> {
                     let value = eval_at(cx, &before, *ty, 0)?;
                     let through = cx.def_asks() != asks;
                     let unknown = has_unsolved_meta(cx, *ty);
-                    if let Some(kept) = self.reads.filter(|_| unknown.is_none() && !through) {
+                    if let Some(kept) = self
+                        .kept_reads()
+                        .filter(|_| unknown.is_none() && !through)
+                    {
                         kept.keep_binder_type(cx, *ty, here, value);
                     }
                     (value, unknown)
@@ -8598,7 +8643,7 @@ fn closed_under_scope<'r>(cx: &mut Cx<'r>, scope: &Scope<'r>, proof: TermId) -> 
 /// earlier meta takes the very binders the site's meta takes, each at its own
 /// place; the hypotheses and the refinements the site holds are written of
 /// those binders and stand as they are.
-fn same_scope<'r>(cx: &Cx<'r>, site: &HoleSite<'r>, meta: MetaId, arity: u32) -> bool {
+pub(crate) fn same_scope<'r>(cx: &Cx<'r>, site: &HoleSite<'r>, meta: MetaId, arity: u32) -> bool {
     if site.arity != Lvl(arity) {
         return false;
     }
@@ -8633,7 +8678,7 @@ fn same_scope<'r>(cx: &Cx<'r>, site: &HoleSite<'r>, meta: MetaId, arity: u32) ->
 /// True when this metavariable, applied to the context it is a function of,
 /// is that one. A meta stands for a function, so it has to be applied before
 /// its head can be seen.
-fn resolves_to_meta<'r>(cx: &Cx<'r>, site: MetaId, meta: MetaId) -> bool {
+pub(crate) fn resolves_to_meta<'r>(cx: &Cx<'r>, site: MetaId, meta: MetaId) -> bool {
     if site == meta {
         return true;
     }
