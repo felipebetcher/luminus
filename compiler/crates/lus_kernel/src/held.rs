@@ -54,11 +54,6 @@ impl Held {
 
     /// True when the global `id` is a token of this kind.
     fn holds(self, signature: &Signature, id: GlobalId) -> bool {
-        if matches!(self, Held::Root | Held::Blocking) {
-            lus_core::read_set::note(|| {
-                lus_core::read_set::Read::Table(lus_core::read_set::Table::Roots)
-            });
-        }
         match self {
             Held::Root => signature.builtins().first_root() == Some(id),
             Held::Blocking => signature.builtins().first_blocking() == Some(id),
@@ -602,11 +597,6 @@ fn check_kind<S: Terms>(
     held: Held,
 ) -> Result<(), Refusal> {
     let mut more = Vec::new();
-    if matches!(held, Held::Root | Held::Blocking) {
-        lus_core::read_set::note(|| {
-            lus_core::read_set::Read::Table(lus_core::read_set::Table::Roots)
-        });
-    }
     match held {
         Held::Root if kernel.signature.builtins().first_root().is_none() => return Ok(()),
         Held::Root => {}

@@ -3473,9 +3473,6 @@ pub enum Hole {
 /// `crate::typing::decided_type`, `crate::typing::app_type`,
 /// `crate::conv::decided_goal`.
 pub fn equation_hole<S: Terms>(kernel: &Kernel<'_, S>, id: DecidedId) -> Option<Hole> {
-    lus_core::read_set::note(|| {
-        lus_core::read_set::Read::Table(lus_core::read_set::Table::Equations)
-    });
     let equations = kernel.signature.builtins().equations();
     let known = [
         (equations.lt_yes, Hole::LtYes),
@@ -3504,9 +3501,6 @@ pub(crate) fn misses_hole<S: Terms>(
     operation: Operation,
 ) -> Option<DecidedId> {
     let at = CHECKED.iter().position(|each| *each == operation)?;
-    lus_core::read_set::note(|| {
-        lus_core::read_set::Read::Table(lus_core::read_set::Table::Equations)
-    });
     let misses = kernel.signature.builtins().equations().misses;
     misses.get(at).copied().flatten()
 }
