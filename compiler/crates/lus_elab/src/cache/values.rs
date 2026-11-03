@@ -16,7 +16,7 @@ use lus_core::signature::Visible;
 use lus_core::store::portable::{Export, Outside};
 use lus_image::hash::{Hash, Hasher};
 
-use super::slots::{Answers, Entity, Of};
+use super::slots::{Answers, Entity, Of, Value};
 use super::{Kind, State};
 use crate::ctx::Ctx;
 use crate::lookup::Head;
@@ -346,7 +346,7 @@ impl Answers for Run<'_, '_, '_> {
         })
     }
 
-    fn value(&mut self, of: Of, entity: Entity) -> Option<(Hash, Vec<Entity>)> {
+    fn value(&mut self, of: Of, entity: Entity) -> Option<Value> {
         // What the tables of the passes say, and a declaration's flags,
         // change after the statement: neither is kept whole.
         let kept = !matches!(of, Of::Info | Of::Decl) && self.state.final_entity(entity);
@@ -354,7 +354,9 @@ impl Answers for Run<'_, '_, '_> {
             return found.clone();
         }
         let was = read_set::pause();
-        let found = self.computed(of, entity);
+        let found = self
+            .computed(of, entity)
+            .map(|(hash, named)| (hash, std::rc::Rc::from(named)));
         read_set::resume(was);
         if kept {
             self.state
@@ -365,7 +367,7 @@ impl Answers for Run<'_, '_, '_> {
         found
     }
 
-    fn table(&mut self, name: &str) -> Option<(Hash, Vec<Entity>)> {
+    fn table(&mut self, name: &str) -> Option<Value> {
         // What a name of the builtins and the parts of the table hold moves
         // only with the table, and what the statement reaches with its
         // module.
@@ -388,7 +390,7 @@ impl Answers for Run<'_, '_, '_> {
 }
 
 impl Run<'_, '_, '_> {
-    fn table_now(&mut self, name: &str) -> Option<(Hash, Vec<Entity>)> {
+    fn table_now(&mut self, name: &str) -> Option<Value> {
         let signature = self.ctx.cx().signature();
         let was = read_set::pause();
         let mut hasher = Hasher::new("luminus cache 1 table");
@@ -508,6 +510,6 @@ impl Run<'_, '_, '_> {
             },
         };
         read_set::resume(was);
-        found.map(|()| (hasher.finish_hash(), named))
+        found.map(|()| (hasher.finish_hash(), std::rc::Rc::from(named)))
     }
 }

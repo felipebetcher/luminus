@@ -355,12 +355,12 @@ pub(crate) struct State {
     /// asked: that stays as it is, but for the global of an item whose
     /// definition comes later, forgotten when the definition ends, and the
     /// declarations, forgotten when the passes mark actions.
-    pub(crate) values: RefCell<BTreeMap<(Of, Entity), Option<(Hash, Vec<Entity>)>>>,
+    pub(crate) values: RefCell<BTreeMap<(Of, Entity), Option<slots::Value>>>,
     /// The shape of the type of each global a statement that ended made.
     pub(crate) type_shapes: RefCell<BTreeMap<GlobalId, Option<(Hash, Vec<Entity>)>>>,
     /// What a part of the table of builtins holds, by the version of the
     /// table and the module asking.
-    pub(crate) tables: RefCell<BTreeMap<(String, u32, ModuleId), Option<(Hash, Vec<Entity>)>>>,
+    pub(crate) tables: RefCell<BTreeMap<(String, u32, ModuleId), Option<slots::Value>>>,
     /// Whether the attempts of the statement started from the fuels of an
     /// entry, and whether those fuels turned out not to hold.
     preset: bool,
