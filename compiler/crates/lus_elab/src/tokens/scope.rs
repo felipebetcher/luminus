@@ -131,8 +131,8 @@ impl Exactly {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Under {
     /// The number of the innermost local definition at or below the level of
-    /// the local, plus one (see [`plus_one`]).
-    rests_on: Option<NonZeroU64>,
+    /// the local.
+    rests_on: Option<Count>,
     /// How many solutions had been taken back.
     taken_back: u64,
 }
@@ -141,17 +141,24 @@ impl Under {
     /// What a read of a local at this level stands under.
     fn at<'r>(ctx: &Ctx<'_, 'r>, defs: &Defs, level: Lvl) -> Under {
         Under {
-            rests_on: defs.at_or_below(level).map(plus_one),
+            rests_on: defs.at_or_below(level).map(Count::new),
             taken_back: ctx.cx().metas().taken_back(),
         }
     }
 }
 
-/// A count plus one, so that an `Option` of it takes no word of its own. The
-/// counts kept so only go up from zero, one at a time, and never reach
-/// `u64::MAX`; the saturation only keeps this total.
-fn plus_one(count: u64) -> NonZeroU64 {
-    NonZeroU64::new(count.saturating_add(1)).unwrap_or(NonZeroU64::MAX)
+/// A count, held plus one so that an `Option` of it takes no word of its
+/// own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Count(NonZeroU64);
+
+impl Count {
+    /// The count `count`. The counts kept so only go up from zero, one at a
+    /// time, and never reach `u64::MAX`; the saturation only keeps this
+    /// total.
+    fn new(count: u64) -> Count {
+        Count(NonZeroU64::new(count.saturating_add(1)).unwrap_or(NonZeroU64::MAX))
+    }
 }
 
 /// What the search kept of one local: what it holds for a request for a
@@ -179,9 +186,8 @@ pub(crate) struct Kept<'r> {
     /// How many solutions had been taken back when its type and its value
     /// were found to hold no unknown. A solution given stays, so they hold
     /// none while that count stays; going back to a checkpoint takes back
-    /// what was kept after it, with the solutions given after it. The count
-    /// is kept plus one (see [`plus_one`]).
-    known: Option<NonZeroU64>,
+    /// what was kept after it, with the solutions given after it.
+    known: Option<Count>,
 }
 
 /// A local that is a hypothesis (`lang.md` 3.1), as a hole reads it: its
@@ -971,7 +977,7 @@ pub(crate) fn holds_no_unknown<'r>(ctx: &mut Ctx<'_, 'r>, at: usize, local: &Loc
     if here
         && ctx
             .kept(at)
-            .is_some_and(|kept| kept.known == Some(plus_one(taken_back)))
+            .is_some_and(|kept| kept.known == Some(Count::new(taken_back)))
     {
         return true;
     }
@@ -985,7 +991,7 @@ pub(crate) fn holds_no_unknown<'r>(ctx: &mut Ctx<'_, 'r>, at: usize, local: &Loc
         };
     if none && here {
         ctx.keep(at, local.pushed(), |kept| {
-            kept.known = Some(plus_one(taken_back))
+            kept.known = Some(Count::new(taken_back))
         });
     }
     none
@@ -1103,7 +1109,7 @@ fn kept_answer<'r>(
         // unknown, and it holds none.
         let known = match local.kind {
             LocalKind::Defined(_) => None,
-            _ => Some(plus_one(now.taken_back)),
+            _ => Some(Count::new(now.taken_back)),
         };
         ctx.keep(at, local.pushed(), |slot| {
             match asked {
