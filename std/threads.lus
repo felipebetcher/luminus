@@ -21,7 +21,7 @@
 (ThreadId, Mask) = std.invariant;
 
 // The handle of a thread that gives an R when it ends.
-pub extern Thread: function (R: Type) -> 1 Type;
+pub extern Thread: function (R: Type) -> linear Type;
 
 // Makes a thread that runs `run` on `state`. It gives the handle, .Ok, or the
 // state back, .Error, when no thread could be made. The state comes back with

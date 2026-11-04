@@ -6,9 +6,9 @@
 //! definitions, and the errors to report for each global.
 //!
 //! A definition runs or is erased by the class of its type (`lang.md` 1.2):
-//! `Heap` is declared `1 Type`, `u64` is declared `* Type` and `Fact` is
-//! declared `0 Type`, so a result of `Fact` is erased, a result of `Heap` or
-//! `u64` runs, and so does a bare `T` with `T: Type`, which counts as `1`.
+//! `Heap` is declared `linear Type`, `u64` is declared `free Type` and `Fact` is
+//! declared `ghost Type`, so a result of `Fact` is erased, a result of `Heap` or
+//! `u64` runs, and so does a bare `T` with `T: Type`, which counts as `linear`.
 //!
 //! "No size" is the driver's answer (lang.md 3.3), so the fixture gives one:
 //! `Heap` is a token with no size, and every other type has one.
@@ -164,30 +164,30 @@ fn spinner(s: &mut Setup) -> GlobalId {
 // ---- the fixture -------------------------------------------------------------
 
 /// The names every test is written against: a token with no size, a machine
-/// integer that has one, a type of class `0`, two declarations that are
+/// integer that has one, a type of class `ghost`, two declarations that are
 /// erased because a parameter has a size, and functions that take each.
 struct Setup {
     b: Builder,
-    /// `extern Heap: 1 Type;`, which has no size (`lang.md` 3.3).
+    /// `extern Heap: linear Type;`, which has no size (`lang.md` 3.3).
     heap_id: GlobalId,
     heap: TermId,
-    /// `extern u64: * Type;`, which has a size.
+    /// `extern u64: free Type;`, which has a size.
     num: TermId,
-    /// `extern Fact: 0 Type;`, the type of a fact.
+    /// `extern Fact: ghost Type;`, the type of a fact.
     fact_id: GlobalId,
     fact_ty: TermId,
-    /// `extern fact: function (x: u64) -> Fact;`, a `0 function` by its
+    /// `extern fact: function (x: u64) -> Fact;`, a `ghost function` by its
     /// result. `x` has a size, so it is erased, and the `u64` it takes stands
     /// at origin 10.
     fact: GlobalId,
     /// `extern hold: function (n: u64, h: Heap) -> Heap;`
     hold: GlobalId,
-    /// `extern hold_any: function (T: 0 Type, n: u64, x: T) -> T;`, whose
+    /// `extern hold_any: function (T: ghost Type, n: u64, x: T) -> T;`, whose
     /// result is of the class of `T`.
     hold_any: GlobalId,
     /// `extern both: function (a: u64, b: u64) -> u64;`
     both: GlobalId,
-    /// `extern ghost: function (n: 0 u64, m: u64) -> u64;`, whose first
+    /// `extern ghost: function (n: ghost u64, m: u64) -> u64;`, whose first
     /// parameter is an erased position.
     ghost: GlobalId,
     /// `extern fresh: function (n: u64) -> Heap;`
@@ -281,7 +281,7 @@ impl Setup {
     }
 
     /// `function (h: Heap) -> T`, the signature of something that runs when
-    /// `T` is of class `1` or `*`.
+    /// `T` is of class `linear` or `free`.
     fn takes_a_heap(&mut self, result: TermId) -> TermId {
         let h = self.b.written(Written::None, "h", self.heap);
         self.b.pi(&[h], result)
@@ -475,14 +475,14 @@ fn keys(error: &CheckError) -> Vec<&str> {
 #[test]
 fn a_zero_function_written_to_run_whose_parameter_has_a_size_says_so_and_is_not_erased() {
     let mut s = Setup::new();
-    // `extern take: 0 function (x: u64) -> Heap;`
+    // `extern take: ghost function (x: u64) -> Heap;`
     let x = s.b.written(Written::None, "x", s.num);
     let ty = s.b.pi_of(&[x], s.heap, PiClass::Zero);
     let take = s.b.declare("take", ty);
     let region = Region::new();
     let mut run = Run::of(&region, s);
     let answer = run.check(&[take]);
-    // A result of class `1` says it was written to run, so handling a `u64`
+    // A result of class `linear` says it was written to run, so handling a `u64`
     // is an error of its own at the declaration (`lang.md` 2.2): LUS6001,
     // with the parameter, its type and why that type has a size. It is then
     // read as if it produced no code, so it is not erased.
@@ -503,8 +503,8 @@ fn a_zero_function_written_to_run_whose_parameter_has_a_size_says_so_and_is_not_
 #[test]
 fn where_an_address_is_a_value_a_zero_function_that_gives_one_is_erased() {
     let mut s = Setup::new();
-    // `extern Ref: function (T: Type) -> * Type;`, which the checker knows
-    // by name, and `extern at_cell: 0 function (x: u64) -> u64;`.
+    // `extern Ref: function (T: Type) -> free Type;`, which the checker knows
+    // by name, and `extern at_cell: ghost function (x: u64) -> u64;`.
     let sort = s.b.sort();
     let t = s.b.erased("T", sort);
     let many = s.b.sort_of(SortClass::Many);
@@ -528,7 +528,7 @@ fn where_an_address_is_a_value_a_zero_function_that_gives_one_is_erased() {
 #[test]
 fn a_zero_function_written_to_run_whose_result_has_a_size_says_so() {
     let mut s = Setup::new();
-    // `extern give: 0 function (h: 0 Heap) -> u64;`
+    // `extern give: ghost function (h: ghost Heap) -> u64;`
     let h = s.b.written(Written::Ghost, "h", s.heap);
     let ty = s.b.pi_of(&[h], s.num, PiClass::Zero);
     let give = s.b.declare("give", ty);
@@ -545,8 +545,8 @@ fn a_zero_function_written_to_run_whose_result_has_a_size_says_so() {
 #[test]
 fn a_caller_of_a_zero_function_that_fails_its_size_check_reports_nothing_of_it() {
     let mut s = Setup::new();
-    // `extern give: 0 function (h: 0 Heap) -> u64;` and
-    // `runner: function (h: 0 Heap) -> u64 = function (h) { give(h) };`
+    // `extern give: ghost function (h: ghost Heap) -> u64;` and
+    // `runner: function (h: ghost Heap) -> u64 = function (h) { give(h) };`
     let h = s.b.written(Written::Ghost, "h", s.heap);
     let ty = s.b.pi_of(&[h], s.num, PiClass::Zero);
     let give = s.b.declare("give", ty);
@@ -573,7 +573,7 @@ fn a_caller_of_a_zero_function_that_fails_its_size_check_reports_nothing_of_it()
 #[test]
 fn a_zero_function_of_tokens_with_no_size_is_not_erased() {
     let mut s = Setup::new();
-    // `extern split: 0 function (h: 0 Heap) -> Heap;`, which produces no code
+    // `extern split: ghost function (h: ghost Heap) -> Heap;`, which produces no code
     // and may be called at runtime.
     let h = s.b.written(Written::Ghost, "h", s.heap);
     let ty = s.b.pi_of(&[h], s.heap, PiClass::Zero);
@@ -588,7 +588,7 @@ fn a_zero_function_of_tokens_with_no_size_is_not_erased() {
 #[test]
 fn a_parameter_written_zero_is_no_runtime_parameter() {
     let mut s = Setup::new();
-    // `extern named: 0 function (x: 0 u64) -> Heap;`: nothing of `x` is
+    // `extern named: ghost function (x: ghost u64) -> Heap;`: nothing of `x` is
     // handed over, so the declaration still produces no code.
     let x = s.b.erased("x", s.num);
     let ty = s.b.pi_of(&[x], s.heap, PiClass::Zero);
@@ -603,8 +603,8 @@ fn a_parameter_written_zero_is_no_runtime_parameter() {
 #[test]
 fn a_parameter_of_class_zero_is_no_runtime_parameter() {
     let mut s = Setup::new();
-    // `extern given: 0 function (f: Fact) -> Heap;`: a `Fact` is of class
-    // `0`, so nothing of it is there at runtime, whatever the size judgment
+    // `extern given: ghost function (f: Fact) -> Heap;`: a `Fact` is of class
+    // `ghost`, so nothing of it is there at runtime, whatever the size judgment
     // would say of it.
     let f = s.b.written(Written::None, "f", s.fact_ty);
     let ty = s.b.pi_of(&[f], s.heap, PiClass::Zero);
@@ -623,7 +623,7 @@ fn a_zero_function_whose_result_is_of_class_zero_is_erased_by_a_parameter_with_a
     let region = Region::new();
     let mut run = Run::of(&region, s);
     let answer = run.check(&[fact]);
-    // `function (x: u64) -> Fact` is a `0 function` by its result, and `x`
+    // `function (x: u64) -> Fact` is a `ghost function` by its result, and `x`
     // has a size: a specification function, erased positions only
     // (`lang.md` 2.2). Its result does not say it was written to run, so
     // that is no error.
@@ -752,7 +752,7 @@ fn a_definition_whose_result_is_of_class_zero_is_erased_with_no_count() {
 #[test]
 fn a_zero_function_is_erased_whatever_its_result_and_says_so_to_a_caller() {
     let mut s = Setup::new();
-    // `pick: 0 function (n: u64) -> u64 = function (n) { n };`, and a runner
+    // `pick: ghost function (n: u64) -> u64 = function (n) { n };`, and a runner
     // that calls it where the program runs.
     let n = s.b.written(Written::None, "n", s.num);
     let ty = pi_of_at(&mut s.b, 20, &[n], s.num, PiClass::Zero);
@@ -772,7 +772,7 @@ fn a_zero_function_is_erased_whatever_its_result_and_says_so_to_a_caller() {
     let error = only(&answer, runner);
     assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
     assert_eq!(error.origin, Origin(21));
-    assert_eq!(error.related, vec![(Origin(20), "a `0 function`")]);
+    assert_eq!(error.related, vec![(Origin(20), "a `ghost function`")]);
 }
 
 #[test]
@@ -793,13 +793,16 @@ fn a_caller_of_a_definition_whose_result_is_of_class_zero_is_told_why() {
     assert!(run.erased(proof));
     let error = only(&answer, runner);
     assert_eq!(error.origin, Origin(23));
-    assert_eq!(error.related, vec![(Origin(22), "a result of class `0`")]);
+    assert_eq!(
+        error.related,
+        vec![(Origin(22), "a result of class `ghost`")]
+    );
 }
 
 #[test]
 fn a_result_of_class_many_runs_and_reports_a_mention() {
     let mut s = Setup::new();
-    // `lemma: u64 = fact;`. A `u64` is of class `*`, so the definition runs
+    // `lemma: u64 = fact;`. A `u64` is of class `free`, so the definition runs
     // and the mention is an error where it stands (`lang.md` 1.2).
     let body = global_at(&mut s.b, s.fact, 30);
     let lemma = s.b.define("lemma", s.num, body);
@@ -843,7 +846,7 @@ fn the_result_of_a_curried_type_decides() {
     let region = Region::new();
     let mut run = Run::of(&region, s);
     let answer = run.check(&[fact, runner]);
-    // The last result is a `Heap`, of class `1`: it runs.
+    // The last result is a `Heap`, of class `linear`: it runs.
     assert!(!run.erased(runner));
     assert_eq!(only(&answer, runner).origin, Origin(30));
 }
@@ -872,7 +875,7 @@ fn a_curried_type_whose_last_result_is_of_class_zero_is_erased() {
 #[test]
 fn a_zero_function_inside_a_curried_type_is_erased() {
     let mut s = Setup::new();
-    // `later: function (T: Type) -> 0 function (n: u64) -> u64`.
+    // `later: function (T: Type) -> ghost function (n: u64) -> u64`.
     let sort = s.b.sort();
     let t = s.b.erased("T", sort);
     let n = s.b.written(Written::None, "n", s.num);
@@ -897,7 +900,7 @@ fn a_zero_function_inside_a_curried_type_is_erased() {
 fn a_definition_of_unknown_result_runs_and_reports_a_mention_of_an_erased_declaration() {
     let mut s = Setup::new();
     // `lemma: function (T: Type, t: T) -> T = function (T, t) {
-    // hold_any(T, fact, t) }`: a bare `T` counts as `1` (`lang.md` 1.2).
+    // hold_any(T, fact, t) }`: a bare `T` counts as `linear` (`lang.md` 1.2).
     let mention = global_at(&mut s.b, s.fact, 30);
     let lemma = s.tried("lemma", mention);
     let fact = s.fact;
@@ -929,7 +932,7 @@ fn a_definition_of_unknown_result_that_uses_nothing_erased_runs() {
 #[test]
 fn a_definition_of_unknown_result_runs_and_reports_a_match_on_an_erased_value() {
     let mut s = Setup::new();
-    // `peek: function (T: Type, t: T, d: 0 Two) -> T = function (T, t, d) {
+    // `peek: function (T: Type, t: T, d: ghost Two) -> T = function (T, t, d) {
     // match d { one => t, two(n) => t } }`.
     let sort = s.b.sort();
     let big = s.b.erased("T", sort);
@@ -978,7 +981,7 @@ fn a_definition_of_unknown_result_runs_and_reports_a_match_on_an_erased_value() 
 #[test]
 fn a_definition_that_runs_keeps_the_error_of_a_match_on_an_erased_value() {
     let mut s = Setup::new();
-    // `peek: function (d: 0 Two) -> u64 = function (d) { match d { one => 0,
+    // `peek: function (d: ghost Two) -> u64 = function (d) { match d { one => 0,
     // two(n) => n } }`: a `u64` runs, so the `match` is reported.
     let d = s.b.erased("d", s.two_ty);
     let ty = s.b.pi(&[d], s.num);
@@ -1016,7 +1019,7 @@ fn a_definition_that_runs_keeps_the_error_of_a_match_on_an_erased_value() {
 
 // ---- why an erased definition is erased ---------------------------------------
 
-/// `lemma: 0 function (T: Type, t: T) -> T`, whose type is written at origin
+/// `lemma: ghost function (T: Type, t: T) -> T`, whose type is written at origin
 /// 35, and a runner that mentions it at runtime at origin 40.
 fn lemma_and_runner(s: &mut Setup) -> (GlobalId, GlobalId) {
     let sort = s.b.sort();
@@ -1048,7 +1051,7 @@ fn a_mention_of_a_zero_function_names_its_type() {
     assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
     assert_eq!(error.origin, Origin(40));
     assert_eq!(error.data, vec![("definition", Datum::Global(lemma))]);
-    assert_eq!(error.related, vec![(Origin(35), "a `0 function`")]);
+    assert_eq!(error.related, vec![(Origin(35), "a `ghost function`")]);
 }
 
 #[test]
@@ -1064,7 +1067,7 @@ fn the_type_of_an_erased_definition_of_another_group_is_named() {
     let answer = run.check(&[runner]);
     assert_eq!(
         only(&answer, runner).related,
-        vec![(Origin(35), "a `0 function`")]
+        vec![(Origin(35), "a `ghost function`")]
     );
 }
 
@@ -1145,7 +1148,7 @@ fn a_zero_function_that_may_not_end_is_never_erased() {
 fn every_member_of_a_cycle_of_unknown_result_runs_and_keeps_its_errors() {
     let mut s = Setup::new();
     // `ping` mentions `pong`, and `pong` mentions `ping` and `fact`. Both
-    // results are a bare `T`, which counts as `1` (`lang.md` 1.2).
+    // results are a bare `T`, which counts as `linear` (`lang.md` 1.2).
     let ping = s.tried_forward("ping");
     let pong = s.tried_forward("pong");
     let mention = global_at(&mut s.b, pong, 60);
@@ -1254,8 +1257,8 @@ fn one_binding_is_named_when_aliases_stand_on_one_another() {
 
 #[test]
 fn a_parameter_whose_type_is_written_under_another_name_is_read_through() {
-    // `Token: Type = Heap;` and `extern pass: 0 function (t: Token) ->
-    // Heap;`. `Token` is `Heap`, of class `1`, so the binder owes its `0`
+    // `Token: Type = Heap;` and `extern pass: ghost function (t: Token) ->
+    // Heap;`. `Token` is `Heap`, of class `linear`, so the binder owes its `ghost`
     // (`lang.md` 1.2).
     let mut s = Setup::new();
     let sort = s.b.sort();
@@ -1271,7 +1274,7 @@ fn a_parameter_whose_type_is_written_under_another_name_is_read_through() {
     assert!(!run.erased(pass));
     assert_eq!(only(&answer, pass).code, CheckCode::MarkMissing);
 
-    // `Count: Type = u64;` and `extern take: 0 function (n: Count) -> Heap;`.
+    // `Count: Type = u64;` and `extern take: ghost function (n: Count) -> Heap;`.
     // `Count` is `u64`, which has a size.
     let mut s = Setup::new();
     let sort = s.b.sort();
@@ -1389,7 +1392,7 @@ fn the_binders_of_a_callee_are_read_at_the_depth_it_was_found() {
     let region = Region::new();
     let run = Run::of(&region, s);
     let value = ok(eval_at(&run.cx, &Env::empty(), ty, 0));
-    // `h: Heap` is `1` whatever the argument is.
+    // `h: Heap` is `linear` whatever the argument is.
     let args = [Value::Integer(IntegerType::U64, 0)];
     let locals = Locals::new(&region);
     assert_eq!(
@@ -1412,7 +1415,7 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 
 // ---- a hypothesis that says a type has no size -------------------------------
 
-/// `extern NoSize: function (T: Type) -> 0 Type;`, and the term that names
+/// `extern NoSize: function (T: Type) -> ghost Type;`, and the term that names
 /// it. The signature has to know it, because the pass reads a binder of that
 /// type as a hypothesis (`lang.md` 3.3, the last rule).
 fn with_no_size(s: &mut Setup) -> TermId {
@@ -1431,7 +1434,7 @@ fn with_no_size(s: &mut Setup) -> TermId {
 fn a_hypothesis_before_a_parameter_says_its_type_has_no_size() {
     let mut s = Setup::new();
     let head = with_no_size(&mut s);
-    // `extern take: 0 function (flat: NoSize(u64), x: u64) -> Heap;`
+    // `extern take: ghost function (flat: NoSize(u64), x: u64) -> Heap;`
     let said = s.b.app(head, &[s.num]);
     let flat = s.b.written(Written::None, "flat", said);
     let x = s.b.written(Written::None, "x", s.num);
@@ -1464,7 +1467,7 @@ fn a_hypothesis_after_the_parameter_it_speaks_of_is_read() {
 
 #[test]
 fn a_hypothesis_in_an_earlier_list_is_read_in_a_later_one() {
-    // `extern take: 0 function (flat: NoSize(u64)) -> function (x: u64) ->
+    // `extern take: ghost function (flat: NoSize(u64)) -> function (x: u64) ->
     // Heap;`
     let mut s = Setup::new();
     let head = with_no_size(&mut s);
@@ -1481,7 +1484,7 @@ fn a_hypothesis_in_an_earlier_list_is_read_in_a_later_one() {
     assert!(errors_of(&answer, take).is_empty());
 }
 
-/// `extern take: 0 function (F: function (n: u64) -> Type, k: u64, x: F(k),
+/// `extern take: ghost function (F: function (n: u64) -> Type, k: u64, x: F(k),
 /// flat: function (n: u64) -> NoSize(S)) -> Heap;`, where `subject` writes
 /// `S` under every binder before it and `n`.
 fn family_declaration(s: &mut Setup, subject: impl Fn(&mut Builder) -> TermId) -> GlobalId {
@@ -1491,7 +1494,7 @@ fn family_declaration(s: &mut Setup, subject: impl Fn(&mut Builder) -> TermId) -
     let former = s.b.pi(&[n], sort);
     let f = s.b.erased("F", former);
     let k = s.b.erased("k", s.num);
-    // Under `F` and `k`, `F(k)` is `#1(#0)`.
+    // Under `F` and `k`, `F(k)` is `#linear (#0)`.
     let (f_here, k_here) = (s.b.var(1), s.b.var(0));
     let applied = s.b.app(f_here, &[k_here]);
     let x = s.b.written(Written::None, "x", applied);
@@ -1545,7 +1548,7 @@ fn a_hypothesis_whose_parameter_the_match_leaves_unbound_says_nothing() {
 
 #[test]
 fn a_hypothesis_in_a_later_list_is_not_read_in_an_earlier_one() {
-    // `extern take: 0 function (x: u64) -> function (flat: NoSize(u64)) ->
+    // `extern take: ghost function (x: u64) -> function (flat: NoSize(u64)) ->
     // Heap;` A call of the first list gives `x` before any `flat` is given,
     // so the hypothesis says nothing of it (`lang.md` 2.2): `x` has a size.
     let mut s = Setup::new();
@@ -1582,7 +1585,7 @@ fn a_hypothesis_before_the_result_says_the_result_has_no_size() {
 #[test]
 fn a_mark_that_is_no_prefix_of_a_parameter_is_read_from_its_type() {
     // `Mark` stands for what the builder writes on a binder, and the pass
-    // reads the class of the type: a `1` on a `u64` still hands over eight
+    // reads the class of the type: a `linear` on a `u64` still hands over eight
     // bytes (`lang.md` 1.2).
     let mut s = Setup::new();
     let x = s.b.binder(Mark::One, "x", s.num);
@@ -1653,7 +1656,7 @@ fn a_definition_is_erased_tracked_or_runs_by_its_type() {
     let body = t.b.lam(&[x], body);
     defined.push((t.b.define("lemma", ty, body), Kind::Erased));
 
-    // 0 function (x: u64) -> u64 { x }: written so.
+    // ghost function (x: u64) -> u64 { x }: written so.
     let x = t.b.written(Written::None, "x", t.u64_ty);
     let ty = t.b.pi_of(&[x], t.u64_ty, PiClass::Zero);
     let body = t.b.var(0);
@@ -1756,7 +1759,7 @@ fn a_tracked_function_that_drops_a_token_is_refused() {
     assert!(error.data.contains(&("count", Datum::Text("0 times"))));
 }
 
-/// A binder declared `1` makes a function with a fact for a result run
+/// A binder declared `linear` makes a function with a fact for a result run
 /// (`lang.md` 1.2).
 #[test]
 fn a_resource_for_a_fact_runs() {
@@ -1778,8 +1781,8 @@ fn a_resource_for_a_fact_runs() {
 }
 
 /// A function whose result is a type is erased whatever its binders are: it
-/// only mentions them (`lang.md` 1.2). Its binder declared `1` is held at
-/// `0`, so a body that never uses it reports nothing.
+/// only mentions them (`lang.md` 1.2). Its binder declared `linear` is held at
+/// `ghost`, so a body that never uses it reports nothing.
 #[test]
 fn a_function_to_a_type_is_erased_whatever_it_takes() {
     // Read = function (thread: Thread) -> Type { u64 };
@@ -1790,7 +1793,7 @@ fn a_function_to_a_type_is_erased_whatever_it_takes() {
     let body = t.b.lam(&[thread], t.u64_ty);
     let read = t.b.define("Read", ty, body);
     // Curried = function (thread: Thread) -> function (x: u64) -> Type: the
-    // result is a function of class `0`, and a binder is used once, so it
+    // result is a function of class `ghost`, and a binder is used once, so it
     // runs.
     let x = t.b.written(Written::None, "x", t.u64_ty);
     let sort = t.b.sort();
@@ -1803,8 +1806,8 @@ fn a_function_to_a_type_is_erased_whatever_it_takes() {
     assert_eq!(kind_of(&info, curried), Kind::Runs);
 }
 
-/// `0 function (<binder>) -> u64 { size }`, with the type of the binder at
-/// origin 7. Its result is of class `*`, so only the `0` erases it.
+/// `ghost function (<binder>) -> u64 { size }`, with the type of the binder at
+/// origin 7. Its result is of class `free`, so only the `ghost` erases it.
 fn zero_function(t: &mut Tokens, written: Written, ty: TermId) -> GlobalId {
     let size = t.b.declare("size", t.u64_ty);
     let ty = match t.b.store.term(ty) {
@@ -1818,8 +1821,8 @@ fn zero_function(t: &mut Tokens, written: Written, ty: TermId) -> GlobalId {
     t.b.define("shadow", ty, body)
 }
 
-/// A binder of a type of class `1` or `tracked` in a `0 function` writes its
-/// `0` (`lang.md` 1.2).
+/// A binder of a type of class `linear` or `tracked` in a `ghost function` writes its
+/// `ghost` (`lang.md` 1.2).
 #[test]
 fn a_token_in_a_binder_of_a_zero_function_with_no_mark_is_refused() {
     for (class, mark) in [
@@ -1854,7 +1857,7 @@ fn a_token_in_a_binder_of_a_zero_function_written_zero_is_accepted() {
     assert!(errors_of(&answer, shadow).is_empty());
 }
 
-/// A binder whose class is not known and one of class `*` or `0` are not
+/// A binder whose class is not known and one of class `free` or `ghost` are not
 /// declared used once: nothing is owed for them.
 #[test]
 fn a_binder_of_a_zero_function_that_is_not_used_once_needs_no_mark() {
@@ -1916,7 +1919,7 @@ fn a_tracked_function_that_may_not_end_is_refused() {
 /// program runs is.
 #[test]
 fn an_erased_definition_mentioned_in_a_tracked_position_is_refused() {
-    // mint: 0 function (x: u64) -> Heap = function (x) { make(x) };
+    // mint: ghost function (x: u64) -> Heap = function (x) { make(x) };
     // tracked function (heap: Heap, at: u64) -> Heap { join(heap, mint(at)) }
     let mut t = Tokens::new();
     let x = t.b.written(Written::None, "x", t.u64_ty);
@@ -1967,8 +1970,8 @@ fn an_erased_definition_mentioned_in_a_tracked_position_is_refused() {
 }
 
 /// A lemma generic in `T` is erased (`lang.md` 1.2): a binder `a: T` with
-/// `T: Type` or `T: 1 Type` is of no class that is known, so it does not
-/// make the function run, and every binder of it is held at `0`. A
+/// `T: Type` or `T: linear Type` is of no class that is known, so it does not
+/// make the function run, and every binder of it is held at `ghost`. A
 /// `T: tracked Type` counts as `tracked`, and is read as known to be used
 /// once where a binder makes a kind of function (1.3, rule 2): `a` and `b`
 /// are tokens, the function runs, and it is refused for leaving them (1.1).

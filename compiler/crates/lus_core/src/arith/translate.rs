@@ -1279,7 +1279,7 @@ impl<'a, 'r> Translation<'a, 'r> {
                     }
                     Shape::Atom(atom) => match self.depth_bounds(cx, &atom)? {
                         // `depth(P)` is the largest bound `P` reaches, and
-                        // `0` where it reaches none (`lang.md` 3.6).
+                        // `ghost` where it reaches none (`lang.md` 3.6).
                         Some(bounds) if bounds.is_empty() => {
                             done.push(Linear::constant(BigInt::ZERO));
                         }

@@ -69,9 +69,9 @@ enum Class {
 enum Mutation {
     DropBranch,
     OneToZero,
-    /// A binding read where the program runs, written `0` (`lang.md` 1.2).
+    /// A binding read where the program runs, written `ghost` (`lang.md` 1.2).
     LetToZero,
-    /// A state of a loop read where the loop runs, written `0`.
+    /// A state of a loop read where the loop runs, written `ghost`.
     LoopToZero,
     OpaqueToTransparent,
     DropPositive,
@@ -94,11 +94,11 @@ enum Mutation {
     /// is another equation, but where the value the scrutinee had already
     /// computes to the constructor: there the two sides are one value.
     EquationReversed,
-    /// A used binder written `tracked` written `0`: the tokens it owns would
+    /// A used binder written `tracked` written `ghost`: the tokens it owns would
     /// only be mentioned (`lang.md` 1.2).
     TrackedToZero,
     /// A binder written `tracked` with nothing written: it would be held as
-    /// its type says. No mark makes a token `*`, so this is the one way to
+    /// its type says. No mark makes a token `free`, so this is the one way to
     /// take a token out of the count from the term (`lang.md` 1.2).
     TrackedToMany,
     /// A token used again after the call that took it (`lang.md` 1.1): a
@@ -218,9 +218,9 @@ impl Mutation {
     fn text(self) -> &'static str {
         match self {
             Mutation::DropBranch => "drop a branch",
-            Mutation::OneToZero => "a used `1` binder at `0`",
-            Mutation::LetToZero => "a used binding at `0`",
-            Mutation::LoopToZero => "a used loop state at `0`",
+            Mutation::OneToZero => "a used `linear` binder at `ghost`",
+            Mutation::LetToZero => "a used binding at `ghost`",
+            Mutation::LoopToZero => "a used loop state at `ghost`",
             Mutation::OpaqueToTransparent => "an opaque loop transparent",
             Mutation::DropPositive => "drop a positive parameter",
             Mutation::MayNotEndFalse => "an unbounded loop said to end",
@@ -235,8 +235,8 @@ impl Mutation {
             Mutation::MarkUp => "a mark upward",
             Mutation::TransparentToOpaque => "a transparent loop opaque",
             Mutation::EquationReversed => "a branch's equation reversed",
-            Mutation::TrackedToZero => "a used `tracked` binder at `0`",
-            Mutation::TrackedToMany => "a `tracked` binder at `*`",
+            Mutation::TrackedToZero => "a used `tracked` binder at `ghost`",
+            Mutation::TrackedToMany => "a `tracked` binder at `free`",
             Mutation::TokenUsedAgain => "an old token used again",
             Mutation::MendOtherPart => "a piece of a mend at another part",
             Mutation::MendOtherField => "a piece of a mend from another field",
@@ -325,7 +325,7 @@ enum Make {
     SizedProof(TermId, u32),
     /// The target type of a `retype` made an array of two of it.
     RetypeLarger,
-    /// A binding written `0`.
+    /// A binding written `ghost`.
     LetGhost,
     /// The order given at that argument replaced by the order that
     /// constructor is, a value form.
@@ -1025,7 +1025,7 @@ impl Finder<'_> {
                 });
             }
             Term::Let(id) => {
-                // A binding written `0` only mentions its value (`lang.md`
+                // A binding written `ghost` only mentions its value (`lang.md`
                 // 1.2): where the program runs and reads it, it is refused.
                 if self.running()
                     && let Some(data) = store.let_data(id)
@@ -1086,7 +1086,7 @@ impl Finder<'_> {
                         occurs(store, data.body, (binders.len() - at) as u32)
                     });
                 } else if self.running() {
-                    // A state of the loop written `0`, read where the loop
+                    // A state of the loop written `ghost`, read where the loop
                     // runs, and not only given to the next turn. The body
                     // stands under the states and then the name of the loop.
                     for (at, binder) in binders.iter().enumerate() {
@@ -1519,7 +1519,7 @@ fn erased_part(program: &Program, node: Term, slot: Slot) -> bool {
 }
 
 /// Whether the argument at `at` of a call of `head` is erased: the callee
-/// is an erased definition, or its binder there is held at `0`.
+/// is an erased definition, or its binder there is held at `ghost`.
 fn erased_arg(program: &Program, head: TermId, at: usize) -> bool {
     match program.store.term(head) {
         Some(Term::Global(callee)) => {
@@ -1535,7 +1535,7 @@ fn erased_arg(program: &Program, head: TermId, at: usize) -> bool {
             let Some(decl) = signature.ctor(ctor) else {
                 return true;
             };
-            // A constructor of a type of class `0` is an erased callee: none
+            // A constructor of a type of class `ghost` is an erased callee: none
             // of its arguments is in the program (`lang.md` 2.3).
             if signature
                 .type_con(decl.type_con)
@@ -1561,9 +1561,9 @@ fn erased_arg(program: &Program, head: TermId, at: usize) -> bool {
     }
 }
 
-/// True of a type whose former is of class `0`, which nothing of the program
+/// True of a type whose former is of class `ghost`, which nothing of the program
 /// holds (`lang.md` 1.2): a declared type written so, a declared function to
-/// `0 Type`, and a sort.
+/// `ghost Type`, and a sort.
 fn zero_type(program: &Program, ty: TermId) -> bool {
     let store = &program.store;
     let mut head = ty;
@@ -1655,8 +1655,8 @@ fn tuple_taken_apart(
 }
 
 /// True of a type whose former surely holds something of the program: a
-/// declared type of class `*`, `1` or `tracked`, a declared function to
-/// such a sort, or a tuple type with such a field that is not written `0`.
+/// declared type of class `free`, `linear` or `tracked`, a declared function to
+/// such a sort, or a tuple type with such a field that is not written `ghost`.
 fn runtime_type(program: &Program, ty: TermId) -> bool {
     let store = &program.store;
     if let Some(Term::TupleTy(id, _)) = store.term(ty) {
@@ -2008,7 +2008,7 @@ fn lifted(store: &mut TermStore, term: TermId, by: u32, under: u32) -> Option<Te
     Some(store.add(made, origin))
 }
 
-/// The next mark up: `0` to `1`, `1` to `*`. Nothing is above `*`, and a
+/// The next mark up: `ghost` to `linear`, `linear` to `free`. Nothing is above `free`, and a
 /// binder written `tracked` has mutations of its own.
 fn upward(mark: Mark) -> Option<Mark> {
     match mark {
@@ -3247,8 +3247,8 @@ fn tracked_mutants(tk: &tokens::Tk, global: GlobalId) -> Vec<(Mutation, Verdict)
 }
 
 /// `f = function (xs: tracked List(Heap)) -> Heap { merge(xs, fresh()) }`:
-/// `List` is a `0 type`, so the binder holds the tokens of the list only
-/// while it writes `tracked`. Written `0`, or with nothing written, it only
+/// `List` is a `ghost type`, so the binder holds the tokens of the list only
+/// while it writes `tracked`. Written `ghost`, or with nothing written, it only
 /// mentions them, and both mutants are refused.
 fn a_tracked_binder_made_zero_or_copyable_is_refused() {
     use lus_core::check::Kind;

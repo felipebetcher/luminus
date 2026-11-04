@@ -67,12 +67,12 @@ pub blank: Event = blank_on;
 
 // The halves of a key, as epoll's data holds it.
 low_of = function (key: u64) -> u32 {
-    (to) = convert_wrap(x = key & 4294967295, sign = .Unsigned, width = .W32);
+    (to) = convert_wrap(x = and(a = key, b = 4294967295).result, sign = .Unsigned, width = .W32);
     to
 };
 
 high_of = function (key: u64) -> u32 {
-    (to) = convert_wrap(x = key >> 32, sign = .Unsigned, width = .W32);
+    (to) = convert_wrap(x = shift_right(a = key, b = 32).result, sign = .Unsigned, width = .W32);
     to
 };
 
@@ -147,7 +147,7 @@ pub close_poller = function (done: List(effects.Event), host: Host(done), poller
 // ---- Registrations ---------------------------------------------------------
 
 // What a registration waits for.
-pub Interest = * type { pub Readable, pub Writable, pub Both };
+pub Interest = free type { pub Readable, pub Writable, pub Both };
 
 extern epoll_ctl: function (
     done: List(effects.Event),
@@ -156,7 +156,7 @@ extern epoll_ctl: function (
     operation: i32,
     descriptor: i32,
     event: Ref(Event),
-    held: 0 Event,
+    held: ghost Event,
     part: memory.Part,
     event_read: Access(event, held, part),
 ) -> (host: Host(append(_, done)), event_read, status: i32);
@@ -172,20 +172,20 @@ extern kevent: function (
     poller: i32,
     changed: Nat,
     changes: Ref(Array(Event, changed)),
-    held: 0 Array(Event, changed),
+    held: ghost Array(Event, changed),
     part: memory.Part,
     changes_read: Access(changes, held, part),
     change_count: i32,
     room: Nat,
     events: Ref(Array(Event, room)),
-    before: 0 Array(Event, room),
+    before: ghost Array(Event, room),
     events_access: Access(events, before),
     event_count: i32,
     timeout: Option(Ref(Span)),
 ) -> (
     host: Host(append(_, done)),
     changes_read,
-    after: 0 Array(Event, room),
+    after: ghost Array(Event, room),
     events_access: Access(events, after),
     still: function (full: Filled(before)) -> Filled(after),
     count: i32,
@@ -221,9 +221,9 @@ note_trigger: u32 = 16777216;
 // half-close so that a read of the end of the stream is reported too.
 epoll_events = function (interest: Interest) -> u32 {
     match interest {
-        .Readable { const { epoll_in | epoll_read_hang_up | epoll_edge } }
-        .Writable { const { epoll_out | epoll_edge } }
-        .Both { const { epoll_in | epoll_out | epoll_read_hang_up | epoll_edge } }
+        .Readable { const { or(a = or(a = epoll_in, b = epoll_read_hang_up).result, b = epoll_edge).result } }
+        .Writable { const { or(a = epoll_out, b = epoll_edge).result } }
+        .Both { const { or(a = or(a = or(a = epoll_in, b = epoll_out).result, b = epoll_read_hang_up).result, b = epoll_edge).result } }
     }
 };
 
@@ -248,7 +248,7 @@ epoll_change = function (
 receipt_data = function (receipt: EventOn(.Arm64Apple), deleting: u16) -> i32 {
     .No = receipt.data == 0 else { .Yes { 0 } };
     .Yes = receipt.data == 2 else { .No { -1 } };
-    match deleting & kevent_delete == 0 {
+    match and(a = deleting, b = kevent_delete).result == 0 {
         .Yes { -1 }
         .No { 0 }
     }
@@ -281,12 +281,12 @@ kevent_changes = function (
         .None { 0 }
     };
     reading: u16 = match interest {
-        .Writable { const { kevent_delete | kevent_receipt } }
-        _ { flags | kevent_receipt }
+        .Writable { const { or(a = kevent_delete, b = kevent_receipt).result } }
+        _ { or(a = flags, b = kevent_receipt).result }
     };
     writing: u16 = match interest {
-        .Readable { const { kevent_delete | kevent_receipt } }
-        _ { flags | kevent_receipt }
+        .Readable { const { or(a = kevent_delete, b = kevent_receipt).result } }
+        _ { or(a = flags, b = kevent_receipt).result }
     };
     changes: Array(Event, 2) = [
         kernel_event(ident, filter = filter_read, flags = reading, filter_flags = 0, user = key),
@@ -346,7 +346,7 @@ pub add = function (
     interest: Interest,
 ) -> (host: Host(append(_, done)), polls, open, result: Result(Unit, Error)) {
     (status) = match target {
-        .Arm64Apple { kevent_changes(poller, file, key, interest, flags = const { kevent_add | kevent_clear }) }
+        .Arm64Apple { kevent_changes(poller, file, key, interest, flags = const { or(a = kevent_add, b = kevent_clear).result }) }
         .X86_64Linux { epoll_change(poller, operation = epoll_add, file, key, interest) }
     };
     (result) = changed(status);
@@ -367,7 +367,7 @@ pub modify = function (
     interest: Interest,
 ) -> (host: Host(append(_, done)), polls, open, result: Result(Unit, Error)) {
     (status) = match target {
-        .Arm64Apple { kevent_changes(poller, file, key, interest, flags = const { kevent_add | kevent_clear }) }
+        .Arm64Apple { kevent_changes(poller, file, key, interest, flags = const { or(a = kevent_add, b = kevent_clear).result }) }
         .X86_64Linux { epoll_change(poller, operation = epoll_modify, file, key, interest) }
     };
     (result) = changed(status);
@@ -401,13 +401,13 @@ extern epoll_wait: function (
     poller: i32,
     n: Nat,
     events: Ref(Array(Event, n)),
-    before: 0 Array(Event, n),
+    before: ghost Array(Event, n),
     access: Access(events, before),
     room: i32,
     timeout: i32,
 ) -> (
     host: Host(append(_, done)),
-    after: 0 Array(Event, n),
+    after: ghost Array(Event, n),
     access: Access(events, after),
     still: function (full: Filled(before)) -> Filled(after),
     count: i32,
@@ -422,14 +422,14 @@ extern epoll_pwait2: function (
     poller: i32,
     n: Nat,
     events: Ref(Array(Event, n)),
-    before: 0 Array(Event, n),
+    before: ghost Array(Event, n),
     access: Access(events, before),
     room: i32,
     timeout: Option(Ref(Span)),
     mask: Option(Ref(u64)),
 ) -> (
     host: Host(append(_, done)),
-    after: 0 Array(Event, n),
+    after: ghost Array(Event, n),
     access: Access(events, after),
     still: function (full: Filled(before)) -> Filled(after),
     count: i32,
@@ -479,13 +479,13 @@ take_events = function (
     poller: i32,
     n: Nat,
     events: Ref(Array(Event, n)),
-    before: 0 Array(Event, n),
+    before: ghost Array(Event, n),
     access: Access(events, before),
     full: Filled(before),
     room: i32,
     start: Instant,
     until: Instant,
-) -> (host: Host(append(_, done)), after: 0 Array(Event, n), access: Access(events, after), still: Filled(after), count: i32) {
+) -> (host: Host(append(_, done)), after: ghost Array(Event, n), access: Access(events, after), still: Filled(after), count: i32) {
     match target {
         .Arm64Apple {
             none: Array(Event, 0) = [];
@@ -559,7 +559,7 @@ pub wait = function (
     polls: Polls(poller, part),
     n: Nat,
     events: Ref(Array(Event, n)),
-    before: 0 Array(Event, n),
+    before: ghost Array(Event, n),
     access: Access(events, before),
     full: Filled(before),
     size: usize,
@@ -569,7 +569,7 @@ pub wait = function (
     host: Host(append(_, done)),
     may,
     polls,
-    after: 0 Array(Event, n),
+    after: ghost Array(Event, n),
     access: Access(events, after),
     still: Filled(after),
     result: Result(Caught(n), Error),
@@ -618,7 +618,7 @@ pub failed: u32 = 8;
 
 // `value` where `bits` has a bit of `mask`, and 0 where it has none.
 where_set = function (bits: u32, mask: u32, value: u32) -> u32 {
-    match bits & mask == 0 {
+    match and(a = bits, b = mask).result == 0 {
         .Yes { 0 }
         .No { value }
     }
@@ -628,11 +628,11 @@ happened_epoll = function (event: EventOn(.X86_64Linux)) -> Happened {
     bits = event.events;
     (to = high) = convert_wrap(x = event.high, sign = .Unsigned, width = .W64);
     (to = low) = convert_wrap(x = event.low, sign = .Unsigned, width = .W64);
-    what = where_set(bits, mask = const { epoll_in | epoll_read_hang_up | epoll_hang_up | epoll_error }, value = readable)
-        | where_set(bits, mask = const { epoll_out | epoll_hang_up | epoll_error }, value = writable)
-        | where_set(bits, mask = const { epoll_hang_up | epoll_read_hang_up }, value = hung_up)
-        | where_set(bits, mask = epoll_error, value = failed);
-    .Happened(key = high << 32 | low, what)
+    what = where_set(bits, mask = const { or(a = or(a = or(a = epoll_in, b = epoll_read_hang_up).result, b = epoll_hang_up).result, b = epoll_error).result }, value = readable);
+    mut what = or(a = what, b = where_set(bits, mask = const { or(a = or(a = epoll_out, b = epoll_hang_up).result, b = epoll_error).result }, value = writable)).result;
+    mut what = or(a = what, b = where_set(bits, mask = const { or(a = epoll_hang_up, b = epoll_read_hang_up).result }, value = hung_up)).result;
+    mut what = or(a = what, b = where_set(bits, mask = epoll_error, value = failed)).result;
+    .Happened(key = or(a = shift_left(a = high, b = 32).result, b = low).result, what)
 };
 
 happened_kevent = function (event: EventOn(.Arm64Apple)) -> Happened {
@@ -651,9 +651,10 @@ happened_kevent = function (event: EventOn(.Arm64Apple)) -> Happened {
         .No { 0 }
     };
     // A failed event is readable and writable: the next call says why.
-    what = reads | writes
-        | where_set(bits = flags, mask = 16384, value = const { readable | writable | failed })
-        | where_set(bits = flags, mask = 32768, value = hung_up);
+    what = reads;
+    mut what = or(a = what, b = writes).result;
+    mut what = or(a = what, b = where_set(bits = flags, mask = 16384, value = const { or(a = or(a = readable, b = writable).result, b = failed).result })).result;
+    mut what = or(a = what, b = where_set(bits = flags, mask = 32768, value = hung_up)).result;
     .Happened(key = event.user, what)
 };
 
@@ -661,7 +662,7 @@ happened_kevent = function (event: EventOn(.Arm64Apple)) -> Happened {
 pub happened = function (
     n: Nat,
     events: Ref(Array(Event, n)),
-    cells: 0 Array(Event, n),
+    cells: ghost Array(Event, n),
     part: memory.Part,
     access: Access(events, cells, part),
     full: Filled(cells),
@@ -705,9 +706,9 @@ extern eventfd_read: function (
     host: Host(done),
     descriptor: i32,
     value: Ref(u64),
-    before: 0 u64,
+    before: ghost u64,
     access: Access(value, before),
-) -> (host: Host(append(_, done)), after: 0 u64, access: Access(value, after), status: i32);
+) -> (host: Host(append(_, done)), after: ghost u64, access: Access(value, after), status: i32);
 
 // `EFD_NONBLOCK | EFD_CLOEXEC`: a clear of a doorbell that did not ring gives
 // `.WouldBlock` and does not wait.
@@ -736,7 +737,7 @@ pub open_doorbell = function (
 ) -> (host: Host(append(_, done)), polls, result: Result((bell: Doorbell, rings: Rings(bell), clears: Clears(bell)), Error)) {
     match target {
         .Arm64Apple {
-            (status) = user_change(poller = poller.number, flags = const { kevent_add | kevent_clear }, filter_flags = 0, key);
+            (status) = user_change(poller = poller.number, flags = const { or(a = kevent_add, b = kevent_clear).result }, filter_flags = 0, key);
             match status < 0 {
                 .Yes {
                     (error) = last_os_error();
@@ -756,7 +757,7 @@ pub open_doorbell = function (
                     (result = .Error(reason = error))
                 }
             };
-            cell: Event = epoll_event(events = const { epoll_in | epoll_edge }, key);
+            cell: Event = epoll_event(events = const { or(a = epoll_in, b = epoll_edge).result }, key);
             (status) = epoll_ctl(poller = poller.number, operation = epoll_add, descriptor, event = cell.ref);
             match status < 0 {
                 .Yes {

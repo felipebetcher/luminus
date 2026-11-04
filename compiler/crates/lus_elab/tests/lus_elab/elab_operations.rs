@@ -59,18 +59,18 @@ fn pow2(bits: u32) -> String {
     (1u128 << bits).to_string()
 }
 
-// ---- the operators that owe nothing ----------------------------------------
+// ---- what owes nothing ------------------------------------------------------
 
 #[test]
-fn an_operator_on_bits_is_its_operation_at_the_keys_of_its_operands() {
+fn an_operation_on_bits_is_called_at_the_keys_of_its_operands() {
     for (name, sign, width, _) in TYPES {
-        for (op, operation) in [("&", "and"), ("|", "or"), ("^", "xor")] {
+        for operation in ["and", "or", "xor"] {
             let out = run(&format!(
-                "pub f = function (a: {name}, b: {name}) -> {name} {{ a {op} b }};\n"
+                "pub f = function (a: {name}, b: {name}) -> {name} {{ {operation}(a, b).result }};\n"
             ));
-            assert_eq!(codes(&out), none(), "{name} {op}");
+            assert_eq!(codes(&out), none(), "{name} {operation}");
             let call = format!("{operation}({sign}, {width}, a, b)");
-            assert!(out.dump.contains(&call), "{name} {op}: {}", out.dump);
+            assert!(out.dump.contains(&call), "{name} {operation}: {}", out.dump);
         }
     }
 }
@@ -115,8 +115,8 @@ fn a_comparison_is_matched_where_it_stands() {
 fn a_literal_operand_takes_the_type_of_the_other_on_either_side() {
     for (name, sign, width, _) in TYPES {
         let out = run(&format!(
-            "pub right = function (a: {name}) -> {name} {{ a & 3 }};\n\
-             pub left = function (a: {name}) -> {name} {{ 3 & a }};\n"
+            "pub right = function (a: {name}) -> {name} {{ and(a, b = 3).result }};\n\
+             pub left = function (a: {name}) -> {name} {{ and(a = 3, b = a).result }};\n"
         ));
         assert_eq!(codes(&out), none(), "{name}");
         let right = format!("and({sign}, {width}, a, 3)");
@@ -128,12 +128,12 @@ fn a_literal_operand_takes_the_type_of_the_other_on_either_side() {
 
 #[test]
 fn a_literal_operand_that_does_not_fit_the_type_of_the_other_is_refused() {
-    let out = run("pub f = function (a: u8) -> u8 { 256 & a };\n");
+    let out = run("pub f = function (a: u8) -> u8 { and(a = 256, b = a).result };\n");
     assert_eq!(out.codes(), vec!["LUS2015"]);
     assert_eq!(out.field("type"), vec!["u8"]);
-    let negative = run("pub f = function (a: u64) -> u64 { a | -1 };\n");
+    let negative = run("pub f = function (a: u64) -> u64 { or(a, b = -1).result };\n");
     assert_eq!(negative.codes(), vec!["LUS2015"]);
-    let signed = run("pub f = function (a: i16) -> i16 { a | -1 };\n");
+    let signed = run("pub f = function (a: i16) -> i16 { or(a, b = -1).result };\n");
     assert_eq!(codes(&signed), none());
 }
 
@@ -145,13 +145,13 @@ fn two_literals_give_no_sign_and_no_width() {
 
 #[test]
 fn two_operands_of_two_types_are_a_type_error() {
-    let width = run("pub f = function (a: u8, b: u16) -> u8 { a & b };\n");
+    let width = run("pub f = function (a: u8, b: u16) -> u8 { a + b };\n");
     assert_eq!(width.codes(), vec!["LUS2001"]);
     assert_eq!(width.field("expected"), vec!["Integer(Unsigned, W8)"]);
     assert_eq!(width.field("found"), vec!["u16"]);
-    let sign = run("pub f = function (a: i32, b: u32) -> i32 { a ^ b };\n");
+    let sign = run("pub f = function (a: i32, b: u32) -> i32 { a - b };\n");
     assert_eq!(sign.codes(), vec!["LUS2001"]);
-    let other = run("pub f = function (a: Nat, b: Nat) -> Nat { a | b };\n");
+    let other = run("pub f = function (a: Nat, b: Nat) -> Nat { a * b };\n");
     assert_eq!(other.codes(), vec!["LUS2001"]);
     assert_eq!(other.field("expected"), vec!["an integer type"]);
     assert_eq!(other.field("found"), vec!["Nat"]);
@@ -260,18 +260,18 @@ fn a_division_by_a_variable_shows_the_goal_it_owes() {
 #[test]
 fn a_shift_of_an_unsigned_type_owes_that_the_count_is_below_the_width() {
     for (name, width, bits) in unsigned() {
-        for (op, operation) in [("<<", "shl"), (">>", "shr")] {
+        for op in ["shift_left", "shift_right"] {
             let out = run(&format!(
-                "pub f = function (a: {name}) -> {name} {{ a {op} 3 }};\n\
+                "pub f = function (a: {name}) -> {name} {{ {op}(a, b = 3).result }};\n\
                  pub g = function (a: {name}, b: {name}, small: Lt(nat(b), {bits}))\n\
-                 \x20   -> {name} {{ a {op} b }};\n"
+                 \x20   -> {name} {{ {op}(a, b).result }};\n"
             ));
             assert_eq!(codes(&out), none(), "{name} {op}");
-            let call = format!("{operation}(Unsigned, {width}, a, 3, ");
+            let call = format!("{op}(Unsigned, {width}, a, 3, ");
             assert!(out.dump.contains(&call), "{name} {op}: {}", out.dump);
             // A count of the width itself is one too many.
             let wide = run(&format!(
-                "pub f = function (a: {name}) -> {name} {{ a {op} {bits} }};\n"
+                "pub f = function (a: {name}) -> {name} {{ {op}(a, b = {bits}).result }};\n"
             ));
             assert_eq!(wide.codes(), vec!["LUS3001"], "{name} {op}");
             assert_eq!(wide.field("goal"), vec![format!("Shifts({bits})")]);
@@ -396,23 +396,23 @@ fn a_division_of_a_signed_type_by_a_literal_is_decided_and_rounds_towards_zero()
 #[test]
 fn a_shift_of_a_signed_type_owes_two_facts_of_its_count() {
     for (name, _) in signed() {
-        for op in ["<<", ">>"] {
+        for op in ["shift_left", "shift_right"] {
             // That the count is not below zero is the first of the two.
             let bare = run(&format!(
-                "pub f = function (a: {name}, b: {name}) -> {name} {{ a {op} b }};\n"
+                "pub f = function (a: {name}, b: {name}) -> {name} {{ {op}(a, b).result }};\n"
             ));
             assert_eq!(bare.codes(), vec!["LUS3001"], "{name} {op}");
             assert_eq!(bare.field("goal"), vec!["Counts(b)"], "{name} {op}");
             // That it is below the width is the second.
             let half = run(&format!(
                 "pub f = function (a: {name}, b: {name}, low: IntLe(0, int(b)))\n\
-                 \x20   -> {name} {{ a {op} b }};\n"
+                 \x20   -> {name} {{ {op}(a, b).result }};\n"
             ));
             assert_eq!(half.codes(), vec!["LUS3001"], "{name} {op}");
             assert_eq!(half.field("goal"), vec!["Shifts(b)"], "{name} {op}");
             let out = run(&format!(
                 "pub f = function (a: {name}, b: {name}, low: IntLe(0, int(b)), high: IntLt(int(b), 16))\n\
-                 \x20   -> {name} {{ a {op} b }};\n"
+                 \x20   -> {name} {{ {op}(a, b).result }};\n"
             ));
             assert_eq!(codes(&out), none(), "{name} {op}");
         }
@@ -593,7 +593,9 @@ fn the_equation_of_an_operator_is_a_hypothesis_of_a_later_hole() {
 
 #[test]
 fn operators_are_bound_left_to_right_each_at_the_type_of_its_operands() {
-    let out = run("pub f = function (a: i16, b: i16, c: i16) -> i16 { a & b | c ^ 1 };\n");
+    let out = run(
+        "pub f = function (a: i16, b: i16, c: i16) -> i16 { or(a = and(a, b).result, b = xor(a = c, b = 1).result).result };\n",
+    );
     assert_eq!(codes(&out), none());
     for call in ["and(Signed, W16, a, b)", "xor(Signed, W16, c, 1)"] {
         assert!(out.dump.contains(call), "{}", out.dump);
@@ -643,9 +645,9 @@ fn int_of_a_literal_is_that_literal_as_an_int() {
 
 /// The names of `memory.lus` that `==` on two addresses reads.
 const MEMORY: &str = "\
-pub extern Ref: function (T: 1 Type) -> * Type;
-pub extern address: function (T: 1 Type, at: Ref(T)) -> u64;
-pub extern eq_ref: function (T: 1 Type, a: Ref(T), b: Ref(T))
+pub extern Ref: function (T: linear Type) -> free Type;
+pub extern address: function (T: linear Type, at: Ref(T)) -> u64;
+pub extern eq_ref: function (T: linear Type, a: Ref(T), b: Ref(T))
     -> Dec(Eq(address(at = a), address(at = b)));
 ";
 
@@ -698,9 +700,9 @@ fn an_operation_on_two_literals_is_the_value_its_equation_names() {
         ("xor", "-1", "1", "Signed", "W8", "result", "-2"),
         ("xor", "-1", "1", "Signed", "W32", "result", "-2"),
         // The bits pushed past the width are lost.
-        ("shl", "200", "1", "Unsigned", "W8", "result", "144"),
-        ("shl", "200", "1", "Unsigned", "W16", "result", "400"),
-        ("shr", "200", "3", "Unsigned", "W8", "result", "25"),
+        ("shift_left", "200", "1", "Unsigned", "W8", "result", "144"),
+        ("shift_left", "200", "1", "Unsigned", "W16", "result", "400"),
+        ("shift_right", "200", "3", "Unsigned", "W8", "result", "25"),
     ];
     for (operation, a, b, sign, width, field, value) in cases {
         let call =

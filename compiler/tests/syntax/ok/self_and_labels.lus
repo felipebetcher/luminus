@@ -4,7 +4,7 @@
 // or `loop` names that definition for a nested one that needs the outer
 // one.
 
-pub Nat = 0 type { Zero, Succ(n: Self) };
+pub Nat = ghost type { Zero, Succ(n: Self) };
 
 pub add = function (a: Nat, b: Nat) -> Nat {
     match a {
@@ -13,7 +13,7 @@ pub add = function (a: Nat, b: Nat) -> Nat {
     }
 };
 
-pub Tree = type Tree (T: * Type) {
+pub Tree = type Tree (T: free Type) {
     Node(value: T, children: type { Nil, Cons(first: Tree(T), rest: Self) }),
 };
 

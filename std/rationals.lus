@@ -3,7 +3,7 @@
 // about floats reads their values as (floats.lus). prelude.lus and machine.lus
 // are in scope.
 //
-// A Rat is data of class `0`, as Nat and Int are. It is zero, or a Part of
+// A Rat is data of class `ghost`, as Nat and Int are. It is zero, or a Part of
 // memory.lus with a sign: a Part is a positive rational in its one spelling,
 // so every rational has one spelling too, and two equal rationals are one
 // value. Nat, Int and Rat are a tower: `.NonNeg` takes a Nat to an Int, and
@@ -21,7 +21,7 @@
 
 // ---- The type --------------------------------------------------------------
 
-pub Rat = 0 type {
+pub Rat = ghost type {
     pub Zero,
     pub Pos(part: Part),
     pub Neg(part: Part),
@@ -111,11 +111,11 @@ pub rat_div = function (x: Rat, y: Rat) -> Rat {
 
 // ---- The orders ------------------------------------------------------------
 
-pub RatLe = function (x: Rat, y: Rat) -> 0 Type {
+pub RatLe = function (x: Rat, y: Rat) -> ghost Type {
     IntLe(int_mul(rat_top(x), .NonNeg(rat_bottom(y))), int_mul(rat_top(y), .NonNeg(rat_bottom(x))))
 };
 
-pub RatLt = function (x: Rat, y: Rat) -> 0 Type {
+pub RatLt = function (x: Rat, y: Rat) -> ghost Type {
     IntLt(int_mul(rat_top(x), .NonNeg(rat_bottom(y))), int_mul(rat_top(y), .NonNeg(rat_bottom(x))))
 };
 
@@ -760,7 +760,7 @@ pub rat_le_antisym = function (x: Rat, y: Rat, xy: RatLe(x, y), yx: RatLe(y, x))
 };
 
 // The order is total: a decision of x <= y, and y < x where it fails.
-pub rat_le_dec = 0 function (x: Rat, y: Rat) -> Dec(RatLe(x, y)) {
+pub rat_le_dec = ghost function (x: Rat, y: Rat) -> Dec(RatLe(x, y)) {
     int_le_dec(int_mul(rat_top(x), .NonNeg(rat_bottom(y))), int_mul(rat_top(y), .NonNeg(rat_bottom(x))))
 };
 

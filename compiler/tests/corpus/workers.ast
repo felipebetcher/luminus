@@ -35,7 +35,7 @@
       (name Name)))
   (path
     (name std)
-    ghost))
+    ghost_state))
 (let
   (tuple
     (field_pat
@@ -56,7 +56,7 @@
     (name std)
     driver))
 (def (pub) Idle
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Idle))))
 (def open
@@ -186,7 +186,7 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))

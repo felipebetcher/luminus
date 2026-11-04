@@ -10,7 +10,7 @@ S = type { A(m: u64, n: u64), B(k: u64) };
 
 // The number of the constructor, read through the shell: one load at
 // offset 0.
-kind = function (at: Ref(S), s: 0 S, shell: Shell(at, .Init(s))) -> (k: u64, shell) {
+kind = function (at: Ref(S), s: ghost S, shell: Shell(at, .Init(s))) -> (k: u64, shell) {
     match at {
         .A { (k = 1) }
         .B { (k = 2) }

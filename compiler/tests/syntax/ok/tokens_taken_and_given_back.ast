@@ -213,7 +213,7 @@
             (call
               (path
                 (name A)
-                alloc)
+                allocate)
               (arg T
                 (name Node)))
             made)

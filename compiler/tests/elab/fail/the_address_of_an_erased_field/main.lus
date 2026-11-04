@@ -5,13 +5,13 @@
 (Host, exit, Exited) = std.effects;
 (Ref, Access) = std.memory;
 
-Boxed = type { Boxed(x: u64, h: 0 u64) };
+Boxed = type { Boxed(x: u64, h: ghost u64) };
 
-through = function (at: Ref(Boxed), held: 0 Boxed, read: Access(at, held, part = _)) -> (read) {
+through = function (at: Ref(Boxed), held: ghost Boxed, read: Access(at, held, part = _)) -> (read) {
     q = at.h.ref;   //~ ERROR LUS2038
 };
 
-kept = function (at: Ref(Boxed), held: 0 Boxed, read: Access(at, held, part = _))
+kept = function (at: Ref(Boxed), held: ghost Boxed, read: Access(at, held, part = _))
     -> (got: u64, read) {
     q = at.x.ref;
     (got = q.deref)

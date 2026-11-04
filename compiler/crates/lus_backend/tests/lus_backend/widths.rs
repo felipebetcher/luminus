@@ -6,7 +6,7 @@
 //! The fixture declares the integers as `machine.lus` does: `Sign` and
 //! `Width`, `Integer(sign, width)`, and each operation with its two keys
 //! first, its two operands of the type `Integer(sign, width)`, and what it
-//! owes after them, of a type of class `0`. Each definition is counted by
+//! owes after them, of a type of class `ghost`. Each definition is counted by
 //! the checker, which has to accept it, then lowered. A function is run by
 //! the interpreter of the runtime IR; a program is run by the interpreter
 //! and built by `clang` at `-O0` and at `-O2`, with the facts of the proofs
@@ -81,8 +81,8 @@ struct Lib {
     dec: TypeConId,
     yes: CtorId,
     no: CtorId,
-    /// `.Owed` of `Owed = 0 type { Owed }`, which stands for what an
-    /// operation owes: a value of a type of class `0`.
+    /// `.Owed` of `Owed = ghost type { Owed }`, which stands for what an
+    /// operation owes: a value of a type of class `ghost`.
     owed: CtorId,
     /// `Host(.Nil)`, the `Host` `main` takes.
     host_ty: TermId,
@@ -114,7 +114,7 @@ impl Lib {
     fn new() -> Lib {
         let mut b = Core::new();
         let mut named = BTreeMap::new();
-        // Sign = 0 type { Unsigned, Signed } and Width = 0 type { W8, W16,
+        // Sign = ghost type { Unsigned, Signed } and Width = ghost type { W8, W16,
         // W32, W64 }: the keys of an integer type (`lang.md` 2.11).
         let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let unsigned = b.declare_ctor(sign, "Unsigned", &[], &[]);
@@ -122,7 +122,7 @@ impl Lib {
         let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
         let widths = ["W8", "W16", "W32", "W64"].map(|name| b.declare_ctor(width, name, &[], &[]));
         let (sign_ty, width_ty) = (b.type_con(sign), b.type_con(width));
-        // extern Integer: function (sign: Sign, width: Width) -> * Type;
+        // extern Integer: function (sign: Sign, width: Width) -> free Type;
         let params = [
             b.written(Written::None, "sign", sign_ty),
             b.written(Written::None, "width", width_ty),
@@ -192,7 +192,7 @@ impl Lib {
         let exit = b.declare("exit", ty);
         named.insert(exit, "effects.exit".to_string());
 
-        // extern first: ThreadId; Bound = 0 type { Top }; extern Mask:
+        // extern first: ThreadId; Bound = ghost type { Top }; extern Mask:
         // function (thread: ThreadId, bound: Bound) -> tracked Type; and the
         // token of the first thread, a declared value of the type
         // `Mask(first, .Top)` (`lang.md` 4.8).

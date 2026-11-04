@@ -4,20 +4,20 @@
 // `(`, `const` or `Self`. Before any other token a number
 // is a literal: `0;`, `1,` and `1 +` below are numbers.
 
-pub extern u64: * Type;
-pub extern Heap: 1 Type;
-pub extern nth: 0 function (T: Type, items: List(T), i: Nat) -> T;
+pub extern u64: free Type;
+pub extern Heap: linear Type;
+pub extern nth: ghost function (T: Type, items: List(T), i: Nat) -> T;
 
-pub Unit = * type { pub Unit };
-pub List = 0 type (T: Type) {
+pub Unit = free type { pub Unit };
+pub List = ghost type (T: Type) {
     Nil,
     Cons(head: T, tail: Self(T)),
 };
-pub Pair = 0 (low: Nat, high: Nat);
-pub Block = 0 Array(u64, 4);
-pub Shared = 0 const Str;
+pub Pair = ghost (low: Nat, high: Nat);
+pub Block = ghost Array(u64, 4);
+pub Shared = ghost const Str;
 
-pub keep = function (T: * Type, x: T, seen: 0 u64, token: 1 u64) -> u64 {
+pub keep = function (T: free Type, x: T, seen: ghost u64, token: linear u64) -> u64 {
     token
 };
 

@@ -1731,7 +1731,7 @@ fn exit_of_loop<'r>(
 
 /// Whether the value an exit made may hold a captured token it took as a
 /// `tracked` field of it (`lang.md` 2.14): a value that holds a token is
-/// used once, of class `1` or `tracked` (rule 2 of `lang.md` 1.3). A type
+/// used once, of class `linear` or `tracked` (rule 2 of `lang.md` 1.3). A type
 /// that is not known yet may be one.
 ///
 /// # Cost

@@ -41,7 +41,7 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 /// The fixture of tokens with what the rule is about.
 struct World {
     t: Tokens,
-    /// `extern add_exact: function (0 sign: Sign, 0 width: Width, a: u64, b:
+    /// `extern add_exact: function (ghost sign: Sign, ghost width: Width, a: u64, b:
     /// u64) -> (sum: u64, same: Eq(u64, sum, sum))`, the operation of `+`,
     /// which computes on literals (`lang.md` 2.12 and 2.15).
     add_exact: GlobalId,
@@ -53,7 +53,7 @@ struct World {
     /// `twice = function (f: function (x: u64) -> u64, n: u64) -> u64 {
     /// f(f(n)) }`.
     twice: GlobalId,
-    /// `extern Wrap: function (n: 0 u64) -> 0 Type`, a type that holds a
+    /// `extern Wrap: function (n: ghost u64) -> ghost Type`, a type that holds a
     /// term.
     wrap: GlobalId,
     /// `extern mint: function (x: u64) -> Heap`: it gives a token.
@@ -321,7 +321,7 @@ fn not_in_code(error: &CheckError, origin: u32, callee: Option<GlobalId>) {
 fn a_declared_function_is_an_action_by_its_type() {
     let region = Region::new();
     let mut w = World::new();
-    // extern shadow: 0 function (heap: 0 Heap) -> u64, which counts nothing.
+    // extern shadow: ghost function (heap: ghost Heap) -> u64, which counts nothing.
     let heap = w.t.b.written(Written::Ghost, "heap", w.t.heap_ty);
     let ty = w.t.b.pi_of(&[heap], w.t.u64_ty, PiClass::Zero);
     let shadow = w.t.b.declare("shadow", ty);
@@ -329,7 +329,7 @@ fn a_declared_function_is_an_action_by_its_type() {
     let owned = w.t.b.tracked("owned", w.t.u64_ty);
     let ty = w.t.b.pi(&[owned], w.t.u64_ty);
     let stamp = w.t.b.declare("stamp", ty);
-    // extern peek: function (heap: 0 Heap, x: u64) -> u64: the token is
+    // extern peek: function (heap: ghost Heap, x: u64) -> u64: the token is
     // only mentioned.
     let heap = w.t.b.written(Written::Ghost, "heap", w.t.heap_ty);
     let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
@@ -487,7 +487,7 @@ fn a_call_through_a_function_value_that_gives_a_token_makes_an_action() {
 }
 
 /// A mention in an erased position runs nothing: an argument for a binder
-/// held at `0` and the value of a binding written `0` only speak of the
+/// held at `ghost` and the value of a binding written `ghost` only speak of the
 /// action they name.
 #[test]
 fn a_definition_that_only_speaks_of_an_action_is_none() {
@@ -500,7 +500,7 @@ fn a_definition_that_only_speaks_of_an_action_is_none() {
     let body = w.t.call(w.t.spend, &[minted]);
     let body = w.t.b.lam(&[x], body);
     let burn = w.t.b.define("burn", ty, body);
-    // extern note: function (f: 0 function (x: u64) -> u64, n: u64) -> u64
+    // extern note: function (f: ghost function (x: u64) -> u64, n: u64) -> u64
     let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
     let f_ty = w.t.b.pi(&[x], w.t.u64_ty);
     let f = w.t.b.written(Written::Ghost, "f", f_ty);
@@ -515,7 +515,7 @@ fn a_definition_that_only_speaks_of_an_action_is_none() {
     let body = w.t.call(note, &[named, arg]);
     let body = w.t.b.lam(&[x], body);
     let noted = w.t.b.define("noted", ty, body);
-    // kept = function (x: u64) -> u64 { g: 0 function (x: u64) -> u64 =
+    // kept = function (x: u64) -> u64 { g: ghost function (x: u64) -> u64 =
     // burn; x }
     let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
     let ty = w.t.b.pi(&[x], w.t.u64_ty);
@@ -579,7 +579,7 @@ fn a_cycle_that_reaches_an_action_is_made_of_actions() {
     assert!(!cx.signature().is_action(quiet));
 }
 
-/// A binder or a result declared `1` makes an action, and so does one
+/// A binder or a result declared `linear` makes an action, and so does one
 /// declared `tracked` (`lang.md` 1.3, rule 6).
 #[test]
 fn a_resource_makes_an_action() {
@@ -593,7 +593,7 @@ fn a_resource_makes_an_action() {
     let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
     let ty = w.t.b.pi(&[x], w.t.thread_ty);
     let start = w.t.b.declare("start", ty);
-    // extern once: function (n: 1 u64) -> u64;
+    // extern once: function (n: linear u64) -> u64;
     let n = w.t.b.written(Written::Once, "n", w.t.u64_ty);
     let ty = w.t.b.pi(&[n], w.t.u64_ty);
     let once = w.t.b.declare("once", ty);
@@ -605,8 +605,8 @@ fn a_resource_makes_an_action() {
     assert!(checked.is_action(spend));
 }
 
-/// "Declared of class `1` or `tracked`" is a class that is known: a binder
-/// or a result of type `T` with `T: Type` or `T: 1 Type` makes no action. So
+/// "Declared of class `linear` or `tracked`" is a class that is known: a binder
+/// or a result of type `T` with `T: Type` or `T: linear Type` makes no action. So
 /// `absurd`, `cast` and an identity generic in such a `T` are no actions.
 /// A `T: tracked Type` counts as `tracked`, and is read as known to be used
 /// once where a binder makes an action (`lang.md` 1.3, rules 2 and 6): the
@@ -797,7 +797,7 @@ fn twice_of_a_parameter_does_not_reduce() {
     let w = World::new();
     let mut checked = w.check(&region);
     let twice = checked.w.twice;
-    // `g` is a variable of the program: a parameter held at `*`.
+    // `g` is a variable of the program: a parameter held at `free`.
     checked.cx.hold_in_program(Lvl(0));
     let (value, term) = twice_of_a_variable(&mut checked);
     assert!(!term);
@@ -805,7 +805,7 @@ fn twice_of_a_parameter_does_not_reduce() {
     checked.cx.leave_program(Lvl(0));
 }
 
-/// A variable held at `0` is no variable of the program (`lang.md` 2.15): a
+/// A variable held at `ghost` is no variable of the program (`lang.md` 2.15): a
 /// term that mentions it is closed, so the call is a term and reduces to
 /// `g(g(1))`. A lemma about `twice(f, n)` for every `f` rests on that.
 #[test]
@@ -1046,7 +1046,7 @@ fn a_call_through_a_parameter_is_bound() {
     let region = Region::new();
     for (in_program, new) in [
         (true, true),
-        // A variable held at `0` only mentions a function.
+        // A variable held at `ghost` only mentions a function.
         (false, false),
     ] {
         let w = World::new();
@@ -1121,13 +1121,13 @@ fn a_call_of_an_action_in_a_type_is_refused() {
     not_in_code(checked.only(subject), 7, Some(spend));
 }
 
-/// A call of an action in a binding written `0` is refused: the binding is
+/// A call of an action in a binding written `ghost` is refused: the binding is
 /// an erased position.
 #[test]
 fn a_call_of_an_action_in_a_binding_held_at_zero_is_refused() {
     let region = Region::new();
     let (checked, subject) = with_a_heap(&region, |w| {
-        // n: 0 u64 = spend(heap); spend(heap)
+        // n: ghost u64 = spend(heap); spend(heap)
         let heap = w.t.b.var(1);
         let value = w.call_at(7, w.t.spend, &[heap]);
         let heap = w.t.b.var(2);
@@ -1139,12 +1139,12 @@ fn a_call_of_an_action_in_a_binding_held_at_zero_is_refused() {
     not_in_code(checked.only(subject), 7, Some(spend));
 }
 
-/// An argument for a binder held at `0` is an erased position too.
+/// An argument for a binder held at `ghost` is an erased position too.
 #[test]
 fn a_call_of_an_action_as_an_erased_argument_is_refused() {
     let region = Region::new();
     let (checked, subject) = with_a_heap(&region, |w| {
-        // extern ignore: function (n: 0 u64, x: u64) -> u64;
+        // extern ignore: function (n: ghost u64, x: u64) -> u64;
         // m = spend(heap); ignore(spend(heap), m)
         let n = w.t.b.written(Written::Ghost, "n", w.t.u64_ty);
         let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
@@ -1165,7 +1165,7 @@ fn a_call_of_an_action_as_an_erased_argument_is_refused() {
 
 /// A binding with no mark whose value is a call that is no term is a call in
 /// code, whatever the class of what it gives: `pinned = freeze(heap);` uses
-/// the token once, and `pinned` is a fact held at `0`.
+/// the token once, and `pinned` is a fact held at `ghost`.
 #[test]
 fn a_binding_of_a_call_that_gives_a_fact_is_a_call_in_code() {
     let region = Region::new();
@@ -1209,13 +1209,13 @@ fn a_binding_of_a_call_that_gives_a_fact_takes_its_token() {
     assert_eq!(error.related, vec![(Origin(5), "first use")]);
 }
 
-/// The same call under a written `0` is refused: there the binding is an
+/// The same call under a written `ghost` is refused: there the binding is an
 /// erased position, and the call is no call in code.
 #[test]
 fn the_same_binding_written_zero_is_refused() {
     let region = Region::new();
     let (checked, subject) = with_a_heap(&region, |w| {
-        // pinned: 0 Fact = freeze(heap); spend(heap)
+        // pinned: ghost Fact = freeze(heap); spend(heap)
         let heap = w.t.b.var(1);
         let value = w.call_at(7, w.freeze, &[heap]);
         let heap = w.t.b.var(2);
@@ -1228,7 +1228,7 @@ fn the_same_binding_written_zero_is_refused() {
     not_in_code(checked.only(subject), 7, Some(freeze));
 }
 
-/// A binding whose value is a term and whose type is of class `0` is an
+/// A binding whose value is a term and whose type is of class `ghost` is an
 /// erased position: its value counts nothing.
 #[test]
 fn a_binding_of_a_term_that_gives_a_fact_is_erased() {
@@ -1365,13 +1365,13 @@ fn a_call_through_a_parameter_in_a_type_is_refused() {
     not_in_code(checked.only(subject), 7, None);
 }
 
-/// A function held at `0` only mentions a code address, as the `f` of
+/// A function held at `ghost` only mentions a code address, as the `f` of
 /// `cong` does: a call through it in a type is a term.
 #[test]
 fn a_call_through_an_erased_parameter_in_a_type_is_a_term() {
     let region = Region::new();
     let mut w = World::new();
-    // function (g: 0 function (x: u64) -> u64, x: u64) -> u64 {
+    // function (g: ghost function (x: u64) -> u64, x: u64) -> u64 {
     //     w: Wrap(twice(g, g(1))) = any; x
     // }
     let g = function_binder(&mut w.t, "g");
@@ -1475,7 +1475,7 @@ fn counting_loop(t: &mut Tokens, origin: u32, mark: Written, i: TermId, heap: Te
 /// A loop is a function called where it is written, so one that carries a
 /// token as a state is an action there, as a call of a function of its type
 /// is, and the definition that runs it is one: its own type takes and gives
-/// nothing used once (`lang.md` 2.14 and rule 6 of 1.3). A state held at `0`
+/// nothing used once (`lang.md` 2.14 and rule 6 of 1.3). A state held at `ghost`
 /// only mentions the token.
 #[test]
 fn a_loop_that_carries_a_token_makes_an_action() {
@@ -1486,7 +1486,7 @@ fn a_loop_that_carries_a_token_makes_an_action() {
         (Written::Ghost, false),
     ] {
         let mut w = World::new();
-        // function (heap: 0 Heap, x: u64) -> u64 {
+        // function (heap: ghost Heap, x: u64) -> u64 {
         //     loop (i: u64 = x, heap: <mark> Heap = heap) { i }
         // }
         // The table reads the body as it is written; what it counts is
@@ -1532,7 +1532,7 @@ fn a_binding_of_a_loop_that_takes_or_gives_a_token_is_a_new_value() {
     let count = w.t.b.written(Written::None, "i", u64_ty);
     let (x, i) = (w.t.b.var(0), w.t.b.var(1));
     let counts = a_loop(&mut w.t, 0, &[count], u64_ty, i, &[x]);
-    // loop (i: u64 = x, heap: 0 Heap = heap) { i }: a term too.
+    // loop (i: u64 = x, heap: ghost Heap = heap) { i }: a term too.
     let (x, heap) = (w.t.b.var(0), w.t.b.var(1));
     let mentions = counting_loop(&mut w.t, 0, Written::Ghost, x, heap);
     let mut checked = w.check(&region);
@@ -1576,7 +1576,7 @@ fn a_binding_of_a_loop_that_takes_or_gives_a_token_is_a_new_value() {
 
 /// A loop that carries a token is a call that is no term, so in a type it
 /// is refused, and the error names no definition (`lang.md` 1.3, rule 6). A
-/// loop whose state holds the token at `0` stands there.
+/// loop whose state holds the token at `ghost` stands there.
 #[test]
 fn a_loop_that_carries_a_token_in_a_type_is_refused() {
     let region = Region::new();

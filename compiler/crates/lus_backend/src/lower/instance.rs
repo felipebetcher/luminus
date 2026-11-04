@@ -10,7 +10,7 @@
 //! and a key (`lang.md` 2.15) get the key of their argument, with every variable of the caller folded
 //! into one placeholder (`types.rs`): the layout cannot depend on an erased
 //! value, so `Vec(u64, items)` and `Vec(u64, other)` are one instance. A
-//! variable of the caller whose sort is `0 Type` keeps its class there. A
+//! variable of the caller whose sort is `ghost Type` keeps its class there. A
 //! parameter of function type fixes nothing: a function value is a code
 //! address whatever function it is, since a lambda captures erased variables
 //! only (`lang.md` 5).
@@ -213,7 +213,7 @@ impl<'r> Instances<'r> {
             let binder_ty = force(cx, binder.ty).map_err(fail)?;
             let key = written.get(place).copied().unwrap_or(false);
             let made = if key || is_type_or_family(cx, depth, &binder_ty).map_err(fail)? {
-                // A variable of the caller of class `0` keeps its class in
+                // A variable of the caller of class `ghost` keeps its class in
                 // the key (`types.rs`). A key's value is closed, so it names
                 // no runtime variable of the caller (`lang.md` 2.15).
                 let arg = match key {

@@ -88,7 +88,7 @@ table! {
     PreludeObjective: "prelude" "Objective" Global;
     ///
     /// `Capturable` of the prelude, which says that a type is objective
-    /// held at `0`, as what a lambda captures is (`lang.md` 2.5, 3.8).
+    /// held at `ghost`, as what a lambda captures is (`lang.md` 2.5, 3.8).
     PreludeCapturable: "prelude" "Capturable" Global;
     ///
     /// `NoMask` of the prelude, which says that a type mentions no `Mask`
@@ -292,7 +292,7 @@ table! {
     ///
     /// `update_update` of the prelude: two updates of one cell are the
     /// second, which is the content a write at an index over a content of
-    /// class `*` leaves (`lang.md` 2.10).
+    /// class `free` leaves (`lang.md` 2.10).
     PreludeUpdateUpdate: "prelude" "update_update" Global;
     ///
     /// `content_at_update_other` of the prelude, a step of the contents.
@@ -567,8 +567,8 @@ table! {
     MachineMulChecked: "machine" "mul_checked" Global;
     MachineDivChecked: "machine" "div_checked" Global;
     MachineRemChecked: "machine" "rem_checked" Global;
-    MachineShlChecked: "machine" "shl_checked" Global;
-    MachineShrChecked: "machine" "shr_checked" Global;
+    MachineShlChecked: "machine" "shift_left_checked" Global;
+    MachineShrChecked: "machine" "shift_right_checked" Global;
     MachineConvert: "machine" "convert" Global;
     MachineConvertChecked: "machine" "convert_checked" Global;
     MachineConvertWrap: "machine" "convert_wrap" Global;
@@ -580,8 +580,8 @@ table! {
     MachineAnd: "machine" "and" Global;
     MachineOr: "machine" "or" Global;
     MachineXor: "machine" "xor" Global;
-    MachineShl: "machine" "shl" Global;
-    MachineShr: "machine" "shr" Global;
+    MachineShl: "machine" "shift_left" Global;
+    MachineShr: "machine" "shift_right" Global;
     MachineLt: "machine" "lt" Global;
     MachineEq: "machine" "eq" Global;
     MachineNot: "machine" "not" Global;
@@ -679,8 +679,8 @@ table! {
     SimdOr: "simd" "or" Global;
     SimdXor: "simd" "xor" Global;
     SimdNot: "simd" "not" Global;
-    SimdShl: "simd" "shl" Global;
-    SimdShr: "simd" "shr" Global;
+    SimdShl: "simd" "shift_left" Global;
+    SimdShr: "simd" "shift_right" Global;
     SimdRotateLeft: "simd" "rotate_left" Global;
     SimdRotateRight: "simd" "rotate_right" Global;
     SimdPopcount: "simd" "popcount" Global;
@@ -773,7 +773,7 @@ table! {
     MemoryAlignWord: "memory" "align_word" Global;
     ///
     /// `Ref` of `memory.lus`, the former of the type of an address: one word,
-    /// never null, of class `*` whatever it points to (`lang.md` 2.10).
+    /// never null, of class `free` whatever it points to (`lang.md` 2.10).
     MemoryRef: "memory" "Ref" Global;
     ///
     /// `Access` of `memory.lus`, the token that is the right to use a cell
@@ -801,7 +801,7 @@ table! {
     /// a `Shell` names them, a type that nothing has (`lang.md` 2.10).
     MemoryGave: "memory" "Gave" Global;
     ///
-    /// `read` of `memory.lus`, a read at a type of class `*`: what `p.deref`
+    /// `read` of `memory.lus`, a read at a type of class `free`: what `p.deref`
     /// stands for where a value is expected (`lang.md` 2.10).
     MemoryRead: "memory" "read" Global;
     ///
@@ -849,7 +849,7 @@ table! {
     MemoryCellOfOffset: "memory" "cell_of_offset" Global;
     ///
     /// `forget` of `memory.lus`, the move that empties a content of class
-    /// `*` (`lang.md` 2.10).
+    /// `free` (`lang.md` 2.10).
     MemoryForget: "memory" "forget" Global;
     ///
     /// `forget_at` of `memory.lus`, `forget` at one cell of an array.
@@ -918,22 +918,22 @@ table! {
     /// aligned for its type, is not null and is inside its allocation.
     MemoryPlaced: "memory" "placed" Global;
     ///
-    /// `alloc` of `memory.lus`, which gives a new cell of the heap: it has
+    /// `allocate` of `memory.lus`, which gives a new cell of the heap: it has
     /// an equation in the checker's memory (`lang.md` 2.15).
-    MemoryAllocFunction: "memory" "alloc" Global;
+    MemoryAllocFunction: "memory" "allocate" Global;
     ///
-    /// `alloc_array` of `memory.lus`, which gives a new array of the heap.
-    MemoryAllocArray: "memory" "alloc_array" Global;
+    /// `allocate_array` of `memory.lus`, which gives a new array of the heap.
+    MemoryAllocArray: "memory" "allocate_array" Global;
     ///
     /// `resize_array` of `memory.lus`, `realloc`.
     MemoryResizeArray: "memory" "resize_array" Global;
     ///
-    /// `free` of `memory.lus`, which ends a cell of the heap.
-    MemoryFree: "memory" "free" Global;
+    /// `deallocate` of `memory.lus`, which ends a cell of the heap.
+    MemoryFree: "memory" "deallocate" Global;
     ///
-    /// `free_array` of `memory.lus`, which ends an array of the heap.
-    MemoryFreeArray: "memory" "free_array" Global;
-    MemoryFreeLibc: "memory" "free_libc" Global;
+    /// `deallocate_array` of `memory.lus`, which ends an array of the heap.
+    MemoryFreeArray: "memory" "deallocate_array" Global;
+    MemoryFreeLibc: "memory" "deallocate_libc" Global;
     ///
     /// `move_array` of `memory.lus`, `memmove` into an empty array.
     MemoryMoveArray: "memory" "move_array" Global;
@@ -1242,8 +1242,8 @@ table! {
     /// (`lang.md` 4.8).
     ProphecyResolve: "prophecy" "resolve" Global;
     ProphecyProphecy: "prophecy" "Prophecy" Global;
-    // `ghost.lus`
-    GhostOwn: "ghost" "Own" Global;
+    // `ghost_state.lus`
+    GhostOwn: "ghost_state" "Own" Global;
     // `driver.lus`
     ///
     /// `Future` of `driver.lus`, what a call of an async function gives: an
@@ -1398,7 +1398,7 @@ impl Known {
     ];
 
     /// The checked externs of `lang.md` 2.11, `add_checked` to
-    /// `shr_checked`.
+    /// `shift_right_checked`.
     pub const CHECKED: [Known; 7] = [
         Known::MachineAddChecked,
         Known::MachineSubChecked,
@@ -1691,13 +1691,13 @@ mod tests {
 
     #[test]
     fn a_name_is_found_by_its_file_and_its_name() {
-        assert_eq!(Known::of("memory", "free"), Some(Known::MemoryFree));
+        assert_eq!(Known::of("memory", "deallocate"), Some(Known::MemoryFree));
         assert_eq!(Known::of("memory", "Alloc"), Some(Known::MemoryAlloc));
         assert_eq!(
-            Known::of("memory", "alloc"),
+            Known::of("memory", "allocate"),
             Some(Known::MemoryAllocFunction)
         );
-        assert_eq!(Known::of("app.memory", "free"), None);
+        assert_eq!(Known::of("app.memory", "deallocate"), None);
         assert_eq!(Known::of("prelude", "Zero"), None);
         let nat: Vec<Known> = Known::PreludeNat.ctors_of().collect();
         assert_eq!(nat, [Known::PreludeNatCtorZero, Known::PreludeNatCtorSucc]);

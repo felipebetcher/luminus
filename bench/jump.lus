@@ -32,14 +32,14 @@ links = function (
     values: Ref(Array(Link(nat(count)), nat(count))),
     access: Access(values, [.Uninit; nat(count)]),
     seed: u64,
-) -> (cells: 0 Array(Link(nat(count)), nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(Link(nat(count)), nat(count)), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         x = seed,
         xs: List(Link(nat(count))) = .Nil,
         xs_ok: Eq(nat(i), length(xs)),
         i_ok: Le(nat(i), nat(count)),
-        cells: 0 Array(Link(nat(count)), nat(count)),
+        cells: ghost Array(Link(nat(count)), nat(count)),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(Link(nat(count))))),
         access: Access(values, cells),
     ) {
@@ -51,7 +51,7 @@ links = function (
             }
         };
         y = data.next(x);
-        high = y >> 33;
+        (result = high) = shift_right(a = y, b = 33);
         to = high % count;
         below = data.rem_below(nat(high), nat(count), some);
         value: Link(nat(count)) = (to);
@@ -69,37 +69,37 @@ links = function (
 round = function (
     count: u64,
     weight: Ref(Array(u64, nat(count))),
-    w: 0 Array(u64, nat(count)),
+    w: ghost Array(u64, nat(count)),
     w_filled: Filled(w),
     w_read: Access(weight, w),
     next: Ref(Array(Link(nat(count)), nat(count))),
-    s: 0 Array(Link(nat(count)), nat(count)),
+    s: ghost Array(Link(nat(count)), nat(count)),
     s_filled: Filled(s),
     s_read: Access(next, s),
     weight2: Ref(Array(u64, nat(count))),
-    w2: 0 Array(u64, nat(count)),
+    w2: ghost Array(u64, nat(count)),
     w2_filled: Filled(w2),
     w2_access: Access(weight2, w2),
     next2: Ref(Array(Link(nat(count)), nat(count))),
-    s2: 0 Array(Link(nat(count)), nat(count)),
+    s2: ghost Array(Link(nat(count)), nat(count)),
     s2_filled: Filled(s2),
     s2_access: Access(next2, s2),
 ) -> (
     w_read,
     s_read,
-    w2: 0 Array(u64, nat(count)),
+    w2: ghost Array(u64, nat(count)),
     w2_filled: Filled(w2),
     w2_access: Access(weight2, w2),
-    s2: 0 Array(Link(nat(count)), nat(count)),
+    s2: ghost Array(Link(nat(count)), nat(count)),
     s2_filled: Filled(s2),
     s2_access: Access(next2, s2),
 ) {
     loop (
         i: u64 = 0,
-        w2: 0 Array(u64, nat(count)),
+        w2: ghost Array(u64, nat(count)),
         w2_filled: Filled(w2),
         w2_access: Access(weight2, w2),
-        s2: 0 Array(Link(nat(count)), nat(count)),
+        s2: ghost Array(Link(nat(count)), nat(count)),
         s2_filled: Filled(s2),
         s2_access: Access(next2, s2),
     ) {
@@ -123,10 +123,10 @@ jumps = function (
 ) -> Result((host: Host, state: Heap, total: u64), Exited) {
     // Each block holds two generations, one in each half.
     size = 2 * count;
-    .Some(value = (at = weights)) = memory.alloc_array(count = size, T = u64).made else {
+    .Some(value = (at = weights)) = memory.allocate_array(count = size, T = u64).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Some(value = (at = successors)) = memory.alloc_array(count = size, T = Link(nat(count))).made else {
+    .Some(value = (at = successors)) = memory.allocate_array(count = size, T = Link(nat(count))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (piece = weight) = memory.slice(at = weights, from = 0, count);
@@ -151,27 +151,27 @@ jumps = function (
     // value (lang.md 2.14).
     done: (
         total: u64,
-        w: 0 Array(u64, nat(count)),
+        w: ghost Array(u64, nat(count)),
         w_access: Access(weight, w),
-        s: 0 Array(Link(nat(count)), nat(count)),
+        s: ghost Array(Link(nat(count)), nat(count)),
         s_access: Access(next, s),
-        w2: 0 Array(u64, nat(count)),
+        w2: ghost Array(u64, nat(count)),
         w2_access: Access(weight2, w2),
-        s2: 0 Array(Link(nat(count)), nat(count)),
+        s2: ghost Array(Link(nat(count)), nat(count)),
         s2_access: Access(next2, s2),
     ) = loop (
         r: u64 = 0,
         total: u64 = 0,
-        w: 0 Array(u64, nat(count)) = w0,
+        w: ghost Array(u64, nat(count)) = w0,
         w_filled: Filled(w) = w0_filled,
         w_access: Access(weight, w),
-        s: 0 Array(Link(nat(count)), nat(count)) = s0,
+        s: ghost Array(Link(nat(count)), nat(count)) = s0,
         s_filled: Filled(s) = s0_filled,
         s_access: Access(next, s),
-        w2: 0 Array(u64, nat(count)) = w1,
+        w2: ghost Array(u64, nat(count)) = w1,
         w2_filled: Filled(w2) = w1_filled,
         w2_access: Access(weight2, w2),
-        s2: 0 Array(Link(nat(count)), nat(count)) = s1,
+        s2: ghost Array(Link(nat(count)), nat(count)) = s1,
         s2_filled: Filled(s2) = s1_filled,
         s2_access: Access(next2, s2),
     ) {
@@ -197,8 +197,8 @@ jumps = function (
         )
     };
     (total) = done;
-    memory.free_array(at = weights);
-    memory.free_array(at = successors);
+    memory.deallocate_array(at = weights);
+    memory.deallocate_array(at = successors);
     .Ok(value = (total))
 };
 

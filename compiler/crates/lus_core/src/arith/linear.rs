@@ -68,7 +68,7 @@ impl Linear {
         }
     }
 
-    /// The term `0`.
+    /// The term `ghost`.
     pub fn zero() -> Linear {
         Linear::default()
     }

@@ -40,10 +40,10 @@ mixed = function (y: u32) -> u32 {
 };
 
 main = function (host: Host(.Nil)) -> Exited {
-    wrong = match top() == 15 { .Yes { 0 } .No { 1 } }
-        | match at(i = 2, v = computed) == 3 { .Yes { 0 } .No { 2 } }
-        | match at(i = 1, v = computed) == 8 { .Yes { 0 } .No { 4 } }
-        | match at(i = 2, v = [5, 6, 7, 8]) == 7 { .Yes { 0 } .No { 8 } }
-        | match mixed(y = 1) == 8 { .Yes { 0 } .No { 16 } };
-    exit(status = 64 | wrong)
+    wrong: u64 = match top() == 15 { .Yes { 0 } .No { 1 } };
+    mut wrong = or(a = wrong, b = match at(i = 2, v = computed) == 3 { .Yes { 0 } .No { 2 } }).result;
+    mut wrong = or(a = wrong, b = match at(i = 1, v = computed) == 8 { .Yes { 0 } .No { 4 } }).result;
+    mut wrong = or(a = wrong, b = match at(i = 2, v = [5, 6, 7, 8]) == 7 { .Yes { 0 } .No { 8 } }).result;
+    mut wrong = or(a = wrong, b = match mixed(y = 1) == 8 { .Yes { 0 } .No { 16 } }).result;
+    exit(status = or(a = 64, b = wrong).result)
 };

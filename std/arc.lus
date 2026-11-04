@@ -34,8 +34,8 @@
 // where the count would not fit a u64. `get` is two loads. `drop` is a
 // subtract at .Release, and on the last handle a fence at .Acquire and a free.
 
-ghost = std.ghost;
-(Name, Variable, Admits) = std.ghost;
+ghost_state = std.ghost_state;
+(Name, Variable, Admits) = std.ghost_state;
 memory = std.memory;
 (Ref, Part, part_sum, part_half, Access, Alloc, Shell, Heap) = std.memory;
 invariant = std.invariant;
@@ -51,18 +51,18 @@ atomic = std.atomic;
 // is what a piece has of the handles: none of them, or some, with the sum of
 // their parts.
 
-Total = 0 type {
+Total = ghost type {
     Total(handles: Nat, out: Part),
 };
 
 // `more` is the number of handles less one: a part is above zero, so a piece
 // that has a part has a handle.
-Units = 0 type {
+Units = ghost type {
     Nothing,
     Units(more: Nat, part: Part),
 };
 
-Pieces = 0 type {
+Pieces = ghost type {
     Pieces(count: Variable(Total), units: Units),
 };
 
@@ -117,18 +117,18 @@ units_comm = function (a: Units, b: Units) -> Eq(units_join(a, b), units_join(b,
 
 // Two pieces together, field by field.
 pieces_join = function (a: Pieces, b: Pieces) -> Pieces {
-    .Pieces(ghost.variable_join(a.count, b.count), units_join(a.units, b.units))
+    .Pieces(ghost_state.variable_join(a.count, b.count), units_join(a.units, b.units))
 };
 
 pieces_assoc = function (a: Pieces, b: Pieces, c: Pieces)
     -> Eq(pieces_join(pieces_join(a, b), c), pieces_join(a, pieces_join(b, c))) {
-    counts_same = ghost.variable_assoc(a.count, b.count, c.count);
+    counts_same = ghost_state.variable_assoc(a.count, b.count, c.count);
     units_same = units_assoc(a.units, b.units, c.units);
     _
 };
 
 pieces_comm = function (a: Pieces, b: Pieces) -> Eq(pieces_join(a, b), pieces_join(b, a)) {
-    counts_same = ghost.variable_comm(a.count, b.count);
+    counts_same = ghost_state.variable_comm(a.count, b.count);
     units_same = units_comm(a.units, b.units);
     _
 };
@@ -140,11 +140,11 @@ pieces_unit = function (a: Pieces) -> Eq(pieces_join(.Pieces(.Free, .Nothing), a
 };
 
 // The count says what the units of the whole state are.
-Both = 0 type (handles: Nat, out: Part, more: Nat, part: Part) {
+Both = ghost type (handles: Nat, out: Part, more: Nat, part: Part) {
     Both(count: Eq(handles, .Succ(more)), sum: Eq(out, part)),
 };
 
-Agrees = function (handles: Nat, out: Part, units: Units) -> 0 Type {
+Agrees = function (handles: Nat, out: Part, units: Units) -> ghost Type {
     match units {
         .Nothing { Eq(handles, 0) }
         .Units(more, part) { Both(handles, out, more, part) }
@@ -153,7 +153,7 @@ Agrees = function (handles: Nat, out: Part, units: Units) -> 0 Type {
 
 // The invariant: one piece holds the count, and the count agrees with the
 // units.
-Sound = function (state: Pieces) -> 0 Type {
+Sound = function (state: Pieces) -> ghost Type {
     match state.count {
         .Free { Empty }
         .Held(total) { Agrees(total.handles, total.out, state.units) }
@@ -166,7 +166,7 @@ Sound = function (state: Pieces) -> 0 Type {
 //   Drop    the handle goes while others are out: `rest` is the sum of their
 //           parts
 //   Last    the only handle goes
-Moves = 0 type (from: Pieces, to: Pieces) {
+Moves = ghost type (from: Pieces, to: Pieces) {
     Clone(handles: Nat, out: Part, q: Part): Self(
         .Pieces(.Held(.Total(handles, out)), .Units(0, q)),
         .Pieces(.Held(.Total(.Succ(handles), out)), .Units(1, q)),
@@ -259,7 +259,7 @@ moves_keep = function (
     }
 };
 
-counts: ghost.Law(Pieces) = .Law(
+counts: ghost_state.Law(Pieces) = .Law(
     pieces_join,
     .Pieces(.Free, .Nothing),
     Sound,
@@ -275,17 +275,17 @@ counts: ghost.Law(Pieces) = .Law(
 // their parts sum to `out`. With no handle out it is over. Handle(id, part) is
 // one unit of it.
 Count = function (id: Name, handles: Nat, out: Part) -> tracked Type {
-    ghost.Token(counts, id, .Pieces(.Held(.Total(handles, out)), .Nothing))
+    ghost_state.Token(counts, id, .Pieces(.Held(.Total(handles, out)), .Nothing))
 };
 
 Handle = function (id: Name, part: Part) -> tracked Type {
-    ghost.Token(counts, id, .Pieces(.Free, .Units(0, part)))
+    ghost_state.Token(counts, id, .Pieces(.Free, .Units(0, part)))
 };
 
 // What the count and one handle say together: the handle is the only one, or
 // `others` and one more are out beside it, and `rest` is the sum of their
 // parts.
-With = 0 type (handles: Nat, out: Part, q: Part) {
+With = ghost type (handles: Nat, out: Part, q: Part) {
     Only(one: Eq(handles, 1), all: Eq(out, q)),
     Others(
         others: Nat,
@@ -344,23 +344,23 @@ weigh = tracked function (
     count: Count(id, handles, out),
     handle: Handle(id, q),
 ) -> (
-    both: ghost.Token(counts, id, .Pieces(.Held(.Total(handles, out)), .Units(0, q))),
+    both: ghost_state.Token(counts, id, .Pieces(.Held(.Total(handles, out)), .Units(0, q))),
     told: With(handles, out, q),
 ) {
-    (own = joined) = ghost.join(left = count, right = handle);
-    (fact = fits) = ghost.valid(own = joined);
+    (own = joined) = ghost_state.join(left = count, right = handle);
+    (fact = fits) = ghost_state.valid(own = joined);
     (told = together(fits))
 };
 
 // A new count, of one handle.
 count_new = tracked function () -> (id: Name, count: Count(id, 1, 1), handle: Handle(id, 1)) {
-    (name = made) = ghost.start(
+    (name = made) = ghost_state.start(
         law = counts,
         state = .Pieces(.Held(.Total(1, 1)), .Units(0, 1)),
         holds = .Both(.Refl, .Refl),
     );
-    ghost.cut(
-        algebra = ghost.algebra(counts),
+    ghost_state.cut(
+        algebra = ghost_state.algebra(counts),
         a = .Pieces(.Held(.Total(1, 1)), .Nothing),
         b = .Pieces(.Free, .Units(0, 1)),
     );
@@ -382,17 +382,17 @@ count_clone = tracked function (
     first: Handle(id, part_half(q)),
     second: Handle(id, part_half(q)),
 ) {
-    ghost.join(left = count, right = handle);
-    ghost.step(
+    ghost_state.join(left = count, right = handle);
+    ghost_state.step(
         law = counts,
         by = .Clone,
     );
-    (right = pair) = ghost.cut(
-        algebra = ghost.algebra(counts),
+    (right = pair) = ghost_state.cut(
+        algebra = ghost_state.algebra(counts),
         a = .Pieces(.Held(.Total(.Succ(handles), out)), .Nothing),
         b = .Pieces(.Free, .Units(1, q)),
     );
-    (left = one, right = other) = ghost.cut(
+    (left = one, right = other) = ghost_state.cut(
         a = .Pieces(.Free, .Units(0, part_half(q))),
         b = .Pieces(.Free, .Units(0, part_half(q))),
         own = pair,
@@ -414,7 +414,7 @@ count_drop = tracked function (
     .Others(others, left, many, parts) = said else {
         .Only(one, all) { match absurd(T = Empty) { } }
     };
-    (token = fewer) = ghost.step(
+    (token = fewer) = ghost_state.step(
         law = counts,
         from = .Pieces(.Held(.Total(.Succ(.Succ(others)), part_sum(q, left))), .Units(0, q)),
         by = .Drop(rest = left),
@@ -436,7 +436,7 @@ count_last = tracked function (
     .Only(one, all) = said else {
         .Others(others, left, many, parts) { match absurd(T = Empty) { } }
     };
-    ghost.step(law = counts, by = .Last);
+    ghost_state.step(law = counts, by = .Last);
     (same = all)
 };
 
@@ -450,8 +450,8 @@ count_some = tracked function (
     handle: Handle(id, q),
 ) -> (count, handle, some: Lt(0, handles)) {
     (told = said) = weigh(count = count);
-    ghost.cut(
-        algebra = ghost.algebra(counts),
+    ghost_state.cut(
+        algebra = ghost_state.algebra(counts),
         a = .Pieces(.Held(.Total(handles, out)), .Nothing),
         b = .Pieces(.Free, .Units(0, q)),
     );
@@ -460,14 +460,14 @@ count_some = tracked function (
 
 // A count that is over is given up: `forget` ends its ghost state.
 count_end = tracked function (id: Name, out: Part, count: Count(id, 0, out)) {
-    ghost.forget(own = count);
+    ghost_state.forget(own = count);
 };
 
 // ---- The block -------------------------------------------------------------
 // Two cells: the count of the handles, and the value. The count is first, so
 // its address is the address of the block.
 
-Block = type (T: * Type) {
+Block = type (T: free Type) {
     Block(count: u64, value: T),
 };
 
@@ -523,12 +523,12 @@ never_held = function (value: u64) -> Not(Eq(count_rule(value), .Held)) {
 // No value of the count is .Held, so a write of the count leaves no Turn. The
 // type of what it leaves is a `match` on its rule, which the two cases reduce.
 no_turn = tracked function (
-    at: 0 Ref(u64),
+    at: ghost Ref(u64),
     id: Name,
-    value: 0 u64,
+    value: ghost u64,
     w: Write,
     v: View,
-    zero: 0 Dec(Eq(value, 0)),
+    zero: ghost Dec(Eq(value, 0)),
     turn: At(match phase_of(zero) { .Held { Turn(at, id, w) } .Open { Unit } .Final { Unit } }, v),
 ) {
     match zero {
@@ -541,7 +541,7 @@ no_turn = tracked function (
 
 // The part `q` of what it takes to end the Arc.
 Parts = function (
-    T: * Type,
+    T: free Type,
     block: Ref(Block(T)),
     id: Name,
     name: Name,
@@ -559,7 +559,7 @@ Parts = function (
 // The parts of the handles that are gone, where the parts of the handles that
 // are out sum to `out`: nothing while no handle has gone, and the rest of the
 // whole after. No tag tells the two apart: a tracked function takes one apart.
-Left = tracked type (T: * Type, block: Ref(Block(T)), id: Name, name: Name, value: T, out: Part) {
+Left = tracked type (T: free Type, block: Ref(Block(T)), id: Name, name: Name, value: T, out: Part) {
     Whole(whole: Eq(out, 1)),
     Dropped(
         rest: Part,
@@ -573,7 +573,7 @@ Left = tracked type (T: * Type, block: Ref(Block(T)), id: Name, name: Name, valu
 // that the handles gone so far left. At zero the count is over, and the last
 // handle took the rest.
 Guards = tracked type (
-    T: * Type,
+    T: free Type,
     block: Ref(Block(T)),
     id: Name,
     handles: Name,
@@ -595,7 +595,7 @@ Guards = tracked type (
 // and what the state guards, under the view of that write. It names its own
 // invariant, since it keeps parts of its Stake.
 Inside = function (
-    T: * Type,
+    T: free Type,
     block: Ref(Block(T)),
     id: Name,
     handles: Name,
@@ -603,7 +603,7 @@ Inside = function (
     value: T,
 ) -> tracked Type {
     (
-        state: 0 u64,
+        state: ghost u64,
         w: Write,
         cell: Cell(block.count.ref, id, count_rule, state, w),
         held: At(Guards(block, id, handles, name, value, state), view(w)),
@@ -615,7 +615,7 @@ Inside = function (
 // once: it is cloned, or it is dropped. Its constructor is private. The level
 // of its invariant is 1, the lowest there is: the content reaches no Mask.
 
-pub Arc = type (T: * Type, value: T) {
+pub Arc = type (T: free Type, value: T) {
     Arc(
         block: Ref(Block(T)),
         id: Name,
@@ -632,7 +632,7 @@ pub Arc = type (T: * Type, value: T) {
 
 // What the first write of the count publishes: the count of one handle, and
 // the shell of the block.
-Seed = function (T: * Type, block: Ref(Block(T)), handles: Name) -> tracked Type {
+Seed = function (T: free Type, block: Ref(Block(T)), handles: Name) -> tracked Type {
     (count: Count(handles, 1, 1), shell: Shell(block, .Uninit))
 };
 
@@ -643,7 +643,7 @@ Seed = function (T: * Type, block: Ref(Block(T)), handles: Name) -> tracked Type
 // content of the invariant owes (lang.md 4.8), and `objective` that the value
 // the handles share is objective. Nothing here runs.
 start = tracked function (
-    T: * Type,
+    T: free Type,
     block: Ref(Block(T)),
     value: T,
     thread: ThreadId,
@@ -700,7 +700,7 @@ start = tracked function (
 // `plain` that it mentions none, and `objective` that it holds no fact of one
 // thread, which the checker decides at each T.
 pub new = function (
-    T: * Type,
+    T: free Type,
     value: T,
     state: Heap,
     thread: ThreadId,
@@ -711,7 +711,7 @@ pub new = function (
     above: Below(1, bound),
     mask: Mask(thread, bound),
 ) -> (state, mask, made: Option(Arc(value))) {
-    .Some(value = (at = block)) = memory.alloc(T = Block(T)).made else {
+    .Some(value = (at = block)) = memory.allocate(T = Block(T)).made else {
         .None { (made = .None) }
     };
     // The access to the block is cut by field: its shell stays in scope.
@@ -732,9 +732,9 @@ pub new = function (
 // type that is known leaves to the checker (lang.md 3.1).
 
 pub get = function (
-    T: * Type,
+    T: free Type,
     arc: Ref(Arc(T = T)),
-    held: 0 Arc(T = T),
+    held: ghost Arc(T = T),
     access: Access(arc, held),
     solid: Solid(T),
 ) -> (got: T, same: Eq(got, held.value), access) {
@@ -748,15 +748,15 @@ pub get = function (
 // last write, which the thread may not have seen, so the handle goes under
 // that stamp and the fact comes out of it: a fact is objective.
 alive = tracked function (
-    T: * Type,
+    T: free Type,
     objective: Objective(T),
-    block: 0 Ref(Block(T)),
+    block: ghost Ref(Block(T)),
     id: Name,
     handles: Name,
     name: Name,
-    value: 0 T,
+    value: ghost T,
     mine: Part,
-    count: 0 u64,
+    count: ghost u64,
     last: Write,
     held: At(Guards(block, id, handles, name, value, count), view(last)),
     handle: Handle(handles, mine),
@@ -792,18 +792,18 @@ alive = tracked function (
 // above zero. Zero is .Final, so a write of zero is the last and its value is
 // the state; a handle keeps the state above zero.
 found_above = tracked function (
-    T: * Type,
+    T: free Type,
     objective: Objective(T),
-    block: 0 Ref(Block(T)),
+    block: ghost Ref(Block(T)),
     id: Name,
     handles: Name,
     name: Name,
-    value: 0 T,
+    value: ghost T,
     mine: Part,
-    count: 0 u64,
+    count: ghost u64,
     last: Write,
     r: Write,
-    found: 0 u64,
+    found: ghost u64,
     cell: Cell(block.count.ref, id, count_rule, count, last),
     held: At(Guards(block, id, handles, name, value, count), view(last)),
     handle: Handle(handles, mine),
@@ -830,21 +830,21 @@ found_above = tracked function (
 // stamp: the count of handles goes up by one under the view of the new write,
 // and the two handles come out.
 one_more = tracked function (
-    T: * Type,
+    T: free Type,
     objective: Objective(T),
-    block: 0 Ref(Block(T)),
+    block: ghost Ref(Block(T)),
     id: Name,
     handles: Name,
     name: Name,
-    value: 0 T,
+    value: ghost T,
     mine: Part,
     thread: ThreadId,
-    count: 0 u64,
+    count: ghost u64,
     last: Write,
-    guess: 0 u64,
-    more: 0 u64,
+    guess: ghost u64,
+    more: ghost u64,
     here: View,
-    found: 0 u64,
+    found: ghost u64,
     some: Lt(0, nat(guess)),
     grew: Eq(nat(more), add(nat(guess), 1)),
     ok: Dec(Eq(found, guess)),
@@ -865,7 +865,7 @@ one_more = tracked function (
         ok,
     ),
 ) -> (
-    state: 0 u64,
+    state: ghost u64,
     w: Write,
     cell: Cell(block.count.ref, id, count_rule, state, w),
     held: At(Guards(block, id, handles, name, value, state), view(w)),
@@ -938,9 +938,9 @@ one_more = tracked function (
 // each exchange that fails gives the value it found for the next turn. Every
 // value a handle reads is above zero (`found_above`), so no turn tests it.
 pub clone = function (
-    T: * Type,
+    T: free Type,
     objective: Objective(T),
-    value: 0 T,
+    value: ghost T,
     arc: Arc(value),
     thread: ThreadId,
     bound: Bound,
@@ -962,7 +962,7 @@ pub clone = function (
     // succeeds gives two for it, so it does not leave that exit as the loop
     // found it (lang.md 2.14). A value of the count that is zero is .Final,
     // and no exchange expects it: `some` says the guess is not zero.
-    loop (guess: u64 = seed, some: 0 Lt(0, nat(guess)) = seeded, handle: Handle(count_id, mine)) unbounded {
+    loop (guess: u64 = seed, some: ghost Lt(0, nat(guess)) = seeded, handle: Handle(count_id, mine)) unbounded {
         .Ok(value = (sum = more)) = add_checked(a = guess, b = 1) else {
             .Error {
                 (
@@ -1028,7 +1028,7 @@ pub clone = function (
 // What a handle gives up with its count: all it holds but the part of the
 // Seen, which the instruction takes.
 Mine = function (
-    T: * Type,
+    T: free Type,
     block: Ref(Block(T)),
     handles: Name,
     name: Name,
@@ -1046,7 +1046,7 @@ Mine = function (
 // What the subtract of `drop` leaves its thread, under the view of its write:
 // every part of the Arc, with the shell of the block, where the count was 1,
 // and nothing otherwise.
-Out = tracked type (T: * Type, block: Ref(Block(T)), id: Name, name: Name, value: T, old: u64) {
+Out = tracked type (T: free Type, block: Ref(Block(T)), id: Name, name: Name, value: T, old: u64) {
     Last(last: Eq(old, 1), shell: Shell(block, .Uninit), parts: Parts(block, id, name, value, 1)),
     More(more: Not(Eq(old, 1))),
 };
@@ -1058,18 +1058,18 @@ Out = tracked type (T: * Type, block: Ref(Block(T)), id: Name, name: Name, value
 // Where it was the last, every part comes out, joined, and the count is over.
 // Otherwise its parts stay with those of the handles gone before it.
 one_less = tracked function (
-    T: * Type,
+    T: free Type,
     objective: Objective(T),
-    block: 0 Ref(Block(T)),
+    block: ghost Ref(Block(T)),
     id: Name,
     handles: Name,
     name: Name,
-    value: 0 T,
+    value: ghost T,
     mine: Part,
-    count: 0 u64,
+    count: ghost u64,
     last: Write,
-    old: 0 u64,
-    after: 0 u64,
+    old: ghost u64,
+    after: ghost u64,
     next: Write,
     shown: View,
     here: View,
@@ -1163,12 +1163,12 @@ one_less = tracked function (
 
 // The count was 1: every part of the Arc, and the shell of the block.
 claim = tracked function (
-    T: * Type,
-    block: 0 Ref(Block(T)),
+    T: free Type,
+    block: ghost Ref(Block(T)),
     id: Name,
     name: Name,
-    value: 0 T,
-    old: 0 u64,
+    value: ghost T,
+    old: ghost u64,
     last: Eq(old, 1),
     got: Out(block, id, name, value, old),
 ) -> (shell: Shell(block, .Uninit), parts: Parts(block, id, name, value, 1)) {
@@ -1180,13 +1180,13 @@ claim = tracked function (
 
 // The count was not 1: the subtract left this thread nothing.
 not_last = tracked function (
-    T: * Type,
+    T: free Type,
     objective: Objective(T),
-    block: 0 Ref(Block(T)),
+    block: ghost Ref(Block(T)),
     id: Name,
     name: Name,
-    value: 0 T,
-    old: 0 u64,
+    value: ghost T,
+    old: ghost u64,
     v: View,
     more: Not(Eq(old, 1)),
     got: At(Out(block, id, name, value, old), v),
@@ -1208,16 +1208,16 @@ not_last = tracked function (
 // zero, the count of handles is over, and nothing else is in the content. The
 // count that is over is given up.
 finish = tracked function (
-    T: * Type,
-    block: 0 Ref(Block(T)),
+    T: free Type,
+    block: ghost Ref(Block(T)),
     id: Name,
     handles: Name,
     name: Name,
-    value: 0 T,
-    final: 0 u64,
+    value: ghost T,
+    final: ghost u64,
     end: Write,
     r: Write,
-    after: 0 u64,
+    after: ghost u64,
     at_zero: Eq(nat(after), 0),
     wrote: Wrote(id, r, after),
     cell: Cell(block.count.ref, id, count_rule, final, end),
@@ -1238,9 +1238,9 @@ finish = tracked function (
 // and the whole Alloc. It ends the invariant, turns the count back into a cell
 // that is not atomic, and frees the block.
 pub drop = function (
-    T: * Type,
+    T: free Type,
     objective: Objective(T),
-    value: 0 T,
+    value: ghost T,
     arc: Arc(value),
     state: Heap,
     thread: ThreadId,
@@ -1299,7 +1299,7 @@ pub drop = function (
             atomic.unshare(at = block.count.ref);
             // The block is mended from its shell and its two cells, and its
             // content is forgotten: both fields are copyable.
-            memory.free(at = block);
+            memory.deallocate(at = block);
         }
         .No(refutation = more) {
             not_last(more = more);

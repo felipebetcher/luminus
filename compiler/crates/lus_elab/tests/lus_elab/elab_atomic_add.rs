@@ -14,22 +14,22 @@ const FILE: &str = "elab_atomic_add";
 /// declares on the rule and on the state.
 const ATOMIC: &str = "\
 (Ref) = std.memory;
-pub extern Name: 0 Type;
-pub Phase = 0 type { pub Open, pub Held, pub Final };
+pub extern Name: ghost Type;
+pub Phase = ghost type { pub Open, pub Held, pub Final };
 pub extern Cell: function (
     at: Ref(u64),
     id: Name,
     rule: function (value: u64) -> Phase,
     value: u64,
 ) -> tracked Type;
-pub Rmw = 0 type { pub Add, pub Sub };
+pub Rmw = ghost type { pub Add, pub Sub };
 pub rmw_value = function (op: Rmw, value: Nat, by: Nat) -> Nat {
     match op {
         .Add { add(value, by) }
         .Sub { sub(value, by) }
     }
 };
-pub RmwFits = function (op: Rmw, value: Nat, by: Nat) -> 0 Type {
+pub RmwFits = function (op: Rmw, value: Nat, by: Nat) -> ghost Type {
     match op {
         .Add { Lt(add(value, by), pow2(64)) }
         .Sub { Le(by, value) }
@@ -41,7 +41,7 @@ pub extern rmw: function (
     op: const Rmw,
     id: Name,
     rule: function (value: u64) -> Phase,
-    value: 0 u64,
+    value: ghost u64,
     open: Eq(rule(value), .Open),
     never_held: function (any: u64) -> Not(Eq(rule(any), .Held)),
     fits: RmwFits(op, nat(value), nat(by)),
@@ -49,7 +49,7 @@ pub extern rmw: function (
 ) -> (
     old: u64,
     same: Eq(old, value),
-    new: 0 u64,
+    new: ghost u64,
     updated: Eq(nat(new), rmw_value(op, nat(value), nat(by))),
     cell: Cell(at, id, rule, new),
 );
@@ -75,11 +75,11 @@ pub flag = function (value: u64) -> Phase {
     flag_of(eq(a = value, b = 0))
 };
 
-flag_open = function (value: u64, zero: Dec(Eq(value, 0)), free: Eq(value, 0))
+flag_open = function (value: u64, zero: Dec(Eq(value, 0)), clear: Eq(value, 0))
     -> Eq(flag_of(zero), .Open) {
     match zero {
         .Yes { .Refl }
-        .No(refutation = taken) { match taken(free) { } }
+        .No(refutation = taken) { match taken(clear) { } }
     }
 };
 ";
@@ -119,10 +119,10 @@ fn an_add_on_a_counter_is_accepted() {
          pub bump = function (\n\
          \x20   at: Ref(u64),\n\
          \x20   id: Name,\n\
-         \x20   value: 0 u64,\n\
+         \x20   value: ghost u64,\n\
          \x20   room: Lt(add(nat(value), 1), pow2(64)),\n\
          \x20   cell: Cell(at, id, counter, value),\n\
-         ) -> (old: u64, new: 0 u64, cell: Cell(at, id, counter, new)) {\n\
+         ) -> (old: u64, new: ghost u64, cell: Cell(at, id, counter, new)) {\n\
          \x20   (old, new = after) = atomic.rmw(\n\
          \x20       at,\n\
          \x20       by = 1,\n\
@@ -150,7 +150,7 @@ fn an_add_on_the_flag_of_a_mutex_is_refused() {
          \x20   at: Ref(u64),\n\
          \x20   id: Name,\n\
          \x20   cell: Cell(at, id, flag, 0),\n\
-         ) -> (old: u64, new: 0 u64, cell: Cell(at, id, flag, new)) {\n\
+         ) -> (old: u64, new: ghost u64, cell: Cell(at, id, flag, new)) {\n\
          \x20   (old, new = after) = atomic.rmw(\n\
          \x20       at,\n\
          \x20       by = 1,\n\

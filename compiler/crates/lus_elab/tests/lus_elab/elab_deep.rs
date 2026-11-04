@@ -22,7 +22,7 @@ fn a_cell_of_a_long_repeat_leaves_a_branch_that_reads_another_long_array() {
          \x20       .Some(value = values) { values[4999] }\n\
          \x20       .None { 0 }\n\
          \x20   };\n\
-         \x20   got ^ data[0]\n\
+         \x20   xor(a = got, b = data[0]).result\n\
          };\n",
     );
 }
@@ -39,8 +39,8 @@ fn a_token_18_fields_deep_is_found() {
         FILE,
         "a_token_18_fields_deep_is_found",
         &format!(
-            "pub extern drop: function (at: Ref(u64), x: 0 u64, access: Access(at, x)) -> Unit;\n\
-             pub L0 = (at: Ref(u64), x: 0 u64, access: Access(at, x));\n\
+            "pub extern drop: function (at: Ref(u64), x: ghost u64, access: Access(at, x)) -> Unit;\n\
+             pub L0 = (at: Ref(u64), x: ghost u64, access: Access(at, x));\n\
              {types}\
              pub f = function (deep: L18) -> Unit {{ drop(at = {path}.at) }};\n"
         ),
@@ -57,8 +57,8 @@ fn a_value_of_a_type_that_holds_itself_ends_the_walk() {
         "a_value_of_a_type_that_holds_itself_ends_the_walk",
         "pub extern peek: function (at: Ref(u64), c: Content(u64), access: Access(at, c, part = _))\n\
          \x20   -> (value: u64, access);\n\
-         pub Chain = 0 type { Link(next: Self) };\n\
-         pub g = function (c: Chain, at: Ref(u64), x: 0 u64, access: Access(at, x))\n\
+         pub Chain = ghost type { Link(next: Self) };\n\
+         pub g = function (c: Chain, at: Ref(u64), x: ghost u64, access: Access(at, x))\n\
          \x20   -> (value: u64, access) {\n\
          \x20   (value = v) = peek(at);\n\
          \x20   (value = v)\n\

@@ -3,4 +3,4 @@
 
 Secret = type { Hidden };
 
-pub f = function (T: 0 Type = Secret) -> Type { Type };   //~ ERROR LUS1011
+pub f = function (T: ghost Type = Secret) -> Type { Type };   //~ ERROR LUS1011

@@ -128,7 +128,7 @@ pub fn check_lambda<'r>(
     let ran = ctx.set_body_runs(runs);
     let around = ctx.enter_body(tracked);
     // A lambda for a tracked function type counts its tokens wherever it
-    // stands, though its type is of class `0` (`lang.md` 2.5): its binders
+    // stands, though its type is of class `ghost` (`lang.md` 2.5): its binders
     // and its body are in a position that is tracked. A lambda given to a
     // key is a code address the program calls, so its body runs
     // (`lang.md` 2.15).

@@ -13,10 +13,10 @@
 //! value of it is in the program, since a call through a function value has
 //! no definition to copy: a binder or a result in the program whose type
 //! holds one, itself or in a field at any depth, is LUS2018 at its type:
-//! [`holds_chosen`] and [`in_the_program`]. A value of it is held at `0`, or
+//! [`holds_chosen`] and [`in_the_program`]. A value of it is held at `ghost`, or
 //! is a key or a field of a key, where every call through it is direct.
 //!
-//! A `0 function` and a tracked function are never compiled, so nothing of
+//! A `ghost function` and a tracked function are never compiled, so nothing of
 //! theirs is chosen. Neither is anything in what the checker runs: there a
 //! binder written `const T` is a binder of that function, and no key.
 
@@ -69,18 +69,18 @@ impl Chosen {
         match self {
             Chosen::Key => {
                 "a function type with a key has no value in the program, since a call \
-                 through a function value has no definition to copy: hold it at `0`, or \
+                 through a function value has no definition to copy: hold it at `ghost`, or \
                  take it as a key"
             }
             Chosen::Type => {
                 "a function type with a `Type` binder has no value in the program, since a \
-                 call through a function value has no definition to copy: hold it at `0`, \
+                 call through a function value has no definition to copy: hold it at `ghost`, \
                  or take it as a key"
             }
             Chosen::Family => {
                 "a function type with a binder of a family of types has no value in the \
                  program, since a call through a function value has no definition to copy: \
-                 hold it at `0`, or take it as a key"
+                 hold it at `ghost`, or take it as a key"
             }
         }
     }
@@ -152,7 +152,7 @@ pub(crate) fn chosen<'r>(
 }
 
 /// The first binder of a function type that is chosen at compile time, with
-/// what it is. A `0 function` and a tracked function have none: they are
+/// what it is. A `ghost function` and a tracked function have none: they are
 /// never compiled.
 ///
 /// # Mirrors
@@ -220,7 +220,7 @@ impl Held {
 /// holds, itself or in a field at any depth, read on the walk of the
 /// formation of a type (`crate::walk`).
 ///
-/// A field written `0` holds nothing in the program. A function type is not
+/// A field written `ghost` holds nothing in the program. A function type is not
 /// read inside: a value of it is a code address, and what it takes and gives
 /// is judged where its own definition binds it. A declared type and a type
 /// variable hold nothing the type says. A type that the walk cannot read to
@@ -231,8 +231,8 @@ impl Held {
 /// Reads the formation of `ty` once with [`Walk::judge`], and stops at the
 /// first function type that holds a choice. At each type it meets but a
 /// tuple type or an array it calls [`Walk::class_of_whole`], a class walk of
-/// that type, and reads no further inside one of class `0` or `tracked`; a
-/// function type of class `0` is not read inside either. At each function type it then calls
+/// that type, and reads no further inside one of class `ghost` or `tracked`; a
+/// function type of class `ghost` is not read inside either. At each function type it then calls
 /// [`chosen_in`], which evaluates the type of each binder with [`eval_at`] and
 /// calls [`chosen`] on it until one is chosen. A type nested past
 /// [`MAX_DEPTH`] is not an error: the answer is `None`.
@@ -295,7 +295,7 @@ impl<'r> Rules<'r> for Holds {
         Ok(None)
     }
 
-    /// A function type of class `0` is erased, and so is a value of it.
+    /// A function type of class `ghost` is erased, and so is a value of it.
     fn function(
         walk: &mut Walk<'_, 'r, Self>,
         whole: &Value<'r>,
@@ -319,7 +319,7 @@ impl<'r> Rules<'r> for Holds {
         Ok(None)
     }
 
-    /// No value of a type of class `0` or `tracked` is in the program, so it
+    /// No value of a type of class `ghost` or `tracked` is in the program, so it
     /// holds no function value there (`lang.md` 2.15): a fact such as
     /// `Filled(items)` is not read through.
     fn fact(walk: &mut Walk<'_, 'r, Self>, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {

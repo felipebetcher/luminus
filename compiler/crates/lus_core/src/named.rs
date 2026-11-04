@@ -74,7 +74,7 @@ fn named<'r>(
     match &forced {
         Value::Array(parts) => named_cells(cx, &parts.0, value, deeper),
         Value::TypeCon(former, args) => {
-            // A value of a type of class `0` is no value the program has.
+            // A value of a type of class `ghost` is no value the program has.
             if class_of(cx, class::Locals::Types(&[]), &forced)? == Class4::Zero {
                 return Ok(None);
             }

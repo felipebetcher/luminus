@@ -6,9 +6,9 @@
 
 (Host, puts) = std.effects;
 
-Flag = 1 type { up, down };
+Flag = linear type { up, down };
 
-Ops = * type { Ops(take: function (n: u64) -> Flag) };
+Ops = free type { Ops(take: function (n: u64) -> Flag) };
 
 extern flip: function (n: u64) -> Flag;
 
@@ -24,5 +24,5 @@ via = function (n: u64, ops: const Ops) -> u64 {
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     first = via(n = 1, ops = table);
     second = via(n = 1, ops = table);
-    match first ^ second == 1 { .Yes { puts(text = "via runs at each call"); } .No { puts(text = "a call of via was folded"); } };
+    match xor(a = first, b = second).result == 1 { .Yes { puts(text = "via runs at each call"); } .No { puts(text = "a call of via was folded"); } };
 };

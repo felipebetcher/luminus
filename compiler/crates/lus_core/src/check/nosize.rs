@@ -34,8 +34,8 @@
 //! solutions and compared with the type by conversion, and that comparison is
 //! the answer.
 //!
-//! **A runtime field** is one written `1`, or one with nothing written whose
-//! type is not of class `0` at the instance being judged (`lang.md` 1.3, rule
+//! **A runtime field** is one written `linear`, or one with nothing written whose
+//! type is not of class `ghost` at the instance being judged (`lang.md` 1.3, rule
 //! 2): the class is read after the parameters are replaced by the arguments.
 //!
 //! **Whether a type splits** (`lang.md` 3.7) is the other judgment on a type
@@ -1152,14 +1152,14 @@ pub fn in_table<'r>(cx: &Cx<'r>, id: GlobalId) -> bool {
     )
 }
 
-/// Whether a field is there at runtime: written `1`, or nothing written on
-/// it and its type of class `1` or `*` at this instance (`lang.md` 1.3, rule
+/// Whether a field is there at runtime: written `linear`, or nothing written on
+/// it and its type of class `linear` or `free` at this instance (`lang.md` 1.3, rule
 /// 2). A field written `tracked` or of class `tracked` is a token, which is
-/// not. A class that is not known counts as `1`, which is there.
+/// not. A class that is not known counts as `linear`, which is there.
 ///
 /// # Mirrors
 ///
-/// `lus_kernel::size::is_erased` checks this again: a field held at 0 or
+/// `lus_kernel::size::is_erased` checks this again: a field held at `ghost` or
 /// tracked is not in the program that runs (`lang.md` 1.3).
 fn is_runtime<'r>(
     walk: &Walk<'_, 'r, Size<'_, 'r>>,
@@ -1168,7 +1168,7 @@ fn is_runtime<'r>(
 ) -> Result<bool, CoreError> {
     match written {
         Written::Ghost | Written::Tracked => Ok(false),
-        // `1` stands only on a type of class `*` (`lang.md` 1.2).
+        // `linear` stands only on a type of class `free` (`lang.md` 1.2).
         Written::Once => Ok(true),
         Written::None => Ok(walk.class(ty)?.counts_as().in_program()),
     }
@@ -1304,7 +1304,7 @@ pub enum NoPart {
     /// It holds a token of this declared type, which has no part.
     Holds(GlobalId),
     /// Nothing the rules of `lang.md` 3.7 read: a type variable whose sort
-    /// is not `* Type` or `0 Type`, a term that does not reduce. A
+    /// is not `free Type` or `ghost Type`, a term that does not reduce. A
     /// hypothesis `Splits(T)` is what answers those.
     Unknown,
 }
@@ -1318,10 +1318,10 @@ pub enum NoPart {
 /// does. Any other declared type of class `tracked` is a token with no part.
 /// A declared type of another class holds no token, and an array holds what
 /// its element does. A `type` and a tuple type split when the type of every
-/// field that is not written `0` does, `Self` counting as one that does: the
+/// field that is not written `ghost` does, `Self` counting as one that does: the
 /// former at all the same parameters. A function type and a sort hold no
 /// token. A `match` that does not reduce splits when each of its branches
-/// does. A type variable splits when its sort is `* Type` or `0 Type`.
+/// does. A type variable splits when its sort is `free Type` or `ghost Type`.
 ///
 /// # Cost
 ///
@@ -1423,7 +1423,7 @@ impl<'r> Rules<'r> for Parts<'r> {
         Ok(Some(Splits::Yes))
     }
 
-    /// A type variable of `* Type` or of `0 Type` stands for types that hold
+    /// A type variable of `free Type` or of `ghost Type` stands for types that hold
     /// no token. The token of an allocator has a part, as an `Alloc` has
     /// (`lang.md` 3.7, 4.7). Any other waits for a hypothesis.
     fn leaf(
@@ -1441,7 +1441,7 @@ impl<'r> Rules<'r> for Parts<'r> {
         })
     }
 
-    /// A field written `0` is only mentioned: it holds no token.
+    /// A field written `ghost` is only mentioned: it holds no token.
     fn counts(_: &Walk<'_, 'r, Self>, binder: &Binder, _: &Value<'r>) -> Result<bool, CoreError> {
         Ok(binder.written != Written::Ghost)
     }

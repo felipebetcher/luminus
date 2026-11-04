@@ -2,7 +2,7 @@
 //! gives a value used once, a parameter or a field of a key, is a mention of
 //! an action, as a call of an action by its name is (rule 6 of `lang.md`
 //! 1.3). So a definition whose one action is such a call is an action. A
-//! call through a function value held at `0` is no such mention, and one
+//! call through a function value held at `ghost` is no such mention, and one
 //! through a function value of a type that takes and gives nothing used once
 //! stays out: `twice(flip, 1)` reduces in a type.
 //!
@@ -112,7 +112,7 @@ const DEFINED: [&str; 5] = ["make_tok", "take_tok", "table", "written", "via"];
 /// calls are through the fields of its key `ops`.
 fn through_a_key() -> String {
     "Tok = tracked type { Tok };\n\
-     Ops = * type {\n\
+     Ops = free type {\n\
      \x20   Ops(\n\
      \x20       make: function (n: u64) -> (n: u64, tok: Tok),\n\
      \x20       take: function (n: u64, tok: Tok) -> u64,\n\
@@ -192,8 +192,8 @@ fn a_definition_that_calls_a_local_function_that_takes_a_token_is_an_action() {
 #[test]
 fn a_call_through_a_parameter_that_takes_and_gives_nothing_used_once_reduces_in_a_type() {
     // `lang.md` 1.3, rule 6: `f` takes and gives no value used once, so
-    // `twice` is no action, and `twice(flip, 1)` is `1` in a type.
-    let text = "flip = function (x: u64) -> u64 { x ^ 1 };\n\
+    // `twice` is no action, and `twice(flip, 1)` is `linear` in a type.
+    let text = "flip = function (x: u64) -> u64 { xor(a = x, b = 1).result };\n\
                 twice = function (f: function (x: u64) -> u64, n: u64) -> u64 {\n\
                 \x20   f(x = f(x = n))\n\
                 };\n\
@@ -207,8 +207,8 @@ fn a_call_through_a_parameter_that_takes_and_gives_nothing_used_once_reduces_in_
 
 #[test]
 fn a_call_through_a_function_value_held_at_zero_is_no_mention_of_an_action() {
-    // `lang.md` 1.3 rule 6, 2.5: a tracked function type is of class `0`,
-    // so `f` is held at `0` and the call through it in `step` runs nothing,
+    // `lang.md` 1.3 rule 6, 2.5: a tracked function type is of class `ghost`,
+    // so `f` is held at `ghost` and the call through it in `step` runs nothing,
     // though the type of `f` takes and gives a token: `step` is no action,
     // and a table that says it is one is wrong.
     let text = "Tok = tracked type { Tok };\n\
@@ -241,7 +241,7 @@ fn a_field_of_an_instance_that_gives_a_type_stands_in_a_type_beside_an_action() 
     // is the one field. `kinds.Held(n)` is `Tok(n)` in the type of `spend`,
     // though `kinds` also holds `take_tok`, an action.
     let text = "Tok = tracked type (n: u64) { Tok };\n\
-                Ops = * type {\n\
+                Ops = free type {\n\
                 \x20   Ops(\n\
                 \x20       Held: function (n: u64) -> tracked Type,\n\
                 \x20       take: function (n: u64, tok: Held(n)) -> u64,\n\

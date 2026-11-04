@@ -101,7 +101,7 @@ fn settle_one<'r>(
     if written && roles::class_here(ctx, &site.ty)? == Class4::Zero {
         return Err(prefix(
             site.loc,
-            "a term of class `0` is the checker's already: `const` adds nothing",
+            "a term of class `ghost` is the checker's already: `const` adds nothing",
         ));
     }
     if written && is_value_form(ctx, term) {
@@ -426,7 +426,7 @@ fn local_at<'a, 'r>(ctx: &'a Ctx<'_, 'r>, level: Lvl) -> Option<&'a crate::ctx::
 
 /// True when the variable at that level is a runtime variable of the scope:
 /// a parameter, a state or a pattern name that is no key, is not written
-/// `0` and whose type is not of class `0` (`lang.md` 2.15).
+/// `ghost` and whose type is not of class `ghost` (`lang.md` 2.15).
 fn runs<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, bool> {
     let Some(local) = local_at(ctx, level).cloned() else {
         return Ok(false);
@@ -939,7 +939,7 @@ fn not_closed<'r>(ctx: &mut Ctx<'_, 'r>, site: &KeySite<'r>, level: Lvl) -> Elab
 }
 
 /// The first runtime variable a term of the scope mentions, anywhere in it:
-/// a variable of class `0`, a key and the name of the function or loop it
+/// a variable of class `ghost`, a key and the name of the function or loop it
 /// stands in are none, and a binding is read through. The parts of a
 /// decided hole are closed on their own. The walk keeps its own list, so a
 /// deep term costs no stack.
@@ -1143,11 +1143,9 @@ pub fn closed_computations<'r>(
     // `const` binds tighter than an operator (`lang.md` 2.15), so a sum takes
     // braces to be computed whole.
     let written = if !one_block(&text)
-        && [
-            " + ", " - ", " * ", " / ", " % ", " << ", " >> ", " & ", " ^ ", " | ", " < ", " == ",
-        ]
-        .iter()
-        .any(|operator| text.contains(operator))
+        && [" + ", " - ", " * ", " / ", " % ", " < ", " == "]
+            .iter()
+            .any(|operator| text.contains(operator))
     {
         format!("const {{ {text} }}")
     } else {

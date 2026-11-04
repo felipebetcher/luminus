@@ -280,9 +280,14 @@
             (arg
               (name some))))
         (tail
-          (binary <<
-            (name x)
-            (name count)))))))
+          (path
+            (call
+              (name shift_left)
+              (arg a
+                (name x))
+              (arg b
+                (name count)))
+            result))))))
 (def lowest
   (function
     (binder x
@@ -345,9 +350,14 @@
             (arg
               (hole))))
         (tail
-          (binary >>
-            (name x)
-            (name count)))))))
+          (path
+            (call
+              (name shift_right)
+              (arg a
+                (name x))
+              (arg b
+                (name count)))
+            result))))))
 (def turn
   (function
     (binder x
@@ -928,174 +938,262 @@
             (name bitreverse)
             (arg a
               (name h))))
-        (tail
-          (binary |
-            (binary |
-              (binary |
-                (binary |
-                  (binary |
-                    (binary |
-                      (binary |
-                        (binary |
-                          (binary |
-                            (binary |
-                              (binary |
-                                (binary |
-                                  (binary |
-                                    (match
-                                      (binary ==
-                                        (name back)
-                                        (number 4660))
-                                      (branch
-                                        (ctor Yes)
-                                        (block
-                                          (tail
-                                            (number 0))))
-                                      (branch
-                                        (ctor No)
-                                        (block
-                                          (tail
-                                            (number 1)))))
-                                    (match
-                                      (binary ==
-                                        (name clamped)
-                                        (number 202))
-                                      (branch
-                                        (ctor Yes)
-                                        (block
-                                          (tail
-                                            (number 0))))
-                                      (branch
-                                        (ctor No)
-                                        (block
-                                          (tail
-                                            (number 2))))))
-                                  (match
-                                    (binary ==
-                                      (name counted)
-                                      (number 1))
-                                    (branch
-                                      (ctor Yes)
-                                      (block
-                                        (tail
-                                          (number 0))))
-                                    (branch
-                                      (ctor No)
-                                      (block
-                                        (tail
-                                          (number 4))))))
-                                (match
-                                  (binary ==
-                                    (name normalized)
-                                    (number 11529215046068469760))
-                                  (branch
-                                    (ctor Yes)
-                                    (block
-                                      (tail
-                                        (number 0))))
-                                  (branch
-                                    (ctor No)
-                                    (block
-                                      (tail
-                                        (number 8))))))
-                              (match
-                                (binary ==
-                                  (name shifted)
-                                  (number 1165))
-                                (branch
-                                  (ctor Yes)
-                                  (block
-                                    (tail
-                                      (number 0))))
-                                (branch
-                                  (ctor No)
-                                  (block
-                                    (tail
-                                      (number 16))))))
-                            (match
-                              (binary ==
-                                (name turned)
-                                (number 2147483649))
-                              (branch
-                                (ctor Yes)
-                                (block
-                                  (tail
-                                    (number 0))))
-                              (branch
-                                (ctor No)
-                                (block
-                                  (tail
-                                    (number 32))))))
-                          (match
-                            (binary ==
-                              (name product_high)
-                              (number 9))
-                            (branch
-                              (ctor Yes)
-                              (block
-                                (tail
-                                  (number 0))))
-                            (branch
-                              (ctor No)
-                              (block
-                                (tail
-                                  (number 64))))))
-                        (match
-                          (binary ==
-                            (name product_low)
-                            (number 18446744073709551606))
-                          (branch
-                            (ctor Yes)
-                            (block
-                              (tail
-                                (number 0))))
-                          (branch
-                            (ctor No)
-                            (block
-                              (tail
-                                (number 128))))))
-                      (match
-                        (binary ==
-                          (name sum_low)
-                          (number 0))
-                        (branch
-                          (ctor Yes)
-                          (block
-                            (tail
-                              (number 0))))
-                        (branch
-                          (ctor No)
-                          (block
-                            (tail
-                              (number 256))))))
-                    (match
-                      (binary ==
-                        (name sum_high)
-                        (number 12))
-                      (branch
-                        (ctor Yes)
-                        (block
-                          (tail
-                            (number 0))))
-                      (branch
-                        (ctor No)
-                        (block
-                          (tail
-                            (number 512))))))
-                  (match
-                    (binary ==
-                      (name diff_low)
-                      (number 2))
-                    (branch
-                      (ctor Yes)
-                      (block
-                        (tail
-                          (number 0))))
-                    (branch
-                      (ctor No)
-                      (block
-                        (tail
-                          (number 1024))))))
+        (let
+          (name wrong)
+          (type
+            (name u64))
+          (match
+            (binary ==
+              (name back)
+              (number 4660))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (number 1))))))
+        (write
+          (name wrong)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name wrong))
+              (arg b
+                (match
+                  (binary ==
+                    (name clamped)
+                    (number 202))
+                  (branch
+                    (ctor Yes)
+                    (block
+                      (tail
+                        (number 0))))
+                  (branch
+                    (ctor No)
+                    (block
+                      (tail
+                        (number 2)))))))
+            result))
+        (write
+          (name wrong)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name wrong))
+              (arg b
+                (match
+                  (binary ==
+                    (name counted)
+                    (number 1))
+                  (branch
+                    (ctor Yes)
+                    (block
+                      (tail
+                        (number 0))))
+                  (branch
+                    (ctor No)
+                    (block
+                      (tail
+                        (number 4)))))))
+            result))
+        (write
+          (name wrong)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name wrong))
+              (arg b
+                (match
+                  (binary ==
+                    (name normalized)
+                    (number 11529215046068469760))
+                  (branch
+                    (ctor Yes)
+                    (block
+                      (tail
+                        (number 0))))
+                  (branch
+                    (ctor No)
+                    (block
+                      (tail
+                        (number 8)))))))
+            result))
+        (write
+          (name wrong)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name wrong))
+              (arg b
+                (match
+                  (binary ==
+                    (name shifted)
+                    (number 1165))
+                  (branch
+                    (ctor Yes)
+                    (block
+                      (tail
+                        (number 0))))
+                  (branch
+                    (ctor No)
+                    (block
+                      (tail
+                        (number 16)))))))
+            result))
+        (write
+          (name wrong)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name wrong))
+              (arg b
+                (match
+                  (binary ==
+                    (name turned)
+                    (number 2147483649))
+                  (branch
+                    (ctor Yes)
+                    (block
+                      (tail
+                        (number 0))))
+                  (branch
+                    (ctor No)
+                    (block
+                      (tail
+                        (number 32)))))))
+            result))
+        (write
+          (name wrong)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name wrong))
+              (arg b
+                (match
+                  (binary ==
+                    (name product_high)
+                    (number 9))
+                  (branch
+                    (ctor Yes)
+                    (block
+                      (tail
+                        (number 0))))
+                  (branch
+                    (ctor No)
+                    (block
+                      (tail
+                        (number 64)))))))
+            result))
+        (write
+          (name wrong)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name wrong))
+              (arg b
+                (match
+                  (binary ==
+                    (name product_low)
+                    (number 18446744073709551606))
+                  (branch
+                    (ctor Yes)
+                    (block
+                      (tail
+                        (number 0))))
+                  (branch
+                    (ctor No)
+                    (block
+                      (tail
+                        (number 128)))))))
+            result))
+        (write
+          (name wrong)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name wrong))
+              (arg b
+                (match
+                  (binary ==
+                    (name sum_low)
+                    (number 0))
+                  (branch
+                    (ctor Yes)
+                    (block
+                      (tail
+                        (number 0))))
+                  (branch
+                    (ctor No)
+                    (block
+                      (tail
+                        (number 256)))))))
+            result))
+        (write
+          (name wrong)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name wrong))
+              (arg b
+                (match
+                  (binary ==
+                    (name sum_high)
+                    (number 12))
+                  (branch
+                    (ctor Yes)
+                    (block
+                      (tail
+                        (number 0))))
+                  (branch
+                    (ctor No)
+                    (block
+                      (tail
+                        (number 512)))))))
+            result))
+        (write
+          (name wrong)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name wrong))
+              (arg b
+                (match
+                  (binary ==
+                    (name diff_low)
+                    (number 2))
+                  (branch
+                    (ctor Yes)
+                    (block
+                      (tail
+                        (number 0))))
+                  (branch
+                    (ctor No)
+                    (block
+                      (tail
+                        (number 1024)))))))
+            result))
+        (write
+          (name wrong)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name wrong))
+              (arg b
                 (match
                   (binary ==
                     (name diff_high)
@@ -1109,35 +1207,56 @@
                     (ctor No)
                     (block
                       (tail
-                        (number 2048))))))
-              (match
-                (binary ==
-                  (name swapped)
-                  (number 13330))
-                (branch
-                  (ctor Yes)
-                  (block
-                    (tail
-                      (number 0))))
-                (branch
-                  (ctor No)
-                  (block
-                    (tail
-                      (number 4096))))))
-            (match
-              (binary ==
-                (name mirrored)
-                (number 11336))
-              (branch
-                (ctor Yes)
-                (block
-                  (tail
-                    (number 0))))
-              (branch
-                (ctor No)
-                (block
-                  (tail
-                    (number 8192)))))))))))
+                        (number 2048)))))))
+            result))
+        (write
+          (name wrong)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name wrong))
+              (arg b
+                (match
+                  (binary ==
+                    (name swapped)
+                    (number 13330))
+                  (branch
+                    (ctor Yes)
+                    (block
+                      (tail
+                        (number 0))))
+                  (branch
+                    (ctor No)
+                    (block
+                      (tail
+                        (number 4096)))))))
+            result))
+        (write
+          (name wrong)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name wrong))
+              (arg b
+                (match
+                  (binary ==
+                    (name mirrored)
+                    (number 11336))
+                  (branch
+                    (ctor Yes)
+                    (block
+                      (tail
+                        (number 0))))
+                  (branch
+                    (ctor No)
+                    (block
+                      (tail
+                        (number 8192)))))))
+            result))
+        (tail
+          (name wrong))))))
 (def main
   (function
     (binder host

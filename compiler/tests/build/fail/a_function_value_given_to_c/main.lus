@@ -12,7 +12,7 @@ extern apply_held: function (holder: Holder) -> u64;
 one = function (n: u64) -> u64 { n };
 
 alone = function (n: u64) -> u64 {
-    apply(f = one) ^ n   //~ ERROR LUS6011
+    xor(a = apply(f = one), b = n).result   //~ ERROR LUS6011
 };
 
 held = function (n: u64) -> u64 {
@@ -20,5 +20,5 @@ held = function (n: u64) -> u64 {
 };
 
 pub main = function (host: Host(.Nil)) -> Exited {
-    exit(status = alone(n = 1) ^ held(n = 2))
+    exit(status = xor(a = alone(n = 1), b = held(n = 2)).result)
 };

@@ -54,7 +54,7 @@ echoes = async function (count: u64) -> (value: u64, same: Eq(value, count)) {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(keeps, (count = 10))).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(keeps, (count = 10))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = once)) = driver.block_on(fut = keeps(count = 10), at = cell, rt = here, D = inline) else {
@@ -65,8 +65,8 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the state kept the parameter and the binding"); }
         .No { puts(text = "the state lost what lived across an await"); }
     };
-    memory.free(at = cell);
-    .Some(value = (at = echo)) = memory.alloc(T = TaskCell(echoes, (count = 7))).made else {
+    memory.deallocate(at = cell);
+    .Some(value = (at = echo)) = memory.allocate(T = TaskCell(echoes, (count = 7))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = twice)) = driver.block_on(fut = echoes(count = 7), at = echo, rt = once, D = inline) else {
@@ -76,7 +76,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the echo gave its argument back"); }
         .No { puts(text = "the echo gave another value"); }
     };
-    memory.free(at = echo);
+    memory.deallocate(at = echo);
     driver.close(rt = twice);
     close_heap();
     .Ok(value = { })

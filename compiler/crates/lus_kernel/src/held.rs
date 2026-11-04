@@ -392,9 +392,9 @@ fn is_inside<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
 
 /// True when `ty` is the type of a token at an address inside a cell of
 /// static memory, an access or a `Shell`, whose content is neither `.Uninit`
-/// nor of a type of class `*`. `lang.md` 4.2, "What `main` may leave": a
+/// nor of a type of class `free`. `lang.md` 4.2, "What `main` may leave": a
 /// cell of static memory left at the `}` of `main` holds `.Uninit` or a
-/// content of class `*`, the condition the end of the cell of a local asks.
+/// content of class `free`, the condition the end of the cell of a local asks.
 /// A content the kernel cannot read as `.Uninit` is taken as full.
 ///
 /// # Cost

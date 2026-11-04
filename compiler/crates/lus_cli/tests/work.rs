@@ -235,7 +235,7 @@ const GROW: &str = r#"
 memory = std.memory;
 (Ref, Access, Allocator) = std.memory;
 
-pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc, inst: A.Instance = A.home(.Unit)) {
+pub Vec = type (T: linear Type, items: List(T), A: Allocator = memory.malloc, inst: A.Instance = A.home(.Unit)) {
     Vec(
         len: u64,
         cap: u64,
@@ -248,17 +248,17 @@ pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc, inst: A
 };
 
 pub grow = function (
-    T: 1 Type,
+    T: linear Type,
     A: const Allocator,
     inst: A.Instance,
     state: A.State(inst),
     vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: 0 Vec(T = T, A = A, inst = inst),
+    held: ghost Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
     fits: A.Fits(T),
 ) -> (
     state,
-    after: 0 Vec(held.items, A = A, inst = inst),
+    after: ghost Vec(held.items, A = A, inst = inst),
     access: Access(vector, after),
     room: Maybe(Lt(nat(after.len), nat(after.cap))),
 ) {
@@ -295,7 +295,7 @@ pub grow = function (
             (state = resized, room = .Yes)
         }
         .Error(reason = old) {
-            (state = given, made = got) = A.alloc_array(state = resized, count = bigger, T = T, inst = inst, fits = fits);
+            (state = given, made = got) = A.allocate_array(state = resized, count = bigger, T = T, inst = inst, fits = fits);
             .Some(value = (at = fresh)) = got else {
                 .None { (state = given, room = .No) }
             };
@@ -303,7 +303,7 @@ pub grow = function (
             fresh_back = drop_replicate(nat(cap), nat(bigger), .Uninit, T = Content(T));
             (piece = front, same = front_at) = memory.slice(at = fresh, from = 0, count = cap);
             memory.move_array(count = cap, source = buf, target = front);
-            (state = taken) = A.free_array(state = given, at = buf, inst = inst);
+            (state = taken) = A.deallocate_array(state = given, at = buf, inst = inst);
             mut vector.cap = bigger;
             mut vector.buf = fresh;
             (state = taken, room = .Yes)

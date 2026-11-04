@@ -47,7 +47,7 @@
             (arg
               (name at))))
         (let
-          (name free)
+          (name untagged)
           (type
             (call
               (name Eq)

@@ -692,7 +692,7 @@ impl<'r> Conversion<'_, 'r> {
         }
         // Two lambdas are compared by their binders and then their bodies
         // (`lang.md` 2.3): a binder carries its mark (1.1), so the lambdas of
-        // `1 x: Nat` and of `* x: Nat` are two functions, which eta alone
+        // `linear x: Nat` and of `free x: Nat` are two functions, which eta alone
         // would not see.
         if let (Value::Lam(left_closure), Value::Lam(right_closure)) = (left, right) {
             return self.closures(at, (left, right), left_closure, right_closure);
@@ -1389,10 +1389,10 @@ impl<'r> Conversion<'_, 'r> {
     /// Two values that are neither glued nor functions nor metas: compared by
     /// what they are.
     /// Whether two function types written with two classes are of one kind
-    /// (`lang.md` 2.5): one is written `0` and the other, with its class
+    /// (`lang.md` 2.5): one is written `ghost` and the other, with its class
     /// computed, is erased by its result and its binders. The kind is read
     /// with no type for the variables in scope, so a type variable counts as
-    /// `1` and leaves the function running: an answer of one kind holds
+    /// `linear` and leaves the function running: an answer of one kind holds
     /// whatever they stand for. An error in the reading is an answer of two.
     ///
     /// # Cost
@@ -1487,7 +1487,7 @@ impl<'r> Conversion<'_, 'r> {
                 }
                 Ok(Conv::Equal)
             }
-            // A written `0 function` is another type than the same function
+            // A written `ghost function` is another type than the same function
             // type with its class computed, unless that one is erased too:
             // two function types are one when they are of one kind
             // (`lang.md` 2.5).

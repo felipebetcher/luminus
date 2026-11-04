@@ -29,7 +29,7 @@ fn nat_type<S: Terms>(kernel: &Kernel<'_, S>, at: Origin) -> Result<Value, Refus
 
 // ---- the terms ---------------------------------------------------------------------
 
-/// The type of `Array(elem, len)`: `elem` is a type of class `1` or `*`, and
+/// The type of `Array(elem, len)`: `elem` is a type of class `linear` or `free`, and
 /// `len` is a `Nat` (`lang.md` 2.10).
 ///
 /// # Cost
@@ -222,7 +222,7 @@ fn named_at<S: Terms>(
     expected: &Value,
 ) -> Result<Option<Value>, Refusal> {
     let ty = whnf(kernel, expected)?;
-    // A value of a type of class `0` is none the program has, and a proof
+    // A value of a type of class `ghost` is none the program has, and a proof
     // is not computed to look for a literal in it.
     let holds = match ty.kind() {
         ValueKind::Array(..) => true,
@@ -502,7 +502,7 @@ pub(crate) enum Stands {
 /// facts in scope. A list whose length is not decided is `Why::Mismatch`.
 ///
 /// Any other term does not stand for the array: one of another type, one in
-/// a position that runs or is tracked, where a list of class `0` is no
+/// a position that runs or is tracked, where a list of class `ghost` is no
 /// array.
 ///
 /// # Cost
@@ -843,7 +843,7 @@ struct Named {
 /// What `value` is read off when it is a name in hand. The head is computed
 /// up to a top-level constant and no further: a type names a constant by its
 /// name, and the name is a value in hand, closed, when the constant is a
-/// value in the program, of class `1` or `*` (`lang.md` 2.10, 2.15). It
+/// value in the program, of class `linear` or `free` (`lang.md` 2.10, 2.15). It
 /// stops too at a call that is a term and is given values ([`given_values`]).
 /// A variable is in hand when it is held in the program. `None` for any
 /// other value.
@@ -932,7 +932,7 @@ pub(crate) fn in_hand_typed<S: Terms>(
         let part_ty = binder_type(kernel, &telescope, binder, &earlier)?;
         earlier.push(part.clone());
         // A field that is erased is no value of the program, as an argument
-        // for a binder held at `0` is not, in [`given_values`].
+        // for a binder held at `ghost` is not, in [`given_values`].
         if crate::size::is_erased(kernel, cx, binder, &part_ty)?
             || is_integer_type(kernel, &part_ty)?
         {
@@ -1005,9 +1005,9 @@ fn held_by_name_at<S: Terms>(
 
 /// `value` read off a call that is a term and is given values (`lang.md`
 /// 2.10): a global name applied directly, a definition or an `extern` that
-/// runs, whose result is declared at `1` or `*`, and whose every argument
+/// runs, whose result is declared at `linear` or `free`, and whose every argument
 /// for a binder held in the program is a value in hand or of an integer
-/// type. An argument for a binder held at `0` is not looked at. The fields
+/// type. An argument for a binder held at `ghost` is not looked at. The fields
 /// read from the call follow it. `None` for any other value: a call of a
 /// local or of a function value has no global for its head, and `absurd`
 /// and `cast` give a result of a class not known.

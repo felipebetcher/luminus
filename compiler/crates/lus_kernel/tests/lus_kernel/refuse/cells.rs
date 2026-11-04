@@ -28,7 +28,7 @@ impl Mem {
         let mut fx = Fx::new();
         let many = fx.b.sort_of(SortClass::Many);
         let str_ty = fx.declare("Str", many, None, GlobalKind::Extern, false);
-        // List = 0 type (T: Type) { Nil; Cons(head: T, tail: List(T)); };
+        // List = ghost type (T: Type) { Nil; Cons(head: T, tail: List(T)); };
         let sort = fx.sort();
         let t = fx.erased("T", sort);
         let list = fx.b.declare_type_of("List", &[t], &[], Some(Class::Zero));
@@ -160,7 +160,7 @@ impl RefusedIn for Case {
 
 // ---- Array -------------------------------------------------------------------------------
 
-/// `A: 1 Type = Array(u64, 3)`, with the length a `u64` against a `Nat`.
+/// `A: linear Type = Array(u64, 3)`, with the length a `u64` against a `Nat`.
 fn array_length(broken: bool) -> Case {
     let mut m = Mem::new();
     let word = m.word();
@@ -182,7 +182,7 @@ fn an_array_whose_length_is_a_nat_passes() {
     array_length(false).accepted();
 }
 
-/// `A: 1 Type = Array(T, 3)` with `T` of class `0` against `u64`.
+/// `A: linear Type = Array(T, 3)` with `T` of class `ghost` against `u64`.
 fn array_element(broken: bool) -> Case {
     let mut m = Mem::new();
     let elem = if broken { m.nat() } else { m.word() };
@@ -442,7 +442,7 @@ enum Given {
 }
 
 /// `extern take: function (a: <0> Array(u64, 2)) -> Unit;` and `f = function
-/// (cells: 0 List(Content(u64)), others: 0 List(Content(Unit)), same: 0
+/// (cells: ghost List(Content(u64)), others: ghost List(Content(Unit)), same: 0
 /// Eq(Nat, length(cells), <known>)) -> Unit { take(<given>) }`. With `erased`
 /// the binder of `take` only mentions the array, and what it is given stands
 /// in an erased position; without it the array is in the program.

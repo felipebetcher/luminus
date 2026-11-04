@@ -6,7 +6,7 @@
 
 (Host, puts, exit, Exited) = std.effects;
 
-Grid = * type { Grid(a: u64, rows: Array(Array(u64, 2), 2)) };
+Grid = free type { Grid(a: u64, rows: Array(Array(u64, 2), 2)) };
 grid: Grid = .Grid(a = 1, rows = [[1, 2], [3, 4]]);
 
 constant = function () -> u64 {
@@ -20,5 +20,5 @@ main = function (host: Host(.Nil)) -> Exited {
     local = at.deref;
     match constant() == 3 { .Yes { puts(text = "grid.rows[1][0] is 3"); } .No { puts(text = "grid.rows[1][0] is not 3"); } };
     match local == 9 { .Yes { puts(text = "p.rows[1][1] is 9"); } .No { puts(text = "p.rows[1][1] is not 9"); } };
-    exit(status = local ^ 8)
+    exit(status = xor(a = local, b = 8).result)
 };

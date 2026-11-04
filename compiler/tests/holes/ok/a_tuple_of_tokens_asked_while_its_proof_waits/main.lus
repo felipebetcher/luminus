@@ -7,7 +7,7 @@
 
 Pair = type { Pair(n: u64, ok: Le(nat(n), 9)) };
 
-need = function (at: Ref(Pair), v: 0 Pair, cell: (state: Access(at, .Init(v)))) -> (cell) { };
+need = function (at: Ref(Pair), v: ghost Pair, cell: (state: Access(at, .Init(v)))) -> (cell) { };
 
 give = function (
     B: function (k: Nat) -> tracked Type,

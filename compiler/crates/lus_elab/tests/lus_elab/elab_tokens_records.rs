@@ -28,7 +28,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn a_field_is_read_and_the_record_is_mended_as_it_was() {
     let out = passes(
         "a_field_is_read_and_the_record_is_mended_as_it_was",
-        "pub get = function (p: Ref(Point), old: 0 Point, access: Access(p, old)) -> (got: u64, access) {\n\
+        "pub get = function (p: Ref(Point), old: ghost Point, access: Access(p, old)) -> (got: u64, access) {\n\
          \x20   value = p.x;\n\
          \x20   (got = value)\n\
          };\n",
@@ -40,20 +40,20 @@ fn a_field_is_read_and_the_record_is_mended_as_it_was() {
 /// A record is built in its cell field by field (`lang.md` 2.10): the
 /// access to an empty cell is cut into empty cells, each is written, and
 /// the record is mended where it is read whole, as the constructor applied
-/// to what the cells hold. `free` asks the cell empty, and a `Point` is of
-/// class `*`: its content is forgotten.
+/// to what the cells hold. `deallocate` asks the cell empty, and a `Point` is of
+/// class `free`: its content is forgotten.
 #[test]
 fn a_record_in_a_heap_cell_is_written_field_by_field_and_read_whole() {
     let out = passes(
         "a_record_in_a_heap_cell_is_written_field_by_field_and_read_whole",
         "pub build = function (state: Heap) -> (state, first: u64, same: Eq(first, 3)) {\n\
-         \x20   .Some(value = (at = p)) = memory.alloc(T = Point).made else {\n\
+         \x20   .Some(value = (at = p)) = memory.allocate(T = Point).made else {\n\
          \x20       .None { (first = 3, same = .Refl) }\n\
          \x20   };\n\
          \x20   mut p.x = 3;\n\
          \x20   mut p.y = 4;\n\
          \x20   whole = p.deref;\n\
-         \x20   memory.free(at = p);\n\
+         \x20   memory.deallocate(at = p);\n\
          \x20   (first = whole.x, same = .Refl)\n\
          };\n",
     );
@@ -72,11 +72,11 @@ fn a_record_in_a_heap_cell_is_written_field_by_field_and_read_whole() {
 fn a_record_cut_below_part_one_is_mended_as_it_was() {
     let out = passes(
         "a_record_cut_below_part_one_is_mended_as_it_was",
-        "pub get = function (p: Ref(Point), old: 0 Point, read: Access(p, old, 1/2)) -> (got: u64, read) {\n\
+        "pub get = function (p: Ref(Point), old: ghost Point, read: Access(p, old, 1/2)) -> (got: u64, read) {\n\
          \x20   value = p.y;\n\
          \x20   (got = value)\n\
          };\n\
-         pub any = function (p: Ref(Point), old: 0 Point, part: Part, read: Access(p, old, part)) -> (got: u64, read) {\n\
+         pub any = function (p: Ref(Point), old: ghost Point, part: Part, read: Access(p, old, part)) -> (got: u64, read) {\n\
          \x20   value = p.y;\n\
          \x20   (got = value)\n\
          };\n",
@@ -91,10 +91,10 @@ fn a_record_cut_below_part_one_is_mended_as_it_was() {
 fn a_function_takes_the_address_of_one_field_and_writes_it() {
     let out = passes(
         "a_function_takes_the_address_of_one_field_and_writes_it",
-        "pub seven = function (at: Ref(u64), old: 0 u64, access: Access(at, old)) -> (access: Access(at, 7)) {\n\
+        "pub seven = function (at: Ref(u64), old: ghost u64, access: Access(at, old)) -> (access: Access(at, 7)) {\n\
          \x20   mut at.deref = 7;\n\
          };\n\
-         pub caller = function (p: Ref(Point), old: 0 Point, access: Access(p, old))\n\
+         pub caller = function (p: Ref(Point), old: ghost Point, access: Access(p, old))\n\
          \x20   -> (access: Access(p, .Point(x = 7, y = old.y))) {\n\
          \x20   seven(at = p.x.ref);\n\
          };\n",
@@ -110,16 +110,16 @@ fn a_function_takes_the_address_of_one_field_and_writes_it() {
 fn a_field_of_a_content_of_a_some_type_is_written_and_mended() {
     passes(
         "a_field_of_a_content_of_a_some_type_is_written_and_mended",
-        "pub Rows = type (T: 1 Type, items: List(T)) { pub Rows(count: u64, more: u64) };\n\
-         pub seven = function (at: Ref(u64), old: 0 u64, access: Access(at, old)) -> (access: Access(at, 7)) {\n\
+        "pub Rows = type (T: linear Type, items: List(T)) { pub Rows(count: u64, more: u64) };\n\
+         pub seven = function (at: Ref(u64), old: ghost u64, access: Access(at, old)) -> (access: Access(at, 7)) {\n\
          \x20   mut at.deref = 7;\n\
          };\n\
-         pub through = function (p: Ref(Rows(T = u64)), c: 0 Rows(T = u64), access: Access(p, c))\n\
-         \x20   -> (after: 0 Rows(T = u64), access: Access(p, after)) {\n\
+         pub through = function (p: Ref(Rows(T = u64)), c: ghost Rows(T = u64), access: Access(p, c))\n\
+         \x20   -> (after: ghost Rows(T = u64), access: Access(p, after)) {\n\
          \x20   seven(at = p.count.ref);\n\
          };\n\
-         pub written = function (p: Ref(Rows(T = u64)), c: 0 Rows(T = u64), access: Access(p, c))\n\
-         \x20   -> (after: 0 Rows(T = u64), access: Access(p, after), same: Eq(after.items, c.items)) {\n\
+         pub written = function (p: Ref(Rows(T = u64)), c: ghost Rows(T = u64), access: Access(p, c))\n\
+         \x20   -> (after: ghost Rows(T = u64), access: Access(p, after), same: Eq(after.items, c.items)) {\n\
          \x20   mut p.count = 7;\n\
          \x20   (same = .Refl)\n\
          };\n",
@@ -133,9 +133,9 @@ fn a_field_of_a_content_of_a_some_type_is_written_and_mended() {
 fn a_field_is_read_and_written_and_the_result_finds_what_it_holds() {
     passes(
         "a_field_is_read_and_written_and_the_result_finds_what_it_holds",
-        "pub move_right = function (p: Ref(Point), old: 0 Point, write: Access(p, old),\n\
+        "pub move_right = function (p: Ref(Point), old: ghost Point, write: Access(p, old),\n\
          \x20                      fits: Lt(add(nat(old.x), 1), pow2(64)))\n\
-         \x20   -> (x: 0 u64, moved: Eq(nat(x), add(nat(old.x), 1)), write: Access(p, .Point(x, y = old.y))) {\n\
+         \x20   -> (x: ghost u64, moved: Eq(nat(x), add(nat(old.x), 1)), write: Access(p, .Point(x, y = old.y))) {\n\
          \x20   mut p.x = p.x + 1;\n\
          };\n",
     );
@@ -150,10 +150,10 @@ fn a_fact_of_a_record_is_decided_again_after_a_write() {
     let out = passes(
         "a_fact_of_a_record_is_decided_again_after_a_write",
         "pub Counted = type {\n\
-         \x20   Counted(count: u64, at: Ref(u64), held: 0 u64, access: Access(at, held), ok: Eq(held, count)),\n\
+         \x20   Counted(count: u64, at: Ref(u64), held: ghost u64, access: Access(at, held), ok: Eq(held, count)),\n\
          };\n\
-         pub set = function (c: Ref(Counted), old: 0 Counted, access: Access(c, old))\n\
-         \x20   -> (after: 0 Counted, access: Access(c, after), same: Eq(after.count, 5)) {\n\
+         pub set = function (c: Ref(Counted), old: ghost Counted, access: Access(c, old))\n\
+         \x20   -> (after: ghost Counted, access: Access(c, after), same: Eq(after.count, 5)) {\n\
          \x20   mut c.count = 5;\n\
          \x20   at = c.at;\n\
          \x20   mut at.deref = 5;\n\
@@ -176,10 +176,10 @@ fn a_fact_of_a_record_that_fails_names_its_field() {
         "a_fact_of_a_record_that_fails_names_its_field",
         "LUS3002",
         "pub Counted = type {\n\
-         \x20   Counted(count: u64, at: Ref(u64), held: 0 u64, access: Access(at, held), ok: Eq(held, count)),\n\
+         \x20   Counted(count: u64, at: Ref(u64), held: ghost u64, access: Access(at, held), ok: Eq(held, count)),\n\
          };\n\
-         pub set = function (c: Ref(Counted), old: 0 Counted, access: Access(c, old), other: u64)\n\
-         \x20   -> (after: 0 Counted, access: Access(c, after)) {\n\
+         pub set = function (c: Ref(Counted), old: ghost Counted, access: Access(c, old), other: u64)\n\
+         \x20   -> (after: ghost Counted, access: Access(c, after)) {\n\
          \x20   mut c.count = other;\n\
          };\n",
     );
@@ -217,7 +217,7 @@ fn a_field_of_a_field_cuts_both_records_and_mends_both() {
     let out = passes(
         "a_field_of_a_field_cuts_both_records_and_mends_both",
         "pub Line = type { Line(from: Point, to: Point) };\n\
-         pub reach = function (line: Ref(Line), old: 0 Line, access: Access(line, old))\n\
+         pub reach = function (line: Ref(Line), old: ghost Line, access: Access(line, old))\n\
          \x20   -> (access: Access(line, .Line(from = old.from, to = .Point(x = old.to.x, y = 9)))) {\n\
          \x20   mut line.to.y = 9;\n\
          };\n",
@@ -233,7 +233,7 @@ fn a_field_of_a_field_cuts_both_records_and_mends_both() {
 fn a_record_is_cut_at_an_address_proved_the_same() {
     let out = passes(
         "a_record_is_cut_at_an_address_proved_the_same",
-        "pub get = function (p: Ref(Point), q: Ref(Point), old: 0 Point, same: Eq(q, p), access: Access(p, old))\n\
+        "pub get = function (p: Ref(Point), q: Ref(Point), old: ghost Point, same: Eq(q, p), access: Access(p, old))\n\
          \x20   -> (got: u64, access: Access(p, old)) {\n\
          \x20   value = q.x;\n\
          \x20   (got = value)\n\
@@ -250,8 +250,8 @@ fn a_record_is_cut_at_an_address_proved_the_same() {
 fn a_record_is_mended_beside_an_access_not_proved_apart() {
     let out = passes(
         "a_record_is_mended_beside_an_access_not_proved_apart",
-        "pub Held = type { Held(at: Ref(Point), value: 0 Point, access: Access(at, value)) };\n\
-         pub set = function (p: Ref(Point), q: Ref(Point), a: 0 Point, b: 0 Point,\n\
+        "pub Held = type { Held(at: Ref(Point), value: ghost Point, access: Access(at, value)) };\n\
+         pub set = function (p: Ref(Point), q: Ref(Point), a: ghost Point, b: ghost Point,\n\
          \x20                   left: Access(p, a), right: Access(q, b))\n\
          \x20   -> (held: Held, right) {\n\
          \x20   mut p.x = 1;\n\
@@ -274,7 +274,7 @@ fn a_field_that_mentions_another_is_written_while_the_other_stands() {
     let out = passes(
         "a_field_that_mentions_another_is_written_while_the_other_stands",
         &format!(
-            "{PAIR}pub swap_in = function (p: Ref(Pair), old: 0 Pair, access: Access(p, old), m: u64, to: Ref(Array(u64, nat(m))))\n\
+            "{PAIR}pub swap_in = function (p: Ref(Pair), old: ghost Pair, access: Access(p, old), m: u64, to: Ref(Array(u64, nat(m))))\n\
              \x20   -> (access: Access(p, .Pair(n = m, at = to))) {{\n\
              \x20   mut p.at = to;\n\
              \x20   mut p.n = m;\n\
@@ -295,7 +295,7 @@ fn a_field_that_mentions_another_is_read_at_the_type_of_the_field() {
     passes(
         "a_field_that_mentions_another_is_read_at_the_type_of_the_field",
         &format!(
-            "{PAIR}pub first = function (p: Ref(Pair), old: 0 Pair, access: Access(p, old))\n\
+            "{PAIR}pub first = function (p: Ref(Pair), old: ghost Pair, access: Access(p, old))\n\
              \x20   -> (at: Ref(Array(u64, nat(old.n))), access) {{\n\
              \x20   found = p.at;\n\
              \x20   (at = found)\n\
@@ -330,8 +330,8 @@ fn a_store_to_one_field_and_the_whole_asked_with_the_content_the_mend_gives() {
         FILE,
         "a_store_to_one_field_and_the_whole_asked_with_the_content_the_mend_gives",
         &format!(
-            "{STACK}pub clear = function (s: Ref(Stack), held: 0 Stack, access: Access(s, held))\n\
-             \x20   -> (after: 0 Stack(.Nil), access: Access(s, after)) {{\n\
+            "{STACK}pub clear = function (s: Ref(Stack), held: ghost Stack, access: Access(s, held))\n\
+             \x20   -> (after: ghost Stack(.Nil), access: Access(s, after)) {{\n\
              \x20   mut s.len = 0;\n\
              }};\n"
         ),
@@ -351,9 +351,9 @@ fn a_field_whose_content_needs_an_equation_in_scope_is_cast_along_it() {
         FILE,
         "a_field_whose_content_needs_an_equation_in_scope_is_cast_along_it",
         &format!(
-            "{STACK}pub set = function (s: Ref(Stack), held: 0 Stack, access: Access(s, held), index: u64, value: u64,\n\
+            "{STACK}pub set = function (s: Ref(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,\n\
              \x20                  in_bounds: Lt(nat(index), length(held.items)))\n\
-             \x20   -> (after: 0 Stack(set_nth(held.items, nat(index), value)), access: Access(s, after)) {{\n\
+             \x20   -> (after: ghost Stack(set_nth(held.items, nat(index), value)), access: Access(s, after)) {{\n\
              \x20   mut s.buf[index] = value;\n\
              \x20   same_len = length_set_nth(held.items, nat(index), value);\n\
              \x20   stored = set_nth_append(held.items, [.Uninit; sub(nat(held.cap), nat(held.len))], nat(index), value, in_bounds);\n\
@@ -377,9 +377,9 @@ fn an_equation_in_scope_whose_proof_holds_a_hole_is_read_by_the_mend() {
         FILE,
         "an_equation_in_scope_whose_proof_holds_a_hole_is_read_by_the_mend",
         &format!(
-            "{STACK}pub set = function (s: Ref(Stack), held: 0 Stack, access: Access(s, held), index: u64, value: u64,\n\
+            "{STACK}pub set = function (s: Ref(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,\n\
              \x20                  in_bounds: Lt(nat(index), length(held.items)))\n\
-             \x20   -> (after: 0 Stack(set_nth(held.items, nat(index), value)), access: Access(s, after)) {{\n\
+             \x20   -> (after: ghost Stack(set_nth(held.items, nat(index), value)), access: Access(s, after)) {{\n\
              \x20   mut s.buf[index] = value;\n\
              \x20   same_len = length_set_nth(held.items, nat(index), value);\n\
              \x20   stored = set_nth_append(held.items, [.Uninit; sub(nat(held.cap), nat(held.len))], nat(index), value, _);\n\
@@ -397,9 +397,9 @@ fn a_hole_that_fails_in_an_equation_the_mend_needs_is_the_error() {
         "a_hole_that_fails_in_an_equation_the_mend_needs_is_the_error",
         "LUS3001",
         &format!(
-            "{STACK}pub set = function (s: Ref(Stack), held: 0 Stack, access: Access(s, held), index: u64, value: u64,\n\
+            "{STACK}pub set = function (s: Ref(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,\n\
              \x20                  in_cap: Lt(nat(index), nat(held.cap)))\n\
-             \x20   -> (after: 0 Stack(set_nth(held.items, nat(index), value)), access: Access(s, after)) {{\n\
+             \x20   -> (after: ghost Stack(set_nth(held.items, nat(index), value)), access: Access(s, after)) {{\n\
              \x20   mut s.buf[index] = value;\n\
              \x20   same_len = length_set_nth(held.items, nat(index), value);\n\
              \x20   stored = set_nth_append(held.items, [.Uninit; sub(nat(held.cap), nat(held.len))], nat(index), value, _);\n\
@@ -432,7 +432,7 @@ fn a_field_asked_outside_the_module_of_its_record_is_refused() {
         "LUS4022",
         &[("lib/shapes.lus", SHAPES)],
         "(Size) = std.shapes;\n\
-         pub get = function (s: Ref(Size), old: 0 Size, access: Access(s, old)) -> (got: u64, access) {\n\
+         pub get = function (s: Ref(Size), old: ghost Size, access: Access(s, old)) -> (got: u64, access) {\n\
          \x20   value = s.wide;\n\
          \x20   (got = value)\n\
          };\n",
@@ -448,7 +448,7 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_token_with_no_part_is_refused(
         "a_cut_below_part_one_of_a_content_that_holds_a_token_with_no_part_is_refused",
         "LUS4019",
         "pub Keeper = type { Keeper(count: u64, heap: Heap) };\n\
-         pub get = function (k: Ref(Keeper), old: 0 Keeper, read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
+         pub get = function (k: Ref(Keeper), old: ghost Keeper, read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
          \x20   value = k.count;\n\
          \x20   (got = value)\n\
          };\n",
@@ -468,10 +468,10 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_token_with_no_part_is_refused(
 fn a_cut_below_part_one_of_a_content_that_holds_a_stake_scales_the_stake() {
     let out = passes(
         "a_cut_below_part_one_of_a_content_that_holds_a_stake_scales_the_stake",
-        "(Name) = std.ghost;\n\
+        "(Name) = std.ghost_state;\n\
          (Stake) = std.invariant;\n\
          pub Keeper = type (name: Name) { Keeper(count: u64, stake: Stake(name, 1/2)) };\n\
-         pub get = function (name: Name, k: Ref(Keeper(name)), old: 0 Keeper(name),\n\
+         pub get = function (name: Name, k: Ref(Keeper(name)), old: ghost Keeper(name),\n\
          \x20   read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
          \x20   value = k.count;\n\
          \x20   (got = value)\n\
@@ -490,7 +490,7 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_device_or_a_seen_scales_it() {
         "a_cut_below_part_one_of_a_content_that_holds_a_device_scales_the_device",
         "(Device) = std.device;\n\
          pub Keeper = type (reg: Ref(u64)) { Keeper(count: u64, device: Device(reg, 1/2)) };\n\
-         pub get = function (reg: Ref(u64), k: Ref(Keeper(reg)), old: 0 Keeper(reg),\n\
+         pub get = function (reg: Ref(u64), k: Ref(Keeper(reg)), old: ghost Keeper(reg),\n\
          \x20   read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
          \x20   value = k.count;\n\
          \x20   (got = value)\n\
@@ -500,10 +500,10 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_device_or_a_seen_scales_it() {
     assert!(out.dump.contains("Device(u64, reg, 1/4)"), "{}", out.dump);
     let out = passes(
         "a_cut_below_part_one_of_a_content_that_holds_a_seen_scales_the_seen",
-        "(Name) = std.ghost;\n\
+        "(Name) = std.ghost_state;\n\
          (Seen) = std.atomic;\n\
          pub Keeper = type (at: Ref(u64), id: Name) { Keeper(count: u64, seen: Seen(at, id, 1/2)) };\n\
-         pub get = function (at: Ref(u64), id: Name, k: Ref(Keeper(at, id)), old: 0 Keeper(at, id),\n\
+         pub get = function (at: Ref(u64), id: Name, k: Ref(Keeper(at, id)), old: ghost Keeper(at, id),\n\
          \x20   read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
          \x20   value = k.count;\n\
          \x20   (got = value)\n\
@@ -520,7 +520,7 @@ fn a_record_asked_whole_with_an_empty_field_names_the_field() {
     let out = fails(
         "a_record_asked_whole_with_an_empty_field_names_the_field",
         "LUS4005",
-        "pub half = function (p: Ref(Point), access: Access(p, .Uninit)) -> (after: 0 Point, access: Access(p, after)) {\n\
+        "pub half = function (p: Ref(Point), access: Access(p, .Uninit)) -> (after: ghost Point, access: Access(p, after)) {\n\
          \x20   mut p.x = 3;\n\
          };\n",
     );
@@ -535,7 +535,7 @@ fn a_mend_to_another_content_below_part_one_is_refused() {
     let out = fails(
         "a_mend_to_another_content_below_part_one_is_refused",
         "LUS4019",
-        "pub other = function (p: Ref(Point), old: 0 Point, new: 0 Point, read: Access(p, old, 1/2))\n\
+        "pub other = function (p: Ref(Point), old: ghost Point, new: ghost Point, read: Access(p, old, 1/2))\n\
          \x20   -> (got: u64, read: Access(p, new, 1/2)) {\n\
          \x20   value = p.x;\n\
          \x20   (got = value)\n\
@@ -557,8 +557,8 @@ fn a_mend_that_would_change_the_content_below_part_one_is_refused() {
         "a_mend_that_would_change_the_content_below_part_one_is_refused",
         "LUS4019",
         &format!(
-            "{STACK}pub other = function (s: Ref(Stack), held: 0 Stack, read: Access(s, held, 1/2))\n\
-             \x20   -> (got: u64, after: 0 Stack(.Nil), read: Access(s, after, 1/2)) {{\n\
+            "{STACK}pub other = function (s: Ref(Stack), held: ghost Stack, read: Access(s, held, 1/2))\n\
+             \x20   -> (got: u64, after: ghost Stack(.Nil), read: Access(s, after, 1/2)) {{\n\
              \x20   count = s.len;\n\
              \x20   (got = count)\n\
              }};\n"
@@ -571,18 +571,18 @@ fn a_mend_that_would_change_the_content_below_part_one_is_refused() {
     );
 }
 
-/// A record in a cell is forgotten field by field (`lang.md` 2.10): `free`
+/// A record in a cell is forgotten field by field (`lang.md` 2.10): `deallocate`
 /// asks the cell empty while the access to it is cut, each field of class
-/// `*` is forgotten, and the record is mended empty at the type of its
-/// cell, which `free` names `T`.
+/// `free` is forgotten, and the record is mended empty at the type of its
+/// cell, which `deallocate` names `T`.
 #[test]
 fn a_record_cut_by_field_is_forgotten_field_by_field_where_it_is_freed() {
     let out = passes(
         "a_record_cut_by_field_is_forgotten_field_by_field_where_it_is_freed",
-        "pub take = function (state: Heap, p: Ref(Point), old: 0 Point, access: Access(p, old), alloc: Alloc(p))\n\
+        "pub take = function (state: Heap, p: Ref(Point), old: ghost Point, access: Access(p, old), alloc: Alloc(p))\n\
          \x20   -> (state, got: u64, same: Eq(got, old.x)) {\n\
          \x20   got = p.x;\n\
-         \x20   memory.free(at = p);\n\
+         \x20   memory.deallocate(at = p);\n\
          \x20   (got)\n\
          };\n",
     );
@@ -591,19 +591,19 @@ fn a_record_cut_by_field_is_forgotten_field_by_field_where_it_is_freed() {
 }
 
 /// A field used once must have been moved out before the record is
-/// forgotten (`lang.md` 2.10): only a field of class `*` is. `free` asks
+/// forgotten (`lang.md` 2.10): only a field of class `free` is. `free` asks
 /// the cell of `inner` empty, and it still holds its value.
 #[test]
 fn a_record_freed_with_a_field_used_once_still_in_it_is_refused() {
     let out = fails(
         "a_record_freed_with_a_field_used_once_still_in_it_is_refused",
         "LUS3002",
-        "pub Once = 1 type { Once(word: u64) };\n\
+        "pub Once = linear type { Once(word: u64) };\n\
          pub Kept = type { Kept(count: u64, inner: Once) };\n\
-         pub take = function (state: Heap, p: Ref(Kept), old: 0 Kept, access: Access(p, old), alloc: Alloc(p))\n\
+         pub take = function (state: Heap, p: Ref(Kept), old: ghost Kept, access: Access(p, old), alloc: Alloc(p))\n\
          \x20   -> (state, got: u64) {\n\
          \x20   got = p.count;\n\
-         \x20   memory.free(at = p);\n\
+         \x20   memory.deallocate(at = p);\n\
          \x20   (got)\n\
          };\n",
     );
@@ -629,25 +629,25 @@ fn a_result_left_out_is_found_by_the_mend_at_an_exit_inside_a_branch() {
         FILE,
         "a_result_left_out_is_found_by_the_mend_at_an_exit_inside_a_branch",
         &format!(
-            "{STACK}pub room = function (state: Heap, s: Ref(Stack), held: 0 Stack, access: Access(s, held))\n\
-             \x20   -> (state, after: 0 Stack(held.items), access: Access(s, after),\n\
+            "{STACK}pub room = function (state: Heap, s: Ref(Stack), held: ghost Stack, access: Access(s, held))\n\
+             \x20   -> (state, after: ghost Stack(held.items), access: Access(s, after),\n\
              \x20       room: Maybe(Lt(nat(after.len), nat(after.cap)))) {{\n\
              \x20   len = s.len;\n\
              \x20   cap = s.cap;\n\
              \x20   .No = len < cap else {{\n\
              \x20       .Yes {{ (room = .Yes) }}\n\
              \x20   }};\n\
-             \x20   match memory.alloc_array(count = 4, T = u64).made {{\n\
+             \x20   match memory.allocate_array(count = 4, T = u64).made {{\n\
              \x20       .None {{ (room = .No) }}\n\
              \x20       .Some(value = (at = fresh)) {{\n\
-             \x20           .Some(value = (at = other)) = memory.alloc_array(count = 4, T = u64).made else {{\n\
+             \x20           .Some(value = (at = other)) = memory.allocate_array(count = 4, T = u64).made else {{\n\
              \x20               .None {{\n\
-             \x20                   memory.free_array(at = fresh);\n\
+             \x20                   memory.deallocate_array(at = fresh);\n\
              \x20                   (room = .No)\n\
              \x20               }}\n\
              \x20           }};\n\
-             \x20           memory.free_array(at = fresh);\n\
-             \x20           memory.free_array(at = other);\n\
+             \x20           memory.deallocate_array(at = fresh);\n\
+             \x20           memory.deallocate_array(at = other);\n\
              \x20           (room = .No)\n\
              \x20       }}\n\
              \x20   }}\n\
@@ -656,7 +656,7 @@ fn a_result_left_out_is_found_by_the_mend_at_an_exit_inside_a_branch() {
     );
     assert!(
         out.dump.contains(
-            "mend(Init((items: 0 List(u64), self: Stack(items)), (held.items, held.self)),"
+            "mend(Init((items: ghost List(u64), self: Stack(items)), (held.items, held.self)),"
         ),
         "{}",
         out.dump
@@ -675,15 +675,15 @@ fn a_result_left_out_at_an_exit_after_a_store_owes_the_facts_of_the_record() {
         "a_result_left_out_at_an_exit_after_a_store_owes_the_facts_of_the_record",
         "LUS3002",
         &format!(
-            "{STACK}pub room = function (state: Heap, s: Ref(Stack), held: 0 Stack, access: Access(s, held))\n\
-             \x20   -> (state, after: 0 Stack(held.items), access: Access(s, after), room: Maybe(Unit)) {{\n\
-             \x20   match memory.alloc_array(count = 4, T = u64).made {{\n\
+            "{STACK}pub room = function (state: Heap, s: Ref(Stack), held: ghost Stack, access: Access(s, held))\n\
+             \x20   -> (state, after: ghost Stack(held.items), access: Access(s, after), room: Maybe(Unit)) {{\n\
+             \x20   match memory.allocate_array(count = 4, T = u64).made {{\n\
              \x20       .None {{\n\
              \x20           mut s.len = 0;\n\
              \x20           (room = .No)\n\
              \x20       }}\n\
              \x20       .Some(value = (at = fresh)) {{\n\
-             \x20           memory.free_array(at = fresh);\n\
+             \x20           memory.deallocate_array(at = fresh);\n\
              \x20           (room = .Yes)\n\
              \x20       }}\n\
              \x20   }}\n\
@@ -715,7 +715,7 @@ pub extern make: tracked function (
 /// lent: the cells of its fields and its shell, and the block before the
 /// cell and after it, each written at an address of the block.
 const REST: &str = "\
-Rest = function (s: Ref(Stack), held: 0 Stack, index: Nat, in_bounds: Lt(index, length(held.items)))
+Rest = function (s: Ref(Stack), held: ghost Stack, index: Nat, in_bounds: Lt(index, length(held.items)))
     -> tracked Type {
     (
         len_cell: Access(s.len.ref, held.len),
@@ -736,7 +736,7 @@ Rest = function (s: Ref(Stack), held: 0 Stack, index: Nat, in_bounds: Lt(index, 
 
 /// The same with the block after the cell left out.
 const REST_NO_BACK: &str = "\
-Rest = function (s: Ref(Stack), held: 0 Stack, index: Nat, in_bounds: Lt(index, length(held.items)))
+Rest = function (s: Ref(Stack), held: ghost Stack, index: Nat, in_bounds: Lt(index, length(held.items)))
     -> tracked Type {
     (
         len_cell: Access(s.len.ref, held.len),
@@ -754,14 +754,14 @@ Rest = function (s: Ref(Stack), held: 0 Stack, index: Nat, in_bounds: Lt(index, 
 /// The body of a function that lends the cell at `index` of the block of a
 /// `Stack`, over one of the two `Rest` above.
 const LEND: &str = "\
-pub lend = function (s: Ref(Stack), held: 0 Stack, access: Access(s, held), index: u64,
+pub lend = function (s: Ref(Stack), held: ghost Stack, access: Access(s, held), index: u64,
                      in_bounds: Lt(nat(index), length(held.items)))
     -> (element: Ref(u64), same: Eq(element, at_cell(held.buf, nat(index))),
         piece: Access(element, nth(held.items, nat(index), in_bounds)),
         back: Trade(Access(element, nth(held.items, nat(index), in_bounds)), Access(s, held))) {
     buf = s.buf;
     (cell = element, same = cell_at) = memory.index(at = buf, i = index);
-    item: 0 u64 = nth(held.items, nat(index), in_bounds);
+    item: ghost u64 = nth(held.items, nat(index), in_bounds);
     cells = append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))]);
     any_bound = nth_same(held.items, nat(index), in_bounds, _);
     unchanged = update_same(nat(index), c = cells);

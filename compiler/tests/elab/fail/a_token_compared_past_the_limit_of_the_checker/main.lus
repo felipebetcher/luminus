@@ -1,4 +1,4 @@
-// The request for `tail` is compared with the access `alloc_array` gave,
+// The request for `tail` is compared with the access `allocate_array` gave,
 // with `offset_whole` in scope, and the comparison of the two addresses
 // goes past a limit of the checker. The token in scope may be the one
 // asked, so this decides nothing: LUS9002, with the error the request would
@@ -15,7 +15,7 @@ Tail = type (words: Nat, block: Ref(Array(u64, words))) {
 };
 
 open = function (count: usize, heap: Heap) -> (heap, made: Option((block: Ref(Array(u64, nat(count))), held: Tail(block), alloc: Alloc(block)))) {
-    .Some(value = (at = block)) = memory.alloc_array(count, T = u64).made else {
+    .Some(value = (at = block)) = memory.allocate_array(count, T = u64).made else {
         .None { (made = .None) }
     };
     whole = memory.offset_whole(at = block);

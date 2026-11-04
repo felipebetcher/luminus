@@ -1033,7 +1033,7 @@ fn bare_type<'r>(ctx: &Ctx<'_, 'r>, ty: ExprId) -> Elab<'r, ()> {
                 return Err(ElabError::of(Diagnostic::new(
                     codes::DECLARATION_WRITES_BARE_TYPE,
                     loc,
-                    "declare the class: `0 Type`, `1 Type`, `tracked Type` or `* Type`",
+                    "declare the class: `ghost Type`, `linear Type`, `tracked Type` or `free Type`",
                 )));
             }
             Expr::Function(id) => match ast.function(id).and_then(|data| data.result) {
@@ -1057,7 +1057,7 @@ fn bare_type<'r>(ctx: &Ctx<'_, 'r>, ty: ExprId) -> Elab<'r, ()> {
 const MAX_RESULTS: u32 = 512;
 
 /// The class of a declared value, which decides what it is (`lang.md` 2.2):
-/// a ghost constant for `0`, a symbol for `*`, and LUS2031 for `1`, a
+/// a ghost constant for `ghost`, a symbol for `free`, and LUS2031 for `linear`, a
 /// resource from nothing, and for a value of type `Empty`, which is always
 /// false. A declared type or function keeps its kind: its
 /// class says whether it produces code.
@@ -1124,7 +1124,7 @@ fn value_from_a_symbol<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, loc: Loc) -> E
     )
 }
 
-/// LUS2031: a declared or top-level value of a class that is used once, `1`
+/// LUS2031: a declared or top-level value of a class that is used once, `linear`
 /// or `tracked` (`lang.md` 2.2).
 fn value_used_once<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -1377,7 +1377,7 @@ fn define<'r>(
         }
         return Ok(());
     }
-    // A definition of class `0`, a `0 function` or a ghost constant among
+    // A definition of class `ghost`, a `ghost function` or a ghost constant among
     // them, has no runtime code, so nothing in it is a closed computation
     // (`lang.md` 2.15).
     let ghost = ctx
@@ -1418,7 +1418,7 @@ fn define<'r>(
     }
     zonk_global_ty(ctx, global)?;
     // Every mention of a top-level name is its value, so a value of class
-    // `1` there would be a resource from nothing (`lang.md` 2.2).
+    // `linear` there would be a resource from nothing (`lang.md` 2.2).
     let ty = crate::expr::global_type(ctx, global)?;
     let class = roles::class_here(ctx, &ty)?;
     if matches!(class, Class4::One | Class4::Tracked) {
@@ -1473,8 +1473,8 @@ fn no_mention_of_main<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, ()> {
 
 /// Checks by class every type the definition put where a sort with a class
 /// is expected, an argument given to a binder of type `c Type` or any other
-/// place, now that its holes are decided: `* Type` takes a type of class `*`,
-/// `1 Type` one of class `1` or `*` or not known, `0 Type` one of class `0`
+/// place, now that its holes are decided: `free Type` takes a type of class `free`,
+/// `linear Type` one of class `linear` or `free` or not known, `ghost Type` one of class `ghost`
 /// (`lang.md` 1.3). A mismatch is LUS2019.
 fn check_classes<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
     for mut check in ctx.take_class_checks() {
@@ -1518,7 +1518,7 @@ fn check_classes<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
     Ok(())
 }
 
-/// What LUS2019 says of a binder written `1` whose type at a call is not in
+/// What LUS2019 says of a binder written `linear` whose type at a call is not in
 /// the program (`lang.md` 1.2).
 ///
 /// # Cost
@@ -1530,7 +1530,7 @@ fn check_classes<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
 /// `crate::call::note_class_checks`, [`crate::top::check_classes`].
 pub(crate) fn marked_misfit(binder: &str, ty: &str, class: &str) -> String {
     format!(
-        "`{binder}` is written `1`, so its type is in the program at each call, and here it is `{ty}`, of class `{class}`"
+        "`{binder}` is written `linear`, so its type is in the program at each call, and here it is `{ty}`, of class `{class}`"
     )
 }
 
@@ -1709,8 +1709,8 @@ fn elaborate_value<'r>(
 }
 
 /// The declared type of a top-level definition, and whether it is written
-/// `0` (`lang.md` 1.2): `1` makes a value of class `1`, which the top level
-/// has none of (LUS2031, `lang.md` 2.2), and `0` makes a ghost constant,
+/// `ghost` (`lang.md` 1.2): `linear` makes a value of class `linear`, which the top level
+/// has none of (LUS2031, `lang.md` 2.2), and `ghost` makes a ghost constant,
 /// erased, with no place in code.
 fn definition_type<'r>(ctx: &mut Ctx<'_, 'r>, written: ExprId) -> Elab<'r, (TermId, bool)> {
     let (ty, mark) = function::binding_type(ctx, written)?;

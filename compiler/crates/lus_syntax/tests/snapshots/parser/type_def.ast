@@ -3,7 +3,7 @@
     (params
       (binder T
         (type
-          (mark *
+          (mark free
             (type)))))
     (ctor_decl (pub) None)
     (ctor_decl (pub) Some
@@ -12,7 +12,7 @@
           (type
             (name T)))))))
 (def Eq
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder T

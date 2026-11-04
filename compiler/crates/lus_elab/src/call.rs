@@ -706,7 +706,7 @@ pub enum OneEntry {
 
 /// Matches the fields of a constructor to its entries. What they write is
 /// decided by the class of the constructor's type at its own parameters, as
-/// its roles were (`lang.md` 2.3 and 2.4): `.Yes(proof = p)` of a `* type`
+/// its roles were (`lang.md` 2.3 and 2.4): `.Yes(proof = p)` of a `free type`
 /// is a runtime callee's entry although every field is implicit.
 ///
 /// # Cost
@@ -895,7 +895,7 @@ fn match_with<'r>(
         }
         let asked = left_out && is_asked(binder, call);
         // A binder the checker finds is erased: of a runtime callee it is of
-        // class `0` or a key, and an erased callee's are all erased
+        // class `ghost` or a key, and an erased callee's are all erased
         // (`lang.md` 2.3). Its class may still wait on an unknown here.
         let was = match asked {
             true => ctx.set_erased(ErasedAs::Argument),
@@ -1578,7 +1578,7 @@ fn pairs_before_requests<'r>(
 
 /// Whether a binder that a call leaves out is a proposition of that call,
 /// which a hypothesis in scope answers (`lang.md` 2.3): it is no key, its
-/// type is of class `0` and is stated of values, and nothing else in the
+/// type is of class `ghost` and is stated of values, and nothing else in the
 /// signature mentions it, so the call has one type whatever proof it is
 /// given.
 ///
@@ -2121,7 +2121,7 @@ fn read_entries<'r>(
             }
             match (kind, role) {
                 // The one entry of a tuple value names its field on a tuple
-                // of class `0` too (`lang.md` 2.13).
+                // of class `ghost` too (`lang.md` 2.13).
                 (Callee::Erased, Role::Positional) if call.one_entry != OneEntry::No => {}
                 // A former written with no positional argument writes a
                 // parameter that is a type by name, and leaves the value
@@ -2619,9 +2619,9 @@ fn note_class_checks<'r>(
 ) -> Elab<'r, ()> {
     for (at, binder) in list.iter().enumerate() {
         let ty = binder_type(ctx, binders, metas, at, *binder)?;
-        // `1` on a type whose class is not known is read at each instance:
+        // `linear` on a type whose class is not known is read at each instance:
         // there the type has to be in the program, as a type given to a
-        // binder of `1 Type` has (`lang.md` 1.2).
+        // binder of `linear Type` has (`lang.md` 1.2).
         if binder.written == lus_core::term::Written::Once
             && !matches!(
                 crate::roles::class_here(ctx, &ty)?,
@@ -2927,12 +2927,12 @@ fn argument<'r>(
 }
 
 /// An erased binder takes its argument in an erased position (`lang.md` 2.3):
-/// one written `0`, a key, and one whose type is of class `0` (`lang.md`
+/// one written `ghost`, a key, and one whose type is of class `ghost` (`lang.md`
 /// 1.1). The caller puts back what this gives.
 ///
-/// A field of a constructor of a `0 type` is the exception. Such a value is
+/// A field of a constructor of a `ghost type` is the exception. Such a value is
 /// built where the program runs only for a binder that holds it `tracked`,
-/// and there a field with no mark whose type is a `0 type` that may hold
+/// and there a field with no mark whose type is a `ghost type` that may hold
 /// tokens is held `tracked` in its turn: its argument is counted
 /// (`lang.md` 2.4).
 fn position_of<'r>(
@@ -2942,7 +2942,7 @@ fn position_of<'r>(
     call: &Call,
 ) -> Elab<'r, Position> {
     // A binder written `tracked` holds a token, and its argument is counted.
-    // The mark is read at each instance: where the type is of class `0`
+    // The mark is read at each instance: where the type is of class `ghost`
     // here the binder holds a fact, as one with nothing written does
     // (`lang.md` 1.2).
     let tracked = binder.written == lus_core::term::Written::Tracked;

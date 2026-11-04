@@ -22,10 +22,10 @@ pub counter = memory.static(value = 0, T = u64);
 // `value` is what the cell holds, found from the access. `now` is what it
 // holds after, found from the access that the write left.
 bump = function (
-    value: 0 u64,
+    value: ghost u64,
     room: Lt(.Succ(nat(value)), pow2(64)),
     access: Access(counter, value),
-) -> (now: 0 u64, next: Eq(nat(now), .Succ(nat(value))), access: Access(counter, now)) {
+) -> (now: ghost u64, next: Eq(nat(now), .Succ(nat(value))), access: Access(counter, now)) {
     mut counter.deref = counter.deref + 1;
 };
 

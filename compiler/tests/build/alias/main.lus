@@ -14,8 +14,8 @@ Box = type {
 };
 
 poke = function (
-    p: 0 Ref(u64),
-    old: 0 u64,
+    p: ghost Ref(u64),
+    old: ghost u64,
     w: Access(p, old),
     b: Ref(Box),
     rb: Access(b, .Box(p), part = _),
@@ -26,7 +26,7 @@ poke = function (
 
 both = function (
     p: Ref(u64),
-    old: 0 u64,
+    old: ghost u64,
     w: Access(p, old),
     b: Ref(Box),
     rb: Access(b, .Box(p), part = _),
@@ -38,11 +38,11 @@ both = function (
     (x = first + second)
 };
 
-put = function (p: Ref(u64), old: 0 u64, w: Access(p, old), value: u64) -> (w: Access(p, value)) {
+put = function (p: Ref(u64), old: ghost u64, w: Access(p, old), value: u64) -> (w: Access(p, value)) {
     mut p.deref = value;
 };
 
-twice = function (p: Ref(u64), old: 0 u64, w: Access(p, old)) -> (w: Access(p, 5)) {
+twice = function (p: Ref(u64), old: ghost u64, w: Access(p, old)) -> (w: Access(p, 5)) {
     put(p, value = 4);
     put(p, value = 5);
 };

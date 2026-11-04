@@ -20,7 +20,7 @@ lambda = function (b: u8) -> u64 {
     apply(f = function (T: Type, x: T) -> T { x }, a = 7, b)   //~ ERROR LUS2018
 };
 
-Poly = * type {
+Poly = free type {
     Poly(run: function (T: Type, x: T) -> T),
 };
 

@@ -1,14 +1,14 @@
 (extern (pub) u64
   (type
-    (mark *
+    (mark free
       (type))))
 (extern (pub) Heap
   (type
-    (mark 1
+    (mark linear
       (type))))
 (extern (pub) nth
   (type
-    (mark 0
+    (mark ghost
       (function
         (binder T
           (type
@@ -25,11 +25,11 @@
         (result
           (name T))))))
 (def (pub) Unit
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Unit))))
 (def (pub) List
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder T
@@ -48,7 +48,7 @@
                 (arg
                   (name T))))))))))
 (def (pub) Pair
-  (mark 0
+  (mark ghost
     (tuple_type
       (binder low
         (type
@@ -57,7 +57,7 @@
         (type
           (name Nat))))))
 (def (pub) Block
-  (mark 0
+  (mark ghost
     (call
       (name Array)
       (arg
@@ -65,25 +65,25 @@
       (arg
         (number 4)))))
 (def (pub) Shared
-  (mark 0
+  (mark ghost
     (const
       (name Str))))
 (def (pub) keep
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder x
       (type
         (name T)))
     (binder seen
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder token
       (type
-        (mark 1
+        (mark linear
           (name u64))))
     (result
       (name u64))

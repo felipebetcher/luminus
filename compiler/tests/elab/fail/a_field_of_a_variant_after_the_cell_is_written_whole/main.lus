@@ -6,7 +6,7 @@
 
 State = type { Idle, Counting(count: u64) };
 
-stop = function (at: Ref(State), old: 0 State, access: Access(at, old)) -> (now: 0 State, access: Access(at, now)) {
+stop = function (at: Ref(State), old: ghost State, access: Access(at, old)) -> (now: ghost State, access: Access(at, now)) {
     match at {
         .Counting {
             count = at.count.ref;

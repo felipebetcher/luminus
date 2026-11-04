@@ -48,7 +48,7 @@
             (name u64)))))
     (binder value
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder read
       (type

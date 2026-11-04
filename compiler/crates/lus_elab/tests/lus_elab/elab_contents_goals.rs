@@ -1,6 +1,6 @@
 //! The steps of the contents in front of a goal that is no read (`lang.md`
 //! 3.1, "Contents"), from source: a goal of arithmetic that mentions the
-//! `length` of a content, the cell a store of a type of class `1` asks
+//! `length` of a content, the cell a store of a type of class `linear` asks
 //! `.Uninit`, and two contents that a request for an access compares.
 //!
 //! Where the kernel refuses a program here that the elaborator and the
@@ -22,7 +22,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 /// A record that holds a block as `Vec` of `vec.lus` does: the items, full,
 /// then `cap - len` empty cells.
 const STACK: &str = "\
-pub Stack = type (T: 1 Type, items: List(T)) {
+pub Stack = type (T: linear Type, items: List(T)) {
     Stack(
         len: u64,
         cap: u64,
@@ -75,7 +75,7 @@ fn a_length_of_a_content_that_the_facts_do_not_bound_is_refused() {
     assert!(out.text.contains("nat(cap) = "), "{}", out.text);
 }
 
-/// A store of a type of class `1` asks that the cell is `.Uninit`
+/// A store of a type of class `linear` asks that the cell is `.Uninit`
 /// (`lang.md` 2.10). At the first cell past the items the step of `append`
 /// goes right and the step of the repeat gives `.Uninit`, each under the
 /// condition 3.1 decides.
@@ -83,7 +83,7 @@ fn a_length_of_a_content_that_the_facts_do_not_bound_is_refused() {
 fn a_store_past_the_items_finds_the_cell_empty_by_the_steps() {
     let out = passes(
         "a_store_past_the_items_finds_the_cell_empty_by_the_steps",
-        "pub put = function (T: 1 Type, items: List(T), spare: Nat, buf: Ref(Array(T, add(length(items), spare))),\n\
+        "pub put = function (T: linear Type, items: List(T), spare: Nat, buf: Ref(Array(T, add(length(items), spare))),\n\
          \x20                   access: Access(buf, append(contents(items), [.Uninit; spare])),\n\
          \x20                   i: u64, at_end: Eq(nat(i), length(items)), room: Lt(0, spare), item: T)\n\
          \x20   -> (access: Access(buf, update(append(contents(items), [.Uninit; spare]), nat(i), .Init(item)))) {\n\
@@ -107,7 +107,7 @@ fn a_store_at_an_index_not_known_past_the_items_is_refused() {
     let out = fails(
         "a_store_at_an_index_not_known_past_the_items_is_refused",
         "LUS3002",
-        "pub put = function (T: 1 Type, items: List(T), spare: Nat, buf: Ref(Array(T, add(length(items), spare))),\n\
+        "pub put = function (T: linear Type, items: List(T), spare: Nat, buf: Ref(Array(T, add(length(items), spare))),\n\
          \x20                   access: Access(buf, append(contents(items), [.Uninit; spare])),\n\
          \x20                   i: u64, inside: Lt(nat(i), add(length(items), spare)), item: T)\n\
          \x20   -> (access: Access(buf, update(append(contents(items), [.Uninit; spare]), nat(i), .Init(item)))) {\n\
@@ -119,7 +119,7 @@ fn a_store_at_an_index_not_known_past_the_items_is_refused() {
 
 /// The block of a record with no items is `.Nil` followed by `cap - len`
 /// empty cells. `append(.Nil, r)` computes to `r`, `len_ok` says that `len`
-/// is `0`, and the two repeats are equal by congruence at their counts,
+/// is `ghost`, and the two repeats are equal by congruence at their counts,
 /// which 3.1 decides equal (`lang.md` 3.2).
 ///
 /// The access is cast along the equation between the two arrays, which
@@ -129,9 +129,9 @@ fn a_store_at_an_index_not_known_past_the_items_is_refused() {
 fn the_block_of_an_empty_record_is_as_many_empty_cells_as_it_has() {
     let text = format!(
         "{STACK}\
-         pub end = function (T: 1 Type, state: Heap, stack: Stack(.Nil, T = T)) -> (state) {{\n\
+         pub end = function (T: linear Type, state: Heap, stack: Stack(.Nil, T = T)) -> (state) {{\n\
          \x20   .Stack(buf) = stack;\n\
-         \x20   memory.free_array(at = buf);\n\
+         \x20   memory.deallocate_array(at = buf);\n\
          }};\n"
     );
     let out = passes(
@@ -150,11 +150,11 @@ fn the_block_of_an_empty_record_is_as_many_empty_cells_as_it_has() {
 fn an_access_written_as_an_argument_is_cast_over_the_array() {
     let out = passes(
         "an_access_written_as_an_argument_is_cast_over_the_array",
-        "pub end = function (T: 1 Type, state: Heap, cap: u64, len: u64, none: Eq(nat(len), 0),\n\
+        "pub end = function (T: linear Type, state: Heap, cap: u64, len: u64, none: Eq(nat(len), 0),\n\
          \x20                   buf: Ref(Array(T, nat(cap))),\n\
          \x20                   access: Access(buf, [.Uninit; sub(nat(cap), nat(len))]), alloc: Alloc(buf))\n\
          \x20   -> (state) {\n\
-         \x20   memory.free_array(at = buf, access = access);\n\
+         \x20   memory.deallocate_array(at = buf, access = access);\n\
          };\n",
         &[],
     );
@@ -173,9 +173,9 @@ fn an_access_written_as_an_argument_is_cast_over_the_array() {
 fn the_block_of_a_record_with_items_is_not_empty_cells() {
     let text = format!(
         "{STACK}\
-         pub end = function (T: 1 Type, state: Heap, items: List(T), stack: Stack(items, T = T)) -> (state) {{\n\
+         pub end = function (T: linear Type, state: Heap, items: List(T), stack: Stack(items, T = T)) -> (state) {{\n\
          \x20   .Stack(buf) = stack;\n\
-         \x20   memory.free_array(at = buf);\n\
+         \x20   memory.deallocate_array(at = buf);\n\
          }};\n"
     );
     let out = fails(

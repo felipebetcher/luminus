@@ -694,7 +694,7 @@ fn agreed<'r>(ctx: &mut Ctx<'_, 'r>, frame: &mut TupleFrame<'r>) -> Elab<'r, ()>
         origin: Origin::CHECKER,
     };
     for (place, rebind) in made.fields.iter_mut().enumerate() {
-        // A value of class `1` moves into the tuple, and only the field
+        // A value of class `linear` moves into the tuple, and only the field
         // holds it after.
         if !matches!(
             crate::roles::class_here(ctx, &rebind.ty)?,
@@ -2506,7 +2506,7 @@ pub(crate) fn bring<'r>(
     if lus_core::eval::gives_a_new_value(ctx.cx(), ctx.env(), term, 0)? {
         return Ok(ctx.push_bound(sym, name, ty, None));
     }
-    // A path from a local held at `0` is no value of the program: it holds
+    // A path from a local held at `ghost` is no value of the program: it holds
     // no token to move, and its tokens stay where they are (`lang.md` 4.6).
     let erased = crate::tokens::path_of(ctx, term)
         .and_then(|(root, _)| ctx.local_at(root))

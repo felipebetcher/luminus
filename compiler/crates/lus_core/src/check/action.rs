@@ -6,7 +6,7 @@
 //!
 //! **By its type.** A binder or a result is declared used once by a class
 //! that is known: the mark `tracked`, or a type of class `tracked` with no
-//! variable deciding it, and the same for `1`. A `0 function` counts
+//! variable deciding it, and the same for `linear`. A `ghost function` counts
 //! nothing and is no action.
 //!
 //! **By its body.** A mention of an action in a position that runs is
@@ -34,7 +34,7 @@
 //! ([`binds_a_new_value`]).
 //!
 //! **A function value that is not known** is one the program holds. A
-//! variable held at `0` only mentions a function and holds no code address,
+//! variable held at `ghost` only mentions a function and holds no code address,
 //! so a call through it in an erased position is a term: `Eq(f(a), f(b))`
 //! in the type of `cong` is one.
 //!
@@ -133,7 +133,7 @@ pub fn fill_actions<'r>(cx: &mut Cx<'r>, group: &[GlobalId]) -> Result<(), CoreE
 
 /// Whether a function of this type is an action by its type alone: it runs
 /// or is tracked, and a binder or the result is declared used once, through
-/// every `Pi` of a curried type. A `0 function` counts nothing and is none;
+/// every `Pi` of a curried type. A `ghost function` counts nothing and is none;
 /// neither is what its type erases: a function whose result is a type,
 /// whatever its binders are, and one that has no such binder. A type that
 /// is no function type is the type of no call.
@@ -155,10 +155,10 @@ pub fn action_by_type<'r>(cx: &Cx<'r>, ty: TermId) -> Result<bool, CoreError> {
 
 /// The same of a type that stands under variables: `depth` of them, each
 /// with the type `outer` gives. It is how a call through a variable is
-/// read, a parameter, a field of a key or a function value held at `0`:
+/// read, a parameter, a field of a key or a function value held at `ghost`:
 /// the call is no term when the type of its callee is such a type,
 /// whatever its head (rule 6 of `lang.md` 1.3). A binder or a result of
-/// a class known to be `1` counts as one declared `tracked` does: a type
+/// a class known to be `linear` counts as one declared `tracked` does: a type
 /// known to be used once (rule 2).
 ///
 /// # Cost
@@ -295,8 +295,8 @@ fn path_type<'r>(
 /// by its type there.
 ///
 /// A mention in an erased position is only a mention (rule 6 of `lang.md`
-/// 1.3): the value of a binding written `0`, an argument of a former, of a
-/// decided hole, or for a binder of a global held at `0`. The binders of a
+/// 1.3): the value of a binding written `ghost`, an argument of a former, of a
+/// decided hole, or for a binder of a global held at `ghost`. The binders of a
 /// callee that is a variable or a function written in place are not read
 /// here, and their arguments are read as ones that run. A call through a
 /// variable, or a field of one, is a mention of an action when the type of
@@ -366,8 +366,8 @@ pub fn runs_an_action<'r>(
         Term::Fix(id) => loop_acts_by_type(cx, env, &|at| env.type_at(at).cloned(), id)?,
         // A call through a parameter or a field of one is a mention of an
         // action when the type of its callee takes or gives a value used
-        // once (rule 6 of `lang.md` 1.3). A value of a type of class `0`, an
-        // erased or a tracked function, is held at `0`: nothing runs
+        // once (rule 6 of `lang.md` 1.3). A value of a type of class `ghost`, an
+        // erased or a tracked function, is held at `ghost`: nothing runs
         // through it, and the call is no mention.
         Term::App(fun, _) if matches!(store.term(fun), Some(Term::Var(_) | Term::Proj(..))) => {
             let callee = force_at(cx, eval_at(cx, env, fun, next)?, next)?;
@@ -412,8 +412,8 @@ pub fn runs_an_action<'r>(
 
 /// Whether the part at `at` of those `running_parts_under` gives of `node` stands
 /// in an erased position (`lang.md` 1.1): the value of a binding written
-/// `0`, an argument of a former or of a decided hole, or an argument for a
-/// binder of a global held at `0`. A call gives its callee first, and then
+/// `ghost`, an argument of a former or of a decided hole, or an argument for a
+/// binder of a global held at `ghost`. A call gives its callee first, and then
 /// its arguments; a binding gives its value first.
 ///
 /// # Cost
@@ -460,9 +460,9 @@ pub(crate) fn erased_part<'r>(cx: &Cx<'r>, node: Term, at: usize) -> Result<bool
 }
 
 /// Which binders of the first `Pi` of the type of the global `id` hold their
-/// argument at `0` (`lang.md` 1.2): every binder of a function that its
-/// type erases, one declared of class `0`, and in a tracked function one
-/// declared `*`, which it holds at `0` as a value held `tracked` holds such
+/// argument at `ghost` (`lang.md` 1.2): every binder of a function that its
+/// type erases, one declared of class `ghost`, and in a tracked function one
+/// declared `free`, which it holds at `ghost` as a value held `tracked` holds such
 /// a field.
 fn erased_arguments<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Vec<bool>, CoreError> {
     let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
@@ -821,15 +821,15 @@ pub struct NoTerm {
 }
 
 /// The first call that is no term in a term that stands in an erased
-/// position: a type, an argument for a binder held at `0`, the value of a
-/// binding written `0`, the body of an erased function (LUS4021). The term
+/// position: a type, an argument for a binder held at `ghost`, the value of a
+/// binding written `ghost`, the body of an erased function (LUS4021). The term
 /// stands under the binders of `locals`.
 ///
 /// A function value that is not known is one a variable of the program
 /// holds (`lang.md` 2.15), which `Cx::in_program` says of the binders of
-/// `locals`. A variable held at `0` only mentions a function, as the `f` of
+/// `locals`. A variable held at `ghost` only mentions a function, as the `f` of
 /// `cong` does; so does every binder the term brings itself, which an
-/// erased position holds at `0`. A call through such a variable, and a call
+/// erased position holds at `ghost`. A call through such a variable, and a call
 /// that is given one, is a term here.
 ///
 /// # Cost

@@ -2026,7 +2026,7 @@ pub(crate) fn open_token<'r>(
     };
     let depth = ctx.depth();
     let path = path_chain(ctx, scrutinee, depth, 0);
-    // A field of a value held at `0` is no name in hand (rule 5 of
+    // A field of a value held at `ghost` is no name in hand (rule 5 of
     // `lang.md` 1.3, and 2.10). A token in it stays the token it is.
     let erased = match &path {
         Some((root, _)) => ctx.local_at(*root).is_some_and(held_at_zero),
@@ -2205,7 +2205,7 @@ pub(crate) fn checker_branch_of<'r, T>(
     let params: Vec<Value> = applied.iter().take(arity).cloned().collect();
     let indices: Vec<Value> = applied.iter().skip(arity).cloned().collect();
     let text = ctx.text_of(local.name);
-    // A field of a value held at `0` is no name in hand (rule 5 of
+    // A field of a value held at `ghost` is no name in hand (rule 5 of
     // `lang.md` 1.3, and 2.10): nothing says its cells are full. A token in
     // it stays the token it is.
     let erased = held_at_zero(&local);
@@ -2405,7 +2405,7 @@ fn left_out_under_as<'r>(ctx: &mut Ctx<'_, 'r>, left: &[(usize, Lvl)], as_name: 
 
 /// The local a path term starts at and the numbers of the fields it goes
 /// through, the one nearest the root first. The term stands at `depth`.
-/// Whether a local is held at `0`: marked so, or a binder that is no
+/// Whether a local is held at `ghost`: marked so, or a binder that is no
 /// variable of the program, no key in hand and no token (`lang.md` 1.2 and
 /// 2.10). A binding is held as its value is, which its definition says.
 fn held_at_zero<'r>(local: &crate::ctx::Local<'r>) -> bool {
@@ -2416,7 +2416,7 @@ fn held_at_zero<'r>(local: &crate::ctx::Local<'r>) -> bool {
             && !local.tracked)
 }
 
-/// Whether a scrutinee is a path of a local held at `0`. Any other term
+/// Whether a scrutinee is a path of a local held at `ghost`. Any other term
 /// keeps the marks its fields declare.
 fn subject_at_zero<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
     let depth = ctx.depth();
@@ -3881,7 +3881,7 @@ fn open_fields<'r>(
             BoundAs::Nested(_) => (None, ctx.no_name()),
         };
         let level = ctx.push_bound(sym, name, ty, Some(binder.mark_shim()));
-        // A field of a value held at `0` is no name in hand (rule 5 of
+        // A field of a value held at `ghost` is no name in hand (rule 5 of
         // `lang.md` 1.3, and 2.10).
         if erased {
             ctx.hold_out_of_hand();

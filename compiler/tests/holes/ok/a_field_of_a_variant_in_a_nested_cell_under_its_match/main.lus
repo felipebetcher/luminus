@@ -7,9 +7,9 @@
 (Request) = std.driver;
 
 // A cell that holds a request, or what is left once it is answered.
-Mail = type { Asked(want: Request), Replied(want: 0 Request) };
+Mail = type { Asked(want: Request), Replied(want: ghost Request) };
 
-file_of = function (box: Ref(Mail), want: 0 Request, access: Access(box, .Init(.Asked(want)))) -> (access) {
+file_of = function (box: Ref(Mail), want: ghost Request, access: Access(box, .Init(.Asked(want)))) -> (access) {
     match box.want.op.ref {
         .Read {
             file = box.want.op.file;

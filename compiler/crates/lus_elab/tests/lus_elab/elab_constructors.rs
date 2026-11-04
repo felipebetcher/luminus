@@ -289,7 +289,7 @@ main = function (x: i32) -> i32 {
 fn a_hypothesis_at_another_type_does_not_prove_the_goal() {
     let out = with(
         "\
-main = function (T: Type, n: Nat, a: 0 Array(T, n), b: 0 Array(T, n),
+main = function (T: Type, n: Nat, a: ghost Array(T, n), b: ghost Array(T, n),
                  same: Eq(a, b, T = List(Content(T)))) -> Eq(a, b) {
     .Refl
 };

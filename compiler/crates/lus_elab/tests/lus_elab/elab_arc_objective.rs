@@ -12,7 +12,7 @@ fn wrap(facts: &str) -> String {
         "arc = std.arc;\n\
          (ThreadId, Bound, Below, Mask) = std.invariant;\n\
          wrap = function (\n\
-         \x20   T: * Type,\n\
+         \x20   T: free Type,\n\
          \x20   value: T,\n\
          \x20   state: Heap,\n\
          \x20   thread: ThreadId,\n\

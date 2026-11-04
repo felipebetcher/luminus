@@ -28,7 +28,7 @@ hang_up = function (done: List(Event), host: Host(done), conn: Socket) -> (host:
 
 // Writes zeros over an empty buffer.
 zero = function (room: Ref(Array(u8, 32)), access: Access(room, .Uninit))
-    -> (cells: 0 Array(u8, 32), full: Filled(cells), access: Access(room, cells)) {
+    -> (cells: ghost Array(u8, 32), full: Filled(cells), access: Access(room, cells)) {
     (access = zeroed) = memory.write(at = room, value = [0; 32], access = access);
     (cells = [0; 32], access = zeroed)
 };
@@ -38,7 +38,7 @@ zero = function (room: Ref(Array(u8, 32)), access: Access(room, .Uninit))
 handle = async function (conn: Socket) -> (got: u64, conn: Socket) {
     .Socket(file, open = given) = conn;
     (heap = mine) = open_heap();
-    (made, state = after_alloc) = memory.alloc(T = Array(u8, 32), state = mine);
+    (made, state = after_alloc) = memory.allocate(T = Array(u8, 32), state = mine);
     .Some(value = (at = room, access = empty, alloc = owned)) = made else {
         .None {
             close_heap(heap = after_alloc);
@@ -48,11 +48,11 @@ handle = async function (conn: Socket) -> (got: u64, conn: Socket) {
     close_heap(heap = after_alloc);
     (cells = blank, full = filled, access = zeroed) = zero(room, access = empty);
     asked: driver.Request = .Request(
-        op = .Read(file, buffer = room, size = 32, waits = .NonBlocking, open = given, free = .Unit, n = 32, before = blank, access = zeroed, whole = .Refl, full = filled),
+        op = .Read(file, buffer = room, size = 32, waits = .NonBlocking, open = given, nonblocking = .Unit, n = 32, before = blank, access = zeroed, whole = .Refl, full = filled),
         bound = driver.no_bound,
     );
     reply = asked.await;
-    ended: (got: u64, open: Open(file, .NonBlocking), after: 0 Array(u8, 32), access: Access(room, after)) = match reply {
+    ended: (got: u64, open: Open(file, .NonBlocking), after: ghost Array(u8, 32), access: Access(room, after)) = match reply {
         .Read(result = came, open = back, after = heard, access = read_access) {
             match came {
                 .Ok { (got = 1, open = back, after = heard, access = read_access) }
@@ -64,13 +64,13 @@ handle = async function (conn: Socket) -> (got: u64, conn: Socket) {
     (got, open = left, access = last) = ended;
     (access = gone) = memory.forget(at = room, access = last);
     open_heap();
-    memory.free(at = room, access = gone, alloc = owned);
+    memory.deallocate(at = room, access = gone, alloc = owned);
     close_heap();
     (got, conn = .Socket(file, open = left))
 };
 
 Held = tracked type (gc: Ref(GroupCell(handle, 10000))) {
-    Held(seated: 0 List(Option(handle.Args)), group: Group(gc, seated)),
+    Held(seated: ghost List(Option(handle.Args)), group: Group(gc, seated)),
 };
 
 // Accepts `conns` connections, each in a seat of the group, and closes each
@@ -162,7 +162,7 @@ serve = async function (
                         driver.close_group(at = gc, F = handle, n = 10000, group = empty_group, empty = empty);
                         system.close_descriptor(file = ear, open = usable);
                         open_heap();
-                        memory.free(at = gc, alloc = cell_alloc);
+                        memory.deallocate(at = gc, alloc = cell_alloc);
                         close_heap();
                         read
                     }
@@ -179,11 +179,11 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     };
     listener: Socket = .Socket(file = ear, open = listening);
     .Some(value = (rt = here)) = driver.open(D = evented).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(handle, 10000)).made else {
+    .Some(value = (at = gc, alloc = owned)) = memory.allocate(T = GroupCell(handle, 10000)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (group = opened) = driver.open_group(at = gc, count = 10000, F = handle, n = 10000);
-    .Some(value = (at = root)) = memory.alloc(T = TaskCell(serve, (gc, listener, owned = owned, opened = opened))).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(serve, (gc, listener, owned = owned, opened = opened))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = serve(gc, listener, owned = owned, opened = opened), at = root, rt = here, D = evented) else {
@@ -193,7 +193,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "parked: 10000 reads gave bytes"); }
         .No { puts(text = "parked: another count of reads gave bytes"); }
     };
-    memory.free(at = root);
+    memory.deallocate(at = root);
     driver.close(rt = again, D = evented);
     close_heap();
     .Ok(value = { })

@@ -53,7 +53,7 @@ fn a_read_and_the_address_of_an_element_inside_a_list_are_bound_in_front() {
 fn the_local_an_operator_binds_is_a_cell_where_its_address_is_taken() {
     accepted(
         "pub kept = function (a: u64) -> u64 {\n\
-         \x20   y = a | 2;\n\
+         \x20   (result = y) = or(a, b = 2);\n\
          \x20   p = y.ref;\n\
          \x20   p.deref\n\
          };\n",
@@ -73,7 +73,7 @@ fn an_operator_over_a_read_of_a_large_array_held_whole_is_bound_in_front() {
          \x20   match m {\n\
          \x20       .Pairs(head, p) {\n\
          \x20           (to = w) = convert(x = head, sign = .Unsigned, width = .W64);\n\
-         \x20           w ^ p[0].y\n\
+         \x20           xor(a = w, b = p[0].y).result\n\
          \x20       }\n\
          \x20       .Bytes { 0 }\n\
          \x20   }\n\

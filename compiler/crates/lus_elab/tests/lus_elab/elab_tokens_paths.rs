@@ -20,18 +20,18 @@ use lus_testkit::{repo_root, snapshot};
 
 /// The prelude, as the library writes it.
 const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = * type { pub Unit };\n\
-     pub Bool = * type { pub False, pub True };\n\
+     pub Unit = free type { pub Unit };\n\
+     pub Bool = free type { pub False, pub True };\n\
      pub Empty = type { };\n\
-     pub Content = 0 type (T: Type) { pub Uninit, pub Init(value: T) };\n\
+     pub Content = ghost type (T: Type) { pub Uninit, pub Init(value: T) };\n\
      pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n";
 
 /// The machine: `u64` and one value of it, a number that runs, which a
 /// loop counts down, and a type with three constructors.
 const MACHINE: &str = crate::machine!(
     "pub one: u64 = 1;\n\
-     pub Count = * type { pub Done, pub More(rest: Self) };\n\
-     pub Three = * type { pub A, pub B, pub C };\n"
+     pub Count = free type { pub Done, pub More(rest: Self) };\n\
+     pub Three = free type { pub A, pub B, pub C };\n"
 );
 
 /// The library of tokens.
@@ -676,7 +676,7 @@ fn branches_on_a_call_leave_two_contents_in_the_tuple() {
     );
     assert!(
         out.dump
-            .contains("content: 0 Content(Nat), slot'1: Slot(0, content)"),
+            .contains("content: ghost Content(Nat), slot'1: Slot(0, content)"),
         "{}",
         out.dump
     );
@@ -744,7 +744,7 @@ fn branches_with_a_catch_all_leave_two_contents_in_the_tuple() {
     );
     assert!(
         out.dump
-            .contains("content: 0 Content(Nat), slot'1: Slot(0, content)"),
+            .contains("content: ghost Content(Nat), slot'1: Slot(0, content)"),
         "{}",
         out.dump
     );

@@ -413,12 +413,12 @@ fn a_match_with_no_branch_is_refuted() {
 }
 
 const BRANCH_FIELD: &str = "
-T = * type (n: Nat) {
+T = free type (n: Nat) {
     A(p: Nat): Self(p),
     B: Self(.Zero),
 };
 
-W = * type (x: T(.Zero)) {
+W = free type (x: T(.Zero)) {
     Wrap(t: T(.Zero)): Self(t),
 };
 
@@ -479,9 +479,9 @@ fn a_binder_of_a_family_type_does_not_exist() {
 
 // ---- presence by class, on core terms from nothing ------------------------------
 
-/// The fixture of the core's tests, with a `u64` of class `*` that has a
+/// The fixture of the core's tests, with a `u64` of class `free` that has a
 /// size, `Integer(.Unsigned, .W64)` as `machine.lus` defines it, and a token
-/// `World` of class `1` that has none.
+/// `World` of class `linear` that has none.
 fn by_class() -> (Prelude, TermId, TermId) {
     let mut p = Prelude::new(true);
     let word = p.b.integers();
@@ -510,7 +510,7 @@ fn a_binder_is_present_by_the_class_of_its_type() {
             Err(error) => panic!("{error:?}"),
         }
     };
-    // `Nat` holds nothing at runtime: its class is `0`, written or not.
+    // `Nat` holds nothing at runtime: its class is `ghost`, written or not.
     assert_eq!(ask(Written::None, nat), (Class::Zero, Presence::Erased));
     assert_eq!(ask(Written::None, word), (Class::Many, Presence::Leaves));
     assert_eq!(ask(Written::Once, word), (Class::One, Presence::Leaves));
@@ -523,7 +523,7 @@ fn a_binder_is_present_by_the_class_of_its_type() {
 fn a_binder_of_a_type_variable_is_present_by_the_class_of_the_instance() {
     let region = Region::new();
     // same = function (T: Type, x: T) -> T { x }: `x` is erased at `Nat`,
-    // whose class is `0`, and has leaves at `u64` (`lang.md` 5).
+    // whose class is `ghost`, and has leaves at `u64` (`lang.md` 5).
     let (mut p, word, _) = by_class();
     let nat = p.nat_ty;
     let sort = p.b.sort();
@@ -573,8 +573,8 @@ fn a_binder_of_a_type_variable_is_present_by_the_class_of_the_instance() {
 #[test]
 fn a_declaration_exists_when_it_makes_code_or_data() {
     let region = Region::new();
-    // `lang.md` 2.2 and 5: a symbol, a function type not of class `0`, and a
-    // data symbol, a value of class `*` with a size, exist; a `0 function`, a
+    // `lang.md` 2.2 and 5: a symbol, a function type not of class `ghost`, and a
+    // data symbol, a value of class `free` with a size, exist; a `ghost function`, a
     // declared type, a token and a ghost constant do not.
     let (mut p, word, world) = by_class();
     let x = p.b.written(Written::None, "x", word);
@@ -696,7 +696,7 @@ fn a_path_rooted_at_an_erased_binder_holds_nothing_to_read() {
     assert!(!erased_scrutinee(&cx, &scope, over));
 }
 
-/// `use_it = function (P: 0 Type, proof: P, n: u64) -> u64 { n }`, and the
+/// `use_it = function (P: ghost Type, proof: P, n: u64) -> u64 { n }`, and the
 /// fixture it is declared in.
 fn with_use_it() -> (Prelude, TermId, GlobalId) {
     let (mut p, word, _) = by_class();
@@ -720,10 +720,10 @@ fn with_use_it() -> (Prelude, TermId, GlobalId) {
 #[test]
 fn a_type_argument_that_is_a_variable_of_class_zero_keeps_its_class() {
     let region = Region::new();
-    // `use_it(P, proof, n)` called where `P: 0 Type` is a variable of the
+    // `use_it(P, proof, n)` called where `P: ghost Type` is a variable of the
     // caller, a field of a branch: the key folds `P`, and `proof` stays
-    // erased at the instance, as it is at a closed type of class `0`. A
-    // variable of bare `Type` is of unknown class, which counts as `1`.
+    // erased at the instance, as it is at a closed type of class `ghost`. A
+    // variable of bare `Type` is of unknown class, which counts as `linear`.
     let (mut p, _, use_it) = with_use_it();
     let nat = p.nat_ty;
     let zero = p.b.sort_of(SortClass::Zero);
@@ -776,7 +776,7 @@ fn a_type_argument_that_is_a_variable_of_class_zero_keeps_its_class() {
 #[test]
 fn a_call_through_a_value_reads_a_type_of_the_scope_by_its_class() {
     let region = Region::new();
-    // `f(proof)` with `f: function (proof: P) -> u64` and `P: 0 Type` of the
+    // `f(proof)` with `f: function (proof: P) -> u64` and `P: ghost Type` of the
     // scope: the argument is erased, as the lambda's own binder is.
     let (mut p, word, _) = by_class();
     let pv = p.b.var(0);
@@ -818,7 +818,7 @@ fn a_generic_match_on_a_binder_its_instance_erases_is_refused_there() {
     let region = Region::new();
     // f = function (T: Type, o: Option(T)) -> u64 {
     //     match o { .None { 0 } .Some(v) { 1 } } }
-    // At `Nat`, of class `0`, `o` is erased and `Option(Nat)` has a tag to
+    // At `Nat`, of class `ghost`, `o` is erased and `Option(Nat)` has a tag to
     // read: the instance is refused (`lang.md` 5). At `u64` it is a switch.
     let (mut p, word, _) = by_class();
     let sort = p.b.sort();

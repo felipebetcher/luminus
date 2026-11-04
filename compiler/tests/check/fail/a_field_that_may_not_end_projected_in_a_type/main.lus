@@ -4,7 +4,7 @@
 // that may not end is a mention of `forever`, which a type may not hold
 // (lang.md 2.8). The marker is on the binder whose type projects it.
 
-Ops = * type { Ops(forever: function (x: u64) -> u64, count: u64) };
+Ops = free type { Ops(forever: function (x: u64) -> u64, count: u64) };
 
 forever = function (x: u64) -> u64 {
     loop (x) unbounded {

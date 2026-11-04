@@ -19,7 +19,7 @@
 
 (Host, puts, exit, Exited) = std.effects;
 (Ref, Part) = std.memory;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (ThreadId, Bound, Mask) = std.invariant;
 (SeqCell, Seen) = std.atomic;
 atomic = std.atomic;
@@ -30,7 +30,7 @@ atomic = std.atomic;
 settle = function (
     at: Ref(u64),
     id: Name,
-    value: 0 u64,
+    value: ghost u64,
     nine: Eq(nat(value), 9),
     part: Part,
     thread: ThreadId,
@@ -38,7 +38,7 @@ settle = function (
     cell: SeqCell(at, id, value),
     seen: Seen(at, id, part),
     mask: Mask(thread, bound),
-) -> (got: u64, ten: Eq(nat(got), 10), last: 0 u64, cell: SeqCell(at, id, last), seen, mask) {
+) -> (got: u64, ten: Eq(nat(got), 10), last: ghost u64, cell: SeqCell(at, id, last), seen, mask) {
     (saw = seen_0) = atomic.in_none();
     (new = twelve, updated = grew, seen = lent_1, saw = here_1) = atomic.seq_rmw(
         at,

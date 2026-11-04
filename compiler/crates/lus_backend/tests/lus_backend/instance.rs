@@ -734,7 +734,7 @@ fn a_parameter_of_function_type_fixes_nothing_in_an_instance() {
     // h(k: function (x: Word) -> Word, T: Type) is called with a named
     // function and with a lambda: both are one instance, keyed by `T` alone,
     // since a function value is a code address (`lang.md` 5). `Word` is a
-    // declared type of class `*`, so the function type is of class `*`.
+    // declared type of class `free`, so the function type is of class `free`.
     let mut r = Recursive::new();
     let many = r.p.b.sort_of(SortClass::Many);
     let word =

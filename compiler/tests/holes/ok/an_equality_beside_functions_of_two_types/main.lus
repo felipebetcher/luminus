@@ -5,11 +5,11 @@
 // `Le(nat(a), nat(b))` and it reads `known`: `nat(a)` and `nat(b)` are one
 // unknown (lang.md 3.1).
 
-pub One = 0 type {
+pub One = ghost type {
     pub One(run: function (a: Nat) -> Nat),
 };
 
-pub Two = 0 type {
+pub Two = ghost type {
     pub Two(run: function (a: Nat, b: Nat) -> Nat),
 };
 

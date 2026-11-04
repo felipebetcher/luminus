@@ -25,7 +25,7 @@ Held_leaf = tracked type (gc: Ref(GroupCell(leaf, 1))) {
 // Places one leaf from `base` in a group of one seat, and gives what it gives.
 mid = async function (base: u64) -> u64 {
     open_heap();
-    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(leaf, 1)).made else {
+    .Some(value = (at = gc, alloc = owned)) = memory.allocate(T = GroupCell(leaf, 1)).made else {
         .None {
             close_heap();
             0
@@ -91,7 +91,7 @@ mid = async function (base: u64) -> u64 {
                     .Drained(group = empty_group, empty = empty) {
                         driver.close_group(at = gc, F = leaf, n = 1, group = empty_group, empty = empty);
                         open_heap();
-                        memory.free(at = gc, alloc = cell_alloc);
+                        memory.deallocate(at = gc, alloc = cell_alloc);
                         close_heap();
                         sum
                     }
@@ -104,7 +104,7 @@ mid = async function (base: u64) -> u64 {
 // Spawns `mid` and joins it.
 spawner = async function () -> u64 {
     (heap = mine) = open_heap();
-    (made, state = after) = memory.alloc(T = TaskCell(mid, (base = 7)), state = mine);
+    (made, state = after) = memory.allocate(T = TaskCell(mid, (base = 7)), state = mine);
     .Some(value = (at = cell, access = cell_access, alloc = owned)) = made else {
         .None {
             close_heap(heap = after);
@@ -120,7 +120,7 @@ spawner = async function () -> u64 {
     driver.ended(at = cell, held = back, joined = driver.surely(joined));
     (got) = memory.move_out(at = cell.result.ref);
     open_heap();
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     close_heap();
     got
 };
@@ -128,7 +128,7 @@ spawner = async function () -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.alloc(T = TaskCell(spawner, .Args)).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(spawner, .Args)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = spawner(), at = root, rt = here, D = inline) else {
@@ -138,7 +138,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the spawned task gave 7"); }
         .No { puts(text = "the spawned task gave another number"); }
     };
-    memory.free(at = root);
+    memory.deallocate(at = root);
     driver.close(rt = again);
     close_heap();
     .Ok(value = { })

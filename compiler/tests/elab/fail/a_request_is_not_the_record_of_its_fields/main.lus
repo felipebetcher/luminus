@@ -9,10 +9,10 @@ driver = std.driver;
 // A cell that holds a request.
 Mail = type { Asked(want: Request) };
 
-takes = function (box: Ref(Mail), op: 0 Op, bound: 0 driver.Bound, access: Access(box, .Init(.Asked(want = .Request(op, bound))))) -> (access) {
+takes = function (box: Ref(Mail), op: ghost Op, bound: ghost driver.Bound, access: Access(box, .Init(.Asked(want = .Request(op, bound))))) -> (access) {
     (access)
 };
 
-gives = function (box: Ref(Mail), want: 0 Request, access: Access(box, .Init(.Asked(want)))) -> (access: Access(box, .Init(.Asked(want = .Request(op = want.op, bound = want.bound))))) {
+gives = function (box: Ref(Mail), want: ghost Request, access: Access(box, .Init(.Asked(want)))) -> (access: Access(box, .Init(.Asked(want = .Request(op = want.op, bound = want.bound))))) {
     takes(box, op = want.op, bound = want.bound)    //~ ERROR LUS3002
 };

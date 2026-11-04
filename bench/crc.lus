@@ -17,13 +17,13 @@ report = bench.report;
 // zeros, so it is full, and each write keeps it so (lang.md 3.1).
 fill_table = function (
     table: Ref(Array(u32, 256)),
-    cells: 0 Array(u32, 256),
+    cells: ghost Array(u32, 256),
     filled: Filled(cells),
     access: Access(table, cells),
-) -> (cells: 0 Array(u32, 256), filled: Filled(cells), access: Access(table, cells)) {
+) -> (cells: ghost Array(u32, 256), filled: Filled(cells), access: Access(table, cells)) {
     loop (
         n: u32 = 0,
-        cells: 0 Array(u32, 256),
+        cells: ghost Array(u32, 256),
         filled: Filled(cells),
         access: Access(table, cells),
     ) {
@@ -31,8 +31,8 @@ fill_table = function (
         c: u32 = loop (k: u32 = 0, c: u32 = n) {
             .Yes = k < 8 else { .No { c } };
             match c % 2 == 1 {
-                .Yes { self(k = k + 1, c = 3988292384 ^ { c >> 1 }) }
-                .No { self(k = k + 1, c = c >> 1) }
+                .Yes { self(k = k + 1, c = xor(a = 3988292384, b = shift_right(a = c, b = 1).result).result) }
+                .No { self(k = k + 1, c = shift_right(a = c, b = 1).result) }
             }
         };
         (to = at) = convert(x = n, sign = .Unsigned, width = .W64);
@@ -44,19 +44,19 @@ fill_table = function (
 crc32 = function (
     count: u64,
     values: Ref(Array(u8, nat(count))),
-    cells: 0 Array(u8, nat(count)),
+    cells: ghost Array(u8, nat(count)),
     filled: Filled(cells),
     read: Access(values, cells),
     table: Ref(Array(u32, 256)),
-    entries: 0 Array(u32, 256),
+    entries: ghost Array(u32, 256),
     full: Filled(entries),
     look: Access(table, entries),
 ) -> (crc: u32, read, look) {
     loop (i: u64 = 0, crc: u32 = 4294967295) {
-        .Yes = i < count else { .No { (crc = crc ^ 4294967295) } };
+        .Yes = i < count else { .No { (crc = xor(a = crc, b = 4294967295).result) } };
         (to = byte) = convert(x = values[i], sign = .Unsigned, width = .W32);
-        (to = at) = convert(x = { crc ^ byte } % 256, sign = .Unsigned, width = .W64);
-        self(i = i + 1, crc = table[at] ^ { crc >> 8 })
+        (to = at) = convert(x = { xor(a = crc, b = byte).result } % 256, sign = .Unsigned, width = .W64);
+        self(i = i + 1, crc = xor(a = table[at], b = shift_right(a = crc, b = 8).result).result)
     }
 };
 
@@ -67,15 +67,15 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     inputs: Array(u64, 2) = [1048576, 150];
     count = inputs[0];
     passes = inputs[1];
-    .Some(value = (at = values)) = memory.alloc_array(count, T = u8).made else {
+    .Some(value = (at = values)) = memory.allocate_array(count, T = u8).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = cells, filled = filled) = data.random_u8(count, values, seed = 1);
     // Each pass writes one byte, so no two passes sum the same bytes.
-    done: (total: u64, cells: 0 Array(u8, nat(count)), filled: Filled(cells), access: Access(values, cells)) = loop (
+    done: (total: u64, cells: ghost Array(u8, nat(count)), filled: Filled(cells), access: Access(values, cells)) = loop (
         r: u64 = 0,
         total: u64 = 0,
-        cells: 0 Array(u8, nat(count)),
+        cells: ghost Array(u8, nat(count)),
         filled: Filled(cells),
         access: Access(values, cells),
     ) {
@@ -87,7 +87,7 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         self(r = r + 1, total = add_wrap(a = mul_wrap(a = total, b = 31).product, b = wide).sum)
     };
     (total) = done;
-    memory.free_array(at = values);
+    memory.deallocate_array(at = values);
     close_heap();
     report.print_hex(value = total);
     .Ok(value = { })

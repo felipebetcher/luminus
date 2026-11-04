@@ -5,12 +5,12 @@
 
 driver = std.driver;
 
-ident = async function (T: * Type, x: T) -> T {
+ident = async function (T: free Type, x: T) -> T {
     .Sleep(result = slept) = driver.sleep_until(until = 0).await;
     x
 };
 
-late = async function (x: u64, T: * Type) -> u64 {   //~ ERROR LUS2018
+late = async function (x: u64, T: free Type) -> u64 {   //~ ERROR LUS2018
     .Sleep(result = slept) = driver.sleep_until(until = 0).await;
     x
 };

@@ -113,17 +113,17 @@ b0(v0: i64, v1: i64, v2: i32, v3: i64):
     v32 = bitcast f64 to i64 v31
     v33 = const 4607182418800017408
     v34 = compare eq i64 v11, v33 : Dec
-    v35 = const 4607182418800017408
-    v36 = compare eq i64 v12, v35 : Dec
     switch v34 { Yes => b1, No => b2 }
 b1():
-    v37 = const 0
-    jump b3(v37)
+    v35 = const 0
+    jump b3(v35)
 b2():
-    v39 = const 1
-    jump b3(v39)
-b3(v38: i64):
-    switch v36 { Yes => b4, No => b5 }
+    v37 = const 1
+    jump b3(v37)
+b3(v36: i64):
+    v38 = const 4607182418800017408
+    v39 = compare eq i64 v12, v38 : Dec
+    switch v39 { Yes => b4, No => b5 }
 b4():
     v40 = const 0
     jump b6(v40)
@@ -131,7 +131,7 @@ b5():
     v42 = const 2
     jump b6(v42)
 b6(v41: i64):
-    v43 = int or i64 v38, v41
+    v43 = int or i64 v36, v41
     v44 = const i32 1
     v45 = compare eq i32 v13, v44 : Dec
     switch v45 { Yes => b7, No => b8 }

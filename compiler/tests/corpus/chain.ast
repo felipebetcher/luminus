@@ -70,18 +70,18 @@
         (fields
           (binder p
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
                     (name Node))))))
           (binder item
             (type
-              (mark 0
+              (mark ghost
                 (name u64))))
           (binder next
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Option)
                   (arg
@@ -204,7 +204,7 @@
   (function
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -322,7 +322,7 @@
           (call
             (path
               (name A)
-              alloc)
+              allocate)
             (arg
               (name state))
             (arg T
@@ -392,7 +392,7 @@
   (function
     (binder item
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder rest
       (type
@@ -499,7 +499,7 @@
           (call
             (path
               (name A)
-              free)
+              deallocate)
             (arg
               (name state))
             (arg at
@@ -672,11 +672,11 @@
                       (name popped))))))))
         (tail
           (name drained))))))
-(def (pub) free
+(def (pub) deallocate
   (function
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type

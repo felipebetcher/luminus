@@ -479,7 +479,7 @@ impl<'r> MetaStore<'r> {
     /// Changes the mark of a node, or makes its variable one a solution may
     /// name. Only the newest node is changed, before any meta is made over
     /// it: a name is given right after its binding (`lang.md` 4.2), and a
-    /// binding written `0` is marked right after it is pushed.
+    /// binding written `ghost` is marked right after it is pushed.
     ///
     /// # Cost
     ///

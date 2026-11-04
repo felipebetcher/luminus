@@ -26,7 +26,7 @@
 (Error, Came, Wrote, Descriptor, Waits, May) = std.system;
 system = std.system;
 
-pub Stream = * type (T: * Type) {
+pub Stream = free type (T: free Type) {
     pub Stream(
         Open: function (stream: T, waits: Waits) -> tracked Type,
         read: function (
@@ -38,7 +38,7 @@ pub Stream = * type (T: * Type) {
             may: May(waits),
             n: Nat,
             buffer: Ref(Array(u8, n)),
-            before: 0 Array(u8, n),
+            before: ghost Array(u8, n),
             access: Access(buffer, before),
             size: usize,
             whole: Eq(nat(size), n),
@@ -49,7 +49,7 @@ pub Stream = * type (T: * Type) {
             may,
             fresh: List(u8),
             within: Le(length(fresh), n),
-            after: 0 Array(u8, n),
+            after: ghost Array(u8, n),
             access: Access(buffer, after),
             still: Filled(after),
             prefix: Eq(take(length(fresh), after), contents(fresh)),
@@ -64,7 +64,7 @@ pub Stream = * type (T: * Type) {
             may: May(waits),
             n: Nat,
             buffer: Ref(Array(u8, n)),
-            cells: 0 Array(u8, n),
+            cells: ghost Array(u8, n),
             part: Part,
             access: Access(buffer, cells, part),
             count: usize,
@@ -136,11 +136,11 @@ pub Memory = type { pub Memory(size: usize, data: Ref(Array(u8, nat(size))), spa
 // operations take any mode, and ask nothing of it.
 pub Held = tracked type (stream: Memory, waits: Waits) {
     Held(
-        places: 0 Span,
+        places: ghost Span,
         record: Access(stream.span, places),
         ordered: Le(nat(places.start), nat(places.end)),
         inside: Le(nat(places.end), nat(stream.size)),
-        cells: 0 Array(u8, nat(stream.size)),
+        cells: ghost Array(u8, nat(stream.size)),
         full: Filled(cells),
         data: Access(stream.data, cells),
     ),
@@ -150,11 +150,11 @@ pub Held = tracked type (stream: Memory, waits: Waits) {
 // its array, and gives them back. Neither is code.
 pub hold = tracked function (
     stream: Memory,
-    places: 0 Span,
+    places: ghost Span,
     record: Access(stream.span, places),
     ordered: Le(nat(places.start), nat(places.end)),
     inside: Le(nat(places.end), nat(stream.size)),
-    cells: 0 Array(u8, nat(stream.size)),
+    cells: ghost Array(u8, nat(stream.size)),
     full: Filled(cells),
     data: Access(stream.data, cells),
 ) -> (open: Held(stream, .Never)) {
@@ -162,9 +162,9 @@ pub hold = tracked function (
 };
 
 pub release = tracked function (stream: Memory, waits: Waits, open: Held(stream, waits)) -> (
-    places: 0 Span,
+    places: ghost Span,
     record: Access(stream.span, places),
-    cells: 0 Array(u8, nat(stream.size)),
+    cells: ghost Array(u8, nat(stream.size)),
     full: Filled(cells),
     data: Access(stream.data, cells),
 ) {
@@ -205,7 +205,7 @@ read_memory = function (
     may: May(waits),
     n: Nat,
     buffer: Ref(Array(u8, n)),
-    before: 0 Array(u8, n),
+    before: ghost Array(u8, n),
     access: Access(buffer, before),
     size: usize,
     whole: Eq(nat(size), n),
@@ -216,7 +216,7 @@ read_memory = function (
     may,
     fresh: List(u8),
     within: Le(length(fresh), n),
-    after: 0 Array(u8, n),
+    after: ghost Array(u8, n),
     access: Access(buffer, after),
     still: Filled(after),
     prefix: Eq(take(length(fresh), after), contents(fresh)),
@@ -266,7 +266,7 @@ write_memory = function (
     may: May(waits),
     n: Nat,
     buffer: Ref(Array(u8, n)),
-    cells: 0 Array(u8, n),
+    cells: ghost Array(u8, n),
     part: Part,
     access: Access(buffer, cells, part),
     count: usize,
@@ -287,13 +287,13 @@ write_memory = function (
         }
     };
     stored: (
-        now: 0 Array(u8, nat(stream.size)),
+        now: ghost Array(u8, nat(stream.size)),
         filled: Filled(now),
         stored: Access(data, now),
     ) = loop (
         i: usize = 0,
         below: Le(nat(i), nat(taken)),
-        now: 0 Array(u8, nat(stream.size)),
+        now: ghost Array(u8, nat(stream.size)),
         filled: Filled(now) = _,
         stored: Access(data, now),
     ) {
@@ -337,7 +337,7 @@ pub of_memory: Stream(Memory) = .Stream(
 pub write_all = function (
     done: List(Event),
     host: Host(done),
-    T: * Type,
+    T: free Type,
     S: const Stream(T),
     stream: T,
     waits: const Waits,
@@ -345,7 +345,7 @@ pub write_all = function (
     may: May(waits),
     n: Nat,
     buffer: Ref(Array(u8, n)),
-    cells: 0 Array(u8, n),
+    cells: ghost Array(u8, n),
     part: Part,
     access: Access(buffer, cells, part),
     count: usize,
@@ -398,13 +398,13 @@ pub Failure = type {
 pub copy = function (
     done: List(Event),
     host: Host(done),
-    A: * Type,
+    A: free Type,
     R: const Stream(A),
     reader: A,
     reader_waits: const Waits,
     reader_open: R.Open(reader, reader_waits),
     reader_may: May(reader_waits),
-    B: * Type,
+    B: free Type,
     W: const Stream(B),
     writer: B,
     writer_waits: const Waits,
@@ -412,7 +412,7 @@ pub copy = function (
     writer_may: May(writer_waits),
     n: Nat,
     buffer: Ref(Array(u8, n)),
-    before: 0 Array(u8, n),
+    before: ghost Array(u8, n),
     access: Access(buffer, before),
     size: usize,
     whole: Eq(nat(size), n),
@@ -424,7 +424,7 @@ pub copy = function (
     reader_may,
     writer_open,
     writer_may,
-    after: 0 Array(u8, n),
+    after: ghost Array(u8, n),
     access: Access(buffer, after),
     still: Filled(after),
     moved: u64,
@@ -434,7 +434,7 @@ pub copy = function (
     loop (
         moved: u64 = 0,
         below: Le(nat(moved), nat(limit)),
-        now: 0 Array(u8, n) = before,
+        now: ghost Array(u8, n) = before,
         filled: Filled(now) = full,
         access: Access(buffer, now),
         ran: List(Event) = .Nil,

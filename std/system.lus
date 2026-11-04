@@ -143,15 +143,15 @@ pub error_of = function (number: i32) -> Error {
 // `errno` is a cell of the thread, whose address a function of the system
 // gives. The cell, its value as C left it, and the right to read it once.
 extern error_cell_of_macos: function (done: List(Event), host: Host(done))
-    -> (host: Host(append(_, done)), at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) = "__error";
+    -> (host: Host(append(_, done)), at: Ref(i32), number: ghost i32, access: Access(at, .Init(number))) = "__error";
 extern error_cell_of_linux: function (done: List(Event), host: Host(done))
-    -> (host: Host(append(_, done)), at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) =
+    -> (host: Host(append(_, done)), at: Ref(i32), number: ghost i32, access: Access(at, .Init(number))) =
     "__errno_location";
 
 // The read is done: the cell stays the thread's.
 extern error_cell_done: tracked function (
     at: Ref(i32),
-    number: 0 i32,
+    number: ghost i32,
     access: Access(at, .Init(number)),
 );
 
@@ -187,7 +187,7 @@ pub descriptor_number = function (file: Descriptor) -> i32 { file.number };
 // `.Blocking`: it waits until a peer acts, the other end of a socket, a pipe
 // or a terminal, which may never act. `.NonBlocking`: it fails with
 // `.WouldBlock` where it would wait. Erased: the mode is on the token.
-pub Waits = 0 type { pub Never, pub Blocking, pub NonBlocking };
+pub Waits = ghost type { pub Never, pub Blocking, pub NonBlocking };
 
 pub Open = tracked type (file: Descriptor, waits: Waits) { Open };
 
@@ -257,7 +257,7 @@ mark_nonblocking = function (done: List(Event), host: Host(done), descriptor: i3
     -> (host: Host(append(_, done)), status: i32) {
     (status = flags) = fcntl(descriptor, command = get_status_flags, value = 0);
     .No = flags < 0 else { .Yes { (status = flags) } };
-    (status) = fcntl(descriptor, command = set_status_flags, value = flags & blocking_mask | bit);
+    (status) = fcntl(descriptor, command = set_status_flags, value = or(a = and(a = flags, b = blocking_mask).result, b = bit).result);
     (status)
 };
 
@@ -285,13 +285,13 @@ pub set_nonblocking = function (done: List(Event), host: Host(done), file: Descr
 // What a file is opened for, and what `open_file` does where the file is or
 // is not there. Each is a set of `O_*` flags of C.
 
-pub Purpose = * type {
+pub Purpose = free type {
     pub Reading,             // O_RDONLY
     pub Writing,             // O_WRONLY
     pub ReadingAndWriting,   // O_RDWR
 };
 
-pub Creation = * type {
+pub Creation = free type {
     pub Existing,            // the file is there, or `.NotFound`
     pub CreateOrOpen,        // O_CREAT: made where it is not there
     pub CreateOrTruncate,    // O_CREAT | O_TRUNC: made, or emptied
@@ -324,7 +324,7 @@ extern open: function (
     done: List(Event),
     host: Host(done),
     path: Ref(Str),
-    bytes: 0 Str,
+    bytes: ghost Str,
     part: Part,
     path_read: Access(path, bytes, part),
     flags: i32,
@@ -342,14 +342,14 @@ pub open_file = function (
     host: Host(done),
     may: Blocking,
     path: Ref(Str),
-    bytes: 0 Str,
+    bytes: ghost Str,
     part: Part,
     path_read: Access(path, bytes, part),
     purpose: Purpose,
     creation: Creation,
     permissions: u32,
 ) -> (host: Host(append(_, done)), may, path_read, opened: Result(Opened(.Blocking), Error)) {
-    flags = purpose_flags(purpose) | creation_flags(creation);
+    (result = flags) = or(a = purpose_flags(purpose), b = creation_flags(creation));
     (descriptor) = open(path, flags, mode = permissions);
     match descriptor < 0 {
         .Yes {
@@ -381,7 +381,7 @@ extern read: function (
     descriptor: i32,
     n: Nat,
     at: Ref(Array(u8, n)),
-    before: 0 Array(u8, n),
+    before: ghost Array(u8, n),
     access: Access(at, before),
     size: usize,
     whole: Eq(nat(size), n),
@@ -400,7 +400,7 @@ extern write: function (
     descriptor: i32,
     n: Nat,
     at: Ref(Array(u8, n)),
-    cells: 0 Array(u8, n),
+    cells: ghost Array(u8, n),
     part: Part,
     access: Access(at, cells, part),
     count: usize,
@@ -430,7 +430,7 @@ came_first = function (fresh: List(u8), rest: List(Content(u8)))
     -> Eq(take(length(fresh), append(contents(fresh), rest)), contents(fresh)) {
     cast(
         value = take_append(rest, left = contents(fresh)),
-        Family = function (k: Nat) -> 0 Type {
+        Family = function (k: Nat) -> ghost Type {
             Eq(take(k, append(contents(fresh), rest)), contents(fresh))
         },
         eq = length_contents(fresh),
@@ -448,7 +448,7 @@ pub read_bytes = function (
     may: May(waits),
     n: Nat,
     buffer: Ref(Array(u8, n)),
-    before: 0 Array(u8, n),
+    before: ghost Array(u8, n),
     access: Access(buffer, before),
     size: usize,
     whole: Eq(nat(size), n),
@@ -459,7 +459,7 @@ pub read_bytes = function (
     may,
     fresh: List(u8),
     within: Le(length(fresh), n),
-    after: 0 Array(u8, n),
+    after: ghost Array(u8, n),
     access: Access(buffer, after),
     still: Filled(after),
     prefix: Eq(take(length(fresh), after), contents(fresh)),
@@ -490,7 +490,7 @@ pub write_bytes = function (
     may: May(waits),
     n: Nat,
     buffer: Ref(Array(u8, n)),
-    cells: 0 Array(u8, n),
+    cells: ghost Array(u8, n),
     part: Part,
     access: Access(buffer, cells, part),
     count: usize,
@@ -589,13 +589,13 @@ extern fstat: function (
 ) -> (
     host: Host(append(_, done)),
     status: i32,
-    after: 0 Array(Status, 1),
+    after: ghost Array(Status, 1),
     access: Access(at, after),
     full: function (zero: Eq(status, 0)) -> Filled(after),
 );
 
 // What a file is, by the bits of `S_IFMT` in its mode, alike on both machines.
-pub Kind = * type {
+pub Kind = free type {
     pub Regular,     // S_IFREG
     pub Directory,   // S_IFDIR
     pub Special,     // a device, a pipe, a socket or a link
@@ -616,7 +616,7 @@ pub file_status = function (done: List(Event), host: Host(done), file: Descripto
         .Yes(proof = zero) {
             filled = told(zero);
             status = cell[0];
-            type_bits = status.mode & 61440;
+            (result = type_bits) = and(a = status.mode, b = 61440);
             kind: Kind = match type_bits == 32768 {
                 .Yes { .Regular }
                 .No {
@@ -657,7 +657,7 @@ billion: u64 = 1000000000;
 
 // A clock that only goes forward, from some moment of its own, and the clock
 // of the calendar, from 1970, which the system may set back.
-pub Clock = * type {
+pub Clock = free type {
     pub Monotonic,   // CLOCK_MONOTONIC
     pub Calendar,    // CLOCK_REALTIME
 };
@@ -681,7 +681,7 @@ extern clock_gettime: function (
 ) -> (
     host: Host(append(_, done)),
     status: i32,
-    after: 0 Array(Time, 1),
+    after: ghost Array(Time, 1),
     access: Access(at, after),
     full: function (zero: Eq(status, 0)) -> Filled(after),
 );
@@ -750,13 +750,13 @@ extern nanosleep: function (
     done: List(Event),
     host: Host(done),
     asked: Ref(Time),
-    asked_value: 0 Time,
+    asked_value: ghost Time,
     part: Part,
     asked_read: Access(asked, asked_value, part),
     left: Ref(Time),
-    before: 0 Time,
+    before: ghost Time,
     left_access: Access(left, before),
-) -> (host: Host(append(_, done)), asked_read, after: 0 Time, left_access: Access(left, after), status: i32);
+) -> (host: Host(append(_, done)), asked_read, after: ghost Time, left_access: Access(left, after), status: i32);
 
 // `TIMER_ABSTIME`: the time asked is an instant of the clock.
 absolute: i32 = 1;
@@ -771,7 +771,7 @@ extern clock_nanosleep: function (
     flags: i32,
     abstime: Eq(flags, absolute),
     asked: Ref(Time),
-    asked_value: 0 Time,
+    asked_value: ghost Time,
     part: Part,
     asked_read: Access(asked, asked_value, part),
     left: Option(Ref(Time)),
@@ -847,13 +847,13 @@ pub sleep_until = function (done: List(Event), host: Host(done), until: Instant)
 // Frozen, read as a literal is (lang.md 4.6). A program that declares one of
 // those itself breaks that, as C says.
 
-pub Variable = type { pub Variable(value: Ref(Str), bytes: 0 Str, frozen: Frozen(value, bytes)) };
+pub Variable = type { pub Variable(value: Ref(Str), bytes: ghost Str, frozen: Frozen(value, bytes)) };
 
 extern getenv: function (
     done: List(Event),
     host: Host(done),
     name: Ref(Str),
-    bytes: 0 Str,
+    bytes: ghost Str,
     part: Part,
     name_read: Access(name, bytes, part),
 ) -> (host: Host(append(_, done)), name_read, found: Option(Variable));
@@ -863,7 +863,7 @@ pub environment_variable = function (
     done: List(Event),
     host: Host(done),
     name: Ref(Str),
-    bytes: 0 Str,
+    bytes: ghost Str,
     part: Part,
     name_read: Access(name, bytes, part),
 ) -> (host: Host(append(_, done)), name_read, found: Option(Variable)) {
@@ -937,7 +937,7 @@ extern setsockopt: function (
     level: i32,
     option: i32,
     value: Ref(i32),
-    held: 0 i32,
+    held: ghost i32,
     part: Part,
     value_read: Access(value, held, part),
     length: u32,
@@ -948,7 +948,7 @@ extern connect: function (
     host: Host(done),
     descriptor: i32,
     address: Ref(InternetAddress),
-    held: 0 InternetAddress,
+    held: ghost InternetAddress,
     part: Part,
     address_read: Access(address, held, part),
     length: u32,
@@ -959,7 +959,7 @@ extern bind: function (
     host: Host(done),
     descriptor: i32,
     address: Ref(InternetAddress),
-    held: 0 InternetAddress,
+    held: ghost InternetAddress,
     part: Part,
     address_read: Access(address, held, part),
     length: u32,
@@ -980,15 +980,15 @@ extern accept: function (
     address: Ref(Array(InternetAddress, 1)),
     address_access: Access(address, .Uninit),
     length: Ref(u32),
-    length_before: 0 u32,
+    length_before: ghost u32,
     length_access: Access(length, length_before),
 ) -> (
     host: Host(append(_, done)),
     descriptor: i32,
-    after: 0 Array(InternetAddress, 1),
+    after: ghost Array(InternetAddress, 1),
     address_access: Access(address, after),
     full: function (taken: Not(Less(descriptor, 0))) -> Filled(after),
-    length_after: 0 u32,
+    length_after: ghost u32,
     length_access: Access(length, length_after),
 );
 
@@ -999,15 +999,15 @@ extern getsockname: function (
     address: Ref(Array(InternetAddress, 1)),
     address_access: Access(address, .Uninit),
     length: Ref(u32),
-    length_before: 0 u32,
+    length_before: ghost u32,
     length_access: Access(length, length_before),
 ) -> (
     host: Host(append(_, done)),
     status: i32,
-    after: 0 Array(InternetAddress, 1),
+    after: ghost Array(InternetAddress, 1),
     address_access: Access(address, after),
     full: function (zero: Eq(status, 0)) -> Filled(after),
-    length_after: 0 u32,
+    length_after: ghost u32,
     length_access: Access(length, length_after),
 );
 
@@ -1020,15 +1020,15 @@ extern getpeername: function (
     address: Ref(Array(InternetAddress, 1)),
     address_access: Access(address, .Uninit),
     length: Ref(u32),
-    length_before: 0 u32,
+    length_before: ghost u32,
     length_access: Access(length, length_before),
 ) -> (
     host: Host(append(_, done)),
     status: i32,
-    after: 0 Array(InternetAddress, 1),
+    after: ghost Array(InternetAddress, 1),
     address_access: Access(address, after),
     full: function (zero: Eq(status, 0)) -> Filled(after),
-    length_after: 0 u32,
+    length_after: ghost u32,
     length_access: Access(length, length_after),
 );
 
@@ -1039,7 +1039,7 @@ extern recv: function (
     descriptor: i32,
     n: Nat,
     at: Ref(Array(u8, n)),
-    before: 0 Array(u8, n),
+    before: ghost Array(u8, n),
     access: Access(at, before),
     size: usize,
     whole: Eq(nat(size), n),
@@ -1059,7 +1059,7 @@ extern send: function (
     descriptor: i32,
     n: Nat,
     at: Ref(Array(u8, n)),
-    cells: 0 Array(u8, n),
+    cells: ghost Array(u8, n),
     part: Part,
     access: Access(at, cells, part),
     count: usize,
@@ -1083,7 +1083,7 @@ set_option = function (done: List(Event), host: Host(done), descriptor: i32, opt
 // The modes a socket may have: it waits on a peer, or fails where it would.
 // A socket is never `.Never`, so a call that makes one at `mode` asks this,
 // which the checker finds where `mode` is `.Blocking` or `.NonBlocking`.
-pub OnPeer = function (waits: Waits) -> 0 Type {
+pub OnPeer = function (waits: Waits) -> ghost Type {
     match waits {
         .Never { Empty }
         .Blocking { Unit }
@@ -1103,7 +1103,7 @@ socket_flags = function (mode: const Waits) -> i32 {
         .Arm64Apple { 0 }
         .X86_64Linux {
             match mode {
-                .NonBlocking { const { close_on_exec | socket_nonblocking } }
+                .NonBlocking { const { or(a = close_on_exec, b = socket_nonblocking).result } }
                 _ { close_on_exec }
             }
         }
@@ -1162,7 +1162,7 @@ quiet = function (
 // not stop the program.
 new_socket = function (done: List(Event), host: Host(done), mode: const Waits, peer: OnPeer(mode))
     -> (host: Host(append(_, done)), result: Result(Opened(mode), Error)) {
-    (descriptor) = socket(domain = internet, kind = const { stream | socket_flags(mode = mode) }, protocol = 0);
+    (descriptor) = socket(domain = internet, kind = const { or(a = stream, b = socket_flags(mode = mode)).result }, protocol = 0);
     match descriptor < 0 {
         .Yes {
             (error) = last_os_error();
@@ -1212,7 +1212,7 @@ pub connect_tcp = function (done: List(Event), host: Host(done), may: Blocking, 
 // How a connect of a non-blocking socket stands where the call returns: the
 // peer answered, or the system goes on with it, and the socket is writable
 // once it ends (connect(2), EINPROGRESS).
-pub Connecting = * type { pub Connected, pub InProgress };
+pub Connecting = free type { pub Connected, pub InProgress };
 
 // Starts a connection of the non-blocking `file` to `to`. Where it is
 // `.InProgress`, a wait until the socket is writable, then `pending_error`,
@@ -1237,16 +1237,16 @@ extern getsockopt: function (
     level: i32,
     option: i32,
     value: Ref(i32),
-    before: 0 i32,
+    before: ghost i32,
     value_access: Access(value, before),
     length: Ref(u32),
-    length_before: 0 u32,
+    length_before: ghost u32,
     length_access: Access(length, length_before),
 ) -> (
     host: Host(append(_, done)),
-    after: 0 i32,
+    after: ghost i32,
     value_access: Access(value, after),
-    length_after: 0 u32,
+    length_after: ghost u32,
     length_access: Access(length, length_after),
     status: i32,
 );
@@ -1360,16 +1360,16 @@ extern accept4: function (
     address: Ref(Array(InternetAddress, 1)),
     address_access: Access(address, .Uninit),
     length: Ref(u32),
-    length_before: 0 u32,
+    length_before: ghost u32,
     length_access: Access(length, length_before),
     flags: i32,
 ) -> (
     host: Host(append(_, done)),
     descriptor: i32,
-    after: 0 Array(InternetAddress, 1),
+    after: ghost Array(InternetAddress, 1),
     address_access: Access(address, after),
     full: function (taken: Not(Less(descriptor, 0))) -> Filled(after),
-    length_after: 0 u32,
+    length_after: ghost u32,
     length_access: Access(length, length_after),
 );
 
@@ -1384,15 +1384,15 @@ take_connection = function (
     address: Ref(Array(InternetAddress, 1)),
     address_access: Access(address, .Uninit),
     length: Ref(u32),
-    length_before: 0 u32,
+    length_before: ghost u32,
     length_access: Access(length, length_before),
 ) -> (
     host: Host(append(_, done)),
     descriptor: i32,
-    after: 0 Array(InternetAddress, 1),
+    after: ghost Array(InternetAddress, 1),
     address_access: Access(address, after),
     full: function (taken: Not(Less(descriptor, 0))) -> Filled(after),
-    length_after: 0 u32,
+    length_after: ghost u32,
     length_access: Access(length, length_after),
 ) {
     match target {
@@ -1464,7 +1464,7 @@ pub receive_bytes = function (
     may: May(waits),
     n: Nat,
     buffer: Ref(Array(u8, n)),
-    before: 0 Array(u8, n),
+    before: ghost Array(u8, n),
     access: Access(buffer, before),
     size: usize,
     whole: Eq(nat(size), n),
@@ -1475,7 +1475,7 @@ pub receive_bytes = function (
     may,
     fresh: List(u8),
     within: Le(length(fresh), n),
-    after: 0 Array(u8, n),
+    after: ghost Array(u8, n),
     access: Access(buffer, after),
     still: Filled(after),
     prefix: Eq(take(length(fresh), after), contents(fresh)),
@@ -1506,7 +1506,7 @@ pub send_bytes = function (
     may: May(waits),
     n: Nat,
     buffer: Ref(Array(u8, n)),
-    cells: 0 Array(u8, n),
+    cells: ghost Array(u8, n),
     part: Part,
     access: Access(buffer, cells, part),
     count: usize,
@@ -1542,16 +1542,16 @@ extern poll: function (
     done: List(Event),
     host: Host(done),
     watched: Ref(Watched),
-    before: 0 Watched,
+    before: ghost Watched,
     access: Access(watched, before),
     count: WatchedCount,
     timeout: i32,
-) -> (host: Host(append(_, done)), after: 0 Watched, access: Access(watched, after), ready: i32);
+) -> (host: Host(append(_, done)), after: ghost Watched, access: Access(watched, after), ready: i32);
 
 // What a wait found: the descriptor is ready, or the time ran out. A socket
 // whose peer closed, or that failed, is ready: the read or the write says
 // what happened.
-pub Readiness = * type { pub Ready, pub TimedOut };
+pub Readiness = free type { pub Ready, pub TimedOut };
 
 // `POLLIN` and `POLLOUT`, alike on both.
 wait_for = function (
@@ -1581,7 +1581,7 @@ wait_for = function (
 };
 
 // What a wait is for: a read that would not block, or a write.
-pub Interest = * type { pub Readable, pub Writable };
+pub Interest = free type { pub Readable, pub Writable };
 
 // The events of `poll` for each.
 events_of = function (interest: Interest) -> i16 {

@@ -130,7 +130,7 @@ fn a_type_stuck_on_a_match_of_a_declaration_is_no_declared_type() {
 
 #[test]
 fn a_field_of_class_zero_is_no_runtime_field() {
-    // `tuple (n: Nat)` with nothing written: `Nat` is of class `0`, so the
+    // `tuple (n: Nat)` with nothing written: `Nat` is of class `ghost`, so the
     // field has no bits at runtime and the tuple none either, and neither
     // has `Nat`: a type not in the program has no byte (`lang.md` 3.3).
     let mut fx = Fx::new();
@@ -176,7 +176,7 @@ fn a_type_with_one_constructor_and_no_runtime_field_has_no_size() {
 #[test]
 fn two_constructors_whose_results_unify_take_a_tag() {
     let mut fx = Fx::new();
-    // `Dec`-like: a `* type` of two constructors of one result type and no
+    // `Dec`-like: a `free type` of two constructors of one result type and no
     // runtime field is its tag.
     let token = fx.b.global(fx.token);
     let choice =
@@ -227,7 +227,7 @@ fn an_applied_type_reads_its_constructors_at_its_parameters() {
 
 #[test]
 fn a_field_of_the_type_itself_counts_as_having_no_size() {
-    // `Chain = type Chain { link(* next: Chain); }`: its one runtime field is
+    // `Chain = type Chain { link(free next: Chain); }`: its one runtime field is
     // the type itself, and nothing else gives it a byte.
     let mut fx = Fx::new();
     let chain = fx.b.declare_type("Chain", &[], &[]);
@@ -236,7 +236,7 @@ fn a_field_of_the_type_itself_counts_as_having_no_size() {
     let _ = fx.b.declare_ctor(chain, "link", &[next], &[]);
     let chain_ty = fx.b.type_con(chain);
     assert!(flat(&fx, chain_ty));
-    // `Pack(T) = type { pack(* inner: T); }` at `Pack(Pack(Token))` reads the
+    // `Pack(T) = type { pack(free inner: T); }` at `Pack(Pack(Token))` reads the
     // inner `Pack(Token)` by the rules, and at `Pack(u64)` has a size.
     let sort = fx.sort();
     let t = fx.erased("T", sort);
@@ -333,7 +333,7 @@ fn a_token_beside_bytes_or_under_a_tag_has_a_size() {
 }
 
 /// A type variable whose sort is `tracked Type` has no size, and one whose
-/// sort is `Type`, `1 Type` or `* Type` counts as having one.
+/// sort is `Type`, `linear Type` or `free Type` counts as having one.
 #[test]
 fn a_type_variable_of_a_tracked_sort_has_no_size() {
     for (sort, flat) in [
@@ -371,12 +371,12 @@ struct Machine {
 /// what `lang.md` 2.10 states of a size. Gives `size`, `align` and `mul`.
 fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
     let nat = fx.nat_ty();
-    // pub Bool = 0 type { Yes, No };
+    // pub Bool = ghost type { Yes, No };
     let bool_type = fx.b.declare_type_of("Bool", &[], &[], Some(Class::Zero));
     let yes = fx.b.declare_ctor(bool_type, "Yes", &[], &[]);
     let no = fx.b.declare_ctor(bool_type, "No", &[], &[]);
     let bool_ty = fx.b.type_con(bool_type);
-    // pub Scalar = 0 type { Number(signed: Bool), Byte, Address, Code };
+    // pub Scalar = ghost type { Number(signed: Bool), Byte, Address, Code };
     let scalar = fx.b.declare_type_of("Scalar", &[], &[], Some(Class::Zero));
     let signed = fx.many("signed", bool_ty);
     let scalars = [
@@ -386,7 +386,7 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
         fx.b.declare_ctor(scalar, "Code", &[], &[]),
     ];
     let scalar_ty = fx.b.type_con(scalar);
-    // pub Layout = 0 type { .. };
+    // pub Layout = ghost type { .. };
     let layout_type = fx.b.declare_type_of("Layout", &[], &[], Some(Class::Zero));
     let me = fx.b.type_con(layout_type);
     let field = |fx: &mut Fx, name: &str, ty: TermId| fx.many(name, ty);
@@ -544,16 +544,16 @@ impl Machine {
         ]
         .map(|ctor| ctor.expect(missing));
         let widths = known.ctors(Known::WIDTHS).map(|ctor| ctor.expect(missing));
-        // extern Byte: * Type;
+        // extern Byte: free Type;
         let many = fx.b.sort_of(SortClass::Many);
         let byte = fx.declare("Byte", many, None, GlobalKind::Extern, true);
-        // extern Ref: function (T: Type) -> * Type;
+        // extern Ref: function (T: Type) -> free Type;
         let sort = fx.sort();
         let t = fx.erased("T", sort);
         let many = fx.b.sort_of(SortClass::Many);
         let ref_ty = fx.b.pi(&[t], many);
         let reference = fx.declare("Ref", ref_ty, None, GlobalKind::Extern, true);
-        // extern Unaligned: function (T: * Type) -> * Type;
+        // extern Unaligned: function (T: free Type) -> free Type;
         let many = fx.b.sort_of(SortClass::Many);
         let t = fx.erased("T", many);
         let many = fx.b.sort_of(SortClass::Many);
@@ -720,12 +720,12 @@ fn a_vector_is_its_lanes_side_by_side_at_the_alignment_of_its_size_up_to_16() {
     let width_ty =
         m.fx.b
             .type_con(known.type_con(Known::MachineWidth).expect(missing));
-    // pub Lanes = 0 type { X2, X4, X8, X16, X32, X64 };
+    // pub Lanes = ghost type { X2, X4, X8, X16, X32, X64 };
     let lanes_type = m.fx.b.declare_type_of("Lanes", &[], &[], Some(Class::Zero));
     let counts = ["X2", "X4", "X8", "X16", "X32", "X64"]
         .map(|name| m.fx.b.declare_ctor(lanes_type, name, &[], &[]));
     let lanes_ty = m.fx.b.type_con(lanes_type);
-    // extern Vector: function (sign: Sign, width: Width, lanes: Lanes) -> * Type;
+    // extern Vector: function (sign: Sign, width: Width, lanes: Lanes) -> free Type;
     let binders = [
         m.fx.erased("sign", sign_ty),
         m.fx.erased("width", width_ty),
@@ -845,7 +845,7 @@ fn a_field_that_is_erased_or_has_no_size_has_no_representation() {
     let (tag, half, word) = (m.unsigned(0), m.unsigned(2), m.unsigned(3));
     let token = m.fx.b.global(m.fx.token);
     let nat = m.fx.nat_ty();
-    // `stored: 0 u64`, a fact of class `0` and a token stand between two
+    // `stored: ghost u64`, a fact of class `ghost` and a token stand between two
     // fields and take nothing.
     let fields = [
         (Mark::Many, tag),
@@ -887,7 +887,7 @@ fn a_type_with_no_value_or_not_in_the_program_has_no_byte() {
     let n = m.fx.many("n", nat);
     let lemma = m.fx.b.pi(&[n], nat);
     assert_eq!(m.laid(lemma), Some((0, 1)));
-    // A record of class `0` has no byte, whatever its fields.
+    // A record of class `ghost` has no byte, whatever its fields.
     let word = m.unsigned(3);
     let ty = m.fx.b.declare_type_of("Ghost", &[], &[], Some(Class::Zero));
     let field = m.fx.many("value", word);
@@ -907,7 +907,7 @@ fn a_type_with_no_value_or_not_in_the_program_has_no_byte() {
     assert_eq!(m.laid(line), None);
 }
 
-/// A `* type` of no parameter and no index whose constructors have the
+/// A `free type` of no parameter and no index whose constructors have the
 /// fields `ctors` lists, each a mark and a type: in the program whatever its
 /// fields are.
 fn shown_type(fx: &mut Fx, name: &str, ctors: &[&[(Mark, TermId)]]) -> TypeConId {
@@ -923,7 +923,7 @@ fn shown_type(fx: &mut Fx, name: &str, ctors: &[&[(Mark, TermId)]]) -> TypeConId
     ty
 }
 
-/// A `* type` of `count` constructors, of which the one at `with` has the
+/// A `free type` of `count` constructors, of which the one at `with` has the
 /// fields `fields`, each in the program, and the others none.
 fn many_ctors(m: &mut Machine, name: &str, count: usize, with: usize, fields: &[TermId]) -> TermId {
     let fields: Vec<(Mark, TermId)> = fields.iter().map(|&ty| (Mark::Many, ty)).collect();
@@ -992,8 +992,8 @@ fn range_of(m: &Machine, ty: TermId) -> Option<(u64, u32, u64, u64)> {
 #[test]
 fn a_type_whose_constructors_have_no_field_in_the_program_is_the_tag_alone() {
     // The tag alone, at its smallest width and of that alignment (`lang.md`
-    // section 5). A `* type` of no field: its tag runs. With no class
-    // written it is of class `0`, and has no byte.
+    // section 5). A `free type` of no field: its tag runs. With no class
+    // written it is of class `ghost`, and has no byte.
     let mut m = Machine::new();
     let boolean = m.fx.b.type_con(m.fx.boolean);
     assert_eq!(m.laid(boolean), Some((1, 1)));
@@ -1099,7 +1099,7 @@ fn a_tag_is_its_smallest_width_and_the_records_start_after_it_at_their_alignment
     assert_eq!(tag_of(&closed(&m, calls)), (1, 8));
 }
 
-/// `extern Thread: function (R: Type) -> * Type;`, in the table of section
+/// `extern Thread: function (R: Type) -> free Type;`, in the table of section
 /// 5.
 fn thread(m: &mut Machine) -> GlobalId {
     let sort = m.fx.sort();
@@ -1483,7 +1483,7 @@ fn a_record_that_holds_itself_has_no_layout() {
 
 #[test]
 fn a_type_that_is_not_closed_has_no_layout_but_by_its_head() {
-    // Under `T: * Type` and `n: Nat`.
+    // Under `T: free Type` and `n: Nat`.
     let mut m = Machine::new();
     let many = m.fx.b.sort_of(SortClass::Many);
     let nat = m.fx.nat_ty();
@@ -1573,7 +1573,7 @@ fn the_size_and_the_alignment_of_a_closed_type_compute_in_conversion() {
 
 #[test]
 fn the_size_of_a_type_that_is_not_closed_is_stuck_in_conversion() {
-    // Under `T: * Type`: `size(T)` is no number, and `size(Ref(T))` is one
+    // Under `T: free Type`: `size(T)` is no number, and `size(Ref(T))` is one
     // word, whatever `T` is.
     let mut m = Machine::new();
     let many = m.fx.b.sort_of(SortClass::Many);
@@ -1595,7 +1595,7 @@ fn the_size_of_a_type_that_is_not_closed_is_stuck_in_conversion() {
 
 #[test]
 fn the_size_and_the_alignment_of_a_type_that_does_not_compute_are_atoms() {
-    // Under `T: * Type` and `n: Nat`.
+    // Under `T: free Type` and `n: Nat`.
     let mut m = Machine::new();
     let many = m.fx.b.sort_of(SortClass::Many);
     let nat = m.fx.nat_ty();
@@ -1641,7 +1641,7 @@ fn the_size_and_the_alignment_of_a_type_that_does_not_compute_are_atoms() {
 fn a_signature_with_no_entry_lays_out_an_address_alone() {
     // The signature has no entry for `Integer`, `Byte` or `Unaligned`: the
     // kernel reads of it the layout of an address alone, and `Byte`, a
-    // declared `* Type` it does not know, has none.
+    // declared `free Type` it does not know, has none.
     let mut m = Machine::new();
     let builtins = m.fx.b.signature.builtins_mut();
     builtins.clear(Known::MachineInteger);
@@ -1706,7 +1706,7 @@ fn a_remainder_by_the_alignment_of_a_closed_type_is_one_by_a_literal() {
 
 #[test]
 fn a_remainder_by_the_alignment_of_a_type_that_is_not_closed_is_an_atom() {
-    // Under `T: * Type` and `x: Nat`, `rem(x, align(T))` is one unknown
+    // Under `T: free Type` and `x: Nat`, `rem(x, align(T))` is one unknown
     // with no fact, and what stands inside it is not read.
     let (mut m, [_, _, rem]) = with_arithmetic();
     let many = m.fx.b.sort_of(SortClass::Many);
@@ -1793,7 +1793,7 @@ fn numbers(laid: &Laid) -> (u64, u64) {
     (number(size), number(align))
 }
 
-/// `Option = type (T: * Type) { None, Some(value: T) }`.
+/// `Option = type (T: free Type) { None, Some(value: T) }`.
 fn option(m: &mut Machine) -> TypeConId {
     let many = m.fx.b.sort_of(SortClass::Many);
     let t = m.fx.erased("T", many);
@@ -1807,7 +1807,7 @@ fn option(m: &mut Machine) -> TypeConId {
 
 #[test]
 fn an_option_of_an_address_is_one_word_whatever_it_points_to() {
-    // Under `T: * Type`, `Option(Ref(T))`: the result types of `None` and
+    // Under `T: free Type`, `Option(Ref(T))`: the result types of `None` and
     // `Some` are the same, and the field is an address whatever `T` is. It
     // is of the niche shape, `.None` the zero (`lang.md` section 5).
     let mut m = Machine::new();
@@ -1838,7 +1838,7 @@ fn an_option_of_an_address_is_one_word_whatever_it_points_to() {
 fn a_tag_that_a_variable_decides_leaves_the_type_stuck() {
     // `Two = type (n: Nat, k: Nat) { A(x: u64): Self(n, n), B(y: u64):
     // Self(n, 0) }`, with `k` an index: the result types meet at `n`
-    // against `0`, which a value of `n` decides either way.
+    // against `ghost`, which a value of `n` decides either way.
     let mut m = Machine::new();
     let nat = m.fx.nat_ty();
     let n = m.fx.erased("n", nat);
@@ -1880,7 +1880,7 @@ fn a_tag_that_a_variable_decides_leaves_the_type_stuck() {
 
 #[test]
 fn a_field_of_a_type_variable_leaves_whether_it_is_built_stuck() {
-    // `W = type (T: Type) { A(x: 0 T), B(n: u64) }`: at a `T` of no
+    // `W = type (T: Type) { A(x: ghost T), B(n: u64) }`: at a `T` of no
     // constructor `A` is never built and `W(T)` is `B` alone; at any other
     // it has a tag.
     let mut m = Machine::new();
@@ -1918,7 +1918,7 @@ fn a_field_of_a_type_variable_leaves_whether_it_is_built_stuck() {
         Some((8, 8))
     );
     // A field whose type names a variable under a former is decided: under
-    // `T: * Type`, `Option(Ref(T))` laid out above has `Some(value: Ref(T))`,
+    // `T: free Type`, `Option(Ref(T))` laid out above has `Some(value: Ref(T))`,
     // and `Option(Option(Ref(T)))` has a tag whatever `T` is.
     let option = option(&mut m);
     let many = m.fx.b.sort_of(SortClass::Many);
@@ -2422,7 +2422,7 @@ fn the_library_s_le_bounds_a_byte_and_its_option_is_one_byte() {
 
 // ---- a tag width the definition fixes (`lang.md` 2.2, section 5) ----------------
 
-/// A `* type` of no parameter whose definition says `#[tagged(W)]`, `W` of
+/// A `free type` of no parameter whose definition says `#[tagged(W)]`, `W` of
 /// `width` bytes, with the constructors `ctors` lists.
 fn tagged_type(m: &mut Machine, name: &str, width: u32, ctors: &[&[(Mark, TermId)]]) -> TermId {
     let fx = &mut m.fx;

@@ -27,12 +27,12 @@ pulls = async function (
     bound: Bound,
     open: Open(file, .NonBlocking),
     access: Access(buffer, items),
-) -> (last: usize, after: 0 Array(u8, nat(size)), full: Filled(after), open: Open(file, .NonBlocking), access: Access(buffer, after)) {
-    first: 0 Array(u8, nat(size)) = contents(items);
+) -> (last: usize, after: ghost Array(u8, nat(size)), full: Filled(after), open: Open(file, .NonBlocking), access: Access(buffer, after)) {
+    first: ghost Array(u8, nat(size)) = contents(items);
     loop (
         turns: u64 = 2,
         last: usize = 0,
-        content: 0 Array(u8, nat(size)) = first,
+        content: ghost Array(u8, nat(size)) = first,
         full: Filled(content),
         ran: List(Event) = .Nil,
         host: Host(append(ran, done)),
@@ -42,7 +42,7 @@ pulls = async function (
         .Yes = 0 < turns else { .No { (last, after = content, full = full, open = usable, access = whole) } };
         next = turns - 1;
         asked: Request = .Request(
-            op = .Read(file, buffer, size, waits = .NonBlocking, open = usable, free = .Unit, n = nat(size), before = content, access = whole, whole = .Refl, full = full),
+            op = .Read(file, buffer, size, waits = .NonBlocking, open = usable, nonblocking = .Unit, n = nat(size), before = content, access = whole, whole = .Refl, full = full),
             bound,
         );
         reply = asked.await;
@@ -83,7 +83,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     };
     room: Array(u8, 4) = [0, 0, 0, 0];
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(pulls, (file = c, size = 4, buffer = room.ref, bound = driver.no_bound, open = co))).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(pulls, (file = c, size = 4, buffer = room.ref, bound = driver.no_bound, open = co))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     fut = pulls(file = c, size = 4, buffer = room.ref, bound = driver.no_bound, open = co);
@@ -91,7 +91,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Error(reason) { .Error(reason) }
     };
     (got = (last = k, open = done_with)) = memory.move_out(at = cell.result.ref);
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     driver.close(rt = again);
     match k == 4 {
         .Yes { puts(text = "the second read filled the buffer"); }

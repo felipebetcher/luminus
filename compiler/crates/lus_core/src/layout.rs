@@ -138,7 +138,7 @@ impl Free {
 const WORD: u32 = 8;
 
 /// The most a scalar is aligned to: what `malloc` gives on both targets, so
-/// a block `alloc` gives holds any scalar at its alignment (`lang.md`
+/// a block `allocate` gives holds any scalar at its alignment (`lang.md`
 /// section 5). Only a vector is larger.
 pub const MOST_SCALAR_ALIGN: u32 = 16;
 
@@ -205,7 +205,7 @@ impl Laid {
         Laid::Record(Vec::new(), BigUint::ZERO, BigUint::from(1u32))
     }
 
-    /// The layout of a type of class `0` or `tracked`: no byte, at
+    /// The layout of a type of class `ghost` or `tracked`: no byte, at
     /// alignment 1, as a record whose one field has none. Bytes fix no
     /// value of it, so its layout is not whole (`lang.md` 3.5, section 5).
     fn erased() -> Laid {
@@ -290,8 +290,8 @@ fn round_up(offset: &BigUint, align: &BigUint) -> BigUint {
 }
 
 /// The declared types whose layout section 5 states. Every other declared
-/// type is of class `0` or `tracked`: the kernel refuses one of class `*`
-/// or `1` (LUS6009).
+/// type is of class `ghost` or `tracked`: the kernel refuses one of class `free`
+/// or `linear` (LUS6009).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Declared {
     Integer,
@@ -995,7 +995,7 @@ const FIELDS: u32 = 1 << 30;
 /// with only the fields solved, clashes, ends with no equation open, or
 /// stops at an equation that, with what it solved put in, names no variable
 /// below the first field. A constructor is decided where the type of each
-/// of its fields, held at `0` or not, has a former at its head, or names no
+/// of its fields, held at `ghost` or not, has a former at its head, or names no
 /// variable below the first field: whether a type has no constructor is
 /// read off its head (`lang.md` section 5), and only a variable can make a
 /// head that is none a type of no constructor.
@@ -1598,8 +1598,8 @@ impl<'r> Walk<'_, 'r> {
                     (Some(Declared::Unaligned), [inner]) => Ok(self
                         .lay(cx, inner, next)?
                         .map(|inner| Laid::Unaligned(Box::new(inner)))),
-                    // A declared type outside the table of class `0` or
-                    // `tracked` has no byte; one of class `*` or `1` has no
+                    // A declared type outside the table of class `ghost` or
+                    // `tracked` has no byte; one of class `free` or `linear` has no
                     // layout, and its declaration is refused. A definition
                     // that is stuck says nothing.
                     (None, _) => {
@@ -1617,7 +1617,7 @@ impl<'r> Walk<'_, 'r> {
             }
             Value::Rigid(Head::Form(FormValue::Frame(_)), _) => Ok(Some(Laid::erased())),
             Value::Sort(..) => Ok(Some(Laid::erased())),
-            // A type variable of a sort of class `0` or `tracked` holds types
+            // A type variable of a sort of class `ghost` or `tracked` holds types
             // that have no byte (`lang.md` 3.3, section 5).
             Value::Rigid(Head::Var(_), spine) if spine.is_empty() => {
                 Ok(match self.in_program(cx, &forced)? {
@@ -1757,7 +1757,7 @@ impl<'r> Walk<'_, 'r> {
 
     /// The fields of a record, laid out as a C struct: each field in the
     /// program at the next offset its alignment divides, and the size
-    /// rounded up to the largest alignment. A field held at `0` or
+    /// rounded up to the largest alignment. A field held at `ghost` or
     /// `tracked` has no bytes.
     /// `proofs` says whether proofs among the fields narrow them: in the
     /// constructor of a named `type`, and never in a tuple type (`lang.md`
@@ -2014,7 +2014,7 @@ pub(crate) fn ctor_fields<'r>(cx: &Cx<'r>, ctor: CtorId) -> Result<Vec<Binder>, 
     Ok(fields.to_vec())
 }
 
-/// The values each field of a record holds by the fields held at `0` beside
+/// The values each field of a record holds by the fields held at `ghost` beside
 /// it (`lang.md` 5): for each field, the lowest and the highest value its
 /// proofs leave, `None` where none says. A proof is read as it is written in
 /// the declaration: a field of `zero` whose type is `Lt(nat(f), c)`,
@@ -2024,7 +2024,7 @@ pub(crate) fn ctor_fields<'r>(cx: &Cx<'r>, ctor: CtorId) -> Result<Vec<Binder>, 
 ///
 /// # Cost
 ///
-/// One look at the head of the type of each field held at `0`: linear in
+/// One look at the head of the type of each field held at `ghost`: linear in
 /// the fields.
 ///
 /// # Mirrors
@@ -2061,7 +2061,7 @@ pub fn proven<'r>(
     found
 }
 
-/// The field a proof of the type `term`, held at `0` at `place` among the
+/// The field a proof of the type `term`, held at `ghost` at `place` among the
 /// fields, bounds, and the lowest and the highest value it leaves it. The
 /// field is named by its index under the fields before `place`.
 fn bound<'r>(

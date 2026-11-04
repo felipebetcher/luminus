@@ -29,7 +29,7 @@ type Change<'a> = &'a (dyn Fn(&mut TermStore, &mut Signature, Find) + Sync);
 
 /// The prelude, as far as the programs go.
 const PRELUDE: &str = "\
-pub Unit = * type { pub Unit };
+pub Unit = free type { pub Unit };
 pub Empty = type { };
 pub Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
@@ -42,7 +42,7 @@ pub Option = type (T: Type) {
     pub None,
     pub Some(value: T),
 };
-pub Dec = * type (P: 0 Type) {
+pub Dec = free type (P: ghost Type) {
     pub Yes(proof: P),
     pub No(refutation: Not(P)),
 };
@@ -85,7 +85,7 @@ pub half = function (n: Nat) -> Nat {
         }
     }
 };
-pub List = 0 type (T: Type) {
+pub List = ghost type (T: Type) {
     pub Nil,
     pub Cons(head: T, tail: Self(T)),
 };
@@ -113,8 +113,8 @@ pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> 
 };
 pub cast = function (
     T: Type,
-    from: 0 T,
-    to: 0 T,
+    from: ghost T,
+    to: ghost T,
     Family: function (x: T) -> Type,
     value: Family(from),
     eq: Eq(from, to),
@@ -123,7 +123,7 @@ pub cast = function (
         .Refl { value }
     }
 };
-pub cong = function (A: Type, B: Type, f: 0 function (x: A) -> B, a: A, b: A, eq: Eq(a, b))
+pub cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: Eq(a, b))
     -> Eq(f(a), f(b)) {
     match eq {
         .Refl { .Refl }
@@ -144,13 +144,13 @@ pub le_pred_both = function (m: Nat, n: Nat, le: Le(.Succ(m), .Succ(n))) -> Le(m
 pub lt_pred = function (a: Nat, b: Nat, lt: Lt(.Succ(a), .Succ(b))) -> Lt(a, b) {
     le_pred_both(lt)
 };
-eq_succ = 0 function (a: Nat, b: Nat, known: Dec(Eq(a, b))) -> Dec(Eq(Nat.Succ(a), Nat.Succ(b))) {
+eq_succ = ghost function (a: Nat, b: Nat, known: Dec(Eq(a, b))) -> Dec(Eq(Nat.Succ(a), Nat.Succ(b))) {
     match known {
         .Yes(proof = same) { .Yes }
         .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
     }
 };
-pub eq_nat = 0 function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
+pub eq_nat = ghost function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
     match a {
         .Zero {
             match b {
@@ -205,7 +205,7 @@ pub set_nth = function (T: Type, items: List(T), i: Nat, value: T) -> List(T) {
         }
     }
 };
-pub nth = 0 function (
+pub nth = ghost function (
     T: Type,
     items: List(T),
     index: Nat,
@@ -288,7 +288,7 @@ pub length_set_nth = function (T: Type, items: List(T), i: Nat, value: T)
         }
     }
 };
-pub Content = 0 type (T: Type) {
+pub Content = ghost type (T: Type) {
     pub Uninit,
     pub Init(value: T),
 };
@@ -504,32 +504,32 @@ pub set_nth_append = function (
         }
     }
 };
-pub Trivial = 0 type { pub Trivial };
-pub Filled = function (T: Type, value: T) -> 0 Type { Trivial };
-pub Full = 0 type (T: Type, content: Content(T)) {
+pub Trivial = ghost type { pub Trivial };
+pub Filled = function (T: Type, value: T) -> ghost Type { Trivial };
+pub Full = ghost type (T: Type, content: Content(T)) {
     pub Full(value: T, filled: Filled(value)): Self(.Init(value)),
 };
-pub extern Array: function (T: 1 Type, n: Nat) -> 1 Type;
+pub extern Array: function (T: linear Type, n: Nat) -> linear Type;
 ";
 
 /// The machine, as far as the programs go: the integer types as
 /// `machine.lus` declares them, and the number of a `u64`.
 const MACHINE: &str = "\
-pub Sign = 0 type { pub Unsigned, pub Signed };
-pub Width = 0 type { pub W8, pub W16, pub W32, pub W64 };
-pub extern Integer: function (sign: Sign, width: Width) -> * Type;
+pub Sign = ghost type { pub Unsigned, pub Signed };
+pub Width = ghost type { pub W8, pub W16, pub W32, pub W64 };
+pub extern Integer: function (sign: Sign, width: Width) -> free Type;
 pub u64 = Integer(.Unsigned, .W64);
 pub extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
 ";
 
 /// `memory.lus`, as far as the programs go.
 const MEMORY: &str = "\
-pub extern Ref: function (T: Type) -> * Type;
-pub Above = 0 type {
+pub extern Ref: function (T: Type) -> free Type;
+pub Above = ghost type {
     Last(n: Nat),
     More(n: Nat, rest: Self),
 };
-pub Part = 0 type {
+pub Part = ghost type {
     Whole(n: Nat),
     Frac(whole: Nat, rest: Above),
 };
@@ -538,7 +538,7 @@ pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Par
 pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)
     -> tracked Type;
 pub extern read: function (
-    T: * Type,
+    T: free Type,
     at: Ref(T),
     content: Content(T),
     part: Part,
@@ -546,44 +546,44 @@ pub extern read: function (
     access: Access(at, content, part),
 ) -> (got: T, same: Eq(.Init(got), content), access);
 pub extern move_out: function (
-    T: 1 Type,
+    T: linear Type,
     at: Ref(T),
     content: Content(T),
     full: Full(content),
     access: Access(at, content),
 ) -> (got: T, same: Eq(.Init(got), content), access: Access(at, .Uninit));
-pub extern write: function (T: 1 Type, at: Ref(T), access: Access(at, .Uninit), value: T)
+pub extern write: function (T: linear Type, at: Ref(T), access: Access(at, .Uninit), value: T)
     -> (access: Access(at, value));
 pub extern forget: tracked function (
-    T: * Type,
+    T: free Type,
     at: Ref(T),
     content: Content(T),
     access: Access(at, content),
 ) -> (access: Access(at, .Uninit));
-pub extern Region: 0 Type;
+pub extern Region: ghost Type;
 pub extern heap: Region;
 pub extern Heap: tracked Type;
-pub extern alloc: function (T: 1 Type, state: Heap)
+pub extern allocate: function (T: linear Type, state: Heap)
     -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit))));
-pub extern free: function (T: 1 Type, state: Heap, at: Ref(T), access: Access(at, .Uninit))
+pub extern deallocate: function (T: linear Type, state: Heap, at: Ref(T), access: Access(at, .Uninit))
     -> (state);
-pub Allocator = * type (id: Region) {
+pub Allocator = free type (id: Region) {
     pub Allocator(
         State: tracked Type,
-        alloc: function (T: 1 Type, state: State)
+        allocate: function (T: linear Type, state: State)
             -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit)))),
-        free: function (T: 1 Type, state: State, at: Ref(T), access: Access(at, .Uninit))
+        deallocate: function (T: linear Type, state: State, at: Ref(T), access: Access(at, .Uninit))
             -> (state),
     ),
 };
-pub malloc: Allocator(heap) = .Allocator(alloc, free);
+pub malloc: Allocator(heap) = .Allocator(allocate, deallocate);
 ";
 
 /// A module of types with parameters to leave out, and of keepers: a trait
 /// whose operation takes a token, with two instances.
 const SHELF: &str = "\
 (Region, heap) = std.memory;
-pub Keeper = * type (id: Region) {
+pub Keeper = free type (id: Region) {
     pub Keeper(State: tracked Type, touch: function (state: State, x: u64) -> (state, got: u64)),
 };
 pub extern Plain: tracked Type;
@@ -593,7 +593,7 @@ pub extern other: Region;
 pub extern Odd: tracked Type;
 pub extern odd_touch: function (state: Odd, x: u64) -> (state, got: u64);
 pub odd: Keeper(other) = .Keeper(touch = odd_touch);
-pub Rack = type (T: * Type, items: List(T), id: Region, K: Keeper(id) = plain) {
+pub Rack = type (T: free Type, items: List(T), id: Region, K: Keeper(id) = plain) {
     pub Rack(len: u64),
 };
 pub Point = type { pub Point(x: u64, y: u64) };
@@ -853,7 +853,7 @@ const WHOLE: u32 = 3;
 /// `T`, with `rest` for its other binders and its result.
 fn over_cells(rest: &str) -> String {
     format!(
-        "pub extern f: function (T: 1 Type, n: Nat, cells: List(Content(T)),\n\
+        "pub extern f: function (T: linear Type, n: Nat, cells: List(Content(T)),\n\
          \x20   whole: Eq(length(cells), n), {rest};\n"
     )
 }
@@ -899,13 +899,13 @@ fn owes_its_length(text: &str, bare: Bare) {
 
 #[test]
 fn an_empty_list_carries_the_proof_of_its_own_length_and_of_no_other_equation() {
-    // `lang.md` 2.10: `.Nil` given for `a: 0 Array(T, n)` carries a proof
+    // `lang.md` 2.10: `.Nil` given for `a: ghost Array(T, n)` carries a proof
     // of `Eq(length(.Nil), n)`. `zero` proves `Eq(n, 0)`, the same fact
     // with its sides swapped, and it is no proof of that length. Bare,
     // `.Nil` is `0` long by computation, and `zero` decides it `n`.
     let text = "\
-pub extern array_len: function (T: 1 Type, n: Nat, a: 0 Array(T, n)) -> Eq(length(a), n);
-pub f = function (T: 1 Type, n: Nat, zero: Eq(n, 0)) -> Eq(0, n) {
+pub extern array_len: function (T: linear Type, n: Nat, a: ghost Array(T, n)) -> Eq(length(a), n);
+pub f = function (T: linear Type, n: Nat, zero: Eq(n, 0)) -> Eq(0, n) {
     array_len(.Nil, T = T, n = n)
 };
 ";
@@ -1009,7 +1009,7 @@ fn the_contents_of_a_list_with_one_item_set_are_as_long_as_the_list() {
     // `lang.md` 2.10: by `length_contents`, and `set_nth` keeps the length.
     // `whole` states the length of `items` here.
     owes_its_length(
-        "pub extern f: function (T: 1 Type, n: Nat, items: List(T),\n\
+        "pub extern f: function (T: linear Type, n: Nat, items: List(T),\n\
          \x20   whole: Eq(length(items), n), i: Nat, value: T, at: Ref(Array(T, n)),\n\
          \x20   access: Access(at, contents(set_nth(items, i, value)))) -> (access);\n",
         Bare::Refused,

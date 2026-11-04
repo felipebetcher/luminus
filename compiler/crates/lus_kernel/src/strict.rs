@@ -9,7 +9,7 @@
 //! kernel. A `Fix` is unrolled by iteration, not recursion.
 //!
 //! What is erased never runs: an argument, a field or a binding whose binder
-//! is written `0` or whose type is of class `0` is evaluated lazily, as the
+//! is written `ghost` or whose type is of class `ghost` is evaluated lazily, as the
 //! checker reads erased code, and it is not looked at again unless what runs
 //! takes it apart. A value made lazily that what runs needs is run by the
 //! machine itself, so a lazy rule never computes what the machine would
@@ -808,7 +808,7 @@ struct Machine<'k, 'a, 'c, S: Terms> {
     /// The declared type of each global the run read, in weak head normal
     /// form.
     types: BTreeMap<GlobalId, Value>,
-    /// Whether a type written as a global alone is of class `0`: the type of
+    /// Whether a type written as a global alone is of class `ghost`: the type of
     /// most binders, read once.
     classes: BTreeMap<TermId, bool>,
     /// Whether each global the run called is a tracked function.
@@ -1287,7 +1287,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
     }
 
     /// True when a binder written `written` with the type `ty`, written as the
-    /// term `term`, is erased: written `0`, or of a type of class `0`
+    /// term `term`, is erased: written `ghost`, or of a type of class `ghost`
     /// (`lang.md` 1.1).
     fn erased(&mut self, written: Written, term: TermId, ty: &Value) -> Result<bool, Refusal> {
         if let Some(erased) = self.known_erased(written, term) {
@@ -1305,7 +1305,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
 
     /// Whether a binder written `written`, of the type written as the term
     /// `term`, is erased, when that is known before its type is evaluated:
-    /// it is written `0`, or its type is a global alone, which reads the
+    /// it is written `ghost`, or its type is a global alone, which reads the
     /// same everywhere, and was read before.
     fn known_erased(&self, written: Written, term: TermId) -> Option<bool> {
         if written == Written::Ghost {
@@ -1341,7 +1341,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
 
     /// True when the next argument of a call of `fun`, after `done`, is given
     /// to an erased binder: a parameter of a constructor's type, an argument
-    /// of a type former, or a binder written `0` or of a type of class `0`.
+    /// of a type former, or a binder written `ghost` or of a type of class `ghost`.
     fn erased_arg(&mut self, fun: &Value, done: &[Value]) -> Result<bool, Refusal> {
         if matches!(fun.kind(), ValueKind::TypeCon(..)) {
             return Ok(true);
@@ -1779,7 +1779,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         }
         let cx = self.cx;
         if apart(self.kernel, |kernel| class::class_of(kernel, cx, &ty))? == Class4::Zero {
-            // A `0 function` or a function to a type is the checker's: its
+            // A `ghost function` or a function to a type is the checker's: its
             // call stays as it is written.
             let value = apart(self.kernel, |kernel| eval::apply(kernel, &fun, args, at))?;
             return Ok(Next::Go(Control::Return(value)));
@@ -1959,7 +1959,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         (self.kernel.store.telescope_len(fields) == 0).then_some(only)
     }
 
-    /// Whether a type former is declared `0` and has exactly one
+    /// Whether a type former is declared `ghost` and has exactly one
     /// constructor, whatever its fields.
     fn erased_one_ctor(&self, type_con: Option<lus_core::ids::TypeConId>) -> bool {
         type_con
@@ -1968,7 +1968,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
     }
 
     /// The fields of a scrutinee with nothing to read, of a type of one
-    /// constructor: a token, or a proof of a type declared `0` that did not
+    /// constructor: a token, or a proof of a type declared `ghost` that did not
     /// reduce, as the fuel of a loop past its first turn (`lang.md` 2.8).
     /// Nothing of either is in the program (rule 5 of 1.3), so each field
     /// is a symbol of its own, and the run goes on in the only branch.
@@ -2062,7 +2062,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
     }
 
     /// Reads the result back: every part of it that runs, by the class of its
-    /// type, is a value form (`lang.md` 2.15). A part of class `0` is not
+    /// type, is a value form (`lang.md` 2.15). A part of class `ghost` is not
     /// looked at: a proof in it may stay stuck. The walk keeps its own list
     /// of what is left, so a long list costs no stack, and reads a part shared
     /// in many places once. It gives the head of the first part that is no

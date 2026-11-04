@@ -34,8 +34,8 @@
 atomic = std.atomic;
 threads = std.threads;
 invariant = std.invariant;
-ghost = std.ghost;
-(Name, Variable, Admits) = std.ghost;
+ghost_state = std.ghost_state;
+(Name, Variable, Admits) = std.ghost_state;
 (Ref, Access, Part) = std.memory;
 (Event, Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Kind, Invariant, Stake) = std.invariant;
@@ -48,11 +48,11 @@ ghost = std.ghost;
 Piece = Variable(Unit);
 
 piece_join = function (a: Piece, b: Piece) -> Piece {
-    ghost.variable_join(a, b)
+    ghost_state.variable_join(a, b)
 };
 
 // The state is sound when no two pieces hold the mark.
-Sound = function (state: Piece) -> 0 Type {
+Sound = function (state: Piece) -> ghost Type {
     match state {
         .Free { Unit }
         .Held(_) { Unit }
@@ -61,7 +61,7 @@ Sound = function (state: Piece) -> 0 Type {
 };
 
 // A mark never changes.
-Never = function (from: Piece, to: Piece) -> 0 Type {
+Never = function (from: Piece, to: Piece) -> ghost Type {
     Empty
 };
 
@@ -69,25 +69,25 @@ piece_unit = function (a: Piece) -> Eq(piece_join(.Free, a), a) {
     .Refl
 };
 
-marks: ghost.Law(Piece) = .Law(
+marks: ghost_state.Law(Piece) = .Law(
     piece_join,
     .Free,
     Sound,
     Never,
     _,
-    function (a, b, c) { ghost.variable_assoc(a, b, c) },
-    function (a, b) { ghost.variable_comm(a, b) },
+    function (a, b, c) { ghost_state.variable_assoc(a, b, c) },
+    function (a, b) { ghost_state.variable_comm(a, b) },
     piece_unit,
     function (from, to, rest, step, inv) { match step { } },
 );
 
 // The mark `name`.
 Mark = function (name: Name) -> tracked Type {
-    ghost.Token(marks, name, .Held(.Unit))
+    ghost_state.Token(marks, name, .Held(.Unit))
 };
 
 mark_new = tracked function () -> (name: Name, mark: Mark(name)) {
-    (name = made, token = whole) = ghost.start(law = marks, state = .Held(.Unit), holds = .Unit);
+    (name = made, token = whole) = ghost_state.start(law = marks, state = .Held(.Unit), holds = .Unit);
     (name = made, mark = whole)
 };
 
@@ -99,8 +99,8 @@ never_two = function (fits: Admits(marks, .Clash)) -> Empty {
 
 // Two marks of one name are never held.
 clash = tracked function (name: Name, left: Mark(name), right: Mark(name)) -> (never: Empty) {
-    (own = joined) = ghost.join(left = left, right = right);
-    (own = checked, fact = fits) = ghost.valid(own = joined);
+    (own = joined) = ghost_state.join(left = left, right = right);
+    (own = checked, fact = fits) = ghost_state.valid(own = joined);
     match never_two(fits) { }
 };
 
@@ -119,7 +119,7 @@ Flag = tracked type (side: Side, value: u64) {
 
 // What the room guards: a count, as a sequential cell.
 Count = function (c: Ref(u64), idc: Name) -> tracked Type {
-    (n: 0 u64, cell: SeqCell(c, idc, n))
+    (n: ghost u64, cell: SeqCell(c, idc, n))
 };
 
 // The room, where the flags hold `a` and `b`. It is free, with the count in
@@ -151,9 +151,9 @@ Content = function (
     two: Side,
 ) -> tracked Type {
     (
-        a: 0 u64,
-        b: 0 u64,
-        turn: 0 u64,
+        a: ghost u64,
+        b: ghost u64,
+        turn: ghost u64,
         first_cell: SeqCell(f1, id1, a),
         second_cell: SeqCell(f2, id2, b),
         turn_cell: SeqCell(t, idt, turn),
@@ -177,12 +177,12 @@ Entry = tracked type (c: Ref(u64), idc: Name, side: Side, got: u64) {
 // the mark `inside` of the other thread, which is held once. So the other is
 // outside.
 holds_room = tracked function (
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
-    a: 0 u64,
-    b: 0 u64,
+    a: ghost u64,
+    b: ghost u64,
     room: Room(c, idc, one, two, a, b),
     inside: Mark(one.inside),
 ) -> (inside: Mark(one.inside), up: Eq(a, 1), raised: Mark(one.up), second: Mark(two.inside)) {
@@ -196,7 +196,7 @@ holds_room = tracked function (
 };
 
 // A flag whose thread holds the mark `up` is up.
-is_up = tracked function (side: Side, value: 0 u64, flag: Flag(side, value), up: Mark(side.up))
+is_up = tracked function (side: Side, value: ghost u64, flag: Flag(side, value), up: Mark(side.up))
     -> (flag: Flag(side, value), up: Mark(side.up), one: Eq(value, 1)) {
     match flag {
         .Down(up = other) { match clash(left = other, right = up).never { } }
@@ -206,12 +206,12 @@ is_up = tracked function (side: Side, value: 0 u64, flag: Flag(side, value), up:
 
 // The room seen from the other thread: the first and the second change places.
 swap = tracked function (
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
-    a: 0 u64,
-    b: 0 u64,
+    a: ghost u64,
+    b: ghost u64,
     room: Room(c, idc, one, two, a, b),
 ) -> (room: Room(c, idc, two, one, b, a)) {
     match room {
@@ -233,12 +233,12 @@ swap = tracked function (
 // The flag goes up, from down: the thread gives the mark `down` and takes
 // `up`. The room cannot be the first thread's while its flag is down.
 rise = tracked function (
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
-    a: 0 u64,
-    b: 0 u64,
+    a: ghost u64,
+    b: ghost u64,
     flag: Flag(one, a),
     room: Room(c, idc, one, two, a, b),
     down: Mark(one.down),
@@ -270,12 +270,12 @@ rise = tracked function (
 // The flag goes down, from up, with the thread outside: it gives the mark
 // `up` and takes `down`.
 fall = tracked function (
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
-    a: 0 u64,
-    b: 0 u64,
+    a: ghost u64,
+    b: ghost u64,
     flag: Flag(one, a),
     room: Room(c, idc, one, two, a, b),
     up: Mark(one.up),
@@ -310,13 +310,13 @@ fall = tracked function (
 // free, and the thread takes the count and gives its mark `up` for `inside`.
 // Where it is not 0 nothing changes.
 enter = tracked function (
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
-    a: 0 u64,
-    b: 0 u64,
-    got: 0 u64,
+    a: ghost u64,
+    b: ghost u64,
+    got: ghost u64,
     same: Eq(got, b),
     flag: Flag(one, a),
     room: Room(c, idc, one, two, a, b),
@@ -350,12 +350,12 @@ enter = tracked function (
 // the mark `inside`, and takes `down`. It holds `inside`, so the room is its
 // own (`holds_room`), and the room holds its mark `up`: the flag is up.
 leave = tracked function (
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
-    a: 0 u64,
-    b: 0 u64,
+    a: ghost u64,
+    b: ghost u64,
     flag: Flag(one, a),
     room: Room(c, idc, one, two, a, b),
     inside: Mark(one.inside),
@@ -377,12 +377,12 @@ leave = tracked function (
 // The same four steps, of the thread whose flag is `b`.
 
 second_rise = tracked function (
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
-    a: 0 u64,
-    b: 0 u64,
+    a: ghost u64,
+    b: ghost u64,
     flag: Flag(two, b),
     room: Room(c, idc, one, two, a, b),
     down: Mark(two.down),
@@ -394,12 +394,12 @@ second_rise = tracked function (
 };
 
 second_fall = tracked function (
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
-    a: 0 u64,
-    b: 0 u64,
+    a: ghost u64,
+    b: ghost u64,
     flag: Flag(two, b),
     room: Room(c, idc, one, two, a, b),
     up: Mark(two.up),
@@ -411,13 +411,13 @@ second_fall = tracked function (
 };
 
 second_enter = tracked function (
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
-    a: 0 u64,
-    b: 0 u64,
-    got: 0 u64,
+    a: ghost u64,
+    b: ghost u64,
+    got: ghost u64,
     same: Eq(got, a),
     flag: Flag(two, b),
     room: Room(c, idc, one, two, a, b),
@@ -435,12 +435,12 @@ second_enter = tracked function (
 };
 
 second_leave = tracked function (
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
-    a: 0 u64,
-    b: 0 u64,
+    a: ghost u64,
+    b: ghost u64,
     flag: Flag(two, b),
     room: Room(c, idc, one, two, a, b),
     inside: Mark(two.inside),
@@ -459,11 +459,11 @@ second_leave = tracked function (
 
 // What an entry gives, by what the program tested of `got`.
 entered = tracked function (
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     side: Side,
-    got: 0 u64,
-    free: Eq(got, 0),
+    got: ghost u64,
+    unset: Eq(got, 0),
     entry: Entry(c, idc, side, got),
 ) -> (inner: Count(c, idc), inside: Mark(side.inside)) {
     match entry {
@@ -473,15 +473,15 @@ entered = tracked function (
 };
 
 stayed = tracked function (
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     side: Side,
-    got: 0 u64,
+    got: ghost u64,
     busy: Not(Eq(got, 0)),
     entry: Entry(c, idc, side, got),
 ) -> (up: Mark(side.up)) {
     match entry {
-        .Enter(zero = free) { match busy(nat_inj(free)) { } }
+        .Enter(zero = unset) { match busy(nat_inj(unset)) { } }
         .Stay(up = raised) { (up = raised) }
     }
 };
@@ -611,12 +611,12 @@ start = tracked function (
 // so the room is free, and the count comes out of it. The marks are given up:
 // ghost state is no resource of the machine.
 finish = tracked function (
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
-    a: 0 u64,
-    b: 0 u64,
+    a: ghost u64,
+    b: ghost u64,
     first: Flag(one, a),
     second: Flag(two, b),
     room: Room(c, idc, one, two, a, b),
@@ -631,12 +631,12 @@ finish = tracked function (
                 .Down(up = up_2) {
                     match room {
                         .Free(inner = count, first = in_1, second = in_2) {
-                            ghost.forget(own = in_1);
-                            ghost.forget(own = in_2);
-                            ghost.forget(own = up_1);
-                            ghost.forget(own = up_2);
-                            ghost.forget(own = rest_1);
-                            ghost.forget(own = rest_2);
+                            ghost_state.forget(own = in_1);
+                            ghost_state.forget(own = in_2);
+                            ghost_state.forget(own = up_1);
+                            ghost_state.forget(own = up_2);
+                            ghost_state.forget(own = rest_1);
+                            ghost_state.forget(own = rest_2);
                             (inner = count)
                         }
                         .First(raised = other) {
@@ -658,11 +658,11 @@ finish = tracked function (
 raise_first = function (
     f1: Ref(u64),
     id1: Name,
-    f2: 0 Ref(u64),
+    f2: ghost Ref(u64),
     id2: Name,
-    t: 0 Ref(u64),
+    t: ghost Ref(u64),
     idt: Name,
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
@@ -698,11 +698,11 @@ raise_first = function (
 lower_first = function (
     f1: Ref(u64),
     id1: Name,
-    f2: 0 Ref(u64),
+    f2: ghost Ref(u64),
     id2: Name,
-    t: 0 Ref(u64),
+    t: ghost Ref(u64),
     idt: Name,
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
@@ -738,11 +738,11 @@ lower_first = function (
 leave_first = function (
     f1: Ref(u64),
     id1: Name,
-    f2: 0 Ref(u64),
+    f2: ghost Ref(u64),
     id2: Name,
-    t: 0 Ref(u64),
+    t: ghost Ref(u64),
     idt: Name,
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
@@ -782,13 +782,13 @@ leave_first = function (
 
 // The first thread loads the second flag, with its own up.
 look_first = function (
-    f1: 0 Ref(u64),
+    f1: ghost Ref(u64),
     id1: Name,
     f2: Ref(u64),
     id2: Name,
-    t: 0 Ref(u64),
+    t: ghost Ref(u64),
     idt: Name,
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
@@ -827,13 +827,13 @@ look_first = function (
 
 // The second flag goes up: a store of 1.
 raise_second = function (
-    f1: 0 Ref(u64),
+    f1: ghost Ref(u64),
     id1: Name,
     f2: Ref(u64),
     id2: Name,
-    t: 0 Ref(u64),
+    t: ghost Ref(u64),
     idt: Name,
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
@@ -867,13 +867,13 @@ raise_second = function (
 
 // The second flag goes down, with the thread outside: a store of 0.
 lower_second = function (
-    f1: 0 Ref(u64),
+    f1: ghost Ref(u64),
     id1: Name,
     f2: Ref(u64),
     id2: Name,
-    t: 0 Ref(u64),
+    t: ghost Ref(u64),
     idt: Name,
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
@@ -907,13 +907,13 @@ lower_second = function (
 
 // The second thread leaves the room, and its flag goes down: a store of 0.
 leave_second = function (
-    f1: 0 Ref(u64),
+    f1: ghost Ref(u64),
     id1: Name,
     f2: Ref(u64),
     id2: Name,
-    t: 0 Ref(u64),
+    t: ghost Ref(u64),
     idt: Name,
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
@@ -955,11 +955,11 @@ leave_second = function (
 look_second = function (
     f1: Ref(u64),
     id1: Name,
-    f2: 0 Ref(u64),
+    f2: ghost Ref(u64),
     id2: Name,
-    t: 0 Ref(u64),
+    t: ghost Ref(u64),
     idt: Name,
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
@@ -998,13 +998,13 @@ look_second = function (
 
 // A load of the turn. Nothing of the content changes.
 load_turn = function (
-    f1: 0 Ref(u64),
+    f1: ghost Ref(u64),
     id1: Name,
-    f2: 0 Ref(u64),
+    f2: ghost Ref(u64),
     id2: Name,
     t: Ref(u64),
     idt: Name,
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
@@ -1043,13 +1043,13 @@ load_turn = function (
 
 // A store to the turn. The content holds any turn.
 store_turn = function (
-    f1: 0 Ref(u64),
+    f1: ghost Ref(u64),
     id1: Name,
-    f2: 0 Ref(u64),
+    f2: ghost Ref(u64),
     id2: Name,
     t: Ref(u64),
     idt: Name,
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
@@ -1088,13 +1088,13 @@ store_turn = function (
 
 // Loads the turn until it is `me`.
 wait_turn = function (
-    f1: 0 Ref(u64),
+    f1: ghost Ref(u64),
     id1: Name,
-    f2: 0 Ref(u64),
+    f2: ghost Ref(u64),
     id2: Name,
     t: Ref(u64),
     idt: Name,
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
@@ -1160,7 +1160,7 @@ lock_first = function (
     id2: Name,
     t: Ref(u64),
     idt: Name,
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
@@ -1185,8 +1185,8 @@ lock_first = function (
     loop (up: Mark(one.up) = raised) unbounded {
         (got = other, entry = seen_other) = look_first(f2, shared = shared, above = above, up = up);
         match other == 0 {
-            .Yes(proof = free) {
-                (inner = count, inside = mine) = entered(free = free, entry = seen_other);
+            .Yes(proof = unset) {
+                (inner = count, inside = mine) = entered(unset = unset, entry = seen_other);
                 (inner = count, inside = mine)
             }
             .No(refutation = busy) {
@@ -1214,7 +1214,7 @@ lock_second = function (
     id2: Name,
     t: Ref(u64),
     idt: Name,
-    c: 0 Ref(u64),
+    c: ghost Ref(u64),
     idc: Name,
     one: Side,
     two: Side,
@@ -1239,8 +1239,8 @@ lock_second = function (
     loop (up: Mark(two.up) = raised) unbounded {
         (got = other, entry = seen_other) = look_second(f1, shared = shared, above = above, up = up);
         match other == 0 {
-            .Yes(proof = free) {
-                (inner = count, inside = mine) = entered(free = free, entry = seen_other);
+            .Yes(proof = unset) {
+                (inner = count, inside = mine) = entered(unset = unset, entry = seen_other);
                 (inner = count, inside = mine)
             }
             .No(refutation = busy) {

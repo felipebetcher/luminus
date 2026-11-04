@@ -290,7 +290,7 @@ fn vector(fx: &mut Fx) -> Vector {
     Vector { ty, nil, cons }
 }
 
-/// `function (T: Type, n: Nat, * v: Vec(T, succ(n))) -> Vec(T, n)`, whose body
+/// `function (T: Type, n: Nat, free v: Vec(T, succ(n))) -> Vec(T, n)`, whose body
 /// matches `v` and gives the tail of a `cons`, with a `nil` branch when
 /// `with_nil` asks for one.
 fn tail(with_nil: bool) -> (Fx, GlobalId, CtorId) {
@@ -404,7 +404,7 @@ fn a_branch_body_of_the_wrong_type_under_refinement_is_refused() {
     refused(&fx, global, Why::Mismatch);
 }
 
-/// `function (n: Nat, * c: Count(n)) -> Nat`, whose `match c` has the
+/// `function (n: Nat, free c: Count(n)) -> Nat`, whose `match c` has the
 /// branches `arms` names and a catch-all when `default` asks for one. Every
 /// body is `zero`.
 fn on_count(arms: &[usize], default: bool) -> (Fx, GlobalId, Count) {
@@ -473,7 +473,7 @@ fn branches_out_of_constructor_order_are_refused() {
 
 // ---- the scrutinee is its constructor in its branch --------------------------------
 
-/// `function (* x: Nat) -> Eq(Nat, x, x) { match x as s return Eq(Nat, x, s)
+/// `function (free x: Nat) -> Eq(Nat, x, x) { match x as s return Eq(Nat, x, s)
 /// { zero => refl(Nat, zero), succ(p) => refl(Nat, x) } }`. The
 /// motive at `zero` is `Eq(Nat, x, zero)`, which is `refl`'s type only when
 /// `x` is `zero` in that branch. With `wrong` the `succ` branch gives
@@ -538,7 +538,7 @@ fn a_scrutinee_that_is_a_variable_is_its_constructor_in_the_branch() {
     refused(&fx, global, Why::Mismatch);
 }
 
-/// `function (* x: Nat) -> Eq(Nat, x, x) { match x as s return Eq(Nat, s, s)
+/// `function (free x: Nat) -> Eq(Nat, x, x) { match x as s return Eq(Nat, s, s)
 /// { zero => refl(Nat, zero), succ(p) => match x return Eq(Nat, x, succ(p)) {
 /// zero => refl(Nat, x), succ(q) => refl(Nat, x) } } }`. The outer branch
 /// defines `x` as `succ(p)`, and the inner `match` takes apart that value:
@@ -615,7 +615,7 @@ fn a_second_match_on_a_variable_a_branch_defined_keeps_its_definition() {
 
 // ---- tuples ---------------------------------------------------------------------
 
-/// `function (* pair: tuple (* a: Nat, * b: Nat)) -> Nat { match pair { (a,
+/// `function (free pair: tuple (free a: Nat, free b: Nat)) -> Nat { match pair { (a,
 /// b) => b } }`, with the names `names` gives the branch.
 fn second(names: &'static [&'static str]) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
@@ -739,7 +739,7 @@ fn a_scrutinee_bound_by_a_let_is_its_constructor_in_the_branch() {
     accepted(&fx, global);
 }
 
-/// `function (* x: Nat) -> Eq(Nat, succ(x), succ(x)) { let s = succ(x); match
+/// `function (free x: Nat) -> Eq(Nat, succ(x), succ(x)) { let s = succ(x); match
 /// s { zero => refl(Nat, zero), succ(p) => match s { zero => refl(Nat, zero),
 /// succ(q) => { let w: Eq(Nat, q, x) = refl(Nat, x); refl(Nat, succ(q)) } } }
 /// }`. The binding is `succ(x)`, so each branch of the `succ` pattern takes
@@ -1323,9 +1323,9 @@ fn a_bound_tuple_matched_ties_its_names_to_its_fields() {
 
 // ---- the work of a run of statements ----------------------------------------------
 
-/// `function (0 p: Bool) -> Bool { ...; yes }` with `count` statements
+/// `function (ghost p: Bool) -> Bool { ...; yes }` with `count` statements
 /// before the result, each of the three bindings
-/// `g: function (0 y: Bool) -> Bool = function (y) { y };`,
+/// `g: function (ghost y: Bool) -> Bool = function (y) { y };`,
 /// `v: Bool = p;` and `r: Bool = match v { yes => yes, no => no };`. The
 /// function `g` holds every binding before it, and each branch defines `v`
 /// in the whole context (`lang.md` 2.6).

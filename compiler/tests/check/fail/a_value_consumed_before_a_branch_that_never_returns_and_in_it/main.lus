@@ -6,7 +6,7 @@
 // is excused. The error stands at the second use, and the marker is on that
 // line.
 
-Held = 1 type { Held };
+Held = linear type { Held };
 (Event, Host, exit, Exited) = std.effects;
 
 extern close: function (held: Held) -> u64;

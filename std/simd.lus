@@ -2,7 +2,7 @@
 // Vectors: a fixed count of lanes, each a machine integer, and the operations
 // that act on every lane at once. prelude.lus and machine.lus are in scope.
 //
-// A vector is plain data: its class is `*`. The checker reasons about it
+// A vector is plain data: its class is `free`. The checker reasons about it
 // through its lanes: `lane(v, i)` is the Nat of the bits of lane `i`, as
 // `pattern(x)` is of an integer, and exists only in erased positions. Every
 // operation states its result lane by lane, as a function of those of its
@@ -28,7 +28,7 @@
 
 // The counts of lanes: powers of two from 2 to 64, so that the size of a
 // vector is a power of two and every target lays it out the same way.
-pub Lanes = 0 type { pub X2, pub X4, pub X8, pub X16, pub X32, pub X64 };
+pub Lanes = ghost type { pub X2, pub X4, pub X8, pub X16, pub X32, pub X64 };
 
 pub count = function (lanes: Lanes) -> Nat {
     match lanes {
@@ -46,7 +46,7 @@ pub count = function (lanes: Lanes) -> Nat {
 // and at an alignment of its size up to 16 bytes, which `malloc` gives
 // (lang.md section 5). It is one declared
 // former, so unification finds the three from the type of a value.
-pub extern Vector: function (sign: Sign, width: Width, lanes: Lanes) -> * Type;
+pub extern Vector: function (sign: Sign, width: Width, lanes: Lanes) -> free Type;
 
 // The vectors of 128 and of 256 bits.
 pub u8x16 = Vector(.Unsigned, .W8, .X16);
@@ -396,7 +396,7 @@ pub extern not: function (
 // below zero, since its bits are then those of a number below pow2 of the
 // width. A shift right of a signed lane keeps its sign: it is the quotient by
 // pow2 of the count, rounded down.
-pub extern shl: function (
+pub extern shift_left: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
@@ -409,7 +409,7 @@ pub extern shl: function (
         -> Eq(lane(result, i), rem(mul(lane(a, i), pow2(lane(b, i))), pow2(bits(width)))),
 );
 
-pub extern shr: function (
+pub extern shift_right: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
@@ -688,7 +688,7 @@ pub extern load_lanes: function (
     lanes: const Lanes,
     n: Nat,
     at: Ref(Array(Integer(sign, width), n)),
-    cells: 0 Array(Integer(sign, width), n),
+    cells: ghost Array(Integer(sign, width), n),
     part: Part,
     i: usize,
     fits: Le(add(nat(i), count(lanes)), n),
@@ -710,7 +710,7 @@ pub extern load_lanes_aligned: function (
     lanes: const Lanes,
     n: Nat,
     at: Ref(Array(Integer(sign, width), n)),
-    cells: 0 Array(Integer(sign, width), n),
+    cells: ghost Array(Integer(sign, width), n),
     part: Part,
     i: usize,
     fits: Le(add(nat(i), count(lanes)), n),
@@ -739,13 +739,13 @@ pub extern store_lanes: function (
     lanes: const Lanes,
     n: Nat,
     at: Ref(Array(Integer(sign, width), n)),
-    cells: 0 Array(Integer(sign, width), n),
+    cells: ghost Array(Integer(sign, width), n),
     i: usize,
     fits: Le(add(nat(i), count(lanes)), n),
     access: Access(at, cells),
     v: Vector(sign, width, lanes),
 ) -> (
-    written: 0 Array(Integer(sign, width), count(lanes)),
+    written: ghost Array(Integer(sign, width), count(lanes)),
     filled: Filled(written),
     same: function (j: Nat, below: Lt(j, count(lanes)))
         -> Eq(cell_bits(content_at(written, j)), lane(v, j)),
@@ -761,7 +761,7 @@ pub extern store_lanes_aligned: function (
     lanes: const Lanes,
     n: Nat,
     at: Ref(Array(Integer(sign, width), n)),
-    cells: 0 Array(Integer(sign, width), n),
+    cells: ghost Array(Integer(sign, width), n),
     i: usize,
     fits: Le(add(nat(i), count(lanes)), n),
     multiple: Eq(rem(nat(i), count(lanes)), 0),
@@ -769,7 +769,7 @@ pub extern store_lanes_aligned: function (
     access: Access(at, cells),
     v: Vector(sign, width, lanes),
 ) -> (
-    written: 0 Array(Integer(sign, width), count(lanes)),
+    written: ghost Array(Integer(sign, width), count(lanes)),
     filled: Filled(written),
     same: function (j: Nat, below: Lt(j, count(lanes)))
         -> Eq(cell_bits(content_at(written, j)), lane(v, j)),

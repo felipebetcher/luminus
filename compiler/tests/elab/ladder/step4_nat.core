@@ -13,81 +13,81 @@ roles Eq(T implicit, left positional, right positional)
 Eq = function (T: Type, left: T, right: T) { Eq(T, left, right); }
 sym erased : function (T: Type, a: T, b: T, eq: Eq(T, a, b)) -> Eq(T, b, a)
 roles sym(T implicit, a implicit, b implicit, eq positional)
-sym = function (T: Type, a: T, b: T, eq: Eq(T, a, b)) { match eq as _ return Eq(T, b, a) { Refl with (_: 0 Eq(Eq(T, a, b), eq, Refl(T, a))) => Refl(T, b), }; }
+sym = function (T: Type, a: T, b: T, eq: Eq(T, a, b)) { match eq as _ return Eq(T, b, a) { Refl with (_: ghost Eq(Eq(T, a, b), eq, Refl(T, a))) => Refl(T, b), }; }
 trans erased : function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) -> Eq(T, a, c)
 roles trans(T implicit, a implicit, b implicit, c implicit, ab positional, bc positional)
-trans = function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) { match bc as _ return Eq(T, a, c) { Refl with (_: 0 Eq(Eq(T, b, c), bc, Refl(T, b))) => ab, }; }
-cong erased : function (A: Type, B: Type, f: 0 function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) -> Eq(B, f(a), f(b))
+trans = function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) { match bc as _ return Eq(T, a, c) { Refl with (_: ghost Eq(Eq(T, b, c), bc, Refl(T, b))) => ab, }; }
+cong erased : function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) -> Eq(B, f(a), f(b))
 roles cong(A implicit, B implicit, f positional, a implicit, b implicit, eq positional)
-cong = function (A: Type, B: Type, f: 0 function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) { match eq as _ return Eq(B, f(a), f(b)) { Refl with (_: 0 Eq(Eq(A, a, b), eq, Refl(A, a))) => Refl(B, f(a)), }; }
-cast : function (T: Type, from: 0 T, to: 0 T, Family: function (x: T) -> Type, value: Family(from), eq: Eq(T, from, to)) -> Family(to)
+cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) { match eq as _ return Eq(B, f(a), f(b)) { Refl with (_: ghost Eq(Eq(A, a, b), eq, Refl(A, a))) => Refl(B, f(a)), }; }
+cast : function (T: Type, from: ghost T, to: ghost T, Family: function (x: T) -> Type, value: Family(from), eq: Eq(T, from, to)) -> Family(to)
 roles cast(T implicit, from implicit, to implicit, Family implicit, value named, eq implicit)
-cast = function (T: Type, from: 0 T, to: 0 T, Family: function (x: T) -> Type, value: Family(from), eq: Eq(T, from, to)) { match eq as _ return Family(to) { Refl with (_: 0 Eq(Eq(T, from, to), eq, Refl(T, from))) => value, }; }
-cong_with erased : function (H: Type, A: function (held: H) -> Type, B: function (held: H) -> Type, f: 0 function (held: H, x: A(held)) -> B(held), held: 0 H, a: A(held), b: A(held), eq: Eq(A(held), a, b)) -> Eq(B(held), f(held, a), f(held, b))
+cast = function (T: Type, from: ghost T, to: ghost T, Family: function (x: T) -> Type, value: Family(from), eq: Eq(T, from, to)) { match eq as _ return Family(to) { Refl with (_: ghost Eq(Eq(T, from, to), eq, Refl(T, from))) => value, }; }
+cong_with erased : function (H: Type, A: function (held: H) -> Type, B: function (held: H) -> Type, f: ghost function (held: H, x: A(held)) -> B(held), held: ghost H, a: A(held), b: A(held), eq: Eq(A(held), a, b)) -> Eq(B(held), f(held, a), f(held, b))
 roles cong_with(H implicit, A positional, B positional, f positional, held positional, a implicit, b implicit, eq positional)
-cong_with = function (H: Type, A: function (held: H) -> Type, B: function (held: H) -> Type, f: 0 function (held: H, x: A(held)) -> B(held), held: 0 H, a: A(held), b: A(held), eq: Eq(A(held), a, b)) { match eq as _ return Eq(B(held), f(held, a), f(held, b)) { Refl with (_: 0 Eq(Eq(A(held), a, b), eq, Refl(A(held), a))) => Refl(B(held), f(held, a)), }; }
-cast_with : function (H: Type, T: function (held: H) -> Type, Family: function (held: H, x: T(held)) -> Type, held: 0 H, from: 0 T(held), to: 0 T(held), value: Family(held, from), eq: Eq(T(held), from, to)) -> Family(held, to)
+cong_with = function (H: Type, A: function (held: H) -> Type, B: function (held: H) -> Type, f: ghost function (held: H, x: A(held)) -> B(held), held: ghost H, a: A(held), b: A(held), eq: Eq(A(held), a, b)) { match eq as _ return Eq(B(held), f(held, a), f(held, b)) { Refl with (_: ghost Eq(Eq(A(held), a, b), eq, Refl(A(held), a))) => Refl(B(held), f(held, a)), }; }
+cast_with : function (H: Type, T: function (held: H) -> Type, Family: function (held: H, x: T(held)) -> Type, held: ghost H, from: ghost T(held), to: ghost T(held), value: Family(held, from), eq: Eq(T(held), from, to)) -> Family(held, to)
 roles cast_with(H implicit, T implicit, Family implicit, held implicit, from implicit, to implicit, value named, eq implicit)
-cast_with = function (H: Type, T: function (held: H) -> Type, Family: function (held: H, x: T(held)) -> Type, held: 0 H, from: 0 T(held), to: 0 T(held), value: Family(held, from), eq: Eq(T(held), from, to)) { match eq as _ return Family(held, to) { Refl with (_: 0 Eq(Eq(T(held), from, to), eq, Refl(T(held), from))) => value, }; }
+cast_with = function (H: Type, T: function (held: H) -> Type, Family: function (held: H, x: T(held)) -> Type, held: ghost H, from: ghost T(held), to: ghost T(held), value: Family(held, from), eq: Eq(T(held), from, to)) { match eq as _ return Family(held, to) { Refl with (_: ghost Eq(Eq(T(held), from, to), eq, Refl(T(held), from))) => value, }; }
 Option erased : function (T: Type) -> Type
 roles Option(T positional)
 Option = function (T: Type) { Option(T); }
 Result erased : function (T: Type, E: Type) -> Type
 roles Result(T positional, E positional)
 Result = function (T: Type, E: Type) { Result(T, E); }
-Dec erased : function (P: 0 Type) -> Type
+Dec erased : function (P: ghost Type) -> Type
 roles Dec(P positional)
-Dec = function (P: 0 Type) { Dec(P); }
-Maybe erased : function (P: 0 Type) -> Type
+Dec = function (P: ghost Type) { Dec(P); }
+Maybe erased : function (P: ghost Type) -> Type
 roles Maybe(P positional)
-Maybe = function (P: 0 Type) { Maybe(P); }
+Maybe = function (P: ghost Type) { Maybe(P); }
 Bool erased : Type
 Bool = Bool
-extern Splits : function (T: Type) -> 0 Type
+extern Splits : function (T: Type) -> ghost Type
 roles Splits(T positional)
-extern Objective : function (P: Type) -> 0 Type
+extern Objective : function (P: Type) -> ghost Type
 roles Objective(P positional)
-extern Capturable : function (P: Type) -> 0 Type
+extern Capturable : function (P: Type) -> ghost Type
 roles Capturable(P positional)
-extern NoMask : function (S: Type) -> 0 Type
+extern NoMask : function (S: Type) -> ghost Type
 roles NoMask(S positional)
 Nat erased : Type
 Nat = Nat
 add erased : function (a: Nat, b: Nat) -> Nat
 roles add(a positional, b positional)
-add = function (a: Nat, b: Nat) { match a as _ return Nat { Zero with (_: 0 Eq(Nat, a, Zero)) => b, Succ(a1) with (_: 0 Eq(Nat, a, Succ(a1))) => Succ(add(a1, b)), }; }
+add = function (a: Nat, b: Nat) { match a as _ return Nat { Zero with (_: ghost Eq(Nat, a, Zero)) => b, Succ(a1) with (_: ghost Eq(Nat, a, Succ(a1))) => Succ(add(a1, b)), }; }
 sub erased : function (a: Nat, b: Nat) -> Nat
 roles sub(a positional, b positional)
-sub = function (a: Nat, b: Nat) { match b as _ return Nat { Zero with (_: 0 Eq(Nat, b, Zero)) => a, Succ(b1) with (_: 0 Eq(Nat, b, Succ(b1))) => match a as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, a, Zero)) => Zero, Succ(a1) with (_'1: 0 Eq(Nat, a, Succ(a1))) => sub(a1, b1), }, }; }
+sub = function (a: Nat, b: Nat) { match b as _ return Nat { Zero with (_: ghost Eq(Nat, b, Zero)) => a, Succ(b1) with (_: ghost Eq(Nat, b, Succ(b1))) => match a as _'1 return Nat { Zero with (_'1: ghost Eq(Nat, a, Zero)) => Zero, Succ(a1) with (_'1: ghost Eq(Nat, a, Succ(a1))) => sub(a1, b1), }, }; }
 half erased : function (n: Nat) -> Nat
 roles half(n positional)
-half = function (n: Nat) { match n as _ return Nat { Zero with (_: 0 Eq(Nat, n, Zero)) => Zero, Succ(n1) with (_: 0 Eq(Nat, n, Succ(n1))) => match n1 as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, n1, Zero)) => Zero, Succ(n2) with (_'1: 0 Eq(Nat, n1, Succ(n2))) => Succ(half(n2)), }, }; }
+half = function (n: Nat) { match n as _ return Nat { Zero with (_: ghost Eq(Nat, n, Zero)) => Zero, Succ(n1) with (_: ghost Eq(Nat, n, Succ(n1))) => match n1 as _'1 return Nat { Zero with (_'1: ghost Eq(Nat, n1, Zero)) => Zero, Succ(n2) with (_'1: ghost Eq(Nat, n1, Succ(n2))) => Succ(half(n2)), }, }; }
 pow2 erased : function (w: Nat) -> Nat
 roles pow2(w positional)
-pow2 = function (w: Nat) { match w as _ return Nat { Zero with (_: 0 Eq(Nat, w, Zero)) => 1, Succ(w1) with (_: 0 Eq(Nat, w, Succ(w1))) => add(pow2(w1), pow2(w1)), }; }
+pow2 = function (w: Nat) { match w as _ return Nat { Zero with (_: ghost Eq(Nat, w, Zero)) => 1, Succ(w1) with (_: ghost Eq(Nat, w, Succ(w1))) => add(pow2(w1), pow2(w1)), }; }
 mul erased : function (a: Nat, b: Nat) -> Nat
 roles mul(a positional, b positional)
-mul = function (a: Nat, b: Nat) { match a as _ return Nat { Zero with (_: 0 Eq(Nat, a, Zero)) => Zero, Succ(a1) with (_: 0 Eq(Nat, a, Succ(a1))) => add(b, mul(a1, b)), }; }
+mul = function (a: Nat, b: Nat) { match a as _ return Nat { Zero with (_: ghost Eq(Nat, a, Zero)) => Zero, Succ(a1) with (_: ghost Eq(Nat, a, Succ(a1))) => add(b, mul(a1, b)), }; }
 div_count erased : function (a: Nat, d: Nat, q: Nat, u: Nat) -> Nat
 roles div_count(a positional, d positional, q positional, u positional)
-div_count = function (a: Nat, d: Nat, q: Nat, u: Nat) { match a as _ return Nat { Zero with (_: 0 Eq(Nat, a, Zero)) => q, Succ(a1) with (_: 0 Eq(Nat, a, Succ(a1))) => match u as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, u, Zero)) => div_count(a1, d, Succ(q), d), Succ(u1) with (_'1: 0 Eq(Nat, u, Succ(u1))) => div_count(a1, d, q, u1), }, }; }
+div_count = function (a: Nat, d: Nat, q: Nat, u: Nat) { match a as _ return Nat { Zero with (_: ghost Eq(Nat, a, Zero)) => q, Succ(a1) with (_: ghost Eq(Nat, a, Succ(a1))) => match u as _'1 return Nat { Zero with (_'1: ghost Eq(Nat, u, Zero)) => div_count(a1, d, Succ(q), d), Succ(u1) with (_'1: ghost Eq(Nat, u, Succ(u1))) => div_count(a1, d, q, u1), }, }; }
 rem_count erased : function (a: Nat, d: Nat, u: Nat) -> Nat
 roles rem_count(a positional, d positional, u positional)
-rem_count = function (a: Nat, d: Nat, u: Nat) { match a as _ return Nat { Zero with (_: 0 Eq(Nat, a, Zero)) => u, Succ(a1) with (_: 0 Eq(Nat, a, Succ(a1))) => match u as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, u, Zero)) => rem_count(a1, d, d), Succ(u1) with (_'1: 0 Eq(Nat, u, Succ(u1))) => rem_count(a1, d, u1), }, }; }
+rem_count = function (a: Nat, d: Nat, u: Nat) { match a as _ return Nat { Zero with (_: ghost Eq(Nat, a, Zero)) => u, Succ(a1) with (_: ghost Eq(Nat, a, Succ(a1))) => match u as _'1 return Nat { Zero with (_'1: ghost Eq(Nat, u, Zero)) => rem_count(a1, d, d), Succ(u1) with (_'1: ghost Eq(Nat, u, Succ(u1))) => rem_count(a1, d, u1), }, }; }
 div erased : function (a: Nat, b: Nat) -> Nat
 roles div(a positional, b positional)
-div = function (a: Nat, b: Nat) { match b as _ return Nat { Zero with (_: 0 Eq(Nat, b, Zero)) => Zero, Succ(d) with (_: 0 Eq(Nat, b, Succ(d))) => div_count(a, d, Zero, d), }; }
+div = function (a: Nat, b: Nat) { match b as _ return Nat { Zero with (_: ghost Eq(Nat, b, Zero)) => Zero, Succ(d) with (_: ghost Eq(Nat, b, Succ(d))) => div_count(a, d, Zero, d), }; }
 rem erased : function (a: Nat, b: Nat) -> Nat
 roles rem(a positional, b positional)
-rem = function (a: Nat, b: Nat) { match b as _ return Nat { Zero with (_: 0 Eq(Nat, b, Zero)) => a, Succ(d) with (_: 0 Eq(Nat, b, Succ(d))) => sub(d, rem_count(a, d, d)), }; }
+rem = function (a: Nat, b: Nat) { match b as _ return Nat { Zero with (_: ghost Eq(Nat, b, Zero)) => a, Succ(d) with (_: ghost Eq(Nat, b, Succ(d))) => sub(d, rem_count(a, d, d)), }; }
 Bitwise erased : Type
 Bitwise = Bitwise
 bit erased : function (op: Bitwise, a: Nat, b: Nat) -> Nat
 roles bit(op positional, a positional, b positional)
-bit = function (op: Bitwise, a: Nat, b: Nat) { match op as _ return Nat { And with (_: 0 Eq(Bitwise, op, And)) => match a as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, a, Zero)) => Zero, Succ(_'1) with (_'2: 0 Eq(Nat, a, Succ(_'1))) => b, }, Or with (_: 0 Eq(Bitwise, op, Or)) => match a as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, a, Zero)) => b, Succ(_'1) with (_'2: 0 Eq(Nat, a, Succ(_'1))) => 1, }, Xor with (_: 0 Eq(Bitwise, op, Xor)) => match a as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, a, Zero)) => b, Succ(_'1) with (_'2: 0 Eq(Nat, a, Succ(_'1))) => sub(1, b), }, }; }
+bit = function (op: Bitwise, a: Nat, b: Nat) { match op as _ return Nat { And with (_: ghost Eq(Bitwise, op, And)) => match a as _'1 return Nat { Zero with (_'1: ghost Eq(Nat, a, Zero)) => Zero, Succ(_'1) with (_'2: ghost Eq(Nat, a, Succ(_'1))) => b, }, Or with (_: ghost Eq(Bitwise, op, Or)) => match a as _'1 return Nat { Zero with (_'1: ghost Eq(Nat, a, Zero)) => b, Succ(_'1) with (_'2: ghost Eq(Nat, a, Succ(_'1))) => 1, }, Xor with (_: ghost Eq(Bitwise, op, Xor)) => match a as _'1 return Nat { Zero with (_'1: ghost Eq(Nat, a, Zero)) => b, Succ(_'1) with (_'2: ghost Eq(Nat, a, Succ(_'1))) => sub(1, b), }, }; }
 bitwise erased : function (op: Bitwise, w: Nat, a: Nat, b: Nat) -> Nat
 roles bitwise(op positional, w positional, a positional, b positional)
-bitwise = function (op: Bitwise, w: Nat, a: Nat, b: Nat) { match w as _ return Nat { Zero with (_: 0 Eq(Nat, w, Zero)) => Zero, Succ(w1) with (_: 0 Eq(Nat, w, Succ(w1))) => { rest: Nat = bitwise(op, w1, half(a), half(b)); add(bit(op, rem(a, 2), rem(b, 2)), add(rest, rest)); }, }; }
+bitwise = function (op: Bitwise, w: Nat, a: Nat, b: Nat) { match w as _ return Nat { Zero with (_: ghost Eq(Nat, w, Zero)) => Zero, Succ(w1) with (_: ghost Eq(Nat, w, Succ(w1))) => { rest: Nat = bitwise(op, w1, half(a), half(b)); add(bit(op, rem(a, 2), rem(b, 2)), add(rest, rest)); }, }; }
 roles Unit.Unit()
 roles Eq.Refl()
 roles Option.None()

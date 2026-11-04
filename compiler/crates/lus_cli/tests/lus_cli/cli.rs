@@ -91,10 +91,10 @@ const SMALL: &str = "pub double = function (x: u64) -> u64 {\n    x + x;\n};\n";
 /// `write_lib` writes, or with no root at all: it brings its own type and
 /// uses nothing else.
 ///
-/// `Bit` is a `* type`, so `b` has class `*` and the `match` looks at a value
+/// `Bit` is a `free type`, so `b` has class `free` and the `match` looks at a value
 /// that is there at runtime (`lang.md` 1.2 and 2.4).
 const CHECKS: &str = "\
-pub Bit = * type { pub off, pub on };
+pub Bit = free type { pub off, pub on };
 pub flip = function (b: Bit) -> Bit {
     match b {
         .off { .on }
@@ -112,7 +112,7 @@ const TREE: &str = "pub double = function (x: u64) -> u64 {\n    x + x\n};\n";
 /// library.
 const TWO_ERRORS: &str = "\
 // two errors, one of each kind the command has to print.
-Bit = * type { off, on };
+Bit = free type { off, on };
 value: Bit = .on;
 value: Bit = .off;
 other: Bit = nowhere;
@@ -808,7 +808,7 @@ fn the_run_has_three_exit_statuses() {
 /// A file that checks with the empty library `write_lib` writes and has a
 /// `main` of the wrong type: it takes a `Bit` and not the `Host`.
 const WRONG_MAIN: &str = "\
-pub Bit = * type { pub off, pub on };
+pub Bit = free type { pub off, pub on };
 main = function (b: Bit) -> Bit {
     match b {
         .off { .on }

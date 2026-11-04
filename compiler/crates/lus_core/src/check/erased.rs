@@ -2,28 +2,28 @@
 //! (`lang.md` 1.2 and 1.3).
 //!
 //! A definition has its kind by its type (`lang.md` 1.2). A result of class
-//! `0`, or a type, with no binder declared used once, is erased with no
-//! count: every binder of it is ghost. A result of class `1`, `tracked` or
-//! `*`, a binder declared used once, and a function type with a `mut`
+//! `ghost`, or a type, with no binder declared used once, is erased with no
+//! count: every binder of it is ghost. A result of class `linear`, `tracked` or
+//! `free`, a binder declared used once, and a function type with a `mut`
 //! parameter, run, and every error in the body is reported where it stands.
-//! A `0 function` is erased whatever its result, and a `tracked function` is
+//! A `ghost function` is erased whatever its result, and a `tracked function` is
 //! tracked: it emits no code, and its body is counted as the body of one
 //! (`check::usage`). A result whose class is not known, a bare `T` with `T:
-//! Type`, counts as `1`: the function runs, and every error in its body is
+//! Type`, counts as `linear`: the function runs, and every error in its body is
 //! reported where it stands. A definition that may not end runs whatever its
 //! type (`lang.md` 2.8); a tracked function ends, so there it is an error of
 //! the count.
 //!
-//! A binder is declared used once when it is declared `1` or `tracked`. A
-//! binder of a type of class `1` or `tracked` in a `0 function` writes its
-//! `0`, which is LUS2018. A binder is declared used once by a class that is
+//! A binder is declared used once when it is declared `linear` or `tracked`. A
+//! binder of a type of class `linear` or `tracked` in a `ghost function` writes its
+//! `ghost`, which is LUS2018. A binder is declared used once by a class that is
 //! known: one whose type is a variable, whatever its sort, is not.
 //!
-//! A declaration exists at runtime unless its type is of class `0`. A
-//! declaration of a `0 function` produces no code: it may stand in runtime
+//! A declaration exists at runtime unless its type is of class `ghost`. A
+//! declaration of a `ghost function` produces no code: it may stand in runtime
 //! code only when every runtime binder of its type and its result have no
 //! size, and is erased when one of them has one (`lang.md` 2.2). That is no
-//! error, unless its result is of class `1` or `*`, which says it was written
+//! error, unless its result is of class `linear` or `free`, which says it was written
 //! to run: then it is LUS6001 at the declaration, with the parameter or the
 //! result and why its type has a size, and it is not erased but read as if it
 //! produced no code, so that its callers report only their own errors. Where
@@ -65,27 +65,27 @@ pub type NoSize<'a, 'r> = dyn Fn(
     ) -> Result<Option<SizeReason>, CoreError>
     + 'a;
 
-/// What LUS4002 says about a `0 function` that handles a value with a size.
+/// What LUS4002 says about a `ghost function` that handles a value with a size.
 const PARAMETER: &str = "the parameter that has a size";
 /// The same for its result.
 const RESULT: &str = "the result that has a size";
 /// What it says about a definition that gives a type (rule 3 of `lang.md` 1.3).
 const A_TYPE: &str = "a definition of a type";
-/// What it says about a definition whose result is of class `0`.
-const A_ZERO_RESULT: &str = "a result of class `0`";
-/// What it says about a definition written `0 function`.
-const A_ZERO_FUNCTION: &str = "a `0 function`";
-/// What it says about a declared value of class `0`.
+/// What it says about a definition whose result is of class `ghost`.
+const A_ZERO_RESULT: &str = "a result of class `ghost`";
+/// What it says about a definition written `ghost function`.
+const A_ZERO_FUNCTION: &str = "a `ghost function`";
+/// What it says about a declared value of class `ghost`.
 const A_GHOST_CONSTANT: &str = "a ghost constant";
 
-/// What LUS2018 says of a binder of a `0 function` that is used once
+/// What LUS2018 says of a binder of a `ghost function` that is used once
 /// (`lang.md` 1.2).
-const WRITE_ZERO: &str = "a `0 function` counts nothing, so it takes nothing that is used once: \
-     write `0` on the binder, which then only mentions the value";
+const WRITE_ZERO: &str = "a `ghost function` counts nothing, so it takes nothing that is used once: \
+     write `ghost` on the binder, which then only mentions the value";
 
-/// What LUS2018 says of a `0 function` that its result erases already
+/// What LUS2018 says of a `ghost function` that its result erases already
 /// (`lang.md` 1.2).
-const SAYS_NOTHING: &str = "the `0` says nothing: the result erases the function already, so \
+const SAYS_NOTHING: &str = "the `ghost` says nothing: the result erases the function already, so \
      write `function`";
 
 /// What LUS4021 says of a call that is no term in an erased function (rule
@@ -93,9 +93,9 @@ const SAYS_NOTHING: &str = "the `0` says nothing: the result erases the function
 const IN_AN_ERASED_FUNCTION: &str = "an erased function runs nothing, so no call that is no \
      term stands in it";
 
-/// What LUS6001 says of a `0 function` written to run (`lang.md` 2.2).
-const HANDLES_A_SIZE: &str = "a `0 function` produces no code, so no value that occupies \
-     memory crosses it: declare a `function` if something runs, or write `0` on the \
+/// What LUS6001 says of a `ghost function` written to run (`lang.md` 2.2).
+const HANDLES_A_SIZE: &str = "a `ghost function` produces no code, so no value that occupies \
+     memory crosses it: declare a `function` if something runs, or write `ghost` on the \
      binder if only the checker reads it";
 
 /// Why one global is erased: where the first thing that says so stands, and
@@ -119,7 +119,7 @@ struct Member {
     /// under them.
     declared: bool,
     /// What it reports whether or not it turns out erased: LUS6001 on a
-    /// `0 function` written to run.
+    /// `ghost function` written to run.
     own: Vec<CheckError>,
 }
 
@@ -187,10 +187,10 @@ pub fn check_group<'r>(
         };
         let by_type = by_type(cx, decl.ty)?;
         member.declared = decl.kind == GlobalKind::Extern && !matches!(by_type, ByType::Erased(_));
-        // A binder of a `0 function` that is used once writes its `0`
+        // A binder of a `ghost function` that is used once writes its `ghost`
         // (`lang.md` 1.2).
-        // And `0 function` on a function that its result erases already says
-        // nothing: with it gone no binder owes a `0`.
+        // And `ghost function` on a function that its result erases already says
+        // nothing: with it gone no binder owes a `ghost`.
         if matches!(by_type, ByType::Erased(_)) {
             match says_nothing(cx, decl.ty)? {
                 Some(error) => member.own.push(error),
@@ -206,7 +206,7 @@ pub fn check_group<'r>(
                 set_kind(info, id, Kind::Tracked);
                 member.body = decl.body;
             }
-            // A declaration has no body to count. A `0 function` is checked
+            // A declaration has no body to count. A `ghost function` is checked
             // for the sizes it would hand over (`lang.md` 2.2).
             // A ghost constant has no bits: it is erased, and a runtime
             // mention of it is LUS4002 (`lang.md` 2.2).
@@ -216,7 +216,7 @@ pub fn check_group<'r>(
             }
             GlobalKind::Extern => {
                 if let Some(sized) = declared_size(cx, levels, decl.ty, no_size)? {
-                    // A result of class `1` or `*` says the declaration was
+                    // A result of class `linear` or `free` says the declaration was
                     // meant to run, so handling a value with a size is an
                     // error at the declaration, and it is then read as if it
                     // produced no code: it is not erased, and a caller is
@@ -244,8 +244,8 @@ pub fn check_group<'r>(
             // What may not end runs whatever its type, and keeps every error
             // (`lang.md` 2.8).
             GlobalKind::Def if global_may_not_end(info, id) => member.body = decl.body,
-            // A definition written `0 T` is a ghost constant: erased whatever
-            // the class of `T`, as a declared one of class `0` is, and a
+            // A definition written `ghost T` is a ghost constant: erased whatever
+            // the class of `T`, as a declared one of class `ghost` is, and a
             // runtime mention of it is LUS4002 (`lang.md` 1.2).
             GlobalKind::Def if cx.signature().is_ghost(id) => {
                 set_kind(info, id, Kind::Erased);
@@ -320,7 +320,7 @@ fn action_in_erased<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Option<CheckError>,
     let Some(body) = cx.signature().global(id).ok_or(CoreError::BadId)?.body else {
         return Ok(None);
     };
-    // An erased function holds every binder at `0`, so no variable of the
+    // An erased function holds every binder at `ghost`, so no variable of the
     // program is in scope.
     let Some(found) = call_in_erased(cx, &Locals::new(cx.region()), body, 0)? else {
         return Ok(None);
@@ -333,8 +333,8 @@ fn action_in_erased<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Option<CheckError>,
 }
 
 /// Whether the global is a function with no code: its type is a function
-/// type of class `0`, one written `0 function` or `tracked function`, or
-/// one whose result is of class `0` or a type and that takes nothing used
+/// type of class `ghost`, one written `ghost function` or `tracked function`, or
+/// one whose result is of class `ghost` or a type and that takes nothing used
 /// once (`lang.md` 2.2, 2.5). Such a global has no address, so it is never
 /// a value at runtime.
 ///
@@ -434,7 +434,7 @@ fn a_type<'r>(cx: &Cx<'r>, ty: TermId) -> Cause {
 // ---- what a type says --------------------------------------------------------
 
 /// Why a declaration is a ghost constant: a declared value, neither a type
-/// nor a function, whose type is of class `0` (`lang.md` 2.2). Nothing when it
+/// nor a function, whose type is of class `ghost` (`lang.md` 2.2). Nothing when it
 /// is not one.
 fn ghost_constant<'r>(cx: &Cx<'r>, ty: TermId) -> Result<Option<Cause>, CoreError> {
     let value = force_at(cx, eval_at(cx, &Env::empty(), ty, 0)?, 0)?;
@@ -447,7 +447,7 @@ fn ghost_constant<'r>(cx: &Cx<'r>, ty: TermId) -> Result<Option<Cause>, CoreErro
     Ok(Some(cause_at(cx, ty, ty, A_GHOST_CONSTANT)))
 }
 
-/// The kind of a definition by its type (`lang.md` 1.2): a `0 function` is
+/// The kind of a definition by its type (`lang.md` 1.2): a `ghost function` is
 /// erased, a `tracked function` is tracked, a function type with a `mut`
 /// parameter runs, a function whose result is a type is erased whatever its
 /// binders are, and otherwise a binder declared used once makes it run, and
@@ -473,7 +473,7 @@ fn by_type<'r>(cx: &Cx<'r>, ty: TermId) -> Result<ByType, CoreError> {
     by_type_written(cx, ty, true)
 }
 
-/// [`by_type`], with the `0` of a `0 function` read when `zero` is set, and
+/// [`by_type`], with the `ghost` of a `ghost function` read when `zero` is set, and
 /// left out when it is not: the kind the type gives with no such mark on the
 /// function itself.
 fn by_type_written<'r>(cx: &Cx<'r>, ty: TermId, zero: bool) -> Result<ByType, CoreError> {
@@ -500,7 +500,7 @@ fn by_type_written<'r>(cx: &Cx<'r>, ty: TermId, zero: bool) -> Result<ByType, Co
                     }
                     // The definition is tracked when its own type says so. A
                     // function that gives a tracked function gives a value
-                    // of class `0`.
+                    // of class `ghost`.
                     PiClass::Tracked if first => return Ok(ByType::Tracked),
                     PiClass::Tracked if takes => return Ok(ByType::Runs),
                     PiClass::Tracked => {
@@ -519,14 +519,14 @@ fn by_type_written<'r>(cx: &Cx<'r>, ty: TermId, zero: bool) -> Result<ByType, Co
             // A function whose result is a type is a type former: it only
             // mentions its binders, so one used once does not make it run.
             // A function that takes a value used once and gives such a
-            // function has a result of class `0`, and runs.
+            // function has a result of class `ghost`, and runs.
             Step::Done(Value::Sort(..)) if !took => return Ok(ByType::Erased(a_type(cx, ty))),
             _ if takes => return Ok(ByType::Runs),
             Step::Done(result) => {
                 return Ok(match reading.class_of(cx, &result)? {
                     Class4::Zero => ByType::Erased(cause_at(cx, term, ty, A_ZERO_RESULT)),
                     // A result whose class is not known, a bare `T`,
-                    // counts as `1`: `0 function` is how such a function is
+                    // counts as `linear`: `ghost function` is how such a function is
                     // erased (`lang.md` 1.2).
                     Class4::One | Class4::Many | Class4::Tracked | Class4::Unknown => ByType::Runs,
                 });
@@ -583,7 +583,7 @@ pub(super) fn runs_by_type<'r>(cx: &Cx<'r>, ty: TermId) -> Result<bool, CoreErro
 /// # Cost
 ///
 /// One [`known_class_of`] of the type when nothing is written on the binder,
-/// and one [`class::class_of`] more where that class is `0` or `*`; else
+/// and one [`class::class_of`] more where that class is `ghost` or `free`; else
 /// constant.
 ///
 /// # Called by
@@ -615,8 +615,8 @@ pub(super) fn used_once_under<'r>(
     })
 }
 
-/// LUS2018 for a `0 function` that its result erases already: its result is
-/// a type, or is of class `0` with no binder declared used once, so the mark
+/// LUS2018 for a `ghost function` that its result erases already: its result is
+/// a type, or is of class `ghost` with no binder declared used once, so the mark
 /// says nothing (`lang.md` 1.2).
 ///
 /// # Mirrors
@@ -637,9 +637,9 @@ fn says_nothing<'r>(cx: &Cx<'r>, ty: TermId) -> Result<Option<CheckError>, CoreE
     ))
 }
 
-/// LUS2018 for each binder of a `0 function` with nothing written whose type
-/// is of class `1` or `tracked`: an erased function counts nothing, so the
-/// binder writes its `0` (`lang.md` 1.2).
+/// LUS2018 for each binder of a `ghost function` with nothing written whose type
+/// is of class `linear` or `tracked`: an erased function counts nothing, so the
+/// binder writes its `ghost` (`lang.md` 1.2).
 fn unmarked<'r>(cx: &Cx<'r>, ty: TermId) -> Result<Vec<CheckError>, CoreError> {
     let mut found = Vec::new();
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
@@ -681,8 +681,8 @@ fn cause_at<'r>(cx: &Cx<'r>, part: TermId, whole: TermId, what: &'static str) ->
     Cause { at, what }
 }
 
-/// Whether the result of a type, through every `Pi` of it, is of class `1`
-/// or `*`: a `0 function` with such a result was written to run
+/// Whether the result of a type, through every `Pi` of it, is of class `linear`
+/// or `free`: a `ghost function` with such a result was written to run
 /// (`lang.md` 2.2).
 fn result_runs<'r>(cx: &Cx<'r>, ty: TermId) -> Result<bool, CoreError> {
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
@@ -704,7 +704,7 @@ fn result_runs<'r>(cx: &Cx<'r>, ty: TermId) -> Result<bool, CoreError> {
     }
 }
 
-/// The runtime binder of a `0 function` declaration, or its result, whose
+/// The runtime binder of a `ghost function` declaration, or its result, whose
 /// type has a size: where it stands, the name of the parameter, its type and
 /// why.
 struct Sized {
@@ -716,7 +716,7 @@ struct Sized {
     reason: SizeReason,
 }
 
-/// LUS6001 at the declaration of a `0 function` written to run: the
+/// LUS6001 at the declaration of a `ghost function` written to run: the
 /// parameter or the result, its type, and why that type has a size
 /// (`lang.md` section 8).
 fn handles_a_size(sized: Sized) -> CheckError {
@@ -732,13 +732,13 @@ fn handles_a_size(sized: Sized) -> CheckError {
         .note(HANDLES_A_SIZE)
 }
 
-/// For a declaration of a `0 function`, the first runtime binder of its type,
+/// For a declaration of a `ghost function`, the first runtime binder of its type,
 /// or its result, whose type has a size. Nothing for any other declaration,
 /// which either runs or is no function.
 ///
-/// A `0 function` produces no code, so it may be called in runtime code only
+/// A `ghost function` produces no code, so it may be called in runtime code only
 /// when every one of those has no size, and is erased when one of them has
-/// one (`lang.md` 2.2). A binder written `0`, or whose type is of class `0`,
+/// one (`lang.md` 2.2). A binder written `ghost`, or whose type is of class `ghost`,
 /// is no runtime binder: nothing of it is there to hand over.
 ///
 /// A binder whose type is `NoSize(X)`, or a function that gives one, is a

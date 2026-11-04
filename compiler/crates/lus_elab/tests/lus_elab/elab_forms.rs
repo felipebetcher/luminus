@@ -9,10 +9,10 @@ use lus_elab::{dump, top};
 
 /// Declared functions the tests of lambdas and local functions call. They
 /// stand in the machine, beside `u64`.
-const FORMS: &str = "pub extern id: function (T: * Type, x: T) -> T;\n\
+const FORMS: &str = "pub extern id: function (T: free Type, x: T) -> T;\n\
      pub extern twice: function (a: u64, b: u64) -> u64;\n\
      pub extern apply: function (f: function (a: u64) -> u64, a: u64) -> u64;\n\
-     pub extern lift: function (T: * Type, f: function (x: T) -> T, x: T) -> T;\n\
+     pub extern lift: function (T: free Type, f: function (x: T) -> T, x: T) -> T;\n\
      pub extern pair: function (a: u64) -> (first: u64, second: u64);\n";
 
 /// A run over [`WRITTEN`], with [`FORMS`] in the machine, and one file of the
@@ -31,10 +31,10 @@ fn forms(text: &str) -> Out {
 /// A prelude in the grammar of classes on types, as the library writes it,
 /// for the tests of tuples and blocks.
 const WRITTEN: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = * type { pub Unit };\n\
+     pub Unit = free type { pub Unit };\n\
      pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n\
-     pub extern Vec: function (T: 0 Type, n: Nat) -> 0 Type;\n\
-     pub extern Heap: 1 Type;\n";
+     pub extern Vec: function (T: ghost Type, n: Nat) -> ghost Type;\n\
+     pub extern Heap: linear Type;\n";
 
 /// The machine of those tests: `u64` and one value of it.
 const WRITTEN_MACHINE: &str = crate::machine!("pub one: u64 = 1;\n");
@@ -63,11 +63,11 @@ fn a_tuple_type_is_a_telescope() {
 fn a_later_field_names_an_earlier_one_bare() {
     // `lang.md` 2.13: a later field mentions an earlier one as a parameter
     // mentions an earlier parameter.
-    let out = written("extern sized: 0 (len: Nat, items: Vec(Nat, len));\n");
+    let out = written("extern sized: ghost (len: Nat, items: Vec(Nat, len));\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "extern sized : 0 (len: Nat, items: Vec(Nat, len))\n"
+        "extern sized : ghost (len: Nat, items: Vec(Nat, len))\n"
     );
 }
 
@@ -77,14 +77,14 @@ fn a_field_hides_an_outer_name_to_the_end_of_the_tuple() {
     // of type `Nat` fits there.
     let out = written(
         "len: u64 = one;\n\
-         extern sized: 0 (len: Nat, items: Vec(Nat, len));\n",
+         extern sized: ghost (len: Nat, items: Vec(Nat, len));\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
 }
 
 #[test]
 fn a_field_names_only_the_fields_before_it() {
-    let out = written("extern bad: 0 (items: Vec(Nat, len), len: Nat);\n");
+    let out = written("extern bad: ghost (items: Vec(Nat, len), len: Nat);\n");
     assert_eq!(out.codes(), vec!["LUS1004"]);
     assert_eq!(out.field("name"), vec!["len"]);
 }
@@ -93,26 +93,26 @@ fn a_field_names_only_the_fields_before_it() {
 fn the_level_of_a_tuple_type_is_at_least_the_level_of_every_field() {
     // A field that is `Type` itself pushes the level of the whole up, and
     // nothing here closes a cycle.
-    let out = written("extern holder: 0 (what: Type, value: Nat);\n");
+    let out = written("extern holder: ghost (what: Type, value: Nat);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.dump, "extern holder : 0 (what: Type, value: Nat)\n");
+    assert_eq!(out.dump, "extern holder : ghost (what: Type, value: Nat)\n");
 }
 
 #[test]
 fn a_mark_before_a_tuple_type_is_zero_or_an_error() {
-    // A tuple type has the class of its fields; `0` is the one other class
+    // A tuple type has the class of its fields; `ghost` is the one other class
     // written before it (`lang.md` 2.13).
     for text in [
-        "extern f: function (p: 1 (a: u64, b: u64)) -> u64;\n",
-        "extern f: function (p: * (a: u64, b: u64)) -> u64;\n",
-        "extern f: function (p: 1 (a: Heap, b: u64)) -> u64;\n",
-        "X: 0 Type = 1 (a: u64, b: u64);\n",
-        "X: 0 Type = * (a: u64, b: u64);\n",
+        "extern f: function (p: linear (a: u64, b: u64)) -> u64;\n",
+        "extern f: function (p: free (a: u64, b: u64)) -> u64;\n",
+        "extern f: function (p: linear (a: Heap, b: u64)) -> u64;\n",
+        "X: ghost Type = linear (a: u64, b: u64);\n",
+        "X: ghost Type = free (a: u64, b: u64);\n",
     ] {
         let out = written(text);
         assert_eq!(out.codes(), vec!["LUS2018"], "{text}");
     }
-    let out = written("extern f: function (p: 0 (a: u64, b: u64)) -> u64;\n");
+    let out = written("extern f: function (p: ghost (a: u64, b: u64)) -> u64;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
 }
 
@@ -268,7 +268,7 @@ fn a_tuple_value_may_stand_where_a_dependent_field_needs_it() {
 
 #[test]
 fn a_tuple_value_with_too_few_fields_is_an_error() {
-    let out = written("pub bad: 0 (a: Nat, b: Nat, c: Nat) = (.Zero, .Zero);\n");
+    let out = written("pub bad: ghost (a: Nat, b: Nat, c: Nat) = (.Zero, .Zero);\n");
     assert_eq!(out.codes(), vec!["LUS2008"]);
     assert_eq!(out.field("parameters"), vec!["a", "b", "c"]);
     assert_eq!(out.field("found"), vec!["2"]);
@@ -284,7 +284,7 @@ fn a_value_in_braces_is_no_tuple_of_one() {
 
 #[test]
 fn a_tuple_value_with_too_many_fields_is_an_error() {
-    let out = written("pub bad: 0 (first: Nat, second: Nat) = (.Zero, .Zero, .Zero);\n");
+    let out = written("pub bad: ghost (first: Nat, second: Nat) = (.Zero, .Zero, .Zero);\n");
     assert_eq!(out.codes(), vec!["LUS2008"]);
     assert_eq!(out.field("parameters"), vec!["first", "second"]);
     assert_eq!(out.field("found"), vec!["3"]);
@@ -360,7 +360,7 @@ fn the_type_of_a_later_field_stands_on_the_fields_before_it() {
     // `sized.items` is a `Vec(Nat, sized.len)`, which follows the rule for
     // the type of a field under the projections before it (`lang.md` 2.10).
     let out = written(
-        "pub extern sized: 0 (len: Nat, items: Vec(Nat, len));\n\
+        "pub extern sized: ghost (len: Nat, items: Vec(Nat, len));\n\
          pub v: Vec(Nat, sized.len) = sized.items;\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -466,28 +466,28 @@ fn a_parameter_written_as_a_wildcard_is_bound_with_no_name() {
 
 #[test]
 fn a_lambda_against_a_dependent_function_type_checks_its_body_under_the_binders() {
-    let out = forms("pub f: function (T: * Type, x: T) -> T = function (x) { x };\n");
+    let out = forms("pub f: function (T: free Type, x: T) -> T = function (x) { x };\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     // `T` is implicit and the lambda does not name it, so it is bound with the
     // name of the type (lang.md 2.3).
     assert_eq!(
         out.dump,
-        "f : function (T: * Type, x: T) -> T\n\
+        "f : function (T: free Type, x: T) -> T\n\
          roles f(T implicit, x named)\n\
-         f = function (T: * Type, x: T) { x; }\n"
+         f = function (T: free Type, x: T) { x; }\n"
     );
 }
 
 #[test]
 fn a_lambda_binds_an_implicit_parameter_by_name() {
     let out =
-        forms("pub f: function (T: * Type, x: T) -> T = function (y, T = U) { z: U = y; z };\n");
+        forms("pub f: function (T: free Type, x: T) -> T = function (y, T = U) { z: U = y; z };\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "f : function (T: * Type, x: T) -> T\n\
+        "f : function (T: free Type, x: T) -> T\n\
          roles f(T implicit, x named)\n\
-         f = function (T: * Type, x: T) { { z: T = x; z; }; }\n"
+         f = function (T: free Type, x: T) { { z: T = x; z; }; }\n"
     );
 }
 
@@ -541,12 +541,12 @@ fn a_lambda_with_too_few_parameters_is_an_error() {
 
 #[test]
 fn a_lambda_that_names_something_that_is_no_implicit_parameter_is_an_error() {
-    let out = forms("pub bad: function (T: * Type, x: T) -> T = function (x, U = V) { x };\n");
+    let out = forms("pub bad: function (T: free Type, x: T) -> T = function (x, U = V) { x };\n");
     assert_eq!(out.codes(), vec!["LUS2009"]);
     assert_eq!(out.field("name"), vec!["U"]);
     assert_eq!(out.field("binders"), vec!["T"]);
     // A binder the list takes by its place is never bound by name.
-    let out = forms("pub bad: function (T: * Type, x: T) -> T = function (x = y) { y };\n");
+    let out = forms("pub bad: function (T: free Type, x: T) -> T = function (x = y) { y };\n");
     assert_eq!(out.codes(), vec!["LUS2009"]);
     assert_eq!(out.field("name"), vec!["x"]);
 }
@@ -554,7 +554,7 @@ fn a_lambda_that_names_something_that_is_no_implicit_parameter_is_an_error() {
 #[test]
 fn a_lambda_that_names_one_implicit_parameter_twice_is_an_error() {
     let out =
-        forms("pub bad: function (T: * Type, x: T) -> T = function (x, T = U, T = W) { x };\n");
+        forms("pub bad: function (T: free Type, x: T) -> T = function (x, T = U, T = W) { x };\n");
     assert_eq!(out.codes(), vec!["LUS2020"]);
     assert_eq!(out.field("entry"), vec!["T"]);
 }
@@ -630,7 +630,7 @@ fn a_local_function_captures_an_erased_variable_of_the_enclosing_function() {
     // `T` of the enclosing function is a free variable of the type of
     // `inner`. It is erased, so the capture is allowed (`lang.md` 4.5).
     let out = forms(
-        "pub outer = function (T: * Type, a: T) -> T {\n\
+        "pub outer = function (T: free Type, a: T) -> T {\n\
          \x20   inner = function (a: T) -> T { a };\n\
          \x20   inner(a)\n\
          };\n",
@@ -676,7 +676,7 @@ fn a_local_function_may_stand_where_a_function_type_is_expected() {
 #[test]
 fn a_local_function_whose_result_does_not_fit_is_a_mismatch() {
     let out = forms(
-        "extern T: * Type;\n\
+        "extern T: free Type;\n\
          pub g = function (x: u64) -> u64 {\n\
          \x20   f = function (a: u64) -> T { a };\n\
          \x20   x\n\
@@ -703,14 +703,14 @@ fn the_label_of_a_local_function_hides_a_parameter_of_that_name() {
 }
 
 /// A local function that calls itself keeps the mark written before
-/// `function`: `0 function` is an erased callee, which takes its binders by
+/// `function`: `ghost function` is an erased callee, which takes its binders by
 /// position, at its own call and at the call of `self` (`lang.md` 2.3 and
 /// 2.5).
 #[test]
 fn a_local_function_that_calls_itself_keeps_its_mark() {
     let out = forms(
         "pub g = function (n: Nat) -> u64 {\n\
-         \x20   pick = 0 function (m: Nat) -> u64 {\n\
+         \x20   pick = ghost function (m: Nat) -> u64 {\n\
          \x20       match m { .Zero { one } .Succ(k) { self(k) } }\n\
          \x20   };\n\
          \x20   same: Eq(pick(n), pick(n)) = .Refl;\n\
@@ -777,7 +777,7 @@ fn a_path_on_a_record_whose_constructor_is_not_visible_is_no_field() {
 
 #[test]
 fn the_same_input_gives_the_same_text() {
-    let text = "pub extern sized: 0 (len: Nat, items: Vec(Nat, len));\n\
+    let text = "pub extern sized: ghost (len: Nat, items: Vec(Nat, len));\n\
                 pub v: Vec(Nat, sized.len) = sized.items;\n\
                 pub f: function (a: u64) -> u64 = function (a) { a };\n\
                 pub g = function (a: u64) -> u64 { h = function h(a: u64) -> u64 { h(a) }; h(a) };\n\
@@ -798,7 +798,7 @@ fn a_field_a_later_field_names_is_implicit() {
     let out = written(
         "extern k: Nat;\n\
          extern empty: Vec(Nat, k);\n\
-         pub sized: 0 (len: Nat, items: Vec(Nat, len), more: Nat) = (empty, k);\n",
+         pub sized: ghost (len: Nat, items: Vec(Nat, len), more: Nat) = (empty, k);\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     // And it is written by name after the positional fields when nothing
@@ -806,7 +806,7 @@ fn a_field_a_later_field_names_is_implicit() {
     let named = written(
         "extern k: Nat;\n\
          extern empty: Vec(Nat, k);\n\
-         pub sized: 0 (len: Nat, items: Vec(Nat, len), more: Nat) = (empty, k, len = k);\n",
+         pub sized: ghost (len: Nat, items: Vec(Nat, len), more: Nat) = (empty, k, len = k);\n",
     );
     assert_eq!(named.codes(), Vec::<String>::new());
 }
@@ -829,7 +829,7 @@ fn a_path_reaches_a_field_of_a_type_written_in_the_source() {
 /// about. `Holder` has two fields, `Sized` has a second field that
 /// mentions the first, `Same` has one constructor that refines an index, and
 /// `Shut` has a constructor that is not exported.
-const RECORDS: &str = "pub extern Fam: function (n: u64) -> 0 Type;\n\
+const RECORDS: &str = "pub extern Fam: function (n: u64) -> ghost Type;\n\
      pub Holder = type { pub Held(content: u64, count: u64) };\n\
      pub Sized = type { pub Made(len: u64, proof: Fam(len)) };\n\
      pub Same = type (n: Nat) { pub Only(got: u64): Self(.Zero) };\n\
@@ -854,12 +854,12 @@ fn records(text: &str) -> Out {
 // ---- prefixes, classes and roles --------------------------------------------
 
 /// A prelude in the grammar of classes on types: `Nat` and `Eq` are of class
-/// `0`, `Box` has the class of what it holds, `Heap` is a token.
+/// `ghost`, `Box` has the class of what it holds, `Heap` is a token.
 const CLASSES: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n\
      pub Box = type (T: Type) { pub Box(value: T) };\n\
-     pub extern Heap: 1 Type;\n\
-     pub extern Region: 0 Type;\n";
+     pub extern Heap: linear Type;\n\
+     pub extern Region: ghost Type;\n";
 
 /// What one run over [`CLASSES`] left: the code and the message of each
 /// error, the roles of `main.lus`, and its dump.
@@ -945,8 +945,9 @@ fn inner_roles(text: &str) -> Vec<(Option<Class>, Vec<Role>)> {
 
 #[test]
 fn a_runtime_function_names_its_runtime_binders_and_leaves_out_the_erased_ones() {
-    let out =
-        classes("extern f: function (T: Type, x: T, n: Nat, h: Heap, k: u64, g: 0 u64) -> u64;\n");
+    let out = classes(
+        "extern f: function (T: Type, x: T, n: Nat, h: Heap, k: u64, g: ghost u64) -> u64;\n",
+    );
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(
         out.roles,
@@ -978,7 +979,7 @@ fn an_occurrence_under_a_defined_function_is_not_found() {
 
 #[test]
 fn a_zero_function_is_an_erased_callee_whatever_its_result() {
-    let out = classes("extern h: 0 function (x: u64) -> u64;\n");
+    let out = classes("extern h: ghost function (x: u64) -> u64;\n");
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(out.roles, "h(x positional)\n");
     assert!(out.dump.starts_with("extern h : "), "{}", out.dump);
@@ -1021,7 +1022,7 @@ fn a_default_is_inferred_and_not_checked_against_the_binder() {
     // is checked at the call, at its instance.
     let out = classes(
         "extern heap: Region;\n\
-         extern Pool: function (id: Region) -> 0 Type;\n\
+         extern Pool: function (id: Region) -> ghost Type;\n\
          extern malloc: Pool(heap);\n\
          extern f: function (id: Region, p: Pool(id) = malloc) -> Nat;\n",
     );
@@ -1046,7 +1047,7 @@ fn a_default_on_a_binder_a_call_writes_is_an_error() {
 #[test]
 fn a_tuple_type_is_a_callee_by_its_class() {
     let text = "extern t: function (p: (a: u64, n: Nat)) -> u64;\n\
-                extern z: function (p: 0 (a: u64, b: u64)) -> Nat;\n";
+                extern z: function (p: ghost (a: u64, b: u64)) -> Nat;\n";
     let out = classes(text);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(
@@ -1061,17 +1062,17 @@ fn a_tuple_type_is_a_callee_by_its_class() {
 #[test]
 fn a_mark_that_does_not_fit_its_type_is_an_error() {
     for text in [
-        "extern f: function (h: 1 Heap) -> Nat;\n",
-        "extern f: function (x: * u64) -> Nat;\n",
-        "extern f: function (h: * Heap) -> Nat;\n",
-        "extern f: function (n: 1 Nat) -> Nat;\n",
-        "extern f: function (b: Box(0 u64)) -> Nat;\n",
-        "extern f: function (x: u64) -> 0 u64;\n",
-        "extern f: 1 function (x: u64) -> u64;\n",
-        "extern f: * function (x: u64) -> u64;\n",
-        "extern f: function (n: 0 const u64) -> Nat;\n",
-        "extern f: function (p: * (a: u64, b: u64)) -> Nat;\n",
-        "extern f: function (p: 1 (a: u64, b: u64)) -> Nat;\n",
+        "extern f: function (h: linear Heap) -> Nat;\n",
+        "extern f: function (x: free u64) -> Nat;\n",
+        "extern f: function (h: free Heap) -> Nat;\n",
+        "extern f: function (n: linear Nat) -> Nat;\n",
+        "extern f: function (b: Box(ghost u64)) -> Nat;\n",
+        "extern f: function (x: u64) -> ghost u64;\n",
+        "extern f: linear function (x: u64) -> u64;\n",
+        "extern f: free function (x: u64) -> u64;\n",
+        "extern f: function (n: ghost const u64) -> Nat;\n",
+        "extern f: function (p: free (a: u64, b: u64)) -> Nat;\n",
+        "extern f: function (p: linear (a: u64, b: u64)) -> Nat;\n",
     ] {
         assert_eq!(code_of(text), Some("LUS2018".to_string()), "{text}");
     }
@@ -1079,13 +1080,15 @@ fn a_mark_that_does_not_fit_its_type_is_an_error() {
 
 #[test]
 fn a_mark_that_fits_its_type_is_the_binders() {
-    let out = classes("extern f: function (x: 1 u64, y: 0 Heap, T: * Type, z: 1 T) -> Nat;\n");
+    let out = classes(
+        "extern f: function (x: linear u64, y: ghost Heap, T: free Type, z: linear T) -> Nat;\n",
+    );
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     // `x` is declared used once, so the function runs (`lang.md` 1.2): its
     // binders in the program are named, and one any call leaves out is
     // implicit.
     assert_eq!(out.roles, "f(x named, y implicit, T implicit, z named)\n");
-    assert!(out.dump.contains("x: 1 u64"), "{}", out.dump);
+    assert!(out.dump.contains("x: linear u64"), "{}", out.dump);
 }
 
 #[test]
@@ -1095,8 +1098,11 @@ fn a_declaration_writes_the_class_of_what_it_declares() {
         code_of("extern F: function (T: Type) -> Type;\n"),
         Some("LUS2017".to_string())
     );
-    assert_eq!(code_of("extern F: function (T: Type) -> 0 Type;\n"), None);
-    assert_eq!(code_of("extern X: * Type;\n"), None);
+    assert_eq!(
+        code_of("extern F: function (T: Type) -> ghost Type;\n"),
+        None
+    );
+    assert_eq!(code_of("extern X: free Type;\n"), None);
 }
 
 #[test]
@@ -1111,8 +1117,8 @@ fn a_declared_value_is_read_by_the_class_of_its_type() {
 
 #[test]
 fn a_class_argument_is_checked_at_the_call() {
-    let text = "extern F: function (T: * Type) -> 0 Type;\n\
-                extern G: function (T: 0 Type) -> 0 Type;\n";
+    let text = "extern F: function (T: free Type) -> ghost Type;\n\
+                extern G: function (T: ghost Type) -> ghost Type;\n";
     for (call, code) in [
         ("F(u64)", None),
         ("F(Heap)", Some("LUS2019")),
@@ -1120,7 +1126,7 @@ fn a_class_argument_is_checked_at_the_call() {
         ("G(Nat)", None),
         ("G(u64)", Some("LUS2019")),
     ] {
-        let source = format!("{text}x: 0 Type = {call};\n");
+        let source = format!("{text}x: ghost Type = {call};\n");
         assert_eq!(code_of(&source).as_deref(), code, "{call}");
     }
 }
@@ -1129,11 +1135,11 @@ fn a_class_argument_is_checked_at_the_call() {
 fn a_declared_function_that_gives_a_value_is_no_former() {
     // `nat(x)` is a call of a function: unification does not see through
     // it, so `x` and `y` are written (`lang.md` 2.3). So for a function
-    // declared ahead of its body and for a `0 function`.
+    // declared ahead of its body and for a `ghost function`.
     let out = classes(
         "extern nat: function (x: u64) -> Nat;\n\
          g: function (n: Nat) -> Nat;\n\
-         extern h: 0 function (n: Nat) -> Nat;\n\
+         extern h: ghost function (n: Nat) -> Nat;\n\
          extern f: function (x: u64, y: u64, e: Eq(nat(x), nat(y))) -> Nat;\n\
          extern k: function (x: Nat, y: Nat, e: Eq(g(x), g(y))) -> Nat;\n\
          extern m: function (x: Nat, y: Nat, e: Eq(h(x), h(y))) -> Nat;\n\
@@ -1152,7 +1158,7 @@ fn a_declared_function_that_gives_a_value_is_no_former() {
 #[test]
 fn a_declared_former_is_seen_through() {
     let out = classes(
-        "extern F: function (n: Nat) -> 0 Type;\n\
+        "extern F: function (n: Nat) -> ghost Type;\n\
          extern f: function (a: Nat, e: F(a)) -> Nat;\n",
     );
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -1204,8 +1210,8 @@ fn field_roles(text: &str) -> Vec<Vec<Role>> {
 #[test]
 fn a_function_type_in_a_field_reads_the_class_of_its_own_type() {
     // `Self` has the class the type declares, or its structural class with
-    // the recursive occurrence at `0` (`lang.md` 2.4): `A` is `0`, so its
-    // function field is an erased callee, and `B` is `*` by its `u64`.
+    // the recursive occurrence at `ghost` (`lang.md` 2.4): `A` is `ghost`, so its
+    // function field is an erased callee, and `B` is `free` by its `u64`.
     assert_eq!(
         field_roles("A = type { A(f: function (x: u64) -> Self) };\n"),
         vec![vec![Role::Positional]]
@@ -1216,7 +1222,7 @@ fn a_function_type_in_a_field_reads_the_class_of_its_own_type() {
     );
     assert_eq!(
         field_roles(
-            "Acc = 0 type (T: Type, less: function (small: T, big: T) -> 0 Type, x: T) {\n\
+            "Acc = ghost type (T: Type, less: function (small: T, big: T) -> ghost Type, x: T) {\n\
              \x20   Acc(below: function (y: T, smaller: less(y, x)) -> Self(less, y))\n\
              };\n"
         ),
@@ -1224,7 +1230,7 @@ fn a_function_type_in_a_field_reads_the_class_of_its_own_type() {
     );
     // A binder whose type is `Self` is read at that class too.
     assert_eq!(
-        field_roles("C = 0 type { C(f: function (c: Self, x: u64) -> u64) };\n"),
+        field_roles("C = ghost type { C(f: function (c: Self, x: u64) -> u64) };\n"),
         vec![vec![Role::Implicit, Role::Named]]
     );
 }
@@ -1234,33 +1240,36 @@ fn a_type_is_checked_by_class_wherever_a_sort_with_a_class_is_expected() {
     for (text, code) in [
         // A binding of a block.
         (
-            "f = function (t: u64) -> u64 { X: 0 Type = Heap; t };\n",
+            "f = function (t: u64) -> u64 { X: ghost Type = Heap; t };\n",
             Some("LUS2019"),
         ),
         (
-            "f = function (t: u64) -> u64 { X: 0 Type = Nat; t };\n",
+            "f = function (t: u64) -> u64 { X: ghost Type = Nat; t };\n",
             None,
         ),
         // A definition of the top level.
-        ("X: * Type = Heap;\n", Some("LUS2019")),
-        ("X: 1 Type = u64;\n", None),
+        ("X: free Type = Heap;\n", Some("LUS2019")),
+        ("X: linear Type = u64;\n", None),
         // The body of a function against its result.
         (
-            "F = function (n: u64) -> * Type { Heap };\n",
+            "F = function (n: u64) -> free Type { Heap };\n",
             Some("LUS2019"),
         ),
-        ("G = function (T: Type) -> 0 Type { T };\n", Some("LUS2019")),
-        ("H = function (T: Type) -> 1 Type { T };\n", None),
+        (
+            "G = function (T: Type) -> ghost Type { T };\n",
+            Some("LUS2019"),
+        ),
+        ("H = function (T: Type) -> linear Type { T };\n", None),
         ("K = function (T: Type) -> Type { T };\n", None),
         // The field of a constructor.
         (
-            "R = type { R(T: * Type) };\nr: R = .R(Heap);\n",
+            "R = type { R(T: free Type) };\nr: R = .R(Heap);\n",
             Some("LUS2019"),
         ),
-        ("R = type { R(T: * Type) };\nr: R = .R(u64);\n", None),
+        ("R = type { R(T: free Type) };\nr: R = .R(u64);\n", None),
         // The body of a lambda against its expected result.
         (
-            "rel = function (less: function (a: u64, b: u64) -> 0 Type, t: u64) -> u64 { t };\n\
+            "rel = function (less: function (a: u64, b: u64) -> ghost Type, t: u64) -> u64 { t };\n\
              f = function (t: u64) -> u64 { rel(t, less = function (a, b) { Heap }) };\n",
             Some("LUS2019"),
         ),
@@ -1271,26 +1280,26 @@ fn a_type_is_checked_by_class_wherever_a_sort_with_a_class_is_expected() {
 
 #[test]
 fn a_mark_on_a_binding_is_the_bindings() {
-    let out = classes("f = function (x: u64) -> u64 { y: 0 u64 = x; z: 1 u64 = x; z };\n");
+    let out = classes("f = function (x: u64) -> u64 { y: ghost u64 = x; z: linear u64 = x; z };\n");
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    assert!(out.dump.contains("y: 0 u64 = x"), "{}", out.dump);
-    assert!(out.dump.contains("z: 1 u64 = x"), "{}", out.dump);
+    assert!(out.dump.contains("y: ghost u64 = x"), "{}", out.dump);
+    assert!(out.dump.contains("z: linear u64 = x"), "{}", out.dump);
     for (text, code) in [
         (
-            "f = function (x: u64) -> u64 { y: * u64 = x; x };\n",
+            "f = function (x: u64) -> u64 { y: free u64 = x; x };\n",
             "LUS2018",
         ),
         (
-            "f = function (x: u64) -> u64 { n: 1 Nat = .Zero; x };\n",
+            "f = function (x: u64) -> u64 { n: linear Nat = .Zero; x };\n",
             "LUS2018",
         ),
         (
-            "f = function (x: u64) -> u64 { p: 1 (a: u64, b: u64) = (a = x, b = x); x };\n",
+            "f = function (x: u64) -> u64 { p: linear (a: u64, b: u64) = (a = x, b = x); x };\n",
             "LUS2018",
         ),
-        ("k: * u64 = 3;\n", "LUS2018"),
+        ("k: free u64 = 3;\n", "LUS2018"),
         // A top-level value used once would be a fresh one at each mention.
-        ("k: 1 u64 = 3;\n", "LUS2031"),
+        ("k: linear u64 = 3;\n", "LUS2031"),
     ] {
         assert_eq!(code_of(text).as_deref(), Some(code), "{text}");
     }
@@ -1312,13 +1321,16 @@ fn a_default_on_a_binder_a_call_writes_is_that_error_before_its_type() {
 
 #[test]
 fn a_type_declared_ahead_names_itself() {
-    // The global being defined is the recursive occurrence, not a `1 Type`
+    // The global being defined is the recursive occurrence, not a `linear Type`
     // of its own.
-    assert_eq!(code_of("T: 1 Type;\nT = * type { A(x: Box(T)) };\n"), None);
-    // And it is read at its structural class: `U` is `0`, which `1 Type`
+    assert_eq!(
+        code_of("T: linear Type;\nT = free type { A(x: Box(T)) };\n"),
+        None
+    );
+    // And it is read at its structural class: `U` is `ghost`, which `linear Type`
     // does not hold.
     assert_eq!(
-        code_of("U: 1 Type;\nU = type { B(f: function (x: u64) -> U) };\n").as_deref(),
+        code_of("U: linear Type;\nU = type { B(f: function (x: u64) -> U) };\n").as_deref(),
         Some("LUS2019")
     );
 }
@@ -1414,14 +1426,14 @@ fn a_hole_for_a_named_entry_shows_the_value_to_write() {
     assert_eq!(code, "LUS2021");
 }
 
-/// A value given to a binder held at `0` stands in an erased position, and
+/// A value given to a binder held at `ghost` stands in an erased position, and
 /// so does each argument inside it: a `_` there is a hole, which the
 /// equation after it decides (`lang.md` 1.3 rule 6, 2.3). The same `_` in a
 /// value that runs is LUS2021.
 #[test]
 fn a_hole_inside_the_value_of_an_erased_binder_is_a_hole() {
     let pair = "pub Pair = type { pub Pair(a: u64, b: u64) };\n\
-         pub f = function (x: u64, v: 0 Pair, same: Eq(v, .Pair(a = one, b = one))) -> u64 { x };\n";
+         pub f = function (x: u64, v: ghost Pair, same: Eq(v, .Pair(a = one, b = one))) -> u64 { x };\n";
     let out = written(&format!(
         "{pair}pub g = function (n: u64) -> u64 {{ f(x = n, v = .Pair(a = _, b = one), same = .Refl) }};\n"
     ));
@@ -1478,7 +1490,7 @@ fn a_default_is_put_in_and_checked_at_the_call() {
     );
     assert_eq!(fits.codes(), Vec::<String>::new(), "{:?}", fits.messages());
     let (code, message) = one_error(&called(
-        "pub d = function (T: Type, x: 0 T = one) -> Unit { .Unit };\n\
+        "pub d = function (T: Type, x: ghost T = one) -> Unit { .Unit };\n\
          pub g: Unit = d(T = Nat);\n",
     ));
     assert_eq!(code, "LUS2022");
@@ -1513,7 +1525,7 @@ fn a_loop_names_its_runtime_states_and_finds_its_erased_ones() {
 fn a_many_mark_on_a_state_is_an_error() {
     let (code, _) = one_error(&written(
         "pub g = function (n: u64) -> u64 {\n\
-         \x20   loop (i: * u64 = n) unbounded { self(i) }\n\
+         \x20   loop (i: free u64 = n) unbounded { self(i) }\n\
          };\n",
     ));
     assert_eq!(code, "LUS2018");

@@ -427,7 +427,7 @@ mod tests {
     use super::{Answer, Pipeline};
 
     const BIT: &str = "\
-pub Bit = * type { pub off, pub on };
+pub Bit = free type { pub off, pub on };
 pub flip = function (b: Bit) -> Bit {
     match b {
         .off { .on }

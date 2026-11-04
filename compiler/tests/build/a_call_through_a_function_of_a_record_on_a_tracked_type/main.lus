@@ -6,7 +6,7 @@
 
 (Event, Host, puts) = std.effects;
 
-Ops = * type { Ops(Right: tracked Type, pass: function (right: Right) -> (right)) };
+Ops = free type { Ops(Right: tracked Type, pass: function (right: Right) -> (right)) };
 Hold = type (O: Ops) { Hold(at: u64, right: O.Right) };
 through = function (O: const Ops, on: Hold(O)) -> (on) {
     .Hold(at, right = r) = on;

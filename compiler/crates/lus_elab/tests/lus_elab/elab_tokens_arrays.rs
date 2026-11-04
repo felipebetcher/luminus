@@ -22,14 +22,14 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 /// A write at an index leaves `update` in the content, and a read at the
 /// same index after it reads what was written (`lang.md` 2.10): the
 /// content at `i` is brought to a constructor by the steps of 3.1, and the
-/// value read is that content, by conversion. Over a content of class `*`
+/// value read is that content, by conversion. Over a content of class `free`
 /// the write is `forget_at` then `write_at`, and the access is cast along
 /// `update_update` to one update of the cell.
 #[test]
 fn a_read_and_a_write_at_an_index_leave_the_content_updated() {
     let out = passes(
         "a_read_and_a_write_at_an_index_leave_the_content_updated",
-        "pub store = function (n: Nat, a: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(a, cells),\n\
+        "pub store = function (n: Nat, a: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(a, cells),\n\
          \x20                     i: u64, inside: Lt(nat(i), n), v: u64)\n\
          \x20   -> (got: u64, same: Eq(got, v), access: Access(a, update(cells, nat(i), v))) {\n\
          \x20   mut a[i] = v;\n\
@@ -56,7 +56,7 @@ fn a_read_and_a_write_at_an_index_leave_the_content_updated() {
 fn a_read_at_an_index_is_the_item_of_the_list_at_that_index() {
     let out = passes(
         "a_read_at_an_index_is_the_item_of_the_list_at_that_index",
-        "pub get = function (T: * Type, solid: Solid(T), items: List(T), values: Ref(Array(T, length(items))),\n\
+        "pub get = function (T: free Type, solid: Solid(T), items: List(T), values: Ref(Array(T, length(items))),\n\
          \x20                   read: Access(values, items, part = _), i: u64, inside: Lt(nat(i), length(items)))\n\
          \x20   -> (got: T, bound: Lt(nat(i), length(items)), same: Eq(got, nth(items, nat(i), bound)), read) {\n\
          \x20   v = values[i];\n\
@@ -77,7 +77,7 @@ fn a_read_through_the_items_is_the_item_under_a_bound_left_out() {
         "pub Holds = type (T: Type, items: List(T), key: T, index: u64) {\n\
          \x20   pub Holds(in_bounds: Lt(nat(index), length(items)), same: Eq(nth(items, nat(index), in_bounds), key)),\n\
          };\n\
-         pub get = function (T: * Type, solid: Solid(T), items: List(T), values: Ref(Array(T, length(items))),\n\
+         pub get = function (T: free Type, solid: Solid(T), items: List(T), values: Ref(Array(T, length(items))),\n\
          \x20                   read: Access(values, items, part = _), i: u64, inside: Lt(nat(i), length(items)))\n\
          \x20   -> (got: T, holds: Holds(items, got, i), read) {\n\
          \x20   v = values[i];\n\
@@ -96,7 +96,7 @@ fn a_read_through_the_items_is_the_item_under_a_bound_left_out() {
 fn a_read_on_the_left_of_an_append_is_the_item_of_the_list() {
     let out = passes(
         "a_read_on_the_left_of_an_append_is_the_item_of_the_list",
-        "pub get = function (T: * Type, solid: Solid(T), items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
+        "pub get = function (T: free Type, solid: Solid(T), items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
          \x20                   read: Access(values, append(contents(items), [.Uninit; spare]), part = _),\n\
          \x20                   i: u64, inside: Lt(nat(i), length(items)))\n\
          \x20   -> (got: T, same: Eq(got, nth(items, nat(i), inside)), read) {\n\
@@ -118,7 +118,7 @@ fn a_read_at_an_index_not_known_below_the_length_is_refused() {
     let out = fails(
         "a_read_at_an_index_not_known_below_the_length_is_refused",
         "LUS4005",
-        "pub get = function (T: * Type, solid: Solid(T), items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
+        "pub get = function (T: free Type, solid: Solid(T), items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
          \x20                   read: Access(values, append(contents(items), [.Uninit; spare]), part = _),\n\
          \x20                   i: u64, inside: Lt(nat(i), add(length(items), spare)))\n\
          \x20   -> (got: T, read) {\n\
@@ -142,7 +142,7 @@ fn a_read_on_the_right_of_an_append_is_an_empty_cell() {
     let out = fails(
         "a_read_on_the_right_of_an_append_is_an_empty_cell",
         "LUS4005",
-        "pub get = function (T: * Type, solid: Solid(T), items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
+        "pub get = function (T: free Type, solid: Solid(T), items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
          \x20                   read: Access(values, append(contents(items), [.Uninit; spare]), part = _),\n\
          \x20                   i: u64, past: Le(length(items), nat(i)), inside: Lt(nat(i), add(length(items), spare)))\n\
          \x20   -> (got: T, read) {\n\
@@ -176,21 +176,21 @@ fn a_local_array_holds_its_cells_and_is_read_at_an_index() {
 }
 
 /// A block of the heap is written at two indices, read, and freed
-/// (`lang.md` 2.10 and 4.2). `free_array` asks every cell `.Uninit`, and a
-/// `u64` is of class `*`: each cell that is full is forgotten, by a call of
+/// (`lang.md` 2.10 and 4.2). `deallocate_array` asks every cell `.Uninit`, and a
+/// `u64` is of class `free`: each cell that is full is forgotten, by a call of
 /// `forget_at` for each.
 #[test]
 fn a_block_is_cleared_by_forgetting_each_full_cell() {
     let out = passes(
         "a_block_is_cleared_by_forgetting_each_full_cell",
         "pub block = function (state: Heap) -> (state, got: u64, same: Eq(got, 10)) {\n\
-         \x20   .Some(value = (at = buf)) = memory.alloc_array(count = 4, T = u64).made else {\n\
+         \x20   .Some(value = (at = buf)) = memory.allocate_array(count = 4, T = u64).made else {\n\
          \x20       .None { (got = 10, same = .Refl) }\n\
          \x20   };\n\
          \x20   mut buf[0] = 10;\n\
          \x20   mut buf[1] = 20;\n\
          \x20   first = buf[0];\n\
-         \x20   memory.free_array(at = buf);\n\
+         \x20   memory.deallocate_array(at = buf);\n\
          \x20   (got = first, same = .Refl)\n\
          };\n",
         &[],
@@ -210,14 +210,14 @@ fn a_block_is_cleared_by_forgetting_each_full_cell() {
 fn an_empty_array_is_spread_into_its_cells_and_gathered() {
     let out = passes(
         "an_empty_array_is_spread_into_its_cells_and_gathered",
-        "pub Handle = 1 type { Handle(fd: u64) };\n\
+        "pub Handle = linear type { Handle(fd: u64) };\n\
          pub extern look: function (at: Ref(Array(Handle, 2)), access: Access(at, [.Uninit; 2])) -> (access);\n\
          pub both = function (state: Heap) -> (state) {\n\
-         \x20   .Some(value = (at = buf)) = memory.alloc(T = Array(Handle, 2)).made else {\n\
+         \x20   .Some(value = (at = buf)) = memory.allocate(T = Array(Handle, 2)).made else {\n\
          \x20       .None { }\n\
          \x20   };\n\
          \x20   look(at = buf);\n\
-         \x20   memory.free(at = buf);\n\
+         \x20   memory.deallocate(at = buf);\n\
          };\n",
         &[],
     );
@@ -249,7 +249,7 @@ fn the_address_of_an_element_cuts_the_array_around_one_cell() {
     let out = passes(
         "the_address_of_an_element_cuts_the_array_around_one_cell",
         &format!(
-            "{KEEP}pub around = function (n: Nat, buf: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(buf, cells),\n\
+            "{KEEP}pub around = function (n: Nat, buf: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(buf, cells),\n\
              \x20                      i: u64, inside: Lt(nat(i), n))\n\
              \x20   -> (\n\
              \x20       front: Access(at_offset(buf, 0, count = nat(i)), take(nat(i), cells)),\n\
@@ -282,7 +282,7 @@ fn a_cell_written_by_a_call_is_mended_into_the_array_updated() {
     let out = passes(
         "a_cell_written_by_a_call_is_mended_into_the_array_updated",
         &format!(
-            "{SEVEN}pub write = function (n: Nat, buf: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(buf, cells),\n\
+            "{SEVEN}pub write = function (n: Nat, buf: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(buf, cells),\n\
              \x20                     i: u64, inside: Lt(nat(i), n))\n\
              \x20   -> (access: Access(buf, update(cells, nat(i), 7))) {{\n\
              \x20   seven(at = buf[i].ref);\n\
@@ -308,7 +308,7 @@ fn a_cell_at_an_end_of_its_array_is_mended_into_the_array() {
              \x20   -> (access: Access(buf, [7])) {{\n\
              \x20   seven(at = buf[0].ref);\n\
              }};\n\
-             pub first = function (buf: Ref(Array(u64, 2)), cells: 0 Array(u64, 2), access: Access(buf, cells))\n\
+             pub first = function (buf: Ref(Array(u64, 2)), cells: ghost Array(u64, 2), access: Access(buf, cells))\n\
              \x20   -> (access: Access(buf, update(cells, 0, 7))) {{\n\
              \x20   seven(at = buf[0].ref);\n\
              }};\n\
@@ -316,7 +316,7 @@ fn a_cell_at_an_end_of_its_array_is_mended_into_the_array() {
              \x20   -> (access: Access(buf, [c, 7])) {{\n\
              \x20   seven(at = buf[1].ref);\n\
              }};\n\
-             pub only = function (buf: Ref(Array(u64, 1)), cells: 0 Array(u64, 1), access: Access(buf, cells),\n\
+             pub only = function (buf: Ref(Array(u64, 1)), cells: ghost Array(u64, 1), access: Access(buf, cells),\n\
              \x20                    i: u64, inside: Lt(nat(i), 1))\n\
              \x20   -> (access: Access(buf, update(cells, nat(i), 7))) {{\n\
              \x20   seven(at = buf[i].ref);\n\
@@ -334,7 +334,7 @@ fn two_cells_written_one_by_one_are_mended_into_the_whole() {
     let out = passes(
         "two_cells_written_one_by_one_are_mended_into_the_whole",
         &format!(
-            "{SEVEN}pub two = function (n: Nat, buf: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(buf, cells),\n\
+            "{SEVEN}pub two = function (n: Nat, buf: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(buf, cells),\n\
              \x20                   i: u64, j: u64, inside: Lt(nat(j), n), apart: Lt(nat(i), nat(j)))\n\
              \x20   -> (access: Access(buf, update(update(cells, nat(i), 7), nat(j), 7))) {{\n\
              \x20   seven(at = buf[i].ref);\n\
@@ -354,7 +354,7 @@ fn a_cell_written_by_a_call_is_read_at_its_index() {
     let out = passes(
         "a_cell_written_by_a_call_is_read_at_its_index",
         &format!(
-            "{SEVEN}pub write = function (n: Nat, buf: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(buf, cells),\n\
+            "{SEVEN}pub write = function (n: Nat, buf: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(buf, cells),\n\
              \x20                     i: u64, inside: Lt(nat(i), n))\n\
              \x20   -> (got: u64, same: Eq(got, 7), access: Access(buf, update(cells, nat(i), 7))) {{\n\
              \x20   seven(at = buf[i].ref);\n\
@@ -369,12 +369,12 @@ fn a_cell_written_by_a_call_is_read_at_its_index() {
 }
 
 /// A function that fills a range of an array with zeros.
-const CLEAR: &str = "pub extern clear: function (k: Nat, at: Ref(Array(u64, k)), old: 0 Array(u64, k), access: Access(at, old))\n\
+const CLEAR: &str = "pub extern clear: function (k: Nat, at: Ref(Array(u64, k)), old: ghost Array(u64, k), access: Access(at, old))\n\
                      \x20   -> (access: Access(at, [.Init(0); k]));\n";
 
 /// A function that takes the access to a range of an array and gives it
 /// back as it was.
-const LOOK: &str = "pub extern look_at: function (k: Nat, at: Ref(Array(u64, k)), old: 0 Array(u64, k), access: Access(at, old))\n\
+const LOOK: &str = "pub extern look_at: function (k: Nat, at: Ref(Array(u64, k)), old: ghost Array(u64, k), access: Access(at, old))\n\
                     \x20   -> (access: Access(at, old));\n";
 
 /// The address of a range cuts the access to the array at an index
@@ -389,7 +389,7 @@ fn two_halves_given_to_two_calls_are_mended_as_they_were_cut() {
     let out = passes(
         "two_halves_given_to_two_calls_are_mended_as_they_were_cut",
         &format!(
-            "{LOOK}pub halves = function (buf: Ref(Array(u64, 4)), cells: 0 Array(u64, 4), access: Access(buf, cells),\n\
+            "{LOOK}pub halves = function (buf: Ref(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(buf, cells),\n\
              \x20                      left: Ref(Array(u64, 2)), is_left: Eq(left, at_offset(buf, 0, count = 2)),\n\
              \x20                      right: Ref(Array(u64, 2)), is_right: Eq(right, at_offset(buf, 2, count = 2)))\n\
              \x20   -> (access: Access(buf, cells)) {{\n\
@@ -412,7 +412,7 @@ fn two_halves_written_by_two_calls_are_mended_into_the_two_contents() {
     let out = passes(
         "two_halves_written_by_two_calls_are_mended_into_the_two_contents",
         &format!(
-            "{CLEAR}pub halves = function (buf: Ref(Array(u64, 4)), cells: 0 Array(u64, 4), access: Access(buf, cells),\n\
+            "{CLEAR}pub halves = function (buf: Ref(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(buf, cells),\n\
              \x20                      left: Ref(Array(u64, 2)), is_left: Eq(left, at_offset(buf, 0, count = 2)),\n\
              \x20                      right: Ref(Array(u64, 2)), is_right: Eq(right, at_offset(buf, 2, count = 2)))\n\
              \x20   -> (access: Access(buf, append([.Init(0); 2], [.Init(0); 2], T = Content(u64)))) {{\n\
@@ -438,7 +438,7 @@ fn a_range_in_the_middle_given_to_a_call_is_mended_as_it_was_cut() {
     let out = passes(
         "a_range_in_the_middle_given_to_a_call_is_mended_as_it_was_cut",
         &format!(
-            "{LOOK}pub middle = function (buf: Ref(Array(u64, 4)), cells: 0 Array(u64, 4), access: Access(buf, cells),\n\
+            "{LOOK}pub middle = function (buf: Ref(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(buf, cells),\n\
              \x20                      mid: Ref(Array(u64, 2)), is_mid: Eq(mid, at_offset(buf, 1, count = 2)))\n\
              \x20   -> (access: Access(buf, cells)) {{\n\
              \x20   look_at(at = mid);\n\
@@ -462,7 +462,7 @@ fn a_range_in_the_middle_written_by_a_call_is_mended_around_what_it_left() {
     let out = passes(
         "a_range_in_the_middle_written_by_a_call_is_mended_around_what_it_left",
         &format!(
-            "{CLEAR}pub middle = function (buf: Ref(Array(u64, 4)), cells: 0 Array(u64, 4), access: Access(buf, cells),\n\
+            "{CLEAR}pub middle = function (buf: Ref(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(buf, cells),\n\
              \x20                      mid: Ref(Array(u64, 2)), is_mid: Eq(mid, at_offset(buf, 1, count = 2)))\n\
              \x20   -> (access: Access(buf, append(take(1, cells), append([.Init(0); 2], drop(3, cells), T = Content(u64))))) {{\n\
              \x20   clear(at = mid);\n\
@@ -505,12 +505,12 @@ fn a_read_of_an_empty_cell_at_an_index_is_refused() {
         "a_read_of_an_empty_cell_at_an_index_is_refused",
         "LUS4005",
         "pub block = function (state: Heap) -> (state, got: u64) {\n\
-         \x20   .Some(value = (at = buf)) = memory.alloc_array(count = 4, T = u64).made else {\n\
+         \x20   .Some(value = (at = buf)) = memory.allocate_array(count = 4, T = u64).made else {\n\
          \x20       .None { (got = 10) }\n\
          \x20   };\n\
          \x20   mut buf[0] = 10;\n\
          \x20   third = buf[2];\n\
-         \x20   memory.free_array(at = buf);\n\
+         \x20   memory.deallocate_array(at = buf);\n\
          \x20   (got = third)\n\
          };\n",
     );
@@ -527,7 +527,7 @@ fn a_read_of_a_cell_stuck_on_its_array_names_the_array_and_no_case() {
     let out = fails(
         "a_read_of_a_cell_stuck_on_its_array_names_the_array_and_no_case",
         "LUS4005",
-        "pub look = function (n: Nat, at: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(at, cells),\n\
+        "pub look = function (n: Nat, at: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(at, cells),\n\
          \x20                    j: u64, inside: Lt(nat(j), n), full: Full(content_at(cells, nat(j))))\n\
          \x20   -> (got: u64, access: Access(at, _)) {\n\
          \x20   back = at[j];\n\
@@ -632,7 +632,7 @@ fn a_read_whose_side_of_a_split_is_not_full_shows_that_side() {
     let out = fails(
         "a_read_whose_side_of_a_split_is_not_full_shows_that_side",
         "LUS4008",
-        "pub store = function (n: Nat, a: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(a, cells),\n\
+        "pub store = function (n: Nat, a: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(a, cells),\n\
          \x20                     i: u64, in_i: Lt(nat(i), n), j: u64, in_j: Lt(nat(j), n))\n\
          \x20   -> (got: u64, access: Access(a, _)) {\n\
          \x20   mut a[i] = 0;\n\
@@ -656,7 +656,7 @@ fn a_read_after_a_write_at_an_index_known_to_differ_is_not_split() {
     let out = fails(
         "a_read_after_a_write_at_an_index_known_to_differ_is_not_split",
         "LUS4005",
-        "pub store = function (n: Nat, a: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(a, cells),\n\
+        "pub store = function (n: Nat, a: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(a, cells),\n\
          \x20                     i: u64, in_i: Lt(nat(i), n), j: u64, in_j: Lt(nat(j), n), apart: Not(Eq(i, j)))\n\
          \x20   -> (got: u64, access: Access(a, _)) {\n\
          \x20   mut a[i] = 0;\n\
@@ -721,7 +721,7 @@ fn a_read_through_the_address_of_a_field_of_an_element() {
 fn a_read_at_an_index_equal_to_the_one_written_reads_what_was_written() {
     let out = passes(
         "a_read_at_an_index_equal_to_the_one_written_reads_what_was_written",
-        "plain = function (at: Ref(Array(u64, 4)), cells: 0 Array(u64, 4), access: Access(at, cells),\n\
+        "plain = function (at: Ref(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(at, cells),\n\
          \x20                j: u64, k: u64, same: Eq(k, j), jj: Lt(nat(j), 4), kk: Lt(nat(k), 4))\n\
          \x20   -> (got: u64, same_value: Eq(got, 7), access: Access(at, _)) {\n\
          \x20   mut at[j] = 7;\n\
@@ -741,7 +741,7 @@ fn a_read_at_a_field_equal_to_the_index_written_reads_what_was_written() {
     let out = passes(
         "a_read_at_a_field_equal_to_the_index_written_reads_what_was_written",
         "Meta = type { Meta(len: u64) };\n\
-         field = function (at: Ref(Array(u64, 4)), cells: 0 Array(u64, 4), access: Access(at, cells),\n\
+         field = function (at: Ref(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(at, cells),\n\
          \x20                held: Meta, len: u64, same: Eq(len, held.len), inside: Lt(nat(held.len), 4))\n\
          \x20   -> (got: u64, same_value: Eq(got, 7), access: Access(at, _)) {\n\
          \x20   mut at[len] = 7;\n\
@@ -761,7 +761,7 @@ fn a_read_at_a_field_equal_to_the_index_written_reads_what_was_written() {
 fn the_address_of_a_cell_of_an_array_field_is_cut_from_its_record() {
     passes(
         "the_address_of_a_cell_of_an_array_field_is_cut_from_its_record",
-        "pub Pair = * type { pub Pair(first: u64, rest: Array(u64, 3)) };\n\
+        "pub Pair = free type { pub Pair(first: u64, rest: Array(u64, 3)) };\n\
          pub third = function (p: Ref(Pair), v: Pair, access: Access(p, .Init(v)))\n\
          \x20   -> (got: u64, access: Access(p, .Init(v))) {\n\
          \x20   at = p.rest[2].ref;\n\
@@ -794,7 +794,7 @@ fn a_cell_of_a_constant_array_of_arrays_is_read_at_an_index_that_runs() {
 fn the_address_of_a_cell_of_an_array_field_of_a_constant_is_read() {
     passes(
         "the_address_of_a_cell_of_an_array_field_of_a_constant_is_read",
-        "pub Pair = * type { pub Pair(first: u64, rest: Array(u64, 3)) };\n\
+        "pub Pair = free type { pub Pair(first: u64, rest: Array(u64, 3)) };\n\
          pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);\n\
          pub last = function () -> u64 { at = pair.rest[2].ref; at.deref };\n\
          pub nth = function (j: u64, inside: Lt(nat(j), 3)) -> u64 { at = pair.rest[j].ref; at.deref };\n",
@@ -871,7 +871,7 @@ fn three_addresses_into_an_array_of_arrays_are_written_and_read() {
 /// still no token at it, so no proof is asked of the two numbers.
 #[test]
 fn the_address_of_a_cell_of_an_array_of_arrays_in_a_record_is_read() {
-    let grid = "pub Grid = * type { pub Grid(a: u64, rows: Array(Array(u64, 2), 2)) };\n";
+    let grid = "pub Grid = free type { pub Grid(a: u64, rows: Array(Array(u64, 2), 2)) };\n";
     for text in [
         "(exit, Exited) = std.effects;\n\
          pub main = function (host: Host(.Nil)) -> Exited {\n\
@@ -906,7 +906,7 @@ fn a_record_of_long_repeats_is_read_after_a_call_takes_it() {
          pub f = function (n: u64) -> u64 {\n\
          \x20   pair: Pair = (a = [3; 3000], b = [4; 3000]);\n\
          \x20   s = pair_sum(pair);\n\
-         \x20   s ^ pair.a[2999]\n\
+         \x20   xor(a = s, b = pair.a[2999]).result\n\
          };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);

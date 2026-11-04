@@ -7,10 +7,10 @@
 memory = std.memory;
 
 Check = type {
-    Check(Fact: function (n: u64) -> 0 Type, test: function (n: u64) -> Maybe(Fact(n))),
+    Check(Fact: function (n: u64) -> ghost Type, test: function (n: u64) -> Maybe(Fact(n))),
 };
 
-Small = function (n: u64) -> 0 Type { Lt(nat(n), 10) };
+Small = function (n: u64) -> ghost Type { Lt(nat(n), 10) };
 
 below_ten = function (n: u64) -> Maybe(Small(n)) {
     match n < 10 {

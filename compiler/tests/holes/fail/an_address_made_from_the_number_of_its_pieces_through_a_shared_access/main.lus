@@ -16,7 +16,7 @@ bytes = std.bytes;
 
 forge = function (
     at: Ref(Ref(u64)),
-    r: 0 Ref(u64),
+    r: ghost Ref(u64),
     p: Part,
     q: Part,
     aligned: Aligned(Ref(u64), at),

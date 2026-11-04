@@ -41,7 +41,7 @@ struct Fx {
     integer: GlobalId,
     unsigned: CtorId,
     w64: CtorId,
-    /// `extern Less: function (0 sign, 0 width, a, b) -> Type`.
+    /// `extern Less: function (ghost sign, ghost width, a, b) -> Type`.
     less: GlobalId,
     eq: TypeConId,
     refl: CtorId,
@@ -77,13 +77,13 @@ impl Fx {
         let (nat, nat_type) = (p.nat_ty, p.nat);
         let mut b = p.b;
 
-        // Sign = 0 type { Unsigned, Signed };
-        // Width = 0 type { W8, W16, W32, W64 };
+        // Sign = ghost type { Unsigned, Signed };
+        // Width = ghost type { W8, W16, W32, W64 };
         let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let signs = ["Unsigned", "Signed"].map(|name| b.declare_ctor(sign, name, &[], &[]));
         let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
         let widths = ["W8", "W16", "W32", "W64"].map(|name| b.declare_ctor(width, name, &[], &[]));
-        // extern Integer: function (sign: Sign, width: Width) -> * Type;
+        // extern Integer: function (sign: Sign, width: Width) -> free Type;
         let sign_ty = b.type_con(sign);
         let sign_key = b.erased("sign", sign_ty);
         let width_ty = b.type_con(width);
@@ -110,7 +110,7 @@ impl Fx {
         let left_in_refl = b.var(0);
         let refl = b.declare_ctor(eq, "refl", &[], &[left_in_refl]);
 
-        // Dec = * type (P: 0 Type) { yes(0 proof: P), no(0 refutation: Not(P)) };
+        // Dec = free type (P: ghost Type) { yes(ghost proof: P), no(ghost refutation: Not(P)) };
         let sort = b.sort_of(SortClass::Zero);
         let prop = b.erased("P", sort);
         let dec = b.declare_type_of("Dec", &[prop], &[], Some(Class::Many));
@@ -222,27 +222,27 @@ impl Fx {
     /// as the elaborator makes them. The kernel types an application of one
     /// by the equation, never by `G`.
     fn declare_operations(&mut self) {
-        // extern Less: function (0 sign, 0 width, a, b) -> Type;
+        // extern Less: function (ghost sign, ghost width, a, b) -> Type;
         let operands = self.operands();
         let sort = self.b.sort();
         let ty = self.b.pi(&operands, sort);
         self.less = self.b.declare("Less", ty);
 
-        // extern lt: function (0 sign, 0 width, a, b) -> Dec(Less(sign, width, a, b));
+        // extern lt: function (ghost sign, ghost width, a, b) -> Dec(Less(sign, width, a, b));
         let operands = self.operands();
         let order = self.less_under_operands();
         let decided = self.dec_of(order);
         let ty = self.b.pi(&operands, decided);
         self.lt = self.b.declare("lt", ty);
 
-        // extern eq: function (0 sign, 0 width, a, b) -> Dec(Eq(Integer(sign, width), a, b));
+        // extern eq: function (ghost sign, ghost width, a, b) -> Dec(Eq(Integer(sign, width), a, b));
         let operands = self.operands();
         let equal = self.equal_under_operands();
         let decided = self.dec_of(equal);
         let ty = self.b.pi(&operands, decided);
         self.equal = self.b.declare("eq", ty);
 
-        // extern add_exact, sub_exact: function (0 sign, 0 width, a, b)
+        // extern add_exact, sub_exact: function (ghost sign, ghost width, a, b)
         //     -> (value: Integer(sign, width), 0 same: Eq(Integer(sign, width), value, value));
         // The equation always holds: the kernel builds `.Refl` of it.
         let pair = |fx: &mut Fx, name: &str| {
@@ -564,7 +564,7 @@ fn may_not_end(fx: &Fx, globals: &[GlobalId]) -> CheckInfo {
     info
 }
 
-/// `Rounds = * type { done, more(rest: Self) }`, a runtime list of nothing.
+/// `Rounds = free type { done, more(rest: Self) }`, a runtime list of nothing.
 struct Rounds {
     ty: TypeConId,
     done: CtorId,
@@ -869,7 +869,7 @@ fn a_meta_is_refused() {
 
 // ---- keys ---------------------------------------------------------------------------
 
-/// `function (x: u64, k: const u64, 0 g: u64) -> u64 { body }`, where `body`
+/// `function (x: u64, k: const u64, ghost g: u64) -> u64 { body }`, where `body`
 /// is made under those three binders.
 fn with_params(fx: &mut Fx, body: impl FnOnce(&mut Fx) -> TermId) -> TermId {
     let word = fx.word();
@@ -1298,7 +1298,7 @@ fn erased_arguments_fields_and_bindings_are_not_run() {
 #[test]
 fn a_match_on_a_proof_of_an_equality_takes_its_only_branch() {
     // extern same: function (x: u64) -> Eq(u64, x, x);
-    // (function (0 p: Eq(u64, 3, 3)) -> u64 { match p { refl => 5 } })(same(3))
+    // (function (ghost p: Eq(u64, 3, 3)) -> u64 { match p { refl => 5 } })(same(3))
     let mut fx = Fx::new();
     let word = fx.word();
     let x = fx.b.binder(Mark::Many, "x", word);
@@ -1769,8 +1769,8 @@ fn a_const_that_carries_no_value_form_is_refused() {
 
 #[test]
 fn a_binding_that_may_not_end_is_run_even_when_it_is_erased() {
-    // `0 y: u64 = spin(3); 5` is stuck at `spin` (`lang.md` 2.8), and
-    // `0 y: u64 = puts(3); 5` is `5`: an erased binding that ends is not run.
+    // `ghost y: u64 = spin(3); 5` is stuck at `spin` (`lang.md` 2.8), and
+    // `ghost y: u64 = puts(3); 5` is `5`: an erased binding that ends is not run.
     let mut fx = Fx::new();
     let spin = spin(&mut fx);
     let mut terms = Vec::new();
@@ -1808,8 +1808,8 @@ fn a_binding_that_may_not_end_is_run_even_when_it_is_erased() {
 
 #[test]
 fn max_through_a_key_of_an_order_is_accepted() {
-    // `ord.less(a, b)` is of class `0`: the field `less` of `Ord(T)` gives a
-    // `0 Type`, and `Dec` asks for one (`lang.md` 4.7).
+    // `ord.less(a, b)` is of class `ghost`: the field `less` of `Ord(T)` gives a
+    // `ghost Type`, and `Dec` asks for one (`lang.md` 4.7).
     let text = "\
 pub pick = function (x: u64) -> u64 {
     std.ord.max(a = x, b = 4, ord = std.ord.of_u64)
@@ -1820,7 +1820,7 @@ pub pick = function (x: u64) -> u64 {
 
 // ---- the checker's heap ---------------------------------------------------------
 
-/// `Heap`, `checker_heap`, `Option`, and `alloc` and `free` of `memory.lus`
+/// `Heap`, `checker_heap`, `Option`, and `allocate` and `deallocate` of `memory.lus`
 /// with every token a `Heap`: what a run reads of them is their names and
 /// the shape of what they give.
 struct Heaps {
@@ -1867,7 +1867,7 @@ fn heaps(fx: &mut Fx) -> Heaps {
     let made = b.binder(Mark::Many, "made", made_ty);
     let result = b.tuple_ty(&[given_state, made]);
     let ty = b.pi(&[t, inst, state, fits], result);
-    let alloc = b.declare("alloc", ty);
+    let alloc = b.declare("allocate", ty);
     // extern free: function (T: Type, inst: u64, state: Heap, at: Heap,
     //     access: Heap, alloc: Heap) -> (state: Heap);
     let sort = b.sort();
@@ -1878,7 +1878,7 @@ fn heaps(fx: &mut Fx) -> Heaps {
     let result = b.tuple_ty(&[given_state]);
     let all = [t, inst, binders[0], binders[1], binders[2], binders[3]];
     let ty = b.pi(&all, result);
-    let free = b.declare("free", ty);
+    let free = b.declare("deallocate", ty);
     b.signature
         .builtins_mut()
         .set(Known::MemoryCheckerHeap, Found::Global(checker_heap));
@@ -1901,7 +1901,7 @@ fn heaps(fx: &mut Fx) -> Heaps {
 
 /// `{ h = checker_heap(); r = alloc(u64, 0, h, 0); match r.made { none { 0 }
 /// some(value) { free(u64, 0, r.state, value.at, value.access, value.alloc);
-/// 7 } } }`, with `free` called `frees` times.
+/// 7 } } }`, with `deallocate` called `frees` times.
 fn allocating(fx: &mut Fx, heaps: &Heaps, frees: usize) -> TermId {
     let word = fx.word();
     let seven = fx.lit(7);
@@ -1956,7 +1956,7 @@ fn allocating(fx: &mut Fx, heaps: &Heaps, frees: usize) -> TermId {
 #[test]
 fn an_allocation_in_the_checkers_memory_is_made_and_freed() {
     // `lang.md` 2.15: the allocators run in the checker's memory, and the
-    // `Alloc` they give ends the cell that `free` takes back.
+    // `Alloc` they give ends the cell that `deallocate` takes back.
     let mut fx = Fx::new();
     let heaps = heaps(&mut fx);
     let once = allocating(&mut fx, &heaps, 1);
@@ -2144,7 +2144,7 @@ fn a_call_of_a_tracked_local_function_gives_tokens_and_runs_nothing() {
     }
 }
 
-/// `{ done: 0 u64 = loop { puts(1) }; 7 }`, with `puts` an action when
+/// `{ done: ghost u64 = loop { puts(1) }; 7 }`, with `puts` an action when
 /// `acts` says so: the loop names it, so the loop is one too (rule 6 of
 /// `lang.md` 1.3).
 fn erased_loop(acts: bool) -> Result<Outcome, Why> {

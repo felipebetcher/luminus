@@ -130,9 +130,9 @@ struct World {
     events_ty: TermId,
     /// `.Nil` of it.
     nil_events: TermId,
-    /// `alloc` of `memory.lus`.
+    /// `allocate` of `memory.lus`.
     alloc: GlobalId,
-    /// `free` of `memory.lus`.
+    /// `deallocate` of `memory.lus`.
     free: GlobalId,
     /// `read_at` of `memory.lus`.
     read_at: GlobalId,
@@ -144,13 +144,13 @@ struct World {
     error: CtorId,
     /// `nat` of `machine.lus`, which reads a `u64` as a `Nat`.
     nat: GlobalId,
-    /// `alloc_array` of `memory.lus`.
+    /// `allocate_array` of `memory.lus`.
     alloc_array: GlobalId,
     /// `resize_array` of `memory.lus`.
     resize_array: GlobalId,
-    /// `free_array` of `memory.lus`.
+    /// `deallocate_array` of `memory.lus`.
     free_array: GlobalId,
-    /// `free_libc` of `memory.lus`.
+    /// `deallocate_libc` of `memory.lus`.
     free_libc: GlobalId,
     /// `move_array` of `memory.lus`.
     move_array: GlobalId,
@@ -208,7 +208,7 @@ impl World {
         let y = c.b.written(Written::None, "y", u64_ty);
         let point_of = c.b.declare_ctor(point, "Point", &[x, y], &[]);
 
-        // Nat = 0 type { Zero, Succ(pred: Nat) }, the type of a length.
+        // Nat = ghost type { Zero, Succ(pred: Nat) }, the type of a length.
         let nat = c.b.declare_type_of("Nat", &[], &[], Some(Class::Zero));
         let zero = c.b.declare_ctor(nat, "Zero", &[], &[]);
         let nat_ty = c.b.type_con(nat);
@@ -232,7 +232,7 @@ impl World {
         let heap_ty = c.b.global(heap);
         let (host, events_ty, nil_events, host_ty) = c.b.declare_host();
 
-        // alloc: function (T: 1 Type, state: Heap) -> (state, made:
+        // alloc: function (T: linear Type, state: Heap) -> (state, made:
         //     Option((at: Ref(T), access: Access(at, .Uninit), alloc:
         //     Alloc(at))))
         let mut sig = Sig::default();
@@ -261,9 +261,9 @@ impl World {
         let made = c.b.app(head, &[given]);
         sig.bind(&mut c, Written::None, "made", made);
         let ty = sig.function(&mut c, 2, PiClass::Computed);
-        let alloc = c.b.declare("alloc", ty);
+        let alloc = c.b.declare("allocate", ty);
 
-        // free: function (T: 1 Type, state: Heap, at: Ref(T), access:
+        // free: function (T: linear Type, state: Heap, at: Ref(T), access:
         //     Access(at, .Uninit), alloc: Alloc(at)) -> (state)
         let mut sig = Sig::default();
         let one = c.b.sort_of(SortClass::One);
@@ -286,7 +286,7 @@ impl World {
         sig.bind(&mut c, Written::None, "alloc", owned);
         sig.bind(&mut c, Written::None, "state", heap_ty);
         let ty = sig.function(&mut c, 5, PiClass::Computed);
-        let free = c.b.declare("free", ty);
+        let free = c.b.declare("deallocate", ty);
 
         // The binders the instructions on an array start with: `T`, `n`,
         // `at: Ref(Array(T, n))` and `cells`, the content of the array.
@@ -320,7 +320,7 @@ impl World {
             c.access_of(array, at, held, part)
         };
 
-        // read_at: function (T: * Type, n, at, cells, part, i: u64, inside,
+        // read_at: function (T: free Type, n, at, cells, part, i: u64, inside,
         //     full, access: Access(at, cells, part)) -> (got: T, access)
         let mut sig = array_at(&mut c, SortClass::Many);
         with_cells(&mut c, &mut sig);
@@ -337,7 +337,7 @@ impl World {
         let ty = sig.function(&mut c, 9, PiClass::Computed);
         let read_at = c.b.declare("read_at", ty);
 
-        // index: function (T: 1 Type, n, at, i: u64, within) -> (cell:
+        // index: function (T: linear Type, n, at, i: u64, within) -> (cell:
         //     Ref(T))
         let mut sig = array_at(&mut c, SortClass::One);
         sig.bind(&mut c, Written::None, "i", u64_ty);
@@ -398,7 +398,7 @@ impl World {
             c.call(c.alloc, &[array, at, by, one])
         };
 
-        // alloc_array: function (T: 1 Type, state: Heap, count: u64)
+        // allocate_array: function (T: linear Type, state: Heap, count: u64)
         //     -> (state, made: Option((at, access, alloc)))
         let mut sig = Sig::default();
         let one = c.b.sort_of(SortClass::One);
@@ -411,9 +411,9 @@ impl World {
         let made = c.b.app(head, &[given]);
         sig.bind(&mut c, Written::None, "made", made);
         let ty = sig.function(&mut c, 3, PiClass::Computed);
-        let alloc_array = c.b.declare("alloc_array", ty);
+        let alloc_array = c.b.declare("allocate_array", ty);
 
-        // resize_array: function (T: 1 Type, n, state: Heap, at, cells,
+        // resize_array: function (T: linear Type, n, state: Heap, at, cells,
         //     count: u64, spare, access: Access(at, cells), alloc: Alloc(at))
         //     -> (state, made: Result((to, access, alloc), (access, alloc)))
         let mut sig = array_at(&mut c, SortClass::One);
@@ -447,7 +447,7 @@ impl World {
         let ty = sig.function(&mut c, 9, PiClass::Computed);
         let resize_array = c.b.declare("resize_array", ty);
 
-        // free_array: function (T: 1 Type, n, state: Heap, at, access:
+        // deallocate_array: function (T: linear Type, n, state: Heap, at, access:
         //     Access(at, .Uninit), alloc: Alloc(at)) -> (state)
         let mut sig = array_at(&mut c, SortClass::One);
         sig.binders.pop();
@@ -464,9 +464,9 @@ impl World {
         sig.bind(&mut c, Written::None, "alloc", owned);
         sig.bind(&mut c, Written::None, "state", heap_ty);
         let ty = sig.function(&mut c, 6, PiClass::Computed);
-        let free_array = c.b.declare("free_array", ty);
+        let free_array = c.b.declare("deallocate_array", ty);
 
-        // free_libc: function (T: 1 Type, at: Ref(T), access: Access(at,
+        // deallocate_libc: function (T: linear Type, at: Ref(T), access: Access(at,
         //     .Uninit), alloc: Alloc(at)) -> Unit
         let mut sig = Sig::default();
         let one = c.b.sort_of(SortClass::One);
@@ -487,9 +487,9 @@ impl World {
         let owned = c.call(c.alloc, &[cell, at, by, one]);
         sig.bind(&mut c, Written::None, "alloc", owned);
         let ty = c.b.pi(&sig.binders, unit_ty);
-        let free_libc = c.b.declare("free_libc", ty);
+        let free_libc = c.b.declare("deallocate_libc", ty);
 
-        // move_array: function (T: 1 Type, n, count: u64, same, cells,
+        // move_array: function (T: linear Type, n, count: u64, same, cells,
         //     source, target, from: Access(source, cells), to:
         //     Access(target, cells)) -> (from, to)
         let mut sig = array_at(&mut c, SortClass::One);
@@ -517,7 +517,7 @@ impl World {
         let ty = sig.function(&mut c, 9, PiClass::Computed);
         let move_array = c.b.declare("move_array", ty);
 
-        // alloca: function (T: 1 Type, count: u64) -> (at, access)
+        // alloca: function (T: linear Type, count: u64) -> (at, access)
         let mut sig = Sig::default();
         let one = c.b.sort_of(SortClass::One);
         sig.bind(&mut c, Written::None, "T", one);
@@ -526,7 +526,7 @@ impl World {
         let ty = c.b.pi(&sig.binders, result_ty);
         let alloca = c.b.declare("alloca", ty);
 
-        // write_at: function (T: 1 Type, n, at, cells, i: u64, inside,
+        // write_at: function (T: linear Type, n, at, cells, i: u64, inside,
         //     empty, access: Access(at, cells), value: T) -> (access)
         let mut sig = array_at(&mut c, SortClass::One);
         with_cells(&mut c, &mut sig);
@@ -542,7 +542,7 @@ impl World {
         let ty = sig.function(&mut c, 9, PiClass::Computed);
         let write_at = c.b.declare("write_at", ty);
 
-        // move_out_at: function (T: 1 Type, n, at, cells, i: u64, inside,
+        // move_out_at: function (T: linear Type, n, at, cells, i: u64, inside,
         //     full, access: Access(at, cells)) -> (got: T, access)
         let mut sig = array_at(&mut c, SortClass::One);
         with_cells(&mut c, &mut sig);
@@ -558,7 +558,7 @@ impl World {
         let ty = sig.function(&mut c, 8, PiClass::Computed);
         let move_out_at = c.b.declare("move_out_at", ty);
 
-        // slice: function (T: 1 Type, n, at, from: u64, count: u64, fits)
+        // slice: function (T: linear Type, n, at, from: u64, count: u64, fits)
         //     -> (piece: Ref(Array(T, nat(count))))
         let mut sig = array_at(&mut c, SortClass::One);
         sig.bind(&mut c, Written::None, "from", u64_ty);
@@ -614,7 +614,7 @@ impl World {
         let ty = sig.function(&mut c, 6, PiClass::Tracked);
         let recast = c.b.declare("recast", ty);
 
-        // puts: function (host: Host(.Nil), text: Ref(Str), bytes: 0 Str, part,
+        // puts: function (host: Host(.Nil), text: Ref(Str), bytes: ghost Str, part,
         //     read: Access(text, bytes, part)) -> (host: Host(.Nil), read)
         let mut sig = Sig::default();
         sig.bind(&mut c, Written::None, "host", host_ty);
@@ -1235,7 +1235,7 @@ fn a_read_is_one_load_and_a_write_one_store_in_llvm() {
     with_big_stack(|| {
         let mut w = World::new();
         let u64_ty = w.c.u64_ty;
-        // get = function (at: Ref(u64), held: 0 u64, part, access) ->
+        // get = function (at: Ref(u64), held: ghost u64, part, access) ->
         //     (got: u64, access)
         let mut body = Body::default();
         let at = w.c.ref_of(u64_ty);
@@ -1329,7 +1329,7 @@ fn two_locals_are_swapped_through_their_addresses_by_a_function() {
     with_big_stack(|| {
         let mut w = World::new();
         let u64_ty = w.c.u64_ty;
-        // swap = function (a: Ref(u64), b: Ref(u64), x: 0 u64, y: 0 u64,
+        // swap = function (a: Ref(u64), b: Ref(u64), x: ghost u64, y: ghost u64,
         //     first: Access(a, x), second: Access(b, y))
         //     -> (was_a: u64, was_b: u64, first: Access(a, was_b),
         //         second: Access(b, was_a))
@@ -1375,7 +1375,7 @@ fn two_locals_are_swapped_through_their_addresses_by_a_function() {
             ("set_b", "b", "y", "was_b", "was_a"),
         ] {
             let (at, held, access) = (w.v(&body, cell), w.v(&body, held), w.field(&body, read, 2));
-            // Over a content of class `*` a write is `forget` then
+            // Over a content of class `free` a write is `forget` then
             // `write` (`lang.md` 2.10).
             let content = w.c.init_of(u64_ty, held);
             let forgot = w.c.call(w.c.forget, &[u64_ty, at, content, access]);
@@ -1485,7 +1485,7 @@ fn a_field_of_a_record_in_a_local_is_written_through_its_address_and_the_record_
             w.field(&body, "pieces", 1),
         );
         let (y, content) = (w.c.b.field_ref(at, 1, "y"), w.c.init_of(u64_ty, b));
-        // Over a content of class `*` a write is `forget` then `write`
+        // Over a content of class `free` a write is `forget` then `write`
         // (`lang.md` 2.10).
         let forgot = w.c.call(w.c.forget, &[u64_ty, y, content, access]);
         w.bind(&mut body, "forgot_y", forgot);
@@ -1546,7 +1546,7 @@ fn the_cut_and_the_mend_of_a_record_emit_no_instruction() {
     with_big_stack(|| {
         let mut w = World::new();
         let point = w.ty(w.point);
-        // again = function (p: Ref(Point), held: 0 Point, access:
+        // again = function (p: Ref(Point), held: ghost Point, access:
         //     Access(p, held)) -> (access: Access(p, held)): the access is
         // cut by field and mended as it was.
         let mut body = Body::default();
@@ -1601,7 +1601,7 @@ fn a_record_with_an_erased_field_before_its_last_keeps_its_own_fields_in_a_cell(
     with_big_stack(|| {
         let mut w = World::new();
         let (u64_ty, point, host_ty) = (w.c.u64_ty, w.ty(w.point), w.host_ty);
-        // Keyed = (k: 0 u64, v: Point): the marks of a value with parameters
+        // Keyed = (k: ghost u64, v: Point): the marks of a value with parameters
         // of its type left out, and a record all the same, since its last
         // field is not named `self` (`lang.md` 2.3 and 2.10). `v` is its
         // field 1, and the one field of its struct.
@@ -1642,7 +1642,7 @@ fn a_record_with_an_erased_field_before_its_last_keeps_its_own_fields_in_a_cell(
         );
         let v = w.c.b.field_ref(at, 1, "v");
         let (y, content) = (w.c.b.field_ref(v, 1, "y"), w.c.init_of(u64_ty, b));
-        // Over a content of class `*` a write is `forget` then `write`
+        // Over a content of class `free` a write is `forget` then `write`
         // (`lang.md` 2.10).
         let forgot = w.c.call(w.c.forget, &[u64_ty, y, content, access]);
         w.bind(&mut body, "forgot_y", forgot);
@@ -1823,7 +1823,7 @@ fn an_array_in_a_local_is_filled_at_an_index_and_read_at_another() {
 // ---- the allocator --------------------------------------------------------------------
 
 /// `(at: Ref(ty), access: Access(at, .Uninit), alloc: Alloc(at))`, what
-/// `alloc` gives under `.Some`, for a closed `ty`.
+/// `allocate` gives under `.Some`, for a closed `ty`.
 fn owned(w: &mut World, ty: TermId) -> TermId {
     let mut sig = Sig::default();
     let at = w.c.ref_of(ty);
@@ -1918,7 +1918,7 @@ fn a_cell_is_allocated_written_read_and_freed() {
         let program = w.lower(&[boxed]);
         let found = function(&program, "boxed");
         // The heap is a token: the function takes the word alone, and what
-        // `alloc` gives is one word, the address or zero.
+        // `allocate` gives is one word, the address or zero.
         let params: Vec<Ty> = found.blocks[0].params.iter().map(|(_, ty)| *ty).collect();
         assert_eq!(params, vec![Ty::I64]);
         assert_eq!(found.results, vec![Ty::I64]);
@@ -1934,7 +1934,7 @@ fn a_cell_is_allocated_written_read_and_freed() {
             .variants
             .iter()
             .find(|variant| variant.name.starts_with("Option"))
-            .expect("the variant of what `alloc` gives");
+            .expect("the variant of what `allocate` gives");
         assert_eq!(made.niche(), Some(1));
         // The interpreter refuses a block that is read after it is freed
         // and counts what is left allocated.
@@ -2233,7 +2233,7 @@ fn counted_words(w: &mut World, count: u64) -> (TermId, TermId) {
     (w.c.b.array(w.c.u64_ty, len), len)
 }
 
-/// What `alloc_array` gives under `.Some` and `resize_array` under `.Ok`:
+/// What `allocate_array` gives under `.Some` and `resize_array` under `.Ok`:
 /// `(at: Ref(Array(u64, nat(count))), access, alloc)`.
 fn owned_words(w: &mut World, count: u64) -> TermId {
     let array = counted_words(w, count).0;
@@ -2859,14 +2859,14 @@ fn the_address_of_a_constant_record_is_read_through() {
         let value = w.c.b.u64_lit(4096);
         let limit = w.constant("limit", u64_ty, value);
 
-        // far = function (at: Ref(Line), held: 0 Line, access) -> u64 { at.deref.to.y }
+        // far = function (at: Ref(Line), held: ghost Line, access) -> u64 { at.deref.to.y }
         let mut body = w.reader(line_ty);
         w.read_whole(&mut body, line_ty);
         let got = w.field(&body, "got", 0);
         let to = w.c.b.proj(got, 1, "to");
         let value = w.c.b.proj(to, 1, "y");
         let far = w.define("far", body, u64_ty, value);
-        // word = function (at: Ref(u64), held: 0 u64, access) -> u64 { at.deref }
+        // word = function (at: Ref(u64), held: ghost u64, access) -> u64 { at.deref }
         let mut body = w.reader(u64_ty);
         w.read_whole(&mut body, u64_ty);
         let value = w.field(&body, "got", 0);
@@ -2931,7 +2931,7 @@ fn a_constant_array_of_records_is_read_at_an_index() {
         }
         let value = w.c.b.list(point_ty, &points);
         let table = w.constant("table", table_ty, value);
-        // `[a, b]` is a `List` to the checker: List = 0 type (T: Type) {
+        // `[a, b]` is a `List` to the checker: List = ghost type (T: Type) {
         // Nil, Cons(head: T, tail: List(T)) }.
         let sort = w.c.b.sort();
         let param = w.c.b.erased("T", sort);
@@ -4014,7 +4014,7 @@ fn a_pub_definition_of_the_root_module_is_a_c_symbol_and_a_re_export_an_alias() 
         let (y, x) = (w.field(&body, "p", 1), w.field(&body, "p", 0));
         let value = w.point_at(y, x);
         let flip = w.define("flip", body, point_ty, value);
-        // same = function (T: * Type, x: T) -> T { x }: one function for
+        // same = function (T: free Type, x: T) -> T { x }: one function for
         // each `T`, so no one C type.
         let mut body = Body::default();
         let many = w.c.b.sort_of(SortClass::Many);
@@ -4391,8 +4391,8 @@ fn a_binder_of_two_words_the_result_names_stays_in_registers() {
 #[test]
 fn a_binder_given_up_to_a_call_is_handed_on_in_its_cell() {
     with_big_stack(|| {
-        // Of class `1` the buffer is given up by the call, so its cell goes
-        // with it and nothing is copied. Of class `*` it may be read again,
+        // Of class `linear` the buffer is given up by the call, so its cell goes
+        // with it and nothing is copied. Of class `free` it may be read again,
         // and the call takes a copy.
         for (class, copies) in [(Some(Class::One), false), (None, true)] {
             let mut w = World::new();

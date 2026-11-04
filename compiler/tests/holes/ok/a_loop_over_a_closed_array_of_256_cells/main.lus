@@ -9,12 +9,12 @@
 ident = function (n: u64, small: Le(nat(n), 15)) -> u64 {
     perm1: Array(u8, 256) = [0; 256];
     start: (
-        p1: 0 Array(u8, 256),
+        p1: ghost Array(u8, 256),
         p1_filled: Filled(p1),
         p1_access: Access(perm1.ref, p1),
     ) = loop (
         i: u64 = 0,
-        p1: 0 Array(u8, 256) = [0; 256],
+        p1: ghost Array(u8, 256) = [0; 256],
         p1_filled: Filled(p1) = _,
         p1_access: Access(perm1.ref, p1),
     ) {

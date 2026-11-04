@@ -31,7 +31,7 @@ waits = async function (file: Descriptor, top: u64, open: Open(file, .NonBlockin
         (left = next, below = under) = down(top, left, below = below);
         (until) = soon();
         .Ready(result = got, open = back) =
-            driver.ready(file, interest = .Readable, bound = .Bound(until, shielded = .No), waits = .NonBlocking, open = held, free = .Unit).await;
+            driver.ready(file, interest = .Readable, bound = .Bound(until, shielded = .No), waits = .NonBlocking, open = held, nonblocking = .Unit).await;
         match got {
             .Ok { puts(text = "a connection came"); }
             .Error { puts(text = "a wait reached its deadline"); }
@@ -47,7 +47,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Error { .Error(reason = exit(status = 1)) }
     };
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(waits, (file = f, top = 2, open = o))).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(waits, (file = f, top = 2, open = o))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = waits(file = f, top = 2, open = o), at = cell, rt = here, D = inline) else {
@@ -59,7 +59,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .No { puts(text = "the loop gave another count"); }
     };
     system.close_descriptor(file = f, open = back);
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     driver.close(rt = again);
     close_heap();
     .Ok(value = { })

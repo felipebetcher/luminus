@@ -104,11 +104,11 @@ fn a_family_called_with_a_binder_is_found_from_the_function_given() {
 #[test]
 fn an_access_with_a_part_that_a_branch_makes_leaves_the_branch() {
     passes(
-        "pub Side = * type { pub Left, pub Right };\n\
+        "pub Side = free type { pub Left, pub Right };\n\
          pub extern move_to: function (n: Nat, from: Ref(Array(u64, n)), to: Ref(Array(u64, n)),\n\
-         \x20                             cells: 0 Array(u64, n), access: Access(from, cells))\n\
+         \x20                             cells: ghost Array(u64, n), access: Access(from, cells))\n\
          \x20   -> (access: Access(to, cells));\n\
-         pub pick = function (n: Nat, a: Ref(Array(u64, n)), b: Ref(Array(u64, n)), cells: 0 Array(u64, n),\n\
+         pub pick = function (n: Nat, a: Ref(Array(u64, n)), b: Ref(Array(u64, n)), cells: ghost Array(u64, n),\n\
          \x20                    access: Access(a, cells), flag: Side, seed: u64)\n\
          \x20   -> (got: u64, access: Access(b, cells)) {\n\
          \x20   k: u64 = match flag {\n\

@@ -39,7 +39,7 @@ use crate::unify::Mismatch;
 ///
 /// A type checked against a sort with a class is noted, to be checked by
 /// class once the holes of the definition are decided (`lang.md` 1.3): a
-/// type of class `1` is no member of `0 Type`, wherever it stands.
+/// type of class `linear` is no member of `ghost Type`, wherever it stands.
 ///
 /// # Cost
 ///
@@ -741,11 +741,11 @@ fn sort_class(mark: AstMark) -> SortClass {
     }
 }
 
-/// Why a mark before a tuple type other than `0` is LUS2018: a tuple type has
-/// the class of its fields, and `0` is the one other class written on it
+/// Why a mark before a tuple type other than `ghost` is LUS2018: a tuple type has
+/// the class of its fields, and `ghost` is the one other class written on it
 /// (`lang.md` 2.13).
 pub const TUPLE_CLASS: &str =
-    "a tuple type has the class of its fields: the one mark written before it is `0`";
+    "a tuple type has the class of its fields: the one mark written before it is `ghost`";
 
 /// A mark on an expression: the class of `Type`, `type`, `function` or a
 /// tuple type, or LUS2018 (`lang.md` 4.6).
@@ -773,7 +773,7 @@ fn marked<'r>(
         (_, Expr::Function(_)) => Err(function::plain_prefix_error(
             ctx,
             expr,
-            "a function type is `*` already, and no function is used once: write `function`, `0 function` or `tracked function`",
+            "a function type is `free` already, and no function is used once: write `function`, `ghost function` or `tracked function`",
         )),
         (AstMark::Zero, Expr::TupleType(binders)) => {
             tuple::infer_tuple_type_of_class(ctx, expr, binders, Some(Class::Zero))
@@ -1303,7 +1303,7 @@ const CONST_AT_THE_HEAD: &str = "`const T` stands at the head of the type of a b
 /// `e` when it is stuck only at keys.
 ///
 /// What adds nothing is LUS2018 (`lang.md` 2.15): `const` inside `const`, and
-/// `const` on a value form as it is written. A `const` on a term of class `0`
+/// `const` on a value form as it is written. A `const` on a term of class `ghost`
 /// is found once its type is known, at the end of the definition.
 fn constant<'r>(
     ctx: &mut Ctx<'_, 'r>,

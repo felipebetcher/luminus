@@ -62,7 +62,7 @@ fn the_same_literal_is_read_twice() {
 fn a_frozen_that_is_a_binder_answers_a_read() {
     let out = passes(
         "a_frozen_that_is_a_binder_answers_a_read",
-        "pub say = function (done: List(Event), host: Host(done), text: Ref(Str), bytes: 0 Str, pinned: Frozen(text, bytes))\n\
+        "pub say = function (done: List(Event), host: Host(done), text: Ref(Str), bytes: ghost Str, pinned: Frozen(text, bytes))\n\
          \x20   -> (host: Host(append(_, done))) {\n\
          \x20   puts(text);\n\
          };\n",
@@ -78,7 +78,7 @@ fn a_frozen_that_is_a_binder_answers_a_read() {
 fn a_cell_is_read_through_a_frozen() {
     let out = passes(
         "a_cell_is_read_through_a_frozen",
-        "pub get = function (cell: Ref(u64), held: 0 u64, pinned: Frozen(cell, held))\n\
+        "pub get = function (cell: Ref(u64), held: ghost u64, pinned: Frozen(cell, held))\n\
          \x20   -> (got: u64, same: Eq(got, held)) {\n\
          \x20   value = cell.deref;\n\
          \x20   (got = value, same = .Refl)\n\
@@ -96,7 +96,7 @@ fn a_write_through_a_frozen_is_refused() {
     let out = fails(
         "a_write_through_a_frozen_is_refused",
         "LUS4018",
-        "pub poke = function (cell: Ref(u64), held: 0 u64, pinned: Frozen(cell, held)) {\n\
+        "pub poke = function (cell: Ref(u64), held: ghost u64, pinned: Frozen(cell, held)) {\n\
          \x20   mut cell.deref = 7;\n\
          };\n",
     );

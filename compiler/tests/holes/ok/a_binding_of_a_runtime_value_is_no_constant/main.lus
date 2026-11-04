@@ -3,7 +3,7 @@
 // and 2.15). None of these writes `const`, and none is a closed computation.
 // The one hole: `limit` adds two literals, and the sum owes no overflow.
 
-Rounds = * type {
+Rounds = free type {
     Done,
     More(rest: Self),
 };

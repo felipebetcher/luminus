@@ -626,7 +626,7 @@ fn lam_result<'r>(
     for binder in &binders {
         let env = *locals.env();
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        // A binder declared `1` or `*` that is no key is a variable of the
+        // A binder declared `linear` or `free` that is no key is a variable of the
         // program: a function it holds is not known (`lang.md` 2.15).
         let held = class_at(cx, locals, binder.written, &ty)?;
         let level = locals.push_bound(ty);
@@ -764,7 +764,7 @@ fn type_value<'r>(
 }
 
 /// The class of a type that stands under the binders of `locals`, with a
-/// class that is not known kept apart from `1`.
+/// class that is not known kept apart from `linear`.
 fn class4_at<'r>(cx: &Cx<'r>, locals: &Locals<'r>, ty: &Value<'r>) -> Result<Class4, CoreError> {
     let depth = locals.depth();
     let lookup = |level: Lvl| locals.ty(level).cloned();
@@ -852,7 +852,7 @@ pub(crate) fn of_type<'r>(
 /// `expected`: an erased value of `Array(T, n)` is the list of the contents
 /// of its cells, a `List(Content(T))` of length `n` (`lang.md` 2.10), so
 /// the list stands for the array when its length is decided equal to `n`.
-/// Such a list is of class `0`, so it stands for an array in no position
+/// Such a list is of class `ghost`, so it stands for an array in no position
 /// that runs.
 fn is_content_of_array<'r>(
     cx: &mut Cx<'r>,
@@ -1184,7 +1184,7 @@ fn cell_of<'r>(cx: &Cx<'r>, elem: Value<'r>) -> Result<Value<'r>, CoreError> {
     Ok(Value::TypeCon(cell, cx.region().run([elem])))
 }
 
-/// The type `[T; n]` is a type when `T` is a type of class `1` or `*` and `n`
+/// The type `[T; n]` is a type when `T` is a type of class `linear` or `free` and `n`
 /// a `Nat` (`lang.md` 2.10): a cell of a ghost holds nothing.
 fn array_type<'r>(
     cx: &mut Cx<'r>,
@@ -1624,8 +1624,8 @@ fn tuple_layout<'r>(
     }
 }
 
-/// Whether a field of a tuple is erased: written `0`, or of a type of class
-/// `0`. It occupies no bits.
+/// Whether a field of a tuple is erased: written `ghost`, or of a type of class
+/// `ghost`. It occupies no bits.
 fn is_erased<'r>(
     cx: &Cx<'r>,
     locals: &Locals<'r>,
@@ -1757,10 +1757,10 @@ fn field_under<'r>(
 }
 
 /// The class a binder is declared of, from what is written on it and the
-/// class of its type where it stands (`lang.md` 1.1 and 1.2): `0 T` is `0`,
-/// `1 T` is `1`, `tracked T` is `tracked`, or `0` where `T` is of class `0`
+/// class of its type where it stands (`lang.md` 1.1 and 1.2): `ghost T` is `ghost`,
+/// `linear T` is `linear`, `tracked T` is `tracked`, or `ghost` where `T` is of class `ghost`
 /// there and holds nothing used once, and otherwise the class of `T`, where
-/// a class that is not known counts as `1`. `ty` stands under the
+/// a class that is not known counts as `linear`. `ty` stands under the
 /// binders of `locals`.
 ///
 /// # Cost
@@ -1793,7 +1793,7 @@ pub fn class_at<'r>(
 ///
 /// # Cost
 ///
-/// A mark written `0` or `1` answers at once. Otherwise one class walk of `ty`
+/// A mark written `ghost` or `linear` answers at once. Otherwise one class walk of `ty`
 /// with [`class_of`], or [`class_held_tracked`] for a `tracked` mark; the walk
 /// reads the type of a variable through a closure that clones it out of
 /// `locals`.
@@ -1810,7 +1810,7 @@ pub fn class_above<'r>(
 ) -> Result<Class, CoreError> {
     match written {
         Written::Ghost => return Ok(Class::Zero),
-        // `1` stands only on a type of class `*` (`lang.md` 1.2), and there
+        // `linear` stands only on a type of class `free` (`lang.md` 1.2), and there
         // it asks for exactly one use.
         Written::Once => return Ok(Class::One),
         Written::Tracked | Written::None => {}
@@ -1824,9 +1824,9 @@ pub fn class_above<'r>(
     let seen = class::Locals::Lookup(top, &lookup);
     if written == Written::Tracked {
         // `tracked` owns the value out of the program. The mark is read at
-        // each instance: where the type is of class `0` there, with no field
+        // each instance: where the type is of class `ghost` there, with no field
         // that may be used once, the binder holds a fact and nothing is
-        // counted; where it is of class `*`, the binder only mentions the
+        // counted; where it is of class `free`, the binder only mentions the
         // value, which has nothing to count (`lang.md` 1.2).
         return Ok(match class_held_tracked(cx, seen, ty)? {
             Class4::Zero | Class4::Many => Class::Zero,
@@ -1840,7 +1840,7 @@ pub fn class_above<'r>(
 /// The class a field is held at in a value held at `holder`, by the table of
 /// `lang.md` 2.4, from the mark written on the field and its type where it
 /// stands. A value held `tracked` reads a field with nothing written whose
-/// type is a `0 type` as what the fields of that type give, so that the tail
+/// type is a `ghost type` as what the fields of that type give, so that the tail
 /// of a list of tokens holds its tokens too. An argument of a constructor is
 /// counted at the same class where the value is built.
 ///

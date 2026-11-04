@@ -14,7 +14,7 @@ use lus_kernel::Why;
 use crate::fixture::{Case, Fx};
 use crate::tokens::Tk;
 
-/// `tuple (a: 1 u64, b: 1 u64)`: each field counts the value put in it once.
+/// `tuple (a: linear u64, b: linear u64)`: each field counts the value put in it once.
 fn two_owned(fx: &mut Fx) -> TermId {
     let u64 = fx.u64_ty();
     let a = fx.one("a", u64);
@@ -57,9 +57,9 @@ fn apply(fx: &mut Fx) -> GlobalId {
     function(fx, "apply", &[g, v], u64, body, false)
 }
 
-// ---- a `1` binder is used once on one path -----------------------------------
+// ---- a `linear` binder is used once on one path -----------------------------------
 
-/// `function (x: 1 u64) -> tuple (a: 1 u64, b: 1 u64) { (x, x); }` against
+/// `function (x: linear u64) -> tuple (a: linear u64, b: linear u64) { (x, x); }` against
 /// `x: u64`, which is copied.
 fn used_twice(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -90,9 +90,9 @@ fn a_copyable_binder_used_twice_passes() {
     used_twice(false).accepted();
 }
 
-// ---- a `1` binder is used on every path --------------------------------------
+// ---- a `linear` binder is used on every path --------------------------------------
 
-/// `function (x: 1 u64, c: Bool) -> u64 { match c { yes => x, no => 0 } }`
+/// `function (x: linear u64, c: Bool) -> u64 { match c { yes => x, no => 0 } }`
 /// against `no => x`. The refusal stands at the branch that does not use `x`.
 fn one_branch(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -129,12 +129,12 @@ fn an_owned_binder_used_on_both_branches_passes() {
     one_branch(false).accepted();
 }
 
-// ---- a `0` binder is not used at runtime -------------------------------------
+// ---- a `ghost` binder is not used at runtime -------------------------------------
 
-/// `function (x: 0 u64) -> u64 { x; }` against `x: u64`. The definition runs,
-/// so its body is counted at runtime. A `0` binder used at runtime is a use
+/// `function (x: ghost u64) -> u64 { x; }` against `x: u64`. The definition runs,
+/// so its body is counted at runtime. A `ghost` binder used at runtime is a use
 /// that does not fit its class (`lang.md` 1.1), so it is `Why::Marks`;
-/// `Why::ErasedUse` is for an erased definition or a `0 function`.
+/// `Why::ErasedUse` is for an erased definition or a `ghost function`.
 fn erased_binder(broken: bool) -> Case {
     let mut fx = Fx::new();
     let u64 = fx.u64_ty();
@@ -157,9 +157,9 @@ fn a_copyable_binder_used_at_runtime_passes() {
     erased_binder(false).accepted();
 }
 
-// ---- a binding of class `1` is used once -------------------------------------
+// ---- a binding of class `linear` is used once -------------------------------------
 
-/// `function (n: u64) -> tuple (a: 1 u64, b: 1 u64) { y: 1 u64 = n; (y, y);
+/// `function (n: u64) -> tuple (a: linear u64, b: linear u64) { y: linear u64 = n; (y, y);
 /// }` against `y: u64`.
 fn binding_twice(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -221,9 +221,9 @@ fn an_owned_binding_used_once_passes() {
     binding_unused(false).accepted();
 }
 
-// ---- a loop state of class `1` is passed on once ------------------------------
+// ---- a loop state of class `linear` is passed on once ------------------------------
 
-/// `g: u64 = loop l(a: 1 u64 = 0, b: u64 = 0) unbounded { l(a, a); };`
+/// `g: u64 = loop l(a: linear u64 = 0, b: u64 = 0) unbounded { l(a, a); };`
 /// against `a: u64`.
 fn state_twice(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -306,7 +306,7 @@ fn a_runtime_match_on_a_runtime_value_passes() {
 }
 
 /// `function (n: Nat) -> u64 { match n { zero => 0, succ(p) => 0 } }`: a
-/// `Nat` is of class `0` with nothing written (`lang.md` 4.3), so a runtime
+/// `Nat` is of class `ghost` with nothing written (`lang.md` 4.3), so a runtime
 /// match on it is one on an erased value; against `n: u64` read by `Bool`.
 #[test]
 fn a_runtime_match_on_a_value_of_a_type_of_class_zero_is_refused() {
@@ -333,7 +333,7 @@ fn a_runtime_match_on_a_value_of_a_type_of_class_zero_is_refused() {
 
 // ---- an erased definition is mentioned in erased positions only --------------
 
-/// `lemma = 0 function (x: u64) -> u64 { x };` and `user = function (y: u64)
+/// `lemma = ghost function (x: u64) -> u64 { x };` and `user = function (y: u64)
 /// -> u64 { lemma(y) }`, against `lemma` written `function`. A `0 function`
 /// is erased whatever the table says (`lang.md` 2.5).
 fn erased_global(broken: bool) -> Case {
@@ -409,7 +409,7 @@ fn a_definition_of_a_result_not_known_that_runs_passes() {
 // ---- the table follows the class of the type ---------------------------------
 
 /// `f = function (x: u64) -> u64 { x; };` with the table saying `f` is
-/// erased, against the table saying it runs. Its result is of class `*`, so
+/// erased, against the table saying it runs. Its result is of class `free`, so
 /// it runs (`lang.md` 1.2).
 fn erased_runtime(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -434,10 +434,10 @@ fn a_definition_that_runs_said_to_run_passes() {
     erased_runtime(false).accepted();
 }
 
-// ---- a `0 function` declaration is not called at runtime -----------------------
+// ---- a `ghost function` declaration is not called at runtime -----------------------
 
-/// `extern open: 0 function (h: 0 Token, n: u64) -> Token;` and `user =
-/// function (h: 0 Token, n: u64) -> Token { open(h, n) }`, and the same with
+/// `extern open: ghost function (h: ghost Token, n: u64) -> Token;` and `user =
+/// function (h: ghost Token, n: u64) -> Token { open(h, n) }`, and the same with
 /// `open` taking no `n`: an erased function is mentioned in erased
 /// positions only, whatever it takes (`lang.md` 1.2).
 fn declared_call(sized: bool) -> Case {
@@ -476,9 +476,9 @@ fn a_zero_function_over_tokens_alone_is_refused_at_runtime() {
     declared_call(false).refused(Why::ErasedUse);
 }
 
-/// `extern ghost: 0 function (u: u64) -> u64;` and `alias: 0 function (u:
+/// `extern ghost: ghost function (u: u64) -> u64;` and `alias: ghost function (u:
 /// u64) -> u64 = ghost;` with the table saying `alias` runs, against the
-/// table saying it is erased. A `0 function` has no address, so it is no
+/// table saying it is erased. A `ghost function` has no address, so it is no
 /// value at runtime (`lang.md` 2.2), and a definition of that type is erased
 /// whatever the table says (1.2): the table is refused first.
 fn declared_value(broken: bool) -> Case {
@@ -506,7 +506,7 @@ fn a_zero_function_as_a_value_in_an_erased_definition_passes() {
 
 // ---- a path that ends in a match with no branch excuses what it leaves -------
 
-/// `function (x: 1 u64, e: 0 Empty, c: Bool) -> u64 { match c { yes => x,
+/// `function (x: linear u64, e: ghost Empty, c: Bool) -> u64 { match c { yes => x,
 /// no => match e { } } }`, which leaves `x` unused on a path that never
 /// returns (`lang.md` 2.6), against `no => 0`, which returns and leaves `x`
 /// behind.
@@ -555,7 +555,7 @@ fn an_owned_binder_left_on_a_path_that_never_returns_passes() {
 
 // ---- taking a value apart consumes it ---------------------------------------
 
-/// `Seal = 1 type { seal; };` and `function (s: Seal) -> u64 { match s {
+/// `Seal = linear type { seal; };` and `function (s: Seal) -> u64 { match s {
 /// seal => 0 } }` against `function (s: Seal) -> u64 { 0 }`. `seal` has no
 /// field, so the match looks at nothing at runtime, and it still consumes
 /// `s` (`lang.md` 2.6).
@@ -658,10 +658,10 @@ fn a_local_function_that_uses_its_own_parameter_passes() {
 
 // ---- what is written about a class fits the type -----------------------------
 
-/// `function (x: 1 <type>) -> <type> { x }`. `1` is written on a type of
-/// class `*`, and a mark on a type of a class not known is read at each
-/// instance, where the type may be of class `1` too: `x: 1 Token` is what
-/// `x: 1 T` gives at `T = Token`. A type that is not in the program cannot
+/// `function (x: 1 <type>) -> <type> { x }`. `linear` is written on a type of
+/// class `free`, and a mark on a type of a class not known is read at each
+/// instance, where the type may be of class `linear` too: `x: linear Token` is what
+/// `x: linear T` gives at `T = Token`. A type that is not in the program cannot
 /// have the mark (`lang.md` 1.2).
 fn once_on(ty: fn(&mut Fx) -> TermId) -> Case {
     let mut fx = Fx::new();
@@ -691,8 +691,8 @@ fn once_written_before_a_copyable_type_passes() {
     once_on(|fx| fx.u64_ty()).accepted();
 }
 
-/// `Box = type (T: * Type) { box(v: T) };` and `function (b: Box(Token)) ->
-/// u64 { 0 }` against `Box(u64)`: a type given for `* Type` is of class `*`
+/// `Box = type (T: free Type) { box(v: T) };` and `function (b: Box(Token)) ->
+/// u64 { 0 }` against `Box(u64)`: a type given for `* Type` is of class `free`
 /// (`lang.md` 1.3, rule 2).
 fn sort_fits(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -727,8 +727,8 @@ fn a_copyable_type_given_for_a_copyable_sort_passes() {
     sort_fits(false).accepted();
 }
 
-/// `Holder = * type { hold(t: Token) };` against `hold(n: u64)`, and a
-/// function of a `Holder`: `* type` over an owned field is refused at the
+/// `Holder = free type { hold(t: Token) };` against `hold(n: u64)`, and a
+/// function of a `Holder`: `free type` over an owned field is refused at the
 /// field (`lang.md` 2.4).
 fn copyable_type(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -793,7 +793,7 @@ fn a_token_with_nothing_written_and_used_passes() {
 
 /// `f = function (xs: <tracked> List(Heap)) -> Heap { merge(xs, fresh()) }`:
 /// with the mark taken away the binder is held as its type says, and `List`
-/// is a `0 type`, so the tokens of the list are only mentioned.
+/// is a `ghost type`, so the tokens of the list are only mentioned.
 fn list_of_tokens(broken: bool) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
     let heap_ty = tk.t.heap_ty;
@@ -824,8 +824,8 @@ fn a_tracked_binder_of_a_list_of_tokens_passes() {
 }
 
 /// `pass = function (T: <sort> Type, x: T) -> T { x };` and `f = function
-/// (heap: Heap) -> Heap { pass(Heap, heap) }`: no mark makes a token `*`, so
-/// the only way to hold one at `*` is to give its type for `* Type`, and
+/// (heap: Heap) -> Heap { pass(Heap, heap) }`: no mark makes a token `free`, so
+/// the only way to hold one at `free` is to give its type for `free Type`, and
 /// that is refused at the call.
 fn token_for_a_sort(sort: SortClass) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
@@ -857,10 +857,10 @@ fn a_token_given_for_any_type_passes() {
     token_for_a_sort(SortClass::Any).0.accepted();
 }
 
-/// The sorts and the types of each class (rule 2 of `lang.md` 1.3): `* Type`
-/// holds the types of class `*`, `1 Type` those in the program, `tracked
-/// Type` those that are not, `0 Type` those of class `0`, and `Type` every
-/// type. `Option(Heap)` is of class `1`: it is used once and needs a tag.
+/// The sorts and the types of each class (rule 2 of `lang.md` 1.3): `free Type`
+/// holds the types of class `free`, `linear Type` those in the program, `tracked
+/// Type` those that are not, `0 Type` those of class `ghost`, and `Type` every
+/// type. `Option(Heap)` is of class `linear`: it is used once and needs a tag.
 #[test]
 fn a_marked_sort_holds_the_types_of_its_classes() {
     #[derive(Clone, Copy, Debug)]
@@ -882,7 +882,7 @@ fn a_marked_sort_holds_the_types_of_its_classes() {
         Given::Entry,
         Given::OptionOfHeap,
     ];
-    // Each sort with the classes it holds, as `*`, `1`, `tracked`, `0`.
+    // Each sort with the classes it holds, as `free`, `linear`, `tracked`, `ghost`.
     let sorts = [
         (SortClass::Many, [true, false, false, false]),
         (SortClass::One, [true, true, false, false]),
@@ -1006,9 +1006,9 @@ fn unused_of_a_call_that_waits(sort: SortClass) -> (Tk, GlobalId) {
 
 #[test]
 fn a_value_of_a_call_that_waits_is_held_at_the_class_of_the_sort_declared() {
-    // `-> * Type`: a copyable value, which nothing has to use.
+    // `-> free Type`: a copyable value, which nothing has to use.
     unused_of_a_call_that_waits(SortClass::Many).0.accepted();
-    // `-> Type`: not known, so it counts as `1`, and is left unused.
+    // `-> Type`: not known, so it counts as `linear`, and is left unused.
     let (tk, drop) = unused_of_a_call_that_waits(SortClass::Any);
     tk.refused_for(drop, Why::Marks);
     let (tk, drop) = unused_of_a_call_that_waits(SortClass::One);
@@ -1017,7 +1017,7 @@ fn a_value_of_a_call_that_waits_is_held_at_the_class_of_the_sort_declared() {
 
 /// `drop = function (b: Bool, x: match b { Yes => u64, No => <no> }) -> u64 {
 /// 0 };`: the `match` does not reduce, and has the class its branches share;
-/// where they differ it counts as `1` (rule 2 of `lang.md` 1.3).
+/// where they differ it counts as `linear` (rule 2 of `lang.md` 1.3).
 fn unused_of_a_match_that_waits(no: TermId) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
     let u64 = tk.t.u64_ty;
@@ -1040,7 +1040,7 @@ fn a_value_of_a_match_that_waits_is_held_at_the_class_its_branches_share() {
     let (tk, drop) = unused_of_a_match_that_waits(t.thread_ty);
     tk.refused_for(drop, Why::Marks);
     // `u64` and `Fact` differ too: neither has to be used, and the `match`
-    // still counts as `1`.
+    // still counts as `linear`.
     let (tk, drop) = unused_of_a_match_that_waits(t.fact_ty);
     tk.refused_for(drop, Why::Marks);
 }
@@ -1170,14 +1170,14 @@ fn a_match_given_for_a_marked_sort_gives_a_type_of_it_in_each_branch() {
     tk.refused(sealed, Why::Class);
 }
 
-/// `skip = tracked function (T: 0 Type, x: tracked <type>) -> u64 { 0 }`,
+/// `skip = tracked function (T: ghost Type, x: tracked <type>) -> u64 { 0 }`,
 /// which never uses `x`. A mark is read at each instance, so `tracked`
 /// stands on any type, and the class of the type says how the binder holds
-/// the value (`lang.md` 1.2). On a type of class `1` or `tracked`, on a `0
+/// the value (`lang.md` 1.2). On a type of class `linear` or `tracked`, on a `0
 /// type` whose fields may be used once and on a type of a class not known,
 /// the binder owns the value, and not using it is refused. On a type of
-/// class `*` the binder only mentions the value, and on any other type of
-/// class `0` it holds a fact: nothing is counted.
+/// class `free` the binder only mentions the value, and on any other type of
+/// class `ghost` it holds a fact: nothing is counted.
 #[test]
 fn tracked_is_read_at_the_class_of_the_type_it_stands_on() {
     #[derive(Clone, Copy, Debug)]
@@ -1320,7 +1320,7 @@ fn a_tracked_function_the_table_says_may_not_end_is_refused() {
 }
 
 /// `move = tracked function (heap: Heap, at: u64) -> Heap { renew(heap,
-/// plus(at, at)) }`: a tracked function holds a binder declared `*` at `0`,
+/// plus(at, at)) }`: a tracked function holds a binder declared `free` at `ghost`,
 /// so what it computes from one stands in an erased position and runs
 /// nothing.
 #[test]
@@ -1337,11 +1337,11 @@ fn a_tracked_function_only_mentions_what_is_copyable() {
     tk.accepted();
 }
 
-// ---- a value of class `1` in an erased function ---------------------------------------
+// ---- a value of class `linear` in an erased function ---------------------------------------
 
-/// `lemma = 0 function (t: <0> Thread) -> u64 { 0 };`: an erased function
-/// holds every binder at `0`, so a binder of a type of a class known to be
-/// `1` writes its `0` (`lang.md` 1.2).
+/// `lemma = ghost function (t: <0> Thread) -> u64 { 0 };`: an erased function
+/// holds every binder at `ghost`, so a binder of a type of a class known to be
+/// `linear` writes its `ghost` (`lang.md` 1.2).
 fn zero_function_over_a_resource(marked: bool) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
     let (thread_ty, u64) = (tk.t.thread_ty, tk.t.u64_ty);
@@ -1363,8 +1363,8 @@ fn a_resource_in_a_zero_function_writes_its_zero() {
     zero_function_over_a_resource(true).0.accepted();
 }
 
-/// `extern lose: 0 function (heap: Heap) -> u64;`: a token in a `0 function`
-/// writes its `0` (`lang.md` 1.2).
+/// `extern lose: ghost function (heap: Heap) -> u64;`: a token in a `ghost function`
+/// writes its `ghost` (`lang.md` 1.2).
 #[test]
 fn a_token_in_a_zero_function_writes_its_zero() {
     let mut tk = Tk::new();
@@ -1377,7 +1377,7 @@ fn a_token_in_a_zero_function_writes_its_zero() {
 }
 
 /// `witness = function (t: Thread, fact: Fact) -> Fact { fact };`: its
-/// result is a fact, but the binder declared `1` makes it run (`lang.md`
+/// result is a fact, but the binder declared `linear` makes it run (`lang.md`
 /// 1.2).
 #[test]
 fn a_resource_makes_a_function_with_a_fact_for_a_result_run() {
@@ -1388,7 +1388,7 @@ fn a_resource_makes_a_function_with_a_fact_for_a_result_run() {
         let fact = tk.plain("fact", fact_ty);
         let body = tk.var(0);
         let witness = tk.function("witness", &[thread, fact], fact_ty, body, said);
-        // What takes a value of class `1` is an action.
+        // What takes a value of class `linear` is an action.
         tk.action(witness);
         (tk, witness)
     };
@@ -1396,7 +1396,7 @@ fn a_resource_makes_a_function_with_a_fact_for_a_result_run() {
     tk.refused_for(witness, Why::Erased);
 }
 
-/// `extern pour: 0 function (t: 0 Thread) -> Thread;` and `f = function (t:
+/// `extern pour: ghost function (t: ghost Thread) -> Thread;` and `f = function (t:
 /// Thread) -> Thread { pour(t) }`: an erased function is mentioned in erased
 /// positions only (`lang.md` 1.2).
 #[test]
@@ -1416,7 +1416,7 @@ fn a_zero_function_is_not_called_where_code_runs() {
     tk.refused(f, Why::ErasedUse);
 }
 
-/// `lemma = 0 function (n: u64) -> Fact { fact }`, over a declared `fact:
+/// `lemma = ghost function (n: u64) -> Fact { fact }`, over a declared `fact:
 /// Fact`: the result erases the function already, so `0 function` says
 /// nothing.
 #[test]
@@ -1454,7 +1454,7 @@ enum Given {
 /// `extern make: tracked function (kept: Heap, f: tracked function (kept:
 /// Heap, give: Heap) -> Heap) -> Heap;` and `g = function (heap: Heap) -> Heap
 /// { make(heap, function (kept, give) { <body> }) }`: a function type that
-/// is tracked is of class `0`, so the function stands in an erased position,
+/// is tracked is of class `ghost`, so the function stands in an erased position,
 /// and its body still counts its tokens. What it mentions from outside is
 /// erased there.
 fn tracked_lambda(given: Given) -> (Tk, GlobalId) {
@@ -1500,7 +1500,7 @@ fn a_tracked_function_given_as_an_argument_counts_its_tokens() {
 
 #[test]
 fn a_tracked_function_given_as_an_argument_takes_no_token_from_outside() {
-    // What a lambda captures is held at `0`, so a `Heap` there is no fact
+    // What a lambda captures is held at `ghost`, so a `Heap` there is no fact
     // of its thread (`lang.md` 2.5): whether or not the token is objective
     // (3.8), the lambda that mentions `heap` is refused for the token it
     // takes from outside.

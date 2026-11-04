@@ -2,7 +2,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder x
       (type

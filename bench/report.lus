@@ -28,7 +28,7 @@ digit = function (host: Host, n: u64) -> (host) {
 pub print_hex = function (host: Host, value: u64) -> (host) {
     loop (k: u64 = 0) {
         .Yes = k < 16 else { .No { } };
-        digit(n = { value >> { 60 - 4 * k } } % 16);
+        digit(n = { shift_right(a = value, b = 60 - 4 * k).result } % 16);
         self(k = k + 1)
     }
 };

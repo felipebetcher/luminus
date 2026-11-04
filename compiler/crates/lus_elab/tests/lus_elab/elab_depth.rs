@@ -10,7 +10,7 @@ use lus_elab::{passes, top};
 /// The prelude: the numbers, their order, and `depth` as the library
 /// declares it.
 const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = 0 type { pub Unit };\n\
+     pub Unit = ghost type { pub Unit };\n\
      pub Le = type (m: Nat, n: Nat) {\n\
      \x20   pub LeRefl: Self(m, m),\n\
      \x20   pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),\n\
@@ -29,11 +29,11 @@ const TRADE: &str =
 /// The masks, the fact of an invariant, a former over a type, and two
 /// functions that owe that a level is above the depth of a content.
 const INVARIANT: &str = "(Trade) = std.trade;\n\
-     pub extern ThreadId: 0 Type;\n\
+     pub extern ThreadId: ghost Type;\n\
      pub extern Token: tracked Type;\n\
-     pub Bound = 0 type { pub Top, pub At(level: Nat) };\n\
+     pub Bound = ghost type { pub Top, pub At(level: Nat) };\n\
      pub extern Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
-     pub extern Invariant: function (P: tracked Type, level: Nat) -> 0 Type;\n\
+     pub extern Invariant: function (P: tracked Type, level: Nat) -> ghost Type;\n\
      pub extern Wrap: function (P: tracked Type) -> tracked Type;\n\
      pub Both = tracked type (t: ThreadId) {\n\
      \x20   Both(token: Token, trade: Trade(Nat, Nat, 2)),\n\
@@ -97,7 +97,7 @@ fn fails(code: &str, text: &str) -> String {
     shown
 }
 
-/// A type that reaches no `Mask` has depth `0`, a `Mask` reaches its
+/// A type that reaches no `Mask` has depth `ghost`, a `Mask` reaches its
 /// bound, a former reaches what its parameter reaches, and a `type` what
 /// its fields reach.
 #[test]
@@ -140,7 +140,7 @@ fn a_bound_at_the_level_fails_the_hole() {
     assert!(text.contains("field: trade"), "{text}");
 }
 
-/// The level of an invariant is above `0` even when its content reaches no
+/// The level of an invariant is above `ghost` even when its content reaches no
 /// `Mask`.
 #[test]
 fn a_level_of_zero_fails_the_hole() {
@@ -336,7 +336,7 @@ fn a_bound_that_a_field_gives_is_below_no_level() {
 // ---- `depth` in any goal of 3.1 ---------------------------------------------
 
 /// `depth(P)` is computed wherever it stands in a goal of 3.1 (`lang.md`
-/// 3.6): the largest bound `P` reaches, and `0` where it reaches none, from
+/// 3.6): the largest bound `P` reaches, and `ghost` where it reaches none, from
 /// above and from below.
 #[test]
 fn depth_is_computed_in_any_goal_of_arithmetic() {

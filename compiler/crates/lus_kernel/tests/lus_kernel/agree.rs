@@ -52,7 +52,7 @@ struct Run<'r> {
 /// The answers of the checker the kernel reads here: the table of erased
 /// definitions and the one of what may not end, over every global. Every
 /// entry is `false`, but the one of the prelude's `add`, which returns a
-/// `Nat`, of class `0` (`lang.md` 4.3), and is erased (1.2). A test changes
+/// `Nat`, of class `ghost` (`lang.md` 4.3), and is erased (1.2). A test changes
 /// the entries of its own definitions.
 fn answers(cx: &Cx, add: GlobalId) -> CheckInfo {
     let count = cx.signature().global_count() as usize;
@@ -296,7 +296,7 @@ fn declare_vect(p: &mut Prelude) -> Vect {
     }
 }
 
-/// `tuple (* len: Nat, data: Vect(Nat, len))`, with `data` held as `mark`
+/// `tuple (free len: Nat, data: Vect(Nat, len))`, with `data` held as `mark`
 /// says.
 fn vector_tuple(p: &mut Prelude, vect: &Vect, mark: Mark) -> TermId {
     let nat_ty = p.nat_ty;
@@ -315,7 +315,7 @@ fn literals(p: &mut Prelude) {
     p.b.integers();
     let sort = p.b.sort();
     let str_type = p.b.declare("Str", sort);
-    // extern Ref: function (T: Type) -> * Type;
+    // extern Ref: function (T: Type) -> free Type;
     let sort = p.b.sort();
     let t = p.b.erased("T", sort);
     let many = p.b.sort_of(SortClass::Many);
@@ -428,7 +428,7 @@ fn typing(findings: &mut Findings) {
         let b = p.b.binder(Mark::Many, "b", nat_ty);
         let body = p.b.var(0);
         let lam = p.b.lam(&[a, b], body);
-        // `1` before `Nat`, of class `0`, is a mark the type cannot have
+        // `linear` before `Nat`, of class `ghost`, is a mark the type cannot have
         // (`lang.md` 1.2): from source, LUS2018 in
         // `elab/fail/a_mark_the_type_cannot_have`.
         let a = p.b.binder(Mark::Many, "a", nat_ty);
@@ -464,7 +464,7 @@ fn typing(findings: &mut Findings) {
             p.b.let_in("n", nat_ty, n_value, inner)
         });
 
-        // The same tuple with `1` before `data`, whose type is of class `0`
+        // The same tuple with `linear` before `data`, whose type is of class `ghost`
         // (`lang.md` 1.2): from source, LUS2018 in
         // `elab/fail/a_mark_the_type_cannot_have`.
         let [(tuple_ty, tuple), (once_ty, once_tuple)] = [Mark::Many, Mark::One].map(|mark| {
@@ -1104,7 +1104,7 @@ fn refused_by_both(
 /// The runtime data of the programs below: `u64`, `Integer(.Unsigned, .W64)`
 /// as `machine.lus` defines it, and
 /// `plus: function (a: u64, b: u64) -> u64`, which uses each argument once.
-/// A `Nat` is of class `0` (`lang.md` 4.3) and is no runtime data.
+/// A `Nat` is of class `ghost` (`lang.md` 4.3) and is no runtime data.
 struct Words {
     word: GlobalId,
     plus: GlobalId,
@@ -1140,7 +1140,7 @@ fn one_function(
     let inner = body(&mut p, &words);
     let value = p.b.lam(&[x], inner);
     let f = p.b.define("f", ty, value);
-    // A binder declared `1` makes `f` an action (`lang.md` 1.3, rule 6).
+    // A binder declared `linear` makes `f` an action (`lang.md` 1.3, rule 6).
     if mark == Mark::One {
         p.b.signature
             .set_action(f)
@@ -1331,8 +1331,8 @@ fn passes(findings: &mut Findings) {
     }
 
     // Actions in a type: `join` takes tokens, so a call of it is no term
-    // (rule 6 of `lang.md` 1.3). With `extern Holds: function (c: 0 Coin)
-    // -> 0 Type`, `same = function (c: 0 Coin) -> 0 Type { Holds(<it>) }`
+    // (rule 6 of `lang.md` 1.3). With `extern Holds: function (c: ghost Coin)
+    // -> ghost Type`, `same = function (c: ghost Coin) -> ghost Type { Holds(<it>) }`
     // is erased, and a call of `join` there is refused, where `c` itself is
     // a term.
     for (case, calls) in [

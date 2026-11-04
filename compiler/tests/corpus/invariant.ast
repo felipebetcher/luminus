@@ -4,7 +4,7 @@
       (name Name)))
   (path
     (name std)
-    ghost))
+    ghost_state))
 (let
   (tuple
     (field_pat
@@ -18,13 +18,13 @@
     memory))
 (extern (pub) ThreadId
   (type
-    (mark 0
+    (mark ghost
       (type))))
 (extern (pub) first
   (type
     (name ThreadId)))
 (def (pub) Kind
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Atomic)
       (ctor_decl (pub) Local
@@ -60,7 +60,7 @@
         (type
           (name Nat)))
       (result
-        (mark 0
+        (mark ghost
           (type))))))
 (extern (pub) Stake
   (type
@@ -81,10 +81,10 @@
         (type
           (name Name)))
       (result
-        (mark 0
+        (mark ghost
           (type))))))
 (def (pub) Bound
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Top)
       (ctor_decl (pub) At
@@ -101,7 +101,7 @@
       (type
         (name Bound)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -251,10 +251,10 @@
         (name Kind)))
     (binder Q
       (type
-        (mark 0
+        (mark ghost
           (type))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -291,7 +291,7 @@
       (type
         (name ThreadId)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block

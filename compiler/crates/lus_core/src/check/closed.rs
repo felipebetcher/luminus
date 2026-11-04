@@ -11,12 +11,12 @@
 //! reduces, and an answer that rests on it is worked out again the next time
 //! it is asked; a cycle of forward declarations is answered as a whole.
 //!
-//! **Closed computations.** A maximal subterm of runtime code, of class `1`
-//! or `*`, that mentions no runtime variable, is not a value form and
+//! **Closed computations.** A maximal subterm of runtime code, of class `linear`
+//! or `free`, that mentions no runtime variable, is not a value form and
 //! reaches nothing that never reduces is a closed computation: without
 //! `const` it is LUS2028. The walk finds each one. A runtime variable is a
 //! parameter, a loop state or a name a pattern binds from a value that is not
-//! closed, of a class that is not `0`; a key and an erased binder are not
+//! closed, of a class that is not `ghost`; a key and an erased binder are not
 //! one, and a binding of a closed value is closed.
 
 use std::collections::BTreeMap;
@@ -247,7 +247,7 @@ struct Pending {
 }
 
 /// True for an `extern` that runs and has no equation: a function that is
-/// not a `0 function` and not one of the externs the checker computes
+/// not a `ghost function` and not one of the externs the checker computes
 /// (`lang.md` 2.11 and 2.15), or a declared value of a class that runs,
 /// whose value only the linker knows.
 ///
@@ -539,7 +539,7 @@ impl Info {
 
 /// The closed computations of the runtime code of a definition's value. The
 /// value stands in no scope; `runs` says whether it is itself in a runtime
-/// position, which a value of class `0` is not. `skip` names the origins of
+/// position, which a value of class `ghost` is not. `skip` names the origins of
 /// what `const` already gave a value.
 ///
 /// # Cost
@@ -1052,7 +1052,7 @@ impl<'r> Walk<'_, 'r> {
         })
     }
 
-    /// True when the result of the call is a type or of class `0`.
+    /// True when the result of the call is a type or of class `ghost`.
     fn result_is_zero(
         &mut self,
         head_ty: &Value<'r>,

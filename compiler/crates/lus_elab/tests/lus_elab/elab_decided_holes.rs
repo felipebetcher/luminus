@@ -161,7 +161,7 @@ const GET: &str = "\
 (Ref, Access) = std.memory;
 
 get = function (
-    T: * Type,
+    T: free Type,
     n: Nat,
     items: List(T),
     values: Ref(Array(T, n)),
@@ -284,7 +284,7 @@ pub direct = function (x: u64) -> u64 {
         .No { x }
     }
 };
-pub through = function (x: u64, y: 0 u64, was: Eq(x, y), n: Nat, taken: Eq(n, sub(nat(y), 1))) -> u64 {
+pub through = function (x: u64, y: ghost u64, was: Eq(x, y), n: Nat, taken: Eq(n, sub(nat(y), 1))) -> u64 {
     match x == 1 {
         .Yes {
             shown: Eq(n, 0) = _;

@@ -74,9 +74,9 @@ pub enum Position {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Closedness {
     /// By the class of its type: a runtime variable unless the type is of
-    /// class `0`. A parameter, a loop state.
+    /// class `ghost`. A parameter, a loop state.
     ByType,
-    /// Never a runtime variable: a binder written `0`, or the name a local
+    /// Never a runtime variable: a binder written `ghost`, or the name a local
     /// function calls itself by, which is a code address.
     Closed,
     /// A key: never a runtime variable, and a value form at each instance,
@@ -97,13 +97,13 @@ struct Entry {
     /// Whether a branch of an enclosing `match` gave the local its
     /// definition.
     refined: bool,
-    /// Whether the local is held at `0` though its type may be in the
-    /// program: a binding written `0`, a name a pattern binds from a field
+    /// Whether the local is held at `ghost` though its type may be in the
+    /// program: a binding written `ghost`, a name a pattern binds from a field
     /// that is erased or in an erased position (`lang.md` 1.2, 2.10). A value
     /// it names is no value in hand.
     zero: bool,
     /// Whether the local is held `tracked`: a binder written `tracked` of a
-    /// function that runs, a binder of a tracked function declared `1`, or
+    /// function that runs, a binder of a tracked function declared `linear`, or
     /// a name a pattern binds from such a value (`lang.md` 1.2, 2.4). It is
     /// out of the program, so it is no variable of it (2.15), and a value it
     /// names is no value in hand.
@@ -322,7 +322,7 @@ impl Context {
 
     /// This context with one more local, bound last. A local that a term in
     /// an erased position binds, a parameter of a lambda there among them,
-    /// is held at `0` (`lang.md` 1.1).
+    /// is held at `ghost` (`lang.md` 1.1).
     ///
     /// # Cost
     ///
@@ -400,7 +400,7 @@ impl Context {
         cx
     }
 
-    /// The same context, with its last local held at `0` (`lang.md` 1.2):
+    /// The same context, with its last local held at `ghost` (`lang.md` 1.2):
     /// it names no value the program has in hand.
     ///
     /// # Cost
@@ -471,8 +471,8 @@ impl Context {
             .is_some_and(|entry| entry.tracked)
     }
 
-    /// Whether the local at `lvl` is held at `0` though its type may be in
-    /// the program: a binding written `0`, or a name a pattern binds from a
+    /// Whether the local at `lvl` is held at `ghost` though its type may be in
+    /// the program: a binding written `ghost`, or a name a pattern binds from a
     /// field that is erased or in an erased position.
     pub(crate) fn zero_at(&self, lvl: Lvl) -> bool {
         self.entries
@@ -481,7 +481,7 @@ impl Context {
     }
 
     /// Whether the local at `lvl` is held in the program: no binder written
-    /// `0`, no key's closed stand-in, no erased function's parameter, and a
+    /// `ghost`, no key's closed stand-in, no erased function's parameter, and a
     /// type that is in the program (`lang.md` 1.2, 2.10). Its value is then
     /// one the program has in hand.
     ///
@@ -646,7 +646,7 @@ impl Context {
     /// The position of what is given to a binder held at `class` (`lang.md`
     /// 1.1, 2.4): erased when the binder is, tracked when the binder is held
     /// `tracked`, and as this one is otherwise. In a tracked position nothing
-    /// is in the program, so what a binder of class `*` is given there is
+    /// is in the program, so what a binder of class `free` is given there is
     /// only mentioned.
     ///
     /// # Cost
@@ -1038,7 +1038,7 @@ fn type_of_term<S: Terms>(
         }
         Term::Pi(telescope, body, class) => {
             // The type of a binder may speak of the binders before it, and
-            // an erased function holds each of them at `0`: a call through
+            // an erased function holds each of them at `ghost`: a call through
             // one is a term there (`lang.md` 1.2, rule 6 of 1.3). So the
             // kind is read before the binders are typed. A type that cannot
             // be read is refused where its parts are typed, so here it only
@@ -1070,7 +1070,7 @@ fn type_of_term<S: Terms>(
         }
         Term::Let(id) => let_type(kernel, cx, id, at),
         Term::TupleTy(telescope, written) => {
-            // The only class a mark may state on a tuple type is `0`
+            // The only class a mark may state on a tuple type is `ghost`
             // (`lang.md` 2.13).
             if written.is_some_and(|class| class != Class::Zero) {
                 return Err(kernel.refuse(at, Why::Class));
@@ -1338,8 +1338,8 @@ fn check_asked<S: Terms>(
 /// (`lang.md` 1.3, rule 2; 1.4): `term`, already of type `expected`, is of
 /// class `c` when `c Type` is expected. A function written in place is
 /// checked so on its body, against the result the expected function type
-/// asks for: a lambda whose expected result is `0 Type` gives a type of class
-/// `0`. Conversion compares sorts by level alone, so this is the only place
+/// asks for: a lambda whose expected result is `ghost Type` gives a type of class
+/// `ghost`. Conversion compares sorts by level alone, so this is the only place
 /// the class is read.
 fn class_fits<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -1423,11 +1423,11 @@ fn written_function<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
     }
 }
 
-/// What `0 function` asks of the function type `term` of `cx`, whose binders
+/// What `ghost function` asks of the function type `term` of `cx`, whose binders
 /// are those of `telescope` and stand in `inner` (`lang.md` 1.2). The mark
 /// says nothing on a function that its result erases already. An erased
-/// function holds every binder at `0`, so a binder of a type known to be used
-/// once writes its `0`: with nothing written the function
+/// function holds every binder at `ghost`, so a binder of a type known to be used
+/// once writes its `ghost`: with nothing written the function
 /// would seem to take what it only mentions.
 fn zero_function<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -1462,8 +1462,8 @@ fn zero_function<S: Terms>(
 /// The context `inner`, which stands under the binders of a function type of
 /// `cx` of the kind `kind`, with each binder standing to the rule of closed
 /// terms as that kind holds it (`lang.md` 1.2): every binder of an erased
-/// function is held at `0`, and so is a binder of a tracked function
-/// declared `*`. A binder held at `0` is closed, so a call through it is a
+/// function is held at `ghost`, and so is a binder of a tracked function
+/// declared `free`. A binder held at `ghost` is closed, so a call through it is a
 /// term (rule 6 of 1.3). A type whose kind could not be read is `None`: it
 /// is refused where its result is typed, so here it holds as one that runs.
 fn held_by_kind<S: Terms>(
@@ -1495,7 +1495,7 @@ fn held_by_kind<S: Terms>(
 
 /// The type of a function written in place, a lambda or a local function,
 /// with the class of the function type it is checked against: its own type
-/// takes the class from its result, and `0 function` or a function type
+/// takes the class from its result, and `ghost function` or a function type
 /// that runs is said where it is expected (`lang.md` 2.5). Any other type
 /// comes back as it is.
 fn function_class<S: Terms>(
@@ -1586,8 +1586,8 @@ fn sort_above<S: Terms>(
 /// head (`lang.md` 1.2). It gives the context with the binders in scope, in
 /// the position of `cx`, and the level of each type. `kind` is the kind of
 /// the function whose binders they are: an erased function holds every
-/// binder at `0`, and a tracked one those declared `*`, and a binder held at
-/// `0` is no runtime variable. `of` says whether they are the binders of a
+/// binder at `ghost`, and a tracked one those declared `free`, and a binder held at
+/// `ghost` is no runtime variable. `of` says whether they are the binders of a
 /// function or the fields of a type.
 fn open_telescope<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -1625,8 +1625,8 @@ fn open_binder<S: Terms>(
     class::check_written(kernel, cx, binder.written, &ty, place(kernel, binder.ty))?;
     // A key and a ghost are no runtime variables (`lang.md` 2.15).
     // A binder is held as its function holds it (`lang.md` 1.2): every
-    // one at `0` in an erased function; in a tracked one, one declared
-    // `*` at `0` and the others `tracked`; in one that runs, as declared.
+    // one at `ghost` in an erased function; in a tracked one, one declared
+    // `free` at `ghost` and the others `tracked`; in one that runs, as declared.
     let counted = class::counting(kernel, cx, binder.written, &ty)?;
     let (held_at_zero, held_tracked) = match kind {
         Kind::Runs => (false, counted == Class::Tracked),
@@ -1635,7 +1635,7 @@ fn open_binder<S: Terms>(
     };
     // No value of a function type with a binder chosen at compile time
     // is in the program: a binder of a function that runs holds one only
-    // as a key, or at `0` (`lang.md` 2.15).
+    // as a key, or at `ghost` (`lang.md` 2.15).
     if of == Binds::Function
         && kind == Kind::Runs
         && !binder.key
@@ -1677,7 +1677,7 @@ enum Binds {
 /// `Type` binder or a binder of a family of types (`lang.md` 2.15). It is
 /// compiled with the definition it stands in, so nothing could choose: such
 /// a function is written at the top level. One in an erased position, as
-/// the argument of a binder held at `0`, is no value of the program and is
+/// the argument of a binder held at `ghost`, is no value of the program and is
 /// compiled nowhere. The lambda that is the value of a
 /// definition at the top level is that definition, and so is the local
 /// function `restated` names, whose choices are the definition's (see
@@ -1911,7 +1911,7 @@ fn type_con_type<S: Terms>(
 /// or that type itself when there is nothing to take. The parameters are
 /// erased and implicit, since a constructor never writes them (`lang.md`
 /// 2.3).
-/// Refuses a value of type `made`, of class `1` or `tracked`, that the
+/// Refuses a value of type `made`, of class `linear` or `tracked`, that the
 /// constructor `ctor` makes where it is not visible: such a value comes out
 /// of a function of the module of its type, and of nothing else (`lang.md`
 /// 4.1). The `Device` of a declared value is the one value the checker
@@ -1989,7 +1989,7 @@ const FACT_DEPTH: u32 = 4;
 
 /// Refuses a lambda or a local function, the node `node` in `cx`, that
 /// mentions a variable of `cx` whose type is not objective, whatever its
-/// class (`lang.md` 2.5, 3.8). What is captured is held at `0`, so a token
+/// class (`lang.md` 2.5, 3.8). What is captured is held at `ghost`, so a token
 /// in it counts as objective. What `Objective` does not decide by looking
 /// is read from the facts in scope: the variables of type `Objective(X)`,
 /// and the fields of that type of the variables in scope. A type found
@@ -2502,7 +2502,7 @@ fn array_asked<S: Terms>(
 ///
 /// Each argument stands in the position its binder is held at (`lang.md` 1.1,
 /// 1.2): a tracked function holds its binders as the fields of a value held
-/// `tracked` are, and an erased one holds every binder at `0`. A constructor
+/// `tracked` are, and an erased one holds every binder at `ghost`. A constructor
 /// takes each field at the class it is held at where the value is built
 /// (2.4). A call that is no term is refused in an erased position, and a call
 /// of what runs in the body of a tracked function, which emits no code (rule
@@ -2657,8 +2657,8 @@ fn app_type<S: Terms>(
         // What a key is given in code that runs is closed, and computed as
         // `const` is: a value form, or a `const` that carries one
         // (`lang.md` 2.3, 2.15). A token has no value form, so it is never
-        // given to a key of class `1`. In a type or a proof every variable
-        // counts `0`, and `const` is not looked at there.
+        // given to a key of class `linear`. In a type or a proof every variable
+        // counts `ghost`, and `const` is not looked at there.
         if binder.key && cx.position() == Position::Runtime {
             if !is_closed(kernel, cx, arg)? {
                 return Err(kernel.refuse_at(arg, Why::Key));
@@ -2831,7 +2831,7 @@ fn equation_proof_type<S: Terms>(
 /// value checks against it, and the body is typed with the binder defined to
 /// the value. The type of the body cannot mention the binder, since the
 /// binder always stands for its value. The value stands in an erased
-/// position when the binding is of class `0` (`lang.md` 1.2).
+/// position when the binding is of class `ghost` (`lang.md` 1.2).
 /// The value of `term`, checked against `expected` already in `cx`, as the
 /// types after it name it: a literal of an array there is the list of the
 /// contents of its cells, at any depth of a value written out (`lang.md`
@@ -2920,12 +2920,12 @@ fn let_body<S: Terms>(
 /// runs once and is counted once, and its result belongs to the binder, used
 /// at the binder's class. A variable, a path, a lambda or a local function
 /// as the value is no computation: it flows into the binder, and is counted
-/// at the binder's class. A binding of class `0` does not run, so its value
+/// at the binder's class. A binding of class `ghost` does not run, so its value
 /// stands in an erased position, unless the value may not end: such a
 /// binding runs where it is written whatever its class (1.2, 2.8). So does
 /// a binding with nothing written whose value is a call that is no term:
 /// the call stands in code whatever the class of what it gives, as `pinned
-/// = memory.freeze(at = table);` does (rule 6 of 1.3). Written `0`, the
+/// = memory.freeze(at = table);` does (rule 6 of 1.3). Written `ghost`, the
 /// binding is erased, and the call is refused there.
 ///
 /// # Cost
@@ -2953,13 +2953,13 @@ pub fn binding_scale<S: Terms>(
 
 /// The scale of [`binding_scale`], for a binding that stands in a tracked
 /// position when `tracked` says so: nothing is in the program there, so a
-/// binder declared `*` is held at `0` (`lang.md` 2.4). `in_code` says whether
+/// binder declared `free` is held at `ghost` (`lang.md` 2.4). `in_code` says whether
 /// the value is a call that is no term, when the caller knows it.
 ///
 /// # Cost
 ///
 /// One [`crate::class::counting`] of the binder's type. For a binding of class
-/// `0` it also asks [`crate::action::is_action_call`] of the value, when the caller
+/// `ghost` it also asks [`crate::action::is_action_call`] of the value, when the caller
 /// does not know, and [`crate::action::calls_tracked`], and, if both say no,
 /// [`may_not_end`] of the value, which walks the whole value term. Otherwise it
 /// follows the value down its projections only.
@@ -3078,7 +3078,7 @@ pub(crate) fn may_not_end<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> boo
 }
 
 /// True when `term`, in `cx`, is closed: it mentions no runtime variable
-/// (`lang.md` 2.15). A local of class `0`, a key, a ghost, and the name of a
+/// (`lang.md` 2.15). A local of class `ghost`, a key, a ghost, and the name of a
 /// local function are none; a binding is closed when its value is, and a name
 /// a pattern binds when its scrutinee is. The parts of a decided hole are
 /// closed on their own. A term the store does not hold is not closed.
@@ -3134,7 +3134,7 @@ pub fn is_closed<S: Terms>(
             if matches!(closedness, Closedness::Closed | Closedness::Key) {
                 continue;
             }
-            // A variable held at `0` or `tracked` is no variable of the
+            // A variable held at `ghost` or `tracked` is no variable of the
             // program, whatever bound it: a parameter, a binding or a pattern
             // (`lang.md` 2.15).
             if cx.zero_at(lvl) || cx.tracked_at(lvl) {
@@ -3506,7 +3506,7 @@ fn env_below(cx: &Context, depth: Lvl) -> Env {
 }
 
 /// The arguments of `args`, given in `env` to the binders of `telescope`,
-/// whose binder runs: it is not written `0` and its type is not of class `0`
+/// whose binder runs: it is not written `ghost` and its type is not of class `ghost`
 /// (`lang.md` 1.1). A list of the wrong length is `Why::Arity`.
 fn runtime_parts<S: Terms>(
     kernel: &mut Kernel<'_, S>,

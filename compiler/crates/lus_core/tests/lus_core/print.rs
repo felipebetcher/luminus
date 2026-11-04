@@ -63,7 +63,7 @@ impl Prelude {
     fn new() -> Self {
         let mut builder = Builder::new();
 
-        // Nat = type Nat { zero; succ(* pred: Nat); };
+        // Nat = type Nat { zero; succ(free pred: Nat); };
         let nat = builder.declare_type("Nat", &[], &[]);
         let nat_ty = builder.type_con(nat);
         let zero = builder.declare_ctor(nat, "zero", &[], &[]);
@@ -105,7 +105,7 @@ impl Prelude {
         let succ_k = builder.app(succ_head, &[k_in_result]);
         let le_step = builder.declare_ctor(le, "le_step", &[k_field, rest_field], &[succ_k]);
 
-        // List = type List(T: Type) { nil; cons(1 head: T, 1 tail: List(T)); };
+        // List = type List(T: Type) { nil; cons(linear head: T, linear tail: List(T)); };
         let sort = builder.sort();
         let t_of_list = builder.erased("T", sort);
         let list = builder.declare_type("List", &[t_of_list], &[]);
@@ -118,7 +118,7 @@ impl Prelude {
         let tail = builder.binder(Mark::One, "tail", list_t);
         let cons = builder.declare_ctor(list, "cons", &[head, tail], &[]);
 
-        // add: function (* a: Nat, * b: Nat) -> Nat
+        // add: function (free a: Nat, free b: Nat) -> Nat
         let a_binder = builder.binder(Mark::Many, "a", nat_ty);
         let b_binder = builder.binder(Mark::Many, "b", nat_ty);
         let add_ty = builder.pi(&[a_binder, b_binder], nat_ty);
@@ -227,7 +227,7 @@ fn functions_print() {
     let mut cases = Cases::new();
     let nat_ty = b.type_con(prelude.nat);
 
-    // function (* a: Nat, * b: Nat) -> Nat
+    // function (free a: Nat, free b: Nat) -> Nat
     let a = b.binder(Mark::Many, "a", nat_ty);
     let bb = b.binder(Mark::Many, "b", nat_ty);
     let term = b.pi(&[a, bb], nat_ty);
@@ -254,7 +254,7 @@ fn functions_print() {
     let term = b.pi(&[t, items], t_result);
     cases.add("a dependent function type", &b.print(term));
 
-    // function (* n: Nat) { succ(n); }
+    // function (free n: Nat) { succ(n); }
     let n = b.binder(Mark::Many, "n", nat_ty);
     let n_var = b.var(0);
     let succ_head = b.ctor(prelude.succ);
@@ -854,7 +854,7 @@ fn the_binders_of_a_local_function_are_not_under_it() {
     let term = b.lam(&[t], fix);
     assert_eq!(
         b.print(term),
-        "function (T: 0 Type) { function again(x: T) -> T { x; }; }"
+        "function (T: ghost Type) { function again(x: T) -> T { x; }; }"
     );
 }
 
@@ -1074,7 +1074,7 @@ fn with_role(binder: Binder, role: Role, default: Option<TermId>) -> Binder {
     }
 }
 
-/// `Vec = type (T: * Type, items: List(T))`, whose `T` occurs in the type of
+/// `Vec = type (T: free Type, items: List(T))`, whose `T` occurs in the type of
 /// `items` and so is implicit.
 fn declare_vec(prelude: &mut Prelude) -> TypeConId {
     let b = &mut prelude.builder;
@@ -1110,7 +1110,7 @@ fn a_type_former_leaves_its_implicit_parameters_out() {
     assert_eq!(shown, "Vec(Nat, items)");
 }
 
-/// `Owned = type (T: * Type, id: Nat = heap, whole: Nat = id)`: two defaulted
+/// `Owned = type (T: free Type, id: Nat = heap, whole: Nat = id)`: two defaulted
 /// binders, the second one's default under the first.
 fn declare_owned(prelude: &mut Prelude) -> (TypeConId, GlobalId, GlobalId) {
     let b = &mut prelude.builder;

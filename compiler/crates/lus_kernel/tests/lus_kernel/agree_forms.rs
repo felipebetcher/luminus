@@ -634,11 +634,11 @@ enum Ends {
     SomeWord,
     /// A content nothing is known of, of a resource.
     SomeResource,
-    /// A `Point`, of class `*`.
+    /// A `Point`, of class `free`.
     APoint,
     /// A `Keeper`, which holds a token.
     AKeeper,
-    /// A `Tagged`, of class `*` with an erased field.
+    /// A `Tagged`, of class `free` with an erased field.
     ATagged,
 }
 
@@ -704,7 +704,7 @@ fn ends_holding(what: Ends) -> (Fm, GlobalId) {
 
 #[test]
 fn a_cell_ends_empty_or_holding_a_copyable_content() {
-    // Where a cell ends its content is `.Uninit` or of class `*` (`lang.md`
+    // Where a cell ends its content is `.Uninit` or of class `free` (`lang.md`
     // 2.10): a content nothing is known of is of the class of its type.
     both_accept(ends_holding(Ends::SomeWord));
     both_accept(ends_holding(Ends::APoint));
@@ -727,7 +727,7 @@ enum Token {
 }
 
 /// ```text
-/// open = function (at: Ref(u64), p: Ref(Held(at)), w: 0 u64, access: Access(p, .Uninit))
+/// open = function (at: Ref(u64), p: Ref(Held(at)), w: ghost u64, access: Access(p, .Uninit))
 ///     -> Access(p, .Uninit) {
 ///     c: (n: Access(p.n, .Uninit), <a token>, shell: Shell(p, .Uninit)) = cut(access);
 ///     mend(.Uninit, c.shell, c.n)
@@ -787,7 +787,7 @@ enum Built {
 }
 
 /// ```text
-/// build = function (at: Ref(u64), p: Ref(Held(at)), w: 0 u64, z: 0 u64,
+/// build = function (at: Ref(u64), p: Ref(Held(at)), w: ghost u64, z: ghost u64,
 ///                   access: Access(p, .Uninit), tok: Access(at, .Init(<w or z>)))
 ///     -> Access(p, .Held(5, w, tok)) {
 ///     c = cut(access);
@@ -863,28 +863,28 @@ fn a_record_built_in_its_cell_takes_its_tracked_field_at_the_mend() {
 /// The tuple type of a cell, and the fields its cut is said to give.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Shape {
-    /// `(k: 0 u64, self: Point)`, a some-type, cut to the fields of the
+    /// `(k: ghost u64, self: Point)`, a some-type, cut to the fields of the
     /// `Point`.
     SomeThrough,
     /// The same, cut to the one cell of its value.
     SomeByField,
-    /// `(k: 0 u64, v: Point)`, cut to the fields of the `Point`.
+    /// `(k: ghost u64, v: Point)`, cut to the fields of the `Point`.
     GhostThenRecordThrough,
     /// The same, cut to the one cell `v`.
     GhostThenRecordByField,
-    /// `(k: 0 u64, a: u64, b: u64)`, cut to `a` and `b` at their own numbers.
+    /// `(k: ghost u64, a: u64, b: u64)`, cut to `a` and `b` at their own numbers.
     GhostThenTwoWords,
     /// The same, with the cells numbered as if `k` were none.
     GhostThenTwoWordsRenumbered,
-    /// `(v: Point, k: 0 u64)`, cut to the one cell `v`.
+    /// `(v: Point, k: ghost u64)`, cut to the one cell `v`.
     RecordThenGhost,
     /// The same, cut to the fields of the `Point`.
     RecordThenGhostThrough,
     /// `(a: u64, v: Point)`, cut to `a` and `v`.
     WordThenRecord,
-    /// `(k: 0 u64, v: u64)`, cut to the one cell `v`.
+    /// `(k: ghost u64, v: u64)`, cut to the one cell `v`.
     GhostThenWord,
-    /// `(k: 0 u64, self: u64)`, a some-type of a value with no fields, cut
+    /// `(k: ghost u64, self: u64)`, a some-type of a value with no fields, cut
     /// to one cell.
     SomeWord,
 }
@@ -1045,7 +1045,7 @@ fn a_tuple_of_erased_fields_and_then_a_record_is_cut_alike_by_both_checkers() {
 
 #[test]
 fn a_tuple_of_an_erased_field_and_a_word_is_cut_alike_by_both_checkers() {
-    // `(k: 0 u64, v: u64)` in a cell is cut to the shell and the cell of
+    // `(k: ghost u64, v: u64)` in a cell is cut to the shell and the cell of
     // `v` (`lang.md` 2.10).
     both_accept(tuple_cell(Shape::GhostThenWord));
 }
@@ -1070,7 +1070,7 @@ enum Mentions {
     Both,
     /// The same, with `b` left out before `a`, the order `c` names them in.
     BothAsNamed,
-    /// `Ghosted(n: u64, k: 0 u64, data: Rows(k))`, with the cell of `data`
+    /// `Ghosted(n: u64, k: ghost u64, data: Rows(k))`, with the cell of `data`
     /// leaving out the erased field it mentions.
     Erased,
     /// The same, with the cell of `data` at the `k` the content has: a field
@@ -1079,7 +1079,7 @@ enum Mentions {
 }
 
 /// ```text
-/// dep = function (p: Ref(R), old: 0 R, access: Access(p, old)) -> <the pieces> {
+/// dep = function (p: Ref(R), old: ghost R, access: Access(p, old)) -> <the pieces> {
 ///     c: <the pieces> = cut(access);
 ///     c
 /// };
@@ -1343,9 +1343,9 @@ fn the_address_of_a_field_is_a_ref_of_the_type_of_its_cell() {
 // ---- a token that comes out below part 1 -------------------------------------------
 
 /// ```text
-/// Holder = type (at: Ref(u64)) { Holder(n: u64, value: 0 u64, access: Access(at, value, <held>)) };
+/// Holder = type (at: Ref(u64)) { Holder(n: u64, value: ghost u64, access: Access(at, value, <held>)) };
 ///
-/// parts = function (at: Ref(u64), p: Ref(Holder(at)), old: 0 Holder(at), q: 0 Part,
+/// parts = function (at: Ref(u64), p: Ref(Holder(at)), old: ghost Holder(at), q: ghost Part,
 ///                   access: Access(p, old, <part>)) -> Access(p, old, <part>) {
 ///     c: (n: Access(p.n, old.n, <part>), access: Access(at, old.value, <inside>),
 ///         shell: Shell(p, old, <part>)) = cut(access);

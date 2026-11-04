@@ -57,7 +57,7 @@
                 (name Node)))))
         (binder value
           (type
-            (mark 0
+            (mark ghost
               (name Node))))
         (binder access
           (type
@@ -80,11 +80,11 @@
               (arg
                 (number 1)))))))))
 (def first_or
-  (mark 0
+  (mark ghost
     (function
       (binder A
         (type
-          (mark 0
+          (mark ghost
             (name Allocator))))
       (binder inst
         (type
@@ -145,11 +145,11 @@
                           (name entry)
                           at)))))))))))))
 (def last_or
-  (mark 0
+  (mark ghost
     (function
       (binder A
         (type
-          (mark 0
+          (mark ghost
             (name Allocator))))
       (binder inst
         (type
@@ -215,7 +215,7 @@
                       (arg
                         (name rest)))))))))))))
 (def Chained
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder A
@@ -300,7 +300,7 @@
         (fields
           (binder entry
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Entry)
                   (arg
@@ -309,7 +309,7 @@
                     (name inst))))))
           (binder rest
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name List)
                   (arg
@@ -410,7 +410,7 @@
   (function
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -430,7 +430,7 @@
                 (name inst)))))))
     (binder last
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Entry)
             (arg
@@ -497,7 +497,7 @@
   (function
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -526,7 +526,7 @@
                 (name inst)))))))
     (binder last
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Entry)
             (arg
@@ -591,7 +591,7 @@
   (function
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -667,7 +667,7 @@
   (function
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -687,7 +687,7 @@
                 (name inst)))))))
     (binder last
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Entry)
             (arg
@@ -873,7 +873,7 @@
                         (arg
                           (name holds))))))))))))))
 (def Ended
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder A
@@ -994,7 +994,7 @@
   (function
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -1014,7 +1014,7 @@
                 (name inst)))))))
     (binder last
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Entry)
             (arg
@@ -1219,7 +1219,7 @@
   (function
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -1250,7 +1250,7 @@
                 (name inst)))))))
     (binder last
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Entry)
             (arg
@@ -1297,7 +1297,7 @@
     (function
       (binder A
         (type
-          (mark 0
+          (mark ghost
             (name Allocator))))
       (binder inst
         (type
@@ -1398,7 +1398,7 @@
     (function
       (binder A
         (type
-          (mark 0
+          (mark ghost
             (name Allocator))))
       (binder inst
         (type
@@ -1513,7 +1513,7 @@
     (function
       (binder A
         (type
-          (mark 0
+          (mark ghost
             (name Allocator))))
       (binder inst
         (type
@@ -1534,7 +1534,7 @@
                     (name inst))))))))
       (binder before
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Option)
               (arg
@@ -1544,7 +1544,7 @@
                     (name Node))))))))
       (binder after
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Option)
               (arg
@@ -1588,7 +1588,7 @@
     (function
       (binder A
         (type
-          (mark 0
+          (mark ghost
             (name Allocator))))
       (binder inst
         (type
@@ -1609,7 +1609,7 @@
                     (name inst))))))))
       (binder before
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Option)
               (arg
@@ -1689,7 +1689,7 @@
     (function
       (binder A
         (type
-          (mark 0
+          (mark ghost
             (name Allocator))))
       (binder inst
         (type
@@ -1710,7 +1710,7 @@
                     (name inst))))))))
       (binder after
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Option)
               (arg
@@ -1799,7 +1799,7 @@
     (function
       (binder A
         (type
-          (mark 0
+          (mark ghost
             (name Allocator))))
       (binder inst
         (type
@@ -1826,7 +1826,7 @@
                     (name inst))))))))
       (binder before
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Option)
               (arg
@@ -1872,7 +1872,7 @@
         (tuple_type
           (binder item
             (type
-              (mark 0
+              (mark ghost
                 (name u64))))
           (binder tail
             (type
@@ -2019,7 +2019,7 @@
     (function
       (binder A
         (type
-          (mark 0
+          (mark ghost
             (name Allocator))))
       (binder inst
         (type
@@ -2046,7 +2046,7 @@
                     (name inst))))))))
       (binder after
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Option)
               (arg
@@ -2110,7 +2110,7 @@
                   (name u64)))))
           (binder item
             (type
-              (mark 0
+              (mark ghost
                 (name u64))))
           (binder access
             (type
@@ -2462,7 +2462,7 @@
   (function
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -2491,11 +2491,11 @@
               (ctor Nil))
             (arg chained
               (ctor Done))))))))
-(def (pub) free
+(def (pub) deallocate
   (function
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -2616,7 +2616,7 @@
           (call
             (path
               (name A)
-              alloc)
+              allocate)
             (arg
               (name state))
             (arg T
@@ -2808,7 +2808,7 @@
   (function
     (binder item
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder rest
       (type
@@ -2937,7 +2937,7 @@
           (call
             (path
               (name A)
-              free)
+              deallocate)
             (arg
               (name state))
             (arg at
@@ -3136,7 +3136,7 @@
           (call
             (path
               (name A)
-              alloc)
+              allocate)
             (arg
               (name state))
             (arg T
@@ -3663,7 +3663,7 @@
           (call
             (path
               (name A)
-              free)
+              deallocate)
             (arg
               (name state))
             (arg at

@@ -77,7 +77,7 @@
                   (name n)))))))
       (binder members
         (type
-          (mark 0
+          (mark ghost
             (call
               (name List)
               (arg

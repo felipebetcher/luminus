@@ -161,7 +161,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
     (until) = deadline(duration = patience);
     (until = late) = deadline(duration = 20000000);
-    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(echo, (until, late, listener, address, client, listening = bound_to, connecting = connecting))).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(echo, (until, late, listener, address, client, listening = bound_to, connecting = connecting))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = after)) = driver.block_on(fut = echo(until, late, listener, address, client, listening = bound_to, connecting = connecting), at = cell, rt = here, D = ring) else {
@@ -171,7 +171,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the echo ended"); }
         .No { puts(text = "the echo failed"); }
     };
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     driver.close(rt = after);
     close_heap();
     .Ok(value = { })

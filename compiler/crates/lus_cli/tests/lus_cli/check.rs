@@ -81,11 +81,11 @@ fn write(path: &Path, text: &str) {
 }
 
 /// A prelude of its own for these tests: two types and nothing else, so that
-/// what a case reports comes from the case. Both are `* type`, so a value of
+/// what a case reports comes from the case. Both are `free type`, so a value of
 /// either runs and a `match` on it is a runtime `match` (`lang.md` 2.4).
 const PRELUDE: &str = "\
-pub Unit = * type { pub unit };
-pub Bit = * type { pub off, pub on };
+pub Unit = free type { pub unit };
+pub Bit = free type { pub off, pub on };
 ";
 
 /// Where the snapshots of the command live.
@@ -234,7 +234,7 @@ fn a_module_and_a_definition_that_are_not_checked_come_in_module_order() {
 fn a_run_that_checks_prints_nothing_and_exits_with_zero() {
     let dir = scratch("check_clean");
     write_lib(&dir);
-    // `Bit` is a `* type`, so `b` has class `*` and the `match` looks at a
+    // `Bit` is a `free type`, so `b` has class `free` and the `match` looks at a
     // value that is there at runtime (`lang.md` 1.2 and 2.6).
     write(
         &dir.join("main.lus"),
@@ -254,7 +254,7 @@ fn a_loop_state_that_a_match_reads_is_raised() {
     let dir = scratch("check_loop_state_read");
     write_lib(&dir);
     // A state has the class of its type (`lang.md` 1.2 and 2.14). `b` starts
-    // from the parameter `b`, a `Bit`, so it is `*`, and the `match` on it
+    // from the parameter `b`, a `Bit`, so it is `free`, and the `match` on it
     // reads a value that is there.
     write(
         &dir.join("main.lus"),
@@ -273,8 +273,8 @@ fn a_loop_state_read_only_on_the_way_out_is_many() {
     write_lib(&dir);
     // `kept` is read once when the loop leaves and not at all when it goes
     // around. No mark is inferred from the uses: a state has the class of its
-    // type, and `Bit` is `*`, so any count is allowed (`lang.md` 1.2). The
-    // binding `unused` is never used, and it is a `Bit` too, so it is `*`.
+    // type, and `Bit` is `free`, so any count is allowed (`lang.md` 1.2). The
+    // binding `unused` is never used, and it is a `Bit` too, so it is `free`.
     write(
         &dir.join("main.lus"),
         "pub last = function (b: Bit, c: Bit) -> Bit {\n    loop (b, kept: Bit = c) unbounded {\n        match b {\n            .off { kept }\n            .on {\n                unused = match kept {\n                    .off { b }\n                    .on { b }\n                };\n                self(b = .off, kept = .on)\n            }\n        }\n    }\n};\n",
@@ -289,21 +289,21 @@ fn a_loop_state_read_only_on_the_way_out_is_many() {
     assert_eq!(status, 0, "{err}");
     // The binding the state starts from, and the state itself, which the
     // dump names apart from it.
-    assert!(out.contains("kept: * Bit = c"), "{out}");
-    assert!(out.contains("kept'1: * Bit)"), "{out}");
-    assert!(out.contains("unused: * Bit = "), "{out}");
+    assert!(out.contains("kept: free Bit = c"), "{out}");
+    assert!(out.contains("kept'1: free Bit)"), "{out}");
+    assert!(out.contains("unused: free Bit = "), "{out}");
 }
 
 #[test]
 fn an_owned_loop_state_dropped_on_a_path_stays_one_and_names_the_path() {
     let dir = scratch("check_loop_state_owned_dropped");
     write_lib(&dir);
-    // `b` is `1` outside and its state says `1`, so its first value is
+    // `b` is `linear` outside and its state says `linear`, so its first value is
     // consumed once, and the path that drops it is the error (`lang.md` 1.2
     // and 2.14).
     write(
         &dir.join("main.lus"),
-        "pub lost = function (b: 1 Bit, c: Bit) -> Bit {\n    loop (b: 1 Bit, n: Bit = c) unbounded {\n        match n {\n            .off { b }\n            .on { self(b = c, n = .off) }\n        }\n    }\n};\n",
+        "pub lost = function (b: linear Bit, c: Bit) -> Bit {\n    loop (b: linear Bit, n: Bit = c) unbounded {\n        match n {\n            .off { b }\n            .on { self(b = c, n = .off) }\n        }\n    }\n};\n",
     );
 
     let (status, out, err) = check(&dir, &[]);
@@ -311,7 +311,7 @@ fn an_owned_loop_state_dropped_on_a_path_stays_one_and_names_the_path() {
     let all = format!("{out}{err}");
     assert!(all.contains("error[LUS4001]"), "{all}");
     assert!(all.contains("= path: b\n"), "{all}");
-    assert!(all.contains("= mark: 1\n"), "{all}");
+    assert!(all.contains("= mark: linear\n"), "{all}");
     assert!(all.contains("main.lus:5:19"), "{all}");
     assert!(all.contains("1 error"), "{all}");
 }
@@ -340,7 +340,7 @@ fn dump_core_writes_every_definition_of_the_file() {
     write_lib(&dir);
     write(
         &dir.join("main.lus"),
-        "pub flip = 0 function (b: Bit) -> Bit {\n    match b {\n        .off { .on }\n        .on { .off }\n    }\n};\npub extern outside: function (b: Bit) -> Bit;\n",
+        "pub flip = ghost function (b: Bit) -> Bit {\n    match b {\n        .off { .on }\n        .on { .off }\n    }\n};\npub extern outside: function (b: Bit) -> Bit;\n",
     );
 
     let (status, out, err) = dump("core", &dir, "main.lus");
@@ -348,7 +348,7 @@ fn dump_core_writes_every_definition_of_the_file() {
     assert!(err.is_empty(), "{err}");
     snapshot(&snapshot_path("dump_core.txt"), &out);
     // The one that has no body writes its type alone, with the word that
-    // declares it. `flip` is a `0 function`, erased whatever its result
+    // declares it. `flip` is a `ghost function`, erased whatever its result
     // (`lang.md` 1.2).
     assert!(out.contains("flip erased : "), "{out}");
     assert!(out.contains("extern outside : "), "{out}");
@@ -457,17 +457,17 @@ fn dump_core_of_the_prelude_is_the_last_step_of_the_ladder() {
 /// A prelude that states `Le`, so that a hole of it is one the checker owes
 /// (`lang.md` section 3). `Le` has to be in the module `std.prelude` and
 /// nowhere else for the checker to know it by name (`lang.md` 2.11). `Nat`
-/// is a type of class `*`, so a `Nat` runs and a function over it is a
+/// is a type of class `free`, so a `Nat` runs and a function over it is a
 /// runtime callee.
 const LE_PRELUDE: &str = "\
-pub Nat = * type { pub Zero, pub Succ(before: Self) };
+pub Nat = free type { pub Zero, pub Succ(before: Self) };
 pub Le = type (m: Nat, n: Nat) {
     pub le_refl: Self(m, m),
 };
 ";
 
 /// A file with one hole that arithmetic owes, and one hypothesis in scope.
-/// The proof is a binder of class `0` of a runtime callee, so the call leaves
+/// The proof is a binder of class `ghost` of a runtime callee, so the call leaves
 /// it out and the checker decides it (`lang.md` 2.3).
 const ONE_HOLE: &str = "\
 pub extern needs_le: function (a: Nat, b: Nat, proof: Le(a, b)) -> Nat;
@@ -626,12 +626,12 @@ fn check_on_the_library(name: &str, text: &str) -> (u8, String, String) {
 }
 
 /// A resource with two constructors and a function that consumes one of its
-/// values, so that a use of it is one use at `1` (`lang.md` 1.1 and 2.4).
+/// values, so that a use of it is one use at `linear` (`lang.md` 1.1 and 2.4).
 /// `make` takes its input from its caller, so that a call of it computes
 /// something at runtime (`lang.md` 2.15).
 const FLAG: &str = "\
 (Event, Host, puts, exit, Exited) = std.effects;
-Flag = 1 type { up, down };
+Flag = linear type { up, down };
 make = function (n: u64) -> Flag {
     match eq(a = n, b = 3) {
         .Yes { .up }
@@ -649,7 +649,7 @@ spend = function (done: List(Event), host: Host(done), flag: Flag) -> (host: Hos
 #[test]
 fn a_value_read_once_on_each_path_is_one() {
     // Once on the path that returns and once on the one that gives the
-    // `Exited` of `exit`: exactly one use on every path is `1` (`lang.md`
+    // `Exited` of `exit`: exactly one use on every path is `linear` (`lang.md`
     // 1.2).
     let text = format!(
         "{FLAG}run = function (done: List(Event), host: Host(done), n: u64) -> Result((host: Host(append(_, done))), Exited) {{
@@ -668,14 +668,14 @@ fn a_value_read_once_on_each_path_is_one() {
     let (status, out, dump) = check_on_the_library("never_returns_read_on_both", &text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("flag: 1 Flag = make(n)"), "{dump}");
+    assert!(dump.contains("flag: linear Flag = make(n)"), "{dump}");
 }
 
 #[test]
 fn a_value_the_branch_that_never_returns_leaves_unused_stays_one() {
     // The `.No` path gives the `Exited` of `exit` and does not read `flag`:
     // that is the one thing such a branch is excused (`lang.md` 2.6), so the
-    // join is the `.Yes` path alone, and `flag` is `1`. This is the shape of
+    // join is the `.Yes` path alone, and `flag` is `linear`. This is the shape of
     // `.Some(value = cell) = found else { .None { .Error(reason = exit(status = 1)) } };`.
     let text = format!(
         "{FLAG}run = function (done: List(Event), host: Host(done), n: u64) -> Result((host: Host(append(_, done))), Exited) {{
@@ -691,7 +691,7 @@ fn a_value_the_branch_that_never_returns_leaves_unused_stays_one() {
     let (status, out, dump) = check_on_the_library("never_returns_leaves_unused", &text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("flag: 1 Flag = make(n)"), "{dump}");
+    assert!(dump.contains("flag: linear Flag = make(n)"), "{dump}");
 }
 
 // ---- the fields a pattern binds ------------------------------------------------
@@ -699,8 +699,8 @@ fn a_value_the_branch_that_never_returns_leaves_unused_stays_one() {
 #[test]
 fn a_payload_read_in_a_copyable_position_makes_its_binding_many() {
     // `x` is a binding, so the field `.Some(value = v)` binds is a path of it
-    // (`lang.md` 2.6). `==` reads `v` in a `*` position, which is more than
-    // once, and `x` is an `Option(u64)`, of class `*`, so that is allowed.
+    // (`lang.md` 2.6). `==` reads `v` in a `free` position, which is more than
+    // once, and `x` is an `Option(u64)`, of class `free`, so that is allowed.
     // `x` holds the input, so the `match` computes something at runtime
     // (`lang.md` 2.15).
     let text = "\
@@ -720,13 +720,16 @@ check = function (n: u64) -> u64 {
     let (status, out, dump) = check_on_the_library("pattern_payload_compared", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("x: * Option(u64) = Some(u64, n)"), "{dump}");
+    assert!(
+        dump.contains("x: free Option(u64) = Some(u64, n)"),
+        "{dump}"
+    );
 }
 
 #[test]
 fn a_payload_that_a_pattern_drops_makes_its_binding_many() {
     // `.Some` leaves the payload out, which is a field left unused: it stays
-    // in `x`, and `x` is `*`, so it may be dropped (`lang.md` 2.6).
+    // in `x`, and `x` is `free`, so it may be dropped (`lang.md` 2.6).
     let text = "\
 check = function (n: u64) -> u64 {
     x: Option(u64) = .Some(value = n);
@@ -739,13 +742,16 @@ check = function (n: u64) -> u64 {
     let (status, out, dump) = check_on_the_library("pattern_payload_dropped", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("x: * Option(u64) = Some(u64, n)"), "{dump}");
+    assert!(
+        dump.contains("x: free Option(u64) = Some(u64, n)"),
+        "{dump}"
+    );
 }
 
 #[test]
 fn a_field_used_once_in_every_branch_leaves_its_binding_one() {
     // The payload is consumed once in `.Some`, and `.None` has no field: taking
-    // the value apart is its one use there. So the binding is `1`
+    // the value apart is its one use there. So the binding is `linear`
     // (`lang.md` 2.6).
     let text = format!(
         "{FLAG}pick = function (n: u64) -> Option(Flag) {{
@@ -763,17 +769,20 @@ run = function (done: List(Event), host: Host(done), n: u64) -> (host: Host(appe
     let (status, out, dump) = check_on_the_library("pattern_field_once", &text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("held: 1 Option(Flag) = pick(n)"), "{dump}");
+    assert!(
+        dump.contains("held: linear Option(Flag) = pick(n)"),
+        "{dump}"
+    );
 }
 
 #[test]
 fn a_copyable_payload_of_an_owned_parameter_may_be_read_twice() {
-    // A parameter of type `1 Option(u64)` is taken apart at `1`, and its
-    // field of type `u64` comes into scope at `1 x *`, which is `*`: a `*`
+    // A parameter of type `linear Option(u64)` is taken apart at `linear`, and its
+    // field of type `u64` comes into scope at `linear x *`, which is `free`: a `free`
     // field of an owned value is copyable (`lang.md` 2.4 and 2.6). So `==`
-    // may read it in a `*` position.
+    // may read it in a `free` position.
     let text = "\
-check = function (x: 1 Option(u64)) -> u64 {
+check = function (x: linear Option(u64)) -> u64 {
     match x {
         .Some(value = v) {
             match v == 3 {
@@ -792,16 +801,16 @@ check = function (x: 1 Option(u64)) -> u64 {
 
 #[test]
 fn a_tuple_field_of_class_one_read_twice_is_refused_at_the_second_read() {
-    // `(a, b) = pair(n)` takes apart a value of class `1`, and no mark is
+    // `(a, b) = pair(n)` takes apart a value of class `linear`, and no mark is
     // inferred from the uses (`lang.md` 1.2): `a` has the class its field
-    // writes, `1`. `a == a` reads it twice, and the error stands on the
+    // writes, `linear`. `a == a` reads it twice, and the error stands on the
     // second read (`lang.md` 1.1). `b` is used once on each path, and `once`
     // uses each field once, so they are no error.
     let text = "\
-pair = function (n: u64) -> (a: 1 u64, b: 1 u64) {
+pair = function (n: u64) -> (a: linear u64, b: linear u64) {
     (a = n, b = n)
 };
-keep = function (value: 1 u64) -> u64 {
+keep = function (value: linear u64) -> u64 {
     value
 };
 check = function (n: u64) -> u64 {
@@ -811,7 +820,7 @@ check = function (n: u64) -> u64 {
         .No { keep(value = b) }
     }
 };
-once = function (n: u64) -> (a: 1 u64, b: 1 u64) {
+once = function (n: u64) -> (a: linear u64, b: linear u64) {
     (a, b) = pair(n);
     (a = keep(value = a), b = keep(value = b))
 };
@@ -820,7 +829,7 @@ once = function (n: u64) -> (a: 1 u64, b: 1 u64) {
     assert_eq!(status, 1, "{out}");
     assert!(out.contains("error[LUS4001]"), "{out}");
     assert!(
-        out.contains("`a` is used more than once, and its binder says `1`"),
+        out.contains("`a` is used more than once, and its binder says `linear`"),
         "{out}"
     );
     assert!(out.contains("main.lus:9:16"), "{out}");
@@ -831,14 +840,14 @@ once = function (n: u64) -> (a: 1 u64, b: 1 u64) {
 fn a_nested_field_of_class_one_read_twice_is_refused_at_the_second_read() {
     // `.Some(value = (index = index))` is a `match` on the payload inside the
     // branch of `.Some` (`lang.md` 2.6). No mark is inferred from the uses
-    // (`lang.md` 1.2): `index` has the class its field writes, `1`, so
+    // (`lang.md` 1.2): `index` has the class its field writes, `linear`, so
     // `index == index` reads it twice and the error stands on the second
     // read (`lang.md` 1.1). In `once` it is read once, which is no error.
     let text = "\
-make = function (n: u64) -> Option((index: 1 u64, other: u64)) {
+make = function (n: u64) -> Option((index: linear u64, other: u64)) {
     .Some(value = (index = n, other = n))
 };
-keep = function (value: 1 u64) -> u64 {
+keep = function (value: linear u64) -> u64 {
     value
 };
 twice = function (n: u64) -> u64 {
@@ -865,7 +874,7 @@ once = function (n: u64) -> u64 {
     assert_eq!(status, 1, "{out}");
     assert!(out.contains("error[LUS4001]"), "{out}");
     assert!(
-        out.contains("`index` is used more than once, and its binder says `1`"),
+        out.contains("`index` is used more than once, and its binder says `linear`"),
         "{out}"
     );
     assert!(out.contains("main.lus:11:28"), "{out}");
@@ -876,7 +885,7 @@ once = function (n: u64) -> u64 {
 /// import: the loop tests below keep the library out of the run, so that the
 /// errors they read are the program's own.
 const OWNED: &str = "\
-Flag = 1 type { up, down };
+Flag = linear type { up, down };
 make = function (n: u64) -> Flag {
     match n == 3 {
         .Yes { .up }
@@ -888,7 +897,7 @@ make = function (n: u64) -> Flag {
 #[test]
 fn a_binding_taken_apart_inside_a_loop_body_is_inferred_there() {
     // The binding and its `match` both stand in the body of the loop, so the
-    // payload read twice makes it `*` on each turn (`lang.md` 2.6 and 2.14).
+    // payload read twice makes it `free` on each turn (`lang.md` 2.6 and 2.14).
     let text = "\
 count = function (n: u64) -> u64 {
     loop (i: u64 = 0, found: u64 = 0) {
@@ -911,15 +920,18 @@ count = function (n: u64) -> u64 {
     let (status, out, dump) = check_on_the_library("pattern_in_a_loop", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("x: * Option(u64) = Some(u64, i'1)"), "{dump}");
+    assert!(
+        dump.contains("x: free Option(u64) = Some(u64, i'1)"),
+        "{dump}"
+    );
 }
 
 // ---- a loop state not used once on every path --------------------------------
 
 /// Two data states: `a` is read on the way out only, `b` on the way around
 /// only, where it becomes the next `a`. Neither is used once on every path,
-/// so both are `*` when their values fit `*` (`lang.md` 1.2), and they do:
-/// `start`, `x` and `7` are data, and `b` is `*` itself.
+/// so both are `free` when their values fit `free` (`lang.md` 1.2), and they do:
+/// `start`, `x` and `7` are data, and `b` is `free` itself.
 #[test]
 fn two_data_states_that_feed_each_other_are_both_many() {
     let text = "\
@@ -935,12 +947,12 @@ pub spread_ok = function (x: u64, start: u64) -> u64 {
     let (status, out, dump) = check_on_the_library("loop_state_spread_ok", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("a'1: * u64, b'1: * u64"), "{dump}");
+    assert!(dump.contains("a'1: free u64, b'1: free u64"), "{dump}");
 }
 
 /// `w` starts from the owned `world` and is dropped on the way around, where
-/// `puts(world, ..)` goes in its place. At `*` its values would need `world`
-/// many times, so `w` stays `1`, and its error says it is not used on the
+/// `puts(world, ..)` goes in its place. At `free` its values would need `world`
+/// many times, so `w` stays `linear`, and its error says it is not used on the
 /// way around. `world` is also used more than once, by the first value and
 /// by the body that runs many times; `lus check` shows the first error of the
 /// definition in source order (`lang.md` section 8), which is the one of `w`.
@@ -960,16 +972,16 @@ fn an_owned_state_dropped_on_the_way_around_stays_one_and_names_that_path() {
     let (status, out, dump) = check_on_the_library("loop_state_dropped_around", &text);
     assert_eq!(status, 1, "{out}");
     assert!(
-        out.contains("`w` is used 0 times, and its binder says `1`"),
+        out.contains("`w` is used 0 times, and its binder says `linear`"),
         "{out}"
     );
     assert!(out.contains("= count: 0 times\n"), "{out}");
     assert!(out.ends_with("1 error\n"), "{out}");
-    assert!(dump.contains("w: 1 Flag"), "{dump}");
+    assert!(dump.contains("w: linear Flag"), "{dump}");
 }
 
-/// `b` starts from the owned parameter `x`, so it stays `1`; `a` gets `b` on
-/// the way around, a state at `1`, so it stays `1` too (`lang.md` 1.2). The
+/// `b` starts from the owned parameter `x`, so it stays `linear`; `a` gets `b` on
+/// the way around, a state at `linear`, so it stays `linear` too (`lang.md` 1.2). The
 /// first error in source order is that of `b`, at the way out.
 #[test]
 fn a_state_fed_by_an_owned_parameter_keeps_both_states_at_one() {
@@ -987,15 +999,18 @@ fn a_state_fed_by_an_owned_parameter_keeps_both_states_at_one() {
     let (status, out, dump) = check_on_the_library("loop_state_spread", &text);
     assert_eq!(status, 1, "{out}");
     assert!(
-        out.contains("`b` is used 0 times, and its binder says `1`"),
+        out.contains("`b` is used 0 times, and its binder says `linear`"),
         "{out}"
     );
     assert!(out.ends_with("1 error\n"), "{out}");
-    assert!(dump.contains("a'1: 1 Flag, b'1: 1 Flag"), "{dump}");
+    assert!(
+        dump.contains("a'1: linear Flag, b'1: linear Flag"),
+        "{dump}"
+    );
 }
 
 /// `total` is read on the way out only, and its values are data, so it is
-/// `*`; the binding that mentions it is never used, so it is `0`.
+/// `free`; the binding that mentions it is never used, so it is `ghost`.
 #[test]
 fn a_data_state_read_on_the_way_out_only_is_many() {
     let text = "\
@@ -1015,11 +1030,11 @@ pub count = function (start: u64) -> u64 {
     let (status, out, dump) = check_on_the_library("loop_state_total", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("total: * u64"), "{dump}");
+    assert!(dump.contains("total: free u64"), "{dump}");
 }
 
 /// A data loop inside a data loop: each has a state read on its way out only,
-/// and the inner loop feeds the outer one. Both are decided at `*`.
+/// and the inner loop feeds the outer one. Both are decided at `free`.
 #[test]
 fn a_nested_data_loop_is_many_at_both_levels() {
     let text = "\
@@ -1041,12 +1056,12 @@ pub nested = function (start: u64) -> u64 {
     let (status, out, dump) = check_on_the_library("loop_state_nested", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("kept: * u64"), "{dump}");
-    assert!(dump.contains("seen: * u64"), "{dump}");
+    assert!(dump.contains("kept: free u64"), "{dump}");
+    assert!(dump.contains("seen: free u64"), "{dump}");
 }
 
-/// An owned `World` passed around and dropped on the way out: at `*` its
-/// first value would need `world` many times, so it stays `1`, and the error
+/// An owned `World` passed around and dropped on the way out: at `free` its
+/// first value would need `world` many times, so it stays `linear`, and the error
 /// stands at the way out, where it is not used.
 #[test]
 fn an_owned_state_dropped_on_the_way_out_stays_one_and_names_the_exit() {
@@ -1064,17 +1079,17 @@ fn an_owned_state_dropped_on_the_way_out_stays_one_and_names_the_exit() {
     let (status, out, dump) = check_on_the_library("loop_state_dropped_out", &text);
     assert_eq!(status, 1, "{out}");
     assert!(
-        out.contains("`w` is used 0 times, and its binder says `1`"),
+        out.contains("`w` is used 0 times, and its binder says `linear`"),
         "{out}"
     );
     assert!(out.contains("= count: 0 times\n"), "{out}");
     assert!(out.ends_with("1 error\n"), "{out}");
-    assert!(dump.contains("w: 1 Flag"), "{dump}");
+    assert!(dump.contains("w: linear Flag"), "{dump}");
 }
 
 /// The first value of `kept` is a binding whose own mark is not known yet.
-/// At `*` the binding is needed many times, which its value, data, allows,
-/// so the state is `*` and the program checks (`lang.md` 1.2).
+/// At `free` the binding is needed many times, which its value, data, allows,
+/// so the state is `free` and the program checks (`lang.md` 1.2).
 #[test]
 fn a_state_whose_first_value_is_a_binding_of_data_is_many() {
     let text = "\
@@ -1091,7 +1106,7 @@ pub through = function (start: u64) -> u64 {
     let (status, out, dump) = check_on_the_library("loop_state_through_data", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("kept: * u64"), "{dump}");
+    assert!(dump.contains("kept: free u64"), "{dump}");
 }
 
 // ---- a block that is the value of a pattern binding -----------------------------
@@ -1144,9 +1159,9 @@ go = function (done: List(Event), host: Host(done), n: u64) -> Exited {
     assert!(out.is_empty(), "{out}");
 }
 
-// ---- `0` on a type that holds nothing to erase ----------------------------------
+// ---- `ghost` on a type that holds nothing to erase ----------------------------------
 
-/// `0` on a binder whose type is of class `0` says nothing (`lang.md` 1.2):
+/// `ghost` on a binder whose type is of class `ghost` says nothing (`lang.md` 1.2):
 /// `Nat`, a proposition, and a list of copyable values are erased by their
 /// class, on a parameter and on a binding alike.
 #[test]
@@ -1154,37 +1169,37 @@ fn a_zero_mark_on_a_type_of_class_zero_is_refused() {
     for (name, text) in [
         (
             "zero_on_nat",
-            "pub f = function (n: 0 Nat, x: u64) -> u64 { x };\n",
+            "pub f = function (n: ghost Nat, x: u64) -> u64 { x };\n",
         ),
         (
             "zero_on_a_proposition",
-            "pub f = function (x: u64, small: 0 Lt(nat(x), 9)) -> u64 { x };\n",
+            "pub f = function (x: u64, small: ghost Lt(nat(x), 9)) -> u64 { x };\n",
         ),
         (
             "zero_on_a_list_of_numbers",
-            "pub f = function (items: 0 List(u64), x: u64) -> u64 { x };\n",
+            "pub f = function (items: ghost List(u64), x: u64) -> u64 { x };\n",
         ),
         (
             "zero_on_a_binding_of_nat",
-            "pub f = function (x: u64) -> u64 {\n    n: 0 Nat = nat(x);\n    x\n};\n",
+            "pub f = function (x: u64) -> u64 {\n    n: ghost Nat = nat(x);\n    x\n};\n",
         ),
     ] {
         let (status, out, _) = check_on_the_library(name, text);
         assert_eq!(status, 1, "{name}: {out}");
         assert!(out.contains("error[LUS2018]"), "{name}: {out}");
-        assert!(out.contains("the `0` says nothing"), "{name}: {out}");
+        assert!(out.contains("the `ghost` says nothing"), "{name}: {out}");
         assert!(out.ends_with("1 error\n"), "{name}: {out}");
     }
 }
 
 /// The mark is written where it changes how the binder holds the value
-/// (`lang.md` 1.2): on a type of class `*`, and on a list whose items are of
+/// (`lang.md` 1.2): on a type of class `free`, and on a list whose items are of
 /// a class not known, which may be tokens at an instance.
 #[test]
 fn a_zero_mark_on_a_type_that_may_hold_something_is_accepted() {
     let text = "\
-pub f = function (held: 0 u64, x: u64, same: Eq(x, held)) -> u64 { x };
-pub g = function (T: Type, items: 0 List(T), x: u64) -> u64 { x };
+pub f = function (held: ghost u64, x: u64, same: Eq(x, held)) -> u64 { x };
+pub g = function (T: Type, items: ghost List(T), x: u64) -> u64 { x };
 pub h = function (n: Nat, items: List(u64), x: u64) -> u64 {
     m: Nat = .Succ(n);
     x
@@ -1198,7 +1213,7 @@ pub h = function (n: Nat, items: List(u64), x: u64) -> u64 {
 // ---- a declared value in the program ---------------------------------------------
 
 /// A declared value in the program is an address, which the linker gives
-/// (`lang.md` 2.2): one of any other type of class `*` would be a load from
+/// (`lang.md` 2.2): one of any other type of class `free` would be a load from
 /// a symbol at each mention.
 #[test]
 fn a_declared_value_in_the_program_that_is_no_address_is_refused() {
@@ -1257,7 +1272,10 @@ pub main = function (host: Host(.Nil)) -> Exited {
     let (status, out, dump) = check_on_the_library("ref_of_a_static_cell", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("at: * Ref(Ref(u64)) = counter.ref"), "{dump}");
+    assert!(
+        dump.contains("at: free Ref(Ref(u64)) = counter.ref"),
+        "{dump}"
+    );
 }
 
 /// The same for a declared value of type `Ref(T)`.
@@ -1276,7 +1294,10 @@ pub main = function (host: Host(.Nil)) -> Exited {
     let (status, out, dump) = check_on_the_library("ref_of_a_declared_value", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("at: * Ref(Ref(u64)) = UART0.ref"), "{dump}");
+    assert!(
+        dump.contains("at: free Ref(Ref(u64)) = UART0.ref"),
+        "{dump}"
+    );
 }
 
 /// The word is read-only: a write through its address finds no access.
@@ -1358,7 +1379,7 @@ pub on_key = function (count: u64, n: const u64) -> u64 {
 #[test]
 fn a_local_constant_given_a_constant_by_its_name_is_its_value() {
     let text = "\
-pub Pair = * type { pub Pair(first: u64, rest: Array(u64, 3)) };
+pub Pair = free type { pub Pair(first: u64, rest: Array(u64, 3)) };
 pub pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);
 pub first = function () -> u64 { p: const Pair = pair; p.first };
 pub unused = function () -> u64 { p: const Pair = pair; 0 };
@@ -1384,7 +1405,7 @@ pub written = function (j: u64, inside: Lt(nat(j), 3)) -> u64 {
 #[test]
 fn a_hypothesis_names_the_value_a_binding_had() {
     let text = "\
-Tok = 1 type { Tok };
+Tok = linear type { Tok };
 act = function (t: Tok) -> Tok { t };
 pick = function (n: u64) -> u64 {
     d = Option.Some(value = function (t: Tok) -> Tok { x = act(t); x });
@@ -1401,8 +1422,8 @@ pick = function (n: u64) -> u64 {
 
 // ---- a call through a function value ---------------------------------------------
 
-/// A value of a tracked function type is of class `0`, so a parameter of
-/// that type is held at `0`, and a call through it is no mention of an
+/// A value of a tracked function type is of class `ghost`, so a parameter of
+/// that type is held at `ghost`, and a call through it is no mention of an
 /// action (rule 6 of `lang.md` 1.3): `step` is no action, in the checker and
 /// in the kernel alike.
 #[test]
@@ -1425,7 +1446,7 @@ step = tracked function (f: tracked function (tok: Tok) -> (tok: Tok)) -> u64 {
 /// A key stands on a definition at the top level, which is compiled once
 /// per value (`lang.md` 2.15). A function type with a key is written as the
 /// type of a field, and a value of it is read through a key, where the call
-/// is direct, or held at `0`, where a lambda with a key runs nothing. In a
+/// is direct, or held at `ghost`, where a lambda with a key runs nothing. In a
 /// function the checker runs, a binder written `const T` is no key, and a
 /// local function may have one.
 #[test]
@@ -1445,7 +1466,7 @@ pub both = function (y: u64) -> u64 {
         .No { b }
     }
 };
-pub Runner = * type {
+pub Runner = free type {
     pub Runner(run: function (x: u64, n: const u64) -> u64),
 };
 pub runner: Runner = .Runner(run = pick);
@@ -1454,7 +1475,7 @@ pub through = function (y: u64, r: const Runner = runner) -> u64 {
 };
 pub direct = function (y: u64) -> u64 { through(y) };
 pub Pick = function (n: const u64, y: u64) -> u64;
-pub erased = function (x: u64, f: 0 Pick) -> u64 { x };
+pub erased = function (x: u64, f: ghost Pick) -> u64 { x };
 pub lambda = function (x: u64) -> u64 {
     erased(x, f = function (n: const u64, y: u64) -> u64 { y })
 };
@@ -1469,22 +1490,22 @@ pub three: u64 = const first(n = 3);
     assert!(out.is_empty(), "{out}");
 }
 
-/// A `Type` binder of a function type of class `0` is chosen nowhere, so a
+/// A `Type` binder of a function type of class `ghost` is chosen nowhere, so a
 /// lemma that takes one, or one that takes a family of types, may be given
-/// to a function that runs and holds it at `0` (`lang.md` 2.15).
+/// to a function that runs and holds it at `ghost` (`lang.md` 2.15).
 #[test]
 fn a_type_binder_on_an_erased_function_value_is_accepted() {
     let text = "\
 (Event, Host, exit, Exited) = std.effects;
 extern word_in: function () -> u64;
-same = 0 function (T: Type, x: T) -> T { x };
-on_type = function (a: u64, f: 0 function (T: Type, x: T) -> T) -> u64 {
+same = ghost function (T: Type, x: T) -> T { x };
+on_type = function (a: u64, f: ghost function (T: Type, x: T) -> T) -> u64 {
     t: Eq(f(a, T = u64), f(a, T = u64)) = .Refl;
     a
 };
 Word = function (n: u64) -> Type { u64 };
-made = 0 function (F: function (n: u64) -> Type, x: F(0)) -> F(0) { x };
-on_family = function (a: u64, f: 0 function (F: function (n: u64) -> Type, x: F(0)) -> F(0)) -> u64 {
+made = ghost function (F: function (n: u64) -> Type, x: F(0)) -> F(0) { x };
+on_family = function (a: u64, f: ghost function (F: function (n: u64) -> Type, x: F(0)) -> F(0)) -> u64 {
     t: Eq(f(Word, a), f(Word, a)) = .Refl;
     a
 };
@@ -1501,8 +1522,8 @@ pub main = function (host: Host(.Nil)) -> Exited {
 // ---- the class of a top-level array ------------------------------------------------
 
 /// An array has the class of its items (`lang.md` 2.10), so an array of
-/// numbers at the top level is a constant of class `*`, and an array of a
-/// `1 type` is a value of class `1` from nothing (`lang.md` 2.2).
+/// numbers at the top level is a constant of class `free`, and an array of a
+/// `linear type` is a value of class `linear` from nothing (`lang.md` 2.2).
 #[test]
 fn a_top_level_array_has_the_class_of_its_items() {
     let text = "pub table: Array(u64, 8) = [0; 8];\n";
@@ -1510,7 +1531,7 @@ fn a_top_level_array_has_the_class_of_its_items() {
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
     let text = "\
-pub Fd = 1 type { pub Fd(raw: u64) };
+pub Fd = linear type { pub Fd(raw: u64) };
 pub pair: Array(Fd, 2) = [.Fd(raw = 1), .Fd(raw = 2)];
 ";
     let (status, out, _) = check_on_the_library("top_level_array_of_resources", text);
@@ -1563,7 +1584,7 @@ fn a_scrutinee_over_a_call_of_values_that_are_not_closed_is_checked() {
 (Event, Host, puts) = std.effects;
 memory = std.memory;
 f1 = function (x0: i32, x1: i32) -> i32 {
-    v2: i32 = { x1 & x1 };
+    v2: i32 = { and(a = x1, b = x1).result };
     v3: i32 = match sub_checked(a = v2, b = 18) {
         .Ok(value = (diff = s3)) { s3 }
         .Error { x1 }
@@ -1572,12 +1593,12 @@ f1 = function (x0: i32, x1: i32) -> i32 {
 };
 run = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     anchor: u64 = 0;
-    zero_u64: u64 = { memory.address(at = anchor.ref) & 0 };
+    zero_u64: u64 = { and(a = memory.address(at = anchor.ref), b = 0).result };
     (to = zero_i32) = convert_wrap(x = zero_u64, sign = .Signed, width = .W32);
     k2: i32 = -1112667302;
-    in3: i32 = { zero_i32 ^ k2 };
+    in3: i32 = { xor(a = zero_i32, b = k2).result };
     k4: i32 = 893459278;
-    in5: i32 = { zero_i32 ^ k4 };
+    in5: i32 = { xor(a = zero_i32, b = k4).result };
     r = f1(x0 = in3, x1 = in5);
     match r == 893459260 {
         .Yes { }
@@ -1655,9 +1676,9 @@ Node = type {
 Holds = tracked type (root: Option(Ref(Node))) {
     Leaf: Self(.None),
     Branch(
-        p: 0 Ref(Node),
-        left: 0 Option(Ref(Node)),
-        right: 0 Option(Ref(Node)),
+        p: ghost Ref(Node),
+        left: ghost Option(Ref(Node)),
+        right: ghost Option(Ref(Node)),
         access: Access(p, .Node(left, right)),
         alloc: Alloc(p),
         lower: Self(left),
@@ -1665,7 +1686,7 @@ Holds = tracked type (root: Option(Ref(Node))) {
     ): Self(.Some(value = p)),
 };
 make = function (state: Heap, depth: u64) -> (state, tree: Option(Ref(Node)), holds: Holds(tree)) {
-    .Some(value = (at = p)) = memory.alloc(T = Node).made else {
+    .Some(value = (at = p)) = memory.allocate(T = Node).made else {
         .None { (tree = .None, holds = .Leaf) }
     };
     match depth == 0 {
@@ -1689,7 +1710,7 @@ make = function (state: Heap, depth: u64) -> (state, tree: Option(Ref(Node)), ho
 
 // ---- a token in a tuple that names its content ------------------------------
 
-/// An array in a field written `0` is nothing at runtime, so a tuple that
+/// An array in a field written `ghost` is nothing at runtime, so a tuple that
 /// holds one is no local with an address (`lang.md` 2.10): a pattern takes
 /// the tokens out of it once each. The loop swaps its two blocks at each
 /// turn, and its result names the content of each by an erased field.
@@ -1699,14 +1720,14 @@ fn a_token_taken_out_of_a_tuple_with_an_erased_array_is_used_once() {
 (Ref, Access) = std.memory;
 swapped = function (a0: Ref(Array(u64, 4)), a0_access: Access(a0, [.Uninit; 4]),
                     b0: Ref(Array(u64, 4)), b0_access: Access(b0, [.Uninit; 4]))
-    -> (a: Ref(Array(u64, 4)), b: Ref(Array(u64, 4)), ac: 0 Array(u64, 4), a_access: Access(a, ac),
-        bc: 0 Array(u64, 4), b_access: Access(b, bc)) {
+    -> (a: Ref(Array(u64, 4)), b: Ref(Array(u64, 4)), ac: ghost Array(u64, 4), a_access: Access(a, ac),
+        bc: ghost Array(u64, 4), b_access: Access(b, bc)) {
     done: (
         a: Ref(Array(u64, 4)),
         b: Ref(Array(u64, 4)),
-        ac: 0 Array(u64, 4),
+        ac: ghost Array(u64, 4),
         a_access: Access(a, ac),
-        bc: 0 Array(u64, 4),
+        bc: ghost Array(u64, 4),
         b_access: Access(b, bc),
     ) = loop (
         r: u64 = 0,
@@ -1790,7 +1811,7 @@ get = function (
     dim: u64,
     dim_ok: Eq(nat(dim), 128),
     left: Ref(Array(u64, nat(count))),
-    first: 0 Array(u64, nat(count)),
+    first: ghost Array(u64, nat(count)),
     first_filled: Filled(first),
     read_a: Access(left, first),
     i: u64,
@@ -1819,7 +1840,7 @@ fn a_token_in_the_value_of_a_loop_that_captures_is_found_under_its_binding() {
     let text = "\
 (Ref, Access) = std.memory;
 Held = tracked type (size: usize, data: Ref(Array(u8, nat(size)))) {
-    Held(cells: 0 Array(u8, nat(size)), full: Filled(cells), stored: Access(data, cells)),
+    Held(cells: ghost Array(u8, nat(size)), full: Filled(cells), stored: Access(data, cells)),
 };
 copy = function (
     size: usize,
@@ -1827,7 +1848,7 @@ copy = function (
     open: Held(size, data),
     n: Nat,
     buffer: Ref(Array(u8, n)),
-    from: 0 Array(u8, n),
+    from: ghost Array(u8, n),
     access: Access(buffer, from),
     full: Filled(from),
     count: usize,
@@ -1835,10 +1856,10 @@ copy = function (
     fits: Le(nat(count), nat(size)),
 ) -> (open, access) {
     .Held = open;
-    done: (now: 0 Array(u8, nat(size)), filled: Filled(now), stored: Access(data, now)) = loop (
+    done: (now: ghost Array(u8, nat(size)), filled: Filled(now), stored: Access(data, now)) = loop (
         i: usize = 0,
         below: Le(nat(i), nat(count)),
-        now: 0 Array(u8, nat(size)),
+        now: ghost Array(u8, nat(size)),
         filled: Filled(now) = _,
         stored: Access(data, now),
     ) {
@@ -1870,7 +1891,7 @@ copy = function (
 fn a_cycle_through_the_mail_of_a_kind_is_positive() {
     let text = "\
 (Ref, Access) = std.memory;
-OpKind = * type { Read, Spawn };
+OpKind = free type { Read, Spawn };
 SpawnOp: Type;
 ReadOp = type { Read(count: u64) };
 ReadMail = type { Asked(op: ReadOp), Replied(count: u64) };
@@ -1899,7 +1920,7 @@ SpawnOp = type { Spawn(first: Stepped) };
 #[test]
 fn a_type_in_a_branch_of_a_field_typed_by_a_match_is_positive_and_recursed_on() {
     let text = "\
-Kind = * type { Leaf, Deep };
+Kind = free type { Leaf, Deep };
 Tree = type {
     Tip,
     Fork(kind: Kind, below: match kind { .Leaf { u64 } .Deep { Self } }),

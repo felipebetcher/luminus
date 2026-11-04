@@ -20,7 +20,7 @@
       (fields
         (binder item
           (type
-            (mark 0
+            (mark ghost
               (name u64))))
         (binder tail
           (type

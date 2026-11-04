@@ -39,7 +39,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
             .No { sum }
         };
         byte = bytes.value(b = raw[i]);
-        self(i = i + 1, sum = sum ^ byte)
+        self(i = i + 1, sum = xor(a = sum, b = byte).result)
     };
     match folded == 8 {
         .Yes { puts(text = "the eight bytes fold to 8"); }

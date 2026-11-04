@@ -1,7 +1,7 @@
-//! The two readings of an array (`lang.md` 2.10): an array held at `1` or
-//! `*` is `n` values, and a type names it by its name, the list of the
+//! The two readings of an array (`lang.md` 2.10): an array held at `linear` or
+//! `free` is `n` values, and a type names it by its name, the list of the
 //! contents of its cells, every one full. So it is `Filled`, and its bytes
-//! are a value of its type. An array held at `0` is a list of contents nothing
+//! are a value of its type. An array held at `ghost` is a list of contents nothing
 //! is known of. Each
 //! program is checked by the elaborator and then by the kernel.
 //!
@@ -58,7 +58,7 @@ fn a_parameter_in_hand_is_read_back_whole() {
 #[test]
 fn a_tuple_of_values_in_hand_is_read_back_whole() {
     accepted(
-        "probe = function (T: * Type, x: T, y: u64) -> (got: T, n: u64) {
+        "probe = function (T: free Type, x: T, y: u64) -> (got: T, n: u64) {
             pair: (got: T, n: u64) = (got = x, n = y);
             at = pair.ref;
             at.deref
@@ -72,7 +72,7 @@ fn a_tuple_of_values_in_hand_is_read_back_whole() {
 #[test]
 fn a_written_filled_of_a_parameter_in_hand_is_decided() {
     accepted(
-        "probe = function (T: * Type, x: T) -> T {
+        "probe = function (T: free Type, x: T) -> T {
             full: Filled(x) = _;
             x
         };",
@@ -93,12 +93,12 @@ fn a_literal_written_is_read_back_whole() {
     );
 }
 
-/// A binder held at `0` is given a list of contents, and knows nothing of it
+/// A binder held at `ghost` is given a list of contents, and knows nothing of it
 /// unless its signature says so. A caller with the array in hand decides
 /// what the signature asks; one with an erased array cannot.
 #[test]
 fn an_erased_binder_takes_the_fullness_its_signature_states() {
-    let need = "pub need = function (n: u64, xs: 0 Array(u8, 4), full: Filled(xs)) -> u64 {\n\
+    let need = "pub need = function (n: u64, xs: ghost Array(u8, 4), full: Filled(xs)) -> u64 {\n\
                 \x20   n\n\
                 };\n";
     accepted(&format!(
@@ -108,7 +108,7 @@ fn an_erased_binder_takes_the_fullness_its_signature_states() {
     ));
     refused(
         &format!(
-            "{need}pub caller = function (n: u64, cells: 0 Array(u8, 4)) -> u64 {{\n\
+            "{need}pub caller = function (n: u64, cells: ghost Array(u8, 4)) -> u64 {{\n\
              \x20   need(n, xs = cells)\n\
              }};\n"
         ),
@@ -143,7 +143,7 @@ fn the_bytes_of_an_array_in_hand_are_that_array() {
 #[test]
 fn the_bytes_of_an_erased_array_are_not_an_integer() {
     refused(
-        "pub word = function (cells: 0 Array(u8, 4)) -> u64 {\n\
+        "pub word = function (cells: ghost Array(u8, 4)) -> u64 {\n\
          \x20   proof: bytes.Valid(u32, bytes.to_bytes(cells)) = _;\n\
          \x20   0\n\
          };\n",
@@ -232,7 +232,7 @@ fn an_array_in_a_tuple_or_in_a_literal_is_read_by_index() {
 #[test]
 fn a_repeat_of_a_count_not_known_is_spelled_one_way() {
     accepted(
-        "pub zero = function (n: u64, at: Ref(Array(u64, nat(n))), old: 0 Array(u64, nat(n)), access: Access(at, old))\n\
+        "pub zero = function (n: u64, at: Ref(Array(u64, nat(n))), old: ghost Array(u64, nat(n)), access: Access(at, old))\n\
          \x20   -> (access: Access(at, [0; nat(n)])) {\n\
          \x20   mut at.deref = [0; nat(n)];\n\
          };\n",
@@ -288,12 +288,12 @@ fn a_local_of_ten_thousand_cells_is_written_and_read() {
     );
 }
 
-/// A parameter of an erased function is held at `0`, whatever its mark: it
+/// A parameter of an erased function is held at `ghost`, whatever its mark: it
 /// names no value in hand.
 #[test]
 fn a_parameter_of_an_erased_function_is_not_in_hand() {
     refused(
-        "pub word = 0 function (xs: Array(u8, 4)) -> bytes.Valid(u32, bytes.to_bytes(xs)) {\n\
+        "pub word = ghost function (xs: Array(u8, 4)) -> bytes.Valid(u32, bytes.to_bytes(xs)) {\n\
          \x20   _\n\
          };\n",
         "LUS3005",
@@ -344,7 +344,7 @@ fn a_field_of_a_call_given_values_is_read_by_index() {
          pub extern counted_of: function (count: u64) -> Counted;\n\
          pub direct = function (n: u64) -> u64 {\n\
          \x20   counted = counted_of(count = n);\n\
-         \x20   counted.count ^ counted.items[4999]\n\
+         \x20   xor(a = counted.count, b = counted.items[4999]).result\n\
          };\n\
          pub any = function (n: u64, i: u64, inside: Lt(nat(i), 5000)) -> u64 {\n\
          \x20   counted = counted_of(count = n);\n\
@@ -361,7 +361,7 @@ fn a_call_given_an_erased_array_is_not_in_hand() {
     let same = "pub extern same: function (a: Array(u64, 2)) -> Array(u64, 2);\n";
     refused(
         &format!(
-            "{same}pub erased = function (cells: 0 Array(u64, 2)) -> u64 {{\n\
+            "{same}pub erased = function (cells: ghost Array(u64, 2)) -> u64 {{\n\
              \x20   fact: Filled(same(a = cells)) = _;\n\
              \x20   0\n\
              }};\n"

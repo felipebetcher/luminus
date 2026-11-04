@@ -5,18 +5,18 @@
 
 Fam = type (G: function (u: Unit) -> Type) { Fam };
 
-Rec = * type {
+Rec = free type {
     Rec(
         Args: Type,
-        Out: function (args: 0 Args) -> Type,
-        step: function (args: 0 Args, k: Fam(function (u) { Out(args) })) -> u64,   //~ ERROR LUS4028
+        Out: function (args: ghost Args) -> Type,
+        step: function (args: ghost Args, k: Fam(function (u) { Out(args) })) -> u64,   //~ ERROR LUS4028
     ),
 };
 
-Fixed = * type {
+Fixed = free type {
     Fixed(
         Args: Type,
-        Out: function (args: 0 Args) -> Type,
-        step: function (args: 0 Args, objective: Objective(Args), k: Fam(function (u) { Out(args) })) -> u64,
+        Out: function (args: ghost Args) -> Type,
+        step: function (args: ghost Args, objective: Objective(Args), k: Fam(function (u) { Out(args) })) -> u64,
     ),
 };

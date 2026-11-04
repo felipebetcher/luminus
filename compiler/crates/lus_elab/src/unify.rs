@@ -1142,7 +1142,7 @@ fn waits_on_an_argument<'r>(
 /// A global with no body is an `extern` or an `axiom`, so nothing unfolds the
 /// call: what it is turns on its arguments alone. `nat(?count)` is such a call,
 /// and `nat(1)` is the closed number `1` (`lang.md` 2.11), so the call against
-/// `1` decides nothing until `?count` is known. Such an equation waits, as one
+/// `linear` decides nothing until `?count` is known. Such an equation waits, as one
 /// that meets a stuck `match` does (`lang.md` 2.3), and is tried again when the
 /// unknown is solved. Once every unknown of the call is solved the call is what
 /// it is, and a difference is a mismatch.

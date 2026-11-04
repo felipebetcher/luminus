@@ -1,9 +1,9 @@
-// `heap` is a `Heap`, of class `1`, so it must reach exactly one runtime use
+// `heap` is a `Heap`, of class `linear`, so it must reach exactly one runtime use
 // (lang.md 1.1). Each argument of `pair` is counted once, so `heap` reaches
-// `*`, which does not fit `1`. The marker is on the use that broke it, the
+// `free`, which does not fit `linear`. The marker is on the use that broke it, the
 // second one.
 
-Heap = 1 type { Heap };
+Heap = linear type { Heap };
 
 pair = function (first: Heap, second: Heap) -> (first: Heap, second: Heap) {
     (first, second)

@@ -6,9 +6,9 @@
 //! classes the pass wrote for the bindings and for the state of the loops.
 //!
 //! Every variable counts at the class of its type (`lang.md` 1.3, rule 2):
-//! `Heap` is declared `1 Type` and `u64` is declared `* Type`, so a `Heap` is
+//! `Heap` is declared `linear Type` and `u64` is declared `free Type`, so a `Heap` is
 //! used exactly once and a `u64` any number of times. Nothing is written on
-//! a binder but `0`, `1` and `tracked` (`lang.md` 1.2).
+//! a binder but `ghost`, `linear` and `tracked` (`lang.md` 1.2).
 //!
 //! The last part is the fourth class, on the fixture of tokens: `Heap` there
 //! is declared `tracked Type`, a token, which is counted and never in the
@@ -159,17 +159,17 @@ fn fix_at(
 /// with no size, records over it, and functions that take it at each class.
 struct Setup {
     b: Builder,
-    /// The type `Heap`, declared of `1 Type`.
+    /// The type `Heap`, declared of `linear Type`.
     heap: TermId,
-    /// The type `u64`, declared of `* Type`.
+    /// The type `u64`, declared of `free Type`.
     num: TermId,
-    /// `Box = type { box(heap: Heap, tag: u64); };`, of class `1`.
+    /// `Box = type { box(heap: Heap, tag: u64); };`, of class `linear`.
     boxed: TypeConId,
     box_of: CtorId,
     box_ty: TermId,
     /// `Pair = type { pair(first: Heap, spare: Heap); };`
     pair_ty: TermId,
-    /// `Opt = type { none; some(value: Heap); };`, of class `1`.
+    /// `Opt = type { none; some(value: Heap); };`, of class `linear`.
     opt: TypeConId,
     none: CtorId,
     some: CtorId,
@@ -179,12 +179,12 @@ struct Setup {
     maybe: TypeConId,
     nothing: CtorId,
     just: CtorId,
-    /// `Two = type { one; two(n: u64); };`, of class `*` and no subsingleton.
+    /// `Two = type { one; two(n: u64); };`, of class `free` and no subsingleton.
     two: TypeConId,
     one_of: CtorId,
     two_of: CtorId,
     two_ty: TermId,
-    /// `Unit = type { unit; };`, a subsingleton of class `0`.
+    /// `Unit = type { unit; };`, a subsingleton of class `ghost`.
     unit: TypeConId,
     unit_of: CtorId,
     unit_ty: TermId,
@@ -200,9 +200,9 @@ struct Setup {
     box_up: GlobalId,
     /// `spend: function(h: Heap) -> u64;`
     spend: GlobalId,
-    /// `ignore: function(h: 0 Heap, x: u64) -> u64;`
+    /// `ignore: function(h: ghost Heap, x: u64) -> u64;`
     ignore: GlobalId,
-    /// `ignore_num: function(n: 0 u64, x: u64) -> u64;`
+    /// `ignore_num: function(n: ghost u64, x: u64) -> u64;`
     ignore_num: GlobalId,
     /// `join: function(a: Heap, b: Heap) -> Heap;`
     join: GlobalId,
@@ -210,13 +210,13 @@ struct Setup {
     plus: GlobalId,
     /// `run_many: function(f: function (y: u64) -> Heap, x: u64) -> Heap;`
     run_many: GlobalId,
-    /// The same with the lambda written `1`.
+    /// The same with the lambda written `linear`.
     run_one: GlobalId,
     /// `join_opt: function(a: Opt, b: Opt) -> Opt;`
     join_opt: GlobalId,
     /// `lemma: function(x: u64) -> u64;`, which a test marks erased.
     lemma: GlobalId,
-    /// `extern Wrap: function (n: 0 u64) -> Type;`, to write a type that holds
+    /// `extern Wrap: function (n: ghost u64) -> Type;`, to write a type that holds
     /// a term.
     wrap: GlobalId,
     /// `drain: function(a: Heap, b: Heap, n: u64) -> Empty;`
@@ -632,8 +632,8 @@ fn an_owned_name_at_an_erased_parameter_is_not_used_at_all() {
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
 }
 
-/// `1 x: u64` is a copyable value this binder consumes once (`lang.md` 1.2):
-/// it counts at `1`, so a second use is refused.
+/// `linear x: u64` is a copyable value this binder consumes once (`lang.md` 1.2):
+/// it counts at `linear`, so a second use is refused.
 #[test]
 fn a_copyable_value_written_one_is_used_exactly_once() {
     let mut s = Setup::new();
@@ -652,8 +652,8 @@ fn a_copyable_value_written_one_is_used_exactly_once() {
 }
 
 /// `x: T` has the class the sort of `T` says (`lang.md` 1.3, rule 2): under
-/// `T: * Type` it may be used twice, and under bare `Type` its class is not
-/// known and counts as `1`.
+/// `T: free Type` it may be used twice, and under bare `Type` its class is not
+/// known and counts as `linear`.
 #[test]
 fn a_variable_of_a_type_variable_counts_at_the_class_of_its_sort() {
     let used_twice = |class: SortClass| {
@@ -680,8 +680,8 @@ fn a_variable_of_a_type_variable_counts_at_the_class_of_its_sort() {
         let errors = used_twice(class);
         refused(only(&errors), CheckCode::Usage, 3, None);
     }
-    // Under `0 Type` the value is erased, and `pass` takes it at the class
-    // of `T`, which is `0` too: nothing is used.
+    // Under `ghost Type` the value is erased, and `pass` takes it at the class
+    // of `T`, which is `ghost` too: nothing is used.
     assert_eq!(used_twice(SortClass::Zero), Vec::new());
 }
 
@@ -795,14 +795,14 @@ fn an_owned_binding_that_nothing_uses_is_refused_at_the_binding() {
 }
 
 /// A copyable binding that nothing uses is no error, and a binding written
-/// `0` is erased: its value counts nothing (`lang.md` 1.3, rule 1).
+/// `ghost` is erased: its value counts nothing (`lang.md` 1.3, rule 1).
 #[test]
 fn a_binding_counts_its_value_by_its_class() {
     let mut s = Setup::new();
     let ty = s.heap_at(10);
     let h = s.b.written(Written::None, "h", ty);
     let x = s.b.written(Written::None, "x", s.num);
-    // n = plus(x, x); m: 0 Heap = keep(h); x
+    // n = plus(x, x); m: ghost Heap = keep(h); x
     let first = var(&mut s.b, 0, 2);
     let second = var(&mut s.b, 0, 3);
     let sum = call(&mut s.b, s.plus, &[first, second]);
@@ -894,7 +894,7 @@ fn a_copyable_binding_used_twice_runs_its_value_once() {
 }
 
 /// A path bound to a name flows into the binder and is counted at its class
-/// (`lang.md` 2.7): `y: u64 = z; plus(y, y)` with `z: 1 u64` uses `z` more
+/// (`lang.md` 2.7): `y: u64 = z; plus(y, y)` with `z: linear u64` uses `z` more
 /// than once, as `plus(z, z)` does. The value `spend(h)` above runs once
 /// instead, and `h` is used once however often `n` is.
 #[test]
@@ -920,7 +920,7 @@ fn a_path_bound_to_a_copyable_name_is_used_at_the_class_of_the_binder() {
 }
 
 /// A copyable path bound to a copyable name is no error. The same path bound
-/// to a name written `1` is one use of `z`: the name is what a copyable
+/// to a name written `linear` is one use of `z`: the name is what a copyable
 /// argument then uses more than once, so the error is on `y` alone.
 #[test]
 fn a_path_bound_to_a_name_written_one_is_one_use_of_the_path() {
@@ -1396,7 +1396,7 @@ fn a_tuple_field_that_a_pattern_binding_drops_is_refused_at_the_binding() {
 
 /// The type of a hypothesis stands under the fields and the hypotheses
 /// before it (`lang.md` 2.6), and is read there, not under the hypothesis
-/// itself. Here it calls `g`, a function held at `0`, which is closed, so
+/// itself. Here it calls `g`, a function held at `ghost`, which is closed, so
 /// the call is a term (rule 6 of `lang.md` 1.3). Read one binder too deep,
 /// the callee would be the field `f`, a function the program holds and does
 /// not know, whose call stands in code only.
@@ -1405,7 +1405,7 @@ fn the_type_of_a_hypothesis_is_read_under_the_binders_before_it() {
     // Eq = type (T: Type, left: T) { Refl: Self(left, left) };
     // Coder = type { coder(f: function (y: u64) -> u64); };
     // first = function (T: Type, k: u64) -> Type { T };
-    // function (o: Coder, x: u64, g: 0 function (y: u64) -> u64) -> u64 {
+    // function (o: Coder, x: u64, g: ghost function (y: u64) -> u64) -> u64 {
     //     match o { coder(f), h: Eq(first(Coder, g(x)), o, coder(f)) => x }
     // }
     let mut s = Setup::new();
@@ -1815,13 +1815,13 @@ fn a_binding_a_neutral_branch_uses_twice_is_refused_at_the_second_use() {
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
     assert_eq!(error.error.related, vec![(Origin(60), "first use")]);
     // The `gone` of the neutral block is the first `Let`: an `Empty`, of
-    // class `0`, whose value may not end and so runs (`lang.md` 2.8). `y` is
+    // class `ghost`, whose value may not end and so runs (`lang.md` 2.8). `y` is
     // the second, a `Box`.
     assert_eq!(run.let_mark(0), Some(Mark::One));
     assert_eq!(run.let_mark(1), Some(Mark::One));
 }
 
-/// A parameter at `1` that a neutral branch uses twice is refused at the
+/// A parameter at `linear` that a neutral branch uses twice is refused at the
 /// second use, as on any path (`lang.md` 1.1).
 #[test]
 fn a_parameter_a_neutral_branch_uses_twice_is_refused_at_the_second_use() {
@@ -1962,7 +1962,7 @@ fn a_lambda_passed_where_it_runs_once_still_captures_nothing() {
     refused(only(&errors), CheckCode::CapturesARuntimeVariable, 2, None);
 }
 
-/// A lambda may mention a variable outside it in an erased position: a `0`
+/// A lambda may mention a variable outside it in an erased position: a `ghost`
 /// capture costs nothing (`lang.md` 2.5).
 #[test]
 fn a_lambda_may_mention_a_name_outside_it_where_it_is_erased() {
@@ -2046,7 +2046,7 @@ fn a_local_function_that_mentions_a_name_outside_it_is_refused() {
 
 /// A lambda bound to a name is a value like any other: it is counted once
 /// where it is written, and the binding is copyable, as a function type is
-/// `*` (`lang.md` 2.5). What it captures is the error.
+/// `free` (`lang.md` 2.5). What it captures is the error.
 #[test]
 fn a_lambda_bound_to_a_name_is_refused_for_its_capture_alone() {
     let mut s = Setup::new();
@@ -2141,7 +2141,7 @@ fn a_loop_that_reads_an_owned_name_outside_it_uses_it_many_times() {
 
 /// A lambda in the body of a loop that mentions an owned name outside the
 /// loop is one mistake: the capture, reported once, and not again as a count
-/// the loop multiplies by `*` (`lang.md` 2.5, 2.14).
+/// the loop multiplies by `free` (`lang.md` 2.5, 2.14).
 #[test]
 fn a_capture_in_the_body_of_a_loop_is_reported_once_and_counted_once() {
     let mut s = Setup::new();
@@ -2303,7 +2303,7 @@ fn a_local_function_that_mentions_the_state_of_a_loop_is_refused() {
     captured(&mut run, error, "i", Some(60));
 }
 
-/// A variable whose type is a `T: Type` counts as `1` (`lang.md` 1.3, rule
+/// A variable whose type is a `T: Type` counts as `linear` (`lang.md` 1.3, rule
 /// 2), so it is a runtime variable, and a lambda may not mention it.
 #[test]
 fn a_lambda_that_mentions_a_variable_of_a_type_variable_is_refused() {
@@ -2334,10 +2334,10 @@ fn a_lambda_that_mentions_a_variable_of_a_type_variable_is_refused() {
     captured(&mut run, error, "x", Some(50));
 }
 
-// ---- a `0 function` as a value -----------------------------------------------
+// ---- a `ghost function` as a value -----------------------------------------------
 
-/// `extern proof: function (x: u64) -> Unit;`, a `0 function`: its result is
-/// of class `0` (`lang.md` 2.5).
+/// `extern proof: function (x: u64) -> Unit;`, a `ghost function`: its result is
+/// of class `ghost` (`lang.md` 2.5).
 fn zero_function(s: &mut Setup) -> GlobalId {
     let x = s.b.written(Written::None, "x", s.num);
     let ty = s.b.pi(&[x], s.unit_ty);
@@ -2453,7 +2453,7 @@ fn tagged(s: &mut Setup) -> Tagged {
     }
 }
 
-/// `function (t: 0 Tag, v: V(t)) { match v { va(x) { keep(x) } vb(y) {
+/// `function (t: ghost Tag, v: V(t)) { match v { va(x) { keep(x) } vb(y) {
 /// keep(y) } } }`: `v` is owned and runs, but its type has no size, so there
 /// is no tag to tell `va` from `vb` (`lang.md` 1.3 rule 5). The value is not
 /// erased, so this is no reason for the definition to be.
@@ -2624,7 +2624,7 @@ fn a_tuple_field_counts_at_the_class_the_earlier_fields_give_it() {
 }
 
 /// The tuple a function ends in is its result, which leaves the function
-/// (`lang.md` 1.2): `function (v: 1 u64, x: u64) -> (out: u64, two: u64) {
+/// (`lang.md` 1.2): `function (v: linear u64, x: u64) -> (out: u64, two: u64) {
 /// y: u64 = x; (out = v, two = y) }` uses `v` once, as `-> u64 { v }` does.
 #[test]
 fn a_field_of_the_result_tuple_counts_once_whatever_its_class() {
@@ -2646,7 +2646,7 @@ fn a_field_of_the_result_tuple_counts_once_whatever_its_class() {
 }
 
 /// A value built inside the result holds its fields at their classes
-/// (`lang.md` 1.2): in `function (v: 1 u64) -> (pair: (a: u64)) { (pair =
+/// (`lang.md` 1.2): in `function (v: linear u64) -> (pair: (a: u64)) { (pair =
 /// (a = v)) }` the field `a` copies `v`.
 #[test]
 fn a_tuple_inside_the_result_counts_its_fields_at_their_classes() {
@@ -2810,7 +2810,7 @@ fn a_runtime_match_on_an_erased_subsingleton_is_allowed() {
 
 /// A runtime `match` on a runtime value is a use of it, whatever its
 /// constructors (`lang.md` 2.6): rule 5 of `lang.md` 1.3 is about an erased
-/// value only. `Tok = 1 type { tok; }` has one constructor and no runtime
+/// value only. `Tok = linear type { tok; }` has one constructor and no runtime
 /// field, and `match t { .tok { x } }` uses `t` once.
 #[test]
 fn a_runtime_match_on_an_owned_value_of_one_empty_constructor_uses_it() {
@@ -2871,9 +2871,9 @@ fn a_runtime_match_on_an_owned_value_of_one_empty_constructor_uses_it() {
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
 }
 
-/// `function (y: 0 Box, x: u64) -> u64 { match y { box(heap, tag) => x } }`:
+/// `function (y: ghost Box, x: u64) -> u64 { match y { box(heap, tag) => x } }`:
 /// one constructor fits, so the `match` binds `heap` and `tag` as ghosts
-/// though a `Heap` is of class `1` and a `u64` of class `*` (rule 5 of
+/// though a `Heap` is of class `linear` and a `u64` of class `free` (rule 5 of
 /// `lang.md` 1.3). An owned field bound as a ghost owes nothing, and a
 /// runtime use of `tag` is the use of a ghost at runtime.
 #[test]
@@ -3038,7 +3038,7 @@ fn something_that_may_not_end_in_an_erased_argument_is_refused() {
     );
 }
 
-/// `gone: Empty = drain_one(h, n)`: `Empty` is of class `0`, so the binding
+/// `gone: Empty = drain_one(h, n)`: `Empty` is of class `ghost`, so the binding
 /// is erased and its value counts nothing, unless the value may not end,
 /// which runs where it is written whatever its class (`lang.md` 2.8). Then
 /// the `h` it takes is used.
@@ -3075,9 +3075,9 @@ fn a_binding_of_class_zero_runs_its_value_only_when_it_may_not_end() {
     assert_eq!(mark, Some(Mark::Erased));
 }
 
-/// A binding written `0` whose value may not end runs (`lang.md` 2.8), and
+/// A binding written `ghost` whose value may not end runs (`lang.md` 2.8), and
 /// the owned value it returns is dropped, which is refused at the binding
-/// (`lang.md` 2.7): `lost: 0 Heap = { n: u64 = spin(x); keep(h) }; x`. The
+/// (`lang.md` 2.7): `lost: ghost Heap = { n: u64 = spin(x); keep(h) }; x`. The
 /// same binding at a copyable type drops nothing.
 #[test]
 fn a_binding_written_zero_whose_value_may_not_end_drops_an_owned_value() {
@@ -3341,7 +3341,7 @@ fn a_state_that_is_only_passed_on_is_counted_at_the_class_of_its_type() {
     let mut run = Run::of(&region, s);
     let errors = run.errors(body);
     assert_eq!(errors, Vec::new());
-    // Both states are `Heap`s, so both are `1`: each first value is used
+    // Both states are `Heap`s, so both are `linear`: each first value is used
     // once, and each state is passed on once on the way around
     // (`lang.md` 2.14).
     assert_eq!(run.loop_marks(fix), vec![Mark::One, Mark::One]);
@@ -3377,7 +3377,7 @@ fn an_owned_first_value_used_before_the_loop_is_used_twice() {
 
 /// `loop go(i: T = x) { go(i) }` under `function (T: c Type, x: T)`: the
 /// state has the class the sort of `T` says (`lang.md` 1.3, rule 2), and
-/// bare `Type` counts as `1`.
+/// bare `Type` counts as `linear`.
 #[test]
 fn a_state_whose_type_is_a_variable_has_the_class_of_its_sort() {
     let state_of = |class: SortClass| {
@@ -3428,7 +3428,7 @@ fn a_literal_counts_nothing() {
     assert_eq!(run.errors(body), Vec::new());
 }
 
-/// A state written `0` counts nothing, and neither does its first value: an
+/// A state written `ghost` counts nothing, and neither does its first value: an
 /// owned `h` given to it is not used (`lang.md` 1.2).
 #[test]
 fn a_state_written_zero_counts_nothing_of_its_first_value() {
@@ -3577,7 +3577,7 @@ fn a_use_in_the_first_value_of_a_loop_is_the_first_of_the_two() {
 
 /// `loop go(s = h) { match d { one => s, two(n) => go(keep(h)) } }`: `s` is
 /// dropped on the way around, and both its values need the owned `h`, so it
-/// stays `1` with the error of that path. The body runs many times and
+/// stays `linear` with the error of that path. The body runs many times and
 /// uses `h`, which is an error of its own, and both are reported.
 #[test]
 fn an_owned_state_dropped_on_the_way_around_keeps_its_error_beside_the_one_on_its_value() {
@@ -3766,7 +3766,7 @@ fn crossing(s: &mut Setup, ty: TermId, exit: TermId, around: TermId, firsts: &[T
 }
 
 /// `a` is read on the way out only, and `b` goes around into the place of
-/// `a`. Both are `u64`s, so both are `*` and neither has to be used on
+/// `a`. Both are `u64`s, so both are `free` and neither has to be used on
 /// every path (`lang.md` 1.1).
 #[test]
 fn two_copyable_states_that_pass_values_to_each_other_are_both_many() {
@@ -3792,9 +3792,9 @@ fn two_copyable_states_that_pass_values_to_each_other_are_both_many() {
     assert_eq!(run.loop_marks(fix), vec![Mark::Many, Mark::Many]);
 }
 
-/// The same loop with `x` written `1`: `b` is a `u64`, of class `*`, so its
+/// The same loop with `x` written `linear`: `b` is a `u64`, of class `free`, so its
 /// first value `x` stands where it may be copied and is used more than once
-/// (`lang.md` 1.2). The states themselves stay `*`.
+/// (`lang.md` 1.2). The states themselves stay `free`.
 #[test]
 fn a_value_written_one_given_to_a_copyable_state_is_used_more_than_once() {
     let mut s = Setup::new();
@@ -4020,8 +4020,8 @@ fn a_runtime_match_with_no_branch_on_an_erased_value_is_allowed() {
     assert_eq!(run.errors(body), Vec::new());
 }
 
-/// `Rec = type { mk(* tag: u64, spec: u64); };`, a record with one runtime
-/// field and one erased one, and a binder `* r: Rec` over it.
+/// `Rec = type { mk(free tag: u64, spec: u64); };`, a record with one runtime
+/// field and one erased one, and a binder `free r: Rec` over it.
 fn record_with_an_erased_field(s: &mut Setup) -> Binder {
     let num = s.num;
     let tag = s.b.written(Written::None, "tag", num);
@@ -4073,7 +4073,7 @@ fn a_runtime_read_of_an_erased_field_is_still_refused() {
 /// write.
 fn cells() -> Memory {
     let mut m = Memory::new();
-    // `Unit` is declared `* type`, as the prelude declares it: a write is the
+    // `Unit` is declared `free type`, as the prelude declares it: a write is the
     // value of a binding of it, which runs.
     let unit = m.b.declare_type_of("Unit", &[], &[], Some(Class::Many));
     let _ = m.b.declare_ctor(unit, "unit", &[], &[]);
@@ -4311,11 +4311,11 @@ fn a_value_in_the_program_given_to_a_tracked_binder_is_used_once() {
     assert_eq!(errors, Vec::new());
 }
 
-/// A tracked position counts (`lang.md` 1.1): a variable held at `0` stays
+/// A tracked position counts (`lang.md` 1.1): a variable held at `ghost` stays
 /// at 0, so it is no token for a binder that takes one.
 #[test]
 fn an_erased_variable_in_a_tracked_position_is_refused() {
-    // function (heap: 0 Heap) -> u64 { spend(heap) }
+    // function (heap: ghost Heap) -> u64 { spend(heap) }
     let mut t = Tokens::new();
     let heap = t.b.written(Written::Ghost, "heap", t.heap_ty);
     let ty = t.b.pi(&[heap], t.u64_ty);
@@ -4350,8 +4350,8 @@ fn take_entry(t: &mut Tokens, subject: u32, origin: u32, body: TermId) -> TermId
     )
 }
 
-/// The row `1` of the table of `lang.md` 2.4: a value in the program holds
-/// its bytes at `*` and its token as a token.
+/// The row `linear` of the table of `lang.md` 2.4: a value in the program holds
+/// its bytes at `free` and its token as a token.
 #[test]
 fn a_value_in_the_program_holds_its_token_as_a_token() {
     // function (entry: Entry) -> u64 {
@@ -4394,7 +4394,7 @@ fn a_token_taken_out_of_a_value_and_dropped_is_refused() {
 }
 
 /// The row `tracked` of the table: nothing of a value held `tracked` is in
-/// the program. Its `*` field is only mentioned, and its token is a token.
+/// the program. Its `free` field is only mentioned, and its token is a token.
 #[test]
 fn a_value_held_tracked_holds_its_bytes_at_zero_and_its_token_tracked() {
     // function (entry: tracked Entry) -> u64 {
@@ -4474,10 +4474,10 @@ fn a_path_into_a_value_held_tracked_follows_the_table() {
     );
 }
 
-/// A value held at `0` holds every field at `0`: the last row of the table.
+/// A value held at `ghost` holds every field at `ghost`: the last row of the table.
 #[test]
 fn an_erased_value_holds_its_token_at_zero() {
-    // function (entry: 0 Entry, x: u64) -> u64 { match entry { .Entry(at, access) { x } } }
+    // function (entry: ghost Entry, x: u64) -> u64 { match entry { .Entry(at, access) { x } } }
     let mut t = Tokens::new();
     let entry = t.b.written(Written::Ghost, "entry", t.entry_ty);
     let x = t.b.written(Written::None, "x", t.u64_ty);
@@ -4525,7 +4525,7 @@ fn list_taker(t: &mut Tokens, written: Written, kind: PiClass) -> (GlobalId, [Bi
     (fold, [nodes, spare], ty)
 }
 
-/// A `0 type` held `tracked` holds its fields as the table says: the head of
+/// A `ghost type` held `tracked` holds its fields as the table says: the head of
 /// a list of tokens is a token, and so is its tail, which holds the others.
 #[test]
 fn a_list_of_tokens_held_tracked_holds_its_head_and_its_tail() {
@@ -4564,7 +4564,7 @@ fn the_tail_of_a_list_of_tokens_held_tracked_is_not_dropped() {
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Tracked));
 }
 
-/// With nothing written, a `0 type` is held at `0`, and every field of it is
+/// With nothing written, a `ghost type` is held at `ghost`, and every field of it is
 /// erased: the head is no token.
 #[test]
 fn a_list_of_tokens_with_no_mark_is_specification_data() {
@@ -4631,7 +4631,7 @@ fn a_match_on_a_token_with_one_constructor_is_the_one_use_of_it() {
     assert_eq!(errors, Vec::new());
 }
 
-/// A tracked function holds a binder declared `*` at `0` (`lang.md` 1.2): it
+/// A tracked function holds a binder declared `free` at `ghost` (`lang.md` 1.2): it
 /// is only mentioned, and nothing asks for a use of it.
 #[test]
 fn a_tracked_function_only_mentions_what_is_declared_many() {
@@ -4651,10 +4651,10 @@ fn a_tracked_function_only_mentions_what_is_declared_many() {
 }
 
 /// A call of a tracked function from a function that runs: the binder
-/// declared `*` is held at `0` there too, so an erased variable fills it.
+/// declared `free` is held at `ghost` there too, so an erased variable fills it.
 #[test]
 fn an_argument_for_a_many_binder_of_a_tracked_function_is_erased() {
-    // function (heap: Heap, at: 0 u64) -> Heap { renew(heap, at) }
+    // function (heap: Heap, at: ghost u64) -> Heap { renew(heap, at) }
     let mut t = Tokens::new();
     let heap = heap_binder(&mut t, "heap", 1);
     let at = t.b.written(Written::Ghost, "at", t.u64_ty);
@@ -4667,13 +4667,13 @@ fn an_argument_for_a_many_binder_of_a_tracked_function_is_erased() {
     assert_eq!(errors, Vec::new());
 }
 
-/// Building a value follows the table of `lang.md` 2.4: a field of class `*`
+/// Building a value follows the table of `lang.md` 2.4: a field of class `free`
 /// of a value built in a tracked position is only mentioned, and in a value
 /// built where it runs it has to exist.
 #[test]
 fn an_argument_of_a_constructor_is_counted_where_the_value_is_built() {
     // extern keep: function (entry: tracked Entry) -> u64;
-    // function (heap: Heap, at: 0 u64) -> u64 { keep(.Entry(at, heap)) }
+    // function (heap: Heap, at: ghost u64) -> u64 { keep(.Entry(at, heap)) }
     let mut t = Tokens::new();
     let binder = t.b.tracked("entry", t.entry_ty);
     let keep_ty = t.b.pi(&[binder], t.u64_ty);
@@ -4690,7 +4690,7 @@ fn an_argument_of_a_constructor_is_counted_where_the_value_is_built() {
     let (errors, _) = defined(&mut t, ty, body);
     assert_eq!(errors, Vec::new());
 
-    // function (heap: Heap, at: 0 u64) -> Entry { .Entry(at, heap) }
+    // function (heap: Heap, at: ghost u64) -> Entry { .Entry(at, heap) }
     let mut t = Tokens::new();
     let heap = heap_binder(&mut t, "heap", 1);
     let at = t.b.written(Written::Ghost, "at", t.u64_ty);
@@ -4711,7 +4711,7 @@ fn an_argument_of_a_constructor_is_counted_where_the_value_is_built() {
 #[test]
 fn a_binding_held_tracked_is_built_in_a_tracked_position() {
     // extern keep: function (entry: tracked Entry) -> u64;
-    // function (heap: Heap, at: 0 u64) -> u64 {
+    // function (heap: Heap, at: ghost u64) -> u64 {
     //     entry: tracked Entry = .Entry(at, heap);
     //     keep(entry)
     // }
@@ -4819,8 +4819,8 @@ fn a_call_of_a_lemma_generic_in_its_type_counts_nothing() {
     assert_eq!(info.let_marks, vec![Mark::Erased]);
 }
 
-/// A function that runs and gives a result of class `0` gives it in an
-/// erased position (`lang.md` 1.1, 1.2): the fact a binding holds at `0` is
+/// A function that runs and gives a result of class `ghost` gives it in an
+/// erased position (`lang.md` 1.1, 1.2): the fact a binding holds at `ghost` is
 /// only mentioned there, and the token it was made from is used once.
 #[test]
 fn a_result_of_class_zero_of_a_function_that_runs_is_only_mentioned() {
@@ -4874,7 +4874,7 @@ fn a_result_of_class_zero_given_by_a_branch_is_only_mentioned() {
 }
 
 /// The result of a tracked function is held as a value held `tracked` is
-/// (`lang.md` 1.2): its field declared `*` is held at `0`, and a function
+/// (`lang.md` 1.2): its field declared `free` is held at `ghost`, and a function
 /// that runs may not give it as a value.
 #[test]
 fn a_many_field_of_the_result_of_a_tracked_function_is_held_at_zero() {

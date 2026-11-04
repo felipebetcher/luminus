@@ -22,7 +22,7 @@
     (name std)
     memory))
 (def (pub) Rat
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Zero)
       (ctor_decl (pub) Pos
@@ -497,7 +497,7 @@
       (type
         (name Rat)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -545,7 +545,7 @@
       (type
         (name Rat)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -8414,7 +8414,7 @@
                     (arg x
                       (name y))))))))))))
 (def (pub) rat_le_dec
-  (mark 0
+  (mark ghost
     (function
       (binder x
         (type

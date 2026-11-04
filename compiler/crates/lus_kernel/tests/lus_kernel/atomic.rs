@@ -14,21 +14,21 @@ use lus_testkit::memory_files::{self, MemoryFiles};
 /// The prelude: the numbers, equality, and a type with a tag.
 const PRELUDE: &str = "\
 pub Nat = type { pub Zero, pub Succ(pred: Self) };
-pub Unit = 0 type { pub Unit };
+pub Unit = ghost type { pub Unit };
 pub Eq = type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
-pub Flag = * type { pub Yes, pub No };
-pub List = 0 type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };
-pub extern Array: function (T: 1 Type, n: Nat) -> 1 Type;
+pub Flag = free type { pub Yes, pub No };
+pub List = ghost type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };
+pub extern Array: function (T: linear Type, n: Nat) -> linear Type;
 ";
 
 /// The machine: the integer types as `machine.lus` declares them, and a
 /// function that runs.
 const MACHINE: &str = "\
-pub Sign = 0 type { pub Unsigned, pub Signed };
-pub Width = 0 type { pub W8, pub W16, pub W32, pub W64 };
-pub extern Integer: function (sign: Sign, width: Width) -> * Type;
+pub Sign = ghost type { pub Unsigned, pub Signed };
+pub Width = ghost type { pub W8, pub W16, pub W32, pub W64 };
+pub extern Integer: function (sign: Sign, width: Width) -> free Type;
 pub u64 = Integer(.Unsigned, .W64);
 pub extern work: function (a: u64) -> u64;
 ";
@@ -37,9 +37,9 @@ pub extern work: function (a: u64) -> u64;
 /// and `close`.
 const INVARIANT: &str = "\
 (u64) = std.machine;
-pub extern ThreadId: 0 Type;
-pub extern Name: 0 Type;
-pub Kind = 0 type {
+pub extern ThreadId: ghost Type;
+pub extern Name: ghost Type;
+pub Kind = ghost type {
     pub Atomic,
     pub Local(thread: ThreadId),
     pub Sequential(cells: List(u64)),
@@ -47,7 +47,7 @@ pub Kind = 0 type {
 pub extern Token: tracked Type;
 pub Held = tracked type { pub Held(token: Token) };
 pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;
-pub extern Invariant: function (name: Name, kind: Kind, level: Nat) -> 0 Type;
+pub extern Invariant: function (name: Name, kind: Kind, level: Nat) -> ghost Type;
 pub extern Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Nat)
     -> tracked Type;
 pub extern open: tracked function (

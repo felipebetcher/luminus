@@ -20,9 +20,9 @@ Packet = type {
 // Two stores through the address of the record, each at alignment 1.
 stamp = function (
     at: Ref(Packet),
-    kind: 0 u8,
-    old_length: 0 Unaligned(u32),
-    old_stamp: 0 Unaligned(u64),
+    kind: ghost u8,
+    old_length: ghost Unaligned(u32),
+    old_stamp: ghost Unaligned(u64),
     access: Access(at, .Packet(kind, length = old_length, stamp = old_stamp)),
     length: u32,
     time: u64,

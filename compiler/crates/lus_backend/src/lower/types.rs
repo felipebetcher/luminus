@@ -19,14 +19,14 @@
 //! messages: two types can print alike and differ, or print apart and be
 //! convertible, so it is never what decides.
 //!
-//! **A variable of class `0` keeps its class.** The placeholder stands for
+//! **A variable of class `ghost` keeps its class.** The placeholder stands for
 //! values of any type, so a type that is the placeholder is of unknown class,
-//! which counts as `1`. A variable whose sort is `0 Type`, a branch field
-//! `P: 0 Type` of an existential, is of class `0`, and everything of it is
+//! which counts as `linear`. A variable whose sort is `ghost Type`, a branch field
+//! `P: ghost Type` of an existential, is of class `ghost`, and everything of it is
 //! erased (`lang.md` 1.3 rule 3). Before a type of such a scope is keyed or
-//! laid out, each such variable is replaced by one closed type of class `0`,
-//! `0 function (T: Type) -> T` (`lang.md` 2.5): no layout reads it, so one
-//! stands for all of them, and the class is kept. A family into `0 Type` is
+//! laid out, each such variable is replaced by one closed type of class `ghost`,
+//! `ghost function (T: Type) -> T` (`lang.md` 2.5): no layout reads it, so one
+//! stands for all of them, and the class is kept. A family into `ghost Type` is
 //! replaced by a function that gives that type.
 //!
 //! **Larger** is read on the quoted terms, as `lang.md` 5 reads it for a
@@ -75,7 +75,7 @@ struct Entry<'r> {
 #[derive(Default)]
 pub struct TypeKeys<'r> {
     entries: Vec<Entry<'r>>,
-    /// The closed type of class `0` that a variable of class `0` is replaced
+    /// The closed type of class `ghost` that a variable of class `ghost` is replaced
     /// by, made the first time one is met.
     erased: Option<TermId>,
 }
@@ -91,8 +91,8 @@ impl<'r> TypeKeys<'r> {
 
     /// A type that stands under the binders of `locals` and then under
     /// variables up to `depth`, with every variable of `locals` whose sort
-    /// is `0 Type`, or a family into `0 Type`, replaced by one closed type
-    /// of class `0` (see the module's header). A defined binder is left as
+    /// is `ghost Type`, or a family into `ghost Type`, replaced by one closed type
+    /// of class `ghost` (see the module's header). A defined binder is left as
     /// it is: its value is what a type sees. A scope with no such variable
     /// gives the type back unchanged.
     pub fn close_erased(
@@ -140,7 +140,7 @@ impl<'r> TypeKeys<'r> {
         eval(cx, &env, written)
     }
 
-    /// The closed type of class `0`, or for a family of these arities a
+    /// The closed type of class `ghost`, or for a family of these arities a
     /// function that gives it whatever it is applied to.
     fn stand_in(
         &mut self,
@@ -344,7 +344,7 @@ impl<'r> TypeKeys<'r> {
 }
 
 /// The arities of the function types a type goes through before it ends in
-/// `0 Type`: empty for `0 Type` itself, one for each layer of a family into
+/// `ghost Type`: empty for `ghost Type` itself, one for each layer of a family into
 /// it, and `None` for any other type. Fresh variables start at `depth`.
 fn zero_sort_arities<'r>(
     cx: &Cx<'r>,
@@ -762,7 +762,7 @@ mod tests {
             p.b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
         let u64_ty = p.b.global(u64_global);
 
-        // List = type List(T: Type) { nil; cons(* head: T, * tail: List(T)); };
+        // List = type List(T: Type) { nil; cons(free head: T, free tail: List(T)); };
         let sort = p.b.sort();
         let t = p.b.erased("T", sort);
         let list = p.b.declare_type("List", &[t], &[]);

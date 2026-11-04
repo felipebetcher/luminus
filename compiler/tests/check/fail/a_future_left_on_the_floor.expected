@@ -4,7 +4,7 @@ error[LUS4001]: usage of `name` does not match its type: `fut` is a future that 
 20 |     fut = nap(times = 3);   //~ ERROR LUS4001
    |     ^^^^^^^^^^^^^^^^^^^^^
    = path: fut
-   = mark: 1
+   = mark: linear
    = count: 0 times
    = why: calling an async function runs nothing; the work starts where the future is awaited or given to a driver
    = fix: `x = fut.await;`, or `driver.spawn(fut, ...)`

@@ -430,9 +430,9 @@ fn a_loop_with_no_measure_cannot_be_proved_to_end() {
 /// (`lang.md` 2.14). So `sub(2, nat(k))` is a candidate, and goes down.
 const AN_INNER_LOOP_ON_THE_SIDE_THAT_LEAVES: &str = "\
 pub f = function (a: u64) -> u64 {
-    loop (k: u64 = a & 1) {
+    loop (k: u64 = and(a, b = 1).result) {
         .Yes = k < 2 else {
-            .No { loop (i: u64 = a & 1) { .Yes = i < 3 else { .No { i } }; self(i = i + 1) } }
+            .No { loop (i: u64 = and(a, b = 1).result) { .Yes = i < 3 else { .No { i } }; self(i = i + 1) } }
         };
         self(k = k + 1)
     }
@@ -640,7 +640,7 @@ fn a_loop_with_no_exit_and_no_type_cannot_be_inferred() {
     assert_eq!(out.codes(), vec!["LUS2002"], "{:#?}", out.shown());
 }
 
-/// An invariant is a state of class `0` with no start value: found at the
+/// An invariant is a state of class `ghost` with no start value: found at the
 /// entry and at every `self`, by unification and by 3.1 (`lang.md` 2.14).
 const INVARIANT: &str = "\
 pub fill = function (m: Nat) -> Nat {
@@ -748,7 +748,7 @@ fn a_state_s_own_name_in_its_start_value_is_the_outer_one() {
     assert!(body.contains("y: u64 = x'1;"), "{body}");
 }
 
-/// A state of class `0` with no start value is found at the entry and at
+/// A state of class `ghost` with no start value is found at the entry and at
 /// every `self` (`lang.md` 2.14).
 const FOUND_STATE: &str = "\
 pub walk = function (count: u64, other: u64) -> u64 {
@@ -882,7 +882,7 @@ two: Eq(bits(5), 2) = .Refl;
 count = function (from: u64) -> u64 {
     loop (i: u64 = from, k: u64 = 0) {
         .Yes = i < 5 else { .No { k } };
-        self(i = i + 1, k = k ^ 1)
+        self(i = i + 1, k = xor(a = k, b = 1).result)
     }
 };
 
@@ -984,9 +984,9 @@ const A_CELL_WRITTEN_WITH_ITS_ACCESS_AS_A_STATE: &str = "\
 pub last = function (a: u64) -> (by_name: u64, by_address: u64) {
     x: u64 = a;
     at = x.ref;
-    done: (held: 0 u64, access: Access(x.ref, held)) = loop (
+    done: (held: ghost u64, access: Access(x.ref, held)) = loop (
         i: u64 = 0,
-        held: 0 u64 = a,
+        held: ghost u64 = a,
         access: Access(x.ref, held),
     ) {
         .Yes = i < 3 else { .No { } };
@@ -1014,7 +1014,7 @@ const AN_ADDRESS_REBOUND_IN_THE_BODY: &str = "\
 
 pub last = function (a: u64, r: Ref(u64), s: Ref(u64)) -> u64 {
     t = r;
-    loop (i: u64 = a & 1) {
+    loop (i: u64 = and(a, b = 1).result) {
         .Yes = i < 2 else { .No { i } };
         mut t = s;
         self(i = i + 1)
@@ -1042,7 +1042,7 @@ pub Mark = tracked type { Mark };
 pass = tracked function (mark: Mark) -> (mark: Mark) { (mark) };
 
 pub f = function (a: u64, mark: Mark) -> (got: u64, mark: Mark) {
-    got: u64 = loop (i: u64 = a & 1) {
+    got: u64 = loop (i: u64 = and(a, b = 1).result) {
         .Yes = i < 3 else { .No { i } };
         pass(mark = mark);
         self(i = i + 1)

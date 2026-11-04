@@ -100,7 +100,7 @@
           (name u64))))
     (binder table
       (type
-        (mark 0
+        (mark ghost
           (const
             (call
               (name Array)

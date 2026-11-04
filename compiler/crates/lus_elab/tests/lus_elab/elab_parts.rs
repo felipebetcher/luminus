@@ -18,7 +18,7 @@ pub Nat = type {
     pub Zero,
     pub Succ(pred: Self),
 };
-pub extern Unit: * Type;
+pub extern Unit: free Type;
 pub Empty = type { };
 pub Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
@@ -30,19 +30,19 @@ pub Eq = type (T: Type, left: T, right: T) {
 
 /// `memory` as far as a goal over parts needs it.
 const MEMORY: &str = "\
-pub Above = 0 type {
+pub Above = ghost type {
     Last(n: Nat),
     More(n: Nat, rest: Self),
 };
-pub Part = 0 type {
+pub Part = ghost type {
     Whole(n: Nat),
     Frac(whole: Nat, rest: Above),
 };
 pub extern part_sum: function (p: Part, q: Part) -> Part;
 pub extern part_half: function (p: Part) -> Part;
 pub extern part_of: function (outer: Part, inner: Part) -> Part;
-pub extern PartLe: function (p: Part, q: Part) -> 0 Type;
-pub extern PartLt: function (p: Part, q: Part) -> 0 Type;
+pub extern PartLe: function (p: Part, q: Part) -> ghost Type;
+pub extern PartLt: function (p: Part, q: Part) -> ghost Type;
 ";
 
 /// What `main.lus` takes from `memory`.

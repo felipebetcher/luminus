@@ -2,7 +2,7 @@
 // C's files, through two declared functions.
 //
 // `File` is an opaque C type: the program handles none of its bytes, so it is
-// a `0 Type` held behind a Ref, and no access to it exists. Open(file) is the
+// a `ghost Type` held behind a Ref, and no access to it exists. Open(file) is the
 // right to close the file. `fopen` gives it with the address, and `fclose`
 // takes it, so a file is closed once, and a file left open is a usage error
 // (lang.md section 6). In C the two are
@@ -17,17 +17,17 @@
 (Event, Host, Str, puts) = std.effects;
 (Ref, Access) = std.memory;
 
-extern File: 0 Type;
+extern File: ghost Type;
 extern Open: function (file: Ref(File)) -> tracked Type;
 
 extern fopen: function (
     done: List(Event),
     host: Host(done),
     path: Ref(Str),
-    path_bytes: 0 Str,
+    path_bytes: ghost Str,
     path_read: Access(path, path_bytes, part = _),
     mode: Ref(Str),
-    mode_bytes: 0 Str,
+    mode_bytes: ghost Str,
     mode_read: Access(mode, mode_bytes, part = _),
 ) -> (host: Host(append(_, done)), path_read, mode_read, made: Option((file: Ref(File), open: Open(file))));
 

@@ -167,7 +167,7 @@ b11():
     store v90, v63
     v91 = fieldaddr v87, State, 3
     store v91, v65
-    call std_dvec_dfree_d7(v87, v80, v83, v86)
+    call std_dvec_ddeallocate_d7(v87, v80, v83, v86)
     v92 = fieldaddr v87, State, 0
     v93 = load v92 : ptr
     v94 = fieldaddr v87, State, 1
@@ -353,7 +353,7 @@ b0(v0: ptr):
     return
 }
 
-function std_dvec_dfree_d7(v0: ptr nonnull deref 32, v1: i64, v2: i64, v3: ptr nonnull) -> () total {
+function std_dvec_ddeallocate_d7(v0: ptr nonnull deref 32, v1: i64, v2: i64, v3: ptr nonnull) -> () total {
 b0(v0: ptr, v1: i64, v2: i64, v3: ptr):
     call main_darena__free__array_d11(v0, v3)
     return

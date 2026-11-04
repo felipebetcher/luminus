@@ -13,7 +13,7 @@ use lus_testkit::memory_files::{self, MemoryFiles};
 
 /// The prelude, as far as the programs go.
 const PRELUDE: &str = "\
-pub Unit = * type { pub Unit };
+pub Unit = free type { pub Unit };
 pub Empty = type { };
 pub Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
@@ -26,7 +26,7 @@ pub Option = type (T: Type) {
     pub None,
     pub Some(value: T),
 };
-pub Dec = * type (P: 0 Type) {
+pub Dec = free type (P: ghost Type) {
     pub Yes(proof: P),
     pub No(refutation: Not(P)),
 };
@@ -69,7 +69,7 @@ pub half = function (n: Nat) -> Nat {
         }
     }
 };
-pub List = 0 type (T: Type) {
+pub List = ghost type (T: Type) {
     pub Nil,
     pub Cons(head: T, tail: Self(T)),
 };
@@ -97,8 +97,8 @@ pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> 
 };
 pub cast = function (
     T: Type,
-    from: 0 T,
-    to: 0 T,
+    from: ghost T,
+    to: ghost T,
     Family: function (x: T) -> Type,
     value: Family(from),
     eq: Eq(from, to),
@@ -107,7 +107,7 @@ pub cast = function (
         .Refl { value }
     }
 };
-pub cong = function (A: Type, B: Type, f: 0 function (x: A) -> B, a: A, b: A, eq: Eq(a, b))
+pub cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: Eq(a, b))
     -> Eq(f(a), f(b)) {
     match eq {
         .Refl { .Refl }
@@ -128,13 +128,13 @@ pub le_pred_both = function (m: Nat, n: Nat, le: Le(.Succ(m), .Succ(n))) -> Le(m
 pub lt_pred = function (a: Nat, b: Nat, lt: Lt(.Succ(a), .Succ(b))) -> Lt(a, b) {
     le_pred_both(lt)
 };
-eq_succ = 0 function (a: Nat, b: Nat, known: Dec(Eq(a, b))) -> Dec(Eq(Nat.Succ(a), Nat.Succ(b))) {
+eq_succ = ghost function (a: Nat, b: Nat, known: Dec(Eq(a, b))) -> Dec(Eq(Nat.Succ(a), Nat.Succ(b))) {
     match known {
         .Yes(proof = same) { .Yes }
         .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
     }
 };
-pub eq_nat = 0 function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
+pub eq_nat = ghost function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
     match a {
         .Zero {
             match b {
@@ -189,7 +189,7 @@ pub set_nth = function (T: Type, items: List(T), i: Nat, value: T) -> List(T) {
         }
     }
 };
-pub nth = 0 function (
+pub nth = ghost function (
     T: Type,
     items: List(T),
     index: Nat,
@@ -272,7 +272,7 @@ pub length_set_nth = function (T: Type, items: List(T), i: Nat, value: T)
         }
     }
 };
-pub Content = 0 type (T: Type) {
+pub Content = ghost type (T: Type) {
     pub Uninit,
     pub Init(value: T),
 };
@@ -488,32 +488,32 @@ pub set_nth_append = function (
         }
     }
 };
-pub Trivial = 0 type { pub Trivial };
-pub Filled = function (T: Type, value: T) -> 0 Type { Trivial };
-pub Full = 0 type (T: Type, content: Content(T)) {
+pub Trivial = ghost type { pub Trivial };
+pub Filled = function (T: Type, value: T) -> ghost Type { Trivial };
+pub Full = ghost type (T: Type, content: Content(T)) {
     pub Full(value: T, filled: Filled(value)): Self(.Init(value)),
 };
-pub extern Array: function (T: 1 Type, n: Nat) -> 1 Type;
+pub extern Array: function (T: linear Type, n: Nat) -> linear Type;
 ";
 
 /// The machine, as far as the programs go: the integer types as
 /// `machine.lus` declares them, and the number of a `u64`.
 const MACHINE: &str = "\
-pub Sign = 0 type { pub Unsigned, pub Signed };
-pub Width = 0 type { pub W8, pub W16, pub W32, pub W64 };
-pub extern Integer: function (sign: Sign, width: Width) -> * Type;
+pub Sign = ghost type { pub Unsigned, pub Signed };
+pub Width = ghost type { pub W8, pub W16, pub W32, pub W64 };
+pub extern Integer: function (sign: Sign, width: Width) -> free Type;
 pub u64 = Integer(.Unsigned, .W64);
 pub extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
 ";
 
 /// `memory.lus`, as far as the programs go.
 const MEMORY: &str = "\
-pub extern Ref: function (T: Type) -> * Type;
-pub Above = 0 type {
+pub extern Ref: function (T: Type) -> free Type;
+pub Above = ghost type {
     Last(n: Nat),
     More(n: Nat, rest: Self),
 };
-pub Part = 0 type {
+pub Part = ghost type {
     Whole(n: Nat),
     Frac(whole: Nat, rest: Above),
 };
@@ -522,7 +522,7 @@ pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Par
 pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)
     -> tracked Type;
 pub extern read: function (
-    T: * Type,
+    T: free Type,
     at: Ref(T),
     content: Content(T),
     part: Part,
@@ -530,44 +530,44 @@ pub extern read: function (
     access: Access(at, content, part),
 ) -> (got: T, same: Eq(.Init(got), content), access);
 pub extern move_out: function (
-    T: 1 Type,
+    T: linear Type,
     at: Ref(T),
     content: Content(T),
     full: Full(content),
     access: Access(at, content),
 ) -> (got: T, same: Eq(.Init(got), content), access: Access(at, .Uninit));
-pub extern write: function (T: 1 Type, at: Ref(T), access: Access(at, .Uninit), value: T)
+pub extern write: function (T: linear Type, at: Ref(T), access: Access(at, .Uninit), value: T)
     -> (access: Access(at, value));
 pub extern forget: tracked function (
-    T: * Type,
+    T: free Type,
     at: Ref(T),
     content: Content(T),
     access: Access(at, content),
 ) -> (access: Access(at, .Uninit));
-pub extern Region: 0 Type;
+pub extern Region: ghost Type;
 pub extern heap: Region;
 pub extern Heap: tracked Type;
-pub extern alloc: function (T: 1 Type, state: Heap)
+pub extern allocate: function (T: linear Type, state: Heap)
     -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit))));
-pub extern free: function (T: 1 Type, state: Heap, at: Ref(T), access: Access(at, .Uninit))
+pub extern deallocate: function (T: linear Type, state: Heap, at: Ref(T), access: Access(at, .Uninit))
     -> (state);
-pub Allocator = * type (id: Region) {
+pub Allocator = free type (id: Region) {
     pub Allocator(
         State: tracked Type,
-        alloc: function (T: 1 Type, state: State)
+        allocate: function (T: linear Type, state: State)
             -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit)))),
-        free: function (T: 1 Type, state: State, at: Ref(T), access: Access(at, .Uninit))
+        deallocate: function (T: linear Type, state: State, at: Ref(T), access: Access(at, .Uninit))
             -> (state),
     ),
 };
-pub malloc: Allocator(heap) = .Allocator(alloc, free);
+pub malloc: Allocator(heap) = .Allocator(allocate, deallocate);
 ";
 
 /// A module of types with parameters to leave out, and of keepers: a trait
 /// whose operation takes a token, with two instances.
 const SHELF: &str = "\
 (Region, heap) = std.memory;
-pub Keeper = * type (id: Region) {
+pub Keeper = free type (id: Region) {
     pub Keeper(State: tracked Type, touch: function (state: State, x: u64) -> (state, got: u64)),
 };
 pub extern Plain: tracked Type;
@@ -577,7 +577,7 @@ pub extern other: Region;
 pub extern Odd: tracked Type;
 pub extern odd_touch: function (state: Odd, x: u64) -> (state, got: u64);
 pub odd: Keeper(other) = .Keeper(touch = odd_touch);
-pub Rack = type (T: * Type, items: List(T), id: Region, K: Keeper(id) = plain) {
+pub Rack = type (T: free Type, items: List(T), id: Region, K: Keeper(id) = plain) {
     pub Rack(len: u64),
 };
 pub Point = type { pub Point(x: u64, y: u64) };
@@ -788,13 +788,13 @@ fn the_kernel_lists_no_instance_as_an_action() {
 
 #[test]
 fn a_type_applied_to_an_instance_that_holds_actions_stands_in_a_type() {
-    // A type former is a callee of class `0`: no binder of it is in the
+    // A type former is a callee of class `ghost`: no binder of it is in the
     // program, so no argument of it is a code address the call could run,
     // and the call is a term whatever its arguments hold (rule 6 of
     // `lang.md` 1.3, 2.3, 2.5). `odd` holds `odd_touch`, which takes a
     // token.
     accepted(
-        "pub count = function (held: 0 Rack(T = u64, K = odd)) -> Nat {\n\
+        "pub count = function (held: ghost Rack(T = u64, K = odd)) -> Nat {\n\
          \x20   length(held.items)\n\
          };\n",
     );
@@ -805,15 +805,15 @@ fn an_erased_function_is_given_an_instance_that_holds_actions() {
     // The instance is a term (rule 6 of `lang.md` 1.3), so it stands where
     // nothing runs.
     accepted(
-        "pub Kept = function (id: Region, K: Keeper(id)) -> 0 Type { Eq(K, K) };\n\
+        "pub Kept = function (id: Region, K: Keeper(id)) -> ghost Type { Eq(K, K) };\n\
          pub kept = function (same: Kept(odd)) -> Nat { .Zero };\n",
     );
 }
 
 #[test]
 fn an_erased_function_states_a_fact_of_a_call_through_its_parameter() {
-    // An erased function holds every binder at `0` (`lang.md` 1.2), and a
-    // call through a function value held at `0` is a term (rule 6 of 1.3),
+    // An erased function holds every binder at `ghost` (`lang.md` 1.2), and a
+    // call through a function value held at `ghost` is a term (rule 6 of 1.3),
     // so its result type speaks of the call, and of a call given the value.
     accepted(
         "pub h = function (k: function (x: Nat) -> Nat) -> Nat { a = k(.Zero); a };\n\
@@ -862,7 +862,7 @@ fn a_local_with_an_address_is_read_beside_an_operator_in_a_branch() {
     let refused = kernel_says_over_the_library(
         "(Ref, Access) = std.memory;\n\
          pub extern pass: function (v: u64, w: u64) -> u64;\n\
-         pub extern touch: function (at: Ref(u64), old: 0 u64, access: Access(at, old))\n\
+         pub extern touch: function (at: Ref(u64), old: ghost u64, access: Access(at, old))\n\
          \x20   -> (access: Access(at, old));\n\
          pub demo = function (n: u64, x: u64) -> u64 {\n\
          \x20   touch(at = x.ref);\n\
@@ -905,12 +905,12 @@ fn a_local_of_a_some_type_is_a_cell_of_it() {
     // the tuple of its `items`, erased, and of the value, named `self`
     // (`lang.md` 2.3, 2.10).
     accepted(
-        "pub Shelf = type (T: * Type, items: List(T)) {\n\
+        "pub Shelf = type (T: free Type, items: List(T)) {\n\
          \x20   pub Shelf(len: u64, len_ok: Eq(nat(len), length(items))),\n\
          };\n\
          pub extern peek: function (\n\
          \x20   vector: Ref(Shelf(T = u64)),\n\
-         \x20   held: 0 Shelf(T = u64),\n\
+         \x20   held: ghost Shelf(T = u64),\n\
          \x20   part: Part,\n\
          \x20   read: Access(vector, held, part),\n\
          ) -> (count: u64, read);\n\
@@ -942,7 +942,7 @@ fn a_read_through_the_address_of_a_dependent_field_is_accepted() {
         "memory = std.memory;\n\
          (Ref, Access) = std.memory;\n\
          Buf = type { pub Buf(cap: u64, data: Ref(Array(u64, nat(cap)))) };\n\
-         demo = function (p: Ref(Buf), held: 0 Buf, access: Access(p, held))\n\
+         demo = function (p: Ref(Buf), held: ghost Buf, access: Access(p, held))\n\
          \x20   -> (access, got: u64) {\n\
          \x20   a = p.data.ref;\n\
          \x20   (got = g) = memory.read(at = a);\n\
@@ -960,7 +960,7 @@ fn a_repeat_of_a_count_that_is_no_number_is_the_content_of_an_array_of_that_leng
     // the content of an `Array(T, n)` (`lang.md` 2.10, 2.11). It is a call
     // of `replicate`, whose body waits on `n`.
     accepted(
-        "pub extern fresh: function (T: 1 Type, n: Nat)\n\
+        "pub extern fresh: function (T: linear Type, n: Nat)\n\
          \x20   -> (at: Ref(Array(T, n)), access: Access(at, [.Uninit; n]));\n",
     );
 }
@@ -969,7 +969,7 @@ fn a_repeat_of_a_count_that_is_no_number_is_the_content_of_an_array_of_that_leng
 /// `T`, with `rest` for its other binders and its result.
 fn over_cells(rest: &str) -> String {
     format!(
-        "pub extern f: function (T: 1 Type, n: Nat, cells: List(Content(T)),\n\
+        "pub extern f: function (T: linear Type, n: Nat, cells: List(Content(T)),\n\
          \x20   whole: Eq(length(cells), n), {rest};\n"
     )
 }
@@ -1012,8 +1012,8 @@ fn an_empty_list_is_no_content_of_an_array_of_five_cells() {
     // 2.10), so a list of another length given for one proves a false
     // equation: `.Nil` for five cells proves `Eq(0, 5)`.
     wrong_length(
-        "pub extern array_len: function (T: 1 Type, n: Nat, a: 0 Array(T, n)) -> Eq(length(a), n);\n\
-         pub f = function (T: 1 Type, n: Nat, five: Eq(n, 5)) -> Eq(0, n) {\n\
+        "pub extern array_len: function (T: linear Type, n: Nat, a: ghost Array(T, n)) -> Eq(length(a), n);\n\
+         pub f = function (T: linear Type, n: Nat, five: Eq(n, 5)) -> Eq(0, n) {\n\
          \x20   array_len(.Nil, T = T, n = n)\n\
          };\n",
     );
@@ -1254,7 +1254,7 @@ fn an_update_is_as_long_as_the_list_it_changes() {
 fn the_contents_of_a_list_with_one_item_set_are_as_long_as_the_list() {
     let over_items = |rest: &str| {
         format!(
-            "pub extern f: function (T: 1 Type, n: Nat, items: List(T),\n\
+            "pub extern f: function (T: linear Type, n: Nat, items: List(T),\n\
              \x20   whole: Eq(length(items), n), i: Nat, value: T, {rest};\n"
         )
     };
@@ -1377,21 +1377,21 @@ fn a_cast_of_a_token_in_a_tracked_function_is_a_term() {
     // is no action, since neither its binders nor its result are known to
     // be used once, so its call in the body of a tracked function is a
     // term, as it is in a type (rule 6 of `lang.md` 1.3). `algebra.core` is
-    // a field of a value of a type of class `0`: a function value held at
-    // `0`, and a call through it is a term too.
+    // a field of a value of a type of class `ghost`: a function value held at
+    // `ghost`, and a call through it is a term too.
     accepted(
-        "pub Algebra = 0 type (M: 0 Type) {\n\
+        "pub Algebra = ghost type (M: ghost Type) {\n\
          \x20   pub Algebra(\n\
          \x20       join: function (a: M, b: M) -> M,\n\
          \x20       core: function (a: M) -> M,\n\
          \x20       core_left: function (a: M) -> Eq(join(core(a), a), a),\n\
          \x20   ),\n\
          };\n\
-         pub extern Own: function (M: 0 Type, algebra: Algebra(M), value: M) -> tracked Type;\n\
-         pub extern cut: tracked function (M: 0 Type, algebra: Algebra(M), a: M, b: M,\n\
+         pub extern Own: function (M: ghost Type, algebra: Algebra(M), value: M) -> tracked Type;\n\
+         pub extern cut: tracked function (M: ghost Type, algebra: Algebra(M), a: M, b: M,\n\
          \x20   own: Own(algebra, algebra.join(a, b)))\n\
          \x20   -> (left: Own(algebra, a), right: Own(algebra, b));\n\
-         pub copy = tracked function (M: 0 Type, algebra: Algebra(M), value: M,\n\
+         pub copy = tracked function (M: ghost Type, algebra: Algebra(M), value: M,\n\
          \x20   token: Own(algebra, value))\n\
          \x20   -> (token, core: Own(algebra, algebra.core(value))) {\n\
          \x20   same = algebra.core_left(a = value);\n\
@@ -1403,8 +1403,8 @@ fn a_cast_of_a_token_in_a_tracked_function_is_a_term() {
 
 #[test]
 fn a_tracked_function_given_as_a_parameter_is_called_in_a_tracked_function() {
-    // The type of a tracked function is of class `0`, so `change` is held at
-    // `0` and its call only mentions it. The call counts its tokens: `held`
+    // The type of a tracked function is of class `ghost`, so `change` is held at
+    // `ghost` and its call only mentions it. The call counts its tokens: `held`
     // is used once there (rules 2 and 6 of `lang.md` 1.3).
     assert_eq!(
         kernel_says_over_the_library(
@@ -1447,7 +1447,7 @@ fn a_family_of_facts_is_read_at_the_instance_its_result_matches() {
              \x20   k: Nat) -> Splits((a: u64, x: F(.Succ(k)))) { _ };\n\
              h = function (F: function (n: Nat) -> tracked Type,\n\
              \x20   each: function (n: Nat) -> Objective(F(n)), k: Nat)\n\
-             \x20   -> Objective((a: 0 u64, x: F(k))) { _ };\n\
+             \x20   -> Objective((a: ghost u64, x: F(k))) { _ };\n\
              m = function (F: function (n: Nat) -> Type, each: function (n: Nat) -> NoMask(F(n)),\n\
              \x20   k: Nat) -> NoMask((a: u64, x: F(k))) { _ };\n",
         ),
@@ -1513,7 +1513,7 @@ fn a_read_of_a_cell_whose_content_is_a_match_is_accepted() {
     assert_eq!(
         kernel_says_over_the_library(
             "(Ref, Access) = std.memory;\n\
-             pick = function (first: Ref(u64), second: Ref(u64), x: 0 u64, y: 0 u64,\n\
+             pick = function (first: Ref(u64), second: Ref(u64), x: ghost u64, y: ghost u64,\n\
              \x20   left: Access(first, x, part = _), right: Access(second, y, part = _),\n\
              \x20   is_second: Dec(Lt(nat(x), nat(y))))\n\
              \x20   -> (larger: Ref(u64),\n\
@@ -1524,7 +1524,7 @@ fn a_read_of_a_cell_whose_content_is_a_match_is_accepted() {
              \x20       .No { (larger = first, same = .Refl) }\n\
              \x20   }\n\
              };\n\
-             use_it = function (a: Ref(u64), b: Ref(u64), x: 0 u64, y: 0 u64,\n\
+             use_it = function (a: Ref(u64), b: Ref(u64), x: ghost u64, y: ghost u64,\n\
              \x20   left: Access(a, x), right: Access(b, y), is_second: Dec(Lt(nat(x), nat(y))))\n\
              \x20   -> (value: u64, left, right) {\n\
              \x20   (larger) = pick(first = a, second = b, is_second);\n\
@@ -1546,7 +1546,7 @@ fn a_closed_loop_in_a_type_computes_its_length() {
             "(Ref, Access) = std.memory;\n\
              four = function (at: Ref(Array(u64, loop (k: Nat = 2, acc: Nat = .Zero) {\n\
              \x20       match k { .Zero { acc } .Succ(j) { self(k = j, acc = .Succ(acc)) } } })),\n\
-             \x20   held: 0 Array(u64, 2), a: Access(at, held)) -> (a) { (a) };\n\
+             \x20   held: ghost Array(u64, 2), a: Access(at, held)) -> (a) { (a) };\n\
              five = function (n: u64) -> u64 {\n\
              \x20   zero: Array(u64, loop (k: Nat = 3, acc: Nat = .Zero) {\n\
              \x20       match k { .Zero { acc } .Succ(j) { self(k = j, acc = .Succ(acc)) } } }) = [0, 0, 0];\n\
@@ -1571,12 +1571,12 @@ fn a_lambda_captures_a_value_of_a_class_not_known_where_a_fact_says_it_is_object
     // `lang.md` 2.5: `x: T` with `T: tracked Type` may be an `In` at a call,
     // so a lambda that mentions it needs `Objective(T)` in scope: as a
     // variable, or as a field of a variable in scope, as `law.plain` of
-    // `ghost.lus`. With neither, the checker refuses it first (LUS4028).
+    // `ghost_state.lus`. With neither, the checker refuses it first (LUS4028).
     let text = "\
-Keeps = 0 type (T: tracked Type) { pub Keeps(plain: Objective(T)) };
-known = function (T: tracked Type, x: 0 T, plain: Objective(T))
+Keeps = ghost type (T: tracked Type) { pub Keeps(plain: Objective(T)) };
+known = function (T: tracked Type, x: ghost T, plain: Objective(T))
     -> Eq(function (y: u64) -> T { x }, function (y: u64) -> T { x }) { .Refl };
-field = function (T: tracked Type, x: 0 T, keeps: Keeps(T))
+field = function (T: tracked Type, x: ghost T, keeps: Keeps(T))
     -> Eq(function (y: u64) -> T { x }, function (y: u64) -> T { x }) { .Refl };
 ";
     assert_eq!(kernel_says_of_own(text, &["known", "field"]), Vec::new());
@@ -1590,8 +1590,8 @@ fn the_proof_of_the_length_of_a_list_given_for_an_array_captures_nothing() {
     // and a lambda in it is no capture of the program (2.5).
     let text = "\
 (Ref, Access, Part) = std.memory;
-pub extern glue: function (T: 1 Type, n: Nat, k: Nat, within: Le(k, n), front: 0 Array(T, k),
-    back: 0 Array(T, sub(n, k)), at: Ref(Array(T, n)), part: Part)
+pub extern glue: function (T: linear Type, n: Nat, k: Nat, within: Le(k, n), front: ghost Array(T, k),
+    back: ghost Array(T, sub(n, k)), at: Ref(Array(T, n)), part: Part)
     -> (access: Access(at, append(front, back), part));
 ";
     assert_eq!(kernel_says_of_own(text, &["glue"]), Vec::new());
@@ -1618,7 +1618,7 @@ pub fits = function (T: Type, items: List(T), len: u64, cap: u64, bigger: u64,
 
 #[test]
 fn a_depth_is_computed_wherever_it_stands_in_a_goal() {
-    // `lang.md` 3.6: outside `Lt(depth(P), level)`, `depth(P)` is `0` when
+    // `lang.md` 3.6: outside `Lt(depth(P), level)`, `depth(P)` is `ghost` when
     // `P` reaches no bound, that bound when it reaches one, and the larger
     // of the bounds when it reaches several, an unknown tied to each pair by
     // two guarded facts. On a type variable it is an atom, which the fact
@@ -1645,7 +1645,7 @@ generic = function (T: tracked Type, deep: Lt(depth(T), 5)) -> Le(depth(T), 4) {
 fn a_call_through_an_erased_function_read_off_a_record_is_a_term() {
     // `lang.md` 1.2, rule 6 of 1.3: `stays` gives a fact and takes nothing
     // used once, so it is an erased function, and a value of its type is
-    // held at `0`. Such a value is closed, so a call through it is a term,
+    // held at `ghost`. Such a value is closed, so a call through it is a term,
     // and stands in an erased field as it stands bound in front.
     let text = "\
 Facts = type { Facts(n: u64, stays: function (k: u64) -> Eq(k, k)) };
@@ -1703,8 +1703,8 @@ fn a_loop_that_is_no_action_stands_in_a_type_with_its_own_calls() {
     // body only, so it is known, and the loop calls no action: the type of
     // `a ^ z` names the loop, and the call of its name there is a term.
     let text = "pub f = function (a: u64) -> u64 {\n\
-                \x20   z = loop (i: u64 = a & 1) { .Yes = i < 3 else { .No { i } }; self(i = i + 1) };\n\
-                \x20   a ^ z\n\
+                \x20   z = loop (i: u64 = and(a, b = 1).result) { .Yes = i < 3 else { .No { i } }; self(i = i + 1) };\n\
+                \x20   xor(a, b = z).result\n\
                 };\n";
     assert_eq!(kernel_says_over_the_library(text), Vec::new());
 }
@@ -1743,7 +1743,7 @@ fn a_call_through_a_parameter_of_a_lambda_named_in_a_type_is_a_term() {
     // `lang.md` 1.1, rule 6 of 1.3: `d` is a call that is a term, so the
     // equation of `match d` names it, and the lambda it is given stands in
     // a type. A parameter that a term in an erased position binds is held
-    // at `0`, so the call through `g` there is a term.
+    // at `ghost`, so the call through `g` there is a term.
     let text = "pub extern decide: function (\n\
                 \x20   test: function (g: function (y: u64) -> Dec(Eq(y, 0)), v: u64) -> u64,\n\
                 \x20   v: u64,\n\

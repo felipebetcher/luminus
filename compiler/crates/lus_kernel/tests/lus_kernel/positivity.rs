@@ -36,7 +36,7 @@ impl Types {
         self.b.declare_type(name, &[param], &[])
     }
 
-    /// `List(T) { nil; cons(* head: T, * tail: List(T)) }`.
+    /// `List(T) { nil; cons(free head: T, free tail: List(T)) }`.
     fn list(&mut self) -> TypeConId {
         let list = self.with_param("List");
         self.b.declare_ctor(list, "nil", &[], &[]);

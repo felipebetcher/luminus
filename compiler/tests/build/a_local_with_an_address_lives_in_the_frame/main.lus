@@ -39,7 +39,7 @@ sums = async function (first: u64) -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(sums, (first = 4))).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(sums, (first = 4))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = sums(first = 4), at = cell, rt = here, D = inline) else {
@@ -49,7 +49,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the task read its array in its frame"); }
         .No { puts(text = "the task read another sum"); }
     };
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     driver.close(rt = again);
     close_heap();
     .Ok(value = { })

@@ -1,5 +1,5 @@
 // The fields of the result of a tracked function are held as the fields of a
-// value held `tracked` are (lang.md 1.2): `n`, declared `*`, is held at `0`.
+// value held `tracked` are (lang.md 1.2): `n`, declared `free`, is held at `ghost`.
 // It is only mentioned, so a function that runs may not give it as a value.
 // The marker is on the use of `n`.
 

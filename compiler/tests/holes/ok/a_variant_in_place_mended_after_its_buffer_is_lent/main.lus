@@ -7,15 +7,15 @@
 (Op) = std.driver;
 
 Blocked = type (op: Ref(Op), old: Op) {
-    Blocked(now: 0 Op, access: Access(op, .Init(now))),
+    Blocked(now: ghost Op, access: Access(op, .Init(now))),
 };
 
-lend = tracked function (n: Nat, buffer: Ref(Array(u8, n)), before: 0 Array(u8, n), access: Access(buffer, before), full: Filled(before))
-    -> (after: 0 Array(u8, n), access: Access(buffer, after), still: Filled(after)) {
+lend = tracked function (n: Nat, buffer: Ref(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before), full: Filled(before))
+    -> (after: ghost Array(u8, n), access: Access(buffer, after), still: Filled(after)) {
     (after = before, access = access, still = full)
 };
 
-read_in = function (op: Ref(Op), old: 0 Op, access: Access(op, .Init(old))) -> (out: Blocked(op, old)) {
+read_in = function (op: Ref(Op), old: ghost Op, access: Access(op, .Init(old))) -> (out: Blocked(op, old)) {
     match op {
         .Read(full = filled) {
             buffer = op.buffer;

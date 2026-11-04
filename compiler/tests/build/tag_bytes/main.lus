@@ -55,7 +55,7 @@ main = function (host: Host(.Nil)) -> Exited {
             .No { sum }
         };
         byte = bytes.value(b = word[i]);
-        self(i = i + 1, sum = sum | byte)
+        self(i = i + 1, sum = or(a = sum, b = byte).result)
     };
     match folded == 0 {
         .Yes { puts(text = "the link of no node is a zero word"); }

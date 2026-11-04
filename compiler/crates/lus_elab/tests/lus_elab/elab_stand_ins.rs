@@ -124,24 +124,28 @@ fn a_path_from_a_root_that_reaches_no_file_is_an_error_of_the_graph() {
 
 #[test]
 fn a_mark_before_type_is_the_class_of_the_sort_and_the_binder_is_erased() {
-    // `T` is erased whatever class it selects, so `x: 1 T` is the one use.
+    // `T` is erased whatever class it selects, so `x: linear T` is the one use.
     for text in [
-        "pub f = function (T: * Type, x: 1 T) -> T { x };\n",
-        "pub f = function (T: * Type, x: T) -> T { x };\n",
+        "pub f = function (T: free Type, x: linear T) -> T { x };\n",
+        "pub f = function (T: free Type, x: T) -> T { x };\n",
     ] {
         let out = main(text);
         assert!(out.diagnostics.is_empty(), "{text}: {:?}", out.messages());
         assert!(out.passes.is_empty(), "{text}: {:?}", out.pass_codes());
     }
-    let out = main("pub f = function (T: * Type, x: 1 T) -> T { x };\n");
-    assert!(out.dump.contains("T: * Type, x: 1 T) -> T"), "{}", out.dump);
+    let out = main("pub f = function (T: free Type, x: linear T) -> T { x };\n");
+    assert!(
+        out.dump.contains("T: free Type, x: linear T) -> T"),
+        "{}",
+        out.dump
+    );
 }
 
-/// `x: T` with `T: 0 Type` is of class `0`, and so is the result: the
+/// `x: T` with `T: ghost Type` is of class `ghost`, and so is the result: the
 /// definition is erased by the class of its result (`lang.md` 1.2).
 #[test]
 fn a_function_of_a_zero_type_is_erased_by_its_result() {
-    let text = "pub f = function (T: 0 Type, x: T) -> T { x };\n";
+    let text = "pub f = function (T: ghost Type, x: T) -> T { x };\n";
     let out = main(text);
     assert!(out.diagnostics.is_empty(), "{text}: {:?}", out.messages());
     assert!(out.passes.is_empty(), "{text}: {:?}", out.pass_codes());
@@ -150,15 +154,15 @@ fn a_function_of_a_zero_type_is_erased_by_its_result() {
 #[test]
 fn star_on_a_type_that_is_not_type_is_a_prefix_that_does_not_fit() {
     assert_eq!(
-        owed("pub f = function (x: * u64) -> u64 { x };\n"),
+        owed("pub f = function (x: free u64) -> u64 { x };\n"),
         one("LUS2018", "")
     );
     assert_eq!(
-        owed("pub f = function (T: Type, x: * T) -> T { x };\n"),
+        owed("pub f = function (T: Type, x: free T) -> T { x };\n"),
         one("LUS2018", "")
     );
     assert_eq!(
-        owed("pub T = type { pub A(x: * Nat) };\n"),
+        owed("pub T = type { pub A(x: free Nat) };\n"),
         one("LUS2018", "")
     );
 }
@@ -252,7 +256,7 @@ fn an_extern_is_read_by_its_type() {
     // Every declaration is an `extern`: what exists at runtime is the class
     // of its type (`lang.md` 2.2).
     let out = main(
-        "extern a: * Type;\nextern b: 0 Type;\nextern c: 1 Type;\nextern e: Nat;\nextern f: function (x: u64) -> u64;\nextern g: 0 function (x: u64) -> u64;\n",
+        "extern a: free Type;\nextern b: ghost Type;\nextern c: linear Type;\nextern e: Nat;\nextern f: function (x: u64) -> u64;\nextern g: ghost function (x: u64) -> u64;\n",
     );
     assert!(out.diagnostics.is_empty(), "{:?}", out.messages());
     let heads: Vec<&str> = out

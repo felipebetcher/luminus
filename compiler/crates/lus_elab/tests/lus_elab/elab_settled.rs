@@ -26,18 +26,18 @@ fn codes(text: &str) -> Out {
 fn a_cell_of_an_array_of_a_length_not_closed_is_forgotten_before_the_free() {
     clean(
         "pub block = function (state: Heap, count: u64, more: Lt(0, nat(count))) -> (state) {\n\
-         \x20   .Some(value = (at = buf)) = memory.alloc_array(count, T = u64).made else {\n\
+         \x20   .Some(value = (at = buf)) = memory.allocate_array(count, T = u64).made else {\n\
          \x20       .None { }\n\
          \x20   };\n\
          \x20   mut buf[0] = 10;\n\
-         \x20   memory.free_array(at = buf);\n\
+         \x20   memory.deallocate_array(at = buf);\n\
          };\n\
          pub block2 = function (state: Heap, count: u64, i: u64, inside: Lt(nat(i), nat(count))) -> (state) {\n\
-         \x20   .Some(value = (at = buf)) = memory.alloc_array(count, T = u64).made else {\n\
+         \x20   .Some(value = (at = buf)) = memory.allocate_array(count, T = u64).made else {\n\
          \x20       .None { }\n\
          \x20   };\n\
          \x20   mut buf[i] = 10;\n\
-         \x20   memory.free_array(at = buf);\n\
+         \x20   memory.deallocate_array(at = buf);\n\
          };\n",
     );
 }
@@ -49,11 +49,11 @@ fn half_of_an_alloc_is_split_and_joined_before_the_free() {
     clean(
         "pub extern hold: function (at: Ref(u64), alloc: Alloc(at, part = memory.part_half(1))) -> (alloc);\n\
          pub halves = function (state: Heap) -> (state) {\n\
-         \x20   .Some(value = (at = cell)) = memory.alloc(T = u64).made else {\n\
+         \x20   .Some(value = (at = cell)) = memory.allocate(T = u64).made else {\n\
          \x20       .None { }\n\
          \x20   };\n\
          \x20   hold(at = cell);\n\
-         \x20   memory.free(at = cell);\n\
+         \x20   memory.deallocate(at = cell);\n\
          };\n",
     );
 }
@@ -167,7 +167,7 @@ fn local_functions_that_call_themselves_keep_their_mark() {
         "pub extern Pending: function (n: Nat) -> tracked Type;\n\
          pub extern step: tracked function (n: Nat, p: Pending(.Succ(n))) -> (p: Pending(n));\n\
          pub demo = function (n: Nat) -> u64 {\n\
-         \x20   zero = 0 function (m: Nat) -> u64 {\n\
+         \x20   zero = ghost function (m: Nat) -> u64 {\n\
          \x20       match m { .Zero { 0 } .Succ(k) { self(k) } }\n\
          \x20   };\n\
          \x20   same: Eq(zero(n), zero(n)) = .Refl;\n\
@@ -209,10 +209,10 @@ fn a_call_through_a_function_value_inside_an_expression_is_bound_in_front() {
 #[test]
 fn a_call_through_a_field_of_a_key_makes_an_action() {
     clean(
-        "pub Handle = 1 type { Handle(fd: u64) };\n\
+        "pub Handle = linear type { Handle(fd: u64) };\n\
          pub extern open: function (x: u64) -> Handle;\n\
          pub extern close: function (h: Handle) -> u64;\n\
-         pub Ops = * type { pub Ops(open: function (x: u64) -> Handle, close: function (h: Handle) -> u64) };\n\
+         pub Ops = free type { pub Ops(open: function (x: u64) -> Handle, close: function (h: Handle) -> u64) };\n\
          pub ops: Ops = .Ops(open, close);\n\
          pub f = function (x: u64, k: const Ops) -> u64 { k.close(h = k.open(x)) };\n\
          pub g = function (x: u64) -> u64 { add_wrap(a = f(x, k = ops), b = 1).sum };\n\
@@ -223,7 +223,7 @@ fn a_call_through_a_field_of_a_key_makes_an_action() {
     );
 }
 
-/// A `*` field of a value held `tracked` is held at `0` where a pattern
+/// A `free` field of a value held `tracked` is held at `ghost` where a pattern
 /// binds it (`lang.md` 2.4): it is not in the program.
 #[test]
 fn a_copyable_field_of_a_tracked_value_is_not_in_the_program() {
@@ -244,15 +244,15 @@ fn a_copyable_field_of_a_tracked_value_is_not_in_the_program() {
 #[test]
 fn a_local_whose_type_holds_an_unknown_leaves_later_goals_decided() {
     clean(
-        "pub size_of = function (T: Type, items: 0 List(T), x: u64) -> u64 { x };\n\
+        "pub size_of = function (T: Type, items: ghost List(T), x: u64) -> u64 { x };\n\
          pub block = function (state: Heap) -> (state, got: u64) {\n\
-         \x20   .Some(value = (at = buf)) = memory.alloc_array(count = 4, T = u64).made else {\n\
+         \x20   .Some(value = (at = buf)) = memory.allocate_array(count = 4, T = u64).made else {\n\
          \x20       .None { (got = 10) }\n\
          \x20   };\n\
          \x20   empty = List.Nil;\n\
          \x20   mut buf[1] = 10;\n\
          \x20   first = buf[1];\n\
-         \x20   memory.free_array(at = buf);\n\
+         \x20   memory.deallocate_array(at = buf);\n\
          \x20   r = size_of(x = first, T = u64, items = empty);\n\
          \x20   (got = r)\n\
          };\n",

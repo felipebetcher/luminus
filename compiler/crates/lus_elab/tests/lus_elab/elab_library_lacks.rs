@@ -28,7 +28,8 @@ fn the_step_ref_needs_the_ref_of_memory() {
 /// The library has `Array` and no `Ref`.
 #[test]
 fn a_write_through_an_index_needs_the_ref_of_memory() {
-    let prelude = format!("{PRELUDE}pub extern Array: function (T: 1 Type, n: Nat) -> 1 Type;\n");
+    let prelude =
+        format!("{PRELUDE}pub extern Array: function (T: linear Type, n: Nat) -> linear Type;\n");
     let out = files(&[
         ("lib/prelude.lus", &prelude),
         (
@@ -47,7 +48,7 @@ fn a_token_found_by_a_proof_of_its_argument_needs_the_cast_of_the_prelude() {
     let out = as_written(&[
         (
             "lib/prelude.lus",
-            "pub Unit = 0 type { pub Unit };\n\
+            "pub Unit = ghost type { pub Unit };\n\
              pub Eq = type (T: Type, left: T, right: T) {\n\
              \x20   pub Refl: Self(left, left),\n\
              };\n\

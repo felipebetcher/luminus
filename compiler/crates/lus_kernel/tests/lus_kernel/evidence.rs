@@ -1579,7 +1579,7 @@ fn tokens() -> Tokens {
     let access = ar
         .fx
         .declare("Access", tracked, None, GlobalKind::Extern, true);
-    // Objective: function (P: tracked Type) -> 0 Type;
+    // Objective: function (P: tracked Type) -> ghost Type;
     let tracked = ar.fx.b.sort_of(SortClass::Tracked);
     let p = ar.fx.erased("P", tracked);
     let fact = ar.fx.b.sort_of(SortClass::Zero);
@@ -1710,7 +1710,7 @@ fn masks() -> Masks {
     let thread = ar
         .fx
         .declare("ThreadId", fact, None, GlobalKind::Extern, true);
-    // Bound = 0 type { Top, At(level: Nat) };
+    // Bound = ghost type { Top, At(level: Nat) };
     let bound_con = ar
         .fx
         .b

@@ -38,7 +38,7 @@ main = function (host: Host(.Nil)) -> Exited {
     mut halves.low = 4;
     mut halves.high = 3;
     whole = word;
-    (result = top) = shr(a = whole, b = 32);
+    (result = top) = shift_right(a = whole, b = 32);
     (result = bottom) = and(a = whole, b = 255);
 
     (sum = first) = add_wrap(a = low, b = high);

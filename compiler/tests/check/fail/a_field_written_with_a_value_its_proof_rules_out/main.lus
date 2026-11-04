@@ -10,7 +10,7 @@ B = type { B(n: u64, ok: Lt(nat(n), 10)) };
 
 laid = function () -> Eq(memory.size(Option(B)), 8) { .Refl };
 
-spoil = function (at: Ref(Option(B)), old: 0 Option(B), access: Access(at, old)) -> (access: Access(at, _)) {
+spoil = function (at: Ref(Option(B)), old: ghost Option(B), access: Access(at, old)) -> (access: Access(at, _)) {
     match at {
         .Some {   //~ ERROR LUS3001
             mut at.value.n = 18446744073709551615;

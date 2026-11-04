@@ -31,13 +31,13 @@ Socket = type { Socket(file: Descriptor, open: system.Open(file, .NonBlocking)) 
 reads = async function (
     socket: Socket,
     buffer: Ref(Array(u8, 8)),
-    cells: 0 Array(u8, 8),
+    cells: ghost Array(u8, 8),
     lent: Access(buffer, cells),
     filled_before: Filled(cells),
-) -> (why: u64, after: 0 Array(u8, 8), access: Access(buffer, after), still: Filled(after)) {
+) -> (why: u64, after: ghost Array(u8, 8), access: Access(buffer, after), still: Filled(after)) {
     .Socket(file, open = reading) = socket;
     asked: Request = .Request(
-        op = .Read(file, buffer, size = 8, waits = .NonBlocking, open = reading, free = .Unit, n = 8, before = cells, access = lent, whole = .Refl, full = filled_before),
+        op = .Read(file, buffer, size = 8, waits = .NonBlocking, open = reading, nonblocking = .Unit, n = 8, before = cells, access = lent, whole = .Refl, full = filled_before),
         bound = .Bound(until = never, shielded = .No),
     );
     reply = asked.await;
@@ -71,10 +71,10 @@ place_of = tracked function (T: Type, at: Ref(T), access: Access(at, .Uninit)) -
 // back.
 both = async function (
     buffer: Ref(Array(u8, 8)),
-    cells: 0 Array(u8, 8),
+    cells: ghost Array(u8, 8),
     access: Access(buffer, cells),
     full: Filled(cells),
-) -> (why: u64, after: 0 Array(u8, 8), access: Access(buffer, after), still: Filled(after)) {
+) -> (why: u64, after: ghost Array(u8, 8), access: Access(buffer, after), still: Filled(after)) {
     .Ok(value = .Opened(file = listener, open = listened)) = system.listen_tcp(at = .Endpoint(address = loopback, port = 0), backlog = 1, mode = .NonBlocking).result else {
         .Error { (why = 0, after = cells, still = full) }
     };
@@ -107,7 +107,7 @@ both = async function (
     };
     socket: Socket = .Socket(file = server, open = serving);
     (heap = mine) = open_heap();
-    (made, state = after_alloc) = memory.alloc(T = TaskCell(reads, (socket, buffer, cells = cells, lent = access, filled_before = full)), state = mine);
+    (made, state = after_alloc) = memory.allocate(T = TaskCell(reads, (socket, buffer, cells = cells, lent = access, filled_before = full)), state = mine);
     .Some(value = (at = cell, access = empty, alloc = owned)) = made else {
         .None {
             close_heap();
@@ -130,7 +130,7 @@ both = async function (
     .Join(result = joined, held = back) = driver.join(task = stopped, bound = driver.forever).await;
     driver.ended(at = cell, held = back, joined = driver.surely(joined));
     (got = (why = code, after = now, access = given, still = filled)) = memory.move_out(at = cell.result.ref);
-    memory.free(at = cell, state = after_alloc);
+    memory.deallocate(at = cell, state = after_alloc);
     close_heap();
     .Refl = dialed_is;
     system.close_descriptor(file = client, open = connected_open);
@@ -138,7 +138,7 @@ both = async function (
 };
 
 // Whether every byte of the buffer is 7.
-sevens = function (buffer: Ref(Array(u8, 8)), cells: 0 Array(u8, 8), full: Filled(cells), held: Access(buffer, cells)) -> (all: u64, held: Access(buffer, cells)) {
+sevens = function (buffer: Ref(Array(u8, 8)), cells: ghost Array(u8, 8), full: Filled(cells), held: Access(buffer, cells)) -> (all: u64, held: Access(buffer, cells)) {
     loop (i: usize = 0) {
         .Yes = i < 8 else { .No { (all = 1) } };
         match buffer[i] == 7 {
@@ -151,9 +151,9 @@ sevens = function (buffer: Ref(Array(u8, 8)), cells: 0 Array(u8, 8), full: Fille
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     buffer: Array(u8, 8) = [7; 8];
-    held: 0 Array(u8, 8) = [7; 8];
+    held: ghost Array(u8, 8) = [7; 8];
     .Some(value = (rt = here)) = driver.open(D = evented).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.alloc(T = TaskCell(both, (buffer = buffer.ref, cells = held))).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(both, (buffer = buffer.ref, cells = held))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = both(buffer = buffer.ref, cells = held), at = root, rt = here, D = evented) else {
@@ -169,7 +169,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the buffer holds what it held"); }
         .No { puts(text = "the buffer changed"); }
     };
-    memory.free(at = root);
+    memory.deallocate(at = root);
     driver.close(rt = again);
     close_heap();
     .Ok(value = { })

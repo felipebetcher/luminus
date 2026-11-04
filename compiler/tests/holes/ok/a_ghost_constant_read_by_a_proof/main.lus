@@ -1,7 +1,7 @@
-// A top-level definition written `0 T` is a ghost constant (lang.md 1.2):
+// A top-level definition written `ghost T` is a ghost constant (lang.md 1.2):
 // it is erased and has no place in code, and a proof reads its value.
 
-pub limit: 0 u64 = 100;
+pub limit: ghost u64 = 100;
 
 // The hole of `x + 1` reads `nat(x) < nat(limit)`, and `limit` is 100.
 pub next = function (x: u64, small: Lt(nat(x), nat(limit))) -> u64 {

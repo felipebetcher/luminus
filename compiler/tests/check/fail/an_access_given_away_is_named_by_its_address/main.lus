@@ -7,7 +7,7 @@
 
 Pair = type { Pair(first: u64, second: u64) };
 
-extern eat: function (v: Ref(u64), x: 0 u64, access: Access(v, x)) -> u64;
+extern eat: function (v: Ref(u64), x: ghost u64, access: Access(v, x)) -> u64;
 
 f = function (n: u64) -> u64 {
     cell: Pair = .Pair(first = n, second = n);

@@ -1,5 +1,5 @@
-// A `T: Type` counts as class `1` in a generic body, so the body may match
-// on a `Pick(T)`. At `Nat`, of class `0`, the `Pick(Nat)` is erased and two
+// A `T: Type` counts as class `linear` in a generic body, so the body may match
+// on a `Pick(T)`. At `Nat`, of class `ghost`, the `Pick(Nat)` is erased and two
 // constructors fit it: there is no tag to read, and the instance is refused
 // there (lang.md 5).
 

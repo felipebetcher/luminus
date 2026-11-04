@@ -37,7 +37,7 @@ use nosize::SizeReason;
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct CheckInfo {
     /// The class of each `Let`, by `LetId`, as the mark it stands for: the
-    /// class of its type, and `1` for a binding of class `0` whose value may
+    /// class of its type, and `linear` for a binding of class `ghost` whose value may
     /// not end, which runs all the same (`lang.md` 2.8).
     pub let_marks: Vec<Mark>,
     /// The classes of the state of each loop, by `FixId`, as the marks they
@@ -133,8 +133,8 @@ pub enum Kind {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum CheckCode {
     /// LUS2018: a mark that is missing or says nothing. A binder of a type of
-    /// class `1` or `tracked` in a `0 function` writes its `0`, and a
-    /// function that its result erases already is not written `0 function`.
+    /// class `linear` or `tracked` in a `ghost function` writes its `ghost`, and a
+    /// function that its result erases already is not written `ghost function`.
     MarkMissing,
     /// LUS2018: what is chosen at compile time stands on no definition. A
     /// key, a `Type` binder or a binder of a family of types of a lambda or
@@ -148,17 +148,17 @@ pub enum CheckCode {
     ContentDiffers,
     /// LUS4001: usage does not match the class of the type.
     Usage,
-    /// LUS4002: an erased definition is used at runtime, or a `0 function`
+    /// LUS4002: an erased definition is used at runtime, or a `ghost function`
     /// is used as a value there.
     ErasedDefinitionAtRuntime,
     /// LUS4003: a runtime match on an erased value.
     RuntimeMatchOnErased,
     /// LUS4004: a lambda or a local function captures a runtime variable.
     CapturesARuntimeVariable,
-    /// LUS4005: a read of a cell that is not full, a write over a full `1`,
+    /// LUS4005: a read of a cell that is not full, a write over a full `linear`,
     /// or a write to a field of a record that is not full.
     CellNotFull,
-    /// LUS4006: a cell dies, or is forgotten, holding a `1` content.
+    /// LUS4006: a cell dies, or is forgotten, holding a `linear` content.
     CellCannotDie,
     /// LUS4019: an access is not whole where part 1 is asked, or a content
     /// that holds a token with no part is cut below part 1.
@@ -187,7 +187,7 @@ pub enum CheckCode {
     MayNotEndInErasedPosition,
     /// LUS5004: a type mentions itself where it is not strictly positive.
     NotStrictlyPositive,
-    /// LUS6001: a `0 function` written to run handles a value with a size.
+    /// LUS6001: a `ghost function` written to run handles a value with a size.
     HandlesAValueWithASize,
 }
 

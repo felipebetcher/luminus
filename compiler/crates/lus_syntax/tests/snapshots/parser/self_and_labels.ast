@@ -1,5 +1,5 @@
 (def Nat
-  (mark 0
+  (mark ghost
     (type_def
       (label Nat)
       (ctor_decl Zero)

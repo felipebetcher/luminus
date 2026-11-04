@@ -15,7 +15,7 @@ sizes = function () -> (stopped: Eq(memory.size(Stopped), 8), done: Eq(memory.si
 };
 
 // The number of the constructor in a cell, read where it lies.
-which = function (at: Ref(Result(Unit, Stopped)), old: 0 Result(Unit, Stopped), access: Access(at, old)) -> (n: u64, access: Access(at, old)) {
+which = function (at: Ref(Result(Unit, Stopped)), old: ghost Result(Unit, Stopped), access: Access(at, old)) -> (n: u64, access: Access(at, old)) {
     match at {
         .Ok { (n = 1) }
         .Error {

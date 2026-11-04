@@ -44,7 +44,7 @@
             (tuple_type
               (binder items
                 (type
-                  (mark 0
+                  (mark ghost
                     (call
                       (name Array)
                       (arg
@@ -73,7 +73,7 @@
               (number 0))
             (loop_state items
               (type
-                (mark 0
+                (mark ghost
                   (call
                     (name Array)
                     (arg
@@ -111,10 +111,15 @@
                       (ctor No)
                       (block))))
                 (let
-                  (name bit)
-                  (binary <<
-                    (number 1)
-                    (name i)))
+                  (tuple
+                    (field_pat result
+                      (name bit)))
+                  (call
+                    (name shift_left)
+                    (arg a
+                      (number 1))
+                    (arg b
+                      (name i))))
                 (write
                   (index
                     (name cells)

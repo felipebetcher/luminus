@@ -5,9 +5,9 @@
 pub fence = tracked function (
     order: Order,
     held: tracked match Writes(order) { .Yes { Q } .No { Unit } },
-    seen: 0 match Writes(order) { .Yes { Unit } .No { P } },
-    once: 1 match order { .Plain { u64 } .Wide { u32 } },
-    many: * match order { .Plain { u64 } .Wide { u32 } },
+    seen: ghost match Writes(order) { .Yes { Unit } .No { P } },
+    once: linear match order { .Plain { u64 } .Wide { u32 } },
+    many: free match order { .Plain { u64 } .Wide { u32 } },
 ) -> (held);
 
 pub zero = function (order: Order) -> u64 {

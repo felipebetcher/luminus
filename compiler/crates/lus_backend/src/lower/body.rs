@@ -2652,7 +2652,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// elements, and a constant unfolds to the list of its full cells, each
     /// `.Init` of its element (`lang.md` 2.10): either reads back as a
     /// `Cons` for each element and `Nil`, which is written as the literal it
-    /// is. A list is a type of class `0`, so in a value that runs a list is
+    /// is. A list is a type of class `ghost`, so in a value that runs a list is
     /// an array. Anything else is written back as it stands.
     fn as_array_literal(
         &mut self,
@@ -2874,7 +2874,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     }
 
     /// The error of a generic body that reads or matches on a binder its
-    /// instance erases, with the definition, the argument of class `0` and
+    /// instance erases, with the definition, the argument of class `ghost` and
     /// the type parameter it is given to (`lang.md` 5, LUS6008). Any other
     /// error is given back as it is.
     fn erased_at_instance(&mut self, error: LowerError, origin: Origin) -> LowerError {
@@ -2884,7 +2884,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// The same, where `matched` says the error came of a `match` on a value
     /// that holds nothing to read. The checker let such a `match` stand only
     /// when the rules of `lang.md` 1.3 hold, so a defect there at an
-    /// instance with an argument of class `0` is that argument's.
+    /// instance with an argument of class `ghost` is that argument's.
     fn erased_by_instance(
         &mut self,
         error: LowerError,
@@ -3006,7 +3006,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             return self.finish_value(w, tail, leaves, origin);
         }
         let ty = self.eval_closed(decl.ty, origin)?;
-        // A declaration of class `0` produces nothing (`lang.md` 2.2), and
+        // A declaration of class `ghost` produces nothing (`lang.md` 2.2), and
         // neither does one of class `tracked`, which is a token (`lang.md`
         // 1.1): the `Mask` of the first thread and the access to a
         // cell of static memory, bound around the body of `main`, are
@@ -3216,7 +3216,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     }
 
     /// A call of a global: an instance of a definition, an extern, or a
-    /// `0 function`, an erased definition or a tracked function, which
+    /// `ghost function`, an erased definition or a tracked function, which
     /// produce nothing.
     fn call_global(
         &mut self,
@@ -3270,7 +3270,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         }
     }
 
-    /// A call of a `0 function`: it produces nothing (`lang.md` 5), and its
+    /// A call of a `ghost function`: it produces nothing (`lang.md` 5), and its
     /// arguments are lowered for what they do.
     fn call_nothing(
         &mut self,
@@ -3371,8 +3371,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
                     Hand::Into(cell)
                 }
             } else {
-                // A binder of class `1` is given up by the call, so its
-                // cell goes with it. One of class `*` may be read again,
+                // A binder of class `linear` is given up by the call, so its
+                // cell goes with it. One of class `free` may be read again,
                 // and is copied (`lang.md` 5).
                 let given_up = level.and_then(|level| self.scope.mark(level)) == Some(Mark::One);
                 match own {
@@ -5910,7 +5910,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     }
 
     /// The leaves of a type standing in the scope and then under variables
-    /// up to `depth`, each variable of class `0` of the scope read as the
+    /// up to `depth`, each variable of class `ghost` of the scope read as the
     /// closed type of that class (`types.rs`).
     fn leaves_of(
         &mut self,
@@ -5923,7 +5923,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         self.leaves_raw(leaves, depth, &ty, origin)
     }
 
-    /// A type of the scope with each of its variables of class `0` replaced
+    /// A type of the scope with each of its variables of class `ghost` replaced
     /// by the closed type of that class, which is what a layout reads.
     fn close_erased(
         &mut self,
@@ -6283,7 +6283,7 @@ fn alias_target_once<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
 /// Whether the body of a binding gives back the value it bound and does
 /// nothing else: the binding itself, or a tuple of the binding's fields in
 /// their order, each as it is or cast along an equation, where every other
-/// field of either tuple is written `0`. Such a tuple has the leaves of the
+/// field of either tuple is written `ghost`. Such a tuple has the leaves of the
 /// value bound, in order, and an erased field runs nothing. The checker
 /// writes one where it gives back a call with what it did in front of a
 /// trace (`lang.md` 4.2).

@@ -1,8 +1,8 @@
 //! The allocators of `memory.lus` in the checker's memory (`lang.md` 2.15).
-//! `alloc` and `alloc_array` make a cell, or the cells of an array, empty,
+//! `allocate` and `allocate_array` make a cell, or the cells of an array, empty,
 //! and give its address, the access to it and its `Alloc`: three symbols.
 //! The `Alloc` ends the cell, as a frame mark ends the cell of a local, so
-//! `free` and `free_array` end the cell their `Alloc` made. `resize_array`
+//! `deallocate` and `deallocate_array` end the cell their `Alloc` made. `resize_array`
 //! ends the array its `Alloc` made and makes one of the new count, with the
 //! cells kept and the ones added empty. The `Heap` they take and give back
 //! is the token it was. An allocation never fails here: the bound on the
@@ -22,13 +22,13 @@ use crate::{Refusal, Why};
 /// Which allocator a call is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Call {
-    /// `alloc(T, state)`.
+    /// `allocate(T, state)`.
     Alloc,
-    /// `alloc_array(T, state, count)`.
+    /// `allocate_array(T, state, count)`.
     AllocArray,
     /// `free(T, state, at, access, alloc)`.
     Free,
-    /// `free_array(T, n, state, at, access, alloc)`.
+    /// `deallocate_array(T, n, state, at, access, alloc)`.
     FreeArray,
     /// `resize_array(T, n, state, at, cells, count, spare, access, alloc)`.
     Resize,
@@ -58,9 +58,9 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     ///
     /// # Cost
     ///
-    /// A scan of the five allocators. `alloc` and `alloc_array` cost one step, three
+    /// A scan of the five allocators. `allocate` and `allocate_array` cost one step, three
     /// tokens and one [`crate::memory::Memory::open`], and for an array one [`crate::memory::Memory::put`] of
-    /// `count` empty cells (at most `MAX_SLOTS`). `free` and `free_array` close the
+    /// `count` empty cells (at most `MAX_SLOTS`). `deallocate` and `deallocate_array` close the
     /// cell and collect what it held: linear in its nodes. `resize_array` closes the
     /// old array, counts `count` steps, drops the cells past the new end, and puts
     /// `count` cells: linear in the larger of the two lengths. Each ends by reading
@@ -127,8 +127,8 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         }
     }
 
-    /// A new cell, or the `count` cells of an array, and what `alloc` or
-    /// `alloc_array` gives of it: the `Heap` back, and `.Some` of the
+    /// A new cell, or the `count` cells of an array, and what `allocate` or
+    /// `allocate_array` gives of it: the `Heap` back, and `.Some` of the
     /// address, the access and the `Alloc`.
     fn allocate(
         &mut self,

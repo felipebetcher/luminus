@@ -7,7 +7,7 @@
 
 (Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, Heap) = std.memory;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (ThreadId, Mask) = std.invariant;
 (Loop, TaskCell) = std.driver;
 (inline) = std.inline;
@@ -78,7 +78,7 @@ lend = function (
     (rt: Loop(inline, inst, thread), access: Access(values, items), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
     Exited,
 ) {
-    .Some(value = (at = cell)) = memory.alloc(
+    .Some(value = (at = cell)) = memory.allocate(
         T = TaskCell(largest_later, (n = 4, values, items = items, long = long, access = access)),
     ).made else {
         .None { .Error(reason = exit(status = 1)) }
@@ -93,7 +93,7 @@ lend = function (
         .Yes { puts(text = "the task gave the largest cell and the access back"); }
         .No { puts(text = "the task gave another cell"); }
     };
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     .Ok(value = (rt = again, access = back))
 };
 

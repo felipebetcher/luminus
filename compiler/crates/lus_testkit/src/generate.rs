@@ -78,13 +78,13 @@ Ord = std.ord.Ord;
 
 Box = type { Box(p: Ref(u64)) };
 
-put = function (p: Ref(u64), old: 0 u64, w: Access(p, old), value: u64) -> (w: Access(p, value)) {
+put = function (p: Ref(u64), old: ghost u64, w: Access(p, old), value: u64) -> (w: Access(p, value)) {
     mut p.deref = value;
 };
 
 poke = function (
-    p: 0 Ref(u64),
-    old: 0 u64,
+    p: ghost Ref(u64),
+    old: ghost u64,
     w: Access(p, old),
     b: Ref(Box),
     rb: Access(b, .Box(p), part = _),
@@ -94,11 +94,11 @@ poke = function (
     mut q.deref = value;
 };
 
-take = function (at: Ref(u64), v: 0 u64, access: Access(at, v)) -> (got: u64, access: Access(at, .Uninit)) {
+take = function (at: Ref(u64), v: ghost u64, access: Access(at, v)) -> (got: u64, access: Access(at, .Uninit)) {
     (got = at.deref)
 };
 
-larger = function (T: * Type, a: T, b: T, ord: const Ord(T)) -> T {
+larger = function (T: free Type, a: T, b: T, ord: const Ord(T)) -> T {
     match ord.lt(a, b) {
         .Yes { b }
         .No { a }
@@ -350,7 +350,7 @@ fn wrapping(rng: &mut Rng, ty: Int) -> Arith {
     Arith::ALL[rng.index(most)]
 }
 
-/// The three operators on bits.
+/// The three operations on bits, each a function of `machine.lus`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Bitwise {
     And,
@@ -363,9 +363,9 @@ impl Bitwise {
 
     fn text(self) -> &'static str {
         match self {
-            Bitwise::And => "&",
-            Bitwise::Or => "|",
-            Bitwise::Xor => "^",
+            Bitwise::And => "and",
+            Bitwise::Or => "or",
+            Bitwise::Xor => "xor",
         }
     }
 
@@ -395,9 +395,9 @@ enum Conversion {
 enum Op {
     /// `add_wrap`, `sub_wrap` or `mul_wrap`.
     Wrap(Arith, Operand, Operand),
-    /// `&`, `|` or `^`.
+    /// `and`, `or` or `xor`.
     Bits(Bitwise, Operand, Operand),
-    /// `<<` or `>>` by a literal below the width.
+    /// `shift_left` or `shift_right` by a literal below the width.
     Shift { left: bool, x: Operand, count: u32 },
     /// `/` or `%` by a literal above zero.
     Divide { rem: bool, x: Operand, by: i128 },
@@ -471,7 +471,7 @@ impl IntFunc {
     }
 
     /// True when the value of a local is no `match` in the core: a
-    /// parameter, a wrapping operation, an operator on bits, a shift, or a
+    /// parameter, a wrapping operation, an operation on bits, a shift, or a
     /// conversion that cannot fail.
     fn plain(&self, at: usize) -> bool {
         let Some(stmt) = at
@@ -886,15 +886,19 @@ fn int_func_text(funcs: &[IntFunc], func: &IntFunc) -> String {
             Op::Bits(bits, a, b) => {
                 let _ = writeln!(
                     out,
-                    "    {name}: {ty} = {{ {} {} {} }};",
-                    o(*a),
+                    "    {name}: {ty} = {}(a = {}, b = {}).result;",
                     bits.text(),
+                    o(*a),
                     o(*b)
                 );
             }
             Op::Shift { left, x, count } => {
-                let shift = if *left { "<<" } else { ">>" };
-                let _ = writeln!(out, "    {name}: {ty} = {{ {} {shift} {count} }};", o(*x));
+                let shift = if *left { "shift_left" } else { "shift_right" };
+                let _ = writeln!(
+                    out,
+                    "    {name}: {ty} = {shift}(a = {}, b = {count}).result;",
+                    o(*x)
+                );
             }
             Op::Divide { rem, x, by } => {
                 let divide = if *rem { "%" } else { "/" };
@@ -1243,14 +1247,14 @@ impl Writer {
                 3 => {
                     let _ = writeln!(
                         body,
-                        "        {next}: {} = {{ {last} ^ {by_text} }};",
+                        "        {next}: {} = xor(a = {last}, b = {by_text}).result;",
                         ty.name()
                     );
                 }
                 _ => {
                     let _ = writeln!(
                         body,
-                        "        {next}: {} = {{ {last} | {by_text} }};",
+                        "        {next}: {} = or(a = {last}, b = {by_text}).result;",
                         ty.name()
                     );
                 }
@@ -1371,7 +1375,7 @@ impl Writer {
         let copy_result = if through_copy { ", rb" } else { "" };
         let _ = writeln!(
             self.top,
-            "{name} = function (p: Ref(u64), old: 0 u64, w: Access(p, old){copy_params}, x: u64, y: u64, z: u64)\n    -> (got: u64, w: Access(p, {last}){copy_result}) {{"
+            "{name} = function (p: Ref(u64), old: ghost u64, w: Access(p, old){copy_params}, x: u64, y: u64, z: u64)\n    -> (got: u64, w: Access(p, {last}){copy_result}) {{"
         );
         self.top.push_str(&body);
         let _ = writeln!(self.top, "    (got = {acc})\n}};\n");
@@ -1404,7 +1408,7 @@ impl Writer {
         let kind = self.rng.below(if ty.signed { 2 } else { 3 });
         let step = match kind {
             0 => "(sum = next) = add_wrap(a = total, b = values[i]);".to_string(),
-            1 => format!("next: {ty_name} = {{ total ^ values[i] }};"),
+            1 => format!("next: {ty_name} = {{ xor(a = total, b = values[i]).result }};"),
             _ => "(product = scaled) = mul_wrap(a = total, b = 3);\n        (sum = next) = add_wrap(a = scaled, b = values[i]);".to_string(),
         };
         let _ = writeln!(
@@ -1578,8 +1582,12 @@ impl Writer {
             decl.push(format!("{ctor}({})", list.join(", ")));
         }
         // Its class is written: constructors with no field would make it a
-        // type of class `0`, and a `match` on one runs nowhere (`lang.md` 2.4).
-        let _ = writeln!(self.top, "{ty_name} = * type {{ {} }};\n", decl.join(", "));
+        // type of class `ghost`, and a `match` on one runs nowhere (`lang.md` 2.4).
+        let _ = writeln!(
+            self.top,
+            "{ty_name} = free type {{ {} }};\n",
+            decl.join(", ")
+        );
         // The constructor `k` picks: the first whose bound is above it.
         let bounds: Vec<i128> = {
             let mut found: Vec<i128> = (0..ctors - 1).map(|_| self.rng.between(1, 100)).collect();
@@ -1684,12 +1692,12 @@ impl Writer {
         let _ = writeln!(
             self.main,
             "    open_heap();
-    match memory.alloc(T = u64).made {{
+    match memory.allocate(T = u64).made {{
         .Some(value = (at)) {{
             mut at.deref = {};
             {seen} = at.deref;
             (got = {moved}) = take(at);
-            memory.free(at);
+            memory.deallocate(at);
             close_heap();
             match {seen} == {value} {{ .Yes {{ }} .No {{ puts(text = \"case {first}\"); }} }};
             match {moved} == {value} {{ .Yes {{ }} .No {{ puts(text = \"case {}\"); }} }};
@@ -1715,7 +1723,7 @@ impl Writer {
             self.top,
             "pub {cell} = memory.static(value = {start}, T = {ty_name});
 
-{store} = function (value: 0 {ty_name}, access: Access({cell}, value), x: {ty_name}) -> (access: Access({cell}, x)) {{
+{store} = function (value: ghost {ty_name}, access: Access({cell}, value), x: {ty_name}) -> (access: Access({cell}, x)) {{
     mut {cell}.deref = x;
 }};
 "
@@ -1726,7 +1734,7 @@ impl Writer {
         let _ = writeln!(self.main, "    {store}(x = {});", cells[0]);
         self.compare(&format!("{cell}.deref"), ty, value);
         (
-            format!("before: 0 {ty_name}, access: Access({cell}, before)"),
+            format!("before: ghost {ty_name}, access: Access({cell}, before)"),
             format!("access: Access({cell}, {})", cells[0]),
         )
     }
@@ -1882,8 +1890,8 @@ impl Writer {
         let kind = self.rng.below(3);
         let step = match kind {
             0 => format!("(sum = next) = add_wrap(a = acc, b = {by});"),
-            1 => format!("next: {ty_name} = {{ acc ^ {by} }};"),
-            _ => format!("next: {ty_name} = {{ acc | {by} }};"),
+            1 => format!("next: {ty_name} = xor(a = acc, b = {by}).result;"),
+            _ => format!("next: {ty_name} = or(a = acc, b = {by}).result;"),
         };
         let _ = writeln!(
             self.top,
@@ -1960,7 +1968,7 @@ impl Writer {
     mut at[n - 1] = x;
     a = at[0];
     b = at[n - 1];
-    a ^ b
+    xor(a, b).result
 }};
 "
         );

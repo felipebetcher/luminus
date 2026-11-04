@@ -5,7 +5,7 @@
 
 (Event, Host, puts) = std.effects;
 
-Kit = * type {
+Kit = free type {
     Kit(
         Block: function (n: Nat) -> tracked Type,
         go: function (n: Nat, may: Block(n), done: List(Event), host: Host(done)) -> (may, host: Host(append(_, done))),

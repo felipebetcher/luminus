@@ -450,7 +450,7 @@ pub struct Cx<'r> {
     /// The number the next `push_def` takes. It only ever goes up.
     next_number: Cell<u64>,
     /// The variables of the program in scope, by level, the outermost
-    /// first: the binders held at `1` or `*` (`lang.md` 2.15). A function
+    /// first: the binders held at `linear` or `free` (`lang.md` 2.15). A function
     /// value stuck on one is not closed.
     program: Vec<Lvl>,
     /// The declared types whose `size` or `align` is being computed. One
@@ -703,10 +703,10 @@ impl<'r> Cx<'r> {
 
     /// Says that the variable at a level is a variable of the program: a
     /// parameter, a loop state or a name a binding or a pattern binds, held
-    /// at `1` or `*` and no key (`lang.md` 2.15). Whoever brings a binder
+    /// at `linear` or `free` and no key (`lang.md` 2.15). Whoever brings a binder
     /// into scope and knows the class it is held at says so, and takes it
     /// back with [`Cx::leave_program`]. A variable nothing was said of is
-    /// held at `0` for all evaluation knows, and a term that mentions it is
+    /// held at `ghost` for all evaluation knows, and a term that mentions it is
     /// closed.
     ///
     /// # Cost
@@ -2696,7 +2696,7 @@ fn code_flags<'s>(
 /// is closed at every call already (`lang.md` 2.15), but what it is given
 /// may hold an action, and the definition runs it. A global whose
 /// type is no function type has none, and neither has one whose type is of
-/// class `0`: a type former, an erased function and a tracked one hold
+/// class `ghost`: a type former, an erased function and a tracked one hold
 /// every binder out of the program (`lang.md` 1.2), and a function value
 /// held so is closed.
 fn code_binders<'r>(cx: &Cx<'r>, id: GlobalId, depth: u32) -> Result<Vec<bool>, CoreError> {

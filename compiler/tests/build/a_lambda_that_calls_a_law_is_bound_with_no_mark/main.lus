@@ -8,7 +8,7 @@
 
 law = function (n: Nat) -> Eq(add(0, n), n) { .Refl };
 
-of_a_record = function (A: 0 Allocator, inst: A.Instance, at: Ref(u64), part: Part) -> u64 {
+of_a_record = function (A: ghost Allocator, inst: A.Instance, at: Ref(u64), part: Part) -> u64 {
     proof: function (u: Unit) -> Objective(A.Owned(inst, at, part)) = function (u) { A.objective(inst, at, part) };
     1
 };

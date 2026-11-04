@@ -4,7 +4,7 @@
       (name Name)))
   (path
     (name std)
-    ghost))
+    ghost_state))
 (extern (pub) Ref
   (type
     (function
@@ -12,7 +12,7 @@
         (type
           (type)))
       (result
-        (mark *
+        (mark free
           (type))))))
 (def (pub) size
   (function
@@ -261,7 +261,7 @@
               (arg fits
                 (name both)))))))))
 (def (pub) Above
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl Last
         (fields
@@ -277,7 +277,7 @@
             (type
               (self_type))))))))
 (def (pub) Part
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl Whole
         (fields
@@ -741,7 +741,7 @@
       (type
         (name Part)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -783,7 +783,7 @@
       (type
         (name Part)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -5044,7 +5044,7 @@
             (arg
               (name T)))))
       (result
-        (mark 0
+        (mark ghost
           (type))))))
 (extern (pub) Gave
   (type
@@ -5055,13 +5055,13 @@
             (type))))
       (binder token
         (type
-          (mark 0
+          (mark ghost
             (name T))))
       (binder rest
         (type
           (type)))
       (result
-        (mark 0
+        (mark ghost
           (type))))))
 (extern (pub) Shell
   (type
@@ -5099,7 +5099,7 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder at
         (type
@@ -5154,7 +5154,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder at
         (type
@@ -5211,7 +5211,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder at
         (type
@@ -5245,7 +5245,7 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder n
         (type
@@ -5263,7 +5263,7 @@
                   (name n)))))))
       (binder cells
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -5341,7 +5341,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -5359,7 +5359,7 @@
                   (name n)))))))
       (binder cells
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -5449,7 +5449,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -5467,7 +5467,7 @@
                   (name n)))))))
       (binder cells
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -5537,11 +5537,11 @@
                       (name value))))))))))))
 (extern (pub) at_offset
   (type
-    (mark 0
+    (mark ghost
       (function
         (binder T
           (type
-            (mark 1
+            (mark linear
               (type))))
         (binder n
           (type
@@ -5577,7 +5577,7 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (result
       (call
@@ -5602,11 +5602,11 @@
         (tail
           (hole))))))
 (def (pub) at_cell
-  (mark 0
+  (mark ghost
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -5656,7 +5656,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -5715,7 +5715,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -5798,7 +5798,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -5863,7 +5863,7 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder n
       (type
@@ -5958,7 +5958,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -6056,7 +6056,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -6631,7 +6631,7 @@
             (arg
               (name T)))))
       (result
-        (mark 0
+        (mark ghost
           (type))))))
 (extern (pub) expose
   (type
@@ -6709,7 +6709,7 @@
           (name u64)))
       (binder at
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -6774,7 +6774,7 @@
                   (name at)))))
           (given access))))))
 (def (pub) Region
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl Malloc)
       (ctor_decl Libc))))
@@ -6971,12 +6971,12 @@
                         (name p))
                       (arg
                         (name q)))))))))))))
-(extern (pub) alloc
+(extern (pub) allocate
   (type
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder inst
         (type
@@ -7019,12 +7019,12 @@
                           (name Alloc)
                           (arg
                             (name at)))))))))))))))
-(extern (pub) alloc_array
+(extern (pub) allocate_array
   (type
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder inst
         (type
@@ -7088,7 +7088,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -7115,7 +7115,7 @@
                   (name n)))))))
       (binder cells
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -7244,12 +7244,12 @@
                           (name Alloc)
                           (arg
                             (name at)))))))))))))))
-(extern (pub) free
+(extern (pub) deallocate
   (type
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder inst
         (type
@@ -7283,12 +7283,12 @@
       (result
         (tuple_type
           (given state))))))
-(extern (pub) free_array
+(extern (pub) deallocate_array
   (type
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -7332,12 +7332,12 @@
       (result
         (tuple_type
           (given state))))))
-(extern (pub) free_libc
+(extern (pub) deallocate_libc
   (type
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder at
         (type
@@ -7366,7 +7366,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -7387,7 +7387,7 @@
               (name n)))))
       (binder cells
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -7455,13 +7455,13 @@
                 (arg
                   (name cells))))))))))
 (def (pub) Allocator
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Allocator
         (fields
           (binder Instance
             (type
-              (mark 0
+              (mark ghost
                 (type))))
           (binder State
             (type
@@ -7470,7 +7470,7 @@
                   (type
                     (name Instance)))
                 (result
-                  (mark 1
+                  (mark linear
                     (type))))))
           (binder Owned
             (type
@@ -7500,14 +7500,14 @@
                   (type
                     (type)))
                 (result
-                  (mark 0
+                  (mark ghost
                     (type))))))
-          (binder alloc
+          (binder allocate
             (type
               (function
                 (binder T
                   (type
-                    (mark 1
+                    (mark linear
                       (type))))
                 (binder inst
                   (type
@@ -7557,12 +7557,12 @@
                                       (name at))
                                     (arg
                                       (number 1)))))))))))))))
-          (binder alloc_array
+          (binder allocate_array
             (type
               (function
                 (binder T
                   (type
-                    (mark 1
+                    (mark linear
                       (type))))
                 (binder inst
                   (type
@@ -7633,7 +7633,7 @@
               (function
                 (binder T
                   (type
-                    (mark 1
+                    (mark linear
                       (type))))
                 (binder n
                   (type
@@ -7660,7 +7660,7 @@
                             (name n)))))))
                 (binder cells
                   (type
-                    (mark 0
+                    (mark ghost
                       (call
                         (name Array)
                         (arg
@@ -7804,12 +7804,12 @@
                                       (name at))
                                     (arg
                                       (number 1)))))))))))))))
-          (binder free
+          (binder deallocate
             (type
               (function
                 (binder T
                   (type
-                    (mark 1
+                    (mark linear
                       (type))))
                 (binder inst
                   (type
@@ -7847,12 +7847,12 @@
                 (result
                   (tuple_type
                     (given state))))))
-          (binder free_array
+          (binder deallocate_array
             (type
               (function
                 (binder T
                   (type
-                    (mark 1
+                    (mark linear
                       (type))))
                 (binder n
                   (type
@@ -8220,7 +8220,7 @@
       (type
         (type)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -8413,15 +8413,15 @@
   (call
     (ctor Allocator)
     (arg
-      (name alloc))
+      (name allocate))
     (arg
-      (name alloc_array))
+      (name allocate_array))
     (arg resize
       (name resize_array))
     (arg
-      (name free))
+      (name deallocate))
     (arg
-      (name free_array))
+      (name deallocate_array))
     (arg Instance
       (name Name))
     (arg State
@@ -8473,7 +8473,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder value
         (type
@@ -8490,7 +8490,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder count
         (type
@@ -8525,7 +8525,7 @@
       (function
         (binder T
           (type
-            (mark *
+            (mark free
               (type))))
         (binder at
           (type
@@ -8563,7 +8563,7 @@
       (function
         (binder T
           (type
-            (mark 1
+            (mark linear
               (type))))
         (binder n
           (type
@@ -8605,7 +8605,7 @@
       (function
         (binder T
           (type
-            (mark 1
+            (mark linear
               (type))))
         (binder n
           (type
@@ -8777,7 +8777,7 @@
       (function
         (binder T
           (type
-            (mark 1
+            (mark linear
               (type))))
         (binder n
           (type
@@ -8795,7 +8795,7 @@
                     (name n)))))))
         (binder cells
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -8883,7 +8883,7 @@
       (function
         (binder T
           (type
-            (mark 1
+            (mark linear
               (type))))
         (binder n
           (type
@@ -8912,7 +8912,7 @@
                 (name n)))))
         (binder front
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -8921,7 +8921,7 @@
                   (name k))))))
         (binder back
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -8998,7 +8998,7 @@
       (function
         (binder T
           (type
-            (mark 1
+            (mark linear
               (type))))
         (binder at
           (type
@@ -9054,7 +9054,7 @@
       (function
         (binder T
           (type
-            (mark 1
+            (mark linear
               (type))))
         (binder at
           (type
@@ -9109,7 +9109,7 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder n
         (type
@@ -9127,7 +9127,7 @@
                   (name n)))))))
       (binder cells
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -9420,7 +9420,7 @@
                       (arg
                         (name b)))))))))))))
 (def le_nat
-  (mark 0
+  (mark ghost
     (function
       (binder a
         (type
@@ -9533,7 +9533,7 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder n
       (type
@@ -9745,7 +9745,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder m
         (type
@@ -9777,7 +9777,7 @@
                   (name k)))))))
       (binder x
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -9786,7 +9786,7 @@
                 (name m))))))
       (binder y
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -9976,7 +9976,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -10006,7 +10006,7 @@
           (name Nat)))
       (binder x
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -10015,7 +10015,7 @@
                 (name m))))))
       (binder y
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -10249,7 +10249,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -10279,7 +10279,7 @@
           (name Nat)))
       (binder x
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -10288,7 +10288,7 @@
                 (name m))))))
       (binder y
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -10775,7 +10775,7 @@
           (arg
             (name U)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block

@@ -5,7 +5,7 @@
 
 (Event, Host, puts) = std.effects;
 
-Pick = * type { First, Second };
+Pick = free type { First, Second };
 
 either = function (done: List(Event), host: Host(done), pick: Pick) -> (host: Host(append(_, done))) {
     match pick {

@@ -153,7 +153,7 @@ fn a_literal_is_refused_where_the_signature_names_no_integer() {
     machine.defined(U8, U8, 1).refused(Why::Malformed);
 }
 
-/// `Is: function (0 n: Integer(.Unsigned, .W8)) -> Type` an extern,
+/// `Is: function (ghost n: Integer(.Unsigned, .W8)) -> Type` an extern,
 /// `given: Is(a)` an extern, and `x: Is(b) = given;`: the two literals
 /// are compared.
 fn compared(a: (IntegerType, u64), b: (IntegerType, u64)) -> Case {

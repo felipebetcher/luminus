@@ -5,9 +5,9 @@
 // the equation finds what `.Refl` proves (lang.md 3.2), and one over
 // `length` takes it by congruence.
 
-(Variable, variable_join) = std.ghost;
+(Variable, variable_join) = std.ghost_state;
 
-Pieces = 0 type { Pieces(book: Variable(List(Nat)), count: Nat), };
+Pieces = ghost type { Pieces(book: Variable(List(Nat)), count: Nat), };
 
 held_of = function (state: Pieces) -> List(Nat) {
     match state.book {

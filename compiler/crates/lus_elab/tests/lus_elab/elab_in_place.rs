@@ -578,7 +578,7 @@ fn a_hypothesis_that_mentions_an_unknown_is_set_aside_and_reported() {
     // `known` states `i < m` for an `m` nothing has fixed at line 5, and it
     // is the one hypothesis the goal could rest on.
     let out = run("\
-pub extern small: 0 function (i: u64, m: Nat) -> Lt(nat(i), m);
+pub extern small: ghost function (i: u64, m: Nat) -> Lt(nat(i), m);
 pub extern use_it: function (i: u64) -> u64;
 pub probe = function (i: u64) -> u64 {
     known = small(i, _);
@@ -625,7 +625,7 @@ const UNDER_AN_UNKNOWN_BINDER: &str = "\
 (Ref, Access) = std.memory;
 pub extern fresh: function (T: Type, done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), made: Option(T));
 pub extern keep: function (o: Option(u64)) -> u64;
-pub probe = function (done: List(Event), host: Host(done), at: Ref(u64), b: Ref(u64), same: Eq(at, b), v: 0 u64,
+pub probe = function (done: List(Event), host: Host(done), at: Ref(u64), b: Ref(u64), same: Eq(at, b), v: ghost u64,
                       access: Access(b, .Init(v))) -> (host: Host(append(_, done)), got: u64, access) {
     (made) = fresh();
     back: Eq(b, at) = _;
@@ -673,7 +673,7 @@ fn a_goal_under_a_branch_gives_the_same_proof_in_place_and_at_the_end() {
     // The branch defines `m`, so the goal is closed over the binders it
     // needs alone (`lang.md` 2.6), at both times.
     let out = run("\
-pub probe = 0 function (m: Nat) -> Nat {
+pub probe = ghost function (m: Nat) -> Nat {
     match m {
         .Zero { 0 }
         .Succ(k) {

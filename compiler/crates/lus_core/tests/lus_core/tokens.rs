@@ -51,7 +51,7 @@ struct World {
     /// `Point = type { Point(x: u64, y: u64) }`.
     point: TypeConId,
     point_of: CtorId,
-    /// `extern Block: function (n: u64) -> * Type`, a type that depends on
+    /// `extern Block: function (n: u64) -> free Type`, a type that depends on
     /// a number.
     block: GlobalId,
     /// `Slab = type { Slab(cap: u64, data: Block(cap)) }`: the type of
@@ -72,10 +72,10 @@ struct World {
     prophecy: GlobalId,
     /// `Seer = type { Seer(n: u64, sight: Prophecy) }`.
     seer: TypeConId,
-    /// `Tagged = type { Tagged(item: u64, tag: 0 u64) }`: its second field
+    /// `Tagged = type { Tagged(item: u64, tag: ghost u64) }`: its second field
     /// is erased.
     tagged: TypeConId,
-    /// `extern Thread: 1 Type`, a resource.
+    /// `extern Thread: linear Type`, a resource.
     thread: GlobalId,
     /// `Holder = type { Holder(n: u64, t: Swap) }`, with `Swap = tracked
     /// type { Left; Right; }`: a token of a type of two values.
@@ -99,7 +99,7 @@ struct World {
     /// `extern vanish: tracked function (P: tracked Type, token: P) ->
     /// Unit`, which takes any token.
     vanish: GlobalId,
-    /// `extern peek: function (text: Ref(Str), bytes: 0 Str, part: Part,
+    /// `extern peek: function (text: Ref(Str), bytes: ghost Str, part: Part,
     /// read: Access(text, bytes, part)) -> (read: Access(text, bytes,
     /// part))`, which reads a string.
     peek: GlobalId,
@@ -343,7 +343,7 @@ impl World {
         self.c.b.app(head, &[cap, data])
     }
 
-    /// `(cap: 0 u64, self: Block(cap))`, the type of the cell of `data`: a
+    /// `(cap: ghost u64, self: Block(cap))`, the type of the cell of `data`: a
     /// some-type, with the field as its value.
     fn data_cell(&mut self) -> TermId {
         let cap = self.c.b.written(Written::Ghost, "cap", self.c.u64_ty);
@@ -359,7 +359,7 @@ impl World {
         self.c.b.tuple(ty, &[cap, data])
     }
 
-    /// `(n: 0 u64, self: Buffer(n))`: a buffer with its parameter left
+    /// `(n: ghost u64, self: Buffer(n))`: a buffer with its parameter left
     /// out, which is what a cell of a buffer holds.
     fn some_buffer(&mut self) -> TermId {
         let n = self.c.b.written(Written::Ghost, "n", self.c.u64_ty);
@@ -1056,7 +1056,7 @@ fn the_address_of_a_field_that_is_not_in_the_program_is_refused() {
 
 // ---- the cut and the mend -----------------------------------------------------------
 
-/// `p: Ref(Point)`, `old: 0 Point` and `access: Access(Point, p,
+/// `p: Ref(Point)`, `old: ghost Point` and `access: Access(Point, p,
 /// .Init(old), part)`.
 fn a_point(w: &mut World, body: &mut Body, part: TermId) {
     let point = w.ty(w.point);
@@ -1116,7 +1116,7 @@ fn a_record_is_cut_one_field_is_written_and_it_is_mended_to_the_new_constructor(
         w.field(&body, "pieces", 0),
         w.c.b.u64_lit(9),
     );
-    // Over a content of class `*` a write is `forget` then `write`
+    // Over a content of class `free` a write is `forget` then `write`
     // (`lang.md` 2.10).
     let forgot = w.c.call(w.c.forget, &[u64_ty, at, held, piece]);
     w.bind(&mut body, "forgot", forgot);
@@ -1388,7 +1388,7 @@ fn a_mend_with_a_field_at_another_part_than_the_shell_is_refused() {
     assert_eq!(checked.only(uneven).code.number(), 4019);
 }
 
-/// `s: Ref(Slab)`, `old: 0 Slab`, `access: Access(Slab, s, .Init(old), 1)`,
+/// `s: Ref(Slab)`, `old: ghost Slab`, `access: Access(Slab, s, .Init(old), 1)`,
 /// `wide: u64` and `fresh: Block(wide)`, with `pieces` the cut of the access
 /// and both cells written: `cap` with `wide`, and `data` with `fresh` beside
 /// the length `told`.
@@ -1423,7 +1423,7 @@ fn a_slab_grown(w: &mut World, body: &mut Body, told: fn(&mut World, &Body) -> T
     let (s, old) = (w.v(body, "s"), w.v(body, "old"));
     let (at, cap) = (w.c.b.field_ref(s, 0, "cap"), w.c.b.proj(old, 0, "cap"));
     let (held, piece) = (w.c.init_of(u64_ty, cap), w.field(body, "pieces", 0));
-    // Over a content of class `*` a write is `forget` then `write`
+    // Over a content of class `free` a write is `forget` then `write`
     // (`lang.md` 2.10).
     let forgot = w.c.call(w.c.forget, &[u64_ty, at, held, piece]);
     w.bind(body, "uncapped", forgot);
@@ -1545,7 +1545,7 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     let mut w = World::new();
     let u64_ty = w.c.u64_ty;
     let mut body = Body::default();
-    // b: Ref(Buffer), held: 0 Buffer, access: Access(b, held), with the
+    // b: Ref(Buffer), held: ghost Buffer, access: Access(b, held), with the
     // parameter `n` of `Buffer` left out of all three.
     let some = w.some_buffer();
     let at = w.c.ref_of(some);
@@ -1616,7 +1616,7 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     // mut b.base = fresh: a block of that length.
     let (base, piece) = (old(&mut w, &body), w.field(&body, "pieces", 1));
     let held = w.c.init_of(cell, base);
-    // Over a content of class `*` a write is `forget` then `write`
+    // Over a content of class `free` a write is `forget` then `write`
     // (`lang.md` 2.10).
     let forgot = w.c.call(w.c.forget, &[cell, base_at, held, piece]);
     w.bind(&mut body, "forgot", forgot);
@@ -1812,7 +1812,7 @@ fn a_cut_of_a_content_that_is_not_known_is_refused() {
     let mut body = Body::default();
     let at = w.c.ref_of(point);
     w.param(&mut body, Written::None, "p", at);
-    // `held: 0 Content(Point)` is neither `.Uninit` nor a value.
+    // `held: ghost Content(Point)` is neither `.Uninit` nor a value.
     let held = w.c.content_of(point);
     w.param(&mut body, Written::Ghost, "held", held);
     let (p, held, one) = (w.v(&body, "p"), w.v(&body, "held"), w.c.b.whole());
@@ -1831,7 +1831,7 @@ fn a_cut_of_a_content_that_is_not_known_is_refused() {
 
 // ---- the token a shell names ---------------------------------------------------------
 
-/// `h: Ref(Holder)`, `old: 0 Holder`, `access: Access(Holder, h, .Init(old),
+/// `h: Ref(Holder)`, `old: ghost Holder`, `access: Access(Holder, h, .Init(old),
 /// 1)`, `other: Swap`, a token the cut did not give, and the cut, whose
 /// pieces are the access to `n`, the token of `t` and the shell.
 fn cut_holder(w: &mut World, body: &mut Body) {
@@ -1977,7 +1977,7 @@ fn a_token_of_a_type_a_parameter_fills_in_is_known_by_the_shell_alone() {
     assert_eq!(w.refused(&body, mend), Refused::AnotherToken(1));
 }
 
-/// `o: Ref(R)`, `old: 0 R` and `access: Access(R, o, .Init(old), part)`.
+/// `o: Ref(R)`, `old: ghost R` and `access: Access(R, o, .Init(old), part)`.
 fn a_record(w: &mut World, body: &mut Body, record: TypeConId, part: TermId) {
     let record = w.ty(record);
     let at = w.c.ref_of(record);
@@ -2138,7 +2138,7 @@ fn a_form_that_takes_a_token_stands_in_code_only() {
     let one = w.c.b.whole();
     a_point(&mut w, &mut body, one);
     // pieces: 0 _ = cut(access): nothing is counted in a binding written
-    // `0`, and the access would be cut for nobody.
+    // `ghost`, and the access would be cut for nobody.
     let access = w.v(&body, "access");
     let cut = w.c.b.cut(access);
     let ty = ok(w.type_in(&body, cut));

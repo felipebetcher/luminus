@@ -3,7 +3,7 @@
 //!
 //! Every test runs over one small library, the module `std.tokens`: a
 //! declared `tracked Type` with a function that makes one and functions that
-//! take one, a defined `tracked function`, a `tracked type`, and a `0 type`
+//! take one, a defined `tracked function`, a `tracked type`, and a `ghost type`
 //! that a binder holds `tracked`.
 //!
 //! A program that passes leaves the dump of its core beside this file, and a
@@ -19,7 +19,7 @@ use lus_testkit::{repo_root, snapshot};
 
 /// The prelude, as the library writes it.
 const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = * type { pub Unit };\n\
+     pub Unit = free type { pub Unit };\n\
      pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n";
 
 /// The machine: `u64` and one value of it.
@@ -31,13 +31,13 @@ const MACHINE: &str = crate::machine!("pub one: u64 = 1;\n");
 /// `take` uses one up, both tracked, so neither is anything at runtime.
 /// `freeze` is tracked and gives a fact. `spend` runs and takes a token.
 /// `pass` is a tracked function with a body. `Box` is a `tracked type`,
-/// whose `seal` is of class `*`. `List` is a `0 type`, which a binder holds
+/// whose `seal` is of class `free`. `List` is a `ghost type`, which a binder holds
 /// `tracked` to hold tokens in it. `Access` is a token over two erased
 /// values, and `Two` is a type of two constructors and no field.
 const TOKENS: &str = "pub extern Token: tracked Type;\n\
-     pub extern Fact: 0 Type;\n\
-     pub Above = 0 type { Last(n: Nat), More(n: Nat, rest: Self) };\n\
-     pub Part = 0 type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };\n\
+     pub extern Fact: ghost Type;\n\
+     pub Above = ghost type { Last(n: Nat), More(n: Nat, rest: Self) };\n\
+     pub Part = ghost type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };\n\
      pub extern Access: function (at: u64, part: Part) -> tracked Type;\n\
      pub extern make: tracked function () -> (token: Token);\n\
      pub extern take: tracked function (token: Token);\n\
@@ -45,7 +45,7 @@ const TOKENS: &str = "pub extern Token: tracked Type;\n\
      pub extern spend: function (token: Token, x: u64) -> u64;\n\
      pub pass = tracked function (token: Token) -> (token) { (token) };\n\
      pub Box = tracked type { pub Box(token: Token, seal: u64) };\n\
-     pub List = 0 type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };\n\
+     pub List = ghost type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };\n\
      pub Two = type { pub Left, pub Right };\n";
 
 /// The names of the library a test writes bare.
@@ -132,8 +132,8 @@ fn refused(name: &str, code: &str, text: &str) -> Out {
 // ---- the library --------------------------------------------------------------
 
 /// The library elaborates, and its roles are what a call writes (`lang.md`
-/// 2.3): a binder declared `tracked` is found, one declared `*` is named in
-/// a tracked function too, and one of class `0` is implicit.
+/// 2.3): a binder declared `tracked` is found, one declared `free` is named in
+/// a tracked function too, and one of class `ghost` is implicit.
 #[test]
 fn the_library_declares_its_tokens_and_what_takes_them() {
     let out = run("");
@@ -192,7 +192,7 @@ fn a_token_is_taken_out_of_a_tracked_type_by_a_pattern() {
     );
 }
 
-/// A `0 type` that a binder holds `tracked` is taken apart with its fields
+/// A `ghost type` that a binder holds `tracked` is taken apart with its fields
 /// held as their own classes say (the table of `lang.md` 2.4): the head of a
 /// list of tokens is a token, and the tail holds the rest.
 #[test]
@@ -224,16 +224,16 @@ fn a_field_of_a_zero_type_held_tracked_is_used_once() {
     );
 }
 
-/// A proposition about a list of tokens writes `0` on the fields that
+/// A proposition about a list of tokens writes `ghost` on the fields that
 /// mention the list, so no field of it may be used once: it is a fact in the
 /// result of a tracked function, and is given twice (`lang.md` 1.2 and 2.4).
 #[test]
 fn a_proposition_over_tokens_with_its_fields_erased_is_a_fact() {
     accepted(
         "a_proposition_over_tokens_with_its_fields_erased_is_a_fact",
-        "All = 0 type (tokens: List(Token)) {\n\
+        "All = ghost type (tokens: List(Token)) {\n\
          \x20   Done: Self(.Nil),\n\
-         \x20   More(head: 0 Token, rest: 0 List(Token), more: Self(rest)): Self(.Cons(head, rest)),\n\
+         \x20   More(head: ghost Token, rest: ghost List(Token), more: Self(rest)): Self(.Cons(head, rest)),\n\
          };\n\
          keep = tracked function (tokens: tracked List(Token), all: All(tokens))\n\
          \x20   -> (rest: tracked List(Token), one: All(rest), two: All(rest)) {\n\
@@ -242,15 +242,15 @@ fn a_proposition_over_tokens_with_its_fields_erased_is_a_fact() {
     );
 }
 
-/// Without the `0`, a value held `tracked` reads the proposition by its
+/// Without the `ghost`, a value held `tracked` reads the proposition by its
 /// fields, as it reads a list of tokens: in the result of a tracked function
 /// it is counted, and the fact given there is the usage error (`lang.md`
 /// 2.4).
 #[test]
 fn a_proposition_over_tokens_with_a_field_not_erased_is_counted() {
-    let out = run("All = 0 type (tokens: List(Token)) {\n\
+    let out = run("All = ghost type (tokens: List(Token)) {\n\
          \x20   Done: Self(.Nil),\n\
-         \x20   More(head: 0 Token, rest: List(Token), more: Self(rest)): Self(.Cons(head, rest)),\n\
+         \x20   More(head: ghost Token, rest: List(Token), more: Self(rest)): Self(.Cons(head, rest)),\n\
          };\n\
          keep = tracked function (tokens: tracked List(Token), all: All(tokens))\n\
          \x20   -> (rest: tracked List(Token), one: All(rest)) {\n\
@@ -259,7 +259,7 @@ fn a_proposition_over_tokens_with_a_field_not_erased_is_counted() {
     assert_eq!(out.codes, vec!["LUS4001".to_string()], "{}", out.text);
 }
 
-/// A field of class `*` of a value held `tracked` is held at `0`: nothing of
+/// A field of class `free` of a value held `tracked` is held at `ghost`: nothing of
 /// the value is in the program (the table of `lang.md` 2.4). So a use of it
 /// where the program runs is the usage error.
 #[test]
@@ -276,16 +276,16 @@ fn a_copyable_field_of_a_tracked_type_is_only_mentioned() {
 }
 
 /// A binder written `tracked` on a type of a class not known only mentions
-/// a copyable value at an instance where the type is of class `*`, and holds
-/// a fact where it is of class `0` (`lang.md` 1.2): `y` is still in hand
+/// a copyable value at an instance where the type is of class `free`, and holds
+/// a fact where it is of class `ghost` (`lang.md` 1.2): `y` is still in hand
 /// after the call, and nothing is counted of `n`.
 #[test]
 fn a_tracked_binder_at_a_copyable_instance_only_mentions_the_value() {
     accepted(
         "a_tracked_binder_at_a_copyable_instance_only_mentions_the_value",
         "extern hold: function (T: Type, x: tracked T) -> u64;\n\
-         extern consume: function (a: 1 u64, b: u64) -> u64;\n\
-         copyable = function (y: 1 u64) -> u64 {\n\
+         extern consume: function (a: linear u64, b: u64) -> u64;\n\
+         copyable = function (y: linear u64) -> u64 {\n\
          \x20   r = hold(x = y);\n\
          \x20   consume(a = y, b = r)\n\
          };\n\
@@ -294,22 +294,22 @@ fn a_tracked_binder_at_a_copyable_instance_only_mentions_the_value() {
 }
 
 /// A field of a result written `tracked` is read at each instance as a
-/// binder is (`lang.md` 1.2): where its type is of class `*`, it holds the
-/// value at `0`. So the call leaves no token, and `y` is still in hand
+/// binder is (`lang.md` 1.2): where its type is of class `free`, it holds the
+/// value at `ghost`. So the call leaves no token, and `y` is still in hand
 /// after it.
 #[test]
 fn a_tracked_result_field_at_a_copyable_instance_leaves_no_token() {
     accepted(
         "a_tracked_result_field_at_a_copyable_instance_leaves_no_token",
         "keep = tracked function (T: Type, x: tracked T) -> (x: tracked T) { };\n\
-         copyable = function (y: 1 u64) -> u64 {\n\
+         copyable = function (y: linear u64) -> u64 {\n\
          \x20   keep(T = u64, x = y);\n\
          \x20   y\n\
          };\n",
     );
 }
 
-/// `1` on a type of a class not known is checked at each instance: there
+/// `linear` on a type of a class not known is checked at each instance: there
 /// the type is in the program (`lang.md` 1.2), and a token or an erased
 /// value is LUS2019 at the call.
 #[test]
@@ -317,19 +317,19 @@ fn a_binder_written_one_at_an_instance_not_in_the_program_is_refused() {
     let out = refused(
         "a_binder_written_one_at_an_instance_not_in_the_program_is_refused",
         "LUS2019",
-        "extern once: function (T: Type, x: 1 T) -> u64;\n\
+        "extern once: function (T: Type, x: linear T) -> u64;\n\
          token = function (t: Token) -> u64 { once(x = t) };\n",
     );
     assert!(
-        out.text.contains("`x` is written `1`") && out.text.contains("of class `tracked`"),
+        out.text.contains("`x` is written `linear`") && out.text.contains("of class `tracked`"),
         "{}",
         out.text
     );
-    let out = run("extern once: function (T: Type, x: 1 T) -> u64;\n\
+    let out = run("extern once: function (T: Type, x: linear T) -> u64;\n\
          erased = function (n: Nat) -> u64 { once(x = n) };\n\
          copyable = function (y: u64) -> u64 { once(x = y) };\n");
     assert_eq!(out.codes, vec!["LUS2019".to_string()], "{}", out.text);
-    assert!(out.text.contains("of class `0`"), "{}", out.text);
+    assert!(out.text.contains("of class `ghost`"), "{}", out.text);
 }
 
 /// A tracked function admits any `match` (rule 5 of `lang.md` 1.3): `Two`
@@ -360,7 +360,7 @@ fn a_function_that_runs_cannot_have_that_match() {
 
 /// A lambda for a tracked function type lists the binders a call would
 /// write, none here, and binds the token it is given by name (`lang.md`
-/// 2.3). Its type is of class `0`, so the binder that takes it is implicit,
+/// 2.3). Its type is of class `ghost`, so the binder that takes it is implicit,
 /// and a call through it is nothing at runtime.
 #[test]
 fn a_lambda_stands_for_a_tracked_function_type() {
@@ -395,7 +395,7 @@ fn a_tracked_lambda_counts_the_token_it_is_given() {
 }
 
 /// A tuple pattern of one bare entry binds the field of that name and leaves
-/// the others out (`lang.md` 2.13): in a binding, on a tuple of class `0`
+/// the others out (`lang.md` 2.13): in a binding, on a tuple of class `ghost`
 /// too, and on a module. `as` names the whole value of a plain binding.
 #[test]
 fn a_pattern_of_one_bare_entry_binds_the_field_of_that_name() {
@@ -404,7 +404,7 @@ fn a_pattern_of_one_bare_entry_binds_the_field_of_that_name() {
         "Is = type (x: u64) { Is };\n\
          pair = function (x: u64) -> (got: u64, same: Eq(got, x)) { (got = x, same = .Refl) };\n\
          first = function (x: u64) -> u64 { (got) = pair(x); got };\n\
-         facts = function (x: u64) -> 0 (a: Is(x), b: Is(x)) { (.Is, .Is) };\n\
+         facts = function (x: u64) -> ghost (a: Is(x), b: Is(x)) { (.Is, .Is) };\n\
          second = function (x: u64) -> Is(x) { (b) = facts(x = x); b };\n\
          named = function (x: u64) -> u64 { (got, same = held) as both = pair(x); got };\n\
          local = function (token: Token) -> (token) { (take) = std.tokens; (token) };\n",
@@ -492,7 +492,7 @@ fn a_call_of_an_action_known_only_by_a_later_body_is_bound_in_front() {
     );
 }
 
-/// A value of class `1` makes an action as a token does (rule 6 of `lang.md`
+/// A value of class `linear` makes an action as a token does (rule 6 of `lang.md`
 /// 1.3): a call that takes or gives one is bound in front of its statement
 /// as an argument, as the head of a path and as the scrutinee of a `match`.
 /// A call in tail position stands where it is, after what is bound in front
@@ -501,7 +501,7 @@ fn a_call_of_an_action_known_only_by_a_later_body_is_bound_in_front() {
 fn a_call_that_gives_a_value_of_class_one_is_bound_in_front() {
     let out = accepted(
         "a_call_that_gives_a_value_of_class_one_is_bound_in_front",
-        "extern Handle: 1 Type;\n\
+        "extern Handle: linear Type;\n\
          extern open: function (x: u64) -> Handle;\n\
          extern close: function (h: Handle) -> u64;\n\
          extern both: function (x: u64) -> (h: Handle, n: u64);\n\
@@ -537,7 +537,7 @@ fn a_call_through_a_function_value_inside_an_expression_is_bound_in_front() {
          given = function (f: function (y: u64) -> u64, v: u64) -> u64 {\n\
          \x20   keep(a = apply(f, v), b = v)\n\
          };\n\
-         Side = * type { Up, Down };\n\
+         Side = free type { Up, Down };\n\
          scrutinee = function (pick: function (y: u64) -> Side, v: u64) -> u64 {\n\
          \x20   match pick(y = v) { .Up { v } .Down { one } }\n\
          };\n",
@@ -552,19 +552,19 @@ fn a_call_through_a_function_value_inside_an_expression_is_bound_in_front() {
 }
 
 /// A `type` is an erased callee whatever the class of its parameters
-/// (`lang.md` 2.3): a value parameter of a type used once is held at `0` in
+/// (`lang.md` 2.3): a value parameter of a type used once is held at `ghost` in
 /// the type of the former, so the former is no action and stands in a type.
 #[test]
 fn a_type_former_with_a_parameter_used_once_is_an_erased_callee() {
     let out = accepted(
         "a_type_former_with_a_parameter_used_once_is_an_erased_callee",
-        "extern Handle: 1 Type;\n\
-         Kept = 0 type (h: Handle, n: u64) { Kept(same: Eq(n, n)) };\n\
-         keep = function (h: 0 Handle, n: u64, kept: Kept(h, n)) -> Kept(h, n) { kept };\n",
+        "extern Handle: linear Type;\n\
+         Kept = ghost type (h: Handle, n: u64) { Kept(same: Eq(n, n)) };\n\
+         keep = function (h: ghost Handle, n: u64, kept: Kept(h, n)) -> Kept(h, n) { kept };\n",
     );
     assert!(
         out.dump
-            .contains("Kept : function (h: 0 Handle, n: u64) -> Type"),
+            .contains("Kept : function (h: ghost Handle, n: u64) -> Type"),
         "{}",
         out.dump
     );
@@ -591,21 +591,21 @@ fn a_call_in_a_block_with_no_statement_is_bound_in_front_of_the_statement() {
 }
 
 /// A call through a function value that is not known, as an argument for a
-/// binder held at `0`: no binding in front of the statement makes it run
+/// binder held at `ghost`: no binding in front of the statement makes it run
 /// (rule 6 of `lang.md` 1.3).
 #[test]
 fn a_call_through_a_function_value_in_an_erased_argument_is_refused() {
     let out = refused(
         "a_call_through_a_function_value_in_an_erased_argument_is_refused",
         "LUS4021",
-        "show = function (x: 0 u64, y: u64) -> u64 { y };\n\
+        "show = function (x: ghost u64, y: u64) -> u64 { y };\n\
          given = function (f: function (y: u64) -> u64, y: u64) -> u64 {\n\
          \x20   show(y, x = f(y))\n\
          };\n",
     );
     assert!(
         out.text
-            .contains("stands in an argument for a binder held at `0`"),
+            .contains("stands in an argument for a binder held at `ghost`"),
         "{}",
         out.text
     );
@@ -693,8 +693,8 @@ fn a_token_dropped_is_refused() {
 
 // ---- marks and sorts --------------------------------------------------------------
 
-/// `tracked` on a type of class `*` is LUS2018, and the message says to
-/// write `0` (the table of `lang.md` 1.2).
+/// `tracked` on a type of class `free` is LUS2018, and the message says to
+/// write `ghost` (the table of `lang.md` 1.2).
 #[test]
 fn tracked_on_a_copyable_type_says_to_write_zero() {
     let out = refused(
@@ -702,7 +702,7 @@ fn tracked_on_a_copyable_type_says_to_write_zero() {
         "LUS2018",
         "extern held: function (x: tracked u64) -> u64;\n",
     );
-    assert!(out.text.contains("write `0 u64`"), "{}", out.text);
+    assert!(out.text.contains("write `ghost u64`"), "{}", out.text);
 }
 
 /// `tracked` on a type of class `tracked` changes nothing: LUS2018.
@@ -715,23 +715,23 @@ fn tracked_on_a_token_type_says_nothing() {
     );
 }
 
-/// `*` on a token type is LUS2018: a type is `*` by itself or cannot be.
+/// `free` on a token type is LUS2018: a type is `free` by itself or cannot be.
 #[test]
 fn many_on_a_token_type_is_refused() {
     refused(
         "many_on_a_token_type_is_refused",
         "LUS2018",
-        "extern held: function (x: * Token) -> u64;\n",
+        "extern held: function (x: free Token) -> u64;\n",
     );
 }
 
-/// `1` on a token type is LUS2018: the type is not in the program.
+/// `linear` on a token type is LUS2018: the type is not in the program.
 #[test]
 fn one_on_a_token_type_is_refused() {
     refused(
         "one_on_a_token_type_is_refused",
         "LUS2018",
-        "extern held: function (x: 1 Token) -> u64;\n",
+        "extern held: function (x: linear Token) -> u64;\n",
     );
 }
 
@@ -755,7 +755,7 @@ fn an_argument_of_the_wrong_sort_is_refused() {
     refused(
         "an_argument_of_the_wrong_sort_is_refused",
         "LUS2019",
-        "Holder = type (P: tracked Type) { Holder(inside: 0 P) };\n\
+        "Holder = type (P: tracked Type) { Holder(inside: ghost P) };\n\
          extern fits: Holder(Token);\n\
          extern wrong: Holder(u64);\n",
     );
@@ -835,8 +835,8 @@ fn a_bare_result_entry_that_names_no_parameter_is_refused() {
 
 /// What the tests of this section write over: a former of a marked sort
 /// given a type, and a function whose result nothing reduces.
-const FORMERS: &str = "Fits = type (P: tracked Type) { Fits(inside: 0 P) };\n\
-     Proof = type (P: 0 Type) { Proof(inside: P) };\n\
+const FORMERS: &str = "Fits = type (P: tracked Type) { Fits(inside: ghost P) };\n\
+     Proof = type (P: ghost Type) { Proof(inside: P) };\n\
      extern side: function (x: u64) -> Two;\n";
 
 /// One run that has to pass.
@@ -865,7 +865,7 @@ fn a_former_of_a_declared_sort_is_checked_branch_by_branch() {
          extern held: function (x: u64) -> Fits(TurnOf(x));\n",
     );
     passes(
-        "Is = function (x: u64) -> 0 Type {\n\
+        "Is = function (x: u64) -> ghost Type {\n\
          \x20   match side(x) { .Left { Fact } .Right { Eq(x, x) } }\n\
          };\n\
          extern shown: function (x: u64) -> Proof(Is(x));\n",
@@ -882,11 +882,11 @@ fn a_branch_that_the_declared_sort_does_not_hold_is_refused() {
          \x20   match side(x) { .Left { Fact } .Right { u64 } }\n\
          };\n",
     );
-    assert!(text.contains("`u64` is of class `*`"), "{text}");
+    assert!(text.contains("`u64` is of class `free`"), "{text}");
     assert!(text.contains("tracked Type"), "{text}");
     let text = fails(
         "LUS2019",
-        "Is = function (x: u64) -> 0 Type {\n\
+        "Is = function (x: u64) -> ghost Type {\n\
          \x20   match side(x) { .Left { Token } .Right { Fact } }\n\
          };\n",
     );
@@ -910,8 +910,8 @@ fn a_match_given_for_a_binder_of_a_marked_sort_is_checked_branch_by_branch() {
 }
 
 /// The rule of the call comes before the rule of the `match` it unfolds to:
-/// a former declared `-> Type` counts as `1` whatever its branches are, so
-/// it is no member of `0 Type`.
+/// a former declared `-> Type` counts as `linear` whatever its branches are, so
+/// it is no member of `ghost Type`.
 #[test]
 fn a_call_of_a_former_declared_of_bare_type_counts_as_one() {
     let text = fails(
@@ -926,7 +926,7 @@ fn a_call_of_a_former_declared_of_bare_type_counts_as_one() {
 
 /// A `match` that does not reduce has the class its branches share, so a
 /// binder of two facts is a fact and nothing counts it; where the branches
-/// differ it counts as `1`, and a binder of it is used once.
+/// differ it counts as `linear`, and a binder of it is used once.
 #[test]
 fn a_binder_whose_type_is_a_match_is_held_at_the_class_the_branches_share() {
     passes(
@@ -994,7 +994,7 @@ fn a_call_of_an_action_in_a_type_is_refused() {
 
 /// A record of functions over a state of its own, as an allocator is: `grab`
 /// and `spend` take or give a token, and `double` does not.
-const KIT: &str = "Kit = * type {\n\
+const KIT: &str = "Kit = free type {\n\
      \x20   Kit(\n\
      \x20       State: tracked Type,\n\
      \x20       grab: function (state: State) -> (state, got: Token),\n\
@@ -1045,7 +1045,7 @@ fn a_call_through_a_field_of_a_key_is_a_term_by_the_type_of_the_field() {
 /// A record of one function that takes and gives no token, an action that
 /// fits it, `burn`, and a function that is none, `calm`. `burned` and
 /// `calmed` are records of the two.
-const OPS: &str = "Ops = * type { Ops(run: function (x: u64) -> u64) };\n\
+const OPS: &str = "Ops = free type { Ops(run: function (x: u64) -> u64) };\n\
      burn = function (x: u64) -> u64 {\n\
      \x20   (token = made) = make();\n\
      \x20   spend(x, token = made)\n\
@@ -1171,39 +1171,39 @@ fn a_call_through_a_parameter_whose_type_takes_a_token_is_no_term() {
     assert_eq!(out.codes, vec!["LUS4021".to_string()], "{}", out.text);
 }
 
-/// The same in a binding written `0`.
+/// The same in a binding written `ghost`.
 #[test]
 fn a_call_of_an_action_in_a_binding_written_zero_is_refused() {
     let out = refused(
         "a_call_of_an_action_in_a_binding_written_zero_is_refused",
         "LUS4021",
-        "ghost = function (token: Token, y: u64) -> u64 {\n\
-         \x20   x: 0 u64 = spend(x = y, token = token);\n\
+        "erased = function (token: Token, y: u64) -> u64 {\n\
+         \x20   x: ghost u64 = spend(x = y, token = token);\n\
          \x20   y\n\
          };\n",
     );
     assert!(
-        out.text.contains("stands in a binding written `0`"),
+        out.text.contains("stands in a binding written `ghost`"),
         "{}",
         out.text
     );
 }
 
-/// And as an argument for a binder held at `0`: no binding in front of the
+/// And as an argument for a binder held at `ghost`: no binding in front of the
 /// statement makes such a call run.
 #[test]
 fn a_call_of_an_action_in_an_erased_argument_is_refused() {
     let out = refused(
         "a_call_of_an_action_in_an_erased_argument_is_refused",
         "LUS4021",
-        "show = function (x: 0 u64, y: u64) -> u64 { y };\n\
+        "show = function (x: ghost u64, y: u64) -> u64 { y };\n\
          given = function (token: Token, y: u64) -> u64 {\n\
          \x20   show(y, x = spend(x = y, token = token))\n\
          };\n",
     );
     assert!(
         out.text
-            .contains("stands in an argument for a binder held at `0`"),
+            .contains("stands in an argument for a binder held at `ghost`"),
         "{}",
         out.text
     );

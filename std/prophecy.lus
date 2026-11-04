@@ -18,7 +18,7 @@
 // cut below part 1 (lang.md 3.7). It is objective: it goes into the content of
 // an invariant that any thread opens as it is (lang.md 3.8).
 
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Valid, to_bytes) = std.bytes;
 
 pub extern Prophecy: function (V: Type, name: Name, values: List(V)) -> tracked Type;
@@ -41,7 +41,7 @@ pub extern new: tracked function (V: Type)
 // which may read the prophecy, and two values with the same bytes would make
 // `same` a circle. At an integer type both are decided with no word written.
 pub extern resolve: function (
-    V: * Type,
+    V: free Type,
     name: Name,
     values: List(V),
     value: V,

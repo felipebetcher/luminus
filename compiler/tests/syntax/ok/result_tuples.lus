@@ -11,7 +11,7 @@ main = function (host: Host) -> (host) {
     puts(text = "hello");
 };
 
-show = function (at: Ref(u64), value: 0 u64, read: Access(at, value, part = _))
+show = function (at: Ref(u64), value: ghost u64, read: Access(at, value, part = _))
     -> (copy: u64, same: Eq(copy, value), read) {
     (copy = at.deref)
 };

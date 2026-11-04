@@ -1,17 +1,17 @@
 //! The uses of every binder against the class of its type, and the erased
 //! fragment (`lang.md` 1.1 to 1.3, 2.5, 2.10). The uses of each binder are
 //! counted along every path and checked against the class it is held at,
-//! read off its type at the instance where it is bound: a binder held `1` or
-//! `tracked` is used exactly once, a `0` binder never where a use is counted,
-//! a `*` binder any number of times. What is written at the head of a
-//! binder's type comes first: `0 T` only mentions the value, `tracked T` owns
-//! it out of the program, and `1 T` uses it once (`lang.md` 1.2). A class not
+//! read off its type at the instance where it is bound: a binder held `linear` or
+//! `tracked` is used exactly once, a `ghost` binder never where a use is counted,
+//! a `free` binder any number of times. What is written at the head of a
+//! binder's type comes first: `ghost T` only mentions the value, `tracked T` owns
+//! it out of the program, and `linear T` uses it once (`lang.md` 1.2). A class not
 //! known counts as rule 2 of 1.3 says.
 //!
 //! One walk over the body of a global does it. A use of a variable or of a
 //! path of it counts the scale of its position: the product of the classes of
 //! the positions around it, where a position that runs or is tracked counts
-//! 1, and an erased position is `0` and is not walked at all. The body of a
+//! 1, and an erased position is `ghost` and is not walked at all. The body of a
 //! tracked function is counted as the body of one that runs is, with its
 //! binders held as the fields of a value held `tracked` are (2.4), wherever
 //! the function stands. Counts add along a path and are joined across the branches of a
@@ -184,8 +184,8 @@ impl Count {
 }
 
 /// What the uses of a binder must add up to on a path that returns: none for
-/// a `0` binder, exactly one for a binder held `1` or `tracked`, any number
-/// for a `*` one.
+/// a `ghost` binder, exactly one for a binder held `linear` or `tracked`, any number
+/// for a `free` one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Limit {
     /// Never used at runtime.
@@ -234,9 +234,9 @@ impl Limit {
 /// The scale of a position held at `right` inside a position of the scale
 /// `left` (`lang.md` 1.1). An erased position stays erased. Inside one that
 /// runs once the position is as its binder holds it. Inside a tracked one
-/// nothing is in the program: what a binder of class `*` is given there is
-/// only mentioned, and the rest is tracked (2.4). Inside one counted `*`
-/// every use is counted `*`.
+/// nothing is in the program: what a binder of class `free` is given there is
+/// only mentioned, and the rest is tracked (2.4). Inside one counted `free`
+/// every use is counted `free`.
 ///
 /// # Cost
 ///
@@ -473,7 +473,7 @@ fn add_at(tree: &mut Tree, path: &[u32], uses: Uses, shapes: &[Shape]) -> bool {
 
 /// The place of the first leaf whose uses do not fit its limit, which is the
 /// binder's limit times the classes of the fields down to it. On a path that
-/// returns a `1` leaf must be used, and on one that never returns it may be
+/// returns a `linear` leaf must be used, and on one that never returns it may be
 /// left unused (`lang.md` 2.6).
 fn misfit(tree: &Tree, limit: Limit, returns: bool) -> Option<Origin> {
     match tree {
@@ -748,7 +748,7 @@ impl Bound {
         }
     }
 
-    /// How the local is closed: what is held at `0`, and the name of a
+    /// How the local is closed: what is held at `ghost`, and the name of a
     /// local function, are no runtime variables (`lang.md` 2.15).
     fn closedness(self) -> Closedness {
         match self {
@@ -818,7 +818,7 @@ struct Node {
 enum Holder {
     /// A function of that kind (`lang.md` 1.2): one that runs holds each
     /// binder at the class it is declared of, a tracked one as the fields of
-    /// a value held `tracked` are, and an erased one at `0`.
+    /// a value held `tracked` are, and an erased one at `ghost`.
     Function(Kind),
     /// A constructor or a tuple, whose value is built held at that class
     /// (`lang.md` 2.4).
@@ -833,7 +833,7 @@ enum Stands {
     Inside,
     /// Where the body ends, which is the result: it leaves the function.
     Result,
-    /// Where the body ends, when the result is of class `0`: the value is
+    /// Where the body ends, when the result is of class `ghost`: the value is
     /// erased, and the statements before it run.
     Erased,
 }
@@ -903,8 +903,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
 
     /// The class a binder declared of class `declared` is held at in the
     /// function being counted (`lang.md` 1.2): a tracked function holds its
-    /// binders as the fields of a value held `tracked` are, one declared `*`
-    /// at `0` and one declared `1` or `tracked` at `tracked`.
+    /// binders as the fields of a value held `tracked` are, one declared `free`
+    /// at `ghost` and one declared `linear` or `tracked` at `tracked`.
     fn holds(&self, declared: Class) -> Class {
         match self.kind {
             Kind::Tracked => class::held(Class::Tracked, declared),
@@ -942,7 +942,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     /// leaves the class open, the table decides, and a definition it says
     /// runs is counted at runtime, which is the stricter check: what passes
     /// there passes erased too (1.2). An erased body stands in an erased
-    /// position, where nothing is counted; one that runs is counted at `*`;
+    /// position, where nothing is counted; one that runs is counted at `free`;
     /// and a tracked one counts its tokens, and ends. A declaration has no
     /// body to count.
     fn global(&mut self, id: GlobalId) -> Result<(), Refusal> {
@@ -957,7 +957,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         let place = self.origin(body);
         let may_not_end = info.may_not_end.get(id.index() as usize) == Some(&true);
         let ty = eval(self.kernel, &Env::new(), decl.ty)?;
-        // A definition written `0 T` is a ghost constant: erased whatever the
+        // A definition written `ghost T` is a ghost constant: erased whatever the
         // class of `T` (`lang.md` 1.2).
         let by_type = if signature.is_ghost(id) {
             Some(Kind::Erased)
@@ -1039,9 +1039,9 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     }
 
     /// A mention of a global in a runtime position. A definition the table
-    /// calls erased is refused, and so is one written `0 function`, which is
+    /// calls erased is refused, and so is one written `ghost function`, which is
     /// erased whatever the table says (`lang.md` 1.2, 2.5). A declaration
-    /// whose type is erased, a `0 function` or a value of class `0`, has no
+    /// whose type is erased, a `ghost function` or a value of class `ghost`, has no
     /// code: it is mentioned in erased positions only (`lang.md` 1.2, 2.2).
     fn mention(&mut self, id: GlobalId, at: Origin) -> Result<(), Refusal> {
         let info = self.kernel.info;
@@ -1109,7 +1109,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     }
 
     /// [`Self::count`] of the value a body ends in, where the result of its
-    /// function is of class `0` (`lang.md` 1.2): through bindings and
+    /// function is of class `ghost` (`lang.md` 1.2): through bindings and
     /// branches the statements are counted, and the value they end in is
     /// erased. What is no value, a loop or a call, runs and is counted.
     fn count_tail(&mut self, scope: &Scope, term: TermId, scale: Class) -> Result<Flow, Refusal> {
@@ -1194,7 +1194,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 Ok(flow)
             }
             // `[e; n]` at runtime stores the one value of `e` in `n` cells:
-            // an item of class `1` is used `n` times, whatever `n`, and `0`
+            // an item of class `linear` is used `n` times, whatever `n`, and `ghost`
             // or more than one use of it is refused (`lang.md` 2.10, 1.1).
             Term::Repeat(elem, item, _) => {
                 if scale != Class::Zero {
@@ -1266,14 +1266,14 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 let ty = eval(self.kernel, scope.typing.env(), data.ty)?;
                 let declared = class::counting(self.kernel, &scope.typing, data.written, &ty)?;
                 // Where nothing is in the program, in a tracked position and
-                // in a tracked function, a binding declared `*` is held at
-                // `0` (`lang.md` 1.2, 2.4).
+                // in a tracked function, a binding declared `free` is held at
+                // `ghost` (`lang.md` 1.2, 2.4).
                 let tracked = scale == Class::Tracked || self.kind == Kind::Tracked;
                 let class = match tracked {
                     true => class::held(Class::Tracked, declared),
                     false => declared,
                 };
-                // A binding written `0` whose value may not end runs, and a
+                // A binding written `ghost` whose value may not end runs, and a
                 // value used once that it returns has no binder to go to: it
                 // is dropped (`lang.md` 2.7, 2.8).
                 if class == Class::Zero
@@ -1319,7 +1319,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 }
                 // A value built where a binder held `tracked` takes it is a
                 // value held `tracked`: its fields are held as 2.4 says, and
-                // one declared `*` is only mentioned (`lang.md` 2.4).
+                // one declared `free` is only mentioned (`lang.md` 2.4).
                 let built = matches!(store.term(data.value), Some(Term::Tuple(..)))
                     || matches!(
                         store.term(data.value),
@@ -1419,7 +1419,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             // A key is erased at the call, but its value is used where the
             // callee uses the key at runtime, so its argument counts at the
             // class of its type: a value form, or a `const` whose term counts
-            // `0` (`lang.md` 2.15).
+            // `ghost` (`lang.md` 2.15).
             classes.push(self.held_by(&scope.typing, holder, binder, &ty)?);
             values.push(eval(self.kernel, scope.typing.env(), arg)?);
         }
@@ -1483,7 +1483,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 self.mention(id, fun_at)?;
                 Flow::empty()
             }
-            // The type of a tracked or an erased function is of class `0`
+            // The type of a tracked or an erased function is of class `ghost`
             // (rule 2 of 1.3): the function value is only mentioned by its
             // call, wherever it is held, and the call counts the tokens of
             // its arguments (rule 6 of 1.3).
@@ -1604,7 +1604,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
 
     /// A function, or a local function that may call itself: its body is
     /// counted apart, once for one call, with its binders at their classes.
-    /// It mentions at runtime no variable of class `1` or `*` bound outside
+    /// It mentions at runtime no variable of class `linear` or `free` bound outside
     /// it (`Why::Capture`): a function value is a code address and nothing
     /// stands behind it (`lang.md` 2.5). Seen from outside, what is left is
     /// the self names it calls, used once for each time the function value
@@ -1633,7 +1633,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         // function written in it gives back what it took or made
         // (`lang.md` 4.2).
         let leaves = std::mem::replace(&mut self.leaves_root, false);
-        // A result of class `0` is erased: the value the body ends in is
+        // A result of class `ghost` is erased: the value the body ends in is
         // not counted, and its statements are (`lang.md` 1.2).
         let result = typing::checked_type(self.kernel, &inner.typing, body)?;
         let erased = class::class_of(self.kernel, &inner.typing, &result)? == class::Class4::Zero;
@@ -1658,7 +1658,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     }
 
     /// Refuses the first runtime use, in a function's body, of a variable of
-    /// class `1` or `*` bound outside the function. A variable of class `0`
+    /// class `linear` or `free` bound outside the function. A variable of class `ghost`
     /// is not captured: a runtime use of it is refused at its binder. A key
     /// is no capture: the function is built once for each of its values
     /// (`lang.md` 2.5, 2.15).
@@ -1752,9 +1752,9 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         let mut before = Flow::empty();
         // A `match` on an address takes apart the value in the cell, which
         // is erased: the tag is read through the address, a value held at
-        // `*` and only mentioned where nothing is in the program, and the
+        // `free` and only mentioned where nothing is in the program, and the
         // access is only mentioned (`lang.md` 2.4, 2.6). Its fields are
-        // held at `0`.
+        // held at `ghost`.
         let (root, whole) = match data.place {
             Some(place) => {
                 // The access states what the cell holds only while it is the
@@ -2058,7 +2058,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     }
 
     /// The hypotheses of a branch, opened after its fields: erased binders,
-    /// each counted at `0` (`lang.md` 2.6). Their classes join `classes`.
+    /// each counted at `ghost` (`lang.md` 2.6). Their classes join `classes`.
     fn open_hypotheses(
         &mut self,
         scope: &Scope,
@@ -2465,7 +2465,7 @@ mod tests {
     fn a_count_fits_a_class_as_the_rules_say() {
         assert!(Count::Zero.fits(Limit::of(Class::Zero)));
         assert!(!Count::One.fits(Limit::of(Class::Zero)));
-        // A variable held `1` or `tracked` reaches exactly 1.
+        // A variable held `linear` or `tracked` reaches exactly 1.
         for class in [Class::One, Class::Tracked] {
             assert!(Count::One.fits(Limit::of(class)));
             assert!(!Count::Zero.fits(Limit::of(class)));
@@ -2484,7 +2484,7 @@ mod tests {
     }
 
     /// The scale of a position inside another, the outer one on the left and
-    /// the class the binder is held at across: `0`, `1`, `*`, `tracked`.
+    /// the class the binder is held at across: `ghost`, `linear`, `free`, `tracked`.
     #[test]
     fn a_position_inside_a_tracked_one_is_tracked_or_erased() {
         use Class::{Many, One, Tracked, Zero};

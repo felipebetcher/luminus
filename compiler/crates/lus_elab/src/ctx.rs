@@ -94,9 +94,9 @@ pub enum Position {
 pub enum ErasedAs {
     /// Inside a type.
     Type,
-    /// The value of a binding written `0`.
+    /// The value of a binding written `ghost`.
     Binding,
-    /// An argument for a binder held at `0`.
+    /// An argument for a binder held at `ghost`.
     Argument,
     /// An argument for a key, which the checker computes (`lang.md` 2.15).
     Key,
@@ -111,8 +111,8 @@ impl ErasedAs {
     pub fn text(self) -> &'static str {
         match self {
             ErasedAs::Type => "a type",
-            ErasedAs::Binding => "a binding written `0`",
-            ErasedAs::Argument => "an argument for a binder held at `0`",
+            ErasedAs::Binding => "a binding written `ghost`",
+            ErasedAs::Argument => "an argument for a binder held at `ghost`",
             ErasedAs::Key => "the argument of a key",
         }
     }
@@ -373,12 +373,12 @@ pub struct Local<'r> {
     /// a literal where a type names it is the list of its full cells
     /// (2.10). `.ref` of it is the address of that value.
     pub constant: Option<Value<'r>>,
-    /// True for a variable of the program: a binder held at `1` or `*` and
+    /// True for a variable of the program: a binder held at `linear` or `free` and
     /// no key (`lang.md` 2.15). Evaluation is told of each, since a function
     /// value stuck on one is not closed (rule 6 of `lang.md` 1.3).
     pub in_program: bool,
     /// True for a name the program has in hand (`lang.md` 2.10): a
-    /// variable of the program, or a key held at `1` or `*`, which is held
+    /// variable of the program, or a key held at `linear` or `free`, which is held
     /// in the program though it is closed.
     pub in_hand: bool,
     /// True for a value held `tracked`: a token, which the search of
@@ -386,7 +386,7 @@ pub struct Local<'r> {
     /// from by its `anonymous` origin, or by its name, which is then the
     /// call that gave it.
     pub tracked: bool,
-    /// True for a value held at `1`, or at a class that is not known: when
+    /// True for a value held at `linear`, or at a class that is not known: when
     /// it is a record, a `tracked` field of it is a token (`lang.md` 2.10).
     pub once: bool,
     /// The environment as it was before this local. Leaving a scope puts it
@@ -662,7 +662,7 @@ pub struct ClassCheck<'r> {
     pub types: Vec<Value<'r>>,
     /// Their names, for the message.
     pub names: Vec<Name>,
-    /// The binder written `1` whose type at a call this is, when the check
+    /// The binder written `linear` whose type at a call this is, when the check
     /// is of that type and not of an argument (`lang.md` 1.2).
     pub marked: Option<String>,
 }
@@ -1274,7 +1274,7 @@ pub struct Ctx<'s, 'r> {
     /// program (`lang.md` 1.2).
     body_runs: bool,
     /// Whether the body being elaborated is the body of a tracked function,
-    /// which holds every binder declared `1` as a token (`lang.md` 1.2).
+    /// which holds every binder declared `linear` as a token (`lang.md` 1.2).
     body_tracked: bool,
     /// How many locals were in scope where the innermost function body
     /// starts: a function captures no token, so the search looks at the
@@ -1993,7 +1993,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         Name(0)
     }
 
-    /// Marks the innermost local as erased: a binding written `0` holds no
+    /// Marks the innermost local as erased: a binding written `ghost` holds no
     /// value of the program, so it has no cell (`lang.md` 1.2 and 2.10).
     ///
     /// # Cost
@@ -2013,7 +2013,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     }
 
     /// Takes the innermost local out of the program and out of hand: a
-    /// field of a value held at `0` (rule 5 of `lang.md` 1.3, and 2.10).
+    /// field of a value held at `ghost` (rule 5 of `lang.md` 1.3, and 2.10).
     ///
     /// # Cost
     ///
@@ -2435,12 +2435,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// (`lang.md` 1.1 and 1.2).
     ///
     /// It is a variable of the program when it stands where the program
-    /// runs, in a function that runs, and is held at `1` or `*`
+    /// runs, in a function that runs, and is held at `linear` or `free`
     /// (`lang.md` 2.15). It is a token when it is declared `tracked`, by its
     /// mark or by the class of its type, and a tracked function holds a
-    /// binder declared `1` so too. An erased position and an erased function
-    /// hold every binder at `0`. A type whose class is not known yet counts
-    /// as `1`.
+    /// binder declared `linear` so too. An erased position and an erased function
+    /// hold every binder at `ghost`. A type whose class is not known yet counts
+    /// as `linear`.
     fn holding(&self, ty: &Value<'r>, mark: Option<Mark>) -> Holding {
         let none = Holding::default();
         if self.position == Position::Erased || mark == Some(Mark::Erased) {
@@ -3255,7 +3255,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     }
 
     /// Holds the local at a level out of the program: a field that a pattern
-    /// binds in a value held `tracked` is a token or is held at `0`,
+    /// binds in a value held `tracked` is a token or is held at `ghost`,
     /// whatever its declared class (the table of `lang.md` 2.4).
     ///
     /// # Cost
@@ -4004,8 +4004,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
         std::mem::replace(&mut self.position, position)
     }
 
-    /// Goes into an erased position that is no type, a binding written `0`
-    /// or an argument for a binder held at `0`, and gives back the position
+    /// Goes into an erased position that is no type, a binding written `ghost`
+    /// or an argument for a binder held at `ghost`, and gives back the position
     /// that was, which the caller puts back. Inside an erased position the
     /// reason it is erased stays the outer one.
     ///

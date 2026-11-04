@@ -877,7 +877,7 @@
                   (name i32)))))
           (binder number
             (type
-              (mark 0
+              (mark ghost
                 (name i32))))
           (binder access
             (type
@@ -927,7 +927,7 @@
                   (name i32)))))
           (binder number
             (type
-              (mark 0
+              (mark ghost
                 (name i32))))
           (binder access
             (type
@@ -953,7 +953,7 @@
                 (name i32)))))
         (binder number
           (type
-            (mark 0
+            (mark ghost
               (name i32))))
         (binder access
           (type
@@ -1053,7 +1053,7 @@
             (name file)
             number))))))
 (def (pub) Waits
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Never)
       (ctor_decl (pub) Blocking)
@@ -1434,11 +1434,21 @@
             (arg command
               (name set_status_flags))
             (arg value
-              (binary |
-                (binary &
-                  (name flags)
-                  (name blocking_mask))
-                (name bit)))))
+              (path
+                (call
+                  (name or)
+                  (arg a
+                    (path
+                      (call
+                        (name and)
+                        (arg a
+                          (name flags))
+                        (arg b
+                          (name blocking_mask)))
+                      result))
+                  (arg b
+                    (name bit)))
+                result))))
         (tail
           (tuple
             (arg
@@ -1561,13 +1571,13 @@
                         (arg value
                           (ctor Open))))))))))))))
 (def (pub) Purpose
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Reading)
       (ctor_decl (pub) Writing)
       (ctor_decl (pub) ReadingAndWriting))))
 (def (pub) Creation
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Existing)
       (ctor_decl (pub) CreateOrOpen)
@@ -1709,7 +1719,7 @@
               (name Str)))))
       (binder bytes
         (type
-          (mark 0
+          (mark ghost
             (name Str))))
       (binder part
         (type
@@ -1773,7 +1783,7 @@
             (name Str)))))
     (binder bytes
       (type
-        (mark 0
+        (mark ghost
           (name Str))))
     (binder part
       (type
@@ -1826,16 +1836,21 @@
     (body
       (block
         (let
-          (name flags)
-          (binary |
-            (call
-              (name purpose_flags)
-              (arg
-                (name purpose)))
-            (call
-              (name creation_flags)
-              (arg
-                (name creation)))))
+          (tuple
+            (field_pat result
+              (name flags)))
+          (call
+            (name or)
+            (arg a
+              (call
+                (name purpose_flags)
+                (arg
+                  (name purpose))))
+            (arg b
+              (call
+                (name creation_flags)
+                (arg
+                  (name creation))))))
         (let
           (tuple
             (field_pat
@@ -1926,7 +1941,7 @@
                   (name n)))))))
       (binder before
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -2084,7 +2099,7 @@
                   (name n)))))))
       (binder cells
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -2291,7 +2306,7 @@
                   (type
                     (name Nat)))
                 (result
-                  (mark 0
+                  (mark ghost
                     (type)))
                 (body
                   (block
@@ -2373,7 +2388,7 @@
                 (name n)))))))
     (binder before
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -2442,7 +2457,7 @@
                 (name n)))))
         (binder after
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -2648,7 +2663,7 @@
                 (name n)))))))
     (binder cells
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -3006,7 +3021,7 @@
               (name i32)))
           (binder after
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -3038,7 +3053,7 @@
                     (arg
                       (name after))))))))))))
 (def (pub) Kind
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Regular)
       (ctor_decl (pub) Directory)
@@ -3170,12 +3185,17 @@
                     (name cell)
                     (number 0)))
                 (let
-                  (name type_bits)
-                  (binary &
-                    (path
-                      (name status)
-                      mode)
-                    (number 61440)))
+                  (tuple
+                    (field_pat result
+                      (name type_bits)))
+                  (call
+                    (name and)
+                    (arg a
+                      (path
+                        (name status)
+                        mode))
+                    (arg b
+                      (number 61440))))
                 (let
                   (name kind)
                   (type
@@ -3272,7 +3292,7 @@
     (name u64))
   (number 1000000000))
 (def (pub) Clock
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Monotonic)
       (ctor_decl (pub) Calendar))))
@@ -3365,7 +3385,7 @@
               (name i32)))
           (binder after
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -3758,7 +3778,7 @@
               (name Time)))))
       (binder asked_value
         (type
-          (mark 0
+          (mark ghost
             (name Time))))
       (binder part
         (type
@@ -3781,7 +3801,7 @@
               (name Time)))))
       (binder before
         (type
-          (mark 0
+          (mark ghost
             (name Time))))
       (binder left_access
         (type
@@ -3807,7 +3827,7 @@
           (given asked_read)
           (binder after
             (type
-              (mark 0
+              (mark ghost
                 (name Time))))
           (binder left_access
             (type
@@ -3861,7 +3881,7 @@
               (name Time)))))
       (binder asked_value
         (type
-          (mark 0
+          (mark ghost
             (name Time))))
       (binder part
         (type
@@ -4282,7 +4302,7 @@
                 (name Str)))))
         (binder bytes
           (type
-            (mark 0
+            (mark ghost
               (name Str))))
         (binder frozen
           (type
@@ -4315,7 +4335,7 @@
               (name Str)))))
       (binder bytes
         (type
-          (mark 0
+          (mark ghost
             (name Str))))
       (binder part
         (type
@@ -4372,7 +4392,7 @@
             (name Str)))))
     (binder bytes
       (type
-        (mark 0
+        (mark ghost
           (name Str))))
     (binder part
       (type
@@ -4723,7 +4743,7 @@
               (name i32)))))
       (binder held
         (type
-          (mark 0
+          (mark ghost
             (name i32))))
       (binder part
         (type
@@ -4784,7 +4804,7 @@
               (name InternetAddress)))))
       (binder held
         (type
-          (mark 0
+          (mark ghost
             (name InternetAddress))))
       (binder part
         (type
@@ -4845,7 +4865,7 @@
               (name InternetAddress)))))
       (binder held
         (type
-          (mark 0
+          (mark ghost
             (name InternetAddress))))
       (binder part
         (type
@@ -4962,7 +4982,7 @@
               (name u32)))))
       (binder length_before
         (type
-          (mark 0
+          (mark ghost
             (name u32))))
       (binder length_access
         (type
@@ -4990,7 +5010,7 @@
               (name i32)))
           (binder after
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -5026,7 +5046,7 @@
                       (name after)))))))
           (binder length_after
             (type
-              (mark 0
+              (mark ghost
                 (name u32))))
           (binder length_access
             (type
@@ -5081,7 +5101,7 @@
               (name u32)))))
       (binder length_before
         (type
-          (mark 0
+          (mark ghost
             (name u32))))
       (binder length_access
         (type
@@ -5109,7 +5129,7 @@
               (name i32)))
           (binder after
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -5142,7 +5162,7 @@
                       (name after)))))))
           (binder length_after
             (type
-              (mark 0
+              (mark ghost
                 (name u32))))
           (binder length_access
             (type
@@ -5197,7 +5217,7 @@
               (name u32)))))
       (binder length_before
         (type
-          (mark 0
+          (mark ghost
             (name u32))))
       (binder length_access
         (type
@@ -5225,7 +5245,7 @@
               (name i32)))
           (binder after
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -5258,7 +5278,7 @@
                       (name after)))))))
           (binder length_after
             (type
-              (mark 0
+              (mark ghost
                 (name u32))))
           (binder length_access
             (type
@@ -5302,7 +5322,7 @@
                   (name n)))))))
       (binder before
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -5463,7 +5483,7 @@
                   (name n)))))))
       (binder cells
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -5626,7 +5646,7 @@
       (type
         (name Waits)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -5685,9 +5705,14 @@
                       (block
                         (tail
                           (const
-                            (binary |
-                              (name close_on_exec)
-                              (name socket_nonblocking))))))
+                            (path
+                              (call
+                                (name or)
+                                (arg a
+                                  (name close_on_exec))
+                                (arg b
+                                  (name socket_nonblocking)))
+                              result)))))
                     (branch
                       (wildcard)
                       (block
@@ -5956,12 +5981,17 @@
               (name internet))
             (arg kind
               (const
-                (binary |
-                  (name stream)
+                (path
                   (call
-                    (name socket_flags)
-                    (arg mode
-                      (name mode))))))
+                    (name or)
+                    (arg a
+                      (name stream))
+                    (arg b
+                      (call
+                        (name socket_flags)
+                        (arg mode
+                          (name mode)))))
+                  result)))
             (arg protocol
               (number 0))))
         (tail
@@ -6266,7 +6296,7 @@
                         (arg reason
                           (name error))))))))))))))
 (def (pub) Connecting
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Connected)
       (ctor_decl (pub) InProgress))))
@@ -6422,7 +6452,7 @@
               (name i32)))))
       (binder before
         (type
-          (mark 0
+          (mark ghost
             (name i32))))
       (binder value_access
         (type
@@ -6440,7 +6470,7 @@
               (name u32)))))
       (binder length_before
         (type
-          (mark 0
+          (mark ghost
             (name u32))))
       (binder length_access
         (type
@@ -6465,7 +6495,7 @@
                       (name done)))))))
           (binder after
             (type
-              (mark 0
+              (mark ghost
                 (name i32))))
           (binder value_access
             (type
@@ -6477,7 +6507,7 @@
                   (name after)))))
           (binder length_after
             (type
-              (mark 0
+              (mark ghost
                 (name u32))))
           (binder length_access
             (type
@@ -7168,7 +7198,7 @@
               (name u32)))))
       (binder length_before
         (type
-          (mark 0
+          (mark ghost
             (name u32))))
       (binder length_access
         (type
@@ -7199,7 +7229,7 @@
               (name i32)))
           (binder after
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -7235,7 +7265,7 @@
                       (name after)))))))
           (binder length_after
             (type
-              (mark 0
+              (mark ghost
                 (name u32))))
           (binder length_access
             (type
@@ -7293,7 +7323,7 @@
             (name u32)))))
     (binder length_before
       (type
-        (mark 0
+        (mark ghost
           (name u32))))
     (binder length_access
       (type
@@ -7321,7 +7351,7 @@
             (name i32)))
         (binder after
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -7357,7 +7387,7 @@
                     (name after)))))))
         (binder length_after
           (type
-            (mark 0
+            (mark ghost
               (name u32))))
         (binder length_access
           (type
@@ -7785,7 +7815,7 @@
                 (name n)))))))
     (binder before
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -7854,7 +7884,7 @@
                 (name n)))))
         (binder after
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -8062,7 +8092,7 @@
                 (name n)))))))
     (binder cells
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -8267,7 +8297,7 @@
               (name Watched)))))
       (binder before
         (type
-          (mark 0
+          (mark ghost
             (name Watched))))
       (binder access
         (type
@@ -8298,7 +8328,7 @@
                       (name done)))))))
           (binder after
             (type
-              (mark 0
+              (mark ghost
                 (name Watched))))
           (binder access
             (type
@@ -8312,7 +8342,7 @@
             (type
               (name i32))))))))
 (def (pub) Readiness
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Ready)
       (ctor_decl (pub) TimedOut))))
@@ -8451,7 +8481,7 @@
                                 (arg value
                                   (ctor Ready))))))))))))))))))
 (def (pub) Interest
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Readable)
       (ctor_decl (pub) Writable))))

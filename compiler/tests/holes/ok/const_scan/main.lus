@@ -2,7 +2,7 @@
 // and by the machine where it is not (lang.md 2.15).
 
 // How many rounds are left: a tag that runs, so a runtime `match` reads it.
-Rounds = * type {
+Rounds = free type {
     Done,
     More(rest: Self),
 };

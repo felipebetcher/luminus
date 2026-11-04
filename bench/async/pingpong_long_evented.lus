@@ -36,7 +36,7 @@ Out = type (at: Ref(One), names: Names) {
 // What a player waits on before its next move: nothing, room in the ring it
 // sends on, a message in the one it receives on, or a turn of the loop where
 // the other side holds a mutex.
-Wait = * type { Now, Room, Item, Turn };
+Wait = free type { Now, Room, Item, Turn };
 
 // Where a player is after one move: playing on, with its count of tries
 // that found nothing and what it waits on, or done, with the rounds it played
@@ -217,24 +217,24 @@ play = async function (
 // channels. Gives the rounds both played, or 0 where they differ.
 start = async function () -> u64 {
     (heap = mine) = open_heap();
-    (made = ping_made, state = after_ping) = memory.alloc(T = One, state = mine);
+    (made = ping_made, state = after_ping) = memory.allocate(T = One, state = mine);
     .Some(value = (at = ping, access = ping_cell, alloc = ping_owned)) = ping_made else {
         .None {
             close_heap();
             0
         }
     };
-    (made = pong_made, state = after_pong) = memory.alloc(T = One, state = after_ping);
+    (made = pong_made, state = after_pong) = memory.allocate(T = One, state = after_ping);
     .Some(value = (at = pong, access = pong_cell, alloc = pong_owned)) = pong_made else {
         .None {
-            memory.free(at = ping, state = after_pong);
+            memory.deallocate(at = ping, state = after_pong);
             close_heap();
             0
         }
     };
     (names = pi, sender = ping_tx, space = ping_space, receiver = ping_rx, items = ping_items) = channel.make(at = ping, cap = 1, access = ping_cell);
     (names = po, sender = pong_tx, space = pong_space, receiver = pong_rx, items = pong_items) = channel.make(at = pong, cap = 1, access = pong_cell);
-    (made = a_made, state = after_a) = memory.alloc(
+    (made = a_made, state = after_a) = memory.allocate(
         T = TaskCell(play, (serves = 1, out = ping, back = pong, out_names = pi, sender = ping_tx, space = ping_space, back_names = po, receiver = pong_rx, items = pong_items)),
         state = after_pong,
     );
@@ -242,13 +242,13 @@ start = async function () -> u64 {
         .None {
             channel.abandon(at = ping, sender = ping_tx, space = ping_space, receiver = ping_rx, items = ping_items);
             channel.abandon(at = pong, sender = pong_tx, space = pong_space, receiver = pong_rx, items = pong_items);
-            memory.free(at = pong, state = after_a);
-            memory.free(at = ping);
+            memory.deallocate(at = pong, state = after_a);
+            memory.deallocate(at = ping);
             close_heap();
             0
         }
     };
-    (made = b_made, state = after_b) = memory.alloc(
+    (made = b_made, state = after_b) = memory.allocate(
         T = TaskCell(play, (serves = 0, out = pong, back = ping, out_names = po, sender = pong_tx, space = pong_space, back_names = pi, receiver = ping_rx, items = ping_items)),
         state = after_a,
     );
@@ -256,9 +256,9 @@ start = async function () -> u64 {
         .None {
             channel.abandon(at = ping, sender = ping_tx, space = ping_space, receiver = ping_rx, items = ping_items);
             channel.abandon(at = pong, sender = pong_tx, space = pong_space, receiver = pong_rx, items = pong_items);
-            memory.free(at = a, state = after_b);
-            memory.free(at = pong);
-            memory.free(at = ping);
+            memory.deallocate(at = a, state = after_b);
+            memory.deallocate(at = pong);
+            memory.deallocate(at = ping);
             close_heap();
             0
         }
@@ -293,10 +293,10 @@ start = async function () -> u64 {
     channel.end(at = ping, closed = ping_closed, drained = ping_drained, space = ping_space_back, items = ping_items_back);
     channel.end(at = pong, closed = pong_closed, drained = pong_drained, space = pong_space_back, items = pong_items_back);
     open_heap();
-    memory.free(at = b);
-    memory.free(at = a);
-    memory.free(at = pong);
-    memory.free(at = ping);
+    memory.deallocate(at = b);
+    memory.deallocate(at = a);
+    memory.deallocate(at = pong);
+    memory.deallocate(at = ping);
     close_heap();
     match a_played == b_played {
         .Yes { a_played }
@@ -307,7 +307,7 @@ start = async function () -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = evented).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(start, .Args)).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(start, .Args)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = after)) = driver.block_on(fut = start(), at = cell, rt = here, D = evented) else {
@@ -317,7 +317,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "pingpong: 100000 rounds"); }
         .No { puts(text = "pingpong: another count of rounds"); }
     };
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     driver.close(rt = after, D = evented);
     close_heap();
     .Ok(value = { })

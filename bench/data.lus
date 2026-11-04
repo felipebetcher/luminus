@@ -3,7 +3,7 @@
 // to the last, and the numbers of one generator to fill them with. bench.h
 // has the same generator for C.
 //
-// A block comes from `alloc_array` empty. A loop that fills it carries the
+// A block comes from `allocate_array` empty. A loop that fills it carries the
 // items written so far, `xs`, and an equation: the content of the block is
 // `contents(xs)` and then the cells still empty (lang.md 2.14, "Writes").
 // Each turn writes the first empty cell, and `snoc_at` says that the content
@@ -50,11 +50,11 @@ pub snoc_at = function (
 
 // An array that holds the values of a list is full.
 pub filled_of = function (
-    T: * Type,
+    T: free Type,
     n: Nat,
     xs: List(T),
     long: Eq(length(xs), n),
-    cells: 0 Array(T, n),
+    cells: ghost Array(T, n),
     whole: Eq(cells, contents(xs), T = List(Content(T))),
     solid: Solid(T),
 ) -> Filled(cells) {
@@ -83,14 +83,14 @@ pub random_u64 = function (
     values: Ref(Array(u64, nat(count))),
     access: Access(values, [.Uninit; nat(count)]),
     seed: u64,
-) -> (cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         x = seed,
         xs: List(u64) = .Nil,
         xs_ok: Eq(nat(i), length(xs)),
         i_ok: Le(nat(i), nat(count)),
-        cells: 0 Array(u64, nat(count)),
+        cells: ghost Array(u64, nat(count)),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u64))),
         access: Access(values, cells),
     ) {
@@ -118,14 +118,14 @@ pub random_u8 = function (
     values: Ref(Array(u8, nat(count))),
     access: Access(values, [.Uninit; nat(count)]),
     seed: u64,
-) -> (cells: 0 Array(u8, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(u8, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         x = seed,
         xs: List(u8) = .Nil,
         xs_ok: Eq(nat(i), length(xs)),
         i_ok: Le(nat(i), nat(count)),
-        cells: 0 Array(u8, nat(count)),
+        cells: ghost Array(u8, nat(count)),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u8))),
         access: Access(values, cells),
     ) {
@@ -137,7 +137,8 @@ pub random_u8 = function (
             }
         };
         y = next(x);
-        (to = value) = convert(x = y >> 56, sign = .Unsigned, width = .W8);
+        (result = high) = shift_right(a = y, b = 56);
+        (to = value) = convert(x = high, sign = .Unsigned, width = .W8);
         mut values[i] = value;
         after = i + 1;
         grown = length_append(xs, .Cons(value, .Nil));
@@ -154,14 +155,14 @@ pub random_u32 = function (
     values: Ref(Array(u32, nat(count))),
     access: Access(values, [.Uninit; nat(count)]),
     seed: u64,
-) -> (cells: 0 Array(u32, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(u32, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         x = seed,
         xs: List(u32) = .Nil,
         xs_ok: Eq(nat(i), length(xs)),
         i_ok: Le(nat(i), nat(count)),
-        cells: 0 Array(u32, nat(count)),
+        cells: ghost Array(u32, nat(count)),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u32))),
         access: Access(values, cells),
     ) {
@@ -173,7 +174,8 @@ pub random_u32 = function (
             }
         };
         y = next(x);
-        (to = value) = convert(x = y >> 32, sign = .Unsigned, width = .W32);
+        (result = high) = shift_right(a = y, b = 32);
+        (to = value) = convert(x = high, sign = .Unsigned, width = .W32);
         mut values[i] = value;
         after = i + 1;
         grown = length_append(xs, .Cons(value, .Nil));

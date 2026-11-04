@@ -7,7 +7,7 @@
 
 Slot = type { Empty, Full(at: Ref(u64)) };
 
-full = function (slot: Ref(Slot), s: 0 Slot, shell: Shell(slot, .Init(s))) -> (k: u64, shell) {
+full = function (slot: Ref(Slot), s: ghost Slot, shell: Shell(slot, .Init(s))) -> (k: u64, shell) {
     match slot {   //~ ERROR LUS4018
         .Full { (k = 1) }
         .Empty { (k = 0) }

@@ -1696,7 +1696,7 @@ pub(crate) fn type_of_form<S: Terms>(
 
 /// The type of the constant `global` (`lang.md` 2.15): a top-level definition
 /// that is a value in the program. So it has a value, it is no function, and
-/// its type is of class `1` or `*`: what is erased is not in static data.
+/// its type is of class `linear` or `free`: what is erased is not in static data.
 /// The name of a cell of static memory, and a declared value of type
 /// `Ref(T)`, is a constant whose value is the address it names: it is
 /// declared with no body, and its type is a `Ref`.
@@ -1729,7 +1729,7 @@ fn constant_type<S: Terms>(
 }
 
 /// The type `ty` that `.ref` of a key or of a local constant carries, as a
-/// value, once checked (`lang.md` 2.15). It is a type of class `1` or `*`
+/// value, once checked (`lang.md` 2.15). It is a type of class `linear` or `free`
 /// and no function, as the type of a top-level constant is: what is erased
 /// is not in static data. The value is a value form in each copy of the
 /// body, a key or a value form over keys, so each copy has the value to put
@@ -1928,7 +1928,7 @@ fn check_cell<S: Terms>(
 
 /// The end of the cell of a local (`lang.md` 2.10): the frame mark of the
 /// cell, read off the binding of the cell itself, and the access to that
-/// cell at part 1, with a content that may die: `.Uninit`, or of class `*`.
+/// cell at part 1, with a content that may die: `.Uninit`, or of class `free`.
 fn end_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -3078,7 +3078,7 @@ mod shells {
     use lus_core::term::Unfold;
     use lus_core::testing::Builder;
 
-    /// The builder with `u64` and `extern Ref: function (T: Type) -> * Type`,
+    /// The builder with `u64` and `extern Ref: function (T: Type) -> free Type`,
     /// and `Ref(u64)`.
     fn machine() -> (Builder, TermId) {
         let mut b = Builder::new();

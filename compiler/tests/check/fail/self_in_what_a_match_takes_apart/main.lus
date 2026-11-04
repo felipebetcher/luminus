@@ -3,7 +3,7 @@
 // but `Bad` stands in the scrutinee, so the type being defined would choose
 // the branch, and lang.md 2.4 refuses that. The marker is on the field.
 
-Kind = * type { Leaf, Deep };
+Kind = free type { Leaf, Deep };
 
 Bad = type (pick: function (T: Type) -> Kind) {
     Bad(below: match pick(T = Self(pick)) { .Leaf { u64 } .Deep { Self(pick) } }),   //~ ERROR LUS5004

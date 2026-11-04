@@ -1,5 +1,5 @@
 // The bytes of a value give all of it only where its type keeps no part
-// that no byte holds: a field held at `0`, cells of no size, or several
+// that no byte holds: a field held at `ghost`, cells of no size, or several
 // constructors with no tag. At such a type no bytes are a value, the bytes
 // of a value of it included (lang.md 3.5).
 
@@ -21,7 +21,7 @@ nothing = function () -> bytes.Valid(Array(Unit, 2), []) { _ };   //~ ERROR LUS3
 
 unit = function () -> bytes.Valid(Unit, []) { _ };   //~ ERROR LUS3005
 
-Tok = 1 type { Tok };
+Tok = linear type { Tok };
 
 tokens = function () -> bytes.Valid(Array(Tok, 3), []) { _ };   //~ ERROR LUS3005
 

@@ -1,10 +1,10 @@
-// `twice` is written `0 function`, so it produces no code (lang.md 2.2). Its
+// `twice` is written `ghost function`, so it produces no code (lang.md 2.2). Its
 // runtime binder `n` is a `u64`, which has a size, so it may stand in erased
 // positions only, as a lemma does, and it is erased (lang.md 1.2). `bad`
 // answers a `u64`, so it runs, and its call of `twice` in runtime code is
 // LUS4002. The marker is on the call.
 
-twice = 0 function (n: u64) -> u64 {
+twice = ghost function (n: u64) -> u64 {
     n
 };
 

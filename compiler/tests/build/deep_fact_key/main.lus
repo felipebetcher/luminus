@@ -11,7 +11,7 @@
 (Event, Host, puts) = std.effects;
 
 f = function (x: u64) -> u64 {
-    v: u64 = { x >> 26 };
+    v: u64 = { shift_right(a = x, b = 26).result };
     match v < 6268809593410401455 { .Yes { v } .No { v - 6268809593410401455 } }
 };
 

@@ -12,13 +12,13 @@ const FILE: &str = "elab_tokens_by_part";
 /// Two functions that read: one takes any part of two accesses and gives
 /// both back, and one takes a half and keeps it.
 const READERS: &str = "\
-pub both = function (a: Ref(u64), b: Ref(u64), x: 0 u64, y: 0 u64,
+pub both = function (a: Ref(u64), b: Ref(u64), x: ghost u64, y: ghost u64,
                      left: Access(a, x, part = _), right: Access(b, y, part = _))
     -> (first: u64, left, right) {
     value = a.deref;
     (first = value)
 };
-pub extern keep_half: function (at: Ref(u64), x: 0 u64, half: Access(at, x, 1/2));
+pub extern keep_half: function (at: Ref(u64), x: ghost u64, half: Access(at, x, 1/2));
 ";
 
 fn passes(name: &str, text: &str) -> Out {
@@ -36,7 +36,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn two_readers_of_one_address_in_one_call_take_a_half_each() {
     let out = passes(
         "two_readers_of_one_address_in_one_call_take_a_half_each",
-        "pub twice = function (p: Ref(u64), x: 0 u64, access: Access(p, x)) -> (got: u64, access: Access(p, 5)) {\n\
+        "pub twice = function (p: Ref(u64), x: ghost u64, access: Access(p, x)) -> (got: u64, access: Access(p, 5)) {\n\
          \x20   (first = seen) = both(a = p, b = p);\n\
          \x20   mut p.deref = 5;\n\
          \x20   (got = seen)\n\
@@ -63,7 +63,7 @@ fn two_readers_of_one_address_in_one_call_take_a_half_each() {
 fn a_function_keeps_a_half_and_the_caller_reads_with_the_rest() {
     let out = passes(
         "a_function_keeps_a_half_and_the_caller_reads_with_the_rest",
-        "pub halve = function (p: Ref(u64), x: 0 u64, access: Access(p, x)) -> (got: u64, rest: Access(p, x, 1/2)) {\n\
+        "pub halve = function (p: Ref(u64), x: ghost u64, access: Access(p, x)) -> (got: u64, rest: Access(p, x, 1/2)) {\n\
          \x20   keep_half(at = p);\n\
          \x20   value = p.deref;\n\
          \x20   (got = value)\n\
@@ -86,7 +86,7 @@ fn a_part_that_is_a_variable_is_halved_and_joined() {
         FILE,
         "a_part_that_is_a_variable_is_halved_and_joined",
         &format!(
-            "{READERS}pub twice = function (p: Ref(u64), x: 0 u64, part: Part, read: Access(p, x, part)) -> (got: u64, read) {{\n\
+            "{READERS}pub twice = function (p: Ref(u64), x: ghost u64, part: Part, read: Access(p, x, part)) -> (got: u64, read) {{\n\
              \x20   (first = seen) = both(a = p, b = p);\n\
              \x20   (got = seen)\n\
              }};\n"
@@ -102,7 +102,7 @@ fn a_part_that_is_a_variable_is_halved_and_joined() {
 fn a_request_of_any_part_takes_all_the_parts_that_are_held() {
     let out = passes(
         "a_request_of_any_part_takes_all_the_parts_that_are_held",
-        "pub all = function (p: Ref(u64), x: 0 u64, one: Access(p, x, 1/4), other: Access(p, x, 1/2))\n\
+        "pub all = function (p: Ref(u64), x: ghost u64, one: Access(p, x, 1/4), other: Access(p, x, 1/2))\n\
          \x20   -> (got: u64, read: Access(p, x, 3/4)) {\n\
          \x20   value = p.deref;\n\
          \x20   (got = value)\n\
@@ -128,12 +128,12 @@ fn a_part_fixed_only_by_the_call_is_split_after_its_statement_is_undone() {
     let out = passes(
         "a_part_fixed_only_by_the_call_is_split_after_its_statement_is_undone",
         "pub Mark = type (p: Part) { pub Mark };\n\
-         peek = function (at: Ref(u64), v: 0 u64, p: Part, mark: Mark(p), access: Access(at, v, p))\n\
+         peek = function (at: Ref(u64), v: ghost u64, p: Part, mark: Mark(p), access: Access(at, v, p))\n\
          \x20   -> (got: u64, access) {\n\
          \x20   got = at.deref;\n\
          \x20   (got)\n\
          };\n\
-         pub f = function (at: Ref(u64), v: 0 u64, access: Access(at, v)) -> (got: u64, access) {\n\
+         pub f = function (at: Ref(u64), v: ghost u64, access: Access(at, v)) -> (got: u64, access) {\n\
          \x20   m: Mark(memory.part_half(1)) = .Mark;\n\
          \x20   (got) = peek(at, mark = m);\n\
          \x20   (got)\n\
@@ -156,7 +156,7 @@ fn a_write_with_a_half_is_refused() {
     let out = fails(
         "a_write_with_a_half_is_refused",
         "LUS4019",
-        "pub write = function (p: Ref(u64), x: 0 u64, access: Access(p, x)) -> (rest: Access(p, 2, 1/2)) {\n\
+        "pub write = function (p: Ref(u64), x: ghost u64, access: Access(p, x)) -> (rest: Access(p, 2, 1/2)) {\n\
          \x20   keep_half(at = p);\n\
          \x20   mut p.deref = 2;\n\
          };\n",
@@ -178,8 +178,8 @@ fn a_function_named_read_keeps_the_half_it_takes() {
     let out = fails(
         "a_function_named_read_keeps_the_half_it_takes",
         "LUS4019",
-        "pub extern read: function (at: Ref(u64), x: 0 u64, half: Access(at, x, 1/2));\n\
-         pub write = function (p: Ref(u64), x: 0 u64, access: Access(p, x)) -> (rest: Access(p, 2, 1/2)) {\n\
+        "pub extern read: function (at: Ref(u64), x: ghost u64, half: Access(at, x, 1/2));\n\
+         pub write = function (p: Ref(u64), x: ghost u64, access: Access(p, x)) -> (rest: Access(p, 2, 1/2)) {\n\
          \x20   read(at = p);\n\
          \x20   mut p.deref = 2;\n\
          };\n",
@@ -199,14 +199,14 @@ fn the_same_address_twice_at_part_one_in_one_call_is_refused() {
     let out = fails(
         "the_same_address_twice_at_part_one_in_one_call_is_refused",
         "LUS4019",
-        "pub swap = function (a: Ref(u64), b: Ref(u64), x: 0 u64, y: 0 u64, left: Access(a, x), right: Access(b, y))\n\
+        "pub swap = function (a: Ref(u64), b: Ref(u64), x: ghost u64, y: ghost u64, left: Access(a, x), right: Access(b, y))\n\
          \x20   -> (left: Access(a, y), right: Access(b, x)) {\n\
          \x20   first = a.deref;\n\
          \x20   second = b.deref;\n\
          \x20   mut a.deref = second;\n\
          \x20   mut b.deref = first;\n\
          };\n\
-         pub twice = function (p: Ref(u64), x: 0 u64, access: Access(p, x)) -> (access: Access(p, x)) {\n\
+         pub twice = function (p: Ref(u64), x: ghost u64, access: Access(p, x)) -> (access: Access(p, x)) {\n\
          \x20   swap(a = p, b = p);\n\
          };\n",
     );
@@ -228,8 +228,8 @@ fn a_split_of_a_content_that_holds_a_token_with_no_part_is_refused() {
         "LUS4019",
         "pub extern Ticket: tracked Type;\n\
          pub Keeper = type { Keeper(count: u64, ticket: Ticket) };\n\
-         pub extern share: function (at: Ref(Keeper), old: 0 Keeper, half: Access(at, old, 1/2));\n\
-         pub give = function (k: Ref(Keeper), old: 0 Keeper, access: Access(k, old)) -> (rest: Access(k, old, 1/2)) {\n\
+         pub extern share: function (at: Ref(Keeper), old: ghost Keeper, half: Access(at, old, 1/2));\n\
+         pub give = function (k: Ref(Keeper), old: ghost Keeper, access: Access(k, old)) -> (rest: Access(k, old, 1/2)) {\n\
          \x20   share(at = k);\n\
          };\n",
     );
@@ -246,7 +246,7 @@ fn a_part_asked_that_is_more_than_what_is_held_is_refused() {
     let out = fails(
         "a_part_asked_that_is_more_than_what_is_held_is_refused",
         "LUS4019",
-        "pub more = function (p: Ref(u64), x: 0 u64, one: Access(p, x, 1/4)) -> (rest: Access(p, x, 1/4)) {\n\
+        "pub more = function (p: Ref(u64), x: ghost u64, one: Access(p, x, 1/4)) -> (rest: Access(p, x, 1/4)) {\n\
          \x20   keep_half(at = p);\n\
          };\n",
     );
@@ -260,7 +260,7 @@ fn a_part_asked_that_is_more_than_what_is_held_is_refused() {
 /// A record with two fields, and a function that asks a half of a field of
 /// it and a half of the whole, the field first.
 const PAIR: &str = "\
-pub Pair = * type { pub Pair(a: u64, b: u64) };
+pub Pair = free type { pub Pair(a: u64, b: u64) };
 pub halves = function (at: Ref(Pair), x: Content(u64), y: Content(Pair),
                        one: Access(at.a.ref, x, 1/2), all: Access(at, y, 1/2))
     -> (one, all) {
@@ -292,7 +292,7 @@ fn a_half_of_a_field_and_a_half_of_the_record_in_one_call() {
 /// Two functions that ask any part of a field of a record and of the whole
 /// record, in both orders of the binders.
 const ANY_PAIR: &str = "\
-pub Pair = * type { pub Pair(a: u64, b: u64) };
+pub Pair = free type { pub Pair(a: u64, b: u64) };
 pub field_first = function (at: Ref(Pair), x: Content(u64), y: Content(Pair),
                             one: Access(at.a.ref, x, part = _), all: Access(at, y, part = _))
     -> (one, all) {
@@ -370,7 +370,7 @@ fn a_local_split_by_a_call_at_a_field_and_at_the_whole_ends_whole() {
 /// A record whose content holds the access to its block, as `Vec` of
 /// `vec.lus` does.
 const BLOCK: &str = "\
-pub Row = type (T: 1 Type, items: List(T)) {
+pub Row = type (T: linear Type, items: List(T)) {
     Row(
         len: u64,
         cap: u64,
@@ -394,7 +394,7 @@ fn a_read_through_a_field_of_a_record_held_at_any_part_goes_through_the_token_in
         "a_read_through_a_field_of_a_record_held_at_any_part_goes_through_the_token_inside",
         &format!(
             "{READERS}{BLOCK}pub get = function (\n\
-             \x20   T: * Type, solid: Solid(T), row: Ref(Row(T = T)), held: 0 Row(T = T),\n\
+             \x20   T: free Type, solid: Solid(T), row: Ref(Row(T = T)), held: ghost Row(T = T),\n\
              \x20   read: Access(row, held, part = _),\n\
              \x20   index: u64, in_bounds: Lt(nat(index), length(held.items)),\n\
              ) -> (got: T, same: Eq(got, nth(held.items, nat(index), in_bounds)), read) {{\n\
@@ -417,7 +417,7 @@ fn a_read_through_the_token_inside_of_a_cell_not_known_full_is_refused() {
         "LUS4005",
         &format!(
             "{BLOCK}pub get = function (\n\
-             \x20   T: * Type, solid: Solid(T), row: Ref(Row(T = T)), held: 0 Row(T = T),\n\
+             \x20   T: free Type, solid: Solid(T), row: Ref(Row(T = T)), held: ghost Row(T = T),\n\
              \x20   read: Access(row, held, part = _),\n\
              \x20   index: u64, in_block: Lt(nat(index), nat(held.cap)),\n\
              ) -> (got: T, read) {{\n\

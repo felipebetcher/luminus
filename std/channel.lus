@@ -43,12 +43,12 @@
 // A message is of a type that holds no mask, as the content of an invariant
 // is (lang.md 4.8): a number, an address, a record of them, or an `Access`,
 // which the receiver holds once it took the message.
-ghost = std.ghost;
+ghost_state = std.ghost_state;
 memory = std.memory;
 mutex = std.mutex;
 atomic = std.atomic;
 driver = std.driver;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Ref, Access, at_cell, at_offset) = std.memory;
 invariant = std.invariant;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
@@ -122,14 +122,14 @@ pub slot_below = function (n: Nat, p: Nat, below: Lt(p, n)) -> Eq(slot_of(n, p),
 // ---- What the ring holds ---------------------------------------------------
 
 // A message in the cell of slot `i`.
-pub Message = function (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), i: Nat) -> tracked Type {
-    (item: 0 T, access: Access(at_cell(slots, i), .Init(item)))
+pub Message = function (T: linear Type, n: Nat, slots: Ref(Array(T, n)), i: Nat) -> tracked Type {
+    (item: ghost T, access: Access(at_cell(slots, i), .Init(item)))
 };
 
 // The messages of the ring at positions `p` and on, `c` of them, each in the
 // cell of its slot, under the stamp of the write of the count that published
 // it, a write of a count at most one past its position.
-pub Fulls = tracked type (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), id: Name, p: Nat, c: Nat) {
+pub Fulls = tracked type (T: linear Type, n: Nat, slots: Ref(Array(T, n)), id: Name, p: Nat, c: Nat) {
     None(from: Nat): Self(slots, id, from, 0),
     More(
         from: Nat,
@@ -147,7 +147,7 @@ pub Fulls = tracked type (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), id: Name, 
 // the stamp of the write of the count of the receiver that freed it, a count
 // at most one past its position less the ring: a cell is free for the
 // position `n` after the one it held.
-pub Frees = tracked type (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), id: Name, p: Nat, c: Nat) {
+pub Frees = tracked type (T: linear Type, n: Nat, slots: Ref(Array(T, n)), id: Name, p: Nat, c: Nat) {
     None(from: Nat): Self(slots, id, from, 0),
     More(
         from: Nat,
@@ -162,7 +162,7 @@ pub Frees = tracked type (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), id: Name, 
 };
 
 // The empty cell of slot `i`, from the access to the range of one at `i`.
-cell_of_range = tracked function (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), i: Nat,
+cell_of_range = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)), i: Nat,
                                   access: Access(at_offset(slots, i, count = 1), [.Uninit]))
     -> (access: Access(at_cell(slots, i), .Uninit)) {
     (access = one) = memory.as_cell(at = at_offset(slots, i, count = 1));
@@ -173,7 +173,7 @@ cell_of_range = tracked function (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), i:
 
 // The range of `m + 1` from slot `a`, cut into its first cell and the rest.
 first_cell = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     slots: Ref(Array(T, n)),
     a: Nat,
@@ -196,7 +196,7 @@ first_cell = tracked function (
 // on: before the first wrap the slot of a position is the position, and the
 // write of 0 freed every cell.
 stamped_frees = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     slots: Ref(Array(T, n)),
     id: Name,
@@ -208,7 +208,7 @@ stamped_frees = tracked function (
     m: Nat,
     fits: Le(add(a, .Succ(m)), n),
     kept: At(Access(at_offset(slots, a, count = .Succ(m)), replicate(.Succ(m), Content.Uninit)), view(w)),
-) -> (free: Frees(slots, id, a, .Succ(m))) {
+) -> (vacant: Frees(slots, id, a, .Succ(m))) {
     here: Eq(slot_of(n, a), a) = slot_below(n, _);
     match m {
         .Zero {
@@ -217,14 +217,14 @@ stamped_frees = tracked function (
                 (got = c)
             });
             cell = cast(value = one, Family = function (x) { At(Access(at_cell(slots, x), .Uninit, T = T), view(w)) }, eq = sym(here));
-            (free = .More(v = zero, from = a, count = 0, w = w, wrote = wrote, cell = cell, rest = .None(from = .Succ(a))))
+            (vacant = .More(v = zero, from = a, count = 0, w = w, wrote = wrote, cell = cell, rest = .None(from = .Succ(a))))
         }
         .Succ(m1) {
             (kept = parts) = atomic.at_step(kept = kept, step = function (held = raw) { first_cell(slots, a = a, m = m, held = raw) });
             (left = first, right = others) = atomic.at_unpair(kept = parts);
             cell = cast(value = first, Family = function (x) { At(Access(at_cell(slots, x), .Uninit, T = T), view(w)) }, eq = sym(here));
-            (free = rest) = self(slots, zero, wrote = wrote, none = none, a = .Succ(a), m = m1, kept = others);
-            (free = .More(v = zero, from = a, count = m, w = w, wrote = wrote, cell = cell, rest = rest))
+            (vacant = rest) = self(slots, zero, wrote = wrote, none = none, a = .Succ(a), m = m1, kept = others);
+            (vacant = .More(v = zero, from = a, count = m, w = w, wrote = wrote, cell = cell, rest = rest))
         }
     }
 };
@@ -232,7 +232,7 @@ stamped_frees = tracked function (
 // The empty cells of positions `p` and on, `c` of them, each the cell of its
 // slot, out of every stamp: what the free cells of a ring are once the thread
 // that ends it has seen every write.
-pub Cells = tracked type (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), p: Nat, c: Nat) {
+pub Cells = tracked type (T: linear Type, n: Nat, slots: Ref(Array(T, n)), p: Nat, c: Nat) {
     None(from: Nat): Self(slots, from, 0),
     More(from: Nat, count: Nat, cell: Access(at_cell(slots, slot_of(n, from)), .Uninit), rest: Self(slots, .Succ(from), count)): Self(slots, from, .Succ(count)),
 };
@@ -250,7 +250,7 @@ replicate_cons = function (T: Type, k: Nat, item: T, rest: List(T))
 // the run of `m + 1` from `a`. The content of the run is `replicate` of its
 // length, which a cell in front makes one longer by computation.
 prepend = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     slots: Ref(Array(T, n)),
     a: Nat,
@@ -280,7 +280,7 @@ step_at_last = function (n: Nat, i: Nat, last: Dec(Eq(.Succ(i), n)), at_end: Eq(
 };
 
 // The empty cell of slot `a`, from its access as a cell of the ring.
-range_of_cell = tracked function (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), a: Nat, cell: Access(at_cell(slots, a), .Uninit))
+range_of_cell = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)), a: Nat, cell: Access(at_cell(slots, a), .Uninit))
     -> (access: Access(at_offset(slots, a, count = 1), replicate(1, Content.Uninit))) {
     zero_a: Eq(add(a, 0), a) = _;
     at_one = trans(memory.cell_of_offset(slots, a, 1, 0), cong(function (x) { at_cell(slots, x) }, zero_a));
@@ -293,7 +293,7 @@ range_of_cell = tracked function (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), a:
 // positions `p` on, the first of which is in slot `k`; and the cells after
 // them, which start again at the first slot.
 high_run = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     slots: Ref(Array(T, n)),
     p: Nat,
@@ -349,7 +349,7 @@ high_run = tracked function (
 // The cells of positions `p` on, from slot `j`, each put in front of the run
 // that starts right after it, which `acc` ends: the run from `j` to the last.
 low_onto = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     slots: Ref(Array(T, n)),
     p: Nat,
@@ -395,7 +395,7 @@ low_onto = tracked function (
 // The `n` empty cells of positions `q` on, one for each slot of the ring in
 // the order of the ring from the slot of `q`, gathered into the empty array.
 pub gather_cells = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     slots: Ref(Array(T, n)),
     q: Nat,
@@ -443,7 +443,7 @@ pub slot_wraps = function (n: Nat, p: Nat, some: Lt(0, n)) -> Eq(slot_of(n, add(
 // One more message after the last of a chain: the message at position `q`,
 // the position right after the chain.
 push_full = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     slots: Ref(Array(T, n)),
     id: Name,
@@ -474,13 +474,13 @@ push_full = tracked function (
 // One more free cell after the last of a chain: the cell of position `q`, the
 // position right after the chain.
 push_free = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     slots: Ref(Array(T, n)),
     id: Name,
     p: Nat,
     c: Nat,
-    free: Frees(slots, id, p, c),
+    vacant: Frees(slots, id, p, c),
     q: Nat,
     at_end: Eq(q, add(p, c)),
     w: Write,
@@ -488,16 +488,16 @@ push_free = tracked function (
     wrote: Wrote(id, w, v),
     freed: Le(nat(v), sub(.Succ(q), n)),
     cell: At(Access(at_cell(slots, slot_of(n, q)), .Uninit), view(w)),
-) -> (free: Frees(slots, id, p, .Succ(c))) {
-    match free {
+) -> (vacant: Frees(slots, id, p, .Succ(c))) {
+    match vacant {
         .None {
             here: Eq(q, p) = _;
             .Refl = here;
-            (free = .More(v, from = p, count = 0, w = w, wrote = wrote, freed = freed, cell = cell, rest = .None(from = .Succ(p))))
+            (vacant = .More(v, from = p, count = 0, w = w, wrote = wrote, freed = freed, cell = cell, rest = .None(from = .Succ(p))))
         }
         .More(v = v1, count = c1, w = w1, wrote = wrote1, freed = freed1, cell = cell1, rest = rest) {
-            (free = longer) = self(slots, v, p = .Succ(p), c = c1, free = rest, q = q, w = w, wrote = wrote, freed = freed, cell = cell);
-            (free = .More(v = v1, from = p, count = .Succ(c1), w = w1, wrote = wrote1, freed = freed1, cell = cell1, rest = longer))
+            (vacant = longer) = self(slots, v, p = .Succ(p), c = c1, vacant = rest, q = q, w = w, wrote = wrote, freed = freed, cell = cell);
+            (vacant = .More(v = v1, from = p, count = .Succ(c1), w = w1, wrote = wrote1, freed = freed1, cell = cell1, rest = longer))
         }
     }
 };
@@ -508,7 +508,7 @@ push_free = tracked function (
 // `.Spins`, with `next` its count of tries, or it waits on its bell,
 // `.Sleeps`, for which the call sets its flag, so that the other side rings
 // it. A side that spins leaves its flag as it was.
-pub Waiting = * type { pub Spins(next: u64), pub Sleeps };
+pub Waiting = free type { pub Spins(next: u64), pub Sleeps };
 
 // How many times a side tries again, with a yield between two tries, before
 // it sleeps. A sleep and the ring that wakes it cost two system calls of the
@@ -532,7 +532,7 @@ pub waiting_after = function (spins: u64) -> Waiting {
 
 // A content that holds a value. `Full` says that too, and that the value is
 // filled, which a read owes and takes from `Solid` where it reads.
-pub Held = 0 type (T: Type, content: Content(T)) {
+pub Held = ghost type (T: Type, content: Content(T)) {
     Held(value: T): Self(.Init(value)),
 };
 
@@ -557,7 +557,7 @@ full_of = function (T: Type, content: Content(T), held: Held(content), solid: So
 // each other at every message. A line is 128 bytes on arm64-apple, and on
 // x86_64 the prefetcher loads lines two by two, so 128 bytes keep the words
 // of the two sides apart wherever the cell starts.
-pub Channel = type (T: 1 Type, n: Nat) {
+pub Channel = type (T: linear Type, n: Nat) {
     pub Channel(
         sent: u64,
         shut: u64,
@@ -600,7 +600,7 @@ pub Waits = tracked type (at: Ref(u64), id: Name, m: u64) {
 
 // The names of the parts of a channel: the five atomic cells, and the tickets
 // of ghost state that say which case each side and the stage are in.
-pub Ids = 0 type {
+pub Ids = ghost type {
     Ids(
         sent: Name,
         got: Name,
@@ -619,7 +619,7 @@ pub Ids = 0 type {
 };
 
 // The names a channel's tokens are known by: the invariant, and its parts.
-pub Names = 0 type { Names(name: Name, ids: Ids) };
+pub Names = ghost type { Names(name: Name, ids: Ids) };
 
 pub Ticket = function (book: Name) -> tracked Type { mutex.Tickets(book, 1, 1) };
 
@@ -645,7 +645,7 @@ pub RecvLend = tracked type (names: Ids, fr: Nat, gv: u64) {
 // close, and the other once it drained the channel, where the two agree. Tickets say which case
 // each side is in: `reading` and `closing` the receiver before and after it
 // found the close, `rmark` and `alive` the stage before and after the drain.
-pub Stage = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Ids, hv: u64, hw: Write, sv: u64, sw: Write, gv: u64) {
+pub Stage = tracked type (T: linear Type, n: Nat, at: Ref(Channel(T, n)), names: Ids, hv: u64, hw: Write, sv: u64, sw: Write, gv: u64) {
     Open(open: Eq(nat(hv), 0), turn: Ticket(names.closing), mark: Ticket(names.rmark)),
     Shut(
         shut: Eq(nat(hv), 1),
@@ -680,21 +680,21 @@ pub Stage = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Ids,
 // states, the messages from the receiver's next position to the count sent,
 // the free cells from the sender's next position to a ring past the count
 // received, and the cases.
-pub Inside = function (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Ids) -> tracked Type {
+pub Inside = function (T: linear Type, n: Nat, at: Ref(Channel(T, n)), names: Ids) -> tracked Type {
     (
-        sv: 0 u64,
+        sv: ghost u64,
         sw: Write,
         sent: RiseCell(at.sent.ref, names.sent, sv, sw),
-        gv: 0 u64,
+        gv: ghost u64,
         gw: Write,
         got: RiseCell(at.got.ref, names.got, gv, gw),
-        hv: 0 u64,
+        hv: ghost u64,
         hw: Write,
         shut: RiseCell(at.shut.ref, names.shut, hv, hw),
-        rv: 0 u64,
+        rv: ghost u64,
         rw: Write,
         rxw: Cell(at.rx_waits.ref, names.rxw, wait_rule, rv, rw),
-        tv: 0 u64,
+        tv: ghost u64,
         tw: Write,
         txw: Cell(at.tx_waits.ref, names.txw, wait_rule, tv, tw),
         behind: Le(nat(gv), nat(sv)),
@@ -706,18 +706,18 @@ pub Inside = function (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Ids) ->
         fv: Nat,
         send: SendLend(names, fv, sv),
         sendable: Le(fv, add(nat(gv), n)),
-        free: Frees(at.slots.ref, names.got, fv, sub(add(nat(gv), n), fv)),
+        vacant: Frees(at.slots.ref, names.got, fv, sub(add(nat(gv), n), fv)),
         stage: Stage(at, names, hv, hw, sv, sw, gv),
     )
 };
 
 // The fact of the invariant of a channel.
-pub Shared = function (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names) -> 0 Type {
+pub Shared = function (T: linear Type, n: Nat, at: Ref(Channel(T, n)), names: Names) -> ghost Type {
     Invariant(names.name, Inside(at, names.ids), .Atomic, 1)
 };
 
 // What each side holds to load and update the five cells: a half of each Seen.
-pub Parts = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Ids) {
+pub Parts = tracked type (T: linear Type, n: Nat, at: Ref(Channel(T, n)), names: Ids) {
     Parts(
         sent: Seen(at.sent.ref, names.sent, 1/2),
         got: Seen(at.got.ref, names.got, 1/2),
@@ -732,12 +732,12 @@ pub Parts = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Ids)
 // `shut`; the cell of its next position, `tail`; its copy of the capacity;
 // the access to `last`, which it writes at its close; and the right to ring
 // the receiver's bell.
-pub Sender = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
+pub Sender = tracked type (T: linear Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
     Sender(
         shared: Shared(at, names),
         stake: Stake(names.name, 1/2),
         parts: Parts(at, names.ids),
-        s: 0 u64,
+        s: ghost u64,
         sw: Write,
         wrote: Wrote(names.ids.sent, sw, s),
         turn: Turn(at.sent.ref, names.ids.sent, sw),
@@ -747,13 +747,13 @@ pub Sender = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Nam
         shut_turn: Turn(at.shut.ref, names.ids.shut, hw),
         shut_saw: Sees(view(hw)),
         count: Access(at.count.ref, s),
-        i: 0 u64,
+        i: ghost u64,
         tail: Access(at.tail.ref, i),
         slot: Eq(nat(i), slot_of(n, nat(s))),
-        c: 0 u64,
+        c: ghost u64,
         cap: Access(at.tx_cap.ref, c),
         size: Eq(nat(c), n),
-        sm: 0 u64,
+        sm: ghost u64,
         sleeps: Access(at.tx_sleeps.ref, sm),
         waits: Waits(at.tx_waits.ref, names.ids.txw, sm),
         last: Access(at.last.ref, .Uninit),
@@ -768,16 +768,16 @@ pub Sender = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Nam
 // its ticket of reading; after, the count the sender closed at in `limit`, a
 // half of the access to `last` that holds it, and that it has seen the write
 // of the close, and so the last write of `sent`.
-pub Learnt = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names, f: u64, lim: u64) {
+pub Learnt = tracked type (T: linear Type, n: Nat, at: Ref(Channel(T, n)), names: Names, f: u64, lim: u64) {
     Reading(zero: Eq(f, 0), limit: Access(at.limit.ref, .Uninit), turn: Ticket(names.ids.reading)),
     Closing(
         one: Eq(f, 1),
-        final: 0 u64,
+        final: ghost u64,
         at_lim: Eq(final, lim),
         limit: Access(at.limit.ref, final),
         fresh: Access(at.last.ref, final, 1/2),
         hw: Write,
-        hv: 0 u64,
+        hv: ghost u64,
         wrote_h: Wrote(names.ids.shut, hw, hv),
         one_h: Eq(nat(hv), 1),
         saw_h: Sees(view(hw)),
@@ -790,30 +790,30 @@ pub Learnt = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Nam
 
 // The right to receive, the same on the other side, with the mark that says
 // the receiver has not drained the channel.
-pub Receiver = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
+pub Receiver = tracked type (T: linear Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
     Receiver(
         shared: Shared(at, names),
         stake: Stake(names.name, 1/2),
         parts: Parts(at, names.ids),
-        g: 0 u64,
+        g: ghost u64,
         gw: Write,
         wrote: Wrote(names.ids.got, gw, g),
         turn: Turn(at.got.ref, names.ids.got, gw),
         saw: Sees(view(gw)),
         taken: Access(at.taken.ref, g),
-        j: 0 u64,
+        j: ghost u64,
         head: Access(at.head.ref, j),
         slot: Eq(nat(j), slot_of(n, nat(g))),
-        c: 0 u64,
+        c: ghost u64,
         cap: Access(at.rx_cap.ref, c),
         size: Eq(nat(c), n),
         some: Lt(0, n),
-        rm: 0 u64,
+        rm: ghost u64,
         sleeps: Access(at.rx_sleeps.ref, rm),
         waits: Waits(at.rx_waits.ref, names.ids.rxw, rm),
-        f: 0 u64,
+        f: ghost u64,
         flag: Access(at.closing.ref, f),
-        lim: 0 u64,
+        lim: ghost u64,
         learnt: Learnt(at, names, f, lim),
         idle: Ticket(names.ids.idle_rx),
         alive: Ticket(names.ids.alive),
@@ -823,12 +823,12 @@ pub Receiver = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: N
 };
 
 // The right to end the channel from the sender's side, once it closed it.
-pub Closed = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
+pub Closed = tracked type (T: linear Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
     Closed(
         shared: Shared(at, names),
         stake: Stake(names.name, 1/2),
         parts: Parts(at, names.ids),
-        s: 0 u64,
+        s: ghost u64,
         sw: Write,
         wrote: Wrote(names.ids.sent, sw, s),
         turn: Turn(at.sent.ref, names.ids.sent, sw),
@@ -836,9 +836,9 @@ pub Closed = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Nam
         shut_wrote: Wrote(names.ids.shut, hw, 1),
         shut_turn: Turn(at.shut.ref, names.ids.shut, hw),
         count: Access(at.count.ref, s),
-        i: 0 u64,
+        i: ghost u64,
         tail: Access(at.tail.ref, i),
-        c: 0 u64,
+        c: ghost u64,
         cap: Access(at.tx_cap.ref, c),
         sleeps: Access(at.tx_sleeps.ref, 0),
         tx_pad: Access(at.tx_pad.ref, .Uninit),
@@ -850,26 +850,26 @@ pub Closed = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Nam
 
 // The right to end it from the receiver's side, once it found it closed and
 // drained it: the mark the stage held until then.
-pub Drained = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
+pub Drained = tracked type (T: linear Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
     Drained(
         shared: Shared(at, names),
         stake: Stake(names.name, 1/2),
         parts: Parts(at, names.ids),
-        g: 0 u64,
+        g: ghost u64,
         gw: Write,
         wrote: Wrote(names.ids.got, gw, g),
         turn: Turn(at.got.ref, names.ids.got, gw),
         taken: Access(at.taken.ref, g),
-        j: 0 u64,
+        j: ghost u64,
         head: Access(at.head.ref, j),
-        c: 0 u64,
+        c: ghost u64,
         cap: Access(at.rx_cap.ref, c),
         some: Lt(0, n),
-        rm: 0 u64,
+        rm: ghost u64,
         sleeps: Access(at.rx_sleeps.ref, rm),
         waits: Waits(at.rx_waits.ref, names.ids.rxw, rm),
         flag: Access(at.closing.ref, 1),
-        final: 0 u64,
+        final: ghost u64,
         limit: Access(at.limit.ref, final),
         last: Access(at.last.ref, final),
         idle: Ticket(names.ids.idle_rx),
@@ -886,7 +886,7 @@ pub Drained = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Na
 // the free cells of the first `n` positions: before the first wrap the slot
 // of a position is the position.
 first_frees = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     slots: Ref(Array(T, n)),
     id: Name,
@@ -896,7 +896,7 @@ first_frees = tracked function (
     none: Eq(nat(zero), 0),
     some: Lt(0, n),
     kept: At(Access(slots, replicate(n, Content.Uninit)), view(w)),
-) -> (free: Frees(slots, id, 0, n)) {
+) -> (vacant: Frees(slots, id, 0, n)) {
     whole = cast(
         value = kept,
         Family = function (x) { At(Access(x, replicate(n, Content.Uninit), T = Array(T, n)), view(w)) },
@@ -931,21 +931,21 @@ Tickets = tracked type {
 };
 
 new_tickets = tracked function () -> (tickets: Tickets) {
-    (name = idle_tx, token = t_idle_tx) = ghost.start(law = mutex.issued(1), state = 1);
-    (name = lent_tx, token = t_lent_tx) = ghost.start(law = mutex.issued(1), state = 1);
-    (name = idle_rx, token = t_idle_rx) = ghost.start(law = mutex.issued(1), state = 1);
-    (name = lent_rx, token = t_lent_rx) = ghost.start(law = mutex.issued(1), state = 1);
-    (name = reading, token = t_reading) = ghost.start(law = mutex.issued(1), state = 1);
-    (name = closing, token = t_closing) = ghost.start(law = mutex.issued(1), state = 1);
-    (name = rmark, token = t_rmark) = ghost.start(law = mutex.issued(1), state = 1);
-    (name = alive, token = t_alive) = ghost.start(law = mutex.issued(1), state = 1);
+    (name = idle_tx, token = t_idle_tx) = ghost_state.start(law = mutex.issued(1), state = 1);
+    (name = lent_tx, token = t_lent_tx) = ghost_state.start(law = mutex.issued(1), state = 1);
+    (name = idle_rx, token = t_idle_rx) = ghost_state.start(law = mutex.issued(1), state = 1);
+    (name = lent_rx, token = t_lent_rx) = ghost_state.start(law = mutex.issued(1), state = 1);
+    (name = reading, token = t_reading) = ghost_state.start(law = mutex.issued(1), state = 1);
+    (name = closing, token = t_closing) = ghost_state.start(law = mutex.issued(1), state = 1);
+    (name = rmark, token = t_rmark) = ghost_state.start(law = mutex.issued(1), state = 1);
+    (name = alive, token = t_alive) = ghost_state.start(law = mutex.issued(1), state = 1);
     (tickets = .Tickets(idle_tx = idle_tx, lent_tx = lent_tx, idle_rx = idle_rx, lent_rx = lent_rx, reading = reading, closing = closing, rmark = rmark, alive = alive, t_idle_tx = t_idle_tx, t_lent_tx = t_lent_tx, t_idle_rx = t_idle_rx, t_lent_rx = t_lent_rx, t_reading = t_reading, t_closing = t_closing, t_rmark = t_rmark, t_alive = t_alive))
 };
 
 // What the invariant of a new channel holds: the five cells at their first
 // writes, no message, the whole ring free, and every case at its start.
 fresh_inside = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
@@ -961,7 +961,7 @@ fresh_inside = tracked function (
     txw: Cell(at.tx_waits.ref, ids.txw, wait_rule, 0, tw),
     l_rx: Ticket(ids.lent_rx),
     l_tx: Ticket(ids.lent_tx),
-    free: Frees(at.slots.ref, ids.got, 0, n),
+    vacant: Frees(at.slots.ref, ids.got, 0, n),
     t_close: Ticket(ids.closing),
     mark: Ticket(ids.rmark),
 ) -> (inside: Inside(at, ids)) {
@@ -987,7 +987,7 @@ fresh_inside = tracked function (
             full = .None(from = 0),
             fv = 0,
             send = .Idle(at = .Refl, ticket = l_tx),
-            free = free,
+            vacant = vacant,
             stage = .Open(open = .Refl, turn = t_close, mark = mark),
         ),
     )
@@ -996,7 +996,7 @@ fresh_inside = tracked function (
 // Puts the content of a new channel in a new invariant, with nothing else in
 // scope for its search.
 share_inside = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
@@ -1022,7 +1022,7 @@ share_inside = tracked function (
 };
 
 pub make = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     access: Access(at, .Uninit),
@@ -1072,7 +1072,7 @@ pub make = function (
     atomic.at_objective(kept = nothing_r);
     (id = tid, w = tw, cell = tx_cell, seen = tx_seen, published = nothing_t) = atomic.share(at = at.tx_waits.ref, rule = wait_rule, P = Unit);
     atomic.at_objective(kept = nothing_t);
-    (free = frees) = first_frees(slots = at.slots.ref, zero = 0, wrote = got_wrote, none = .Refl, some = some, kept = ring_kept);
+    (vacant = frees) = first_frees(slots = at.slots.ref, zero = 0, wrote = got_wrote, none = .Refl, some = some, kept = ring_kept);
     (tickets = .Tickets(idle_tx = idle_tx, lent_tx = lent_tx, idle_rx = idle_rx, lent_rx = lent_rx, reading = reading, closing = closing, rmark = rmark, alive = alive, t_idle_tx = t_idle_tx, t_lent_tx = t_lent_tx, t_idle_rx = t_idle_rx, t_lent_rx = t_lent_rx, t_reading = t_reading, t_closing = t_closing, t_rmark = t_rmark, t_alive = t_alive)) = new_tickets();
     ids: Ids = .Ids(sid, gid, hid, rid, tid, idle_tx, lent_tx, idle_rx, lent_rx, reading, closing, rmark, alive);
     (inside = content) = fresh_inside(
@@ -1090,7 +1090,7 @@ pub make = function (
         txw = tx_cell,
         l_rx = t_lent_rx,
         l_tx = t_lent_tx,
-        free = frees,
+        vacant = frees,
         t_close = t_closing,
         mark = t_rmark,
     );
@@ -1224,9 +1224,9 @@ full_fence = function (thread: ThreadId, bound: Bound, mask: Mask(thread, bound)
 held_of = tracked function (
     flag: Ref(u64),
     id: Name,
-    value: 0 u64,
+    value: ghost u64,
     w: Write,
-    m: 0 u64,
+    m: ghost u64,
     cell: Cell(flag, id, wait_rule, value, w),
     waits: Waits(flag, id, m),
 ) -> (cell, waits, held_if: function (one: Eq(m, 1)) -> Eq(wait_rule(value), .Held)) {
@@ -1255,18 +1255,18 @@ settle_flag = tracked function (
     flag: Ref(u64),
     id: Name,
     thread: ThreadId,
-    old: 0 u64,
+    old: ghost u64,
     last: Write,
     here: View,
-    found: 0 u64,
+    found: ghost u64,
     ok: Dec(Eq(found, 0)),
     saw: In(here),
-    m: 0 u64,
+    m: ghost u64,
     waits: Waits(flag, id, m),
     held_if: function (one: Eq(m, 1)) -> Eq(wait_rule(old), .Held),
     outcome: tracked Exchanged(flag, id, wait_rule, old, last, 1, .Release, .Relaxed, thread, none, here, ok),
 ) -> (
-    state: 0 u64,
+    state: ghost u64,
     w: Write,
     cell: Cell(flag, id, wait_rule, state, w),
     got: match ok {
@@ -1297,21 +1297,21 @@ settle_flag = tracked function (
 // The receiver sets its flag from 0, by a compare and exchange. Where the flag
 // is set already, the exchange fails and leaves it.
 set_rx_waits = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
     shared: Shared(at, names),
     stake: Stake(names.name, 1/2),
     part: Seen(at.rx_waits.ref, names.ids.rxw, 1/2),
-    m: 0 u64,
+    m: ghost u64,
     waits: Waits(at.rx_waits.ref, names.ids.rxw, m),
     thread: ThreadId,
     bound: Bound,
     above: Below(1, bound),
     mask: Mask(thread, bound),
 ) -> (
-    found: 0 u64,
+    found: ghost u64,
     ok: Dec(Eq(found, 0)),
     got: match ok {
         .Yes { (waits: Waits(at.rx_waits.ref, names.ids.rxw, 1)) }
@@ -1345,7 +1345,7 @@ set_rx_waits = function (
 // that slept has it set.
 #[cold]
 clear_rx_waits = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
@@ -1381,7 +1381,7 @@ clear_rx_waits = function (
 
 // The sender loads the receiver's flag, at the order `wake` says.
 look_rx_waits = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
@@ -1405,21 +1405,21 @@ look_rx_waits = function (
 // The sender sets its flag from 0, by a compare and exchange. Where the flag
 // is set already, the exchange fails and leaves it.
 set_tx_waits = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
     shared: Shared(at, names),
     stake: Stake(names.name, 1/2),
     part: Seen(at.tx_waits.ref, names.ids.txw, 1/2),
-    m: 0 u64,
+    m: ghost u64,
     waits: Waits(at.tx_waits.ref, names.ids.txw, m),
     thread: ThreadId,
     bound: Bound,
     above: Below(1, bound),
     mask: Mask(thread, bound),
 ) -> (
-    found: 0 u64,
+    found: ghost u64,
     ok: Dec(Eq(found, 0)),
     got: match ok {
         .Yes { (waits: Waits(at.tx_waits.ref, names.ids.txw, 1)) }
@@ -1453,7 +1453,7 @@ set_tx_waits = function (
 // that slept has it set.
 #[cold]
 clear_tx_waits = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
@@ -1489,7 +1489,7 @@ clear_tx_waits = function (
 
 // The receiver loads the sender's flag, at the order `wake` says.
 look_tx_waits = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
@@ -1511,7 +1511,7 @@ look_tx_waits = function (
 };
 
 // A clear flag's token holds nothing.
-forget_clear = tracked function (at: Ref(u64), id: Name, m: 0 u64, zero: Eq(m, 0), waits: Waits(at, id, m)) {
+forget_clear = tracked function (at: Ref(u64), id: Name, m: ghost u64, zero: Eq(m, 0), waits: Waits(at, id, m)) {
     match waits {
         .Clear { }
         .Set(set = one) {
@@ -1523,7 +1523,7 @@ forget_clear = tracked function (at: Ref(u64), id: Name, m: 0 u64, zero: Eq(m, 0
 };
 
 // A set flag's token holds the Turn of its last write.
-turn_of = tracked function (at: Ref(u64), id: Name, m: 0 u64, some: Not(Eq(m, 0)), waits: Waits(at, id, m))
+turn_of = tracked function (at: Ref(u64), id: Name, m: ghost u64, some: Not(Eq(m, 0)), waits: Waits(at, id, m))
     -> (w: Write, turn: Turn(at, id, w)) {
     match waits {
         .Clear(clear = zero) { match some(zero) { } }
@@ -1536,21 +1536,21 @@ turn_of = tracked function (at: Ref(u64), id: Name, m: 0 u64, some: Not(Eq(m, 0)
 // tries found nothing.
 #[cold]
 arm_tx = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
     shared: Shared(at, names),
     stake: Stake(names.name, 1/2),
     part: Seen(at.tx_waits.ref, names.ids.txw, 1/2),
-    m: 0 u64,
+    m: ghost u64,
     sleeps: Access(at.tx_sleeps.ref, m),
     waits: Waits(at.tx_waits.ref, names.ids.txw, m),
     thread: ThreadId,
     bound: Bound,
     above: Below(1, bound),
     mask: Mask(thread, bound),
-) -> (m2: 0 u64, sleeps: Access(at.tx_sleeps.ref, m2), waits: Waits(at.tx_waits.ref, names.ids.txw, m2), stake, part, mask) {
+) -> (m2: ghost u64, sleeps: Access(at.tx_sleeps.ref, m2), waits: Waits(at.tx_waits.ref, names.ids.txw, m2), stake, part, mask) {
     (ok, got = got, part = back) = set_tx_waits(at, names = names, shared = shared, part = part, m = m, waits = waits, above = above);
     full_fence();
     match ok {
@@ -1568,14 +1568,14 @@ arm_tx = function (
 
 // The sender clears its flag where it is set: it is awake.
 disarm_tx = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
     shared: Shared(at, names),
     stake: Stake(names.name, 1/2),
     part: Seen(at.tx_waits.ref, names.ids.txw, 1/2),
-    m: 0 u64,
+    m: ghost u64,
     sleeps: Access(at.tx_sleeps.ref, m),
     waits: Waits(at.tx_waits.ref, names.ids.txw, m),
     thread: ThreadId,
@@ -1601,7 +1601,7 @@ disarm_tx = function (
 // The sender, after the store that published a message or the close, fences
 // and rings the receiver where its flag is set.
 wake_rx = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
@@ -1637,21 +1637,21 @@ wake_rx = function (
 // tries found nothing.
 #[cold]
 arm_rx = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
     shared: Shared(at, names),
     stake: Stake(names.name, 1/2),
     part: Seen(at.rx_waits.ref, names.ids.rxw, 1/2),
-    m: 0 u64,
+    m: ghost u64,
     sleeps: Access(at.rx_sleeps.ref, m),
     waits: Waits(at.rx_waits.ref, names.ids.rxw, m),
     thread: ThreadId,
     bound: Bound,
     above: Below(1, bound),
     mask: Mask(thread, bound),
-) -> (m2: 0 u64, sleeps: Access(at.rx_sleeps.ref, m2), waits: Waits(at.rx_waits.ref, names.ids.rxw, m2), stake, part, mask) {
+) -> (m2: ghost u64, sleeps: Access(at.rx_sleeps.ref, m2), waits: Waits(at.rx_waits.ref, names.ids.rxw, m2), stake, part, mask) {
     (ok, got = got, part = back) = set_rx_waits(at, names = names, shared = shared, part = part, m = m, waits = waits, above = above);
     full_fence();
     match ok {
@@ -1669,14 +1669,14 @@ arm_rx = function (
 
 // The receiver clears its flag where it is set: it is awake.
 disarm_rx = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
     shared: Shared(at, names),
     stake: Stake(names.name, 1/2),
     part: Seen(at.rx_waits.ref, names.ids.rxw, 1/2),
-    m: 0 u64,
+    m: ghost u64,
     sleeps: Access(at.rx_sleeps.ref, m),
     waits: Waits(at.rx_waits.ref, names.ids.rxw, m),
     thread: ThreadId,
@@ -1702,7 +1702,7 @@ disarm_rx = function (
 // The receiver, after the store that published a message or the close, fences
 // and rings the sender where its flag is set.
 wake_tx = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
@@ -1737,7 +1737,7 @@ wake_tx = function (
 
 // What a send did: the message went in, or it comes back because the ring is
 // full.
-pub Sent = type (T: 1 Type) {
+pub Sent = type (T: linear Type) {
     pub Sent,
     pub Full(item: T),
 };
@@ -1746,18 +1746,18 @@ pub Sent = type (T: 1 Type) {
 // write. The count the receiver read is at most the one it has now, which is
 // at most the count sent.
 sender_room = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
-    sv: 0 u64,
+    sv: ghost u64,
     sw: Write,
-    gv: 0 u64,
+    gv: ghost u64,
     behind: Le(nat(gv), nat(sv)),
-    s: 0 u64,
+    s: ghost u64,
     mine: Write,
     wrote: Wrote(ids.sent, mine, s),
-    g: 0 u64,
+    g: ghost u64,
     below: Le(nat(g), nat(gv)),
     sent: RiseCell(at.sent.ref, ids.sent, sv, sw),
     turn: Turn(at.sent.ref, ids.sent, mine),
@@ -1770,13 +1770,13 @@ sender_room = tracked function (
 // read, which the thread has seen, and that the value is at most the count
 // sent.
 look_got = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
     shared: Shared(at, names),
     stake: Stake(names.name, 1/2),
-    s: 0 u64,
+    s: ghost u64,
     mine: Write,
     wrote: Wrote(names.ids.sent, mine, s),
     turn: Turn(at.sent.ref, names.ids.sent, mine),
@@ -1799,8 +1799,8 @@ look_got = function (
 
 // Two tickets of one name of one ticket cannot both be held.
 clash = tracked function (book: Name, left: Ticket(book), right: Ticket(book)) -> Empty {
-    (own = both) = ghost.join(left = left, right = right);
-    (fact = fits) = ghost.valid(own = both);
+    (own = both) = ghost_state.join(left = left, right = right);
+    (fact = fits) = ghost_state.valid(own = both);
     .Admits(rest, holds) = fits;
     match absurd(T = Empty) { }
 };
@@ -1811,20 +1811,20 @@ clash = tracked function (book: Name, left: Ticket(book), right: Ticket(book)) -
 // which the thread has seen. The chain then starts one further, and the
 // tickets say that the sender holds the cell.
 lend_free = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
-    sv: 0 u64,
+    sv: ghost u64,
     sw: Write,
-    gv: 0 u64,
+    gv: ghost u64,
     gw: Write,
     fv: Nat,
     sendable: Le(fv, add(nat(gv), n)),
-    s: 0 u64,
+    s: ghost u64,
     mine: Write,
     wrote: Wrote(ids.sent, mine, s),
-    g: 0 u64,
+    g: ghost u64,
     r: Write,
     wrote_g: Wrote(ids.got, r, g),
     saw: In(view(r)),
@@ -1833,7 +1833,7 @@ lend_free = tracked function (
     got: RiseCell(at.got.ref, ids.got, gv, gw),
     turn: Turn(at.sent.ref, ids.sent, mine),
     send: SendLend(ids, fv, sv),
-    free: Frees(at.slots.ref, ids.got, fv, sub(add(nat(gv), n), fv)),
+    vacant: Frees(at.slots.ref, ids.got, fv, sub(add(nat(gv), n), fv)),
     idle: Ticket(ids.idle_tx),
 ) -> (
     sent,
@@ -1841,7 +1841,7 @@ lend_free = tracked function (
     turn,
     send: SendLend(ids, .Succ(nat(sv)), sv),
     sendable: Le(.Succ(nat(sv)), add(nat(gv), n)),
-    free: Frees(at.slots.ref, ids.got, .Succ(nat(sv)), sub(add(nat(gv), n), .Succ(nat(sv)))),
+    vacant: Frees(at.slots.ref, ids.got, .Succ(nat(sv)), sub(add(nat(gv), n), .Succ(nat(sv)))),
     lent: Ticket(ids.lent_tx),
     cell: Access(at_cell(at.slots.ref, slot_of(n, nat(s))), .Uninit),
 ) {
@@ -1852,7 +1852,7 @@ lend_free = tracked function (
         .Lent(ticket = other) { match clash(left = idle, right = other) { } }
         .Idle(at = at_sv, ticket = lent) {
             .Refl = at_sv;
-            match free {
+            match vacant {
                 .None { match absurd(T = Empty) { } }
                 .More(v, count = k, w = w, wrote = freed_by, freed = freed, cell = stamped, rest = rest) {
                     (cell = got2, le = up) = atomic.risen(at = at.got.ref, cell = got1, first = freed_by, second = wrote_g);
@@ -1860,7 +1860,7 @@ lend_free = tracked function (
                     (held = raw) = atomic.at_elim(saw = seen_f, kept = stamped);
                     shorter: Eq(k, sub(add(nat(gv), n), .Succ(nat(sv)))) = _;
                     rest_at = cast(value = rest, Family = function (m) { Frees(at.slots.ref, ids.got, .Succ(nat(sv)), m) }, eq = shorter);
-                    (got = got2, send = .Lent(at = .Refl, ticket = idle), free = rest_at, lent = lent, cell = raw)
+                    (got = got2, send = .Lent(at = .Refl, ticket = idle), vacant = rest_at, lent = lent, cell = raw)
                 }
             }
         }
@@ -1870,18 +1870,18 @@ lend_free = tracked function (
 // A stage of a channel whose sender holds the Turn of `shut` at 0 is open,
 // whatever the counts.
 still_open = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
-    hv: 0 u64,
+    hv: ghost u64,
     hw: Write,
-    sv: 0 u64,
+    sv: ghost u64,
     sw: Write,
-    gv: 0 u64,
-    sv1: 0 u64,
+    gv: ghost u64,
+    sv1: ghost u64,
     sw1: Write,
-    gv1: 0 u64,
+    gv1: ghost u64,
     zero: Eq(0, hv),
     stage: Stage(at, ids, hv, hw, sv, sw, gv),
 ) -> (stage: Stage(at, ids, hv, hw, sv1, sw1, gv1)) {
@@ -1899,19 +1899,19 @@ still_open = tracked function (
 // last of the chain of messages, the chain of free cells starts at the new
 // count, and the sender's ticket is back.
 published = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
-    sv: 0 u64,
-    gv: 0 u64,
+    sv: ghost u64,
+    gv: ghost u64,
     fr: Nat,
     received: Le(fr, nat(sv)),
     fv: Nat,
     sendable: Le(fv, add(nat(gv), n)),
-    s: 0 u64,
+    s: ghost u64,
     was: Eq(s, sv),
-    sv1: 0 u64,
+    sv1: ghost u64,
     grew: Eq(nat(sv1), .Succ(nat(sv))),
     next: Write,
     wrote: Wrote(ids.sent, next, sv1),
@@ -1940,14 +1940,14 @@ published = tracked function (
 };
 
 // A cell of the ring that holds a message, as a message of its slot.
-pack = tracked function (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), k: Nat, cell: Ref(T), cell_at: Eq(cell, at_cell(slots, k)), item: 0 T, access: Access(cell, .Init(item)))
+pack = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)), k: Nat, cell: Ref(T), cell_at: Eq(cell, at_cell(slots, k)), item: ghost T, access: Access(cell, .Init(item)))
     -> (message: Message(slots, k)) {
     .Refl = cell_at;
     (message = (item = item, access = access))
 };
 
 // An empty cell of the ring, at the address its index gives.
-unpack_empty = tracked function (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), k: Nat, cell: Ref(T), cell_at: Eq(cell, at_cell(slots, k)), access: Access(at_cell(slots, k), .Uninit))
+unpack_empty = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)), k: Nat, cell: Ref(T), cell_at: Eq(cell, at_cell(slots, k)), access: Access(at_cell(slots, k), .Uninit))
     -> (access: Access(cell, .Uninit)) {
     .Refl = cell_at;
     (access)
@@ -1960,7 +1960,7 @@ most: u64 = 18446744073709551615;
 // Inlined into the step that sends, as `try_recv` is.
 #[inline]
 pub try_send = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
@@ -2020,7 +2020,7 @@ pub try_send = function (
         turn: Turn(at.sent.ref, names.ids.sent, mine),
         part: Seen(at.got.ref, names.ids.got, 1/2),
         part_w: Seen(at.tx_waits.ref, names.ids.txw, 1/2),
-        m: 0 u64,
+        m: ghost u64,
         sleeps: Access(at.tx_sleeps.ref, m),
         waits: Waits(at.tx_waits.ref, names.ids.txw, m),
     ) = match full0 {
@@ -2059,11 +2059,11 @@ pub try_send = function (
                     // invariant, under the stamp of the receiver's count read.
                     (inside = (sv = sv0, behind = behind0, ahead = ahead0, received = received0, fv = fv0, sendable = sendable0)) =
                         invariant.open(handle = shared, above = above);
-                    (sent = sent_c, got = got_c, turn = turn2, send = send2, sendable = sendable2, free = free2, lent = lent, cell = raw) =
+                    (sent = sent_c, got = got_c, turn = turn2, send = send2, sendable = sendable2, vacant = free2, lent = lent, cell = raw) =
                         lend_free(at, ids = names.ids, sendable = sendable0, wrote = wrote, wrote_g = wrote_g, saw = saw_g, turn = turn1, idle = idle);
                     invariant.close(
                         handle = shared,
-                        inside = (sent = sent_c, got = got_c, behind = behind0, ahead = ahead0, received = received0, send = send2, sendable = sendable2, free = free2),
+                        inside = (sent = sent_c, got = got_c, behind = behind0, ahead = ahead0, received = received0, send = send2, sendable = sendable2, vacant = free2),
                     );
                     // The message goes in the cell, by one plain store.
                     i_now = at.tail;
@@ -2129,7 +2129,7 @@ pub try_send = function (
 
 // What a receive did: a message came, the ring was empty, or the channel is
 // closed and drained, which ends the receiver.
-pub Received = type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
+pub Received = type (T: linear Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
     pub Got(value: T, receiver: Receiver(at, names)),
     pub Empty(receiver: Receiver(at, names)),
     pub Ended(drained: Drained(at, names)),
@@ -2138,7 +2138,7 @@ pub Received = type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
 // Loads the sender's count at .Acquire: the value and the write it read,
 // which the thread has seen.
 look_sent = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
@@ -2161,7 +2161,7 @@ look_sent = function (
 
 // Loads `shut` at .Acquire, the same way.
 look_shut = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
@@ -2188,20 +2188,20 @@ look_shut = function (
 // at most the one seen. The chain then starts one further, and the tickets
 // say that the receiver holds the message.
 lend_full = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
-    sv: 0 u64,
+    sv: ghost u64,
     sw: Write,
-    gv: 0 u64,
+    gv: ghost u64,
     gw: Write,
     fr: Nat,
     received: Le(fr, nat(sv)),
-    g: 0 u64,
+    g: ghost u64,
     mine: Write,
     wrote: Wrote(ids.got, mine, g),
-    s: 0 u64,
+    s: ghost u64,
     r: Write,
     wrote_s: Wrote(ids.sent, r, s),
     saw: In(view(r)),
@@ -2249,32 +2249,32 @@ lend_full = tracked function (
 // the chain of free cells, for the position a ring after, and the receiver's
 // ticket is back.
 freed = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
-    sv: 0 u64,
-    gv: 0 u64,
+    sv: ghost u64,
+    gv: ghost u64,
     fr: Nat,
     received: Le(fr, nat(sv)),
     fv: Nat,
     sendable: Le(fv, add(nat(gv), n)),
-    g: 0 u64,
+    g: ghost u64,
     was: Eq(g, gv),
-    gv1: 0 u64,
+    gv1: ghost u64,
     grew: Eq(nat(gv1), .Succ(nat(gv))),
     next: Write,
     wrote: Wrote(ids.got, next, gv1),
     some: Lt(0, n),
     recv: RecvLend(ids, fr, gv),
     lent: Ticket(ids.lent_rx),
-    free: Frees(at.slots.ref, ids.got, fv, sub(add(nat(gv), n), fv)),
+    vacant: Frees(at.slots.ref, ids.got, fv, sub(add(nat(gv), n), fv)),
     cell: At(Access(at_cell(at.slots.ref, slot_of(n, nat(g))), .Uninit), view(next)),
 ) -> (
     recv: RecvLend(ids, fr, gv1),
     behind: Le(nat(gv1), nat(sv)),
     sendable: Le(fv, add(nat(gv1), n)),
-    free: Frees(at.slots.ref, ids.got, fv, sub(add(nat(gv1), n), fv)),
+    vacant: Frees(at.slots.ref, ids.got, fv, sub(add(nat(gv1), n), fv)),
     idle: Ticket(ids.idle_rx),
 ) {
     .Refl = was;
@@ -2283,11 +2283,11 @@ freed = tracked function (
         .Lent(at = at_next, ticket = idle) {
             wraps = slot_wraps(n, nat(gv), some);
             moved = cast(value = cell, Family = function (k) { At(Access(at_cell(at.slots.ref, k), .Uninit, T = T), view(next)) }, eq = sym(wraps));
-            (free = longer) = push_free(slots = at.slots.ref, v = gv1, free = free, q = add(nat(gv), n), w = next, wrote = wrote, cell = moved);
+            (vacant = longer) = push_free(slots = at.slots.ref, v = gv1, vacant = vacant, q = add(nat(gv), n), w = next, wrote = wrote, cell = moved);
             one_more: Eq(.Succ(sub(add(nat(gv), n), fv)), sub(add(nat(gv1), n), fv)) = _;
             free_at = cast(value = longer, Family = function (m) { Frees(at.slots.ref, ids.got, fv, m) }, eq = one_more);
             here: Eq(fr, nat(gv1)) = trans(at_next, sym(grew));
-            (recv = .Idle(at = here, ticket = lent), free = free_at, idle = idle)
+            (recv = .Idle(at = here, ticket = lent), vacant = free_at, idle = idle)
         }
     }
 };
@@ -2295,16 +2295,16 @@ freed = tracked function (
 // The stage of a channel whose receiver has not found the close is open or
 // shut, whatever the count received.
 reading_stage = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
-    hv: 0 u64,
+    hv: ghost u64,
     hw: Write,
-    sv: 0 u64,
+    sv: ghost u64,
     sw: Write,
-    gv: 0 u64,
-    gv1: 0 u64,
+    gv: ghost u64,
+    gv1: ghost u64,
     reading: Ticket(ids.reading),
     stage: Stage(at, ids, hv, hw, sv, sw, gv),
 ) -> (stage: Stage(at, ids, hv, hw, sv, sw, gv1), reading) {
@@ -2321,16 +2321,16 @@ reading_stage = tracked function (
 // The stage of a channel whose receiver found the close and has not drained
 // it is seen, whatever the count received.
 closing_stage = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
-    hv: 0 u64,
+    hv: ghost u64,
     hw: Write,
-    sv: 0 u64,
+    sv: ghost u64,
     sw: Write,
-    gv: 0 u64,
-    gv1: 0 u64,
+    gv: ghost u64,
+    gv1: ghost u64,
     closing: Ticket(ids.closing),
     alive: Ticket(ids.alive),
     stage: Stage(at, ids, hv, hw, sv, sw, gv),
@@ -2351,16 +2351,16 @@ closing_stage = tracked function (
 // what it knows of it, and leaves its ticket of reading for the one of
 // closing: the stage is seen.
 discover = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
-    hv: 0 u64,
+    hv: ghost u64,
     hw: Write,
-    sv: 0 u64,
+    sv: ghost u64,
     sw: Write,
-    gv: 0 u64,
-    h: 0 u64,
+    gv: ghost u64,
+    h: ghost u64,
     r: Write,
     wrote_r: Wrote(ids.shut, r, h),
     saw: In(view(r)),
@@ -2372,7 +2372,7 @@ discover = tracked function (
     shut,
     stage: Stage(at, ids, hv, hw, sv, sw, gv),
     closing: Ticket(ids.closing),
-    final: 0 u64,
+    final: ghost u64,
     fresh: Access(at.last.ref, final, 1/2),
     wrote_h: Wrote(ids.shut, hw, hv),
     one: Eq(nat(hv), 1),
@@ -2383,7 +2383,7 @@ discover = tracked function (
     (cell = shut1, below = under) = atomic.rise_below(at = at.shut.ref, cell = shut, wrote = wrote_r);
     match stage {
         .Open(open = open) {
-            ghost.forget(own = reading);
+            ghost_state.forget(own = reading);
             match absurd(T = Empty) { }
         }
         .Seen(turn = other) { match clash(left = reading, right = other) { } }
@@ -2414,23 +2414,23 @@ discover = tracked function (
 // that one, and the counts are equal. The stage is drained. The receiver takes the other half of
 // `last` and the stage's mark, and leaves its ticket of being alive.
 drain = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
-    hv: 0 u64,
+    hv: ghost u64,
     hw: Write,
-    sv: 0 u64,
+    sv: ghost u64,
     sw: Write,
-    gv: 0 u64,
+    gv: ghost u64,
     gw: Write,
     behind: Le(nat(gv), nat(sv)),
-    g: 0 u64,
+    g: ghost u64,
     mine: Write,
     wrote: Wrote(ids.got, mine, g),
-    final: 0 u64,
+    final: ghost u64,
     stop: Not(Lt(nat(g), nat(final))),
-    hv_r: 0 u64,
+    hv_r: ghost u64,
     hw_r: Write,
     wrote_hr: Wrote(ids.shut, hw_r, hv_r),
     one: Eq(nat(hv_r), 1),
@@ -2472,18 +2472,18 @@ drain = tracked function (
 
 // The stage once the receiver's count rose, by what the receiver knows.
 moved_stage = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     names: Names,
-    hv: 0 u64,
+    hv: ghost u64,
     hw: Write,
-    sv: 0 u64,
+    sv: ghost u64,
     sw: Write,
-    gv: 0 u64,
-    gv1: 0 u64,
-    f: 0 u64,
-    lim: 0 u64,
+    gv: ghost u64,
+    gv1: ghost u64,
+    f: ghost u64,
+    lim: ghost u64,
     learnt: Learnt(at, names, f, lim),
     alive: Ticket(names.ids.alive),
     stage: Stage(at, names.ids, hv, hw, sv, sw, gv),
@@ -2505,15 +2505,15 @@ moved_stage = tracked function (
 };
 
 // A message of the ring at the address its index gives.
-unpack_full = tracked function (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), k: Nat, cell: Ref(T), cell_at: Eq(cell, at_cell(slots, k)), message: Message(slots, k))
-    -> (item: 0 T, access: Access(cell, .Init(item))) {
+unpack_full = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)), k: Nat, cell: Ref(T), cell_at: Eq(cell, at_cell(slots, k)), message: Message(slots, k))
+    -> (item: ghost T, access: Access(cell, .Init(item))) {
     .Refl = cell_at;
     (item = item, access = access) = message;
     (item = item, access = access)
 };
 
 // An empty cell of the ring at its address, as the cell of its slot.
-repack_empty = tracked function (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), k: Nat, cell: Ref(T), cell_at: Eq(cell, at_cell(slots, k)), access: Access(cell, .Uninit))
+repack_empty = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)), k: Nat, cell: Ref(T), cell_at: Eq(cell, at_cell(slots, k)), access: Access(cell, .Uninit))
     -> (access: Access(at_cell(slots, k), .Uninit)) {
     .Refl = cell_at;
     (access)
@@ -2525,14 +2525,14 @@ repack_empty = tracked function (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), k: 
 // count one more, under the stamp of that write. Then it rings the sender
 // where its flag is set, and clears its own.
 take_one = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
     shared: Shared(at, names),
     stake: Stake(names.name, 1/2),
     parts: Parts(at, names.ids),
-    g: 0 u64,
+    g: ghost u64,
     mine: Write,
     wrote: Wrote(names.ids.got, mine, g),
     turn: Turn(at.got.ref, names.ids.got, mine),
@@ -2540,25 +2540,25 @@ take_one = function (
     taken: Access(at.taken.ref, g),
     g_now: u64,
     read: Eq(g_now, g),
-    j: 0 u64,
+    j: ghost u64,
     head: Access(at.head.ref, j),
     slot: Eq(nat(j), slot_of(n, nat(g))),
-    c: 0 u64,
+    c: ghost u64,
     cap: Access(at.rx_cap.ref, c),
     size: Eq(nat(c), n),
     some: Lt(0, n),
-    rm: 0 u64,
+    rm: ghost u64,
     sleeps: Access(at.rx_sleeps.ref, rm),
     waits: Waits(at.rx_waits.ref, names.ids.rxw, rm),
-    f: 0 u64,
+    f: ghost u64,
     flag: Access(at.closing.ref, f),
-    lim: 0 u64,
+    lim: ghost u64,
     learnt: Learnt(at, names, f, lim),
     idle: Ticket(names.ids.idle_rx),
     alive: Ticket(names.ids.alive),
     ring: Ring(at.tx.ref),
     shell: memory.Shell(at, .Uninit),
-    s: 0 u64,
+    s: ghost u64,
     r: Write,
     wrote_s: Wrote(names.ids.sent, r, s),
     seen_s: In(view(r)),
@@ -2603,13 +2603,13 @@ take_one = function (
         atomic.rise_store(at = at.got.ref, value = g1, order = publish, seen = p_got, saw = both, knows = atomic.le_join_right(a = v_c, b = view(mine)).le);
     (le = up) = atomic.le_trans(left = atomic.le_join_left(a = v_c, b = view(mine)).le, right = atomic.le_trans(left = grew_v, right = carried).le);
     (kept = stamped) = atomic.at_mono(le = up, kept = cell_here);
-    (recv = recv3, behind = behind2, sendable = sendable2, free = free3, idle = idle_back) =
+    (recv = recv3, behind = behind2, sendable = sendable2, vacant = free3, idle = idle_back) =
         freed(at, ids = names.ids, received = received1, sendable = sendable1, was = was, wrote = wrote_next, some = some, lent = lent, cell = stamped);
     (learnt = learnt2, alive = alive2, stage = stage2) = moved_stage(at, names = names, gv1 = g1, learnt = learnt, alive = alive);
     ahead2: Le(nat(sv1), add(nat(g1), n)) = _;
     invariant.close(
         handle = shared,
-        inside = (behind = behind2, ahead = ahead2, recv = recv3, received = received1, sendable = sendable2, free = free3, stage = stage2),
+        inside = (behind = behind2, ahead = ahead2, recv = recv3, received = received1, sendable = sendable2, vacant = free3, stage = stage2),
     );
     (held = p_got_back) = atomic.at_elim(saw = here, kept = lent_part);
     (held = turn_now) = atomic.at_elim(saw = here, kept = turn_next);
@@ -2654,14 +2654,14 @@ take_one = function (
 };
 
 // The flag of a receiver that found the close.
-flag_set = tracked function (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), f: 0 u64, one: Eq(f, 1), flag: Access(at.closing.ref, f))
+flag_set = tracked function (T: linear Type, n: Nat, at: Ref(Channel(T, n)), f: ghost u64, one: Eq(f, 1), flag: Access(at.closing.ref, f))
     -> (flag: Access(at.closing.ref, 1)) {
     .Refl = one;
     (flag)
 };
 
 // What the receiver holds by a flag of 0: it has not found the close.
-reading_parts = tracked function (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names, f: 0 u64, zero: Eq(f, 0), lim: 0 u64, learnt: Learnt(at, names, f, lim))
+reading_parts = tracked function (T: linear Type, n: Nat, at: Ref(Channel(T, n)), names: Names, f: ghost u64, zero: Eq(f, 0), lim: ghost u64, learnt: Learnt(at, names, f, lim))
     -> (limit: Access(at.limit.ref, .Uninit), turn: Ticket(names.ids.reading)) {
     match learnt {
         .Reading(limit = limit, turn = turn) { (limit = limit, turn = turn) }
@@ -2674,22 +2674,22 @@ reading_parts = tracked function (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), nam
 
 // What the receiver holds by a flag above 0: it found the close.
 closing_parts = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     names: Names,
-    f: 0 u64,
+    f: ghost u64,
     found: Not(Eq(f, 0)),
-    lim: 0 u64,
+    lim: ghost u64,
     learnt: Learnt(at, names, f, lim),
 ) -> (
     one: Eq(f, 1),
-    final: 0 u64,
+    final: ghost u64,
     at_lim: Eq(final, lim),
     limit: Access(at.limit.ref, final),
     fresh: Access(at.last.ref, final, 1/2),
     hw: Write,
-    hv: 0 u64,
+    hv: ghost u64,
     wrote_h: Wrote(names.ids.shut, hw, hv),
     one_h: Eq(nat(hv), 1),
     saw_h: Sees(view(hw)),
@@ -2709,15 +2709,15 @@ closing_parts = tracked function (
 // What the receiver holds once it found the close and wrote the count the
 // sender closed at in `limit`, and its flag.
 learn_close = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     names: Names,
-    final: 0 u64,
+    final: ghost u64,
     limit: Access(at.limit.ref, final),
     fresh: Access(at.last.ref, final, 1/2),
     hw: Write,
-    hv: 0 u64,
+    hv: ghost u64,
     wrote_h: Wrote(names.ids.shut, hw, hv),
     one_h: Eq(nat(hv), 1),
     saw_h: Sees(view(hw)),
@@ -2734,33 +2734,33 @@ learn_close = tracked function (
 // runs once in the life of a channel.
 #[cold]
 closing_end = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
     shared: Shared(at, names),
     stake: Stake(names.name, 1/2),
     parts: Parts(at, names.ids),
-    g: 0 u64,
+    g: ghost u64,
     mine: Write,
     wrote: Wrote(names.ids.got, mine, g),
     turn: Turn(at.got.ref, names.ids.got, mine),
     saw: Sees(view(mine)),
     taken: Access(at.taken.ref, g),
-    j: 0 u64,
+    j: ghost u64,
     head: Access(at.head.ref, j),
     slot: Eq(nat(j), slot_of(n, nat(g))),
-    c: 0 u64,
+    c: ghost u64,
     cap: Access(at.rx_cap.ref, c),
     size: Eq(nat(c), n),
     some: Lt(0, n),
-    rm: 0 u64,
+    rm: ghost u64,
     sleeps: Access(at.rx_sleeps.ref, rm),
     waits: Waits(at.rx_waits.ref, names.ids.rxw, rm),
-    f: 0 u64,
+    f: ghost u64,
     flag: Access(at.closing.ref, f),
     found: Not(Eq(f, 0)),
-    lim: 0 u64,
+    lim: ghost u64,
     learnt: Learnt(at, names, f, lim),
     stop: Not(Lt(nat(g), nat(lim))),
     idle: Ticket(names.ids.idle_rx),
@@ -2822,7 +2822,7 @@ closing_end = function (
 // than the mutex channel did on one thread.
 #[inline]
 pub try_recv = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
@@ -2875,14 +2875,14 @@ pub try_recv = function (
         r: Write,
         wrote_s: Wrote(names.ids.sent, r, s),
         seen_s: In(view(r)),
-        f2: 0 u64,
+        f2: ghost u64,
         same_f: Eq(fv, f2),
         flag: Access(at.closing.ref, f2),
         learnt: Learnt(at, names, f2, s),
         p_sent: Seen(at.sent.ref, names.ids.sent, 1/2),
         p_shut: Seen(at.shut.ref, names.ids.shut, 1/2),
         p_rxw: Seen(at.rx_waits.ref, names.ids.rxw, 1/2),
-        m: 0 u64,
+        m: ghost u64,
         sleeps: Access(at.rx_sleeps.ref, m),
         waits: Waits(at.rx_waits.ref, names.ids.rxw, m),
     ) = match f_now == 0 {
@@ -2925,7 +2925,7 @@ pub try_recv = function (
                 saw: In(view(r)),
                 part: Seen(at.sent.ref, names.ids.sent, 1/2),
                 part_w: Seen(at.rx_waits.ref, names.ids.rxw, 1/2),
-                m: 0 u64,
+                m: ghost u64,
                 sleeps: Access(at.rx_sleeps.ref, m),
                 waits: Waits(at.rx_waits.ref, names.ids.rxw, m),
             ) = match g_now < s0 {
@@ -3110,18 +3110,18 @@ pub try_recv = function (
 // hold it go under the stamp of that write, which has seen the last write of
 // `sent`.
 close_stage = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
-    hv: 0 u64,
+    hv: ghost u64,
     hw: Write,
-    sv: 0 u64,
+    sv: ghost u64,
     sw: Write,
-    gv: 0 u64,
+    gv: ghost u64,
     zero: Eq(0, hv),
     hw1: Write,
-    s: 0 u64,
+    s: ghost u64,
     same: Eq(s, sv),
     wrote_h: Wrote(ids.shut, hw1, 1),
     wrote_s: Wrote(ids.sent, sw, s),
@@ -3145,7 +3145,7 @@ close_stage = tracked function (
 // publishes it by a store of 1 in `shut` at .Release. Then it rings the
 // receiver where its flag is set, and clears its own.
 pub close = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
@@ -3261,24 +3261,24 @@ pub close = function (
 
 // The receiver's ticket of being idle says that it holds no message: the
 // chain of messages starts at its count.
-idle_recv = tracked function (ids: Ids, fr: Nat, gv: 0 u64, idle: Ticket(ids.idle_rx), recv: RecvLend(ids, fr, gv)) -> (at: Eq(fr, nat(gv))) {
+idle_recv = tracked function (ids: Ids, fr: Nat, gv: ghost u64, idle: Ticket(ids.idle_rx), recv: RecvLend(ids, fr, gv)) -> (at: Eq(fr, nat(gv))) {
     match recv {
         .Lent(ticket = other) { match clash(left = idle, right = other) { } }
         .Idle(at = at, ticket = lent) {
-            ghost.forget(own = idle);
-            ghost.forget(own = lent);
+            ghost_state.forget(own = idle);
+            ghost_state.forget(own = lent);
             (at)
         }
     }
 };
 
 // The same for the sender and its free cell.
-idle_send = tracked function (ids: Ids, fv: Nat, sv: 0 u64, idle: Ticket(ids.idle_tx), send: SendLend(ids, fv, sv)) -> (at: Eq(fv, nat(sv))) {
+idle_send = tracked function (ids: Ids, fv: Nat, sv: ghost u64, idle: Ticket(ids.idle_tx), send: SendLend(ids, fv, sv)) -> (at: Eq(fv, nat(sv))) {
     match send {
         .Lent(ticket = other) { match clash(left = idle, right = other) { } }
         .Idle(at = at, ticket = lent) {
-            ghost.forget(own = idle);
-            ghost.forget(own = lent);
+            ghost_state.forget(own = idle);
+            ghost_state.forget(own = lent);
             (at)
         }
     }
@@ -3289,43 +3289,43 @@ idle_send = tracked function (ids: Ids, fv: Nat, sv: 0 u64, idle: Ticket(ids.idl
 // the stamp of a write of a count at most the last, which the thread has
 // seen too.
 unstamp_frees = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     slots: Ref(Array(T, n)),
     count: Ref(u64),
     id: Name,
-    gv: 0 u64,
+    gv: ghost u64,
     gw: Write,
     p: Nat,
     c: Nat,
     rc: RiseCell(count, id, gv, gw),
     last: Wrote(id, gw, gv),
     saw: In(view(gw)),
-    free: Frees(slots, id, p, c),
+    vacant: Frees(slots, id, p, c),
 ) -> (rc, cells: Cells(slots, p, c)) {
-    match free {
+    match vacant {
         .None { (rc = rc, cells = .None(from = p)) }
         .More(v, count = k, w = w, wrote = wrote, cell = stamped, rest = rest) {
             (cell = rc1, below = under) = atomic.rise_below(at = count, cell = rc, wrote = wrote);
             (cell = rc2, le = up) = atomic.risen(at = count, cell = rc1, first = wrote, second = last, le = under);
             (saw = seen_w) = atomic.in_mono(le = up, saw = saw);
             (held = raw) = atomic.at_elim(saw = seen_w, kept = stamped);
-            (rc = rc3, cells = others) = self(slots, count, p = .Succ(p), c = k, rc = rc2, last = last, saw = saw, free = rest);
+            (rc = rc3, cells = others) = self(slots, count, p = .Succ(p), c = k, rc = rc2, last = last, saw = saw, vacant = rest);
             (rc = rc3, cells = .More(from = p, count = k, cell = raw, rest = others))
         }
     }
 };
 
-// The messages of positions `p` and on let go, which a type of class `*`
+// The messages of positions `p` and on let go, which a type of class `free`
 // allows, as empty cells: each is under the stamp of a write of the sender's
 // count at most the last, which the thread has seen.
 drop_fulls = tracked function (
-    T: * Type,
+    T: free Type,
     n: Nat,
     slots: Ref(Array(T, n)),
     count: Ref(u64),
     id: Name,
-    sv: 0 u64,
+    sv: ghost u64,
     sw: Write,
     p: Nat,
     c: Nat,
@@ -3350,7 +3350,7 @@ drop_fulls = tracked function (
 
 // Two runs of empty cells, the second right after the first, are one.
 append_cells = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     slots: Ref(Array(T, n)),
     p: Nat,
@@ -3380,16 +3380,16 @@ append_cells = tracked function (
 // It takes the receiver's count with its whole Seen and its Turn, and gives
 // back its access.
 whole_ring = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
-    sv: 0 u64,
-    gv: 0 u64,
+    sv: ghost u64,
+    gv: ghost u64,
     gw: Write,
     got: RiseCell(at.got.ref, ids.got, gv, gw),
     seen: Seen(at.got.ref, ids.got, 1),
-    g: 0 u64,
+    g: ghost u64,
     mine: Write,
     wrote: Wrote(ids.got, mine, g),
     turn: Turn(at.got.ref, ids.got, mine),
@@ -3398,7 +3398,7 @@ whole_ring = tracked function (
     fv: Nat,
     send: SendLend(ids, fv, sv),
     idle: Ticket(ids.idle_tx),
-    free: Frees(at.slots.ref, ids.got, fv, sub(add(nat(gv), n), fv)),
+    vacant: Frees(at.slots.ref, ids.got, fv, sub(add(nat(gv), n), fv)),
     held: Cells(at.slots.ref, nat(gv), sub(nat(sv), nat(gv))),
     some: Lt(0, n),
 ) -> (got: Access(at.got.ref, gv), slots: Access(at.slots.ref, .Uninit)) {
@@ -3407,7 +3407,7 @@ whole_ring = tracked function (
     .Refl = was;
     (cell = got2, seen = seen1, saw = saw) = atomic.rise_whole_seen(at = at.got.ref, cell = got1, seen = seen);
     (at = from_sent) = idle_send(ids = ids, idle = idle, send = send);
-    (rc = got3, cells = frees) = unstamp_frees(slots = at.slots.ref, count = at.got.ref, rc = got2, last = wrote, saw = saw, free = free);
+    (rc = got3, cells = frees) = unstamp_frees(slots = at.slots.ref, count = at.got.ref, rc = got2, last = wrote, saw = saw, vacant = vacant);
     (cells = all) = append_cells(slots = at.slots.ref, left = held, right = frees);
     ring: Eq(add(sub(nat(sv), nat(gv)), sub(add(nat(gv), n), fv)), n) = _;
     whole = cast(value = all, Family = function (m) { Cells(at.slots.ref, nat(gv), m) }, eq = ring);
@@ -3419,15 +3419,15 @@ whole_ring = tracked function (
 // The stage the receiver's mark finds is drained: every other stage holds
 // that mark, and there is one. The counts are equal there.
 drained_stage = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
-    hv: 0 u64,
+    hv: ghost u64,
     hw: Write,
-    sv: 0 u64,
+    sv: ghost u64,
     sw: Write,
-    gv: 0 u64,
+    gv: ghost u64,
     mark: Ticket(ids.rmark),
     stage: Stage(at, ids, hv, hw, sv, sw, gv),
 ) -> (none: Eq(nat(gv), nat(sv))) {
@@ -3436,9 +3436,9 @@ drained_stage = tracked function (
         .Shut(mark = other) { match clash(left = mark, right = other) { } }
         .Seen(mark = other) { match clash(left = mark, right = other) { } }
         .Drained(none = none, turn = turn, alive = alive) {
-            ghost.forget(own = mark);
-            ghost.forget(own = turn);
-            ghost.forget(own = alive);
+            ghost_state.forget(own = mark);
+            ghost_state.forget(own = turn);
+            ghost_state.forget(own = alive);
             (none)
         }
     }
@@ -3448,12 +3448,12 @@ drained_stage = tracked function (
 // receiver's count, the chain is empty, and so is the run of cells the
 // messages left.
 no_message = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
-    sv: 0 u64,
-    gv: 0 u64,
+    sv: ghost u64,
+    gv: ghost u64,
     fr: Nat,
     none: Eq(nat(gv), nat(sv)),
     from_got: Eq(fr, nat(gv)),
@@ -3467,7 +3467,7 @@ no_message = tracked function (
 };
 
 pub end = function (
-    T: 1 Type,
+    T: linear Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
@@ -3557,17 +3557,17 @@ pub end = function (
         fv = fv,
         send = send,
         sendable = sendable,
-        free = free,
+        vacant = vacant,
         stage = stage,
     ) = content;
     // The receiver drained the channel: the counts are equal, and no message
     // is left.
     (none = none) = drained_stage(at, ids = names.ids, mark = mark, stage = stage);
-    ghost.forget(own = t_closing);
+    ghost_state.forget(own = t_closing);
     (at = from_got) = idle_recv(ids = names.ids, idle = r_idle, recv = recv);
     (held = held) = no_message(at, ids = names.ids, none = none, from_got = from_got, full = full);
     (seen = got_seen) = atomic.join_seen(at = at.got.ref, left = s_got, right = r_got);
-    whole_ring(at, ids = names.ids, got = got_c, seen = got_seen, wrote = g_wrote, turn = g_turn, behind = behind, ahead = ahead, send = send, idle = s_idle, free = free, held = held, some = some);
+    whole_ring(at, ids = names.ids, got = got_c, seen = got_seen, wrote = g_wrote, turn = g_turn, behind = behind, ahead = ahead, send = send, idle = s_idle, vacant = vacant, held = held, some = some);
     // Every cell goes back with its state.
     (seen = sent_seen) = atomic.join_seen(at = at.sent.ref, left = s_sent, right = r_sent);
     (cell = sent1, turn = s_turn1, same = s_last) = atomic.rise_turn_last(at = at.sent.ref, cell = sent_c, turn = s_turn, wrote = s_wrote);
@@ -3607,18 +3607,18 @@ pub end = function (
 // A channel whose sender holds the Turn of `shut` at 0 is open: the receiver
 // has not found a close, so its copy of the count is empty.
 open_left = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     names: Names,
-    hv: 0 u64,
+    hv: ghost u64,
     hw: Write,
-    sv: 0 u64,
+    sv: ghost u64,
     sw: Write,
-    gv: 0 u64,
+    gv: ghost u64,
     zero: Eq(0, hv),
-    f: 0 u64,
-    lim: 0 u64,
+    f: ghost u64,
+    lim: ghost u64,
     learnt: Learnt(at, names, f, lim),
     alive: Ticket(names.ids.alive),
     stage: Stage(at, names.ids, hv, hw, sv, sw, gv),
@@ -3629,13 +3629,13 @@ open_left = tracked function (
         .Seen(shut = bad) { match bad { } }
         .Drained(shut = bad) { match bad { } }
         .Open(turn = closing, mark = mark) {
-            ghost.forget(own = mark);
-            ghost.forget(own = alive);
+            ghost_state.forget(own = mark);
+            ghost_state.forget(own = alive);
             match learnt {
                 .Closing(turn = other) { match clash(left = closing, right = other) { } }
                 .Reading(limit = limit, turn = reading) {
-                    ghost.forget(own = closing);
-                    ghost.forget(own = reading);
+                    ghost_state.forget(own = closing);
+                    ghost_state.forget(own = reading);
                     (limit)
                 }
             }
@@ -3648,19 +3648,19 @@ open_left = tracked function (
 // one with the receiver. A thread that has seen the write of the close takes
 // them out of their stamps, and the count in `last` and in `limit` goes.
 closed_left = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     names: Names,
-    hv: 0 u64,
+    hv: ghost u64,
     hw: Write,
-    sv: 0 u64,
+    sv: ghost u64,
     sw: Write,
-    gv: 0 u64,
+    gv: ghost u64,
     one: Eq(1, hv),
     saw: In(view(hw)),
-    f: 0 u64,
-    lim: 0 u64,
+    f: ghost u64,
+    lim: ghost u64,
     learnt: Learnt(at, names, f, lim),
     alive: Ticket(names.ids.alive),
     stage: Stage(at, names.ids, hv, hw, sv, sw, gv),
@@ -3670,8 +3670,8 @@ closed_left = tracked function (
         .Open(open = bad) { match bad { } }
         .Drained(alive = other) { match clash(left = alive, right = other) { } }
         .Shut(kept = kept, fresh = fresh, turn = closing, mark = mark) {
-            ghost.forget(own = mark);
-            ghost.forget(own = alive);
+            ghost_state.forget(own = mark);
+            ghost_state.forget(own = alive);
             (held = left) = atomic.at_elim(saw = saw, kept = kept);
             (held = right) = atomic.at_elim(saw = saw, kept = fresh);
             (access = whole) = memory.join_part(at = at.last.ref, left = left, right = right);
@@ -3679,15 +3679,15 @@ closed_left = tracked function (
             match learnt {
                 .Closing(turn = other) { match clash(left = closing, right = other) { } }
                 .Reading(limit = limit, turn = reading) {
-                    ghost.forget(own = closing);
-                    ghost.forget(own = reading);
+                    ghost_state.forget(own = closing);
+                    ghost_state.forget(own = reading);
                     (last = gone, limit = limit)
                 }
             }
         }
         .Seen(kept = kept, turn = reading, mark = mark) {
-            ghost.forget(own = mark);
-            ghost.forget(own = alive);
+            ghost_state.forget(own = mark);
+            ghost_state.forget(own = alive);
             (held = left) = atomic.at_elim(saw = saw, kept = kept);
             match learnt {
                 .Reading(turn = other) { match clash(left = reading, right = other) { } }
@@ -3698,8 +3698,8 @@ closed_left = tracked function (
                     (access = whole) = memory.join_part(at = at.last.ref, left = mine, right = theirs);
                     (access = gone) = memory.forget(at = at.last.ref, access = whole);
                     (access = cleared) = memory.forget(at = at.limit.ref, access = limit);
-                    ghost.forget(own = closing);
-                    ghost.forget(own = reading);
+                    ghost_state.forget(own = closing);
+                    ghost_state.forget(own = reading);
                     (last = gone, limit = cleared)
                 }
             }
@@ -3712,23 +3712,23 @@ closed_left = tracked function (
 // with the free cells they are the whole ring, empty. It gives back the
 // access to both counts.
 left_ring = tracked function (
-    T: * Type,
+    T: free Type,
     n: Nat,
     at: Ref(Channel(T, n)),
     ids: Ids,
-    sv: 0 u64,
+    sv: ghost u64,
     sw: Write,
     sent: RiseCell(at.sent.ref, ids.sent, sv, sw),
     sent_seen: Seen(at.sent.ref, ids.sent, 1),
-    s: 0 u64,
+    s: ghost u64,
     s_w: Write,
     s_wrote: Wrote(ids.sent, s_w, s),
     s_turn: Turn(at.sent.ref, ids.sent, s_w),
-    gv: 0 u64,
+    gv: ghost u64,
     gw: Write,
     got: RiseCell(at.got.ref, ids.got, gv, gw),
     got_seen: Seen(at.got.ref, ids.got, 1),
-    g: 0 u64,
+    g: ghost u64,
     g_w: Write,
     g_wrote: Wrote(ids.got, g_w, g),
     g_turn: Turn(at.got.ref, ids.got, g_w),
@@ -3741,7 +3741,7 @@ left_ring = tracked function (
     fv: Nat,
     send: SendLend(ids, fv, sv),
     s_idle: Ticket(ids.idle_tx),
-    free: Frees(at.slots.ref, ids.got, fv, sub(add(nat(gv), n), fv)),
+    vacant: Frees(at.slots.ref, ids.got, fv, sub(add(nat(gv), n), fv)),
     some: Lt(0, n),
 ) -> (sent: Access(at.sent.ref, sv), got: Access(at.got.ref, gv), slots: Access(at.slots.ref, .Uninit)) {
     (cell = sent1, turn = s_turn1, same = s_last, value = s_val) = atomic.rise_turn_last(at = at.sent.ref, cell = sent, turn = s_turn, wrote = s_wrote);
@@ -3762,7 +3762,7 @@ left_ring = tracked function (
         ahead = ahead,
         send = send,
         idle = s_idle,
-        free = free,
+        vacant = vacant,
         held = held,
         some = some,
     );
@@ -3775,7 +3775,7 @@ left_ring = tracked function (
 // are whole: no one else uses the channel, and its invariant is cancelled.
 // What is left in the ring goes, and the cell comes back empty.
 pub abandon = function (
-    T: * Type,
+    T: free Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
@@ -3876,7 +3876,7 @@ pub abandon = function (
         fv = fv,
         send = send,
         sendable = sendable,
-        free = free,
+        vacant = vacant,
         stage = stage,
     ) = content;
     // The sender has not closed it: the stage is open.
@@ -3904,7 +3904,7 @@ pub abandon = function (
         full = full,
         send = send,
         s_idle = s_idle,
-        free = free,
+        vacant = vacant,
         some = some,
     );
     atomic.rise_unshare(at = at.shut.ref, cell = shut1, seen = shut_seen, turn = h_turn1);
@@ -3933,7 +3933,7 @@ pub abandon = function (
 // Ends a channel whose sender closed it, from a receiver that stopped before
 // it found it drained: as `abandon`, with the sender's side closed.
 pub reclaim = function (
-    T: * Type,
+    T: free Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
@@ -4023,7 +4023,7 @@ pub reclaim = function (
         fv = fv,
         send = send,
         sendable = sendable,
-        free = free,
+        vacant = vacant,
         stage = stage,
     ) = content;
     // The sender closed it: the thread has seen the write of the close, and
@@ -4053,7 +4053,7 @@ pub reclaim = function (
         full = full,
         send = send,
         s_idle = s_idle,
-        free = free,
+        vacant = vacant,
         some = some,
     );
     atomic.rise_unshare(at = at.shut.ref, cell = shut2, seen = shut_seen, turn = h_turn1);

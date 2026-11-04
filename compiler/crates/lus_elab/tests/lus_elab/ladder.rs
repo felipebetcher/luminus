@@ -97,7 +97,7 @@ fn the_same_step_gives_the_same_bytes_twice() {
 /// call leaves a solved metavariable for the `T` of `length` and of `append`,
 /// which the end of the definition has to write out.
 const IMPLICIT_IN_A_FIELD: &str = "
-pub Sized = 0 type (T: Type, n: Nat) {
+pub Sized = ghost type (T: Type, n: Nat) {
     pub Whole(items: List(T), same: Eq(length(items), length(items))): Self(T, length(items)),
     pub Joined(left: List(T), right: List(T)): Self(T, length(append(left, right))),
 };

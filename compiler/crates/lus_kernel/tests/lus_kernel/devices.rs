@@ -23,7 +23,7 @@ const MEMORY: &str = include_str!("../../../../../std/memory.lus");
 const EFFECTS: &str = include_str!("../../../../../std/effects.lus");
 const DEVICE: &str = include_str!("../../../../../std/device.lus");
 const BYTES: &str = include_str!("../../../../../std/bytes.lus");
-const GHOST: &str = include_str!("../../../../../std/ghost.lus");
+const GHOST: &str = include_str!("../../../../../std/ghost_state.lus");
 const INVARIANT: &str = include_str!("../../../../../std/invariant.lus");
 
 /// Two registers, a function that takes the `Device` of one and gives it
@@ -45,7 +45,7 @@ keep = function (held: Device(UART0)) -> (held: Device(UART0)) {
     (held)
 };
 
-second = function (may: 0 Blocking, host: Host(.Nil)) -> (host: Host(_)) {
+second = function (may: ghost Blocking, host: Host(.Nil)) -> (host: Host(_)) {
     (host)
 };
 
@@ -114,7 +114,7 @@ fn kernel_says_of(text: &str, change: Change) -> Vec<(String, Why)> {
         ("lib/effects.lus", EFFECTS),
         ("lib/bytes.lus", BYTES),
         ("lib/device.lus", DEVICE),
-        ("lib/ghost.lus", GHOST),
+        ("lib/ghost_state.lus", GHOST),
         ("lib/invariant.lus", INVARIANT),
         ("main.lus", text),
     ]);
@@ -258,8 +258,8 @@ fn the_device_mentioned_outside_the_start_of_main_is_refused() {
 /// The `Device` is bound at the start of `main` and of no other function:
 /// a second function of the type of `main` that starts as `main` does
 /// would hold a second `Device` of each register. `main` binds its `Blocking` first, from nothing;
-/// `second` takes one held at `0`, which is no resource, so the copy binds
-/// that one at `0` and goes on to what is named here.
+/// `second` takes one held at `ghost`, which is no resource, so the copy binds
+/// that one at `ghost` and goes on to what is named here.
 #[test]
 fn the_device_bound_by_a_second_function_of_the_type_of_main_is_refused() {
     let refused = kernel_says(&|store, signature, find| {
@@ -274,7 +274,7 @@ fn the_device_bound_by_a_second_function_of_the_type_of_main_is_refused() {
             panic!("`main` starts with no binding");
         };
         let mut data = store.let_data(first).expect("the binding");
-        // `may`, the first parameter of `second`, past `host`, bound at `0`.
+        // `may`, the first parameter of `second`, past `host`, bound at `ghost`.
         data.value = store.add(Term::Var(Ix(1)), Origin::CHECKER);
         data.written = Written::Ghost;
         let binding = store.add_let(data);
@@ -473,7 +473,7 @@ fn a_mend_of_a_device_at_another_address_is_refused() {
 #[test]
 fn the_device_mentioned_in_a_type_is_refused() {
     let text = format!(
-        "{PROGRAM}\nSame = 0 type {{ Same(held: 0 Device(UART0), same: Eq(held, held)) }};\n"
+        "{PROGRAM}\nSame = ghost type {{ Same(held: ghost Device(UART0), same: Eq(held, held)) }};\n"
     );
     assert_eq!(kernel_says_of(&text, &|_, _, _| {}), Vec::new());
     let refused = kernel_says_of(&text, &|store, signature, find| {

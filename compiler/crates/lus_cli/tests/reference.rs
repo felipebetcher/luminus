@@ -373,7 +373,7 @@ fn name_of(statement: &str) -> Option<String> {
 }
 
 /// The text with no white space, no `,` before a closing bracket, and each
-/// `...` or `..` written `*`, the one character no statement holds.
+/// `...` or `..` written `free`, the one character no statement holds.
 fn normal(text: &str) -> String {
     let packed: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
     let mut out = String::new();
@@ -400,7 +400,7 @@ fn normal(text: &str) -> String {
 }
 
 /// True when the library text is the text the reference shows, where each
-/// `*` of the reference stands for any text.
+/// `free` of the reference stands for any text.
 fn matches(shown: &str, text: &str) -> bool {
     let pieces: Vec<&str> = shown.split('*').collect();
     let [first, middle @ .., last] = pieces.as_slice() else {

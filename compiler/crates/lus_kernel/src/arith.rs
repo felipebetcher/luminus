@@ -554,7 +554,7 @@ fn open_goal<S: Terms>(
                 parameters.push(ty.clone());
             }
             let definition = defining.then(|| vars.get(number).cloned()).flatten();
-            // A goal is erased, so each of its binders is held at `0`,
+            // A goal is erased, so each of its binders is held at `ghost`,
             // whatever mark it carries: a local of the hole stands for the
             // value of the site, and is in hand where that value is
             // (`lang.md` 2.10).
@@ -693,7 +693,7 @@ fn prove_goal<S: Terms>(
             }
         }
         // The facts an `Objective` goal reads are the stored hypotheses. A
-        // goal `Capturable(P)` reads `P` held at `0` (2.5, 3.8).
+        // goal `Capturable(P)` reads `P` held at `ghost` (2.5, 3.8).
         Evidence::Objective => {
             let holds = match objective::objective_of(kernel, goal)? {
                 Some(of) => objective::objective(kernel, &scope.cx, &of, &scope.hypotheses)?,
@@ -2746,7 +2746,7 @@ impl Translation {
     }
 
     /// `depth(P)`, where it stands in a goal and is no goal form of its own
-    /// (`lang.md` 3.6): `0` when `P` reaches no bound, that bound when it
+    /// (`lang.md` 3.6): `ghost` when `P` reaches no bound, that bound when it
     /// reaches one, and the larger of the bounds when it reaches several.
     /// The bounds are read in order, and folded from the first: each next
     /// one makes an unknown `m` of the larger so far `a` and it, `b`, with

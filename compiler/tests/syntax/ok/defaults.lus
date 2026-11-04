@@ -4,16 +4,16 @@
 // leaves the binder out gets `e`, and a call may still give it as
 // `name = e`.
 
-pub extern Region: 0 Type;
+pub extern Region: ghost Type;
 pub extern heap: Region;
-pub Above = 0 type { Last(n: Nat), More(n: Nat, rest: Self) };
-pub Part = 0 type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };
+pub Above = ghost type { Last(n: Nat), More(n: Nat, rest: Self) };
+pub Part = ghost type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };
 pub extern Alloc: function (T: Type, at: Ref(T), by: Region = heap, part: Part = 1) -> tracked Type;
 pub extern malloc: Allocator(heap);
 
 pub Bounded = (len: u64, bound: Nat = pow2(64), fits: Lt(nat(len), bound));
 
-pub Tagged = type (T: * Type) {
+pub Tagged = type (T: free Type) {
     Tagged(value: T, same: Eq(T, value, value) = .Refl),
 };
 

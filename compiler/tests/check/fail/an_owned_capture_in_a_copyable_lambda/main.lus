@@ -4,7 +4,7 @@
 // so its mention in the body is LUS4004, which says to pass it as state. The
 // marker is on the lambda that captures it.
 
-Heap = 1 type { Heap };
+Heap = linear type { Heap };
 
 extern run: function (f: function (x: u64) -> Heap, x: u64) -> Heap;
 

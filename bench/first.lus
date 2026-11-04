@@ -17,7 +17,7 @@ report = bench.report;
 first = function (
     count: u64,
     values: Ref(Array(u64, nat(count))),
-    cells: 0 Array(u64, nat(count)),
+    cells: ghost Array(u64, nat(count)),
     filled: Filled(cells),
     read: Access(values, cells),
     key: u64,
@@ -34,7 +34,7 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     inputs: Array(u64, 2) = [4096, 200000];
     count = inputs[0];
     searches = inputs[1];
-    .Some(value = (at = values)) = memory.alloc_array(count, T = u64).made else {
+    .Some(value = (at = values)) = memory.allocate_array(count, T = u64).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = cells, filled = filled) = data.random_u64(count, values, seed = 1);
@@ -47,11 +47,11 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     ) {
         .Yes = k < searches else { .No { total } };
         y = data.next(x);
-        key = values[{ y >> 33 } % count];
+        key = values[{ shift_right(a = y, b = 33).result } % count];
         (index) = first(count, values, key, cells = cells, filled = filled);
         self(k = k + 1, x = y, total = total + index)
     };
-    memory.free_array(at = values);
+    memory.deallocate_array(at = values);
     close_heap();
     report.print_hex(value = total);
     .Ok(value = { })

@@ -7,7 +7,7 @@ use lus_elab::{passes, top};
 
 /// The prelude: `Unit` and `Empty` as the library writes them.
 const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = 0 type { pub Unit };\n\
+     pub Unit = ghost type { pub Unit };\n\
      pub Empty = type { };\n";
 
 /// The machine: `u64`.
@@ -100,7 +100,7 @@ fn const_at_the_head_of_a_result_stands_on_a_type_of_class_zero() {
     );
 }
 
-/// `const` on a term of class `0` is still an error: the term is the
+/// `const` on a term of class `ghost` is still an error: the term is the
 /// checker's by its class (`lang.md` 2.15).
 #[test]
 fn const_on_a_term_of_class_zero_says_nothing() {

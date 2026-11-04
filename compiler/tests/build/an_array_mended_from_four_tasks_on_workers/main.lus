@@ -28,7 +28,7 @@ start: Array(u64, 16) = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 data = memory.static(value = start, T = Array(u64, 16));
 
 // Where a range is: out in a member, or back.
-Where = * type { Away, Home };
+Where = free type { Away, Home };
 
 home_of = function (w: Where) -> Nat {
     match w {
@@ -48,7 +48,7 @@ home_le = function (w: Where) -> Le(home_of(w), 1) {
 // and the access to it where it is back, with what it holds.
 Range = tracked type (k: Nat, w: Where) {
     Out: Self(k, .Away),
-    Back(inside: Lt(k, 4), cells: 0 Array(u64, 4), filled: Filled(cells), access: Access(memory.at_offset(data, mul(4, k), count = 4), cells)): Self(k, .Home),
+    Back(inside: Lt(k, 4), cells: ghost Array(u64, 4), filled: Filled(cells), access: Access(memory.at_offset(data, mul(4, k), count = 4), cells)): Self(k, .Home),
 };
 
 // Doubles the four numbers of range `k` in place, and gives their sum. The
@@ -59,7 +59,7 @@ twice = function (k: u64, range: Range(nat(k), .Home)) -> (total: u64, range: Ra
     loop (
         i: u64 = 0,
         total: u64 = 0,
-        items: 0 Array(u64, 4) = cells,
+        items: ghost Array(u64, 4) = cells,
         full: Filled(items) = filled,
         access: Access(memory.at_offset(data, mul(4, nat(k)), count = 4), items),
     ) {
@@ -75,10 +75,10 @@ twice = function (k: u64, range: Range(nat(k), .Home)) -> (total: u64, range: Ra
 // The four ranges, and how many of them are back.
 Homes = tracked type (n: Nat) {
     Homes(
-        w0: 0 Where,
-        w1: 0 Where,
-        w2: 0 Where,
-        w3: 0 Where,
+        w0: ghost Where,
+        w1: ghost Where,
+        w2: ghost Where,
+        w3: ghost Where,
         counted: Eq(add(home_of(w0), add(home_of(w1), add(home_of(w2), home_of(w3)))), n),
         r0: Range(0, w0),
         r1: Range(1, w1),
@@ -178,10 +178,10 @@ range_at = tracked function (
     from: Nat,
     same: Eq(at, memory.at_offset(base, from, count = m)),
     long: Eq(m, n),
-    cells: 0 Array(u64, m),
+    cells: ghost Array(u64, m),
     filled: Filled(cells),
     access: Access(at, cells),
-) -> (cells: 0 Array(u64, n), filled: Filled(cells), access: Access(memory.at_offset(base, from, count = n), cells)) {
+) -> (cells: ghost Array(u64, n), filled: Filled(cells), access: Access(memory.at_offset(base, from, count = n), cells)) {
     .Refl = same;
     .Refl = long;
     (cells = cells, filled = filled, access = access)
@@ -191,7 +191,7 @@ range_at = tracked function (
 Rest = tracked type (i: Nat) {
     Rest(
         within: Le(i, 4),
-        tail: 0 Array(u64, sub(16, mul(4, i))),
+        tail: ghost Array(u64, sub(16, mul(4, i))),
         full: Filled(tail),
         access: Access(memory.at_offset(data, mul(4, i), count = sub(16, mul(4, i))), tail),
     ),
@@ -238,7 +238,7 @@ take_range = tracked function (
 
 // What is left past the four ranges.
 End = tracked type {
-    End(tail: 0 Array(u64, 0), full: Filled(tail), access: Access(memory.at_offset(data, 16, count = 0), tail)),
+    End(tail: ghost Array(u64, 0), full: Filled(tail), access: Access(memory.at_offset(data, 16, count = 0), tail)),
 };
 
 // What is left past the four ranges: no cell, at the end of the array.
@@ -284,13 +284,13 @@ join_ranges = tracked function (
     from: Nat,
     m: Nat,
     n: Nat,
-    x: 0 Array(u64, m),
-    y: 0 Array(u64, n),
+    x: ghost Array(u64, m),
+    y: ghost Array(u64, n),
     fx: Filled(x),
     fy: Filled(y),
     left: Access(memory.at_offset(base, from, count = m), x),
     right: Access(memory.at_offset(base, add(from, m), count = n), y),
-) -> (cells: 0 Array(u64, add(m, n)), filled: Filled(cells), access: Access(memory.at_offset(base, from, count = add(m, n)), cells)) {
+) -> (cells: ghost Array(u64, add(m, n)), filled: Filled(cells), access: Access(memory.at_offset(base, from, count = add(m, n)), cells)) {
     whole = memory.at_offset(base, from, count = add(m, n));
     zero: Eq(add(from, 0), from) = _;
     (cells = x2, filled = fx2, access = front) = range_at(
@@ -321,7 +321,7 @@ join_ranges = tracked function (
 
 // The whole array, mended, and what it holds.
 Whole = tracked type {
-    Whole(cells: 0 Array(u64, 16), filled: Filled(cells), access: Access(data, cells)),
+    Whole(cells: ghost Array(u64, 16), filled: Filled(cells), access: Access(data, cells)),
 };
 
 // The four ranges back and the empty end, mended into the whole array.
@@ -385,7 +385,7 @@ finish = function (total: u64, back: u64, homes: Homes(nat(back)), end: End) -> 
 
 // A group whose members the code does not name.
 Held = tracked type (gc: Ref(GroupCell(scale, 4))) {
-    Held(seated: 0 List(Option(scale.Args)), group: Group(gc, seated)),
+    Held(seated: ghost List(Option(scale.Args)), group: Group(gc, seated)),
 };
 
 // The ranges that were not placed.
@@ -562,7 +562,7 @@ collect = async function (gc: Ref(GroupCell(scale, 4)), owned: Alloc(gc), starte
                 puts(text = "no seat is live");
                 driver.close_group(at = gc, F = scale, n = 4, group = empty_group, empty = empty);
                 open_heap();
-                memory.free(at = gc, alloc = cell_alloc);
+                memory.deallocate(at = gc, alloc = cell_alloc);
                 close_heap();
                 finish(total, back, homes = homes, end = ending)
             }
@@ -573,32 +573,32 @@ collect = async function (gc: Ref(GroupCell(scale, 4)), owned: Alloc(gc), starte
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = workers).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(scale, 4)).made else {
+    .Some(value = (at = gc, alloc = owned)) = memory.allocate(T = GroupCell(scale, 4)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (group = opened) = driver.open_group(at = gc, count = 4, F = scale, n = 4);
-    .Some(value = (at = first_root)) = memory.alloc(T = TaskCell(spread, (gc, opened = opened))).made else {
+    .Some(value = (at = first_root)) = memory.allocate(T = TaskCell(spread, (gc, opened = opened))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = between)) = driver.block_on(fut = spread(gc, opened = opened), at = first_root, rt = here, D = workers) else {
         .Error(reason) { .Error(reason) }
     };
     (got = spread_out) = memory.move_out(at = first_root.result.ref);
-    memory.free(at = first_root);
+    memory.deallocate(at = first_root);
     .Ok(value = (count = placed, held = started, end = rest)) = spread_out else {
         .Error(reason = stuck) {
             puts(text = "a range found no free seat");
             .Error(reason = exit(status = 1))
         }
     };
-    .Some(value = (at = second_root)) = memory.alloc(T = TaskCell(collect, (gc, owned = owned, started = started, end = rest))).made else {
+    .Some(value = (at = second_root)) = memory.allocate(T = TaskCell(collect, (gc, owned = owned, started = started, end = rest))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = collect(gc, owned = owned, started = started, end = rest), at = second_root, rt = between, D = workers) else {
         .Error(reason) { .Error(reason) }
     };
     (got = collected) = memory.move_out(at = second_root.result.ref);
-    memory.free(at = second_root);
+    memory.deallocate(at = second_root);
     .Ok(value = (total = counted, whole = mended)) = collected else {
         .Error(reason = lost) {
             puts(text = "a range did not come back");

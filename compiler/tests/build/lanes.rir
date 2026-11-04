@@ -262,18 +262,18 @@ b0(v0: i32, v1: i32, v2: i32, v3: i64, v4: i8):
     v51 = call examples_dlanes_dfirst(v10)
     v52 = const i32 4294967292
     v53 = compare eq i32 v51, v52 : Dec
-    v54 = call examples_dlanes_dfirst(v11)
-    v55 = const i32 60
-    v56 = compare eq i32 v54, v55 : Dec
     switch v53 { Yes => b1, No => b2 }
 b1():
-    v57 = const 0
-    jump b3(v57)
+    v54 = const 0
+    jump b3(v54)
 b2():
-    v59 = const 1
-    jump b3(v59)
-b3(v58: i64):
-    switch v56 { Yes => b4, No => b5 }
+    v56 = const 1
+    jump b3(v56)
+b3(v55: i64):
+    v57 = call examples_dlanes_dfirst(v11)
+    v58 = const i32 60
+    v59 = compare eq i32 v57, v58 : Dec
+    switch v59 { Yes => b4, No => b5 }
 b4():
     v60 = const 0
     jump b6(v60)
@@ -281,7 +281,7 @@ b5():
     v62 = const 2
     jump b6(v62)
 b6(v61: i64):
-    v63 = int or i64 v58, v61
+    v63 = int or i64 v55, v61
     v64 = call examples_dlanes_dfirst(v12)
     v65 = const i32 6
     v66 = compare eq i32 v64, v65 : Dec

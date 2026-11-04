@@ -3,7 +3,7 @@
 // definition that may not end is never unfolded and never stands in a type).
 // A term in an erased position is only scanned for this, and the error names
 // the loop it comes from. The marker is on the binding whose type holds it.
-// `Wrap` is of class `0`, so the binding is erased and the `match` at the end
+// `Wrap` is of class `ghost`, so the binding is erased and the `match` at the end
 // reads nothing either (`Wrap` is a subsingleton). The one thing this case
 // reports is the loop in the type.
 

@@ -34,7 +34,7 @@
 //! A field of a value held whole that is `[e; n]` is filled where it lies
 //! in the block, by the loop or `memset` of a write.
 //!
-//! **Erased memory.** A content and a fact have class `0`, so no runtime
+//! **Erased memory.** A content and a fact have class `ghost`, so no runtime
 //! position holds one, and they lower to nothing.
 
 use lus_core::check::tokens::is_some_type;
@@ -566,7 +566,7 @@ impl<'r> Lowering<'_, 'r> {
         // (`lang.md` 2.10). The parameters are erased, so a variable stands
         // for each. What tells such a type is the name of its value,
         // `self` (`lang.md` 2.3): a tuple type written with erased fields
-        // before its last, `(k: 0 u64, v: Point)`, is a record, and its
+        // before its last, `(k: ghost u64, v: Point)`, is a record, and its
         // fields are its own.
         for _ in 0..MAX_DEPTH {
             let forced = force(self.cx, record).map_err(fail)?;

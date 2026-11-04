@@ -6,9 +6,9 @@
 //! carries a count for a variable and for each field of it that a path
 //! reached.
 //!
-//! A position is written as a class (`lang.md` 1.1): `0` is erased and counts
-//! nothing, `1` runs, `tracked` is tracked, and `*` is a position whose value
-//! is copied, so that a use in it counts `*`. A use in a position that runs
+//! A position is written as a class (`lang.md` 1.1): `ghost` is erased and counts
+//! nothing, `linear` runs, `tracked` is tracked, and `free` is a position whose value
+//! is copied, so that a use in it counts `*`, many. A use in a position that runs
 //! or is tracked counts 1.
 //!
 //! A [`Tree`] keeps totals, not increments: [`Tree::rest`] is the count of
@@ -99,9 +99,9 @@ impl Count {
         }
     }
 
-    /// Whether a variable of that limit takes this count: `0` needs `Zero`,
-    /// `1` and `tracked` need `One`, at most one takes `Zero` or `One`, and
-    /// `*` takes any (`lang.md` 1.1).
+    /// Whether a variable of that limit takes this count: `ghost` needs `Zero`,
+    /// `linear` and `tracked` need `One`, at most one takes `Zero` or `One`, and
+    /// `free` takes any (`lang.md` 1.1).
     ///
     /// # Cost
     ///
@@ -173,7 +173,7 @@ impl std::ops::Add for Count {
 /// position, a position that runs once leaves the other as it is, and a
 /// tracked position inside a tracked one is tracked. Any other pair is
 /// counted `*`, whether or not it is in the program: a count of `*` fits
-/// only what is held at `*`.
+/// only what is held at `free`.
 ///
 /// # Cost
 ///
@@ -200,10 +200,10 @@ pub fn class_times(left: Class, right: Class) -> Class {
 /// The table of `lang.md` 2.4: the class a field of class `field` is held at
 /// in a value held at `holder`. A value in the program holds each field at
 /// the field's own class, a value held `tracked` holds nothing in the
-/// program, so a `*` field of it is only mentioned and a `1` field is held
+/// program, so a `free` field of it is only mentioned and a `linear` field is held
 /// `tracked` in its turn, and every field of an erased value is erased.
 /// Building a value follows the same table, every cell of it: a field of
-/// class `1` in a value held at `*` is held at `1`, as the kernel holds it.
+/// class `linear` in a value held at `free` is held at `linear`, as the kernel holds it.
 ///
 /// # Cost
 ///
@@ -232,13 +232,13 @@ pub fn held_in(holder: Class, field: Class) -> Class {
 /// which is what the `Mask` of the first thread takes (`lang.md` 4.2).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Limit {
-    /// Never used at runtime: class `0`.
+    /// Never used at runtime: class `ghost`.
     Zero,
-    /// Used exactly once: class `1`, and class `tracked`.
+    /// Used exactly once: class `linear`, and class `tracked`.
     One,
     /// Used once or never.
     AtMostOne,
-    /// Used any number of times: class `*`.
+    /// Used any number of times: class `free`.
     Many,
 }
 
@@ -1052,8 +1052,8 @@ mod tests {
     }
 
     /// What each limit takes, and an excused count that every limit takes.
-    /// At most one takes what `0` and `1` take together. A variable held
-    /// `tracked` has the limit of one held at `1`: it reaches exactly 1.
+    /// At most one takes what `ghost` and `linear` take together. A variable held
+    /// `tracked` has the limit of one held at `linear`: it reaches exactly 1.
     #[test]
     fn a_variable_takes_the_counts_of_its_limit_and_no_other() {
         let fitting = [

@@ -18,10 +18,10 @@
 atomic = std.atomic;
 threads = std.threads;
 invariant = std.invariant;
-ghost = std.ghost;
+ghost_state = std.ghost_state;
 mutex = std.mutex;
 memory = std.memory;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Ref, Access) = std.memory;
 (Event, Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
@@ -49,7 +49,7 @@ Published = tracked type (id: Name, a: Ref(u64), b: Ref(u64), mark: Name, alive:
 // The content of the invariant: the count, with its state and its last write,
 // and what it has published.
 Count = function (at: Ref(u64), id: Name, a: Ref(u64), b: Ref(u64), mark: Name, alive: Name) -> tracked Type {
-    (value: 0 u64, w: Write, cell: RiseCell(at, id, value, w), published: Published(id, a, b, mark, alive, value))
+    (value: ghost u64, w: Write, cell: RiseCell(at, id, value, w), published: Published(id, a, b, mark, alive, value))
 };
 
 // Makes the count a rising cell and puts it in a new invariant, with the Turn
@@ -133,7 +133,7 @@ first_out = tracked function (
     b: Ref(u64),
     mark: Name,
     alive: Name,
-    old: 0 u64,
+    old: ghost u64,
     from_zero: Eq(nat(old), 0),
     w1: Write,
     wrote1: Wrote(id, w1, 1),
@@ -156,7 +156,7 @@ second_out = tracked function (
     b: Ref(u64),
     mark: Name,
     alive: Name,
-    old: 0 u64,
+    old: ghost u64,
     from_one: Eq(nat(old), 1),
     w2: Write,
     wrote2: Wrote(id, w2, 2),
@@ -230,8 +230,8 @@ take = tracked function (
     b: Ref(u64),
     mark: Name,
     alive: Name,
-    value: 0 u64,
-    got: 0 u64,
+    value: ghost u64,
+    got: ghost u64,
     enough: Not(Lt(nat(got), 2)),
     below: Le(nat(got), nat(value)),
     living: mutex.Tickets(alive, 1, 1),
@@ -248,20 +248,20 @@ take = tracked function (
 ) {
     match published {
         .None(zero = zero) {
-            ghost.forget(own = living);
+            ghost_state.forget(own = living);
             match absurd(T = Empty) { }
         }
         .One(one = one, token = held) {
-            ghost.forget(own = living);
-            ghost.forget(own = held);
+            ghost_state.forget(own = living);
+            ghost_state.forget(own = held);
             match absurd(T = Empty) { }
         }
         .Two(two = two, w1 = w1, wrote1 = wrote1, first = first, w2 = w2, wrote2 = wrote2, second = second, token = held) {
             (published = .Taken(two = two, token = living), w1 = w1, wrote1 = wrote1, first = first, w2 = w2, wrote2 = wrote2, second = second, mark = held)
         }
         .Taken(token = other) {
-            (own = both) = ghost.join(left = living, right = other);
-            (fact = fits) = ghost.valid(own = both);
+            (own = both) = ghost_state.join(left = living, right = other);
+            (fact = fits) = ghost_state.valid(own = both);
             .Admits(rest, holds) = fits;
             match absurd(T = Empty) { }
         }
@@ -275,32 +275,32 @@ ended = tracked function (
     b: Ref(u64),
     mark: Name,
     alive: Name,
-    value: 0 u64,
+    value: ghost u64,
     marked: mutex.Tickets(mark, 1, 1),
     published: Published(id, a, b, mark, alive, value),
 ) {
     match published {
         .None(token = other) {
-            (own = both) = ghost.join(left = marked, right = other);
-            (fact = fits) = ghost.valid(own = both);
+            (own = both) = ghost_state.join(left = marked, right = other);
+            (fact = fits) = ghost_state.valid(own = both);
             .Admits(rest, holds) = fits;
             match absurd(T = Empty) { }
         }
         .One(first = first, token = other) {
-            (own = both) = ghost.join(left = marked, right = other);
-            (fact = fits) = ghost.valid(own = both);
+            (own = both) = ghost_state.join(left = marked, right = other);
+            (fact = fits) = ghost_state.valid(own = both);
             .Admits(rest, holds) = fits;
             match absurd(T = Empty) { }
         }
         .Two(first = first, second = second, token = other) {
-            (own = both) = ghost.join(left = marked, right = other);
-            (fact = fits) = ghost.valid(own = both);
+            (own = both) = ghost_state.join(left = marked, right = other);
+            (fact = fits) = ghost_state.valid(own = both);
             .Admits(rest, holds) = fits;
             match absurd(T = Empty) { }
         }
         .Taken(token = living) {
-            ghost.forget(own = marked);
-            ghost.forget(own = living);
+            ghost_state.forget(own = marked);
+            ghost_state.forget(own = living);
         }
     }
 };
@@ -356,8 +356,8 @@ main = function (host: Host(.Nil)) -> Exited {
     count_cell: u64 = 0;
     a: u64 = 0;
     b: u64 = 0;
-    (name = mark, token = held) = ghost.start(law = mutex.issued(1), state = 1);
-    (name = alive, token = living) = ghost.start(law = mutex.issued(1), state = 1);
+    (name = mark, token = held) = ghost_state.start(law = mutex.issued(1), state = 1);
+    (name = alive, token = living) = ghost_state.start(law = mutex.issued(1), state = 1);
     memory.forget(at = a.ref);
     memory.forget(at = b.ref);
     (shared = fact) = start(at = count_cell.ref, a = a.ref, b = b.ref, mark = mark, alive = alive, held = held);

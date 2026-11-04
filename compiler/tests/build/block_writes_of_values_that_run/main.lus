@@ -6,7 +6,7 @@
 
 xored = function (a: u64, b: u64) -> u64 {
     x: u64 = 0;
-    { mut x = a ^ b; };
+    { mut x = xor(a, b).result; };
     x
 };
 
@@ -24,8 +24,8 @@ picked = function (c: Option(u64), a: u64) -> u64 {
 
 exited = function (c: Option(u64), a: u64) -> u64 {
     x: u64 = a;
-    y: u64 = { .Some(value = v) = c else { .None { a ^ 1 } }; mut x = v; v ^ 2 };
-    x ^ y
+    y: u64 = { .Some(value = v) = c else { .None { xor(a, b = 1).result } }; mut x = v; xor(a = v, b = 2).result };
+    xor(a = x, b = y).result
 };
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {

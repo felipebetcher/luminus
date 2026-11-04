@@ -29,7 +29,7 @@ use lus_testkit::memory_files::{self, MemoryFiles as Map};
 pub const SOLVES: bool = true;
 
 /// The `prelude` a test gets when it asks for none.
-pub const PRELUDE: &str = "pub extern Nat: 0 Type;\npub extern Unit: * Type;\n";
+pub const PRELUDE: &str = "pub extern Nat: ghost Type;\npub extern Unit: free Type;\n";
 
 /// A `machine` of a test: the integer types as `std/machine.lus` declares
 /// them, `Integer` over its two keys and `u64` its definition (`lang.md`
@@ -38,9 +38,9 @@ pub const PRELUDE: &str = "pub extern Nat: 0 Type;\npub extern Unit: * Type;\n";
 macro_rules! machine {
     ($($rest:literal),* $(,)?) => {
         concat!(
-            "pub Sign = 0 type { pub Unsigned, pub Signed };\n",
-            "pub Width = 0 type { pub W8, pub W16, pub W32, pub W64 };\n",
-            "pub extern Integer: function (sign: Sign, width: Width) -> * Type;\n",
+            "pub Sign = ghost type { pub Unsigned, pub Signed };\n",
+            "pub Width = ghost type { pub W8, pub W16, pub W32, pub W64 };\n",
+            "pub extern Integer: function (sign: Sign, width: Width) -> free Type;\n",
             "pub u64 = Integer(.Unsigned, .W64);\n",
             $($rest),*
         )
@@ -280,7 +280,7 @@ pub fn session(files: &[(&str, &str)]) -> Session {
 
 /// Puts an inductive `Nat` with `zero` and `succ` behind the `axiom Nat` of
 /// the prelude, and makes it the builtin. It is what the library builds from
-/// `type Nat { zero; succ(* pred: Nat); }`.
+/// `type Nat { zero; succ(free pred: Nat); }`.
 pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
     let Some(module) = ctx.session().module_by_name("std.prelude") else {
         return;

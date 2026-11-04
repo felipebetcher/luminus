@@ -21,7 +21,7 @@
 //! the variables the term names and nothing else, so a value it makes holds
 //! no erased chain it does not need. A type is read for its class by its
 //! head first, as it is written, so that a class never runs a call that a
-//! type names (`lang.md` 1.1). A `match` on a value of a type of class `0`
+//! type names (`lang.md` 1.1). A `match` on a value of a type of class `ghost`
 //! with one constructor, the fuel of a loop, takes that branch without
 //! running its scrutinee, and each field is delayed too (`lang.md` 1.3). A
 //! run first binds those fields apart from the scrutinee, so that the fuel of
@@ -620,7 +620,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         self.env_with(vars, &free)
     }
 
-    /// The same, for the variables `free` names.
+    /// The same, for the variables `deallocate` names.
     fn env_with(&mut self, vars: &Vars<'r>, free: &[u32]) -> Result<Env<'r>, Stop> {
         // A term that names no variable, a literal or a closed type, reads
         // nothing of them.
@@ -774,7 +774,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
     }
 
     /// True when a binder with this mark, whose type is the term `ty` read
-    /// in `vars`, is erased: written `0`, or of a type of class `0` (`lang.md`
+    /// in `vars`, is erased: written `ghost`, or of a type of class `ghost` (`lang.md`
     /// 1.1). A class that is not known runs.
     fn erased(&mut self, written: Written, ty: TermId, vars: &Vars<'r>) -> Result<bool, Stop> {
         if written == Written::Ghost {
@@ -790,7 +790,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
     /// True when a binder that is not in the program holds a token: it is
     /// written `tracked`, or its type is of class `tracked` (`lang.md` 1.1).
     /// What gives a token may write, so it runs where it is written, in the
-    /// order of its block (`lang.md` 2.15); only what is of class `0` waits
+    /// order of its block (`lang.md` 2.15); only what is of class `ghost` waits
     /// to be read.
     fn token(&mut self, written: Written, ty: TermId, vars: &Vars<'r>) -> Result<bool, Stop> {
         match written {
@@ -836,7 +836,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
     }
 
     /// True when a global of the type `ty` is erased, kept for each global:
-    /// its type is of class `0`, or it is a ghost constant, written `0 T`
+    /// its type is of class `ghost`, or it is a ghost constant, written `ghost T`
     /// (`lang.md` 1.2).
     fn erased_global(&mut self, id: GlobalId, ty: &Value<'r>) -> Result<bool, Stop> {
         if let Some(&erased) = self.erased_globals.get(&id) {
@@ -851,7 +851,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
 
     /// The class of a binder of the type `ty`, when the type as it is
     /// written says it: a sort, a former whose class is written, a function
-    /// type written `0` or `tracked`, a tuple type with a class written or
+    /// type written `ghost` or `tracked`, a tuple type with a class written or
     /// whose fields say it, a global alone, or a type that names no
     /// variable. Anything else is `None` and is evaluated. The answer is the one `class_of` gives, as it counts: a
     /// class read off the head does not look at the arguments. Of a class
@@ -914,7 +914,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 // the class of the sort its type ends in.
                 Some(Term::Global(id)) => {
                     let decl = signature.global(id).ok_or(CoreError::BadId)?;
-                    // A sort `0 Type` or `* Type` holds types of that class
+                    // A sort `ghost Type` or `free Type` holds types of that class
                     // only, and the body was checked against it (rule 2 of
                     // `lang.md` 1.3): a call has that class whatever it
                     // computes to. `Filled` of a closed array is a tuple as
@@ -1603,7 +1603,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             if self.may_not_end(id)? {
                 return Err(Stop::Stuck(Stuck::MayNotEnd(id)));
             }
-            // A `0 function` or a function to a type never runs: its call is
+            // A `ghost function` or a function to a type never runs: its call is
             // the checker's, and it stays as it was written.
             let values = self.values(&args)?;
             return Ok(Next::Done(eval::apply(
@@ -1808,7 +1808,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         Ok(taken)
     }
 
-    /// The one constructor of a type of class `0` that has exactly one: a
+    /// The one constructor of a type of class `ghost` that has exactly one: a
     /// `match` on a value of it takes its branch without running the
     /// scrutinee, which is erased (`lang.md` 1.3). The fuel of a loop is one,
     /// taken apart each turn.
@@ -2179,7 +2179,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         }
     }
 
-    /// True when a variable of the scope runs: its type is not of class `0`.
+    /// True when a variable of the scope runs: its type is not of class `ghost`.
     /// A variable whose type is not known runs.
     fn runs(&self, level: Lvl) -> Result<bool, Stop> {
         match self.scope.types.get(level.0 as usize) {

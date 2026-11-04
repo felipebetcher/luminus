@@ -14,7 +14,7 @@ const NAMES: &str = "\
 memory = std.memory;
 pub Rec = type { pub Rec(n: u64, rest: Array(u8, 4)), };
 pub Plain = type { pub Plain(n: u64, m: u32), };
-pub Once = 1 type { pub Once(n: u64), };
+pub Once = linear type { pub Once(n: u64), };
 ";
 
 fn run(text: &str) -> Out {
@@ -43,7 +43,7 @@ fn refused(text: &str, said: &[&str]) {
 #[test]
 fn an_array_whose_cells_are_not_known_is_not_read_whole() {
     refused(
-        "pub whole = function (at: Ref(Array(u8, 4)), cells: 0 Array(u8, 4),\n\
+        "pub whole = function (at: Ref(Array(u8, 4)), cells: ghost Array(u8, 4),\n\
          \x20                      access: Access(at, cells))\n\
          \x20   -> (got: Array(u8, 4), access) {\n\
          \x20   got = at.deref;\n\
@@ -81,7 +81,7 @@ fn an_array_stated_full_is_read_whole() {
          \x20   got = at.deref;\n\
          \x20   (got)\n\
          };\n\
-         pub said = function (at: Ref(Array(u8, 4)), cells: 0 Array(u8, 4), filled: Filled(cells),\n\
+         pub said = function (at: Ref(Array(u8, 4)), cells: ghost Array(u8, 4), filled: Filled(cells),\n\
          \x20                     access: Access(at, cells))\n\
          \x20   -> (got: Array(u8, 4), access) {\n\
          \x20   got = at.deref;\n\
@@ -98,7 +98,7 @@ fn an_array_stated_full_is_read_whole() {
 #[test]
 fn an_array_updated_over_cells_not_known_is_read_whole_where_they_are_filled() {
     accepted(
-        "pub said = function (n: Nat, at: Ref(Array(u8, n)), cells: 0 Array(u8, n), filled: Filled(cells),\n\
+        "pub said = function (n: Nat, at: Ref(Array(u8, n)), cells: ghost Array(u8, n), filled: Filled(cells),\n\
          \x20                     access: Access(at, cells), i: u64, j: u64,\n\
          \x20                     ii: Lt(nat(i), n), jj: Lt(nat(j), n))\n\
          \x20   -> (got: Array(u8, n), access: Access(at, _)) {\n\
@@ -109,7 +109,7 @@ fn an_array_updated_over_cells_not_known_is_read_whole_where_they_are_filled() {
          };\n",
     );
     refused(
-        "pub every = function (at: Ref(Array(u8, 2)), cells: 0 Array(u8, 2), access: Access(at, cells))\n\
+        "pub every = function (at: Ref(Array(u8, 2)), cells: ghost Array(u8, 2), access: Access(at, cells))\n\
          \x20   -> (got: Array(u8, 2), access: Access(at, _)) {\n\
          \x20   mut at[0] = 1;\n\
          \x20   mut at[1] = 2;\n\
@@ -125,7 +125,7 @@ fn an_array_updated_over_cells_not_known_is_read_whole_where_they_are_filled() {
 #[test]
 fn a_record_with_an_array_field_is_read_whole_where_the_field_is_full() {
     refused(
-        "pub whole = function (at: Ref(Rec), held: 0 Rec, access: Access(at, held))\n\
+        "pub whole = function (at: Ref(Rec), held: ghost Rec, access: Access(at, held))\n\
          \x20   -> (got: Rec, access) {\n\
          \x20   got = at.deref;\n\
          \x20   (got)\n\
@@ -133,14 +133,14 @@ fn a_record_with_an_array_field_is_read_whole_where_the_field_is_full() {
         &["`held` is not written out", "a `Rec` holds an array"],
     );
     accepted(
-        "pub whole = function (at: Ref(Rec), n: 0 u64, values: List(u8),\n\
+        "pub whole = function (at: Ref(Rec), n: ghost u64, values: List(u8),\n\
          \x20                      long: Eq(length(values), 4),\n\
          \x20                      access: Access(at, .Rec(n, rest = contents(values))))\n\
          \x20   -> (got: Rec, access) {\n\
          \x20   got = at.deref;\n\
          \x20   (got)\n\
          };\n\
-         pub plain = function (at: Ref(Plain), held: 0 Plain, access: Access(at, held))\n\
+         pub plain = function (at: Ref(Plain), held: ghost Plain, access: Access(at, held))\n\
          \x20   -> (got: Plain, access) {\n\
          \x20   got = at.deref;\n\
          \x20   (got)\n\
@@ -153,7 +153,7 @@ fn a_record_with_an_array_field_is_read_whole_where_the_field_is_full() {
 #[test]
 fn a_move_and_a_read_at_an_index_owe_it_too() {
     refused(
-        "pub moved = function (at: Ref(Array(Once, 2)), cells: 0 Array(Once, 2),\n\
+        "pub moved = function (at: Ref(Array(Once, 2)), cells: ghost Array(Once, 2),\n\
          \x20                      access: Access(at, cells))\n\
          \x20   -> (got: Array(Once, 2), access: Access(at, .Uninit)) {\n\
          \x20   (got = at.deref)\n\
@@ -161,7 +161,7 @@ fn a_move_and_a_read_at_an_index_owe_it_too() {
         &["the cells of `cells` are not written out"],
     );
     refused(
-        "pub row = function (at: Ref(Array(Array(u8, 2), 2)), first: 0 Array(u8, 2),\n\
+        "pub row = function (at: Ref(Array(Array(u8, 2), 2)), first: ghost Array(u8, 2),\n\
          \x20                    access: Access(at, [.Init(first), .Uninit]))\n\
          \x20   -> (got: Array(u8, 2), access: Access(at, [.Init(first), .Uninit])) {\n\
          \x20   (got = at[0])\n\
@@ -169,7 +169,7 @@ fn a_move_and_a_read_at_an_index_owe_it_too() {
         &["the cells of `first` are not written out"],
     );
     refused(
-        "pub row = function (at: Ref(Array(Array(Once, 2), 2)), first: 0 Array(Once, 2),\n\
+        "pub row = function (at: Ref(Array(Array(Once, 2), 2)), first: ghost Array(Once, 2),\n\
          \x20                    access: Access(at, [.Init(first), .Uninit]))\n\
          \x20   -> (got: Array(Once, 2), access: Access(at, [.Uninit, .Uninit])) {\n\
          \x20   (got = at[0])\n\
@@ -185,14 +185,14 @@ fn a_move_and_a_read_at_an_index_owe_it_too() {
 #[test]
 fn a_hole_of_filled_is_decided_by_the_type_and_the_value() {
     accepted(
-        "pub one = function (v: 0 u64) -> Filled(v) { _ };\n\
-         pub two = function (a: 0 u8) -> Filled([.Init(a), .Init(a)], T = Array(u8, 2)) { _ };\n\
+        "pub one = function (v: ghost u64) -> Filled(v) { _ };\n\
+         pub two = function (a: ghost u8) -> Filled([.Init(a), .Init(a)], T = Array(u8, 2)) { _ };\n\
          pub three = function () -> Solid(Plain) { _ };\n\
-         pub four = function (T: Type, solid: Solid(T), v: 0 T) -> Filled(v) { _ };\n\
-         pub five = function (v: 0 Array(u8, 2), filled: Filled(v)) -> Filled(v) { _ };\n",
+         pub four = function (T: Type, solid: Solid(T), v: ghost T) -> Filled(v) { _ };\n\
+         pub five = function (v: ghost Array(u8, 2), filled: Filled(v)) -> Filled(v) { _ };\n",
     );
     refused(
-        "pub one = function (v: 0 Array(u8, 2)) -> Filled(v) { _ };\n",
+        "pub one = function (v: ghost Array(u8, 2)) -> Filled(v) { _ };\n",
         &["the cells of `v` are not written out"],
     );
     refused(
@@ -200,7 +200,7 @@ fn a_hole_of_filled_is_decided_by_the_type_and_the_value() {
         &["a `Rec` holds an array"],
     );
     refused(
-        "pub three = function (T: Type, v: 0 T) -> Filled(v) { _ };\n",
+        "pub three = function (T: Type, v: ghost T) -> Filled(v) { _ };\n",
         &["the layout of `T` is not known"],
     );
 }
@@ -210,7 +210,7 @@ fn a_hole_of_filled_is_decided_by_the_type_and_the_value() {
 #[test]
 fn contents_is_filled_where_a_fact_says_it_of_every_value() {
     accepted(
-        "pub six = function (T: Type, solid: Solid(T), items: 0 List(T),\n\
+        "pub six = function (T: Type, solid: Solid(T), items: ghost List(T),\n\
          \x20   long: Eq(length(items), 2))\n\
          \x20   -> Filled(contents(items), T = Array(T, 2)) { _ };\n",
     );
@@ -223,7 +223,7 @@ fn contents_is_filled_where_a_fact_says_it_of_every_value() {
 fn a_former_met_again_at_other_arguments_is_not_decided() {
     refused(
         "pub Nest = type (X: Type) { pub Stop(x: X), pub More(next: Self(Array(X, 1))), };\n\
-         pub one = function (v: 0 Nest(u64)) -> Filled(v) { _ };\n",
+         pub one = function (v: ghost Nest(u64)) -> Filled(v) { _ };\n",
         &["the layout of `Nest(u64)` is not known: `Filled` of it does not compute"],
     );
     // At the same arguments it is a cycle, and adds no array, but a type
@@ -231,12 +231,12 @@ fn a_former_met_again_at_other_arguments_is_not_decided() {
     // is read through the layout.
     refused(
         "pub Chain = type (X: Type) { pub End, pub Link(x: X, next: Self(X)), };\n\
-         pub one = function (v: 0 Chain(u64)) -> Filled(v) { _ };\n",
+         pub one = function (v: ghost Chain(u64)) -> Filled(v) { _ };\n",
         &["the layout of `Chain(u64)` is not known"],
     );
 }
 
-/// `List` is a `0 type` and holds no array, so `Filled` at
+/// `List` is a `ghost type` and holds no array, so `Filled` at
 /// `List(Content(Array(u8, 1)))` holds of every list. It says nothing of
 /// the cells of that list read as an `Array(Array(u8, 1), 1)`: `xs` may be
 /// `[.Init([.Uninit])]`.

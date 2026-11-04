@@ -99,7 +99,7 @@ timers = async function (t0: Instant, gc: Ref(GroupCell(one, 64)), owned: Alloc(
                             .No {
                                 driver.close_group(at = gc, F = one, n = 64, group = empty_group, empty = empty);
                                 open_heap();
-                                memory.free(at = gc, alloc = cell_alloc);
+                                memory.deallocate(at = gc, alloc = cell_alloc);
                                 close_heap();
                                 sum
                             }
@@ -114,12 +114,12 @@ timers = async function (t0: Instant, gc: Ref(GroupCell(one, 64)), owned: Alloc(
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(one, 64)).made else {
+    .Some(value = (at = gc, alloc = owned)) = memory.allocate(T = GroupCell(one, 64)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (group = opened) = driver.open_group(at = gc, count = 64, F = one, n = 64);
     .Ok(value = t0) = system.now(clock = .Monotonic).result else { .Error { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.alloc(T = TaskCell(timers, (t0, gc, owned = owned, opened = opened))).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(timers, (t0, gc, owned = owned, opened = opened))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = timers(t0, gc, owned = owned, opened = opened), at = root, rt = here, D = inline) else {
@@ -129,7 +129,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "timers: 100000 fired"); }
         .No { puts(text = "timers: another count fired"); }
     };
-    memory.free(at = root);
+    memory.deallocate(at = root);
     driver.close(rt = again, D = inline);
     close_heap();
     .Ok(value = { })

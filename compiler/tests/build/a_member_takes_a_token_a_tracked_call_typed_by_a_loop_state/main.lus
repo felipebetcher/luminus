@@ -28,7 +28,7 @@ hold = async function (x: u32, t: Ticket(nat(x))) -> (v: u32, t: Ticket(nat(x)))
 
 // A group whose members the loop does not name.
 Held = tracked type (gc: Ref(GroupCell(hold, 2))) {
-    Held(seated: 0 List(Option(hold.Args)), group: Group(gc, seated)),
+    Held(seated: ghost List(Option(hold.Args)), group: Group(gc, seated)),
 };
 
 // Places the items 0 and 1, each with its ticket.
@@ -75,8 +75,8 @@ drain = async function (gc: Ref(GroupCell(hold, 2)), owned: Alloc(gc), spread_he
                 .Ticket = back;
                 puts(text = "an item came back with its ticket");
                 (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = hold, n = 2, args = got_args, joining = joining, result = emptied);
-                odd = value & 1;
-                self(total = total | odd, held = .Held(group = released))
+                (result = odd) = and(a = value, b = 1);
+                self(total = or(a = total, b = odd).result, held = .Held(group = released))
             }
             .NotYet(group = waiting) { self(total, held = .Held(group = waiting)) }
             .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
@@ -88,7 +88,7 @@ drain = async function (gc: Ref(GroupCell(hold, 2)), owned: Alloc(gc), spread_he
                 puts(text = "no seat is live");
                 driver.close_group(at = gc, F = hold, n = 2, group = empty_group, empty = empty);
                 open_heap();
-                memory.free(at = gc, alloc = cell_alloc);
+                memory.deallocate(at = gc, alloc = cell_alloc);
                 close_heap();
                 total
             }
@@ -99,23 +99,23 @@ drain = async function (gc: Ref(GroupCell(hold, 2)), owned: Alloc(gc), spread_he
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(hold, 2)).made else {
+    .Some(value = (at = gc, alloc = owned)) = memory.allocate(T = GroupCell(hold, 2)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (group = opened) = driver.open_group(at = gc, count = 2, F = hold, n = 2);
-    .Some(value = (at = first)) = memory.alloc(T = TaskCell(spread, (gc, opened = opened))).made else {
+    .Some(value = (at = first)) = memory.allocate(T = TaskCell(spread, (gc, opened = opened))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = between)) = driver.block_on(fut = spread(gc, opened = opened), at = first, rt = here, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (n = p, held = spread_held)) = memory.move_out(at = first.result.ref);
-    memory.free(at = first);
+    memory.deallocate(at = first);
     match p == 2 {
         .Yes { puts(text = "two items were placed"); }
         .No { puts(text = "another count of items was placed"); }
     };
-    .Some(value = (at = second)) = memory.alloc(T = TaskCell(drain, (gc, owned = owned, spread_held = spread_held))).made else {
+    .Some(value = (at = second)) = memory.allocate(T = TaskCell(drain, (gc, owned = owned, spread_held = spread_held))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = drain(gc, owned = owned, spread_held = spread_held), at = second, rt = between, D = inline) else {
@@ -125,7 +125,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "an odd item came back"); }
         .No { puts(text = "no odd item came back"); }
     };
-    memory.free(at = second);
+    memory.deallocate(at = second);
     driver.close(rt = again, D = inline);
     close_heap();
     .Ok(value = { })

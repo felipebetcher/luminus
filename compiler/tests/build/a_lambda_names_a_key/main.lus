@@ -5,10 +5,10 @@
 (Event, Host, puts) = std.effects;
 memory = std.memory;
 
-Ops = * type { Ops(flip: function (x: u64) -> u64) };
+Ops = free type { Ops(flip: function (x: u64) -> u64) };
 Step = function (x: u64) -> u64;
 
-flip_low = function (x: u64) -> u64 { x ^ 1 };
+flip_low = function (x: u64) -> u64 { xor(a = x, b = 1).result };
 ops: Ops = .Ops(flip = flip_low);
 
 // Read at run time, so that the calls below are not computed by the checker.

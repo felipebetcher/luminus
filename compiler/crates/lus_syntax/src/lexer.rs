@@ -130,21 +130,12 @@ impl Lexer<'_> {
                 b'*' => self.punctuation(TokenKind::Star, 1),
                 b'+' => self.punctuation(TokenKind::Plus, 1),
                 b'%' => self.punctuation(TokenKind::Percent, 1),
-                b'&' => self.punctuation(TokenKind::Amp, 1),
-                b'^' => self.punctuation(TokenKind::Caret, 1),
-                b'|' => self.punctuation(TokenKind::Pipe, 1),
                 b'#' => self.punctuation(TokenKind::Hash, 1),
                 // A `//` was taken for a comment already, so this is a slash.
                 b'/' => self.punctuation(TokenKind::Slash, 1),
-                // The longest token wins.
-                b'<' => match self.byte(self.at + 1) {
-                    Some(b'<') => self.punctuation(TokenKind::Shl, 2),
-                    _ => self.punctuation(TokenKind::Lt, 1),
-                },
-                // One `>` alone is no token: there is no such comparison.
-                b'>' if self.byte(self.at + 1) == Some(b'>') => {
-                    self.punctuation(TokenKind::Shr, 2);
-                }
+                b'<' => self.punctuation(TokenKind::Lt, 1),
+                // The longest token wins. `>` alone is no token: there is no
+                // such comparison.
                 b'=' => match self.byte(self.at + 1) {
                     Some(b'=') => self.punctuation(TokenKind::EqEq, 2),
                     Some(b'>') => self.punctuation(TokenKind::FatArrow, 2),
@@ -407,9 +398,6 @@ fn starts_a_token(c: char) -> bool {
             | '+'
             | '/'
             | '%'
-            | '&'
-            | '^'
-            | '|'
             | '#'
             | '"'
             | '_'
@@ -480,7 +468,7 @@ mod tests {
     #[test]
     fn every_punctuation_has_its_kind() {
         assert_eq!(
-            clean("( ) { } [ ] , : ; . ... = == -> => * < + - / % << >> & ^ | #"),
+            clean("( ) { } [ ] , : ; . ... = == -> => * < + - / % #"),
             vec![
                 TokenKind::LParen,
                 TokenKind::RParen,
@@ -503,11 +491,6 @@ mod tests {
                 TokenKind::Minus,
                 TokenKind::Slash,
                 TokenKind::Percent,
-                TokenKind::Shl,
-                TokenKind::Shr,
-                TokenKind::Amp,
-                TokenKind::Caret,
-                TokenKind::Pipe,
                 TokenKind::Hash,
             ]
         );
@@ -562,36 +545,27 @@ mod tests {
             ]
         );
         assert_eq!(
-            clean("a<<b"),
-            vec![TokenKind::Name, TokenKind::Shl, TokenKind::Name]
-        );
-        assert_eq!(
-            clean("a>>b"),
-            vec![TokenKind::Name, TokenKind::Shr, TokenKind::Name]
-        );
-        assert_eq!(
             clean("a<b"),
             vec![TokenKind::Name, TokenKind::Lt, TokenKind::Name]
         );
-        // A third `<` is a token of its own, and a third `>` is none.
+        // No operator of bits is a token (`lang.md` 2.12): `<<` is two `<`,
+        // and `>>`, `&`, `^` and `|` start no token.
         assert_eq!(
-            clean("a<<<b"),
+            clean("a<<b"),
             vec![
                 TokenKind::Name,
-                TokenKind::Shl,
+                TokenKind::Lt,
                 TokenKind::Lt,
                 TokenKind::Name
             ]
         );
-        assert_eq!(
-            kinds("a>>>b"),
-            vec![
-                TokenKind::Name,
-                TokenKind::Shr,
-                TokenKind::Error,
-                TokenKind::Name
-            ]
-        );
+        for text in ["a>>b", "a&b", "a^b", "a|b"] {
+            assert_eq!(
+                kinds(text),
+                vec![TokenKind::Name, TokenKind::Error, TokenKind::Name],
+                "{text}"
+            );
+        }
     }
 
     #[test]
@@ -648,6 +622,9 @@ mod tests {
             ("self", TokenKind::KwSelf),
             ("Self", TokenKind::KwSelfType),
             ("const", TokenKind::KwConst),
+            ("free", TokenKind::KwFree),
+            ("linear", TokenKind::KwLinear),
+            ("ghost", TokenKind::KwGhost),
             ("tracked", TokenKind::KwTracked),
             ("ref", TokenKind::KwRef),
             ("mut", TokenKind::KwMut),
@@ -741,7 +718,7 @@ mod tests {
             clean("1.x"),
             vec![TokenKind::Number, TokenKind::Dot, TokenKind::Name]
         );
-        assert_eq!(clean("1e"), vec![TokenKind::Number, TokenKind::Name]);
+        assert_eq!(clean("1 e"), vec![TokenKind::Number, TokenKind::Name]);
         assert_eq!(
             clean("p.0.1"),
             vec![

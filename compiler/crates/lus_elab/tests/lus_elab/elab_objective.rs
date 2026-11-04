@@ -8,18 +8,18 @@ use lus_diag::text::render_text;
 use lus_elab::{passes, top};
 
 /// The prelude, with `Objective` as the library declares it.
-const PRELUDE: &str = "pub Unit = 0 type { pub Unit };\n\
-     pub extern Objective: function (P: tracked Type) -> 0 Type;\n";
+const PRELUDE: &str = "pub Unit = ghost type { pub Unit };\n\
+     pub extern Objective: function (P: tracked Type) -> ghost Type;\n";
 
 /// The machine: `u64`.
 const MACHINE: &str = crate::machine!();
 
 /// A token that is not objective, a fact of one thread, a fact of none, the
 /// stamp, and `share`, which owes that what it takes is objective.
-const ATOMIC: &str = "pub extern View: 0 Type;\n\
+const ATOMIC: &str = "pub extern View: ghost Type;\n\
      pub extern Token: tracked Type;\n\
-     pub extern In: function (v: View) -> 0 Type;\n\
-     pub extern ViewLe: function (a: View, b: View) -> 0 Type;\n\
+     pub extern In: function (v: View) -> ghost Type;\n\
+     pub extern ViewLe: function (a: View, b: View) -> ghost Type;\n\
      pub extern At: function (P: tracked Type, v: View) -> tracked Type;\n\
      pub Pair = tracked type (v: View) {\n\
      \x20   Pair(le: ViewLe(v, v), inner: At(Token, v)),\n\

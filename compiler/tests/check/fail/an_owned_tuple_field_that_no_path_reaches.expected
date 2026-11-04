@@ -1,9 +1,9 @@
-error[LUS4001]: usage of `name` does not match its type: `held.spare` is used 0 times, and its binder says `1`
+error[LUS4001]: usage of `name` does not match its type: `held.spare` is used 0 times, and its binder says `linear`
   --> compiler/tests/check/fail/an_owned_tuple_field_that_no_path_reaches/main.lus:10:11
    |
 10 |     held: (heap: Heap, spare: Heap),   //~ ERROR LUS4001
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^
    = path: held.spare
-   = mark: 1
+   = mark: linear
    = count: 0 times
 1 error

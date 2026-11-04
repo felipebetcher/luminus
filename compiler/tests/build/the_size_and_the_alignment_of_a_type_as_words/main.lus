@@ -8,7 +8,7 @@
 
 Pair = type { Pair(a: u64, b: u8) };
 
-cells = function (T: 1 Type) -> (n: u64, same: Eq(nat(n), size(T))) {
+cells = function (T: linear Type) -> (n: u64, same: Eq(nat(n), size(T))) {
     size_word(T = T)
 };
 

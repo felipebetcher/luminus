@@ -8,7 +8,7 @@
 #![allow(dead_code)]
 
 pub const PRELUDE: &str = "\
-pub Unit = 0 type { pub Unit };
+pub Unit = ghost type { pub Unit };
 pub Empty = type { };
 pub Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
@@ -27,7 +27,7 @@ pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> 
 pub cong = function (
     A: Type,
     B: Type,
-    f: 0 function (x: A) -> B,
+    f: ghost function (x: A) -> B,
     a: A,
     b: A,
     eq: Eq(a, b),
@@ -49,7 +49,7 @@ pub Le = type (m: Nat, n: Nat) {
     pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),
 };
 pub Lt = function (m: Nat, n: Nat) -> Type { Le(.Succ(m), n) };
-pub Dec = * type (P: 0 Type) { pub Yes(proof: P), pub No(refutation: Not(P)) };
+pub Dec = free type (P: ghost Type) { pub Yes(proof: P), pub No(refutation: Not(P)) };
 pub extern add: function (a: Nat, b: Nat) -> Nat;
 pub extern sub: function (a: Nat, b: Nat) -> Nat;
 pub extern mul: function (a: Nat, b: Nat) -> Nat;
@@ -80,13 +80,13 @@ pub extern int_div: function (x: Int, y: Int) -> Int;
 pub extern int_rem: function (x: Int, y: Int) -> Int;
 pub extern int_floor: function (x: Int, m: Nat) -> Int;
 pub extern int_mod: function (x: Int, m: Nat) -> Nat;
-pub extern IntLe: function (x: Int, y: Int) -> 0 Type;
-pub extern IntLt: function (x: Int, y: Int) -> 0 Type;
+pub extern IntLe: function (x: Int, y: Int) -> ghost Type;
+pub extern IntLt: function (x: Int, y: Int) -> ghost Type;
 ";
 
 pub const MACHINE: &str = "\
-pub Sign = 0 type { pub Unsigned, pub Signed };
-pub Width = 0 type { pub W8, pub W16, pub W32, pub W64 };
+pub Sign = ghost type { pub Unsigned, pub Signed };
+pub Width = ghost type { pub W8, pub W16, pub W32, pub W64 };
 pub bits = function (width: Width) -> Nat {
     match width {
         .W8 { 8 }
@@ -95,7 +95,7 @@ pub bits = function (width: Width) -> Nat {
         .W64 { 64 }
     }
 };
-pub extern Integer: function (sign: Sign, width: Width) -> * Type;
+pub extern Integer: function (sign: Sign, width: Width) -> free Type;
 pub u8 = Integer(.Unsigned, .W8);
 pub u16 = Integer(.Unsigned, .W16);
 pub u32 = Integer(.Unsigned, .W32);
@@ -127,7 +127,7 @@ pub pattern = function (sign: Sign, width: Width, x: Integer(sign, width)) -> Na
         .Signed { int_mod(int(x), pow2(bits(width))) }
     }
 };
-pub Arith = 0 type { pub Add, pub Sub, pub Mul, pub Div, pub Rem };
+pub Arith = ghost type { pub Add, pub Sub, pub Mul, pub Div, pub Rem };
 pub nat_op = function (op: Arith, a: Nat, b: Nat) -> Nat {
     match op {
         .Add { add(a, b) }
@@ -153,7 +153,7 @@ pub Is = function (
     result: Integer(sign, width),
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> 0 Type {
+) -> ghost Type {
     match sign {
         .Unsigned { Eq(nat(result), nat_op(op, nat(a), nat(b))) }
         .Signed { Eq(int(result), int_op(op, int(a), int(b))) }
@@ -165,7 +165,7 @@ pub Fits = function (
     op: Arith,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> 0 Type {
+) -> ghost Type {
     match sign {
         .Unsigned {
             match op {
@@ -182,20 +182,20 @@ pub Under = function (
     op: Arith,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> 0 Type {
+) -> ghost Type {
     match sign {
         .Unsigned { Unit }
         .Signed { IntLt(int_op(op, int(a), int(b)), int_high(width)) }
     }
 };
 pub Less = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width))
-    -> 0 Type {
+    -> ghost Type {
     match sign {
         .Unsigned { Lt(nat(a), nat(b)) }
         .Signed { IntLt(int(a), int(b)) }
     }
 };
-pub NotZero = function (sign: Sign, width: Width, b: Integer(sign, width)) -> 0 Type {
+pub NotZero = function (sign: Sign, width: Width, b: Integer(sign, width)) -> ghost Type {
     match sign {
         .Unsigned { Not(Eq(nat(b), 0)) }
         .Signed { Not(Eq(int(b), 0)) }
@@ -206,19 +206,19 @@ pub Divides = function (
     width: Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> 0 Type {
+) -> ghost Type {
     match sign {
         .Unsigned { Unit }
         .Signed { function (lowest: Eq(int(a), int_low(width))) -> Not(Eq(int(b), -1)) }
     }
 };
-pub Counts = function (sign: Sign, width: Width, b: Integer(sign, width)) -> 0 Type {
+pub Counts = function (sign: Sign, width: Width, b: Integer(sign, width)) -> ghost Type {
     match sign {
         .Unsigned { Unit }
         .Signed { IntLe(0, int(b)) }
     }
 };
-pub Shifts = function (sign: Sign, width: Width, b: Integer(sign, width)) -> 0 Type {
+pub Shifts = function (sign: Sign, width: Width, b: Integer(sign, width)) -> ghost Type {
     match sign {
         .Unsigned { Lt(nat(b), bits(width)) }
         .Signed { IntLt(int(b), .NonNeg(bits(width))) }
@@ -236,7 +236,7 @@ pub ShiftedRight = function (
     result: Integer(sign, width),
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> 0 Type {
+) -> ghost Type {
     match sign {
         .Unsigned { Eq(nat(result), div(nat(a), pow2(shift(b)))) }
         .Signed { Eq(int(result), int_floor(int(a), pow2(shift(b)))) }
@@ -309,7 +309,7 @@ pub extern xor: function (
     result: Integer(sign, width),
     same: Eq(pattern(result), bitwise(.Xor, bits(width), pattern(a), pattern(b))),
 );
-pub extern shl: function (
+pub extern shift_left: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
@@ -320,7 +320,7 @@ pub extern shl: function (
     result: Integer(sign, width),
     same: Eq(pattern(result), rem(mul(pattern(a), pow2(shift(b))), pow2(bits(width)))),
 );
-pub extern shr: function (
+pub extern shift_right: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),

@@ -1388,8 +1388,8 @@ pub use_it = function (n: u64, differ: Not(Eq(n, 0))) -> Nat {
     assert_eq!(
         found,
         vec![(
-            "function (_: 0 Eq(nat(n), 0)) { differ(nat_inj(_)); }".to_string(),
-            Some("function (_: 0 Eq(nat(n), 0)) -> Empty".to_string()),
+            "function (_: ghost Eq(nat(n), 0)) { differ(nat_inj(_)); }".to_string(),
+            Some("function (_: ghost Eq(nat(n), 0)) -> Empty".to_string()),
         )]
     );
 }
@@ -1448,7 +1448,7 @@ fn no_size_over_an_open_index_equation_shows_the_equation_and_fails() {
     // constructors, and is shown with their names.
     let out = run("\
 extern f: function (n: Nat) -> Nat;
-U = * type (i: Nat, j: Nat) {
+U = free type (i: Nat, j: Nat) {
     D1(a: Nat): Self(f(a), .Zero),
     D2(c: Nat): Self(.Succ(c), 1),
 };

@@ -5,7 +5,7 @@
 //! The judgment looks at the type, by the walk of [`crate::formation`].
 //! A part of it is objective when a fact in scope says so of that very
 //! part, the whole type included, before the rules look at it (`lang.md`
-//! 3). What a lambda captures is read held at `0` (2.5),
+//! 3). What a lambda captures is read held at `ghost` (2.5),
 //! where a fact `Capturable` says it as well as one `Objective`.
 
 use lus_core::library::Known;
@@ -52,7 +52,7 @@ pub(crate) fn objective_of<S: Terms>(
 }
 
 /// `P` when `fact` is `Capturable(P)` or `Objective(P)`: what a fact says
-/// of a type held at `0`.
+/// of a type held at `ghost`.
 ///
 /// # Cost
 ///
@@ -103,7 +103,7 @@ pub(crate) fn by_name(known: Known) -> Option<bool> {
     match known {
         // An `At(Q, v)` is objective whatever `Q` is. A `Prophecy` and a
         // `SeqCell` are of no thread's view, and a `Thread(R)` is of class
-        // `1` but its result becomes the joiner's at `join`.
+        // `linear` but its result becomes the joiner's at `join`.
         Known::AtomicAt
         | Known::InvariantInvariant
         | Known::InvariantPermanent
@@ -158,14 +158,14 @@ pub fn objective<S: Terms>(
 }
 
 /// True when a lambda may capture a value of the type `ty`, under the locals
-/// of `cx` (`lang.md` 2.5): [`objective`] with the value held at `0`, where
+/// of `cx` (`lang.md` 2.5): [`objective`] with the value held at `ghost`, where
 /// a part whose type is a declared type of class `tracked` counts as
 /// objective. A type of fields is still read through them, and a type
 /// variable still needs its fact in `known`.
 ///
 /// # Cost
 ///
-/// As [`objective`]: one [`Walk::read`] of `ty`, with the value held at `0`.
+/// As [`objective`]: one [`Walk::read`] of `ty`, with the value held at `ghost`.
 ///
 /// # Mirrors
 ///

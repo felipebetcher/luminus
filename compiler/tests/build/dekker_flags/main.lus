@@ -30,8 +30,8 @@
 atomic = std.atomic;
 threads = std.threads;
 invariant = std.invariant;
-ghost = std.ghost;
-(Name, Variable, Admits) = std.ghost;
+ghost_state = std.ghost_state;
+(Name, Variable, Admits) = std.ghost_state;
 (Ref, Access) = std.memory;
 (Event, Host, Blocking, puts, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Kind, Invariant, Stake) = std.invariant;
@@ -44,11 +44,11 @@ ghost = std.ghost;
 Piece = Variable(Unit);
 
 piece_join = function (a: Piece, b: Piece) -> Piece {
-    ghost.variable_join(a, b)
+    ghost_state.variable_join(a, b)
 };
 
 // The state is sound when no two pieces hold the mark.
-Sound = function (state: Piece) -> 0 Type {
+Sound = function (state: Piece) -> ghost Type {
     match state {
         .Free { Unit }
         .Held(_) { Unit }
@@ -57,7 +57,7 @@ Sound = function (state: Piece) -> 0 Type {
 };
 
 // A mark never changes.
-Never = function (from: Piece, to: Piece) -> 0 Type {
+Never = function (from: Piece, to: Piece) -> ghost Type {
     Empty
 };
 
@@ -65,25 +65,25 @@ piece_unit = function (a: Piece) -> Eq(piece_join(.Free, a), a) {
     .Refl
 };
 
-marks: ghost.Law(Piece) = .Law(
+marks: ghost_state.Law(Piece) = .Law(
     piece_join,
     .Free,
     Sound,
     Never,
     _,
-    function (a, b, c) { ghost.variable_assoc(a, b, c) },
-    function (a, b) { ghost.variable_comm(a, b) },
+    function (a, b, c) { ghost_state.variable_assoc(a, b, c) },
+    function (a, b) { ghost_state.variable_comm(a, b) },
     piece_unit,
     function (from, to, rest, step, inv) { match step { } },
 );
 
 // The mark `name`.
 Mark = function (name: Name) -> tracked Type {
-    ghost.Token(marks, name, .Held(.Unit))
+    ghost_state.Token(marks, name, .Held(.Unit))
 };
 
 mark_new = tracked function () -> (name: Name, mark: Mark(name)) {
-    (name = made, token = whole) = ghost.start(law = marks, state = .Held(.Unit), holds = .Unit);
+    (name = made, token = whole) = ghost_state.start(law = marks, state = .Held(.Unit), holds = .Unit);
     (name = made, mark = whole)
 };
 
@@ -95,8 +95,8 @@ never_two = function (fits: Admits(marks, .Clash)) -> Empty {
 
 // Two marks of one name are never held.
 clash = tracked function (name: Name, left: Mark(name), right: Mark(name)) -> (never: Empty) {
-    (own = joined) = ghost.join(left = left, right = right);
-    (own = checked, fact = fits) = ghost.valid(own = joined);
+    (own = joined) = ghost_state.join(left = left, right = right);
+    (own = checked, fact = fits) = ghost_state.valid(own = joined);
     match never_two(fits) { }
 };
 
@@ -147,8 +147,8 @@ Content = function (
     crown: Name,
 ) -> tracked Type {
     (
-        value_1: 0 u64,
-        value_2: 0 u64,
+        value_1: ghost u64,
+        value_2: ghost u64,
         got_1: Nat,
         got_2: Nat,
         cell_1: SeqCell(f1, id_1, value_1),
@@ -223,7 +223,7 @@ bit = function (
     read: Name,
     flag: Nat,
     got: Nat,
-    slot: 0 Slot(idle, stored, read, flag, got),
+    slot: ghost Slot(idle, stored, read, flag, got),
 ) -> Le(flag, 1) {
     match slot {
         .Idle(down = low) { _ }
@@ -239,7 +239,7 @@ raised = function (
     read: Name,
     flag: Nat,
     got: Nat,
-    slot: 0 Slot(idle, stored, read, flag, got),
+    slot: ghost Slot(idle, stored, read, flag, got),
     zero: Eq(got, 0),
 ) -> Eq(flag, 1) {
     match slot {
@@ -269,7 +269,7 @@ crown_first = tracked function (
     got: Nat,
     spare: Spare(crown, got_1, got_2),
     unread: Eq(got_1, 2),
-    other: 0 Slot(idle, stored, read, flag, got_2),
+    other: ghost Slot(idle, stored, read, flag, got_2),
     same: Eq(got, flag),
 ) -> (spare: Spare(crown, got, got_2), outcome: Crown(crown, got)) {
     match spare {
@@ -306,7 +306,7 @@ crown_second = tracked function (
     got: Nat,
     spare: Spare(crown, got_1, got_2),
     unread: Eq(got_2, 2),
-    other: 0 Slot(idle, stored, read, flag, got_1),
+    other: ghost Slot(idle, stored, read, flag, got_1),
     same: Eq(got, flag),
 ) -> (spare: Spare(crown, got_1, got), outcome: Crown(crown, got)) {
     match spare {
@@ -347,7 +347,7 @@ alone = tracked function (
                     match clash(left = left, right = right).never { }
                 }
                 .Lost(above = more) {
-                    ghost.forget(own = left);
+                    ghost_state.forget(own = left);
                     _
                 }
             }
@@ -355,7 +355,7 @@ alone = tracked function (
         .Lost(above = more) {
             match second {
                 .Won(mark = right) {
-                    ghost.forget(own = right);
+                    ghost_state.forget(own = right);
                     _
                 }
                 .Lost(above = also) { _ }
@@ -382,9 +382,9 @@ finish = tracked function (
             match clash(left = other, right = paid).never { }
         }
         .Read(idle_mark = first, stored_mark = next) {
-            ghost.forget(own = first);
-            ghost.forget(own = next);
-            ghost.forget(own = paid);
+            ghost_state.forget(own = first);
+            ghost_state.forget(own = next);
+            ghost_state.forget(own = paid);
         }
     }
 };
@@ -397,7 +397,7 @@ finish_spare = tracked function (
     spare: Spare(crown, got_1, got_2),
 ) {
     match spare {
-        .Here(mark = held) { ghost.forget(own = held); }
+        .Here(mark = held) { ghost_state.forget(own = held); }
         .First { }
         .Second { }
     }

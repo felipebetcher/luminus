@@ -22,7 +22,7 @@ written_first = function (at: Ref(TaskCell(F = echo)), empty: Access(at, .Uninit
 
 // Full at the arguments 7: it is a cell of `TaskCell(echo, (n = 7))`, and
 // of no other.
-full = function (at: Ref(TaskCell(F = echo)), value: 0 TaskCell(echo, (n = 7)), whole: Access(at, .Init(value)))
+full = function (at: Ref(TaskCell(F = echo)), value: ghost TaskCell(echo, (n = 7)), whole: Access(at, .Init(value)))
     -> (whole) {
     other: Ref(TaskCell(echo, (n = 8))) = at;   //~ ERROR LUS2001
 };

@@ -17,7 +17,7 @@ const MAIN: &str = "main.lus";
 const NAMES: &str = "\
 atomic = std.atomic;
 invariant = std.invariant;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Ref, Part, Access) = std.memory;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (SeqCell, Seen, View, In) = std.atomic;
@@ -149,7 +149,7 @@ fn refused(text: &str, code: &str) -> String {
 /// The binders of a function that runs one instruction on the sequential
 /// cell at `at`: the cell, a part of its `Seen`, a view and the `Mask`.
 const BINDERS: &str = "\
-    at: Ref(u64), id: Name, value: 0 u64, part: Part, thread: ThreadId, bound: Bound, before: View,
+    at: Ref(u64), id: Name, value: ghost u64, part: Part, thread: ThreadId, bound: Bound, before: View,
     cell: SeqCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
     mask: Mask(thread, bound),";
 
@@ -174,7 +174,7 @@ write = function ({BINDERS}
 
 bump = function ({BINDERS}
     small: Lt(nat(value), 10),
-) -> (old: u64, same: Eq(old, value), new: 0 u64, cell: SeqCell(at, id, new),
+) -> (old: u64, same: Eq(old, value), new: ghost u64, cell: SeqCell(at, id, new),
       added: Eq(nat(new), add(nat(value), 1)), seen, mask) {{
     (old, same = was, new = sum, updated = grew, seen = lent, saw = here) = atomic.seq_rmw(
         at,
@@ -251,19 +251,19 @@ drop = tracked function (at: Ref(u64), access: Access(at, 0)) -> (id: Name, seen
 fn an_access_that_holds_a_sequential_cell_is_not_split() {
     let shown = refused(
         "\
-Box = 1 type (at: Ref(u64), id: Name, value: u64) { Box(n: u64, cell: SeqCell(at, id, value)) };
+Box = linear type (at: Ref(u64), id: Name, value: u64) { Box(n: u64, cell: SeqCell(at, id, value)) };
 
 half = tracked function (
-    at: Ref(u64), id: Name, value: 0 u64,
+    at: Ref(u64), id: Name, value: ghost u64,
     place: Ref(Box(at, id, value)),
-    held: 0 Box(at, id, value),
+    held: ghost Box(at, id, value),
     piece: Access(place, held, 1/2),
 ) -> (piece) { };
 
 both = tracked function (
-    at: Ref(u64), id: Name, value: 0 u64,
+    at: Ref(u64), id: Name, value: ghost u64,
     place: Ref(Box(at, id, value)),
-    held: 0 Box(at, id, value),
+    held: ghost Box(at, id, value),
     access: Access(place, held),
 ) -> (access) {
     half(at, place);
@@ -283,7 +283,7 @@ fn under_two_sequential(wide: &str, at: &str, id: &str) -> String {
     format!(
         "\
 Inside = function (at: Ref(u64), id: Name) -> tracked Type {{
-    (value: 0 u64, cell: SeqCell(at, id, value))
+    (value: ghost u64, cell: SeqCell(at, id, value))
 }};
 
 read = function (
@@ -341,7 +341,7 @@ fn a_sequential_cell_is_the_content_of_an_invariant_that_any_thread_opens() {
         accepted(&format!(
             "\
 Inside = function (at: Ref(u64), id: Name) -> tracked Type {{
-    (value: 0 u64, cell: SeqCell(at, id, value))
+    (value: ghost u64, cell: SeqCell(at, id, value))
 }};
 
 keep = tracked function (

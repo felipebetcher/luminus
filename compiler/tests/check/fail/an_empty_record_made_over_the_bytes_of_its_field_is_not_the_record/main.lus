@@ -1,5 +1,5 @@
 // An empty record with an erased field, `(a: Atom, y: u8)` with `Atom` of class
-// `0`, has one byte: the byte of `y`. Bytes keep no erased field, so the empty
+// `ghost`, has one byte: the byte of `y`. Bytes keep no erased field, so the empty
 // record that `as_uninit` makes over the bytes of `y` is a record of its own,
 // at `value_at(bytes_of(at.y.ref))`. That is `retype` of the address of the
 // field, and no law makes it the address of the record (lang.md 2.10, 3.5).
@@ -9,7 +9,7 @@
 bytes = std.bytes;
 (Ref, Access) = std.memory;
 
-Atom = 0 type { Atom };
+Atom = ghost type { Atom };
 
 Pair = type {
     Pair(a: Atom, y: u8),

@@ -31,7 +31,7 @@ use lus_syntax::intern::Symbol;
 /// `_` can stand for.
 const FUNCTIONS: &str = "\
 pub id = function (T: Type, x: T) -> T { x };
-pub first = 0 function (T: Type, n: Nat) -> Nat { n };
+pub first = ghost function (T: Type, n: Nat) -> Nat { n };
 ";
 
 /// The names of the constructors of `Nat` and `Unit`, which nothing of the

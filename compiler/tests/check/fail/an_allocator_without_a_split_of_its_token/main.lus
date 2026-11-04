@@ -6,25 +6,25 @@
 // not the type of a split.
 
 memory = std.memory;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Ref, Access, Alloc, Heap, Part, Allocator, heap, part_sum, heap_instance) = std.memory;
 
 State = function (inst: Name) -> tracked Type { Heap };
-Fits = function (T: Type) -> 0 Type { Unit };
+Fits = function (T: Type) -> ghost Type { Unit };
 
 Whole = tracked type (inst: Name, T: Type, at: Ref(T), part: Part) {
     Whole(alloc: Alloc(at, heap)),
 };
 
-hand_out = function (T: 1 Type, inst: Name, state: Heap, fits: Unit)
+hand_out = function (T: linear Type, inst: Name, state: Heap, fits: Unit)
     -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Whole(inst, at, 1)))) {
-    .Some(value = (at)) = memory.alloc(T = T).made else {
+    .Some(value = (at)) = memory.allocate(T = T).made else {
         .None { (made = .None) }
     };
     (made = .Some(value = (at, alloc = .Whole)))
 };
 
-hand_out_array = function (T: 1 Type, inst: Name, state: Heap, count: usize, fits: Unit)
+hand_out_array = function (T: linear Type, inst: Name, state: Heap, count: usize, fits: Unit)
     -> (
         state,
         made: Option((
@@ -33,19 +33,19 @@ hand_out_array = function (T: 1 Type, inst: Name, state: Heap, count: usize, fit
             alloc: Whole(inst, at, 1),
         )),
     ) {
-    .Some(value = (at)) = memory.alloc_array(count, T = T).made else {
+    .Some(value = (at)) = memory.allocate_array(count, T = T).made else {
         .None { (made = .None) }
     };
     (made = .Some(value = (at, alloc = .Whole)))
 };
 
 resize = function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     inst: Name,
     state: Heap,
     at: Ref(Array(T, n)),
-    cells: 0 Array(T, n),
+    cells: ghost Array(T, n),
     count: usize,
     spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
     access: Access(at, cells),
@@ -65,14 +65,14 @@ resize = function (
     (made = .Error(reason = (alloc)))
 };
 
-take_back = function (T: 1 Type, inst: Name, state: Heap, at: Ref(T), access: Access(at, .Uninit), alloc: Whole(inst, at, 1))
+take_back = function (T: linear Type, inst: Name, state: Heap, at: Ref(T), access: Access(at, .Uninit), alloc: Whole(inst, at, 1))
     -> (state) {
     .Whole = alloc;
-    memory.free(at);
+    memory.deallocate(at);
 };
 
 take_back_array = function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     inst: Name,
     state: Heap,
@@ -81,7 +81,7 @@ take_back_array = function (
     alloc: Whole(inst, at, 1),
 ) -> (state) {
     .Whole = alloc;
-    memory.free_array(at);
+    memory.deallocate_array(at);
 };
 
 keep = tracked function (inst: Name, T: Type, at: Ref(T), p: Part, q: Part, alloc: Whole(inst, at, part_sum(p, q)))
@@ -102,11 +102,11 @@ leak = tracked function (inst: Name, T: Type, at: Ref(T), part: Part, alloc: Who
 };
 
 none: Allocator = .Allocator(   //~ ERROR LUS2002
-    alloc = hand_out,
-    alloc_array = hand_out_array,
+    allocate = hand_out,
+    allocate_array = hand_out_array,
     resize,
-    free = take_back,
-    free_array = take_back_array,
+    deallocate = take_back,
+    deallocate_array = take_back_array,
     Instance = Name,
     State = State,
     Owned = Whole,
@@ -117,11 +117,11 @@ none: Allocator = .Allocator(   //~ ERROR LUS2002
 );
 
 twice: Allocator = .Allocator(
-    alloc = hand_out,
-    alloc_array = hand_out_array,
+    allocate = hand_out,
+    allocate_array = hand_out_array,
     resize,
-    free = take_back,
-    free_array = take_back_array,
+    deallocate = take_back,
+    deallocate_array = take_back_array,
     Instance = Name,
     State = State,
     Owned = Whole,

@@ -394,7 +394,7 @@ struct Local<'a> {
 }
 
 impl Local<'_> {
-    /// `function go(* n: Nat) -> Nat { body; }`, transparent.
+    /// `function go(free n: Nat) -> Nat { body; }`, transparent.
     fn new(nat_ty: TermId, body: TermId) -> Local<'static> {
         Local {
             name: "go",
@@ -606,7 +606,7 @@ fn path_of(answer: &Conv<'_>) -> Vec<Step> {
 fn two_lambdas_whose_binders_differ_only_in_a_mark_are_different() {
     let region = Region::new();
     // `lang.md` 2.3: "A binder carries its mark (1.1), so `function (1 x:
-    // Nat) { x }` and `function (* x: Nat) { x }` are two functions."
+    // Nat) { x }` and `function (free x: Nat) { x }` are two functions."
     let mut p = Prelude::new(true);
     let owned = p.b.binder(Mark::One, "x", p.nat_ty);
     let owned = lam_of(&mut p, owned, |p| p.b.var(0));
@@ -1542,7 +1542,7 @@ fn a_thrown_away_attempt_leaves_no_level_equality() {
     let edges = run.levels.edge_count();
 
     // The attempt gathers `a = b` and then fails on the second argument; both
-    // sides unfold to `0`, so the answer is `Equal` and rests on nothing the
+    // sides unfold to `ghost`, so the answer is `Equal` and rests on nothing the
     // attempt found.
     let (left, right) = (run.value(left, 0), run.value(right, 0));
     assert_eq!(run.both_ways(0, &left, &right), "equal");
@@ -1770,7 +1770,7 @@ fn parts_of<'r>(answer: &Conv<'r>) -> (Value<'r>, Value<'r>) {
 fn a_difference_under_a_binder_says_which_binders_it_stands_under() {
     let region = Region::new();
     let mut p = Prelude::new(true);
-    // function (* n: Nat) { n; } against function (* n: Nat) { succ(n); }.
+    // function (free n: Nat) { n; } against function (free n: Nat) { succ(n); }.
     let n = p.b.binder(Mark::Many, "n", p.nat_ty);
     let body = p.b.var(0);
     let left = p.b.lam(&[n], body);
@@ -2213,9 +2213,9 @@ mod machine {
                 unreachable!("the integers set their builtins");
             };
 
-            // extern Lt: function (m: Nat, n: Nat) -> 0 Type;
-            // extern Not: function (P: Type) -> 0 Type; both are proofs, of
-            // class `0`, as the prelude's are.
+            // extern Lt: function (m: Nat, n: Nat) -> ghost Type;
+            // extern Not: function (P: Type) -> ghost Type; both are proofs, of
+            // class `ghost`, as the prelude's are.
             let m = b.binder(Mark::Many, "m", nat);
             let n = b.binder(Mark::Many, "n", nat);
             let sort = b.sort_of(SortClass::Zero);
@@ -2238,7 +2238,7 @@ mod machine {
             let left_in_refl = b.var(0);
             let refl = b.declare_ctor(eq, "refl", &[], &[left_in_refl]);
 
-            // Dec = * type (P: 0 Type) { yes(0 proof: P), no(0 refutation: Not(P)) };
+            // Dec = free type (P: ghost Type) { yes(ghost proof: P), no(ghost refutation: Not(P)) };
             let sort = b.sort_of(SortClass::Zero);
             let prop = b.erased("P", sort);
             let dec = b.declare_type_of("Dec", &[prop], &[], Some(Class::Many));
@@ -2370,7 +2370,7 @@ mod machine {
             self.p.b.app(head, &[a, b])
         }
 
-        /// `(value: u64, 0 eq: Eq(Nat, nat(value), sides))`.
+        /// `(value: u64, ghost eq: Eq(Nat, nat(value), sides))`.
         fn pair_type(&mut self, name: &str, sides: impl FnOnce(&mut Fx) -> TermId) -> TermId {
             let word = self.word();
             let value = self.p.b.binder(Mark::Many, name, word);
@@ -2429,7 +2429,7 @@ mod machine {
             self.add_checked = self.p.b.declare("add_checked", ty);
         }
 
-        /// `(0 sign: Sign, 0 width: Width, a: u64, b: u64)`: the keys are
+        /// `(ghost sign: Sign, ghost width: Width, a: u64, b: u64)`: the keys are
         /// erased, and read all the same (`lang.md` 2.11).
         fn integers(&mut self) -> Vec<Binder> {
             let sign_ty = self.p.b.type_con(self.sign);
@@ -2443,7 +2443,7 @@ mod machine {
             vec![sign, width, a, b]
         }
 
-        /// `(0 sign: Sign, 0 width: Width, a: u64, b: u64, 0 fact:
+        /// `(ghost sign: Sign, ghost width: Width, a: u64, b: u64, ghost fact:
         /// Lt(nat(a), nat(b)))`.
         fn integers_and_proof(&mut self, lt: GlobalId) -> Vec<Binder> {
             let mut binders = self.integers();

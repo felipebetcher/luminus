@@ -36,9 +36,9 @@ extern clock_gettime: function (
     host: Host(done),
     clock: i32,
     at: Ref(Time),
-    old: 0 Time,
+    old: ghost Time,
     access: Access(at, old),
-) -> (host: Host(append(_, done)), now: 0 Time, access: Access(at, now), status: i32);
+) -> (host: Host(append(_, done)), now: ghost Time, access: Access(at, now), status: i32);
 
 extern time_is: function (time: Time) -> (fits: i32);
 extern watched_is: function (watched: Watched) -> (fits: i32);

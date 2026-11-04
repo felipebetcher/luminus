@@ -1,4 +1,4 @@
-// At `T = Unit`, of class `0`, `Option(T)` is erased with what it holds, so
+// At `T = Unit`, of class `ghost`, `Option(T)` is erased with what it holds, so
 // the instance has no tag to read where the generic body matches on `o`
 // (lang.md section 5). The checker accepts the body, since `T` may be in the
 // program; the instance is refused.

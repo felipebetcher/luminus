@@ -7,15 +7,15 @@
 //! - The head of a node is the name of its variant or of its struct in lower
 //!   snake case: `def`, `let`, `call`, `function`, `type_def`, `field_pat`.
 //!   An `Error` node of any kind is `(error)`. Some heads are the words of
-//!   the language instead: a mark is `(mark 0 ...)`, `const e` is `(const
+//!   the language instead: a mark is `(mark ghost ...)`, `const e` is `(const
 //!   ...)`, a constructor `(ctor Name ...)`, and `self` and `Self` are
 //!   `(self_fn)` and `(self_type)`. The step `.deref` is `(deref ...)`, the
 //!   step `.ref` is `(address_of ...)` and a write is `(write target
 //!   value)`.
 //! - Children come in source order.
 //! - An atom is a name as it is written, a number as its digits, a string as
-//!   its literal with its `-` when it is negative, a mark (`0`, `1`,
-//!   `tracked` or `*`), an operator, or one of the two
+//!   its literal with its `-` when it is negative, a mark (`ghost`,
+//!   `linear`, `tracked` or `free`), an operator, or one of the two
 //!   words `(pub)` and `(unbounded)`. An atom is written on the head line of
 //!   its node while no child has taken a line of its own, and on a line of its
 //!   own after that. So the field of a path comes under its base.
@@ -37,7 +37,7 @@
 //!   no statement prints nothing.
 //!
 //! ```text
-//! pub double = function (x: * u64) -> * u64 { x + x };
+//! pub double = function (x: free u64) -> free u64 { x + x };
 //! ```
 //!
 //! prints as
@@ -47,10 +47,10 @@
 //!   (function
 //!     (binder x
 //!       (type
-//!         (mark *
+//!         (mark free
 //!           (name u64))))
 //!     (result
-//!       (mark *
+//!       (mark free
 //!         (name u64)))
 //!     (body
 //!       (block
@@ -605,10 +605,10 @@ impl<'a> Printer<'a> {
 /// How a mark is written.
 fn mark(mark: Mark) -> &'static str {
     match mark {
-        Mark::Zero => "0",
-        Mark::One => "1",
+        Mark::Zero => "ghost",
+        Mark::One => "linear",
         Mark::Tracked => "tracked",
-        Mark::Many => "*",
+        Mark::Many => "free",
     }
 }
 
@@ -620,11 +620,6 @@ fn operator(op: BinOp) -> &'static str {
         BinOp::Mul => "*",
         BinOp::Div => "/",
         BinOp::Rem => "%",
-        BinOp::Shl => "<<",
-        BinOp::Shr => ">>",
-        BinOp::BitAnd => "&",
-        BinOp::BitXor => "^",
-        BinOp::BitOr => "|",
         BinOp::Lt => "<",
         BinOp::EqEq => "==",
     }
@@ -723,7 +718,7 @@ mod tests {
 
     #[test]
     fn the_example_of_the_module_comment() {
-        // pub double = function (x: * u64) -> * u64 { x + x };
+        // pub double = function (x: free u64) -> free u64 { x + x };
         let mut t = Tree::new();
         let u64_param = t.name("u64");
         let param_ty = t.expr(Expr::Marked {
@@ -767,10 +762,10 @@ mod tests {
   (function
     (binder x
       (type
-        (mark *
+        (mark free
           (name u64))))
     (result
-      (mark *
+      (mark free
         (name u64)))
     (body
       (block

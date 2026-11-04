@@ -2,11 +2,11 @@
 // record written in its field, `make` gives a record written with it, and
 // `bad_written` writes one in a call. What takes any of them may project
 // `go`, as `forge` does, so none stands where code has to end, as an
-// argument held at `0` (lang.md 2.8).
+// argument held at `ghost` (lang.md 2.8).
 
-Inner = * type { Inner(go: function (x: u64) -> Empty) };
+Inner = free type { Inner(go: function (x: u64) -> Empty) };
 
-Outer = * type { Outer(inner: Inner) };
+Outer = free type { Outer(inner: Inner) };
 
 spin = function (x: u64) -> Empty {
     loop (x) unbounded { self(x) }
@@ -18,7 +18,7 @@ make = function (x: u64) -> Inner { .Inner(go = spin) };
 
 forge = function (o: Inner, x: u64) -> Empty { o.go(x) };
 
-holds = function (o: 0 Inner, x: u64) -> u64 { x };
+holds = function (o: ghost Inner, x: u64) -> u64 { x };
 
 bad_named = function (x: u64) -> u64 {
     holds(x, o = outer.inner)   //~ ERROR LUS5003

@@ -7,9 +7,9 @@
 
 (Ref, Access) = std.memory;
 
-Pair = 1 type { Pair(c: Array(u64, 2), k: u64) };
+Pair = linear type { Pair(c: Array(u64, 2), k: u64) };
 
-Box = 1 type { Box(c: Array(u64, 2), at: Ref(u64), read: Access(at, .Init(5))) };
+Box = linear type { Box(c: Array(u64, 2), at: Ref(u64), read: Access(at, .Init(5))) };
 
 // A cell of the array is read, and the record is given whole.
 first = function (b: Pair) -> (n: u64, b: Pair) {

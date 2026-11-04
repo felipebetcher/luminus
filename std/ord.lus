@@ -7,18 +7,18 @@
 // found from the other arguments, and the function is compiled once per
 // instance, so every call through a field is direct (lang.md 2.15).
 //
-// `less` and the two laws are erased fields. `less` writes `-> 0 Type`, so that
+// `less` and the two laws are erased fields. `less` writes `-> ghost Type`, so that
 // `less(a, b)` is a fact and not a value used once. An instance leaves the
 // three out when the checker can find them: `less` by unification with the
 // type of `lt`, the laws as holes decided under their parameters (lang.md 3.1).
 // An order that is not arithmetic gives them by name.
 //
-// `lt` and `eq` are code addresses, so Ord is of class `*`, and `*` before
+// `lt` and `eq` are code addresses, so Ord is of class `free`, and `free` before
 // `type` says so: in the program an Ord is two words.
 
-pub Ord = * type (T: Type) {
+pub Ord = free type (T: Type) {
     pub Ord(
-        less: function (a: T, b: T) -> 0 Type,
+        less: function (a: T, b: T) -> ghost Type,
         lt: function (a: T, b: T) -> Dec(less(a, b)),
         eq: function (a: T, b: T) -> Dec(Eq(a, b)),
         trans: function (a: T, b: T, c: T, ab: less(a, b), bc: less(b, c)) -> less(a, c),
@@ -42,8 +42,8 @@ pub of_i32: Ord(i32) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b)
 pub of_i64: Ord(i64) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
 
 // The larger of two values, for every instance. `a` and `b` are read by `lt`
-// and one of them is returned, so T is copied: `* Type`.
-pub max = function (T: * Type, ord: const Ord(T), a: T, b: T) -> T {
+// and one of them is returned, so T is copied: `free Type`.
+pub max = function (T: free Type, ord: const Ord(T), a: T, b: T) -> T {
     match ord.lt(a, b) {
         .Yes { b }
         .No { a }

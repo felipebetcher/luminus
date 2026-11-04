@@ -22,8 +22,8 @@ use lus_testkit::{repo_root, snapshot};
 
 /// The prelude, as the library writes it.
 const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = * type { pub Unit };\n\
-     pub Bool = * type { pub False, pub True };\n\
+     pub Unit = free type { pub Unit };\n\
+     pub Bool = free type { pub False, pub True };\n\
      pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n\
      pub sym = function (T: Type, a: T, b: T, eq: Eq(a, b)) -> Eq(b, a) {\n\
      \x20   match eq { .Refl { .Refl } }\n\
@@ -31,7 +31,7 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> Eq(a, c) {\n\
      \x20   match bc { .Refl { ab } }\n\
      };\n\
-     pub cong = function (A: Type, B: Type, f: 0 function (x: A) -> B, a: A, b: A, eq: Eq(a, b))\n\
+     pub cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: Eq(a, b))\n\
      \x20   -> Eq(f(a), f(b)) {\n\
      \x20   match eq { .Refl { .Refl } }\n\
      };\n";
@@ -79,7 +79,7 @@ const TOKENS: &str = "pub extern Token: tracked Type;\n\
      \x20   pub Empty: Self(.False),\n\
      \x20   pub Full(token: Token): Self(.True)\n\
      };\n\
-     pub extern take_holds: tracked function (full: 0 Bool, holds: Holds(full));\n\
+     pub extern take_holds: tracked function (full: ghost Bool, holds: Holds(full));\n\
      pub Sealed = tracked type { Sealed(token: Token) };\n\
      pub extern seal: tracked function (token: Token) -> (sealed: Sealed);\n\
      pub extern take_sealed: tracked function (sealed: Sealed);\n\
@@ -100,7 +100,7 @@ const TOKENS: &str = "pub extern Token: tracked Type;\n\
      \x20   -> (left: Deal(P), right: Deal(Q));\n\
      pub extern Seat: function (n: Nat) -> tracked Type;\n\
      pub extern sit_next: tracked function (n: Nat, seat: Seat(.Succ(n)));\n\
-     pub extern Frozen: function (n: Nat) -> 0 Type;\n\
+     pub extern Frozen: function (n: Nat) -> ghost Type;\n\
      pub extern freeze: tracked function (n: Nat, stake: Stake(n)) -> Frozen(n);\n\
      pub extern peek: function (n: Nat, frozen: Frozen(n), x: u64) -> u64;\n";
 
@@ -428,7 +428,7 @@ fn a_variant_is_opened_where_its_index_leaves_one_constructor() {
 fn a_constructor_written_for_a_token_finds_its_fields() {
     accepted(
         "a_constructor_written_for_a_token_finds_its_fields",
-        "fill = tracked function (full: 0 Bool, token: Token) {\n\
+        "fill = tracked function (full: ghost Bool, token: Token) {\n\
          \x20   take_holds(full = .True, holds = .Full);\n\
          };\n",
     );
@@ -783,7 +783,7 @@ fn a_variant_whose_index_leaves_two_constructors_is_not_opened() {
     refused(
         "a_variant_whose_index_leaves_two_constructors_is_not_opened",
         "LUS4018",
-        "shut = tracked function (full: 0 Bool, holds: Holds(full)) -> (holds) {\n\
+        "shut = tracked function (full: ghost Bool, holds: Holds(full)) -> (holds) {\n\
          \x20   take();\n\
          };\n",
     );
@@ -861,7 +861,7 @@ fn a_variant_whose_index_leaves_two_constructors_is_not_built() {
     refused(
         "a_variant_whose_index_leaves_two_constructors_is_not_built",
         "LUS4018",
-        "ajar = tracked function (full: 0 Bool, token: Token) -> (token) {\n\
+        "ajar = tracked function (full: ghost Bool, token: Token) -> (token) {\n\
          \x20   take_holds(full = full);\n\
          \x20   (token)\n\
          };\n",

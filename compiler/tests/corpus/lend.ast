@@ -91,7 +91,7 @@
                   (call
                     (path
                       (name vec)
-                      free)
+                      deallocate)
                     (arg vector
                       (name numbers))))
                 (expr
@@ -162,7 +162,7 @@
           (call
             (path
               (name vec)
-              free)
+              deallocate)
             (arg vector
               (name numbers))))
         (expr

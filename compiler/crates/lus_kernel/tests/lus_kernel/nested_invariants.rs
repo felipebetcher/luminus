@@ -12,7 +12,7 @@ use lus_kernel::Why;
 const NAMES: &str = "\
 atomic = std.atomic;
 invariant = std.invariant;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Ref, Part) = std.memory;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (SeqCell, Seen, View, In) = std.atomic;
@@ -27,7 +27,7 @@ fn under_two_sequential(wide: &str, at: &str, id: &str) -> String {
     format!(
         "{NAMES}\
 Inside = function (at: Ref(u64), id: Name) -> tracked Type {{
-    (value: 0 u64, cell: SeqCell(at, id, value))
+    (value: ghost u64, cell: SeqCell(at, id, value))
 }};
 
 read = function (

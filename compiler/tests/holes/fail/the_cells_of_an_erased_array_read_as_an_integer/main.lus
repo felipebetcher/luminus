@@ -3,4 +3,4 @@
 
 bytes = std.bytes;
 
-wide = function (cells: 0 Array(u8, 4)) -> bytes.Valid(u32, bytes.to_bytes(cells)) { _ };   //~ ERROR LUS3005
+wide = function (cells: ghost Array(u8, 4)) -> bytes.Valid(u32, bytes.to_bytes(cells)) { _ };   //~ ERROR LUS3005

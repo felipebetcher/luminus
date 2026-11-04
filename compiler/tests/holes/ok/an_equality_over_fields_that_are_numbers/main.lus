@@ -7,7 +7,7 @@
 
 (Part, part_sum) = std.memory;
 
-pub Units = 0 type {
+pub Units = ghost type {
     pub Nothing,
     pub Units(more: Nat, owed: Int, part: Part),
 };

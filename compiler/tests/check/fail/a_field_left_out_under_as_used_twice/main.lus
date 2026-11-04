@@ -7,7 +7,7 @@
 
 (Ref, Access) = std.memory;
 
-pub Entry = type { pub Entry(n: u64, at: Ref(u64), v: 0 u64, access: Access(at, .Init(v))) };
+pub Entry = type { pub Entry(n: u64, at: Ref(u64), v: ghost u64, access: Access(at, .Init(v))) };
 
 pub f = function (e: Entry) -> (got: u64, e: Entry) {
     .Entry(n, at) as whole = e;

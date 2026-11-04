@@ -2,13 +2,13 @@
 function (a: Nat, b: Nat) -> Nat
 
 -- every mark on a binder
-function (proof: 0 Type, value: 1 Nat, index: Nat) -> Nat
+function (proof: ghost Type, value: linear Nat, index: Nat) -> Nat
 
 -- a function type with no parameter
 function () -> Nat
 
 -- a dependent function type
-function (T: 0 Type, items: T) -> T
+function (T: ghost Type, items: T) -> T
 
 -- a lambda
 function (n: Nat) { succ(n); }
@@ -17,10 +17,10 @@ function (n: Nat) { succ(n); }
 add(1, 2)
 
 -- a call of a parameter of function type
-function (f: function (T: 0 Type, x: T) -> T) { f(3); }
+function (f: function (T: ghost Type, x: T) -> T) { f(3); }
 
 -- the same call with every argument
-function (f: function (T: 0 Type, x: T) -> T) { f(Nat, 3); }
+function (f: function (T: ghost Type, x: T) -> T) { f(Nat, 3); }
 
 -- a call of a lambda
 (function (n: Nat) { n; })(3)

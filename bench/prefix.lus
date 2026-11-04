@@ -19,20 +19,20 @@ prefix = function (
     count: u64,
     small: Lt(nat(count), pow2(32)),
     values: Ref(Array(u32, nat(count))),
-    from: 0 Array(u32, nat(count)),
+    from: ghost Array(u32, nat(count)),
     from_filled: Filled(from),
     read: Access(values, from),
     sums: Ref(Array(u64, nat(count))),
-    cells: 0 Array(u64, nat(count)),
+    cells: ghost Array(u64, nat(count)),
     filled: Filled(cells),
     access: Access(sums, cells),
-) -> (read, cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(sums, cells)) {
+) -> (read, cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(sums, cells)) {
     loop (
         i: u64 = 0,
         total: u64 = 0,
         total_ok: Le(nat(total), mul(nat(i), 4294967295)),
         i_ok: Le(nat(i), nat(count)),
-        cells: 0 Array(u64, nat(count)),
+        cells: ghost Array(u64, nat(count)),
         filled: Filled(cells),
         access: Access(sums, cells),
     ) {
@@ -49,29 +49,29 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     inputs: Array(u64, 2) = [65536, 12000];
     count = inputs[0];
     passes = inputs[1];
-    .Some(value = (at = values)) = memory.alloc_array(count, T = u32).made else {
+    .Some(value = (at = values)) = memory.allocate_array(count, T = u32).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Some(value = (at = sums)) = memory.alloc_array(count, T = u64).made else {
+    .Some(value = (at = sums)) = memory.allocate_array(count, T = u64).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = from, filled = from_filled) = data.random_u32(count, values, seed = 1);
     (cells = start, filled = start_filled) = data.random_u64(count, values = sums, seed = 2);
     done: (
         total: u64,
-        from: 0 Array(u32, nat(count)),
+        from: ghost Array(u32, nat(count)),
         from_filled: Filled(from),
         read: Access(values, from),
-        cells: 0 Array(u64, nat(count)),
+        cells: ghost Array(u64, nat(count)),
         filled: Filled(cells),
         access: Access(sums, cells),
     ) = loop (
         r: u64 = 0,
         total: u64 = 0,
-        from: 0 Array(u32, nat(count)),
+        from: ghost Array(u32, nat(count)),
         from_filled: Filled(from),
         read: Access(values, from),
-        cells: 0 Array(u64, nat(count)) = start,
+        cells: ghost Array(u64, nat(count)) = start,
         filled: Filled(cells) = start_filled,
         access: Access(sums, cells),
     ) {
@@ -81,11 +81,11 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         picked = sums[at];
         (to = changed) = convert(x = r, sign = .Unsigned, width = .W32);
         mut values[at] = changed;
-        self(r = r + 1, total = total ^ picked)
+        self(r = r + 1, total = xor(a = total, b = picked).result)
     };
     (total) = done;
-    memory.free_array(at = values);
-    memory.free_array(at = sums);
+    memory.deallocate_array(at = values);
+    memory.deallocate_array(at = sums);
     close_heap();
     report.print_hex(value = total);
     .Ok(value = { })

@@ -1,6 +1,6 @@
 //! A function type read one `Pi` at a time, through every `Pi` of a curried
 //! type. The kind of a definition, whether a function is an action by its
-//! type, and the sizes a `0 function` hands over are each a question asked
+//! type, and the sizes a `ghost function` hands over are each a question asked
 //! of this one reading (`lang.md` 1.2, 2.2 and rule 6 of 1.3).
 
 use crate::class::{self, Class4, class_of};

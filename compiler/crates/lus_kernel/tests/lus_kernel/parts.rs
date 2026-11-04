@@ -254,7 +254,7 @@ impl Fixture {
             may_not_end: vec![false; count],
             ..CheckInfo::default()
         };
-        // `add` gives a `Nat`, of class `0`, and is erased (`lang.md` 1.2).
+        // `add` gives a `Nat`, of class `ghost`, and is erased (`lang.md` 1.2).
         if let Some(entry) = info.erased.get_mut(self.p.add.index() as usize) {
             *entry = Kind::Erased;
         }

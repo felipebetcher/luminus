@@ -35,25 +35,25 @@
 //! **Arguments.** A call gives one [`ExternArg`] for each binder of the
 //! extern, erased ones included, and at `emit` one list of leaves for each,
 //! empty for an argument that is `Erased` or `Empty`. A `Type` argument is
-//! given as a value, since `T` in `alloc(T, ..)` decides how many bytes are
+//! given as a value, since `T` in `allocate(T, ..)` decides how many bytes are
 //! asked for, and so is a key, which chooses the instruction.
 //!
 //! **Operands.** A row reads its runtime arguments as the binders of the
 //! extern that are in the program, those not `Erased`, in the order they are
 //! written: `free(T, state, at, access, alloc)` has one, `at`, and so have
-//! `free_array` and `free_libc`, which are the same row. A proof or a token
+//! `deallocate_array` and `deallocate_libc`, which are the same row. A proof or a token
 //! added to an extern moves no operand. A row checks that the call has as
 //! many operands as it takes. The state of `spawn` is an operand only when
 //! its type is in the program, so the function the thread runs is the last
 //! one.
 //!
 //! **Memory** (`lang.md` 2.10 and 5). An address is a `Ref`, and the right
-//! to use it is a token, which is no argument at all. `alloc` and
-//! `alloc_array` are `malloc` of the size, checked against overflow for an
+//! to use it is a token, which is no argument at all. `allocate` and
+//! `allocate_array` are `malloc` of the size, checked against overflow for an
 //! array, and give one word, the address or zero; `resize_array` is
 //! `realloc`, and gives nothing back on failure: the caller holds the
 //! address still; an allocation of zero bytes, a resize to zero included,
-//! is `malloc(0)`; `free`, `free_array` and `free_libc` are `free`;
+//! is `malloc(0)`; `deallocate`, `deallocate_array` and `deallocate_libc` are `free`;
 //! `move_array` is `memmove` of the count times the size; `alloca` is an
 //! array on the stack. The heap and the host are tokens.
 //!
@@ -157,7 +157,7 @@
 //! **Vectors** (`lang.md` 2.11 and 5). Each operation of `simd.lus` is one
 //! row, generic in the sign, the width and the count of lanes, which are
 //! keys and nothing at the call. The vector type is read off the width and
-//! the count, and the sign chooses `min`, `max`, `shr`, `lt` and the folds of
+//! the count, and the sign chooses `min`, `max`, `shift_right`, `lt` and the folds of
 //! the order; `select` has two signs and reads neither. The operands are
 //! checked against that type, and the result is not read: what it states of
 //! each lane is erased, and costly to compare. A lane index is the `u64` the
@@ -202,15 +202,15 @@ use crate::rir::{
 /// says of each below names those alone.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Row {
-    /// `alloc(T, state)`: `malloc` of the size of `T`, and the test of the
+    /// `allocate(T, state)`: `malloc` of the size of `T`, and the test of the
     /// address against null.
     Alloc,
-    /// `alloc_array(T, state, count)`: `malloc` of the checked product.
+    /// `allocate_array(T, state, count)`: `malloc` of the checked product.
     AllocArray,
     /// `resize_array(T, n, state, at, _, count, ..)`: `realloc` of the
     /// checked product, or `malloc(0)` and `free(at)` for zero bytes.
     Resize,
-    /// `free`, `free_array` and `free_libc`, of `at`: `free`.
+    /// `deallocate`, `deallocate_array` and `deallocate_libc`, of `at`: `free`.
     Free,
     /// `move_array(T, n, count, .., source, target, ..)`: `memmove` of the
     /// product.
@@ -503,9 +503,9 @@ pub enum IntegerRow {
     Or,
     /// `xor(a, b)`.
     Xor,
-    /// `shl(a, b)`: a shift left.
+    /// `shift_left(a, b)`: a shift left.
     Shl,
-    /// `shr(a, b)`: a shift right, logical or arithmetic.
+    /// `shift_right(a, b)`: a shift right, logical or arithmetic.
     Shr,
     /// `lt(a, b)`: a compare, unsigned or signed.
     Lt,
@@ -527,9 +527,9 @@ pub enum IntegerRow {
     DivChecked,
     /// `rem_checked(a, b)`: the same compares, and a remainder.
     RemChecked,
-    /// `shl_checked(a, b)`: a compare of the count, and a shift left.
+    /// `shift_left_checked(a, b)`: a compare of the count, and a shift left.
     ShlChecked,
-    /// `shr_checked(a, b)`: a compare of the count, and a shift right.
+    /// `shift_right_checked(a, b)`: a compare of the count, and a shift right.
     ShrChecked,
     /// `convert(x)`: the bits at the other width, of a value that fits.
     Convert,
@@ -846,7 +846,7 @@ pub struct ExternArg<'r> {
     pub presence: Presence,
     /// The binder's type at this call, evaluated under the instance.
     pub ty: Value<'r>,
-    /// The argument itself, when it is a type: `T` of `alloc(T, ..)`. The table
+    /// The argument itself, when it is a type: `T` of `allocate(T, ..)`. The table
     /// reads nothing else of it, so `None` is fine for any other argument.
     pub value: Option<Value<'r>>,
 }
@@ -2900,7 +2900,7 @@ struct Answer {
     empty: u32,
 }
 
-/// The plan of `alloc` and `alloc_array`.
+/// The plan of `allocate` and `allocate_array`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Alloc {
     /// What one cell holds, or `None` when it has no size.
@@ -4604,7 +4604,7 @@ impl<'a> Emit<'_, 'a> {
         })
     }
 
-    /// `alloc` and `alloc_array`: the size in bytes, checked against
+    /// `allocate` and `allocate_array`: the size in bytes, checked against
     /// overflow for an array, then `malloc`, then the test of its address
     /// against null. Null and an overflow are the empty constructor; any
     /// other address is the one that holds it.

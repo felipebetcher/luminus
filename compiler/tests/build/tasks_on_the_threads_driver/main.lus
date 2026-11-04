@@ -31,7 +31,7 @@ listens = async function (ev: Ref(Bell), listen: Listen(ev)) -> (heard: u64, lis
 
 parent = async function () -> u64 {
     (heap = mine) = open_heap();
-    (made = bell_made, state = after_bell) = memory.alloc(T = Bell, state = mine);
+    (made = bell_made, state = after_bell) = memory.allocate(T = Bell, state = mine);
     .Some(value = (at = ev, access = bell_cell, alloc = bell_owned)) = bell_made else {
         .None {
             close_heap();
@@ -40,21 +40,21 @@ parent = async function () -> u64 {
     };
     mut ev.deref = .Bell(state = 0, pad = 0, waiter = 0);
     (listen = ear, ring = bell) = make_bell(ev);
-    (made = counter_made, state = after_counter) = memory.alloc(T = TaskCell(counts, (to = 4)), state = after_bell);
+    (made = counter_made, state = after_counter) = memory.allocate(T = TaskCell(counts, (to = 4)), state = after_bell);
     .Some(value = (at = counter, access = counter_cell, alloc = counter_owned)) = counter_made else {
         .None {
             end_bell(ev, listen = ear, ring = bell);
-            memory.free(at = ev);
+            memory.deallocate(at = ev);
             close_heap();
             0
         }
     };
-    (made = listener_made, state = after_listener) = memory.alloc(T = TaskCell(listens, (ev, listen = ear)), state = after_counter);
+    (made = listener_made, state = after_listener) = memory.allocate(T = TaskCell(listens, (ev, listen = ear)), state = after_counter);
     .Some(value = (at = listener, access = listener_cell, alloc = listener_owned)) = listener_made else {
         .None {
             end_bell(ev, listen = ear, ring = bell);
-            memory.free(at = counter);
-            memory.free(at = ev);
+            memory.deallocate(at = counter);
+            memory.deallocate(at = ev);
             close_heap();
             0
         }
@@ -101,14 +101,14 @@ parent = async function () -> u64 {
     .Join(result = heard, held = listener_back) = driver.join(task = listening, bound = driver.forever).await;
     driver.ended(at = listener, held = listener_back, joined = driver.surely(heard));
     (got = (heard = one, listen = ear_back)) = memory.move_out(at = listener.result.ref);
-    (state = after_first_free) = memory.free(at = listener, state = after_listener);
+    (state = after_first_free) = memory.deallocate(at = listener, state = after_listener);
     end_bell(ev, listen = ear_back, ring = rung);
-    (state = after_bell_free) = memory.free(at = ev, state = after_first_free);
+    (state = after_bell_free) = memory.deallocate(at = ev, state = after_first_free);
 
     .Join(result = counted, held = counter_back) = driver.join(task = counting, bound = driver.forever).await;
     driver.ended(at = counter, held = counter_back, joined = driver.surely(counted));
     (got = sum) = memory.move_out(at = counter.result.ref);
-    memory.free(at = counter, state = after_bell_free);
+    memory.deallocate(at = counter, state = after_bell_free);
     close_heap();
     match one == 1 {
         .Yes { sum }
@@ -119,7 +119,7 @@ parent = async function () -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = workers).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.alloc(T = TaskCell(parent, .Args)).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(parent, .Args)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = parent(), at = root, rt = here, D = workers) else {
@@ -129,7 +129,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the child heard the bell, and the other counted to 10"); }
         .No { puts(text = "a task gave another result"); }
     };
-    memory.free(at = root);
+    memory.deallocate(at = root);
     driver.close(rt = again);
     close_heap();
     .Ok(value = { })

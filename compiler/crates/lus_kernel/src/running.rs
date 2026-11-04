@@ -2,8 +2,8 @@
 //! definition, or a loop, whose body mentions an action where it runs is an
 //! action: a mention is enough, a call is not needed, as 2.8 reads what may
 //! not end. A mention runs unless it stands in an erased position (1.1): a
-//! type, an argument for a binder held at `0`, the value of a binding
-//! written `0`. The name of a definition given as a field of a constructor
+//! type, an argument for a binder held at `ghost`, the value of a binding
+//! written `ghost`. The name of a definition given as a field of a constructor
 //! or a tuple is held there and runs nothing, as in an instance of a trait.
 //!
 //! A projection of a closed value is read through where it reduces: the
@@ -306,9 +306,9 @@ fn variables(depth: u32) -> Env {
 
 /// True when the value `value` of a binding written `written`, of the type
 /// `ty` among the binders of `scope`, stands in an erased position: it is
-/// written `0`, or its type is of class `0`, and it is no call that stands
+/// written `ghost`, or its type is of class `ghost`, and it is no call that stands
 /// in code whatever it gives (rule 6 of `lang.md` 1.3). A value that may not
-/// end runs where it is written whatever its class, written `0` too (2.8).
+/// end runs where it is written whatever its class, written `ghost` too (2.8).
 fn erased_binding<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     scope: &Scope,
@@ -353,7 +353,7 @@ fn in_code<S: Terms>(kernel: &Kernel<'_, S>, value: TermId) -> bool {
 /// For a call of `head` with `count` arguments among the binders of
 /// `scope`, which arguments stand in an erased position: those for a
 /// parameter of a constructor's type, of a type former, of a decided hole,
-/// and for a binder held at `0` of the callee's type. A callee whose type is
+/// and for a binder held at `ghost` of the callee's type. A callee whose type is
 /// not written in reach has none.
 fn erased_args<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -400,8 +400,8 @@ fn erased_args<S: Terms>(
     open_flags(kernel, &telescope, scope.depth())
 }
 
-/// Which binders of a closed telescope are held at `0`: written `0`, or of
-/// a type of class `0`, each read among the binders before it.
+/// Which binders of a closed telescope are held at `ghost`: written `ghost`, or of
+/// a type of class `ghost`, each read among the binders before it.
 fn closed_flags<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     telescope: &Telescope,
@@ -424,7 +424,7 @@ fn closed_flags<S: Terms>(
 }
 
 /// Which binders of a telescope among `depth` variables of the scope are
-/// held at `0`. The variables of the scope have no type in reach, so a
+/// held at `ghost`. The variables of the scope have no type in reach, so a
 /// binder whose class rests on one is read as one that runs.
 fn open_flags<S: Terms>(
     kernel: &mut Kernel<'_, S>,

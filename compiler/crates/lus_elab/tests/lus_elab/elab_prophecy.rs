@@ -19,7 +19,7 @@ const NAMES: &str = "\
 prophecy = std.prophecy;
 invariant = std.invariant;
 (Prophecy) = std.prophecy;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Ref, Access) = std.memory;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 ";
@@ -195,7 +195,7 @@ two = function (x: u64, y: u64) -> (
 fn what_was_said_of_the_first_value_holds_of_the_value_resolved() {
     accepted(
         "\
-first = 0 function (values: List(u64)) -> u64 {
+first = ghost function (values: List(u64)) -> u64 {
     match values {
         .Nil { 0 }
         .Cons(head, _) { head }
@@ -208,9 +208,9 @@ kept = function (values: List(u64), got: u64, rest: List(u64), told: Eq(values, 
     .Refl
 };
 
-foresee = function (x: u64) -> (y: u64, will: 0 u64, same: Eq(will, y)) {
+foresee = function (x: u64) -> (y: u64, will: ghost u64, same: Eq(will, y)) {
     (values = future) = prophecy.new(V = u64);
-    will: 0 u64 = first(future);
+    will: ghost u64 = first(future);
     (same = said) = prophecy.resolve(value = x);
     prophecy.end();
     (y = x, will = will, same = kept(said))
@@ -277,7 +277,7 @@ f = function (x: u64) -> (y: u64) {
 fn a_prophecy_is_not_resolved_with_an_erased_binder() {
     refused(
         "\
-f = function (x: 0 u64) -> (y: u64) {
+f = function (x: ghost u64) -> (y: u64) {
     (values = future) = prophecy.new(V = u64);
     (rest = later) = prophecy.resolve(value = x);
     prophecy.end();
@@ -294,7 +294,7 @@ f = function (x: 0 u64) -> (y: u64) {
 fn a_prophecy_is_not_resolved_with_what_it_says() {
     refused(
         "\
-first = 0 function (values: List(u64)) -> u64 {
+first = ghost function (values: List(u64)) -> u64 {
     match values {
         .Nil { 0 }
         .Cons(head, _) { head }
@@ -335,13 +335,13 @@ f = tracked function (x: u64, name: Name, values: List(u64), seer: Prophecy(name
 fn an_access_that_holds_a_prophecy_is_not_split() {
     let shown = refused(
         "\
-Seer = 1 type (name: Name, values: List(u64)) { Seer(n: u64, sight: Prophecy(name, values)) };
+Seer = linear type (name: Name, values: List(u64)) { Seer(n: u64, sight: Prophecy(name, values)) };
 
 half = tracked function (
     name: Name,
     values: List(u64),
     at: Ref(Seer(name, values)),
-    held: 0 Seer(name, values),
+    held: ghost Seer(name, values),
     piece: Access(at, held, 1/2),
 ) -> (piece) { };
 
@@ -349,7 +349,7 @@ both = tracked function (
     name: Name,
     values: List(u64),
     at: Ref(Seer(name, values)),
-    held: 0 Seer(name, values),
+    held: ghost Seer(name, values),
     access: Access(at, held),
 ) -> (access) {
     half(at);

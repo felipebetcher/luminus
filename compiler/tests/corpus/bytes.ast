@@ -35,7 +35,7 @@
         (name Byte)))))
 (extern (pub) piece
   (type
-    (mark 0
+    (mark ghost
       (function
         (binder T
           (type
@@ -145,7 +145,7 @@
                 (number 256)))))))))
 (extern (pub) low_byte
   (type
-    (mark 0
+    (mark ghost
       (function
         (binder n
           (type
@@ -1026,7 +1026,7 @@
                             (arg
                               (name b1))))))))))))))))
 (def (pub) pick
-  (mark 0
+  (mark ghost
     (function
       (binder T
         (type
@@ -1064,14 +1064,14 @@
         (name Bool)))
     (binder yes
       (type
-        (mark 0
+        (mark ghost
           (type))))
     (binder no
       (type
-        (mark 0
+        (mark ghost
           (type))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1687,7 +1687,7 @@
                 (arg
                   (name T))))))))))
 (def (pub) content_bytes
-  (mark 0
+  (mark ghost
     (function
       (binder T
         (type
@@ -1777,7 +1777,7 @@
           (arg
             (name kind)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1849,7 +1849,7 @@
             (type
               (name T)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder cells
       (type
@@ -1861,7 +1861,7 @@
               (arg
                 (name T)))))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1928,7 +1928,7 @@
           (arg
             (name layout)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -2182,7 +2182,7 @@
       (type
         (name T)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -2471,7 +2471,7 @@
             (type
               (name Nat)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder size
       (type
@@ -2489,7 +2489,7 @@
       (type
         (name Nat)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -2588,7 +2588,7 @@
       (type
         (name Nat)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -3021,7 +3021,7 @@
                                 (arg
                                   (name width))))))))))))))))))
 (def (pub) Valid
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder T
@@ -3100,7 +3100,7 @@
                 (arg
                   (number 0))))))))))
 (def (pub) from_bytes
-  (mark 0
+  (mark ghost
     (function
       (binder T
         (type
@@ -3131,7 +3131,7 @@
               (name valid)
               value)))))))
 (def (pub) Kept
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder T
@@ -6364,7 +6364,7 @@
             (type
               (name Nat)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder serial
       (type
@@ -7191,7 +7191,7 @@
         (name Bool)))
     (binder Held
       (type
-        (mark 0
+        (mark ghost
           (type))))
     (binder long
       (type
@@ -9759,7 +9759,7 @@
       (type
         (name Nat)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -9800,7 +9800,7 @@
             (type
               (name Nat)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder bytes
       (type
@@ -9827,7 +9827,7 @@
       (type
         (name Nat)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -9949,7 +9949,7 @@
       (type
         (name Nat)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -10640,7 +10640,7 @@
       (type
         (name Nat)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -11689,7 +11689,7 @@
             (type
               (name Nat)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder Q
       (type
@@ -11701,7 +11701,7 @@
             (type
               (name Nat)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder serial
       (type
@@ -12194,11 +12194,11 @@
         (name Bool)))
     (binder Held
       (type
-        (mark 0
+        (mark ghost
           (type))))
     (binder Free
       (type
-        (mark 0
+        (mark ghost
           (type))))
     (binder long
       (type
@@ -12983,7 +12983,7 @@
                         (field_pat
                           (name seen))
                         (field_pat
-                          (name free))
+                          (name pad))
                         (body
                           (block
                             (tail
@@ -13009,7 +13009,7 @@
                                 (arg
                                   (name seen))
                                 (arg
-                                  (name free))))))))
+                                  (name pad))))))))
                     (arg
                       (name value))
                     (arg
@@ -14763,7 +14763,7 @@
                         (field_pat
                           (name seen))
                         (field_pat
-                          (name free))
+                          (name pad))
                         (body
                           (block
                             (tail
@@ -14786,7 +14786,7 @@
                                 (arg
                                   (name seen))
                                 (arg
-                                  (name free))))))))
+                                  (name pad))))))))
                     (arg
                       (name read))
                     (arg
@@ -15615,7 +15615,7 @@
                 (name T)))))
         (binder item
           (type
-            (mark 0
+            (mark ghost
               (name T))))
         (binder part
           (type
@@ -15685,7 +15685,7 @@
                         (name T)))))))))
         (binder bytes
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -15846,7 +15846,7 @@
               (name n)))))
       (binder cells
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -15855,7 +15855,7 @@
                 (name n))))))
       (binder old
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -16023,7 +16023,7 @@
                           (name tail))))))))))))))
 (extern (pub) from_numbers
   (type
-    (mark 0
+    (mark ghost
       (function
         (binder sign
           (type
@@ -16100,7 +16100,7 @@
                 (name values)))))))))
 (extern (pub) address_as
   (type
-    (mark 0
+    (mark ghost
       (function
         (binder U
           (type
@@ -16667,7 +16667,7 @@
                 (arg
                   (name long))))))))))
 (def (pub) number_at
-  (mark 0
+  (mark ghost
     (function
       (binder values
         (type
@@ -17081,7 +17081,7 @@
               (name n)))))
       (binder cells
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -17272,7 +17272,7 @@
       (type
         (type)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -17836,7 +17836,7 @@
             (type
               (name Nat)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder Q
       (type
@@ -17848,7 +17848,7 @@
             (type
               (name Nat)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder test
       (type
@@ -18673,11 +18673,11 @@
         (name Bool)))
     (binder Held
       (type
-        (mark 0
+        (mark ghost
           (type))))
     (binder Moved
       (type
-        (mark 0
+        (mark ghost
           (type))))
     (binder fits
       (type
@@ -21182,7 +21182,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder each
       (type
@@ -21907,7 +21907,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder n
       (type
@@ -22065,7 +22065,7 @@
         (let
           (name value)
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -22145,7 +22145,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder n
       (type
@@ -22321,16 +22321,16 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (result
-        (mark *
+        (mark free
           (type))))))
 (def (pub) unaligned_size
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (result
       (call
@@ -22356,7 +22356,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (result
       (call
@@ -22380,7 +22380,7 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder item
         (type
@@ -22395,7 +22395,7 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder item
         (type
@@ -22410,7 +22410,7 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder item
         (type
@@ -22433,7 +22433,7 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder item
         (type
@@ -22458,7 +22458,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder item
       (type
@@ -22515,7 +22515,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder U
       (type

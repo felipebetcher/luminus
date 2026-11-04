@@ -9,7 +9,7 @@
 (Ref, Access) = std.memory;
 
 Box = type (n: Nat) {
-    Box(count: u64, before: 0 Array(u8, n), full: Filled(before)),
+    Box(count: u64, before: ghost Array(u8, n), full: Filled(before)),
 };
 
 Which = type (k: Option(Nat)) {
@@ -30,7 +30,7 @@ count_of = function (n: Nat, k: Option(Nat), which: Which(k), box: Box(n)) -> u6
     }
 };
 
-peek = function (p: Ref(u64), old: 0 u64, r: Access(p, .Init(old), part = _)) -> (got: u64, r) {
+peek = function (p: Ref(u64), old: ghost u64, r: Access(p, .Init(old), part = _)) -> (got: u64, r) {
     (got = p.deref)
 };
 

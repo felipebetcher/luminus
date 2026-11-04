@@ -21,6 +21,6 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     // numbers: Vec(.Nil, T = u64). It holds the access to its block and the
     // Alloc of it, so it is used once: an empty Vec may be freed, and without
     // the `free` it is left at the `}`, which is an error (lang.md 2.7).
-    vec.free(vector = numbers);
+    vec.deallocate(vector = numbers);
     close_heap();
 };

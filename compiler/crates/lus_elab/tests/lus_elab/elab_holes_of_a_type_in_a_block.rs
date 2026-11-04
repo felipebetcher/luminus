@@ -66,7 +66,7 @@ fn the_same_type_for_a_parameter_is_decided_at_the_end_of_the_definition() {
         "pub g = function (\n\
          \x20   k: u64,\n\
          \x20   small: Lt(nat(k), 10),\n\
-         \x20   cells: 0 Array(u64, nat(add_exact(a = k, b = 1).sum)),\n\
+         \x20   cells: ghost Array(u64, nat(add_exact(a = k, b = 1).sum)),\n\
          ) -> Unit {\n\
          \x20   .Unit\n\
          };\n",

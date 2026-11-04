@@ -7,8 +7,8 @@
 
 Rd = type { Rd(size: u64, n: Nat, whole: Eq(nat(size), n)) };
 
-resize = function (op: Ref(Rd), asked: 0 Rd, access: Access(op, .Init(asked)))
-    -> (done: u8, after: 0 Rd, access: Access(op, .Init(after))) {
+resize = function (op: Ref(Rd), asked: ghost Rd, access: Access(op, .Init(asked)))
+    -> (done: u8, after: ghost Rd, access: Access(op, .Init(after))) {
     mut op.size = 7;
     (done = 0)    //~ ERROR LUS3001
 };

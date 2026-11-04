@@ -16,7 +16,7 @@ fn accepted(text: &str) -> Out {
     out
 }
 
-/// A `match` on a key of a type held at `0` is no `match` on an erased
+/// A `match` on a key of a type held at `ghost` is no `match` on an erased
 /// value: each copy takes one branch.
 #[test]
 fn a_match_on_a_key_is_decided_in_each_copy() {
@@ -69,7 +69,7 @@ fn a_literal_at_a_key_fits_every_type_the_key_gives() {
 #[test]
 fn a_literal_at_a_sign_that_is_no_key_cannot_be_typed() {
     let out = run_main(
-        "pub zero = function (sign: Sign) -> (x: 0 Integer(sign, .W32)) {\n\
+        "pub zero = function (sign: Sign) -> (x: ghost Integer(sign, .W32)) {\n\
          \x20   (x = 0)\n\
          };\n",
     );

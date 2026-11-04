@@ -18,8 +18,8 @@ outer = async function (other: Ref(TaskCell(echo, (x = 1)))) -> u64 { 2 };
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = child)) = memory.alloc(T = TaskCell(echo, (x = 1))).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.alloc(T = TaskCell(outer, (other = child))).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = child)) = memory.allocate(T = TaskCell(echo, (x = 1))).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(outer, (other = child))).made else { .None { .Error(reason = exit(status = 1)) } };
     .Ok(value = (rt = again)) = driver.block_on(fut = outer(other = child), at = root, rt = here, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
@@ -27,8 +27,8 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the task ended with 2"); }
         .No { puts(text = "the task gave another result"); }
     };
-    memory.free(at = root);
-    memory.free(at = child);
+    memory.deallocate(at = root);
+    memory.deallocate(at = child);
     driver.close(rt = again, D = inline);
     close_heap();
     .Ok(value = { })

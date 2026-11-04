@@ -1,10 +1,10 @@
-error[LUS4001]: usage of `name` does not match its type: `other` is used more than once, and its binder says `1`
+error[LUS4001]: usage of `name` does not match its type: `other` is used more than once, and its binder says `linear`
   --> compiler/tests/check/fail/a_catch_all_name_used_twice/main.lus:15:46
    |
 15 |         other { pair(first = other, second = other) }   //~ ERROR LUS4001
    |                                              ^^^^^
    = path: other
-   = mark: 1
+   = mark: linear
    = count: more than once
 note: first use
   --> compiler/tests/check/fail/a_catch_all_name_used_twice/main.lus:15:30

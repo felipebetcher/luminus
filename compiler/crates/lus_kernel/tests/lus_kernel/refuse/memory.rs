@@ -171,8 +171,8 @@ fn a_cast_along_an_equation_of_parts_that_no_hypothesis_gives_is_refused() {
 #[test]
 fn a_cast_whose_family_mentions_a_value_that_holds_a_token_is_accepted() {
     // `lang.md` 2.5, 3.8: the family `function (x) { Access(p, old, x) }`
-    // captures `old`, held at `0`. The token of a `Keeper` is not objective,
-    // but held at `0` it is no resource and gives no fact.
+    // captures `old`, held at `ghost`. The token of a `Keeper` is not objective,
+    // but held at `ghost` it is no resource and gives no fact.
     let (mut fm, _) = forms::whole_by_proof(Proof::Right);
     fm.c.b.signature.set_objective(fm.heap_token, false);
     fm.accepted();
@@ -343,7 +343,7 @@ fn a_mend_whose_content_is_ill_typed_in_an_erased_field_is_refused() {
 }
 
 /// ```text
-/// stuck = function (p: Ref(Point), held: 0 Content(Point), access: Access(p, held))
+/// stuck = function (p: Ref(Point), held: ghost Content(Point), access: Access(p, held))
 ///     -> Access(p, held) {
 ///     c = cut(access);
 ///     mend(held, c.shell)
@@ -415,7 +415,7 @@ fn a_tracked_field_that_comes_out_below_part_1_at_its_own_part_is_refused() {
 
 #[test]
 fn a_cut_bound_in_an_erased_binding_is_refused() {
-    // same = function (p: Ref(Point), old: 0 Point, access: 0 Access(p, old)) -> Eq(p, p) {
+    // same = function (p: Ref(Point), old: ghost Point, access: ghost Access(p, old)) -> Eq(p, p) {
     //     c = cut(access); .Refl
     // };
     let mut fm = Fm::new();
@@ -453,7 +453,7 @@ fn a_cut_bound_in_an_erased_binding_is_refused() {
 
 // ---- parts ---------------------------------------------------------------------
 
-/// `id = function (p: Ref(u64), held: 0 Content(u64), access: Access(p, held, <taken>))
+/// `id = function (p: Ref(u64), held: ghost Content(u64), access: Access(p, held, <taken>))
 ///     -> Access(p, held, <given>) { access };`
 fn parts(taken: E, given: E) -> (Fm, lus_core::ids::GlobalId) {
     let mut fm = Fm::new();
@@ -750,7 +750,7 @@ fn pieces_of_a_buf(fm: &Fm, swapped: bool) -> E {
     }
 }
 
-/// `split = function (p: Ref(Buf), old: 0 Buf, access: Access(p, old)) ->
+/// `split = function (p: Ref(Buf), old: ghost Buf, access: Access(p, old)) ->
 /// <pieces> { <body> }`.
 fn over_a_buf(result: fn(&Fm) -> E, body: E) -> (Fm, GlobalId) {
     let mut fm = Fm::new();
@@ -825,14 +825,14 @@ fn the_address_of_a_dependent_field_is_no_address_of_the_field_at_one_value() {
 #[test]
 fn a_tuple_type_whose_value_is_not_named_self_is_a_record_and_no_some_type() {
     // A some-type is told by the name of its value, `self`, which no source
-    // writes (`lang.md` 2.3). `(cap: 0 u64, data: Rows(cap))` is a record
+    // writes (`lang.md` 2.3). `(cap: ghost u64, data: Rows(cap))` is a record
     // of two fields, whose cell is cut field by field, and the cell of
     // `data` is a cell of the some-type.
     let (fm, id) = address_of_a_dependent_field(Some("data"));
     fm.refused_for(id, Why::Mismatch);
 }
 
-/// `again = function (p: Ref(Point), old: 0 Point, access: Access(p, old))
+/// `again = function (p: Ref(Point), old: ghost Point, access: Access(p, old))
 /// -> Access(p, old) { match cut(access) { (x, y, shell) { mend(old, shell,
 /// x, y) } } }`. A branch has a hypothesis between its scrutinee and what it
 /// matched (`lang.md` 2.6), and a cut stands in code only, so no type states
@@ -865,7 +865,7 @@ fn a_cut_taken_apart_where_it_stands_has_no_hypothesis_to_state() {
 
 // ---- the goal of a decided hole ----------------------------------------------------
 
-/// `lemma = function (token: 0 Heap, f: 0 function (x: u64) -> u64, h: 0
+/// `lemma = function (token: ghost Heap, f: ghost function (x: u64) -> u64, h: 0
 /// Eq(u64, <left>, <right>)) -> Splits(u64) { _ }`, where the hole is decided
 /// in the scope `[token, f, h]`: its goal is the `Pi` over that scope to
 /// `Splits(u64)`. The goal states a fact and nothing of it is in the program,
@@ -1046,7 +1046,7 @@ fn the_address_of_a_field_is_taken_only_where_its_constructor_is_visible() {
 // ---- a `match` on an address -------------------------------------------------------
 
 /// ```text
-/// woken = function (p: Ref(Seat), old: 0 Seat, access: Access(p, .Init(old)))
+/// woken = function (p: Ref(Seat), old: ghost Seat, access: Access(p, .Init(old)))
 ///     -> Access(p, .Init(old)) {
 ///     r = read(p, access);
 ///     match p {          // the tag read through r.access

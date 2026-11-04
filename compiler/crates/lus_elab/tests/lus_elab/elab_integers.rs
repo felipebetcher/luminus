@@ -10,8 +10,8 @@ use crate::elab_lib;
 use elab_lib::{Out, as_written};
 
 const PRELUDE: &str = "\
-pub Unit = 0 type { pub Unit };
-pub extern NoSize: function (T: Type) -> 0 Type;
+pub Unit = ghost type { pub Unit };
+pub extern NoSize: function (T: Type) -> ghost Type;
 pub Nat = type {
     pub Zero,
     pub Succ(pred: Self),
@@ -23,9 +23,9 @@ pub Int = type {
 ";
 
 const MACHINE: &str = "\
-pub Sign = 0 type { pub Unsigned, pub Signed };
-pub Width = 0 type { pub W8, pub W16, pub W32, pub W64 };
-pub extern Integer: function (sign: Sign, width: Width) -> * Type;
+pub Sign = ghost type { pub Unsigned, pub Signed };
+pub Width = ghost type { pub W8, pub W16, pub W32, pub W64 };
+pub extern Integer: function (sign: Sign, width: Width) -> free Type;
 pub u8 = Integer(.Unsigned, .W8);
 pub u16 = Integer(.Unsigned, .W16);
 pub u32 = Integer(.Unsigned, .W32);

@@ -213,7 +213,7 @@ fn a_const_whose_value_form_has_another_type_is_refused() {
 #[test]
 fn two_types_have_one_layout_once_their_erased_indices_are_removed() {
     let mut s = setup();
-    // Box(n: 0 Nat) { Box(item: u64) }
+    // Box(n: ghost Nat) { Box(item: u64) }
     let n = s.m.b.erased("n", s.m.nat_ty);
     let boxed = s.m.b.declare_type("Box", &[n], &[]);
     let item = s.m.b.binder(Mark::Many, "item", s.m.u64_ty);
@@ -295,7 +295,7 @@ fn nat_eq(s: &mut Setup, left: TermId, right: TermId) -> TermId {
     s.m.b.app(head, &[s.m.nat_ty, left, right])
 }
 
-/// `name = type (n: 0 Nat) { mk(data: field) }`, with `field` under `n`.
+/// `name = type (n: ghost Nat) { mk(data: field) }`, with `field` under `n`.
 fn sized_type(s: &mut Setup, name: &str, field: TermId) -> TypeConId {
     let n = s.m.b.erased("n", s.m.nat_ty);
     let id = s.m.b.declare_type(name, &[n], &[]);
@@ -304,7 +304,7 @@ fn sized_type(s: &mut Setup, name: &str, field: TermId) -> TypeConId {
     id
 }
 
-/// `Buf = type (n: 0 Nat) { mk(data: [u64; n]) }`.
+/// `Buf = type (n: ghost Nat) { mk(data: [u64; n]) }`.
 fn buf_type(s: &mut Setup) -> TypeConId {
     let n = s.m.b.var(0);
     let data = s.m.b.array(s.m.u64_ty, n);
@@ -354,7 +354,7 @@ fn a_type_sized_by_equal_parameters_has_one_layout() {
 #[test]
 fn a_parameter_that_sizes_a_nested_type_is_part_of_the_layout() {
     let mut s = setup();
-    // Wrap = type (n: 0 Nat) { mk(data: Buf(n)) }
+    // Wrap = type (n: ghost Nat) { mk(data: Buf(n)) }
     let buf = buf_type(&mut s);
     let n = s.m.b.var(0);
     let inner = applied(&mut s, buf, &[n]);
@@ -368,7 +368,7 @@ fn a_parameter_that_sizes_a_nested_type_is_part_of_the_layout() {
 #[test]
 fn a_parameter_a_nested_type_does_not_size_is_no_part_of_the_layout() {
     let mut s = setup();
-    // Tag = type (n: 0 Nat) { mk(data: u64) }; Held = type (n: 0 Nat) { mk(data: Tag(n)) }
+    // Tag = type (n: ghost Nat) { mk(data: u64) }; Held = type (n: ghost Nat) { mk(data: Tag(n)) }
     let data = s.m.u64_ty;
     let tag = sized_type(&mut s, "Tag", data);
     let n = s.m.b.var(0);
@@ -411,7 +411,7 @@ fn a_length_no_fact_decides_has_no_one_layout() {
 
 // ---- a field of class 0 by its type ------------------------------------------
 
-/// `Proof = 0 type (n: 0 Nat)`, with no constructor, applied to the term.
+/// `Proof = ghost type (n: ghost Nat)`, with no constructor, applied to the term.
 fn proof_of(s: &mut Setup, n: TermId) -> TermId {
     let m = s.m.b.erased("m", s.m.nat_ty);
     let proof = s.m.b.declare_type_of("Proof", &[m], &[], Some(Class::Zero));
@@ -421,8 +421,8 @@ fn proof_of(s: &mut Setup, n: TermId) -> TermId {
 #[test]
 fn a_field_of_class_zero_by_its_type_is_no_part_of_the_layout() {
     let mut s = setup();
-    // Tagged = type (n: 0 Nat) { mk(item: u64, proof: Proof([u64; n])) },
-    // whose second field has no `0` mark.
+    // Tagged = type (n: ghost Nat) { mk(item: u64, proof: Proof([u64; n])) },
+    // whose second field has no `ghost` mark.
     let n = s.m.b.var(0);
     let proof = proof_of(&mut s, n);
     let tagged = s.m.b.erased("n", s.m.nat_ty);
@@ -555,7 +555,7 @@ fn a_former_held_inside_itself_at_larger_arguments_has_no_layout() {
 #[test]
 fn a_former_held_twice_inside_itself_at_a_field_it_opened_has_no_layout() {
     let mut s = setup();
-    // Twice(T) { mk(n: u64, X: 0 Type, l: Twice(X), r: Twice(X)) } at u64:
+    // Twice(T) { mk(n: u64, X: ghost Type, l: Twice(X), r: Twice(X)) } at u64:
     // each level is another type and never a larger one, and there are
     // twice as many at each level.
     let sort = s.m.b.sort();

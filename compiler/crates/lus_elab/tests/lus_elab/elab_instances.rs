@@ -13,7 +13,7 @@ use lus_elab::{passes, top};
 
 /// The prelude: `Unit` is a fact, as the library writes it.
 const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = 0 type { pub Unit };\n";
+     pub Unit = ghost type { pub Unit };\n";
 
 /// The machine: `u64` and one value of it.
 const MACHINE: &str = crate::machine!("pub one: u64 = 1;\n");
@@ -25,8 +25,8 @@ const MACHINE: &str = crate::machine!("pub one: u64 = 1;\n");
 /// bound has a default.
 const TOKENS: &str = "(Unit, Nat) = std.prelude;\n\
      pub extern Token: tracked Type;\n\
-     pub extern Fact: 0 Type;\n\
-     pub Side = 0 type { pub Left, pub Right };\n\
+     pub extern Fact: ghost Type;\n\
+     pub Side = ghost type { pub Left, pub Right };\n\
      pub extern Pending: function (P: tracked Type) -> tracked Type;\n\
      pub extern Released: function (Q: tracked Type) -> tracked Type;\n\
      pub extern Mask: function (bound: Nat) -> tracked Type;\n\
@@ -42,12 +42,12 @@ const TOKENS: &str = "(Unit, Nat) = std.prelude;\n\
      );\n\
      pub extern drop: tracked function (Q: tracked Type, gone: Released(Q));\n\
      pub extern bounded: tracked function (bound: Nat = .Zero, mask: Mask(bound)) -> (mask);\n\
-     pub extern free: tracked function (bound: Nat = .Zero) -> (mask: Mask(bound));\n";
+     pub extern fresh: tracked function (bound: Nat = .Zero) -> (mask: Mask(bound));\n";
 
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Unit, Nat) = std.prelude;\n\
      (u64) = std.machine;\n\
-     (Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, free) = std.tokens;\n";
+     (Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;\n";
 
 /// The codes of the errors of one file over the library, the ones of the
 /// elaborator and then the ones of the passes over the core, and their text.
@@ -127,7 +127,7 @@ fn the_field_that_is_a_token_at_the_call_is_counted() {
     assert!(text.contains("out"), "{text}");
 }
 
-/// Where the type at the instance is of class `0`, the binder holds a fact
+/// Where the type at the instance is of class `ghost`, the binder holds a fact
 /// and nothing is counted (`lang.md` 1.2): the `got` of a `Pending(Fact)`
 /// is a `Fact`, which nothing has to use, and a `Fact` given for `held` is
 /// only mentioned.
@@ -145,7 +145,7 @@ fn a_tracked_binder_holds_a_fact_where_its_type_is_of_class_zero() {
     );
 }
 
-/// In a generic body the type counts as `1`, and the binder is held as its
+/// In a generic body the type counts as `linear`, and the binder is held as its
 /// mark says: a `Q` given for `held` is used by the call.
 #[test]
 fn a_tracked_binder_counts_in_a_generic_body() {
@@ -169,14 +169,14 @@ fn a_tracked_binder_counts_in_a_generic_body() {
 
 // ---- the marks on a type of a class not known -----------------------------------
 
-/// `tracked` and `1` are accepted on a type whose class a sort only says
+/// `tracked` and `linear` are accepted on a type whose class a sort only says
 /// what it counts as, and are errors on a type whose class is known
 /// (`lang.md` 1.2).
 #[test]
 fn a_mark_is_accepted_on_a_type_that_only_counts_as_its_class() {
     passes(
         "extern keep: tracked function (Q: tracked Type, mine: tracked Q) -> (mine);\n\
-         extern once: function (T: 1 Type, x: 1 T) -> T;\n",
+         extern once: function (T: linear Type, x: linear T) -> T;\n",
     );
     fails(
         "LUS2018",
@@ -260,7 +260,7 @@ fn an_implicit_binder_with_a_default_is_left_out_and_found() {
 #[test]
 fn an_implicit_binder_with_a_default_of_an_erased_function_is_found() {
     passes(
-        "Box = 0 type (n: Nat) { Box };\n\
+        "Box = ghost type (n: Nat) { Box };\n\
          count = function (n: Nat = .Zero, b: Box(n)) -> Nat { n };\n\
          left_out = function (x: Box(.Succ(.Zero))) -> Box(count(x)) { x };\n\
          written = function (x: Box(.Succ(.Zero))) -> Box(count(x, n = .Succ(.Zero))) { x };\n",
@@ -273,7 +273,7 @@ fn an_implicit_binder_with_a_default_of_an_erased_function_is_found() {
 /// entries that are written come after the positional ones.
 #[test]
 fn a_positional_binder_after_a_default_left_out_is_written_by_name() {
-    let pick = "Box = 0 type (n: Nat) { Box };\n\
+    let pick = "Box = ghost type (n: Nat) { Box };\n\
                 Held = function (n: Nat) -> Type { Box(n) };\n\
                 pick = function (n: Nat = .Zero, m: Nat, ok: Held(n)) -> Nat { m };\n";
     passes(&format!(
@@ -297,19 +297,19 @@ fn a_positional_binder_after_a_default_left_out_is_written_by_name() {
     );
 }
 
-/// Where nothing fixes the binder the call gets the default: `free()` gives
+/// Where nothing fixes the binder the call gets the default: `fresh()` gives
 /// a `Mask(.Zero)`.
 #[test]
 fn a_binder_that_nothing_fixes_takes_its_default() {
     passes(
         "zero = tracked function () -> (mask: Mask(.Zero)) {\n\
-         \x20   free();\n\
+         \x20   fresh();\n\
          };\n",
     );
     fails(
         "LUS4018",
         "other = tracked function (n: Nat) -> (mask: Mask(.Succ(n))) {\n\
-         \x20   free();\n\
+         \x20   fresh();\n\
          };\n",
     );
 }

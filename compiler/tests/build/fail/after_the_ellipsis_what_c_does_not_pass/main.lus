@@ -10,7 +10,7 @@
 
 Pair = (a: u32, b: u32);
 
-Flag = * type { On, Off };
+Flag = free type { On, Off };
 
 extern narrow: function (descriptor: i32, ..., mode: u16) -> (result: i32);
 extern byte: function (descriptor: i32, ..., small: u8) -> (result: i32);

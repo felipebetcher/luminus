@@ -401,7 +401,7 @@ struct Read<'r> {
     found: IdMap<(Shared<'r>, u32, bool), Option<Hit>>,
     /// The number of each stack of definitions the walk has stood inside,
     /// by the stack under it and the definition on top. The empty stack is
-    /// `0`.
+    /// `ghost`.
     stacks: IdMap<(u32, Opened), u32>,
     /// The number of the stack the walk stands inside at each depth, the
     /// innermost last.

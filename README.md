@@ -41,7 +41,7 @@ is reached by a path, `std.vec`.
 | `std/vec.lus` | a growable array |
 | `std/chain.lus` | a linked stack of `u64` |
 | `std/dlist.lus` | a doubly linked list of `u64` |
-| `std/ghost.lus` | ghost state: tokens that stand for no memory |
+| `std/ghost_state.lus` | ghost state: tokens that stand for no memory |
 | `std/prophecy.lus` | a token for values the program has not computed yet |
 | `std/trade.lus` | a trade: whoever gives a `Give` gets a `Get`, once |
 | `std/invariant.lus` | a content that several holders share, each of whom opens it for a moment |
@@ -61,7 +61,7 @@ is reached by a path, `std.vec`.
 | `examples/lend.lus` | one element of a `Vec`, lent in place and taken back |
 | `examples/counter.lus` | a counter in a cell of static memory |
 | `examples/table.lus` | a table the checker builds, read from two functions |
-| `examples/widths.lus` | one use of each integer type and of each operator |
+| `examples/widths.lus` | one use of each integer type, of each operator and of each operation of bits |
 | `examples/bits.lus` | one use of each operation on integers called by name, with a proof that rests on what it gives |
 | `examples/floating.lus` | one use of each operation on floats, with proofs that rest on what they give |
 | `examples/error.lus` | the error of a sum, an exact difference and a fused multiply-add, proved of floats the program reads |

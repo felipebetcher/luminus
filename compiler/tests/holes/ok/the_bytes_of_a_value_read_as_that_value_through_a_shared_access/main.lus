@@ -13,11 +13,11 @@ Padded = type {
 
 same_word = function (
     at: Ref(u64),
-    w: 0 u64,
+    w: ghost u64,
     p: Part,
     aligned: Aligned(u64, at),
     access: Access(at, w, p),
-) -> (item: 0 u64, cell: Access(bytes.value_at(raw = bytes.bytes_of(at), T = u64), item, p)) {
+) -> (item: ghost u64, cell: Access(bytes.value_at(raw = bytes.bytes_of(at), T = u64), item, p)) {
     raw = bytes.bytes_of(at);
     (bytes = held) = bytes.as_full_bytes(at, item = w, part = p, access = access);
     (cell) = bytes.as_value(
@@ -34,7 +34,7 @@ whole = function (
     raw: Ref(Array(Byte, 16)),
     aligned: Aligned(Padded, raw),
     access: Access(raw, [.Init(bytes.number(n = 0)); 16]),
-) -> (item: 0 Padded, cell: Access(bytes.value_at(raw, T = Padded), item)) {
+) -> (item: ghost Padded, cell: Access(bytes.value_at(raw, T = Padded), item)) {
     (cell) = bytes.as_value(raw, T = Padded, part = 1, aligned = aligned, access = access);
     (cell)
 };

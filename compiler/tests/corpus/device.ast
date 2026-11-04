@@ -44,7 +44,7 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder at
         (type
@@ -80,7 +80,7 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder at
         (type
@@ -231,7 +231,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -322,7 +322,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -414,7 +414,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder at
         (type
@@ -467,7 +467,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder at
         (type

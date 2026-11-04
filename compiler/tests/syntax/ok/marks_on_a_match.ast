@@ -24,7 +24,7 @@
                     (name Unit))))))))
       (binder seen
         (type
-          (mark 0
+          (mark ghost
             (match
               (call
                 (name Writes)
@@ -42,7 +42,7 @@
                     (name P))))))))
       (binder once
         (type
-          (mark 1
+          (mark linear
             (match
               (name order)
               (branch
@@ -57,7 +57,7 @@
                     (name u32))))))))
       (binder many
         (type
-          (mark *
+          (mark free
             (match
               (name order)
               (branch

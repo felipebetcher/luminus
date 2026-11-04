@@ -6,7 +6,7 @@
 (Host, puts) = std.effects;
 (Ref, Access, at_offset) = std.memory;
 
-Chunk = 0 type {
+Chunk = ghost type {
     Back(k: Nat),
 };
 

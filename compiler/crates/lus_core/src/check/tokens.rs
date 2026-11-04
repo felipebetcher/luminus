@@ -13,7 +13,7 @@
 //! of `T`, the whole access to it, empty, and its frame mark. `End(frame,
 //! access)` takes the frame mark of the cell at `at` and an `Access(T, at,
 //! content, 1)` whose content may die: it is `.Uninit`, or `T` is of class
-//! `*`. The usage pass says where a `Cell` and its frame mark may stand
+//! `free`. The usage pass says where a `Cell` and its frame mark may stand
 //! (`check::usage`).
 //!
 //! **A record in a cell.** A cell of a `type` of one constructor that
@@ -32,7 +32,7 @@
 //! **The type of the cell of a field** is the type of the field when that
 //! type names no other field and no parameter left out. When it does, it is
 //! the some-type of what it names, erased, in the order it is declared, and
-//! then of the field itself as its value: `(cap: 0 u64, self:
+//! then of the field itself as its value: `(cap: ghost u64, self:
 //! Ref(Array(T, nat(cap))))`.
 //! What one of those names is among them. A type names a field or a
 //! parameter that occurs in it as it stands under them, with no call of a
@@ -110,7 +110,7 @@ pub enum Refused {
     /// with a part that is not 1.
     NotWhole,
     /// The end of a cell whose content may not die: it is not `.Uninit`,
-    /// and its type is not of class `*`.
+    /// and its type is not of class `free`.
     CannotDie,
     /// A cut of a content that is neither `.Uninit` nor `.Init` of a value.
     ContentNotKnown,
@@ -175,7 +175,7 @@ impl Refused {
             }
             Refused::NotWhole => "this asks the whole access, part 1",
             Refused::CannotDie => {
-                "the cell holds a value used once: it ends empty, or holding a value of class `*`"
+                "the cell holds a value used once: it ends empty, or holding a value of class `free`"
             }
             Refused::ContentNotKnown => {
                 "the content is not known to be a value or `.Uninit`, so the access to the \
@@ -733,7 +733,7 @@ struct Record<'r> {
 /// True for the binders of a some-type, a value with parameters of its
 /// type left out (`lang.md` 2.3 and 2.13): its last field is the value,
 /// named `self`, and every other field is erased. No field of the source
-/// has that name, so a tuple type written by hand, `(k: 0 u64, v: Point)`,
+/// has that name, so a tuple type written by hand, `(k: ghost u64, v: Point)`,
 /// is a record whatever its marks.
 ///
 /// # Cost
@@ -760,7 +760,7 @@ pub fn is_some_type<'r>(cx: &Cx<'r>, binders: &[Binder]) -> bool {
 }
 
 /// True for binders that have the marks of a some-type: every field is
-/// written `0` but the last. The marks alone do not tell one: a tuple type
+/// written `ghost` but the last. The marks alone do not tell one: a tuple type
 /// written by hand may have them, and [`is_some_type`] reads the name.
 ///
 /// # Cost
@@ -956,9 +956,9 @@ impl<'r> Record<'r> {
 
     /// The class each field is declared of. The record is read under fresh
     /// variables, the first at the depth of `locals`: a layout does not
-    /// depend on a value. A field of class `1` or `*` is in the program and
+    /// depend on a value. A field of class `linear` or `free` is in the program and
     /// has a cell, one of class `tracked` is a token the content holds, and
-    /// one of class `0` is kept by the shell.
+    /// one of class `ghost` is kept by the shell.
     fn classes(&self, cx: &Cx<'r>, locals: &Locals<'r>) -> Result<Vec<Class>, CoreError> {
         let mut above = Vec::with_capacity(self.entries.len());
         let mut classes = Vec::with_capacity(self.fields());
@@ -1362,7 +1362,7 @@ impl<'r> At<'_, 'r> {
         };
         let classes = fresh.classes(self.cx, self.locals)?;
         // An entry is erased when the type leaves it out or its field is of
-        // class `0`: the shell keeps it, at the value the content states.
+        // class `ghost`: the shell keeps it, at the value the content states.
         let erased = |at: usize| {
             at < fresh.params || classes.get(at.saturating_sub(fresh.params)) == Some(&Class::Zero)
         };
@@ -2244,7 +2244,7 @@ impl<'r> At<'_, 'r> {
     /// holds of it: `Frozen` of that address and of the value of the
     /// constant (`lang.md` 2.15 and 4.6). A constant is a definition with a
     /// value that is in the program: its type is no function type, and is
-    /// of class `1` or `*`. The name of a cell of static memory and a
+    /// of class `linear` or `free`. The name of a cell of static memory and a
     /// declared value of type `Ref(T)` are constants with no body. The
     /// content is `.Init` of the name, as a type names a constant: an array
     /// is the list of its full cells there, and it unfolds only where a step
@@ -2288,7 +2288,7 @@ impl<'r> At<'_, 'r> {
     }
 
     /// `.ref` of a key or of a local constant, and its `Frozen` (`lang.md`
-    /// 2.15): the value is of class `1` or `*` and no function, as the value
+    /// 2.15): the value is of class `linear` or `free` and no function, as the value
     /// of a top-level constant is, and its address holds it, read-only.
     ///
     /// The form carries the type of the constant, and the value is checked
@@ -2708,7 +2708,7 @@ pub fn names_others<'r>(
 
 /// Whether the type of a field of the record a cell of type `cell` holds
 /// names erased entries only, parameters left out of the type of the record
-/// or fields of class `0`, and names at least one (`lang.md` 2.10). Such a
+/// or fields of class `ghost`, and names at least one (`lang.md` 2.10). Such a
 /// field is at the values an access or a shell that states the content has
 /// there: the cut of the access gives its cell at that type.
 /// `false` when the cell holds no record, or one with no such field.

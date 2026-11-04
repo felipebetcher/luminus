@@ -21,7 +21,7 @@ use lus_elab::{dump, top};
 /// The prelude most tests of this file read: the types of the library that
 /// the library has to build, written as `prelude.lus` writes them.
 const PRELUDE: &str = "\
-pub Unit = * type { pub Unit };
+pub Unit = free type { pub Unit };
 
 pub Empty = type { };
 
@@ -751,7 +751,7 @@ fn a_constructor_field_that_is_a_function_into_the_type_elaborates() {
     // whose result is the type itself at another index. Its result gives every
     // parameter back, so the type has no index of its own.
     let out = main(
-        "pub Acc = 0 type (T: Type, less: function (small: T, big: T) -> 0 Type, x: T) {\n\
+        "pub Acc = ghost type (T: Type, less: function (small: T, big: T) -> ghost Type, x: T) {\n\
          \x20   pub Acc(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),\n\
          };\n",
     );
@@ -784,7 +784,7 @@ fn a_type_whose_field_is_a_tuple_elaborates() {
 
 /// A prelude in the grammar of classes on types, with no stand-in behind any
 /// name.
-const CLASSES: &str = "pub extern Heap: 1 Type;\npub extern Region: 0 Type;\n";
+const CLASSES: &str = "pub extern Heap: linear Type;\npub extern Region: ghost Type;\n";
 
 /// The errors and the roles of `main.lus` over [`CLASSES`].
 fn with_classes(text: &str) -> (Vec<String>, String) {
@@ -833,7 +833,7 @@ fn the_constructors_of_a_runtime_type_name_their_runtime_fields() {
     let (codes, roles) = with_classes(
         "Nat = type { Zero, Succ(pred: Self) };\n\
          Option = type (T: Type) { None, Some(value: T) };\n\
-         Pair = type { Pair(h: Heap, n: Nat, g: 0 Heap) };\n",
+         Pair = type { Pair(h: Heap, n: Nat, g: ghost Heap) };\n",
     );
     assert!(codes.is_empty(), "{codes:?}");
     assert!(roles.contains("Option.Some(value named)\n"), "{roles}");
@@ -845,12 +845,12 @@ fn the_constructors_of_a_runtime_type_name_their_runtime_fields() {
 
 #[test]
 fn a_mark_before_type_declares_its_class() {
-    // `Dec` is structurally `0` and declared `*`; `List` holds runtime
-    // fields and is declared `0`, so its constructors are positional.
+    // `Dec` is structurally `ghost` and declared `free`; `List` holds runtime
+    // fields and is declared `ghost`, so its constructors are positional.
     let (codes, roles) = with_classes(
-        "Dec = * type (P: 0 Type) { Yes(proof: P), No };\n\
-         List = 0 type (T: Type) { Nil, Cons(head: T, tail: Self(T)) };\n\
-         Fd = 1 type { Fd(raw: Region) };\n",
+        "Dec = free type (P: ghost Type) { Yes(proof: P), No };\n\
+         List = ghost type (T: Type) { Nil, Cons(head: T, tail: Self(T)) };\n\
+         Fd = linear type { Fd(raw: Region) };\n",
     );
     assert!(codes.is_empty(), "{codes:?}");
     assert!(roles.contains("Dec.Yes(proof implicit)\n"), "{roles}");
@@ -863,12 +863,12 @@ fn a_mark_before_type_declares_its_class() {
 
 #[test]
 fn a_star_before_a_type_with_a_field_of_class_one_is_an_error() {
-    let (codes, _) = with_classes("Bad = * type { Bad(h: Heap) };\n");
+    let (codes, _) = with_classes("Bad = free type { Bad(h: Heap) };\n");
     assert_eq!(codes, vec!["LUS2018"]);
-    // A field of bare `Type` may be `1` at an instance.
-    let (codes, _) = with_classes("Bad = * type (T: Type) { Bad(value: T) };\n");
+    // A field of bare `Type` may be `linear` at an instance.
+    let (codes, _) = with_classes("Bad = free type (T: Type) { Bad(value: T) };\n");
     assert_eq!(codes, vec!["LUS2018"]);
-    let (codes, _) = with_classes("Good = * type (T: * Type) { Good(value: T) };\n");
+    let (codes, _) = with_classes("Good = free type (T: free Type) { Good(value: T) };\n");
     assert!(codes.is_empty(), "{codes:?}");
 }
 
@@ -885,9 +885,9 @@ fn a_default_on_a_runtime_field_is_an_error() {
 
 #[test]
 fn a_top_level_value_of_class_one_is_an_error() {
-    let (codes, _) = with_classes("T = 1 type { A };\nx: T = .A;\n");
+    let (codes, _) = with_classes("T = linear type { A };\nx: T = .A;\n");
     assert_eq!(codes, vec!["LUS2031"]);
-    let (codes, _) = with_classes("T = * type { A };\nx: T = .A;\n");
+    let (codes, _) = with_classes("T = free type { A };\nx: T = .A;\n");
     assert!(codes.is_empty(), "{codes:?}");
 }
 
@@ -896,9 +896,9 @@ fn the_builtin_types_and_constructors_are_read_by_the_names_of_the_prelude() {
     // The prelude writes its constructors capitalized, `.Zero` and `.Uninit`,
     // and the checker knows them by those names (`lang.md` 2.8, 2.10, 2.11).
     let prelude = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-                   pub Unit = * type { pub Unit };\n\
-                   pub Content = 0 type (T: Type) { pub Uninit, pub Init(value: T) };\n\
-                   pub Acc = 0 type (T: Type, less: function (small: T, big: T) -> 0 Type, x: T) {\n\
+                   pub Unit = free type { pub Unit };\n\
+                   pub Content = ghost type (T: Type) { pub Uninit, pub Init(value: T) };\n\
+                   pub Acc = ghost type (T: Type, less: function (small: T, big: T) -> ghost Type, x: T) {\n\
                    \x20   pub Acc(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),\n\
                    };\n";
     let session = elab_lib::session(&[

@@ -1,7 +1,7 @@
-//! A state of a `loop` declared `0`, and `.ref` of a top-level name, from
+//! A state of a `loop` declared `ghost`, and `.ref` of a top-level name, from
 //! source through `lus check` over the real `std/`.
 //!
-//! The start value of a state declared `0` stands in an erased position
+//! The start value of a state declared `ghost` stands in an erased position
 //! (`lang.md` 1.3 and 2.14), so an array there is the list of the contents
 //! of its cells (`lang.md` 2.10). A top-level definition that is a value in
 //! the program is a constant, and it has an address (`lang.md` 2.15).
@@ -37,16 +37,16 @@ fn check(name: &str, text: &str) -> (u8, String) {
 }
 
 /// A loop that fills a local array, with the content of the array as a state
-/// declared `0` that starts at `start`.
+/// declared `ghost` that starts at `start`.
 fn fill(start: &str) -> String {
     format!(
         "(Access) = std.memory;\n\
          \n\
          fill = function (seed: u64) -> u64 {{\n\
          \x20   cells: Array(u64, 8) = [0; 8];\n\
-         \x20   done: (items: 0 Array(u64, 8), access: Access(cells.ref, items)) = loop (\n\
+         \x20   done: (items: ghost Array(u64, 8), access: Access(cells.ref, items)) = loop (\n\
          \x20       i: u64 = 0,\n\
-         \x20       items: 0 Array(u64, 8) = {start},\n\
+         \x20       items: ghost Array(u64, 8) = {start},\n\
          \x20       access: Access(cells.ref, items),\n\
          \x20   ) {{\n\
          \x20       .Yes = i < 8 else {{\n\
@@ -60,7 +60,7 @@ fn fill(start: &str) -> String {
     )
 }
 
-/// `[0; 8]` as the start of a state declared `0 Array(u64, 8)` is the list
+/// `[0; 8]` as the start of a state declared `ghost Array(u64, 8)` is the list
 /// of the contents of eight full cells: the content the access to the local
 /// array has, so the state `access` is found at the entry. At `self` the
 /// state is left out and found from the content the write left.
@@ -133,7 +133,7 @@ fn a_free_of_a_constant_is_refused() {
          \n\
          drop = function (heap: Heap) -> (heap) {\n\
          \x20   at = limit.ref;\n\
-         \x20   memory.free(at);\n\
+         \x20   memory.deallocate(at);\n\
          };\n",
     );
     assert_eq!(status, 1);

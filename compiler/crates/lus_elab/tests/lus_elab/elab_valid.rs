@@ -466,9 +466,9 @@ fn a_type_with_an_erased_field_is_no_type_of_bytes() {
     );
     refused(
         "a: u8",
-        "(n: u8, ghost: 0 u8)",
+        "(n: u8, hidden: ghost u8)",
         "[.Init(bytes.number(n = a))]",
-        &["the field `ghost` is erased", "field: ghost"],
+        &["the field `hidden` is erased", "field: hidden"],
     );
 }
 
@@ -959,7 +959,7 @@ fn the_bound_of_an_address_is_read_from_a_fact() {
 #[test]
 fn the_bytes_of_an_array_that_is_not_written_are_not_known_to_be_full() {
     let out = run(
-        "pub probe = function (at: Ref(Array(u8, 4)), cells: 0 Array(u8, 4),\n\
+        "pub probe = function (at: Ref(Array(u8, 4)), cells: ghost Array(u8, 4),\n\
          \x20                      access: Access(at, cells))\n\
          \x20   -> (valid: Valid(u32, bytes.to_bytes(cells)), access) {\n\
          \x20   valid: Valid(u32, bytes.to_bytes(cells)) = _;\n\
@@ -1236,10 +1236,10 @@ fn a_fact_in_scope_is_the_proof() {
 #[test]
 fn a_hole_of_valid_in_the_content_of_a_cell_is_a_binder_in_front() {
     let out = run(
-        "pub extern peek: function (at: Ref(u64), held: 0 u64, part: memory.Part,\n\
+        "pub extern peek: function (at: Ref(u64), held: ghost u64, part: memory.Part,\n\
          \x20                          access: Access(at, held, part))\n\
          \x20   -> (count: u64, same: Eq(count, held), access);\n\
-         pub extern fill: function (at: Ref(u64), held: 0 u64, access: Access(at, held))\n\
+         pub extern fill: function (at: Ref(u64), held: ghost u64, access: Access(at, held))\n\
          \x20   -> (values: List(u8), long: Eq(length(bytes.numbers(values)), memory.size(u64)),\n\
          \x20       access: Access(at, bytes.from_bytes(_, T = u64,\n\
          \x20                                           bytes = contents(bytes.numbers(values)))));\n\
@@ -1252,7 +1252,7 @@ fn a_hole_of_valid_in_the_content_of_a_cell_is_a_binder_in_front() {
          \x20   .Refl = same;\n\
          \x20   (count)\n\
          };\n\
-         pub filled = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+         pub filled = function (word: Ref(u64), v: ghost u64, access: Access(word, v))\n\
          \x20   -> (count: u64, access: Access(word, _)) {\n\
          \x20   (values) = fill(at = word);\n\
          \x20   (count, same = same) = peek(at = word);\n\
@@ -1358,7 +1358,7 @@ fn the_bytes_of_a_value_of_one_word_are_its_address_or_zero() {
 fn an_erased_field_of_a_value_has_no_bytes() {
     accepted("item: Proved", "u64", "bytes.to_bytes(item)");
     accepted(
-        "at: Ref(u64), item: 0 Held(at)",
+        "at: Ref(u64), item: ghost Held(at)",
         "Array(u16, 4)",
         "bytes.to_bytes(item)",
     );
@@ -1407,7 +1407,7 @@ fn the_pieces_of_an_address_make_no_integer_cell_at_part_one() {
         "pub made = function (raw: Ref(Array(Byte, 8)), at: Ref(u64),\n\
          \x20                     aligned: memory.Aligned(u64, raw),\n\
          \x20                     access: Access(raw, {}))\n\
-         \x20   -> (item: 0 u64, cell: Access(bytes.value_at(raw, T = u64), item)) {{\n\
+         \x20   -> (item: ghost u64, cell: Access(bytes.value_at(raw, T = u64), item)) {{\n\
          \x20   (cell) = bytes.as_value(raw, T = u64, aligned = aligned, access = access);\n\
          \x20   (cell)\n\
          }};\n",
@@ -1425,7 +1425,7 @@ fn the_pieces_of_an_address_make_no_integer_cell_at_part_one() {
         "pub made = function (raw: Ref(Array(Byte, 8)), p: memory.Part,\n\
          \x20                     aligned: memory.Aligned(u64, raw),\n\
          \x20                     access: Access(raw, [.Init(bytes.number(n = 0)); 8], p))\n\
-         \x20   -> (item: 0 u64, cell: Access(bytes.value_at(raw, T = u64), item, p)) {\n\
+         \x20   -> (item: ghost u64, cell: Access(bytes.value_at(raw, T = u64), item, p)) {\n\
          \x20   (cell) = bytes.as_value(raw, T = u64, part = p, aligned = aligned, access = access);\n\
          \x20   (cell)\n\
          };\n",

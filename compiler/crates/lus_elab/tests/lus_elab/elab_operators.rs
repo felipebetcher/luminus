@@ -29,10 +29,10 @@ fn machine() -> String {
 }
 
 /// The module a string literal takes its type from.
-const EFFECTS: &str = "pub extern Str: * Type;\n";
+const EFFECTS: &str = "pub extern Str: free Type;\n";
 
 /// The module of the address a string literal is (`lang.md` 2.11).
-const MEMORY: &str = "pub extern Ref: function (T: Type) -> * Type;\n";
+const MEMORY: &str = "pub extern Ref: function (T: Type) -> free Type;\n";
 
 /// One file of the caller's own over that prelude and that machine.
 fn run(text: &str) -> Out {
@@ -87,17 +87,17 @@ const MID: &str = "\
     function (lower: u64, upper: u64, ok: Le(nat(W64, lower), nat(W64, upper))) { \
     { _: (diff: Integer(Unsigned, W64), same: Is(Unsigned, W64, Sub, diff, upper, lower)) = \
     sub_exact(Unsigned, W64, upper, lower, _, Unit); match _ as _'1 return u64 { (diff, same) with \
-    (_'1: 0 Eq((diff'1: Integer(Unsigned, W64), same'1: Is(Unsigned, W64, Sub, diff'1, upper, lower)), \
+    (_'1: ghost Eq((diff'1: Integer(Unsigned, W64), same'1: Is(Unsigned, W64, Sub, diff'1, upper, lower)), \
     _, (diff, same))) => \
     { _'2: (quotient: Integer(Unsigned, W64), same'1: Is(Unsigned, W64, Div, quotient, diff, 2)) = \
     div_exact(Unsigned, W64, diff, 2, _, Unit); \
     match _'2 as _'3 return u64 { (quotient, same'1) with \
-    (_'3: 0 Eq((quotient'1: Integer(Unsigned, W64), same'2: Is(Unsigned, W64, Div, quotient'1, diff, 2)), \
+    (_'3: ghost Eq((quotient'1: Integer(Unsigned, W64), same'2: Is(Unsigned, W64, Div, quotient'1, diff, 2)), \
     _'2, (quotient, same'1))) => \
     { _'4: (sum: Integer(Unsigned, W64), same'2: Is(Unsigned, W64, Add, sum, lower, quotient)) = \
     add_exact(Unsigned, W64, lower, quotient, _, Unit); \
     match _'4 as _'5 return u64 { (mid, same'2) with \
-    (_'5: 0 Eq((sum: Integer(Unsigned, W64), same'3: Is(Unsigned, W64, Add, sum, lower, quotient)), \
+    (_'5: ghost Eq((sum: Integer(Unsigned, W64), same'3: Is(Unsigned, W64, Add, sum, lower, quotient)), \
     _'4, (mid, same'2))) => \
     mid, }; }, }; }, }; }; }";
 
@@ -156,7 +156,7 @@ pub grow = function (a: u64, b: u64) -> u64 {
     );
     assert!(
         body.contains(concat!(
-            "(sum, same) with (_'1: 0 Eq((sum'1: Integer(Unsigned, W64), ",
+            "(sum, same) with (_'1: ghost Eq((sum'1: Integer(Unsigned, W64), ",
             "same'1: Is(Unsigned, W64, Add, sum'1, a, b)), _, (sum, same))) =>"
         )),
         "{body}"
@@ -197,7 +197,7 @@ pub grow = function (a: u64, b: u64) -> u64 {
     let body = body(&out, "grow");
     assert!(
         body.contains(concat!(
-            "(total, same) with (_'1: 0 Eq((sum: Integer(Unsigned, W64), ",
+            "(total, same) with (_'1: ghost Eq((sum: Integer(Unsigned, W64), ",
             "same'1: Is(Unsigned, W64, Add, sum, a, b)), _, (total, same))) => total"
         )),
         "{body}"
@@ -232,7 +232,7 @@ pub use_it = function (a: u64, b: u64) -> u64 {
     let body = body(&out, "use_it");
     assert!(
         body.contains(concat!(
-            "(sum, same) with (_'1: 0 Eq((sum'1: Integer(Unsigned, W64), ",
+            "(sum, same) with (_'1: ghost Eq((sum'1: Integer(Unsigned, W64), ",
             "same'1: Is(Unsigned, W64, Add, sum'1, a, b)), _, (sum, same))) =>"
         )),
         "{body}"
@@ -315,7 +315,7 @@ fn a_closed_block_written_as_an_expression_is_named_whole() {
     let out = run("\
 pub f = function (a: u64) -> u64 {
     b: u64 = { x: u64 = 3; x + 1 };
-    a ^ b
+    xor(a, b).result
 };
 ");
     assert_eq!(out.codes(), vec!["LUS2028"]);
@@ -328,7 +328,7 @@ pub f = function (a: u64) -> u64 {
 pub g = function (a: u64) -> u64 {
     x: u64 = 3;
     y = x + 1;
-    a ^ y
+    xor(a, b = y).result
 };
 ");
     assert_eq!(out.codes(), vec!["LUS2028"]);
@@ -520,10 +520,10 @@ pub bad = function (a: u64, ok: Le(nat(a + a), nat(a))) -> u64 {
 
 #[test]
 fn an_operator_in_an_erased_argument_cannot_be_used() {
-    // `x` is written `0`, so its argument stands in an erased position
+    // `x` is written `ghost`, so its argument stands in an erased position
     // (`lang.md` 1.2).
     let out = run("\
-pub lemma = function (x: 0 u64, y: u64) -> u64 { y };
+pub lemma = function (x: ghost u64, y: u64) -> u64 { y };
 pub bad = function (a: u64) -> u64 {
     lemma(y = a, x = a + a)
 };
@@ -550,7 +550,7 @@ fn an_operator_as_the_erased_value_of_a_binding_cannot_be_used() {
     // run for a value nothing uses (`lang.md` 2.12).
     let out = run("\
 pub bad = function (a: u64) -> u64 {
-    p: 0 u64 = a + a;
+    p: ghost u64 = a + a;
     a
 };
 ");
@@ -565,7 +565,7 @@ fn an_operator_in_a_block_of_an_erased_position_is_bound_in_front_of_its_stateme
     // the erased value of a binding, and in a type.
     let out = run("\
 pub good = function (a: u64) -> u64 {
-    p: 0 u64 = { z: u64 = a + a; z + a };
+    p: ghost u64 = { z: u64 = a + a; z + a };
     a
 };
 pub typed = function (a: u64, ok: Le(nat({ z: u64 = a + a; z }), nat(a))) -> u64 {

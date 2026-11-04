@@ -26,7 +26,7 @@ nil_of = function (items: List(u64), none: Eq(length(items), 0)) -> Eq(items, .N
 
 // The first item of a list and the rest. They are read only where the list
 // is not empty, and `unfold` says that it is the two.
-first_of = 0 function (items: List(u64)) -> u64 {
+first_of = ghost function (items: List(u64)) -> u64 {
     match items {
         .Nil { 0 }
         .Cons(head, tail) { head }
@@ -91,7 +91,7 @@ main = function (host: Host) -> Result((host: Host), Exited) {
             .Yes = 0 < n else {
                 .No {
                     empty = cast(value = stack, Family = function (l) { Stack(l) }, eq = nil_of(_, items = items));
-                    chain.free(stack = empty);
+                    chain.deallocate(stack = empty);
                     sum
                 }
             };

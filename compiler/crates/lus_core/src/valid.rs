@@ -838,7 +838,7 @@ impl<'r> Walk<'_, 'r> {
         if let Value::Pi(..) = &forced {
             return self.no(Why::Function);
         }
-        // A type of class `0` or `tracked` that is no array, no `Unaligned`
+        // A type of class `ghost` or `tracked` that is no array, no `Unaligned`
         // and no declared scalar is laid out with a part no byte holds,
         // wherever it stands (`lang.md` 3.5, section 5).
         let laid_by_class = !matches!(&forced, Value::Array(..))

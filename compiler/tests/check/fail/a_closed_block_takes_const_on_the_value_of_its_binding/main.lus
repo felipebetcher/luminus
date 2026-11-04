@@ -3,7 +3,7 @@
 // statement, so the error stands at the value of the binding and says to
 // write `const` there.
 
-Rounds = * type {
+Rounds = free type {
     Done,
     More(rest: Self),
 };

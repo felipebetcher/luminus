@@ -14,22 +14,18 @@ use crate::token::TokenKind;
 /// How tightly an operator holds its two sides. The left power decides
 /// whether the loop takes the operator, and the right one what its right side
 /// may hold, so a left associative operator has the higher power on its right.
-/// The seven levels are those of `lang.md` 2.1.
+/// The three levels are those of `lang.md` 2.1.
 fn power(op: BinOp) -> (u8, u8) {
     match op {
         BinOp::Lt | BinOp::EqEq => (1, 2),
-        BinOp::BitOr => (3, 4),
-        BinOp::BitXor => (5, 6),
-        BinOp::BitAnd => (7, 8),
-        BinOp::Shl | BinOp::Shr => (9, 10),
-        BinOp::Add | BinOp::Sub => (11, 12),
-        BinOp::Mul | BinOp::Div | BinOp::Rem => (13, 14),
+        BinOp::Add | BinOp::Sub => (3, 4),
+        BinOp::Mul | BinOp::Div | BinOp::Rem => (5, 6),
     }
 }
 
 /// The operator a token writes after an operand, when it writes one. There
-/// `*` is the product and `-` the difference; where an operand starts they
-/// are a mark and the sign of a literal.
+/// `-` is the difference; where an operand starts it is the sign of a
+/// literal.
 fn operator(kind: TokenKind) -> Option<BinOp> {
     match kind {
         TokenKind::Plus => Some(BinOp::Add),
@@ -37,11 +33,6 @@ fn operator(kind: TokenKind) -> Option<BinOp> {
         TokenKind::Star => Some(BinOp::Mul),
         TokenKind::Slash => Some(BinOp::Div),
         TokenKind::Percent => Some(BinOp::Rem),
-        TokenKind::Shl => Some(BinOp::Shl),
-        TokenKind::Shr => Some(BinOp::Shr),
-        TokenKind::Amp => Some(BinOp::BitAnd),
-        TokenKind::Caret => Some(BinOp::BitXor),
-        TokenKind::Pipe => Some(BinOp::BitOr),
         TokenKind::Lt => Some(BinOp::Lt),
         TokenKind::EqEq => Some(BinOp::EqEq),
         _ => None,
@@ -53,26 +44,10 @@ fn compares(op: BinOp) -> bool {
     matches!(op, BinOp::Lt | BinOp::EqEq)
 }
 
-/// True when a mark written before a token of this kind is a mark, and not a
-/// number or an operator (`lang.md` 2.1).
-fn a_mark_goes_before(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        TokenKind::Name
-            | TokenKind::KwType
-            | TokenKind::KwTypeDef
-            | TokenKind::KwFunction
-            | TokenKind::KwMatch
-            | TokenKind::LParen
-            | TokenKind::KwConst
-            | TokenKind::KwSelfType
-    )
-}
-
 /// One prefix of an operand.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Prefix {
-    /// `0`, `1`, `tracked` or `*`.
+    /// `ghost`, `linear`, `tracked` or `free`.
     Mark(Mark),
     /// `const`
     Const,
@@ -91,10 +66,10 @@ impl Prefix {
     /// How the prefix is written.
     fn spelling(self) -> &'static str {
         match self {
-            Prefix::Mark(Mark::Zero) => "0",
-            Prefix::Mark(Mark::One) => "1",
+            Prefix::Mark(Mark::Zero) => "ghost",
+            Prefix::Mark(Mark::One) => "linear",
             Prefix::Mark(Mark::Tracked) => "tracked",
-            Prefix::Mark(Mark::Many) => "*",
+            Prefix::Mark(Mark::Many) => "free",
             Prefix::Const => "const",
         }
     }
@@ -150,23 +125,15 @@ impl Parser<'_> {
         })
     }
 
-    /// The prefix the parser is on, when it is on one. A number is a mark
-    /// only when it is `0` or `1` and the next token may carry a mark, and so
-    /// is `*`. `tracked` is always a mark.
+    /// The prefix the parser is on, when it is on one. Each word of a class
+    /// is reserved, so it is a prefix wherever an operand starts.
     fn prefix_here(&self) -> Option<Prefix> {
         match self.peek() {
+            TokenKind::KwFree => Some(Prefix::Mark(Mark::Many)),
+            TokenKind::KwLinear => Some(Prefix::Mark(Mark::One)),
+            TokenKind::KwGhost => Some(Prefix::Mark(Mark::Zero)),
             TokenKind::KwTracked => Some(Prefix::Mark(Mark::Tracked)),
             TokenKind::KwConst => Some(Prefix::Const),
-            TokenKind::Star if a_mark_goes_before(self.peek_ahead(1)) => {
-                Some(Prefix::Mark(Mark::Many))
-            }
-            TokenKind::Number if a_mark_goes_before(self.peek_ahead(1)) => {
-                match self.text_of(self.here()) {
-                    "0" => Some(Prefix::Mark(Mark::Zero)),
-                    "1" => Some(Prefix::Mark(Mark::One)),
-                    _ => None,
-                }
-            }
             _ => None,
         }
     }

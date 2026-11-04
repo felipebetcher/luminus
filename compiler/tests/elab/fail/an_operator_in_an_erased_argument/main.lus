@@ -4,7 +4,7 @@
 // there binds `a / 2` in a statement before the call and names it. The marker
 // is on the operator.
 
-extern width: function (n: 0 u64, x: u64) -> u64;
+extern width: function (n: ghost u64, x: u64) -> u64;
 
 bad = function (a: u64) -> u64 {
     width(x = a, n = a / 2)   //~ ERROR LUS2016

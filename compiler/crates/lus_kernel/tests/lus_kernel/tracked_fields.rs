@@ -1,7 +1,7 @@
 //! A value held `tracked` is out of the program (`lang.md` 1.2, 2.4): a
-//! field of class `*` that a pattern binds out of it is only mentioned,
-//! held at `0`, and a field of class `1` is held `tracked` in its turn. A
-//! variable held at `0` is no variable of the program (2.15), so a call
+//! field of class `free` that a pattern binds out of it is only mentioned,
+//! held at `ghost`, and a field of class `linear` is held `tracked` in its turn. A
+//! variable held at `ghost` is no variable of the program (2.15), so a call
 //! through a function value bound so is a term, and stands in a type (rule
 //! 6 of 1.3). Out of a value in the program, the same field is in the
 //! program, and a call through it is no term.
@@ -155,8 +155,8 @@ fn picking(held: &str) -> String {
 
 #[test]
 fn a_call_through_a_field_of_a_value_held_tracked_is_a_term() {
-    // `lang.md` 2.4: `f` is a field of class `*` of a value held `tracked`,
-    // so it is held at `0`, and a call through it stands in a type.
+    // `lang.md` 2.4: `f` is a field of class `free` of a value held `tracked`,
+    // so it is held at `ghost`, and a call through it stands in a type.
     let text = picking("tracked ");
     assert_eq!(
         kernel_says("tracked", &text, &["pick"], &|_, _, _| {}),

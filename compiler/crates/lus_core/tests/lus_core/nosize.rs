@@ -133,7 +133,7 @@ fn extern_type(b: &mut Builder, name: &str) -> (GlobalId, TermId) {
     (id, ty)
 }
 
-/// `extern name: 1 Type;`, which is in no table of the backend, and the term
+/// `extern name: linear Type;`, which is in no table of the backend, and the term
 /// that names it.
 fn token_type(b: &mut Builder, name: &str) -> (GlobalId, TermId) {
     let sort = b.sort();
@@ -158,7 +158,7 @@ fn one_parameter(b: &mut Builder, name: &str, in_table: bool) -> GlobalId {
     id
 }
 
-/// `List(T)` with `nil` and `cons(1 head: T, 1 tail: List(T))`.
+/// `List(T)` with `nil` and `cons(linear head: T, linear tail: List(T))`.
 fn list(b: &mut Builder) -> (TypeConId, CtorId, CtorId) {
     let sort = b.sort();
     let param = b.erased("T", sort);
@@ -313,7 +313,7 @@ fn a_field_of_a_tuple_stands_under_the_fields_before_it() {
     let mut b = Builder::new();
     let ptr = one_parameter(&mut b, "Ref", true);
     let sort = b.sort();
-    // `tuple (T: Type, 1 p: Ref(T))`: the second field reads the first.
+    // `tuple (T: Type, linear p: Ref(T))`: the second field reads the first.
     let param = b.written(Written::Ghost, "T", sort);
     let head = b.global(ptr);
     let earlier = b.var(0);
@@ -568,9 +568,9 @@ fn a_former_that_does_not_hold_every_argument_says_nothing() {
     assert!(matches!(why(&answer), SizeReason::Unknown));
 }
 
-// ---- a runtime field is one whose class is not `0` ----------------------------
+// ---- a runtime field is one whose class is not `ghost` ----------------------------
 
-/// `Byte : * Type` and `Heap : 1 Type`, both declared: the classes the
+/// `Byte : free Type` and `Heap : linear Type`, both declared: the classes the
 /// library declares them with.
 fn declared_with_classes(b: &mut Builder) -> (TermId, TermId) {
     let many = b.sort_of(SortClass::Many);
@@ -587,7 +587,7 @@ fn declared_with_classes(b: &mut Builder) -> (TermId, TermId) {
 fn a_field_is_read_at_its_class_at_the_instance() {
     let region = Region::new();
     // Box(T: Type) { boxed(x: T); }, with nothing written on `x`: the field
-    // is there at runtime when `T` is not of class `0` where the type is
+    // is there at runtime when `T` is not of class `ghost` where the type is
     // judged (`lang.md` 1.3, rule 2).
     let mut p = Prelude::new(false);
     let (num, heap) = declared_with_classes(&mut p.b);
@@ -603,7 +603,7 @@ fn a_field_is_read_at_its_class_at_the_instance() {
     let of_num = p.b.app(head, &[num]);
     let of_heap = p.b.app(head, &[heap]);
     let (mut cx, mut levels, values) = settle(&region, p.b, &[of_nat, of_num, of_heap], 0);
-    // `Nat` is of class `0`: the field is not there, and its two
+    // `Nat` is of class `ghost`: the field is not there, and its two
     // constructors ask for no tag.
     assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
     // A `Byte` is there, and has a size.
@@ -625,10 +625,10 @@ fn a_tuple_field_is_read_at_its_class() {
     let ghost = p.b.written(Written::Ghost, "x", num);
     let with_ghost = p.b.tuple_ty(&[n, ghost]);
     let (mut cx, mut levels, values) = settle(&region, p.b, &[with_num, with_ghost], 0);
-    // `n` is a `Nat`, of class `0`: the first field that has a size is `x`.
+    // `n` is a `Nat`, of class `ghost`: the first field that has a size is `x`.
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     assert_eq!(field(why(&answer)).field, 1);
-    // Written `0`, a `Byte` is not there either.
+    // Written `ghost`, a `Byte` is not there either.
     assert!(judge(&mut cx, &mut levels, 0, &at(&values, 1)).is_yes());
 }
 
@@ -680,7 +680,7 @@ fn two_formers_that_hold_each_other_pass_together() {
 #[test]
 fn a_former_that_is_assumed_counts_as_having_no_size() {
     let region = Region::new();
-    // `Box` holds a `Flag`, which takes a tag: it is declared `* type`, so
+    // `Box` holds a `Flag`, which takes a tag: it is declared `free type`, so
     // the tag runs. Assuming `Flag` is what a caller does for a cycle it is
     // in the middle of.
     let mut b = Builder::new();

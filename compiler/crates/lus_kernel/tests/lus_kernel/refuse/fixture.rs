@@ -3,7 +3,7 @@
 //! each declared with its class, the builtins set, and the table of answers a
 //! test fills by hand.
 //!
-//! `Nat` is of class `0`, as every type whose fields are all of class `0`
+//! `Nat` is of class `ghost`, as every type whose fields are all of class `ghost`
 //! (`lang.md` 4.3): it is specification data. The runtime data of a test is
 //! `u64`.
 //!
@@ -46,15 +46,15 @@ pub const HERE: u32 = 1;
 pub struct Fx {
     /// What makes the terms.
     pub b: Builder,
-    /// `Nat`, with `zero` and `succ(* pred: Nat)`.
+    /// `Nat`, with `zero` and `succ(free pred: Nat)`.
     pub nat: TypeConId,
     /// `zero`.
     pub zero: CtorId,
     /// `succ`.
     pub succ: CtorId,
-    /// `unit` of `Unit`, a `* type`: a value of another type than `Nat`.
+    /// `unit` of `Unit`, a `free type`: a value of another type than `Nat`.
     pub unit: CtorId,
-    /// `Bool`, a `* type` with the constructors `yes` and `no` and no field:
+    /// `Bool`, a `free type` with the constructors `yes` and `no` and no field:
     /// a tag that runs.
     pub boolean: TypeConId,
     /// `yes` of `Bool`.
@@ -77,7 +77,7 @@ pub struct Fx {
     pub lex_second: CtorId,
     /// `NoSize`, an axiom.
     pub no_size: GlobalId,
-    /// `Token`, a `1 type` with no constructor: a value of it is used once,
+    /// `Token`, a `linear type` with no constructor: a value of it is used once,
     /// and it has no size.
     pub token: GlobalId,
     /// `u64`, `Integer(.Unsigned, .W64)`: a type of the backend's table,
@@ -101,19 +101,19 @@ impl Fx {
         let mut order = Vec::new();
         let mut erased = Vec::new();
 
-        // Nat = type Nat { zero; succ(* pred: Nat); };
+        // Nat = type Nat { zero; succ(free pred: Nat); };
         let nat = b.declare_type("Nat", &[], &[]);
         let zero = b.declare_ctor(nat, "zero", &[], &[]);
         let nat_ty = b.type_con(nat);
         let pred = b.binder(Mark::Many, "pred", nat_ty);
         let succ = b.declare_ctor(nat, "succ", &[pred], &[]);
 
-        // Unit = * type { unit; }; Empty = type { };
+        // Unit = free type { unit; }; Empty = type { };
         let unit_ty = b.declare_type_of("Unit", &[], &[], Some(Class::Many));
         let unit = b.declare_ctor(unit_ty, "unit", &[], &[]);
         let empty = b.declare_type("Empty", &[], &[]);
 
-        // Bool = * type { yes; no; };
+        // Bool = free type { yes; no; };
         let boolean = b.declare_type_of("Bool", &[], &[], Some(Class::Many));
         let yes = b.declare_ctor(boolean, "yes", &[], &[]);
         let no = b.declare_ctor(boolean, "no", &[], &[]);
@@ -168,10 +168,10 @@ impl Fx {
 
         // Lex = type (
         //     A: Type, B: Type,
-        //     less_a: function (small: A, big: A) -> 0 Type,
-        //     less_b: function (small: B, big: B) -> 0 Type,
-        //     small: tuple (* first: A, * second: B),
-        //     big: tuple (* first: A, * second: B),
+        //     less_a: function (small: A, big: A) -> ghost Type,
+        //     less_b: function (small: B, big: B) -> ghost Type,
+        //     small: tuple (free first: A, free second: B),
+        //     big: tuple (free first: A, free second: B),
         // ) {
         //     lex_first(smaller: less_a(small.first, big.first));
         //     lex_second(same: Eq(A, small.first, big.first),
@@ -255,7 +255,7 @@ impl Fx {
         };
         let lex_second = b.declare_ctor(lex, "lex_second", &[same, second_smaller], &[]);
 
-        // extern NoSize: function (T: Type) -> 0 Type;
+        // extern NoSize: function (T: Type) -> ghost Type;
         let sort = b.sort();
         let t = b.erased("T", sort);
         let sort = b.sort_of(SortClass::Zero);
@@ -264,7 +264,7 @@ impl Fx {
         order.push(no_size);
         erased.push(false);
 
-        // Token = 1 type { };
+        // Token = linear type { };
         let token_type = b.declare_type_of("Token", &[], &[], Some(Class::One));
         let sort = b.sort_of(SortClass::One);
         let body = b.type_con(token_type);
@@ -278,7 +278,7 @@ impl Fx {
         order.push(token);
         erased.push(true);
 
-        // extern Integer: function (sign: Sign, width: Width) -> * Type;
+        // extern Integer: function (sign: Sign, width: Width) -> free Type;
         // u64 = Integer(.Unsigned, .W64);
         let u64 = b.integers();
         let integer = b
@@ -302,7 +302,7 @@ impl Fx {
         let value = b.erased("value", t_in_value);
         let init = b.declare_ctor(cell, "Init", &[value], &[]);
 
-        // Acc = type Acc(T: Type, less: function (small: T, big: T) -> 0 Type,
+        // Acc = type Acc(T: Type, less: function (small: T, big: T) -> ghost Type,
         //     x: T) {
         //     acc(below: function (y: T, smaller: less(y, x)) -> Acc(T, less, y));
         // };
@@ -521,18 +521,18 @@ impl Fx {
         self.b.written(Written::None, name, ty)
     }
 
-    /// A binder whose type is written `1 T`: a copyable value used once.
+    /// A binder whose type is written `linear T`: a copyable value used once.
     pub fn one(&mut self, name: &str, ty: TermId) -> Binder {
         self.b.written(Written::Once, name, ty)
     }
 
-    /// A binder whose type is written `0 T`: a ghost.
+    /// A binder whose type is written `ghost T`: a ghost.
     pub fn erased(&mut self, name: &str, ty: TermId) -> Binder {
         self.b.erased(name, ty)
     }
 
-    /// A binder with what a test chose written at the head of its type: `0`
-    /// for `Mark::Erased`, `1` for `Mark::One`, nothing for `Mark::Many`.
+    /// A binder with what a test chose written at the head of its type: `ghost`
+    /// for `Mark::Erased`, `linear` for `Mark::One`, nothing for `Mark::Many`.
     pub fn marked(&mut self, mark: Mark, name: &str, ty: TermId) -> Binder {
         self.b.binder(mark, name, ty)
     }
@@ -656,7 +656,7 @@ impl Fx {
     /// What the kernel says of the whole program, globals in the order they
     /// were declared.
     ///
-    /// A definition whose type is of class `0` is erased, unless it may not
+    /// A definition whose type is of class `ghost` is erased, unless it may not
     /// end (`lang.md` 1.2, 2.8), and a right checker says so: an entry of
     /// the table the test left as the definition was declared follows that.
     /// An entry the test changed, or declared with `define_as`, stays as the
@@ -774,7 +774,7 @@ impl Case {
 
 // ---- a count that runs -----------------------------------------------------
 
-/// `Count = * type { stop; more(rest: Count) }`, a count that runs.
+/// `Count = free type { stop; more(rest: Count) }`, a count that runs.
 pub struct Count {
     pub ty: lus_core::ids::TypeConId,
     pub stop: lus_core::ids::CtorId,

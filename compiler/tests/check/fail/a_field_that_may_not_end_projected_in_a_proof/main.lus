@@ -4,7 +4,7 @@
 // for a proof (lang.md 2.8). Where it runs, the same call is a call of
 // what may not end, as `forged` makes.
 
-Ops = * type { Ops(forge: function (x: u64) -> Empty) };
+Ops = free type { Ops(forge: function (x: u64) -> Empty) };
 
 forge = function (x: u64) -> Empty {
     loop (x) unbounded {

@@ -26,7 +26,7 @@
       (name Name)))
   (path
     (name std)
-    ghost))
+    ghost_state))
 (let
   (tuple
     (field_pat
@@ -64,7 +64,7 @@
         (name Name)))
     (binder value
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder nine
       (type
@@ -132,7 +132,7 @@
                 (number 10)))))
         (binder last
           (type
-            (mark 0
+            (mark ghost
               (name u64))))
         (binder cell
           (type

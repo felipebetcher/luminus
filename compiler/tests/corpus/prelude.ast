@@ -1,5 +1,5 @@
 (def (pub) Unit
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Unit))))
 (def (pub) Empty
@@ -148,7 +148,7 @@
         (type)))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (function
             (binder x
               (type
@@ -199,11 +199,11 @@
         (type)))
     (binder from
       (type
-        (mark 0
+        (mark ghost
           (name T))))
     (binder to
       (type
-        (mark 0
+        (mark ghost
           (name T))))
     (binder Family
       (type
@@ -265,7 +265,7 @@
             (type)))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (function
             (binder held
               (type
@@ -283,7 +283,7 @@
                   (name held))))))))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (name H))))
     (binder a
       (type
@@ -361,18 +361,18 @@
             (type)))))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (name H))))
     (binder from
       (type
-        (mark 0
+        (mark ghost
           (call
             (name T)
             (arg
               (name held))))))
     (binder to
       (type
-        (mark 0
+        (mark ghost
           (call
             (name T)
             (arg
@@ -442,12 +442,12 @@
           (type
             (name E)))))))
 (def (pub) Dec
-  (mark *
+  (mark free
     (type_def
       (params
         (binder P
           (type
-            (mark 0
+            (mark ghost
               (type)))))
       (ctor_decl (pub) Yes
         (fields
@@ -463,12 +463,12 @@
                 (arg
                   (name P))))))))))
 (def (pub) Maybe
-  (mark *
+  (mark free
     (type_def
       (params
         (binder P
           (type
-            (mark 0
+            (mark ghost
               (type)))))
       (ctor_decl (pub) Yes
         (fields
@@ -477,7 +477,7 @@
               (name P)))))
       (ctor_decl (pub) No))))
 (def (pub) Bool
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Yes)
       (ctor_decl (pub) No))))
@@ -488,7 +488,7 @@
         (type
           (type)))
       (result
-        (mark 0
+        (mark ghost
           (type))))))
 (extern (pub) Objective
   (type
@@ -497,7 +497,7 @@
         (type
           (type)))
       (result
-        (mark 0
+        (mark ghost
           (type))))))
 (extern (pub) Capturable
   (type
@@ -506,7 +506,7 @@
         (type
           (type)))
       (result
-        (mark 0
+        (mark ghost
           (type))))))
 (extern (pub) NoMask
   (type
@@ -515,7 +515,7 @@
         (type
           (type)))
       (result
-        (mark 0
+        (mark ghost
           (type))))))
 (def (pub) Nat
   (type_def
@@ -2707,7 +2707,7 @@
                         (tail
                           (hole))))))))))))))
 (def eq_succ
-  (mark 0
+  (mark ghost
     (function
       (binder a
         (type
@@ -2778,7 +2778,7 @@
                                 (call
                                   (name absurd))))))))))))))))))
 (def (pub) eq_nat
-  (mark 0
+  (mark ghost
     (function
       (binder a
         (type
@@ -5383,7 +5383,7 @@
       (type
         (name Int)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -5459,7 +5459,7 @@
       (type
         (name Int)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -8821,7 +8821,7 @@
                   (call
                     (name absurd)))))))))))
 (def (pub) int_le_dec
-  (mark 0
+  (mark ghost
     (function
       (binder x
         (type
@@ -8884,7 +8884,7 @@
       (result
         (name Nat)))))
 (def (pub) Acc
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder T
@@ -8900,7 +8900,7 @@
                 (type
                   (name T)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder x
           (type
@@ -9015,7 +9015,7 @@
                         (arg
                           (name smaller))))))))))))))
 (def (pub) Lex
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder A
@@ -9034,7 +9034,7 @@
                 (type
                   (name A)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder less_b
           (type
@@ -9046,7 +9046,7 @@
                 (type
                   (name B)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder small
           (type
@@ -9125,7 +9125,7 @@
             (type
               (name A)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder less_b
       (type
@@ -9137,7 +9137,7 @@
             (type
               (name B)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder all_b
       (type
@@ -9374,7 +9374,7 @@
             (type
               (name A)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder less_b
       (type
@@ -9386,7 +9386,7 @@
             (type
               (name B)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder all_a
       (type
@@ -9488,7 +9488,7 @@
             (arg
               (name objective_b))))))))
 (def (pub) List
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder T
@@ -9869,7 +9869,7 @@
                                 (arg
                                   (name value))))))))))))))))))
 (def (pub) nth
-  (mark 0
+  (mark ghost
     (function
       (binder T
         (type
@@ -11664,10 +11664,10 @@
                                   (name past))))))))))))))))))
 (extern (pub) Byte
   (type
-    (mark *
+    (mark free
       (type))))
 (def (pub) Scalar
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Number
         (fields
@@ -11678,7 +11678,7 @@
       (ctor_decl (pub) Address)
       (ctor_decl (pub) Code))))
 (def (pub) Layout
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Scalar
         (fields
@@ -12114,7 +12114,7 @@
       (type
         (type)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -12136,16 +12136,16 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
           (name Nat)))
       (result
-        (mark 1
+        (mark linear
           (type))))))
 (def (pub) Content
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder T
@@ -12205,14 +12205,14 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
           (name Nat)))
       (binder a
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -12488,7 +12488,7 @@
                       (name ctors))))))))))))
 (extern (pub) rep
   (type
-    (mark 0
+    (mark ghost
       (function
         (binder T
           (type
@@ -12600,7 +12600,7 @@
             (type
               (name T)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder cells
       (type
@@ -12612,7 +12612,7 @@
               (arg
                 (name T)))))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -12677,7 +12677,7 @@
             (type
               (name A)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder Q
       (type
@@ -12686,7 +12686,7 @@
             (type
               (name B)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder result
       (type
@@ -12697,7 +12697,7 @@
           (arg
             (name B)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -12738,7 +12738,7 @@
           (arg
             (name layout)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -12987,7 +12987,7 @@
       (type
         (name T)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -13010,7 +13010,7 @@
       (type
         (type)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -13018,7 +13018,7 @@
           (function
             (binder value
               (type
-                (mark 0
+                (mark ghost
                   (name T))))
             (result
               (call
@@ -13026,7 +13026,7 @@
                 (arg
                   (name value))))))))))
 (def (pub) Full
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder T
@@ -13078,7 +13078,7 @@
       (tuple_type
         (binder value
           (type
-            (mark 0
+            (mark ghost
               (name T))))
         (binder filled
           (type
@@ -15580,7 +15580,7 @@
               (arg
                 (name T)))))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -17884,7 +17884,7 @@
         (name Nat)))
     (binder a
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -17893,7 +17893,7 @@
               (name n))))))
     (binder b
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg

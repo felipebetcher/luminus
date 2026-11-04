@@ -1,4 +1,4 @@
-extern Vec : function (T: Type, n: Nat) -> 1 Type
+extern Vec : function (T: Type, n: Nat) -> linear Type
 roles Vec(T positional, n positional)
 extern empty : function (T: Type) -> Vec(T, one)
 roles empty(T implicit)

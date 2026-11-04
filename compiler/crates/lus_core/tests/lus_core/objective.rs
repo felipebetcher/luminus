@@ -79,7 +79,7 @@ fn a_declared_type_is_objective_by_its_class_unless_the_library_names_it() {
     let region = lus_core::region::Region::new();
     let mut cx = b.take_cx(&region);
     assert!(matches!(judged(&mut cx, &[], word), Objective::Yes));
-    // A declared type of class `1` may hold a token, so only the list
+    // A declared type of class `linear` may hold a token, so only the list
     // says that one is objective.
     assert!(matches!(judged(&mut cx, &[], owned), Objective::No(_)));
     assert!(matches!(judged(&mut cx, &[], thread_ty), Objective::Yes));
@@ -141,7 +141,7 @@ fn a_tuple_type_is_objective_when_every_field_is() {
     }
 }
 
-/// A `1 type` says nothing by its class: one that holds a token that is not
+/// A `linear type` says nothing by its class: one that holds a token that is not
 /// objective is not, and one that holds bytes alone is.
 #[test]
 fn a_type_used_once_is_read_field_by_field() {
@@ -168,7 +168,7 @@ fn a_type_used_once_is_read_field_by_field() {
     assert!(matches!(judged(&mut cx, &[], pair_ty), Objective::Yes));
 }
 
-/// A `type` of class `*` is read field by field too, the erased fields
+/// A `type` of class `free` is read field by field too, the erased fields
 /// included: a decision of a fact of one thread holds that fact.
 #[test]
 fn a_type_of_class_many_is_read_field_by_field() {
@@ -243,7 +243,7 @@ fn a_type_variable_is_not_decided_whatever_its_sort() {
     let variable = b.var(0);
     let region = lus_core::region::Region::new();
     let mut cx = b.take_cx(&region);
-    // No sort decides it: a type of class `*` may hold a fact of one thread.
+    // No sort decides it: a type of class `free` may hold a fact of one thread.
     for sort in [many, one, zero, tracked, any] {
         assert!(matches!(
             judged(&mut cx, &[sort], variable),

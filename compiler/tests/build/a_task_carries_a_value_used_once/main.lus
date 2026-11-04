@@ -27,7 +27,7 @@ nap = async function () -> Result(Unit, Stopped) {
     slept
 };
 
-Ticket = 1 type { Ticket(n: u64) };
+Ticket = linear type { Ticket(n: u64) };
 
 counts = async function () -> u64 {
     loop (left: u64 = 3, ticket: Ticket = .Ticket(n = 0), ran: List(Event) = .Nil, host: Host(append(ran, done))) {
@@ -52,7 +52,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (rt = here)) = driver.open(D = inline).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(counts, .Args)).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(counts, .Args)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = counts(), at = cell, rt = here, D = inline) else {
@@ -62,7 +62,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the ticket went round three times"); }
         .No { puts(text = "the ticket went round another number of times"); }
     };
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     driver.close(rt = again);
     close_heap();
     .Ok(value = { })

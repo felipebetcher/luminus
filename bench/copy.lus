@@ -20,14 +20,14 @@ report = bench.report;
 set = function (
     count: u64,
     values: Ref(Array(u64, nat(count))),
-    cells: 0 Array(u64, nat(count)),
+    cells: ghost Array(u64, nat(count)),
     filled: Filled(cells),
     access: Access(values, cells),
     value: u64,
-) -> (cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
-        cells: 0 Array(u64, nat(count)),
+        cells: ghost Array(u64, nat(count)),
         filled: Filled(cells),
         access: Access(values, cells),
     ) {
@@ -42,17 +42,17 @@ set = function (
 copy = function (
     count: u64,
     source: Ref(Array(u64, nat(count))),
-    from: 0 Array(u64, nat(count)),
+    from: ghost Array(u64, nat(count)),
     from_filled: Filled(from),
     read: Access(source, from),
     target: Ref(Array(u64, nat(count))),
-    cells: 0 Array(u64, nat(count)),
+    cells: ghost Array(u64, nat(count)),
     filled: Filled(cells),
     access: Access(target, cells),
-) -> (read, cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(target, cells)) {
+) -> (read, cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(target, cells)) {
     loop (
         i: u64 = 0,
-        cells: 0 Array(u64, nat(count)),
+        cells: ghost Array(u64, nat(count)),
         filled: Filled(cells),
         access: Access(target, cells),
     ) {
@@ -67,20 +67,20 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     inputs: Array(u64, 2) = [65536, 20000];
     count = inputs[0];
     passes = inputs[1];
-    .Some(value = (at = source)) = memory.alloc_array(count, T = u64).made else {
+    .Some(value = (at = source)) = memory.allocate_array(count, T = u64).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Some(value = (at = target)) = memory.alloc_array(count, T = u64).made else {
+    .Some(value = (at = target)) = memory.allocate_array(count, T = u64).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = from, filled = from_filled) = data.random_u64(count, values = source, seed = 1);
     (cells = start, filled = start_filled) = data.random_u64(count, values = target, seed = 2);
     // The access to the target changes, so it is a state, and it leaves the
     // loop in its value (lang.md 2.14).
-    done: (total: u64, cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(target, cells)) = loop (
+    done: (total: u64, cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(target, cells)) = loop (
         r: u64 = 0,
         total: u64 = 0,
-        cells: 0 Array(u64, nat(count)) = start,
+        cells: ghost Array(u64, nat(count)) = start,
         filled: Filled(cells) = start_filled,
         access: Access(target, cells),
     ) {
@@ -89,11 +89,11 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         a = target[r % count];
         (cells = copied, filled = copied_filled) = copy(count, source, target, from = from, from_filled = from_filled, cells = set_cells, filled = set_filled);
         b = target[{ r * 7 } % count];
-        self(r = r + 1, total = total ^ a ^ b)
+        self(r = r + 1, total = xor(a = xor(a = total, b = a).result, b).result)
     };
     (total) = done;
-    memory.free_array(at = source);
-    memory.free_array(at = target);
+    memory.deallocate_array(at = source);
+    memory.deallocate_array(at = target);
     close_heap();
     report.print_hex(value = total);
     .Ok(value = { })

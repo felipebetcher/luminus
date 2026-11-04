@@ -195,7 +195,7 @@ pub fn plain(name: &str, ty: E) -> Param<'_> {
     (name, Written::None, ty)
 }
 
-/// A binder written `0 T`.
+/// A binder written `ghost T`.
 pub fn ghost(name: &str, ty: E) -> Param<'_> {
     (name, Written::Ghost, ty)
 }
@@ -224,10 +224,10 @@ pub struct Fm {
     /// Content(T), access: Access(at, content)) -> (left: Access(at,
     /// content, 1/2), right: Access(at, content, 1/2))`: `split_part` at two
     /// halves, stated of the whole access, since `part_sum(1/2, 1/2)` is
-    /// `1` only by the definition of `memory.lus`, which the fixture does
+    /// `linear` only by the definition of `memory.lus`, which the fixture does
     /// not have.
     pub halve: GlobalId,
-    /// `Res = 1 type { Res }`: a resource of no size.
+    /// `Res = linear type { Res }`: a resource of no size.
     pub res: GlobalId,
     /// `extern Heap: tracked Type`: a token with no part.
     pub heap_token: GlobalId,
@@ -239,7 +239,7 @@ pub struct Fm {
     /// `Point = type { Point(x: u64, y: u64) }`.
     pub point: TypeConId,
     pub point_of: CtorId,
-    /// `Rows = * type (n: u64) { Rows }`.
+    /// `Rows = free type (n: u64) { Rows }`.
     pub rows: GlobalId,
     /// `Buf = type { Buf(cap: u64, data: Rows(cap)) }`: the type of `data`
     /// mentions `cap`.
@@ -253,18 +253,18 @@ pub struct Fm {
     /// token with a part that is no `Access`.
     pub staked: TypeConId,
     pub staked_of: CtorId,
-    /// `Held = type (at: Ref(u64)) { Held(n: u64, value: 0 u64, access:
+    /// `Held = type (at: Ref(u64)) { Held(n: u64, value: ghost u64, access:
     /// Access(at, value)) }`: it holds an erased field and a token with a
     /// part.
     pub held: TypeConId,
     pub held_of: CtorId,
-    /// `Tag = * type (n: u64) { Tag }`.
+    /// `Tag = free type (n: u64) { Tag }`.
     pub tag: GlobalId,
     /// `Stack = type (items: u64) { Stack(top: u64, tag: Tag(items)) }`: the
     /// type of `tag` mentions the parameter.
     pub stack: TypeConId,
     pub stack_of: CtorId,
-    /// `Tagged = type { Tagged(n: u64, same: 0 Eq(n, n)) }`: its erased field
+    /// `Tagged = type { Tagged(n: u64, same: ghost Eq(n, n)) }`: its erased field
     /// has a type that mentions the other.
     pub tagged: TypeConId,
     pub tagged_of: CtorId,
@@ -695,7 +695,7 @@ impl Fm {
         call(E::Global(self.c.write), &[ty, at, access, value])
     }
 
-    /// `forget(ty, at, content, access)`, of a content of class `*`. A
+    /// `forget(ty, at, content, access)`, of a content of class `free`. A
     /// write over such a content is `forget` then `write` (`lang.md` 2.10).
     pub fn forget(&self, ty: E, at: E, content: E, access: E) -> E {
         call(E::Global(self.c.forget), &[ty, at, content, access])
@@ -841,7 +841,7 @@ impl Fm {
         let class = match sort {
             SortClass::One => Class::One,
             SortClass::Many => Class::Many,
-            _ => panic!("a family here is of class `1` or `*`"),
+            _ => panic!("a family here is of class `linear` or `free`"),
         };
         let mut scope = Scope::new();
         let binders = self.binders(&mut scope, params);
@@ -930,7 +930,7 @@ impl Fm {
         id
     }
 
-    /// `extern PartLe: function (p: Part, q: Part) -> 0 Type`, the order of
+    /// `extern PartLe: function (p: Part, q: Part) -> ghost Type`, the order of
     /// parts, known to the checker by its name (`lang.md` 2.10).
     pub fn part_le(&mut self) -> GlobalId {
         let part = E::Closed(self.c.part_ty);
@@ -946,8 +946,8 @@ impl Fm {
     }
 
     /// ```text
-    /// cast = function (T: Type, from: 0 T, to: 0 T, Family: function (x: T) -> Type,
-    ///                  value: Family(from), eq: 0 Eq(from, to)) -> Family(to) {
+    /// cast = function (T: Type, from: ghost T, to: ghost T, Family: function (x: T) -> Type,
+    ///                  value: Family(from), eq: ghost Eq(from, to)) -> Family(to) {
     ///     match eq { .Refl { value } }
     /// };
     /// ```
@@ -979,7 +979,7 @@ impl Fm {
         self.function("cast", &params, result, body)
     }
 
-    /// `extern NoSize: function (T: Type) -> 0 Type`, known to the checker
+    /// `extern NoSize: function (T: Type) -> ghost Type`, known to the checker
     /// by its name (`lang.md` 3.3).
     pub fn no_size(&mut self) -> GlobalId {
         let sort = E::Closed(self.c.b.sort());
@@ -1348,7 +1348,7 @@ pub enum Point {
 }
 
 /// ```text
-/// point = function (p: Ref(Point), old: 0 Point, other: 0 u64, q: 0 Part,
+/// point = function (p: Ref(Point), old: ghost Point, other: ghost u64, q: ghost Part,
 ///                   access: Access(p, old, part),
 ///                   spare: Access(p.x, <a value>, <a part>))
 ///     -> Access(p, <the content>, part) {
@@ -1504,7 +1504,7 @@ pub fn fill(written: bool) -> (Fm, GlobalId) {
 }
 
 /// ```text
-/// grow = function (p: Ref(Buf), old: 0 Buf, access: Access(p, old),
+/// grow = function (p: Ref(Buf), old: ghost Buf, access: Access(p, old),
 ///                  cap: u64, data: Rows(cap), wide: u64, rows: Rows(wide))
 ///     -> Access(p, .Buf(cap, data)) {
 ///     c = cut(access);
@@ -1603,7 +1603,7 @@ pub fn grow(agree: bool) -> (Fm, GlobalId) {
 }
 
 /// ```text
-/// open = function (at: Ref(u64), p: Ref(Held(at)), old: 0 Held(at),
+/// open = function (at: Ref(u64), p: Ref(Held(at)), old: ghost Held(at),
 ///                  access: Access(p, old, part)) -> Access(p, old, part) {
 ///     c = cut(access);
 ///     mend(old, c.shell, c.n, c.access)
@@ -1647,7 +1647,7 @@ pub fn open(part: E, inside: E) -> (Fm, GlobalId) {
 }
 
 /// ```text
-/// keeper = function (p: Ref(Keeper), old: 0 Keeper, q: 0 Part, access: Access(p, old, part))
+/// keeper = function (p: Ref(Keeper), old: ghost Keeper, q: ghost Part, access: Access(p, old, part))
 ///     -> Access(p, old, part) {
 ///     c = cut(access);
 ///     mend(old, c.shell, c.n, c.heap)
@@ -1689,7 +1689,7 @@ pub fn keeper(part: E) -> (Fm, GlobalId) {
 }
 
 /// ```text
-/// staked = function (p: Ref(Staked), old: 0 Staked, access: Access(p, old, part))
+/// staked = function (p: Ref(Staked), old: ghost Staked, access: Access(p, old, part))
 ///     -> Access(p, old, part) {
 ///     c = cut(access);
 ///     mend(old, c.shell, c.n, c.stake)
@@ -1757,8 +1757,8 @@ pub fn proof_of_whole(how: Proof) -> Certificate {
 }
 
 /// ```text
-/// whole = function (p: Ref(Keeper), old: 0 Keeper, q: 0 Part,
-///                   most: 0 PartLe(1, q), least: 0 PartLe(q, 1),
+/// whole = function (p: Ref(Keeper), old: ghost Keeper, q: ghost Part,
+///                   most: ghost PartLe(1, q), least: ghost PartLe(q, 1),
 ///                   access: Access(p, old, q)) -> Access(p, old, 1) {
 ///     all: Access(p, old, 1) = cast(q, 1, function (x) { Access(p, old, x) }, access, _);
 ///     c = cut(all);
@@ -1833,7 +1833,7 @@ pub fn whole_by_proof(how: Proof) -> (Fm, GlobalId) {
 }
 
 /// ```text
-/// through = function (p: Ref(Stack), items: 0 u64, old: 0 Stack(items),
+/// through = function (p: Ref(Stack), items: ghost u64, old: ghost Stack(items),
 ///                     access: Access(p, old)) -> Access(p, old) {
 ///     c = cut(access);
 ///     mend(old, c.shell, c.top, c.tag)
@@ -2044,7 +2044,7 @@ pub enum Given {
 }
 
 /// ```text
-/// given_back = function (<the record>, p: Ref(R), old: 0 R,
+/// given_back = function (<the record>, p: Ref(R), old: ghost R,
 ///                        access: Access(p, .Init(old)), other: T)
 ///     -> (access: Access(p, <the content>), left: T) {
 ///     c = cut(access);

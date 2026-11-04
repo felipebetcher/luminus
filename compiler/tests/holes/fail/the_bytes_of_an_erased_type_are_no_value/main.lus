@@ -1,4 +1,4 @@
-// A type of class `0` has no bytes, and its layout keeps a field that no
+// A type of class `ghost` has no bytes, and its layout keeps a field that no
 // byte holds, so no bytes are a value of it (lang.md 3.5, section 5). Were
 // the empty list a value of every such type, `from_to_bytes` would make any
 // two values of it one, and `whole` of two layouts that differ would give

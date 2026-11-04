@@ -1,5 +1,5 @@
 (def (pub) Nat
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl Zero)
       (ctor_decl Succ
@@ -49,7 +49,7 @@
     (params
       (binder T
         (type
-          (mark *
+          (mark free
             (type)))))
     (ctor_decl Node
       (fields

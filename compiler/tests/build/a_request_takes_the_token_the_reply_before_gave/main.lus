@@ -29,10 +29,10 @@ timed = function (got: Result(Unit, system.Stopped)) -> u8 {
 };
 
 twice = async function (file: Descriptor, open: Open(file, .NonBlocking), until: Instant) -> (timed: u8, open: Open(file, .NonBlocking)) {
-    first: Request = .Request(op = .Ready(file, interest = .Readable, waits = .NonBlocking, open = open, free = .Unit), bound = .Bound(until, shielded = .No));
+    first: Request = .Request(op = .Ready(file, interest = .Readable, waits = .NonBlocking, open = open, nonblocking = .Unit), bound = .Bound(until, shielded = .No));
     reply = first.await;
     .Ready(result = once, open = back) = reply;
-    second: Request = .Request(op = .Ready(file, interest = .Readable, waits = .NonBlocking, open = back, free = .Unit), bound = .Bound(until, shielded = .No));
+    second: Request = .Request(op = .Ready(file, interest = .Readable, waits = .NonBlocking, open = back, nonblocking = .Unit), bound = .Bound(until, shielded = .No));
     answer = second.await;
     .Ready(result = again, open = last) = answer;
     match timed(got = once) == 1 {
@@ -49,7 +49,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     };
     (until) = soon();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.alloc(T = driver.TaskCell(twice, (file = f, until, open = o))).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = driver.TaskCell(twice, (file = f, until, open = o))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = twice(file = f, until, open = o), at = cell, rt = here, D = inline) else {
@@ -62,7 +62,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     };
     system.close_descriptor(file = f, open = back);
     puts(text = "the listener came back and is closed");
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     driver.close(rt = again);
     close_heap();
     .Ok(value = { })

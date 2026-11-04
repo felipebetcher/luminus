@@ -1,10 +1,10 @@
 // A record is its fields, so the check of the binder `b` runs leaf by leaf
 // (lang.md 2.10, 1.1). `b.heap` is used once, but no path ever reaches
-// `b.spare`, whose count is `Zero` and whose class is `1`. The error names the
+// `b.spare`, whose count is `Zero` and whose class is `linear`. The error names the
 // path and stands at the binder, since the count is `Zero`, so the marker is
 // on the binder of `b`.
 
-Heap = 1 type { Heap };
+Heap = linear type { Heap };
 
 Box = type { Box(heap: Heap, spare: Heap) };
 

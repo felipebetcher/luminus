@@ -103,8 +103,8 @@ codes! {
     /// A mark or `const` that does not fit its type, repeats what the type
     /// says, or stands inside a larger type.
     PREFIX_DOES_NOT_FIT = 2018, "a prefix that does not fit, says nothing, or stands inside a larger type";
-    /// A type given to a binder of a marked sort, `* Type`, `1 Type`,
-    /// `tracked Type` or `0 Type`, whose class the sort does not hold.
+    /// A type given to a binder of a marked sort, `free Type`, `linear Type`,
+    /// `tracked Type` or `ghost Type`, whose class the sort does not hold.
     CLASS_ARGUMENT_DOES_NOT_FIT = 2019, "a class argument does not fit";
     /// An entry of a call or a pattern that is missing, out of order, or
     /// written by name where the callee asks a position, or the reverse.
@@ -132,13 +132,13 @@ codes! {
     CONST_IS_STUCK = 2029, "a `const` is stuck";
     /// A key given a term that mentions a runtime variable.
     KEY_NOT_CLOSED = 2030, "a key or a constant given a term that is not closed";
-    /// A declared or top-level value whose type is used once: of class `1`
+    /// A declared or top-level value whose type is used once: of class `linear`
     /// or `tracked`.
     TOP_LEVEL_VALUE_OF_CLASS_ONE = 2031, "a declared value that nothing can give";
     /// A binding whose name is already bound in its scope: a change is
     /// written `mut x = e`, and there is no shadowing.
     NAME_ALREADY_BOUND = 2032, "a binding takes a name already in scope";
-    /// A function whose result is `const` with a binder declared `1` or `*`
+    /// A function whose result is `const` with a binder declared `linear` or `free`
     /// that is not.
     CHECKER_FUNCTION_WITH_A_RUNTIME_BINDER = 2033, "a function the checker runs has a binder in the program that is not `const`";
     /// A write to a constant, or a call of a function the checker runs,
@@ -188,7 +188,7 @@ codes! {
     /// A variable used more or fewer times than the class of its type allows.
     USAGE_DOES_NOT_MATCH = 4001, "usage of `name` does not match its type";
     /// A runtime mention of a definition that only works erased, or of a
-    /// `0 function` that is not free at runtime.
+    /// `ghost function` that is not free at runtime.
     ERASED_DEFINITION_USED_AT_RUNTIME = 4002, "an erased definition is used at runtime";
     /// A `match` that runs on a value that is not there to look at.
     RUNTIME_MATCH_ON_ERASED_VALUE = 4003, "a runtime match on an erased value";
@@ -197,8 +197,8 @@ codes! {
     CAPTURES_A_RUNTIME_VARIABLE = 4004, "a lambda or a local function captures a runtime variable";
     /// A read of a cell whose content is `.Uninit`, or not known to be full.
     CELL_NOT_FULL = 4005, "a read of a cell that is not full";
-    /// A cell that holds a value of class `1` where it ends, at `}` or at
-    /// `free`, or where a write would drop that value.
+    /// A cell that holds a value of class `linear` where it ends, at `}` or at
+    /// `deallocate`, or where a write would drop that value.
     CELL_CANNOT_DIE = 4006, "a cell that cannot die";
     /// Two addresses, or two indices of one array, that the checker proves
     /// neither the same nor apart.
@@ -213,7 +213,7 @@ codes! {
     ACCESS_NOT_WHOLE = 4019, "an access is not whole";
     /// A request that more than one candidate in scope answers.
     SEVERAL_TOKENS_ANSWER = 4020, "several tokens answer a request";
-    /// A call that is no term in a type, in a binding held at `0` or in an
+    /// A call that is no term in a type, in a binding held at `ghost` or in an
     /// erased function.
     ACTION_WHERE_NOTHING_IS_COUNTED = 4021, "a call that takes or gives a value used once stands where nothing is counted";
     /// A request for a token inside a content whose constructor is not
@@ -234,7 +234,7 @@ codes! {
     /// `.Relaxed`.
     ORDER_NOT_ADMITTED = 4026, "an order that its instruction does not admit";
     /// A mention inside a lambda of a variable of the enclosing scope whose
-    /// type is of class `0` and is not objective.
+    /// type is of class `ghost` and is not objective.
     CAPTURES_A_FACT_NOT_OBJECTIVE = 4028, "a lambda captures a fact that is not objective";
     /// An instruction while the `Opened` of a `.Sequential(cells)` invariant
     /// is held that is not over a sequential cell at one of `cells`.
@@ -254,9 +254,9 @@ codes! {
     /// A recursion that is not structural and for which no measure of the list
     /// goes down.
     CANNOT_PROVE_THAT_IT_ENDS = 5005, "cannot prove that it ends";
-    /// A `0 function` declaration written to run, whose runtime binder or
+    /// A `ghost function` declaration written to run, whose runtime binder or
     /// result has a size.
-    ZERO_FUNCTION_HANDLES_A_VALUE_WITH_A_SIZE = 6001, "a `0 function` written to run handles a value with a size";
+    ZERO_FUNCTION_HANDLES_A_VALUE_WITH_A_SIZE = 6001, "a `ghost function` written to run handles a value with a size";
     /// A binder that stays at runtime and whose type has no layout.
     RUNTIME_BINDER_HAS_NO_LAYOUT = 6002, "a runtime binder has no layout";
     /// A definition whose call to itself asks for an instance that holds the
@@ -269,7 +269,7 @@ codes! {
     EXTERN_SYMBOL_HAS_TWO_C_TYPES = 6006, "an `extern` symbol has two C types";
     /// `LUS6008`: a generic body reads or matches on a binder an instance erases.
     ERASED_AT_AN_INSTANCE = 6008, "an instance erases a binder the generic body reads or matches on";
-    /// A declared `* Type` or `1 Type` that the backend's table does not have.
+    /// A declared `free Type` or `linear Type` that the backend's table does not have.
     DECLARED_TYPE_UNKNOWN_TO_THE_BACKEND = 6009, "a declared type in the program that the backend does not know";
     /// An `extern` symbol whose argument or result is an array by value,
     /// which C has no form of.

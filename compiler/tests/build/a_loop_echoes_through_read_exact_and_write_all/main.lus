@@ -13,7 +13,7 @@
 
 (Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, Heap) = std.memory;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (ThreadId, Mask) = std.invariant;
 (Loop, TaskCell, Bound) = std.driver;
 (inline) = std.inline;
@@ -44,7 +44,7 @@ accepts = async function (file: Descriptor, bound: Bound, open: Open(file, .NonB
 };
 
 // Whether the sixteen cells of `echo` hold what the sixteen of `line` hold.
-same = function (line: Ref(Array(u8, 16)), echo: Ref(Array(u8, 16)), a: 0 Array(u8, 16), b: 0 Array(u8, 16), full_a: Filled(a), full_b: Filled(b), left: Access(line, a), right: Access(echo, b))
+same = function (line: Ref(Array(u8, 16)), echo: Ref(Array(u8, 16)), a: ghost Array(u8, 16), b: ghost Array(u8, 16), full_a: Filled(a), full_b: Filled(b), left: Access(line, a), right: Access(echo, b))
     -> (same: u8, left: Access(line, a), right: Access(echo, b)) {
     loop (i: usize = 0) {
         .Yes = i < 16 else { .No { (same = 1) } };
@@ -57,11 +57,11 @@ same = function (line: Ref(Array(u8, 16)), echo: Ref(Array(u8, 16)), a: 0 Array(
 
 // Echoes 8 bytes at each turn until a read comes short, and gives how many
 // turns echoed a whole piece.
-echo = async function (file: Descriptor, room: Ref(Array(u8, 8)), blank: 0 Array(u8, 8), full: Filled(blank), bound: Bound, open: Open(file, .NonBlocking), access: Access(room, blank))
-    -> (turns: u64, open: Open(file, .NonBlocking), after: 0 Array(u8, 8), access: Access(room, after)) {
+echo = async function (file: Descriptor, room: Ref(Array(u8, 8)), blank: ghost Array(u8, 8), full: Filled(blank), bound: Bound, open: Open(file, .NonBlocking), access: Access(room, blank))
+    -> (turns: u64, open: Open(file, .NonBlocking), after: ghost Array(u8, 8), access: Access(room, after)) {
     loop (
         turns: u64 = 0,
-        content: 0 Array(u8, 8) = blank,
+        content: ghost Array(u8, 8) = blank,
         filled: Filled(content) = full,
         ran: List(Event) = .Nil,
         host: Host(append(ran, done)),
@@ -95,26 +95,26 @@ sends = function (
     (rt: Loop(inline, inst, thread), open: Open(file, .NonBlocking), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
     Exited,
 ) {
-    .Some(value = (at = first)) = memory.alloc(T = TaskCell(connects, (file, to, bound, open = open))).made else {
+    .Some(value = (at = first)) = memory.allocate(T = TaskCell(connects, (file, to, bound, open = open))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = rt1)) = driver.block_on(fut = connects(file, to, bound, open = open), at = first, rt, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (result = linked, open = s1)) = memory.move_out(at = first.result.ref);
-    memory.free(at = first);
+    memory.deallocate(at = first);
     .Ok = linked else { .Error { .Error(reason = exit(status = 1)) } };
     puts(text = "the client connected");
     line: Array(u8, 16) = [104, 101, 108, 108, 111, 44, 32, 101, 99, 104, 111, 32, 116, 119, 111, 10];
-    hello: 0 Array(u8, 16) = [104, 101, 108, 108, 111, 44, 32, 101, 99, 104, 111, 32, 116, 119, 111, 10];
-    .Some(value = (at = second)) = memory.alloc(T = TaskCell(io.write_all, (file, size = 16, buffer = line.ref, count = 16, bound, cells = hello, open = s1))).made else {
+    hello: ghost Array(u8, 16) = [104, 101, 108, 108, 111, 44, 32, 101, 99, 104, 111, 32, 116, 119, 111, 10];
+    .Some(value = (at = second)) = memory.allocate(T = TaskCell(io.write_all, (file, size = 16, buffer = line.ref, count = 16, bound, cells = hello, open = s1))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = rt2)) = driver.block_on(fut = io.write_all(file, size = 16, buffer = line.ref, count = 16, bound, cells = hello, open = s1), at = second, rt = rt1, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (result = wrote, open = s2)) = memory.move_out(at = second.result.ref);
-    memory.free(at = second);
+    memory.deallocate(at = second);
     match wrote {
         .Ok { puts(text = "the client wrote two pieces"); }
         .Error { puts(text = "the client's write gave up"); }
@@ -141,26 +141,26 @@ echoes = function (
     (rt: Loop(inline, inst, thread), open: Open(file, .NonBlocking), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
     Exited,
 ) {
-    .Some(value = (at = third)) = memory.alloc(T = TaskCell(accepts, (file, bound, open = open))).made else {
+    .Some(value = (at = third)) = memory.allocate(T = TaskCell(accepts, (file, bound, open = open))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = rt3)) = driver.block_on(fut = accepts(file, bound, open = open), at = third, rt, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (result = took, open = l1)) = memory.move_out(at = third.result.ref);
-    memory.free(at = third);
+    memory.deallocate(at = third);
     .Ok(value = .Accepted(file = c, open = co)) = took else { .Error { .Error(reason = exit(status = 1)) } };
     puts(text = "the server accepted the connection");
     room: Array(u8, 8) = [0; 8];
-    blank: 0 Array(u8, 8) = [0; 8];
-    .Some(value = (at = fourth)) = memory.alloc(T = TaskCell(echo, (file = c, room = room.ref, bound, blank = blank, open = co))).made else {
+    blank: ghost Array(u8, 8) = [0; 8];
+    .Some(value = (at = fourth)) = memory.allocate(T = TaskCell(echo, (file = c, room = room.ref, bound, blank = blank, open = co))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = rt5)) = driver.block_on(fut = echo(file = c, room = room.ref, bound, blank = blank, open = co), at = fourth, rt = rt3, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (turns = t, open = c2)) = memory.move_out(at = fourth.result.ref);
-    memory.free(at = fourth);
+    memory.deallocate(at = fourth);
     match t == 2 {
         .Yes { puts(text = "the server echoed two pieces"); }
         .No { puts(text = "the server echoed another count"); }
@@ -188,15 +188,15 @@ reads = function (
     Exited,
 ) {
     echo: Array(u8, 16) = [0; 16];
-    zeros: 0 Array(u8, 16) = [0; 16];
-    .Some(value = (at = sixth)) = memory.alloc(T = TaskCell(io.read_exact, (file, size = 16, buffer = echo.ref, bound, before = zeros, open = open))).made else {
+    zeros: ghost Array(u8, 16) = [0; 16];
+    .Some(value = (at = sixth)) = memory.allocate(T = TaskCell(io.read_exact, (file, size = 16, buffer = echo.ref, bound, before = zeros, open = open))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = rt6)) = driver.block_on(fut = io.read_exact(file, size = 16, buffer = echo.ref, bound, before = zeros, open = open), at = sixth, rt, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (result = whole, open = s3)) = memory.move_out(at = sixth.result.ref);
-    memory.free(at = sixth);
+    memory.deallocate(at = sixth);
     match whole {
         .Ok { puts(text = "the client read the echo"); }
         .Error { puts(text = "the client's read gave up"); }

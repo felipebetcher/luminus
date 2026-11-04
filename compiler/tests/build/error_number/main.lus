@@ -14,7 +14,7 @@ extern open: function (
     done: List(Event),
     host: Host(done),
     path: Ref(Str),
-    path_bytes: 0 Str,
+    path_bytes: ghost Str,
     path_read: Access(path, path_bytes, part = _),
     flags: i32,
     ...,
@@ -22,13 +22,13 @@ extern open: function (
 
 // The cell, its value as C left it, and the right to read it once.
 extern error_cell_of_macos: function (done: List(Event), host: Host(done))
-    -> (host: Host(append(_, done)), at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) = "__error";
+    -> (host: Host(append(_, done)), at: Ref(i32), number: ghost i32, access: Access(at, .Init(number))) = "__error";
 extern error_cell_of_linux: function (done: List(Event), host: Host(done))
-    -> (host: Host(append(_, done)), at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) =
+    -> (host: Host(append(_, done)), at: Ref(i32), number: ghost i32, access: Access(at, .Init(number))) =
     "__errno_location";
 
 // The read is done: the cell stays the thread's.
-extern error_cell_done: tracked function (at: Ref(i32), number: 0 i32, access: Access(at, .Init(number)));
+extern error_cell_done: tracked function (at: Ref(i32), number: ghost i32, access: Access(at, .Init(number)));
 
 // The `errno` of the last call of the thread that set it.
 error_number = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), number: i32) {

@@ -7,9 +7,9 @@
 
 Point = type { Point(x: u64, y: u64) };
 
-touch = function (T: Type, at: Ref(T), v: 0 T, access: Access(at, v)) -> (access) { };
+touch = function (T: Type, at: Ref(T), v: ghost T, access: Access(at, v)) -> (access) { };
 
-poke = function (at: Ref(Point), p: 0 Point, access: Access(at, p)) -> (access: Access(at, _)) {
+poke = function (at: Ref(Point), p: ghost Point, access: Access(at, p)) -> (access: Access(at, _)) {
     mut at.y = 9;
     touch(at, v = .Point(x = p.x, y = 8));   //~ ERROR LUS3002
 };

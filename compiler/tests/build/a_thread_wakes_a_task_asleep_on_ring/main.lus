@@ -73,7 +73,7 @@ receive = async function (at: Ref(One), names: Names, receiver: Receiver(at, nam
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     (heap = mine) = open_heap();
-    (made = one_made, state = after_one) = memory.alloc(T = One, state = mine);
+    (made = one_made, state = after_one) = memory.allocate(T = One, state = mine);
     .Some(value = (at = ch, access = cell, alloc = owned)) = one_made else {
         .None {
             close_heap();
@@ -87,7 +87,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     };
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = task)) = memory.alloc(T = TaskCell(receive, (at = ch, names = names, receiver = receiver, items = items))).made else {
+    .Some(value = (at = task)) = memory.allocate(T = TaskCell(receive, (at = ch, names = names, receiver = receiver, items = items))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = after)) = driver.block_on(fut = receive(at = ch, names = names, receiver = receiver, items = items), at = task, rt = here, D = ring) else {
@@ -100,8 +100,8 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the loop received 0 to 4 from a thread"); }
         .No { puts(text = "the loop received another sum"); }
     };
-    memory.free(at = task);
-    memory.free(at = ch);
+    memory.deallocate(at = task);
+    memory.deallocate(at = ch);
     driver.close(rt = after, D = ring);
     close_heap();
     .Ok(value = { })

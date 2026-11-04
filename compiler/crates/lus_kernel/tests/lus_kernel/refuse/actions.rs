@@ -2,8 +2,8 @@
 //! the signature carries is the one the rule gives: each entry has its reason
 //! in the type or the body of its definition, and none is missing. A call
 //! that is no term never reduces, gives a new value each time it stands, and
-//! stands in code only: never in a type, in a binding written `0`, as an
-//! argument held at `0` or in an erased function. A tracked function calls
+//! stands in code only: never in a type, in a binding written `ghost`, as an
+//! argument held at `ghost` or in an erased function. A tracked function calls
 //! no action that runs.
 
 use lus_core::check::Kind;
@@ -94,7 +94,7 @@ fn a_definition_that_hands_an_action_on_is_an_action() {
     tk.refused_for(bound, Why::Actions(bound));
 }
 
-/// `look = function (f: 0 function (x: u64) -> u64, n: u64) -> u64 { n }` and
+/// `look = function (f: ghost function (x: u64) -> u64, n: u64) -> u64 { n }` and
 /// `quiet = function (a: u64) -> u64 { look(noisy, a) }`: an argument for an
 /// erased binder is only mentioned, so `quiet` is no action.
 #[test]
@@ -242,7 +242,7 @@ fn a_declaration_is_an_action_exactly_when_its_type_says_so() {
 }
 
 /// `extern wait: function (t: Thread) -> u64;`: it takes a value of class
-/// `1`, so it is an action (rule 6 of `lang.md` 1.3).
+/// `linear`, so it is an action (rule 6 of `lang.md` 1.3).
 #[test]
 fn a_resource_makes_an_action() {
     let build = |listed: bool| {
@@ -262,7 +262,7 @@ fn a_resource_makes_an_action() {
 }
 
 /// `extern give: function (T: Type, x: T) -> (x: T, token: Heap);`: the
-/// class of what it gives is not known, `1` where `T` is in the program and
+/// class of what it gives is not known, `linear` where `T` is in the program and
 /// `tracked` where it is not, and it holds a token at every `T`. A type
 /// known to be used once makes an action, whether its class is known or not
 /// (rules 2 and 6 of `lang.md` 1.3).
@@ -387,7 +387,7 @@ fn a_call_of_a_function_of_its_arguments_in_a_type_passes() {
 /// `f = function (heap: Heap) -> u64 { pinned: <0> Fact = freeze(heap); 0 }`:
 /// a call of a tracked function that gives a fact is still a call in code.
 /// With nothing written the binding stands where it is written, and the call
-/// takes the token. Written `0`, the binding is erased, and the call is
+/// takes the token. Written `ghost`, the binding is erased, and the call is
 /// refused there.
 fn binding_of_a_fact(written: Written) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
@@ -414,8 +414,8 @@ fn a_call_of_an_action_in_a_binding_written_zero_is_refused() {
     tk.refused(f, Why::Action);
 }
 
-/// `keep = function (n: 0 u64, k: u64) -> u64 { k };` and `f = function
-/// (heap: Heap) -> u64 { keep(<n>, 0) }`: an argument held at `0` is an erased
+/// `keep = function (n: ghost u64, k: u64) -> u64 { k };` and `f = function
+/// (heap: Heap) -> u64 { keep(<n>, 0) }`: an argument held at `ghost` is an erased
 /// position, so `spend(heap)` cannot stand there. Bound in front of the call,
 /// it runs where it is written, and the binder only mentions what it gave.
 fn call_as_an_argument(bound: bool) -> (Tk, GlobalId) {
@@ -454,7 +454,7 @@ fn a_call_of_an_action_bound_in_front_of_the_call_passes() {
     call_as_an_argument(true).0.accepted();
 }
 
-/// `lemma = function (heap: 0 Heap) -> Fact { freeze(heap) }`: its result is
+/// `lemma = function (heap: ghost Heap) -> Fact { freeze(heap) }`: its result is
 /// a fact and no binder is used once, so it is erased, and an erased function
 /// calls no action.
 #[test]
@@ -557,8 +557,8 @@ fn loop_that_gives_its_state(ty: TermId) -> (Tk, GlobalId) {
 /// Where the body of a loop names the action `noisy`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Named {
-    /// `look(noisy, s)`, with `look = function (f: 0 function (x: u64) ->
-    /// u64, n: u64) -> u64 { n }`: an argument for a binder held at `0`.
+    /// `look(noisy, s)`, with `look = function (f: ghost function (x: u64) ->
+    /// u64, n: u64) -> u64 { n }`: an argument for a binder held at `ghost`.
     Erased,
     /// `{ held: Option(function (x: u64) -> u64) = Some(noisy); s }`: a
     /// field of a constructor.
@@ -817,7 +817,7 @@ fn pend(tk: &mut Tk) -> (TypeConId, CtorId, TermId) {
 
 /// `f = function (x: u64) -> u64 { start = <first>; a = loop (s = start) { s
 /// }; same: Eq(<ty>, a, <first>) = Refl; <use a>; x }`, with the state a
-/// `u64` from `0`, or a `Pend` from `.Mk`, which is taken apart at the end.
+/// `u64` from `ghost`, or a `Pend` from `.Mk`, which is taken apart at the end.
 /// Nothing of the type of `f` is used once: what makes the loop an action is
 /// its own type, whatever stands around it (`lang.md` 2.14, rule 6 of 1.3).
 fn loop_inside_a_plain_function(token: bool) -> (Tk, GlobalId) {
@@ -875,7 +875,7 @@ fn a_loop_over_a_tracked_type_inside_a_plain_function_never_unfolds() {
 }
 
 /// `g = function (same: Eq(u64, loop (s = <first>) { 0 }, 0)) -> u64 { 0 }`,
-/// with the state a `u64` from `0` or a `Pend` from `.Mk`. A loop over
+/// with the state a `u64` from `ghost` or a `Pend` from `.Mk`. A loop over
 /// numbers is a term and reduces in a type. A loop whose state holds a token
 /// is an action by its type, and stands where code does only (rule 6 of
 /// `lang.md` 1.3).
@@ -916,7 +916,7 @@ fn a_loop_over_a_tracked_type_in_a_type_is_refused() {
 
 /// `f = function (x: u64) -> u64 { r: u64 = loop (i: u64 = 0) { a: u64 =
 /// loop (s: <ty> = <first>) { <use s>; 0 }; i }; same: Eq(u64, r, 0) = Refl;
-/// x }`, with the inner state a `u64` from `0`, or a `Pend` from `.Mk` taken
+/// x }`, with the inner state a `u64` from `ghost`, or a `Pend` from `.Mk` taken
 /// apart. The outer loop takes and gives numbers only; with a `Pend` the loop
 /// it runs is an action by its type, so its body calls an action and it is
 /// one too (rule 6 of `lang.md` 1.3, 2.14).
@@ -1077,7 +1077,7 @@ fn a_definition_that_runs_a_loop_that_gives_a_token_is_an_action() {
 /// spend(heap) }`. The outer loop gives a fact, and it is an action since the loop it
 /// runs is one by its type. With nothing written the binding stands where
 /// it is written, as one of any call that is no term does (rule 6 of
-/// `lang.md` 1.3). Written `0`, it is erased, and the inner loop is refused
+/// `lang.md` 1.3). Written `ghost`, it is erased, and the inner loop is refused
 /// there.
 fn zero_is_zero(tk: &mut Tk) -> TermId {
     let (u64, left, right) = (tk.t.u64_ty, tk.lit(0), tk.lit(0));
@@ -1245,7 +1245,7 @@ fn a_loop_with_no_state_that_gives_a_token_in_a_type_is_refused() {
 /// `noisy = function (n: u64) -> u64 { spend(fresh()) };` is an action by its
 /// body, and it never unfolds: `Eq(u64, noisy(1), <right>)` holds by `Refl`
 /// for no `right`, where the same over `same = function (x: u64) -> u64 { x
-/// }` holds for `1`.
+/// }` holds for `linear`.
 #[test]
 fn a_call_of_an_action_never_unfolds() {
     let build = |action: bool| {
@@ -1507,7 +1507,7 @@ fn a_call_given_a_key_of_functions_of_their_arguments_is_a_term() {
 
 /// `g = function (f: <0> function (x: u64) -> u64, same: Eq(u64, f(1), f(1)))
 /// -> u64 { 0 }`: a call through a function value that is not known is no
-/// term, so it cannot stand in a type. A function held at `0` is closed, so a
+/// term, so it cannot stand in a type. A function held at `ghost` is closed, so a
 /// call through it is a term.
 fn call_through_a_parameter(written: Written) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
@@ -1541,7 +1541,7 @@ fn a_call_through_a_function_held_at_zero_is_a_term() {
 }
 
 /// `g = function (f: function (x: u64) -> u64, same: Eq(u64, f(1), f(1))) ->
-/// <result> { <body> }`: an erased function holds every binder at `0`, so
+/// <result> { <body> }`: an erased function holds every binder at `ghost`, so
 /// the type of a binder may call through an earlier one, which is closed
 /// (`lang.md` 1.2, rule 6 of 1.3). With a fact for a result and no binder
 /// used once `g` is erased; with `u64` for a result it runs, and the call
@@ -1583,12 +1583,12 @@ fn a_call_through_a_binder_in_the_type_of_a_later_one_is_no_term_in_a_function_t
     tk.refused(g, Why::Action);
 }
 
-/// `Box = * type { mk(more: <field>) }` and `f = function (b: Box) -> u64 {
+/// `Box = free type { mk(more: <field>) }` and `f = function (b: Box) -> u64 {
 /// match b { mk(more) => { held: 0 <result> = more(<argument>); 0 } } }`. A
-/// variable held at `0` is closed whatever bound it, a pattern too (`lang.md`
-/// 2.15). The field is a function type that is erased, of class `0`, or one
-/// that runs, of class `*`: a call through the first is a term in a binding
-/// written `0`, and a call through the second is no term.
+/// variable held at `ghost` is closed whatever bound it, a pattern too (`lang.md`
+/// 2.15). The field is a function type that is erased, of class `ghost`, or one
+/// that runs, of class `free`: a call through the first is a term in a binding
+/// written `ghost`, and a call through the second is no term.
 fn call_through_a_field(erased: bool) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
     let (u64, fact_ty) = (tk.t.u64_ty, tk.t.fact_ty);
@@ -1637,7 +1637,7 @@ fn a_call_through_a_field_that_runs_bound_by_a_pattern_is_no_term() {
 
 /// `extern cong: function (f: function (x: u64) -> u64, a: u64, b: u64, same:
 /// Eq(u64, a, b)) -> Eq(u64, f(a), f(b));`: its result is a fact and no
-/// binder is used once, so it is erased and holds every binder at `0`,
+/// binder is used once, so it is erased and holds every binder at `ghost`,
 /// whatever its type. So `f` is closed, and the calls through it in the
 /// result are terms.
 #[test]
@@ -1693,8 +1693,8 @@ fn a_call_given_a_code_address_that_is_not_closed_is_no_term() {
 }
 
 /// `extern Family: function (k: Option(function (heap: Heap) -> u64)) ->
-/// Type;` and `g = function (x: 0 Family(Some(f))) -> u64 { 0 }`, with `f`
-/// an action. A type former is of class `0`, so no binder of it is in the
+/// Type;` and `g = function (x: ghost Family(Some(f))) -> u64 { 0 }`, with `f`
+/// an action. A type former is of class `ghost`, so no binder of it is in the
 /// program and no argument of it is a code address the call could run: the
 /// call is a term whatever its argument holds.
 #[test]
@@ -1718,10 +1718,10 @@ fn a_call_of_a_callee_of_class_zero_given_an_action_is_a_term() {
     tk.accepted();
 }
 
-/// `g = function (k: 0 function (heap: Heap) -> u64, heap: 0 Heap, same: 0
+/// `g = function (k: ghost function (heap: Heap) -> u64, heap: ghost Heap, same: 0
 /// Eq(u64, k(heap), k(heap))) -> u64 { 0 }`: a function that runs and takes
 /// a token is an action by its type, whatever names it. A call through `k`
-/// is a call of an action, held at `0` or not, and stands in no type.
+/// is a call of an action, held at `ghost` or not, and stands in no type.
 #[test]
 fn a_call_through_a_function_value_whose_type_takes_a_token_is_no_term() {
     let mut tk = Tk::new();

@@ -101,7 +101,7 @@ drain = async function (
                 puts(text = "no seat is live");
                 driver.close_group(at = gc, F = echo, n = 1, group = empty_group, empty = empty);
                 open_heap();
-                memory.free(at = gc, alloc = cell_alloc);
+                memory.deallocate(at = gc, alloc = cell_alloc);
                 close_heap();
                 total
             }
@@ -112,18 +112,18 @@ drain = async function (
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(echo, 1)).made else {
+    .Some(value = (at = gc, alloc = owned)) = memory.allocate(T = GroupCell(echo, 1)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (group = opened) = driver.open_group(at = gc, count = 1, F = echo, n = 1);
-    .Some(value = (at = first_root)) = memory.alloc(T = TaskCell(spawn_one, (gc, opened = opened))).made else {
+    .Some(value = (at = first_root)) = memory.allocate(T = TaskCell(spawn_one, (gc, opened = opened))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = between)) = driver.block_on(fut = spawn_one(gc, opened = opened), at = first_root, rt = here, D = ring) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (seat = s, group = spawned)) = memory.move_out(at = first_root.result.ref);
-    memory.free(at = first_root);
+    memory.deallocate(at = first_root);
     // A fresh group has a free seat; where it had none, the future is
     // taken apart and nothing ran.
     .Ok(value = placed) = s else {
@@ -132,7 +132,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
             .Error(reason = exit(status = 1))
         }
     };
-    .Some(value = (at = second_root)) = memory.alloc(T = TaskCell(drain, (gc, owned = owned, first = driver.reseat(driver.empty_seats(1, A = echo.Args), nat(placed), .Some(value = (x = 21))), started = spawned))).made else {
+    .Some(value = (at = second_root)) = memory.allocate(T = TaskCell(drain, (gc, owned = owned, first = driver.reseat(driver.empty_seats(1, A = echo.Args), nat(placed), .Some(value = (x = 21))), started = spawned))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = drain(gc, owned = owned, first = driver.reseat(driver.empty_seats(1, A = echo.Args), nat(placed), .Some(value = (x = 21))), started = spawned), at = second_root, rt = between, D = ring) else {
@@ -142,7 +142,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the group gave 21"); }
         .No { puts(text = "the group gave another value"); }
     };
-    memory.free(at = second_root);
+    memory.deallocate(at = second_root);
     driver.close(rt = again, D = ring);
     close_heap();
     .Ok(value = { })

@@ -27,7 +27,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     .Yes = vec.grow(vector = numbers.ref).room else {
         .No {
             puts(text = "out of memory");
-            vec.free(vector = numbers);
+            vec.deallocate(vector = numbers);
             close_heap();
         }
     };
@@ -42,6 +42,6 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
         .No { puts(text = "the first element is wrong"); }
     };
     vec.clear(vector = numbers.ref);
-    vec.free(vector = numbers);
+    vec.deallocate(vector = numbers);
     close_heap();
 };

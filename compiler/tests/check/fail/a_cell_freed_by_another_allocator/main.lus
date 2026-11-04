@@ -13,11 +13,11 @@ freed_by_malloc = function (state: Heap) -> (state) {
     .Some(value = (at = mine)) = kept.hand_out(T = u64).made else {
         .None { }
     };
-    memory.free(at = mine);   //~ ERROR LUS4022
+    memory.deallocate(at = mine);   //~ ERROR LUS4022
 };
 
 freed_by_kept = function (state: Heap) -> (state) {
-    .Some(value = (at = theirs)) = memory.alloc(T = u64).made else {
+    .Some(value = (at = theirs)) = memory.allocate(T = u64).made else {
         .None { }
     };
     kept.take_back(at = theirs);   //~ ERROR LUS4018

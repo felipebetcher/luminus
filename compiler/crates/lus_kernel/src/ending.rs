@@ -1269,7 +1269,7 @@ fn declaration_rules<'a, S: Terms>(kernel: &'a Kernel<'a, S>, top: TermId) -> Ru
 /// not end (`lang.md` 2.8): such a definition is never erased, so it cannot
 /// stand for a proof, and a tracked function ends. Nor may it be a record
 /// that holds one, which what takes it may project. A
-/// binding of one is never `0` for the same reason, and its value is typed at
+/// binding of one is never `ghost` for the same reason, and its value is typed at
 /// the binding's mark, so it is caught here too.
 ///
 /// # Cost

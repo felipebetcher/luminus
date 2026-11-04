@@ -31,7 +31,7 @@
   (function
     (binder value
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder room
       (type
@@ -62,7 +62,7 @@
       (tuple_type
         (binder now
           (type
-            (mark 0
+            (mark ghost
               (name u64))))
         (binder next
           (type

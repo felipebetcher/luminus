@@ -7,7 +7,7 @@
 
 (Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Heap) = std.memory;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (ThreadId, Mask) = std.invariant;
 (Loop, TaskCell) = std.driver;
 (Instant, Duration, never) = std.system;
@@ -46,7 +46,7 @@ count_four = function (
     done: List(Event),
     host: Host(done),
 ) -> Result((rt: Loop(inline, inst, thread), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
-    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(counted, (values, count = 4, n = 4, count_ok = .Refl))).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(counted, (values, count = 4, n = 4, count_ok = .Refl))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = counted(values, count = 4, n = 4, count_ok = .Refl), at = cell, rt, D = inline) else {
@@ -56,7 +56,7 @@ count_four = function (
         .Yes { puts(text = "the task gave the length and the address back"); }
         .No { puts(text = "the task gave another length"); }
     };
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     .Ok(value = (rt = again))
 };
 

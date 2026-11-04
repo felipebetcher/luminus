@@ -1,5 +1,5 @@
 // `sub` is truncated, and a hole reads it as an unknown with two guarded
-// facts: it is `a - b` when `b` is not above `a`, and `0` when it is
+// facts: it is `a - b` when `b` is not above `a`, and `ghost` when it is
 // (lang.md 3.1).
 // The one hole is `small`, which the call leaves out (lang.md 2.3). Its goal
 // is `Le(sub(nat(a), nat(b)), nat(a))`, with no hypothesis: both cases of the

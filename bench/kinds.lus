@@ -16,11 +16,11 @@ report = bench.report;
 
 // A class is a tag in the program, though no constructor has a field (lang.md
 // 2.4).
-Class = * type { Letter, Small, Large, Freight };
+Class = free type { Letter, Small, Large, Freight };
 
 // The class of a number of the generator: its top two bits.
 class_of = function (x: u64) -> Class {
-    top = x >> 62;
+    (result = top) = shift_right(a = x, b = 62);
     .No = top == 0 else { .Yes { .Letter } };
     .No = top == 1 else { .Yes { .Small } };
     .No = top == 2 else { .Yes { .Large } };
@@ -33,14 +33,14 @@ classes = function (
     values: Ref(Array(Class, nat(count))),
     access: Access(values, [.Uninit; nat(count)]),
     seed: u64,
-) -> (cells: 0 Array(Class, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(Class, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         x = seed,
         xs: List(Class) = .Nil,
         xs_ok: Eq(nat(i), length(xs)),
         i_ok: Le(nat(i), nat(count)),
-        cells: 0 Array(Class, nat(count)),
+        cells: ghost Array(Class, nat(count)),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(Class))),
         access: Access(values, cells),
     ) {
@@ -79,7 +79,7 @@ postage = function (
     count: u64,
     small: Lt(nat(count), pow2(32)),
     values: Ref(Array(Class, nat(count))),
-    cells: 0 Array(Class, nat(count)),
+    cells: ghost Array(Class, nat(count)),
     filled: Filled(cells),
     read: Access(values, cells),
     from: u64,
@@ -103,7 +103,7 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     inputs: Array(u64, 2) = [65536, 2000];
     count = inputs[0];
     passes = inputs[1];
-    .Some(value = (at = values)) = memory.alloc_array(count, T = Class).made else {
+    .Some(value = (at = values)) = memory.allocate_array(count, T = Class).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = cells, filled = filled) = classes(count, values, seed = 1);
@@ -112,7 +112,7 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         (total = price) = postage(count, values, from = r % 8, cells = cells, filled = filled);
         self(r = r + 1, total = add_wrap(a = total, b = price).sum)
     };
-    memory.free_array(at = values);
+    memory.deallocate_array(at = values);
     close_heap();
     report.print_hex(value = total);
     .Ok(value = { })

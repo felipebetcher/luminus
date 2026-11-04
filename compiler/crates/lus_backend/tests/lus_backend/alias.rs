@@ -101,22 +101,22 @@ Box = type {
     Box(p: Ref(u64)),
 };
 
-put = function (p: Ref(u64), old: 0 u64, w: Access(p, old), value: u64) -> (w: Access(p, value)) {
+put = function (p: Ref(u64), old: ghost u64, w: Access(p, old), value: u64) -> (w: Access(p, value)) {
     mut p.deref = value;
 };
 
-get = function (p: Ref(u64), value: 0 u64, r: Access(p, value, part = _)) -> (got: u64, r) {
+get = function (p: Ref(u64), value: ghost u64, r: Access(p, value, part = _)) -> (got: u64, r) {
     (got = p.deref)
 };
 
-twice = function (p: Ref(u64), old: 0 u64, w: Access(p, old)) -> (w: Access(p, 5)) {
+twice = function (p: Ref(u64), old: ghost u64, w: Access(p, old)) -> (w: Access(p, 5)) {
     put(p, value = 4);
     put(p, value = 5);
 };
 
 poke = function (
-    p: 0 Ref(u64),
-    old: 0 u64,
+    p: ghost Ref(u64),
+    old: ghost u64,
     w: Access(p, old),
     b: Ref(Box),
     rb: Access(b, .Box(p), part = _),
@@ -127,7 +127,7 @@ poke = function (
 
 both = function (
     p: Ref(u64),
-    old: 0 u64,
+    old: ghost u64,
     w: Access(p, old),
     b: Ref(Box),
     rb: Access(b, .Box(p), part = _),
@@ -139,10 +139,10 @@ both = function (
 
 keep = function (
     p: Ref(u64),
-    value: 0 u64,
+    value: ghost u64,
     r: Access(p, value, part = _),
     b: Ref(Box),
-    old: 0 Box,
+    old: ghost Box,
     wb: Access(b, old),
 ) -> (got: u64, r, wb: Access(b, .Box(p))) {
     mut b.deref = .Box(p);
@@ -151,14 +151,14 @@ keep = function (
 
 through = function (
     p: Ref(u64),
-    value: 0 u64,
+    value: ghost u64,
     r: Access(p, value, part = _),
     run: function (p: Ref(u64)) -> u64,
 ) -> (got: u64, r) {
     (got = run(p))
 };
 
-frozen = function (p: Ref(u64), value: 0 u64, fact: Frozen(p, value)) -> (got: u64) {
+frozen = function (p: Ref(u64), value: ghost u64, fact: Frozen(p, value)) -> (got: u64) {
     (got = p.deref)
 };
 
@@ -180,7 +180,7 @@ at = function (
 set = function (
     n: u64,
     values: Ref(Array(u64, nat(n))),
-    cells: 0 Array(u64, nat(n)),
+    cells: ghost Array(u64, nat(n)),
     w: Access(values, cells),
     i: u64,
     inside: Lt(nat(i), nat(n)),

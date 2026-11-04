@@ -26,7 +26,7 @@ extern print_two: function (
     done: List(Event),
     host: Host(done),
     format: Ref(Str),
-    format_bytes: 0 Str,
+    format_bytes: ghost Str,
     format_read: Access(format, format_bytes, part = _),
     ...,
     x: f64,

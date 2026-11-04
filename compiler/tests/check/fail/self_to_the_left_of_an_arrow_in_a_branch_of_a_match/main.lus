@@ -3,7 +3,7 @@
 // positivity (lang.md 2.4). The branch `.Deep` puts `Bad` to the left of an
 // arrow, which no branch may. The marker is on the field.
 
-Kind = * type { Leaf, Deep };
+Kind = free type { Leaf, Deep };
 
 Bad = type {
     Bad(kind: Kind, below: match kind { .Leaf { u64 } .Deep { function (x: Self) -> u64 } }),   //~ ERROR LUS5004

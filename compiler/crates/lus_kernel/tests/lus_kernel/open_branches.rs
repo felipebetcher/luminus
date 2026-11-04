@@ -153,12 +153,12 @@ fn first_under(
 const INVARIANT: &str = "\
 atomic = std.atomic;
 invariant = std.invariant;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Ref) = std.memory;
 (ThreadId, Bound, Below, Mask, Kind, Invariant, Stake, Runs, Owed) = std.invariant;
 (Phase, Write, Cell, Seen) = std.atomic;
 
-Flag = * type { Yes, No };
+Flag = free type { Yes, No };
 
 pick = function (flag: Flag, thread: ThreadId) -> Kind {
     match flag {
@@ -168,7 +168,7 @@ pick = function (flag: Flag, thread: ThreadId) -> Kind {
 };
 
 Held = function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase) -> tracked Type {
-    (value: 0 u64, w: Write, cell: Cell(at, id, rule, value, w))
+    (value: ghost u64, w: Write, cell: Cell(at, id, rule, value, w))
 };
 ";
 
@@ -339,7 +339,7 @@ const THREADS: &str = "\
 (Event, Host, Blocking) = std.effects;
 (size) = std.memory;
 
-Pair = 1 type { pub Pair(thread: Thread(u64), count: u64) };
+Pair = linear type { pub Pair(thread: Thread(u64), count: u64) };
 
 hold = function (thread: Thread(u64), count: u64) -> Pair {
     kept: Thread(u64) = thread;

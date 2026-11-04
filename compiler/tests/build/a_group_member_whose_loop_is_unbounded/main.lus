@@ -115,7 +115,7 @@ map = async function (gc: Ref(GroupCell(double, 2)), owned: Alloc(gc), opened: G
                         puts(text = "no seat is live");
                         driver.close_group(at = gc, F = double, n = 2, group = empty_group, empty = empty);
                         open_heap();
-                        memory.free(at = gc, alloc = cell_alloc);
+                        memory.deallocate(at = gc, alloc = cell_alloc);
                         close_heap();
                         total
                     }
@@ -128,11 +128,11 @@ map = async function (gc: Ref(GroupCell(double, 2)), owned: Alloc(gc), opened: G
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(double, 2)).made else {
+    .Some(value = (at = gc, alloc = owned)) = memory.allocate(T = GroupCell(double, 2)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (group = opened) = driver.open_group(at = gc, count = 2, F = double, n = 2);
-    .Some(value = (at = root)) = memory.alloc(T = TaskCell(map, (gc, owned = owned, opened = opened))).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(map, (gc, owned = owned, opened = opened))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = map(gc, owned = owned, opened = opened), at = root, rt = here, D = inline) else {
@@ -142,7 +142,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the doubles sum to 30"); }
         .No { puts(text = "the doubles sum to another value"); }
     };
-    memory.free(at = root);
+    memory.deallocate(at = root);
     driver.close(rt = again, D = inline);
     close_heap();
     .Ok(value = { })

@@ -8,7 +8,7 @@
 
 Tok = tracked type { Tok };
 
-Held = * type { Held(go: function (t: Tok) -> (t: Tok, no: Empty)) };
+Held = free type { Held(go: function (t: Tok) -> (t: Tok, no: Empty)) };
 
 spin = function (t: Tok) -> (t: Tok, no: Empty) {
     loop (t: Tok = t) unbounded { self(t = t) }
@@ -16,9 +16,9 @@ spin = function (t: Tok) -> (t: Tok, no: Empty) {
 
 held: Held = .Held(go = spin);
 
-level = function (h: 0 Held, n: Nat) -> Nat { n };
+level = function (h: ghost Held, n: Nat) -> Nat { n };
 
-Of = type (h: 0 Held, n: Nat, same: Le(level(h, n), level(h, n))) { Of(v: u64) };
+Of = type (h: ghost Held, n: Nat, same: Le(level(h, n), level(h, n))) { Of(v: u64) };
 
 main = function (host: Host(.Nil)) -> Exited {
     y: Of(held, 3, _) = .Of(v = 42);

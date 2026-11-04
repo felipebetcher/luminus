@@ -10,7 +10,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | File | What it holds |
 |---|---|
 | `ground.v` | One small lemma against each thing the model stands on. If it builds, the toolchain is whole. |
-| `pieces.v` | `Algebra(M)` of `ghost.lus`, and one camera that holds the pieces of every algebra over `M`. |
+| `pieces.v` | `Algebra(M)` of `ghost_state.lus`, and one camera that holds the pieces of every algebra over `M`. |
 | `machine.v` | The machine: a cell, a run of cells, a load, a store, an allocation, a free, and the ghost state of a cell. |
 | `wide.v` | A load and a store of an integer and of an address over several cells of one byte, as programs over loads and stores of one byte. |
 | `layout.v` | A byte, `Layout`, and the definitions of `prelude.lus`, `bytes.lus` and `memory.lus` over it: the size, `Rep`, `Filled`, the bytes of a value, `Bounded`, `whole`, `Reads`, `Valid` and `laid_apart`, over `nat`, line against line. |
@@ -75,7 +75,7 @@ read again against its extern and the file is written again with
 | `memory.lus` | 60 | 8 | 1 | 51 | 51 | | |
 | `atomic.lus` | 56 | 11 | | 45 | 45 | | |
 | `invariant.lus` | 15 | 7 | | 8 | 8 | | |
-| `ghost.lus` | 8 | 2 | | 6 | 6 | | |
+| `ghost_state.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
 | `threads.lus` | 3 | 1 | | 2 | 2 | | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
@@ -256,12 +256,12 @@ no larger than a range of one, holds (`cell_fits`).
 | `leak` | move | `leak` | `heap.v` | same | |
 | `split_alloc` | move | `split_alloc` | `heap.v` | same | |
 | `join_alloc` | move | `join_alloc` | `heap.v` | same | |
-| `alloc` | call to C | `alloc_spec` | `heap.v` | same | `inst`, `fits` |
-| `alloc_array` | call to C | `alloc_array` | `heap.v` | same | `inst`, `fits` |
+| `allocate` | call to C | `alloc_spec` | `heap.v` | same | `inst`, `fits` |
+| `allocate_array` | call to C | `alloc_array` | `heap.v` | same | `inst`, `fits` |
 | `resize_array` | call to C | `resize_array` | `heap.v` | same | `spare`, `inst`, `fits` |
-| `free` | call to C | `free` | `heap.v` | same | `inst` |
-| `free_array` | call to C | `free_array` | `heap.v` | same | `inst` |
-| `free_libc` | call to C | `free_libc` | `heap.v` | same | |
+| `deallocate` | call to C | `free` | `heap.v` | same | `inst` |
+| `deallocate_array` | call to C | `free_array` | `heap.v` | same | `inst` |
+| `deallocate_libc` | call to C | `free_libc` | `heap.v` | same | |
 | `move_array` | call to C | `move_array` | `heap.v` | same | |
 | `alloca` | instruction | `alloca`: the cell of a local of `Array(T, nat(count))`, empty, ended by `local_end` | `builtin.v` | same | |
 | `forget` | move | `forget` | `access.v` | same | `T: * Type` |
@@ -394,7 +394,7 @@ as `bound` and `Below` of `std/invariant.v`.
 | `cancel` | move | `cancel` | `std/moves.v` | same |
 | `make_permanent` | move | `make_permanent` | `std/moves.v` | same |
 
-### `ghost.lus`, `trade.lus`, `prophecy.lus`, `threads.lus`
+### `ghost_state.lus`, `trade.lus`, `prophecy.lus`, `threads.lus`
 
 Names: `Name` (`gname`), `Own` (`Own A γ a`), `Trade` (the code `CTrade
 give get`, read as `Trade M give get`),
@@ -402,11 +402,11 @@ give get`, read as `Trade M give get`),
 
 | Extern | Kind | Lemma | File | Statement | Not used |
 |---|---|---|---|---|---|
-| `ghost.make` | move | `make` | `std/ghost.v` | same | |
-| `ghost.cut`, `ghost.join` | move | `cut`, `join` | `std/ghost.v` | same | |
-| `ghost.valid` | move | `valid` | `std/ghost.v` | same | `objective` |
-| `ghost.update` | move | `update` | `std/ghost.v` | same | |
-| `ghost.forget` | move | `forget` | `std/ghost.v` | same | |
+| `ghost_state.make` | move | `make` | `std/ghost.v` | same | |
+| `ghost_state.cut`, `ghost.join` | move | `cut`, `join` | `std/ghost.v` | same | |
+| `ghost_state.valid` | move | `valid` | `std/ghost.v` | same | `objective` |
+| `ghost_state.update` | move | `update` | `std/ghost.v` | same | |
+| `ghost_state.forget` | move | `forget` | `std/ghost.v` | same | |
 | `trade.make` | move | `make` | `std/trade.v` | same | `shallow` |
 | `trade.use` | move | `use` | `std/trade.v` | same | |
 | `prophecy.new` | move | `new_spec`, with `prophecy_erasure` | `atomics/prophecy.v`, `erasure.v` | same | |
@@ -612,7 +612,7 @@ of a type that keeps no erased level, and that is fixed where it takes no
 cell, are one where each byte the first defines is that byte of the
 second. So `from_to_bytes` holds: `item` is well formed, as every value of
 its type is, `Valid` gives `whole`, and each byte that `from_bytes`
-defines is a byte of `item`. A type of class `0` or `tracked` is laid out
+defines is a byte of `item`. A type of class `ghost` or `tracked` is laid out
 as `.Record(.Erased(.End), 0, 1)`, which is not whole (`lang.md` 2.10,
 3.5): no bytes are `Valid` at it, so `from_bytes` builds no proof and no
 token.
@@ -1163,7 +1163,7 @@ value, with no byte for padding.
 | the niche shape | that of `held`, rounded up to the largest alignment of the constructors | the largest of the constructors' | the fields of `held`, or the number of another constructor in `width` bytes at `at`; none elsewhere |
 | `Unaligned(T)` | that of `T` | 1 | those of `T` |
 
-A field held at `0` or `tracked` and a field of no size have no bytes.
+A field held at `ghost` or `tracked` and a field of no size have no bytes.
 The cells of padding hold any byte, and the shell of a record owns them.
 `Valid T bs` says that there is a value whose bytes `bs` are: `bs` has
 `ty_size T` entries, each byte of the value is in `bs` with one reading
@@ -1724,7 +1724,7 @@ definition that names a type takes its layout and its view in place of
 | `erased`, `token`, `whole_token` | `no_bits`, `Record'(Erased(End'), 0, 1)` | `()` | yes |
 | `word` | `Array(Scalar'(Byte, 1, 1), 1)` | `[None]` | no |
 
-The checker lays out a type of class `0` or `tracked` as a record of size
+The checker lays out a type of class `ghost` or `tracked` as a record of size
 0 whose chain is one `Erased` link (`lang.md` 2.10), so the three types
 with no bits have that layout, which is not whole. A field of such a
 type is `Erased` in its record, and moves no offset. Any other field is a
@@ -1973,7 +1973,7 @@ Each of these is a lemma, and each shows that a premise is needed.
 ### What a lemma says less than its signature
 
 - `Alloc(at, by, part)` is `alloc` at both regions: the machine has one
-  allocator. `free_libc` is the step of `free`, with no `Heap`.
+  allocator. `deallocate_libc` is the step of `free`, with no `Heap`.
 - `join_part` of two whole accesses to a cell of no size, whose content
   holds a token with no part, gives one access at part 2 with one content:
   one of the two tokens is dropped. The logic does not see it. The count of
@@ -2006,9 +2006,9 @@ width. `Print Assumptions` says "Closed under the global context" of each.
 | `add_checked`, `sub_checked`, `mul_checked` | `add_checked_spec`, `sub_checked_spec`, `mul_checked_spec` | The operator, then `checked`. |
 | `div_checked`, `rem_checked` | `div_checked_spec`, `rem_checked_spec` | `division_checked` around the exact form. |
 | `and`, `or`, `xor` | `and_spec`, `or_spec`, `xor_spec` | The operator, `bits_exact`. |
-| `shl` | `shl_spec` | The operator, then `wrap`. |
-| `shr` | `shr_spec` | The operator. |
-| `shl_checked`, `shr_checked` | `shl_checked_spec`, `shr_checked_spec` | `shift_checked` around the exact form. |
+| `shift_left` | `shl_spec` | The operator, then `wrap`. |
+| `shift_right` | `shr_spec` | The operator. |
+| `shift_left_checked`, `shift_right_checked` | `shl_checked_spec`, `shr_checked_spec` | `shift_checked` around the exact form. |
 | `convert`, `convert_checked`, `convert_wrap` | `convert_spec`, `convert_checked_spec`, `convert_wrap_spec` | Nothing, `checked`, `wrap`. |
 | `not` | `not_spec` | `XorOp` with all ones, then `wrap`. |
 | `popcount`, `clz`, `ctz` | `popcount_spec`, `clz_spec`, `ctz_spec` | The operator at the width. |
@@ -2203,7 +2203,7 @@ Names of `simd.lus`: `Vector` (`vector`), `lane` (`lane`).
 | `min`, `max` | `vector_min_spec`, `vector_max_spec` | The same. |
 | `and`, `or`, `xor` | `vector_and_spec`, `vector_or_spec`, `vector_xor_spec` | The same. |
 | `not` | `vector_not_spec` | The same. |
-| `shl`, `shr` | `vector_shl_spec`, `vector_shr_spec` | The same. |
+| `shift_left`, `shift_right` | `vector_shl_spec`, `vector_shr_spec` | The same. |
 | `rotate_left`, `rotate_right` | `vector_rotate_left_spec`, `vector_rotate_right_spec` | The same. |
 | `popcount`, `clz`, `ctz` | `vector_popcount_spec`, `vector_clz_spec`, `vector_ctz_spec` | The same. |
 | `bswap`, `bitreverse` | `vector_bswap_spec`, `vector_bitreverse_spec` | The same. |
@@ -2230,7 +2230,7 @@ What each row says, where the name does not:
   (`int_floor_div`). `pattern` is a `Z` in `widths.v`, so a statement that
   sets a lane equal to a pattern reads the lane in `Z`.
 - **The value of a lane.** `value_of(sign, width, pattern(x))` is `int(x)`
-  at both signs (`value_of_pattern`). So `min`, `max`, `shr`, `lt` and the
+  at both signs (`value_of_pattern`). So `min`, `max`, `shift_right`, `lt` and the
   reductions to the least and the greatest lane state, through `value_of`,
   what the scalar operation gives on the words.
 - **Two vectors of the same lanes are one.** A pattern fixes the integer:
@@ -2542,7 +2542,7 @@ The tokens of memory are codes in `tokens.v`: `TAccess T l c q` is
 `TAtomic` the whole of an atomic cell as the machine has it, `TSeen` and
 `TIn`. The tokens of `std/atomic.lus` are there too: `TCell`, `TShare`,
 `TTurn` and `TWrote` (section "Atomics"), and `TCount` and `THandle`, a
-count of handles. `TOwn L γ a` is an `Own` of `std/ghost.lus` of any
+count of handles. `TOwn L γ a` is an `Own` of `std/ghost_state.lus` of any
 algebra over the erased values. `TCell`, `TWrote`, `TCount`, `THandle` and
 `TOwn` do not depend on what a thread has seen, and need no stamp, and
 neither does `TAlloc`.
@@ -2641,7 +2641,7 @@ Against the invariants of Iris:
   checker of the language sees it.
 - A type whose access is a content has to be a code. `tokens.v` has a
   code for each former of `types.v`, and one for an `Own` of any algebra
-  of `ghost.lus`, so this asks nothing that the types of the language do
+  of `ghost_state.lus`, so this asks nothing that the types of the language do
   not have.
 
 What it does not give up: an invariant may hold the fact of an invariant of
@@ -2845,7 +2845,7 @@ by a free `tid`, and are what these stand on.
 | `std/invariant.v` | `bound`, `Below`, `Mask`, and soundness with the thread named. |
 | `std/moves.v` | `kind`, `Invariant`, `Stake`, `Permanent`, `Opened`, `shared_at`, `Lent`, and one lemma for each move of `std/invariant.lus`. |
 | `std/atomic.v` | `Pending`, `Released`, `Acquires`, `Releases`, the fences and the instructions on a cell, each with the `Mask`. |
-| `std/ghost.v` | `Algebra`, `Own`, and the moves of `std/ghost.lus`. |
+| `std/ghost.v` | `Algebra`, `Own`, and the moves of `std/ghost_state.lus`. |
 | `std/trade.v` | The code of a `Trade`, `make` and `use`, and its depth. |
 | `std/bytes.v` | A byte and its number, the length of the bytes of a value, the address of the bytes of a cell, and `Unaligned`. |
 | `std/assumptions.v` | `Print Assumptions` on each lemma of this section. |
@@ -3428,7 +3428,7 @@ What is proved:
   step takes every part. They are pending. After `fence(.Acquire)` the
   thread holds the whole stake and the whole `Seen`, cancels the
   invariant, and frees the block.
-- Without the fence the proof stops at `unshare` and at `free`: the parts
+- Without the fence the proof stops at `unshare` and at `deallocate`: the parts
   of the `Seen` and of the access that the other handles left are
   pending, and the whole `Seen` is what says the thread has seen every
   access to the count. It does not stop at `cancel`: a `Stake` is

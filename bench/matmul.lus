@@ -19,13 +19,13 @@ report = bench.report;
 zero = function (
     count: u64,
     values: Ref(Array(u64, nat(count))),
-    given: 0 Array(u64, nat(count)),
+    given: ghost Array(u64, nat(count)),
     given_filled: Filled(given),
     whole: Access(values, given),
-) -> (cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
-        cells: 0 Array(u64, nat(count)),
+        cells: ghost Array(u64, nat(count)),
         filled: Filled(cells),
         access: Access(values, cells),
     ) {
@@ -43,22 +43,22 @@ product = function (
     dim: u64,
     dim_ok: Eq(nat(dim), 128),
     left: Ref(Array(u64, nat(count))),
-    first: 0 Array(u64, nat(count)),
+    first: ghost Array(u64, nat(count)),
     first_filled: Filled(first),
     read_a: Access(left, first),
     right: Ref(Array(u64, nat(count))),
-    second: 0 Array(u64, nat(count)),
+    second: ghost Array(u64, nat(count)),
     second_filled: Filled(second),
     read_b: Access(right, second),
     out: Ref(Array(u64, nat(count))),
-    given: 0 Array(u64, nat(count)),
+    given: ghost Array(u64, nat(count)),
     given_filled: Filled(given),
     whole: Access(out, given),
-) -> (read_a, read_b, cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(out, cells)) {
+) -> (read_a, read_b, cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(out, cells)) {
     (cells = zeros, filled = zeros_filled) = zero(count, values = out, given = given, given_filled = given_filled);
     loop rows (
         i: u64 = 0,
-        cells: 0 Array(u64, nat(count)) = zeros,
+        cells: ghost Array(u64, nat(count)) = zeros,
         filled: Filled(cells) = zeros_filled,
         access: Access(out, cells),
     ) {
@@ -66,7 +66,7 @@ product = function (
         // The access to `out` is a state of each loop that writes through it.
         loop terms (
             k: u64 = 0,
-            row: 0 Array(u64, nat(count)),
+            row: ghost Array(u64, nat(count)),
             row_filled: Filled(row),
             row_access: Access(out, row),
         ) {
@@ -74,7 +74,7 @@ product = function (
             factor = left[i * dim + k];
             loop (
                 j: u64 = 0,
-                sums: 0 Array(u64, nat(count)),
+                sums: ghost Array(u64, nat(count)),
                 sums_filled: Filled(sums),
                 sums_access: Access(out, sums),
             ) {
@@ -92,13 +92,13 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     inputs: Array(u64, 2) = [16384, 600];
     count = inputs[0];
     passes = inputs[1];
-    .Some(value = (at = left)) = memory.alloc_array(count, T = u64).made else {
+    .Some(value = (at = left)) = memory.allocate_array(count, T = u64).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Some(value = (at = right)) = memory.alloc_array(count, T = u64).made else {
+    .Some(value = (at = right)) = memory.allocate_array(count, T = u64).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Some(value = (at = out)) = memory.alloc_array(count, T = u64).made else {
+    .Some(value = (at = out)) = memory.allocate_array(count, T = u64).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = first, filled = first_filled) = data.random_u64(count, values = left, seed = 1);
@@ -106,32 +106,32 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     (cells = c, filled = c_filled) = data.random_u64(count, values = out, seed = 3);
     done: (
         total: u64,
-        first: 0 Array(u64, nat(count)),
+        first: ghost Array(u64, nat(count)),
         first_filled: Filled(first),
         read_a: Access(left, first),
-        c: 0 Array(u64, nat(count)),
+        c: ghost Array(u64, nat(count)),
         c_filled: Filled(c),
         access: Access(out, c),
     ) = loop (
         p: u64 = 0,
         total: u64 = 0,
-        first: 0 Array(u64, nat(count)),
+        first: ghost Array(u64, nat(count)),
         first_filled: Filled(first),
         read_a: Access(left, first),
-        c: 0 Array(u64, nat(count)),
+        c: ghost Array(u64, nat(count)),
         c_filled: Filled(c),
         access: Access(out, c),
     ) {
         .Yes = p < passes else { .No { (total, first = first, c = c) } };
         (cells = made, filled = made_filled) = product(count, dim = 128, left, right, out, first = first, first_filled = first_filled, second = second, second_filled = second_filled, given = c, given_filled = c_filled);
-        next = total ^ out[p * 7919 % count];
+        (result = next) = xor(a = total, b = out[p * 7919 % count]);
         mut left[p % count] = next;
         self(p = p + 1, total = next, c = made, c_filled = made_filled)
     };
     (total) = done;
-    memory.free_array(at = left);
-    memory.free_array(at = right);
-    memory.free_array(at = out);
+    memory.deallocate_array(at = left);
+    memory.deallocate_array(at = right);
+    memory.deallocate_array(at = out);
     close_heap();
     report.print_hex(value = total);
     .Ok(value = { })

@@ -527,7 +527,7 @@ impl Walk<'_> {
             Some(Memory::Named(2))
         } else if [
             // `forget` empties the content and runs nothing: a write over a
-            // content of class `*` is `forget` then `write` (`lang.md` 2.10).
+            // content of class `free` is `forget` then `write` (`lang.md` 2.10).
             b.global(Known::MemoryForget),
             b.global(Known::MemorySpread),
             b.global(Known::MemoryGather),
@@ -1036,13 +1036,13 @@ impl Walk<'_> {
     }
 
     /// True for a binder that is nothing at runtime whatever it is given:
-    /// one written `0`, a type, or a value of a type declared `0`.
+    /// one written `ghost`, a type, or a value of a type declared `ghost`.
     fn erased(&self, binder: &Binder) -> bool {
         self.erased_at(binder.written, binder.ty)
     }
 
     /// True for what is bound at a type with that mark: nothing at runtime
-    /// when the mark is `0`, or the type is a type or one declared `0`.
+    /// when the mark is `ghost`, or the type is a type or one declared `ghost`.
     fn erased_at(&self, written: Written, ty: TermId) -> bool {
         if written == Written::Ghost {
             return true;
@@ -1064,7 +1064,7 @@ impl Walk<'_> {
     /// The argument `cast` and `cast_with` of the prelude give back, for a
     /// call of one of them. Each is a `match` on a proof of `Eq` that gives
     /// that argument as it is (`lang.md` 3.4), and every other binder is a
-    /// type, a family of types, a value of class `0` or the proof.
+    /// type, a family of types, a value of class `ghost` or the proof.
     fn transported(&self, id: GlobalId) -> Option<(usize, usize)> {
         let b = &self.builtins;
         if b.global(Known::PreludeCast) == Some(id) {

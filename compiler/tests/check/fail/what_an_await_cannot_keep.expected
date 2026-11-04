@@ -1,10 +1,10 @@
-error[LUS4001]: usage of `name` does not match its type: `held` is used 0 times, and its binder says `1`
+error[LUS4001]: usage of `name` does not match its type: `held` is used 0 times, and its binder says `linear`
   --> compiler/tests/check/fail/what_an_await_cannot_keep/main.lus:14:51
    |
 14 | in_a_field = async function (ev: Ref(Bell), held: Held(ev)) -> u64 {   //~ ERROR LUS4001
    |                                                   ^^^^^^^^
    = path: held
-   = mark: 1
+   = mark: linear
    = count: 0 times
 
 error[LUS2044]: what lives across an `await` cannot be kept: `held` cannot live across this `await`: its field `held.listen` is a token that nothing after it names

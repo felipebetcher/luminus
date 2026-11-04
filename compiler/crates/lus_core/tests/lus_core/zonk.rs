@@ -134,7 +134,7 @@ impl Fixture {
 fn a_term_with_no_meta_comes_back_as_the_same_id() {
     let region = Region::new();
     let mut f = Fixture::new();
-    // function (* n: Nat) { match n { zero => zero, succ(pred) => pred, }; }
+    // function (free n: Nat) { match n { zero => zero, succ(pred) => pred, }; }
     let n = f.b.binder(Mark::Many, "n", f.nat_ty);
     let scrutinee = f.b.var(0);
     let zero_body = f.b.ctor(f.zero);
@@ -262,7 +262,7 @@ fn the_branch_of_a_tuple_binds_the_fields_its_pattern_names() {
     // only come from the names the pattern wrote. It is the rule quoting
     // follows as well.
     let mut f = Fixture::new();
-    // function (* p: tuple (first: Nat, second: Nat)) {
+    // function (free p: tuple (first: Nat, second: Nat)) {
     //     match p { (first, second) => ?0, };
     // }
     let first = f.b.binder(Mark::Many, "first", f.nat_ty);
@@ -301,7 +301,7 @@ fn the_solution_of_a_spine_is_read_where_the_meta_stood() {
     // the meta's context, and what it gives back is a variable of the spine,
     // two binders in.
     let mut f = Fixture::new();
-    // function (* x: Nat, * y: Nat) { ?0(x, y); } with ?0 = function (u, v) { u; }
+    // function (free x: Nat, free y: Nat) { ?0(x, y); } with ?0 = function (u, v) { u; }
     let x = f.b.binder(Mark::Many, "x", f.nat_ty);
     let y = f.b.binder(Mark::Many, "y", f.nat_ty);
     let meta = f.b.meta(0);
@@ -328,7 +328,7 @@ fn the_solution_of_a_spine_is_read_where_the_meta_stood() {
 fn a_meta_at_the_head_of_a_call_takes_the_arguments_with_it() {
     let region = Region::new();
     let mut f = Fixture::new();
-    // ?0(?1), with ?0 = function (* k: Nat) { succ(k); } and ?1 = zero.
+    // ?0(?1), with ?0 = function (free k: Nat) { succ(k); } and ?1 = zero.
     let fun = f.b.meta(0);
     let argument = f.b.meta(1);
     let term = f.b.app(fun, &[argument]);
@@ -371,7 +371,7 @@ fn a_meta_solved_by_another_solved_meta_comes_out_solved() {
 fn an_unsolved_meta_is_kept_and_found() {
     let region = Region::new();
     let mut f = Fixture::new();
-    // function (* n: Nat) { ?0(n); }
+    // function (free n: Nat) { ?0(n); }
     let n = f.b.binder(Mark::Many, "n", f.nat_ty);
     let meta = f.b.meta(0);
     let n_use = f.b.var(0);
@@ -563,7 +563,7 @@ fn what_zonking_writes_where_binders_stand() {
     let telescope_case = f.b.pi(&[t, x], result);
 
     // A `match` whose motive, whose branches and whose catch-all are metas:
-    // function (* n: Nat) {
+    // function (free n: Nat) {
     //     match n as m return ?1 { zero => ?2, succ(pred) => ?3, _ => ?4, };
     // }
     let n = f.b.binder(Mark::Many, "n", f.nat_ty);
@@ -798,7 +798,7 @@ fn a_type_former_holds_no_solved_meta_once_it_is_zonked() {
     let mut f = Fixture::new();
     // type Vec(T: Type)(n: Nat) {
     //     nil: Vec(T, zero);
-    //     cons(* k: Nat, * head: T, * rest: Vec(T, ?0)): Vec(T, succ(?1));
+    //     cons(free k: Nat, free head: T, free rest: Vec(T, ?0)): Vec(T, succ(?1));
     // }
     // `?0` and `?1` stand for the implicit length that unification solves
     // later in the same definition: both of them are the field `k`.

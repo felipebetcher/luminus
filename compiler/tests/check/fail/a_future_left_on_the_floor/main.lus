@@ -1,5 +1,5 @@
 // A call of an async function builds its future and runs nothing. A future
-// is a `1 type`, so one left on the floor is the usage error of a value used
+// is a `linear type`, so one left on the floor is the usage error of a value used
 // once: nothing ran (lang.md 2.5).
 
 (Event, Host, puts) = std.effects;

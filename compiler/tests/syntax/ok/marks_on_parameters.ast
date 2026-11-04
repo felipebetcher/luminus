@@ -2,14 +2,14 @@
   (function
     (binder a
       (type
-        (mark 1
+        (mark linear
           (name u64))))
     (binder b
       (type
         (name u64)))
     (binder c
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (result
       (name u64))

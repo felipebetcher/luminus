@@ -8,7 +8,7 @@ use lus_kernel::Why;
 
 use crate::fixture::{Case, Fx};
 
-/// `f = function (* n: Nat) -> Nat { n; };`
+/// `f = function (free n: Nat) -> Nat { n; };`
 fn identity(fx: &mut Fx) -> GlobalId {
     let nat = fx.nat_ty();
     let n = fx.many("n", nat);
@@ -18,7 +18,7 @@ fn identity(fx: &mut Fx) -> GlobalId {
     fx.define("f", ty, value, false)
 }
 
-/// `tuple (* a: Nat, * b: Nat)`.
+/// `tuple (free a: Nat, free b: Nat)`.
 fn two_nats(fx: &mut Fx) -> lus_core::ids::TermId {
     let nat = fx.nat_ty();
     let a = fx.many("a", nat);
@@ -139,7 +139,7 @@ fn a_definition_with_its_body_used_passes() {
 
 // ---- Proj: a field of a tuple the tuple has ---------------------------------
 
-/// `function (* t: tuple (* a: Nat, * b: Nat)) -> Nat { t.2; }` against
+/// `function (free t: tuple (free a: Nat, free b: Nat)) -> Nat { t.2; }` against
 /// `t.1`.
 fn past_the_end(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -172,7 +172,7 @@ fn a_projection_of_the_last_field_passes() {
 
 // ---- Tuple: each field has its binder's type --------------------------------
 
-/// `g: tuple (* a: Nat, * b: Nat) = (zero, unit);` against `(zero, zero)`.
+/// `g: tuple (free a: Nat, free b: Nat) = (zero, unit);` against `(zero, zero)`.
 fn tuple_field(broken: bool) -> Case {
     let mut fx = Fx::new();
     let pair = two_nats(&mut fx);
@@ -230,7 +230,7 @@ fn a_binding_whose_value_has_its_type_passes() {
 
 // ---- Lam: the body has the result of the type it is checked against ---------
 
-/// `f: function (* n: Nat) -> Nat = function (n) { unit; };` against the body
+/// `f: function (free n: Nat) -> Nat = function (n) { unit; };` against the body
 /// `n`. The function is what is checked against the declared type, so the
 /// refusal stands at it.
 fn lam_body(broken: bool) -> Case {

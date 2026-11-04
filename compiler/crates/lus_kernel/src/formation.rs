@@ -91,8 +91,8 @@ pub(crate) enum Judgment<'f> {
 pub(crate) enum Held {
     /// As its type says: a content, a hole of `Objective(P)`.
     AsIs,
-    /// At `0`, as what a lambda captures (`lang.md` 2.5). A token held at
-    /// `0` is no resource and gives no fact, so it counts as objective.
+    /// At `ghost`, as what a lambda captures (`lang.md` 2.5). A token held at
+    /// `ghost` is no resource and gives no fact, so it counts as objective.
     AtZero,
 }
 
@@ -364,7 +364,7 @@ impl<'f> Walk<'f> {
         ty: &Value,
     ) -> Result<bool, Refusal> {
         let normal = whnf(kernel, ty)?;
-        // No value of a type of class `0` or `tracked` is in the program, so
+        // No value of a type of class `ghost` or `tracked` is in the program, so
         // it holds no function value there (`lang.md` 2.15): a fact such as
         // `Filled(items)` is not read through.
         if matches!(self.judgment, Judgment::NoChoice)
@@ -375,7 +375,7 @@ impl<'f> Walk<'f> {
         {
             return Ok(true);
         }
-        // A type of class `0` has no value in the program and stores
+        // A type of class `ghost` has no value in the program and stores
         // nothing, so it mentions no `Mask` (`lang.md` 4.8). A tuple type is
         // read field by field, each asked on its own, so its class is not
         // asked whole: on a tuple that doubles at each level that would read
@@ -607,7 +607,7 @@ impl<'f> Walk<'f> {
             | Judgment::Depth(_)
             | Judgment::NoMask(_)
             | Judgment::Stored => true,
-            // A field written `0` is only mentioned, and holds no token.
+            // A field written `ghost` is only mentioned, and holds no token.
             Judgment::Splits(_) => written != Written::Ghost,
             // The fields in the program only.
             Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice => {
@@ -634,7 +634,7 @@ impl<'f> Walk<'f> {
         };
         let by_class: fn(Class4) -> Option<bool> = match self.judgment {
             // A type the list of 3.8 names is as the list says, `At` among
-            // them, and any other is by its class. Held at `0`, a declared
+            // them, and any other is by its class. Held at `ghost`, a declared
             // type of class `tracked` is objective whatever the list says of
             // it (2.5).
             Judgment::Objective(_, held) => {
@@ -659,7 +659,7 @@ impl<'f> Walk<'f> {
             // split with it. An `Alloc`, a `Stake`, a `Seen` and a `Shell`
             // have a part; a `Shell` holds no token. Any other
             // declared type of class `tracked` has none, and one of class
-            // `*`, `1` or `0` holds no token.
+            // `free`, `linear` or `ghost` holds no token.
             Judgment::Splits(_) => {
                 if Some(id) == builtins.global(Known::MemoryAccess) {
                     return match args.first() {
@@ -896,7 +896,7 @@ impl<'f> Walk<'f> {
     ) -> Result<bool, Refusal> {
         let (known, said): (&[Value], Said<S>) = match self.judgment {
             Judgment::Objective(known, Held::AsIs) => (known, objective::objective_of),
-            // Held at `0`, a fact `Capturable` says it too (2.5).
+            // Held at `ghost`, a fact `Capturable` says it too (2.5).
             Judgment::Objective(known, Held::AtZero) => (known, objective::captured_of),
             Judgment::NoMask(known) => (known, no_mask_of),
             Judgment::Splits(known) => (known, forms::splits_of),
@@ -926,7 +926,7 @@ impl<'f> Walk<'f> {
             // What the walk does not read is not read for a field: a type
             // variable there is checked where the type is applied (4.8).
             Judgment::Stored => Ok(true),
-            // A type variable `T: * Type` or `T: 0 Type` holds no token. The
+            // A type variable `T: free Type` or `T: ghost Type` holds no token. The
             // token of an allocator has a part, as an `Alloc` has (3.7, 4.7).
             Judgment::Splits(_) => {
                 if forms::allocator_token(kernel, cx, normal)?.is_some() {
@@ -1055,12 +1055,12 @@ fn is_family<S: Terms>(
 /// True when a value of the type `ty` holds a function type that runs with
 /// a binder chosen at compile time, itself or in a field in the program at
 /// any depth (`lang.md` 2.15). No value of such a function type is in the
-/// program: it is held at `0`, or is a key or a field of one.
+/// program: it is held at `ghost`, or is a key or a field of one.
 ///
 /// # Cost
 ///
 /// One [`Walk::read`] of `ty` with the judgment `NoChoice`, which stops at the
-/// first function type that runs with a choice. A type of class `0` or
+/// first function type that runs with a choice. A type of class `ghost` or
 /// `tracked` is not read through, and each `type` it does read asks
 /// [`crate::class::class_of`].
 ///

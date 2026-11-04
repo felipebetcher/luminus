@@ -202,7 +202,7 @@ fn a_path_is_made_plain_before_it_names_or_compares() {
     // `--root src=src/ src//main.lus`: the module is `src.main` and not
     // `src..main`, and the directory looked in is the root as it was given.
     let session = run(
-        &[("src/main.lus", "x = src.ghost;\n")],
+        &[("src/main.lus", "x = src.phantom;\n")],
         &[("src", "src/")],
         &["src//main.lus"],
     );
@@ -322,14 +322,14 @@ fn a_run_with_no_root_std_has_no_prelude_and_checks_its_files() {
 
 #[test]
 fn a_path_that_reaches_no_file_names_the_directory_it_looked_in() {
-    let session = src(&[("src/main.lus", "x = src.ghost;\n")], &["src/main.lus"]);
+    let session = src(&[("src/main.lus", "x = src.phantom;\n")], &["src/main.lus"]);
     let diag = only(&session);
     assert_eq!(diag.code.to_string(), "LUS1002");
-    assert_eq!(diag.message, "`src` has no `ghost`");
-    assert_eq!(field(diag, "name"), vec!["ghost"]);
+    assert_eq!(diag.message, "`src` has no `phantom`");
+    assert_eq!(field(diag, "name"), vec!["phantom"]);
     assert_eq!(field(diag, "directory"), vec!["src"]);
-    assert_eq!(pointed(&session, diag), "src.ghost");
-    assert_eq!(because(&session, "src.main"), "src.ghost");
+    assert_eq!(pointed(&session, diag), "src.phantom");
+    assert_eq!(because(&session, "src.main"), "src.phantom");
 }
 
 #[test]
@@ -747,7 +747,7 @@ fn a_path_from_a_root_that_a_parameter_hides_is_no_edge() {
     let session = src(
         &[(
             "src/main.lus",
-            "f = function (src: Type) -> Type { src.ghost };\n",
+            "f = function (src: Type) -> Type { src.phantom };\n",
         )],
         &["src/main.lus"],
     );
@@ -879,7 +879,7 @@ fn a_name_a_pattern_on_a_module_binds_hides_a_root() {
     let session = src(
         &[
             ("lib/m.lus", "pub y = Type;\n"),
-            ("src/main.lus", "(y = src) = std.m;\na = src.ghost;\n"),
+            ("src/main.lus", "(y = src) = std.m;\na = src.phantom;\n"),
         ],
         &["src/main.lus"],
     );

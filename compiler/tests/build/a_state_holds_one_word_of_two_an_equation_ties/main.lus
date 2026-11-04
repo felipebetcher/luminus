@@ -58,7 +58,7 @@ computed_size: Eq(memory.size(TaskCell(computed, (count = 10))), 80) = .Refl;
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = start)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = one)) = memory.alloc(T = TaskCell(literal, (count = 10))).made else {
+    .Some(value = (at = one)) = memory.allocate(T = TaskCell(literal, (count = 10))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = after_one)) = driver.block_on(fut = literal(count = 10), at = one, rt = start, D = inline) else {
@@ -68,8 +68,8 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the literal is 2 again after the await"); }
         .No { puts(text = "the literal changed across the await"); }
     };
-    memory.free(at = one);
-    .Some(value = (at = two)) = memory.alloc(T = TaskCell(alias, (count = 10))).made else {
+    memory.deallocate(at = one);
+    .Some(value = (at = two)) = memory.allocate(T = TaskCell(alias, (count = 10))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = after_two)) = driver.block_on(fut = alias(count = 10), at = two, rt = after_one, D = inline) else {
@@ -79,8 +79,8 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the second name is the parameter after the await"); }
         .No { puts(text = "the second name changed across the await"); }
     };
-    memory.free(at = two);
-    .Some(value = (at = three)) = memory.alloc(T = TaskCell(field, (pair = .Pair(a = 3, b = 4)))).made else {
+    memory.deallocate(at = two);
+    .Some(value = (at = three)) = memory.allocate(T = TaskCell(field, (pair = .Pair(a = 3, b = 4)))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = after_three)) = driver.block_on(fut = field(pair = .Pair(a = 3, b = 4)), at = three, rt = after_two, D = inline) else {
@@ -90,9 +90,9 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the field is read off the record after the await"); }
         .No { puts(text = "the field changed across the await"); }
     };
-    memory.free(at = three);
-    .Some(value = (at = pair)) = memory.alloc(T = Pair).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = four)) = memory.alloc(T = TaskCell(address, (place = pair))).made else {
+    memory.deallocate(at = three);
+    .Some(value = (at = pair)) = memory.allocate(T = Pair).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = four)) = memory.allocate(T = TaskCell(address, (place = pair))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = after_four)) = driver.block_on(fut = address(place = pair), at = four, rt = after_three, D = inline) else {
@@ -102,9 +102,9 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the address of the field is found again after the await"); }
         .No { puts(text = "the address of the field changed across the await"); }
     };
-    memory.free(at = four);
-    memory.free(at = pair);
-    .Some(value = (at = five)) = memory.alloc(T = TaskCell(computed, (count = 10))).made else {
+    memory.deallocate(at = four);
+    memory.deallocate(at = pair);
+    .Some(value = (at = five)) = memory.allocate(T = TaskCell(computed, (count = 10))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = after_five)) = driver.block_on(fut = computed(count = 10), at = five, rt = after_four, D = inline) else {
@@ -114,7 +114,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the computed value is held across the await"); }
         .No { puts(text = "the computed value changed across the await"); }
     };
-    memory.free(at = five);
+    memory.deallocate(at = five);
     driver.close(rt = after_five);
     close_heap();
     .Ok(value = { })

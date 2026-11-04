@@ -14,15 +14,15 @@
 //! in the scope is the type at that instance. Every other binder is a
 //! variable.
 //!
-//! **Three answers, not two.** A binder written `0`, or whose type is of class
-//! `0` at the instance, is nothing at runtime, and no runtime position may
-//! name it; a type and a family of types are of class `0` (`lang.md` 1.3 rule
-//! 3). A binder of class `1` or `*` whose type has no size is named at runtime
+//! **Three answers, not two.** A binder written `ghost`, or whose type is of class
+//! `ghost` at the instance, is nothing at runtime, and no runtime position may
+//! name it; a type and a family of types are of class `ghost` (`lang.md` 1.3 rule
+//! 3). A binder of class `linear` or `free` whose type has no size is named at runtime
 //! (a value of `Unit`) but holds no leaf. Only the third kind
 //! exists: a runtime class and a type with a size.
 //!
 //! **A token is erased, and still named.** A binder held `tracked` is not in
-//! the program (`lang.md` 1.1), so it is erased exactly as one held at `0`
+//! the program (`lang.md` 1.1), so it is erased exactly as one held at `ghost`
 //! is. The checker counts it all the same, so the body names it where a
 //! token goes: such a mention is nothing, and no error. The scope keeps
 //! which erased binders are held `tracked` for that, and for a `match`: a
@@ -60,10 +60,10 @@ use super::{ErasedUse, Instance, InstanceArg, LowerError};
 /// What a binder is at runtime.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Presence {
-    /// Nothing: it is written `0` or `tracked`, or its type is of class `0`
+    /// Nothing: it is written `ghost` or `tracked`, or its type is of class `ghost`
     /// or `tracked` at the instance; a type and a family of types are of
-    /// class `0` (`lang.md` 1.3 rule 3). No runtime position names one held
-    /// at `0`, and a mention of one held `tracked` is nothing.
+    /// class `ghost` (`lang.md` 1.3 rule 3). No runtime position names one held
+    /// at `ghost`, and a mention of one held `tracked` is nothing.
     Erased,
     /// Named at runtime, and nothing to hold: a runtime class on a type with
     /// no size (`lang.md` 3.3). It lowers to no leaf.
@@ -109,12 +109,12 @@ pub enum MatchKind {
 /// the table of `lang.md` 2.4.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Held {
-    /// At `1` or `*`: the value is in the program.
+    /// At `linear` or `free`: the value is in the program.
     Program,
     /// `tracked`: the value is a token, or a value whose tokens are counted
     /// and whose bytes are not there. It has no tag.
     Tracked,
-    /// At `0`: the value exists only for the checker.
+    /// At `ghost`: the value exists only for the checker.
     Erased,
 }
 
@@ -128,8 +128,8 @@ impl Held {
         }
     }
 
-    /// A class of the row. `1` and `*` hold a field of a class that is known
-    /// alike, so `1` stands for both.
+    /// A class of the row. `linear` and `free` hold a field of a class that is known
+    /// alike, so `linear` stands for both.
     fn class(self) -> Class {
         match self {
             Held::Program => Class::One,
@@ -289,7 +289,7 @@ impl<'r> Scope<'r> {
     ) -> Result<Option<Entered>, LowerError> {
         let origin = origin_of(cx, branch.body);
         // The fields of a `match` on an address are those of the value in
-        // the cell, held at `0`: each is reached by its path from the
+        // the cell, held at `ghost`: each is reached by its path from the
         // address (`lang.md` 2.6).
         let holder = match data.place {
             Some(_) => Held::Erased,
@@ -333,7 +333,7 @@ impl<'r> Scope<'r> {
             }
         }
         // The core brought the hypotheses into scope after the fields. Each
-        // is an `Eq`, of class `0`: nothing at runtime, and no runtime
+        // is an `Eq`, of class `ghost`: nothing at runtime, and no runtime
         // position names it (`lang.md` 2.6).
         for _ in &entered.hypotheses {
             self.slots.push(Slot {
@@ -469,8 +469,8 @@ impl<'r> Scope<'r> {
 /// (`lang.md` 2.2 and 5). A definition exists when the checker found that it
 /// runs: one it found erased or tracked does not (`lang.md` 1.2). A
 /// declaration exists when it is a symbol, a function type that is not of
-/// class `0`, or a data symbol, a value of class `*` whose type has a size.
-/// A `0 function`, a `tracked function`, a family, a declared type and a
+/// class `ghost`, or a data symbol, a value of class `free` whose type has a size.
+/// A `ghost function`, a `tracked function`, a family, a declared type and a
 /// ghost constant do not, and neither does a global the signature does not
 /// hold.
 pub fn global_exists<'r>(
@@ -518,9 +518,9 @@ pub fn definition_runs(info: &CheckInfo, id: GlobalId, origin: Origin) -> Result
 /// The class and the presence of a binder written `written` whose type `ty`
 /// stands under the binders of `locals` and then under variables whose types
 /// are `above`: the rule every other judgment of this file is read from. A
-/// binder is erased when it is written `0` or `tracked`, or its type is of
-/// class `0` or `tracked` at the instance; a type and a family of types are
-/// of class `0`. Otherwise it is empty when its type has no size and has
+/// binder is erased when it is written `ghost` or `tracked`, or its type is of
+/// class `ghost` or `tracked` at the instance; a type and a family of types are
+/// of class `ghost`. Otherwise it is empty when its type has no size and has
 /// leaves when it has one. The size
 /// is asked of `lang.md` 3.3 with no hypothesis, since at an instance the
 /// rules decide it.
@@ -590,7 +590,7 @@ pub struct Field<'r> {
 /// environment may mention. Each field's presence is asked above every field
 /// (see the module's header), from the class of its type there: a variable
 /// below the fields, whose type is not known here, is of unknown class, which
-/// counts as `1`. [`open_fields_in`] knows the caller's variables. This is
+/// counts as `linear`. [`open_fields_in`] knows the caller's variables. This is
 /// the one rule both erasure and layout read a field by.
 pub fn open_fields<'r>(
     cx: &mut Cx<'r>,
@@ -605,8 +605,8 @@ pub fn open_fields<'r>(
 /// The fields of a constructor of a `type` whose parameters are `params`,
 /// as [`open_fields`] opens them. A field whose class is not known at the
 /// arguments in `env` takes the class it has under the parameters as the
-/// type declares them, where that class is `tracked` or `0`: a type that
-/// belongs to `tracked Type` or `0 Type` does so by its class, at every
+/// type declares them, where that class is `tracked` or `ghost`: a type that
+/// belongs to `tracked Type` or `ghost Type` does so by its class, at every
 /// argument (`lang.md` 1.3, rule 2), and has no byte. So `alloc:
 /// A.Owned(buf, 1)` has none where `A` is a variable no scope types, as an
 /// erased parameter folded into a key is.
@@ -631,7 +631,7 @@ pub fn open_ctor_fields<'r>(
 
 /// The same, over the caller's scope: a field whose type is a variable of
 /// the scope, or mentions one, is read by the type that variable has there.
-/// A field of type `P`, with `P: 0 Type` of the scope, is then erased, as
+/// A field of type `P`, with `P: ghost Type` of the scope, is then erased, as
 /// the same type is for a binder (`lang.md` 1.3 rule 3).
 pub fn open_fields_in<'r>(
     cx: &mut Cx<'r>,
@@ -869,9 +869,9 @@ pub fn call_presences<'r>(
 }
 
 /// The class of a `Let` and what it is at runtime, from the class of its
-/// type in the scope and the mark written on it. A binding of class `0`
+/// type in the scope and the mark written on it. A binding of class `ghost`
 /// whose value may not end runs where it is written all the same (`lang.md`
-/// 2.8): it counts as `1`, and it is empty or has leaves by its size.
+/// 2.8): it counts as `linear`, and it is empty or has leaves by its size.
 ///
 /// A binding out of the program whose value is a call that is no term is
 /// empty: the call stands in code whatever the class of what it gives (rule
@@ -1074,7 +1074,7 @@ pub fn match_kind<'r>(
     // (`lang.md` 1.3 rule 5), whether or not the type has a size: a tuple
     // and a type of one constructor are taken apart with no instruction. A
     // generic body is checked once for every instance, and a binder it
-    // reads may be erased at one whose type argument is of class `0`: there
+    // reads may be erased at one whose type argument is of class `ghost`: there
     // a type with a tag to read has several constructors that fit, and that
     // instance is refused (`lang.md` 5).
     let erased = !in_cell && !tracked && erased_scrutinee(cx, scope, data.scrutinee);
@@ -1207,8 +1207,8 @@ pub fn runtime_position_check<'r>(
 // ---- helpers -----------------------------------------------------------------
 
 /// The rule itself, from the class the binder counts at, with the core's
-/// own error: what is held at `0` or `tracked` is not in the program
-/// (`lang.md` 1.1 and 5). A type or a family is of class `0` already; it is
+/// own error: what is held at `ghost` or `tracked` is not in the program
+/// (`lang.md` 1.1 and 5). A type or a family is of class `ghost` already; it is
 /// asked again so that no type ever reaches the table of leaves.
 fn presence_of_class<'r>(
     cx: &mut Cx<'r>,

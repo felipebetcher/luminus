@@ -1,9 +1,9 @@
 // An owned field is moved out once (lang.md 2.10). `b.heap` is a use of that
-// path and of no other, and two of them add to `*`, which does not fit the
-// class `1` of the field. `b.tag` is a `u64`, so reading it never or twice is
+// path and of no other, and two of them add to `free`, which does not fit the
+// class `linear` of the field. `b.tag` is a `u64`, so reading it never or twice is
 // fine. The marker is on the use that broke it, the second one.
 
-Heap = 1 type { Heap };
+Heap = linear type { Heap };
 
 Box = type { Box(heap: Heap, tag: u64) };
 

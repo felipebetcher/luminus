@@ -1,7 +1,7 @@
-(def ghost
+(def ghost_state
   (path
     (name std)
-    ghost))
+    ghost_state))
 (let
   (tuple
     (field_pat
@@ -12,7 +12,7 @@
       (name Admits)))
   (path
     (name std)
-    ghost))
+    ghost_state))
 (def memory
   (path
     (name std)
@@ -100,7 +100,7 @@
     (name std)
     atomic))
 (def Total
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl Total
         (fields
@@ -111,7 +111,7 @@
             (type
               (name Part))))))))
 (def Units
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl Nothing)
       (ctor_decl Units
@@ -123,7 +123,7 @@
             (type
               (name Part))))))))
 (def Pieces
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl Pieces
         (fields
@@ -385,7 +385,7 @@
             (arg
               (call
                 (path
-                  (name ghost)
+                  (name ghost_state)
                   variable_join)
                 (arg
                   (path
@@ -450,7 +450,7 @@
           (name counts_same)
           (call
             (path
-              (name ghost)
+              (name ghost_state)
               variable_assoc)
             (arg
               (path
@@ -513,7 +513,7 @@
           (name counts_same)
           (call
             (path
-              (name ghost)
+              (name ghost_state)
               variable_comm)
             (arg
               (path
@@ -575,7 +575,7 @@
                 (tail
                   (ctor Refl))))))))))
 (def Both
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder handles
@@ -623,7 +623,7 @@
       (type
         (name Units)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -665,7 +665,7 @@
       (type
         (name Pieces)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -706,7 +706,7 @@
                 (tail
                   (name Empty))))))))))
 (def Moves
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder from
@@ -1146,7 +1146,7 @@
   (type
     (call
       (path
-        (name ghost)
+        (name ghost_state)
         Law)
       (arg
         (name Pieces))))
@@ -1215,7 +1215,7 @@
         (tail
           (call
             (path
-              (name ghost)
+              (name ghost_state)
               Token)
             (arg
               (name counts))
@@ -1252,7 +1252,7 @@
         (tail
           (call
             (path
-              (name ghost)
+              (name ghost_state)
               Token)
             (arg
               (name counts))
@@ -1271,7 +1271,7 @@
                     (arg
                       (name part))))))))))))
 (def With
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder handles
@@ -1567,7 +1567,7 @@
             (type
               (call
                 (path
-                  (name ghost)
+                  (name ghost_state)
                   Token)
                 (arg
                   (name counts))
@@ -1611,7 +1611,7 @@
                 (name joined)))
             (call
               (path
-                (name ghost)
+                (name ghost_state)
                 join)
               (arg left
                 (name count))
@@ -1623,7 +1623,7 @@
                 (name fits)))
             (call
               (path
-                (name ghost)
+                (name ghost_state)
                 valid)
               (arg own
                 (name joined))))
@@ -1668,7 +1668,7 @@
                 (name made)))
             (call
               (path
-                (name ghost)
+                (name ghost_state)
                 start)
               (arg law
                 (name counts))
@@ -1702,12 +1702,12 @@
           (expr
             (call
               (path
-                (name ghost)
+                (name ghost_state)
                 cut)
               (arg algebra
                 (call
                   (path
-                    (name ghost)
+                    (name ghost_state)
                     algebra)
                   (arg
                     (name counts))))
@@ -1817,7 +1817,7 @@
           (expr
             (call
               (path
-                (name ghost)
+                (name ghost_state)
                 join)
               (arg left
                 (name count))
@@ -1826,7 +1826,7 @@
           (expr
             (call
               (path
-                (name ghost)
+                (name ghost_state)
                 step)
               (arg law
                 (name counts))
@@ -1838,12 +1838,12 @@
                 (name pair)))
             (call
               (path
-                (name ghost)
+                (name ghost_state)
                 cut)
               (arg algebra
                 (call
                   (path
-                    (name ghost)
+                    (name ghost_state)
                     algebra)
                   (arg
                     (name counts))))
@@ -1885,7 +1885,7 @@
                 (name other)))
             (call
               (path
-                (name ghost)
+                (name ghost_state)
                 cut)
               (arg a
                 (call
@@ -2044,7 +2044,7 @@
                 (name fewer)))
             (call
               (path
-                (name ghost)
+                (name ghost_state)
                 step)
               (arg law
                 (name counts))
@@ -2182,7 +2182,7 @@
           (expr
             (call
               (path
-                (name ghost)
+                (name ghost_state)
                 step)
               (arg law
                 (name counts))
@@ -2250,12 +2250,12 @@
           (expr
             (call
               (path
-                (name ghost)
+                (name ghost_state)
                 cut)
               (arg algebra
                 (call
                   (path
-                    (name ghost)
+                    (name ghost_state)
                     algebra)
                   (arg
                     (name counts))))
@@ -2317,7 +2317,7 @@
           (expr
             (call
               (path
-                (name ghost)
+                (name ghost_state)
                 forget)
               (arg own
                 (name count)))))))))
@@ -2326,7 +2326,7 @@
     (params
       (binder T
         (type
-          (mark *
+          (mark free
             (type)))))
     (ctor_decl Block
       (fields
@@ -2597,7 +2597,7 @@
     (function
       (binder at
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -2607,7 +2607,7 @@
           (name Name)))
       (binder value
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder w
         (type
@@ -2617,7 +2617,7 @@
           (name View)))
       (binder zero
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Dec)
               (arg
@@ -2690,7 +2690,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder block
       (type
@@ -2768,7 +2768,7 @@
       (params
         (binder T
           (type
-            (mark *
+            (mark free
               (type))))
         (binder block
           (type
@@ -2839,7 +2839,7 @@
       (params
         (binder T
           (type
-            (mark *
+            (mark free
               (type))))
         (binder block
           (type
@@ -2946,7 +2946,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder block
       (type
@@ -2978,7 +2978,7 @@
           (tuple_type
             (binder state
               (type
-                (mark 0
+                (mark ghost
                   (name u64))))
             (binder w
               (type
@@ -3029,7 +3029,7 @@
     (params
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder value
         (type
@@ -3106,7 +3106,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder block
       (type
@@ -3150,7 +3150,7 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder block
         (type
@@ -3447,7 +3447,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder value
       (type
@@ -3526,7 +3526,7 @@
             (call
               (path
                 (name memory)
-                alloc)
+                allocate)
               (arg T
                 (call
                   (name Block)
@@ -3579,7 +3579,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder arc
       (type
@@ -3592,7 +3592,7 @@
                 (name T)))))))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Arc)
             (arg T
@@ -3642,7 +3642,7 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder objective
         (type
@@ -3652,7 +3652,7 @@
               (name T)))))
       (binder block
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -3671,14 +3671,14 @@
           (name Name)))
       (binder value
         (type
-          (mark 0
+          (mark ghost
             (name T))))
       (binder mine
         (type
           (name Part)))
       (binder count
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder last
         (type
@@ -3881,7 +3881,7 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder objective
         (type
@@ -3891,7 +3891,7 @@
               (name T)))))
       (binder block
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -3910,14 +3910,14 @@
           (name Name)))
       (binder value
         (type
-          (mark 0
+          (mark ghost
             (name T))))
       (binder mine
         (type
           (name Part)))
       (binder count
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder last
         (type
@@ -3927,7 +3927,7 @@
           (name Write)))
       (binder found
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder cell
         (type
@@ -4067,7 +4067,7 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder objective
         (type
@@ -4077,7 +4077,7 @@
               (name T)))))
       (binder block
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -4096,7 +4096,7 @@
           (name Name)))
       (binder value
         (type
-          (mark 0
+          (mark ghost
             (name T))))
       (binder mine
         (type
@@ -4106,25 +4106,25 @@
           (name ThreadId)))
       (binder count
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder last
         (type
           (name Write)))
       (binder guess
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder more
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder here
         (type
           (name View)))
       (binder found
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder some
         (type
@@ -4235,7 +4235,7 @@
         (tuple_type
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (name u64))))
           (binder w
             (type
@@ -4595,7 +4595,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder objective
       (type
@@ -4605,7 +4605,7 @@
             (name T)))))
     (binder value
       (type
-        (mark 0
+        (mark ghost
           (name T))))
     (binder arc
       (type
@@ -4759,7 +4759,7 @@
               (name seed))
             (loop_state some
               (type
-                (mark 0
+                (mark ghost
                   (call
                     (name Lt)
                     (arg
@@ -4947,7 +4947,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder block
       (type
@@ -5020,7 +5020,7 @@
       (params
         (binder T
           (type
-            (mark *
+            (mark free
               (type))))
         (binder block
           (type
@@ -5093,7 +5093,7 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder objective
         (type
@@ -5103,7 +5103,7 @@
               (name T)))))
       (binder block
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -5122,25 +5122,25 @@
           (name Name)))
       (binder value
         (type
-          (mark 0
+          (mark ghost
             (name T))))
       (binder mine
         (type
           (name Part)))
       (binder count
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder last
         (type
           (name Write)))
       (binder old
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder after
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder next
         (type
@@ -5650,11 +5650,11 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder block
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -5670,11 +5670,11 @@
           (name Name)))
       (binder value
         (type
-          (mark 0
+          (mark ghost
             (name T))))
       (binder old
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder last
         (type
@@ -5747,7 +5747,7 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder objective
         (type
@@ -5757,7 +5757,7 @@
               (name T)))))
       (binder block
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -5773,11 +5773,11 @@
           (name Name)))
       (binder value
         (type
-          (mark 0
+          (mark ghost
             (name T))))
       (binder old
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder v
         (type
@@ -5864,11 +5864,11 @@
     (function
       (binder T
         (type
-          (mark *
+          (mark free
             (type))))
       (binder block
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -5887,11 +5887,11 @@
           (name Name)))
       (binder value
         (type
-          (mark 0
+          (mark ghost
             (name T))))
       (binder final
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder end
         (type
@@ -5901,7 +5901,7 @@
           (name Write)))
       (binder after
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder at_zero
         (type
@@ -6022,7 +6022,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder objective
       (type
@@ -6032,7 +6032,7 @@
             (name T)))))
     (binder value
       (type
-        (mark 0
+        (mark ghost
           (name T))))
     (binder arc
       (type
@@ -6281,7 +6281,7 @@
                   (call
                     (path
                       (name memory)
-                      free)
+                      deallocate)
                     (arg at
                       (name block))))))
             (branch

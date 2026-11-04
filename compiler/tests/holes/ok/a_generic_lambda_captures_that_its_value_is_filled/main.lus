@@ -1,19 +1,19 @@
 // A generic function whose two lambdas each capture `filled: Filled(item)`.
-// What a lambda captures is read by the judgment of 3.8 held at 0 (lang.md
+// What a lambda captures is read by the judgment of 3.8 held at `ghost` (lang.md
 // 2.5). `Filled(item)` is `FilledRep(layout(T), rep(item))`, which calls
 // itself on a piece of the layout and on `value.head`: a `match` met again
 // on a piece of what it takes apart, with its other terms reducing on
 // neither side, adds nothing (lang.md 3.6), so the reach ends, for each
 // lambda and for both in one function.
 
-Holds = 0 type (T: 1 Type, n: Nat, slots: Array(T, n)) {
+Holds = ghost type (T: linear Type, n: Nat, slots: Array(T, n)) {
     Holds(
         full: function (i: Nat, lt: Lt(i, n)) -> Full(content_at(slots, i)),
         again: function (i: Nat, lt: Lt(i, n)) -> Full(content_at(slots, i)),
     ),
 };
 
-pushed = function (T: 1 Type, n: Nat, slots: Array(T, n), t: Nat, item: T, filled: Filled(item), holds: Holds(slots), within: Lt(t, n), capturable: Capturable(T)) -> Holds(update(slots, t, item)) {
+pushed = function (T: linear Type, n: Nat, slots: Array(T, n), t: Nat, item: T, filled: Filled(item), holds: Holds(slots), within: Lt(t, n), capturable: Capturable(T)) -> Holds(update(slots, t, item)) {
     .Holds(
         function (i, lt) {
             match eq_nat(a = t, b = i) {

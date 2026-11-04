@@ -20,13 +20,28 @@
     (body
       (block
         (tail
-          (binary |
-            (binary &
-              (name a)
-              (name b))
-            (binary ^
-              (name a)
-              (name b))))))))
+          (path
+            (call
+              (name or)
+              (arg a
+                (path
+                  (call
+                    (name and)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b)))
+                  result))
+              (arg b
+                (path
+                  (call
+                    (name xor)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b)))
+                  result)))
+            result))))))
 (def swap
   (function
     (binder x
@@ -37,13 +52,28 @@
     (body
       (block
         (tail
-          (binary |
-            (binary <<
-              (name x)
-              (number 8))
-            (binary >>
-              (name x)
-              (number 8))))))))
+          (path
+            (call
+              (name or)
+              (arg a
+                (path
+                  (call
+                    (name shift_left)
+                    (arg a
+                      (name x))
+                    (arg b
+                      (number 8)))
+                  result))
+              (arg b
+                (path
+                  (call
+                    (name shift_right)
+                    (arg a
+                      (name x))
+                    (arg b
+                      (number 8)))
+                  result)))
+            result))))))
 (def whole
   (function
     (binder x

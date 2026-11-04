@@ -22,7 +22,7 @@ sizes = function () -> (
 };
 
 // The bound in the cell, read where it lies.
-filled = function (at: Ref(Option(R(16))), old: 0 Option(R(16)), access: Access(at, old)) -> (n: u64, access: Access(at, old)) {
+filled = function (at: Ref(Option(R(16))), old: ghost Option(R(16)), access: Access(at, old)) -> (n: u64, access: Access(at, old)) {
     match at {
         .Some { (n = at.value.ref.filled) }
         .None { (n = 0) }

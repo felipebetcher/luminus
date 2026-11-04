@@ -119,7 +119,7 @@
                       (arg
                         (name index)))))))))))))
 (def (pub) Sorted
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder T
@@ -135,7 +135,7 @@
                 (type
                   (name T)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder items
           (type
@@ -227,7 +227,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder items
       (type

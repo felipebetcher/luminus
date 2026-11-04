@@ -4,11 +4,11 @@
 //! of a record are made, and where a type with no layout is found (LUS6002).
 //!
 //! **What exists.** A field of a constructor or of a tuple type exists by the
-//! rule of erasure (`erase.rs`, [`open_fields`]): its mark is `1` or `*`, its
+//! rule of erasure (`erase.rs`, [`open_fields`]): its mark is `linear` or `free`, its
 //! type is not `Type` or a family, and its type has a size (`lang.md` 3.3),
 //! judged with the parameters of the type given and the fields before it as
 //! variables. Only a field that exists has leaves; the others are gone at
-//! runtime (`lang.md` 5: a field held at `0` or `tracked` and a field of no
+//! runtime (`lang.md` 5: a field held at `ghost` or `tracked` and a field of no
 //! size have no representation). So a tuple of an address and its two
 //! tokens is the address. A field of no size whose layout is aligned above
 //! a byte, an array of no element, still aligns the record it is in: in
@@ -58,8 +58,8 @@
 //! constructor in memory, the arrays unrolled, which no value holds in
 //! registers ([`MemoryVariant`]).
 //!
-//! **Declared types** (`lang.md` 2.2 and 5). A declared type of class `*` or
-//! `1` has the layout the backend's table gives it. `Ref`, `Array` and
+//! **Declared types** (`lang.md` 2.2 and 5). A declared type of class `free` or
+//! `linear` has the layout the backend's table gives it. `Ref`, `Array` and
 //! `Str` are the ones the checker knows by name. The table here has the
 //! others, each found by the builtins: `Integer(sign, width)` of
 //! `machine.lus` has its width, and its two arguments are closed at an
@@ -779,7 +779,7 @@ impl<'r> Leaves<'r> {
         // A tuple type is its fields, each walked and kept by its own key,
         // and holds itself only through a type with a former. It has no key:
         // its key would be compared with every other by conversion, and the
-        // statement of a field of class `0`, which no layout reads, can cost
+        // statement of a field of class `ghost`, which no layout reads, can cost
         // more to tell apart from another than the whole walk does.
         if matches!(forced, Value::TupleTy(..)) {
             return self
@@ -945,7 +945,7 @@ impl<'r> Leaves<'r> {
     /// What each field of a record holds in memory, each unsigned integer
     /// that proofs beside it bound narrowed to the values they leave
     /// (`lang.md` 5). The proofs are read as the checker reads them, off the
-    /// telescope the record is declared by: a field held at `0` whose type
+    /// telescope the record is declared by: a field held at `ghost` whose type
     /// is written `Lt(nat(f), c)`, `Le(nat(f), c)`, `Lt(c, nat(f))` or
     /// `Le(c, nat(f))`, `c` a numeral, and several at once intersect. A
     /// bound that leaves every value says nothing, and one that leaves none

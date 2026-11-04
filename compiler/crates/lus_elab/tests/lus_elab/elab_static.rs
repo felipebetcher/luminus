@@ -46,7 +46,7 @@ fn a_static_cell_is_read_and_written_through_its_access_in_main() {
         "{}",
         out.dump
     );
-    // The access starts whole with the content `0`, and the write leaves
+    // The access starts whole with the content `ghost`, and the write leaves
     // one with the content `5`.
     assert!(
         out.dump
@@ -67,7 +67,7 @@ fn a_static_cell_is_read_and_written_through_its_access_in_main() {
 fn a_function_takes_the_access_and_gives_it_back() {
     let text = format!(
         "{COUNTER}\
-         fill = function (value: 0 u64, access: Access(counter, value))\n\
+         fill = function (value: ghost u64, access: Access(counter, value))\n\
          \x20   -> (access: Access(counter, 7)) {{\n\
          \x20   mut counter.deref = 7;\n\
          }};\n\
@@ -154,7 +154,7 @@ fn the_access_to_one_cell_does_not_read_another() {
         "LUS4018",
         "pub left = memory.static(value = 0, T = u64);\n\
          pub right = memory.static(value = 0, T = u64);\n\
-         peek = function (value: 0 u64, access: Access(left, value)) -> (got: u64, access) {\n\
+         peek = function (value: ghost u64, access: Access(left, value)) -> (got: u64, access) {\n\
          \x20   (got = right.deref, access)\n\
          };\n",
     );
@@ -183,7 +183,7 @@ fn a_write_with_no_access_in_scope_is_refused() {
 fn a_write_through_a_part_of_the_access_is_refused() {
     let text = format!(
         "{COUNTER}\
-         pub reset = function (value: 0 u64, read: Access(counter, value, 1/2)) -> (read) {{\n\
+         pub reset = function (value: ghost u64, read: Access(counter, value, 1/2)) -> (read) {{\n\
          \x20   mut counter.deref = 0;\n\
          }};\n"
     );
@@ -200,7 +200,7 @@ fn a_write_through_a_part_of_the_access_is_refused() {
 fn a_function_that_is_not_main_does_not_leave_the_access() {
     let text = format!(
         "{COUNTER}\
-         pub drop = function (value: 0 u64, access: Access(counter, value)) {{\n\
+         pub drop = function (value: ghost u64, access: Access(counter, value)) {{\n\
          }};\n"
     );
     fails(
@@ -325,7 +325,7 @@ fn an_address_loaded_from_a_table_is_read_through_the_frozen_beside_it() {
          \x20       frozen: Frozen(at, .Init(value)),\n\
          \x20   )\n\
          };\n\
-         bound_frozen = 0 function (i: Nat, below: Lt(i, 2)) -> Bound(i) {\n\
+         bound_frozen = ghost function (i: Nat, below: Lt(i, 2)) -> Bound(i) {\n\
          \x20   match i {\n\
          \x20       .Zero { (at = low.ref, value = low) }\n\
          \x20       .Succ(j) {\n\
@@ -339,7 +339,7 @@ fn an_address_loaded_from_a_table_is_read_through_the_frozen_beside_it() {
          pub bound = function (index: u64, inside: Lt(nat(index), 2)) -> u64 {\n\
          \x20   entry = bounds.ref;\n\
          \x20   at = entry[index];\n\
-         \x20   found: 0 Bound(nat(index)) = bound_frozen(nat(index), inside);\n\
+         \x20   found: ghost Bound(nat(index)) = bound_frozen(nat(index), inside);\n\
          \x20   at.deref\n\
          };\n",
     );
@@ -395,7 +395,7 @@ fn a_field_of_a_constant_is_not_written() {
 fn a_field_is_read_through_a_frozen_on_a_parameter() {
     let text = format!(
         "{PLACES}\
-         pub through = function (at: Ref(Pair), value: 0 Pair, frozen: memory.Frozen(at, value))\n\
+         pub through = function (at: Ref(Pair), value: ghost Pair, frozen: memory.Frozen(at, value))\n\
          \x20   -> u64 {{\n\
          \x20   left = at.left;\n\
          \x20   right = at.right;\n\

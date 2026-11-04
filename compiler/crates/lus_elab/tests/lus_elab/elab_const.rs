@@ -86,7 +86,7 @@ const PROBE: &str = "ord = std.ord;
 Ord = std.ord.Ord;
 
 pub probe = function (
-    T: * Type,
+    T: free Type,
     at: function (i: u64) -> T,
     lower: u64,
     upper: u64,
@@ -187,7 +187,7 @@ pub two: function (n: u64) -> u64 = keyed;
 #[test]
 fn const_type_is_type() {
     let (errors, dump) = own("pub same = function (T: const Type, x: T) -> T { x };
-pub many = function (T: * const Type, x: T) -> T { x };
+pub many = function (T: free const Type, x: T) -> T { x };
 pub Kind: const Type = Type;
 pub user = function (x: u64) -> u64 { same(x) };
 ");
@@ -198,7 +198,7 @@ pub user = function (x: u64) -> u64 { same(x) };
         "{dump}"
     );
     assert!(
-        dump.contains("many : function (T: * Type, x: T) -> T"),
+        dump.contains("many : function (T: free Type, x: T) -> T"),
         "{dump}"
     );
 }
@@ -214,7 +214,7 @@ pub run = function () -> u64 {
     assert_eq!(errors, Vec::<String>::new());
     // The binding has the type `u64`, and its value is what the checker
     // computed.
-    assert!(dump.contains("x: * u64 = const pick(3)"), "{dump}");
+    assert!(dump.contains("x: free u64 = const pick(3)"), "{dump}");
     // A value form is computed as it is written, and a variable of the
     // program is not.
     assert_eq!(
@@ -248,19 +248,19 @@ fn const_computes_an_exact_operation_on_closed_operands() {
 pub unsigned = function (x: u64) -> u64 {
     y: u64 = 7;
     sum = const { y + 4 };
-    mixed = const { { { y * 6 } / 4 % 4 } ^ { { y << 3 } >> 1 ^ 5 } };
+    mixed = const { xor(a = { y * 6 } / 4 % 4, b = xor(a = shift_right(a = shift_left(a = y, b = 3).result, b = 1).result, b = 5).result).result };
     one: Eq(sum, 11, T = u64) = .Refl;
     two: Eq(mixed, 27, T = u64) = .Refl;
-    sum ^ x
+    xor(a = sum, b = x).result
 };
 
 pub signed = function (x: i8) -> i8 {
     y: i8 = -7;
     sum = const { y + 2 };
-    shifted = const { y >> 1 };
+    shifted = const { shift_right(a = y, b = 1).result };
     one: Eq(sum, -5, T = i8) = .Refl;
     two: Eq(shifted, -4, T = i8) = .Refl;
-    sum ^ x
+    xor(a = sum, b = x).result
 };
 ";
     assert_eq!(own_errors(text), Vec::<String>::new());
@@ -277,7 +277,7 @@ pub signed = function (x: i8) -> i8 {
     remainder = const { y % 2 };
     one: Eq(quotient, -3, T = i8) = .Refl;
     two: Eq(remainder, -1, T = i8) = .Refl;
-    quotient ^ x
+    xor(a = quotient, b = x).result
 };
 ";
     assert_eq!(own_errors(text), Vec::<String>::new());
@@ -290,9 +290,9 @@ pub big = function () -> u8 { 250 };
 pub none = function () -> u8 { 0 };
 pub wide = function () -> u8 { 9 };
 
-pub sum = function (x: u8) -> u8 { d = const { big() + 10 }; d ^ x };
-pub quotient = function (x: u8) -> u8 { d = const { 7 / none() }; d ^ x };
-pub shifted = function (x: u8) -> u8 { d = const { 7 << wide() }; d ^ x };
+pub sum = function (x: u8) -> u8 { d = const { big() + 10 }; xor(a = d, b = x).result };
+pub quotient = function (x: u8) -> u8 { d = const { 7 / none() }; xor(a = d, b = x).result };
+pub shifted = function (x: u8) -> u8 { d = const { shift_left(a = 7, b = wide()).result }; xor(a = d, b = x).result };
 ";
     assert_eq!(
         own_errors(text),
@@ -303,7 +303,7 @@ pub shifted = function (x: u8) -> u8 { d = const { 7 << wide() }; d ^ x };
             "LUS2029: this `const` is stuck at `div_exact`, whose divisor is zero, or whose \
              quotient does not fit the type of its operands"
                 .to_string(),
-            "LUS2029: this `const` is stuck at `shl`, whose count is not below the width"
+            "LUS2029: this `const` is stuck at `shift_left`, whose count is not below the width"
                 .to_string(),
         ]
     );
@@ -345,7 +345,7 @@ pub unsigned = function (x: u8) -> u8 {
     y: u8 = 250;
     sum = const { add_wrap(a = y, b = 10).sum };
     one: Eq(sum, 4, T = u8) = .Refl;
-    sum ^ x
+    xor(a = sum, b = x).result
 };
 
 pub signed = function (x: i8) -> i8 {
@@ -354,7 +354,7 @@ pub signed = function (x: i8) -> i8 {
     product = const { mul_wrap(a = y, b = 3).product };
     one: Eq(diff, 127, T = i8) = .Refl;
     two: Eq(product, -128, T = i8) = .Refl;
-    diff ^ x
+    xor(a = diff, b = x).result
 };
 ";
     assert_eq!(own_errors(text), Vec::<String>::new());
@@ -403,7 +403,7 @@ pub conversions = function (x: i8) -> i8 {
     kept: i8 = const { convert(x = low, sign = .Signed, width = .W8).to };
     one: Eq(wrapped, -6, T = i8) = .Refl;
     two: Eq(kept, 7, T = i8) = .Refl;
-    wrapped ^ x
+    xor(a = wrapped, b = x).result
 };
 
 pub checked = function (x: u64) -> u64 {
@@ -420,7 +420,7 @@ pub checked = function (x: u64) -> u64 {
 
 pub lost = function (x: u8) -> u8 {
     d: u8 = const { convert(x = 300, from_sign = .Unsigned, from_width = .W64).to };
-    d ^ x
+    xor(a = d, b = x).result
 };
 ";
     assert_eq!(
@@ -460,10 +460,10 @@ pub held = function (o: Option(u64)) -> u64 {
 #[test]
 fn a_const_in_a_branch_beside_a_value_used_once_is_stuck_at_the_name_of_the_pattern() {
     // The operation is a call whose type is read inside the branch, where
-    // `value` is defined, with `fd`, of class `1`, in scope (`lang.md` 2.6,
+    // `value` is defined, with `fd`, of class `linear`, in scope (`lang.md` 2.6,
     // 2.15, and rule 6 of 1.3).
     let text = "\
-pub Fd = 1 type { Fd(raw: u64) };
+pub Fd = linear type { Fd(raw: u64) };
 
 pub held = function (fd: Fd, o: Option(u64)) -> (fd: Fd, n: u64) {
     n = match o {
@@ -496,7 +496,7 @@ fn a_local_constant_of_an_array_is_its_literal() {
     assert_eq!(errors, Vec::<String>::new());
     // A constant has no cell: each mention is its value.
     assert!(
-        dump.contains("t: * Array(u32, 3) = [4, 5, 6]; x;"),
+        dump.contains("t: free Array(u32, 3) = [4, 5, 6]; x;"),
         "{dump}"
     );
 }
@@ -507,10 +507,12 @@ fn a_constant_given_a_closed_call_is_computed_by_the_checker() {
 pub f = function () -> u64 { k: const u64 = ff(a = 3); k };
 ");
     assert_eq!(errors, Vec::<String>::new());
-    assert!(dump.contains("k: * u64 = const ff(3)"), "{dump}");
+    assert!(dump.contains("k: free u64 = const ff(3)"), "{dump}");
     // An operator in it is bound inside what the checker computes.
     assert_eq!(
-        own_errors("pub f = function (x: u64) -> u64 { k: const u64 = 4000 + 96; k ^ x };\n"),
+        own_errors(
+            "pub f = function (x: u64) -> u64 { k: const u64 = 4000 + 96; xor(a = k, b = x).result };\n"
+        ),
         Vec::<String>::new()
     );
 }
@@ -548,7 +550,7 @@ fn an_operator_in_the_argument_of_a_key_is_bound_inside_it() {
 pub scan = function (input: u64, n: const u64) -> u64 { input };
 pub plain = function (x: u64) -> u64 { scan(input = x, n = k + 1) };
 pub computed = function (x: u64) -> u64 { scan(input = x, n = const { k + 1 }) };
-pub runs = function (x: u64) -> u64 { scan(input = x, n = x ^ 1) };
+pub runs = function (x: u64) -> u64 { scan(input = x, n = xor(a = x, b = 1).result) };
 ";
     assert_eq!(
         own_errors(text),
@@ -570,14 +572,16 @@ pub larger = function (x: u64, y: u64) -> u64 {
 fn two_literals_take_the_type_expected_of_their_operator() {
     let text = "pub limit: u64 = const { 4000 + 96 };
 pub nested: u64 = const { 4000 + 96 * 2 };
-pub f = function (x: u64) -> u64 { here: u64 = const { 4000 + 96 }; here ^ x };
+pub f = function (x: u64) -> u64 { here: u64 = const { 4000 + 96 }; xor(a = here, b = x).result };
 ";
     assert_eq!(own_errors(text), Vec::<String>::new());
     // Without `const` the sum is a closed computation.
     let errors = own_errors("pub limit: u64 = 4000 + 96;\n");
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].starts_with("LUS2028"), "{errors:?}");
-    let errors = own_errors("pub f = function (x: u64) -> u64 { l: u64 = 4000 + 96; l ^ x };\n");
+    let errors = own_errors(
+        "pub f = function (x: u64) -> u64 { l: u64 = 4000 + 96; xor(a = l, b = x).result };\n",
+    );
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].starts_with("LUS2028"), "{errors:?}");
 }
@@ -697,11 +701,11 @@ first: Eq(content_at(table, 0), .Init(2)) = _;
 
 #[test]
 fn an_erased_local_array_has_no_cell() {
-    // A binding written `0` holds no value of the program, so it is no
+    // A binding written `ghost` holds no value of the program, so it is no
     // local with an address (`lang.md` 2.10).
     let text = "\
 pub probe = function (x: u64) -> u64 {
-    items: 0 Array(u64, 8) = [0; 8];
+    items: ghost Array(u64, 8) = [0; 8];
     same: Eq(items, items) = .Refl;
     x
 };

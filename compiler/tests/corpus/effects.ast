@@ -13,10 +13,10 @@
     memory))
 (extern (pub) Str
   (type
-    (mark *
+    (mark free
       (type))))
 (def (pub) Event
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Read
         (fields
@@ -89,7 +89,7 @@
               (name Str)))))
       (binder bytes
         (type
-          (mark 0
+          (mark ghost
             (name Str))))
       (binder part
         (type

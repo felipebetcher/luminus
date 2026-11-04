@@ -38,7 +38,7 @@ counts = async function () -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(counts, .Args)).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(counts, .Args)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = counts(), at = cell, rt = here, D = inline) else { .Error(reason) { .Error(reason) } };
@@ -46,7 +46,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the task counted 6"); }
         .No { puts(text = "the task counted another number"); }
     };
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     driver.close(rt = again);
     close_heap();
     .Ok(value = { })

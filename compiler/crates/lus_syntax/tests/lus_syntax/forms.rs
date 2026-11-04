@@ -32,10 +32,10 @@ fn snap(name: &str, source: &str) {
 fn declarations() {
     snap(
         "declarations",
-        "pub extern u64: * Type;\n\
+        "pub extern u64: free Type;\n\
          extern exit: function (host: Ref(Host), status: u64);\n\
          pub pow2: Nat = 18446744073709551616;\n\
-         g: 0 Type;\n\
+         g: ghost Type;\n\
          x = \"text\";\n",
     );
 }
@@ -60,7 +60,7 @@ fn lambda() {
 fn self_and_labels() {
     snap(
         "self_and_labels",
-        "Nat = 0 type Nat { Zero, Succ(n: Self) };\nf = function outer (n: Nat) -> Nat { self(n) };\ng = function () -> u64 { loop rows (i: u64 = 0) { rows(i = i + 1) } };\n",
+        "Nat = ghost type Nat { Zero, Succ(n: Self) };\nf = function outer (n: Nat) -> Nat { self(n) };\ng = function () -> u64 { loop rows (i: u64 = 0) { rows(i = i + 1) } };\n",
     );
 }
 
@@ -68,8 +68,8 @@ fn self_and_labels() {
 fn type_def() {
     snap(
         "type_def",
-        "Option = type (T: * Type) {\n    pub None,\n    pub Some(value: T),\n};\n\
-         Eq = 0 type (T: Type, a: T, b: T) { Refl: Self(T, a, a) };\n\
+        "Option = type (T: free Type) {\n    pub None,\n    pub Some(value: T),\n};\n\
+         Eq = ghost type (T: Type, a: T, b: T) { Refl: Self(T, a, a) };\n\
          Empty = type { };\n",
     );
 }

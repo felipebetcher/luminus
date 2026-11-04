@@ -7,4 +7,4 @@
 f = function (a: u64, ..., b: u64) -> u64 { a };   //~ ERROR LUS0001
 T = function (a: u64, ..., b: u64) -> u64;   //~ ERROR LUS0001
 extern g: function (f: function (a: u64, ..., b: u64) -> u64, x: u64) -> u64;   //~ ERROR LUS0001
-extern h: 0 function (a: u64, ..., b: u64) -> u64;   //~ ERROR LUS0001
+extern h: ghost function (a: u64, ..., b: u64) -> u64;   //~ ERROR LUS0001

@@ -20,7 +20,7 @@ fn at_once() -> Certificate {
     Certificate::End(EndAt::Negative(FactRef::Problem(0)))
 }
 
-/// `function (* n: Nat) -> Nat { match n { zero => zero, succ(pred) => pred } }`,
+/// `function (free n: Nat) -> Nat { match n { zero => zero, succ(pred) => pred } }`,
 /// with the branches a test chose and the `match` at `HERE`.
 fn on_nat(fx: &mut Fx, branches: &[CtorId]) -> GlobalId {
     let nat = fx.nat_ty();
@@ -166,7 +166,7 @@ fn one_branch_for_each_constructor_passes() {
 
 // ---- a catch-all stands for a constructor ------------------------------------
 
-/// `Bool = type { no; yes; };` and `function (* b: Bool) -> Bool { match b {
+/// `Bool = type { no; yes; };` and `function (free b: Bool) -> Bool { match b {
 /// no => yes, yes => no, other => other } }`, against the same `match`
 /// with no `yes` branch, where the catch-all stands for `yes`. With both
 /// branches the catch-all can never be taken (`lang.md` 2.6).
@@ -220,7 +220,7 @@ fn a_catch_all_that_stands_for_a_constructor_passes() {
 
 // ---- a branch has the motive at its constructor -----------------------------
 
-/// `function (* n: Nat) -> Le(n, n) { match n as s return Le(s, s) {
+/// `function (free n: Nat) -> Le(n, n) { match n as s return Le(s, s) {
 /// zero => le_refl(zero), succ(p) => le_refl(p) } }`, against the branch
 /// `le_refl(succ(p))`. The motive at `succ(p)` is `Le(succ(p), succ(p))`.
 fn branch_type(broken: bool) -> Case {
@@ -286,7 +286,7 @@ enum Given {
     Twice,
 }
 
-/// `function (* n: Nat) -> Nat { match n { zero => zero, succ(pred) => pred }
+/// `function (free n: Nat) -> Nat { match n { zero => zero, succ(pred) => pred }
 /// }` with the `zero` branch given its own hypothesis and the `succ` branch
 /// given what `given` says. Every branch has the hypothesis `Eq(e,
 /// .C(fields))` between the scrutinee and its constructor (`lang.md` 2.6).
@@ -586,12 +586,12 @@ fn a_branch_that_keeps_an_equation_after_one_of_two_types_is_refused() {
 
 // ---- a hypothesis is erased ---------------------------------------------------
 
-/// `keep: function (a: 0 Bool, b: 0 Bool, 1 p: Eq(Bool, a, b)) -> u64 { 0
+/// `keep: function (a: ghost Bool, b: ghost Bool, linear p: Eq(Bool, a, b)) -> u64 { 0
 /// }`, `neg: function (x: Bool) -> Bool { match x { yes => no, no => yes }
-/// }`, and `function (* c: Bool) -> u64 { match neg(c) { yes =>
+/// }`, and `function (free c: Bool) -> u64 { match neg(c) { yes =>
 /// keep(neg(c), yes, same), no => 0 } }`, `same` the hypothesis of the
-/// branch, against `0 p`. A hypothesis is an erased binder, counted at `0`
-/// (`lang.md` 2.6), so it may be passed at a `0` parameter and not at a `1`
+/// branch, against `ghost p`. A hypothesis is an erased binder, counted at `ghost`
+/// (`lang.md` 2.6), so it may be passed at a `ghost` parameter and not at a `linear`
 /// one, which uses its argument once at runtime. The use is at `HERE`. The
 /// scrutinee is a call, which no branch refines, so `neg(c)` in the body is
 /// the value the hypothesis speaks of.
@@ -927,14 +927,14 @@ fn the_lex_case_that_holds_passes() {
     lex_case(false).accepted();
 }
 
-// ---- a field bound from a value held at `0` is no value in hand -----------------
+// ---- a field bound from a value held at `ghost` is no value in hand -----------------
 
 /// `Word = Array(Byte, 8)`, `Pair = type { Pair(data: Word) }` and `f =
 /// function (p: <mark> Pair) -> u64 { match p { Pair(data) => { proof:
 /// Filled(Word, data) = held(Word, data); 0 } } }`. Held in the program, `p` is
 /// a value in hand, and so is its field `data`: `held` proves it filled.
-/// Held at `0`, nothing the pattern binds from it is in the program (rule 5
-/// of `lang.md` 1.3): `data` is held at `0`, no value in hand, and a list of
+/// Held at `ghost`, nothing the pattern binds from it is in the program (rule 5
+/// of `lang.md` 1.3): `data` is held at `ghost`, no value in hand, and a list of
 /// contents nothing is known of (2.10). `held` is refused there.
 fn held_of_a_field(written: lus_core::term::Written) -> (crate::tokens::Tk, GlobalId) {
     use lus_core::check::Kind;
@@ -947,7 +947,7 @@ fn held_of_a_field(written: lus_core::term::Written) -> (crate::tokens::Tk, Glob
     let many = b.sort_of(SortClass::Many);
     let byte = b.declare_global("Byte", many, None, Unfold::Transparent, GlobalKind::Extern);
     let byte_ty = b.global(byte);
-    // Filled: function (T: Type, value: T) -> 0 Type
+    // Filled: function (T: Type, value: T) -> ghost Type
     let sort = b.sort();
     let t = b.erased("T", sort);
     let of = b.var(0);

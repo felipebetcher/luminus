@@ -65,7 +65,7 @@ impl Prelude {
     fn new(binary: bool) -> Prelude {
         let mut b = Builder::new();
 
-        // Nat = type Nat { zero; succ(* pred: Nat); };
+        // Nat = type Nat { zero; succ(free pred: Nat); };
         let nat = b.declare_type("Nat", &[], &[]);
         let nat_ty = b.type_con(nat);
         let zero = b.declare_ctor(nat, "zero", &[], &[]);
@@ -596,7 +596,7 @@ fn an_opaque_global_stays_rigid() {
 fn a_transparent_fix_computes() {
     let region = Region::new();
     let mut p = Prelude::new(false);
-    // double = function double(* n: Nat) -> Nat {
+    // double = function double(free n: Nat) -> Nat {
     //     match n { zero => zero, succ(n1) => succ(succ(double(n1))) };
     // };
     let n = p.b.binder(Mark::Many, "n", p.nat_ty);
@@ -631,7 +631,7 @@ fn an_unapplied_local_function_is_a_value() {
     // forcing it gives it back. Calling it is what runs its body, because the
     // body stands under the binders and then the function.
     let mut p = Prelude::new(false);
-    // next = function next(* n: Nat) -> Nat { succ(n); };
+    // next = function next(free n: Nat) -> Nat { succ(n); };
     let n = p.b.binder(Mark::Many, "n", p.nat_ty);
     let head = p.b.ctor(p.succ);
     let argument = p.b.var(1);
@@ -1262,7 +1262,7 @@ fn a_glued_value_does_not_keep_what_a_local_definition_made_it() {
     // anything is known about `n` and `m`, forced inside a branch that says
     // they are 3 and 4, and forced again once that branch is left.
     let mut p = Prelude::new(true);
-    // g = function (* a: Nat, * b: Nat) -> Nat { add(a, b); };
+    // g = function (free a: Nat, free b: Nat) -> Nat { add(a, b); };
     let a = p.b.binder(Mark::Many, "a", p.nat_ty);
     let second = p.b.binder(Mark::Many, "b", p.nat_ty);
     let ty = p.b.pi(&[a, second], p.nat_ty);
@@ -1849,7 +1849,7 @@ fn a_const_is_its_value_form() {
     ));
 }
 
-/// `Buf = type (T: 1 Type, n: Nat) { Buf(items: [T; n]) }`.
+/// `Buf = type (T: linear Type, n: Nat) { Buf(items: [T; n]) }`.
 fn buf(m: &mut Memory) -> TypeConId {
     let one = m.b.sort_of(SortClass::One);
     let t = m.b.binder(Mark::Erased, "T", one);
@@ -1880,7 +1880,7 @@ fn the_class_of_a_type_that_holds_an_array_reads_the_length_at_the_instance() {
         ok(class_of(&cx, Locals::closed(), &value))
     };
     assert_eq!(class(full), Class4::One);
-    // `[Heap; 0]` holds nothing, so it is `*`, and so is a `Buf` of it.
+    // `[Heap; 0]` holds nothing, so it is `free`, and so is a `Buf` of it.
     assert_eq!(class(empty), Class4::Many);
     assert_eq!(class(words), Class4::Many);
     assert_eq!(
@@ -2182,9 +2182,9 @@ mod machine {
                 unreachable!("the integers set their builtins");
             };
 
-            // extern Lt: function (m: Nat, n: Nat) -> 0 Type;
-            // extern Not: function (P: Type) -> 0 Type; both are proofs, of
-            // class `0`, as the prelude's are.
+            // extern Lt: function (m: Nat, n: Nat) -> ghost Type;
+            // extern Not: function (P: Type) -> ghost Type; both are proofs, of
+            // class `ghost`, as the prelude's are.
             let m = b.binder(Mark::Many, "m", nat);
             let n = b.binder(Mark::Many, "n", nat);
             let sort = b.sort_of(SortClass::Zero);
@@ -2207,7 +2207,7 @@ mod machine {
             let left_in_refl = b.var(0);
             let refl = b.declare_ctor(eq, "refl", &[], &[left_in_refl]);
 
-            // Dec = * type (P: 0 Type) { yes(0 proof: P), no(0 refutation: Not(P)) };
+            // Dec = free type (P: ghost Type) { yes(ghost proof: P), no(ghost refutation: Not(P)) };
             let sort = b.sort_of(SortClass::Zero);
             let prop = b.erased("P", sort);
             let dec = b.declare_type_of("Dec", &[prop], &[], Some(Class::Many));
@@ -2341,7 +2341,7 @@ mod machine {
             self.p.b.app(head, &[a, b])
         }
 
-        /// `(value: u64, 0 eq: Eq(Nat, nat(value), sides))`.
+        /// `(value: u64, ghost eq: Eq(Nat, nat(value), sides))`.
         fn pair_type(&mut self, name: &str, sides: impl FnOnce(&mut Fx) -> TermId) -> TermId {
             let word = self.word();
             let value = self.p.b.binder(Mark::Many, name, word);
@@ -2400,7 +2400,7 @@ mod machine {
             self.add_checked = self.p.b.declare("add_checked", ty);
         }
 
-        /// `(0 sign: Sign, 0 width: Width, a: u64, b: u64)`: the keys are
+        /// `(ghost sign: Sign, ghost width: Width, a: u64, b: u64)`: the keys are
         /// erased, and read all the same (`lang.md` 2.11).
         fn integers(&mut self) -> Vec<Binder> {
             let sign_ty = self.p.b.type_con(self.sign);
@@ -2414,7 +2414,7 @@ mod machine {
             vec![sign, width, a, b]
         }
 
-        /// `(0 sign: Sign, 0 width: Width, a: u64, b: u64, 0 fact:
+        /// `(ghost sign: Sign, ghost width: Width, a: u64, b: u64, ghost fact:
         /// Lt(nat(a), nat(b)))`.
         fn integers_and_proof(&mut self, lt: GlobalId) -> Vec<Binder> {
             let mut binders = self.integers();

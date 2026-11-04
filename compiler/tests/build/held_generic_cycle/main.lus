@@ -8,26 +8,26 @@
 
 (Host, puts) = std.effects;
 
-ping: function (T: * Type, seed: T, values: Array(T, 5000), n: u64, fuel: Acc(Lt, nat(n))) -> T;
-pong: function (T: * Type, seed: T, values: Array(T, 6000), n: u64, fuel: Acc(Lt, nat(n))) -> T;
+ping: function (T: free Type, seed: T, values: Array(T, 5000), n: u64, fuel: Acc(Lt, nat(n))) -> T;
+pong: function (T: free Type, seed: T, values: Array(T, 6000), n: u64, fuel: Acc(Lt, nat(n))) -> T;
 
-ping = function (T: * Type, seed: T, values: Array(T, 5000), n: u64, fuel: Acc(Lt, nat(n))) -> T {
+ping = function (T: free Type, seed: T, values: Array(T, 5000), n: u64, fuel: Acc(Lt, nat(n))) -> T {
     match n == 0 {
         .Yes { values[4999] }
         .No { pong(seed, values = [seed; 6000], n = n - 1, fuel = fuel.below(_)) }
     }
 };
 
-pong = function (T: * Type, seed: T, values: Array(T, 6000), n: u64, fuel: Acc(Lt, nat(n))) -> T {
+pong = function (T: free Type, seed: T, values: Array(T, 6000), n: u64, fuel: Acc(Lt, nat(n))) -> T {
     match n == 0 {
         .Yes { values[5999] }
         .No { ping(seed, values = [seed; 5000], n = n - 1, fuel = fuel.below(_)) }
     }
 };
 
-swap: function (A: * Type, B: * Type, values: Array(A, 5000), other: B, n: u64, fuel: Acc(Lt, nat(n))) -> u64;
+swap: function (A: free Type, B: free Type, values: Array(A, 5000), other: B, n: u64, fuel: Acc(Lt, nat(n))) -> u64;
 
-swap = function (A: * Type, B: * Type, values: Array(A, 5000), other: B, n: u64, fuel: Acc(Lt, nat(n))) -> u64 {
+swap = function (A: free Type, B: free Type, values: Array(A, 5000), other: B, n: u64, fuel: Acc(Lt, nat(n))) -> u64 {
     match n == 0 {
         .Yes { n }
         .No { swap(values = [other; 5000], other = values[0], n = n - 1, fuel = fuel.below(_)) }

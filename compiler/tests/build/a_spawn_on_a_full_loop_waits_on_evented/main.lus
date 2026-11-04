@@ -31,17 +31,17 @@ root = async function () -> u64 {
     .Room(space = before) = driver.room().await;
     say(space = before);
     (heap = mine) = open_heap();
-    (made, state = after_a) = memory.alloc(T = TaskCell(busy, (x = 3)), state = mine);
+    (made, state = after_a) = memory.allocate(T = TaskCell(busy, (x = 3)), state = mine);
     .Some(value = (at = a, access = a_access, alloc = a_owned)) = made else {
         .None {
             close_heap(heap = after_a);
             0
         }
     };
-    (made = made_b, state = after_b) = memory.alloc(T = TaskCell(busy, (x = 5)), state = after_a);
+    (made = made_b, state = after_b) = memory.allocate(T = TaskCell(busy, (x = 5)), state = after_a);
     .Some(value = (at = b, access = b_access, alloc = b_owned)) = made_b else {
         .None {
-            (state = freed) = memory.free(at = a, state = after_b, access = a_access, alloc = a_owned);
+            (state = freed) = memory.deallocate(at = a, state = after_b, access = a_access, alloc = a_owned);
             close_heap(heap = freed);
             0
         }
@@ -62,13 +62,13 @@ root = async function () -> u64 {
     driver.ended(at = a, held = back_a, joined = driver.surely(joined_a));
     (got = got_a) = memory.move_out(at = a.result.ref);
     open_heap();
-    memory.free(at = a, alloc = a_owned);
+    memory.deallocate(at = a, alloc = a_owned);
     close_heap();
     .Join(result = joined_b, held = back_b) = driver.join(task = task_b, bound = driver.forever).await;
     driver.ended(at = b, held = back_b, joined = driver.surely(joined_b));
     (got = got_b) = memory.move_out(at = b.result.ref);
     open_heap();
-    memory.free(at = b, alloc = b_owned);
+    memory.deallocate(at = b, alloc = b_owned);
     close_heap();
     add_wrap(a = got_a, b = got_b).sum
 };
@@ -76,7 +76,7 @@ root = async function () -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = evented, tasks = 1).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(root, .Args)).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(root, .Args)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = after)) = driver.block_on(fut = root(), at = cell, rt = here, D = evented) else {
@@ -86,7 +86,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the tasks gave 8"); }
         .No { puts(text = "the tasks gave another sum"); }
     };
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     driver.close(rt = after, D = evented);
     close_heap();
     .Ok(value = { })

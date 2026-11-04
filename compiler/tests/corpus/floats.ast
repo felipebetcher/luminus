@@ -12,7 +12,7 @@
     (name std)
     rationals))
 (def (pub) Precision
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Single)
       (ctor_decl (pub) Double))))
@@ -89,7 +89,7 @@
         (type
           (name Precision)))
       (result
-        (mark *
+        (mark free
           (type))))))
 (def (pub) f32
   (call
@@ -381,7 +381,7 @@
             (arg
               (number 1))))))))
 (def (pub) Class
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Nan)
       (ctor_decl (pub) Infinite)
@@ -877,7 +877,7 @@
           (arg
             (name precision)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -939,7 +939,7 @@
           (arg
             (name precision)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -995,7 +995,7 @@
           (arg
             (name precision)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1051,7 +1051,7 @@
           (arg
             (name precision)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1886,7 +1886,7 @@
       (type
         (name Nat)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -2054,7 +2054,7 @@
                 (arg
                   (name b))))))))))
 (def (pub) Mode
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Nearest)
       (ctor_decl (pub) Down)
@@ -2906,7 +2906,7 @@
                 (arg
                   (name x))))))))))
 (def (pub) Outcome
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Bits
         (fields
@@ -2926,7 +2926,7 @@
       (type
         (name Nat)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -3144,6 +3144,81 @@
                           (name n))
                         (arg
                           (name d))))))))))))))
+(def (pub) converted_outcome
+  (function
+    (binder from
+      (type
+        (name Precision)))
+    (binder to
+      (type
+        (name Precision)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Outcome))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name class_of)
+              (arg
+                (name from))
+              (arg
+                (name b)))
+            (branch
+              (ctor Nan)
+              (block
+                (tail
+                  (ctor Nan))))
+            (branch
+              (ctor Infinite)
+              (block
+                (tail
+                  (call
+                    (ctor Bits)
+                    (arg
+                      (call
+                        (name infinity_of)
+                        (arg
+                          (name to))
+                        (arg
+                          (call
+                            (name sign_bit)
+                            (arg
+                              (name from))
+                            (arg
+                              (name b))))))))))
+            (branch
+              (wildcard)
+              (block
+                (tail
+                  (call
+                    (name nearest)
+                    (arg
+                      (name to))
+                    (arg
+                      (call
+                        (name sign_bit)
+                        (arg
+                          (name from))
+                        (arg
+                          (name b))))
+                    (arg
+                      (call
+                        (name value_top)
+                        (arg
+                          (name from))
+                        (arg
+                          (name b))))
+                    (arg
+                      (call
+                        (name value_bottom)
+                        (arg
+                          (name from))
+                        (arg
+                          (name b))))))))))))))
 (def (pub) sum_outcome
   (function
     (binder precision
@@ -4783,6 +4858,54 @@
                         (name bits_of)
                         (arg
                           (name c))))))
+                (arg
+                  (call
+                    (name bits_of)
+                    (arg
+                      (name result))))))))))))
+(extern (pub) to_precision
+  (type
+    (function
+      (binder from
+        (type
+          (const
+            (name Precision))))
+      (binder precision
+        (type
+          (const
+            (name Precision))))
+      (binder x
+        (type
+          (call
+            (name Float)
+            (arg
+              (name from)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Float)
+                (arg
+                  (name precision)))))
+          (binder same
+            (type
+              (call
+                (name Gives)
+                (arg
+                  (name precision))
+                (arg
+                  (call
+                    (name converted_outcome)
+                    (arg
+                      (name from))
+                    (arg
+                      (name precision))
+                    (arg
+                      (call
+                        (name bits_of)
+                        (arg
+                          (name x))))))
                 (arg
                   (call
                     (name bits_of)

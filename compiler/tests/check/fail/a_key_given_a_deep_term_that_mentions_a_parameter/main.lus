@@ -2,7 +2,7 @@
 // term mentions a runtime variable however deep it stands, so it is not
 // closed and the key refuses it (lang.md 2.15).
 
-L = * type { N, C(h: u64, t: Self) };
+L = free type { N, C(h: u64, t: Self) };
 
 take = function (x: u64, k: const L) -> u64 { x };
 

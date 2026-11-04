@@ -4,7 +4,7 @@
 // and nothing here does. That is not a mismatch: the checker reports LUS2002.
 // The marker is on the argument.
 
-same = 0 function (T: Type, x: T) -> T { x };
+same = ghost function (T: Type, x: T) -> T { x };
 
 bad = same(
     3,   //~ ERROR LUS2002

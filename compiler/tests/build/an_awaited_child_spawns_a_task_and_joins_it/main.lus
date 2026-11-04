@@ -17,7 +17,7 @@ leaf = async function (x: u64) -> u64 {
 // Spawns a leaf and joins it.
 spawner = async function () -> u64 {
     (heap = mine) = open_heap();
-    (made, state = after) = memory.alloc(T = TaskCell(leaf, (x = 7)), state = mine);
+    (made, state = after) = memory.allocate(T = TaskCell(leaf, (x = 7)), state = mine);
     .Some(value = (at = cell, access = cell_access, alloc = owned)) = made else {
         .None {
             close_heap(heap = after);
@@ -33,7 +33,7 @@ spawner = async function () -> u64 {
     driver.ended(at = cell, held = back, joined = driver.surely(joined));
     (got) = memory.move_out(at = cell.result.ref);
     open_heap();
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     close_heap();
     got
 };
@@ -52,13 +52,13 @@ parent = async function () -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.alloc(T = TaskCell(parent, .Args)).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(parent, .Args)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = parent(), at = root, rt = here, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
-    memory.free(at = root);
+    memory.deallocate(at = root);
     driver.close(rt = again);
     close_heap();
     .Ok(value = { })

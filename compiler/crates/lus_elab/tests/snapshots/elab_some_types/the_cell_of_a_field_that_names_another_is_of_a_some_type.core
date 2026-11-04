@@ -5,6 +5,6 @@ Buf : Type
 Buf = Buf
 demo : function (p: Ref(Buf)) -> u64
 roles demo(p named)
-demo = function (p: Ref(Buf)) { { p.data.ref: Ref((cap: 0 u64, self: Rows(cap))) = p.data.ref; { a: Ref((cap: 0 u64, self: Rows(cap))) = p.data.ref; 0; }; }; }
+demo = function (p: Ref(Buf)) { { p.data.ref: Ref((cap: ghost u64, self: Rows(cap))) = p.data.ref; { a: Ref((cap: ghost u64, self: Rows(cap))) = p.data.ref; 0; }; }; }
 roles Rows.Rows(count named)
 roles Buf.Buf(cap named, data named)

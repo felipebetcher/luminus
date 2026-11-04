@@ -58,7 +58,7 @@ b4():
     v57 = fieldaddr v7, tuple, 0
     v58 = fieldaddr v57, Vec, 2
     v59 = load v58 : ptr
-    call std_dvec_dfree_d6(v53, v56, v59)
+    call std_dvec_ddeallocate_d6(v53, v56, v59)
     return
 b5():
     v17 = const 9
@@ -84,7 +84,7 @@ b6():
     v46 = fieldaddr v7, tuple, 0
     v47 = fieldaddr v46, Vec, 2
     v48 = load v47 : ptr
-    call std_dvec_dfree_d6(v42, v45, v48)
+    call std_dvec_ddeallocate_d6(v42, v45, v48)
     return
 b7():
     v25 = string s1
@@ -105,7 +105,7 @@ b9():
     v35 = fieldaddr v7, tuple, 0
     v36 = fieldaddr v35, Vec, 2
     v37 = load v36 : ptr
-    call std_dvec_dfree_d6(v31, v34, v37)
+    call std_dvec_ddeallocate_d6(v31, v34, v37)
     return
 }
 
@@ -193,7 +193,7 @@ b0(v0: ptr):
     return
 }
 
-function std_dvec_dfree_d6(v0: i64, v1: i64, v2: ptr nonnull) -> () total {
+function std_dvec_ddeallocate_d6(v0: i64, v1: i64, v2: ptr nonnull) -> () total {
 b0(v0: i64, v1: i64, v2: ptr):
     call main_dtake__back__array_d9(v2)
     return

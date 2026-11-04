@@ -42,7 +42,7 @@ impl World {
         let many = fx.b.sort_of(SortClass::Many);
         let str_ty = fx.declare("Str", many, None, GlobalKind::Extern, false);
 
-        // List = 0 type (T: Type) { Nil; Cons(head: T, tail: List(T)); };
+        // List = ghost type (T: Type) { Nil; Cons(head: T, tail: List(T)); };
         let sort = fx.sort();
         let t = fx.erased("T", sort);
         let list = fx.b.declare_type_of("List", &[t], &[], Some(Class::Zero));

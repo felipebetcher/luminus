@@ -164,7 +164,7 @@ impl Builder {
         self.sort_of(SortClass::Any)
     }
 
-    /// `Type` with a class, `* Type` for `SortClass::Many`, at a level of its
+    /// `Type` with a class, `free Type` for `SortClass::Many`, at a level of its
     /// own.
     pub fn sort_of(&mut self, class: SortClass) -> TermId {
         let level = self.level();
@@ -219,7 +219,7 @@ impl Builder {
     }
 
     /// A function type with the class it is given: `PiClass::Zero` is
-    /// `0 function`.
+    /// `ghost function`.
     pub fn pi_of(&mut self, binders: &[Binder], result: TermId, class: PiClass) -> TermId {
         let telescope = self.telescope(binders);
         self.add(Term::Pi(telescope, result, class))
@@ -249,7 +249,7 @@ impl Builder {
     }
 
     /// A local binding with a mark written at the head of its type:
-    /// `name: 0 T = value;`, `name: tracked T = value;` (`lang.md` 2.7).
+    /// `name: ghost T = value;`, `name: tracked T = value;` (`lang.md` 2.7).
     pub fn let_written(
         &mut self,
         written: Written,
@@ -302,8 +302,8 @@ impl Builder {
     /// (`lang.md` 2.10), with the builtins of their constructors set:
     ///
     /// ```text
-    /// Above = 0 type { Last(n: Nat), More(n: Nat, rest: Self) };
-    /// Part = 0 type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };
+    /// Above = ghost type { Last(n: Nat), More(n: Nat, rest: Self) };
+    /// Part = ghost type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };
     /// ```
     pub fn parts(&mut self, nat: TermId) -> TypeConId {
         let above = self.declare_type_of("Above", &[], &[], Some(Class::Zero));
@@ -606,15 +606,15 @@ impl Builder {
     /// that name them set: `Sign`, `Width`, the former `Integer`, and `u64`
     /// its definition (`lang.md` 2.11). Gives `u64`.
     pub fn integers(&mut self) -> GlobalId {
-        // Sign = 0 type { Unsigned, Signed };
-        // Width = 0 type { W8, W16, W32, W64 };
+        // Sign = ghost type { Unsigned, Signed };
+        // Width = ghost type { W8, W16, W32, W64 };
         let sign = self.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let [unsigned, signed] =
             ["Unsigned", "Signed"].map(|name| self.declare_ctor(sign, name, &[], &[]));
         let width = self.declare_type_of("Width", &[], &[], Some(Class::Zero));
         let widths =
             ["W8", "W16", "W32", "W64"].map(|name| self.declare_ctor(width, name, &[], &[]));
-        // extern Integer: function (sign: Sign, width: Width) -> * Type;
+        // extern Integer: function (sign: Sign, width: Width) -> free Type;
         let sign_ty = self.type_con(sign);
         let sign_of = self.written(Written::None, "sign", sign_ty);
         let width_ty = self.type_con(width);
@@ -779,7 +779,7 @@ impl Builder {
     }
 
     /// Declares the next constructor of a type former. A type the signature
-    /// does not hold gives the id `0`, which prints as `<ctor #0>`.
+    /// does not hold gives the id `ghost`, which prints as `<ctor #0>`.
     pub fn declare_ctor(
         &mut self,
         type_con: TypeConId,
@@ -895,7 +895,7 @@ impl Prelude {
     pub fn new(binary: bool) -> Prelude {
         let mut b = Builder::new();
 
-        // Nat = type Nat { zero; succ(* pred: Nat); };
+        // Nat = type Nat { zero; succ(free pred: Nat); };
         let nat = b.declare_type("Nat", &[], &[]);
         let nat_ty = b.type_con(nat);
         let zero = b.declare_ctor(nat, "zero", &[], &[]);
@@ -996,16 +996,16 @@ fn define_add(
 
 /// The declarations of `prelude.lus` and `memory.lus` that arrays and lists
 /// are read against, each known to the checker by its name: `Nat`, `u64: *
-/// Type`, `Heap: 1 Type`, `Str`, `List(T)`, `Content(T)`, and `replicate` and
+/// Type`, `Heap: linear Type`, `Str`, `List(T)`, `Content(T)`, and `replicate` and
 /// `contents` as externs, so that a call of either stays as it is written.
 pub struct Memory {
     /// The builder the declarations live in.
     pub b: Builder,
     /// `Nat`, applied to nothing.
     pub nat_ty: TermId,
-    /// `u64`, of class `*`.
+    /// `u64`, of class `free`.
     pub u64_ty: TermId,
-    /// `Heap`, of class `1`.
+    /// `Heap`, of class `linear`.
     pub heap_ty: TermId,
     /// `Str`.
     pub str_type: GlobalId,
@@ -1052,7 +1052,7 @@ impl Memory {
         let many = b.sort_of(SortClass::Many);
         let str_type = b.declare_global("Str", many, None, Unfold::Transparent, GlobalKind::Extern);
 
-        // List = 0 type (T: Type) { Nil; Cons(head: T, tail: List(T)); };
+        // List = ghost type (T: Type) { Nil; Cons(head: T, tail: List(T)); };
         let sort = b.sort();
         let t = b.erased("T", sort);
         let list = b.declare_type("List", &[t], &[]);
@@ -1065,7 +1065,7 @@ impl Memory {
         let tail = b.binder(Mark::Many, "tail", tail_ty);
         let cons = b.declare_ctor(list, "Cons", &[head, tail], &[]);
 
-        // Cell = 0 type (T: Type) { Uninit; Init(value: T); };
+        // Cell = ghost type (T: Type) { Uninit; Init(value: T); };
         let sort = b.sort();
         let t = b.erased("T", sort);
         let cell = b.declare_type("Content", &[t], &[]);
@@ -1186,16 +1186,16 @@ impl Memory {
 pub struct Tokens {
     /// The builder the declarations live in.
     pub b: Builder,
-    /// `u64 = Integer(.Unsigned, .W64)`, of class `*`, as `machine.lus`
+    /// `u64 = Integer(.Unsigned, .W64)`, of class `free`, as `machine.lus`
     /// defines it.
     pub u64: GlobalId,
     /// `u64`, as a term.
     pub u64_ty: TermId,
-    /// `Thread`, declared `1 Type`, the type of the table: a resource.
+    /// `Thread`, declared `linear Type`, the type of the table: a resource.
     pub thread_ty: TermId,
     /// `Heap`, declared `tracked Type`: a token.
     pub heap_ty: TermId,
-    /// `Fact`, declared `0 Type`.
+    /// `Fact`, declared `ghost Type`.
     pub fact_ty: TermId,
     /// `Option = type (T: Type) { None, Some(value: T) }`: two constructors
     /// that a tag tells apart.
@@ -1204,14 +1204,14 @@ pub struct Tokens {
     pub none: CtorId,
     /// `.Some(value)`.
     pub some: CtorId,
-    /// `List = 0 type (T: Type) { Nil, Cons(head: T, tail: List(T)) }`.
+    /// `List = ghost type (T: Type) { Nil, Cons(head: T, tail: List(T)) }`.
     pub list: TypeConId,
     /// `.Nil`.
     pub nil: CtorId,
     /// `.Cons(head, tail)`.
     pub cons: CtorId,
     /// `Entry = type { Entry(at: u64, access: Heap) }`: bytes and a token,
-    /// of class `1`.
+    /// of class `linear`.
     pub entry: TypeConId,
     /// `.Entry(at, access)`.
     pub entry_of: CtorId,
@@ -1251,7 +1251,7 @@ impl Tokens {
         let one = b.sort_of(SortClass::One);
         let thread_id = b.declare("Thread", one);
         let thread_ty = b.global(thread_id);
-        // A declared `1 Type` is a type of the backend's table (`lang.md`
+        // A declared `linear Type` is a type of the backend's table (`lang.md`
         // 2.2): `Thread` is one.
         b.signature
             .builtins_mut()
@@ -1272,7 +1272,7 @@ impl Tokens {
         let value = b.written(Written::None, "value", t_var);
         let some = b.declare_ctor(option, "Some", &[value], &[]);
 
-        // List = 0 type (T: Type) { Nil, Cons(head: T, tail: List(T)) };
+        // List = ghost type (T: Type) { Nil, Cons(head: T, tail: List(T)) };
         let sort = b.sort();
         let t = b.erased("T", sort);
         let list = b.declare_type_of("List", &[t], &[], Some(Class::Zero));
@@ -1449,24 +1449,24 @@ impl Binders {
 pub struct Cells {
     /// The builder the declarations live in.
     pub b: Builder,
-    /// `u64 = Integer(.Unsigned, .W64)`, of class `*`, as `machine.lus`
+    /// `u64 = Integer(.Unsigned, .W64)`, of class `free`, as `machine.lus`
     /// defines it over its one declared former.
     pub u64: GlobalId,
     /// `u64`, as a term.
     pub u64_ty: TermId,
-    /// `extern Integer: function (sign: Sign, width: Width) -> * Type`.
+    /// `extern Integer: function (sign: Sign, width: Width) -> free Type`.
     pub integer: GlobalId,
-    /// `Sign = 0 type { Unsigned, Signed }`.
+    /// `Sign = ghost type { Unsigned, Signed }`.
     pub sign: TypeConId,
     /// `.Unsigned` and `.Signed`.
     pub signs: [CtorId; 2],
-    /// `Width = 0 type { W8, W16, W32, W64 }`.
+    /// `Width = ghost type { W8, W16, W32, W64 }`.
     pub width: TypeConId,
     /// `.W8`, `.W16`, `.W32` and `.W64`.
     pub widths: [CtorId; 4],
-    /// `Str`, of class `*`.
+    /// `Str`, of class `free`.
     pub str_ty: TermId,
-    /// `Part`, of class `0`.
+    /// `Part`, of class `ghost`.
     pub part_ty: TermId,
     /// `Unit`.
     pub unit: TypeConId,
@@ -1478,20 +1478,20 @@ pub struct Cells {
     pub eq: TypeConId,
     /// `.Refl`.
     pub refl: CtorId,
-    /// `Content = 0 type (T: Type) { Uninit, Init(value: T) }`.
+    /// `Content = ghost type (T: Type) { Uninit, Init(value: T) }`.
     pub content: TypeConId,
     /// `.Uninit`.
     pub uninit: CtorId,
     /// `.Init(value)`.
     pub init: CtorId,
-    /// `Full = 0 type (T: Type, content: Content(T)) { Full(value: T):
+    /// `Full = ghost type (T: Type, content: Content(T)) { Full(value: T):
     /// Self(.Init(value)) }`.
     pub full: TypeConId,
     /// `.Full(value)`.
     pub full_of: CtorId,
-    /// `extern Splits: function (T: Type) -> 0 Type`.
+    /// `extern Splits: function (T: Type) -> ghost Type`.
     pub splits: GlobalId,
-    /// `extern Ref: function (T: Type) -> * Type`.
+    /// `extern Ref: function (T: Type) -> free Type`.
     pub ref_type: GlobalId,
     /// `extern part_sum: function (p: Part, q: Part) -> Part`.
     pub part_sum: GlobalId,
@@ -1502,9 +1502,9 @@ pub struct Cells {
     pub access: GlobalId,
     /// `extern Shell`, of the type of `Access` and `taken: Type`.
     pub shell: GlobalId,
-    /// `extern Gave: function (T: tracked Type, token: 0 T, rest: Type) -> 0 Type`.
+    /// `extern Gave: function (T: tracked Type, token: ghost T, rest: Type) -> ghost Type`.
     pub gave: GlobalId,
-    /// `extern Region: 0 Type`, applied to nothing.
+    /// `extern Region: ghost Type`, applied to nothing.
     pub region_ty: TermId,
     /// `extern heap: Region`.
     pub heap: GlobalId,
@@ -1512,21 +1512,21 @@ pub struct Cells {
     /// Part) -> tracked Type`.
     pub alloc: GlobalId,
     /// `extern Frozen: function (T: Type, at: Ref(T), content: Content(T))
-    /// -> 0 Type`.
+    /// -> ghost Type`.
     pub frozen: GlobalId,
-    /// `extern read: function (T: * Type, at: Ref(T), content: Content(T),
+    /// `extern read: function (T: free Type, at: Ref(T), content: Content(T),
     /// part: Part, full: Full(content), access: Access(at, content, part))
     /// -> (got: T, same: Eq(.Init(got), content), access)`.
     pub read: GlobalId,
-    /// `extern move_out: function (T: 1 Type, at: Ref(T), content:
+    /// `extern move_out: function (T: linear Type, at: Ref(T), content:
     /// Content(T), full: Full(content), access: Access(at, content)) ->
     /// (got: T, same: Eq(.Init(got), content), access: Access(at,
     /// .Uninit))`.
     pub move_out: GlobalId,
-    /// `extern write: function (T: 1 Type, at: Ref(T), access: Access(at,
+    /// `extern write: function (T: linear Type, at: Ref(T), access: Access(at,
     /// .Uninit), value: T) -> (access: Access(at, value))`.
     pub write: GlobalId,
-    /// `extern forget: tracked function (T: * Type, at: Ref(T), content:
+    /// `extern forget: tracked function (T: free Type, at: Ref(T), content:
     /// Content(T), access: Access(at, content)) -> (access: Access(at,
     /// .Uninit))`.
     pub forget: GlobalId,
@@ -1552,7 +1552,7 @@ impl Cells {
         let str_id = b.declare("Str", many);
         let str_ty = b.global(str_id);
 
-        // Unit = * type { Unit };
+        // Unit = free type { Unit };
         let unit = b.declare_type_of("Unit", &[], &[], Some(Class::Many));
         let unit_of = b.declare_ctor(unit, "Unit", &[], &[]);
         let unit_ty = b.type_con(unit);
@@ -1568,7 +1568,7 @@ impl Cells {
         let same = b.var(0);
         let refl = b.declare_ctor(eq, "Refl", &[], &[same]);
 
-        // Content = 0 type (T: Type) { Uninit, Init(value: T) };
+        // Content = ghost type (T: Type) { Uninit, Init(value: T) };
         let sort = b.sort();
         let param = b.erased("T", sort);
         let content = b.declare_type_of("Content", &[param], &[], Some(Class::Zero));
@@ -1589,7 +1589,7 @@ impl Cells {
             b.app(head, &[ty])
         };
 
-        // extern Gave: function (T: tracked Type, token: 0 T, rest: Type) -> 0 Type;
+        // extern Gave: function (T: tracked Type, token: ghost T, rest: Type) -> ghost Type;
         let gave = {
             let tracked = b.sort_of(SortClass::Tracked);
             let t = b.erased("T", tracked);
@@ -1602,7 +1602,7 @@ impl Cells {
             b.declare("Gave", ty)
         };
 
-        // Full = 0 type (T: Type, content: Content(T)) {
+        // Full = ghost type (T: Type, content: Content(T)) {
         //     Full(value: T): Self(.Init(value)),
         // };
         let sort = b.sort();
@@ -1618,14 +1618,14 @@ impl Cells {
         let held = init_of(&mut b, under_t, under_value);
         let full_of = b.declare_ctor(full, "Full", &[value], &[held]);
 
-        // extern Splits: function (T: Type) -> 0 Type;
+        // extern Splits: function (T: Type) -> ghost Type;
         let sort = b.sort();
         let param = b.written(Written::None, "T", sort);
         let zero = b.sort_of(SortClass::Zero);
         let ty = b.pi(&[param], zero);
         let splits = b.declare("Splits", ty);
 
-        // extern Ref: function (T: Type) -> * Type;
+        // extern Ref: function (T: Type) -> free Type;
         let sort = b.sort();
         let param = b.written(Written::None, "T", sort);
         let many = b.sort_of(SortClass::Many);

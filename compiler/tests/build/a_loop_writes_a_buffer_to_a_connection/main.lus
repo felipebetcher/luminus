@@ -30,7 +30,7 @@ pushes = async function (
     loop (turns: u64 = 2, writes: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done)), usable: Open(file, .NonBlocking), whole: Access(buffer, items)) unbounded {
         .Yes = 0 < turns else { .No { (writes, open = usable, access = whole) } };
         next = turns - 1;
-        asked: Request = .Request(op = .Write(file, buffer, count = size, waits = .NonBlocking, open = usable, free = .Unit, n = nat(size), cells = contents(items), access = whole, within = within, full = full), bound);
+        asked: Request = .Request(op = .Write(file, buffer, count = size, waits = .NonBlocking, open = usable, nonblocking = .Unit, n = nat(size), cells = contents(items), access = whole, within = within, full = full), bound);
         reply = asked.await;
         .Write(result = went, open = back, access = given) = reply;
         match went {
@@ -55,7 +55,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     };
     data: Array(u8, 4) = [104, 105, 33, 10];
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(pushes, (file = s, size = 4, buffer = data.ref, bound = driver.no_bound, open = o))).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(pushes, (file = s, size = 4, buffer = data.ref, bound = driver.no_bound, open = o))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     fut = pushes(file = s, size = 4, buffer = data.ref, bound = driver.no_bound, open = o);
@@ -68,7 +68,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the task wrote the buffer twice"); }
         .No { puts(text = "the task wrote another count"); }
     };
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     driver.close(rt = again);
     // The listener does not block, and `connect` may return before the
     // connection is queued: wait until it can be accepted.

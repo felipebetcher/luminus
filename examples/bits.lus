@@ -45,13 +45,13 @@ tally = function (bytes: Array(u8, 4)) -> u64 {
 normal = function (x: u64, some: Not(Eq(nat(x), 0))) -> u64 {
     (count) = clz(a = x);
     below: Lt(leading_zeros(64, nat(x)), 64) = leading_zeros_below(63, nat(x), some);
-    x << count
+    shift_left(a = x, b = count).result
 };
 
 lowest = function (x: u32, some: Not(Eq(nat(x), 0))) -> u32 {
     (count) = ctz(a = x);
     below: Lt(trailing_zeros(32, nat(x)), 32) = trailing_zeros_below(31, nat(x), some, _);
-    x >> count
+    shift_right(a = x, b = count).result
 };
 
 turn = function (x: u32) -> (y: u32, same: Eq(y, x)) {
@@ -137,20 +137,21 @@ wrong = function (
     (low = diff_low, high = diff_high) = sub128(a0 = n, a1 = l, b0 = m, b1 = n);
     (result = swapped) = bswap(a = h);
     (result = mirrored) = bitreverse(a = h);
-    match back == 4660 { .Yes { 0 } .No { 1 } }
-        | match clamped == 202 { .Yes { 0 } .No { 2 } }
-        | match counted == 1 { .Yes { 0 } .No { 4 } }
-        | match normalized == 11529215046068469760 { .Yes { 0 } .No { 8 } }
-        | match shifted == 1165 { .Yes { 0 } .No { 16 } }
-        | match turned == 2147483649 { .Yes { 0 } .No { 32 } }
-        | match product_high == 9 { .Yes { 0 } .No { 64 } }
-        | match product_low == 18446744073709551606 { .Yes { 0 } .No { 128 } }
-        | match sum_low == 0 { .Yes { 0 } .No { 256 } }
-        | match sum_high == 12 { .Yes { 0 } .No { 512 } }
-        | match diff_low == 2 { .Yes { 0 } .No { 1024 } }
-        | match diff_high == 8 { .Yes { 0 } .No { 2048 } }
-        | match swapped == 13330 { .Yes { 0 } .No { 4096 } }
-        | match mirrored == 11336 { .Yes { 0 } .No { 8192 } }
+    wrong: u64 = match back == 4660 { .Yes { 0 } .No { 1 } };
+    mut wrong = or(a = wrong, b = match clamped == 202 { .Yes { 0 } .No { 2 } }).result;
+    mut wrong = or(a = wrong, b = match counted == 1 { .Yes { 0 } .No { 4 } }).result;
+    mut wrong = or(a = wrong, b = match normalized == 11529215046068469760 { .Yes { 0 } .No { 8 } }).result;
+    mut wrong = or(a = wrong, b = match shifted == 1165 { .Yes { 0 } .No { 16 } }).result;
+    mut wrong = or(a = wrong, b = match turned == 2147483649 { .Yes { 0 } .No { 32 } }).result;
+    mut wrong = or(a = wrong, b = match product_high == 9 { .Yes { 0 } .No { 64 } }).result;
+    mut wrong = or(a = wrong, b = match product_low == 18446744073709551606 { .Yes { 0 } .No { 128 } }).result;
+    mut wrong = or(a = wrong, b = match sum_low == 0 { .Yes { 0 } .No { 256 } }).result;
+    mut wrong = or(a = wrong, b = match sum_high == 12 { .Yes { 0 } .No { 512 } }).result;
+    mut wrong = or(a = wrong, b = match diff_low == 2 { .Yes { 0 } .No { 1024 } }).result;
+    mut wrong = or(a = wrong, b = match diff_high == 8 { .Yes { 0 } .No { 2048 } }).result;
+    mut wrong = or(a = wrong, b = match swapped == 13330 { .Yes { 0 } .No { 4096 } }).result;
+    mut wrong = or(a = wrong, b = match mirrored == 11336 { .Yes { 0 } .No { 8192 } }).result;
+    wrong
 };
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {

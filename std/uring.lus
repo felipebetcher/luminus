@@ -90,14 +90,14 @@ extern setup: function (
     fourth: u64,
     fifth: u64,
     sixth: u64,
-    params: 0 Ref(Params),
+    params: ghost Ref(Params),
     at_params: Eq(params_at, address(at = params)),
-    before: 0 Params,
+    before: ghost Params,
     access: Access(params, before),
     ...,
 ) -> (
     host: Host(append(_, done)),
-    after: 0 Params,
+    after: ghost Params,
     access: Access(params, after),
     still: function (full: Filled(before)) -> Filled(after),
     result: i64,
@@ -121,13 +121,13 @@ extern enter_ring: function (
     flags: u64,
     argument_at: u64,
     size: u64,
-    argument: 0 Ref(Waiting),
+    argument: ghost Ref(Waiting),
     at_argument: Eq(argument_at, address(at = argument)),
-    held: 0 Waiting,
+    held: ghost Waiting,
     part: Part,
     argument_read: Access(argument, held, part),
-    span: 0 Ref(Span),
-    span_held: 0 Span,
+    span: ghost Ref(Span),
+    span_held: ghost Span,
     span_part: Part,
     span_read: Access(span, span_held, span_part),
     points: Eq(held.span, address(at = span)),
@@ -143,11 +143,11 @@ map_failed: u64 = 18446744073709551615;
 // empty, which reads and writes nothing and goes back to `munmap`; and the
 // Device of it, through which the program loads and stores what the kernel
 // shares.
-Mapping = tracked type (T: 1 Type, n: Nat, number: u64) {
+Mapping = tracked type (T: linear Type, n: Nat, number: u64) {
     Failed(is: Eq(number, map_failed)),
     Region(
         mapped: Not(Eq(number, map_failed)),
-        at: 0 Ref(Array(T, n)),
+        at: ghost Ref(Array(T, n)),
         same: Eq(nat(number), nat(address(at))),
         exposed: memory.Exposed(at),
         lent: Access(at, [.Uninit; n], 1/2),
@@ -159,7 +159,7 @@ Mapping = tracked type (T: 1 Type, n: Nat, number: u64) {
 // kernel gives a new mapping of the region the offset names, or
 // `MAP_FAILED`. It touches no cell of the program.
 extern map: function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     done: List(Event),
     host: Host(done),
@@ -174,7 +174,7 @@ extern map: function (
 
 // `munmap`: the mapping is gone, and the program reaches the region no more.
 extern unmap: function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     done: List(Event),
     host: Host(done),
@@ -198,7 +198,7 @@ pub extern landed: tracked function (
     descriptor: i32,
     n: Nat,
     at: Ref(Array(u8, n)),
-    before: 0 Array(u8, n),
+    before: ghost Array(u8, n),
     access: Access(at, before),
     got: i64,
 ) -> (
@@ -281,14 +281,14 @@ pub Queue = type { Queue(tail: u32, pending: u32, seen: u32) };
 pub pending = function (queue: Queue) -> u32 { queue.pending };
 
 // The word of the parameters at `i`.
-param = function (params: Ref(Params), cells: 0 Params, access: Access(params, cells), full: Filled(cells), i: u64, inside: Lt(nat(i), 30))
+param = function (params: Ref(Params), cells: ghost Params, access: Access(params, cells), full: Filled(cells), i: u64, inside: Lt(nat(i), 30))
     -> (access, word: u32) {
     (word = params[i])
 };
 
 // Whether the kernel laid the ring out as this file reads it: the counts of
 // entries, the features, and the offsets of the words it reads.
-laid_out = function (params: Ref(Params), cells: 0 Params, access: Access(params, cells), full: Filled(cells)) -> (access, laid: u64) {
+laid_out = function (params: Ref(Params), cells: ghost Params, access: Access(params, cells), full: Filled(cells)) -> (access, laid: u64) {
     sq = params[0];
     cq = params[1];
     features = params[5];
@@ -299,10 +299,15 @@ laid_out = function (params: Ref(Params), cells: 0 Params, access: Access(params
     cq_tail = params[21];
     cqes = params[25];
     // Each word that differs from what this file reads leaves a bit.
-    off = xor(a = sq, b = room).result | xor(a = cq, b = completions).result
-        | xor(a = features & needed_features, b = needed_features).result
-        | head | xor(a = tail, b = 4).result | xor(a = array, b = 8256).result
-        | xor(a = cq_head, b = 8).result | xor(a = cq_tail, b = 12).result | xor(a = cqes, b = 64).result;
+    (result = off) = xor(a = sq, b = room);
+    mut off = or(a = off, b = xor(a = cq, b = completions).result).result;
+    mut off = or(a = off, b = xor(a = and(a = features, b = needed_features).result, b = needed_features).result).result;
+    mut off = or(a = off, b = head).result;
+    mut off = or(a = off, b = xor(a = tail, b = 4).result).result;
+    mut off = or(a = off, b = xor(a = array, b = 8256).result).result;
+    mut off = or(a = off, b = xor(a = cq_head, b = 8).result).result;
+    mut off = or(a = off, b = xor(a = cq_tail, b = 12).result).result;
+    mut off = or(a = off, b = xor(a = cqes, b = 64).result).result;
     match off == 0 {
         .Yes { (laid = 1) }
         .No { (laid = 0) }
@@ -310,7 +315,7 @@ laid_out = function (params: Ref(Params), cells: 0 Params, access: Access(params
 };
 
 // A mapping that failed holds nothing.
-none_mapped = tracked function (T: 1 Type, n: Nat, number: u64, mapped: Mapping(T, n, number), is: Eq(number, map_failed)) {
+none_mapped = tracked function (T: linear Type, n: Nat, number: u64, mapped: Mapping(T, n, number), is: Eq(number, map_failed)) {
     match mapped {
         .Failed { }
         .Region(mapped = not) { match not(is) { } }
@@ -318,8 +323,8 @@ none_mapped = tracked function (T: 1 Type, n: Nat, number: u64, mapped: Mapping(
 };
 
 // The region of a mapping that did not fail.
-region_of = tracked function (T: 1 Type, n: Nat, number: u64, mapped: Mapping(T, n, number), failed: Not(Eq(number, map_failed)))
-    -> (at: 0 Ref(Array(T, n)), same: Eq(nat(number), nat(address(at))), exposed: memory.Exposed(at), lent: Access(at, [.Uninit; n], 1/2), device: Device(at)) {
+region_of = tracked function (T: linear Type, n: Nat, number: u64, mapped: Mapping(T, n, number), failed: Not(Eq(number, map_failed)))
+    -> (at: ghost Ref(Array(T, n)), same: Eq(nat(number), nat(address(at))), exposed: memory.Exposed(at), lent: Access(at, [.Uninit; n], 1/2), device: Device(at)) {
     match mapped {
         .Failed(is = is) { match failed(is) { } }
         .Region(mapped = mapped, at = at, same = same, exposed = exposed, lent = lent, device = device) { (at = at, same = same, exposed = exposed, lent = lent, device = device) }
@@ -624,7 +629,7 @@ pub reap = function (ring: Ring, mapped: Mapped(ring), queue: Queue) -> (queue: 
     (to = signed) = convert_wrap(x = result, sign = .Signed, width = .W32);
     (
         queue = .Queue(tail = queue.tail, pending = queue.pending, seen = next),
-        got = .Some(value = .Completion(key = wide_high << 32 | wide_low, result = signed)),
+        got = .Some(value = .Completion(key = or(a = shift_left(a = wide_high, b = 32).result, b = wide_low).result, result = signed)),
         mapped = m4,
     )
 };

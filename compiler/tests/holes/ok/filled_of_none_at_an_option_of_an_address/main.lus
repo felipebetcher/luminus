@@ -4,4 +4,4 @@
 
 (Ref) = std.memory;
 
-none_filled = function (T: 1 Type) -> Filled(.None, T = Option(Ref(T))) { _ };
+none_filled = function (T: linear Type) -> Filled(.None, T = Option(Ref(T))) { _ };

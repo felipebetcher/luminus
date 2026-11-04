@@ -201,11 +201,11 @@ impl Lvl {
 /// a token.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Mark {
-    /// `0`: exists only for the checker, never at runtime.
+    /// `ghost`: exists only for the checker, never at runtime.
     Erased,
-    /// `1`: used exactly once at runtime.
+    /// `linear`: used exactly once at runtime.
     One,
-    /// `*`: used any number of times.
+    /// `free`: used any number of times.
     Many,
     /// `tracked`: used exactly once, and never present at runtime.
     Tracked,
@@ -216,11 +216,11 @@ pub enum Mark {
 /// of the type is in the program, and whether it is used once.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Class {
-    /// `0`: a value of it exists only for the checker.
+    /// `ghost`: a value of it exists only for the checker.
     Zero,
-    /// `1`: a value of it is moved, used exactly once.
+    /// `linear`: a value of it is moved, used exactly once.
     One,
-    /// `*`: a value of it is copied, used any number of times.
+    /// `free`: a value of it is copied, used any number of times.
     Many,
     /// `tracked`: a value of it is a token, used exactly once and never
     /// present at runtime.
@@ -255,8 +255,8 @@ impl Class {
 
     /// The class of a whole that holds both, answer by answer: it is in the
     /// program when a part is, and used once when a part is (`lang.md` 2.4).
-    /// So `1` is above every class, `0` is below every class, and `*` with
-    /// `tracked` gives `1`.
+    /// So `linear` is above every class, `ghost` is below every class, and `free` with
+    /// `tracked` gives `linear`.
     ///
     /// # Cost
     ///
@@ -276,9 +276,9 @@ impl Class {
     /// Constant time: a match on the four classes.
     pub fn as_str(self) -> &'static str {
         match self {
-            Class::Zero => "0",
-            Class::One => "1",
-            Class::Many => "*",
+            Class::Zero => "ghost",
+            Class::One => "linear",
+            Class::Many => "free",
             Class::Tracked => "tracked",
         }
     }
@@ -354,9 +354,9 @@ mod tests {
 
     #[test]
     fn every_class_is_written_as_its_mark() {
-        assert_eq!(Class::Zero.as_str(), "0");
-        assert_eq!(Class::One.as_str(), "1");
-        assert_eq!(Class::Many.as_str(), "*");
+        assert_eq!(Class::Zero.as_str(), "ghost");
+        assert_eq!(Class::One.as_str(), "linear");
+        assert_eq!(Class::Many.as_str(), "free");
         assert_eq!(Class::Tracked.as_str(), "tracked");
     }
 }

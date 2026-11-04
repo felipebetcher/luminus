@@ -190,7 +190,7 @@ fn a_number_whose_cell_ends_inside_is_an_address() {
 #[test]
 fn a_tag_in_the_low_bit_goes_in_and_comes_out() {
     accepted(
-        "pub through = function (at: Ref(u64), x: 0 u64, access: Access(at, x))\n\
+        "pub through = function (at: Ref(u64), x: ghost u64, access: Access(at, x))\n\
          \x20   -> (value: u64, same: Eq(value, x), access) {\n\
          \x20   number = memory.address(at);\n\
          \x20   tagged_number = number + 1;\n\
@@ -210,7 +210,7 @@ fn a_tag_in_the_low_bit_goes_in_and_comes_out() {
 #[test]
 fn a_tag_with_no_access_in_scope_is_refused() {
     let out = run(
-        "pub tag = function (at: Ref(u64), free: Lt(nat(memory.address(at)), 1000)) -> (to: Ref(u64)) {\n\
+        "pub tag = function (at: Ref(u64), room: Lt(nat(memory.address(at)), 1000)) -> (to: Ref(u64)) {\n\
          \x20   (to) = memory.with_address(at, a = memory.address(at) + 1);\n\
          \x20   (to)\n\
          };\n",
@@ -312,7 +312,7 @@ fn the_addresses_inside_a_cell_ask_no_access() {
 #[test]
 fn an_exposed_address_comes_back_with_no_bound_to_prove() {
     accepted(
-        "pub round = function (at: Ref(Pair), x: 0 Pair, access: Access(at, x, part = _))\n\
+        "pub round = function (at: Ref(Pair), x: ghost Pair, access: Access(at, x, part = _))\n\
          \x20   -> (back: Ref(Pair), is: Eq(back, at), access) {\n\
          \x20   (number) = memory.expose(at);\n\
          \x20   (back, is = is) = memory.from_exposed(a = number, at = at);\n\

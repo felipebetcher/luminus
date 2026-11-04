@@ -31,7 +31,7 @@ fn the_address_of_a_field_in_the_program_is_the_address_of_its_cell() {
 
 #[test]
 fn the_cell_of_a_field_that_mentions_another_has_the_type_with_it_left_out() {
-    // data = function (p: Ref(Buf)) -> Ref((cap: 0 u64, self: Rows(cap))) {
+    // data = function (p: Ref(Buf)) -> Ref((cap: ghost u64, self: Rows(cap))) {
     //     at = p.data.ref; at
     // };
     let mut fm = Fm::new();
@@ -150,7 +150,7 @@ impl Arrays {
     fn new() -> Arrays {
         let mut fm = Fm::new();
         let b = &mut fm.c.b;
-        // List = 0 type (T: Type) { Nil, Cons(head: T, tail: List(T)) };
+        // List = ghost type (T: Type) { Nil, Cons(head: T, tail: List(T)) };
         let sort = b.sort();
         let t = b.erased("T", sort);
         let list = b.declare_type("List", &[t], &[]);
@@ -176,7 +176,7 @@ impl Arrays {
         );
         let array_of = |elem: E, len: E| call(E::Global(array), &[elem, len]);
         let at_array = fm.ref_of(array_of(v("T"), v("n")));
-        // extern at_cell: 0 function (T: Type, n: Nat, at: Ref(Array(T, n)), i: Nat) -> Ref(T);
+        // extern at_cell: ghost function (T: Type, n: Nat, at: Ref(Array(T, n)), i: Nat) -> Ref(T);
         let at_cell = fm.declare(
             "at_cell",
             &[
@@ -189,7 +189,7 @@ impl Arrays {
             PiClass::Computed,
         );
         // extern index: function (T: Type, n: Nat, at: Ref(Array(T, n)), i: u64,
-        //     inside: 0 Unit) -> (cell: Ref(T), same: 0 Unit);
+        //     inside: ghost Unit) -> (cell: Ref(T), same: ghost Unit);
         let given = E::TupleTy(vec![
             ("#cell".to_string(), Written::None, fm.ref_of(v("T"))),
             ("#same".to_string(), Written::Ghost, fm.unit()),
@@ -443,7 +443,7 @@ fn a_write_through_the_address_of_an_element_changes_that_element_only() {
     let ty = arrays.words(4);
     let after = arrays.literal(&[1, 2, 9, 4]);
     let fm = &arrays.fm;
-    // Over a content of class `*` a write is `forget` then `write`
+    // Over a content of class `free` a write is `forget` then `write`
     // (`lang.md` 2.10).
     let forget = fm.forget(
         u.clone(),
@@ -553,7 +553,7 @@ fn a_write_through_the_address_of_a_field_leaves_the_other_field() {
     let u = fm.u64();
     let point = E::Con(fm.point);
     let x = field(of("x", 0), 0);
-    // Over a content of class `*` a write is `forget` then `write`
+    // Over a content of class `free` a write is `forget` then `write`
     // (`lang.md` 2.10).
     let forget = fm.forget(u.clone(), x.clone(), fm.init(u.clone(), lit(1)), of("w", 0));
     let forgotten = fm.forgotten(u.clone(), x.clone());
@@ -666,7 +666,7 @@ fn computed(fm: &mut Fm, id: lus_core::ids::GlobalId) -> Result<Option<u64>, lus
 
 #[test]
 fn the_cell_of_a_field_that_mentions_another_is_read_and_written_at_its_some_type() {
-    // `data: Rows(cap)` mentions `cap`, so its cell is of `(cap: 0 u64,
+    // `data: Rows(cap)` mentions `cap`, so its cell is of `(cap: ghost u64,
     // self: Rows(cap))`: a read gives the field as its `self`, with `cap`
     // left out erased and no cell (`lang.md` 2.3, 2.10), and a write puts
     // the field alone in the cell.

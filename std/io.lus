@@ -46,7 +46,7 @@ recount = function (n: Nat, buffer: Ref(Array(u8, n)), from: Nat, s: Nat, t: Nat
 cut_from = function (
     size: usize,
     buffer: Ref(Array(u8, nat(size))),
-    content: 0 Array(u8, nat(size)),
+    content: ghost Array(u8, nat(size)),
     full: Filled(content),
     access: Access(buffer, content),
     from: usize,
@@ -56,7 +56,7 @@ cut_from = function (
     rest: usize,
     whole: Eq(nat(rest), sub(nat(size), nat(from))),
     on: Eq(piece, at_offset(buffer, nat(from), count = sub(nat(size), nat(from)))),
-    cells: 0 Array(u8, sub(nat(size), nat(from))),
+    cells: ghost Array(u8, sub(nat(size), nat(from))),
     is: Eq(cells, drop(nat(from), content)),
     filled: Filled(cells),
     front: Access(at_offset(buffer, 0, count = nat(from)), take(nat(from), content)),
@@ -77,17 +77,17 @@ cut_from = function (
 mend_from = function (
     size: usize,
     buffer: Ref(Array(u8, nat(size))),
-    content: 0 Array(u8, nat(size)),
+    content: ghost Array(u8, nat(size)),
     full: Filled(content),
     from: usize,
     within: Le(nat(from), nat(size)),
     piece: Ref(Array(u8, sub(nat(size), nat(from)))),
     on: Eq(piece, at_offset(buffer, nat(from), count = sub(nat(size), nat(from)))),
-    after: 0 Array(u8, sub(nat(size), nat(from))),
+    after: ghost Array(u8, sub(nat(size), nat(from))),
     still: Filled(after),
     front: Access(at_offset(buffer, 0, count = nat(from)), take(nat(from), content)),
     lent: Access(piece, after),
-) -> (now: 0 Array(u8, nat(size)), same: Eq(now, append(take(nat(from), content), after)), filled: Filled(now), access: Access(buffer, now)) {
+) -> (now: ghost Array(u8, nat(size)), same: Eq(now, append(take(nat(from), content), after)), filled: Filled(now), access: Access(buffer, now)) {
     back = cast(value = lent, Family = function (a: Ref(Array(u8, sub(nat(size), nat(from))))) -> tracked Type { Access(a, after) }, eq = on);
     (access = mended) = memory.mend(at = buffer, k = nat(from), within = within, left = front, right = back);
     (now = append(take(nat(from), content), after), same = .Refl, access = mended)
@@ -98,13 +98,13 @@ mend_from = function (
 mend_back = function (
     size: usize,
     buffer: Ref(Array(u8, nat(size))),
-    content: 0 Array(u8, nat(size)),
+    content: ghost Array(u8, nat(size)),
     full: Filled(content),
     from: usize,
     within: Le(nat(from), nat(size)),
     piece: Ref(Array(u8, sub(nat(size), nat(from)))),
     on: Eq(piece, at_offset(buffer, nat(from), count = sub(nat(size), nat(from)))),
-    cells: 0 Array(u8, sub(nat(size), nat(from))),
+    cells: ghost Array(u8, sub(nat(size), nat(from))),
     is: Eq(cells, drop(nat(from), content)),
     still: Filled(cells),
     front: Access(at_offset(buffer, 0, count = nat(from)), take(nat(from), content)),
@@ -131,7 +131,7 @@ remaining = function (size: usize, count: usize, sent: usize, within: Le(nat(cou
 // left: never past `count`, and past `start`, where the turn began.
 advance = function (
     count: usize,
-    start: 0 usize,
+    start: ghost usize,
     sent: usize,
     left: usize,
     written: usize,
@@ -149,10 +149,10 @@ advance = function (
 pub write_all = async function (
     file: Descriptor,
     waits: Waits,
-    free: Free(waits),
+    nonblocking: Free(waits),
     size: usize,
     buffer: Ref(Array(u8, nat(size))),
-    cells: 0 Array(u8, nat(size)),
+    cells: ghost Array(u8, nat(size)),
     full: Filled(cells),
     count: usize,
     within: Le(nat(count), nat(size)),
@@ -166,7 +166,7 @@ pub write_all = async function (
         (piece, on = on, cells = part, is = is, filled = filled, front = front, lent = lent) =
             cut_from(size, buffer, from = at, content = cells, full = full, access = whole, within = inside);
         asked: Request = .Request(
-            op = .Write(file, buffer = piece, count = left, waits = waits, open = usable, free = free, n = sub(nat(size), nat(at)), cells = part, access = lent, within = fits, full = filled),
+            op = .Write(file, buffer = piece, count = left, waits = waits, open = usable, nonblocking = nonblocking, n = sub(nat(size), nat(at)), cells = part, access = lent, within = fits, full = filled),
             bound,
         );
         reply = asked.await;
@@ -193,8 +193,8 @@ place = function (size: usize, got: usize, below: Le(nat(got), nat(size)))
     (at = got, left)
 };
 
-hold = function (size: usize, buffer: Ref(Array(u8, nat(size))), content: 0 Array(u8, nat(size)), full: Filled(content), access: Access(buffer, content))
-    -> (now: 0 Array(u8, nat(size)), filled: Filled(now), access: Access(buffer, now)) {
+hold = function (size: usize, buffer: Ref(Array(u8, nat(size))), content: ghost Array(u8, nat(size)), full: Filled(content), access: Access(buffer, content))
+    -> (now: ghost Array(u8, nat(size)), filled: Filled(now), access: Access(buffer, now)) {
     (now = content, access = access)
 };
 
@@ -208,7 +208,7 @@ grown = function (
     long: Eq(length(fresh), nat(count)),
     fits: Le(length(fresh), sub(nat(size), nat(at))),
     inside: Le(nat(at), nat(size)),
-    start: 0 usize,
+    start: ghost usize,
     since: Le(nat(start), nat(at)),
     some: Lt(0, nat(count)),
 ) -> (got: usize, below: Le(nat(got), nat(size)), up: Lt(nat(start), nat(got))) {
@@ -223,10 +223,10 @@ grown = function (
 pub read_exact = async function (
     file: Descriptor,
     waits: Waits,
-    free: Free(waits),
+    nonblocking: Free(waits),
     size: usize,
     buffer: Ref(Array(u8, nat(size))),
-    before: 0 Array(u8, nat(size)),
+    before: ghost Array(u8, nat(size)),
     full: Filled(before),
     bound: Bound,
     open: Open(file, waits),
@@ -235,7 +235,7 @@ pub read_exact = async function (
     got: usize,
     result: Result(Unit, Short),
     below: Le(nat(got), nat(size)),
-    after: 0 Array(u8, nat(size)),
+    after: ghost Array(u8, nat(size)),
     full: Filled(after),
     open: Open(file, waits),
     access: Access(buffer, after),
@@ -243,7 +243,7 @@ pub read_exact = async function (
     loop (
         have: usize = 0,
         below: Le(nat(have), nat(size)),
-        content: 0 Array(u8, nat(size)) = before,
+        content: ghost Array(u8, nat(size)) = before,
         full: Filled(content),
         ran: List(Event) = .Nil,
         host: Host(append(ran, done)),
@@ -256,7 +256,7 @@ pub read_exact = async function (
         (piece, rest, whole = counted, on = on, cells = cells, filled = filled, front = front, lent = lent) =
             cut_from(size, buffer, from = at, content = held, full = held_full, access = holding, within = kept);
         asked: Request = .Request(
-            op = .Read(file, buffer = piece, size = rest, waits = waits, open = usable, free = free, n = sub(nat(size), nat(at)), before = cells, access = lent, whole = counted, full = filled),
+            op = .Read(file, buffer = piece, size = rest, waits = waits, open = usable, nonblocking = nonblocking, n = sub(nat(size), nat(at)), before = cells, access = lent, whole = counted, full = filled),
             bound,
         );
         reply = asked.await;
@@ -291,7 +291,7 @@ pub read_exact = async function (
 find = function (
     size: usize,
     buffer: Ref(Array(u8, nat(size))),
-    content: 0 Array(u8, nat(size)),
+    content: ghost Array(u8, nat(size)),
     full: Filled(content),
     access: Access(buffer, content),
     from: usize,
@@ -324,10 +324,10 @@ line_of = function (have: usize, at: usize, inside: Lt(nat(at), nat(have)))
 pub read_line = async function (
     file: Descriptor,
     waits: Waits,
-    free: Free(waits),
+    nonblocking: Free(waits),
     size: usize,
     buffer: Ref(Array(u8, nat(size))),
-    before: 0 Array(u8, nat(size)),
+    before: ghost Array(u8, nat(size)),
     full: Filled(before),
     held: usize,
     inside: Le(nat(held), nat(size)),
@@ -339,7 +339,7 @@ pub read_line = async function (
     filled: usize,
     result: Result((line: usize, within: Le(nat(line), nat(filled))), Short),
     below: Le(nat(filled), nat(size)),
-    after: 0 Array(u8, nat(size)),
+    after: ghost Array(u8, nat(size)),
     full: Filled(after),
     open: Open(file, waits),
     access: Access(buffer, after),
@@ -348,7 +348,7 @@ pub read_line = async function (
         scanned: usize = 0,
         have: usize = held,
         below: Le(nat(have), nat(size)),
-        content: 0 Array(u8, nat(size)) = before,
+        content: ghost Array(u8, nat(size)) = before,
         full: Filled(content),
         ran: List(Event) = .Nil,
         host: Host(append(ran, done)),
@@ -368,7 +368,7 @@ pub read_line = async function (
         (piece, rest, whole = counted, on = on, cells = cells, filled = filled, front = front, lent = lent) =
             cut_from(size, buffer, from = at, content = kept_content, full = kept_full, access = holding, within = kept);
         asked: Request = .Request(
-            op = .Read(file, buffer = piece, size = rest, waits = waits, open = usable, free = free, n = sub(nat(size), nat(at)), before = cells, access = lent, whole = counted, full = filled),
+            op = .Read(file, buffer = piece, size = rest, waits = waits, open = usable, nonblocking = nonblocking, n = sub(nat(size), nat(at)), before = cells, access = lent, whole = counted, full = filled),
             bound,
         );
         reply = asked.await;

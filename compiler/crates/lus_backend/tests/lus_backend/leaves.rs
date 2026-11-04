@@ -36,7 +36,7 @@ impl Hand {
         let unsigned = b.declare_ctor(sign, "Unsigned", &[], &[]);
         let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
         let w64 = b.declare_ctor(width, "W64", &[], &[]);
-        // extern Integer: function (sign: Sign, width: Width) -> * Type;
+        // extern Integer: function (sign: Sign, width: Width) -> free Type;
         let (sign_ty, width_ty) = (b.type_con(sign), b.type_con(width));
         let params = [
             b.written(Written::None, "sign", sign_ty),

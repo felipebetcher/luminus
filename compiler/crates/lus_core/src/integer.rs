@@ -134,7 +134,7 @@ impl IntegerType {
         (BigUint::from(1u8) << bits) - BigUint::from(1u8)
     }
 
-    /// The lowest value as a program writes it: `0`, or `-128`.
+    /// The lowest value as a program writes it: `ghost`, or `-128`.
     ///
     /// # Cost
     ///
@@ -293,7 +293,8 @@ impl Operation {
         }
     }
 
-    /// The operator a program writes for it.
+    /// The operator a program writes for it, or the name of its function
+    /// for an operation of bits, which has no operator (`lang.md` 2.12).
     ///
     /// # Cost
     ///
@@ -305,11 +306,11 @@ impl Operation {
             Operation::Mul => "*",
             Operation::Div => "/",
             Operation::Rem => "%",
-            Operation::And => "&",
-            Operation::Or => "|",
-            Operation::Xor => "^",
-            Operation::Shl => "<<",
-            Operation::Shr => ">>",
+            Operation::And => "and",
+            Operation::Or => "or",
+            Operation::Xor => "xor",
+            Operation::Shl => "shift_left",
+            Operation::Shr => "shift_right",
             Operation::Lt => "<",
             Operation::Eq => "==",
         }

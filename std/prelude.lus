@@ -4,13 +4,13 @@
 // This file and machine.lus are in scope in every file: their `pub` names are
 // bare, below the file's own names.
 //
-// Every type has a class (lang.md 1.1): `*` is in the program and copied, `1`
+// Every type has a class (lang.md 1.1): `free` is in the program and copied, `linear`
 // is in the program and used once, `tracked` is used once and has no bytes,
-// `0` exists only for the checker. A declared type writes its class. A `type`
+// `ghost` exists only for the checker. A declared type writes its class. A `type`
 // has the class its fields give, or the class written before the word `type`.
-// A function whose result is of class `0` or is a type, and that takes nothing
+// A function whose result is of class `ghost` or is a type, and that takes nothing
 // used once, is erased: a lemma, a spec function or a type former. `nth`
-// returns a bare `T`, so it is written `0 function` to be erased whatever `T`
+// returns a bare `T`, so it is written `ghost function` to be erased whatever `T`
 // is.
 //
 // A call of an erased function is positional. A parameter whose name occurs in
@@ -24,11 +24,11 @@
 // Every lemma here has a body. The only assumptions of the library are its
 // `extern` declarations.
 
-// Unit has one value, which holds nothing. It is of class `0`, and `0` before
+// Unit has one value, which holds nothing. It is of class `ghost`, and `ghost` before
 // `type` says so of a type with no field: where a type is chosen by a `match`,
 // the branch that holds no token and no fact is Unit, and a binder of that
 // type takes nothing and gives nothing (lang.md 4.8, 4.10).
-pub Unit = 0 type { pub Unit };
+pub Unit = ghost type { pub Unit };
 pub Empty = type { };
 
 // Not(P) is the type of functions from a proof of P to the empty type.
@@ -65,7 +65,7 @@ pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> 
 pub cong = function (
     A: Type,
     B: Type,
-    f: 0 function (x: A) -> B,
+    f: ghost function (x: A) -> B,
     a: A,
     b: A,
     eq: Eq(a, b),
@@ -80,8 +80,8 @@ pub cong = function (
 // erased Eq (lang.md 1.3, rule 5). It compiles to `value`.
 pub cast = function (
     T: Type,
-    from: 0 T,
-    to: 0 T,
+    from: ghost T,
+    to: ghost T,
     Family: function (x: T) -> Type,
     value: Family(from),
     eq: Eq(from, to),
@@ -99,8 +99,8 @@ pub cong_with = function (
     H: Type,
     A: function (held: H) -> Type,
     B: function (held: H) -> Type,
-    f: 0 function (held: H, x: A(held)) -> B(held),
-    held: 0 H,
+    f: ghost function (held: H, x: A(held)) -> B(held),
+    held: ghost H,
     a: A(held),
     b: A(held),
     eq: Eq(a, b),
@@ -114,9 +114,9 @@ pub cast_with = function (
     H: Type,
     T: function (held: H) -> Type,
     Family: function (held: H, x: T(held)) -> Type,
-    held: 0 H,
-    from: 0 T(held),
-    to: 0 T(held),
+    held: ghost H,
+    from: ghost T(held),
+    to: ghost T(held),
     value: Family(held, from),
     eq: Eq(from, to),
 ) -> Family(held, to) {
@@ -129,7 +129,7 @@ pub cast_with = function (
 // Option and Result have the class of what they hold: Option(u64) is copied,
 // Option(Lt(a, b)) is erased, and an Option of a token is used once and is in
 // the program, since only its tag says which of the two it is (lang.md 2.4).
-// Dec and Maybe are of class `*` whatever they hold: their tag runs and their
+// Dec and Maybe are of class `free` whatever they hold: their tag runs and their
 // proofs are erased.
 
 pub Option = type (T: Type) {
@@ -145,59 +145,59 @@ pub Result = type (T: Type, E: Type) {
 };
 
 // A decision that runs about an erased proposition. Both fields are erased,
-// and `*` before `type` says that the tag runs: in the program Dec(P) is a
+// and `free` before `type` says that the tag runs: in the program Dec(P) is a
 // boolean whose meaning the checker remembers.
-pub Dec = * type (P: 0 Type) {
+pub Dec = free type (P: ghost Type) {
     pub Yes(proof: P),
     pub No(refutation: Not(P)),
 };
 
 // A proof that a test that runs may give, or not. An Option of a proof is
-// erased with the proof, so a `match` that runs cannot take it apart. `*`
+// erased with the proof, so a `match` that runs cannot take it apart. `free`
 // before `type` says that the tag runs, as it does for Dec. `.No` carries
 // nothing: the test failed, and that refutes nothing.
-pub Maybe = * type (P: 0 Type) {
+pub Maybe = free type (P: ghost Type) {
     pub Yes(proof: P),
     pub No,
 };
 
-// A yes or a no of the specification. It is of class `0`: a function to Bool
+// A yes or a no of the specification. It is of class `ghost`: a function to Bool
 // says something of an erased value, as Reads and Writes of atomic.lus say
 // what a memory order has in it, and a type chooses by a `match` on it. A test
 // that runs gives a Dec or a Maybe.
-pub Bool = 0 type { pub Yes, pub No };
+pub Bool = ghost type { pub Yes, pub No };
 
 // ---- Judgments on a type --------------------------------------------------
 // Splits(T) says that every token a T holds has a part, so that a T may be
 // held by two at once: an access to a cell of T is split by part only under it
 // (memory.lus). A hole fills it by looking at T.
-pub extern Splits: function (T: Type) -> 0 Type;
+pub extern Splits: function (T: Type) -> ghost Type;
 
 // Objective(P) says that a P does not depend on what a thread has seen: what
 // one thread holds of it, any other thread holds as it is (lang.md 3.8). It is
 // what the content of an invariant that any thread opens has to be, and what
 // moves between two threads with no memory order (invariant.lus, atomic.lus).
 // A hole fills it by looking at P, as it fills Splits. `P: Type`: a lambda
-// that captures a variable whose type may be of class `0` asks it of that type
+// that captures a variable whose type may be of class `ghost` asks it of that type
 // too (lang.md 2.5).
-pub extern Objective: function (P: Type) -> 0 Type;
+pub extern Objective: function (P: Type) -> ghost Type;
 
-// Capturable(P) says that a P is objective held at 0, as what a lambda
+// Capturable(P) says that a P is objective held at `ghost`, as what a lambda
 // captures is: decided as Objective(P), except that a token counts as
-// objective, since held at 0 it is no resource and gives no fact (lang.md 2.5,
+// objective, since held at `ghost` it is no resource and gives no fact (lang.md 2.5,
 // 3.8). It is the fact a lambda that captures a value of a type the judgment
 // does not decide asks of that type, and that a generic declaration takes for
 // it. Objective(P) gives it too.
-pub extern Capturable: function (P: Type) -> 0 Type;
+pub extern Capturable: function (P: Type) -> ghost Type;
 
 // NoMask(S) says that S mentions no Mask or Opened, which are never stored
 // (lang.md 4.8). It is what the state given to a thread, the
 // content of an invariant and the kept part of a trade have to be. A hole fills
 // it by looking at S, as it fills Splits.
-pub extern NoMask: function (S: Type) -> 0 Type;
+pub extern NoMask: function (S: Type) -> ghost Type;
 
 // ---- Natural numbers -------------------------------------------------------
-// Nat is the number the checker reasons with. It is of class `0`: it only ever
+// Nat is the number the checker reasons with. It is of class `ghost`: it only ever
 // appears in erased positions. Machine integers live in machine.lus. It is
 // declared unary and the checker keeps closed values in binary, so `3` and
 // .Succ(.Succ(.Succ(.Zero))) are the same value.
@@ -636,7 +636,7 @@ pub trailing_zeros_below = function (
 };
 
 // A decision about a and b is one about their successors.
-eq_succ = 0 function (a: Nat, b: Nat, known: Dec(Eq(a, b))) -> Dec(Eq(Nat.Succ(a), Nat.Succ(b))) {
+eq_succ = ghost function (a: Nat, b: Nat, known: Dec(Eq(a, b))) -> Dec(Eq(Nat.Succ(a), Nat.Succ(b))) {
     match known {
         .Yes(proof = same) { .Yes }
         .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
@@ -647,7 +647,7 @@ eq_succ = 0 function (a: Nat, b: Nat, known: Dec(Eq(a, b))) -> Dec(Eq(Nat.Succ(a
 // proof left out is decided from the equations of the branches (lang.md 3.1).
 // The steps of the contents split on an equality of two indices with it
 // (lang.md 3.1).
-pub eq_nat = 0 function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
+pub eq_nat = ghost function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
     match a {
         .Zero {
             match b {
@@ -868,7 +868,7 @@ pub div_scale = function (k: Nat, t: Nat, b: Nat, factor: Lt(0, k), pos: Lt(0, b
 // ---- Integers --------------------------------------------------------------
 // Int is the integers of specification, as Nat is the natural numbers: the
 // value of a signed machine integer is an Int (machine.lus). It is of class
-// `0`. .Neg(pred) is the number below zero -(pred + 1), so every integer has
+// `ghost`. .Neg(pred) is the number below zero -(pred + 1), so every integer has
 // one spelling. A literal where an Int is expected is one of the two: `5` is
 // .NonNeg(5) and `-1` is .Neg(0). The checker keeps closed values in binary.
 //
@@ -1028,7 +1028,7 @@ pub int_greater = function (x: Int, y: Int) -> Int {
 
 // The orders. A number below zero is below every other, and two of them are in
 // the order opposite to that of their `pred`.
-pub IntLe = function (x: Int, y: Int) -> 0 Type {
+pub IntLe = function (x: Int, y: Int) -> ghost Type {
     match x {
         .NonNeg(a) {
             match y {
@@ -1045,7 +1045,7 @@ pub IntLe = function (x: Int, y: Int) -> 0 Type {
     }
 };
 
-pub IntLt = function (x: Int, y: Int) -> 0 Type {
+pub IntLt = function (x: Int, y: Int) -> ghost Type {
     IntLe(int_add(x, 1), y)
 };
 
@@ -1386,7 +1386,7 @@ pub int_mul_lt_cancel = function (x: Int, y: Int, k: Nat, pos: Lt(0, k), lt: Int
 };
 
 // Whether one integer is at most another.
-pub int_le_dec = 0 function (x: Int, y: Int) -> Dec(IntLe(x, y)) {
+pub int_le_dec = ghost function (x: Int, y: Int) -> Dec(IntLe(x, y)) {
     match int_sub(y, x) {
         .NonNeg(k) { .Yes }
         .Neg(k) { .No(refutation = function (le) { absurd() }) }
@@ -1412,7 +1412,7 @@ pub extern depth: function (P: Type) -> Nat;
 // constructor and only erased fields, so code that runs may take it apart, and
 // nothing of it reaches the binary.
 
-pub Acc = 0 type (T: Type, less: function (small: T, big: T) -> 0 Type, x: T) {
+pub Acc = ghost type (T: Type, less: function (small: T, big: T) -> ghost Type, x: T) {
     pub Acc(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),
 };
 
@@ -1439,11 +1439,11 @@ pub wf_nat = function (n: Nat) -> Acc(Lt, n) {
 // part does, or when the first part stays and the second goes down. The second
 // constructor carries an equation and not a repeated index, so a hole decides
 // Lex as "less, or equal and less" (lang.md 3.1).
-pub Lex = 0 type (
+pub Lex = ghost type (
     A: Type,
     B: Type,
-    less_a: function (small: A, big: A) -> 0 Type,
-    less_b: function (small: B, big: B) -> 0 Type,
+    less_a: function (small: A, big: A) -> ghost Type,
+    less_b: function (small: B, big: B) -> ghost Type,
     small: (first: A, second: B),
     big: (first: A, second: B),
 ) {
@@ -1462,8 +1462,8 @@ pub Lex = 0 type (
 pub lex_acc = function lex_acc(
     A: Type,
     B: Type,
-    less_a: function (small: A, big: A) -> 0 Type,
-    less_b: function (small: B, big: B) -> 0 Type,
+    less_a: function (small: A, big: A) -> ghost Type,
+    less_b: function (small: B, big: B) -> ghost Type,
     all_b: function (b: B) -> Acc(less_b, b),
     a: A,
     fuel_a: Acc(less_a, a),
@@ -1504,8 +1504,8 @@ pub lex_acc = function lex_acc(
 pub wf_lex = function (
     A: Type,
     B: Type,
-    less_a: function (small: A, big: A) -> 0 Type,
-    less_b: function (small: B, big: B) -> 0 Type,
+    less_a: function (small: A, big: A) -> ghost Type,
+    less_b: function (small: B, big: B) -> ghost Type,
     all_a: function (a: A) -> Acc(less_a, a),
     all_b: function (b: B) -> Acc(less_b, b),
     objective_a: Objective(A),
@@ -1518,10 +1518,10 @@ pub wf_lex = function (
 
 // ---- Lists -----------------------------------------------------------------
 // Like Nat, List is specification only. Its constructors hold types that are in
-// the program, so `0` before `type` declares it erased. A binder that writes
+// the program, so `ghost` before `type` declares it erased. A binder that writes
 // `tracked` holds a list of tokens: `nodes: tracked List(Entry)` (lang.md 2.4).
 
-pub List = 0 type (T: Type) {
+pub List = ghost type (T: Type) {
     pub Nil,
     pub Cons(head: T, tail: Self(T)),
 };
@@ -1593,7 +1593,7 @@ pub set_nth = function (T: Type, items: List(T), i: Nat, value: T) -> List(T) {
 // The element at `index`. The proof makes the .Nil case impossible:
 // Lt(index, .Zero) is Le(.Succ(index), .Zero), which no constructor of Le
 // produces, so the empty match is accepted.
-pub nth = 0 function (
+pub nth = ghost function (
     T: Type,
     items: List(T),
     index: Nat,
@@ -1904,16 +1904,16 @@ pub drop_past = function (T: Type, list: List(T), n: Nat, item: T, past: Le(leng
 
 // One byte of memory, a declared type of the backend's table, as u8 is. It is
 // a value in the program: it is read, written, copied and forgotten as any
-// value of class `*` is. What it is differs from a u8: a Byte is a number, or
+// value of class `free` is. What it is differs from a u8: a Byte is a number, or
 // one byte of an address. There is no arithmetic on a Byte. A byte that
 // nothing defined is no Byte: it is the content .Uninit of its cell, as for
 // every cell, and it is not read. So the bytes of memory are a list of
 // contents, a List(Content(Byte)). bytes.lus makes and reads them.
-pub extern Byte: * Type;
+pub extern Byte: free Type;
 
 // What the bits of a scalar are: an integer, of a sign; a byte; an address, of
 // a Ref or of a Thread; a code address, of a function that runs.
-pub Scalar = 0 type {
+pub Scalar = ghost type {
     pub Number(signed: Bool),
     pub Byte,
     pub Address,
@@ -1922,14 +1922,14 @@ pub Scalar = 0 type {
 
 // A record is the chain of its fields in the order they are declared to
 // `.End`: each at its offset with its layout, or `.Erased`, with no bytes,
-// where it is held at `0` or tracked. A type of several constructors is the
+// where it is held at `ghost` or tracked. A type of several constructors is the
 // chain of their records, `.Choice` to `.Last`. One of the tag shape has its
 // tag in its first `tag` bytes, and each record starts at `start`. One of the
 // niche shape has each record at offset 0: the constructor at `held` is its
 // record, and the `j`-th other is the number `low + j` in the `width` bytes at
 // `at`, and no byte else. One that needs no tag has each record at offset 0.
 // A link of a chain has no size of its own (lang.md 2.10, 5).
-pub Layout = 0 type {
+pub Layout = ghost type {
     pub Scalar(kind: Scalar, size: Nat, align: Nat),
     pub Array(element: Self, count: Nat),
     pub Unaligned(inner: Self),
@@ -1984,7 +1984,7 @@ pub align_of = function (layout: Layout) -> Nat {
 // NoSize(T) says that a T occupies nothing when the program runs: its layout
 // has no byte (lang.md 3.3). A hole of it is proved by computation where the
 // size computes, as `.Refl`, or by a fact in scope.
-pub NoSize = function (T: Type) -> 0 Type { Eq(size_of(layout(T)), 0) };
+pub NoSize = function (T: Type) -> ghost Type { Eq(size_of(layout(T)), 0) };
 
 // ---- Contents and arrays ---------------------------------------------------
 // A cell is a place in memory that holds a T, and its content is a value of
@@ -2009,9 +2009,9 @@ pub NoSize = function (T: Type) -> 0 Type { Eq(size_of(layout(T)), 0) };
 // the backend know it, as they know Ref (lang.md 2.10). [e; n] and [a, b, c]
 // are its values. In an erased position it is the list of the contents of its
 // cells.
-pub extern Array: function (T: 1 Type, n: Nat) -> 1 Type;
+pub extern Array: function (T: linear Type, n: Nat) -> linear Type;
 
-pub Content = 0 type (T: Type) {
+pub Content = ghost type (T: Type) {
     pub Uninit,
     pub Init(value: T),
 };
@@ -2029,10 +2029,10 @@ pub init_same = function (T: Type, a: T, b: T, same: Eq(Content.Init(a), Content
 // that it holds wherever an array can be written, whatever the file imports.
 //
 // So a binder that stands for the content of an array is written as an erased
-// array, `cells: 0 Array(T, n)`, and never as a bare list: its length is then
+// array, `cells: ghost Array(T, n)`, and never as a bare list: its length is then
 // known to be `n`. A list given where the content of an Array(T, n) is
 // expected owes that its length is `n`, which the checker decides.
-pub extern array_len: function (T: 1 Type, n: Nat, a: 0 Array(T, n)) -> Eq(length(a), n);
+pub extern array_len: function (T: linear Type, n: Nat, a: ghost Array(T, n)) -> Eq(length(a), n);
 
 // A content that is full: what a read asks of the cell it reads (lang.md
 // 2.10). `content` is an index, so the one constructor fits only .Init. The
@@ -2082,7 +2082,7 @@ pub Rep = function (layout: Layout) -> Type {
 // `address_rep` of bytes.lus), at a record whatever the value is, at
 // an array as `rep_cells` of its cells, and at a type of several constructors
 // where the value is one of them (lang.md 2.10).
-pub extern rep: 0 function (T: Type, value: T) -> Rep(layout(T));
+pub extern rep: ghost function (T: Type, value: T) -> Rep(layout(T));
 
 // The contents of the cells of an array, each value seen through the layout
 // of the element.
@@ -2099,8 +2099,8 @@ pub rep_cells = function (T: Type, cells: List(Content(T))) -> List(Content(Rep(
 };
 
 // Every cell is full, of a value `P` holds of.
-pub AllFull = function (T: Type, P: function (value: T) -> 0 Type, cells: List(Content(T)))
-    -> 0 Type {
+pub AllFull = function (T: Type, P: function (value: T) -> ghost Type, cells: List(Content(T)))
+    -> ghost Type {
     match cells {
         .Nil { Unit }
         .Cons(cell, rest) {
@@ -2116,10 +2116,10 @@ pub AllFull = function (T: Type, P: function (value: T) -> 0 Type, cells: List(C
 pub OnSide = function (
     A: Type,
     B: Type,
-    P: function (value: A) -> 0 Type,
-    Q: function (reason: B) -> 0 Type,
+    P: function (value: A) -> ghost Type,
+    Q: function (reason: B) -> ghost Type,
     result: Result(A, B),
-) -> 0 Type {
+) -> ghost Type {
     match result {
         .Ok(value) { P(value) }
         .Error(reason) { Q(reason) }
@@ -2127,7 +2127,7 @@ pub OnSide = function (
 };
 
 // Every cell of every array of a value seen through a layout is full.
-pub FilledRep = function (layout: Layout, value: Rep(layout)) -> 0 Type {
+pub FilledRep = function (layout: Layout, value: Rep(layout)) -> ghost Type {
     match layout {
         .Scalar(_, _, _) { Unit }
         .Array(element, _) { AllFull(function (cell) { self(element, cell) }, value) }
@@ -2146,18 +2146,18 @@ pub FilledRep = function (layout: Layout, value: Rep(layout)) -> 0 Type {
     }
 };
 
-pub Filled = function (T: Type, value: T) -> 0 Type {
+pub Filled = function (T: Type, value: T) -> ghost Type {
     FilledRep(layout(T), rep(value))
 };
 
 // Every value of T is filled: T holds no array. A hole fills it for a type
 // that is known, and a generic function that reads a T whole takes it as a
 // premise and passes it on.
-pub Solid = function (T: Type) -> 0 Type {
-    function (value: 0 T) -> Filled(value)
+pub Solid = function (T: Type) -> ghost Type {
+    function (value: ghost T) -> Filled(value)
 };
 
-pub Full = 0 type (T: Type, content: Content(T)) {
+pub Full = ghost type (T: Type, content: Content(T)) {
     pub Full(value: T, filled: Filled(value)): Self(.Init(value)),
 };
 
@@ -2166,7 +2166,7 @@ pub Full = 0 type (T: Type, content: Content(T)) {
 // cell with it where a step inside the cell asks `.Init` of a value
 // (lang.md 4.6).
 pub full_parts = function (T: Type, content: Content(T), full: Full(content))
-    -> (value: 0 T, filled: Filled(value), same: Eq(content, .Init(value))) {
+    -> (value: ghost T, filled: Filled(value), same: Eq(content, .Init(value))) {
     match full {
         .Full(filled, value = value) { (filled, .Refl, value = value) }
     }
@@ -2555,7 +2555,7 @@ extern held: function (T: Type, value: T) -> Filled(value);
 
 // The cells of a list of contents are full, each of a filled value: what
 // `Filled` of an array of T computes to.
-pub FilledCells = function (T: Type, cells: List(Content(T))) -> 0 Type {
+pub FilledCells = function (T: Type, cells: List(Content(T))) -> ghost Type {
     AllFull(function (cell) { FilledRep(layout(T), cell) }, rep_cells(cells))
 };
 
@@ -2984,8 +2984,8 @@ pub update_update = function (T: Type, c: List(Content(T)), i: Nat, first: Conte
 pub array_eq = function (
     T: Type,
     n: Nat,
-    a: 0 Array(T, n),
-    b: 0 Array(T, n),
+    a: ghost Array(T, n),
+    b: ghost Array(T, n),
     same: Eq(a, b, T = List(Content(T))),
 ) -> Eq(a, b) {
     .Refl = same;

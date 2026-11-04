@@ -27,7 +27,7 @@ partner = async function (ping: Ref(Bell), heard: Listen(ping)) -> (woke: u64, h
 // One round: gives 1 where the partner heard the bell.
 round = async function () -> u64 {
     (heap = mine) = open_heap();
-    (made = ping_made, state = after_ping) = memory.alloc(T = Bell, state = mine);
+    (made = ping_made, state = after_ping) = memory.allocate(T = Bell, state = mine);
     .Some(value = (at = ping, access = ping_cell, alloc = ping_owned)) = ping_made else {
         .None {
             close_heap();
@@ -36,11 +36,11 @@ round = async function () -> u64 {
     };
     mut ping.deref = .Bell(state = 0, pad = 0, waiter = 0);
     (listen = ear, ring = bell) = make_bell(ev = ping);
-    (made = cell_made, state = after_cell) = memory.alloc(T = TaskCell(partner, (ping, heard = ear)), state = after_ping);
+    (made = cell_made, state = after_cell) = memory.allocate(T = TaskCell(partner, (ping, heard = ear)), state = after_ping);
     .Some(value = (at = cell, access = cell_access, alloc = cell_owned)) = cell_made else {
         .None {
             end_bell(ev = ping, listen = ear, ring = bell);
-            memory.free(at = ping);
+            memory.deallocate(at = ping);
             close_heap();
             0
         }
@@ -56,8 +56,8 @@ round = async function () -> u64 {
     (got = (woke, heard = ear_back)) = memory.move_out(at = cell.result.ref);
     end_bell(ev = ping, listen = ear_back, ring = rung);
     open_heap();
-    memory.free(at = cell);
-    memory.free(at = ping);
+    memory.deallocate(at = cell);
+    memory.deallocate(at = ping);
     close_heap();
     woke
 };
@@ -75,14 +75,14 @@ play = async function () -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.alloc(T = TaskCell(play, .Args)).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(play, .Args)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = after)) = driver.block_on(fut = play(), at = root, rt = here, D = ring) else {
         .Error(reason) { .Error(reason) }
     };
     total = root.result;
-    memory.free(at = root);
+    memory.deallocate(at = root);
     match total == rounds {
         .Yes { puts(text = "pingpong: 100000 rounds"); }
         .No { puts(text = "pingpong: another count of rounds"); }

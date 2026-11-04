@@ -146,16 +146,16 @@ impl Ident {
     }
 }
 
-/// A mark written in front of a type or a value: its class.
+/// A word written in front of a type or a value: its class.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mark {
-    /// `0`
+    /// `ghost`
     Zero,
-    /// `1`
+    /// `linear`
     One,
     /// `tracked`
     Tracked,
-    /// `*`
+    /// `free`
     Many,
 }
 
@@ -166,22 +166,12 @@ pub enum BinOp {
     Add,
     /// `-`
     Sub,
-    /// `*`
+    /// `free`
     Mul,
     /// `/`
     Div,
     /// `%`
     Rem,
-    /// `<<`
-    Shl,
-    /// `>>`
-    Shr,
-    /// `&`
-    BitAnd,
-    /// `^`
-    BitXor,
-    /// `|`
-    BitOr,
     /// `<`
     Lt,
     /// `==`
@@ -212,7 +202,7 @@ pub enum Expr {
     Hole,
     /// `.Name`, a constructor looked up in the type the context expects.
     Ctor(Ident),
-    /// `0 e`, `1 e`, `tracked e` or `* e`.
+    /// `ghost e`, `linear e`, `tracked e` or `free e`.
     Marked {
         /// The mark.
         mark: Mark,

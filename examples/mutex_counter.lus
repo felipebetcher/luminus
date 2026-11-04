@@ -15,16 +15,16 @@
 
 mutex = std.mutex;
 threads = std.threads;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Ref, Access) = std.memory;
-ghost = std.ghost;
+ghost_state = std.ghost_state;
 (Event, Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Mask, Invariant, Stake) = std.invariant;
 (Seen) = std.atomic;
 
 // What the mutex protects.
 Counter = function (at: Ref(u64)) -> tracked Type {
-    (value: 0 u64, access: Access(at, value))
+    (value: ghost u64, access: Access(at, value))
 };
 
 // What a thread is spawned with: the two addresses, the fact of the mutex, a
@@ -80,8 +80,8 @@ main = function (host: Host(.Nil)) -> Exited {
         level = 1,
         tickets = 2,
     );
-    (left = one, right = other) = ghost.cut(
-        algebra = ghost.algebra(mutex.issued(2)),
+    (left = one, right = other) = ghost_state.cut(
+        algebra = ghost_state.algebra(mutex.issued(2)),
         a = 1,
         b = 1,
         own = both,
@@ -99,7 +99,7 @@ main = function (host: Host(.Nil)) -> Exited {
     // The two halves and the two tickets are back. With every ticket no thread
     // holds the mutex: the flag is a plain cell again, and what the mutex
     // protected is main's.
-    (own = all) = ghost.join(left = one_back, right = other_back);
+    (own = all) = ghost_state.join(left = one_back, right = other_back);
     mutex.cancel(flag = flag.ref, shared = fact, all = all);
     exit(status = counter)
 };

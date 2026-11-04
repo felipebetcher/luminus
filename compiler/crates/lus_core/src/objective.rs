@@ -1,12 +1,12 @@
 //! `Objective` (`lang.md` 3.8): whether a type depends on what a thread
 //! has seen. It is decided by looking at the type, and no class is
-//! objective by itself: `Dec(In(v))` is of class `*` and holds a fact of
+//! objective by itself: `Dec(In(v))` is of class `free` and holds a fact of
 //! one thread.
 //!
 //! - an `At(Q, v)` is objective, whatever `Q` is;
 //! - a declared type of the library is what the library says of it by name.
-//!   Any other declared type is objective when its class is `0` or `*`, a
-//!   fact of no thread or bytes, and is not when it is `1` or `tracked`;
+//!   Any other declared type is objective when its class is `ghost` or `free`, a
+//!   fact of no thread or bytes, and is not when it is `linear` or `tracked`;
 //! - a `type` and a tuple type of any class are objective when the type of
 //!   every field of every constructor is, the erased fields included, `Self`
 //!   counting as one that is: the former at all the same parameters;
@@ -18,7 +18,7 @@
 //!   projection, and a call that does not reduce are not decided: a fact
 //!   `Objective` of that part in scope answers.
 //!
-//! Held at `0`, as what a lambda captures is, a declared type of class
+//! Held at `ghost`, as what a lambda captures is, a declared type of class
 //! `tracked` counts as objective, and a fact `Capturable` of a part answers
 //! as well (`lang.md` 2.5).
 
@@ -119,8 +119,8 @@ pub fn objective<'r>(
 }
 
 /// Whether a value of the type `ty`, captured by a lambda, is objective
-/// there (`lang.md` 2.5): as [`objective`], but the value is held at `0`,
-/// and a token held at `0` is no resource and gives no fact, so a declared
+/// there (`lang.md` 2.5): as [`objective`], but the value is held at `ghost`,
+/// and a token held at `ghost` is no resource and gives no fact, so a declared
 /// type of class `tracked` counts as objective.
 ///
 /// # Cost
@@ -131,7 +131,7 @@ pub fn objective<'r>(
 /// # Mirrors
 ///
 /// `lus_kernel::objective::captured` checks this again: what a lambda captures
-/// is objective, held at 0 (`lang.md` 2.5).
+/// is objective, held as a ghost (`lang.md` 2.5).
 ///
 /// # Called by
 ///
@@ -187,7 +187,7 @@ pub fn objective_of<'r>(
 }
 
 /// The `P` of a type that is `Capturable(P)` or `Objective(P)`: what a fact
-/// in scope says is objective held at `0`.
+/// in scope says is objective held at `ghost`.
 ///
 /// # Cost
 ///
@@ -217,7 +217,7 @@ pub fn capturable_of<'r>(
 /// The rules of `Objective`: the type of each fact of its form in scope.
 struct Judge<'k, 'r> {
     known: &'k [Value<'r>],
-    /// Whether the value is held at `0`, as what a lambda captures is.
+    /// Whether the value is held at `ghost`, as what a lambda captures is.
     held_at_zero: bool,
 }
 
@@ -244,7 +244,7 @@ impl<'r> Rules<'r> for Judge<'_, 'r> {
     }
 
     /// A fact in scope says it of the whole type, whatever it is made of.
-    /// Held at `0`, a fact `Capturable` says it too.
+    /// Held at `ghost`, a fact `Capturable` says it too.
     fn fact(walk: &mut Walk<'_, 'r, Self>, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
         let builtins = *walk.cx.signature().builtins();
         let known = walk.rules.known;
@@ -264,7 +264,7 @@ impl<'r> Rules<'r> for Judge<'_, 'r> {
         whole: Value<'r>,
         _: u32,
     ) -> Result<Objective<'r>, CoreError> {
-        // A token held at `0` is no resource and gives no fact.
+        // A token held at `ghost` is no resource and gives no fact.
         if walk.rules.held_at_zero && walk.class(&whole)? == Class4::Tracked {
             return Ok(Objective::Yes);
         }

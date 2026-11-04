@@ -66,7 +66,7 @@ impl Simd {
         let pattern_ty = fx.b.pi(&params, nat);
         let pattern = fx.define("pattern", pattern_ty, lam, true);
 
-        // Lanes = 0 type { X2, X4, X8, X16, X32, X64 };
+        // Lanes = ghost type { X2, X4, X8, X16, X32, X64 };
         let lanes_type = fx.b.declare_type_of("Lanes", &[], &[], Some(Class::Zero));
         let counts = ["X2", "X4", "X8", "X16", "X32", "X64"]
             .map(|name| fx.b.declare_ctor(lanes_type, name, &[], &[]));

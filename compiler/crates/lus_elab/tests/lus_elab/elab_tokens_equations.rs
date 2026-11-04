@@ -32,7 +32,7 @@ pub extern moved_back: function (
     not_null: Not(Eq(nat(a), 0)),
     same: Eq(nat(a), nat(number(at))),
 ) -> Eq(moved(at, a, not_null = not_null).to, at);
-pub extern from_number: function (a: u64, at: 0 Ref(u64), same: Eq(nat(a), nat(number(at))))
+pub extern from_number: function (a: u64, at: ghost Ref(u64), same: Eq(nat(a), nat(number(at))))
     -> (back: Ref(u64), is: Eq(back, at));
 ";
 
@@ -53,7 +53,7 @@ fn an_equation_bound_to_a_name_answers_the_request() {
         "pub through = function (\n\
          \x20   p: Ref(u64),\n\
          \x20   a: u64,\n\
-         \x20   x: 0 u64,\n\
+         \x20   x: ghost u64,\n\
          \x20   not_null: Not(Eq(nat(a), 0)),\n\
          \x20   same: Eq(nat(a), nat(number(at = p))),\n\
          \x20   access: Access(p, x),\n\
@@ -75,7 +75,7 @@ fn an_equation_bound_to_a_name_answers_the_request() {
 fn an_equation_that_is_a_field_of_a_result_answers_the_request() {
     let out = passes(
         "an_equation_that_is_a_field_of_a_result_answers_the_request",
-        "pub through = function (p: Ref(u64), x: 0 u64, access: Access(p, x))\n\
+        "pub through = function (p: Ref(u64), x: ghost u64, access: Access(p, x))\n\
          \x20   -> (got: u64, access: Access(p, x)) {\n\
          \x20   a = number(at = p);\n\
          \x20   (back) = from_number(a, at = p);\n\
@@ -96,7 +96,7 @@ fn an_equation_whose_proof_holds_a_hole_answers_the_request() {
         "pub through = function (\n\
          \x20   p: Ref(u64),\n\
          \x20   a: u64,\n\
-         \x20   x: 0 u64,\n\
+         \x20   x: ghost u64,\n\
          \x20   not_null: Not(Eq(nat(a), 0)),\n\
          \x20   same: Eq(nat(a), nat(number(at = p))),\n\
          \x20   access: Access(p, x),\n\
@@ -122,7 +122,7 @@ fn two_holes_of_one_goal_are_one_proof_in_the_equation() {
         "pub through = function (\n\
          \x20   p: Ref(u64),\n\
          \x20   a: u64,\n\
-         \x20   x: 0 u64,\n\
+         \x20   x: ghost u64,\n\
          \x20   above: Lt(0, nat(a)),\n\
          \x20   same: Eq(nat(a), nat(number(at = p))),\n\
          \x20   access: Access(p, x),\n\
@@ -157,7 +157,7 @@ fn an_equation_under_a_field_of_a_call_answers_the_request() {
          \x20   p: Ref(u64),\n\
          \x20   a: u64,\n\
          \x20   b: u64,\n\
-         \x20   x: 0 u64,\n\
+         \x20   x: ghost u64,\n\
          \x20   first: Not(Eq(nat(a), 0)),\n\
          \x20   second: Not(Eq(nat(b), 0)),\n\
          \x20   same: Eq(nat(b), nat(number(at = p))),\n\
@@ -185,7 +185,7 @@ fn a_hole_of_the_equation_that_fails_is_the_error() {
         "pub through = function (\n\
          \x20   p: Ref(u64),\n\
          \x20   a: u64,\n\
-         \x20   x: 0 u64,\n\
+         \x20   x: ghost u64,\n\
          \x20   same: Eq(nat(a), nat(number(at = p))),\n\
          \x20   access: Access(p, x),\n\
          ) -> (got: u64, access: Access(p, x)) {\n\
@@ -219,12 +219,12 @@ fn an_address_with_no_equation_is_not_known_to_be_the_one_held() {
 
 /// A branch of a `match` that reads a cell through a whole access leaves
 /// the access the read gives back (`lang.md` 2.6): its part is the literal
-/// `1`, which names nothing of the branch, so the token leaves it.
+/// `linear`, which names nothing of the branch, so the token leaves it.
 #[test]
 fn a_branch_that_reads_through_a_whole_access_gives_it_back() {
     passes(
         "a_branch_that_reads_through_a_whole_access_gives_it_back",
-        "pub peek = function (at: Ref(u64), x: 0 u64, n: u64, access: Access(at, x))\n\
+        "pub peek = function (at: Ref(u64), x: ghost u64, n: u64, access: Access(at, x))\n\
          \x20   -> (value: u64, access) {\n\
          \x20   value: u64 = match std.machine.eq(a = n, b = n) {\n\
          \x20       .Yes { at.deref }\n\

@@ -38,7 +38,7 @@
 pub extern number: function (n: u8) -> Byte;
 
 // Byte `k` of the address `of`. It is erased: it names a byte in a content.
-pub extern piece: 0 function (T: Type, of: Ref(T), k: Nat) -> Byte;
+pub extern piece: ghost function (T: Type, of: Ref(T), k: Nat) -> Byte;
 
 // The number of any Byte: `n` for number(n), and for a piece that byte of the
 // number of its address. It exposes nothing: it is no way back to the address.
@@ -53,7 +53,7 @@ pub extern value_piece: function (T: Type, of: Ref(T), k: Nat, below: Lt(k, 8))
 
 // The lowest byte of the number `n`, a u8. It is erased: it names a byte of an
 // integer seen through its layout.
-pub extern low_byte: 0 function (n: Nat) -> u8;
+pub extern low_byte: ghost function (n: Nat) -> u8;
 
 pub extern nat_low_byte: function (n: Nat) -> Eq(nat(low_byte(n)), rem(n, 256));
 
@@ -198,14 +198,14 @@ pub equal = function (a: Nat, b: Nat) -> Bool {
 };
 
 // `yes` where `b` is yes, and `no` where it is no.
-pub pick = 0 function (T: Type, b: Bool, yes: T, no: T) -> T {
+pub pick = ghost function (T: Type, b: Bool, yes: T, no: T) -> T {
     match b {
         .Yes { yes }
         .No { no }
     }
 };
 
-pub Pick = function (b: Bool, yes: 0 Type, no: 0 Type) -> 0 Type {
+pub Pick = function (b: Bool, yes: ghost Type, no: ghost Type) -> ghost Type {
     match b {
         .Yes { yes }
         .No { no }
@@ -300,7 +300,7 @@ pub bytes_len = function (T: Type, item: T) -> Eq(length(to_bytes(item)), size(T
 // of size(T) bytes, so its result is that array, erased: a list of contents
 // whose length is known (lang.md 2.10). `long` is what says so of the bytes of
 // a value.
-pub content_bytes = 0 function (T: Type, content: Content(T)) -> Array(Byte, size(T)) {
+pub content_bytes = ghost function (T: Type, content: Content(T)) -> Array(Byte, size(T)) {
     match content {
         .Uninit { [.Uninit; size(T)] }
         .Init(item) {
@@ -328,7 +328,7 @@ pub both = function (a: Bool, b: Bool) -> Bool {
 // An address seen through its layout is not null, and a cell of what it
 // points to ends below 2^64 there: what a Ref says of its number (lang.md
 // 2.10). Every other scalar says nothing.
-pub BoundedScalar = function (kind: Scalar, value: ScalarRep(kind)) -> 0 Type {
+pub BoundedScalar = function (kind: Scalar, value: ScalarRep(kind)) -> ghost Type {
     match kind {
         .Number(_) { Unit }
         .Byte { Unit }
@@ -338,7 +338,7 @@ pub BoundedScalar = function (kind: Scalar, value: ScalarRep(kind)) -> 0 Type {
 };
 
 // `P` of the value of each full cell.
-pub OnCells = function (T: Type, P: function (value: T) -> 0 Type, cells: List(Content(T))) -> 0 Type {
+pub OnCells = function (T: Type, P: function (value: T) -> ghost Type, cells: List(Content(T))) -> ghost Type {
     match cells {
         .Nil { Unit }
         .Cons(cell, rest) {
@@ -351,7 +351,7 @@ pub OnCells = function (T: Type, P: function (value: T) -> 0 Type, cells: List(C
 };
 
 // Every address of a value seen through `layout` is bounded.
-pub BoundedRep = function (layout: Layout, value: Rep(layout)) -> 0 Type {
+pub BoundedRep = function (layout: Layout, value: Rep(layout)) -> ghost Type {
     match layout {
         .Scalar(kind, _, _) { BoundedScalar(kind, value) }
         .Array(element, _) { OnCells(function (cell) { self(element, cell) }, value) }
@@ -370,7 +370,7 @@ pub BoundedRep = function (layout: Layout, value: Rep(layout)) -> 0 Type {
     }
 };
 
-pub Bounded = function (T: Type, value: T) -> 0 Type { BoundedRep(layout(T), rep(value)) };
+pub Bounded = function (T: Type, value: T) -> ghost Type { BoundedRep(layout(T), rep(value)) };
 
 // A value the program has in hand has every address bounded: each way to
 // make a Ref owes the bound (lang.md 2.10). The checker proves `Bounded` of a
@@ -378,7 +378,7 @@ pub Bounded = function (T: Type, value: T) -> 0 Type { BoundedRep(layout(T), rep
 extern held_bounded: function (T: Type, value: T) -> Bounded(value);
 
 // Whether the bytes of a value of a layout give all of the value: no field
-// is held at 0 or tracked, no scalar is the address of code, no type of
+// is held at `ghost` or tracked, no scalar is the address of code, no type of
 // several constructors goes without a tag, and no array of cells holds
 // cells of no size (lang.md 3.5). At the niche shape every record is asked,
 // held or not: a field no byte holds is lost either way.
@@ -420,11 +420,11 @@ pub whole = function (layout: Layout) -> Bool {
 // bytes each: each full cell by `P` at its place.
 pub ReadCells = function (
     T: Type,
-    P: function (value: T, at: Nat) -> 0 Type,
+    P: function (value: T, at: Nat) -> ghost Type,
     size: Nat,
     cells: List(Content(T)),
     at: Nat,
-) -> 0 Type {
+) -> ghost Type {
     match cells {
         .Nil { Unit }
         .Cons(cell, rest) {
@@ -443,7 +443,7 @@ pub ReadCells = function (
 // `width` bytes at `niche` (lang.md 3.5, 5). A byte the layout leaves free
 // is any.
 pub Reads = function (layout: Layout, value: Rep(layout), bytes: List(Content(Byte)), at: Nat)
-    -> 0 Type {
+    -> ghost Type {
     match layout {
         .Scalar(kind, size, _) { Eq(take(size, drop(at, bytes)), contents(scalar_word(kind, value))) }
         .Array(element, count) {
@@ -492,7 +492,7 @@ pub Reads = function (layout: Layout, value: Rep(layout), bytes: List(Content(By
 // the layout of T, which keeps every part of a value (lang.md 3.5). The
 // checker fills a hole of it: it reads the value off the bytes and writes
 // each proof.
-pub Valid = 0 type (T: Type, bytes: List(Content(Byte))) {
+pub Valid = ghost type (T: Type, bytes: List(Content(Byte))) {
     pub Valid(
         value: T,
         whole: Eq(whole(layout(T)), .Yes),
@@ -508,7 +508,7 @@ pub Valid = 0 type (T: Type, bytes: List(Content(Byte))) {
 // `from_bytes(_, bytes = raw)`. Two proofs of one list of bytes give one
 // value: the bytes fix every byte of the value, and its type keeps nothing
 // that has no byte.
-pub from_bytes = 0 function (T: Type, bytes: List(Content(Byte)), valid: Valid(T, bytes)) -> T {
+pub from_bytes = ghost function (T: Type, bytes: List(Content(Byte)), valid: Valid(T, bytes)) -> T {
     valid.value
 };
 
@@ -518,7 +518,7 @@ pub from_bytes = 0 function (T: Type, bytes: List(Content(Byte)), valid: Valid(T
 // `agree` makes the two contents one, so they are the bytes of a filled value
 // exactly (lang.md 3.5). Either way T keeps every part of a value. The
 // checker fills a hole of it as it fills Valid.
-pub Kept = 0 type (T: Type, bytes: List(Content(Byte)), part: Part) {
+pub Kept = ghost type (T: Type, bytes: List(Content(Byte)), part: Part) {
     pub Alone(whole: Eq(whole(layout(T)), .Yes), alone: Eq(part, 1)),
     pub Exact(value: T, whole: Eq(whole(layout(T)), .Yes), filled: Filled(value), same: Eq(to_bytes(value), bytes)),
 };
@@ -989,7 +989,7 @@ pub serialize_len = function (
 pub reads_cells = function (
     T: Type,
     bytes: List(Content(Byte)),
-    P: function (value: T, at: Nat) -> 0 Type,
+    P: function (value: T, at: Nat) -> ghost Type,
     serial: function (item: T) -> List(Content(Byte)),
     test: function (item: T) -> Bool,
     size: Nat,
@@ -1093,7 +1093,7 @@ pub reads_niche = function (
     records: List(Content(Byte)),
     word: List(Content(Byte)),
     apart: Bool,
-    Held: 0 Type,
+    Held: ghost Type,
     long: Eq(length(word), width),
     fits: Le(add(niche, width), size),
     laid: Eq(pick(b, apart, .Yes), .Yes),
@@ -1345,7 +1345,7 @@ pub reads_to_bytes = function (T: Type, item: T, whole: Eq(whole(layout(T)), .Ye
 // does, on a closed layout and a value whose constructors compute.
 
 // `count` bytes of `bytes` from `at` on are .Uninit.
-pub Blank = function (bytes: List(Content(Byte)), at: Nat, count: Nat) -> 0 Type {
+pub Blank = function (bytes: List(Content(Byte)), at: Nat, count: Nat) -> ghost Type {
     Eq(take(count, drop(at, bytes)), replicate(count, .Uninit))
 };
 
@@ -1354,12 +1354,12 @@ pub Blank = function (bytes: List(Content(Byte)), at: Nat, count: Nat) -> 0 Type
 // bytes.
 pub PadCells = function (
     T: Type,
-    P: function (value: T, at: Nat) -> 0 Type,
+    P: function (value: T, at: Nat) -> ghost Type,
     bytes: List(Content(Byte)),
     size: Nat,
     cells: List(Content(T)),
     at: Nat,
-) -> 0 Type {
+) -> ghost Type {
     match cells {
         .Nil { Unit }
         .Cons(cell, rest) {
@@ -1385,7 +1385,7 @@ pub PadsIn = function (
     at: Nat,
     from: Nat,
     room: Nat,
-) -> 0 Type {
+) -> ghost Type {
     match layout {
         .Scalar(_, size, _) { Blank(bytes, add(at, size), sub(room, size)) }
         .Array(element, count) {
@@ -1454,7 +1454,7 @@ pub PadsIn = function (
 
 // What exact_reads asks of the free bytes of a value, as Reads is asked of
 // the others.
-pub Pads = function (layout: Layout, value: Rep(layout), bytes: List(Content(Byte)), at: Nat) -> 0 Type {
+pub Pads = function (layout: Layout, value: Rep(layout), bytes: List(Content(Byte)), at: Nat) -> ghost Type {
     PadsIn(layout, value, bytes, at, 0, size_of(layout))
 };
 
@@ -1584,8 +1584,8 @@ pub exact_room = function (
 pub exact_cells = function (
     T: Type,
     bytes: List(Content(Byte)),
-    R: function (value: T, at: Nat) -> 0 Type,
-    Q: function (value: T, at: Nat) -> 0 Type,
+    R: function (value: T, at: Nat) -> ghost Type,
+    Q: function (value: T, at: Nat) -> ghost Type,
     serial: function (item: T) -> List(Content(Byte)),
     test: function (item: T) -> Bool,
     size: Nat,
@@ -1655,8 +1655,8 @@ pub exact_niche = function (
     records: List(Content(Byte)),
     word: List(Content(Byte)),
     apart: Bool,
-    Held: 0 Type,
-    Free: 0 Type,
+    Held: ghost Type,
+    Free: ghost Type,
     long: Eq(length(word), width),
     fits: Le(add(niche, width), size),
     laid: Eq(pick(b, apart, .Yes), .Yes),
@@ -1734,8 +1734,8 @@ pub exact_in = function (
                 function (item) { serialize(element, item, 0) },
                 function (cell) { apart_in(element, cell, 0, size_of(element)) },
                 function (item, good) { serialize_len(element, item, 0, p4.left) },
-                function (item, place, good, seen, free) {
-                    self(element, item, bytes, place, 0, size_of(element), good, seen, free)
+                function (item, place, good, seen, pad) {
+                    self(element, item, bytes, place, 0, size_of(element), good, seen, pad)
                 },
                 value,
                 at,
@@ -1878,7 +1878,7 @@ pub exact_in = function (
                 long,
                 at_most_le(p3.left),
                 p3.right,
-                function (fits, seen, free) { self(ctors, value, bytes, at, 0, size, fits, seen, free) },
+                function (fits, seen, pad) { self(ctors, value, bytes, at, 0, size, fits, seen, pad) },
                 read,
                 pads.inside,
                 apart = apart_in(ctors, value, 0, size),
@@ -2008,7 +2008,7 @@ pub extern as_bytes: tracked function (
 pub extern as_full_bytes: tracked function (
     T: Type,
     at: Ref(T),
-    item: 0 T,
+    item: ghost T,
     part: Part,
     filled: Filled(item),
     access: Access(at, .Init(item), part),
@@ -2020,7 +2020,7 @@ pub extern as_full_bytes: tracked function (
 pub extern as_value: tracked function (
     T: Type,
     raw: Ref(Array(Byte, size(T))),
-    bytes: 0 Array(Byte, size(T)),
+    bytes: ghost Array(Byte, size(T)),
     part: Part,
     valid: Valid(T, bytes),
     kept: Kept(T, bytes, part),
@@ -2050,8 +2050,8 @@ pub extern copy_bytes: function (
     n: Nat,
     count: u64,
     same: Eq(nat(count), n),
-    cells: 0 Array(Byte, n),
-    old: 0 Array(Byte, n),
+    cells: ghost Array(Byte, n),
+    old: ghost Array(Byte, n),
     part: Part,
     source: Ref(Array(Byte, n)),
     target: Ref(Array(Byte, n)),
@@ -2076,7 +2076,7 @@ pub numbers_len = function (values: List(u8)) -> Eq(length(numbers(values)), len
 
 // The integer of a sign and a width whose bytes are `values`, the lowest
 // first (lang.md 3.5). It is erased: it names the value bytes are read as.
-pub extern from_numbers: 0 function (sign: Sign, width: Width, values: List(u8)) -> Integer(sign, width);
+pub extern from_numbers: ghost function (sign: Sign, width: Width, values: List(u8)) -> Integer(sign, width);
 
 pub extern bytes_from_numbers: function (
     sign: Sign,
@@ -2087,7 +2087,7 @@ pub extern bytes_from_numbers: function (
 
 // The address `of` at another type: the same word. It is erased: it names
 // the address bytes are read as, and owes no bound, which `Valid` asks.
-pub extern address_as: 0 function (U: Type, T: Type, of: Ref(U)) -> Ref(T);
+pub extern address_as: ghost function (U: Type, T: Type, of: Ref(U)) -> Ref(T);
 
 pub extern address_as_number: function (U: Type, T: Type, of: Ref(U))
     -> Eq(nat(address(at = address_as(of, T = T))), nat(address(at = of)));
@@ -2155,7 +2155,7 @@ pub read_numbers_at = function (
 };
 
 // The number at `at` of `values`, as a byte; zero past their end.
-pub number_at = 0 function (values: List(u8), at: Nat) -> Byte {
+pub number_at = ghost function (values: List(u8), at: Nat) -> Byte {
     match values {
         .Nil { number(n = 0) }
         .Cons(head, tail) {
@@ -2223,7 +2223,7 @@ pub extern freeze_bytes: function (
     n: Nat,
     count: u64,
     same: Eq(nat(count), n),
-    cells: 0 Array(Byte, n),
+    cells: ghost Array(Byte, n),
     at: Ref(Array(Byte, n)),
     access: Access(at, cells),
 ) -> (
@@ -2243,7 +2243,7 @@ pub extern freeze_bytes: function (
 // of bits that the program does not control owes, as a register of the
 // hardware is (lang.md 3.5, 4.2). A hole fills it, by the rules of Valid, and
 // a generic function takes it as a premise and passes it on.
-pub Plain = function (T: Type) -> 0 Type {
+pub Plain = function (T: Type) -> ghost Type {
     function (values: List(u8), long: Eq(length(numbers(values)), size(T)))
         -> Valid(T, contents(numbers(values)))
 };
@@ -2318,8 +2318,8 @@ pub same_move = function (
 // and each full cell is read alike from a window of its own.
 pub cells_same = function (
     T: Type,
-    P: function (value: T, at: Nat) -> 0 Type,
-    Q: function (value: T, at: Nat) -> 0 Type,
+    P: function (value: T, at: Nat) -> ghost Type,
+    Q: function (value: T, at: Nat) -> ghost Type,
     test: function (item: T) -> Bool,
     size: Nat,
     bytes: List(Content(Byte)),
@@ -2435,8 +2435,8 @@ pub same_niche = function (
     size: Nat,
     word: List(Content(Byte)),
     apart: Bool,
-    Held: 0 Type,
-    Moved: 0 Type,
+    Held: ghost Type,
+    Moved: ghost Type,
     fits: Le(add(niche, width), size),
     laid: Eq(pick(b, apart, .Yes), .Yes),
     chain: function (
@@ -2755,7 +2755,7 @@ pub as_long = function (n: Nat, s: Nat, same: Eq(n, s)) -> Le(n, s) {
 // window of size(T) numbers is read by `each`, and the read is moved to its
 // place among all the numbers (lang.md 3.5).
 pub numbers_cells = function (
-    T: * Type,
+    T: free Type,
     each: Plain(T),
     values: List(u8),
     k: Nat,
@@ -2852,7 +2852,7 @@ pub all_room = function (total: Nat, n: Nat, long: Eq(n, total)) -> Le(add(0, to
 // The bytes of an array are a value of it where they are its cells read
 // one by one from them.
 pub valid_cells = function (
-    T: * Type,
+    T: free Type,
     n: Nat,
     bytes: List(Content(Byte)),
     cells: List(Content(T)),
@@ -2863,7 +2863,7 @@ pub valid_cells = function (
     bounded: OnCells(function (cell) { BoundedRep(layout(T), cell) }, rep_cells(cells)),
     read: ReadCells(function (cell, from) { Reads(layout(T), cell, bytes, from) }, size(T), rep_cells(cells), 0),
 ) -> Valid(Array(T, n), bytes) {
-    value: 0 Array(T, n) = cells;
+    value: ghost Array(T, n) = cells;
     f2: Filled(value) = filled;
     b2: Bounded(value) = bounded;
     r2: Reads(layout(Array(T, n)), rep(value), bytes, 0) = (trans(rep_cells_len(cells), long), read);
@@ -2874,7 +2874,7 @@ pub valid_cells = function (
 // type too (lang.md 3.5): each window of size(T) numbers is read by `each`,
 // and the array is the list of what they read. It is how a hole of Plain at
 // an array is filled, with no cell written out.
-pub plain_array = function (T: * Type, n: Nat, sized: Lt(0, size(T)), each: Plain(T))
+pub plain_array = function (T: free Type, n: Nat, sized: Lt(0, size(T)), each: Plain(T))
     -> Plain(Array(T, n)) {
     function (values, long) {
         room = all_room(trans(sym(numbers_len(values)), long));
@@ -2891,31 +2891,31 @@ pub plain_array = function (T: * Type, n: Nat, sized: Lt(0, size(T)), each: Plai
 // Unaligned(T) is T at alignment 1: the same bytes, at any address. Bytes are
 // Valid at Unaligned(T) when they are at T (lang.md 3.5).
 
-pub extern Unaligned: function (T: * Type) -> * Type;
+pub extern Unaligned: function (T: free Type) -> free Type;
 
 // Its layout is that of T at alignment 1 whatever T is (lang.md 2.10), so
 // each law is one computation.
-pub unaligned_size = function (T: * Type) -> Eq(size(Unaligned(T)), size(T)) { .Refl };
-pub unaligned_align = function (T: * Type) -> Eq(align(Unaligned(T)), 1) { .Refl };
+pub unaligned_size = function (T: free Type) -> Eq(size(Unaligned(T)), size(T)) { .Refl };
+pub unaligned_align = function (T: free Type) -> Eq(align(Unaligned(T)), 1) { .Refl };
 
 // A value as the same value at alignment 1, and back. Each runs, and is
 // nothing at runtime: the bits it is given.
-pub extern pack: function (T: * Type, item: T) -> Unaligned(T);
-pub extern unpack: function (T: * Type, item: Unaligned(T)) -> T;
+pub extern pack: function (T: free Type, item: T) -> Unaligned(T);
+pub extern unpack: function (T: free Type, item: Unaligned(T)) -> T;
 
-pub extern unpack_pack: function (T: * Type, item: T) -> Eq(unpack(item = pack(item)), item);
-pub extern pack_unpack: function (T: * Type, item: Unaligned(T))
+pub extern unpack_pack: function (T: free Type, item: T) -> Eq(unpack(item = pack(item)), item);
+pub extern pack_unpack: function (T: free Type, item: Unaligned(T))
     -> Eq(pack(item = unpack(item)), item);
 
 // A value at alignment 1 has the bytes it has at T. `rep` reads `pack(x)` at
 // T, and the layout of Unaligned(T) is that of T, which `serialize` fits to
 // its size once more: two fits to one size are one (lang.md 2.10, 3.5).
-pub to_bytes_pack = function (T: * Type, item: T) -> Eq(to_bytes(pack(item)), to_bytes(item)) {
+pub to_bytes_pack = function (T: free Type, item: T) -> Eq(to_bytes(pack(item)), to_bytes(item)) {
     fit_fit(serialize(layout(T), rep(item), 0), _, m = size(T), n = size(T))
 };
 
 // Every address is aligned for it: 1 divides every number.
-pub unaligned_at = function (T: * Type, U: Type, raw: Ref(U)) -> Aligned(Unaligned(T), raw) {
+pub unaligned_at = function (T: free Type, U: Type, raw: Ref(U)) -> Aligned(Unaligned(T), raw) {
     whole: Eq(rem(nat(address(at = raw)), 1), 0) = _;
     cast(
         value = whole,

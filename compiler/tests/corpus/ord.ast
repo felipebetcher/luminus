@@ -1,5 +1,5 @@
 (def (pub) Ord
-  (mark *
+  (mark free
     (type_def
       (params
         (binder T
@@ -17,7 +17,7 @@
                   (type
                     (name T)))
                 (result
-                  (mark 0
+                  (mark ghost
                     (type))))))
           (binder lt
             (type
@@ -390,7 +390,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder ord
       (type

@@ -8,9 +8,9 @@
 turns = function (a: u64) -> (via_name: u64, via_address: u64) {
     x: u64 = a;
     at = x.ref;
-    done: (held: 0 u64, access: Access(x.ref, held)) = loop (
+    done: (held: ghost u64, access: Access(x.ref, held)) = loop (
         i: u64 = 0,
-        held: 0 u64 = a,
+        held: ghost u64 = a,
         access: Access(x.ref, held),
     ) {
         .Yes = i < 3 else { .No { } };

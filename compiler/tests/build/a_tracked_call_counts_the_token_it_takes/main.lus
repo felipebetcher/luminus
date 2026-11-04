@@ -6,19 +6,19 @@
 (Waits, May) = std.system;
 (Free) = std.driver;
 
-eat = tracked function (waits: Waits, free: Free(waits), may: May(waits)) {
+eat = tracked function (waits: Waits, nonblocking: Free(waits), may: May(waits)) {
     match waits {
         .Never { .Unit = may; }
-        .Blocking { match free { } }
+        .Blocking { match nonblocking { } }
         .NonBlocking { .Unit = may; }
     }
 };
 
-settle = function (done: List(Event), host: Host(done), waits: Waits, free: Free(waits), may: May(waits)) -> (host: Host(append(_, done))) {
-    eat(waits = waits, free = free, may = may);
+settle = function (done: List(Event), host: Host(done), waits: Waits, nonblocking: Free(waits), may: May(waits)) -> (host: Host(append(_, done))) {
+    eat(waits = waits, nonblocking = nonblocking, may = may);
     puts(text = "the token is settled");
 };
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    settle(waits = .Never, free = .Unit, may = .Unit);
+    settle(waits = .Never, nonblocking = .Unit, may = .Unit);
 };

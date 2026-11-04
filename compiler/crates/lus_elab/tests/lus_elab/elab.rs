@@ -24,16 +24,16 @@ use lus_syntax::intern::{Interner, Symbol};
 
 #[test]
 fn a_type_is_a_sort_and_takes_a_level_above_it() {
-    let out = main("pub extern T: 0 Type;\n");
+    let out = main("pub extern T: ghost Type;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.dump, "extern T : 0 Type\n");
+    assert_eq!(out.dump, "extern T : ghost Type\n");
 }
 
 #[test]
 fn a_type_in_a_type_makes_a_cycle_of_levels_impossible() {
     // `Type` at one level is a value of `Type` at a higher one, and the two
     // are apart, so nothing here is a cycle.
-    let out = main("pub extern T: 0 Type;\npub extern U: T;\n");
+    let out = main("pub extern T: ghost Type;\npub extern U: T;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
 }
 
@@ -66,7 +66,7 @@ fn levels_that_need_each_other_around_a_cycle_are_an_error() {
 
 #[test]
 fn a_hole_that_nothing_fills_is_cannot_infer() {
-    let out = main("pub extern T: 0 Type;\npub f: T = _;\n");
+    let out = main("pub extern T: ghost Type;\npub f: T = _;\n");
     assert_eq!(out.codes(), vec!["LUS2002"]);
     // The error points at the hole, not at the name of the definition.
     let span = out.only().loc.span;
@@ -79,7 +79,7 @@ fn an_unknown_is_numbered_from_the_first_one_of_its_definition() {
     // Each definition counts its own unknowns, so `?0` is the first one of
     // the definition it stands in and not the first one of the run: what a
     // reader sees does not move when a definition before it is edited.
-    let out = main("pub extern T: 0 Type;\npub one: T = _;\npub two: T = _;\n");
+    let out = main("pub extern T: ghost Type;\npub one: T = _;\npub two: T = _;\n");
     assert_eq!(out.codes(), vec!["LUS2002", "LUS2002"]);
     let unknowns: Vec<Vec<String>> = out
         .diagnostics
@@ -166,13 +166,13 @@ fn a_form_with_no_type_of_its_own_and_no_type_to_go_by_cannot_be_inferred() {
 #[test]
 fn a_function_type_with_dependent_binders_elaborates() {
     let out = main(
-        "pub extern Vec: function (T: Type, n: Nat) -> 1 Type;\n\
+        "pub extern Vec: function (T: Type, n: Nat) -> linear Type;\n\
          pub extern head: function (T: Type, n: Nat, v: Vec(T, n)) -> T;\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "extern Vec : function (T: Type, n: Nat) -> 1 Type\n\
+        "extern Vec : function (T: Type, n: Nat) -> linear Type\n\
          roles Vec(T positional, n positional)\n\
          extern head : function (T: Type, n: Nat, v: Vec(T, n)) -> T\n\
          roles head(T implicit, n implicit, v named)\n"
@@ -282,7 +282,7 @@ fn a_field_of_a_tuple_type_a_later_field_mentions_bare_is_implicit() {
     // parameter mentions an earlier parameter, and an erased field so
     // mentioned is implicit.
     assert_eq!(
-        tuple_flags("(len: 0 u64, items: Vec(Nat, len))"),
+        tuple_flags("(len: ghost u64, items: Vec(Nat, len))"),
         vec![true, false]
     );
 }
@@ -361,12 +361,12 @@ fn a_binder_that_occurs_in_the_result_array_is_implicit() {
 // ---- calls ------------------------------------------------------------------
 
 /// A prelude with a few things to call.
-const CALLS: &str = "pub extern Nat: 0 Type;\n\
-     pub extern Unit: * Type;\n\
-     pub extern Vec: function (T: Type, n: Nat) -> 0 Type;\n\
+const CALLS: &str = "pub extern Nat: ghost Type;\n\
+     pub extern Unit: free Type;\n\
+     pub extern Vec: function (T: Type, n: Nat) -> ghost Type;\n\
      pub extern one: Nat;\n\
      pub extern id: function (T: Type, x: T) -> T;\n\
-     pub extern idz: 0 function (T: Type, x: T) -> T;\n\
+     pub extern idz: ghost function (T: Type, x: T) -> T;\n\
      pub extern twice: function (a: Nat, b: Nat) -> Nat;\n";
 
 fn with_calls(text: &str) -> Out {
@@ -434,7 +434,7 @@ fn a_call_of_something_that_is_no_function_is_an_error() {
 #[test]
 fn a_result_type_that_cannot_be_is_reported_at_the_call() {
     // Neither side has an unknown, so no argument could repair it.
-    let out = with_calls("pub extern T: 0 Type;\npub n: T = twice(one, one);\n");
+    let out = with_calls("pub extern T: ghost Type;\npub n: T = twice(one, one);\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);
     assert_eq!(out.field("expected"), vec!["T"]);
     assert_eq!(out.field("found"), vec!["Nat"]);
@@ -476,11 +476,11 @@ fn a_call_and_a_lambda_raise_the_same_two_errors() {
 const ORDER: &str = "\
 pub Nat = type { pub Zero, pub Succ(pred: Self) };
 pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
-pub List = 0 type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };
-pub Boxed = * type (n: Nat) { pub Boxed };
+pub List = ghost type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };
+pub Boxed = free type (n: Nat) { pub Boxed };
 pub extern cong: function (T: Type, U: Type, f: function (x: T) -> U,
     a: T, b: T, e: Eq(a, b)) -> Eq(f(x = a), f(x = b));
-pub extern cast: function (Family: function (n: Nat) -> * Type, from: Nat, to: Nat,
+pub extern cast: function (Family: function (n: Nat) -> free Type, from: Nat, to: Nat,
     e: Eq(from, to), x: Family(from)) -> Family(to);
 pub extern id: function (T: Type, x: T) -> T;
 ";
@@ -565,8 +565,8 @@ fn an_argument_by_name_that_is_wrong_for_its_binder_is_a_mismatch() {
 /// of the library is.
 const GUESS: &str = "\
 pub Nat = type { pub Zero, pub Succ(pred: Self) };
-pub Colour = * type { pub Red, pub Blue };
-pub Flag = * type { pub Red, pub Green };
+pub Colour = free type { pub Red, pub Blue };
+pub Flag = free type { pub Red, pub Green };
 pub Held = type (T: Type, it: T) { pub Holding };
 pub Copyable = type (T: Type) { pub Copyable };
 pub extern keep: function (T: Type, item: T, count: Nat) -> Held(item);
@@ -640,10 +640,10 @@ fn a_name_that_is_no_constructor_never_waits() {
 /// value and an error has something it could wrongly unfold.
 const SHOW: &str = "\
 pub Nat = type { pub Zero, pub Succ(pred: Self) };
-pub List = 0 type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };
+pub List = ghost type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };
 pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
-pub Colour = * type { pub Red, pub Blue };
-pub Flag = * type { pub Red, pub Green };
+pub Colour = free type { pub Red, pub Blue };
+pub Flag = free type { pub Red, pub Green };
 pub add = function (a: Nat, b: Nat) -> Nat {
     match a {
         .Zero { b }
@@ -772,7 +772,7 @@ fn a_difference_under_a_binder_is_written_under_that_binder() {
 /// the run knows it by its name (`lang.md` 2.7).
 const WITH_UNIT: &str = "\
 pub Nat = type { pub Zero, pub Succ(pred: Self) };
-pub Unit = * type { pub Unit };
+pub Unit = free type { pub Unit };
 pub extern one: Nat;
 ";
 
@@ -792,7 +792,7 @@ fn a_binding_with_a_declared_type_checks_its_value_against_it() {
 
 #[test]
 fn a_binding_whose_value_is_no_such_type_is_a_mismatch() {
-    let out = with_calls("pub extern T: 0 Type;\npub n: Nat = { x: T = one; one };\n");
+    let out = with_calls("pub extern T: ghost Type;\npub n: Nat = { x: T = one; one };\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);
 }
 
@@ -819,7 +819,7 @@ fn a_block_with_no_statement_has_no_value() {
 fn a_name_bound_again_is_already_there() {
     // There is no shadowing: a change is a write (`lang.md` 2.7).
     let out = with_calls(
-        "pub extern T: 0 Type;\n\
+        "pub extern T: ghost Type;\n\
          pub extern other: T;\n\
          pub n: T = { x = one; x = other; x };\n",
     );
@@ -893,7 +893,7 @@ fn a_forward_declaration_gives_the_definition_its_type() {
 #[test]
 fn a_definition_that_failed_keeps_its_declared_type() {
     let out = with_calls(
-        "pub extern T: 0 Type;\n\
+        "pub extern T: ghost Type;\n\
          pub bad: Nat = missing;\n\
          pub good: Nat = twice(bad, one);\n",
     );
@@ -902,7 +902,7 @@ fn a_definition_that_failed_keeps_its_declared_type() {
     assert!(out.not_checked.is_empty());
     assert_eq!(
         out.dump,
-        "extern T : 0 Type\nbad : Nat\ngood : Nat\ngood = twice(bad, one)\n"
+        "extern T : ghost Type\nbad : Nat\ngood : Nat\ngood = twice(bad, one)\n"
     );
 }
 
@@ -987,7 +987,7 @@ fn a_constructor_of_another_type_is_unknown_in_the_expected_type() {
 
 #[test]
 fn the_same_input_gives_the_same_text() {
-    let text = "pub extern Vec: function (T: Type, n: Nat) -> 0 Type;\n\
+    let text = "pub extern Vec: function (T: Type, n: Nat) -> ghost Type;\n\
                 pub n: Nat = 3;\n\
                 pub bad: Nat = missing;\n";
     let first = main(text);
@@ -1009,7 +1009,7 @@ fn snapshot_path(name: &str) -> PathBuf {
 #[test]
 fn the_dump_of_a_small_file_is_pinned() {
     let out = with_calls(
-        "pub extern Vec: function (T: Type, n: Nat) -> 1 Type;\n\
+        "pub extern Vec: function (T: Type, n: Nat) -> linear Type;\n\
          pub extern empty: function (T: Type) -> Vec(T, one);\n\
          pub first: function (T: Type, v: Vec(T, one)) -> T;\n\
          pub first = function (T: Type, v: Vec(T, one)) -> T {\n\
@@ -1104,7 +1104,7 @@ fn an_equation_that_only_waits_is_cannot_infer_with_that_equation() {
     // LUS2002 for the unknown, with the equations that wait on it
     // (`lang.md` 2.3). A call of `cong` writes `f`.
     let out = with_calls(
-        "pub Eq = 0 type (T: Type, a: T, b: T) { };\n\
+        "pub Eq = ghost type (T: Type, a: T, b: T) { };\n\
          pub extern h: function (x: Nat) -> Nat;\n\
          pub extern same: function (y: Nat) -> Eq(y, y);\n\
          pub extern cong: function (T: Type, U: Type, f: function (z: T) -> U,\n\
@@ -1132,7 +1132,7 @@ fn a_runtime_hole_under_no_definition_is_still_solved() {
     // then solves it under the definitions that were in force here. There is
     // none, so the hole is solved as any other.
     let out = with_calls(
-        "pub extern Eq: function (T: Type, a: T, b: T) -> 0 Type;\n\
+        "pub extern Eq: function (T: Type, a: T, b: T) -> ghost Type;\n\
          pub same_nat = function (n: Nat) -> Nat { n };\n\
          pub extern same: function (y: Nat) -> Eq(y, y);\n\
          pub extern uses: function (a: Nat, e: Eq(same_nat(a), one)) -> Nat;\n\
@@ -1189,7 +1189,7 @@ fn an_implicit_argument_that_nothing_fixes_is_cannot_infer() {
     // `T` is implicit because `p` mentions it, and neither the hole nor the
     // result type says what it is.
     let out = with_calls(
-        "pub extern Fam: function (T: Type) -> 0 Type;\n\
+        "pub extern Fam: function (T: Type) -> ghost Type;\n\
          pub extern weird: function (T: Type, p: Fam(T), n: Nat) -> Nat;\n\
          pub n: Nat = weird(_, one);\n",
     );
@@ -1199,7 +1199,7 @@ fn an_implicit_argument_that_nothing_fixes_is_cannot_infer() {
 
 #[test]
 fn the_signature_of_a_test_is_read_from_the_parser() {
-    let (ast, binders, result) = signature("(T: 1 Type, x: T) -> T");
+    let (ast, binders, result) = signature("(T: linear Type, x: T) -> T");
     assert_eq!(binders.len(), 2);
     // A mark before `Type` is the class of the sort, never a mark of the
     // binder.
@@ -1216,8 +1216,8 @@ fn the_signature_of_a_test_is_read_from_the_parser() {
 /// A prelude with `Eq`, and a machine module whose `nat` reads a `u64` as a
 /// `Nat`, so that `nat(1)` is the number `1` (`lang.md` 2.11).
 const WITH_NAT: &str = "\
-pub extern Nat: 0 Type;
-pub extern Unit: * Type;
+pub extern Nat: ghost Type;
+pub extern Unit: free Type;
 pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
 ";
 
@@ -1232,7 +1232,7 @@ pub extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
 /// stands before the argument that says what the count is, which is the shape
 /// a cell of a counted resource has.
 const A_COUNT: &str = "\
-pub extern Holder: function (n: u64) -> 0 Type;
+pub extern Holder: function (n: u64) -> ghost Type;
 pub extern one: Holder(1);
 pub extern two: Holder(2);
 pub extern cell: function (n: u64, ok: Eq(nat(n), 1), h: Holder(n)) -> Nat;
@@ -1275,7 +1275,7 @@ fn a_mismatch_never_shows_one_text_twice() {
     let found = errors_of_show(
         "\
 pub extern tag: function (n: Nat, ok: Eq(n, n)) -> Nat;
-pub extern Holds: function (m: Nat) -> 0 Type;
+pub extern Holds: function (m: Nat) -> ghost Type;
 pub extern at_zero: Holds(tag(.Refl, n = .Zero));
 pub at_one: Holds(tag(.Refl, n = .Succ(.Zero))) = at_zero;
 ",
@@ -1296,8 +1296,8 @@ pub at_one: Holds(tag(.Refl, n = .Succ(.Zero))) = at_zero;
 /// that is stuck until `?n` is known. `Nat` is the inductive type the run puts
 /// behind the `extern`, so `zero` and `succ` are its constructors.
 const WITH_ARITHMETIC: &str = "\
-pub extern Nat: 0 Type;
-pub extern Unit: * Type;
+pub extern Nat: ghost Type;
+pub extern Unit: free Type;
 pub add = function (a: Nat, b: Nat) -> Nat {
     match a {
         .zero { b }
@@ -1345,7 +1345,7 @@ pub ok = function () -> Nat { want(.Refl, .Refl) };
 #[test]
 fn the_same_holds_for_a_call_that_stands_under_the_match() {
     // `add(nat(?n), 1)` is the `match` of `add` on `nat(?n)`, and its `succ`
-    // branch is a call of `add` again: the whole chain runs once `?n` is `1`.
+    // branch is a call of `add` again: the whole chain runs once `?n` is `linear`.
     let out = with_arithmetic(
         "\
 pub want = function (n: u64, p: Eq(add(nat(n), 1), 2), m: Eq(n, 1)) -> Nat { 0 };

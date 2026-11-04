@@ -130,9 +130,14 @@
                         (name i)
                         (number 1)))
                     (arg sum
-                      (binary ^
-                        (name sum)
-                        (name byte)))))))))
+                      (path
+                        (call
+                          (name xor)
+                          (arg a
+                            (name sum))
+                          (arg b
+                            (name byte)))
+                        result))))))))
         (expr
           (match
             (binary ==

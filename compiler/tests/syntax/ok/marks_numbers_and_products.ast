@@ -1,13 +1,13 @@
 (def x
   (type
-    (mark *
+    (mark free
       (type))))
 (def erased
   (type
-    (mark 0
+    (mark ghost
       (type))))
 (def once
-  (mark 1
+  (mark linear
     (call
       (name Vec)
       (arg
@@ -16,12 +16,12 @@
   (function
     (binder n
       (type
-        (mark 0
+        (mark ghost
           (const
             (name u64)))))
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (result
       (name u64))
@@ -45,10 +45,10 @@
   (call
     (name f)
     (arg
-      (mark *
+      (mark free
         (name T)))
     (arg
-      (mark 0
+      (mark ghost
         (name U)))
     (arg
       (binary *
@@ -58,7 +58,7 @@
       (number 1))))
 (def marked
   (binary *
-    (mark 1
+    (mark linear
       (name T))
-    (mark 0
+    (mark ghost
       (name U))))

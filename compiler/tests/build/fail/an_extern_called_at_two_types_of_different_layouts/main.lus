@@ -6,7 +6,7 @@
 
 extern byte_in: function () -> u8;
 
-extern show: function (T: * Type, x: T) -> u64;
+extern show: function (T: free Type, x: T) -> u64;
 
 pub main = function (host: Host(.Nil)) -> Exited {
     small: u8 = byte_in();

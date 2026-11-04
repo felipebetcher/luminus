@@ -1,5 +1,5 @@
 //! `depth` (`lang.md` 3.6): the bounds of the `Mask`s a type reaches. The
-//! depth of a type is the largest of them, and `0` when it reaches none.
+//! depth of a type is the largest of them, and `ghost` when it reaches none.
 //! It is computed by looking at the type:
 //!
 //! - `Mask(thread, .At(b))` reaches `b`. A `Mask` at `.Top`, above every
@@ -11,7 +11,7 @@
 //!   nothing more, and at other parameters what the `type` reaches there;
 //! - a `match` that does not reduce reaches what each of its branches
 //!   reaches;
-//! - a function type of class `0`, erased or tracked, reaches what the
+//! - a function type of class `ghost`, erased or tracked, reaches what the
 //!   types of its binders and its result reach;
 //! - a `Trade(Give, Get, bound)` reaches what `Give` and `Get` reach, and
 //!   `bound`;
@@ -116,7 +116,7 @@ pub fn reaches<'r>(
 /// family). Then one [`Walk::judge`] with the rules of what a type mentions,
 /// which stops at the first `Mask` or `Opened`. At each type it reads it
 /// calls [`Walk::class_of_whole`], a class walk of that type, and goes no
-/// further into one of class `0`. A reach that does not end (`TooDeep`) is no mention and
+/// further into one of class `ghost`. A reach that does not end (`TooDeep`) is no mention and
 /// gives `None`.
 ///
 /// # Mirrors
@@ -207,7 +207,7 @@ impl<'r> NoMask<'r> {
 ///
 /// One [`Walk::judge`] of `ty`, which stops at the first part that is not
 /// decided. For each type it meets, it calls [`Walk::class_of_whole`] and goes
-/// no further into one of class `0`, and asks every fact in `known` through
+/// no further into one of class `ghost`, and asks every fact in `known` through
 /// [`Walk::said`]: a [`crate::check::nosize::covers_with`] per fact, so a type
 /// read costs the number of facts in scope times a conversion. Clones `ty`
 /// once. A `match` whose reach does not end mentions none and the walk goes
@@ -408,7 +408,7 @@ impl<'r> Rules<'r> for Depth<'r> {
         Ok(())
     }
 
-    /// A function type of class `0`, erased or tracked, is read. One that
+    /// A function type of class `ghost`, erased or tracked, is read. One that
     /// runs holds a code address and no token.
     fn function(
         walk: &mut Walk<'_, 'r, Depth<'r>>,
@@ -476,7 +476,7 @@ impl<'r> Rules<'r> for Mentions<'_, 'r> {
         answer.is_yes()
     }
 
-    /// A type of class `0` has no value in the program and stores nothing,
+    /// A type of class `ghost` has no value in the program and stores nothing,
     /// so it mentions none (`lang.md` 4.8): a fact such as `Filled(state)`
     /// is not read through. Otherwise a fact in scope says it of the whole
     /// type, whatever it is made of.

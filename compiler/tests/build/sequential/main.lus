@@ -22,8 +22,8 @@
 atomic = std.atomic;
 threads = std.threads;
 invariant = std.invariant;
-ghost = std.ghost;
-(Name, Variable, Admits) = std.ghost;
+ghost_state = std.ghost_state;
+(Name, Variable, Admits) = std.ghost_state;
 (Ref, Access) = std.memory;
 (Event, Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Kind, Invariant, Stake) = std.invariant;
@@ -36,11 +36,11 @@ ghost = std.ghost;
 Piece = Variable(Unit);
 
 piece_join = function (a: Piece, b: Piece) -> Piece {
-    ghost.variable_join(a, b)
+    ghost_state.variable_join(a, b)
 };
 
 // The state is sound when no two pieces hold the mark.
-Sound = function (state: Piece) -> 0 Type {
+Sound = function (state: Piece) -> ghost Type {
     match state {
         .Free { Unit }
         .Held(_) { Unit }
@@ -49,7 +49,7 @@ Sound = function (state: Piece) -> 0 Type {
 };
 
 // A mark never changes.
-Never = function (from: Piece, to: Piece) -> 0 Type {
+Never = function (from: Piece, to: Piece) -> ghost Type {
     Empty
 };
 
@@ -57,25 +57,25 @@ piece_unit = function (a: Piece) -> Eq(piece_join(.Free, a), a) {
     .Refl
 };
 
-marks: ghost.Law(Piece) = .Law(
+marks: ghost_state.Law(Piece) = .Law(
     piece_join,
     .Free,
     Sound,
     Never,
     _,
-    function (a, b, c) { ghost.variable_assoc(a, b, c) },
-    function (a, b) { ghost.variable_comm(a, b) },
+    function (a, b, c) { ghost_state.variable_assoc(a, b, c) },
+    function (a, b) { ghost_state.variable_comm(a, b) },
     piece_unit,
     function (from, to, rest, step, inv) { match step { } },
 );
 
 // The mark `name`.
 Mark = function (name: Name) -> tracked Type {
-    ghost.Token(marks, name, .Held(.Unit))
+    ghost_state.Token(marks, name, .Held(.Unit))
 };
 
 mark_new = tracked function () -> (name: Name, mark: Mark(name)) {
-    (name = made, token = whole) = ghost.start(law = marks, state = .Held(.Unit), holds = .Unit);
+    (name = made, token = whole) = ghost_state.start(law = marks, state = .Held(.Unit), holds = .Unit);
     (name = made, mark = whole)
 };
 
@@ -87,8 +87,8 @@ never_two = function (fits: Admits(marks, .Clash)) -> Empty {
 
 // Two marks of one name are never held.
 clash = tracked function (name: Name, left: Mark(name), right: Mark(name)) -> (never: Empty) {
-    (own = joined) = ghost.join(left = left, right = right);
-    (own = checked, fact = fits) = ghost.valid(own = joined);
+    (own = joined) = ghost_state.join(left = left, right = right);
+    (own = checked, fact = fits) = ghost_state.valid(own = joined);
     match never_two(fits) { }
 };
 
@@ -113,7 +113,7 @@ Counter = function (at: Ref(u64), id: Name, t1: Name, r1: Name, t2: Name, r2: Na
     (
         a: Nat,
         b: Nat,
-        value: 0 u64,
+        value: ghost u64,
         sum: Eq(nat(value), add(a, b)),
         cell: SeqCell(at, id, value),
         first: Slot(t1, r1, a),
@@ -141,7 +141,7 @@ pay = tracked function (
 };
 
 // A thread has added one at most.
-at_most = function (ticket: Name, receipt: Name, count: Nat, slot: 0 Slot(ticket, receipt, count))
+at_most = function (ticket: Name, receipt: Name, count: Nat, slot: ghost Slot(ticket, receipt, count))
     -> Le(count, 1) {
     match slot {
         .Waiting(zero = none) { _ }
@@ -181,8 +181,8 @@ finish = tracked function (
             match clash(left = other, right = paid).never { }
         }
         .Added(left = kept) {
-            ghost.forget(own = kept);
-            ghost.forget(own = paid);
+            ghost_state.forget(own = kept);
+            ghost_state.forget(own = paid);
         }
     }
 };

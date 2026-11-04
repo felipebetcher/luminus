@@ -16,13 +16,13 @@ report = bench.report;
 ones = function (
     count: u64,
     flags: Ref(Array(u8, nat(count))),
-    cells: 0 Array(u8, nat(count)),
+    cells: ghost Array(u8, nat(count)),
     filled: Filled(cells),
     access: Access(flags, cells),
-) -> (cells: 0 Array(u8, nat(count)), filled: Filled(cells), access: Access(flags, cells)) {
+) -> (cells: ghost Array(u8, nat(count)), filled: Filled(cells), access: Access(flags, cells)) {
     loop (
         i: u64 = 0,
-        cells: 0 Array(u8, nat(count)),
+        cells: ghost Array(u8, nat(count)),
         filled: Filled(cells),
         access: Access(flags, cells),
     ) {
@@ -39,21 +39,21 @@ sieve = function (
     small: Lt(nat(count), pow2(63)),
     big: Le(2, nat(count)),
     flags: Ref(Array(u8, nat(count))),
-    given: 0 Array(u8, nat(count)),
+    given: ghost Array(u8, nat(count)),
     given_filled: Filled(given),
     whole: Access(flags, given),
 ) -> (
     primes: u64,
     primes_ok: Le(nat(primes), nat(count)),
-    cells: 0 Array(u8, nat(count)),
+    cells: ghost Array(u8, nat(count)),
     filled: Filled(cells),
     access: Access(flags, cells),
 ) {
     (cells = cells, filled = filled) = ones(count, flags, cells = given, filled = given_filled);
-    crossed: (cells: 0 Array(u8, nat(count)), filled: Filled(cells), access: Access(flags, cells)) = loop crossing (
+    crossed: (cells: ghost Array(u8, nat(count)), filled: Filled(cells), access: Access(flags, cells)) = loop crossing (
         i: u64 = 2,
         i_low: Le(2, nat(i)),
-        cells: 0 Array(u8, nat(count)),
+        cells: ghost Array(u8, nat(count)),
         filled: Filled(cells),
         access: Access(flags, cells),
     ) {
@@ -66,7 +66,7 @@ sieve = function (
                 // outer loop goes on at i + 1 (lang.md 2.14).
                 loop (
                     j: u64 = square,
-                    marks: 0 Array(u8, nat(count)),
+                    marks: ghost Array(u8, nat(count)),
                     marks_filled: Filled(marks),
                     marks_access: Access(flags, marks),
                 ) {
@@ -98,15 +98,15 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     inputs: Array(u64, 2) = [2097152, 150];
     count = inputs[0];
     passes = inputs[1];
-    .Some(value = (at = flags)) = memory.alloc_array(count, T = u8).made else {
+    .Some(value = (at = flags)) = memory.allocate_array(count, T = u8).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = start, filled = start_filled) = data.random_u8(count, values = flags, seed = 1);
-    done: (total: u64, cells: 0 Array(u8, nat(count)), filled: Filled(cells), access: Access(flags, cells)) = loop (
+    done: (total: u64, cells: ghost Array(u8, nat(count)), filled: Filled(cells), access: Access(flags, cells)) = loop (
         r: u64 = 0,
         total: u64 = 0,
         total_ok: Le(nat(total), mul(nat(r), nat(count))),
-        cells: 0 Array(u8, nat(count)) = start,
+        cells: ghost Array(u8, nat(count)) = start,
         filled: Filled(cells) = start_filled,
         access: Access(flags, cells),
     ) {
@@ -115,7 +115,7 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         self(r = r + 1, total = total + primes, cells = after, filled = after_filled)
     };
     (total) = done;
-    memory.free_array(at = flags);
+    memory.deallocate_array(at = flags);
     close_heap();
     report.print_hex(value = total);
     .Ok(value = { })

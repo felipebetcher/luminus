@@ -146,7 +146,7 @@ fn an_unbounded_loop_in_an_erased_argument_is_refused() {
 #[test]
 fn an_owned_name_used_twice_is_refused() {
     let out = main_file(
-        "pub extern Heap: 1 Type;\n\
+        "pub extern Heap: linear Type;\n\
          keep = function (first: Heap, second: Heap) -> (left: Heap, right: Heap) {\n\
          \x20   (left = first, right = second)\n\
          };\n\
@@ -184,8 +184,8 @@ fn a_definition_that_two_passes_refuse_reports_the_first_of_them() {
     // gives one error, the first in source order (`lang.md` section 8), and
     // the binder comes before the call.
     let out = main_file(
-        "pub extern Heap: 1 Type;\n\
-         Count = * type { Done, More(rest: Self) };\n\
+        "pub extern Heap: linear Type;\n\
+         Count = free type { Done, More(rest: Self) };\n\
          bad = function (n: Count, held: Heap) -> Count {\n\
          \x20   match n {\n\
          \x20       .Done { .Done }\n\
@@ -475,7 +475,7 @@ fn a_loop_state_of_class_one_used_twice_is_refused() {
         let used = state.split(':').next().unwrap_or(state);
         let used = used.split('=').next().unwrap_or(used).trim();
         let out = main_file(&format!(
-            "pub extern Heap: 1 Type;\n\
+            "pub extern Heap: linear Type;\n\
              keep = function (a: Heap, b: Heap) -> (a: Heap, b: Heap) {{ (a, b) }};\n\
              bad = function (h: Heap) -> (a: Heap, b: Heap) {{\n\
              \x20   loop ({state}) unbounded {{ keep(a = {used}, b = {used}) }}\n\

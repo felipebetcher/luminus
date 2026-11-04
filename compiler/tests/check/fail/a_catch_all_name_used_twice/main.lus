@@ -1,9 +1,9 @@
 // A catch-all branch does not take the value apart: its name is the scrutinee
 // itself, so a use of it is a use of the scrutinee (lang.md 2.6). `other` is
-// used twice here, so `opt` reaches `*`, which does not fit the class `1` of
+// used twice here, so `opt` reaches `free`, which does not fit the class `linear` of
 // `Option(Heap)`. The marker is on the branch with the two uses.
 
-Heap = 1 type { Heap };
+Heap = linear type { Heap };
 
 pair = function (first: Option(Heap), second: Option(Heap))
     -> (first: Option(Heap), second: Option(Heap)) {

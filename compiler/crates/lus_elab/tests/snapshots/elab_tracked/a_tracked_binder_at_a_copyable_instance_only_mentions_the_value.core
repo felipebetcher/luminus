@@ -1,10 +1,10 @@
 extern hold : function (T: Type, x: tracked T) -> u64
 roles hold(T implicit, x found)
-extern consume : function (a: 1 u64, b: u64) -> u64
+extern consume : function (a: linear u64, b: u64) -> u64
 roles consume(a named, b named)
-copyable : function (y: 1 u64) -> u64
+copyable : function (y: linear u64) -> u64
 roles copyable(y named)
-copyable = function (y: 1 u64) { { r: u64 = hold(u64, y); consume(y, r); }; }
+copyable = function (y: linear u64) { { r: u64 = hold(u64, y); consume(y, r); }; }
 erased : function (n: Nat) -> u64
 roles erased(n implicit)
 erased = function (n: Nat) { hold(Nat, n); }

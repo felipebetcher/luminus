@@ -8,7 +8,7 @@
 
 Node = type { Node(item: u64, next: Option(Ref(Self))) };
 
-first_or = 0 function (nodes: List(Ref(Node)), after: Option(Ref(Node)))
+first_or = ghost function (nodes: List(Ref(Node)), after: Option(Ref(Node)))
     -> Option(Ref(Node)) {
     match nodes {
         .Nil { after }
@@ -19,7 +19,7 @@ first_or = 0 function (nodes: List(Ref(Node)), after: Option(Ref(Node)))
 ends = function (
     at: Ref(Node),
     nodes: List(Ref(Node)),
-    item: 0 u64,
+    item: ghost u64,
     access: Access(at, .Node(item, next = first_or(nodes, .None))),
 ) -> (access: Access(at, .Node(item, next = first_or(nodes, .None))), last: u64) {
     next = at.next;
@@ -32,7 +32,7 @@ ends = function (
     }
 };
 
-last_or = 0 function (before: Option(Ref(Node)), nodes: List(Ref(Node)))
+last_or = ghost function (before: Option(Ref(Node)), nodes: List(Ref(Node)))
     -> Option(Ref(Node)) {
     match nodes {
         .Nil { before }
@@ -43,7 +43,7 @@ last_or = 0 function (before: Option(Ref(Node)), nodes: List(Ref(Node)))
 starts = function (
     at: Ref(Node),
     nodes: List(Ref(Node)),
-    item: 0 u64,
+    item: ghost u64,
     access: Access(at, .Node(item, next = last_or(.None, nodes))),
 ) -> (access: Access(at, .Node(item, next = last_or(.None, nodes))), first: u64) {
     next = at.next;

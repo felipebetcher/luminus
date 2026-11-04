@@ -6,16 +6,16 @@
 (Ref, Access) = std.memory;
 
 Rd = type {
-    Rd(n: Nat, buffer: Ref(Array(u8, n)), before: 0 Array(u8, n), access: Access(buffer, before), full: Filled(before)),
+    Rd(n: Nat, buffer: Ref(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before), full: Filled(before)),
 };
 
-lend = tracked function (n: Nat, buffer: Ref(Array(u8, n)), before: 0 Array(u8, n), access: Access(buffer, before))
-    -> (after: 0 Array(u8, n), access: Access(buffer, after)) {
+lend = tracked function (n: Nat, buffer: Ref(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before))
+    -> (after: ghost Array(u8, n), access: Access(buffer, after)) {
     (after = before)
 };
 
-read_in = function (op: Ref(Rd), asked: 0 Rd, access: Access(op, .Init(asked)))
-    -> (done: u8, after: 0 Rd, access: Access(op, .Init(after))) {
+read_in = function (op: Ref(Rd), asked: ghost Rd, access: Access(op, .Init(asked)))
+    -> (done: u8, after: ghost Rd, access: Access(op, .Init(after))) {
     buffer = op.buffer;
     (after = later) = lend(buffer);
     (done = 0)    //~ ERROR LUS2002

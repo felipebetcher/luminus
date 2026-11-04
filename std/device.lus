@@ -38,7 +38,7 @@ pub Device = tracked type (T: Type, at: Ref(T), part: Part = 1) { Device };
 // leaves to the checker. A register is read at no Ref and at no type with a
 // tag.
 pub extern read: function (
-    T: * Type,
+    T: free Type,
     at: Ref(T),
     part: Part,
     device: Device(at, part),
@@ -47,7 +47,7 @@ pub extern read: function (
 
 // Any part writes: a write leaves nothing that another holder of the Device
 // relies on.
-pub extern write: function (T: * Type, at: Ref(T), part: Part, device: Device(at, part), value: T)
+pub extern write: function (T: free Type, at: Ref(T), part: Part, device: Device(at, part), value: T)
     -> (device);
 
 // By part, as an access is: a Device is split into two of the same register
@@ -91,7 +91,7 @@ pub join_device = tracked function (
 // of the pieces are those of the cut of an access, so the laws of addresses
 // place a piece of a piece inside the array as they do there.
 pub cut_device = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Array(T, n)),
     part: Part,
@@ -107,7 +107,7 @@ pub cut_device = tracked function (
 };
 
 pub mend_device = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Array(T, n)),
     k: Nat,
@@ -122,7 +122,7 @@ pub mend_device = tracked function (
 };
 
 pub as_cell_device = tracked function (
-    T: 1 Type,
+    T: linear Type,
     at: Ref(Array(T, 1)),
     part: Part,
     device: Device(at, part),
@@ -132,7 +132,7 @@ pub as_cell_device = tracked function (
 };
 
 pub as_array_device = tracked function (
-    T: 1 Type,
+    T: linear Type,
     at: Ref(Array(T, 1)),
     part: Part,
     device: Device(at_cell(at, 0), part),

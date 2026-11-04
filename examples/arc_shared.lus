@@ -44,7 +44,7 @@ read_and_drop = function (
 // The handle that `clone` made. Nothing bounds the count of an Arc, so `clone`
 // gives none where the count is full, and the program ends there: the result
 // says so, and main passes the Exited on (lang.md 4.2).
-handle_or_end = function (value: 0 u64, second: Option(Arc(value)), done: List(Event), host: Host(done))
+handle_or_end = function (value: ghost u64, second: Option(Arc(value)), done: List(Event), host: Host(done))
     -> Result((handle: Arc(value), host: Host(done)), Exited) {
     .Some(value = handle) = second else {
         .None { .Error(reason = exit(status = 1)) }

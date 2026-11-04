@@ -226,7 +226,7 @@ impl World {
         self.m.fx.call(self.pow2, &[w])
     }
 
-    /// `Is: function (0 n: ty) -> Type` an extern, `given: Is(a)` an extern,
+    /// `Is: function (ghost n: ty) -> Type` an extern, `given: Is(a)` an extern,
     /// and `x: Is(b) = given;`: the kernel accepts when `a` and `b` are one
     /// value.
     fn same(mut self, ty: TermId, a: TermId, b: TermId) -> Case {
@@ -1166,7 +1166,7 @@ impl Conversions {
         let value = fx.many("value", t_var);
         let some = fx.b.declare_ctor(option, "Some", &[value], &[]);
 
-        // function (0 from_sign: Sign, 0 from_width: Width, 0 sign: Sign,
+        // function (ghost from_sign: Sign, ghost from_width: Width, ghost sign: Sign,
         //     0 width: Width, x: Integer(from_sign, from_width)) -> ...
         let sign_ty = fx.b.type_con(world.m.sign);
         let width_ty = fx.b.type_con(world.m.width);

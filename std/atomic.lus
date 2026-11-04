@@ -29,7 +29,7 @@
 // call is the thread that runs it: a Pending or a Released of another thread
 // is not turned here.
 
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Ref, Part, part_sum, Access) = std.memory;
 (ThreadId, Bound, Mask) = std.invariant;
 
@@ -42,7 +42,7 @@
 //   rmw               any order
 //   fence             .Acquire, .Release, .Sequential
 
-pub Order = 0 type { pub Relaxed, pub Acquire, pub Release, pub AcquireRelease, pub Sequential };
+pub Order = ghost type { pub Relaxed, pub Acquire, pub Release, pub AcquireRelease, pub Sequential };
 
 // Whether a read at that order acquires, and whether a write at that order
 // releases. On an instruction .Sequential gives what .Acquire gives of a read
@@ -89,11 +89,11 @@ pub Writes = function (order: Order) -> Bool {
 // later time counts. Its constructor is not exported: a view comes from `none`,
 // `join`, a write, or a move of this file.
 
-pub Stamp = 0 type {
+pub Stamp = ghost type {
     Stamp(at: Nat, time: Nat),
 };
 
-pub View = 0 type {
+pub View = ghost type {
     View(stamps: List(Stamp)),
 };
 
@@ -127,12 +127,12 @@ pub join = function (a: View, b: View) -> View {
 // Every write of `a` is in `b`: at each location, `b` has seen as late a time.
 // It is a type of its own over that order, so a call that is given one finds
 // the two views by unification.
-pub ViewLe = 0 type (a: View, b: View) {
+pub ViewLe = ghost type (a: View, b: View) {
     pub ViewLe(at_each: function (at: Nat) -> Le(time_at(a, at), time_at(b, at))),
 };
-pub extern In: function (v: View) -> 0 Type;
-pub extern Acquires: function (v: View, thread: ThreadId) -> 0 Type;
-pub extern Releases: function (v: View, thread: ThreadId) -> 0 Type;
+pub extern In: function (v: View) -> ghost Type;
+pub extern Acquires: function (v: View, thread: ThreadId) -> ghost Type;
+pub extern Releases: function (v: View, thread: ThreadId) -> ghost Type;
 pub extern At: function (P: tracked Type, v: View) -> tracked Type;
 
 // What is pending is a view, the fact that the thread will have seen it once
@@ -484,12 +484,12 @@ pub extern fence: function (
 //   .Final   nobody
 // Under its rule a cell has one state, the value of its last write.
 
-pub Phase = 0 type { pub Open, pub Held, pub Final };
+pub Phase = ghost type { pub Open, pub Held, pub Final };
 
 // A write of an atomic cell: its stamp, and its view, what its thread had
 // seen when it wrote, as far as its order says. A write is data; its
 // constructor is not exported, and the instructions of this file give it.
-pub Write = 0 type {
+pub Write = ghost type {
     Write(stamp: Stamp, seen: View),
 };
 
@@ -520,7 +520,7 @@ pub extern Turn: function (at: Ref(u64), id: Name, w: Write) -> tracked Type;
 
 // Wrote(id, w, value) is a fact: the write `w` of the cell `id` wrote `value`.
 // It is objective.
-pub extern Wrote: function (id: Name, w: Write, value: u64) -> 0 Type;
+pub extern Wrote: function (id: Name, w: Write, value: u64) -> ghost Type;
 
 // What a write of `value` leaves to its thread: the Turn where the value is
 // .Held, and nothing otherwise.
@@ -545,7 +545,7 @@ pub TurnOf = function (
 // thread has seen. A call writes `rule` and `P`.
 pub extern share: tracked function (
     at: Ref(u64),
-    value: 0 u64,
+    value: ghost u64,
     rule: function (value: u64) -> Phase,
     P: tracked Type,
     access: Access(at, value),
@@ -568,7 +568,7 @@ pub extern unshare: tracked function (
     at: Ref(u64),
     id: Name,
     rule: function (value: u64) -> Phase,
-    value: 0 u64,
+    value: ghost u64,
     w: Write,
     cell: Cell(at, id, rule, value, w),
     seen: Seen(at, id, 1),
@@ -599,7 +599,7 @@ pub extern whole_seen: tracked function (
     at: Ref(u64),
     id: Name,
     rule: function (value: u64) -> Phase,
-    value: 0 u64,
+    value: ghost u64,
     w: Write,
     cell: Cell(at, id, rule, value, w),
     seen: Seen(at, id, 1),
@@ -611,10 +611,10 @@ pub extern wrote_last: tracked function (
     at: Ref(u64),
     id: Name,
     rule: function (value: u64) -> Phase,
-    value: 0 u64,
+    value: ghost u64,
     w: Write,
     r: Write,
-    got: 0 u64,
+    got: ghost u64,
     cell: Cell(at, id, rule, value, w),
     wrote: Wrote(id, r, got),
 ) -> (
@@ -627,7 +627,7 @@ pub extern turn_last: tracked function (
     at: Ref(u64),
     id: Name,
     rule: function (value: u64) -> Phase,
-    value: 0 u64,
+    value: ghost u64,
     w: Write,
     r: Write,
     cell: Cell(at, id, rule, value, w),
@@ -637,13 +637,13 @@ pub extern turn_last: tracked function (
 // ---- What an order gives ---------------------------------------------------
 // The facts of an instruction that depend on its order. The order is closed at
 // every call, so each of these is one of its two branches there. Every branch
-// is a fact or Unit, of class `0`: each declares `0 Type`, and a binder of that
+// is a fact or Unit, of class `ghost`: each declares `ghost Type`, and a binder of that
 // type writes no mark.
 
 // What a write with no .Release owes: what its thread released, at its last
 // fence(.Release) or at `released_none`. A write with .Release owes nothing:
 // the call leaves `did` out, and writes any view for `released`.
-pub Did = function (order: Order, released: View, thread: ThreadId) -> 0 Type {
+pub Did = function (order: Order, released: View, thread: ThreadId) -> ghost Type {
     match Writes(order) {
         .No { Releases(released, thread) }
         .Yes { Unit }
@@ -653,7 +653,7 @@ pub Did = function (order: Order, released: View, thread: ThreadId) -> 0 Type {
 // What the view of a write, `wrote`, carries. With .Release it is what its
 // thread has seen, `now`: the thread publishes a token as it holds it. With no
 // .Release it is what the thread released.
-pub Carries = function (order: Order, released: View, now: View, wrote: View) -> 0 Type {
+pub Carries = function (order: Order, released: View, now: View, wrote: View) -> ghost Type {
     match Writes(order) {
         .No { ViewLe(released, wrote) }
         .Yes { ViewLe(now, wrote) }
@@ -663,7 +663,7 @@ pub Carries = function (order: Order, released: View, now: View, wrote: View) ->
 // What a read of a write whose view is `seen` leaves its thread. With .Acquire
 // the thread has seen that view. With no .Acquire it will have, once it
 // acquires.
-pub Acquired = function (order: Order, seen: View, now: View, thread: ThreadId) -> 0 Type {
+pub Acquired = function (order: Order, seen: View, now: View, thread: ThreadId) -> ghost Type {
     match Reads(order) {
         .No { Acquires(seen, thread) }
         .Yes { ViewLe(seen, now) }
@@ -684,7 +684,7 @@ pub extern load: function (
     order: const Order,
     id: Name,
     rule: function (value: u64) -> Phase,
-    value: 0 u64,
+    value: ghost u64,
     w: Write,
     part: Part,
     thread: ThreadId,
@@ -716,7 +716,7 @@ pub extern store: function (
     order: const Order,
     id: Name,
     rule: function (value: u64) -> Phase,
-    old: 0 u64,
+    old: ghost u64,
     w: Write,
     part: Part,
     thread: ThreadId,
@@ -803,7 +803,7 @@ pub extern compare_exchange: function (
     failure: const Order,
     id: Name,
     rule: function (value: u64) -> Phase,
-    value: 0 u64,
+    value: ghost u64,
     w: Write,
     part: Part,
     thread: ThreadId,
@@ -844,7 +844,7 @@ pub extern compare_exchange: function (
 // An update in place is one instruction with an operation: an add, a
 // subtract, an or or an and of the bits. The operation is a key, as the order
 // is: it is closed at every call, and it chooses the instruction.
-pub Rmw = 0 type { pub Add, pub Sub, pub Or, pub And };
+pub Rmw = ghost type { pub Add, pub Sub, pub Or, pub And };
 
 // What the cell holds after the update, from what it held and `by`.
 pub rmw_value = function (op: Rmw, value: Nat, by: Nat) -> Nat {
@@ -860,7 +860,7 @@ pub rmw_value = function (op: Rmw, value: Nat, by: Nat) -> Nat {
 // that the state is at least `by`, as `-` owes (lang.md 2.12). An or and an
 // and of 64 bits always fit, and owe nothing. The operation is closed at
 // every call, so the premise is one of its branches there.
-pub RmwFits = function (op: Rmw, value: Nat, by: Nat) -> 0 Type {
+pub RmwFits = function (op: Rmw, value: Nat, by: Nat) -> ghost Type {
     match op {
         .Add { Lt(add(value, by), pow2(64)) }
         .Sub { Le(by, value) }
@@ -888,7 +888,7 @@ pub extern rmw: function (
     order: const Order,
     id: Name,
     rule: function (value: u64) -> Phase,
-    value: 0 u64,
+    value: ghost u64,
     w: Write,
     part: Part,
     thread: ThreadId,
@@ -906,7 +906,7 @@ pub extern rmw: function (
 ) -> (
     old: u64,
     same: Eq(old, value),
-    new: 0 u64,
+    new: ghost u64,
     updated: Eq(nat(new), rmw_value(op, nat(value), nat(by))),
     next: Write,
     now: View,
@@ -963,7 +963,7 @@ pub extern SeqCell: function (at: Ref(u64), id: Name, value: u64) -> tracked Typ
 
 // Makes a cell sequential. It takes the whole access to the cell, and gives a
 // new name, the SeqCell and the whole Seen of the cell.
-pub extern seq_share: tracked function (at: Ref(u64), value: 0 u64, access: Access(at, value))
+pub extern seq_share: tracked function (at: Ref(u64), value: ghost u64, access: Access(at, value))
     -> (id: Name, cell: SeqCell(at, id, value), seen: Seen(at, id, 1));
 
 // Ends a sequential cell: the SeqCell and the whole Seen give the access back,
@@ -971,7 +971,7 @@ pub extern seq_share: tracked function (at: Ref(u64), value: 0 u64, access: Acce
 pub extern seq_unshare: tracked function (
     at: Ref(u64),
     id: Name,
-    value: 0 u64,
+    value: ghost u64,
     cell: SeqCell(at, id, value),
     seen: Seen(at, id, 1),
 ) -> (access: Access(at, value));
@@ -985,7 +985,7 @@ pub extern seq_unshare: tracked function (
 pub extern seq_load: function (
     at: Ref(u64),
     id: Name,
-    value: 0 u64,
+    value: ghost u64,
     part: Part,
     thread: ThreadId,
     bound: Bound,
@@ -1011,7 +1011,7 @@ pub extern seq_store: function (
     at: Ref(u64),
     value: u64,
     id: Name,
-    old: 0 u64,
+    old: ghost u64,
     part: Part,
     thread: ThreadId,
     bound: Bound,
@@ -1033,9 +1033,9 @@ pub extern seq_store: function (
 // value expected, and the state the cell had where it did not.
 pub swapped = function (
     value: u64,
-    expected: 0 u64,
+    expected: ghost u64,
     desired: u64,
-    found: 0 u64,
+    found: ghost u64,
     ok: Dec(Eq(found, expected)),
 ) -> u64 {
     match ok {
@@ -1051,7 +1051,7 @@ pub extern seq_compare_exchange: function (
     expected: u64,
     desired: u64,
     id: Name,
-    value: 0 u64,
+    value: ghost u64,
     part: Part,
     thread: ThreadId,
     bound: Bound,
@@ -1080,7 +1080,7 @@ pub extern seq_rmw: function (
     by: u64,
     op: const Rmw,
     id: Name,
-    value: 0 u64,
+    value: ghost u64,
     part: Part,
     thread: ThreadId,
     bound: Bound,
@@ -1093,7 +1093,7 @@ pub extern seq_rmw: function (
 ) -> (
     old: u64,
     same: Eq(old, value),
-    new: 0 u64,
+    new: ghost u64,
     updated: Eq(nat(new), rmw_value(op, nat(value), nat(by))),
     now: View,
     cell: SeqCell(at, id, new),
@@ -1122,7 +1122,7 @@ pub extern RiseCell: function (at: Ref(u64), id: Name, value: u64, w: Write) -> 
 
 // Makes the cell a rising cell, as `share` does an atomic cell, with the Turn
 // of its first write.
-pub extern rise_share: tracked function (at: Ref(u64), value: 0 u64, P: tracked Type, access: Access(at, value), publish: P)
+pub extern rise_share: tracked function (at: Ref(u64), value: ghost u64, P: tracked Type, access: Access(at, value), publish: P)
     -> (
     id: Name,
     w: Write,
@@ -1139,7 +1139,7 @@ pub extern rise_share: tracked function (at: Ref(u64), value: 0 u64, P: tracked 
 pub extern rise_unshare: tracked function (
     at: Ref(u64),
     id: Name,
-    value: 0 u64,
+    value: ghost u64,
     w: Write,
     cell: RiseCell(at, id, value, w),
     seen: Seen(at, id, 1),
@@ -1150,7 +1150,7 @@ pub extern rise_unshare: tracked function (
 pub extern rise_whole_seen: tracked function (
     at: Ref(u64),
     id: Name,
-    value: 0 u64,
+    value: ghost u64,
     w: Write,
     cell: RiseCell(at, id, value, w),
     seen: Seen(at, id, 1),
@@ -1161,10 +1161,10 @@ pub extern rise_whole_seen: tracked function (
 pub extern rise_turn_last: tracked function (
     at: Ref(u64),
     id: Name,
-    value: 0 u64,
+    value: ghost u64,
     w: Write,
     r: Write,
-    mine: 0 u64,
+    mine: ghost u64,
     cell: RiseCell(at, id, value, w),
     turn: Turn(at, id, r),
     wrote: Wrote(id, r, mine),
@@ -1174,10 +1174,10 @@ pub extern rise_turn_last: tracked function (
 pub extern rise_below: tracked function (
     at: Ref(u64),
     id: Name,
-    value: 0 u64,
+    value: ghost u64,
     w: Write,
     r: Write,
-    got: 0 u64,
+    got: ghost u64,
     cell: RiseCell(at, id, value, w),
     wrote: Wrote(id, r, got),
 ) -> (cell, below: Le(nat(got), nat(value)));
@@ -1188,12 +1188,12 @@ pub extern rise_below: tracked function (
 pub extern risen: tracked function (
     at: Ref(u64),
     id: Name,
-    value: 0 u64,
+    value: ghost u64,
     w: Write,
     r1: Write,
-    v1: 0 u64,
+    v1: ghost u64,
     r2: Write,
-    v2: 0 u64,
+    v2: ghost u64,
     cell: RiseCell(at, id, value, w),
     first: Wrote(id, r1, v1),
     second: Wrote(id, r2, v2),
@@ -1206,7 +1206,7 @@ pub extern rise_load: function (
     at: Ref(u64),
     order: const Order,
     id: Name,
-    value: 0 u64,
+    value: ghost u64,
     w: Write,
     part: Part,
     thread: ThreadId,
@@ -1240,7 +1240,7 @@ pub extern rise_store: function (
     value: u64,
     order: const Order,
     id: Name,
-    old: 0 u64,
+    old: ghost u64,
     w: Write,
     part: Part,
     thread: ThreadId,

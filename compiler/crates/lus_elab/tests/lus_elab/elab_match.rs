@@ -161,7 +161,7 @@ fn a_match_on_nat_takes_both_branches() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body("f"),
-        "function (n: Nat) { match n as _ return Nat { Zero with (_: 0 Eq(Nat, n, Zero)) => n, Succ(p) with (_: 0 Eq(Nat, n, Succ(p))) => p, }; }"
+        "function (n: Nat) { match n as _ return Nat { Zero with (_: ghost Eq(Nat, n, Zero)) => n, Succ(p) with (_: ghost Eq(Nat, n, Succ(p))) => p, }; }"
     );
 }
 
@@ -180,7 +180,7 @@ fn the_branches_of_the_term_are_in_declaration_order() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body("f"),
-        "function (n: Nat) { match n as _ return Nat { Zero with (_: 0 Eq(Nat, n, Zero)) => n, Succ(p) with (_: 0 Eq(Nat, n, Succ(p))) => p, }; }"
+        "function (n: Nat) { match n as _ return Nat { Zero with (_: ghost Eq(Nat, n, Zero)) => n, Succ(p) with (_: ghost Eq(Nat, n, Succ(p))) => p, }; }"
     );
 }
 
@@ -199,7 +199,7 @@ fn a_catch_all_by_name_takes_the_constructors_that_are_left() {
     // transparent binding and computes nothing a second time.
     assert_eq!(
         out.body("f"),
-        "function (c: Color) { match c as _ return Color { Red with (_: 0 Eq(Color, c, Red)) => c, _ => { rest: Color = c; rest; }, }; }"
+        "function (c: Color) { match c as _ return Color { Red with (_: ghost Eq(Color, c, Red)) => c, _ => { rest: Color = c; rest; }, }; }"
     );
 }
 
@@ -216,7 +216,7 @@ fn a_catch_all_by_underscore_binds_nothing() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body("f"),
-        "function (c: Color) { match c as _ return Color { Red with (_: 0 Eq(Color, c, Red)) => Green, _ => c, }; }"
+        "function (c: Color) { match c as _ return Color { Red with (_: ghost Eq(Color, c, Red)) => Green, _ => c, }; }"
     );
 }
 
@@ -431,7 +431,7 @@ fn a_match_on_a_type_with_no_constructors_needs_no_branch() {
 
 #[test]
 fn an_index_that_is_a_stuck_call_keeps_its_branch() {
-    // `add` is recursive, so `add(a, b)` against `0` stops the unification
+    // `add` is recursive, so `add(a, b)` against `ghost` stops the unification
     // of `.LeRefl`: the branch is required, with the equation as its
     // hypothesis (lang.md 2.6).
     let text = "f = function (a: Nat, b: Nat, p: Le(0, add(a, b))) -> Nat {\n\
@@ -562,7 +562,9 @@ fn an_implicit_field_is_left_out_of_a_pattern_and_may_be_bound_by_name() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("LeStep(rest, j: j) with (_: 0 Eq(Le(m, n), p, LeStep(m, j, rest))) => j"),
+        body.contains(
+            "LeStep(rest, j: j) with (_: ghost Eq(Le(m, n), p, LeStep(m, j, rest))) => j"
+        ),
         "{body}"
     );
 }
@@ -581,7 +583,7 @@ fn an_implicit_field_left_out_is_still_bound() {
     let body = out.body("f");
     assert!(
         body.contains(
-            "LeStep(rest, p.k: p.k) with (_: 0 Eq(Le(m, n), p, LeStep(m, p.k, rest))) => m"
+            "LeStep(rest, p.k: p.k) with (_: ghost Eq(Le(m, n), p, LeStep(m, p.k, rest))) => m"
         ),
         "{body}"
     );
@@ -617,8 +619,8 @@ fn a_nested_pattern_is_a_match_around_the_branch_body() {
     let body = out.body("f");
     assert!(
         body.contains(concat!(
-            "Some(_) with (_'1: 0 Eq(Option(Eq(Nat, a, b)), o, Some(Eq(Nat, a, b), _))) => ",
-            "match _ as _'2 return Nat { Refl with (_'2: 0 Eq(Eq(Nat, a, b), _, Refl(Nat, a))) => a, }"
+            "Some(_) with (_'1: ghost Eq(Option(Eq(Nat, a, b)), o, Some(Eq(Nat, a, b), _))) => ",
+            "match _ as _'2 return Nat { Refl with (_'2: ghost Eq(Eq(Nat, a, b), _, Refl(Nat, a))) => a, }"
         )),
         "{body}"
     );
@@ -656,7 +658,7 @@ fn a_binding_that_is_the_only_case_takes_the_value_apart() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("match e as _ return Eq(Nat, a, b) { Refl with (_: 0 Eq(Eq(Nat, a, b), e, Refl(Nat, a))) => same(Nat, a), }"),
+        body.contains("match e as _ return Eq(Nat, a, b) { Refl with (_: ghost Eq(Eq(Nat, a, b), e, Refl(Nat, a))) => same(Nat, a), }"),
         "{body}"
     );
 }
@@ -686,14 +688,14 @@ fn a_binding_with_an_else_covers_the_other_constructors() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("match n as _ return Nat { Zero with (_: 0 Eq(Nat, n, Zero)) => 0, Succ(p) with (_: 0 Eq(Nat, n, Succ(p))) => p, }"),
+        body.contains("match n as _ return Nat { Zero with (_: ghost Eq(Nat, n, Zero)) => 0, Succ(p) with (_: ghost Eq(Nat, n, Succ(p))) => p, }"),
         "{body}"
     );
 }
 
 #[test]
 fn a_binding_whose_index_is_a_stuck_call_is_the_only_case() {
-    // `0` against `add(a, b)` stops the unification, so `.Refl` has a branch
+    // `ghost` against `add(a, b)` stops the unification, so `.Refl` has a branch
     // and it is the only one (lang.md 2.6 and 2.7).
     let out = main(
         "f = function (a: Nat, b: Nat, e: Eq(0, add(a, b))) -> Nat {\n\
@@ -754,7 +756,7 @@ fn a_match_on_a_tuple_binds_every_field() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("match p as _ return Nat { (a, b) with (_: 0 Eq((a'1: Nat, b'1: Nat), p, (a, b))) => a, }"),
+        body.contains("match p as _ return Nat { (a, b) with (_: ghost Eq((a'1: Nat, b'1: Nat), p, (a, b))) => a, }"),
         "{body}"
     );
 }
@@ -785,7 +787,7 @@ fn a_tuple_pattern_of_one_entry_binds_that_field_alone() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("match u as _ return Heap { (g, u.left) with (_: 0 Eq((got: Heap, left: Heap), u, (g, u.left))) => g, }"),
+        body.contains("match u as _ return Heap { (g, u.left) with (_: ghost Eq((got: Heap, left: Heap), u, (g, u.left))) => g, }"),
         "{body}"
     );
     // `name = name` is allowed there, since `(got)` is no pattern.
@@ -1026,7 +1028,7 @@ fn line_of(source: &str, offset: u32) -> u32 {
 // read the codes and the dump of `main.lus`.
 
 /// The prelude of every test, in the grammar of `lang.md` 2.4: `Nat`, `Le`,
-/// `Is`, `Eq` and `Vec` of `Nat` are of class `0`, `Option` and `Pair` hold
+/// `Is`, `Eq` and `Vec` of `Nat` are of class `ghost`, `Option` and `Pair` hold
 /// runtime values. `up` is `.Succ` behind a name, so an index written with it
 /// still unifies with a constructor; `add` is recursive, so a call of it on
 /// variables is stuck.
@@ -1038,10 +1040,10 @@ pub Le = type (m: Nat, n: Nat) {
 };
 pub Is = type (n: Nat) { pub IsZero: Self(.Zero), pub IsSucc(k: Nat): Self(.Succ(k)) };
 pub Option = type (T: Type) { pub None, pub Some(value: T) };
-pub Color = * type { pub Red, pub Green, pub Blue };
-pub Fruit = * type { pub Red, pub Pear };
-pub extern Heap: 1 Type;
-pub Pair = type { pub Pair(h: Heap, n: Nat, g: 0 Heap) };
+pub Color = free type { pub Red, pub Green, pub Blue };
+pub Fruit = free type { pub Red, pub Pear };
+pub extern Heap: linear Type;
+pub Pair = type { pub Pair(h: Heap, n: Nat, g: ghost Heap) };
 pub add = function (a: Nat, b: Nat) -> Nat {
     match a {
         .Zero { b }
@@ -1058,7 +1060,7 @@ pub up = function (n: Nat) -> Nat { .Succ(n) };
 pub same = function (T: Type, x: T) -> Eq(x, x) { .Refl };
 pub extern rebuild: function (T: Type, k: Nat, head: T, tail: Vec(T, k)) -> Vec(T, up(k));
 pub extern told: function (l: Nat, r: Nat, e: Eq(add(l, r), add(l, r))) -> Nat;
-pub extern Copy: function (T: Type) -> 0 Type;
+pub extern Copy: function (T: Type) -> ghost Type;
 ";
 
 /// What one run of `main.lus` over [`TYPES`] left: the code and message of
@@ -1116,7 +1118,7 @@ fn on_option(branches: &str) -> Typed {
 /// The same on a proof of `Le(m, n)`, in an erased function.
 fn on_le(branches: &str) -> Typed {
     typed(&format!(
-        "f = 0 function (m: Nat, n: Nat, le: Le(m, n)) -> Nat {{\n    match le {{\n{branches}\n    }}\n}};\n"
+        "f = ghost function (m: Nat, n: Nat, le: Le(m, n)) -> Nat {{\n    match le {{\n{branches}\n    }}\n}};\n"
     ))
 }
 
@@ -1202,7 +1204,7 @@ fn as_names_the_whole_value_the_pattern_takes_apart() {
     assert!(out.codes().is_empty(), "{:?}", out.errors);
     assert!(
         out.dump
-            .contains("Succ(p) with (_: 0 Eq(Nat, n, Succ(p))) => Succ(p)"),
+            .contains("Succ(p) with (_: ghost Eq(Nat, n, Succ(p))) => Succ(p)"),
         "{}",
         out.dump
     );
@@ -1279,7 +1281,7 @@ fn a_scrutinee_that_is_not_a_path_is_abstracted_in_the_expected_type() {
     // Each branch is checked against `Is` of its constructor, which only the
     // abstraction of `add(a, b)` gives.
     let out = typed(
-        "f = 0 function (a: Nat, b: Nat) -> Is(add(a, b)) {\n    match add(a, b) {\n        .Zero { .IsZero }\n        .Succ(k) { .IsSucc(k = k) }\n    }\n};\n",
+        "f = ghost function (a: Nat, b: Nat) -> Is(add(a, b)) {\n    match add(a, b) {\n        .Zero { .IsZero }\n        .Succ(k) { .IsSucc(k = k) }\n    }\n};\n",
     );
     assert!(out.codes().is_empty(), "{:?}", out.errors);
 }
@@ -1288,7 +1290,7 @@ fn a_scrutinee_that_is_not_a_path_is_abstracted_in_the_expected_type() {
 fn an_index_no_rule_settles_leaves_the_branch_required() {
     // `add(a, b)` against `.Zero` and `.Succ(k)` is open: both branches are
     // needed.
-    let text = "f = 0 function (a: Nat, b: Nat, i: Is(add(a, b))) -> Nat {\n    match i {\n";
+    let text = "f = ghost function (a: Nat, b: Nat, i: Is(add(a, b))) -> Nat {\n    match i {\n";
     let out = typed(&format!(
         "{text}        .IsZero {{ .Zero }}\n        .IsSucc(k = j) {{ j }}\n    }}\n}};\n"
     ));
@@ -1303,7 +1305,7 @@ fn an_index_no_rule_settles_leaves_the_branch_required() {
 /// and then read by the passes, which report the usage errors.
 /// The prelude has `Unit` too, which a function with no result returns.
 fn checked_with(text: &str, extra: &[(&str, &str)]) -> elab_lib::Out {
-    let prelude = format!("{TYPES}pub Unit = * type {{ pub Unit }};\n");
+    let prelude = format!("{TYPES}pub Unit = free type {{ pub Unit }};\n");
     let mut files = vec![("lib/prelude.lus", prelude.as_str()), ("main.lus", text)];
     files.extend_from_slice(extra);
     elab_lib::as_written(&files)
@@ -1324,8 +1326,8 @@ fn all_codes(out: &elab_lib::Out) -> Vec<String> {
 #[test]
 fn a_path_scrutinee_is_refined_in_the_expected_type() {
     let out = typed(
-        "R = 0 type { pub R(len: Nat) };\n\
-         f = 0 function (v: R) -> Is(v.len) {\n\
+        "R = ghost type { pub R(len: Nat) };\n\
+         f = ghost function (v: R) -> Is(v.len) {\n\
          \x20   match v.len {\n\
          \x20       .Zero { .IsZero }\n\
          \x20       .Succ(k) { .IsSucc(k = k) }\n\
@@ -1338,7 +1340,7 @@ fn a_path_scrutinee_is_refined_in_the_expected_type() {
 #[test]
 fn a_name_bound_to_a_value_is_refined_in_the_expected_type() {
     let out = typed(
-        "f = 0 function (a: Nat, b: Nat) -> Nat {\n\
+        "f = ghost function (a: Nat, b: Nat) -> Nat {\n\
          \x20   x = add(a, b);\n\
          \x20   p: Is(x) = match x {\n\
          \x20       .Zero { .IsZero }\n\
@@ -1350,7 +1352,7 @@ fn a_name_bound_to_a_value_is_refined_in_the_expected_type() {
     assert!(out.codes().is_empty(), "{:?}", out.errors);
     // Refined, the branch is checked against its constructor.
     let out = typed(
-        "f = 0 function (a: Nat, b: Nat) -> Nat {\n\
+        "f = ghost function (a: Nat, b: Nat) -> Nat {\n\
          \x20   x = add(a, b);\n\
          \x20   p: Is(x) = match x {\n\
          \x20       .Zero { .IsSucc(k = .Zero) }\n\
@@ -1367,7 +1369,7 @@ fn the_scrutinee_is_abstracted_under_the_binders_of_the_expected_type() {
     // In a tuple type and in a function type the scrutinee stands under
     // binders of its own.
     let out = typed(
-        "f = 0 function (a: Nat, b: Nat) -> (k: Nat, p: Is(add(a, b))) {\n\
+        "f = ghost function (a: Nat, b: Nat) -> (k: Nat, p: Is(add(a, b))) {\n\
          \x20   match add(a, b) {\n\
          \x20       .Zero { (.Zero, .IsZero) }\n\
          \x20       .Succ(j) { (.Zero, .IsSucc(k = j)) }\n\
@@ -1376,7 +1378,7 @@ fn the_scrutinee_is_abstracted_under_the_binders_of_the_expected_type() {
     );
     assert!(out.codes().is_empty(), "{:?}", out.errors);
     let out = typed(
-        "f = 0 function (a: Nat, b: Nat) -> Nat {\n\
+        "f = ghost function (a: Nat, b: Nat) -> Nat {\n\
          \x20   g: function (u: Nat) -> Is(add(a, b)) = match add(a, b) {\n\
          \x20       .Zero { function (u) { .IsZero } }\n\
          \x20       .Succ(j) { function (u) { .IsSucc(k = j) } }\n\
@@ -1387,7 +1389,7 @@ fn the_scrutinee_is_abstracted_under_the_binders_of_the_expected_type() {
     assert!(out.codes().is_empty(), "{:?}", out.errors);
     // The branches are still checked against their own constructor.
     let out = typed(
-        "f = 0 function (a: Nat, b: Nat) -> Nat {\n\
+        "f = ghost function (a: Nat, b: Nat) -> Nat {\n\
          \x20   g: function (u: Nat) -> Is(add(a, b)) = match add(a, b) {\n\
          \x20       .Zero { function (u) { .IsSucc(k = .Zero) } }\n\
          \x20       .Succ(j) { function (u) { .IsZero } }\n\
@@ -1397,7 +1399,7 @@ fn the_scrutinee_is_abstracted_under_the_binders_of_the_expected_type() {
     );
     assert_eq!(out.codes(), vec!["LUS2001"]);
     let out = typed(
-        "f = 0 function (a: Nat, b: Nat) -> Nat {\n\
+        "f = ghost function (a: Nat, b: Nat) -> Nat {\n\
          \x20   g: (k: Nat, p: Is(add(a, b))) = match add(a, b) {\n\
          \x20       .Zero { (.Zero, .IsSucc(k = .Zero)) }\n\
          \x20       .Succ(j) { (.Zero, .IsZero) }\n\
@@ -1411,7 +1413,7 @@ fn the_scrutinee_is_abstracted_under_the_binders_of_the_expected_type() {
 #[test]
 fn a_mismatch_in_a_branch_prints_the_scrutinee_it_refined() {
     let out = typed(
-        "f = 0 function (a: Nat, b: Nat) -> Is(add(a, b)) {\n\
+        "f = ghost function (a: Nat, b: Nat) -> Is(add(a, b)) {\n\
          \x20   match add(a, b) {\n\
          \x20       .Zero { .IsSucc(k = .Zero) }\n\
          \x20       .Succ(k) { .IsSucc(k = k) }\n\
@@ -1431,7 +1433,7 @@ fn a_mismatch_where_the_expected_type_keeps_the_scrutinee_says_so() {
     // `Eq(i, i)` with `i: Is(add(a, b))` does not check with `add(a, b)` read
     // as a constructor, so it keeps the scrutinee.
     let out = checked(
-        "f = 0 function (a: Nat, b: Nat, i: Is(add(a, b))) -> Eq(i, i) {\n\
+        "f = ghost function (a: Nat, b: Nat, i: Is(add(a, b))) -> Eq(i, i) {\n\
          \x20   match add(a, b) {\n\
          \x20       .Zero { a }\n\
          \x20       .Succ(k) { .Refl }\n\
@@ -1489,7 +1491,7 @@ fn the_full_name_a_missing_type_asks_for_is_one_that_works() {
 fn a_type_of_another_module_is_named_by_its_module() {
     let shade = [(
         "lib/shade.lus",
-        "pub Shade = * type { pub Dark, pub Light };\n",
+        "pub Shade = free type { pub Dark, pub Light };\n",
     )];
     let out = checked_with("x: std.shade.Shade = .Drak;\n", &shade);
     assert_eq!(out.codes(), vec!["LUS2024"], "{:?}", out.messages());
@@ -1678,14 +1680,14 @@ fn a_field_left_out_of_a_pattern_on_a_call_is_an_error_at_the_binding() {
     );
 }
 
-/// `Maybe` is `*` and its one field is erased: a pattern on it names the
+/// `Maybe` is `free` and its one field is erased: a pattern on it names the
 /// field, as a call does (`lang.md` 2.3 and 2.6).
 #[test]
 fn a_pattern_follows_the_class_of_the_type_it_takes_apart() {
-    let maybe = "Maybe = * type (P: 0 Type) { Yes(proof: P), No };\n";
+    let maybe = "Maybe = free type (P: ghost Type) { Yes(proof: P), No };\n";
     let branches = |yes: &str| {
         format!(
-            "{maybe}f = function (P: 0 Type, m: Maybe(P)) -> Nat {{\n\
+            "{maybe}f = function (P: ghost Type, m: Maybe(P)) -> Nat {{\n\
              \x20   match m {{\n\
              \x20       {yes} {{ .Zero }}\n\
              \x20       .No {{ .Zero }}\n\
@@ -1713,8 +1715,8 @@ fn a_pattern_follows_the_class_of_the_type_it_takes_apart() {
 fn a_defaulted_field_of_an_erased_value_is_positional_too() {
     let text = |pattern: &str| {
         format!(
-            "D = 0 type {{ D(a: Nat, b: Nat = .Zero) }};\n\
-             f = 0 function (d: D) -> Nat {{\n\
+            "D = ghost type {{ D(a: Nat, b: Nat = .Zero) }};\n\
+             f = ghost function (d: D) -> Nat {{\n\
              \x20   {pattern} = d;\n\
              \x20   .Zero\n\
              }};\n"

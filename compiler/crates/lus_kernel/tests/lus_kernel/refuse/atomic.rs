@@ -177,7 +177,7 @@ pub struct At {
 impl At {
     pub fn new() -> At {
         let mut m = World::new();
-        // Kind = 0 type { Atomic; Local; Sequential; };
+        // Kind = ghost type { Atomic; Local; Sequential; };
         let kind = m.fx.b.declare_type_of("Kind", &[], &[], Some(Class::Zero));
         let atomic = m.fx.b.declare_ctor(kind, "Atomic", &[], &[]);
         let local = m.fx.b.declare_ctor(kind, "Local", &[], &[]);
@@ -245,7 +245,7 @@ impl At {
         at.resolve = at.runs("resolve", &["value"]);
         at.work = at.runs("work", &["a"]);
 
-        // pick = 0 function (b: Bool) -> Kind {
+        // pick = ghost function (b: Bool) -> Kind {
         //     match b { .yes { .Local } .no { .Atomic } }
         // };
         let boolean = at.m.fx.boolean;

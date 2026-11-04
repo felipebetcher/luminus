@@ -15,7 +15,7 @@ neg = function (n: Nat, T: Type, U: Type) -> Type {
     }
 };
 
-Bad = 0 type (k: Nat) {
+Bad = ghost type (k: Nat) {
     Bad(f: neg(k, Self(k), Nat)),   //~ ERROR LUS5004
 };
 

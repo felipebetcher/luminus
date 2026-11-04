@@ -7,8 +7,8 @@
 
 S = type { A(m: u64, n: u64), B(k: u64) };
 
-poke = function (at: Ref(S), state: 0 S, access: Access(at, .Init(state)), other: S)
-    -> (after: 0 S, access: Access(at, .Init(after))) {
+poke = function (at: Ref(S), state: ghost S, access: Access(at, .Init(state)), other: S)
+    -> (after: ghost S, access: Access(at, .Init(after))) {
     match other {
         .A { mut at.m = 1; }   //~ ERROR LUS4018
         .B { }

@@ -1,6 +1,6 @@
 //! The declared types of the backend's table in the kernel (`lang.md` 2.2,
-//! section 5; LUS6009). A declared `* Type` or `1 Type` that is not in the
-//! table is refused at its declaration. A `tracked Type` and a `0 Type` are
+//! section 5; LUS6009). A declared `free Type` or `linear Type` that is not in the
+//! table is refused at its declaration. A `tracked Type` and a `ghost Type` are
 //! not in the program, and the table never holds them. The programs are
 //! source, elaborated over the library of the repository, which declares
 //! the types of the table itself.
@@ -14,7 +14,7 @@ use lus_testkit::memory_files::{self, MemoryFiles};
 const PRELUDE: &str = include_str!("../../../../../std/prelude.lus");
 const MACHINE: &str = include_str!("../../../../../std/machine.lus");
 const MEMORY: &str = include_str!("../../../../../std/memory.lus");
-const GHOST: &str = include_str!("../../../../../std/ghost.lus");
+const GHOST: &str = include_str!("../../../../../std/ghost_state.lus");
 const BYTES: &str = include_str!("../../../../../std/bytes.lus");
 
 /// The files of a run, held in memory.
@@ -63,7 +63,7 @@ fn kernel_says(text: &str) -> Vec<(String, Why)> {
         ("lib/prelude.lus", PRELUDE),
         ("lib/machine.lus", MACHINE),
         ("lib/memory.lus", MEMORY),
-        ("lib/ghost.lus", GHOST),
+        ("lib/ghost_state.lus", GHOST),
         ("lib/bytes.lus", BYTES),
         ("main.lus", text),
     ]);
@@ -126,18 +126,18 @@ fn kernel_says(text: &str) -> Vec<(String, Why)> {
     })
 }
 
-/// A declared `* Type` the table does not hold is refused at its
+/// A declared `free Type` the table does not hold is refused at its
 /// declaration, whether or not the program holds a value of it.
 #[test]
 fn a_declared_copied_type_not_in_the_table_is_refused() {
-    let refused = kernel_says("pub extern Blob: * Type;\n");
+    let refused = kernel_says("pub extern Blob: free Type;\n");
     assert_eq!(refused, vec![("Blob".to_string(), Why::Table)]);
 }
 
-/// A declared former whose result is `1 Type` is read under its binders.
+/// A declared former whose result is `linear Type` is read under its binders.
 #[test]
 fn a_declared_former_of_class_one_not_in_the_table_is_refused() {
-    let refused = kernel_says("pub extern Box: function (T: Type) -> 1 Type;\n");
+    let refused = kernel_says("pub extern Box: function (T: Type) -> linear Type;\n");
     assert_eq!(refused, vec![("Box".to_string(), Why::Table)]);
 }
 
@@ -149,7 +149,7 @@ fn tokens_opaque_types_and_the_types_of_the_table_are_accepted() {
     let text = "\
 (Ref) = std.memory;
 pub extern Lock: tracked Type;
-pub extern Handle: 0 Type;
+pub extern Handle: ghost Type;
 pub extern Shared: function (T: Type) -> tracked Type;
 pub extern HANDLE: Ref(Handle);
 pub extern FIRST: Ref(Byte);

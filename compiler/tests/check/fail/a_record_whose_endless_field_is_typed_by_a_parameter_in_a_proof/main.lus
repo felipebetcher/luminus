@@ -9,9 +9,9 @@
 
 Tok = tracked type { Tok };
 
-Box = type (G: * Type) { Box(go: G) };
+Box = type (G: free Type) { Box(go: G) };
 
-Held = * type { Held(go: function (t: Tok) -> (t: Tok, no: Empty)) };
+Held = free type { Held(go: function (t: Tok) -> (t: Tok, no: Empty)) };
 
 spin = function (t: Tok) -> (t: Tok, no: Empty) {
     loop (t: Tok = t) unbounded { self(t = t) }
@@ -21,13 +21,13 @@ boxed: Box(function (t: Tok) -> (t: Tok, no: Empty)) = .Box(go = spin);
 
 held: Held = .Held(go = spin);
 
-reads = function (G: * Type, ops: 0 Box(G), x: u64) -> u64 { x };
+reads = function (G: free Type, ops: ghost Box(G), x: u64) -> u64 { x };
 
-holds = function (ops: 0 Held, x: u64) -> u64 { x };
+holds = function (ops: ghost Held, x: u64) -> u64 { x };
 
 Go = function (t: Tok) -> (t: Tok, no: Empty);
 
-calls = function (go: 0 Go, x: u64) -> u64 { x };
+calls = function (go: ghost Go, x: u64) -> u64 { x };
 
 bad = function (x: u64) -> u64 {
     reads(x, ops = boxed)   //~ ERROR LUS5003

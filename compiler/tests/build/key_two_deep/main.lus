@@ -5,7 +5,7 @@
 
 (Host, exit, Exited) = std.effects;
 
-Grid = * type { Grid(a: u64, rows: Array(Array(u64, 2), 2)) };
+Grid = free type { Grid(a: u64, rows: Array(Array(u64, 2), 2)) };
 
 grid: Grid = .Grid(a = 1, rows = [[1, 2], [3, 4]]);
 
@@ -15,5 +15,5 @@ deep = function (p: const Grid) -> u64 {
 };
 
 main = function (host: Host(.Nil)) -> Exited {
-    exit(status = deep(p = grid) ^ grid.a)
+    exit(status = xor(a = deep(p = grid), b = grid.a).result)
 };

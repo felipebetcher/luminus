@@ -1,12 +1,12 @@
 (extern (pub) Region
   (type
-    (mark 0
+    (mark ghost
       (type))))
 (extern (pub) heap
   (type
     (name Region)))
 (def (pub) Above
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl Last
         (fields
@@ -22,7 +22,7 @@
             (type
               (self_type))))))))
 (def (pub) Part
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl Whole
         (fields
@@ -97,7 +97,7 @@
     (params
       (binder T
         (type
-          (mark *
+          (mark free
             (type)))))
     (ctor_decl Tagged
       (fields

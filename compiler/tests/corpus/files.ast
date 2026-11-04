@@ -22,7 +22,7 @@
     memory))
 (extern File
   (type
-    (mark 0
+    (mark ghost
       (type))))
 (extern Open
   (type
@@ -59,7 +59,7 @@
               (name Str)))))
       (binder path_bytes
         (type
-          (mark 0
+          (mark ghost
             (name Str))))
       (binder path_read
         (type
@@ -79,7 +79,7 @@
               (name Str)))))
       (binder mode_bytes
         (type
-          (mark 0
+          (mark ghost
             (name Str))))
       (binder mode_read
         (type

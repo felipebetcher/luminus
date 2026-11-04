@@ -23,7 +23,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn a_take_is_the_content_of_a_piece_under_its_bound() {
     passes(
         "a_take_is_the_content_of_a_piece_under_its_bound",
-        "pub Left = function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n),\n\
+        "pub Left = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), cells: ghost Array(T, n),\n\
          \x20                    k: Nat, fits: Le(k, n)) -> tracked Type {\n\
          \x20   (left: Access(at_offset(at, 0, count = k), take(k, cells)))\n\
          };\n",
@@ -39,7 +39,7 @@ fn a_take_with_no_bound_owes_its_length() {
     let out = fails(
         "a_take_with_no_bound_owes_its_length",
         "LUS3001",
-        "pub Left = function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n),\n\
+        "pub Left = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), cells: ghost Array(T, n),\n\
          \x20                    k: Nat) -> tracked Type {\n\
          \x20   (left: Access(at_offset(at, 0, count = k), take(k, cells)))\n\
          };\n",
@@ -59,7 +59,7 @@ fn a_take_with_no_bound_owes_its_length() {
 fn a_drop_is_the_content_of_a_piece_under_its_bound() {
     passes(
         "a_drop_is_the_content_of_a_piece_under_its_bound",
-        "pub Right = function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n),\n\
+        "pub Right = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), cells: ghost Array(T, n),\n\
          \x20                     k: Nat, m: Nat, whole: Eq(add(k, m), n)) -> tracked Type {\n\
          \x20   (right: Access(at_offset(at, k, count = m), drop(k, cells)))\n\
          };\n",
@@ -74,7 +74,7 @@ fn a_drop_with_no_bound_owes_its_length() {
     let out = fails(
         "a_drop_with_no_bound_owes_its_length",
         "LUS3001",
-        "pub Right = function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n),\n\
+        "pub Right = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), cells: ghost Array(T, n),\n\
          \x20                     k: Nat, m: Nat) -> tracked Type {\n\
          \x20   (right: Access(at_offset(at, k, count = m), drop(k, cells)))\n\
          };\n",
@@ -127,7 +127,7 @@ fn an_erased_array_in_a_tuple_type_owes_nothing() {
     passes(
         "an_erased_array_in_a_tuple_type_owes_nothing",
         "pub Held = function (at: Ref(Array(u64, 8))) -> tracked Type {\n\
-         \x20   (cells: 0 Array(u64, 8), access: Access(at, cells))\n\
+         \x20   (cells: ghost Array(u64, 8), access: Access(at, cells))\n\
          };\n",
         &[],
     );
@@ -149,7 +149,7 @@ fn a_list_at_the_end_of_a_branch_owes_its_length_there() {
         "a_list_at_the_end_of_a_branch_owes_its_length_there",
         &format!(
             "{CELLS_OF}\
-             pub held = 0 function (n: Nat, content: Content(u64)) -> Array(u64, n) {{\n\
+             pub held = ghost function (n: Nat, content: Content(u64)) -> Array(u64, n) {{\n\
              \x20   match content {{\n\
              \x20       .Uninit {{ [.Uninit; n] }}\n\
              \x20       .Init(item) {{\n\
@@ -171,7 +171,7 @@ fn a_list_at_the_end_of_a_branch_with_no_fact_owes_its_length() {
         "LUS3001",
         &format!(
             "{CELLS_OF}\
-             pub held = 0 function (n: Nat, content: Content(u64)) -> Array(u64, n) {{\n\
+             pub held = ghost function (n: Nat, content: Content(u64)) -> Array(u64, n) {{\n\
              \x20   match content {{\n\
              \x20       .Uninit {{ [.Uninit; n] }}\n\
              \x20       .Init(item) {{ cells_of(n, item) }}\n\

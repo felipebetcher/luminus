@@ -145,16 +145,16 @@ const POWERS: &str = "(Access) = std.memory;
 
 powers = function () -> const Array(u64, 8) {
     cells: Array(u64, 8) = [0; 8];
-    done: (items: 0 Array(u64, 8), filled: Filled(items), access: Access(cells.ref, items)) = loop (
+    done: (items: ghost Array(u64, 8), filled: Filled(items), access: Access(cells.ref, items)) = loop (
         i: u64 = 0,
-        items: 0 Array(u64, 8) = [0; 8],
+        items: ghost Array(u64, 8) = [0; 8],
         filled: Filled(items) = _,
         access: Access(cells.ref, items),
     ) {
         .Yes = i < 8 else {
             .No { }
         };
-        bit = 1 << i;
+        (result = bit) = shift_left(a = 1, b = i);
         mut cells[i] = bit;
         self(i = i + 1)
     };
@@ -180,7 +180,7 @@ pick = function (n: Nat, table: const Array(u32, n), at: u64, in_range: Lt(nat(a
 };
 
 use_it = function (n: Nat, two: Eq(n, 2), x: u32) -> u32 {
-    x ^ pick(at = 1, n = n, table = [5, 6])
+    xor(a = x, b = pick(at = 1, n = n, table = [5, 6])).result
 };
 ";
     assert_eq!(through_the_kernel("key_length", text), Ok(()));
@@ -198,7 +198,7 @@ pick = function (n: Nat, table: const Array(Array(u32, n), 2), at: u64, in_range
 };
 
 use_it = function (n: Nat, two: Eq(n, 2), x: u32) -> u32 {
-    x ^ pick(at = 1, n = n, table = [[1, 2], [3, 4]])
+    xor(a = x, b = pick(at = 1, n = n, table = [[1, 2], [3, 4]])).result
 };
 ";
     assert_eq!(through_the_kernel("nested_key_length", text), Ok(()));
@@ -235,7 +235,7 @@ total = function () -> const u64 {
     first = cells[0];
     mut cells[1] = 8;
     second = cells[1];
-    first ^ second
+    xor(a = first, b = second).result
 };
 
 sum = total();
@@ -255,7 +255,7 @@ refill = function () -> const u64 {
     memory.write_at(at = cells.ref, i = 0, value = 7);
     memory.write_at(at = cells.ref, i = 1, value = 8);
     mut cells[2] = 9;
-    cells[0] ^ cells[1] ^ cells[2]
+    xor(a = xor(a = cells[0], b = cells[1]).result, b = cells[2]).result
 };
 
 mixed = refill();
@@ -267,7 +267,7 @@ mixed = refill();
 fn a_local_with_an_address_is_written_whole_and_read() {
     let text = "bump = function (n: const u64) -> const u64 {
     cell: u64 = n;
-    mut cell = cell ^ 1;
+    mut cell = xor(a = cell, b = 1).result;
     cell
 };
 
@@ -380,21 +380,21 @@ through = function () -> const u64 {
 
 moved = function () -> const u64 {
     heap = memory.checker_heap();
-    .Some(value = (at = from)) = memory.alloc_array(count = 2, T = Array(u64, 2)).made else {
+    .Some(value = (at = from)) = memory.allocate_array(count = 2, T = Array(u64, 2)).made else {
         .None { memory.close_checker_heap(); 0 }
     };
-    .Some(value = (at = to)) = memory.alloc_array(count = 2, T = Array(u64, 2)).made else {
-        .None { memory.free_array(at = from); memory.close_checker_heap(); 0 }
+    .Some(value = (at = to)) = memory.allocate_array(count = 2, T = Array(u64, 2)).made else {
+        .None { memory.deallocate_array(at = from); memory.close_checker_heap(); 0 }
     };
     mut from[0] = [1, 2];
     mut from[1] = [3, 4];
     memory.move_array(count = 2, source = from, target = to);
     first = to[0];
     second = to[1];
-    memory.free_array(at = from);
-    memory.free_array(at = to);
+    memory.deallocate_array(at = from);
+    memory.deallocate_array(at = to);
     memory.close_checker_heap();
-    first[0] ^ second[1]
+    xor(a = first[0], b = second[1]).result
 };
 
 all_rows = rows();
@@ -468,7 +468,7 @@ sum = function () -> const u64 {
     mut at.x = 5;
     first = at.x;
     second = at.y;
-    first ^ second
+    xor(a = first, b = second).result
 };
 
 s = sum();
@@ -483,15 +483,15 @@ Header = type { Header(length: u64, kind: u64) };
 
 build = function () -> const u64 {
     heap = memory.checker_heap();
-    .Some(value = (at)) = memory.alloc(T = Header).made else {
+    .Some(value = (at)) = memory.allocate(T = Header).made else {
         .None { memory.close_checker_heap(); 0 }
     };
     mut at.length = 4;
     mut at.kind = 3;
     header = at.deref;
-    memory.free(at);
+    memory.deallocate(at);
     memory.close_checker_heap();
-    header.length ^ header.kind
+    xor(a = header.length, b = header.kind).result
 };
 
 s = build();
@@ -507,7 +507,7 @@ pick = function () -> const u64 {
     cells: Array(u64, 4) = [1, 2, 3, 4];
     at = cells[2].ref;
     mut at.deref = 9;
-    cells[2] ^ cells[1]
+    xor(a = cells[2], b = cells[1]).result
 };
 
 s = pick();
@@ -524,7 +524,7 @@ pick = function () -> const u64 {
     cells: Array(u64, 4) = [1, 2, 3, 4];
     (piece) = memory.slice(at = cells.ref, from = 1, count = 2);
     mut piece[0] = 8;
-    piece[1] ^ cells[1]
+    xor(a = piece[1], b = cells[1]).result
 };
 
 s = pick();
@@ -538,12 +538,12 @@ fn a_cell_of_the_heap_is_allocated_and_freed_in_the_checker() {
 
 boxed = function () -> const u64 {
     heap = memory.checker_heap();
-    .Some(value = (at)) = memory.alloc(T = u64).made else {
+    .Some(value = (at)) = memory.allocate(T = u64).made else {
         .None { memory.close_checker_heap(); 0 }
     };
     mut at.deref = 7;
     got = at.deref;
-    memory.free(at);
+    memory.deallocate(at);
     memory.close_checker_heap();
     got
 };
@@ -560,21 +560,21 @@ memory = std.memory;
 
 moved = function () -> const u64 {
     heap = memory.checker_heap();
-    .Some(value = (at = from)) = memory.alloc_array(count = 2, T = u64).made else {
+    .Some(value = (at = from)) = memory.allocate_array(count = 2, T = u64).made else {
         .None { memory.close_checker_heap(); 0 }
     };
-    .Some(value = (at = to)) = memory.alloc_array(count = 2, T = u64).made else {
-        .None { memory.free_array(at = from); memory.close_checker_heap(); 0 }
+    .Some(value = (at = to)) = memory.allocate_array(count = 2, T = u64).made else {
+        .None { memory.deallocate_array(at = from); memory.close_checker_heap(); 0 }
     };
     mut from[0] = 5;
     mut from[1] = 6;
     memory.move_array(count = 2, source = from, target = to);
     first = to[0];
     second = to[1];
-    memory.free_array(at = from);
-    memory.free_array(at = to);
+    memory.deallocate_array(at = from);
+    memory.deallocate_array(at = to);
     memory.close_checker_heap();
-    first ^ second
+    xor(a = first, b = second).result
 };
 
 s = moved();
@@ -593,13 +593,13 @@ sum = function () -> const u64 {
         .None { memory.close_checker_heap(); 0 }
     };
     .Yes = vec.grow(vector = numbers.ref).room else {
-        .No { vec.free(vector = numbers); memory.close_checker_heap(); 0 }
+        .No { vec.deallocate(vector = numbers); memory.close_checker_heap(); 0 }
     };
     vec.push(vector = numbers.ref, item = 7);
     .Yes = vec.grow(vector = numbers.ref).room else {
         .No {
             vec.clear(vector = numbers.ref);
-            vec.free(vector = numbers);
+            vec.deallocate(vector = numbers);
             memory.close_checker_heap();
             0
         }
@@ -608,9 +608,9 @@ sum = function () -> const u64 {
     (got = first) = vec.get(vector = numbers.ref, index = 0);
     (got = second) = vec.get(vector = numbers.ref, index = 1);
     vec.clear(vector = numbers.ref);
-    vec.free(vector = numbers);
+    vec.deallocate(vector = numbers);
     memory.close_checker_heap();
-    first ^ second
+    xor(a = first, b = second).result
 };
 
 s = sum();

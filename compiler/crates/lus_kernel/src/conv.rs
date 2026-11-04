@@ -560,7 +560,7 @@ fn structural<S: Terms>(
         (V::Lam(telescope, closure), _) => eta(kernel, depth, telescope, closure, right, mode),
         (_, V::Lam(telescope, closure)) => eta(kernel, depth, telescope, closure, left, mode),
         (V::Tuple(one), V::Tuple(other)) => values(kernel, depth, one, other, mode),
-        // Two function types are one only of one kind: `0 function` is no
+        // Two function types are one only of one kind: `ghost function` is no
         // code and `tracked function` emits none, and a function type whose
         // class is computed is erased where its result and binders say so
         // (`lang.md` 2.5).
@@ -1054,9 +1054,9 @@ fn join(out: &mut BTreeMap<u32, Taken>, read: &BTreeMap<u32, Taken>, binders: u3
 }
 
 /// Whether two function types written with two classes are of one kind
-/// (`lang.md` 2.5): one is written `0` and the other, with its class
+/// (`lang.md` 2.5): one is written `ghost` and the other, with its class
 /// computed, is erased. Conversion knows no context, so the kind is read
-/// under `depth` locals whose types say nothing: a type variable counts as `1`
+/// under `depth` locals whose types say nothing: a type variable counts as `linear`
 /// there and leaves the function running, so an answer of one kind holds
 /// whatever the variables stand for. A refusal while reading it is an answer
 /// of two.

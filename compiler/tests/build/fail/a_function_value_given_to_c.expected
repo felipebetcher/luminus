@@ -1,8 +1,8 @@
 error[LUS6011]: a code address crosses to C: `main.apply` takes or gives a code address, and C calls with its own convention, which a function of the program does not have
-  --> compiler/tests/build/fail/a_function_value_given_to_c/main.lus:15:5
+  --> compiler/tests/build/fail/a_function_value_given_to_c/main.lus:15:13
    |
-15 |     apply(f = one) ^ n   //~ ERROR LUS6011
-   |     ^^^^^^^^^^^^^^
+15 |     xor(a = apply(f = one), b = n).result   //~ ERROR LUS6011
+   |             ^^^^^^^^^^^^^^
    = declared: main.apply
 
 error[LUS6011]: a code address crosses to C: `main.apply_held` takes or gives a code address, and C calls with its own convention, which a function of the program does not have

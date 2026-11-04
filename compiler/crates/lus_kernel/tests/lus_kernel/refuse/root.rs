@@ -31,12 +31,12 @@ impl Masks {
         // extern Host: function (done: List(Event)) -> tracked Type; `main`
         // takes `Host(.Nil)`.
         let (_, _, _, host) = b.declare_host();
-        // extern ThreadId: 0 Type; extern first: ThreadId;
+        // extern ThreadId: ghost Type; extern first: ThreadId;
         let zero = b.sort_of(SortClass::Zero);
         let thread_id = b.declare("ThreadId", zero);
         let thread_ty = b.global(thread_id);
         let first = b.declare("first", thread_ty);
-        // Bound = 0 type { Top, At };
+        // Bound = ghost type { Top, At };
         let bound = b.declare_type_of("Bound", &[], &[], Some(Class::Zero));
         let top = b.declare_ctor(bound, "Top", &[], &[]);
         let at = b.declare_ctor(bound, "At", &[], &[]);
@@ -307,7 +307,7 @@ fn the_first_root_bound_by_a_function_of_another_type_is_refused() {
 
 #[test]
 fn the_first_root_in_an_erased_binding_is_refused() {
-    // `main = function (host: Host(.Nil)) -> (host: Host(_)) { 0 kept: Mask(first, .Top) = ...; (host) };`
+    // `main = function (host: Host(.Nil)) -> (host: Host(_)) { ghost kept: Mask(first, .Top) = ...; (host) };`
     // under the binding of `main`: a mention that nothing runs is one too.
     let mut m = Masks::new();
     // host, root, kept

@@ -35,7 +35,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     ticket: Ticket(3) = .Ticket;
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(count, (turns = 3, start = ticket))).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(count, (turns = 3, start = ticket))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = count(turns = 3, start = ticket), at = cell, rt = here, D = inline) else {
@@ -48,7 +48,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     };
     .Ticket = back;
     puts(text = "the ticket came back to main");
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     driver.close(rt = again);
     close_heap();
     .Ok(value = { })

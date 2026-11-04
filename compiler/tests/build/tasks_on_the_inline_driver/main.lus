@@ -31,7 +31,7 @@ Naps = type { Naps(mail: SleepMail) };
 
 nap_until = function (until: Instant, at: Ref(Naps)) -> Asking { .Asking(.Sleep, .Sleep, .Bound(until, shielded = .No), at.mail.ref) };
 
-naps_awaiting = function (args: 0 Times, at: Ref(Frame(Nap, Naps)), state: 0 Nap) -> Option(Asking) {
+naps_awaiting = function (args: ghost Times, at: Ref(Frame(Nap, Naps)), state: ghost Nap) -> Option(Asking) {
     match state {
         .Fresh { .None }
         .Once(asked) { .Some(value = nap_until(asked, at.slots.ref)) }
@@ -39,14 +39,14 @@ naps_awaiting = function (args: 0 Times, at: Ref(Frame(Nap, Naps)), state: 0 Nap
     }
 };
 
-naps_output = function (args: 0 Times) -> Type { u64 };
-naps_state = function (args: 0 Times) -> Type { Nap };
-naps_slots = function (args: 0 Times) -> Type { Naps };
+naps_output = function (args: ghost Times) -> Type { u64 };
+naps_state = function (args: ghost Times) -> Type { Nap };
+naps_slots = function (args: ghost Times) -> Type { Naps };
 
 // What the task holds of its frame: the cell of its state, and of its slots
 // all of them before it asks; the shell while the mail holds its request,
 // which is the driver's.
-naps_access = function (args: 0 Times, at: Ref(Frame(Nap, Naps)), state: 0 Nap) -> tracked Type {
+naps_access = function (args: ghost Times, at: Ref(Frame(Nap, Naps)), state: ghost Nap) -> tracked Type {
     (
         cell: Access(at.state.ref, .Init(state)),
         slots: match state {
@@ -58,17 +58,17 @@ naps_access = function (args: 0 Times, at: Ref(Frame(Nap, Naps)), state: 0 Nap) 
 };
 
 naps_start = function (args: Times, at: Ref(Frame(Nap, Naps)), cell: Access(at.state.ref, .Uninit), empty: Access(at.slots.ref, .Uninit))
-    -> (state: 0 Nap, filled: Filled(state), fresh: Eq(naps_awaiting(args, at, state), .None), slots: naps_access(args, at, state)) {
+    -> (state: ghost Nap, filled: Filled(state), fresh: Eq(naps_awaiting(args, at, state), .None), slots: naps_access(args, at, state)) {
     .Times(first, second) = args;
     (access = written) = memory.write(at = at.state.ref, value = .Fresh(first, second));
     (state = .Fresh(first, second), fresh = .Refl, slots = (cell = written, slots = empty))
 };
 
 naps_step = function (
-    args: 0 Times,
+    args: ghost Times,
     at: Ref(Frame(Nap, Naps)),
     out: Ref(u64),
-    state: 0 Nap,
+    state: ghost Nap,
     own: (filled: Filled(state), result: Access(out, .Uninit), slots: naps_access(args, at, state)),
     got: Wake(naps_awaiting(args, at, state)),
     thread: ThreadId,
@@ -79,7 +79,7 @@ naps_step = function (
     (
         host: Host(append(_, done)),
         next: Step,
-        after: 0 Nap,
+        after: ghost Nap,
         own: AfterOf(naps_state, naps_output, naps_slots, naps_awaiting, naps_access, args, at, out, next, after),
         root: Mask(thread, .Top),
     ),
@@ -132,7 +132,7 @@ naps: Machine = .Machine(start = naps_start, step = naps_step, Args = Times, Out
 
 parent = async function (times: Times) -> u64 {
     (heap = mine) = open_heap();
-    (made, state = heap) = memory.alloc(T = TaskCell(naps, times), state = mine);
+    (made, state = heap) = memory.allocate(T = TaskCell(naps, times), state = mine);
     .Some(value = (at = child, access = cell, alloc = owned)) = made else {
         .None {
             close_heap();
@@ -151,7 +151,7 @@ parent = async function (times: Times) -> u64 {
     puts(text = "the parent joined the task");
     driver.ended(at = child, held = back, joined = driver.surely(joined));
     (got) = memory.move_out(at = child.result.ref);
-    memory.free(at = child);
+    memory.deallocate(at = child);
     close_heap();
     got
 };
@@ -165,7 +165,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     second = system.after(now = first, duration = 1000000);
     times: Times = .Times(first, second);
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.alloc(T = TaskCell(parent, (times))).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(parent, (times))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = parent(times), at = root, rt = here, D = inline) else {
@@ -175,7 +175,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the task ended with 2"); }
         .No { puts(text = "the task gave another result"); }
     };
-    memory.free(at = root);
+    memory.deallocate(at = root);
     driver.close(rt = again);
     close_heap();
     .Ok(value = { })

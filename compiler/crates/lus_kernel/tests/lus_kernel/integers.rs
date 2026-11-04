@@ -163,7 +163,7 @@ fn ints() -> Ints {
     let not_value = fx.b.lam(&[p], refutation);
     let not = fx.define("Not", not_ty, not_value, true);
 
-    // Integer: function (sign: Sign, width: Width) -> * Type, with
+    // Integer: function (sign: Sign, width: Width) -> free Type, with
     // nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat and
     // int: function (sign: Sign, width: Width, x: Integer(sign, width)) -> Int.
     let sign = fx.b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
@@ -644,7 +644,7 @@ fn an_int_at_a_width_that_is_not_closed_is_an_atom_with_no_bound() {
 #[test]
 fn the_functions_of_int_are_read_and_none_is_truncated() {
     // `function (x: Int) -> Eq(Int, int_sub(int_add(x, 3), int_neg(-3)), x)`:
-    // the negated goal is the difference `x + 3 - 3 - x`, the term `0`.
+    // the negated goal is the difference `x + 3 - 3 - x`, the term `ghost`.
     let back = |ints: &mut Ints| {
         let int = ints.int();
         let x = ints.var(0);
@@ -896,7 +896,7 @@ fn a_product_by_a_literal_is_the_other_side_times_it() {
 #[test]
 fn a_product_of_int_by_a_literal_of_either_sign_is_read() {
     // `function (x: Int) -> Eq(Int, int_mul(x, -2), int_neg(int_add(x, x)))`:
-    // the negated goal is the difference `-2x + 2x`, the term `0`.
+    // the negated goal is the difference `-2x + 2x`, the term `ghost`.
     let doubled = |by: Option<i64>, left: bool| {
         move |ints: &mut Ints| {
             let int = ints.int();
@@ -1018,7 +1018,7 @@ fn a_div_by_a_literal_is_one_unknown_between_two_multiples() {
 #[test]
 fn a_rem_shares_the_quotient_of_the_div_by_the_same_literal() {
     // `Eq(Nat, add(mul(3, div(a, 3)), rem(a, 3)), a)`: `rem(a, 3)` is
-    // `a - 3q` of the same `q`, so the negated goal is the term `0`.
+    // `a - 3q` of the same `q`, so the negated goal is the term `ghost`.
     let whole = |by: u64| {
         move |ints: &mut Ints| {
             let nat = ints.nat();
@@ -1306,7 +1306,7 @@ fn an_int_rem_has_the_sign_of_what_is_divided() {
 fn an_int_div_by_a_literal_below_zero_is_minus_the_shared_quotient() {
     // `Eq(Int, int_div(x, -2), int_neg(int_div(x, 2)))`: the two literals
     // are at the same distance from zero, so the two share one `q`, and the
-    // negated goal is the term `0`.
+    // negated goal is the term `ghost`.
     let minus = |by: i64| {
         move |ints: &mut Ints| {
             let int = ints.int();
@@ -1529,7 +1529,7 @@ fn sub_of(ints: &Ints) -> GlobalId {
 #[test]
 fn a_call_on_closed_numbers_is_its_number_before_any_other_rule() {
     // `sub(5, 3)` is `2`: no unknown stands for the difference, so the
-    // negated goal is the difference `0`, with no fact and no guarded fact.
+    // negated goal is the difference `ghost`, with no fact and no guarded fact.
     let difference: fn(&mut Ints) -> TermId = |ints| {
         let (five, three) = (ints.lit(5), ints.lit(3));
         let sub = sub_of(ints);

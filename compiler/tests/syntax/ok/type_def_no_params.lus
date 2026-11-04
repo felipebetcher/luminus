@@ -8,7 +8,7 @@ Nat = type Nat {
 };
 
 IsCons = type (items: List(u64)) {
-    IsCons(item: 0 u64, tail: List(u64)),
+    IsCons(item: ghost u64, tail: List(u64)),
 };
 
 Empty = type { };

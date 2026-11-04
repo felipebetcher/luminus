@@ -7,7 +7,7 @@
 //! another:
 //!
 //! ```text
-//! extern hold: function (n: 0 Nat, a: 0 Array(u64, n)) -> Unit;
+//! extern hold: function (n: ghost Nat, a: ghost Array(u64, n)) -> Unit;
 //! f = function (<binders>) -> Unit { hold(<length>, <list>) };
 //! ```
 //!
@@ -172,7 +172,7 @@ impl Lists {
         l
     }
 
-    /// `extern name: function (n: 0 Nat, a: Array(u64, n)) -> Unit`, with
+    /// `extern name: function (n: ghost Nat, a: Array(u64, n)) -> Unit`, with
     /// `a` erased or held in the program.
     fn taker(&mut self, name: &str, erased: bool) -> GlobalId {
         let nat = self.m.nat();
@@ -338,7 +338,7 @@ impl Lists {
 }
 
 impl Lists {
-    /// `f = 0 function (binders) -> Array(u64, length) { given }`, with the
+    /// `f = ghost function (binders) -> Array(u64, length) { given }`, with the
     /// list at `HERE`. With a `fact`, a type and its proof, the body is
     /// `fact: type = proof; given`: the list is read under the binding, one
     /// binder deeper, and `given` names the binders by their levels still.
@@ -592,7 +592,7 @@ fn a_list_with_the_proof_of_its_length_is_no_value_in_hand() {
 
 #[test]
 fn the_body_of_an_erased_function_that_gives_an_array_owes_its_length() {
-    // `f = 0 function (n, cells, whole) -> Array(u64, n) { cells }`: the
+    // `f = ghost function (n, cells, whole) -> Array(u64, n) { cells }`: the
     // body stands where the array is expected, and `whole` states its
     // length.
     let l = Lists::new();
@@ -609,7 +609,7 @@ fn a_list_at_the_end_of_a_block_owes_its_length_under_the_bindings_of_the_block(
     // `extern shuffle: function (T: Type, items: List(T)) -> List(T);`
     // `extern long: function (n: Nat, items: List(Content(u64)))
     //     -> Eq(length(shuffle(items)), n);`
-    // `f = 0 function (n, cells, whole) -> Array(u64, n) {
+    // `f = ghost function (n, cells, whole) -> Array(u64, n) {
     //     fact = long(n, cells); shuffle(cells) }`
     // The length of `shuffle(cells)` is an atom, and only `fact` states it.
     for (stated, asked) in [(true, v(N)), (true, succ(v(N))), (false, v(N))] {
@@ -642,7 +642,7 @@ fn a_list_at_the_end_of_a_block_owes_its_length_under_the_bindings_of_the_block(
 
 #[test]
 fn an_array_in_scope_under_a_list_function_is_the_list_of_its_cells() {
-    // `m: Nat`, `a: 0 Array(u64, m)`. In an erased position the array is
+    // `m: Nat`, `a: ghost Array(u64, m)`. In an erased position the array is
     // the list of the contents of its cells, so `append(cells, a)` is a
     // list, and its length is carried as any list's (`lang.md` 2.10).
     carried(|l| {
@@ -654,7 +654,7 @@ fn an_array_in_scope_under_a_list_function_is_the_list_of_its_cells() {
 
 #[test]
 fn an_array_in_scope_given_at_another_length_is_cast_by_the_checker() {
-    // `m: Nat`, `a: 0 Array(u64, m)`, `same: Eq(m, n)`. Two array types
+    // `m: Nat`, `a: ghost Array(u64, m)`, `same: Eq(m, n)`. Two array types
     // are one by conversion only: where 3.1 proves their lengths equal, the
     // checker writes the cast (`lang.md` 3.4), and a term without it is no
     // value of the other type.
@@ -673,7 +673,7 @@ fn a_list_literal_bound_as_an_array_is_the_contents_of_its_items_in_a_type() {
     // of its cells, and a literal of it is `contents` of its items.
     // f = function () -> Unit {
     //     x: Array(u64, 2) = [1, 2];
-    //     fact: 0 Eq(List(Content(u64)), x, contents(u64, [1, second])) = .Refl;
+    //     fact: ghost Eq(List(Content(u64)), x, contents(u64, [1, second])) = .Refl;
     //     ()
     // };
     for (second, accepted) in [(2, true), (3, false)] {

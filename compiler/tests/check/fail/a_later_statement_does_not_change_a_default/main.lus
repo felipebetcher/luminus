@@ -2,7 +2,7 @@
 // `mk()` fixes nothing of `n`, so `w` is an `Is(0)`, and the `Is(5)` the
 // result asks for later does not change what the call took.
 
-pub Is = 0 type (n: Nat) { Mk };
+pub Is = ghost type (n: Nat) { Mk };
 
 mk = function (n: Nat = 0) -> Is(n) { .Mk };
 

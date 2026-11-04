@@ -1,0 +1,15 @@
+// operators_of_three_levels.lus
+// The operators bind in three levels, from the tightest: `*` `/` `%`; `+`
+// `-`; `<` `==` (lang.md 2.1). The first two are left associative, and a
+// comparison does not chain. So `product` is `((a * b) / c) % d`, and `below`
+// is `(a + (b * c)) < d`. The operations of bits are functions: `shift` and
+// `masked` are calls.
+
+product = a * b / c % d;
+sum = a + b * c - d;
+below = a + b * c < d;
+zero = a - b == 0;
+shift = shift_right(a = shift_left(a, b = n + 1).result, b = m).result;
+masked = and(a, b = mask).result == 0;
+half = { upper - lower } / 2;
+part = Access(at, value, part = 1/2);

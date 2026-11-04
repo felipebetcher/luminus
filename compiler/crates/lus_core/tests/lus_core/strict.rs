@@ -25,7 +25,7 @@ use lus_testkit::with_big_stack;
 /// `eq` and the checked form `add_checked` (`lang.md` 2.11 and 2.12), and the
 /// decided holes of the proofs their equations give on literals. The
 /// operands are of `u64`: the rules read the literals and never the type of
-/// an operand. `puts` has no equation, and `Fuel` is a type of class `0`, the
+/// an operand. `puts` has no equation, and `Fuel` is a type of class `ghost`, the
 /// type of an erased fuel.
 struct Fx {
     b: Builder,
@@ -78,9 +78,9 @@ impl Fx {
             unreachable!("the integers set their builtins");
         };
 
-        // extern Lt: function (m: Nat, n: Nat) -> 0 Type;
-        // extern Not: function (P: Type) -> 0 Type; both are proofs, of
-        // class `0`, as the prelude's are.
+        // extern Lt: function (m: Nat, n: Nat) -> ghost Type;
+        // extern Not: function (P: Type) -> ghost Type; both are proofs, of
+        // class `ghost`, as the prelude's are.
         let m = b.binder(Mark::Many, "m", nat);
         let n = b.binder(Mark::Many, "n", nat);
         let sort = b.sort_of(SortClass::Zero);
@@ -103,7 +103,7 @@ impl Fx {
         let left_in_refl = b.var(0);
         let refl = b.declare_ctor(eq, "refl", &[], &[left_in_refl]);
 
-        // Dec = * type (P: 0 Type) { yes(0 proof: P), no(0 refutation: Not(P)) };
+        // Dec = free type (P: ghost Type) { yes(ghost proof: P), no(ghost refutation: Not(P)) };
         let sort = b.sort_of(SortClass::Zero);
         let prop = b.erased("P", sort);
         let dec = b.declare_type_of("Dec", &[prop], &[], Some(Class::Many));
@@ -129,7 +129,7 @@ impl Fx {
         let reason = b.binder(Mark::Many, "reason", e_var);
         b.declare_ctor(result, "error", &[reason], &[]);
 
-        // Fuel = 0 type { More(below: Fuel) }: erased, of one constructor, and
+        // Fuel = ghost type { More(below: Fuel) }: erased, of one constructor, and
         // taken apart each turn, as the accessibility proof of a loop is.
         let fuel = b.declare_type_of("Fuel", &[], &[], Some(Class::Zero));
         let fuel_ty = b.type_con(fuel);
@@ -245,7 +245,7 @@ impl Fx {
         self.b.app(head, &[a, b])
     }
 
-    /// `(value: u64, 0 eq: Eq(Nat, nat(value), sides))`.
+    /// `(value: u64, ghost eq: Eq(Nat, nat(value), sides))`.
     fn pair_type(&mut self, name: &str, sides: impl FnOnce(&mut Fx) -> TermId) -> TermId {
         let word = self.word();
         let value = self.b.binder(Mark::Many, name, word);
@@ -310,7 +310,7 @@ impl Fx {
         self.puts = self.b.declare("puts", ty);
     }
 
-    /// `(0 sign: Sign, 0 width: Width, a: u64, b: u64)`: the keys are
+    /// `(ghost sign: Sign, ghost width: Width, a: u64, b: u64)`: the keys are
     /// erased, and read all the same (`lang.md` 2.11).
     fn integers(&mut self) -> Vec<Binder> {
         let sign_ty = self.b.type_con(self.sign);
@@ -324,7 +324,7 @@ impl Fx {
         vec![sign, width, a, b]
     }
 
-    /// `(0 sign: Sign, 0 width: Width, a: u64, b: u64, 0 fact: Lt(nat(a),
+    /// `(ghost sign: Sign, ghost width: Width, a: u64, b: u64, ghost fact: Lt(nat(a),
     /// nat(b)))`.
     fn integers_and_proof(&mut self, lt: GlobalId) -> Vec<Binder> {
         let mut binders = self.integers();
@@ -389,7 +389,7 @@ impl Fx {
         self.b.type_con(self.fuel)
     }
 
-    /// `loop count(n: u64, total: u64, 0 fuel: Fuel) -> u64`, which adds
+    /// `loop count(n: u64, total: u64, ghost fuel: Fuel) -> u64`, which adds
     /// `n + (n - 1) + ... + 1` to `total` and gives each turn the fuel
     /// `fuel.below(n)`, applied to `(n = turns, total = 0, fuel = f)` where `f`
     /// is the variable of the scope at index `fuel_at`.
@@ -397,7 +397,7 @@ impl Fx {
         self.counting_loop_giving(turns, fuel_at, false)
     }
 
-    /// The same loop, which gives `(value = total, 0 left = fuel)` when it is
+    /// The same loop, which gives `(value = total, ghost left = fuel)` when it is
     /// done when `keep` says so.
     fn counting_loop_giving(&mut self, turns: u64, fuel_at: u32, keep: bool) -> TermId {
         let word = self.word();
@@ -439,7 +439,7 @@ impl Fx {
         self.b.app(fix, &[start, zero, f])
     }
 
-    /// `(value: u64, 0 left: Fuel)`.
+    /// `(value: u64, ghost left: Fuel)`.
     fn kept_fuel(&mut self) -> TermId {
         let word = self.word();
         let value = self.b.binder(Mark::Many, "value", word);
@@ -448,7 +448,7 @@ impl Fx {
         self.b.tuple_ty(&[value, left])
     }
 
-    /// `loop count(n: u64, 0 fuel: Fuel) -> u64`, which takes its fuel apart
+    /// `loop count(n: u64, ghost fuel: Fuel) -> u64`, which takes its fuel apart
     /// each turn, `match fuel { .More(below) { ... self(n - 1, below) } }`,
     /// applied to `(n = turns, fuel = f)` where `f` is the variable of the
     /// scope at index `fuel_at`.
@@ -833,7 +833,7 @@ fn a_binding_takes_no_step_and_an_erased_one_is_not_run() {
     assert_eq!(steps, 2);
 }
 
-/// `0 name: ty = value; body`.
+/// `ghost name: ty = value; body`.
 fn erased_let(b: &mut Builder, name: &str, ty: TermId, value: TermId, body: TermId) -> TermId {
     let term = b.let_in(name, ty, value, body);
     let Some(Term::Let(id)) = b.store.term(term) else {
@@ -937,7 +937,7 @@ fn a_function_that_captures_a_computed_value_is_a_value_form() {
 
 #[test]
 fn a_function_that_captures_an_erased_variable_is_a_value_form() {
-    // In the scope of `0 f: Fuel`: function (y: u64) -> Fuel { f }.
+    // In the scope of `ghost f: Fuel`: function (y: u64) -> Fuel { f }.
     let mut fx = Fx::new();
     let word = fx.word();
     let y = fx.b.binder(Mark::Many, "y", word);
@@ -1154,7 +1154,7 @@ fn a_rule_that_gives_a_decision_writes_back_its_proof() {
         [
             "yes(Lt(3, 4), _)",
             "yes(Eq(u64, 5, 5), refl(u64, 5))",
-            "error((sum: u64, eq: 0 Eq(Nat, nat(W64, sum), 18446744073709551616)), \
+            "error((sum: u64, eq: ghost Eq(Nat, nat(W64, sum), 18446744073709551616)), \
              Lt(18446744073709551615, 1), _)",
         ]
     );

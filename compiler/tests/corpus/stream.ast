@@ -42,12 +42,12 @@
     (name std)
     system))
 (def (pub) Stream
-  (mark *
+  (mark free
     (type_def
       (params
         (binder T
           (type
-            (mark *
+            (mark free
               (type)))))
       (ctor_decl (pub) Stream
         (fields
@@ -114,7 +114,7 @@
                             (name n)))))))
                 (binder before
                   (type
-                    (mark 0
+                    (mark ghost
                       (call
                         (name Array)
                         (arg
@@ -183,7 +183,7 @@
                             (name n)))))
                     (binder after
                       (type
-                        (mark 0
+                        (mark ghost
                           (call
                             (name Array)
                             (arg
@@ -285,7 +285,7 @@
                             (name n)))))))
                 (binder cells
                   (type
-                    (mark 0
+                    (mark ghost
                       (call
                         (name Array)
                         (arg
@@ -565,7 +565,7 @@
         (fields
           (binder places
             (type
-              (mark 0
+              (mark ghost
                 (name Span))))
           (binder record
             (type
@@ -615,7 +615,7 @@
                         size)))))))
           (binder cells
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -651,7 +651,7 @@
           (name Memory)))
       (binder places
         (type
-          (mark 0
+          (mark ghost
             (name Span))))
       (binder record
         (type
@@ -701,7 +701,7 @@
                     size)))))))
       (binder cells
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -766,7 +766,7 @@
         (tuple_type
           (binder places
             (type
-              (mark 0
+              (mark ghost
                 (name Span))))
           (binder record
             (type
@@ -780,7 +780,7 @@
                   (name places)))))
           (binder cells
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -1035,7 +1035,7 @@
                 (name n)))))))
     (binder before
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -1104,7 +1104,7 @@
                 (name n)))))
         (binder after
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -1485,7 +1485,7 @@
                 (name n)))))))
     (binder cells
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -1633,7 +1633,7 @@
             (tuple_type
               (binder now
                 (type
-                  (mark 0
+                  (mark ghost
                     (call
                       (name Array)
                       (arg
@@ -1680,7 +1680,7 @@
                         (name taken)))))))
             (loop_state now
               (type
-                (mark 0
+                (mark ghost
                   (call
                     (name Array)
                     (arg
@@ -1857,7 +1857,7 @@
             (name done)))))
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder S
       (type
@@ -1905,7 +1905,7 @@
                 (name n)))))))
     (binder cells
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -2172,7 +2172,7 @@
             (name done)))))
     (binder A
       (type
-        (mark *
+        (mark free
           (type))))
     (binder R
       (type
@@ -2206,7 +2206,7 @@
             (name reader_waits)))))
     (binder B
       (type
-        (mark *
+        (mark free
           (type))))
     (binder W
       (type
@@ -2254,7 +2254,7 @@
                 (name n)))))))
     (binder before
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -2311,7 +2311,7 @@
         (given writer_may)
         (binder after
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -2381,7 +2381,7 @@
                         (name limit)))))))
             (loop_state now
               (type
-                (mark 0
+                (mark ghost
                   (call
                     (name Array)
                     (arg

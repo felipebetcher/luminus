@@ -15,7 +15,7 @@ report = bench.report;
 count_of = function (
     count: u64,
     values: Ref(Array(u8, nat(count))),
-    cells: 0 Array(u8, nat(count)),
+    cells: ghost Array(u8, nat(count)),
     filled: Filled(cells),
     read: Access(values, cells),
     byte: u8,
@@ -34,7 +34,7 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     inputs: Array(u64, 2) = [1048576, 1000];
     count = inputs[0];
     passes = inputs[1];
-    .Some(value = (at = values)) = memory.alloc_array(count, T = u8).made else {
+    .Some(value = (at = values)) = memory.allocate_array(count, T = u8).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = cells, filled = filled) = data.random_u8(count, values, seed = 1);
@@ -48,7 +48,7 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         (found) = count_of(count, values, byte, cells = cells, filled = filled);
         self(r = r + 1, total = total + found)
     };
-    memory.free_array(at = values);
+    memory.deallocate_array(at = values);
     close_heap();
     report.print_hex(value = total);
     .Ok(value = { })

@@ -66,7 +66,7 @@ pub fn target_module(machine: &str) -> String {
          // (lang.md 6). A size, a constant or a record that differs between the\n\
          // machines is a `match` on `target`, checked for the machine of the run.\n\
          \n\
-         pub Target = * type {{ pub Arm64Apple, pub X86_64Linux }};\n\
+         pub Target = free type {{ pub Arm64Apple, pub X86_64Linux }};\n\
          \n\
          pub target: Target = .{machine};\n"
     )

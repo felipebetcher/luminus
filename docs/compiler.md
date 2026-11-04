@@ -315,9 +315,9 @@ Steps 2 to 7 are `Ctx::end_of_definition`.
 12. Closed computations are asked their `const`
     (`constant::closed_computations`, over `lus_core::check::closed`),
     and a top-level value that is no function is run
-    (`constant::top_level_value`). A ghost, a definition of class `0` and
+    (`constant::top_level_value`). A ghost, a definition of class `ghost` and
     a function the checker runs skip this step.
-13. The body is set, and a top-level value of class `1` or `tracked` is
+13. The body is set, and a top-level value of class `linear` or `tracked` is
     refused.
 
 **What a finished definition keeps.** On the command line's run
@@ -534,7 +534,7 @@ passes, in this order:
 | Recursion | `recursion` | A recursive call passes a piece of a parameter, one parameter for each member of a cycle; a loop name is called in tail position (2.8, 2.14) |
 | What may not end | `ends` | Fills the table (2.8). Raises nothing |
 | Actions | `action` | Which definitions are actions (rule 6 of 1.3): by a binder or a result declared used once, by a mention of an action where it runs, or by a call through a parameter or a field of a key whose type takes or gives a value used once. Fills the table |
-| Kinds | `erased`, `function_type` | Whether each definition is erased, tracked or runs, read off its type alone (1.2). A `0 function` written to run that hands over a value with a size is LUS6001 |
+| Kinds | `erased`, `function_type` | Whether each definition is erased, tracked or runs, read off its type alone (1.2). A `ghost function` written to run that hands over a value with a size is LUS6001 |
 | Usage | `usage`, `count` | Every variable used as the class it is held at says (1.1, 1.3). `usage` walks a body once, and checks on the way what is chosen at compile time (`chosen`, 2.15), what stands while an invariant is open (`atomic`, 4.8), what a lambda captures (2.5, 3.8), and the reads, writes, cuts and mends of cells (2.10, 4.6) |
 | Orders | `order` | The orders given to an atomic instruction (4.10). One that rests on a key is judged at each call that closes the key, by walking the function again at those values, once per function and values |
 
@@ -603,14 +603,14 @@ What it checks, for each definition, in this order:
    `objective` for `Splits`, `Objective` and `NoMask`, `depth` for 3.6,
    typing for a term); every `const` computes to the value form it carries
    (`strict`, `memory`, 2.15); every written class fits its type (1.2, 2.4);
-   a lambda captures no variable of the program of class `1` or `*`, and no
+   a lambda captures no variable of the program of class `linear` or `free`, and no
    variable whose type is not objective (2.5, 3.8); a key is given a closed
    value form at a call that runs, and what is chosen at compile time stands
    on a definition at the top level (2.15); a call that is no term stands in
    code only (rule 6 of 1.3); the forms of memory keep 2.10.
 2. Positivity, and the table of positive parameters (`positivity`, 2.4).
 3. Recursion, and the table of what may not end (`ending`, 2.8, 2.14).
-4. A declared type of class `*` or `1` is one the backend lays out (`size`,
+4. A declared type of class `free` or `linear` is one the backend lays out (`size`,
    2.2, section 5), and no field of a type stores a mask (`formation`).
 5. The table of actions (`action`, `running`, rule 6 of 1.3).
 6. The `Mask` of the first thread, the access to each cell of static
@@ -769,7 +769,7 @@ What the lowering refuses is one code each:
 | LUS6004 | A definition that calls itself at a larger type, or a chain of instances of one cycle longer than 256 |
 | LUS6005 | `main` is not `function (host: Host) -> (host)`, `-> Exited` or `-> Result((host: Host), Exited)` (`lower/instance`), or the file has none (`lus_cli`) |
 | LUS6006 | One `extern` symbol at two C types |
-| LUS6008 | A generic body that reads or matches on a binder its instance erases, where an argument of the instance is of class `0`. Where none is, the checker should have refused it, and it is LUS9003 |
+| LUS6008 | A generic body that reads or matches on a binder its instance erases, where an argument of the instance is of class `ghost`. Where none is, the checker should have refused it, and it is LUS9003 |
 | LUS6010 | An array passed to C by value |
 | LUS6011 | A code address passed to C, on its own or in a field: C would call it with its own convention |
 | LUS6015 | A vector passed to C, on its own or in a field: C has no vector type of its own, and each target passes those of its compilers its own way |
@@ -778,7 +778,7 @@ What the lowering refuses is one code each:
 | LUS9002 | Types nested more than 256 deep by value, or a term deeper than 10,000 |
 | LUS9003 | The lowering found its own data wrong |
 
-`lus_cli` asks LUS6009 of each declared type or former of class `*` or `1`
+`lus_cli` asks LUS6009 of each declared type or former of class `free` or `linear`
 that did not already fail: `lower::leaves::in_table` says whether the
 backend lays it out, by `lus_core::layout::declared`.
 
@@ -850,8 +850,8 @@ computes it (section 4.3).
 **Externs that are instructions.** An extern of the library is found by its
 qualified name and written in place. Its row takes as operands the binders
 that are in the program, in the order they are written, so a proof or a
-token added to an extern moves none; externs that lower alike, as `free`,
-`free_array` and `free_libc`, share a row. Every other extern reached at
+token added to an extern moves none; externs that lower alike, as `deallocate`,
+`deallocate_array` and `deallocate_libc`, share a row. Every other extern reached at
 runtime is a C symbol that receives the leaves of its runtime arguments. A
 struct that holds a value held in memory crosses as the bytes of a block
 instead: a `callsymbol` argument `at v`, which the emitter copies into the
@@ -859,18 +859,18 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 
 | Library | Externs | What they become |
 |---|---|---|
-| `machine` | `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`; `add_wrap`, `sub_wrap`, `mul_wrap`; the `_checked` forms of `add`, `sub`, `mul`, `div`, `rem`, `shl`, `shr`; `and`, `or`, `xor`, `shl`, `shr`, `lt`, `eq`; `min`, `max`, `rotate_left`, `rotate_right`; `convert`, `convert_wrap`, `convert_checked` | One instruction on integers, `int`, `checked`, `compare` or `convert`. The sign and the width are keys, closed at every instance |
+| `machine` | `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`; `add_wrap`, `sub_wrap`, `mul_wrap`; the `_checked` forms of `add`, `sub`, `mul`, `div`, `rem`, `shift_left`, `shift_right`; `and`, `or`, `xor`, `shift_left`, `shift_right`, `lt`, `eq`; `min`, `max`, `rotate_left`, `rotate_right`; `convert`, `convert_wrap`, `convert_checked` | One instruction on integers, `int`, `checked`, `compare` or `convert`. The sign and the width are keys, closed at every instance |
 | `machine` | `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse` | `unary`: one instruction on one integer |
 | `machine` | `mul_wide`, `add_carry`, `sub_borrow` | `wide`: one instruction on unsigned integers that gives two, the low word and the high word. The width is the one key |
 | `floats` | `to_bits`, `from_bits`; `negate`, `abs`, `copysign`; `is_negative`, `is_nan`, `is_infinite`, `is_zero`, `is_subnormal`; `less`, `less_equal`, `equal`; `to_integer`, `from_integer`; `sum`, `difference`, `product`, `quotient`, `square_root`, `fused_multiply_add`; `to_precision` | `bitcast`, `sign`, `ftest`, `fcompare`, `fptoint`, `inttofp`, `farith` or `fpconvert`: one instruction on floats, and `to_precision` to the precision of its operand none. The precision is a key, and so are the sign and the width of a conversion and the precision it goes to |
 | `simd` | `splat`, `extract`, `insert` | `splat`, `extract` or `insert`: the lane is the `u64` the call gives, an `i64` |
 | `simd` | `shuffle` | `shuffle`: its mask is the value form of the key `indices`, and its two counts are the keys `lanes` and `out` |
 | `simd` | `load_lanes`, `store_lanes`, and their `_aligned` forms | `elemaddr` of cell `i`, then a `load` or a `store` of the vector type, `unaligned` for the plain forms |
-| `simd` | `add_wrap`, `sub_wrap`, `mul_wrap`, `min`, `max`, `and`, `or`, `xor`, `shl`, `shr`, `rotate_left`, `rotate_right` | `int` at a vector type. The sign is a key, which chooses `min`, `max` and `shr`; the width and the count are keys, read off the vector type |
+| `simd` | `add_wrap`, `sub_wrap`, `mul_wrap`, `min`, `max`, `and`, `or`, `xor`, `shift_left`, `shift_right`, `rotate_left`, `rotate_right` | `int` at a vector type. The sign is a key, which chooses `min`, `max` and `shift_right`; the width and the count are keys, read off the vector type |
 | `simd` | `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse` | `unary` at a vector type |
 | `simd` | `lt`, `eq`, `select` | `compare` at a vector type, which gives a mask of it, and `select`, which reads neither of its two signs |
 | `simd` | `reduce_add`, `reduce_and`, `reduce_or`, `reduce_xor`, `reduce_min`, `reduce_max` | `reduce`: the lanes folded into one integer. The sign chooses `umin` or `smin`, and `umax` or `smax` |
-| `memory` | `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, `free_libc` | `malloc`, `realloc`, `free` |
+| `memory` | `allocate`, `allocate_array`, `resize_array`, `deallocate`, `deallocate_array`, `deallocate_libc` | `malloc`, `realloc`, `free` |
 | `memory` | `read`, `move_out`, `write`, and their `_at` forms | A load or a store of each leaf |
 | `memory` | `index`, `slice`, `move_array`, `alloca`, `retype` | An address, `memmove`, an array on the stack, the same address |
 | `memory` | `address`, `with_address`, `expose`, `from_exposed`, `eq_ref` | The number of an address |
@@ -883,7 +883,7 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 
 The table has 143 rows, 38 of them of `machine`, 22 of `floats` and 35 of
 `simd`. An extern of `std/` that is
-no row is a proof, a token, of class `0` or a type former, and nothing of it
+no row is a proof, a token, of class `ghost` or a type former, and nothing of it
 runs; `memory.static` is lowered by the walk as a cell of static memory.
 
 ### 3.7 What LLVM is told
@@ -906,7 +906,7 @@ behaviour is a bug of the checker.
 | Fact | Source | LLVM | Under `--no-attributes` |
 |---|---|---|---|
 | A sum, difference or product fits | the proof an `_exact` operation takes | `nuw` or `nsw` | dropped |
-| The same, in the `.Ok` of `add_checked`, `sub_checked` or `mul_checked`, and the size of `alloc_array` and `resize_array` where it fitted | the overflow test the operation made: the arm computes the result again | `nuw` or `nsw` | dropped |
+| The same, in the `.Ok` of `add_checked`, `sub_checked` or `mul_checked`, and the size of `allocate_array` and `resize_array` where it fitted | the overflow test the operation made: the arm computes the result again | `nuw` or `nsw` | dropped |
 | An index is in bounds | the proof an access at an index owes | `getelementptr inbounds` | dropped |
 | A field path through an address | 2.10 | `getelementptr inbounds` | dropped |
 | A constructor a proof ruled out | 2.6 | `unreachable` | `llvm.trap`, then `unreachable` |
@@ -978,7 +978,7 @@ in it.
 **Static data and declared values** (`llvm/data`). A constant is one
 read-only global, `@d.N`: a packed struct of its scalars at the offsets of
 the layout, with zero between them. A cell of static memory is the same, a
-`global` the program writes. One of no byte is `[0 x i8]`. A string literal
+`global` the program writes. One of no byte is `[ghost x i8]`. A string literal
 is `@s.N`, its bytes and a final 0. A declared value whose type is a `Ref`
 is an `external global` the linker resolves.
 
@@ -1095,7 +1095,7 @@ tokens are declarations of the library: `Access`, `Alloc` and `Shell` of
 `memory.lus`, `Device` of `device.lus`, `Seen` of `atomic.lus`, `Mask`,
 `Opened` and `Stake` of `invariant.lus`, `Host` of
 `effects.lus`, and the rest. `Frozen` of `memory.lus` is a fact, held at
-`0` and copied as any fact is. The frame mark of a cell is the core form
+`ghost` and copied as any fact is. The frame mark of a cell is the core form
 `Frame`. The checker reads them by the ids the library table gives
 (`lus_core::library`), held in `lus_core::signature::Builtins`.
 
@@ -1217,7 +1217,7 @@ laid out where the layout of each of its fields is known, and a type of
 several constructors where its parameters name no variable too, since
 whether it needs a tag is read by unification. A type asked inside its own
 layout holds itself, and the inner call is stuck. Anywhere else the call
-is stuck, and `size(T)` is an atom of 3.1. A type of class `0` or `tracked`
+is stuck, and `size(T)` is an atom of 3.1. A type of class `ghost` or `tracked`
 has no byte, and is laid out with a field no byte holds, so that bytes give
 no value of it. A field takes the bytes and the alignment of its own
 layout, so `Array(u64, 0)` aligns the next field as a `u64` does. A type
@@ -1513,7 +1513,7 @@ neither target, `backend.rs` returns without building.
 | `lus_backend` | `erase`, `leaves`, `instance`, `tracked`, `body_tokens`, `instructions`, `integers`, `widths`, `alias`, `elide` | The lowering, on core terms built by hand, on programs of the runtime IR, or on source over a small library |
 | `lus_cli` | `cli`, `check` | The command: arguments, output, status |
 | `lus_cli` | `backend` | A program from its source through the checker, the lowering and `clang`, with no second check, so it says what the backend makes of what the checker accepts |
-| `lus_cli` | `erased_states` | A `loop` state declared `0` and `.ref` of a top-level name, through `lus check` over `std/` |
+| `lus_cli` | `erased_states` | A `loop` state declared `ghost` and `.ref` of a top-level name, through `lus check` over `std/` |
 | `lus_cli` | `reference` | The code blocks of `lang.md`. A block marked `lus` is checked as a whole file, and reports exactly the errors its comments mark, by line and code. A `pub` definition in any other block is the text of the definition of that name in `std/` or `examples/` |
 | `lus_cli` | `differential` | Programs written from a seed by `lus_testkit::generate`, each built with the facts and without them, run, and interpreted from its runtime IR with the facts checked: a wrong fact or a wrong lowering shows as a run that differs |
 | `lus_cli` | `robustness` | Every `.lus` file of `std/`, `examples/` and `compiler/tests/syntax` cut at every token boundary, and 2,000 texts of tokens from a fixed seed. Nothing may panic |

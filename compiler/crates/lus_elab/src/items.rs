@@ -367,7 +367,7 @@ fn compiled(text: &str, place: Option<&str>, attr: &Attr) -> Result<(), (String,
 
 /// The bytes of the tag `tagged(W)` asks, or why it does not fit, as the
 /// message and the reason: it stands before the definition of a `type` of
-/// more than one constructor that is not declared `0` or `tracked`, and
+/// more than one constructor that is not declared `ghost` or `tracked`, and
 /// takes one argument, a width that holds the number of the last
 /// constructor (`lang.md` 2.2).
 fn tag_width(
@@ -435,7 +435,7 @@ fn tag_width(
 
 /// How many constructors the `type` a statement defines has, or what the
 /// statement is when `tagged` may not stand before it: the definition of a
-/// `type` of more than one constructor, not declared `0` or `tracked`
+/// `type` of more than one constructor, not declared `ghost` or `tracked`
 /// (`lang.md` 2.2). One constructor needs no tag (`lang.md` 3.3).
 fn tagged_type(ast: &Ast, stmt: StmtId) -> Result<usize, &'static str> {
     let value = match *ast.stmt(stmt) {
@@ -454,7 +454,7 @@ fn tagged_type(ast: &Ast, stmt: StmtId) -> Result<usize, &'static str> {
         return Err("a definition whose value is no `type`");
     };
     match mark {
-        Some(Mark::Zero) => return Err("a `0 type`"),
+        Some(Mark::Zero) => return Err("a `ghost type`"),
         Some(Mark::Tracked) => return Err("a `tracked type`"),
         _ => {}
     }
@@ -470,7 +470,7 @@ fn tagged_type(ast: &Ast, stmt: StmtId) -> Result<usize, &'static str> {
 
 /// What a statement is when attributes may not stand before it, or nothing
 /// when they may: a definition whose value is a `function` with a body that
-/// runs, which is not `tracked`, not `0` and not `async` (`lang.md` 2.2).
+/// runs, which is not `tracked`, not `ghost` and not `async` (`lang.md` 2.2).
 fn misplaced(ast: &Ast, stmt: StmtId) -> Option<&'static str> {
     let value = match *ast.stmt(stmt) {
         Stmt::Def {
@@ -487,7 +487,7 @@ fn misplaced(ast: &Ast, stmt: StmtId) -> Option<&'static str> {
         } => return Some("a `tracked` function"),
         Expr::Marked {
             mark: Mark::Zero, ..
-        } => return Some("a `0` function"),
+        } => return Some("a `ghost` function"),
         Expr::Marked { inner, .. } => inner,
         _ => value,
     };

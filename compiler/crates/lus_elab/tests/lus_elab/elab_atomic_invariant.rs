@@ -10,12 +10,12 @@ use lus_elab::{passes, top};
 
 /// The prelude: the numbers, equality, and a type with a tag.
 const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = 0 type { pub Unit };\n\
+     pub Unit = ghost type { pub Unit };\n\
      pub Eq = type (T: Type, left: T, right: T) {\n\
      \x20   pub Refl: Self(left, left),\n\
      };\n\
-     pub Flag = * type { pub Yes, pub No };\n\
-     pub List = 0 type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };\n";
+     pub Flag = free type { pub Yes, pub No };\n\
+     pub List = ghost type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };\n";
 
 /// The machine: `u64`, and a function that runs.
 const MACHINE: &str = crate::machine!(
@@ -26,9 +26,9 @@ const MACHINE: &str = crate::machine!(
 /// An invariant over one token: its kinds, its fact, its masks, and `open`
 /// and `close` as the library declares them.
 const INVARIANT: &str = "(u64) = std.machine;\n\
-     pub extern ThreadId: 0 Type;\n\
-     pub extern Name: 0 Type;\n\
-     pub Kind = 0 type {\n\
+     pub extern ThreadId: ghost Type;\n\
+     pub extern Name: ghost Type;\n\
+     pub Kind = ghost type {\n\
      \x20   pub Atomic,\n\
      \x20   pub Local(thread: ThreadId),\n\
      \x20   pub Sequential(cells: List(u64)),\n\
@@ -36,7 +36,7 @@ const INVARIANT: &str = "(u64) = std.machine;\n\
      pub extern Token: tracked Type;\n\
      pub Held = tracked type { pub Held(token: Token) };\n\
      pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
-     pub extern Invariant: function (name: Name, kind: Kind, level: Nat) -> 0 Type;\n\
+     pub extern Invariant: function (name: Name, kind: Kind, level: Nat) -> ghost Type;\n\
      pub extern Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Nat)\n\
      \x20   -> tracked Type;\n\
      pub extern open: tracked function (\n\
@@ -698,19 +698,19 @@ const STD_MACHINE: &str = include_str!("../../../../../std/machine.lus");
 
 /// `memory` as far as a local with an address needs it: the address, the
 /// access to its cell, and a function that takes them.
-const ADDRESSES: &str = "pub extern Ref: function (T: Type) -> * Type;\n\
-     pub Above = 0 type { Last(n: Nat), More(n: Nat, rest: Self) };\n\
-     pub Part = 0 type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };\n\
+const ADDRESSES: &str = "pub extern Ref: function (T: Type) -> free Type;\n\
+     pub Above = ghost type { Last(n: Nat), More(n: Nat, rest: Self) };\n\
+     pub Part = ghost type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };\n\
      pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)\n\
      \x20   -> tracked Type;\n\
-     pub extern Gave: function (T: tracked Type, token: 0 T, rest: Type) -> 0 Type;\n\
+     pub extern Gave: function (T: tracked Type, token: ghost T, rest: Type) -> ghost Type;\n\
      pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1, taken: Type = Unit)\n\
      \x20   -> tracked Type;\n\
-     pub extern write: function (T: 1 Type, at: Ref(T), access: Access(at, .Uninit), value: T)\n\
+     pub extern write: function (T: linear Type, at: Ref(T), access: Access(at, .Uninit), value: T)\n\
      \x20   -> (access: Access(at, value));\n\
-     pub extern forget: tracked function (T: * Type, at: Ref(T), content: Content(T),\n\
+     pub extern forget: tracked function (T: free Type, at: Ref(T), content: Content(T),\n\
      \x20   access: Access(at, content)) -> (access: Access(at, .Uninit));\n\
-     pub extern peek: function (at: Ref(u64), held: 0 u64, part: Part,\n\
+     pub extern peek: function (at: Ref(u64), held: ghost u64, part: Part,\n\
      \x20   access: Access(at, held, part)) -> (count: u64, access);\n";
 
 /// The codes of one file over the library's prelude and machine, with the

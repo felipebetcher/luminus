@@ -7,7 +7,7 @@
 //! A class is two answers, and each is yes, no, or not known. The four
 //! classes of the language are the answers that are all known. `Unknown` and
 //! `Absent` are the two the text gives a type whose class it does not fix: a
-//! variable of bare `Type` or of `1 Type`, which counts as `1`, and a variable
+//! variable of bare `Type` or of `linear Type`, which counts as `linear`, and a variable
 //! of `tracked Type`, which counts as `tracked` (`lang.md` 1.3, rule 2).
 //! `Once` is a type of a class not known that is known to be used once: it
 //! holds a token beside a field that may be in the program or not.
@@ -35,17 +35,17 @@ use crate::{Kernel, Refusal, Why};
 /// a type whose class the text does not fix.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Class4 {
-    /// `0`: a value of it never exists at runtime, and is not counted.
+    /// `ghost`: a value of it never exists at runtime, and is not counted.
     Zero,
-    /// `1`: a value of it is in the program and used exactly once.
+    /// `linear`: a value of it is in the program and used exactly once.
     One,
-    /// `*`: a value of it is in the program and used any number of times.
+    /// `free`: a value of it is in the program and used any number of times.
     Many,
     /// `tracked`: a value of it is used exactly once and is not in the
     /// program.
     Tracked,
-    /// Not known: a variable of bare `Type` or of `1 Type`, or what is made
-    /// of one. It counts as `1`.
+    /// Not known: a variable of bare `Type` or of `linear Type`, or what is made
+    /// of one. It counts as `linear`.
     Unknown,
     /// Not known, and not in the program whatever it is: a variable of
     /// `tracked Type`, or what is made of ones and of facts. It counts as
@@ -53,9 +53,9 @@ pub enum Class4 {
     Absent,
     /// Not known, and used once whatever it is: a type with a field known to
     /// be used once and none known to be in the program, beside a field that
-    /// may be. `(a: T, access: Access(at, value))` with `T: Type` is `1`
+    /// may be. `(a: T, access: Access(at, value))` with `T: Type` is `linear`
     /// where `T` is in the program and `tracked` where it is not. It counts
-    /// as `1`.
+    /// as `linear`.
     Once,
 }
 
@@ -99,7 +99,7 @@ impl Class4 {
 
     /// The class of two answers. Answers that leave something open and are
     /// not those of `Absent` or of `Once` are `Unknown`: every such class
-    /// counts as `1`.
+    /// counts as `linear`.
     fn of_answers(in_program: Answer, used_once: Answer) -> Class4 {
         match (in_program, used_once) {
             (Answer::Yes, Answer::Yes) => Class4::One,
@@ -114,8 +114,8 @@ impl Class4 {
 
     /// The class of a whole made of two parts, answer by answer: it is in
     /// the program when a part is, and used once when a part is (`lang.md`
-    /// 2.4). So `1` is above every class, and `*` beside `tracked` gives
-    /// `1`. A part not known leaves its answer open.
+    /// 2.4). So `linear` is above every class, and `free` beside `tracked` gives
+    /// `linear`. A part not known leaves its answer open.
     ///
     /// # Cost
     ///
@@ -142,7 +142,7 @@ impl Class4 {
         Class4::of_answers(in_program.max(used_once), used_once)
     }
 
-    /// The class a use is counted at: what is not known counts as `1`, and
+    /// The class a use is counted at: what is not known counts as `linear`, and
     /// as `tracked` when it is not in the program whatever it is (`lang.md`
     /// 1.3, rule 2).
     ///
@@ -181,7 +181,7 @@ impl Class4 {
 
     /// True when the type is known to be used once (`lang.md` 1.3, rule 2):
     /// the rules give that it is used once whatever its type variables stand
-    /// for. Its class is known to be `1` or `tracked`, or a field of it is
+    /// for. Its class is known to be `linear` or `tracked`, or a field of it is
     /// of such a type and its own class is not known.
     ///
     /// # Mirrors
@@ -203,7 +203,7 @@ impl Class4 {
 /// The class a field of class `field` is held at inside a value held at
 /// `whole` (the table of `lang.md` 2.4). In a value in the program a field is
 /// held at its own class. In a value held `tracked` nothing is in the
-/// program: a `*` field is only mentioned, and a `1` field is held `tracked`
+/// program: a `free` field is only mentioned, and a `linear` field is held `tracked`
 /// in its turn. Every field of an erased value is erased.
 ///
 /// # Cost
@@ -229,9 +229,9 @@ pub fn held(whole: Class, field: Class) -> Class {
 }
 
 /// True when a type of class `class` is a member of `c Type` (`lang.md`
-/// 1.3, rule 2): `* Type` holds the types of class `*`, `1 Type` those of
-/// class `1` or `*`, `tracked Type` those of class `tracked` or `0`, `0 Type`
-/// those of class `0`, and `Type` every type. A class not known is a member
+/// 1.3, rule 2): `free Type` holds the types of class `free`, `linear Type` those of
+/// class `linear` or `free`, `tracked Type` those of class `tracked` or `ghost`, `ghost Type`
+/// those of class `ghost`, and `Type` every type. A class not known is a member
 /// by the class it counts as, and the type that stands for it is checked
 /// where that type is given.
 ///
@@ -262,7 +262,7 @@ pub fn fits(class: Class4, sort: SortClass) -> bool {
 }
 
 /// The class of a variable whose type ends in the sort `sort` (`lang.md`
-/// 1.3, rule 2): `* Type` and `0 Type` say it, and the others leave it not
+/// 1.3, rule 2): `free Type` and `ghost Type` say it, and the others leave it not
 /// known, with what it counts as.
 fn of_sort(sort: SortClass) -> Class4 {
     match sort {
@@ -308,9 +308,9 @@ fn written_sort<S: Terms>(kernel: &Kernel<'_, S>, ty: TermId, spine: &[Elim]) ->
 /// The class `tracked T` declares a binder of, where `T` is of class `class`
 /// and is of class `held` as a value held `tracked` reads it (`lang.md`
 /// 1.2, 2.4). The mark is read at the instance: on a type used once the
-/// binder owns the value out of the program; on a type of class `*` it only
-/// mentions it; on a type of class `0` it holds a fact and nothing is
-/// counted, unless the type is a `0 type` whose fields may be used once,
+/// binder owns the value out of the program; on a type of class `free` it only
+/// mentions it; on a type of class `ghost` it holds a fact and nothing is
+/// counted, unless the type is a `ghost type` whose fields may be used once,
 /// which the binder then owns. On a type whose class is not known the
 /// binder is held as the mark says.
 fn read_tracked(class: Class4, held: Class4) -> Class4 {
@@ -328,7 +328,7 @@ fn read_tracked(class: Class4, held: Class4) -> Class4 {
 
 /// The class a binder whose type is `ty` is declared of under the mark
 /// `written` at the head of its type, or `None` with nothing written
-/// (`lang.md` 1.2): `0 T` only mentions the value, `1 T` uses it once, and
+/// (`lang.md` 1.2): `ghost T` only mentions the value, `linear T` uses it once, and
 /// `tracked T` is read at the class of `T` ([`read_tracked`]).
 fn of_mark<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -352,16 +352,16 @@ fn of_mark<S: Terms>(
 }
 
 /// The class a binder whose type is `ty` is declared of, by its type and
-/// what is written at the head of it (`lang.md` 1.2): `0 T` only mentions the
+/// what is written at the head of it (`lang.md` 1.2): `ghost T` only mentions the
 /// value, `tracked T` owns it out of the program where `T` is used once,
-/// `1 T` uses it once, and with nothing written the binder has the class of
+/// `linear T` uses it once, and with nothing written the binder has the class of
 /// its type.
 ///
 /// # Cost
 ///
-/// Reads the mark first. A mark of `0` or `1` is constant. A mark of `tracked`
+/// Reads the mark first. A mark of `ghost` or `linear` is constant. A mark of `tracked`
 /// is one [`class_of`] of `ty`, and a second one, [`class_held`], when the type
-/// is of class `0`. With no mark it is one [`class_of`]. Its cost is that of
+/// is of class `ghost`. With no mark it is one [`class_of`]. Its cost is that of
 /// the walk of `ty` there.
 ///
 /// # Mirrors
@@ -412,7 +412,7 @@ pub fn counting<S: Terms>(
 }
 
 /// The class a field of type `ty` is held at inside a value held at `whole`
-/// (`lang.md` 2.4). Inside a value held `tracked` a field of a `0 type` has
+/// (`lang.md` 2.4). Inside a value held `tracked` a field of a `ghost type` has
 /// the class its own fields give: the mark before `type` only sets the class
 /// of a binder that writes nothing.
 ///
@@ -461,12 +461,12 @@ pub fn acts(class: Class4) -> bool {
 /// instance, and the type an instance gives is a type no source wrote: `y:
 /// tracked T` at `T = Token` is `y: tracked Token`. So a mark that says what
 /// the type says already is no error of the core, and the only mark a type
-/// cannot have is `1 T` on a type that is not in the program: `T` has to be
-/// of class `*` or `1` there. `tracked T` and `0 T` fit every type.
+/// cannot have is `linear T` on a type that is not in the program: `T` has to be
+/// of class `free` or `linear` there. `tracked T` and `ghost T` fit every type.
 ///
 /// # Cost
 ///
-/// Constant, but for the mark `1`, which reads the class of `ty` with one
+/// Constant, but for the mark `linear`, which reads the class of `ty` with one
 /// [`class_of`].
 ///
 /// # Mirrors
@@ -522,7 +522,7 @@ const CLASSES_KEPT: usize = 16;
 /// computed once and kept in `kernel.formulas`; each use of it reads the class
 /// of the arguments the formula names. A `match` that does not reduce is read
 /// branch by branch, and a branch that holds the same `match` again is read a
-/// second time. A call of a definition declared to give a `0 Type` or a `*
+/// second time. A call of a definition declared to give a `ghost Type` or a `*
 /// Type` is not unfolded. The last [`CLASSES_KEPT`] answers are kept by the
 /// identity of the type and of the list of locals, so asking again for a
 /// type asked lately in the same locals is a scan of those that compares
@@ -579,12 +579,12 @@ pub fn class_of<S: Terms>(
 }
 
 /// The class of the type `ty` as a value held `tracked` reads it (`lang.md`
-/// 2.4): a `0 type` in it has the class its fields give.
+/// 2.4): a `ghost type` in it has the class its fields give.
 ///
 /// # Cost
 ///
-/// As [`class_of`], with every `0 type` read by its fields, so it walks the
-/// fields of such a type that [`class_of`] takes as `0` at once. It keeps no
+/// As [`class_of`], with every `ghost type` read by its fields, so it walks the
+/// fields of such a type that [`class_of`] takes as `ghost` at once. It keeps no
 /// answer: each call walks. The formulas it uses are kept apart from those of
 /// [`class_of`], by former and by this reading.
 ///
@@ -613,12 +613,12 @@ enum ByType {
     Open { function: bool },
 }
 
-/// Reads the kind off a definition's type (`lang.md` 1.2, 2.5). `0 function`
+/// Reads the kind off a definition's type (`lang.md` 1.2, 2.5). `ghost function`
 /// is erased and `tracked function` is tracked. A function type with a
 /// result is a type is erased whatever its binders are. Any other with a
 /// binder declared of a type known to be used once runs. The rest is read
 /// down its chain of results: it is erased when what it finally gives is of
-/// class `0` or is a type.
+/// class `ghost` or is a type.
 fn by_type<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<ByType, Refusal> {
     let mut walk = Walk::new(kernel, false);
     let mut cx = Context::new();
@@ -629,7 +629,7 @@ fn by_type<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<ByType, R
         let ValueKind::Pi(telescope, closure, class) = normal.kind() else {
             return Ok(match walk.class_of(&cx, &normal)? {
                 Class4::Zero => ByType::Known(Kind::Erased),
-                // What is used once whatever it is is never of class `0`.
+                // What is used once whatever it is is never of class `ghost`.
                 Class4::One | Class4::Many | Class4::Tracked | Class4::Once => {
                     ByType::Known(Kind::Runs)
                 }
@@ -639,7 +639,7 @@ fn by_type<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<ByType, R
         match class {
             PiClass::Zero => return Ok(ByType::Known(Kind::Erased)),
             // A function that gives a tracked function gives a value of
-            // class `0`.
+            // class `ghost`.
             PiClass::Tracked if function => return Ok(ByType::Known(Kind::Erased)),
             PiClass::Tracked => return Ok(ByType::Known(Kind::Tracked)),
             PiClass::Computed => {}
@@ -668,7 +668,7 @@ fn is_sort<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Ref
 
 /// The kind a definition's type states (`lang.md` 1.2, 2.5): erased, tracked,
 /// or one that runs. A function whose result is of a class not known runs:
-/// such a result counts as `1`, and `0 function` is how that function is
+/// such a result counts as `linear`, and `ghost function` is how that function is
 /// erased. `None` for a type that is no function type and whose class is not
 /// known.
 ///
@@ -805,13 +805,13 @@ pub fn kind_of_global<S: Terms>(
     Ok(kind)
 }
 
-/// True when the function type `ty`, written `0 function`, would be erased
+/// True when the function type `ty`, written `ghost function`, would be erased
 /// with nothing written: the mark says what the result says already
 /// (`lang.md` 1.2).
 ///
 /// # Cost
 ///
-/// One `whnf` of `ty`, and for a `0 function` one [`kind_of_function`]-like
+/// One `whnf` of `ty`, and for a `ghost function` one [`kind_of_function`]-like
 /// read of the function type: it opens the binders and the result, reads the
 /// class of each binder and of the result, with the same cost.
 ///
@@ -1039,15 +1039,15 @@ pub(crate) fn waiting_match<S: Terms>(
 }
 
 /// Checks the class written in front of a `type` against its fields
-/// (`lang.md` 2.4): `0 type`, `1 type` and `tracked type` are always
-/// accepted, and `* type` is refused when a field is used once, or is of a
-/// class not known, which counts as used once. A field of class `0` is no
-/// field in the program, so a `* type` whose fields give the class `0` is
+/// (`lang.md` 2.4): `ghost type`, `linear type` and `tracked type` are always
+/// accepted, and `free type` is refused when a field is used once, or is of a
+/// class not known, which counts as used once. A field of class `ghost` is no
+/// field in the program, so a `free type` whose fields give the class `ghost` is
 /// accepted.
 ///
 /// # Cost
 ///
-/// Constant for a type former that does not declare class `*`. For one that
+/// Constant for a type former that does not declare class `free`. For one that
 /// does, it opens the parameters and then, for each field of each constructor,
 /// evaluates the type of the field and builds its class formula (a walk of the
 /// field type, like [`class_of`]) and evaluates it with the parameters as
@@ -1119,8 +1119,8 @@ pub enum Formula {
     Param(usize),
     /// The join of these.
     Max(Vec<Formula>),
-    /// A function type whose result has that class: `0` when the result is
-    /// `0`, `*` otherwise (`lang.md` 2.5).
+    /// A function type whose result has that class: `ghost` when the result is
+    /// `ghost`, `free` otherwise (`lang.md` 2.5).
     Runs(Box<Formula>),
     /// A function type that runs when one of these binders is declared of a
     /// type known to be used once, and has the class the last formula gives
@@ -1162,7 +1162,7 @@ pub enum Formula {
 struct Walk<'k, 'a, S: Terms> {
     kernel: &'k mut Kernel<'a, S>,
     /// True when the question is asked of a field of a value held
-    /// `tracked`: a `0 type` is then read by its fields (`lang.md` 2.4).
+    /// `tracked`: a `ghost type` is then read by its fields (`lang.md` 2.4).
     through: bool,
     in_progress: Vec<TypeConId>,
     touched: Option<usize>,
@@ -1224,8 +1224,8 @@ impl<S: Terms> Walk<'_, '_, S> {
                 })
             }
             // A mark in front of a tuple type states another class, and the
-            // only one it may state is `0` (`lang.md` 2.13): a tuple type
-            // written `1` or `*` would count its fields at a class they do
+            // only one it may state is `ghost` (`lang.md` 2.13): a tuple type
+            // written `linear` or `free` would count its fields at a class they do
             // not have.
             ValueKind::TupleTy(_, Some(Class::Zero)) if !self.through => Ok(Class4::Zero),
             ValueKind::TupleTy(_, Some(class)) if *class != Class::Zero => {
@@ -1267,7 +1267,7 @@ impl<S: Terms> Walk<'_, '_, S> {
             ValueKind::Var(lvl, spine) => self.variable(cx, *lvl, spine),
             ValueKind::Fix(id, env, spine) => self.local_function(cx, &ty, *id, env, spine),
             // A hole standing as a type: stuck, and what is not known counts
-            // as `1` (`lang.md` 1.3, rule 2). A `match` that waits on it has
+            // as `linear` (`lang.md` 1.3, rule 2). A `match` that waits on it has
             // the class its branches share.
             ValueKind::Decided(_, spine) => match spine.split_last() {
                 Some((Elim::Match(id, env), _)) => self.stuck_match(cx, None, *id, env),
@@ -1304,14 +1304,14 @@ impl<S: Terms> Walk<'_, '_, S> {
     }
 
     /// True when a `type` written with the class `class` is read by its
-    /// fields all the same: a `0 type` inside a value held `tracked`
+    /// fields all the same: a `ghost type` inside a value held `tracked`
     /// (`lang.md` 2.4).
     fn reads_fields(&self, class: Class) -> bool {
         self.through && class == Class::Zero
     }
 
     /// The class a field or a binder is declared of in a whole, under what
-    /// is written at the head of its type: a field written `0` adds nothing,
+    /// is written at the head of its type: a field written `ghost` adds nothing,
     /// and a copyable value used once is used once.
     fn field(&mut self, cx: &Context, binder: &Binder, ty: &Value) -> Result<Class4, Refusal> {
         match binder.written {
@@ -1329,7 +1329,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         }
     }
 
-    /// What `read` gives when a `0 type` is read by its fields, as inside a
+    /// What `read` gives when a `ghost type` is read by its fields, as inside a
     /// value held `tracked` (`lang.md` 2.4).
     fn held<T>(
         &mut self,
@@ -1368,8 +1368,8 @@ impl<S: Terms> Walk<'_, '_, S> {
 
     /// The kind of one function type (`lang.md` 1.2, 2.5): as the mark before
     /// `function` states it, and with none, erased when its result is of
-    /// class `0` or is a type and no binder is declared of a type known to
-    /// be used once. A result of a class not known counts as `1`, so the
+    /// class `ghost` or is a type and no binder is declared of a type known to
+    /// be used once. A result of a class not known counts as `linear`, so the
     /// function runs.
     fn pi_kind(
         &mut self,
@@ -1401,7 +1401,7 @@ impl<S: Terms> Walk<'_, '_, S> {
     }
 
     /// True when a binder of the telescope is declared of a class known to
-    /// be `1` or `tracked` (`lang.md` 1.2).
+    /// be `linear` or `tracked` (`lang.md` 1.2).
     fn takes_once(&mut self, cx: &Context, telescope: &Telescope) -> Result<bool, Refusal> {
         let list = binders(self.kernel, telescope, Origin::CHECKER)?;
         let mut inner = cx.clone();
@@ -1447,12 +1447,12 @@ impl<S: Terms> Walk<'_, '_, S> {
         self.ending_sort(cx, &head, &ty, spine, states)
     }
 
-    /// A call of a definition declared to give a `0 Type` or a `* Type`.
+    /// A call of a definition declared to give a `ghost Type` or a `free Type`.
     /// Its body is checked against that sort, which holds the types of that
     /// one class (`lang.md` 1.3, rule 2), so the call has that class
     /// whatever it computes to, and is not unfolded: `AllFull` of the cells
-    /// of `[e; 100000]` is `0` without its hundred thousand fields. Inside a
-    /// value held `tracked` a `0 type` is read by its fields (`lang.md` 2.4),
+    /// of `[e; 100000]` is `ghost` without its hundred thousand fields. Inside a
+    /// value held `tracked` a `ghost type` is read by its fields (`lang.md` 2.4),
     /// so there the call is read as any other. `None` for any other type.
     fn call_of_a_stated_sort(
         &mut self,
@@ -1620,7 +1620,7 @@ impl<S: Terms> Walk<'_, '_, S> {
 
     /// A `match` that does not reduce, standing as a type: it has the class
     /// its branches share, and where they differ it is not known and counts
-    /// as `1` (`lang.md` 1.3, rule 2). Each branch is read under the fields
+    /// as `linear` (`lang.md` 1.3, rule 2). Each branch is read under the fields
     /// of its constructor and its hypotheses as variables. `scrutinee` is
     /// the type of what the `match` takes apart; where it is not the type
     /// the `match` names, nothing is known.
@@ -1857,8 +1857,8 @@ impl<S: Terms> Walk<'_, '_, S> {
     // ---- the formula of a former ----------------------------------------
 
     /// The formula of the former `id`, from the kernel's store of them or
-    /// computed now. A former whose formula is being computed counts `0`
-    /// where it occurs again: the class of a recursive type starts at `0` and
+    /// computed now. A former whose formula is being computed counts `ghost`
+    /// where it occurs again: the class of a recursive type starts at `ghost` and
     /// is raised by its fields (`lang.md` 2.4).
     fn formula(&mut self, id: TypeConId) -> Result<Formula, Refusal> {
         let key = (id, self.through);
@@ -1885,7 +1885,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         self.in_progress.pop();
         let touched = self.touched.take();
         // A formula that read a former further out than this one read it at
-        // `0` before that former was known, so it is kept for this question
+        // `ghost` before that former was known, so it is kept for this question
         // only; the outer one is told.
         let reached_out = touched.filter(|first| *first < own);
         self.touched = match (outer_touched, reached_out) {
@@ -1994,7 +1994,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         let param = |lvl: Lvl| (lvl.0 as usize) < params;
         match ty.kind() {
             ValueKind::Var(lvl, spine) if spine.is_empty() && param(*lvl) => {
-                // A parameter of `0 Type` or `* Type` is that class at every
+                // A parameter of `ghost Type` or `free Type` is that class at every
                 // instance; any other is the class of its argument.
                 let sort = cx.at_level(*lvl).map(|local| local.ty.clone());
                 if let Some(sort) = sort {
@@ -2375,7 +2375,7 @@ fn simplify(formula: Formula) -> Formula {
 }
 
 /// The formulas of the formers asked about so far, by former and by whether
-/// a `0 type` is read by its fields, as inside a value held `tracked`.
+/// a `ghost type` is read by its fields, as inside a value held `tracked`.
 pub type Formulas = BTreeMap<(TypeConId, bool), Formula>;
 
 #[cfg(test)]
@@ -2403,7 +2403,7 @@ mod tests {
                 assert_eq!(class.join(other), other.join(class));
             }
         }
-        // `*` and a class not known make one that may be `1` or `*`.
+        // `free` and a class not known make one that may be `linear` or `free`.
         assert_eq!(Many.join(Unknown), Unknown);
         // Bytes beside a token are in the program and used once.
         assert_eq!(Many.join(Class4::Tracked), One);
@@ -2437,8 +2437,8 @@ mod tests {
     }
 
     /// The table of `lang.md` 2.4, row by row: the class a value is held at
-    /// on the left, the class of the field across, as `*`, `1`, `tracked`,
-    /// `0`.
+    /// on the left, the class of the field across, as `free`, `linear`, `tracked`,
+    /// `ghost`.
     #[test]
     fn a_field_is_held_as_the_table_says() {
         use Class::{Many, One, Tracked, Zero};
@@ -2475,9 +2475,9 @@ mod tests {
         let fits_all = |sort| ALL.iter().filter(|class| fits(**class, sort)).count();
         assert_eq!(fits_all(SortClass::Any), 7);
         assert!(fits(Zero, SortClass::Zero) && !fits(Many, SortClass::Zero));
-        // A copyable value may be used once, so `1 Type` holds `*` types.
+        // A copyable value may be used once, so `linear Type` holds `free` types.
         assert!(fits(One, SortClass::One) && fits(Many, SortClass::One));
-        // Everything fits `1 Type` but a ghost: a class not known fits it,
+        // Everything fits `linear Type` but a ghost: a class not known fits it,
         // and bare `Type`, and nothing else.
         assert!(!fits(Zero, SortClass::One) && fits(Unknown, SortClass::One));
         assert!(!fits(Unknown, SortClass::Zero));
@@ -2494,7 +2494,7 @@ mod tests {
         }
         assert!(!fits(Class4::Tracked, SortClass::One));
         assert!(!fits(Class4::Tracked, SortClass::Zero));
-        // What is used once and may be in the program counts as `1`.
+        // What is used once and may be in the program counts as `linear`.
         assert!(fits(Class4::Once, SortClass::One));
         assert!(!fits(Class4::Once, SortClass::Many));
     }
@@ -2549,7 +2549,7 @@ mod rules {
         fn new() -> Fx {
             let mut b = Builder::new();
             // u64 = Integer(.Unsigned, .W64), as `machine.lus` has it;
-            // extern Token: 1 Type;
+            // extern Token: linear Type;
             let u64 = b.integers();
             let sort = b.sort_of(SortClass::One);
             let token = declare(&mut b, "Token", sort);
@@ -2638,7 +2638,7 @@ mod rules {
         let x = fx.b.written(Written::None, "x", u64);
         let code = fx.b.pi(&[x], u64);
         assert_eq!(fx.class(code), Class4::Many);
-        // A result that is a type or of class `0` makes a family or a lemma.
+        // A result that is a type or of class `ghost` makes a family or a lemma.
         let sort = fx.b.sort();
         let family = fx.b.pi(&[x], sort);
         assert_eq!(fx.class(family), Class4::Zero);
@@ -2656,8 +2656,8 @@ mod rules {
 
     #[test]
     fn a_function_whose_result_is_a_variable_is_a_code_address() {
-        // `function (T: * Type, x: T) -> T` and the same over `T: Type`: the
-        // result is a variable, and the function type is `*` whatever its
+        // `function (T: free Type, x: T) -> T` and the same over `T: Type`: the
+        // result is a variable, and the function type is `free` whatever its
         // class.
         for sort in [SortClass::Many, SortClass::Any] {
             let mut fx = Fx::new();
@@ -2722,7 +2722,7 @@ mod rules {
     fn a_type_has_the_class_of_its_fields_at_its_arguments() {
         let mut fx = Fx::new();
         let nat = fx.b.type_con(fx.nat);
-        // `Nat` is raised by its fields from `0`, and `pred` is a `Nat`.
+        // `Nat` is raised by its fields from `ghost`, and `pred` is a `Nat`.
         assert_eq!(fx.class(nat), Class4::Zero);
         let u64 = fx.u64_ty();
         let of_word = fx.option_of(u64);
@@ -2805,7 +2805,7 @@ mod rules {
             let variable = fx.b.var(0);
             assert_eq!(fx.class_under(&[sort], variable), class);
         }
-        // `less(a, b)` with `less: function (a: u64, b: u64) -> 0 Type`, and
+        // `less(a, b)` with `less: function (a: u64, b: u64) -> ghost Type`, and
         // the same with `-> Type`.
         for (sort, class) in [
             (SortClass::Zero, Class4::Zero),
@@ -2918,13 +2918,13 @@ mod rules {
         assert_eq!(stuck(&mut fx, word, other), Class4::Many);
         let (token, other) = (fx.token_ty(), fx.token_ty());
         assert_eq!(stuck(&mut fx, token, other), Class4::One);
-        // Branches that differ leave it not known: it counts as `1`.
+        // Branches that differ leave it not known: it counts as `linear`.
         let (word, token) = (fx.u64_ty(), fx.token_ty());
         assert_eq!(stuck(&mut fx, word, token), Class4::Unknown);
         let (word, nat) = (fx.u64_ty(), fx.b.type_con(fx.nat));
         assert_eq!(stuck(&mut fx, word, nat), Class4::Unknown);
         // A branch reads the fields of its constructor: under `succ(pred)`
-        // the type `Option(Nat)` is of class `0`, as `Nat` is under `zero`.
+        // the type `Option(Nat)` is of class `ghost`, as `Nat` is under `zero`.
         let nat = fx.b.type_con(fx.nat);
         let inner = fx.b.type_con(fx.nat);
         let option = fx.option_of(inner);
@@ -3041,8 +3041,8 @@ mod rules {
             check_declared(&mut kernel, holder).map_err(|refusal| refusal.why)
         };
         assert_eq!(answer(true), Err(Why::Class));
-        // A field of class `0` is no runtime field: `* type` stands on a
-        // type whose structural class is `0`, as `Dec` does.
+        // A field of class `ghost` is no runtime field: `free type` stands on a
+        // type whose structural class is `ghost`, as `Dec` does.
         assert_eq!(answer(false), Ok(()));
     }
 
@@ -3196,7 +3196,7 @@ mod tokens {
         }
     }
 
-    /// `(a: T, access: Heap)` with `T: Type` is `1` where `T` is in the
+    /// `(a: T, access: Heap)` with `T: Type` is `linear` where `T` is in the
     /// program and `tracked` where it is not, and holds a token at every `T`
     /// (`lang.md` 1.3, rule 2).
     #[test]
@@ -3290,7 +3290,7 @@ mod tokens {
         let mentioned = t.b.written(Written::Ghost, "heap", t.heap_ty);
         let lemma = t.b.pi(&[mentioned], t.fact_ty);
         assert_eq!(class(&t, lemma), Class4::Zero);
-        // A binder declared `1` makes it run too.
+        // A binder declared `linear` makes it run too.
         let thread = t.b.written(Written::None, "t", t.thread_ty);
         let waits = t.b.pi(&[thread], t.fact_ty);
         assert_eq!(class(&t, waits), Class4::Many);
@@ -3320,13 +3320,13 @@ mod tokens {
                 t.b.pi_of(&[word], t.u64_ty, PiClass::Zero),
                 Some(Kind::Erased),
             ),
-            // A result of a class not known counts as `1`.
+            // A result of a class not known counts as `linear`.
             (t.b.pi(&[variable], of_variable), Some(Kind::Runs)),
             (t.fact_ty, Some(Kind::Erased)),
             (t.u64_ty, Some(Kind::Runs)),
         ];
         // A function that gives a tracked function gives a value of class
-        // `0`, so it is erased.
+        // `ghost`, so it is erased.
         let inner = t.b.tracked_pi(&[heap], t.heap_ty);
         let gives = t.b.pi(&[word], inner);
         let info = CheckInfo::default();

@@ -2,7 +2,7 @@
 // Floating-point numbers as data: `f32` and `f64`, the binary32 and binary64
 // formats of IEEE-754. prelude.lus and machine.lus are in scope.
 //
-// A float is plain data: its class is `*`, and it is its bits. The checker
+// A float is plain data: its class is `free`, and it is its bits. The checker
 // reasons about it through them: `bits_of(x)` is the Nat of its bits, and
 // every operation here states its result as a
 // function of the bits of its operands, over Nat and Int. No statement reads
@@ -28,7 +28,7 @@
 
 // ---- The types -------------------------------------------------------------
 
-pub Precision = 0 type { pub Single, pub Double };
+pub Precision = ghost type { pub Single, pub Double };
 
 // The width of the bits of a float of the precision, and of its two fields
 // below the sign.
@@ -57,7 +57,7 @@ pub fraction_bits = function (precision: Precision) -> Nat {
 // as its width, at an alignment of its size (lang.md section 5). It is one
 // declared former, so unification finds the precision from the type of a
 // value.
-pub extern Float: function (precision: Precision) -> * Type;
+pub extern Float: function (precision: Precision) -> free Type;
 
 pub f32 = Float(.Single);
 pub f64 = Float(.Double);
@@ -119,7 +119,7 @@ pub exponent_top = function (precision: Precision) -> Nat {
 };
 
 // The five classes of IEEE-754, without the signs.
-pub Class = 0 type { pub Nan, pub Infinite, pub Zero, pub Subnormal, pub Normal };
+pub Class = ghost type { pub Nan, pub Infinite, pub Zero, pub Subnormal, pub Normal };
 
 pub class_of = function (precision: Precision, b: Nat) -> Class {
     match exponent_field(precision, b) {
@@ -203,25 +203,25 @@ pub order_key = function (precision: Precision, b: Nat) -> Nat {
 };
 
 // That neither of two floats is a NaN, and how their keys stand.
-pub Ordered = function (precision: Precision, a: Float(precision), b: Float(precision)) -> 0 Type {
+pub Ordered = function (precision: Precision, a: Float(precision), b: Float(precision)) -> ghost Type {
     (left: Not(Eq(class_of(precision, bits_of(a)), .Nan)), right: Not(Eq(class_of(precision, bits_of(b)), .Nan)))
 };
 
-pub Before = function (precision: Precision, a: Float(precision), b: Float(precision)) -> 0 Type {
+pub Before = function (precision: Precision, a: Float(precision), b: Float(precision)) -> ghost Type {
     (
         ordered: Ordered(a, b),
         less: Lt(order_key(precision, bits_of(a)), order_key(precision, bits_of(b))),
     )
 };
 
-pub NotAfter = function (precision: Precision, a: Float(precision), b: Float(precision)) -> 0 Type {
+pub NotAfter = function (precision: Precision, a: Float(precision), b: Float(precision)) -> ghost Type {
     (
         ordered: Ordered(a, b),
         less: Le(order_key(precision, bits_of(a)), order_key(precision, bits_of(b))),
     )
 };
 
-pub Same = function (precision: Precision, a: Float(precision), b: Float(precision)) -> 0 Type {
+pub Same = function (precision: Precision, a: Float(precision), b: Float(precision)) -> ghost Type {
     (
         ordered: Ordered(a, b),
         same: Eq(order_key(precision, bits_of(a)), order_key(precision, bits_of(b))),
@@ -375,7 +375,7 @@ pub extern from_integer: function (
 // infinity or of a NaN is a number of no meaning: a statement about it owes
 // `Finite`.
 
-pub Finite = function (precision: Precision, b: Nat) -> 0 Type {
+pub Finite = function (precision: Precision, b: Nat) -> ghost Type {
     Lt(exponent_field(precision, b), exponent_top(precision))
 };
 
@@ -415,7 +415,7 @@ pub value = function (precision: Precision, b: Nat) -> Rat {
 // sum, and one past the largest finite float is an infinity, or the largest
 // finite float, as the mode says.
 
-pub Mode = 0 type { pub Nearest, pub Down, pub Up, pub TowardZero };
+pub Mode = ghost type { pub Nearest, pub Down, pub Up, pub TowardZero };
 
 // How many binary digits `n` has: none for zero. Of a number below
 // 2^(2^k), the digits of its high half and the width of the low one, or the
@@ -572,13 +572,13 @@ pub round = function (precision: Precision, mode: Mode, x: Rat) -> Nat {
 // the payload of the NaN they make and in which operand's NaN they pass on,
 // so a NaN result is any NaN (lang.md 2.11).
 
-pub Outcome = 0 type {
+pub Outcome = ghost type {
     pub Bits(bits: Nat),
     pub Nan,
 };
 
 // That `b` is the bits an outcome says: those bits, or any NaN.
-pub Gives = function (precision: Precision, outcome: Outcome, b: Nat) -> 0 Type {
+pub Gives = function (precision: Precision, outcome: Outcome, b: Nat) -> ghost Type {
     match outcome {
         .Bits(bits) { Eq(b, bits) }
         .Nan { Eq(class_of(precision, b), .Nan) }

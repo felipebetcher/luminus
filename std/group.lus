@@ -22,7 +22,7 @@ pub join_next = async function (
     F: const Machine,
     n: const Nat,
     at: Ref(GroupCell(F, n)),
-    members: 0 List(Option(F.Args)),
+    members: ghost List(Option(F.Args)),
     group: Group(at, members),
     bound: Bound,
 ) -> (result: Result(Unit, Stopped), group: Group(at, members)) {

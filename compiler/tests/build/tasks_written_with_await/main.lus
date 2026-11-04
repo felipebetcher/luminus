@@ -37,7 +37,7 @@ naps = async function (times: Times) -> u64 {
 
 parent = async function (times: Times) -> u64 {
     (heap = mine) = open_heap();
-    (made, state = heap) = memory.alloc(T = TaskCell(naps, (times)), state = mine);
+    (made, state = heap) = memory.allocate(T = TaskCell(naps, (times)), state = mine);
     .Some(value = (at = child, access = cell, alloc = owned)) = made else {
         .None {
             close_heap();
@@ -56,7 +56,7 @@ parent = async function (times: Times) -> u64 {
     puts(text = "the parent joined the task");
     driver.ended(at = child, held = back, joined = driver.surely(joined));
     (got) = memory.move_out(at = child.result.ref);
-    memory.free(at = child);
+    memory.deallocate(at = child);
     close_heap();
     got
 };
@@ -70,7 +70,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     second = system.after(now = first, duration = 1000000);
     times: Times = .Times(first, second);
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.alloc(T = TaskCell(parent, (times))).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(parent, (times))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = parent(times), at = root, rt = here, D = inline) else {
@@ -80,7 +80,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the task ended with 2"); }
         .No { puts(text = "the task gave another result"); }
     };
-    memory.free(at = root);
+    memory.deallocate(at = root);
     driver.close(rt = again);
     close_heap();
     .Ok(value = { })

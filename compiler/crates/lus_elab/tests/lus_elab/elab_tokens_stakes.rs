@@ -15,7 +15,7 @@ const FILE: &str = "elab_tokens_stakes";
 /// any part that comes back, and the whole.
 const INVARIANT: &str = "\
 (Part, part_sum) = std.memory;
-pub extern Name: 0 Type;
+pub extern Name: ghost Type;
 pub extern Stake: function (name: Name, part: Part) -> tracked Type;
 pub extern split_stake: tracked function (name: Name, p: Part, q: Part,
     stake: Stake(name, part_sum(p, q))) -> (left: Stake(name, p), right: Stake(name, q));

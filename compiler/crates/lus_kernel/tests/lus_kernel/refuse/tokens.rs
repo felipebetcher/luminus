@@ -1,5 +1,5 @@
 //! The program the tests of the four classes start from (`lang.md` 1.1): a
-//! declared type of each class, `Option`, the `0 type` `List`, a record of
+//! declared type of each class, `Option`, the `ghost type` `List`, a record of
 //! bytes and a token, functions of each kind, and what a test needs beside
 //! them: `Eq`, a `Bool` that runs, and three tracked declarations. A test
 //! adds its definitions, says the kind of each and which are actions, and
@@ -27,7 +27,7 @@ pub struct Tk {
     pub eq: TypeConId,
     /// `.Refl`.
     pub refl: CtorId,
-    /// `Bool = * type { Yes, No }`: a tag that runs.
+    /// `Bool = free type { Yes, No }`: a tag that runs.
     pub boolean: TypeConId,
     /// `.Yes`.
     pub yes: CtorId,
@@ -64,7 +64,7 @@ impl Tk {
         b.signature
             .builtins_mut()
             .set(Known::PreludeEq, Found::Type(eq));
-        // Bool = * type { Yes, No };
+        // Bool = free type { Yes, No };
         let boolean = b.declare_type_of("Bool", &[], &[], Some(Class::Many));
         let yes = b.declare_ctor(boolean, "Yes", &[], &[]);
         let no = b.declare_ctor(boolean, "No", &[], &[]);
@@ -127,7 +127,7 @@ impl Tk {
         self.t.b.written(Written::None, name, ty)
     }
 
-    /// A binder whose type is written `0 T`.
+    /// A binder whose type is written `ghost T`.
     pub fn ghost(&mut self, name: &str, ty: TermId) -> Binder {
         self.t.b.written(Written::Ghost, name, ty)
     }

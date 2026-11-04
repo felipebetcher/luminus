@@ -11,10 +11,10 @@ Op = type { Read(n: u64), Write(m: u64) };
 Mail = type { Asked(op: Op, bound: u64), Replied(r: u64) };
 
 Tried = type (box: Ref(Mail), asked: Op, bound: u64) {
-    Waiting(now: 0 Op, access: Access(box, .Init(.Asked(op = now, bound)))),
+    Waiting(now: ghost Op, access: Access(box, .Init(.Asked(op = now, bound)))),
 };
 
-look = function (box: Ref(Mail), asked: 0 Op, bound: 0 u64, access: Access(box, .Init(.Asked(op = asked, bound))))
+look = function (box: Ref(Mail), asked: ghost Op, bound: ghost u64, access: Access(box, .Init(.Asked(op = asked, bound))))
     -> (got: u64, tried: Tried(box, asked, bound)) {
     match box.op.ref {
         .Read {

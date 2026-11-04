@@ -6,7 +6,7 @@
 
 (Ref, Access) = std.memory;
 
-Box = 1 type { Box(c: Array(u64, 2), at: Ref(u64), read: Access(at, .Init(5))) };
+Box = linear type { Box(c: Array(u64, 2), at: Ref(u64), read: Access(at, .Init(5))) };
 
 make = function (at: Ref(u64), read: Access(at, .Init(5))) -> Box {
     .Box(c = [1, 2], at, read = read)

@@ -1879,7 +1879,7 @@ pub fn held_in<'r>(
     Ok(match holder {
         Held::Tracked => crate::roles::held_once(ctx, ty)?.then_some(Held::Tracked),
         Held::Program => match crate::roles::class_here(ctx, ty)? {
-            // A mark is read at each instance: on a type of class `0` there
+            // A mark is read at each instance: on a type of class `ghost` there
             // the field holds a fact (`lang.md` 1.2).
             _ if written == Written::Tracked => {
                 crate::roles::held_once(ctx, ty)?.then_some(Held::Tracked)

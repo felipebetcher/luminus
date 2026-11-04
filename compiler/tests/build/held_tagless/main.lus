@@ -48,7 +48,7 @@ small_of = function (picked: Pick(.No)) -> u64 {
 // An index the program holds: `side` is a value that runs, so which
 // constructor a `Piece(side)` holds is known only where a test on `side` has
 // run (lang.md 1.3 rule 5).
-Side = * type { Left, Right };
+Side = free type { Left, Right };
 
 Piece = type (side: Side) {
     Words(first: u64, second: u64, third: u64): Self(.Left),

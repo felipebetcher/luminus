@@ -96,7 +96,7 @@ fn item_name_loc(session: &Session, item: ItemRef) -> Option<Loc> {
     Some(Loc::new(file, found.name.span))
 }
 
-/// LUS6009 for each declared type or former of class `*` or `1` that the
+/// LUS6009 for each declared type or former of class `free` or `linear` that the
 /// backend has no layout for, at its declaration (`lang.md` 2.2). A value
 /// of such a type would be in the program with bytes nobody knows, so the
 /// declaration is refused whether or not the program has such a value. A
@@ -138,7 +138,7 @@ pub(crate) fn declared_types_with_no_layout(
                     loc,
                     format!(
                         "`{name}` is declared `{class} Type` and the backend has no layout for \
-                         it: declare a token `tracked Type`, or an opaque type `0 Type` held \
+                         it: declare a token `tracked Type`, or an opaque type `ghost Type` held \
                          behind a `Ref`, or define a `type` with its fields"
                     ),
                 )
@@ -151,7 +151,7 @@ pub(crate) fn declared_types_with_no_layout(
 }
 
 /// The class a declaration gives the type or the former it declares, when
-/// it is one of the two that are in the program: `*` or `1`. The type of a
+/// it is one of the two that are in the program: `free` or `linear`. The type of a
 /// former is a function type whose last result is the sort.
 fn declared_class(run: &Elaboration, ty: TermId) -> Option<&'static str> {
     let store = run.ctx().cx().store();
@@ -359,7 +359,7 @@ fn erased_at_instance_message(
     binder: &str,
     used: ErasedUse,
 ) -> String {
-    let class = format!("give `{binder}` the class `*` or `1`");
+    let class = format!("give `{binder}` the class `free` or `linear`");
     match used {
         ErasedUse::Read => format!("`{definition}` at `{argument}` erases what it reads: {class}"),
         ErasedUse::Match => format!(
@@ -445,7 +445,7 @@ pub(crate) fn code_of(error: &LowerError) -> Code {
         LowerError::DeclaredAsValue { .. } => codes::C_FUNCTION_AS_A_VALUE,
         LowerError::VectorToC { .. } => codes::VECTOR_TO_C,
         LowerError::TooDeep { .. } => codes::TERM_TOO_DEEP,
-        // A generic body that reads a binder no argument of class `0` erases
+        // A generic body that reads a binder no argument of class `ghost` erases
         // is one the checker should have refused: a defect, not the
         // program's fault (`lang.md` 5).
         LowerError::ErasedBinder { .. } | LowerError::Internal { .. } => codes::INTERNAL_ERROR,
@@ -572,10 +572,10 @@ mod tests {
     use lus_core::ids::CtorId;
 
     /// A type and a function over it, with the two modules every module
-    /// has in scope left empty. `Bit` is a `* type`, so `flip` runs
+    /// has in scope left empty. `Bit` is a `free type`, so `flip` runs
     /// (`lang.md` 1.2 and 2.4).
     const BIT: &str = "\
-pub Bit = * type { pub off, pub on };
+pub Bit = free type { pub off, pub on };
 pub flip = function (b: Bit) -> Bit {
     match b {
         .off { .on }
@@ -628,7 +628,7 @@ pub flip = function (b: Bit) -> Bit {
         // (`lang.md` section 8), whatever `flip` is.
         let text = format!(
             "{BIT}pub wrong = function (b: Bit) -> Bit {{ flip }};\n\
-             pub unused = function (b: 1 Bit) -> Bit {{ .off }};\n"
+             pub unused = function (b: linear Bit) -> Bit {{ .off }};\n"
         );
         let dir = written("kernel-with-errors", &text);
         let session = session_in(&dir);

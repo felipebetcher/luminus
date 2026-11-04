@@ -763,13 +763,13 @@ fn a_generic_read_takes_the_premise_and_passes_it_on() {
     let lacks = fails(
         "a_register_is_not_read_at_a_type_that_is_not_known",
         "LUS3005",
-        "pub fetch = function (T: * Type, at: Ref(T), held: Device(at)) -> (got: T, held) {\n\
+        "pub fetch = function (T: free Type, at: Ref(T), held: Device(at)) -> (got: T, held) {\n\
          \x20   device.read(at)\n\
          };\n",
     );
     assert!(lacks.text.contains("the layout of `T`"), "{}", lacks.text);
     let out = run("(Plain) = std.bytes;\n\
-         pub fetch = function (T: * Type, at: Ref(T), held: Device(at), plain: Plain(T))\n\
+         pub fetch = function (T: free Type, at: Ref(T), held: Device(at), plain: Plain(T))\n\
          \x20   -> (got: T, held) {\n\
          \x20   device.read(at, plain = plain)\n\
          };\n\

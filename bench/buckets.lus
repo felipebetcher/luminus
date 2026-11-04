@@ -22,7 +22,7 @@ Width = (size: u64, k: Nat, power: Eq(nat(size), pow2(k)), some: Lt(0, nat(size)
 
 // The width of a number of the generator, by its top two bits.
 width_of = function (x: u64) -> Width {
-    top = x >> 62;
+    (result = top) = shift_right(a = x, b = 62);
     .No = top == 0 else { .Yes { (size = 256, k = 8) } };
     .No = top == 1 else { .Yes { (size = 512, k = 9) } };
     .No = top == 2 else { .Yes { (size = 1024, k = 10) } };
@@ -35,14 +35,14 @@ widths = function (
     values: Ref(Array(Width, nat(count))),
     access: Access(values, [.Uninit; nat(count)]),
     seed: u64,
-) -> (cells: 0 Array(Width, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(Width, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         x = seed,
         xs: List(Width) = .Nil,
         xs_ok: Eq(nat(i), length(xs)),
         i_ok: Le(nat(i), nat(count)),
-        cells: 0 Array(Width, nat(count)),
+        cells: ghost Array(Width, nat(count)),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(Width))),
         access: Access(values, cells),
     ) {
@@ -68,13 +68,13 @@ widths = function (
 zeros = function (
     counters: Ref(Array(u64, 2048)),
     access: Access(counters, [.Uninit; 2048]),
-) -> (cells: 0 Array(u64, 2048), filled: Filled(cells), access: Access(counters, cells)) {
+) -> (cells: ghost Array(u64, 2048), filled: Filled(cells), access: Access(counters, cells)) {
     loop (
         i: u64 = 0,
         xs: List(u64) = .Nil,
         xs_ok: Eq(nat(i), length(xs)),
         i_ok: Le(nat(i), 2048),
-        cells: 0 Array(u64, 2048),
+        cells: ghost Array(u64, 2048),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(2048, nat(i))]), T = List(Content(u64))),
         access: Access(counters, cells),
     ) {
@@ -98,19 +98,19 @@ zeros = function (
 count_by = function (
     count: u64,
     keys: Ref(Array(u64, nat(count))),
-    k: 0 Array(u64, nat(count)),
+    k: ghost Array(u64, nat(count)),
     k_filled: Filled(k),
     k_read: Access(keys, k),
     counters: Ref(Array(u64, 2048)),
-    c: 0 Array(u64, 2048),
+    c: ghost Array(u64, 2048),
     c_filled: Filled(c),
     c_access: Access(counters, c),
     width: Width,
-) -> (k_read, c: 0 Array(u64, 2048), c_filled: Filled(c), c_access: Access(counters, c)) {
+) -> (k_read, c: ghost Array(u64, 2048), c_filled: Filled(c), c_access: Access(counters, c)) {
     (size, some = some) = width;
     loop (
         i: u64 = 0,
-        c: 0 Array(u64, 2048),
+        c: ghost Array(u64, 2048),
         c_filled: Filled(c),
         c_access: Access(counters, c),
     ) {
@@ -129,22 +129,22 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     count = inputs[0];
     tables = inputs[1];
     passes = inputs[2];
-    .Some(value = (at = keys)) = memory.alloc_array(count, T = u64).made else {
+    .Some(value = (at = keys)) = memory.allocate_array(count, T = u64).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Some(value = (at = table)) = memory.alloc_array(count = tables, T = Width).made else {
+    .Some(value = (at = table)) = memory.allocate_array(count = tables, T = Width).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Some(value = (at = counters)) = memory.alloc_array(count = 2048, T = u64).made else {
+    .Some(value = (at = counters)) = memory.allocate_array(count = 2048, T = u64).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = k, filled = k_filled) = data.random_u64(count, values = keys, seed = 1);
     (cells = t, filled = t_filled) = widths(count = tables, values = table, seed = 2);
     (cells = c0, filled = c0_filled) = zeros(counters);
-    done: (total: u64, c: 0 Array(u64, 2048), c_access: Access(counters, c)) = loop (
+    done: (total: u64, c: ghost Array(u64, 2048), c_access: Access(counters, c)) = loop (
         r: u64 = 0,
         total: u64 = 0,
-        c: 0 Array(u64, 2048) = c0,
+        c: ghost Array(u64, 2048) = c0,
         c_filled: Filled(c) = c0_filled,
         c_access: Access(counters, c),
     ) {
@@ -155,9 +155,9 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         self(r = r + 1, total = add_wrap(a = total, b = seen).sum, c = after, c_filled = after_filled)
     };
     (total) = done;
-    memory.free_array(at = keys);
-    memory.free_array(at = table);
-    memory.free_array(at = counters);
+    memory.deallocate_array(at = keys);
+    memory.deallocate_array(at = table);
+    memory.deallocate_array(at = counters);
     close_heap();
     report.print_hex(value = total);
     .Ok(value = { })

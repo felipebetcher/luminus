@@ -209,7 +209,7 @@ fn named<'r>(
     }
     let deeper = depth.saturating_add(1);
     let forced = ctx.force(ty)?;
-    // A value of a type of class `0` is no value the program has: a list
+    // A value of a type of class `ghost` is no value the program has: a list
     // there is no array.
     let record = matches!(forced, Value::TypeCon(..) | Value::TupleTy(..));
     if !record && !matches!(forced, Value::Array(_)) {

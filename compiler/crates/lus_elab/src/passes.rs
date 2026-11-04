@@ -613,7 +613,7 @@ fn usage_met<'r>(ctx: &Ctx<'_, 'r>, one: &Found) -> Option<(u32, u32, u32)> {
 }
 
 /// Where the last place the source wrote in `term` ends, in the file of
-/// `at`, or `0` when it wrote none there. A node that stands in two places
+/// `at`, or `ghost` when it wrote none there. A node that stands in two places
 /// is read once.
 fn furthest<'r>(ctx: &Ctx<'_, 'r>, term: TermId, at: Loc) -> u32 {
     let store = ctx.cx().store();
@@ -751,7 +751,7 @@ fn code_of(code: CheckCode) -> Code {
 /// LUS4001 writes `name` for the path, so that error says which path it is
 /// about and what did not fit. LUS6001 says which binder has a size and why.
 /// LUS4021 says what is called, and LUS2018 of a pass which binder of a
-/// `0 function` is used once. The other rows say the whole of it already, so
+/// `ghost function` is used once. The other rows say the whole of it already, so
 /// their data and their notes are all there is to add.
 fn message<'r>(ctx: &Ctx<'_, 'r>, error: &CheckError) -> String {
     let value = |key: &str| {
@@ -829,7 +829,7 @@ fn message<'r>(ctx: &Ctx<'_, 'r>, error: &CheckError) -> String {
     if error.code == CheckCode::CellCannotDie {
         let cell = value("cell").unwrap_or_default();
         return format!(
-            "`{cell}` holds a value used once at the `}}` of `main`: a cell of static memory ends `main` empty, or holding a value of class `*`"
+            "`{cell}` holds a value used once at the `}}` of `main`: a cell of static memory ends `main` empty, or holding a value of class `free`"
         );
     }
     // A prefix that does not fit says why, as the elaborator's own do.
@@ -839,9 +839,9 @@ fn message<'r>(ctx: &Ctx<'_, 'r>, error: &CheckError) -> String {
     if error.code == CheckCode::MarkMissing {
         return match (value("binder"), value("class")) {
             (Some(name), Some(class)) => {
-                format!("`{name}` is of class `{class}` in a `0 function`")
+                format!("`{name}` is of class `{class}` in a `ghost function`")
             }
-            _ => "this function is erased with no `0`".to_string(),
+            _ => "this function is erased with no `ghost`".to_string(),
         };
     }
     if error.code != CheckCode::Usage {
@@ -1176,14 +1176,14 @@ fn shown_plainly<'r>(ctx: &Ctx<'_, 'r>, datum: &Datum) -> String {
     }
 }
 
-/// A mark as an error writes it. The erased one is written `0`: the source
+/// A mark as an error writes it. The erased one is written `ghost`: the source
 /// writes it by leaving it out (`lang.md` 1.1), and a message that said
 /// nothing there would read as a mark that is missing.
 fn mark_text(mark: Mark) -> &'static str {
     match mark {
-        Mark::Erased => "0",
-        Mark::One => "1",
-        Mark::Many => "*",
+        Mark::Erased => "ghost",
+        Mark::One => "linear",
+        Mark::Many => "free",
         Mark::Tracked => "tracked",
     }
 }

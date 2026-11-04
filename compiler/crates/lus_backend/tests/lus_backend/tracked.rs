@@ -1,6 +1,6 @@
 //! The class `tracked` in the lowering (`lang.md` 1.1 and 5): a token is
 //! counted by the checker and is nothing in the program. A binder, a field,
-//! an argument and a result held `tracked` are erased as one held at `0` is,
+//! an argument and a result held `tracked` are erased as one held at `ghost` is,
 //! a tracked function has no symbol and no body, a type that needs a tag
 //! keeps it in the program and has none held `tracked`, and a binding of a
 //! call that is no term is one call. A type that needs no tag has none in
@@ -46,7 +46,7 @@ struct Hand {
 }
 
 impl Hand {
-    /// `Integer: function (sign: Sign, width: Width) -> * Type`, whose
+    /// `Integer: function (sign: Sign, width: Width) -> free Type`, whose
     /// `Integer(.Unsigned, .W64)` is `u64`, `Token: tracked Type` and
     /// `Option = type (T: Type) { None, Some(value: T) }`.
     fn new() -> Hand {
@@ -1053,7 +1053,7 @@ fn a_match_on_an_erased_value_of_a_type_with_one_constructor_is_no_instruction()
         let result = hand.word();
         let body = hand.b.var(0);
         let plain = hand.function("plain", &[x], result, body);
-        // apart = function (p: 0 Pair, x: u64) -> u64 { match p { .Pair(a, b) { x } } }:
+        // apart = function (p: ghost Pair, x: u64) -> u64 { match p { .Pair(a, b) { x } } }:
         // one constructor fits, its fields are not in the program, and the
         // `match` compiles to its branch (rule 5 of `lang.md` 1.3).
         let pair_ty = hand.b.type_con(pair);
@@ -1068,7 +1068,7 @@ fn a_match_on_an_erased_value_of_a_type_with_one_constructor_is_no_instruction()
             .b
             .match_on(scrutinee, pair, motive, &[(pair_of, taken)]);
         let apart = hand.function("apart", &[p, x], result, body);
-        // both = function (t: 0 (a: u64, b: u64), x: u64) -> u64 { match t { (a, b) { x } } }
+        // both = function (t: ghost (a: u64, b: u64), x: u64) -> u64 { match t { (a, b) { x } } }
         let (a, b) = (hand.of_word("a"), hand.of_word("b"));
         let tuple_ty = hand.b.tuple_ty(&[a, b]);
         let t = hand.b.erased("t", tuple_ty);

@@ -37,7 +37,7 @@
     (params
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder items
         (type
@@ -159,7 +159,7 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder A
       (type
@@ -229,7 +229,7 @@
           (call
             (path
               (name A)
-              alloc_array)
+              allocate_array)
             (arg
               (name state))
             (arg count
@@ -278,11 +278,11 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -304,7 +304,7 @@
                 (name inst)))))))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Vec)
             (arg T
@@ -355,11 +355,11 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -368,7 +368,7 @@
           Instance)))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Vec)
             (arg T
@@ -392,11 +392,11 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -405,7 +405,7 @@
           Instance)))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Vec)
             (arg T
@@ -441,11 +441,11 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -467,7 +467,7 @@
                 (name inst)))))))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Vec)
             (arg T
@@ -568,11 +568,11 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -594,7 +594,7 @@
                 (name inst)))))))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Vec)
             (arg T
@@ -637,7 +637,7 @@
       (tuple_type
         (binder after
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Vec)
                 (arg
@@ -730,7 +730,7 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder A
       (type
@@ -764,7 +764,7 @@
                 (name inst)))))))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Vec)
             (arg T
@@ -813,7 +813,7 @@
         (given state)
         (binder after
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Vec)
                 (arg
@@ -1061,7 +1061,7 @@
                   (call
                     (path
                       (name A)
-                      alloc_array)
+                      allocate_array)
                     (arg state
                       (name resized))
                     (arg count
@@ -1166,7 +1166,7 @@
                   (call
                     (path
                       (name A)
-                      free_array)
+                      deallocate_array)
                     (arg state
                       (name given))
                     (arg at
@@ -1193,7 +1193,7 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder A
       (type
@@ -1227,7 +1227,7 @@
                 (name inst)))))))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Vec)
             (arg T
@@ -1257,7 +1257,7 @@
         (given state)
         (binder after
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Vec)
                 (arg
@@ -1388,11 +1388,11 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -1414,7 +1414,7 @@
                 (name inst)))))))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Vec)
             (arg T
@@ -1456,7 +1456,7 @@
       (tuple_type
         (binder after
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Vec)
                 (arg
@@ -1680,7 +1680,7 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder A
       (type
@@ -1714,7 +1714,7 @@
                 (name inst)))))))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Vec)
             (arg T
@@ -1747,7 +1747,7 @@
         (given state)
         (binder after
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Vec)
                 (arg
@@ -1894,11 +1894,11 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -1920,7 +1920,7 @@
                 (name inst)))))))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Vec)
             (arg T
@@ -1941,7 +1941,7 @@
       (tuple_type
         (binder after
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Vec)
                 (arg
@@ -1967,11 +1967,11 @@
             (name vector)
             len)
           (number 0))))))
-(def (pub) free
+(def (pub) deallocate
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder A
       (type
@@ -2017,7 +2017,7 @@
           (call
             (path
               (name A)
-              free_array)
+              deallocate_array)
             (arg
               (name state))
             (arg at
@@ -2028,7 +2028,7 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder A
       (type
@@ -2053,7 +2053,7 @@
                 (name inst)))))))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Vec)
             (arg T
@@ -2278,11 +2278,11 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder A
       (type
-        (mark 0
+        (mark ghost
           (name Allocator))))
     (binder inst
       (type
@@ -2304,7 +2304,7 @@
                 (name inst)))))))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Vec)
             (arg T
@@ -2455,7 +2455,7 @@
         (let
           (name item)
           (type
-            (mark 0
+            (mark ghost
               (name T)))
           (call
             (name nth)

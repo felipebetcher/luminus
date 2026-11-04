@@ -16,7 +16,7 @@ look = function (
     t: Ref(Words),
     u: Ref(Words),
     is: Eq(u, t),
-    v: 0 Words,
+    v: ghost Words,
     a: Access(t.a.ref, .Init(v.a)),
     b: Access(t.b.ref, .Init(v.b)),
     c: Access(t.c.ref, .Init(v.c)),

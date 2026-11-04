@@ -20,14 +20,14 @@ const NAMES: &str = "\
 (Ref, Part, Access, size, align, Aligned) = std.memory;
 bytes = std.bytes;
 (Valid) = std.bytes;
-pub extern fill: function (n: Nat, at: Ref(Array(Byte, n)), cells: 0 Array(Byte, n),
+pub extern fill: function (n: Nat, at: Ref(Array(Byte, n)), cells: ghost Array(Byte, n),
                            access: Access(at, cells))
-    -> (values: 0 Array(Byte, n), access: Access(at, values));
+    -> (values: ghost Array(Byte, n), access: Access(at, values));
 pub extern fill_word: function (at: Ref(Array(Byte, size(u64))),
-                                cells: 0 Array(Byte, size(u64)), access: Access(at, cells))
-    -> (values: 0 Array(Byte, size(u64)), valid: Valid(u64, values),
+                                cells: ghost Array(Byte, size(u64)), access: Access(at, cells))
+    -> (values: ghost Array(Byte, size(u64)), valid: Valid(u64, values),
         kept: bytes.Kept(u64, values, 1), access: Access(at, values));
-pub extern peek: function (at: Ref(u64), held: 0 u64, part: Part, access: Access(at, held, part))
+pub extern peek: function (at: Ref(u64), held: ghost u64, part: Part, access: Access(at, held, part))
     -> (count: u64, access);
 ";
 
@@ -62,7 +62,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn the_access_to_a_cell_answers_at_its_bytes() {
     let out = passes(
         "the_access_to_a_cell_answers_at_its_bytes",
-        "pub over = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+        "pub over = function (word: Ref(u64), v: ghost u64, access: Access(word, v))\n\
          \x20   -> (at: Ref(Array(Byte, size(u64))), access: Access(at, _)) {\n\
          \x20   raw = bytes.bytes_of(at = word);\n\
          \x20   (values) = fill(at = raw);\n\
@@ -81,7 +81,7 @@ fn the_access_to_a_cell_answers_at_its_bytes() {
 fn the_bytes_hold_the_bytes_of_the_content() {
     passes(
         "the_bytes_hold_the_bytes_of_the_content",
-        "pub seen = function (word: Ref(u64), v: 0 u64, part: Part, access: Access(word, v, part))\n\
+        "pub seen = function (word: Ref(u64), v: ghost u64, part: Part, access: Access(word, v, part))\n\
          \x20   -> (at: Ref(Array(Byte, size(u64))),\n\
          \x20       access: Access(at, bytes.content_bytes(.Init(v)), part)) {\n\
          \x20   (at = bytes.bytes_of(at = word))\n\
@@ -113,7 +113,7 @@ fn no_access_to_the_cell_is_no_access_to_its_bytes() {
 fn bytes_that_are_a_value_answer_at_the_cell() {
     let out = passes(
         "bytes_that_are_a_value_answer_at_the_cell",
-        "pub read = function (raw: Ref(Array(Byte, size(u64))), cells: 0 Array(Byte, size(u64)),\n\
+        "pub read = function (raw: Ref(Array(Byte, size(u64))), cells: ghost Array(Byte, size(u64)),\n\
          \x20                    valid: Valid(u64, cells), kept: bytes.Kept(u64, cells, 1),\n\
          \x20                    aligned: Aligned(u64, raw),\n\
          \x20                    access: Access(raw, cells))\n\
@@ -133,7 +133,7 @@ fn bytes_not_known_to_be_numbers_are_no_integer() {
     let out = fails(
         "bytes_not_known_to_be_numbers_are_no_integer",
         "LUS3005",
-        "pub read = function (raw: Ref(Array(Byte, size(u64))), cells: 0 Array(Byte, size(u64)),\n\
+        "pub read = function (raw: Ref(Array(Byte, size(u64))), cells: ghost Array(Byte, size(u64)),\n\
          \x20                    aligned: Aligned(u64, raw), access: Access(raw, cells))\n\
          \x20   -> (count: u64, access: Access(bytes.value_at(raw, T = u64), _)) {\n\
          \x20   (count) = peek(at = bytes.value_at(raw, T = u64));\n\
@@ -155,7 +155,7 @@ fn an_address_not_aligned_for_the_type_is_no_cell() {
     let out = fails(
         "an_address_not_aligned_for_the_type_is_no_cell",
         "LUS3001",
-        "pub read = function (raw: Ref(Array(Byte, size(u64))), cells: 0 Array(Byte, size(u64)),\n\
+        "pub read = function (raw: Ref(Array(Byte, size(u64))), cells: ghost Array(Byte, size(u64)),\n\
          \x20                    valid: Valid(u64, cells), kept: bytes.Kept(u64, cells, 1),\n\
          \x20                    access: Access(raw, cells))\n\
          \x20   -> (count: u64, access: Access(bytes.value_at(raw, T = u64), _)) {\n\
@@ -208,7 +208,7 @@ fn bytes_that_nothing_defined_are_no_empty_cell_of_a_type_with_an_erased_field()
 fn the_bytes_of_a_cell_are_the_cell_again() {
     let out = passes(
         "the_bytes_of_a_cell_are_the_cell_again",
-        "pub again = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+        "pub again = function (word: Ref(u64), v: ghost u64, access: Access(word, v))\n\
          \x20   -> (count: u64, access: Access(word, _)) {\n\
          \x20   (values) = fill_word(at = bytes.bytes_of(at = word));\n\
          \x20   (count) = peek(at = word);\n\
@@ -228,7 +228,7 @@ fn bytes_written_over_a_cell_are_not_the_cell_again() {
     fails(
         "bytes_written_over_a_cell_are_not_the_cell_again",
         "LUS3005",
-        "pub again = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+        "pub again = function (word: Ref(u64), v: ghost u64, access: Access(word, v))\n\
          \x20   -> (count: u64, access: Access(word, _)) {\n\
          \x20   (values) = fill(at = bytes.bytes_of(at = word));\n\
          \x20   (count) = peek(at = word);\n\
@@ -245,10 +245,10 @@ fn numbers_over_a_cell_are_the_cell_again() {
     let out = passes(
         "numbers_over_a_cell_are_the_cell_again",
         "pub extern fill_numbers: function (at: Ref(Array(Byte, size(u64))),\n\
-         \x20       cells: 0 Array(Byte, size(u64)), access: Access(at, cells))\n\
+         \x20       cells: ghost Array(Byte, size(u64)), access: Access(at, cells))\n\
          \x20   -> (values: List(u8), long: Eq(length(bytes.numbers(values)), size(u64)),\n\
          \x20       access: Access(at, contents(bytes.numbers(values))));\n\
-         pub again = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+         pub again = function (word: Ref(u64), v: ghost u64, access: Access(word, v))\n\
          \x20   -> (count: u64, access: Access(word, _)) {\n\
          \x20   (values) = fill_numbers(at = bytes.bytes_of(at = word));\n\
          \x20   (count) = peek(at = word);\n\
@@ -266,7 +266,7 @@ fn numbers_over_a_cell_are_the_cell_again() {
 fn the_cell_over_the_bytes_of_a_value_holds_that_value() {
     let out = passes(
         "the_cell_over_the_bytes_of_a_value_holds_that_value",
-        "pub copy = function (a: Ref(u64), b: Ref(u64), v: 0 u64, w: 0 u64,\n\
+        "pub copy = function (a: Ref(u64), b: Ref(u64), v: ghost u64, w: ghost u64,\n\
          \x20                    from: Access(a, v), to: Access(b, w))\n\
          \x20   -> (from: Access(a, v), to: Access(b, v)) {\n\
          \x20   bytes.copy_bytes(count = 8, source = bytes.bytes_of(at = a),\n\
@@ -286,7 +286,7 @@ fn the_cell_over_the_bytes_of_a_value_holds_that_value() {
 fn bytes_that_are_no_value_are_forgotten_where_the_cell_is_asked_empty() {
     let out = passes(
         "bytes_that_are_no_value_are_forgotten_where_the_cell_is_asked_empty",
-        "pub empty = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+        "pub empty = function (word: Ref(u64), v: ghost u64, access: Access(word, v))\n\
          \x20   -> (access: Access(word, .Uninit)) {\n\
          \x20   (values) = fill(at = bytes.bytes_of(at = word));\n\
          };\n",
@@ -303,7 +303,7 @@ fn from_bytes_of_numbers_is_no_address() {
     let out = fails(
         "from_bytes_of_numbers_is_no_address",
         "LUS3005",
-        "pub forged = 0 function (k: u8) -> Ref(u64) {\n\
+        "pub forged = ghost function (k: u8) -> Ref(u64) {\n\
          \x20   bytes.from_bytes(_, T = Ref(u64), bytes = [.Init(bytes.number(n = k)); 8])\n\
          };\n",
     );
@@ -318,10 +318,10 @@ fn bytes_at_any_address_are_no_aligned_cell() {
     let out = fails(
         "bytes_at_any_address_are_no_aligned_cell",
         "LUS3001",
-        "pub extern peek_half: function (at: Ref(u32), held: 0 u32, part: Part,\n\
+        "pub extern peek_half: function (at: Ref(u32), held: ghost u32, part: Part,\n\
          \x20                              access: Access(at, held, part))\n\
          \x20   -> (count: u32, access);\n\
-         pub read = function (raw: Ref(Array(Byte, size(u32))), cells: 0 Array(Byte, size(u32)),\n\
+         pub read = function (raw: Ref(Array(Byte, size(u32))), cells: ghost Array(Byte, size(u32)),\n\
          \x20                    valid: Valid(u32, cells), kept: bytes.Kept(u32, cells, 1),\n\
          \x20                    access: Access(raw, cells))\n\
          \x20   -> (count: u32, access: Access(bytes.value_at(raw, T = u32), _)) {\n\
@@ -355,7 +355,7 @@ fn a_byte_not_known_to_be_full_is_not_read() {
     fails(
         "a_byte_not_known_to_be_full_is_not_read",
         "LUS4005",
-        "pub first = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+        "pub first = function (word: Ref(u64), v: ghost u64, access: Access(word, v))\n\
          \x20   -> (byte: Byte, at: Ref(Array(Byte, size(u64))), access: Access(at, _)) {\n\
          \x20   raw = bytes.bytes_of(at = word);\n\
          \x20   (values) = fill(at = raw);\n\
@@ -372,7 +372,7 @@ fn a_byte_not_known_to_be_full_is_not_read() {
 fn a_write_over_bytes_that_are_no_value_forgets_them() {
     let out = passes(
         "a_write_over_bytes_that_are_no_value_forgets_them",
-        "pub again = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+        "pub again = function (word: Ref(u64), v: ghost u64, access: Access(word, v))\n\
          \x20   -> (access: Access(word, 7)) {\n\
          \x20   (values) = fill(at = bytes.bytes_of(at = word));\n\
          \x20   mut word.deref = 7;\n\
@@ -390,7 +390,7 @@ fn a_write_over_bytes_that_are_no_value_forgets_them() {
 fn a_write_over_bytes_cut_by_range_mends_them_and_forgets_them() {
     let out = agrees(
         "memory = std.memory;\n\
-         pub again = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+         pub again = function (word: Ref(u64), v: ghost u64, access: Access(word, v))\n\
          \x20   -> (access: Access(word, 7)) {\n\
          \x20   raw = bytes.bytes_of(at = word);\n\
          \x20   (piece = low) = memory.slice(at = raw, from = 0, count = 4);\n\
@@ -418,7 +418,7 @@ fn a_write_to_the_cell_over_bytes_held_as_pieces_forgets_them() {
     ] {
         let out = agrees(&format!(
             "memory = std.memory;\n\
-             pub again = function (raw: Ref(Array(Byte, size(u64))), cells: 0 Array(Byte, size(u64)),\n\
+             pub again = function (raw: Ref(Array(Byte, size(u64))), cells: ghost Array(Byte, size(u64)),\n\
              \x20                     aligned: Aligned(u64, raw), access: Access(raw, cells))\n\
              \x20   -> (access: Access(bytes.value_at(raw, T = u64), 7)) {{\n\
              {cut}\
@@ -440,7 +440,7 @@ fn a_write_to_the_cell_over_bytes_held_as_pieces_forgets_them() {
 #[test]
 fn a_write_over_bytes_held_in_two_parts_joins_them_first() {
     let out = agrees(
-        "pub again = function (word: Ref(u64), cells: 0 Array(Byte, size(u64)),\n\
+        "pub again = function (word: Ref(u64), cells: ghost Array(Byte, size(u64)),\n\
          \x20                     aligned: Aligned(u64, bytes.bytes_of(at = word)),\n\
          \x20                     left: Access(bytes.bytes_of(at = word), cells, 1/2),\n\
          \x20                     right: Access(bytes.bytes_of(at = word), cells, 1/2))\n\
@@ -459,7 +459,7 @@ fn a_write_over_bytes_held_in_two_parts_joins_them_first() {
 #[test]
 fn a_write_over_bytes_held_below_part_1_is_not_whole() {
     let out = run(
-        "pub again = function (word: Ref(u64), cells: 0 Array(Byte, size(u64)),\n\
+        "pub again = function (word: Ref(u64), cells: ghost Array(Byte, size(u64)),\n\
          \x20                     aligned: Aligned(u64, bytes.bytes_of(at = word)),\n\
          \x20                     left: Access(bytes.bytes_of(at = word), cells, 1/2))\n\
          \x20   -> (access: Access(word, 7, 1/2)) {\n\
@@ -478,7 +478,7 @@ fn a_write_over_bytes_held_below_part_1_is_not_whole() {
 #[test]
 fn a_write_to_a_field_over_bytes_that_are_no_record_is_refused() {
     let out = run("pub Pair = type { pub Pair(x: u32, y: u32), };\n\
-         pub again = function (p: Ref(Pair), v: 0 Pair, access: Access(p, v))\n\
+         pub again = function (p: Ref(Pair), v: ghost Pair, access: Access(p, v))\n\
          \x20   -> (access: Access(p, _)) {\n\
          \x20   (values) = fill(at = bytes.bytes_of(at = p));\n\
          \x20   mut p.x = 7;\n\
@@ -525,13 +525,13 @@ fn the_size_of_a_type_that_is_not_closed_is_stuck() {
 /// A closed type of several constructors is laid out where a field's type is
 /// a call stuck on a field before it: the `match` it unfolds to waits on that
 /// field and names no other variable, so whether the constructor is built is
-/// the same at every value (`lang.md` 2.10). `Gate(mode)` is `0` by the sort
+/// the same at every value (`lang.md` 2.10). `Gate(mode)` is `ghost` by the sort
 /// `Gate` declares (`lang.md` 1.3), so `One` is its `u64`, under a tag.
 #[test]
 fn a_field_stuck_on_a_field_before_it_leaves_the_size_known() {
     agrees(
-        "Mode = 0 type { A, B };\n\
-         Gate = function (mode: Mode) -> 0 Type { match mode { .A { Unit } .B { Empty } } };\n\
+        "Mode = ghost type { A, B };\n\
+         Gate = function (mode: Mode) -> ghost Type { match mode { .A { Unit } .B { Empty } } };\n\
          pub Item = type { One(mode: Mode, gate: Gate(mode), n: u64), Two(n: u64) };\n\
          pub sixteen = function (at: Ref(Array(Byte, size(Item))))\n\
          \x20   -> Ref(Array(Byte, 16)) { at };\n",
@@ -666,13 +666,13 @@ fn a_full_cell_is_its_bytes_at_any_part() {
     passes(
         "a_full_cell_is_its_bytes_at_any_part",
         "memory = std.memory;\n\
-         pub half = function (word: Ref(u64), held: 0 u64, part: Part,\n\
+         pub half = function (word: Ref(u64), held: ghost u64, part: Part,\n\
          \x20                     access: Access(word, held, part))\n\
          \x20   -> (raw: Ref(Array(Byte, size(u64))),\n\
          \x20       access: Access(raw, bytes.content_bytes(held), part)) {\n\
          \x20   (raw = bytes.bytes_of(at = word))\n\
          };\n\
-         pub back = function (word: Ref(u64), held: 0 u64, access: Access(word, held, 1/2))\n\
+         pub back = function (word: Ref(u64), held: ghost u64, access: Access(word, held, 1/2))\n\
          \x20   -> (count: u64, access: Access(word, held, 1/2)) {\n\
          \x20   raw = bytes.bytes_of(at = word);\n\
          \x20   (number = seen) = memory.expose(at = raw);\n\
@@ -707,7 +707,7 @@ fn a_cell_not_known_full_all_the_way_down_below_part_1_is_not_its_bytes() {
         "an_array_of_arrays_below_part_1_is_not_its_bytes",
         "LUS4019",
         "pub half = function (rows: Ref(Array(Array(Byte, 2), 2)),\n\
-         \x20                     held: 0 Array(Array(Byte, 2), 2),\n\
+         \x20                     held: ghost Array(Array(Byte, 2), 2),\n\
          \x20                     access: Access(rows, held, 1/2))\n\
          \x20   -> (raw: Ref(Array(Byte, 4)), access: Access(raw, bytes.content_bytes(held, T = Array(Array(Byte, 2), 2)), 1/2)) {\n\
          \x20   (raw = bytes.bytes_of(at = rows))\n\
@@ -715,7 +715,7 @@ fn a_cell_not_known_full_all_the_way_down_below_part_1_is_not_its_bytes() {
     );
     assert!(out.text.contains("full all the way down"), "{}", out.text);
     let out = run(
-        "pub half = function (words: Ref(Array(u16, 2)), held: 0 Array(u16, 2),\n\
+        "pub half = function (words: Ref(Array(u16, 2)), held: ghost Array(u16, 2),\n\
          \x20                     access: Access(words, held, 1/2))\n\
          \x20   -> (raw: Ref(Array(Byte, 4)), access: Access(raw, bytes.content_bytes(held, T = Array(u16, 2)), 1/2)) {\n\
          \x20   (raw = bytes.bytes_of(at = words))\n\
@@ -723,7 +723,7 @@ fn a_cell_not_known_full_all_the_way_down_below_part_1_is_not_its_bytes() {
     );
     assert_eq!(out.codes, vec!["LUS4019".to_string()], "{}", out.text);
     let out = run(
-        "pub half = function (T: Type, at: Ref(T), held: 0 T, access: Access(at, held, 1/2))\n\
+        "pub half = function (T: Type, at: Ref(T), held: ghost T, access: Access(at, held, 1/2))\n\
          \x20   -> (raw: Ref(Array(Byte, size(T))),\n\
          \x20       access: Access(raw, bytes.content_bytes(held), 1/2)) {\n\
          \x20   (raw = bytes.bytes_of(at))\n\
@@ -745,7 +745,7 @@ fn an_array_of_cells_is_its_bytes_at_any_part() {
          \x20   (raw = bytes.bytes_of(at = words))\n\
          };\n\
          pub whole = function (rows: Ref(Array(Array(Byte, 2), 2)),\n\
-         \x20                      held: 0 Array(Array(Byte, 2), 2), access: Access(rows, held))\n\
+         \x20                      held: ghost Array(Array(Byte, 2), 2), access: Access(rows, held))\n\
          \x20   -> (raw: Ref(Array(Byte, 4)), access: Access(raw, bytes.content_bytes(held, T = Array(Array(Byte, 2), 2)))) {\n\
          \x20   (raw = bytes.bytes_of(at = rows))\n\
          };\n",
@@ -761,7 +761,7 @@ fn a_frozen_piece_of_an_address_is_that_byte_of_its_number() {
     passes(
         "a_frozen_piece_of_an_address_is_that_byte_of_its_number",
         "(address) = std.memory;\n\
-         pub low = function (slot: Ref(Ref(u64)), p: 0 Ref(u64), access: Access(slot, p))\n\
+         pub low = function (slot: Ref(Ref(u64)), p: ghost Ref(u64), access: Access(slot, p))\n\
          \x20   -> (values: List(u8),\n\
          \x20       byte: Eq(content_at(contents(bytes.numbers(values)), 0),\n\
          \x20                .Init(bytes.number(n = bytes.value(b = bytes.piece(p, 0))))),\n\

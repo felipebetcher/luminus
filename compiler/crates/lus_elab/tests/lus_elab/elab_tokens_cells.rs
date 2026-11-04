@@ -21,7 +21,7 @@ use lus_testkit::{repo_root, snapshot};
 
 /// The prelude, as the library writes it.
 const PRELUDE: &str = "\
-pub Unit = * type { pub Unit };
+pub Unit = free type { pub Unit };
 pub Empty = type { };
 pub Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
@@ -42,7 +42,7 @@ pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> 
 pub cong = function (
     A: Type,
     B: Type,
-    f: 0 function (x: A) -> B,
+    f: ghost function (x: A) -> B,
     a: A,
     b: A,
     eq: Eq(a, b),
@@ -53,8 +53,8 @@ pub cong = function (
 };
 pub cast = function (
     T: Type,
-    from: 0 T,
-    to: 0 T,
+    from: ghost T,
+    to: ghost T,
     Family: function (x: T) -> Type,
     value: Family(from),
     eq: Eq(from, to),
@@ -71,13 +71,13 @@ pub Nat = type {
     pub Zero,
     pub Succ(pred: Self),
 };
-pub Content = 0 type (T: Type) {
+pub Content = ghost type (T: Type) {
     pub Uninit,
     pub Init(value: T),
 };
-pub Trivial = 0 type { pub Trivial };
-pub Filled = function (T: Type, value: T) -> 0 Type { Trivial };
-pub Full = 0 type (T: Type, content: Content(T)) {
+pub Trivial = ghost type { pub Trivial };
+pub Filled = function (T: Type, value: T) -> ghost Type { Trivial };
+pub Full = ghost type (T: Type, content: Content(T)) {
     pub Full(value: T, filled: Filled(value)): Self(.Init(value)),
 };
 ";
@@ -91,17 +91,17 @@ pub extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
 
 /// `memory.lus`, as far as the programs go.
 const MEMORY: &str = "\
-pub extern Ref: function (T: Type) -> * Type;
-pub Above = 0 type { Last(n: Nat), More(n: Nat, rest: Self) };
-pub Part = 0 type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };
+pub extern Ref: function (T: Type) -> free Type;
+pub Above = ghost type { Last(n: Nat), More(n: Nat, rest: Self) };
+pub Part = ghost type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };
 pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)
     -> tracked Type;
-pub extern Frozen: function (T: Type, at: Ref(T), content: Content(T)) -> 0 Type;
-pub extern Gave: function (T: tracked Type, token: 0 T, rest: Type) -> 0 Type;
+pub extern Frozen: function (T: Type, at: Ref(T), content: Content(T)) -> ghost Type;
+pub extern Gave: function (T: tracked Type, token: ghost T, rest: Type) -> ghost Type;
 pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1, taken: Type = Unit)
     -> tracked Type;
 pub extern read: function (
-    T: * Type,
+    T: free Type,
     at: Ref(T),
     content: Content(T),
     part: Part,
@@ -109,30 +109,30 @@ pub extern read: function (
     access: Access(at, content, part),
 ) -> (got: T, same: Eq(.Init(got), content), access);
 pub extern move_out: function (
-    T: 1 Type,
+    T: linear Type,
     at: Ref(T),
     content: Content(T),
     full: Full(content),
     access: Access(at, content),
 ) -> (got: T, same: Eq(.Init(got), content), access: Access(at, .Uninit));
-pub extern write: function (T: 1 Type, at: Ref(T), access: Access(at, .Uninit), value: T)
+pub extern write: function (T: linear Type, at: Ref(T), access: Access(at, .Uninit), value: T)
     -> (access: Access(at, value));
-pub extern Region: 0 Type;
+pub extern Region: ghost Type;
 pub extern heap: Region;
 pub extern Heap: tracked Type;
 pub extern Alloc: function (T: Type, at: Ref(T), by: Region = heap, part: Part = 1)
     -> tracked Type;
-pub extern alloc: function (T: 1 Type, state: Heap)
+pub extern allocate: function (T: linear Type, state: Heap)
     -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at))));
-pub extern free: function (
-    T: 1 Type,
+pub extern deallocate: function (
+    T: linear Type,
     state: Heap,
     at: Ref(T),
     access: Access(at, .Uninit),
     alloc: Alloc(at),
 ) -> (state);
 pub extern forget: tracked function (
-    T: * Type,
+    T: free Type,
     at: Ref(T),
     content: Content(T),
     access: Access(at, content),
@@ -150,16 +150,16 @@ pub extern freeze: tracked function (
 const EFFECTS: &str = "\
 (Ref, Part, Access, Frozen) = std.memory;
 pub extern Host: tracked Type;
-pub extern Str: * Type;
+pub extern Str: free Type;
 pub extern puts: function (
     host: Host,
     text: Ref(Str),
-    bytes: 0 Str,
+    bytes: ghost Str,
     part: Part,
     read: Access(text, bytes, part),
 ) -> (host, read);
-pub extern named: function (text: Ref(Str), bytes: 0 Str, frozen: Frozen(text, bytes)) -> u64;
-pub extern Thread: 1 Type;
+pub extern named: function (text: Ref(Str), bytes: ghost Str, frozen: Frozen(text, bytes)) -> u64;
+pub extern Thread: linear Type;
 pub extern join: function (thread: Thread) -> u64;
 ";
 
@@ -271,7 +271,7 @@ fn a_local_with_an_address_is_written_through_it_and_read_by_name() {
 fn two_locals_are_swapped_through_their_addresses() {
     let out = accepted(
         "two_locals_are_swapped_through_their_addresses",
-        "pub swap = function (a: Ref(u64), b: Ref(u64), x: 0 u64, y: 0 u64, left: Access(a, x), right: Access(b, y))\n\
+        "pub swap = function (a: Ref(u64), b: Ref(u64), x: ghost u64, y: ghost u64, left: Access(a, x), right: Access(b, y))\n\
          \x20   -> (left: Access(a, y), right: Access(b, x)) {\n\
          \x20   first = a.deref;\n\
          \x20   second = b.deref;\n\
@@ -292,21 +292,21 @@ fn two_locals_are_swapped_through_their_addresses() {
     );
 }
 
-/// `alloc` gives an address, its access, empty, and its `Alloc`; a write
-/// fills the cell, a read copies the value out, and `free` takes the three
-/// back (`lang.md` 2.10 and 4.2). `free` asks the cell `.Uninit` and it
-/// holds a `u64`, of class `*`: the content is forgotten in front.
+/// `allocate` gives an address, its access, empty, and its `Alloc`; a write
+/// fills the cell, a read copies the value out, and `deallocate` takes the three
+/// back (`lang.md` 2.10 and 4.2). `deallocate` asks the cell `.Uninit` and it
+/// holds a `u64`, of class `free`: the content is forgotten in front.
 #[test]
 fn a_cell_is_allocated_written_read_and_freed() {
     let out = accepted(
         "a_cell_is_allocated_written_read_and_freed",
         "pub demo = function (state: Heap) -> (state, got: u64) {\n\
-         \x20   .Some(value = (at = cell)) = memory.alloc(T = u64).made else {\n\
+         \x20   .Some(value = (at = cell)) = memory.allocate(T = u64).made else {\n\
          \x20       .None { (got = 0) }\n\
          \x20   };\n\
          \x20   mut cell.deref = 7;\n\
          \x20   seven = cell.deref;\n\
-         \x20   memory.free(at = cell);\n\
+         \x20   memory.deallocate(at = cell);\n\
          \x20   (got = seven)\n\
          };\n",
     );
@@ -334,20 +334,20 @@ fn a_value_read_is_the_content_by_conversion() {
     assert!(out.dump.contains("(value, Refl(u64, 7))"), "{}", out.dump);
 }
 
-/// A write over a content of class `*` is a call of `forget` then of
+/// A write over a content of class `free` is a call of `forget` then of
 /// `write`, and a cell that holds one is freed as it is: the search writes
-/// `forget` in front of the `free` that asks it empty (`lang.md` 2.10).
+/// `forget` in front of the `deallocate` that asks it empty (`lang.md` 2.10).
 #[test]
 fn a_copyable_content_is_written_over_and_forgotten() {
     let out = accepted(
         "a_copyable_content_is_written_over_and_forgotten",
         "pub demo = function (state: Heap) -> (state) {\n\
-         \x20   .Some(value = (at = cell)) = memory.alloc(T = u64).made else {\n\
+         \x20   .Some(value = (at = cell)) = memory.allocate(T = u64).made else {\n\
          \x20       .None { }\n\
          \x20   };\n\
          \x20   mut cell.deref = 7;\n\
          \x20   mut cell.deref = 8;\n\
-         \x20   memory.free(at = cell);\n\
+         \x20   memory.deallocate(at = cell);\n\
          };\n",
     );
     assert!(
@@ -386,7 +386,7 @@ fn a_function_returns_the_address_of_its_local() {
 fn a_part_literal_stands_in_a_signature() {
     let out = accepted(
         "a_part_literal_stands_in_a_signature",
-        "pub half = function (at: Ref(u64), x: 0 u64, read: Access(at, x, 1/2)) -> (read) { };\n",
+        "pub half = function (at: Ref(u64), x: ghost u64, read: Access(at, x, 1/2)) -> (read) { };\n",
     );
     assert!(
         out.dump.contains("Access(u64, at, Init(u64, x), 1/2)"),
@@ -421,7 +421,7 @@ fn a_string_literal_comes_with_its_frozen() {
 fn an_access_is_found_at_an_address_proved_the_same() {
     let out = accepted(
         "an_access_is_found_at_an_address_proved_the_same",
-        "pub through = function (p: Ref(u64), q: Ref(u64), x: 0 u64, same: Eq(q, p), access: Access(p, x))\n\
+        "pub through = function (p: Ref(u64), q: Ref(u64), x: ghost u64, same: Eq(q, p), access: Access(p, x))\n\
          \x20   -> (got: u64, access: Access(p, x)) {\n\
          \x20   value = q.deref;\n\
          \x20   (got = value)\n\
@@ -464,18 +464,18 @@ fn a_read_of_an_empty_cell_is_refused() {
         "a_read_of_an_empty_cell_is_refused",
         "LUS4005",
         "pub empty = function (state: Heap) -> (state, got: u64) {\n\
-         \x20   .Some(value = (at = cell)) = memory.alloc(T = u64).made else {\n\
+         \x20   .Some(value = (at = cell)) = memory.allocate(T = u64).made else {\n\
          \x20       .None { (got = 0) }\n\
          \x20   };\n\
          \x20   seven = cell.deref;\n\
-         \x20   memory.free(at = cell);\n\
+         \x20   memory.deallocate(at = cell);\n\
          \x20   (got = seven)\n\
          };\n",
     );
     assert!(out.text.contains("`cell.deref` is uninit"), "{}", out.text);
 }
 
-/// After `free` there is no access to the cell: a read is LUS4018, and the
+/// After `deallocate` there is no access to the cell: a read is LUS4018, and the
 /// error says where the access went (`lang.md` 2.10 and 4.6).
 #[test]
 fn a_read_after_free_is_refused() {
@@ -483,38 +483,38 @@ fn a_read_after_free_is_refused() {
         "a_read_after_free_is_refused",
         "LUS4018",
         "pub after = function (state: Heap) -> (state, got: u64) {\n\
-         \x20   .Some(value = (at = cell)) = memory.alloc(T = u64).made else {\n\
+         \x20   .Some(value = (at = cell)) = memory.allocate(T = u64).made else {\n\
          \x20       .None { (got = 0) }\n\
          \x20   };\n\
          \x20   mut cell.deref = 7;\n\
-         \x20   memory.free(at = cell);\n\
+         \x20   memory.deallocate(at = cell);\n\
          \x20   seven = cell.deref;\n\
          \x20   (got = seven)\n\
          };\n",
     );
     assert!(
-        out.text.contains("went to `free` at line 9"),
+        out.text.contains("went to `deallocate` at line 9"),
         "{}",
         out.text
     );
 }
 
-/// A second `free` finds no access either (LUS4018).
+/// A second `deallocate` finds no access either (LUS4018).
 #[test]
 fn a_double_free_is_refused() {
     let out = refused(
         "a_double_free_is_refused",
         "LUS4018",
         "pub twice = function (state: Heap) -> (state) {\n\
-         \x20   .Some(value = (at = cell)) = memory.alloc(T = u64).made else {\n\
+         \x20   .Some(value = (at = cell)) = memory.allocate(T = u64).made else {\n\
          \x20       .None { }\n\
          \x20   };\n\
-         \x20   memory.free(at = cell);\n\
-         \x20   memory.free(at = cell);\n\
+         \x20   memory.deallocate(at = cell);\n\
+         \x20   memory.deallocate(at = cell);\n\
          };\n",
     );
     assert!(
-        out.text.contains("went to `free` at line 8"),
+        out.text.contains("went to `deallocate` at line 8"),
         "{}",
         out.text
     );
@@ -528,7 +528,7 @@ fn an_alloc_left_at_the_end_is_refused() {
         "an_alloc_left_at_the_end_is_refused",
         "LUS4001",
         "pub left = function (state: Heap) -> (state) {\n\
-         \x20   .Some(value = (at = cell)) = memory.alloc(T = u64).made else {\n\
+         \x20   .Some(value = (at = cell)) = memory.allocate(T = u64).made else {\n\
          \x20       .None { }\n\
          \x20   };\n\
          \x20   mut cell.deref = 7;\n\
@@ -560,7 +560,7 @@ fn a_part_written_with_a_zero_is_refused() {
     let out = refused(
         "a_part_written_with_a_zero_is_refused",
         "LUS2039",
-        "pub zero = function (at: Ref(u64), x: 0 u64, read: Access(at, x, 0/2)) -> (read) { };\n",
+        "pub zero = function (at: Ref(u64), x: ghost u64, read: Access(at, x, 0/2)) -> (read) { };\n",
     );
     assert!(out.text.contains("`0/2` is no part"), "{}", out.text);
 }
@@ -575,7 +575,7 @@ fn two_addresses_neither_the_same_nor_apart_are_refused() {
         "two_addresses_neither_the_same_nor_apart_are_refused",
         "LUS4008",
         "pub extern slot: function (base: Ref(u64), i: Nat) -> Ref(u64);\n\
-         pub other = function (base: Ref(u64), i: u64, j: u64, x: 0 u64, access: Access(slot(base, i = nat(i)), x))\n\
+         pub other = function (base: Ref(u64), i: u64, j: u64, x: ghost u64, access: Access(slot(base, i = nat(i)), x))\n\
          \x20   -> (got: u64, access: Access(slot(base, i = nat(i)), x)) {\n\
          \x20   q = slot(base, i = nat(j));\n\
          \x20   value = q.deref;\n\
@@ -609,14 +609,14 @@ fn the_end_of_a_local_whose_access_went_away_is_refused() {
     );
 }
 
-/// A write over a full content of class `1` would drop it (LUS4006,
+/// A write over a full content of class `linear` would drop it (LUS4006,
 /// `lang.md` 2.10).
 #[test]
 fn a_write_over_a_value_used_once_is_refused() {
     let out = refused(
         "a_write_over_a_value_used_once_is_refused",
         "LUS4006",
-        "pub drop = function (cell: Ref(Thread), old: 0 Thread, access: Access(cell, old), thread: Thread)\n\
+        "pub drop = function (cell: Ref(Thread), old: ghost Thread, access: Access(cell, old), thread: Thread)\n\
          \x20   -> (access: Access(cell, thread)) {\n\
          \x20   mut cell.deref = thread;\n\
          };\n",
@@ -633,7 +633,7 @@ fn a_field_through_an_address_is_read_through_a_cut() {
     let out = accepted(
         "a_field_through_an_address_is_read_through_a_cut",
         "Point = type { Point(x: u64, y: u64) };\n\
-         get = function (p: Ref(Point), old: 0 Point, access: Access(p, old)) -> (got: u64, access) {\n\
+         get = function (p: Ref(Point), old: ghost Point, access: Access(p, old)) -> (got: u64, access) {\n\
          \x20   value = p.x;\n\
          \x20   (got = value)\n\
          };\n",

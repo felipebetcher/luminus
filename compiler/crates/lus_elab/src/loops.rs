@@ -60,7 +60,7 @@ struct Declared {
     /// the source wrote, though its name reaches it in the body.
     captured: bool,
     /// The binder as it was declared, its type and its default under the
-    /// binders before it. Loop state carries no mark, so it is `0` until the
+    /// binders before it. Loop state carries no mark, so it is `ghost` until the
     /// usage pass infers it (`lang.md` 1.2).
     binder: Binder,
 }
@@ -455,7 +455,7 @@ fn loop_pass<'r>(
                         let at_firsts = ctx.eval_in(&env, ty)?;
                         push_starts(ctx, &starts);
                         let first = match (state.start, class) {
-                            // A state of class `0` with no start value is found by
+                            // A state of class `ghost` with no start value is found by
                             // the checker at the entry (`lang.md` 2.14).
                             (None, Class4::Zero) => found_at_entry(ctx, state, &at_firsts, origin)?,
                             // A token with no start value is found by the search
@@ -467,7 +467,7 @@ fn loop_pass<'r>(
                                 let name = ctx.text(state.name.sym).to_string();
                                 crate::tokens::found(ctx, &name, &at_firsts, origin)?
                             }
-                            // The start value of a state of class `0` stands in an
+                            // The start value of a state of class `ghost` stands in an
                             // erased position, as an argument for an erased binder
                             // does (`lang.md` 1.3): an array there is the list of
                             // the contents of its cells (`lang.md` 2.10).
@@ -512,12 +512,12 @@ fn loop_pass<'r>(
                     ty_term: let_ty,
                     value,
                     // The first value is held as the state is: `tracked`
-                    // holds its tokens (`lang.md` 2.4), `0` erases it, and `1`
+                    // holds its tokens (`lang.md` 2.4), `ghost` erases it, and `linear`
                     // counts it once (`lang.md` 1.2 and 2.14).
                     written,
                 };
                 // A loop is a runtime callee wherever it stands: a state that runs
-                // is named at every `self`, and a state of class `0` is found or
+                // is named at every `self`, and a state of class `ghost` is found or
                 // given by name (`lang.md` 2.3 and 2.14).
                 let mut binder = Binder::new(name, ty, written, class == Class4::Zero);
                 binder.role = match class {
@@ -830,7 +830,7 @@ fn loop_term<'r>(
             written.push(sym);
         }
     }
-    // A loop that jumps to a loop outside it hands a `1` local from outside
+    // A loop that jumps to a loop outside it hands a `linear` local from outside
     // on from turn to turn until the jump uses it, so each turn has it once
     // (`lang.md` 1.2 and 2.14).
     let mut used = Vec::new();
@@ -939,7 +939,7 @@ fn loop_term<'r>(
     // tail position hands its tokens to the path around it, so none gives a
     // token back here. A loop that does not jump out carries only a local
     // its body writes whole, which is LUS4023 (`outer_rebinds`); one that
-    // jumps out carries the `1` locals it hands on, which the loop it jumps
+    // jumps out carries the `linear` locals it hands on, which the loop it jumps
     // to carries too (`lang.md` 2.14).
     if !given_back.is_empty() || carried.iter().any(|one| !used.contains(&one.sym)) {
         return Err(ElabError::Core(CoreError::Malformed));
@@ -1264,7 +1264,7 @@ fn outer_rebinds<'r>(ctx: &mut Ctx<'_, 'r>, data: &LoopData, depth: Lvl) -> Elab
     Ok(())
 }
 
-/// The locals of class `1` from outside a loop that its body names: a
+/// The locals of class `linear` from outside a loop that its body names: a
 /// state of the loop hides the local of its name, and a lambda or a
 /// function names no runtime local from outside it (`lang.md` 2.5).
 fn used_ones<'r>(ctx: &Ctx<'_, 'r>, data: &LoopData, depth: Lvl) -> Elab<'r, Vec<Symbol>> {
@@ -1688,8 +1688,8 @@ fn exit_tuple<'r>(
 
 /// The tuple of a value and of what a block, a branch or a loop left
 /// beside it. A value that runs is bound first to a hidden local and the
-/// tuple holds that local: a field of class `*` may be copied, and the
-/// value, which may use a `1` local, runs once (`lang.md` 1.2 and 2.7).
+/// tuple holds that local: a field of class `free` may be copied, and the
+/// value, which may use a `linear` local, runs once (`lang.md` 1.2 and 2.7).
 ///
 /// # Cost
 ///
@@ -2817,7 +2817,7 @@ fn a_type<'r>(
     Ok(made)
 }
 
-/// The mark at the head of a state's type, and the type under it. `*` there
+/// The mark at the head of a state's type, and the type under it. `free` there
 /// says what the class of the type says already, and is LUS2018
 /// (`lang.md` 1.2).
 fn state_prefix<'r>(ctx: &Ctx<'_, 'r>, written: ExprId) -> Elab<'r, (Written, ExprId)> {
@@ -2835,12 +2835,12 @@ fn state_prefix<'r>(ctx: &Ctx<'_, 'r>, written: ExprId) -> Elab<'r, (Written, Ex
         AstMark::Many => Err(function::plain_prefix_error(
             ctx,
             at,
-            "`*` at the head of a state's type says what its class says already: leave it out",
+            "`free` at the head of a state's type says what its class says already: leave it out",
         )),
     }
 }
 
-/// A state of class `0` with no start value: the checker finds it at the
+/// A state of class `ghost` with no start value: the checker finds it at the
 /// entry, as an implicit binder of a call is found (`lang.md` 2.14).
 fn found_at_entry<'r>(
     ctx: &mut Ctx<'_, 'r>,

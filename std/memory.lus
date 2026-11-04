@@ -35,8 +35,8 @@
 //   nothing        retype gives the word it is given
 //   a number       address (ptrtoaddr), with_address (a byte offset), expose
 //                  (ptrtoint), from_exposed (inttoptr)
-//   a call to C    alloc, alloc_array (malloc), resize_array (realloc),
-//                  free, free_array and free_libc (free), move_array (memmove)
+//   a call to C    alloc, allocate_array (malloc), resize_array (realloc),
+//                  free, deallocate_array and deallocate_libc (free), move_array (memmove)
 //   the frame      alloca grows it, and its block saves and restores the stack,
 //                  in a loop body at each turn
 //   the checker    static, checker_heap and close_checker_heap run in the
@@ -44,21 +44,21 @@
 //                  writes, move_array, index and slice have equations there,
 //                  the cell of an alloca is the cell of a local, and retype
 //                  has none (lang.md 2.15)
-// The loads, the stores, index, slice, alloc, alloc_array, resize_array and
+// The loads, the stores, index, slice, alloc, allocate_array, resize_array and
 // move_array need the size of T. The backend fills it in after
 // monomorphization.
 
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 
 // ---- Addresses -------------------------------------------------------------
 // One word, the address of a cell of T. Its number is above zero, and the cell
 // ends below 2^64: the number plus size(T) is below 2^64. So no address made
 // inside the cell is null, and Option(Ref(T)) is one word too, with .None the
-// zero. It is of class `*` whatever T is. A Ref gives no right: a read or a
+// zero. It is of class `free` whatever T is. A Ref gives no right: a read or a
 // write through it asks an access to its cell. The checker and the backend
 // know it by name, for the address of a local and of a field (lang.md 2.10).
 
-pub extern Ref: function (T: Type) -> * Type;
+pub extern Ref: function (T: Type) -> free Type;
 
 // The size of a T in bytes, and its alignment, by its layout (lang.md 2.10,
 // section 5). Each computes to a number where the layout of T does, and is an
@@ -115,12 +115,12 @@ pub extern retype_retype: function (
 
 // A rational above 1: `Last(n)` is n + 2, and `More(n, rest)` is
 // n + 1 + 1/rest, with `rest` above 1.
-pub Above = 0 type {
+pub Above = ghost type {
     Last(n: Nat),
     More(n: Nat, rest: Self),
 };
 
-pub Part = 0 type {
+pub Part = ghost type {
     Whole(n: Nat),
     Frac(whole: Nat, rest: Above),
 };
@@ -202,11 +202,11 @@ pub part_of = function (outer: Part, inner: Part) -> Part {
 };
 
 // The orders, by cross products.
-pub PartLe = function (p: Part, q: Part) -> 0 Type {
+pub PartLe = function (p: Part, q: Part) -> ghost Type {
     Le(mul(part_top(p), part_bottom(q)), mul(part_top(q), part_bottom(p)))
 };
 
-pub PartLt = function (p: Part, q: Part) -> 0 Type {
+pub PartLt = function (p: Part, q: Part) -> ghost Type {
     Lt(mul(part_top(p), part_bottom(q)), mul(part_top(q), part_bottom(p)))
 };
 
@@ -673,12 +673,12 @@ pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Par
 // its access is gone for good, so nobody writes the cell, moves out of it or
 // ends it. It is copied as any fact is, and it answers a request that only
 // reads (lang.md 4.6). `freeze` and `thaw` below make one and read through one.
-pub extern Frozen: function (T: Type, at: Ref(T), content: Content(T)) -> 0 Type;
+pub extern Frozen: function (T: Type, at: Ref(T), content: Content(T)) -> ghost Type;
 
 // The tokens a cut gave out, as a shell names them: `Gave(T, token, rest)`
 // names `token`, of type `T`, then those of `rest`, and `Unit` none. A type
 // that nothing has: it only names (lang.md 2.10).
-pub extern Gave: function (T: tracked Type, token: 0 T, rest: Type) -> 0 Type;
+pub extern Gave: function (T: tracked Type, token: ghost T, rest: Type) -> ghost Type;
 
 // Shell(at, content, part, taken) is what is left of the access to a record
 // when the accesses to its fields are taken: its erased fields and its
@@ -706,17 +706,17 @@ pub extern Shell: function (
 // a call of an extern of machine.lus (lang.md 2.10). Each is one load or one
 // store. The call names `at`, and `value` for a write: the access is found,
 // and what comes back goes into scope with no name. A write over a content of
-// class `*` is `forget` then `write`: the content needs nothing to end, and
+// class `free` is `forget` then `write`: the content needs nothing to end, and
 // the store is the same.
 //
 // A read gives the value and the equation between it and the content, which
 // the checker takes apart where it binds the value: the value read is the
 // content, by conversion. `full` is decided by the checker (lang.md 3.1).
 
-// A read at a type of class `*`. It copies: any part of the access reads, and
+// A read at a type of class `free`. It copies: any part of the access reads, and
 // the access comes back as it was.
 pub extern read: function (
-    T: * Type,
+    T: free Type,
     at: Ref(T),
     content: Content(T),
     part: Part,
@@ -727,7 +727,7 @@ pub extern read: function (
 // A read at any other type. The value moves out, so it asks the whole access
 // and leaves the cell .Uninit.
 pub extern move_out: function (
-    T: 1 Type,
+    T: linear Type,
     at: Ref(T),
     content: Content(T),
     full: Full(content),
@@ -735,20 +735,20 @@ pub extern move_out: function (
 ) -> (got: T, same: Eq(.Init(got), content), access: Access(at, .Uninit));
 
 // A write over .Uninit. Nothing is dropped: there was nothing in the cell.
-pub extern write: function (T: 1 Type, at: Ref(T), access: Access(at, .Uninit), value: T)
+pub extern write: function (T: linear Type, at: Ref(T), access: Access(at, .Uninit), value: T)
     -> (access: Access(at, value));
 
 // The same three at an index: `x[i]` where a value is expected, and
 // `mut x[i] = e;`. Each takes the access to the array, owes `inside`, and
 // leaves `update` in the content. One load or one store at the offset of `i`
 // cells. `cells` is the content of the array. A write at an index over a
-// content of class `*` is `forget_at` then `write_at`, and the two updates it
+// content of class `free` is `forget_at` then `write_at`, and the two updates it
 // leaves are one by `update_update` of the prelude.
 pub extern read_at: function (
-    T: * Type,
+    T: free Type,
     n: Nat,
     at: Ref(Array(T, n)),
-    cells: 0 Array(T, n),
+    cells: ghost Array(T, n),
     part: Part,
     i: usize,
     inside: Lt(nat(i), n),
@@ -757,10 +757,10 @@ pub extern read_at: function (
 ) -> (got: T, same: Eq(.Init(got), content_at(cells, nat(i))), access);
 
 pub extern move_out_at: function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Array(T, n)),
-    cells: 0 Array(T, n),
+    cells: ghost Array(T, n),
     i: usize,
     inside: Lt(nat(i), n),
     full: Full(content_at(cells, nat(i))),
@@ -774,10 +774,10 @@ pub extern move_out_at: function (
 // `empty` says of the cell at `i` what `write` asks of its access: nothing is
 // in it, so nothing is dropped.
 pub extern write_at: function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Array(T, n)),
-    cells: 0 Array(T, n),
+    cells: ghost Array(T, n),
     i: usize,
     inside: Lt(nat(i), n),
     empty: Eq(content_at(cells, nat(i)), .Uninit),
@@ -802,26 +802,26 @@ pub extern write_at: function (
 // what they name is no word of the program: a Ref that runs is made by `index`
 // or `slice`, which owe the bound.
 
-pub extern at_offset: 0 function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), from: Nat, count: Nat)
+pub extern at_offset: ghost function (T: linear Type, n: Nat, at: Ref(Array(T, n)), from: Nat, count: Nat)
     -> Ref(Array(T, count));
 
 // A cell is a range of one, at the type of its element, which is no larger
 // than the range (lang.md 3.1). The proof is a lemma of its own and no hole in
 // the body: a hole is read at its site, and a call of at_cell is unfolded at
 // many.
-cell_fits = function (T: 1 Type) -> Le(size(T), size(Array(T, 1))) {
+cell_fits = function (T: linear Type) -> Le(size(T), size(Array(T, 1))) {
     _
 };
 
-pub at_cell = 0 function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat) -> Ref(T) {
+pub at_cell = ghost function (T: linear Type, n: Nat, at: Ref(Array(T, n)), i: Nat) -> Ref(T) {
     retype(at = at_offset(at, i, count = 1), U = T, fits = cell_fits(T))
 };
 
-pub extern index: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: usize, inside: Lt(nat(i), n))
+pub extern index: function (T: linear Type, n: Nat, at: Ref(Array(T, n)), i: usize, inside: Lt(nat(i), n))
     -> (cell: Ref(T), same: Eq(cell, at_cell(at, nat(i))));
 
 pub extern slice: function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Array(T, n)),
     from: usize,
@@ -841,7 +841,7 @@ pub extern slice: function (
 // What keeps an address inside its array is what `index` and `slice` owe, and
 // what a cut owes.
 pub extern offset_of_offset: function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Array(T, n)),
     i: Nat,
@@ -851,7 +851,7 @@ pub extern offset_of_offset: function (
 ) -> Eq(at_offset(at_offset(at, i, count = m), j, count = k), at_offset(at, add(i, j), count = k));
 
 pub cell_of_offset = function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Array(T, n)),
     i: Nat,
@@ -861,7 +861,7 @@ pub cell_of_offset = function (
     cong(function (range) { retype(at = range, U = T, fits = cell_fits(T)) }, offset_of_offset(at, i, m, j, 1))
 };
 
-pub extern offset_whole: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)))
+pub extern offset_whole: function (T: linear Type, n: Nat, at: Ref(Array(T, n)))
     -> Eq(at_offset(at, 0, count = n), at);
 
 // ---- The number of an address ----------------------------------------------
@@ -884,7 +884,7 @@ pub extern address_retype: function (T: Type, U: Type, at: Ref(T), fits: Le(size
 // allocator that carves cells from one block knows each cell's number, so
 // its alignment, and that two cells at two offsets are two addresses.
 pub extern address_offset: function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Array(T, n)),
     i: Nat,
@@ -973,7 +973,7 @@ pub with_address_back = function (
 // Exposed(at) is a fact: the number of `at` was given out with the right to
 // make the address from it again. It is copied as any fact is, and a call
 // finds it by its address (lang.md 4.6).
-pub extern Exposed: function (T: Type, at: Ref(T)) -> 0 Type;
+pub extern Exposed: function (T: Type, at: Ref(T)) -> ghost Type;
 
 // Gives the number and the fact. It takes any part of the access to the cell
 // and gives it back: it is no function of its argument, so it takes a token
@@ -999,7 +999,7 @@ pub extern expose: function (
 pub extern from_exposed: function (
     T: Type,
     a: u64,
-    at: 0 Ref(T),
+    at: ghost Ref(T),
     content: Content(T),
     part: Part,
     exposed: Exposed(at),
@@ -1015,7 +1015,7 @@ pub extern from_exposed: function (
 // Luminus declares the token of its own cells beside its record, and the
 // record names it (lang.md 4.7).
 
-pub Region = 0 type {
+pub Region = ghost type {
     Malloc,
     Libc,
 };
@@ -1084,17 +1084,17 @@ pub extern join_alloc: tracked function (
 
 // ---- The C allocator -------------------------------------------------------
 // Each takes the Heap and gives it back as `state`, and a call names only what
-// is in the program: `memory.alloc(T = u64)`, `memory.free(at = cell)`.
+// is in the program: `memory.allocate(T = u64)`, `memory.deallocate(at = cell)`.
 //
-// alloc and alloc_array give fresh cells, .Uninit, each with its whole access
+// alloc and allocate_array give fresh cells, .Uninit, each with its whole access
 // and its Alloc. `.None` is what a null from malloc becomes, and it also covers
 // a count whose size in bytes does not fit in 64 bits. In the program `made` is
 // one word, the address or zero.
 
-pub extern alloc: function (T: 1 Type, inst: Name, state: Heap(inst), fits: Unit)
+pub extern allocate: function (T: linear Type, inst: Name, state: Heap(inst), fits: Unit)
     -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at))));
 
-pub extern alloc_array: function (T: 1 Type, inst: Name, state: Heap(inst), count: usize, fits: Unit)
+pub extern allocate_array: function (T: linear Type, inst: Name, state: Heap(inst), count: usize, fits: Unit)
     -> (
         state,
         made: Option((
@@ -1109,12 +1109,12 @@ pub extern alloc_array: function (T: 1 Type, inst: Name, state: Heap(inst), coun
 // were added .Uninit. When it cannot, the access and the Alloc of `at` come
 // back as they were, and the caller decides.
 pub extern resize_array: function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     inst: Name,
     state: Heap(inst),
     at: Ref(Array(T, n)),
-    cells: 0 Array(T, n),
+    cells: ghost Array(T, n),
     count: usize,
     spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
     access: Access(at, cells),
@@ -1136,12 +1136,12 @@ pub extern resize_array: function (
 );
 
 // free takes the three back: the address, the whole access with the content
-// .Uninit, and the whole Alloc. A content of class `*` is forgotten where
+// .Uninit, and the whole Alloc. A content of class `free` is forgotten where
 // .Uninit is asked, so a cell of copyable data is freed as it is, and a cell
-// that holds a value used once is not freed. free_array asks every cell of its
+// that holds a value used once is not freed. deallocate_array asks every cell of its
 // array .Uninit.
-pub extern free: function (
-    T: 1 Type,
+pub extern deallocate: function (
+    T: linear Type,
     inst: Name,
     state: Heap(inst),
     at: Ref(T),
@@ -1149,8 +1149,8 @@ pub extern free: function (
     alloc: Alloc(at),
 ) -> (state);
 
-pub extern free_array: function (
-    T: 1 Type,
+pub extern deallocate_array: function (
+    T: linear Type,
     n: Nat,
     inst: Name,
     state: Heap(inst),
@@ -1161,8 +1161,8 @@ pub extern free_array: function (
 
 // C's `free`, for memory that an `extern` of C gave with an Alloc(at, libc).
 // It takes no Heap: the memory is not malloc's to count.
-pub extern free_libc: function (
-    T: 1 Type,
+pub extern deallocate_libc: function (
+    T: linear Type,
     at: Ref(T),
     access: Access(at, .Uninit),
     alloc: Alloc(at, libc),
@@ -1172,11 +1172,11 @@ pub extern free_libc: function (
 // target is overwritten. It leaves the source .Uninit: the values moved. The
 // two arrays are whole arrays or ranges that `slice` gave.
 pub extern move_array: function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     count: usize,
     same: Eq(nat(count), n),
-    cells: 0 Array(T, n),
+    cells: ghost Array(T, n),
     source: Ref(Array(T, n)),
     target: Ref(Array(T, n)),
     from: Access(source, cells),
@@ -1205,18 +1205,18 @@ pub extern move_array: function (
 // as one over malloc holds an Alloc, keeps its constructor private, so that
 // outside its module nothing opens it to reach the one inside (lang.md 4.1).
 
-pub Allocator = * type {
+pub Allocator = free type {
     pub Allocator(
-        Instance: 0 Type,
-        State: function (inst: Instance) -> 1 Type,
+        Instance: ghost Type,
+        State: function (inst: Instance) -> linear Type,
         Owned: function (inst: Instance, T: Type, at: Ref(T), part: Part) -> tracked Type,
-        Fits: function (T: Type) -> 0 Type,
-        alloc: function (T: 1 Type, inst: Instance, state: State(inst), fits: Fits(T))
+        Fits: function (T: Type) -> ghost Type,
+        allocate: function (T: linear Type, inst: Instance, state: State(inst), fits: Fits(T))
             -> (
                 state,
                 made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Owned(inst, at, 1))),
             ),
-        alloc_array: function (T: 1 Type, inst: Instance, state: State(inst), count: usize, fits: Fits(T))
+        allocate_array: function (T: linear Type, inst: Instance, state: State(inst), count: usize, fits: Fits(T))
             -> (
                 state,
                 made: Option((
@@ -1226,12 +1226,12 @@ pub Allocator = * type {
                 )),
             ),
         resize: function (
-            T: 1 Type,
+            T: linear Type,
             n: Nat,
             inst: Instance,
             state: State(inst),
             at: Ref(Array(T, n)),
-            cells: 0 Array(T, n),
+            cells: ghost Array(T, n),
             count: usize,
             spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
             access: Access(at, cells),
@@ -1251,16 +1251,16 @@ pub Allocator = * type {
                 (access: Access(at, cells), alloc: Owned(inst, at, 1)),
             ),
         ),
-        free: function (
-            T: 1 Type,
+        deallocate: function (
+            T: linear Type,
             inst: Instance,
             state: State(inst),
             at: Ref(T),
             access: Access(at, .Uninit),
             alloc: Owned(inst, at, 1),
         ) -> (state),
-        free_array: function (
-            T: 1 Type,
+        deallocate_array: function (
+            T: linear Type,
             n: Nat,
             inst: Instance,
             state: State(inst),
@@ -1304,7 +1304,7 @@ pub HeapState = function (inst: Name) -> tracked Type { Heap(inst) };
 pub HeapAlloc = function (inst: Name, T: Type, at: Ref(T), part: Part) -> tracked Type {
     Alloc(at, heap, part)
 };
-pub HeapFits = function (T: Type) -> 0 Type { Unit };
+pub HeapFits = function (T: Type) -> ghost Type { Unit };
 
 heap_split = tracked function (
     inst: Name,
@@ -1335,11 +1335,11 @@ heap_leak = tracked function (inst: Name, T: Type, at: Ref(T), part: Part, alloc
 
 // The one instance of the library.
 pub malloc: Allocator = .Allocator(
-    alloc,
-    alloc_array,
+    allocate,
+    allocate_array,
     resize = resize_array,
-    free,
-    free_array,
+    deallocate,
+    deallocate_array,
     Instance = Name,
     State = HeapState,
     Owned = HeapAlloc,
@@ -1375,7 +1375,7 @@ pub close_checker_heap = function (heap: Heap) -> const Unit {
 // The name is the address of the cell, which the linker resolves. The access
 // is not in the result: it is in scope in `main` from its first statement,
 // whole, with the content `value`, and `main` passes it on (lang.md 4.2).
-pub extern static: function (T: 1 Type, value: const T) -> const Ref(T);
+pub extern static: function (T: linear Type, value: const T) -> const Ref(T);
 
 // ---- The stack -------------------------------------------------------------
 // An array in the frame whose length arrives when the program runs is C99's
@@ -1385,7 +1385,7 @@ pub extern static: function (T: 1 Type, value: const T) -> const Ref(T);
 // the block that called alloca, where the access has to be whole and in scope
 // (lang.md 4.2). In a loop body it ends at the end of each turn.
 
-pub extern alloca: function (T: 1 Type, count: usize)
+pub extern alloca: function (T: linear Type, count: usize)
     -> (at: Ref(Array(T, nat(count))), access: Access(at, .Uninit));
 
 // ---- The moves of the checker ----------------------------------------------
@@ -1397,11 +1397,11 @@ pub extern alloca: function (T: 1 Type, count: usize)
 // of a record by field, which gives its Shell, are built into the checker, and
 // are no declaration.
 
-// A content of class `*` needs nothing to end, so it may be forgotten where
+// A content of class `free` needs nothing to end, so it may be forgotten where
 // .Uninit is asked: before a `free`, at the end of a cell. It is a change of
 // the content, as a write is, and not an equation.
 pub extern forget: tracked function (
-    T: * Type,
+    T: free Type,
     at: Ref(T),
     content: Content(T),
     access: Access(at, content),
@@ -1411,14 +1411,14 @@ pub extern forget: tracked function (
 // whole access: two parts of one cell never spell its content two ways, which
 // `agree` below would make an equation between .Uninit and a list.
 pub extern spread: tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Array(T, n)),
     access: Access(at, .Uninit),
 ) -> (access: Access(at, [.Uninit; n]));
 
 pub extern gather: tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Array(T, n)),
     access: Access(at, [.Uninit; n]),
@@ -1454,10 +1454,10 @@ pub extern join_part: tracked function (
 // its content, and mended from them. This is the iterated separating
 // conjunction of ATS's array_v, stated once.
 pub extern cut: tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Array(T, n)),
-    cells: 0 Array(T, n),
+    cells: ghost Array(T, n),
     part: Part,
     k: Nat,
     within: Le(k, n),
@@ -1468,13 +1468,13 @@ pub extern cut: tracked function (
 );
 
 pub extern mend: tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Array(T, n)),
     k: Nat,
     within: Le(k, n),
-    front: 0 Array(T, k),
-    back: 0 Array(T, sub(n, k)),
+    front: ghost Array(T, k),
+    back: ghost Array(T, sub(n, k)),
     part: Part,
     left: Access(at_offset(at, 0, count = k), front, part),
     right: Access(at_offset(at, k, count = sub(n, k)), back, part),
@@ -1483,7 +1483,7 @@ pub extern mend: tracked function (
 // By cell: the access to an array of one cell is the access to that cell, and
 // back.
 pub extern as_cell: tracked function (
-    T: 1 Type,
+    T: linear Type,
     at: Ref(Array(T, 1)),
     content: Content(T),
     part: Part,
@@ -1491,7 +1491,7 @@ pub extern as_cell: tracked function (
 ) -> (access: Access(at_cell(at, 0), content, part));
 
 pub extern as_array: tracked function (
-    T: 1 Type,
+    T: linear Type,
     at: Ref(Array(T, 1)),
     content: Content(T),
     part: Part,
@@ -1501,10 +1501,10 @@ pub extern as_array: tracked function (
 // One cell of an array forgotten in place. It is no assumption: the access is
 // cut around the cell, the cell is forgotten, and the pieces are mended.
 pub forget_at = tracked function (
-    T: * Type,
+    T: free Type,
     n: Nat,
     at: Ref(Array(T, n)),
-    cells: 0 Array(T, n),
+    cells: ghost Array(T, n),
     i: Nat,
     inside: Lt(i, n),
     access: Access(at, cells),
@@ -1540,7 +1540,7 @@ pub extern thaw: tracked function (
 // the others: it writes a call of the tracked function that assumes the fact.
 // The call takes the tokens and gives them back with the fact, so it is counted
 // as any call is, and a token that was used gives no fact. A fact is never
-// stated from a binder held at `0` (lang.md 4.6).
+// stated from a binder held at `ghost` (lang.md 4.6).
 //
 // Each of the first four facts is of a cell that is not empty, `sized`. A cell
 // of no size is at any address, so an access to it holds at any part and with
@@ -1573,7 +1573,7 @@ pub extern apart: tracked function (
 ) -> (left, right, fact: Not(Eq(a, b)));
 
 // Whether `a` is at most `b`. Recursion is on `a`.
-le_nat = 0 function (a: Nat, b: Nat) -> Dec(Le(a, b)) {
+le_nat = ghost function (a: Nat, b: Nat) -> Dec(Le(a, b)) {
     match a {
         .Zero { .Yes(proof = le_zero(n = b)) }
         .Succ(a1) {
@@ -1595,7 +1595,7 @@ le_nat = 0 function (a: Nat, b: Nat) -> Dec(Le(a, b)) {
 // The first cell of a range that starts at `j`, at or after `i`, is the cell
 // at `j - i` of the range that starts at `i`.
 meet_address = function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Array(T, n)),
     i: Nat,
@@ -1623,13 +1623,13 @@ meet_address = function (
 // Two arrays, neither of them empty, whose parts sum above 1 do not start at
 // one address: the pieces of their first cells are apart.
 apart_first = tracked function (
-    T: 1 Type,
+    T: linear Type,
     m: Nat,
     k: Nat,
     a: Ref(Array(T, m)),
     b: Ref(Array(T, k)),
-    x: 0 Array(T, m),
-    y: 0 Array(T, k),
+    x: ghost Array(T, m),
+    y: ghost Array(T, k),
     p: Part,
     q: Part,
     above: PartLt(1, part_sum(p, q)),
@@ -1656,15 +1656,15 @@ apart_first = tracked function (
 // twice. The range of the first from there and the second start at one
 // address by the laws of addresses, and `apart_first` says that they do not.
 meet_apart = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Array(T, n)),
     i: Nat,
     m: Nat,
     j: Nat,
     k: Nat,
-    x: 0 Array(T, m),
-    y: 0 Array(T, k),
+    x: ghost Array(T, m),
+    y: ghost Array(T, k),
     p: Part,
     q: Part,
     above: PartLt(1, part_sum(p, q)),
@@ -1703,15 +1703,15 @@ meet_apart = tracked function (
 // It is no assumption. Where the ranges meet, the cell where the later one
 // starts is in both, and `meet_apart` refutes that.
 pub apart_ranges = tracked function (
-    T: 1 Type,
+    T: linear Type,
     n: Nat,
     at: Ref(Array(T, n)),
     i: Nat,
     m: Nat,
     j: Nat,
     k: Nat,
-    x: 0 Array(T, m),
-    y: 0 Array(T, k),
+    x: ghost Array(T, m),
+    y: ghost Array(T, k),
     p: Part,
     q: Part,
     above: PartLt(1, part_sum(p, q)),
@@ -1812,7 +1812,7 @@ pub extern below_frozen: tracked function (
 // checker reads it, and a program proves from it that the low bits of an
 // address are zero (lang.md 2.10). `at` is an address of any type: the bytes of
 // a cell are at the address of the cell (bytes.lus).
-pub Aligned = function (T: Type, U: Type, at: Ref(U)) -> 0 Type {
+pub Aligned = function (T: Type, U: Type, at: Ref(U)) -> ghost Type {
     Eq(rem(nat(address(at)), align(T)), 0)
 };
 

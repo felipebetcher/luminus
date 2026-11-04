@@ -134,7 +134,7 @@ fn a_const_whose_term_is_closed_passes() {
 
 // ---- a key is given a value form or a `const` -------------------------------
 
-/// `One = 1 type { mk; }`: owned, and a value form with no token inside.
+/// `One = linear type { mk; }`: owned, and a value form with no token inside.
 fn owned_tag(fx: &mut Fx) -> (TypeConId, CtorId) {
     let one = fx.b.declare_type_of("One", &[], &[], Some(Class::One));
     let mk = fx.b.declare_ctor(one, "mk", &[], &[]);
@@ -144,7 +144,7 @@ fn owned_tag(fx: &mut Fx) -> (TypeConId, CtorId) {
 /// `extern spend: function (t: ty) -> u64;` and
 /// `use_key = function (x: u64, k: const ty) -> u64 { spend(k) }`, which uses
 /// the key's value once at runtime. Both are actions where `ty` is of class
-/// `1` (rule 6 of `lang.md` 1.3), and `owned` says so.
+/// `linear` (rule 6 of `lang.md` 1.3), and `owned` says so.
 fn through_a_key(fx: &mut Fx, ty: TermId, owned: bool) -> (GlobalId, GlobalId) {
     let u64 = fx.u64_ty();
     let t = fx.many("t", ty);
@@ -161,7 +161,7 @@ fn through_a_key(fx: &mut Fx, ty: TermId, owned: bool) -> (GlobalId, GlobalId) {
     (spend, use_key)
 }
 
-/// The program of a token spent twice, once through a key of class `1`:
+/// The program of a token spent twice, once through a key of class `linear`:
 /// `extern make: function () -> Token; run = function (x: u64) -> u64 {
 /// t = make(); a = use_key(x, k = t); spend(t) }`, against `k = mk` of the
 /// type `One`, a value form, and no second `spend`.
@@ -210,7 +210,7 @@ fn a_value_form_given_to_a_key_of_class_one_passes() {
 
 /// `run = function (x: u64) -> u64 { o = mk; a = use_key(x, k = o);
 /// spend(o) }` against `a = use_key(x, k = mk)`: a name bound to a value
-/// form is a value form, and given to a key of class `1` it is used there
+/// form is a value form, and given to a key of class `linear` it is used there
 /// once, since the callee uses the key's value (`lang.md` 2.15).
 fn owned_name(broken: bool) -> Case {
     let mut fx = Fx::new();

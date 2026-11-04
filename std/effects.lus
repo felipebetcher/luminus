@@ -24,12 +24,12 @@
 // it is never a local or a field: it is held behind a Ref, and Ref(Str) is
 // `char *` in C. A string literal is a Ref(Str), the address of its bytes in
 // read-only static data, and Frozen(literal, bytes) holds of it (lang.md 2.11).
-pub extern Str: * Type;
+pub extern Str: free Type;
 
 // What the Host did, as its trace names it. `Put` is a line `puts` wrote to
 // standard output, `Read` and `Wrote` the bytes a call moved through a
 // descriptor, `Joined` what a thread did before it was joined.
-pub Event = 0 type {
+pub Event = ghost type {
     pub Read(descriptor: i32, bytes: List(u8)),
     pub Wrote(descriptor: i32, bytes: List(u8)),
     pub Put(text: Str),
@@ -47,7 +47,7 @@ pub extern puts: function (
     done: List(Event),
     host: Host(done),
     text: Ref(Str),
-    bytes: 0 Str,
+    bytes: ghost Str,
     part: Part,
     read: Access(text, bytes, part),
 ) -> (host: Host(.Cons(.Put(bytes), done)), read);

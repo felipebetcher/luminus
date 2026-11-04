@@ -4,7 +4,7 @@
 // bytes of the value are Valid at its type, fails where the type has one
 // (lang.md 3.5).
 
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 prophecy = std.prophecy;
 (Prophecy) = std.prophecy;
 

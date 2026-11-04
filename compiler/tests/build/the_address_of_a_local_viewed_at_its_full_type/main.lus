@@ -6,7 +6,7 @@
 (Host, puts) = std.effects;
 (Ref) = std.memory;
 
-Kit = * type { Kit(Gate: tracked Type) };
+Kit = free type { Kit(Gate: tracked Type) };
 
 Open = tracked type { Open };
 

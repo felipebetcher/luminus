@@ -7,7 +7,7 @@
 
 (Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access) = std.memory;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Invariant, Stake) = std.invariant;
 (View, In, At) = std.atomic;
 memory = std.memory;
@@ -24,7 +24,7 @@ Op = type {
         v: View,
         saw: In(v),
         stake: Stake(n, 1),
-        fact: Invariant(n, At((want: 0 Option(Request), access: Access(box, .Init(want))), v), .Atomic, 1),
+        fact: Invariant(n, At((want: ghost Option(Request), access: Access(box, .Init(want))), v), .Atomic, 1),
     ),
 };
 
@@ -32,17 +32,17 @@ Request = type { Request(op: Op) };
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
-    .Some(value = (at = box)) = memory.alloc(T = Option(Request)).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = box)) = memory.allocate(T = Option(Request)).made else { .None { .Error(reason = exit(status = 1)) } };
     first: Option(Request) = .Some(value = .Request(op = .Ping(count = 7)));
     (access = full) = memory.write(at = box, value = first);
     (v = v, saw = saw, kept = kept) = atomic.at_intro(
-        P = (want: 0 Option(Request), access: Access(box, .Init(want))),
+        P = (want: ghost Option(Request), access: Access(box, .Init(want))),
         held = (want = first, access = full),
     );
     (name = n, handle = fact, left = stake) = invariant.create(
-        P = function (name) { At((want: 0 Option(Request), access: Access(box, .Init(want))), v) },
+        P = function (name) { At((want: ghost Option(Request), access: Access(box, .Init(want))), v) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (kept: At((want: 0 Option(Request), access: Access(box, .Init(want))), v)),
+        Kept = (kept: At((want: ghost Option(Request), access: Access(box, .Init(want))), v)),
         kind = .Atomic,
         level = 1,
         fill = function (name = own) { },
@@ -59,7 +59,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the mailbox held the ping of 7"); }
         .No { puts(text = "the mailbox held another ping"); }
     };
-    memory.free(at = got, access = empty);
+    memory.deallocate(at = got, access = empty);
     close_heap();
     .Ok(value = { })
 };

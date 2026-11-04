@@ -222,7 +222,7 @@
           (name u64)))
       (binder params
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -240,7 +240,7 @@
                   (name params)))))))
       (binder before
         (type
-          (mark 0
+          (mark ghost
             (name Params))))
       (binder access
         (type
@@ -266,7 +266,7 @@
                       (name done)))))))
           (binder after
             (type
-              (mark 0
+              (mark ghost
                 (name Params))))
           (binder access
             (type
@@ -335,7 +335,7 @@
           (name u64)))
       (binder argument
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -353,7 +353,7 @@
                   (name argument)))))))
       (binder held
         (type
-          (mark 0
+          (mark ghost
             (name Waiting))))
       (binder part
         (type
@@ -370,14 +370,14 @@
               (name part)))))
       (binder span
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
                 (name Span))))))
       (binder span_held
         (type
-          (mark 0
+          (mark ghost
             (name Span))))
       (binder span_part
         (type
@@ -436,7 +436,7 @@
       (params
         (binder T
           (type
-            (mark 1
+            (mark linear
               (type))))
         (binder n
           (type
@@ -469,7 +469,7 @@
                       (name map_failed)))))))
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -529,7 +529,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -615,7 +615,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -752,7 +752,7 @@
                     (name n)))))))
         (binder before
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -1072,7 +1072,7 @@
             (name Params)))))
     (binder cells
       (type
-        (mark 0
+        (mark ghost
           (name Params))))
     (binder access
       (type
@@ -1126,7 +1126,7 @@
             (name Params)))))
     (binder cells
       (type
-        (mark 0
+        (mark ghost
           (name Params))))
     (binder access
       (type
@@ -1196,58 +1196,108 @@
             (name params)
             (number 25)))
         (let
+          (tuple
+            (field_pat result
+              (name off)))
+          (call
+            (name xor)
+            (arg a
+              (name sq))
+            (arg b
+              (name room))))
+        (write
           (name off)
-          (binary |
-            (binary |
-              (binary |
-                (binary |
-                  (binary |
-                    (binary |
-                      (binary |
-                        (binary |
-                          (path
-                            (call
-                              (name xor)
-                              (arg a
-                                (name sq))
-                              (arg b
-                                (name room)))
-                            result)
-                          (path
-                            (call
-                              (name xor)
-                              (arg a
-                                (name cq))
-                              (arg b
-                                (name completions)))
-                            result))
-                        (path
-                          (call
-                            (name xor)
-                            (arg a
-                              (binary &
-                                (name features)
-                                (name needed_features)))
-                            (arg b
-                              (name needed_features)))
-                          result))
-                      (name head))
-                    (path
-                      (call
-                        (name xor)
-                        (arg a
-                          (name tail))
-                        (arg b
-                          (number 4)))
-                      result))
-                  (path
-                    (call
-                      (name xor)
-                      (arg a
-                        (name array))
-                      (arg b
-                        (number 8256)))
-                    result))
+          (path
+            (call
+              (name or)
+              (arg a
+                (name off))
+              (arg b
+                (path
+                  (call
+                    (name xor)
+                    (arg a
+                      (name cq))
+                    (arg b
+                      (name completions)))
+                  result)))
+            result))
+        (write
+          (name off)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name off))
+              (arg b
+                (path
+                  (call
+                    (name xor)
+                    (arg a
+                      (path
+                        (call
+                          (name and)
+                          (arg a
+                            (name features))
+                          (arg b
+                            (name needed_features)))
+                        result))
+                    (arg b
+                      (name needed_features)))
+                  result)))
+            result))
+        (write
+          (name off)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name off))
+              (arg b
+                (name head)))
+            result))
+        (write
+          (name off)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name off))
+              (arg b
+                (path
+                  (call
+                    (name xor)
+                    (arg a
+                      (name tail))
+                    (arg b
+                      (number 4)))
+                  result)))
+            result))
+        (write
+          (name off)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name off))
+              (arg b
+                (path
+                  (call
+                    (name xor)
+                    (arg a
+                      (name array))
+                    (arg b
+                      (number 8256)))
+                  result)))
+            result))
+        (write
+          (name off)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name off))
+              (arg b
                 (path
                   (call
                     (name xor)
@@ -1255,23 +1305,42 @@
                       (name cq_head))
                     (arg b
                       (number 8)))
-                  result))
-              (path
-                (call
-                  (name xor)
-                  (arg a
-                    (name cq_tail))
-                  (arg b
-                    (number 12)))
-                result))
-            (path
-              (call
-                (name xor)
-                (arg a
-                  (name cqes))
-                (arg b
-                  (number 64)))
-              result)))
+                  result)))
+            result))
+        (write
+          (name off)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name off))
+              (arg b
+                (path
+                  (call
+                    (name xor)
+                    (arg a
+                      (name cq_tail))
+                    (arg b
+                      (number 12)))
+                  result)))
+            result))
+        (write
+          (name off)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name off))
+              (arg b
+                (path
+                  (call
+                    (name xor)
+                    (arg a
+                      (name cqes))
+                    (arg b
+                      (number 64)))
+                  result)))
+            result))
         (tail
           (match
             (binary ==
@@ -1296,7 +1365,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -1347,7 +1416,7 @@
     (function
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -1380,7 +1449,7 @@
         (tuple_type
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -3582,11 +3651,21 @@
                   (call
                     (ctor Completion)
                     (arg key
-                      (binary |
-                        (binary <<
-                          (name wide_high)
-                          (number 32))
-                        (name wide_low)))
+                      (path
+                        (call
+                          (name or)
+                          (arg a
+                            (path
+                              (call
+                                (name shift_left)
+                                (arg a
+                                  (name wide_high))
+                                (arg b
+                                  (number 32)))
+                              result))
+                          (arg b
+                            (name wide_low)))
+                        result))
                     (arg result
                       (name signed))))))
             (arg mapped

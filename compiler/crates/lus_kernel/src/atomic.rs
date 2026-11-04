@@ -12,7 +12,7 @@
 //! One walk over the body of a global does it, in the order the program
 //! runs. A call gives an `Opened` when its result type is one, or a tuple
 //! type with one among its fields, and takes one for each binder of that
-//! type that it does not hold at `0`; both are read at the instance of the
+//! type that it does not hold at `ghost`; both are read at the instance of the
 //! call. A function holds from its first statement each `Opened` among its
 //! binders, and one it gives back is held to its end, so code that never
 //! closes is checked as far as it goes. An `Opened` whose kind is not a
@@ -107,7 +107,7 @@ struct State {
     /// How many instructions ran since the first of them was held.
     ran: u32,
     /// Which list of the walk holds the `cells` of each `.Sequential(cells)`
-    /// one among them. The list `0` is empty.
+    /// one among them. The list `ghost` is empty.
     cells: u32,
     /// True after a `match` that no constructor fits: the path never gets
     /// here (`lang.md` 2.6), so nothing on it runs.
@@ -236,7 +236,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     // ---- what a type holds --------------------------------------------------
 
     /// True when the function type `ty` takes an `Opened` that follows the
-    /// rule among its binders not held at `0`, or gives one.
+    /// rule among its binders not held at `ghost`, or gives one.
     fn passes_opened(&mut self, ty: &Value, at: Option<Origin>) -> Result<bool, Refusal> {
         let at = at.unwrap_or(Origin::CHECKER);
         let ty = whnf(self.kernel, ty)?;
@@ -388,7 +388,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
 
     /// How many `Opened`s that follow the rule a value of the type `ty`
     /// gives: `ty` itself, or the fields of a tuple type that are not held
-    /// at `0`.
+    /// at `ghost`.
     fn gives(&mut self, cx: &Context, ty: &Value, at: Origin) -> Result<u32, Refusal> {
         enter(self.kernel, at)?;
         let found = self.gives_in(cx, ty, at);
@@ -568,7 +568,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
 
     /// The body of a function, or of a local function that may call itself:
     /// a walk of its own, which starts holding each `Opened` among its
-    /// binders that is not held at `0`.
+    /// binders that is not held at `ghost`.
     fn function(
         &mut self,
         cx: &Context,
@@ -591,7 +591,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     }
 
     /// Goes under the binders of a telescope written in `cx`, and counts
-    /// the `Opened`s that follow the rule among the ones not held at `0`.
+    /// the `Opened`s that follow the rule among the ones not held at `ghost`.
     fn open_state(
         &mut self,
         cx: &Context,
@@ -706,7 +706,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             let declared = class::counting(self.kernel, cx, binder.written, &ty)?;
             // A function that runs holds each binder at the class it is
             // declared of, a tracked one as the fields of a value held
-            // `tracked` are, and an erased one at `0` (`lang.md` 1.2).
+            // `tracked` are, and an erased one at `ghost` (`lang.md` 1.2).
             let class = match kind {
                 Kind::Runs => declared,
                 Kind::Tracked => class::held(Class::Tracked, declared),

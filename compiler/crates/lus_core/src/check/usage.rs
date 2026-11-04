@@ -2,13 +2,13 @@
 //! it is held at says. Nothing is inferred (`lang.md` 1.2): a parameter, a
 //! field, a binding and the state of a loop are each held at the class of
 //! their type at the instance where they stand (`lang.md` 1.3, rule 2), with
-//! `0 T` held at `0`, `1 T` at `1`, `tracked T` at `tracked`, and a class
-//! that is not known at `1`.
+//! `ghost T` held at `ghost`, `linear T` at `linear`, `tracked T` at `tracked`, and a class
+//! that is not known at `linear`.
 //!
 //! [`check_body`] walks the body of one definition once, keeping for each
 //! variable in scope a [`Tree`] of what the walk has counted. A position has a
-//! scale: `0` where it is erased, `tracked` where it is tracked, `1` where it
-//! runs, and `*` where what stands in it is copied. At `0` nothing is counted
+//! scale: `ghost` where it is erased, `tracked` where it is tracked, `linear` where it
+//! runs, and `free` where what stands in it is copied. At `ghost` nothing is counted
 //! and the term is only read for what may not end (`lang.md` 2.8). A use in
 //! a position that runs or is tracked counts 1. A variable that goes out of
 //! scope is checked leaf by leaf against the class its path is held at
@@ -18,7 +18,7 @@
 //!
 //! A tracked function emits no code (`lang.md` 1.2). Its body is counted in
 //! tracked positions, and every binder in it is held as a field of a value
-//! held `tracked` is: one declared `*` at `0`, one declared `1` or `tracked`
+//! held `tracked` is: one declared `free` at `ghost`, one declared `linear` or `tracked`
 //! at `tracked`. It admits any `match`, and it ends.
 //!
 //! A call that is no term stands in code only (rule 6 of `lang.md` 1.3). One
@@ -35,7 +35,7 @@
 //! definition is found to be erased and reported when it is not.
 //!
 //! A lambda or a local function captures erased variables only (`lang.md`
-//! 2.5): a runtime mention in its body of a variable of class `1` or `*`
+//! 2.5): a runtime mention in its body of a variable of class `linear` or `free`
 //! bound outside it is LUS4004. A `loop` is neither: its body runs where it
 //! is written, and a capture there is counted as used many times.
 //!
@@ -96,10 +96,10 @@ pub enum ErasedKind {
     /// A runtime `match` on an erased value outside rule 5 of `lang.md`
     /// 1.3. Reported as LUS4003.
     MatchOnErased,
-    /// A runtime mention of an erased definition, or of a `0 function`
+    /// A runtime mention of an erased definition, or of a `ghost function`
     /// as a value. Reported as LUS4002.
     ErasedDefinition,
-    /// A runtime use of a path of class `0`. Reported as LUS4001.
+    /// A runtime use of a path of class `ghost`. Reported as LUS4001.
     ErasedPath,
 }
 
@@ -138,8 +138,8 @@ impl UsageError {
 /// mentions (`lang.md` section 8, LUS4002).
 const DEFINITION: &str = "definition";
 
-/// What LUS4002 says of a `0 function` used as a value (`lang.md` 2.2).
-const NO_ADDRESS: &str = "a `0 function` produces no code, so it has no address to be a value \
+/// What LUS4002 says of a `ghost function` used as a value (`lang.md` 2.2).
+const NO_ADDRESS: &str = "a `ghost function` produces no code, so it has no address to be a value \
      at runtime";
 
 /// What LUS4003 says of an owned value of a type with no tag (`lang.md` 1.3
@@ -218,7 +218,7 @@ const CAPTURED_BY: &str = "the function that captures it";
 /// How many fields deep a fact `Objective` in scope is read.
 const FACT_FIELDS: u32 = 3;
 
-/// Counts the body of one definition, under no binder, at scale `*`.
+/// Counts the body of one definition, under no binder, at scale `free`.
 ///
 /// It reads `erased` and `may_not_end` as they stand and writes `let_marks`
 /// and `loop_marks` from the classes it finds, growing both to the ids it
@@ -237,9 +237,9 @@ const FACT_FIELDS: u32 = 3;
 ///   times.
 /// - A binding evaluates its type and its value whole, unless the value is a
 ///   call that gives a new value, and walks the value with
-///   `binds_a_new_value`; when the binding is held at `0` it walks it again
+///   `binds_a_new_value`; when the binding is held at `ghost` it walks it again
 ///   with `runtime_may_not_end_at`.
-/// - A term at scale `0` is not counted, and is read three times instead: for
+/// - A term at scale `ghost` is not counted, and is read three times instead: for
 ///   what may not end, for a lambda that captures a fact, and for a call that
 ///   is no term.
 /// - Each variable that leaves scope is checked leaf by leaf: its slot, tree
@@ -318,10 +318,10 @@ pub fn check_global<'r>(
 }
 
 /// The type of a declared function that its type does not erase. Its
-/// binders are held as in a body: one held at `1` or `*` is a variable of
+/// binders are held as in a body: one held at `linear` or `free` is a variable of
 /// the program, so a call through it is no term in the type of a binder
 /// after it or in the result (rule 6 of `lang.md` 1.3). The caller leaves
-/// out a function its type erases, whose binders are all held at `0`
+/// out a function its type erases, whose binders are all held at `ghost`
 /// (`lang.md` 1.2).
 fn check_declared<'r>(
     cx: &mut Cx<'r>,
@@ -494,7 +494,7 @@ struct Leaf {
     first_root: bool,
     /// The cell of static memory whose access or `Shell` stands there with
     /// a content that may not stay at the `}` of `main`: neither `.Uninit`
-    /// nor of class `*` (`lang.md` 4.2).
+    /// nor of class `free` (`lang.md` 4.2).
     dies: Option<GlobalId>,
 }
 
@@ -519,7 +519,7 @@ struct Walk<'a, 'r> {
     /// One frame for each loop whose body the walk stands in, innermost
     /// last: where its binders start, and the captures of variables bound
     /// outside it that a function in its body made. Those are counted once,
-    /// after the loop's body is multiplied by `*`, and not with it.
+    /// after the loop's body is multiplied by `free`, and not with it.
     loops: Vec<(usize, Vec<Capture>)>,
     /// Whether the walk stands in a tracked function, which emits no code:
     /// nothing bound there is in the program (`lang.md` 1.2).
@@ -631,7 +631,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// together, so the index of a slot is the level of its binder.
     fn push_binder(&mut self, ty: Value<'r>, (class, name, origin): (Class, Name, Origin)) -> Lvl {
         let level = self.locals.push_bound(ty);
-        // A binder held at `1` or `*` is a variable of the program: a
+        // A binder held at `linear` or `free` is a variable of the program: a
         // function it holds is not known (`lang.md` 2.15).
         if class.in_program() {
             self.cx.hold_in_program(level);
@@ -774,13 +774,13 @@ impl<'a, 'r> Walk<'a, 'r> {
             Term::Let(_) | Term::Match(_) => self.tail,
             _ => std::mem::take(&mut self.tail),
         };
-        // A path given as a result of class `0` is only mentioned.
+        // A path given as a result of class `ghost` is only mentioned.
         let scale = match node {
             Term::Var(_) | Term::Proj(..) if tail == Tail::Erased => Class::Zero,
             _ => scale,
         };
         // A lambda for a tracked function type counts its tokens wherever it
-        // stands: its type is of class `0`, so it is given in an erased
+        // stands: its type is of class `ghost`, so it is given in an erased
         // position, and what it mentions from outside is erased there
         // (`lang.md` 1.2 and 2.5).
         let counts_tokens = matches!(node, Term::Lam(..))
@@ -913,7 +913,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             // have no scope to end in.
             Form::Cell(_) => return Err(CoreError::Malformed),
             // An address is a value of the program. A tracked function
-            // holds it at `0`, and only mentions it.
+            // holds it at `ghost`, and only mentions it.
             Form::Field(at, ..) | Form::Arm(at, ..) => match self.tracked {
                 true => self.erased_position(at, rec)?,
                 false => {
@@ -1061,7 +1061,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         self.push_error(UsageError { error, kind: None });
     }
 
-    /// A term at scale `0`: nothing is counted, and it is only read for what
+    /// A term at scale `ghost`: nothing is counted, and it is only read for what
     /// may not end, which is LUS5003 (`lang.md` 2.8).
     fn erased_position(&mut self, term: TermId, rec: u32) -> Result<(), CoreError> {
         let at = self.origin_of(term);
@@ -1372,7 +1372,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         });
     }
 
-    /// A `0 function` that stands as a value in a runtime position: it has
+    /// A `ghost function` that stands as a value in a runtime position: it has
     /// no address, which is LUS4002 (`lang.md` 2.2). An erased one is already
     /// that error through [`Walk::mention`]. A call of one is no value, and
     /// [`Walk::app`] does not come here for its callee. A definition that may
@@ -1425,7 +1425,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             }
             return Ok(Flow::Normal);
         }
-        // A top-level callee is a call and no value: a `0 function` may be
+        // A top-level callee is a call and no value: a `ghost function` may be
         // called where its sizes allow it (`lang.md` 2.2).
         match self.cx.store().term(fun).ok_or(CoreError::BadId)? {
             Term::Global(id) => {
@@ -1777,7 +1777,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     }
 
     /// Whether a callee is one of the functions of a read or a write of
-    /// `memory.lus`, or `forget`, which a write over a content of class `*`
+    /// `memory.lus`, or `forget`, which a write over a content of class `free`
     /// is made of with `write` (`lang.md` 2.10).
     fn reads_or_writes(&self, fun: TermId) -> bool {
         let Some(Term::Global(id)) = self.cx.store().term(fun) else {
@@ -1908,18 +1908,18 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// error of `lang.md` 1.1 at the binding.
     ///
     /// Its value runs once where it is written and is counted once, or not at
-    /// all when the binding is of class `0` (`lang.md` 2.7). The value of a
+    /// all when the binding is of class `ghost` (`lang.md` 2.7). The value of a
     /// binding held `tracked` stands in a tracked position: a value built
     /// there holds its fields as the binding does. A path does not
     /// run but flows into the binder, and is counted at its class by the
-    /// tables of `lang.md` 1.1, so that `y: u64 = z` with `z: 1 u64` is two
+    /// tables of `lang.md` 1.1, so that `y: u64 = z` with `z: linear u64` is two
     /// uses of `z` when `y` is copied (`lang.md` 2.7). A lambda or a local
     /// function captures nothing at runtime (LUS4004), so it is counted once
     /// like any other value.
     ///
     /// A value that may not end runs whatever the class (`lang.md` 2.8) and
-    /// is counted once then too. When the binding is written `0` and the
-    /// class of its type is `1` or `tracked`, the value used once that the
+    /// is counted once then too. When the binding is written `ghost` and the
+    /// class of its type is `linear` or `tracked`, the value used once that the
     /// value returns is dropped, which is the error of `lang.md` 1.1 at the
     /// binding (`lang.md` 2.7).
     ///
@@ -1945,7 +1945,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         let ty = eval_at(self.cx, &env, data.ty, rec)?;
         let class = self.held(data.written, &ty)?;
         // The result of a tracked function is held as a value held `tracked`
-        // is: a field of it declared `*` is held at `0` (`lang.md` 1.2).
+        // is: a field of it declared `free` is held at `ghost` (`lang.md` 1.2).
         let tracked_call = self.gives_of_a_tracked_call(data.value, rec)?;
         let class = match tracked_call {
             true => held_in(Class::Tracked, class),
@@ -1982,7 +1982,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             // A call that is no term stands in code whatever the class of
             // what it gives: the call is counted where a statement is, and
             // only its result is held at the class of the binding. Written
-            // `0`, the binding is an erased position, and the call is
+            // `ghost`, the binding is an erased position, and the call is
             // refused there.
             (false, false) if new && data.written == Written::None => match self.tracked {
                 true => (Class::Tracked, class),
@@ -2104,7 +2104,7 @@ impl<'a, 'r> Walk<'a, 'r> {
 
     /// The walk of [`Walk::leaves_of`], reading the tree against the type so
     /// that each field is met at the class it is held at at this instance
-    /// (`lang.md` 2.4). A field held at `0` that no path named weighs
+    /// (`lang.md` 2.4). A field held at `ghost` that no path named weighs
     /// nothing: only a runtime read of the path itself is a use of it
     /// (`lang.md` 1.2).
     #[allow(clippy::too_many_arguments)]
@@ -2150,7 +2150,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                     self.walk_leaves(sub, &field_base, &field_ty, here, names, out, next)?;
                 }
                 // A use of the record as a whole is one use of every field of
-                // it (`lang.md` 2.10), and a field of class `0` has nothing
+                // it (`lang.md` 2.10), and a field of class `ghost` has nothing
                 // there to be used (`lang.md` 1.2): moving the record reads
                 // none of them. What reads one is a path that names it, and
                 // such a path reaches the tree, so it is the branch above.
@@ -2398,7 +2398,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// The cell of static memory of a token of type `ty` that `main` may
     /// leave, when what it leaves there may not stay: an access to an
     /// address inside the cell, or the `Shell` of a record there, whose
-    /// content is not `.Uninit` and whose type is not of class `*`. A value
+    /// content is not `.Uninit` and whose type is not of class `free`. A value
     /// used once in such a cell at the `}` of `main` would be dropped there,
     /// as one in the cell of a local would at its `}` (`lang.md` 4.2). A
     /// tuple of tokens gives the first of its fields that does.
@@ -2484,7 +2484,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             let left = self.in_main && leaf.first_root && want.used_once();
             // An access left there whose cell holds a value used once would
             // drop it: the cell ends `main` empty or holding a value of class
-            // `*`, as the cell of a local ends at its `}` (`lang.md` 4.2).
+            // `free`, as the cell of a local ends at its `}` (`lang.md` 4.2).
             if let (true, Count::Zero, Some(cell)) = (left, leaf.uses.count, leaf.dies) {
                 let error = CheckError::new(slot.origin, CheckCode::CellCannotDie)
                     .with("cell", Datum::Global(cell))
@@ -2654,7 +2654,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     }
 
     /// LUS4028 for each variable bound outside a lambda that its term
-    /// mentions and whose type may be of class `0` and is not objective: an
+    /// mentions and whose type may be of class `ghost` and is not objective: an
     /// `In`, an `Acquires`, a `Releases`, or a type that holds one (`lang.md`
     /// 2.5 and 3.8). Every mention counts, in its body and in the type of a
     /// binder, in a lambda that runs, in one for a tracked function type and
@@ -3022,7 +3022,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     }
 
     /// Brings the binders of a telescope into scope with their types, each
-    /// held at `0`, for a walk that counts nothing.
+    /// held at `ghost`, for a walk that counts nothing.
     fn open_types(
         &mut self,
         telescope: TelescopeId,
@@ -3111,7 +3111,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         rec: u32,
     ) -> Result<(), CoreError> {
         let builtins = *self.cx.signature().builtins();
-        // A capture is held at `0`, so a fact `Capturable` answers for it
+        // A capture is held at `ghost`, so a fact `Capturable` answers for it
         // as one `Objective` does (`lang.md` 2.5).
         for former in [Known::PreludeObjective, Known::PreludeCapturable] {
             if super::nosize::is_fact_of(self.cx, builtins.global(former), ty, rec)? {
@@ -3184,7 +3184,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         )
     }
 
-    /// Whether a function that runs gives a result of class `0`: its body
+    /// Whether a function that runs gives a result of class `ghost`: its body
     /// runs, and the value it ends in is erased (`lang.md` 1.2).
     fn erased_result(&self, result: Option<&Value<'r>>) -> Result<bool, CoreError> {
         match result {
@@ -3218,7 +3218,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// whatever the scale of the function that holds it and of the loops
     /// around that function: the one mistake is reported once, and not again
     /// as a count that does not fit. A capture of a variable bound outside the
-    /// innermost loop waits for that loop's body to be multiplied by `*`.
+    /// innermost loop waits for that loop's body to be multiplied by `free`.
     fn count_captures(&mut self, captured: &[Capture], rec: u32) -> Result<(), CoreError> {
         for &(at, stands) in captured {
             if let Some((start, waiting)) = self.loops.last_mut()
@@ -3235,7 +3235,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     }
 
     /// LUS4004 for each variable bound outside a lambda or a local function
-    /// that its body mentions at runtime, at a path held at `1`, `*` or
+    /// that its body mentions at runtime, at a path held at `linear`, `free` or
     /// `tracked` (`lang.md` 2.5). `delta` is what the body used of each binder outside,
     /// by level. It comes back with each capture taken out, and the captures
     /// by level and place, which [`Walk::count_captures`] counts as one use
@@ -3506,7 +3506,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// counts at the class of its type (`lang.md` 1.2 and 2.14). A local
     /// function captures erased variables only, as a lambda does (LUS4004).
     /// A body that calls itself runs many times, and a loop's body does, so
-    /// what it uses outside is multiplied by `*` first (`lang.md` 1.1). It
+    /// what it uses outside is multiplied by `free` first (`lang.md` 1.1). It
     /// gives the class of each binder.
     fn fix_body(
         &mut self,
@@ -3838,7 +3838,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// is checked on the way out. The error of a field that nothing uses
     /// points at the `match`, since the type it is declared with is written
     /// somewhere else. The hypotheses of the branch come after the fields,
-    /// erased: each is a binder at `0`, owed nothing, and its type is an
+    /// erased: each is a binder at `ghost`, owed nothing, and its type is an
     /// erased position (`lang.md` 2.6).
     fn branch(
         &mut self,
@@ -4024,7 +4024,7 @@ enum Tail {
     /// fields stand where the result stands.
     Result,
     /// The value a function that runs ends in when its result is of class
-    /// `0`: the body runs, and that value is erased.
+    /// `ghost`: the body runs, and that value is erased.
     Erased,
 }
 
@@ -4060,7 +4060,7 @@ fn erased_global(info: &CheckInfo, id: GlobalId) -> bool {
 }
 
 /// The mark a class stands for in the tables of [`CheckInfo`] and in what an
-/// error shows: `0`, `1`, `*` or `tracked`.
+/// error shows: `ghost`, `linear`, `free` or `tracked`.
 fn mark_of(class: Class) -> Mark {
     match class {
         Class::Zero => Mark::Erased,
@@ -4072,7 +4072,7 @@ fn mark_of(class: Class) -> Mark {
 
 /// The position of what a binder holds, inside a position: the binder says
 /// whether what it holds is in the program, and the position how often it
-/// stands. So the value of a binding held at `1` runs, though the block it
+/// stands. So the value of a binding held at `linear` runs, though the block it
 /// stands in is a token's, and an argument of a function stands where the
 /// function holds it.
 fn inside(scale: Class, held: Class) -> Class {
@@ -4201,7 +4201,7 @@ fn static_cell_of<'r>(
 
 /// The leaves a check reads. When control never gets past the body, one thing
 /// is excused and nothing else: a value the body did not use, which is a count
-/// of `Zero` against a class of `1` (`lang.md` 2.6). A leaf that was used
+/// of `Zero` against a class of `linear` (`lang.md` 2.6). A leaf that was used
 /// stands as it would anywhere, because the code before the empty `match` is
 /// what runs if the declaration that made the `Empty` was wrong (`lang.md`
 /// 2.6).

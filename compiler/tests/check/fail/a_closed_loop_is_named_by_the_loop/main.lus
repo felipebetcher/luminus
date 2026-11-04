@@ -1,5 +1,5 @@
 // A loop whose start values are closed, and that reads nothing else, is a
-// closed computation (lang.md 2.15). The error names the loop, and not `0`,
+// closed computation (lang.md 2.15). The error names the loop, and not `ghost`,
 // the start value of its state.
 // The marker is on the loop.
 

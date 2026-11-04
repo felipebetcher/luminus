@@ -9,6 +9,6 @@ memory = std.memory;
 pub counter = memory.static(value = 0, T = u64);
 pub other = memory.static(value = 1, T = u64);
 
-pub peek = function (value: 0 u64, read: Access(other, value)) -> (got: u64, read) {
+pub peek = function (value: ghost u64, read: Access(other, value)) -> (got: u64, read) {
     (got = counter.deref, read)   //~ ERROR LUS4018
 };

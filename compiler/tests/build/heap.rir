@@ -18,7 +18,7 @@ b1():
     v6 = callsymbol puts(v5)
     return
 b2(v2: i64, v3: i64, v4: ptr):
-    call std_dvec_dfree_d2(v2, v3, v4)
+    call std_dvec_ddeallocate_d2(v2, v3, v4)
     return
 }
 
@@ -50,7 +50,7 @@ b6(v11: ptr):
     return v14
 }
 
-function std_dvec_dfree_d2(v0: i64, v1: i64, v2: ptr nonnull) -> () total {
+function std_dvec_ddeallocate_d2(v0: i64, v1: i64, v2: ptr nonnull) -> () total {
 b0(v0: i64, v1: i64, v2: ptr):
     callsymbol free(v2)
     return

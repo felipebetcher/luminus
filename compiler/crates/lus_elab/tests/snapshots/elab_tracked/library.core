@@ -1,5 +1,5 @@
 extern Token : tracked Type
-extern Fact : 0 Type
+extern Fact : ghost Type
 Above : Type
 Above = Above
 Part : Type

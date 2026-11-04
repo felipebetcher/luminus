@@ -1,5 +1,5 @@
 // A list given where the content of an array is asked owes its length
-// (lang.md 2.10). The `0` of its cells waits for its type until the call is
+// (lang.md 2.10). The `ghost` of its cells waits for its type until the call is
 // checked, and is typed before that length is asked. The read of the first
 // cell owes that it is inside the array, which a hole decides from the test.
 

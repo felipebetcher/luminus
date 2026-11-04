@@ -17,11 +17,11 @@ extern six: function () -> u64;
 read = function (w: const Bool, p: Pick(w)) -> u64 {
     match p {
         .Wide(low) { low }
-        .Narrow(small) { small ^ 1 }
+        .Narrow(small) { xor(a = small, b = 1).result }
         .Empty { 0 }
     }
 };
 
 main = function (host: Host(.Nil)) -> Exited {
-    exit(status = read(p = .Wide(low = six()), w = .Yes) ^ read(p = .Narrow(small = six()), w = .No))
+    exit(status = xor(a = read(p = .Wide(low = six()), w = .Yes), b = read(p = .Narrow(small = six()), w = .No)).result)
 };

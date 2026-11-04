@@ -23,8 +23,8 @@ pub probe = function (n: Nat) -> Nat {
 
 /// A prelude with the one function the source above calls.
 const PRELUDE: &str = "\
-pub extern Nat: 0 Type;
-pub extern Unit: * Type;
+pub extern Nat: ghost Type;
+pub extern Unit: free Type;
 pub apply = function (f: function (k: Nat) -> Nat, m: Nat) -> Nat { f(m) };
 ";
 
@@ -256,7 +256,7 @@ fn a_runtime_constructor_takes_its_runtime_field_by_name_or_pun() {
 
 #[test]
 fn a_runtime_constructor_with_only_implicit_fields_takes_no_hole() {
-    // `Dec` is a `* type`: `proof` is implicit, found or given by name, and
+    // `Dec` is a `free type`: `proof` is implicit, found or given by name, and
     // `_` in its place is "leave it out", even though no field is named
     // (`lang.md` 2.3).
     let given = "pub f = function (x: u64) -> Dec(Eq(x, x)) { .Yes(proof = .Refl) };\n";

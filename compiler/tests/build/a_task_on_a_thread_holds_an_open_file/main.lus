@@ -37,7 +37,7 @@ sizes = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size:
 
 parent = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size: u64, open: Open(file, .Blocking)) {
     (heap = mine) = open_heap();
-    (made, state = after) = memory.alloc(T = TaskCell(sizes, (file, open = open)), state = mine);
+    (made, state = after) = memory.allocate(T = TaskCell(sizes, (file, open = open)), state = mine);
     .Some(value = (at = child, access = cell, alloc = owned)) = made else {
         .None {
             close_heap();
@@ -52,7 +52,7 @@ parent = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size
     .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
     driver.ended(at = child, held = back, joined = driver.surely(joined));
     (got = (size = count, open = given)) = memory.move_out(at = child.result.ref);
-    memory.free(at = child, state = after);
+    memory.deallocate(at = child, state = after);
     close_heap();
     (size = count, open = given)
 };
@@ -71,7 +71,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (rt = here)) = driver.open(D = workers).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(parent, (file = f, open = o))).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(parent, (file = f, open = o))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = parent(file = f, open = o), at = cell, rt = here, D = workers) else {
@@ -83,7 +83,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .No { puts(text = "the task gave another size"); }
     };
     system.close_descriptor(file = f, open = back);
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     driver.close(rt = again);
     close_heap();
     .Ok(value = { })

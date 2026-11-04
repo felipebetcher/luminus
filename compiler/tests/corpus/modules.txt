@@ -278,8 +278,8 @@ module std.machine
   item pub and extern after 49
   item pub or extern after 50
   item pub xor extern after 51
-  item pub shl extern after 52
-  item pub shr extern after 53
+  item pub shift_left extern after 52
+  item pub shift_right extern after 53
   item pub lt extern after 54
   item pub eq extern after 55
   item pub add_wrap extern after 56
@@ -290,8 +290,8 @@ module std.machine
   item pub mul_checked extern after 61
   item pub div_checked extern after 62
   item pub rem_checked extern after 63
-  item pub shl_checked extern after 64
-  item pub shr_checked extern after 65
+  item pub shift_left_checked extern after 64
+  item pub shift_right_checked extern after 65
   item pub Complement def after 66
   item pub Min def after 67
   item pub Max def after 68
@@ -311,8 +311,8 @@ module std.machine
   item pub convert extern after 82
   item pub convert_checked extern after 83
   item pub convert_wrap extern after 84
-module std.ghost
-  path std/ghost.lus
+module std.ghost_state
+  path std/ghost_state.lus
   state ok
   reaches std.prelude silent
   reaches std.machine silent
@@ -464,8 +464,8 @@ module std.memory
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  reaches std.ghost
-  bound Name = ghost.Name
+  reaches std.ghost_state
+  bound Name = ghost_state.Name
   item pub Ref extern after 1
   item pub size def after 2
   item pub align def after 3
@@ -540,12 +540,12 @@ module std.memory
   item pub leak extern after 72
   item pub split_alloc extern after 73
   item pub join_alloc extern after 74
-  item pub alloc extern after 75
-  item pub alloc_array extern after 76
+  item pub allocate extern after 75
+  item pub allocate_array extern after 76
   item pub resize_array extern after 77
-  item pub free extern after 78
-  item pub free_array extern after 79
-  item pub free_libc extern after 80
+  item pub deallocate extern after 78
+  item pub deallocate_array extern after 79
+  item pub deallocate_libc extern after 80
   item pub move_array extern after 81
   item pub Allocator def after 82
   item pub HeapState def after 83
@@ -765,7 +765,7 @@ module std.chain
   item pub push def after 5
   item pub pop def after 6
   item pub drain def after 7
-  item pub free def after 8
+  item pub deallocate def after 8
 module std.device
   path std/device.lus
   state ok
@@ -819,7 +819,7 @@ module std.dlist
   item take_last def after 19
   item pub DList def after 20
   item pub empty def after 21
-  item pub free def after 22
+  item pub deallocate def after 22
   item pub push_front def after 23
   item pub pop_front def after 24
   item pub push_back def after 25
@@ -955,18 +955,18 @@ module examples.slots
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  reaches std.ghost
+  reaches std.ghost_state
   reaches std.memory
   reaches std.effects
-  bound ghost = std.ghost
-  bound Name = ghost.Name
-  bound Variable = ghost.Variable
-  bound Agreed = ghost.Agreed
-  bound Admits = ghost.Admits
-  bound Key = ghost.Key
-  bound Joins = ghost.Joins
-  bound Token = ghost.Token
-  bound VariableMap = ghost.VariableMap
+  bound ghost_state = std.ghost_state
+  bound Name = ghost_state.Name
+  bound Variable = ghost_state.Variable
+  bound Agreed = ghost_state.Agreed
+  bound Admits = ghost_state.Admits
+  bound Key = ghost_state.Key
+  bound Joins = ghost_state.Joins
+  bound Token = ghost_state.Token
+  bound VariableMap = ghost_state.VariableMap
   bound Ref = memory.Ref
   bound Access = memory.Access
   bound Host = effects.Host
@@ -1066,9 +1066,9 @@ module std.invariant
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  reaches std.ghost
+  reaches std.ghost_state
   reaches std.memory
-  bound Name = ghost.Name
+  bound Name = ghost_state.Name
   bound Ref = memory.Ref
   bound Part = memory.Part
   bound part_sum = memory.part_sum
@@ -1097,10 +1097,10 @@ module std.atomic
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  reaches std.ghost
+  reaches std.ghost_state
   reaches std.memory
   reaches std.invariant
-  bound Name = ghost.Name
+  bound Name = ghost_state.Name
   bound Ref = memory.Ref
   bound Part = memory.Part
   bound part_sum = memory.part_sum
@@ -1212,7 +1212,7 @@ module examples.seq_cell
   reaches std.machine silent
   reaches std.effects
   reaches std.memory
-  reaches std.ghost
+  reaches std.ghost_state
   reaches std.invariant
   reaches std.atomic
   bound Host = effects.Host
@@ -1221,7 +1221,7 @@ module examples.seq_cell
   bound Exited = effects.Exited
   bound Ref = memory.Ref
   bound Part = memory.Part
-  bound Name = ghost.Name
+  bound Name = ghost_state.Name
   bound ThreadId = invariant.ThreadId
   bound Bound = invariant.Bound
   bound Mask = invariant.Mask
@@ -1235,14 +1235,14 @@ module std.arc
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  reaches std.ghost
+  reaches std.ghost_state
   reaches std.memory
   reaches std.invariant
   reaches std.atomic
-  bound ghost = std.ghost
-  bound Name = ghost.Name
-  bound Variable = ghost.Variable
-  bound Admits = ghost.Admits
+  bound ghost_state = std.ghost_state
+  bound Name = ghost_state.Name
+  bound Variable = ghost_state.Variable
+  bound Admits = ghost_state.Admits
   bound memory = std.memory
   bound Ref = memory.Ref
   bound Part = memory.Part
@@ -1334,13 +1334,13 @@ module std.mutex
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  reaches std.ghost
+  reaches std.ghost_state
   reaches std.memory
   reaches std.effects
   reaches std.invariant
   reaches std.atomic
-  bound ghost = std.ghost
-  bound Name = ghost.Name
+  bound ghost_state = std.ghost_state
+  bound Name = ghost_state.Name
   bound Ref = memory.Ref
   bound Access = memory.Access
   bound Blocking = effects.Blocking
@@ -1419,9 +1419,9 @@ module std.prophecy
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  reaches std.ghost
+  reaches std.ghost_state
   reaches std.bytes
-  bound Name = ghost.Name
+  bound Name = ghost_state.Name
   bound Valid = bytes.Valid
   bound to_bytes = bytes.to_bytes
   item pub Prophecy extern after 2
@@ -2108,8 +2108,8 @@ module std.simd
   item pub or extern after 42
   item pub xor extern after 43
   item pub not extern after 44
-  item pub shl extern after 45
-  item pub shr extern after 46
+  item pub shift_left extern after 45
+  item pub shift_right extern after 46
   item pub rotate_left extern after 47
   item pub rotate_right extern after 48
   item pub popcount extern after 49
@@ -2162,12 +2162,9 @@ module examples.lanes
   bound mul_wrap = simd.mul_wrap
   bound min = simd.min
   bound max = simd.max
-  bound and = simd.and
-  bound or = simd.or
-  bound xor = simd.xor
   bound not = simd.not
-  bound shl = simd.shl
-  bound shr = simd.shr
+  bound shift_left = simd.shift_left
+  bound shift_right = simd.shift_right
   bound rotate_left = simd.rotate_left
   bound rotate_right = simd.rotate_right
   bound popcount = simd.popcount
@@ -2189,22 +2186,23 @@ module examples.lanes
   bound load_lanes_aligned = simd.load_lanes_aligned
   bound store_lanes = simd.store_lanes
   bound store_lanes_aligned = simd.store_lanes_aligned
+  bound simd = std.simd
   bound memory = std.memory
-  item spread def after 3
-  item commutes def after 4
-  item doubled def after 5
-  item masked def after 6
-  item listed def after 7
-  item steps def after 8
-  item stepped def after 9
-  item woven def after 10
-  item read def after 11
-  item kept def after 12
-  item first def after 13
-  item first_signed def after 14
-  item wrong def after 15
-  item moved def after 16
-  item main def after 17
+  item spread def after 4
+  item commutes def after 5
+  item doubled def after 6
+  item masked def after 7
+  item listed def after 8
+  item steps def after 9
+  item stepped def after 10
+  item woven def after 11
+  item read def after 12
+  item kept def after 13
+  item first def after 14
+  item first_signed def after 15
+  item wrong def after 16
+  item moved def after 17
+  item main def after 18
 module std.target
   path std/target.lus
   state ok
@@ -2562,13 +2560,13 @@ module examples.flag
   reaches std.atomic
   reaches std.threads
   reaches std.invariant
-  reaches std.ghost
+  reaches std.ghost_state
   reaches std.memory
   reaches std.effects
   bound atomic = std.atomic
   bound threads = std.threads
   bound invariant = std.invariant
-  bound Name = ghost.Name
+  bound Name = ghost_state.Name
   bound Ref = memory.Ref
   bound Access = memory.Access
   bound Event = effects.Event
@@ -2628,17 +2626,17 @@ module examples.mutex_counter
   reaches std.machine silent
   reaches std.mutex
   reaches std.threads
-  reaches std.ghost
+  reaches std.ghost_state
   reaches std.memory
   reaches std.effects
   reaches std.invariant
   reaches std.atomic
   bound mutex = std.mutex
   bound threads = std.threads
-  bound Name = ghost.Name
+  bound Name = ghost_state.Name
   bound Ref = memory.Ref
   bound Access = memory.Access
-  bound ghost = std.ghost
+  bound ghost_state = std.ghost_state
   bound Event = effects.Event
   bound Host = effects.Host
   bound Blocking = effects.Blocking
@@ -2662,7 +2660,7 @@ module std.driver
   reaches std.memory
   reaches std.effects
   reaches std.invariant
-  reaches std.ghost
+  reaches std.ghost_state
   reaches std.atomic
   reaches std.mutex
   reaches std.threads
@@ -2696,9 +2694,9 @@ module std.driver
   bound Permanent = invariant.Permanent
   bound Kind = invariant.Kind
   bound invariant = std.invariant
-  bound Name = ghost.Name
-  bound Algebra = ghost.Algebra
-  bound ghost = std.ghost
+  bound Name = ghost_state.Name
+  bound Algebra = ghost_state.Algebra
+  bound ghost_state = std.ghost_state
   bound View = atomic.View
   bound In = atomic.In
   bound At = atomic.At
@@ -3194,7 +3192,7 @@ module std.channel
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  reaches std.ghost
+  reaches std.ghost_state
   reaches std.memory
   reaches std.mutex
   reaches std.atomic
@@ -3202,12 +3200,12 @@ module std.channel
   reaches std.invariant
   reaches std.effects
   reaches std.target
-  bound ghost = std.ghost
+  bound ghost_state = std.ghost_state
   bound memory = std.memory
   bound mutex = std.mutex
   bound atomic = std.atomic
   bound driver = std.driver
-  bound Name = ghost.Name
+  bound Name = ghost_state.Name
   bound Ref = memory.Ref
   bound Access = memory.Access
   bound at_cell = memory.at_cell
@@ -3372,7 +3370,7 @@ module std.evented
   reaches std.effects
   reaches std.invariant
   reaches std.mutex
-  reaches std.ghost
+  reaches std.ghost_state
   reaches std.atomic
   reaches std.driver
   reaches std.system
@@ -3394,7 +3392,7 @@ module std.evented
   bound Stake = invariant.Stake
   bound Invariant = invariant.Invariant
   bound Tickets = mutex.Tickets
-  bound Name = ghost.Name
+  bound Name = ghost_state.Name
   bound View = atomic.View
   bound Write = atomic.Write
   bound Cell = atomic.Cell
@@ -3608,7 +3606,7 @@ module std.inline
   reaches std.memory
   reaches std.effects
   reaches std.invariant
-  reaches std.ghost
+  reaches std.ghost_state
   reaches std.driver
   bound Ref = memory.Ref
   bound Heap = memory.Heap
@@ -3618,7 +3616,7 @@ module std.inline
   bound Exited = effects.Exited
   bound ThreadId = invariant.ThreadId
   bound Mask = invariant.Mask
-  bound Name = ghost.Name
+  bound Name = ghost_state.Name
   bound Driver = driver.Driver
   bound Machine = driver.Machine
   bound TaskCell = driver.TaskCell
@@ -3828,7 +3826,7 @@ module std.ring
   reaches std.effects
   reaches std.invariant
   reaches std.mutex
-  reaches std.ghost
+  reaches std.ghost_state
   reaches std.atomic
   reaches std.driver
   reaches std.system
@@ -3852,7 +3850,7 @@ module std.ring
   bound Stake = invariant.Stake
   bound Invariant = invariant.Invariant
   bound Tickets = mutex.Tickets
-  bound Name = ghost.Name
+  bound Name = ghost_state.Name
   bound View = atomic.View
   bound Write = atomic.Write
   bound Cell = atomic.Cell
@@ -4084,7 +4082,7 @@ module std.vec
   item wanted def after 14
   item pub reserve def after 15
   item pub clear def after 16
-  item pub free def after 17
+  item pub deallocate def after 17
   item Rest def after 18
   item pub lend def after 19
 module examples.heap
@@ -4125,7 +4123,7 @@ module std.workers
   reaches std.memory
   reaches std.effects
   reaches std.invariant
-  reaches std.ghost
+  reaches std.ghost_state
   reaches std.driver
   bound Ref = memory.Ref
   bound Heap = memory.Heap
@@ -4135,7 +4133,7 @@ module std.workers
   bound Exited = effects.Exited
   bound ThreadId = invariant.ThreadId
   bound Mask = invariant.Mask
-  bound Name = ghost.Name
+  bound Name = ghost_state.Name
   bound Driver = driver.Driver
   bound Machine = driver.Machine
   bound TaskCell = driver.TaskCell

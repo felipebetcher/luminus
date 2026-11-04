@@ -2,7 +2,7 @@
 // declared former reaches what its parameters that are types reach (lang.md
 // 3.6). So `depth` of an `Alloc` of a cell of `T`, and of a record that
 // holds one, is `depth(T)`: in the goal form, under a fact on `depth(T)`,
-// and in any other goal of 3.1. At a cell of `u64` it is `0`.
+// and in any other goal of 3.1. At a cell of `u64` it is `ghost`.
 
 (Ref, Alloc, Part, heap) = std.memory;
 

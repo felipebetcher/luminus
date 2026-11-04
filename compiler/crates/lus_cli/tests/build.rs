@@ -718,21 +718,25 @@ fn the_two_roots_name_no_module_twice_and_no_module_main() {
 
 fn an_extern_of_a_file_of_the_program_named_like_one_of_the_library_is_its_own() {
     // The names the compiler knows are those of the files under the root
-    // `std` (`lang.md` 2.9): `free` of the program's own `memory.lus` is a
-    // C symbol of its type, and no row of the backend's table.
+    // `std` (`lang.md` 2.9): `deallocate` of the program's own `memory.lus`
+    // is the C symbol it names, of its type, and no row of the backend's
+    // table.
     require_clang();
     let dir = scratch("own_memory");
     let app = dir.join("app");
     fs::create_dir_all(&app).unwrap_or_else(|error| panic!("cannot make the root: {error}"));
     let files = [
-        ("memory.lus", "pub extern free: function (x: u64) -> u64;\n"),
+        (
+            "memory.lus",
+            "pub extern deallocate: function (x: u64) -> u64 = \"free\";\n",
+        ),
         (
             "main.lus",
             "(Event, Host, exit, Exited) = std.effects;\n\
-             (free) = app.memory;\n\
+             (deallocate) = app.memory;\n\
              \n\
              main = function (host: Host(.Nil)) -> Exited {\n    \
-                 exit(status = free(x = 3))\n\
+                 exit(status = deallocate(x = 3))\n\
              };\n",
         ),
     ];

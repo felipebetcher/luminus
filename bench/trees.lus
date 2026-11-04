@@ -26,9 +26,9 @@ Node = type {
 Holds = tracked type (root: Option(Ref(Node))) {
     Leaf: Self(.None),
     Branch(
-        p: 0 Ref(Node),
-        left: 0 Option(Ref(Node)),
-        right: 0 Option(Ref(Node)),
+        p: ghost Ref(Node),
+        left: ghost Option(Ref(Node)),
+        right: ghost Option(Ref(Node)),
         access: Access(p, .Node(left, right)),
         alloc: Alloc(p),
         lower: Self(left),
@@ -41,7 +41,7 @@ Holds = tracked type (root: Option(Ref(Node))) {
 // ends by `nat(depth)`, the measure the checker finds.
 make = function (host: Host, state: Heap, depth: u64)
     -> Result((host: Host, state: Heap, tree: Option(Ref(Node)), holds: Holds(tree)), Exited) {
-    .Some(value = (at = p)) = memory.alloc(T = Node).made else {
+    .Some(value = (at = p)) = memory.allocate(T = Node).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     match depth == 0 {
@@ -81,7 +81,7 @@ release = function (state: Heap, tree: Option(Ref(Node)), holds: Holds(tree)) ->
     .Branch(lower = lower, upper = upper) = holds;
     l = p.left;
     r = p.right;
-    memory.free(at = p);
+    memory.deallocate(at = p);
     self(tree = l, holds = lower);
     self(tree = r, holds = upper);
 };

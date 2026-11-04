@@ -2,9 +2,9 @@
 // message lists the definitions in scope of the key's own type (lang.md
 // 2.15): `one` is a `Box(u64)`, and `tag`, a `Box(Two)`, is not.
 
-Box = * type (T: * Type) { B(v: T) };
+Box = free type (T: free Type) { B(v: T) };
 
-Two = * type { A, Z };
+Two = free type { A, Z };
 
 one: Box(u64) = .B(v = 1);
 

@@ -240,7 +240,7 @@ fn a_forward_declaration_puts_the_name_in_scope_at_once() {
 #[test]
 fn an_item_carries_its_declaration_and_its_definition() {
     let session =
-        main_file("pub size: Type;\npub size = Type;\nextern one: * Type;\nextern two: Type;\n");
+        main_file("pub size: Type;\npub size = Type;\nextern one: free Type;\nextern two: Type;\n");
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     let id = module(&session, "src.main");
     let found = session.items(id);
@@ -676,7 +676,7 @@ fn a_forward_declaration_after_the_definition_is_the_second_one() {
 
 #[test]
 fn an_extern_never_defines_a_forward_declaration() {
-    for ty in ["Type", "* Type"] {
+    for ty in ["Type", "free Type"] {
         let session = main_file(&format!("size: Type;\nextern size: {ty};\n"));
         // The declaration was answered, badly, so it is no LUS1006 as well.
         let diag = only(&session);
@@ -842,8 +842,8 @@ fn collect_reports_nothing_on_the_library_of_the_repository() {
     }
     // One name of the library, reached the way a file of it reaches it.
     assert_eq!(
-        member(&mut session, "std.memory", "alloc"),
-        Ok("std.memory.alloc".to_string())
+        member(&mut session, "std.memory", "allocate"),
+        Ok("std.memory.allocate".to_string())
     );
     assert_eq!(
         find(&mut session, "std.vec", 30, "memory"),

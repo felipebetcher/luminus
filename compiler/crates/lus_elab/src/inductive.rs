@@ -206,7 +206,7 @@ fn type_def<'r>(
     let (binders, params) = parameters(ctx, data, &captured, taken)?;
     // Every value parameter of a type former is erased there, whatever the
     // class of its type (`lang.md` 2.3): one of a type known to be used once
-    // is held at `0` in the type of the former, so the former takes nothing
+    // is held at `ghost` in the type of the former, so the former takes nothing
     // that is counted and is no action (rule 6 of 1.3).
     let mut held = binders.clone();
     for (binder, param) in held.iter_mut().zip(&params) {
@@ -300,7 +300,7 @@ fn type_body<'r>(
         );
         Some(global)
     } else {
-        // A definition declared ahead, `T: 1 Type;`, names itself by that
+        // A definition declared ahead, `T: linear Type;`, names itself by that
         // global: a field that mentions `T` is the recursive occurrence, and
         // the global gets its body here, before the class is read through it.
         item.and_then(|_| ctx.definition().and_then(|definition| definition.global))
@@ -857,9 +857,9 @@ fn add_constructors<'r>(
     Ok(ctors)
 }
 
-/// The class written before `type` against the structural one: `0` and `1`
-/// are always accepted, and `*` is LUS2018 when a field of class `1`, or of a
-/// class not known, makes the type `1` (`lang.md` 2.4).
+/// The class written before `type` against the structural one: `ghost` and `linear`
+/// are always accepted, and `free` is LUS2018 when a field of class `linear`, or of a
+/// class not known, makes the type `linear` (`lang.md` 2.4).
 ///
 /// # Mirrors
 ///
@@ -879,7 +879,7 @@ fn declared_class<'r>(
         return Ok(());
     }
     let why = format!(
-        "`* type` needs every runtime field of class `*`, and a field makes this type of class `{}`",
+        "`free type` needs every runtime field of class `free`, and a field makes this type of class `{}`",
         roles::class_text(structural)
     );
     Err(plain_prefix_error(ctx, expr, &why))

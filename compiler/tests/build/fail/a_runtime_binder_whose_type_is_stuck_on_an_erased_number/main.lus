@@ -5,7 +5,7 @@
 
 (Host, exit, Exited) = std.effects;
 
-Slot = function (n: Nat) -> * Type {
+Slot = function (n: Nat) -> free Type {
     match n {
         .Zero { u8 }
         .Succ(_) { u64 }

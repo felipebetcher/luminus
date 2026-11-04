@@ -271,8 +271,8 @@ std/machine.lus
   and: not erased
   or: not erased
   xor: not erased
-  shl: not erased
-  shr: not erased
+  shift_left: not erased
+  shift_right: not erased
   lt: not erased
   eq: not erased
   add_wrap: not erased
@@ -283,8 +283,8 @@ std/machine.lus
   mul_checked: not erased
   div_checked: not erased
   rem_checked: not erased
-  shl_checked: not erased
-  shr_checked: not erased
+  shift_left_checked: not erased
+  shift_right_checked: not erased
   Complement: erased
   Min: erased
   Max: erased

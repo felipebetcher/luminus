@@ -11,16 +11,16 @@
 //
 // The loop has nothing to keep, since every task ends inside the request
 // that spawned it: its state is a type of one constructor and no field, of
-// no bytes, which counts as `1` (lang.md 1.1, 4.11).
+// no bytes, which counts as `linear` (lang.md 1.1, 4.11).
 
 (Ref, Heap) = std.memory;
 (Event, Host, Blocking, Exited) = std.effects;
 (ThreadId, Mask) = std.invariant;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Driver, Machine, TaskCell, Fresh, Ended) = std.driver;
 driver = std.driver;
 
-pub Idle = * type { pub Idle };
+pub Idle = free type { pub Idle };
 
 open = function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, tasks: u64, done: List(Event), host: Host(done))
     -> (root, may, heap, host: Host(append(_, done)), made: Option(Idle)) {
@@ -38,7 +38,7 @@ block_on = function (
     inst: Name,
     thread: ThreadId,
     F: const Machine,
-    args: 0 F.Args,
+    args: ghost F.Args,
     at: Ref(TaskCell(F, args)),
     rt: Idle,
     root: Mask(thread, .Top),

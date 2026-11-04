@@ -1,4 +1,4 @@
-// The fields of a tuple of class `0` are taken by position, and a pattern
+// The fields of a tuple of class `ghost` are taken by position, and a pattern
 // takes every one of them (lang.md 2.6, 2.13). The tuple has three fields and
 // the pattern gives two. The marker is on the pattern.
 

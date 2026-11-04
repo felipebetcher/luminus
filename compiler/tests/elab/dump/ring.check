@@ -1,1 +1,10 @@
-exit 0
+exit 1
+error[LUS7001]: the kernel refuses a definition the checker accepted: the type of this term is not the type its place asks for
+   --> std/poller.lus:826:46
+    |
+826 |     -> (host: Host(append(_, done)), clears) {
+    |                                              ^
+    = definition: std.poller.clear_doorbell
+note: this is a bug in the compiler: the file that shows it is worth reporting
+   --> std/poller.lus:825:5
+1 error

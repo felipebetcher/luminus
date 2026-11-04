@@ -4,7 +4,7 @@
 // There is one type for each sign and width, and no conversion that is not
 // written (lang.md 2.11). The eight are one declared former, Integer(sign,
 // width), at its eight pairs of arguments. An integer is plain data: its class
-// is `*`. The checker reasons about it through its value, `nat(x)` for an
+// is `free`. The checker reasons about it through its value, `nat(x)` for an
 // unsigned type and `int(x)` for any type, which exist only in erased
 // positions.
 //
@@ -26,9 +26,11 @@
 // 1.3, rule 6). On literals the operations reduce (lang.md 2.15).
 //
 // The operators of lang.md 2.12 are these externs:
-//   +  add_exact     *  mul_exact     &  and     <<  shl     <   lt
-//   -  sub_exact     /  div_exact     |  or      >>  shr     ==  eq
-//                    %  rem_exact     ^  xor
+//   +  add_exact     *  mul_exact     <   lt
+//   -  sub_exact     /  div_exact     ==  eq
+//                    %  rem_exact
+// The operations of bits have no operator: `and`, `or`, `xor`, `not`,
+// `shift_left` and `shift_right` are called by name.
 // An operator leaves what is owed as holes, which the checker decides (lang.md
 // 3.1), and so does a call by name: `add_exact(a, b)`. Where both operands are
 // literals nothing gives the keys, and the call writes them: `add_checked(a =
@@ -36,8 +38,8 @@
 
 // ---- The types -------------------------------------------------------------
 
-pub Sign = 0 type { pub Unsigned, pub Signed };
-pub Width = 0 type { pub W8, pub W16, pub W32, pub W64 };
+pub Sign = ghost type { pub Unsigned, pub Signed };
+pub Width = ghost type { pub W8, pub W16, pub W32, pub W64 };
 
 // The number of bits of a width.
 pub bits = function (width: Width) -> Nat {
@@ -52,7 +54,7 @@ pub bits = function (width: Width) -> Nat {
 // The type of a sign and a width: a layout of the backend's table, of as many
 // bits as the width. It is one declared former, so unification finds a sign
 // and a width from the type of a value, as it finds the T of a Ref(T).
-pub extern Integer: function (sign: Sign, width: Width) -> * Type;
+pub extern Integer: function (sign: Sign, width: Width) -> free Type;
 
 pub u8 = Integer(.Unsigned, .W8);
 pub u16 = Integer(.Unsigned, .W16);
@@ -177,14 +179,14 @@ pub pattern = function (sign: Sign, width: Width, x: Integer(sign, width)) -> Na
 };
 
 // ---- What an operation owes and gives --------------------------------------
-// Each is a `match` on the sign, of class `0` in both branches. The sign and
+// Each is a `match` on the sign, of class `ghost` in both branches. The sign and
 // the width of each are found from the type of an operand, so a signature
 // writes `Fits(.Add, a, b)`. `nat` stands under `.Unsigned` only: in that
 // branch the operands are of an unsigned type.
 
 // The five operations of arithmetic, and what each computes: on the values of
 // an unsigned type, and on those of a signed one.
-pub Arith = 0 type { pub Add, pub Sub, pub Mul, pub Div, pub Rem };
+pub Arith = ghost type { pub Add, pub Sub, pub Mul, pub Div, pub Rem };
 
 pub nat_op = function (op: Arith, a: Nat, b: Nat) -> Nat {
     match op {
@@ -214,7 +216,7 @@ pub Is = function (
     result: Integer(sign, width),
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> 0 Type {
+) -> ghost Type {
     match sign {
         .Unsigned { Eq(nat(result), nat_op(op, nat(a), nat(b))) }
         .Signed { Eq(int(result), int_op(op, int(a), int(b))) }
@@ -231,7 +233,7 @@ pub Fits = function (
     op: Arith,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> 0 Type {
+) -> ghost Type {
     match sign {
         .Unsigned {
             match op {
@@ -249,7 +251,7 @@ pub Under = function (
     op: Arith,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> 0 Type {
+) -> ghost Type {
     match sign {
         .Unsigned { Unit }
         .Signed { IntLt(int_op(op, int(a), int(b)), int_high(width)) }
@@ -264,7 +266,7 @@ pub Misses = function (
     op: Arith,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> 0 Type {
+) -> ghost Type {
     match sign {
         .Unsigned { Not(Fits(op, a, b)) }
         .Signed { function (fits: Fits(op, a, b)) -> Not(Under(op, a, b)) }
@@ -273,7 +275,7 @@ pub Misses = function (
 
 // The order of two integers of one type.
 pub Less = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width))
-    -> 0 Type {
+    -> ghost Type {
     match sign {
         .Unsigned { Lt(nat(a), nat(b)) }
         .Signed { IntLt(int(a), int(b)) }
@@ -283,7 +285,7 @@ pub Less = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integ
 // What a division owes: the divisor is not zero, `NotZero`, and on a signed
 // type it is not -1 where the dividend is the lowest value, `Divides`. That
 // quotient alone does not fit its type.
-pub NotZero = function (sign: Sign, width: Width, b: Integer(sign, width)) -> 0 Type {
+pub NotZero = function (sign: Sign, width: Width, b: Integer(sign, width)) -> ghost Type {
     match sign {
         .Unsigned { Not(Eq(nat(b), 0)) }
         .Signed { Not(Eq(int(b), 0)) }
@@ -295,7 +297,7 @@ pub Divides = function (
     width: Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> 0 Type {
+) -> ghost Type {
     match sign {
         .Unsigned { Unit }
         .Signed { function (lowest: Eq(int(a), int_low(width))) -> Not(Eq(int(b), -1)) }
@@ -309,7 +311,7 @@ pub DivisionMisses = function (
     width: Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> 0 Type {
+) -> ghost Type {
     match sign {
         .Unsigned { Eq(nat(b), 0) }
         .Signed {
@@ -322,21 +324,21 @@ pub DivisionMisses = function (
 // A shift is by a count that is not below zero, `Counts`, and is below the
 // width, `Shifts`. shift(b) is that count. On a signed type both are facts of
 // int(b): the count of a shift has the type of the value that is shifted.
-pub Counts = function (sign: Sign, width: Width, b: Integer(sign, width)) -> 0 Type {
+pub Counts = function (sign: Sign, width: Width, b: Integer(sign, width)) -> ghost Type {
     match sign {
         .Unsigned { Unit }
         .Signed { IntLe(0, int(b)) }
     }
 };
 
-pub Shifts = function (sign: Sign, width: Width, b: Integer(sign, width)) -> 0 Type {
+pub Shifts = function (sign: Sign, width: Width, b: Integer(sign, width)) -> ghost Type {
     match sign {
         .Unsigned { Lt(nat(b), bits(width)) }
         .Signed { IntLt(int(b), .NonNeg(bits(width))) }
     }
 };
 
-pub ShiftMisses = function (sign: Sign, width: Width, b: Integer(sign, width)) -> 0 Type {
+pub ShiftMisses = function (sign: Sign, width: Width, b: Integer(sign, width)) -> ghost Type {
     match sign {
         .Unsigned { Not(Shifts(b)) }
         .Signed { function (counts: Counts(b)) -> Not(Shifts(b)) }
@@ -358,7 +360,7 @@ pub ShiftedRight = function (
     result: Integer(sign, width),
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> 0 Type {
+) -> ghost Type {
     match sign {
         .Unsigned { Eq(nat(result), div(nat(a), pow2(shift(b)))) }
         .Signed { Eq(int(result), int_floor(int(a), pow2(shift(b)))) }
@@ -419,8 +421,9 @@ pub extern rem_exact: function (
     divides: Divides(a, b),
 ) -> (remainder: Integer(sign, width), same: Is(.Rem, remainder, a, b));
 
-// a & b, a | b and a ^ b. They owe nothing. Each equation is over `bitwise` of
-// the prelude, which a hole reads as an atom.
+// The and, the or and the exclusive or of the bits of a and b. They owe
+// nothing. Each equation is over `bitwise` of the prelude, which a hole reads
+// as an atom.
 pub extern and: function (
     sign: const Sign,
     width: const Width,
@@ -451,10 +454,10 @@ pub extern xor: function (
     same: Eq(pattern(result), bitwise(.Xor, bits(width), pattern(a), pattern(b))),
 );
 
-// a << b and a >> b, given that the count is below the width. The bits that a
-// shift left pushes past the width are lost. A shift right of a signed integer
+// a shifted left and right by b bits, given that the count is below the
+// width. The bits that a shift left pushes past the width are lost. A shift right of a signed integer
 // keeps its sign: it is the quotient by pow2 of the count, rounded down.
-pub extern shl: function (
+pub extern shift_left: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
@@ -466,7 +469,7 @@ pub extern shl: function (
     same: Eq(pattern(result), rem(mul(pattern(a), pow2(shift(b))), pow2(bits(width)))),
 );
 
-pub extern shr: function (
+pub extern shift_right: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
@@ -574,7 +577,7 @@ pub extern rem_checked: function (
     DivisionMisses(a, b),
 );
 
-pub extern shl_checked: function (
+pub extern shift_left_checked: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
@@ -587,7 +590,7 @@ pub extern shl_checked: function (
     ShiftMisses(b),
 );
 
-pub extern shr_checked: function (
+pub extern shift_right_checked: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
@@ -609,7 +612,7 @@ pub Complement = function (
     width: Width,
     result: Integer(sign, width),
     a: Integer(sign, width),
-) -> 0 Type {
+) -> ghost Type {
     match sign {
         .Unsigned { Eq(nat(result), sub(sub(pow2(bits(width)), 1), nat(a))) }
         .Signed { Eq(int(result), int_sub(-1, int(a))) }
@@ -623,7 +626,7 @@ pub Min = function (
     result: Integer(sign, width),
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> 0 Type {
+) -> ghost Type {
     match sign {
         .Unsigned { Eq(nat(result), lesser(nat(a), nat(b))) }
         .Signed { Eq(int(result), int_lesser(int(a), int(b))) }
@@ -636,7 +639,7 @@ pub Max = function (
     result: Integer(sign, width),
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> 0 Type {
+) -> ghost Type {
     match sign {
         .Unsigned { Eq(nat(result), greater(nat(a), nat(b))) }
         .Signed { Eq(int(result), int_greater(int(a), int(b))) }

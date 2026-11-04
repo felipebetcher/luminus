@@ -3687,7 +3687,7 @@ impl<'r> Decide<'_, 'r> {
     }
 
     /// Which locals of the scope of a hole are held in the program, by level:
-    /// those held at `1` or `*` (`lang.md` 2.10).
+    /// those held at `linear` or `free` (`lang.md` 2.10).
     fn held_in_program(scope: &Scope<'r>) -> Vec<bool> {
         scope.program.clone()
     }
@@ -3795,7 +3795,7 @@ impl<'r> Decide<'_, 'r> {
                 said
             }
             Unread::Value => "no value of it is read from them".to_string(),
-            Unread::NotWhole => "the type keeps a part that no byte holds: a field held at `0` or \
+            Unread::NotWhole => "the type keeps a part that no byte holds: a field held at `ghost` or \
                                  tracked, the address of code, several constructors with no tag, or \
                                  an array of cells of no size"
                 .to_string(),
@@ -4014,7 +4014,7 @@ impl<'r> Decide<'_, 'r> {
     /// A goal `Objective(P)` (`lang.md` 3.8), decided by looking at `P`. A
     /// fact `Objective` in scope answers for the part the rules do not
     /// decide, so every one of them is stored with the decision. With
-    /// `at_zero`, a goal `Capturable(P)`: `P` is read held at `0`, where a
+    /// `at_zero`, a goal `Capturable(P)`: `P` is read held at `ghost`, where a
     /// token counts as objective, and a fact `Capturable` answers too
     /// (`lang.md` 2.5).
     fn objective_hole(

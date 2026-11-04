@@ -49,7 +49,7 @@ pub fn no_byte<S: Terms>(
 }
 
 /// True when a field or a binder of type `ty`, with `written` at the head of
-/// its type, is not in the program that runs: it is held at `0` or
+/// its type, is not in the program that runs: it is held at `ghost` or
 /// `tracked` (`lang.md` 1.1).
 ///
 /// # Cost
@@ -476,7 +476,7 @@ impl Laid {
         Laid::Record(Vec::new(), Layout::of(0, 1))
     }
 
-    /// A type of class `0` or `tracked`: no bytes, as a record whose one
+    /// A type of class `ghost` or `tracked`: no bytes, as a record whose one
     /// field has none, so that its layout is not whole (`lang.md` 3.5,
     /// section 5).
     fn erased() -> Laid {
@@ -496,8 +496,8 @@ const LAYOUT_DEPTH: u32 = 64;
 const LAYOUT_TYPES: u32 = 4096;
 
 /// The declared types whose layout section 5 states (`lang.md` 2.2). Every
-/// other declared type has no bytes: a declaration of one of class `*` or
-/// `1` is refused (LUS6009, [`check_table`]).
+/// other declared type has no bytes: a declaration of one of class `free` or
+/// `linear` is refused (LUS6009, [`check_table`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Declared {
     Integer,
@@ -532,7 +532,7 @@ fn declared(signature: &Signature, id: GlobalId) -> Option<Declared> {
 }
 
 /// True when section 5 states the layout of the declared type `id`: a
-/// declaration of class `*` or `1` is one of these or is refused.
+/// declaration of class `free` or `linear` is one of these or is refused.
 ///
 /// # Mirrors
 ///
@@ -546,7 +546,7 @@ pub fn laid_out(signature: &Signature, id: GlobalId) -> bool {
 const DECLARED_DEPTH: usize = 256;
 
 /// Refuses the global `id` when it is a declared type or former of class
-/// `*` or `1` whose layout section 5 does not state (LUS6009, `lang.md` 2.2):
+/// `free` or `linear` whose layout section 5 does not state (LUS6009, `lang.md` 2.2):
 /// a value of it would be in the program with bytes nobody knows. The class
 /// is the sort its type gives, under every binder of a former.
 ///
@@ -1112,7 +1112,7 @@ fn lay<S: Terms>(
     let ty = whnf(kernel, ty)?;
     match ty.kind() {
         ValueKind::Array(elem, len) => array_layout(kernel, cx, elem, len, depth, left),
-        // A type variable of a sort of class `0` or `tracked` holds types
+        // A type variable of a sort of class `ghost` or `tracked` holds types
         // that have no byte (`lang.md` 3.3, section 5).
         ValueKind::Var(..) => Ok(match in_program(kernel, cx, &ty)? {
             Some(false) => Some(Laid::erased()),
@@ -1204,8 +1204,8 @@ fn lay<S: Terms>(
                     Ok(lay(kernel, cx, of, depth, left)?
                         .map(|inner| Laid::Unaligned(Box::new(inner))))
                 }
-                // Every other declared type of class `0` or `tracked` has no
-                // bytes; one of class `*` or `1` has no layout, and its
+                // Every other declared type of class `ghost` or `tracked` has no
+                // bytes; one of class `free` or `linear` has no layout, and its
                 // declaration is refused. A definition that is stuck says
                 // nothing.
                 (None, _) => match kernel.signature.global(*id).map(|decl| decl.kind) {
@@ -1274,8 +1274,8 @@ fn lay<S: Terms>(
     }
 }
 
-/// Whether a type is in the program: of class `*` or `1`, where it has
-/// bytes, or of class `0` or `tracked`, where it has none (`lang.md` 3.3,
+/// Whether a type is in the program: of class `free` or `linear`, where it has
+/// bytes, or of class `ghost` or `tracked`, where it has none (`lang.md` 3.3,
 /// section 5). `None` where its class is not known.
 fn in_program<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -1504,7 +1504,7 @@ enum Meeting {
 /// or it ends with no equation left open, or it stops at an equation that,
 /// with what it solved put in, names no variable but the fields: each is the
 /// same at every value of the variables. An equation that names another
-/// variable, as `n` against `0`, is stuck.
+/// variable, as `n` against `ghost`, is stuck.
 ///
 /// # Cost
 ///
@@ -1540,7 +1540,7 @@ fn meeting<S: Terms>(
 /// Whether the constructor `ctor` at the parameters `params` is built,
 /// where that is the same whatever the variables they name (`lang.md` 2.10,
 /// section 5): `None` where it is not. It is decided where the type of each
-/// of its fields, held at `0` or not, has a former at its head, or names no
+/// of its fields, held at `ghost` or not, has a former at its head, or names no
 /// variable but the fields before it. A type variable, an application of
 /// one, or a call stuck on a variable may be a type of no constructor once
 /// the variable has a value.
@@ -1895,7 +1895,7 @@ fn array_layout<S: Terms>(
 /// The layout of a record whose fields are `list`, of the types `types`,
 /// each read under the fields before it: a C struct of the fields that are
 /// in the program, each at the next offset its alignment divides, rounded up
-/// to the largest alignment (`lang.md` section 5). A field held at `0` or
+/// to the largest alignment (`lang.md` section 5). A field held at `ghost` or
 /// tracked has no bytes, and a record of none takes no byte, at alignment
 /// one. A field of no size (3.3) takes no byte at alignment one, so it moves
 /// no other field. Where `proofs` holds, in the constructor of a named
@@ -1984,7 +1984,7 @@ fn unsigned<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Re
 /// `Le(nat(f), c)`, `Lt(c, nat(f))` or `Le(c, nat(f))`, `f` that field and `c`
 /// a numeral, leaves `0 ..= c - 1`, `0 ..= c`, `c + 1 ..= 2^bits - 1` or
 /// `c ..= 2^bits - 1`, and several leave what they all leave. `Lt` and `Le`
-/// are of class `0`, so such a field is held at `0`. `Lt` is its definition;
+/// are of class `ghost`, so such a field is held at `ghost`. `Lt` is its definition;
 /// `Le` is the type former, or the global a source `Le` is ([`names_le`]).
 ///
 /// Only the declaration is read, as it is written: a bound that is a

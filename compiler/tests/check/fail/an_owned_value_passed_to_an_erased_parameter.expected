@@ -1,9 +1,9 @@
-error[LUS4001]: usage of `name` does not match its type: `heap` is used 0 times, and its binder says `1`
+error[LUS4001]: usage of `name` does not match its type: `heap` is used 0 times, and its binder says `linear`
   --> compiler/tests/check/fail/an_owned_value_passed_to_an_erased_parameter/main.lus:14:11
    |
 14 |     heap: Heap,   //~ ERROR LUS4001
    |           ^^^^
    = path: heap
-   = mark: 1
+   = mark: linear
    = count: 0 times
 1 error

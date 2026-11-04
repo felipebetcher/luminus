@@ -273,7 +273,7 @@ struct SeenLocal {
     /// level.
     value: Option<TermId>,
     held: Held,
-    /// Whether its type is of class `0`, so that a field holds it erased
+    /// Whether its type is of class `ghost`, so that a field holds it erased
     /// with no mark (`lang.md` 1.2).
     zero: bool,
     /// Whether its type is of class `tracked`: a token, held erased or not.
@@ -2328,7 +2328,7 @@ fn copy_params(tree: &mut Gen, data: &FunctionData) -> Result<Vec<Binder>, Mispl
 /// checked, and its call only says which machine and which arguments.
 ///
 /// ```text
-/// function (F: 0 std.driver.Machine, args: 0 F.Args,
+/// function (F: ghost std.driver.Machine, args: ghost F.Args,
 ///     fut: std.driver.Future(F, args), thread, done, host, root, may)
 ///     -> (host, root, may, value: F.Output(args))
 /// ```
@@ -2731,7 +2731,7 @@ struct Field {
 }
 
 /// The definition of a kept local bound to a value, kept erased beside it:
-/// `field: 0 Eq(of, value)` (`lang.md` 2.5).
+/// `field: ghost Eq(of, value)` (`lang.md` 2.5).
 #[derive(Clone, Copy)]
 struct Equation {
     /// The level of the local.
@@ -2751,7 +2751,7 @@ enum How {
     Kept(Held),
     /// Erased.
     Erased,
-    /// A fact of numbers, of a type of class `0`, erased by its class.
+    /// A fact of numbers, of a type of class `ghost`, erased by its class.
     Fact,
     /// A local with an address whose cell is the frame's `l#k`: the state
     /// keeps what the cell holds erased, with `Filled` of it, and the access
@@ -2913,7 +2913,7 @@ struct Lowering<'g, 'a, 'c, 's, 'r> {
     /// takes first, and not fields of its arguments (`lang.md` 2.5). They
     /// are the first binders of the plain function.
     keys: Vec<Binder>,
-    /// For each key, whether its type is of class `0`.
+    /// For each key, whether its type is of class `ghost`.
     keys_erased: Vec<bool>,
     /// The other parameters of the function, and their levels in the plain
     /// function, the binders after the keys.
@@ -3209,7 +3209,7 @@ fn build_parts<'s, 'r>(
     {
         return Err(late_key(ctx, src, late));
     }
-    // A `const` key of a type of class `0`, `n: const Nat`, is erased in
+    // A `const` key of a type of class `ghost`, `n: const Nat`, is erased in
     // every function it is a binder of, so a call gives it by name (`lang.md`
     // 2.3). A type that names an earlier key is read as one that is not.
     let mut keys_erased = Vec::with_capacity(key_count);
@@ -3454,7 +3454,7 @@ fn plain_item<'r>(ctx: &Ctx<'_, 'r>, function: ExprId) -> Option<crate::items::I
 }
 
 /// An error of a part said as what the source wrote: a result of a class
-/// above `1` is LUS2019 at the result type of the async function, with why
+/// above `linear` is LUS2019 at the result type of the async function, with why
 /// (`lang.md` 2.5, 4.11).
 ///
 /// # Called by
@@ -3493,7 +3493,7 @@ pub fn explained<'r>(
     }
     said.with_data(
         "why",
-        Data::str("a task's result waits in the result cell of its frame until it is read, and a cell holds a value of class `1` or `*`; a token alone has no bytes to hold"),
+        Data::str("a task's result waits in the result cell of its frame until it is read, and a cell holds a value of class `linear` or `free`; a token alone has no bytes to hold"),
     )
     .with_data(
         "fix",
@@ -5295,8 +5295,8 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// result, beside what the step holds of its frame.
     ///
     /// ```text
-    /// function (args#: 0 name#Args, at#: Ref(...), out#: Ref(...),
-    ///     whole#: 0 name#State(args#), f#0: T0, ..., r#k: std.driver.Reply(want),
+    /// function (args#: ghost name#Args, at#: Ref(...), out#: Ref(...),
+    ///     whole#: ghost name#State(args#), f#0: T0, ..., r#k: std.driver.Reply(want),
     ///     thread, done, host, root, cell#: Access(at#.state.ref, .Uninit),
     ///     slot#: Access(out#, .Uninit), kids#: ...)
     ///     -> <the result of the step> { x = f#0; ...; <the code after the await> }
@@ -5547,7 +5547,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let value = self.core_of(eq.value, eq.level, reach.clone());
             let list = [self.tree.arg(None, of), self.tree.arg(None, value)];
             let ty = self.tree.call(head, &list);
-            // `Eq` is of class `0`, its one constructor holding nothing:
+            // `Eq` is of class `ghost`, its one constructor holding nothing:
             // a field holds it erased with no mark (`lang.md` 1.2).
             fields.push(self.tree.binder_of(eq.field, ty));
         }
@@ -5597,7 +5597,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Ok(fields)
     }
 
-    /// `fk#k: OpKind, fo#k: 0 OpOf(fk#k), fb#k: 0 Bound,
+    /// `fk#k: OpKind, fo#k: ghost OpOf(fk#k), fb#k: ghost Bound,
     /// fq#k: Eq(.Kinded(fk#k, fo#k, fb#k), kinded(<request>))`: the fields of
     /// the state of the `await` numbered `at` on a request whose operation
     /// the code does not show.
@@ -7701,7 +7701,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// or the end, which leave the loop.
     ///
     /// ```text
-    /// fc#k: 0 T = x, ffc#k: 0 Filled(fc#k),
+    /// fc#k: ghost T = x, ffc#k: ghost Filled(fc#k),
     /// cells#: (record: std.memory.Shell(at#.slots.ref, .Uninit),
     ///          c#j: std.memory.Access(at#.slots.c#j.ref, .Uninit), ...,
     ///          l#k: std.memory.Access(at#.slots.l#k.ref, .Init(fc#k)), ...,
@@ -8009,8 +8009,8 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         })
     }
 
-    /// Whether a type is of class `0` by its head: a former declared `0`, or
-    /// a function whose result is `0 Type`, applied or not. A field holds
+    /// Whether a type is of class `ghost` by its head: a former declared `ghost`, or
+    /// a function whose result is `ghost Type`, applied or not. A field holds
     /// such a type erased with no mark (`lang.md` 1.2).
     fn declared_zero(&self, ty: TermId) -> bool {
         use lus_core::term::SortClass;
@@ -8038,7 +8038,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         }
     }
 
-    /// Whether a field of a stop is of a type of class `0`: by its head, or
+    /// Whether a field of a stop is of a type of class `ghost`: by its head, or
     /// by the class of the local it keeps, as the plain function saw it.
     fn zero_field(&self, stop: &Stop, field: &Field) -> bool {
         self.declared_zero(field.ty)
@@ -8660,7 +8660,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
 
     /// The keys as binders of a part: as written in a part that runs, and
     /// without `const` in an erased one, a `type` or a function of class
-    /// `0`, which reads them in types only and is given them as any erased
+    /// `ghost`, which reads them in types only and is given them as any erased
     /// binder is (`lang.md` 2.15).
     fn key_binders(&mut self, erased: bool) -> Elab<'r, Vec<Binder>> {
         let keys = self.keys.clone();
@@ -8770,7 +8770,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         }
         let _ = next;
         // A frame that holds nothing used once is copied as its bytes are; a
-        // type with no field in the program would be of class `0` unmarked.
+        // type with no field in the program would be of class `ghost` unmarked.
         // The state that holds the frame is used once where it is.
         self.frame_runs_once = runs_once;
         // A field whose type names a key has its class at each instance,
@@ -8848,7 +8848,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     }
 
     /// `name#Args`: the parameters as a tuple type; with none, a type of one
-    /// constructor `.Args`, of class `*`, so that the step erases it as it
+    /// constructor `.Args`, of class `free`, so that the step erases it as it
     /// erases any arguments (`lang.md` 1.2).
     fn args_def(&mut self, params: &[Binder]) -> Elab<'r, ExprId> {
         if params.is_empty() {
@@ -8899,7 +8899,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// frame; matched with the equation it would be read as the argument's
     /// path, which is erased in the step and no value in hand, so nothing
     /// would say its cells are full (`lang.md` 3.1). No type names the value
-    /// of an array but through a binder held at `0`.
+    /// of an array but through a binder held at `ghost`.
     fn param_equated(&self, index: usize) -> bool {
         let Some(level) = self.param_levels.get(index) else {
             return true;
@@ -9244,7 +9244,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         self.keyed(names.args, Vec::new(), false)
     }
 
-    /// `args#: 0 name#Args` where the arguments are erased, and `args#:
+    /// `args#: ghost name#Args` where the arguments are erased, and `args#:
     /// name#Args` elsewhere.
     fn args_binder(&mut self, names: &PartNames, erased: bool) -> Binder {
         let ty = self.args_at(names);
@@ -9261,7 +9261,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     fn output_def(&mut self, names: &PartNames, result: ExprId) -> Elab<'r, ExprId> {
         let args = self.args_binder(names, true);
         // The result is a value the frame holds, so its type is of class
-        // `1` at most, as `Machine.Output` says (`lang.md` 4.11).
+        // `linear` at most, as `Machine.Output` says (`lang.md` 4.11).
         let sort = self.tree.expr(Expr::Type);
         let sort = self.tree.marked(Mark::One, sort);
         let mut stmts = Vec::new();
@@ -9442,7 +9442,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// ```text
     /// function (args#: name#Args, fr#: Ref(Frame(name#State(args#), name#Children(args#))),
     ///     cell: Access(fr#.state.ref, .Uninit), empty: Access(fr#.slots.ref, .Uninit))
-    ///     -> (state: 0 name#State(args#), filled: Filled(state),
+    ///     -> (state: ghost name#State(args#), filled: Filled(state),
     ///         fresh: Eq(name#Asks(fr#, state, args# = args#), .None),
     ///         slots: name#Kids(fr#, state, args# = args#))
     /// {
@@ -9652,8 +9652,8 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// what `AfterOf` asks.
     ///
     /// ```text
-    /// function (args#: 0 name#Args, at#: Ref(Frame(name#State(args#), name#Children(args#))),
-    ///     out#: Ref(name#Output(args#)), state: 0 name#State(args#),
+    /// function (args#: ghost name#Args, at#: Ref(Frame(name#State(args#), name#Children(args#))),
+    ///     out#: Ref(name#Output(args#)), state: ghost name#State(args#),
     ///     own: OwnOf(..., args#, at#, out#, state),
     ///     got#: Wake(name#Asks(at#.slots.ref, state, args# = args#)),
     ///     thread, done, host, root)
@@ -10228,7 +10228,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// (`lang.md` 2.5, 4.11). With none it is the empty record.
     ///
     /// ```text
-    /// type (args#: 0 name#Args) {
+    /// type (args#: ghost name#Args) {
     ///     Children(c#j: std.driver.Slot(F = F_j), ..., l#k: T_k, ..., m#K: std.driver.MailOf(.K), ...)
     /// }
     /// ```
@@ -11068,7 +11068,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     }
 
     /// The record at the keys: each `const` key by its bare name, then each
-    /// type and each `const` key of a type of class `0` `K = K`.
+    /// type and each `const` key of a type of class `ghost` `K = K`.
     fn record_at(&mut self, record: Symbol) -> ExprId {
         let src = self.tree.src;
         let keys = self.keys.clone();

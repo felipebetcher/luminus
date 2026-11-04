@@ -74,7 +74,7 @@ pub struct FunctionSignature<'r> {
     /// Whether the function runs: an erased function and a tracked one hold
     /// no binder in the program (`lang.md` 1.2).
     pub runs: bool,
-    /// Whether the function is tracked: it holds a binder declared `1` as a
+    /// Whether the function is tracked: it holds a binder declared `linear` as a
     /// token (`lang.md` 1.2).
     pub tracked: bool,
 }
@@ -120,7 +120,7 @@ pub fn implicit_binders(ast: &Ast, binders: &[AstBinder], result: Option<ExprId>
 }
 
 /// Whether the head of a binder's type makes it erased as the text reads:
-/// `0 T`, or a sort. Only [`implicit_binders`] reads the text this way.
+/// `ghost T`, or a sort. Only [`implicit_binders`] reads the text this way.
 fn erased_head(ast: &Ast, ty: ExprId) -> bool {
     match *ast.expr(ty) {
         Expr::Type => true,
@@ -141,7 +141,7 @@ pub fn infer_function<'r>(
     infer_function_of_class(ctx, expr, id, self_as, PiClass::Computed)
 }
 
-/// The same, with the class written before `function`: `0 function` is
+/// The same, with the class written before `function`: `ghost function` is
 /// `PiClass::Zero` (`lang.md` 2.5). `expr` is the whole expression, the mark
 /// included, which is what a top-level definition's value is.
 pub fn infer_function_of_class<'r>(
@@ -432,7 +432,7 @@ pub fn signature_of_class<'r>(
             .is_some_and(|ast| under_const(ast, result).is_some())
     });
     if checker_runs && callee == Callee::Runtime && pending.is_none() {
-        // Each binder of it declared `1` or `*` is a `const` (LUS2033).
+        // Each binder of it declared `linear` or `free` is a `const` (LUS2033).
         for ((binder, entry), written) in binders.iter().zip(&entries).zip(&list) {
             let in_program = matches!(entry.class, Class4::One | Class4::Many | Class4::Unknown);
             if in_program && !binder.key {
@@ -473,14 +473,14 @@ pub fn signature_of_class<'r>(
     })
 }
 
-/// What LUS2018 says of a `0 function` that its result erases already.
+/// What LUS2018 says of a `ghost function` that its result erases already.
 const ZERO_SAYS_NOTHING: &str =
-    "the `0` says nothing: the result erases the function already, so write `function`";
+    "the `ghost` says nothing: the result erases the function already, so write `function`";
 
-/// What LUS2018 says of a binder of a `0 function` that is used once.
-const ZERO_ON_THE_BINDER: &str = "a `0 function` counts nothing, so it takes nothing that is used once: write `0` on the binder, which then only mentions the value";
+/// What LUS2018 says of a binder of a `ghost function` that is used once.
+const ZERO_ON_THE_BINDER: &str = "a `ghost function` counts nothing, so it takes nothing that is used once: write `ghost` on the binder, which then only mentions the value";
 
-/// LUS2018 for what `0 function` asks wherever it is written (`lang.md`
+/// LUS2018 for what `ghost function` asks wherever it is written (`lang.md`
 /// 1.2): the function is not one its result erases already, and a binder
 /// with no mark is not of a type known to be used once. `shown` is the
 /// binders as written and the places of the hidden ones among `signed`, the
@@ -494,7 +494,7 @@ const ZERO_ON_THE_BINDER: &str = "a `0 function` counts nothing, so it takes not
 ///
 /// # Mirrors
 ///
-/// `lus_kernel::typing::zero_function`, what `0 function` asks of a
+/// `lus_kernel::typing::zero_function`, what `ghost function` asks of a
 /// function type (`lang.md` 1.2).
 ///
 /// # Called by
@@ -671,7 +671,7 @@ pub fn open_signature<'r>(ctx: &mut Ctx<'_, 'r>, signature: &FunctionSignature<'
 #[derive(Clone, Copy, Debug)]
 pub struct Prefix {
     /// The mark and the expression it heads, when one is written. A mark
-    /// before `Type`, `type`, `function` or a tuple type with `0` is part of
+    /// before `Type`, `type`, `function` or a tuple type with `ghost` is part of
     /// that type and no mark of the binder.
     pub mark: Option<(AstMark, ExprId)>,
     /// `const`, which makes the binder a key, with the expression it heads.
@@ -754,7 +754,7 @@ pub fn function_written(ast: &Ast, written: ExprId) -> Option<FunctionId> {
 }
 
 /// Whether a mark stands on a form whose class it declares: `c Type`,
-/// `c type`, `c function` and `0 (a: T, ...)` (`lang.md` 4.6). `c const
+/// `c type`, `c function` and `ghost (a: T, ...)` (`lang.md` 4.6). `c const
 /// Type` is `c Type` (`lang.md` 2.15).
 pub fn is_class_form(ast: &Ast, mark: AstMark, inner: ExprId) -> bool {
     match ast.expr(inner) {
@@ -781,7 +781,7 @@ pub struct MadeBinder<'r> {
 impl<'r> MadeBinder<'r> {
     /// The mark the context keeps for the binder: what is written on it. The
     /// type of an unknown made under the binder carries it, and a written
-    /// `1` stands only on a type of class `*` (`lang.md` 1.2), so the class
+    /// `linear` stands only on a type of class `free` (`lang.md` 1.2), so the class
     /// itself is never put there.
     pub fn mark(&self) -> Mark {
         self.binder.written.to_mark()
@@ -1074,8 +1074,8 @@ pub fn bare_entry_out_of_place<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> ElabError
 }
 
 /// The declared type of a binding, of a block or of the top level, and the
-/// mark written at its head (`lang.md` 1.2): `x: 0 Option(Heap) = e;` is a
-/// ghost, `1` before a type of class `*` counts the value once, and `*` fits
+/// mark written at its head (`lang.md` 1.2): `x: ghost Option(Heap) = e;` is a
+/// ghost, `linear` before a type of class `free` counts the value once, and `free` fits
 /// no type of a value. A mark inside the type is the type's own and is
 /// elaborated with it.
 ///
@@ -1136,7 +1136,7 @@ fn before_the_type<'r>(ctx: &mut Ctx<'_, 'r>, prefix: &Prefix) -> Elab<'r, ()> {
     let Some((mark, at)) = prefix.mark else {
         return Ok(());
     };
-    // `0 (a: T, ...)` is part of the tuple type and never reaches here.
+    // `ghost (a: T, ...)` is part of the tuple type and never reaches here.
     // `tracked` holds a tuple out of the program as it holds any type, by
     // the class of the tuple (`lang.md` 1.2). Any other mark before a tuple
     // type is refused (`lang.md` 2.13).
@@ -1150,18 +1150,18 @@ fn before_the_type<'r>(ctx: &mut Ctx<'_, 'r>, prefix: &Prefix) -> Elab<'r, ()> {
         return Err(plain_prefix_error(
             ctx,
             at,
-            "a key is erased at the call already: the `0` says nothing",
+            "a key is erased at the call already: the `ghost` says nothing",
         ));
     }
     Ok(())
 }
 
 /// What the mark at the head of a binder's type writes, once the class of
-/// the type is known (the table of `lang.md` 1.2): `0` fits every type but one
-/// of class `0` with no field that may be used once, `1`
-/// fits a type of class `*`, `tracked` fits a type of class `1` and a
-/// `0 type` whose fields may be used once, and `*` fits no type but `Type`
-/// and `type`. A type of a class not known takes `1` and `tracked`.
+/// the type is known (the table of `lang.md` 1.2): `ghost` fits every type but one
+/// of class `ghost` with no field that may be used once, `linear`
+/// fits a type of class `free`, `tracked` fits a type of class `linear` and a
+/// `ghost type` whose fields may be used once, and `free` fits no type but `Type`
+/// and `type`. A type of a class not known takes `linear` and `tracked`.
 ///
 /// # Mirrors
 ///
@@ -1178,21 +1178,21 @@ pub fn mark_on<'r>(
     };
     match mark {
         AstMark::Zero => match class {
-            // A `0 type` whose fields may be used once is held `tracked` by a
-            // binder of a tracked value: there the `0` says that the binder
+            // A `ghost type` whose fields may be used once is held `tracked` by a
+            // binder of a tracked value: there the `ghost` says that the binder
             // holds no token (`lang.md` 2.4).
             Class4::Zero if !roles::held_once(ctx, ty)? => Err(prefix_error(
                 ctx,
                 at,
                 ty,
                 class,
-                "the `0` says nothing: the type holds nothing to erase",
+                "the `ghost` says nothing: the type holds nothing to erase",
             )),
             _ => Ok(Written::Ghost),
         },
         AstMark::One => match class {
-            // A type whose class is not known counts as `1`, and at an
-            // instance of class `*` the mark consumes it once.
+            // A type whose class is not known counts as `linear`, and at an
+            // instance of class `free` the mark consumes it once.
             Class4::Many | Class4::Unknown => Ok(Written::Once),
             Class4::Tracked => Err(prefix_error(
                 ctx,
@@ -1204,7 +1204,13 @@ pub fn mark_on<'r>(
             // What a sort says a class counts as is not known: the mark is
             // checked at each instance.
             Class4::One if !roles::known_once(ctx, ty)? => Ok(Written::Once),
-            Class4::One => Err(prefix_error(ctx, at, ty, class, "the `1` says nothing")),
+            Class4::One => Err(prefix_error(
+                ctx,
+                at,
+                ty,
+                class,
+                "the `linear` says nothing",
+            )),
             Class4::Zero => Err(prefix_error(
                 ctx,
                 at,
@@ -1219,7 +1225,7 @@ pub fn mark_on<'r>(
                 let names = ctx.names();
                 let text = ctx.show(ty, &names);
                 let why = format!(
-                    "a copyable value out of the program is only mentioned: write `0 {text}`"
+                    "a copyable value out of the program is only mentioned: write `ghost {text}`"
                 );
                 Err(prefix_error(ctx, at, ty, class, &why))
             }
@@ -1233,7 +1239,7 @@ pub fn mark_on<'r>(
                 class,
                 "the `tracked` says nothing",
             )),
-            // A `0 type` sets the class a binder has with nothing written,
+            // A `ghost type` sets the class a binder has with nothing written,
             // and held `tracked` its fields are held as their own classes
             // say (`lang.md` 2.4).
             Class4::Zero if roles::held_once(ctx, ty)? => Ok(Written::Tracked),
@@ -1247,9 +1253,9 @@ pub fn mark_on<'r>(
         },
         AstMark::Many => {
             let why = if class == Class4::Many {
-                "the `*` says nothing"
+                "the `free` says nothing"
             } else {
-                "a type is `*` by itself or cannot be"
+                "a type is `free` by itself or cannot be"
             };
             Err(prefix_error(ctx, at, ty, class, why))
         }

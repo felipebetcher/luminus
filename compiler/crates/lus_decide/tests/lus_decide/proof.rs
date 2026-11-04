@@ -110,7 +110,7 @@ impl<'r> Fixture<'r> {
     fn new(region: &'r Region) -> Fixture<'r> {
         let mut b = Builder::new();
 
-        // Nat = type Nat { zero; succ(* pred: Nat); };
+        // Nat = type Nat { zero; succ(free pred: Nat); };
         let nat_con = b.declare_type("Nat", &[], &[]);
         let nat = b.type_con(nat_con);
         let zero = b.declare_ctor(nat_con, "zero", &[], &[]);

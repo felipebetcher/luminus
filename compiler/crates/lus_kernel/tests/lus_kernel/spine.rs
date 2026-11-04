@@ -61,7 +61,7 @@ impl Fixture {
     }
 
     /// `u64`, the runtime data of a record in memory: a `Nat` is of class
-    /// `0` and occupies no cell (`lang.md` 2.10).
+    /// `ghost` and occupies no cell (`lang.md` 2.10).
     fn word(&mut self) -> TermId {
         let machine = self.machine;
         self.b().global(machine)
@@ -383,7 +383,7 @@ fn an_opaque_global_is_stuck() {
     ));
 }
 
-/// `f(x) = f(x)` as a local function, applied to `1`.
+/// `f(x) = f(x)` as a local function, applied to `linear`.
 fn spin(f: &mut Fixture, unfold: Unfold) -> TermId {
     let nat = f.nat();
     let x = f.b().binder(Mark::Many, "x", nat);
@@ -1012,7 +1012,7 @@ fn a_tuple_type_is_a_type_over_types() {
     );
 }
 
-/// `tuple self (T: Type, * value: self.T)`: the second field's type is the
+/// `tuple self (T: Type, free value: self.T)`: the second field's type is the
 /// first field, which the core writes as its variable.
 fn dependent_tuple_type(f: &mut Fixture) -> TermId {
     let sort = f.b().sort();
@@ -1102,7 +1102,7 @@ fn a_match_has_its_motive_at_the_scrutinee() {
     );
 }
 
-/// A local function `double(* n: Nat) -> Nat` whose body is `body`, under
+/// A local function `double(free n: Nat) -> Nat` whose body is `body`, under
 /// [n, double].
 fn local_function(f: &mut Fixture, body: TermId, unfold: Unfold) -> TermId {
     let nat = f.nat();
@@ -1800,7 +1800,7 @@ fn two_binders_that_differ_in_what_is_written_are_different() {
 
 #[test]
 fn a_lambda_has_the_class_of_the_function_type_it_is_checked_against() {
-    // `function (x) { x }` against `0 function (x: u64) -> u64`: the class
+    // `function (x) { x }` against `ghost function (x: u64) -> u64`: the class
     // of a function written in place is said where it is expected.
     let mut f = Fixture::new();
     let word = f.word();
@@ -1817,8 +1817,8 @@ fn a_lambda_has_the_class_of_the_function_type_it_is_checked_against() {
 
 #[test]
 fn a_type_given_for_a_marked_sort_has_its_class() {
-    // `u64` is a member of `* Type` and of `1 Type`, `Nat` of `0 Type` and
-    // not of `* Type`, though conversion says `Type` for each (`lang.md`
+    // `u64` is a member of `free Type` and of `linear Type`, `Nat` of `ghost Type` and
+    // not of `free Type`, though conversion says `Type` for each (`lang.md`
     // 1.4).
     let mut f = Fixture::new();
     let word = f.word();
@@ -1840,8 +1840,8 @@ fn a_type_given_for_a_marked_sort_has_its_class() {
 
 #[test]
 fn a_type_of_class_zero_given_for_one_type_is_refused() {
-    // `1 Type` holds the types of class `1` or `*`, and `Nat` is of class
-    // `0` (`lang.md` 1.3, rule 2).
+    // `linear Type` holds the types of class `linear` or `free`, and `Nat` is of class
+    // `ghost` (`lang.md` 1.3, rule 2).
     let mut f = Fixture::new();
     let nat = f.nat();
     let word = f.word();
@@ -1856,8 +1856,8 @@ fn a_type_of_class_zero_given_for_one_type_is_refused() {
 
 #[test]
 fn a_lambda_whose_expected_result_is_a_marked_sort_gives_a_type_of_that_class() {
-    // `function (a) { <body> }` against `function (a: u64) -> 0 Type`: the
-    // body is a type given for `0 Type`, so `Nat` fits and `u64` does not
+    // `function (a) { <body> }` against `function (a: u64) -> ghost Type`: the
+    // body is a type given for `ghost Type`, so `Nat` fits and `u64` does not
     // (`lang.md` 1.3, rule 2), though conversion says `Type` for each.
     let mut f = Fixture::new();
     let word = f.word();
@@ -1901,7 +1901,7 @@ fn a_local_function_whose_expected_result_is_a_marked_sort_gives_a_type_of_that_
 
 #[test]
 fn a_tuple_type_is_written_zero_or_nothing() {
-    // A mark in front of a tuple type may state `0` only (`lang.md` 2.13).
+    // A mark in front of a tuple type may state `ghost` only (`lang.md` 2.13).
     let mut f = Fixture::new();
     let word = f.word();
     let a = f.b().binder(Mark::Many, "a", word);

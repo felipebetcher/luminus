@@ -35,11 +35,11 @@ kept = function (x: u64) -> u64 {
     x
 };
 
-Step = * type {
+Step = free type {
     Step(run: function (n: const u64, y: u64) -> u64),
 };
 
-Machine = * type {
+Machine = free type {
     Machine(step: Step, count: u64),
 };
 

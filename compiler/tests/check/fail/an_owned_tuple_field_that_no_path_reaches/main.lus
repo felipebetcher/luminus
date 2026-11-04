@@ -1,10 +1,10 @@
 // A tuple is a record: a field name is a path, and each field has the class of
 // its type (lang.md 2.13). So the check of `held` runs leaf by leaf (lang.md
 // 1.1): `held.heap` is used once, and no path ever reaches `held.spare`, whose
-// count is `Zero` and whose class is `1`. The error names the path and stands
+// count is `Zero` and whose class is `linear`. The error names the path and stands
 // at the binder, since the count is `Zero`, so the marker is on the binder.
 
-Heap = 1 type { Heap };
+Heap = linear type { Heap };
 
 bad = function (
     held: (heap: Heap, spare: Heap),   //~ ERROR LUS4001

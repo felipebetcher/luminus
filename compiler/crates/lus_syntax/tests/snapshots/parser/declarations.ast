@@ -1,6 +1,6 @@
 (extern (pub) u64
   (type
-    (mark *
+    (mark free
       (type))))
 (extern exit
   (type
@@ -20,7 +20,7 @@
   (number 18446744073709551616))
 (def g
   (type
-    (mark 0
+    (mark ghost
       (type))))
 (def x
   (str "text"))

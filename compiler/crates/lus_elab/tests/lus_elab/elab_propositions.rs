@@ -1,6 +1,6 @@
 //! A proposition that a call leaves out (`lang.md` 2.3), from source over
 //! the real `std/` and through the kernel: an implicit binder whose type is
-//! of class `0` and is stated of values, and that nothing else in the
+//! of class `ghost` and is stated of values, and that nothing else in the
 //! signature mentions, is answered by a hypothesis in scope.
 
 use lus_core::ids::GlobalId;
@@ -111,15 +111,15 @@ fn run(text: &str) -> Out {
 /// The declarations every program here starts with. `Fits` is a declared
 /// fact of two numbers. `needs` asks one that nothing else in its signature
 /// mentions, `count` asks a number that nothing mentions, and the result of
-/// `witness` mentions the fact it asks. `Holds` is a `0 type` over a value,
+/// `witness` mentions the fact it asks. `Holds` is a `ghost type` over a value,
 /// and `weaken` is an erased callee that takes one by position.
 const DECLARED: &str = "\
-extern Fits: function (a: Nat, b: Nat) -> 0 Type;
+extern Fits: function (a: Nat, b: Nat) -> ghost Type;
 extern needs: function (a: Nat, b: Nat, fits: Fits(a, b), x: u64) -> u64;
 extern count: function (n: Nat, x: u64) -> u64;
 extern witness: function (a: Nat, b: Nat, fits: Fits(a, b), x: u64)
     -> (got: u64, kept: Eq(fits, fits));
-Holds = 0 type (a: Nat) { Holds(b: Nat, fits: Fits(a, b)) };
+Holds = ghost type (a: Nat) { Holds(b: Nat, fits: Fits(a, b)) };
 weaken = function (a: Nat, holds: Holds(a)) -> Holds(a) { holds };
 ";
 
@@ -257,7 +257,7 @@ main = function (a: Nat, b: Nat, h: Fits(a, b), x: u64) -> u64 {
 }
 
 /// `_` in the place of a positional binder of an erased callee asks the
-/// same, for a `0 type` over a value.
+/// same, for a `ghost type` over a value.
 #[test]
 fn a_hole_in_the_place_of_a_proposition_is_answered_the_same_way() {
     accepted(&with(

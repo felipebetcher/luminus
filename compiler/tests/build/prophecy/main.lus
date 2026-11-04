@@ -22,7 +22,7 @@ atomic = std.atomic;
 threads = std.threads;
 invariant = std.invariant;
 prophecy = std.prophecy;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Ref, Access) = std.memory;
 (Event, Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
@@ -39,7 +39,7 @@ phase = function (value: u64) -> Phase {
 
 // The content of the invariant: the flag, with its state and its last write.
 Flag = function (at: Ref(u64), id: Name) -> tracked Type {
-    (value: 0 u64, w: Write, cell: Cell(at, id, phase, value, w))
+    (value: ghost u64, w: Write, cell: Cell(at, id, phase, value, w))
 };
 
 // Makes the flag atomic and puts it in a new invariant. Nothing here runs.
@@ -117,7 +117,7 @@ set = function (state: Setter, thread: ThreadId, done: List(Event), host: Host(d
 };
 
 // The first value of a list, and 0 where it has none.
-first = 0 function (values: List(u64)) -> u64 {
+first = ghost function (values: List(u64)) -> u64 {
     match values {
         .Nil { 0 }
         .Cons(head, _) { head }
@@ -173,7 +173,7 @@ main = function (host: Host(.Nil)) -> Exited {
     // The values the prophecy will be resolved with, and the first of them:
     // what the load below finds. No thread but this one runs yet.
     (values = future) = prophecy.new(V = u64);
-    will: 0 u64 = first(future);
+    will: ghost u64 = first(future);
     .Ok(value = worker) = threads.spawn(
         state = (at = done.ref, first = written, shared = fact),
         run = set,

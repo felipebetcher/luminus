@@ -5,7 +5,7 @@
 
 (Event, Host, puts) = std.effects;
 
-Kit = * type {
+Kit = free type {
     Kit(Gate: function (n: Nat) -> tracked Type),
 };
 
@@ -14,13 +14,13 @@ Held = type (K: Kit) {
 };
 
 pass = function (
-    K: 0 Kit,
-    held: 0 Held(K),
+    K: ghost Kit,
+    held: ghost Held(K),
     objective: function (n: Nat) -> Objective(K.Gate(n)),
     done: List(Event),
     host: Host(done),
 ) -> (host: Host(append(_, done))) {
-    kept: 0 function (u: Unit) -> Held(K) = function (u) { held };
+    kept: ghost function (u: Unit) -> Held(K) = function (u) { held };
     puts(text = "the capture is objective");
 };
 

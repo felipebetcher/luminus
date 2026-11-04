@@ -256,7 +256,7 @@ fn a_stake_a_device_and_a_seen_have_a_part_and_split() {
     let parted = "\
 (Event, Host) = std.effects;
 (Ref) = std.memory;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Stake) = std.invariant;
 (Device) = std.device;
 (Seen) = std.atomic;
@@ -392,7 +392,7 @@ fn masked(ty: &str) -> String {
         "\
 (ThreadId, Mask, Opened, Invariant) = std.invariant;
 (Trade) = std.trade;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Event, Host) = std.effects;
 probe = function (t: ThreadId, n: Name) -> Type {{ {ty} }};
 "
@@ -407,9 +407,9 @@ fn no_mask_meets_a_mask_and_an_opened_at_any_depth() {
         ("top", "(a: u64, r: Mask(t, .Top))"),
         (
             "opened",
-            "(a: u64, inner: (h: Host(.Nil), o: 0 Opened(n, .Atomic, t, .At(2))))",
+            "(a: u64, inner: (h: Host(.Nil), o: ghost Opened(n, .Atomic, t, .At(2))))",
         ),
-        ("array", "Array((a: u64, m: 0 Mask(t, .At(1))), 4)"),
+        ("array", "Array((a: u64, m: ghost Mask(t, .At(1))), 4)"),
     ] {
         assert_eq!(no_mask(name, &masked(ty)), Ok(false), "{ty}");
     }

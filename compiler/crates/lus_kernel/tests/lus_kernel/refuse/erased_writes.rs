@@ -25,7 +25,7 @@ enum Change {
 }
 
 /// `f = function (a: u64, b: u64, c: Bool) -> u64 { x: u64 = a; p: T = E;
-/// y: u64 = p; y }`, with `T` written `0` where `erased`, and `E` the change
+/// y: u64 = p; y }`, with `T` written `ghost` where `erased`, and `E` the change
 /// that gives `x` the value of `b`. The read of `p` stands at `HERE`.
 fn carried(change: Change, erased: bool) -> Case {
     let mut fx = Fx::new();

@@ -177,7 +177,7 @@ pub fn content_of_array<'r>(
 /// given where no array is asked: it is the list of the contents of its
 /// cells there (`lang.md` 2.10). A local the program has in hand is no list.
 /// That is the class it is held at, not the mark it is written with: every
-/// binder of an erased function is held at `0`, marked or not (`lang.md`
+/// binder of an erased function is held at `ghost`, marked or not (`lang.md`
 /// 1.2).
 pub fn array_as_content<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -1021,7 +1021,7 @@ fn holds_array<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r, 
         return Ok(false);
     };
     for field in fields {
-        // A field written `0` or `tracked` is nothing at runtime (`lang.md`
+        // A field written `ghost` or `tracked` is nothing at runtime (`lang.md`
         // 1.2), and holds no array whatever its type.
         if matches!(field.written, Written::Ghost | Written::Tracked) {
             continue;
@@ -1050,7 +1050,7 @@ pub fn with_cells<'r>(
     origin: Origin,
     body: Rest<'_, 'r>,
 ) -> Elab<'r, TermId> {
-    // An erased function runs nothing, and holds every binder at `0`: none
+    // An erased function runs nothing, and holds every binder at `ghost`: none
     // is a place, so none has a cell (`lang.md` 1.2 and 2.10).
     if !addresses_are_values(ctx) || ctx.position() != Position::Runtime || ctx.stands_erased() {
         return body(ctx);
@@ -1252,7 +1252,7 @@ pub(crate) fn binding<'r>(
 
 /// Ends the cell of each local whose scope gives its value at `leaf`, in
 /// front of what `body` makes (`lang.md` 2.10): the innermost first. The
-/// access is asked whole, with a content that is `.Uninit` or of class `*`
+/// access is asked whole, with a content that is `.Uninit` or of class `free`
 /// (LUS4019, LUS4006), and the end uses it.
 pub fn end_cells<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -1306,7 +1306,7 @@ fn ends<'r>(
     let text = ctx.text_of(cell.name);
     let at = cell_field(ctx, cell.cell, CELL_AT, origin)?;
     let at = ctx.eval(at)?;
-    // An array whose cells are not of class `*` is asked `.Uninit`: where
+    // An array whose cells are not of class `free` is asked `.Uninit`: where
     // each of its cells is `.Uninit`, the request gathers them, as any
     // request that asks `.Uninit` does (`lang.md` 2.10, 4.6). The move is
     // written here, and the end asked again under it. Where the array holds
@@ -1314,7 +1314,7 @@ fn ends<'r>(
     // end.
     let gathers = matches!(ctx.force(&cell.ty)?, Value::Array(_))
         && crate::roles::class_here(ctx, &cell.ty)? != Class4::Many;
-    // A variant of a class not `*` is asked `.Uninit` too: where its access
+    // A variant of a class not `free` is asked `.Uninit` too: where its access
     // states its constructor, the cell is cut and mended to `.Uninit` from
     // the fields of that constructor (`lang.md` 2.10, 4.6).
     let empties = !gathers
@@ -2720,7 +2720,7 @@ pub(crate) fn with_tuple<'r>(
 
 /// A read of a place, bound in front of what `then` makes, which is given
 /// the local that holds the value and its type (`lang.md` 2.10): a call of
-/// `read` at a type of class `*` and of `move_out` at any other, and of
+/// `read` at a type of class `free` and of `move_out` at any other, and of
 /// their forms at an index. The access is a request of that call.
 ///
 /// The equation the read gives is taken apart where the value is bound, so
@@ -3816,10 +3816,10 @@ fn knowing<'r>(
 }
 
 /// `mut path = e;` where the path names a cell in memory (`lang.md` 2.10):
-/// a call of `write` over `.Uninit`, and over a content of class `*` a call
+/// a call of `write` over `.Uninit`, and over a content of class `free` a call
 /// of `forget` in front of it, since such a content needs nothing to end;
 /// and their forms at an index, bound around the rest of the block. A write
-/// over a full content of class `1` would drop it (LUS4006). `None` when
+/// over a full content of class `linear` would drop it (LUS4006). `None` when
 /// the target is no cell in memory.
 pub fn write_statement<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -3840,7 +3840,7 @@ pub fn write_statement<'r>(
         let copies = crate::roles::class_here(ctx, &place.cell)? == Class4::Many;
         // What the access in scope says the cell holds chooses the call:
         // `write` over `.Uninit`, and `forget` first over a content of
-        // class `*`. At an index it is the cell of the array at it.
+        // class `free`. At an index it is the cell of the array at it.
         let at = ctx.eval(place.at)?;
         let held = match crate::tokens::token_at(ctx, Former::Global(access), &at, origin)? {
             Some(held) => arguments_of(ctx, &held, access, 4)?,
@@ -4007,7 +4007,7 @@ impl<'r> Write<'r> {
         bound_call_then(ctx, write_at, &entries, name, body)
     }
 
-    /// A write at an index over a content of class `*`: `forget_at` then
+    /// A write at an index over a content of class `free`: `forget_at` then
     /// `write_at`, and the two updates at `i` they leave are one, by
     /// `update_update` of the prelude, along which the access is cast
     /// (`lang.md` 2.10). `nat_i` is `nat(i)`.
@@ -4031,7 +4031,7 @@ impl<'r> Write<'r> {
                 ctx.loc(origin),
                 "update_update",
                 "prelude",
-                "a write at an index over a content of class `*` leaves two updates of the cell, which are one by `update_update` of the prelude",
+                "a write at an index over a content of class `free` leaves two updates of the cell, which are one by `update_update` of the prelude",
             ));
         };
         let Some(array) = pointee(ctx, &self.at_ty)? else {
@@ -4770,7 +4770,7 @@ pub fn address<'r>(
         let text = crate::path::text_of(ctx, inner);
         // A local of the program whose `.ref` is taken is a cell from its
         // binding, whatever binds it (`lang.md` 2.10). One that is none is
-        // held at `0`.
+        // held at `ghost`.
         let in_program = match root_of(ctx, inner) {
             Some((sym, _)) => ctx
                 .lookup_local(sym)
@@ -4800,7 +4800,7 @@ pub fn address<'r>(
             Diagnostic::new(
                 codes::REF_OF_NO_PLACE,
                 loc,
-                format!("`{text}` is no place, so it has no address: a place is a variable held at `1` or `*`, a field or an element of a place, or the `.deref` of an address"),
+                format!("`{text}` is no place, so it has no address: a place is a variable held at `linear` or `free`, a field or an element of a place, or the `.deref` of an address"),
             )
             .with_data("what", Data::str(text)),
         ));
@@ -4932,7 +4932,7 @@ fn constant_place<'r>(
 }
 
 /// The top-level definition `expr` names, when it is a value in the
-/// program: one with a body, of a type of class `1` or `*` that is no
+/// program: one with a body, of a type of class `linear` or `free` that is no
 /// function type (`lang.md` 2.15). It is a constant, and `.ref` of it is
 /// the address of its value in static data.
 fn constant_of<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<GlobalId> {
@@ -4950,7 +4950,7 @@ fn ref_constant_of<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<GlobalId> 
 }
 
 /// Whether `expr` names a key or a local of type `const T` (`lang.md`
-/// 2.15) whose value is of class `1` or `*` and no function: a constant,
+/// 2.15) whose value is of class `linear` or `free` and no function: a constant,
 /// whose `.ref` is the address of its value in static data.
 fn is_local_constant<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> bool {
     let Expr::Name(name) = ctx.expr(expr) else {
@@ -5740,7 +5740,7 @@ pub fn not_known<'r>(ctx: &Ctx<'_, 'r>, request: &Request<'r>, doubt: &Doubt<'r>
 /// address chose (`lang.md` 4.6).
 #[derive(Clone)]
 pub enum Trouble {
-    /// `.Uninit` is asked and the candidate holds a content of class `*`:
+    /// `.Uninit` is asked and the candidate holds a content of class `free`:
     /// the content is forgotten first.
     Forget,
     /// `.Uninit` is asked of a variant whose content states its
@@ -5758,7 +5758,7 @@ pub enum Trouble {
     /// An array is asked `.Uninit` and each of its cells is: the other
     /// way (`gather`).
     Gather,
-    /// The cells of an array of a type of class `*` are asked `.Uninit`:
+    /// The cells of an array of a type of class `free` are asked `.Uninit`:
     /// each cell that is full is forgotten (`forget_at`). The two contents
     /// are what the error shows where the cells are not known one by one.
     ForgetCells(String, String),
@@ -5881,7 +5881,7 @@ pub(crate) fn cells_of_contents<'r>(
 
 /// What stands between a request and the candidate its address chose, for
 /// the content: forgetting where `.Uninit` is asked of a content of class
-/// `*`, and LUS3002 with the two contents otherwise.
+/// `free`, and LUS3002 with the two contents otherwise.
 pub fn content_trouble<'r>(
     ctx: &mut Ctx<'_, 'r>,
     cell: &Value<'r>,
@@ -6135,7 +6135,7 @@ pub fn in_the_way<'r>(
         }
         Trouble::CannotDie(ty) => {
             let what = match request.callee.as_deref() {
-                Some(callee) if callee.contains("free") => "freed",
+                Some(callee) if callee.contains("deallocate") => "freed",
                 _ => "emptied",
             };
             ElabError::of(

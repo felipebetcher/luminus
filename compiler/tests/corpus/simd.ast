@@ -12,7 +12,7 @@
     (name std)
     memory))
 (def (pub) Lanes
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) X2)
       (ctor_decl (pub) X4)
@@ -75,7 +75,7 @@
         (type
           (name Lanes)))
       (result
-        (mark *
+        (mark free
           (type))))))
 (def (pub) u8x16
   (call
@@ -2203,7 +2203,7 @@
                               (name a))
                             (arg
                               (name i))))))))))))))))
-(extern (pub) shl
+(extern (pub) shift_left
   (type
     (function
       (binder sign
@@ -2340,7 +2340,7 @@
                                 (name bits)
                                 (arg
                                   (name width))))))))))))))))))
-(extern (pub) shr
+(extern (pub) shift_right
   (type
     (function
       (binder sign
@@ -4150,7 +4150,7 @@
                   (name n)))))))
       (binder cells
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -4328,7 +4328,7 @@
                   (name n)))))))
       (binder cells
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -4540,7 +4540,7 @@
                   (name n)))))))
       (binder cells
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -4596,7 +4596,7 @@
         (tuple_type
           (binder written
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -4732,7 +4732,7 @@
                   (name n)))))))
       (binder cells
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -4822,7 +4822,7 @@
         (tuple_type
           (binder written
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg

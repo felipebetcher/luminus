@@ -566,7 +566,7 @@ fn a_use_whose_fact_is_not_the_guard_is_refused() {
 fn a_use_whose_fact_only_implies_the_guard_is_refused() {
     // `a - b - 1 >= 0` is stronger than the guard `a - b >= 0`, so the guard
     // does hold. The step is still refused: it has to name the guard itself,
-    // term for term, and a step that adds the missing `1` first is what a
+    // term for term, and a step that adds the missing `linear` first is what a
     // proof of this shape looks like.
     let problem = Problem {
         unknowns: 2,

@@ -55,7 +55,7 @@ pub enum TokenKind {
     /// `=>`, which no rule of the grammar takes. It is a token so that `=>`
     /// is an ordinary syntax error and not a bad character.
     FatArrow,
-    /// `*`
+    /// `free`
     Star,
     /// `<`
     Lt,
@@ -67,16 +67,6 @@ pub enum TokenKind {
     Slash,
     /// `%`
     Percent,
-    /// `<<`
-    Shl,
-    /// `>>`
-    Shr,
-    /// `&`
-    Amp,
-    /// `^`
-    Caret,
-    /// `|`
-    Pipe,
     /// `#`, which opens a list of attributes with the `[` after it.
     Hash,
     /// `Type`, the type of types.
@@ -105,7 +95,14 @@ pub enum TokenKind {
     KwSelfType,
     /// `const`
     KwConst,
-    /// `tracked`, the mark of what is owned out of the program.
+    /// `free`, the word of a value in the program that is used any number
+    /// of times.
+    KwFree,
+    /// `linear`, the word of a value in the program that is used once.
+    KwLinear,
+    /// `ghost`, the word of a value that only the checker sees.
+    KwGhost,
+    /// `tracked`, the word of what is owned out of the program.
     KwTracked,
     /// `ref`
     KwRef,
@@ -132,7 +129,7 @@ pub enum TokenKind {
 }
 
 /// The reserved words of `lang.md` 2.1, each with the token it makes.
-const RESERVED: [(&str, TokenKind); 19] = [
+const RESERVED: [(&str, TokenKind); 22] = [
     ("Type", TokenKind::KwType),
     ("type", TokenKind::KwTypeDef),
     ("function", TokenKind::KwFunction),
@@ -146,6 +143,9 @@ const RESERVED: [(&str, TokenKind); 19] = [
     ("self", TokenKind::KwSelf),
     ("Self", TokenKind::KwSelfType),
     ("const", TokenKind::KwConst),
+    ("free", TokenKind::KwFree),
+    ("linear", TokenKind::KwLinear),
+    ("ghost", TokenKind::KwGhost),
     ("tracked", TokenKind::KwTracked),
     ("ref", TokenKind::KwRef),
     ("mut", TokenKind::KwMut),
@@ -158,7 +158,7 @@ impl TokenKind {
     /// Every kind, in the order they are declared. The tests that must
     /// cover every token (the lexer's, the robustness test's texts) read
     /// this one table, so that a kind added here reaches all of them.
-    pub const ALL: [TokenKind; 52] = [
+    pub const ALL: [TokenKind; 50] = [
         TokenKind::LParen,
         TokenKind::RParen,
         TokenKind::LBrace,
@@ -180,11 +180,6 @@ impl TokenKind {
         TokenKind::Minus,
         TokenKind::Slash,
         TokenKind::Percent,
-        TokenKind::Shl,
-        TokenKind::Shr,
-        TokenKind::Amp,
-        TokenKind::Caret,
-        TokenKind::Pipe,
         TokenKind::Hash,
         TokenKind::KwType,
         TokenKind::KwTypeDef,
@@ -199,6 +194,9 @@ impl TokenKind {
         TokenKind::KwSelf,
         TokenKind::KwSelfType,
         TokenKind::KwConst,
+        TokenKind::KwFree,
+        TokenKind::KwLinear,
+        TokenKind::KwGhost,
         TokenKind::KwTracked,
         TokenKind::KwRef,
         TokenKind::KwMut,
@@ -247,11 +245,6 @@ impl TokenKind {
             TokenKind::Minus => "-",
             TokenKind::Slash => "/",
             TokenKind::Percent => "%",
-            TokenKind::Shl => "<<",
-            TokenKind::Shr => ">>",
-            TokenKind::Amp => "&",
-            TokenKind::Caret => "^",
-            TokenKind::Pipe => "|",
             TokenKind::Hash => "#",
             TokenKind::Underscore => "_",
             TokenKind::Name
@@ -301,11 +294,6 @@ impl TokenKind {
             TokenKind::Minus => "`-`",
             TokenKind::Slash => "`/`",
             TokenKind::Percent => "`%`",
-            TokenKind::Shl => "`<<`",
-            TokenKind::Shr => "`>>`",
-            TokenKind::Amp => "`&`",
-            TokenKind::Caret => "`^`",
-            TokenKind::Pipe => "`|`",
             TokenKind::Hash => "`#`",
             TokenKind::Underscore => "`_`",
             TokenKind::KwType => "`Type`",
@@ -321,6 +309,9 @@ impl TokenKind {
             TokenKind::KwSelf => "`self`",
             TokenKind::KwSelfType => "`Self`",
             TokenKind::KwConst => "`const`",
+            TokenKind::KwFree => "`free`",
+            TokenKind::KwLinear => "`linear`",
+            TokenKind::KwGhost => "`ghost`",
             TokenKind::KwTracked => "`tracked`",
             TokenKind::KwRef => "`ref`",
             TokenKind::KwMut => "`mut`",

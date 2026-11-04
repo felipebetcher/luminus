@@ -7,7 +7,7 @@
 
 Rd = type { Rd(size: u64, tag: u64) };
 
-retag = function (op: Ref(Rd), asked: 0 Rd, access: Access(op, .Init(asked)), t: u64)
+retag = function (op: Ref(Rd), asked: ghost Rd, access: Access(op, .Init(asked)), t: u64)
     -> (access: Access(op, .Init(.Rd(size = asked.size, tag = t)))) {
     mut op.tag = t;
     (access)    //~ ERROR LUS2001

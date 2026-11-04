@@ -534,6 +534,9 @@ fn starts_an_expression(kind: TokenKind) -> bool {
             | TokenKind::KwSelf
             | TokenKind::KwSelfType
             | TokenKind::KwConst
+            | TokenKind::KwFree
+            | TokenKind::KwLinear
+            | TokenKind::KwGhost
             | TokenKind::KwTracked
             | TokenKind::KwAsync
             | TokenKind::KwAwait
@@ -541,7 +544,6 @@ fn starts_an_expression(kind: TokenKind) -> bool {
             | TokenKind::Underscore
             | TokenKind::Number
             | TokenKind::Str
-            | TokenKind::Star
             | TokenKind::Minus
             | TokenKind::Dot
             | TokenKind::LParen

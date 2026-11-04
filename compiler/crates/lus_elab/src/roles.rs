@@ -2,7 +2,7 @@
 //!
 //! The role is decided once, where a telescope is written, from the class of
 //! the callee's type read at the declaration. A runtime callee names its
-//! binders of class `1` or `*` and leaves out its binders of class `0`, its
+//! binders of class `linear` or `free` and leaves out its binders of class `ghost`, its
 //! ghosts and its keys; a binder declared `tracked` is found among the
 //! tokens in scope, or written by name. An erased callee takes its binders by position,
 //! except the ones that occur findably in a later binder's type or in the
@@ -30,16 +30,16 @@ const MAX_WALK: u32 = 512;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Callee {
     /// A counted callee: a function that runs or is tracked, a constructor
-    /// or a tuple of a type that is not of class `0`, a `loop`. Its binders
-    /// declared `1` or `*` are named, and its tokens found.
+    /// or a tuple of a type that is not of class `ghost`, a `loop`. Its binders
+    /// declared `linear` or `free` are named, and its tokens found.
     Runtime,
-    /// A callee of class `0`: its binders are positional.
+    /// A callee of class `ghost`: its binders are positional.
     Erased,
 }
 
 impl Callee {
     /// The callee a type of this class makes. A class that is not known
-    /// counts as `1`, which runs, and a type of tokens is not of class `0`.
+    /// counts as `linear`, which runs, and a type of tokens is not of class `ghost`.
     pub fn of_class(class: Class4) -> Callee {
         match class {
             Class4::Zero => Callee::Erased,
@@ -48,7 +48,7 @@ impl Callee {
     }
 
     /// The callee a function of this type is: a tracked function is a
-    /// counted callee though its type is of class `0`, and any other is what
+    /// counted callee though its type is of class `ghost`, and any other is what
     /// the class of its type says (`lang.md` 2.3 and 2.5).
     pub fn of_function<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Callee> {
         if let Value::Pi(_, PiClass::Tracked) = ty {
@@ -60,7 +60,7 @@ impl Callee {
 
 /// What a telescope's roles are read from, one entry for each binder.
 pub struct Entry<'r> {
-    /// The class of the binder's type, with a written `0` as `0`.
+    /// The class of the binder's type, with a written `ghost` as `ghost`.
     pub class: Class4,
     /// Where its default is written, when it has one.
     pub default_at: Option<Loc>,
@@ -75,7 +75,7 @@ pub fn class_here<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Class4> {
 }
 
 /// Whether a type that stands in the scope of the context is known to be
-/// used once: its class is `1` or `tracked` whatever its type variables
+/// used once: its class is `linear` or `tracked` whatever its type variables
 /// stand for, or a field of it is of such a type (rule 2 of `lang.md` 1.3).
 pub fn known_once<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let types = ctx.types_in_scope();
@@ -83,8 +83,8 @@ pub fn known_once<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     Ok(known.used_once())
 }
 
-/// Whether a type of class `0` holds something used once when a binder
-/// holds it `tracked`: a `0 type` whose fields may be used once
+/// Whether a type of class `ghost` holds something used once when a binder
+/// holds it `tracked`: a `ghost type` whose fields may be used once
 /// (`lang.md` 1.2 and 2.4).
 pub fn held_once<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let types = ctx.types_in_scope();
@@ -95,8 +95,8 @@ pub fn held_once<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     ))
 }
 
-/// The class a binder is declared of: a written `0` is `0`, a written `1`
-/// is `1`, a written `tracked` is `tracked`, and otherwise the class of its
+/// The class a binder is declared of: a written `ghost` is `ghost`, a written `linear`
+/// is `linear`, a written `tracked` is `tracked`, and otherwise the class of its
 /// type (`lang.md` 1.2).
 pub fn effective(written: Written, class: Class4) -> Class4 {
     match written {
@@ -431,7 +431,7 @@ pub(crate) fn ends_in_sort<'r>(ctx: &Ctx<'_, 'r>, ty: TermId) -> bool {
 
 /// The class of a type former at its own parameters: its declared class, or
 /// the structural one with each parameter standing for itself, so a
-/// parameter of `Type` is not known and counts as `1` (`lang.md` 2.4).
+/// parameter of `Type` is not known and counts as `linear` (`lang.md` 2.4).
 pub fn former_class<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId) -> Elab<'r, Class4> {
     let Some(decl) = ctx.cx().signature().type_con(type_con) else {
         return Err(ElabError::Core(lus_core::error::CoreError::BadId));
@@ -605,8 +605,8 @@ pub fn constructor_roles<'r>(
 /// A function type written in a field, with the roles of its binders given
 /// again by the classes the type being declared has now. While the fields
 /// were read, the type's own former had no body, so a result `Self(..)` was
-/// stuck and counted as `1`; here the former has its declared class, or its
-/// structural one with each recursive occurrence starting at `0`
+/// stuck and counted as `linear`; here the former has its declared class, or its
+/// structural one with each recursive occurrence starting at `ghost`
 /// (`lang.md` 2.3 and 2.4). Any other type is given back as it is.
 fn function_type_again<'r>(
     ctx: &mut Ctx<'_, 'r>,

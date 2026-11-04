@@ -11,27 +11,27 @@ use crate::elab_lib;
 use lus_diag::diagnostic::Diagnostic;
 use lus_elab::{dump, top};
 
-/// The prelude every test of this file reads. `Nat` is declared `*`, so that
+/// The prelude every test of this file reads. `Nat` is declared `free`, so that
 /// the fields of the records are runtime values, as the scalars of a program
 /// are (`lang.md` 2.4).
 const PRELUDE: &str = "\
-pub Nat = * type { pub Zero, pub Succ(pred: Self) };
+pub Nat = free type { pub Zero, pub Succ(pred: Self) };
 
 pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
 
-pub Option = type (T: * Type) { pub None, pub Some(value: T) };
+pub Option = type (T: free Type) { pub None, pub Some(value: T) };
 
-pub Bag = type (T: * Type) { pub Bag(size: Nat) };
+pub Bag = type (T: free Type) { pub Bag(size: Nat) };
 
-pub Vec = type (T: * Type, n: Nat) {
+pub Vec = type (T: free Type, n: Nat) {
     pub Vec(len: Nat, items: Bag(T), ok: Eq(len, n)),
 };
 
-pub Box = type (T: * Type, n: Nat) { pub Box(inner: Vec(T, n), tag: Nat) };
+pub Box = type (T: free Type, n: Nat) { pub Box(inner: Vec(T, n), tag: Nat) };
 
-pub Two = * type { pub One, pub Two };
+pub Two = free type { pub One, pub Two };
 
-pub Pair = type (A: * Type, B: * Type) { pub Both(left: A, right: B) };
+pub Pair = type (A: free Type, B: free Type) { pub Both(left: A, right: B) };
 
 pub Outer = type { pub Outer(inner: Pair(Two, Two), tail: Two) };
 

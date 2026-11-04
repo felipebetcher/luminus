@@ -79,11 +79,11 @@
       (name Algebra)))
   (path
     (name std)
-    ghost))
-(def ghost
+    ghost_state))
+(def ghost_state
   (path
     (name std)
-    ghost))
+    ghost_state))
 (let
   (tuple
     (field_pat
@@ -217,7 +217,7 @@
         (fields
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (name Bell))))
           (binder access
             (type
@@ -228,7 +228,7 @@
                 (arg
                   (name state))))))))))
 (def (pub) Rung
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder ev
@@ -309,7 +309,7 @@
         (tuple_type
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (name Bell))))
           (binder access
             (type
@@ -531,7 +531,7 @@
       (type
         (name Waits)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -559,7 +559,7 @@
       (binder waits
         (type
           (name Waits)))
-      (binder free
+      (binder nonblocking
         (type
           (call
             (name Free)
@@ -590,7 +590,7 @@
                 (block
                   (tail
                     (match
-                      (name free)))))
+                      (name nonblocking)))))
               (branch
                 (ctor NonBlocking)
                 (block
@@ -604,7 +604,7 @@
       (binder waits
         (type
           (name Waits)))
-      (binder free
+      (binder nonblocking
         (type
           (call
             (name Free)
@@ -632,7 +632,7 @@
                 (block
                   (tail
                     (match
-                      (name free)))))
+                      (name nonblocking)))))
               (branch
                 (ctor NonBlocking)
                 (block
@@ -640,7 +640,7 @@
                     (ctor Unit)
                     (name may)))))))))))
 (def (pub) Shielded
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Yes)
       (ctor_decl (pub) No))))
@@ -684,7 +684,7 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (result
       (mark tracked
@@ -954,7 +954,7 @@
     (function
       (binder at
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -964,7 +964,7 @@
           (name Name)))
       (binder value
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder w
         (type
@@ -974,7 +974,7 @@
           (name View)))
       (binder one
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Dec)
               (arg
@@ -1059,7 +1059,7 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder word
           (type
@@ -1141,7 +1141,7 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder word
           (type
@@ -1162,7 +1162,7 @@
         (fields
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (name u64))))
           (binder w
             (type
@@ -1241,7 +1241,7 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder word
       (type
@@ -1262,7 +1262,7 @@
       (type
         (name Name)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1302,7 +1302,7 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder word
           (type
@@ -1382,7 +1382,7 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder word
           (type
@@ -1449,7 +1449,7 @@
                 (arg
                   (name m))))))))))
 (def (pub) Over
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder word
@@ -1500,7 +1500,7 @@
               (type
                 (name View)))
             (result
-              (mark 0
+              (mark ghost
                 (type))))))
       (binder word
         (type
@@ -1624,7 +1624,7 @@
                 (name theirs)))
             (call
               (path
-                (name ghost)
+                (name ghost_state)
                 start)
               (arg law
                 (call
@@ -1643,7 +1643,7 @@
                 (name ours)))
             (call
               (path
-                (name ghost)
+                (name ghost_state)
                 start)
               (arg law
                 (call
@@ -1957,7 +1957,7 @@
                 (name joined)))
             (call
               (path
-                (name ghost)
+                (name ghost_state)
                 join)
               (arg left
                 (name one))
@@ -1969,7 +1969,7 @@
                 (name fits)))
             (call
               (path
-                (name ghost)
+                (name ghost_state)
                 valid)
               (arg own
                 (name joined))))
@@ -2000,7 +2000,7 @@
               (type
                 (name View)))
             (result
-              (mark 0
+              (mark ghost
                 (type))))))
       (binder word
         (type
@@ -2066,7 +2066,7 @@
                   (number 1)))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (name u64))))
           (binder w
             (type
@@ -2150,7 +2150,7 @@
                   (expr
                     (call
                       (path
-                        (name ghost)
+                        (name ghost_state)
                         forget)
                       (arg own
                         (name given))))
@@ -2175,7 +2175,7 @@
               (type
                 (name View)))
             (result
-              (mark 0
+              (mark ghost
                 (type))))))
       (binder word
         (type
@@ -2191,7 +2191,7 @@
           (name Name)))
       (binder state
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder other
         (type
@@ -2251,7 +2251,7 @@
               (type
                 (name View)))
             (result
-              (mark 0
+              (mark ghost
                 (type))))))
       (binder word
         (type
@@ -2306,7 +2306,7 @@
                   (number 1)))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (name u64))))
           (binder w
             (type
@@ -2387,7 +2387,7 @@
                   (expr
                     (call
                       (path
-                        (name ghost)
+                        (name ghost_state)
                         forget)
                       (arg own
                         (name taken))))
@@ -2412,7 +2412,7 @@
               (type
                 (name View)))
             (result
-              (mark 0
+              (mark ghost
                 (type))))))
       (binder word
         (type
@@ -2431,7 +2431,7 @@
           (name ThreadId)))
       (binder expected
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder other
         (type
@@ -2446,7 +2446,7 @@
                   (number 1)))))))
       (binder old
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder last
         (type
@@ -2459,7 +2459,7 @@
           (name View)))
       (binder found
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder ok
         (type
@@ -2588,7 +2588,7 @@
         (tuple_type
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (name u64))))
           (binder w
             (type
@@ -3231,7 +3231,7 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder word
       (type
@@ -3604,7 +3604,7 @@
               (type
                 (name View)))
             (result
-              (mark 0
+              (mark ghost
                 (type))))))
       (binder word
         (type
@@ -3623,11 +3623,11 @@
           (name ThreadId)))
       (binder expected
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder desired
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder was_open
         (type
@@ -3653,7 +3653,7 @@
                   (number 1)))))))
       (binder old
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder last
         (type
@@ -3663,7 +3663,7 @@
           (name View)))
       (binder found
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder ok
         (type
@@ -3779,7 +3779,7 @@
                                     (name r))))))))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (name u64))))
           (binder w
             (type
@@ -3988,7 +3988,7 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder word
       (type
@@ -4346,7 +4346,7 @@
               (type
                 (name View)))
             (result
-              (mark 0
+              (mark ghost
                 (type))))))
       (binder word
         (type
@@ -4449,7 +4449,7 @@
               (type
                 (name View)))
             (result
-              (mark 0
+              (mark ghost
                 (type))))))
       (binder word
         (type
@@ -4695,7 +4695,7 @@
     (name u64))
   (number 9223372036854775808))
 (def (pub) Stop
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Go)
       (ctor_decl (pub) Halt))))
@@ -4711,7 +4711,7 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder word
       (type
@@ -4959,7 +4959,7 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder word
       (type
@@ -5092,7 +5092,7 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder word
       (type
@@ -5350,7 +5350,7 @@
                   (type
                     (name View)))
                 (result
-                  (mark 0
+                  (mark ghost
                     (type))))))
           (binder parent
             (type
@@ -5604,7 +5604,7 @@
       (type
         (name u64)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -5629,7 +5629,7 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder head
           (type
@@ -5641,7 +5641,7 @@
         (fields
           (binder lane
             (type
-              (mark 0
+              (mark ghost
                 (name Lane))))
           (binder link
             (type
@@ -5693,7 +5693,7 @@
               (type
                 (name View)))
             (result
-              (mark 0
+              (mark ghost
                 (type))))))
       (binder head
         (type
@@ -5740,7 +5740,7 @@
                 (name Header))))))
       (ctor_decl (pub) Words))))
 (def (pub) Joined
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder head
@@ -5785,7 +5785,7 @@
       (type
         (name Instant)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -5816,7 +5816,7 @@
       (type
         (name Bound)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -5855,7 +5855,7 @@
   (function
     (binder head
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -5865,7 +5865,7 @@
         (name Name)))
     (binder lane
       (type
-        (mark 0
+        (mark ghost
           (name Lane))))
     (binder joined
       (type
@@ -6297,7 +6297,7 @@
                               (arg
                                 (name Lane)))))))))
                 (result
-                  (mark 0
+                  (mark ghost
                     (type)))
                 (body
                   (block
@@ -6348,7 +6348,7 @@
                   (name head)
                   link)))))))))
 (def (pub) Spawning
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Here)
       (ctor_decl (pub) Apart))))
@@ -6391,7 +6391,7 @@
           (tuple_type
             (binder x
               (type
-                (mark 0
+                (mark ghost
                   (name u64))))
             (binder waiter
               (type
@@ -6470,12 +6470,12 @@
                 (arg
                   (name part))))))))))
 (def (pub) Space
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Free)
       (ctor_decl (pub) Full))))
 (def (pub) OpKind
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Read)
       (ctor_decl (pub) Write)
@@ -6499,7 +6499,7 @@
     (function
       (binder asked
         (type
-          (mark 0
+          (mark ghost
             (name SpawnOp))))
       (binder by
         (type
@@ -6524,7 +6524,7 @@
                 (name file))
               (arg
                 (name waits)))))
-        (binder free
+        (binder nonblocking
           (type
             (call
               (name Free)
@@ -6546,7 +6546,7 @@
                     (name n)))))))
         (binder before
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -6599,7 +6599,7 @@
                 (name file))
               (arg
                 (name waits)))))
-        (binder free
+        (binder nonblocking
           (type
             (call
               (name Free)
@@ -6621,7 +6621,7 @@
                     (name n)))))))
         (binder cells
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -6707,7 +6707,7 @@
                 (name file))
               (arg
                 (name waits)))))
-        (binder free
+        (binder nonblocking
           (type
             (call
               (name Free)
@@ -6733,11 +6733,11 @@
               (arg
                 (name ev)))))))))
 (def (pub) SleepOp
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Sleep))))
 (def (pub) YieldOp
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Yield))))
 (def (pub) JoinOp
@@ -6754,11 +6754,11 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder head
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Ref)
                 (arg
@@ -6802,11 +6802,11 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder head
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Ref)
                 (arg
@@ -6878,7 +6878,7 @@
               (arg
                 (name GroupHead)))))))))
 (def (pub) RoomOp
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Room))))
 (def (pub) ReadReply
@@ -6894,21 +6894,21 @@
       (fields
         (binder file
           (type
-            (mark 0
+            (mark ghost
               (name Descriptor))))
         (binder waits
           (type
             (name Waits)))
         (binder given
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Open)
                 (arg
                   (name file))
                 (arg
                   (name waits))))))
-        (binder free
+        (binder nonblocking
           (type
             (call
               (name Free)
@@ -6919,7 +6919,7 @@
             (name Nat)))
         (binder buffer
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Ref)
                 (arg
@@ -6931,7 +6931,7 @@
                       (name n))))))))
         (binder before
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -6940,7 +6940,7 @@
                   (name n))))))
         (binder lent
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Access)
                 (arg
@@ -6949,7 +6949,7 @@
                   (name before))))))
         (binder size
           (type
-            (mark 0
+            (mark ghost
               (name usize))))
         (binder whole
           (type
@@ -6970,7 +6970,7 @@
                 (name before)))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder fresh
           (type
@@ -7012,7 +7012,7 @@
                 (name n)))))
         (binder after
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -7068,8 +7068,8 @@
                 (name waits))
               (arg open
                 (name given))
-              (arg free
-                (name free))
+              (arg nonblocking
+                (name nonblocking))
               (arg n
                 (name n))
               (arg before
@@ -7086,21 +7086,21 @@
       (fields
         (binder file
           (type
-            (mark 0
+            (mark ghost
               (name Descriptor))))
         (binder waits
           (type
             (name Waits)))
         (binder given
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Open)
                 (arg
                   (name file))
                 (arg
                   (name waits))))))
-        (binder free
+        (binder nonblocking
           (type
             (call
               (name Free)
@@ -7111,7 +7111,7 @@
             (name Nat)))
         (binder buffer
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Ref)
                 (arg
@@ -7123,7 +7123,7 @@
                       (name n))))))))
         (binder before
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -7132,7 +7132,7 @@
                   (name n))))))
         (binder lent
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Access)
                 (arg
@@ -7141,7 +7141,7 @@
                   (name before))))))
         (binder size
           (type
-            (mark 0
+            (mark ghost
               (name usize))))
         (binder whole
           (type
@@ -7162,7 +7162,7 @@
                 (name before)))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder why
           (type
@@ -7177,7 +7177,7 @@
                 (name waits)))))
         (binder after
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -7214,8 +7214,8 @@
                 (name waits))
               (arg open
                 (name given))
-              (arg free
-                (name free))
+              (arg nonblocking
+                (name nonblocking))
               (arg n
                 (name n))
               (arg before
@@ -7241,21 +7241,21 @@
       (fields
         (binder file
           (type
-            (mark 0
+            (mark ghost
               (name Descriptor))))
         (binder waits
           (type
             (name Waits)))
         (binder given
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Open)
                 (arg
                   (name file))
                 (arg
                   (name waits))))))
-        (binder free
+        (binder nonblocking
           (type
             (call
               (name Free)
@@ -7266,7 +7266,7 @@
             (name Nat)))
         (binder buffer
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Ref)
                 (arg
@@ -7278,7 +7278,7 @@
                       (name n))))))))
         (binder cells
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -7287,7 +7287,7 @@
                   (name n))))))
         (binder lent
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Access)
                 (arg
@@ -7296,7 +7296,7 @@
                   (name cells))))))
         (binder count
           (type
-            (mark 0
+            (mark ghost
               (name usize))))
         (binder within
           (type
@@ -7317,7 +7317,7 @@
                 (name cells)))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder result
           (type
@@ -7362,8 +7362,8 @@
                 (name waits))
               (arg open
                 (name given))
-              (arg free
-                (name free))
+              (arg nonblocking
+                (name nonblocking))
               (arg n
                 (name n))
               (arg cells
@@ -7389,11 +7389,11 @@
       (fields
         (binder file
           (type
-            (mark 0
+            (mark ghost
               (name Descriptor))))
         (binder given
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Open)
                 (arg
@@ -7402,7 +7402,7 @@
                   (ctor NonBlocking))))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder result
           (type
@@ -7448,11 +7448,11 @@
       (fields
         (binder file
           (type
-            (mark 0
+            (mark ghost
               (name Descriptor))))
         (binder given
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Open)
                 (arg
@@ -7461,11 +7461,11 @@
                   (ctor NonBlocking))))))
         (binder to
           (type
-            (mark 0
+            (mark ghost
               (name Endpoint))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder result
           (type
@@ -7510,21 +7510,21 @@
       (fields
         (binder file
           (type
-            (mark 0
+            (mark ghost
               (name Descriptor))))
         (binder waits
           (type
             (name Waits)))
         (binder given
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Open)
                 (arg
                   (name file))
                 (arg
                   (name waits))))))
-        (binder free
+        (binder nonblocking
           (type
             (call
               (name Free)
@@ -7532,11 +7532,11 @@
                 (name waits)))))
         (binder interest
           (type
-            (mark 0
+            (mark ghost
               (name Interest))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder result
           (type
@@ -7568,8 +7568,8 @@
                 (name waits))
               (arg open
                 (name given))
-              (arg free
-                (name free))))
+              (arg nonblocking
+                (name nonblocking))))
           (arg
             (name bound)))))))
 (def (pub) NotifyReply
@@ -7585,21 +7585,21 @@
       (fields
         (binder ev
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Ref)
                 (arg
                   (name Bell))))))
         (binder given
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Listen)
                 (arg
                   (name ev))))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder result
           (type
@@ -7643,7 +7643,7 @@
       (fields
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder result
           (type
@@ -7673,7 +7673,7 @@
       (fields
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder result
           (type
@@ -7711,18 +7711,18 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder head
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Ref)
                 (arg
                   (name Header))))))
         (binder place
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Ref)
                 (arg
@@ -7737,7 +7737,7 @@
                 (name head)))))
         (binder given
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Promised)
                 (arg
@@ -7746,7 +7746,7 @@
                   (name head))))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder key
           (type
@@ -7824,18 +7824,18 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder head
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Ref)
                 (arg
                   (name Header))))))
         (binder place
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Ref)
                 (arg
@@ -7850,7 +7850,7 @@
                 (name head)))))
         (binder given
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Promised)
                 (arg
@@ -7859,7 +7859,7 @@
                   (name head))))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder key
           (type
@@ -7905,7 +7905,7 @@
       (fields
         (binder group
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Ref)
                 (arg
@@ -7921,7 +7921,7 @@
             (name Part)))
         (binder lent
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name WaiterLoan)
                 (arg
@@ -7934,7 +7934,7 @@
                   (name part))))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder result
           (type
@@ -7975,7 +7975,7 @@
           (arg
             (name bound)))))))
 (def (pub) CancelAllReply
-  (mark *
+  (mark free
     (type_def
       (params
         (binder asked
@@ -7988,14 +7988,14 @@
         (fields
           (binder group
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
                     (name GroupHead))))))
           (binder bound
             (type
-              (mark 0
+              (mark ghost
                 (name Bound)))))
         (type
           (call
@@ -8020,7 +8020,7 @@
       (fields
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder space
           (type
@@ -8046,11 +8046,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name ReadOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder reply
           (type
@@ -8074,11 +8074,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name WriteOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder reply
           (type
@@ -8102,11 +8102,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name AcceptOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder reply
           (type
@@ -8130,11 +8130,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name ConnectOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder reply
           (type
@@ -8158,11 +8158,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name ReadyOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder reply
           (type
@@ -8186,11 +8186,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name NotifyOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder reply
           (type
@@ -8214,11 +8214,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name SleepOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder reply
           (type
@@ -8242,11 +8242,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name YieldOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder reply
           (type
@@ -8270,11 +8270,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name SpawnOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder reply
           (type
@@ -8298,11 +8298,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name JoinOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder reply
           (type
@@ -8326,11 +8326,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name CancelOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder reply
           (type
@@ -8354,11 +8354,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name JoinNextOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder reply
           (type
@@ -8382,11 +8382,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name CancelAllOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder reply
           (type
@@ -8410,11 +8410,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name RoomOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder reply
           (type
@@ -8425,7 +8425,7 @@
               (arg
                 (name bound)))))))))
 (def (pub) Waiting
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Read
         (fields
@@ -8640,7 +8640,7 @@
         (fields
           (binder asked
             (type
-              (mark 0
+              (mark ghost
                 (name Waiting))))
           (binder wake
             (type
@@ -8671,11 +8671,11 @@
         (fields
           (binder op
             (type
-              (mark 0
+              (mark ghost
                 (name ReadOp))))
           (binder bound
             (type
-              (mark 0
+              (mark ghost
                 (name Bound))))
           (binder box
             (type
@@ -8685,7 +8685,7 @@
                   (name ReadMail)))))
           (binder reply
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name ReadReply)
                   (arg
@@ -8746,11 +8746,11 @@
         (fields
           (binder op
             (type
-              (mark 0
+              (mark ghost
                 (name WriteOp))))
           (binder bound
             (type
-              (mark 0
+              (mark ghost
                 (name Bound))))
           (binder box
             (type
@@ -8760,7 +8760,7 @@
                   (name WriteMail)))))
           (binder reply
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name WriteReply)
                   (arg
@@ -8821,11 +8821,11 @@
         (fields
           (binder op
             (type
-              (mark 0
+              (mark ghost
                 (name AcceptOp))))
           (binder bound
             (type
-              (mark 0
+              (mark ghost
                 (name Bound))))
           (binder box
             (type
@@ -8835,7 +8835,7 @@
                   (name AcceptMail)))))
           (binder reply
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name AcceptReply)
                   (arg
@@ -8896,11 +8896,11 @@
         (fields
           (binder op
             (type
-              (mark 0
+              (mark ghost
                 (name ConnectOp))))
           (binder bound
             (type
-              (mark 0
+              (mark ghost
                 (name Bound))))
           (binder box
             (type
@@ -8910,7 +8910,7 @@
                   (name ConnectMail)))))
           (binder reply
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name ConnectReply)
                   (arg
@@ -8971,11 +8971,11 @@
         (fields
           (binder op
             (type
-              (mark 0
+              (mark ghost
                 (name ReadyOp))))
           (binder bound
             (type
-              (mark 0
+              (mark ghost
                 (name Bound))))
           (binder box
             (type
@@ -8985,7 +8985,7 @@
                   (name ReadyMail)))))
           (binder reply
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name ReadyReply)
                   (arg
@@ -9046,11 +9046,11 @@
         (fields
           (binder op
             (type
-              (mark 0
+              (mark ghost
                 (name NotifyOp))))
           (binder bound
             (type
-              (mark 0
+              (mark ghost
                 (name Bound))))
           (binder box
             (type
@@ -9060,7 +9060,7 @@
                   (name NotifyMail)))))
           (binder reply
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name NotifyReply)
                   (arg
@@ -9121,11 +9121,11 @@
         (fields
           (binder op
             (type
-              (mark 0
+              (mark ghost
                 (name SleepOp))))
           (binder bound
             (type
-              (mark 0
+              (mark ghost
                 (name Bound))))
           (binder box
             (type
@@ -9135,7 +9135,7 @@
                   (name SleepMail)))))
           (binder reply
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name SleepReply)
                   (arg
@@ -9196,11 +9196,11 @@
         (fields
           (binder op
             (type
-              (mark 0
+              (mark ghost
                 (name YieldOp))))
           (binder bound
             (type
-              (mark 0
+              (mark ghost
                 (name Bound))))
           (binder box
             (type
@@ -9210,7 +9210,7 @@
                   (name YieldMail)))))
           (binder reply
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name YieldReply)
                   (arg
@@ -9271,11 +9271,11 @@
         (fields
           (binder op
             (type
-              (mark 0
+              (mark ghost
                 (name SpawnOp))))
           (binder bound
             (type
-              (mark 0
+              (mark ghost
                 (name Bound))))
           (binder box
             (type
@@ -9285,7 +9285,7 @@
                   (name SpawnMail)))))
           (binder reply
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name SpawnReply)
                   (arg
@@ -9346,11 +9346,11 @@
         (fields
           (binder op
             (type
-              (mark 0
+              (mark ghost
                 (name JoinOp))))
           (binder bound
             (type
-              (mark 0
+              (mark ghost
                 (name Bound))))
           (binder box
             (type
@@ -9360,7 +9360,7 @@
                   (name JoinMail)))))
           (binder reply
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name JoinReply)
                   (arg
@@ -9421,11 +9421,11 @@
         (fields
           (binder op
             (type
-              (mark 0
+              (mark ghost
                 (name CancelOp))))
           (binder bound
             (type
-              (mark 0
+              (mark ghost
                 (name Bound))))
           (binder box
             (type
@@ -9435,7 +9435,7 @@
                   (name CancelMail)))))
           (binder reply
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name CancelReply)
                   (arg
@@ -9496,11 +9496,11 @@
         (fields
           (binder op
             (type
-              (mark 0
+              (mark ghost
                 (name JoinNextOp))))
           (binder bound
             (type
-              (mark 0
+              (mark ghost
                 (name Bound))))
           (binder box
             (type
@@ -9510,7 +9510,7 @@
                   (name JoinNextMail)))))
           (binder reply
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name JoinNextReply)
                   (arg
@@ -9571,11 +9571,11 @@
         (fields
           (binder op
             (type
-              (mark 0
+              (mark ghost
                 (name CancelAllOp))))
           (binder bound
             (type
-              (mark 0
+              (mark ghost
                 (name Bound))))
           (binder box
             (type
@@ -9585,7 +9585,7 @@
                   (name CancelAllMail)))))
           (binder reply
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name CancelAllReply)
                   (arg
@@ -9646,11 +9646,11 @@
         (fields
           (binder op
             (type
-              (mark 0
+              (mark ghost
                 (name RoomOp))))
           (binder bound
             (type
-              (mark 0
+              (mark ghost
                 (name Bound))))
           (binder box
             (type
@@ -9660,7 +9660,7 @@
                   (name RoomMail)))))
           (binder reply
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name RoomReply)
                   (arg
@@ -9743,7 +9743,7 @@
               (type
                 (name ThreadId)))
             (result
-              (mark 0
+              (mark ghost
                 (type))))))
       (binder thread
         (type
@@ -9837,7 +9837,7 @@
               (type
                 (name View)))
             (result
-              (mark 0
+              (mark ghost
                 (type))))))
       (binder Parked
         (type
@@ -9855,7 +9855,7 @@
               (type
                 (name ThreadId)))
             (result
-              (mark 0
+              (mark ghost
                 (type))))))
       (binder thread
         (type
@@ -9875,11 +9875,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name ReadOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder box
           (type
@@ -9924,11 +9924,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name WriteOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder box
           (type
@@ -9973,11 +9973,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name AcceptOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder box
           (type
@@ -10022,11 +10022,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name ConnectOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder box
           (type
@@ -10071,11 +10071,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name ReadyOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder box
           (type
@@ -10120,11 +10120,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name NotifyOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder box
           (type
@@ -10169,11 +10169,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name SleepOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder box
           (type
@@ -10218,11 +10218,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name YieldOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder box
           (type
@@ -10267,11 +10267,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name SpawnOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder box
           (type
@@ -10316,11 +10316,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name JoinOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder box
           (type
@@ -10365,11 +10365,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name CancelOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder box
           (type
@@ -10414,11 +10414,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name JoinNextOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder box
           (type
@@ -10463,11 +10463,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name CancelAllOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder box
           (type
@@ -10512,11 +10512,11 @@
       (fields
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (name RoomOp))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder box
           (type
@@ -10582,7 +10582,7 @@
               (type
                 (name ThreadId)))
             (result
-              (mark 0
+              (mark ghost
                 (type))))))
       (binder thread
         (type
@@ -10686,7 +10686,7 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder Parked
       (type
@@ -10704,7 +10704,7 @@
             (type
               (name ThreadId)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (result
       (type))
@@ -10811,7 +10811,7 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (result
       (type))
@@ -10959,7 +10959,7 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder cell
           (type
@@ -11003,7 +11003,7 @@
                 (type
                   (name ThreadId)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder step
           (type
@@ -11110,7 +11110,7 @@
             (name Nat)))
         (binder cell
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Ref)
                 (arg
@@ -11139,11 +11139,11 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder run
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name RunOf)
                 (arg
@@ -11173,11 +11173,11 @@
                 (type
                   (name ThreadId)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder step
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name StepOf)
                 (arg
@@ -11195,7 +11195,7 @@
                   (name Parked))))))
         (binder given
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Stake)
                 (arg
@@ -11204,14 +11204,14 @@
                   (number 1))))))
         (binder head
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Ref)
                 (arg
                   (name Header))))))
         (binder begun
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Cell)
                 (arg
@@ -11229,7 +11229,7 @@
                   (name first))))))
         (binder seen
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Seen)
                 (arg
@@ -11243,14 +11243,14 @@
                   (number 1))))))
         (binder lent
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Words)
                 (arg
                   (name head))))))
         (binder ender
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Ender)
                 (arg
@@ -11262,7 +11262,7 @@
                       waiter)))))))
         (binder waiter
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Waiter)
                 (arg
@@ -11274,7 +11274,7 @@
                       waiter)))))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder key
           (type
@@ -11345,7 +11345,7 @@
                 (name file))
               (arg
                 (name waits)))))
-        (binder free
+        (binder nonblocking
           (type
             (call
               (name Free)
@@ -11367,7 +11367,7 @@
                     (name n)))))))
         (binder before
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -11418,7 +11418,7 @@
                 (name file))
               (arg
                 (name waits)))))
-        (binder free
+        (binder nonblocking
           (type
             (call
               (name Free)
@@ -11440,7 +11440,7 @@
                     (name n)))))))
         (binder cells
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -11520,7 +11520,7 @@
                 (name file))
               (arg
                 (name waits)))))
-        (binder free
+        (binder nonblocking
           (type
             (call
               (name Free)
@@ -11569,7 +11569,7 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder cell
           (type
@@ -11613,7 +11613,7 @@
                 (type
                   (name ThreadId)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder step
           (type
@@ -11716,11 +11716,11 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder head
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Ref)
                 (arg
@@ -11762,11 +11762,11 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder head
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Ref)
                 (arg
@@ -12626,7 +12626,7 @@
                         (arg bound
                           (name bound))))))))))))))
 (def (pub) Asking
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Asking
         (fields
@@ -12844,11 +12844,11 @@
                     (arg
                       (name box))))))))))))
 (def (pub) kind_of
-  (mark 0
+  (mark ghost
     (function
       (binder want
         (type
-          (mark 0
+          (mark ghost
             (name Request))))
       (result
         (name OpKind))
@@ -12930,11 +12930,11 @@
                   (tail
                     (ctor Room)))))))))))
 (def (pub) op_of
-  (mark 0
+  (mark ghost
     (function
       (binder want
         (type
-          (mark 0
+          (mark ghost
             (name Request))))
       (result
         (call
@@ -12968,8 +12968,8 @@
                       (name waits))
                     (field_pat open
                       (name open))
-                    (field_pat free
-                      (name free))
+                    (field_pat nonblocking
+                      (name nonblocking))
                     (field_pat n
                       (name n))
                     (field_pat before
@@ -12994,8 +12994,8 @@
                         (name waits))
                       (arg open
                         (name open))
-                      (arg free
-                        (name free))
+                      (arg nonblocking
+                        (name nonblocking))
                       (arg n
                         (name n))
                       (arg before
@@ -13019,8 +13019,8 @@
                       (name waits))
                     (field_pat open
                       (name open))
-                    (field_pat free
-                      (name free))
+                    (field_pat nonblocking
+                      (name nonblocking))
                     (field_pat n
                       (name n))
                     (field_pat cells
@@ -13045,8 +13045,8 @@
                         (name waits))
                       (arg open
                         (name open))
-                      (arg free
-                        (name free))
+                      (arg nonblocking
+                        (name nonblocking))
                       (arg n
                         (name n))
                       (arg cells
@@ -13102,8 +13102,8 @@
                       (name waits))
                     (field_pat open
                       (name open))
-                    (field_pat free
-                      (name free))))
+                    (field_pat nonblocking
+                      (name nonblocking))))
                 (block
                   (tail
                     (call
@@ -13116,8 +13116,8 @@
                         (name waits))
                       (arg open
                         (name open))
-                      (arg free
-                        (name free))))))
+                      (arg nonblocking
+                        (name nonblocking))))))
               (branch
                 (ctor Notify
                   (fields
@@ -13323,7 +13323,7 @@
   (function
     (binder want
       (type
-        (mark 0
+        (mark ghost
           (name Request))))
     (result
       (type))
@@ -13350,11 +13350,11 @@
   (function
     (binder want
       (type
-        (mark 0
+        (mark ghost
           (name Request))))
     (binder box
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -13389,7 +13389,7 @@
             (arg
               (name box))))))))
 (def (pub) Kinded
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Kinded
         (fields
@@ -13409,7 +13409,7 @@
   (function
     (binder want
       (type
-        (mark 0
+        (mark ghost
           (name Request))))
     (result
       (name Kinded))
@@ -13460,11 +13460,11 @@
   (function
     (binder from
       (type
-        (mark 0
+        (mark ghost
           (name Kinded))))
     (binder to
       (type
-        (mark 0
+        (mark ghost
           (name Kinded))))
     (binder same
       (type
@@ -13499,7 +13499,7 @@
         (tail
           (name at))))))
 (def (pub) reply_cast
-  (mark 0
+  (mark ghost
     (function
       (binder from
         (type
@@ -13561,7 +13561,7 @@
                   (name from)))))))
       (binder reply
         (type
-          (mark 0
+          (mark ghost
             (call
               (name ReplyKinded)
               (arg
@@ -13579,7 +13579,7 @@
                   (name reply)))))))
       (binder full
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Full)
               (arg
@@ -13616,7 +13616,7 @@
                           (name reply)))))))))
           (binder full
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Full)
                   (arg
@@ -13818,8 +13818,8 @@
                     (name waits))
                   (field_pat open
                     (name open))
-                  (field_pat free
-                    (name free))
+                  (field_pat nonblocking
+                    (name nonblocking))
                   (field_pat n
                     (name n))
                   (field_pat before
@@ -13857,8 +13857,8 @@
                               (name waits))
                             (arg open
                               (name open))
-                            (arg free
-                              (name free))
+                            (arg nonblocking
+                              (name nonblocking))
                             (arg n
                               (name n))
                             (arg before
@@ -13890,8 +13890,8 @@
                     (name waits))
                   (field_pat open
                     (name open))
-                  (field_pat free
-                    (name free))
+                  (field_pat nonblocking
+                    (name nonblocking))
                   (field_pat n
                     (name n))
                   (field_pat cells
@@ -13929,8 +13929,8 @@
                               (name waits))
                             (arg open
                               (name open))
-                            (arg free
-                              (name free))
+                            (arg nonblocking
+                              (name nonblocking))
                             (arg n
                               (name n))
                             (arg cells
@@ -14036,8 +14036,8 @@
                     (name waits))
                   (field_pat open
                     (name open))
-                  (field_pat free
-                    (name free))))
+                  (field_pat nonblocking
+                    (name nonblocking))))
               (block
                 (let
                   (tuple
@@ -14063,8 +14063,8 @@
                               (name waits))
                             (arg open
                               (name open))
-                            (arg free
-                              (name free))))
+                            (arg nonblocking
+                              (name nonblocking))))
                         (arg
                           (name bound))))
                     (arg access
@@ -14464,14 +14464,14 @@
                     (arg access
                       (name asked))))))))))))
 (def (pub) op_at
-  (mark 0
+  (mark ghost
     (function
       (binder K
         (type
           (name OpKind)))
       (binder want
         (type
-          (mark 0
+          (mark ghost
             (name Request))))
       (binder is
         (type
@@ -14587,8 +14587,8 @@
                               (name waits))
                             (field_pat open
                               (name open))
-                            (field_pat free
-                              (name free))
+                            (field_pat nonblocking
+                              (name nonblocking))
                             (field_pat n
                               (name n))
                             (field_pat before
@@ -14621,8 +14621,8 @@
                                         (name waits))
                                       (arg open
                                         (name open))
-                                      (arg free
-                                        (name free))
+                                      (arg nonblocking
+                                        (name nonblocking))
                                       (arg n
                                         (name n))
                                       (arg before
@@ -14740,8 +14740,8 @@
                               (name waits))
                             (field_pat open
                               (name open))
-                            (field_pat free
-                              (name free))
+                            (field_pat nonblocking
+                              (name nonblocking))
                             (field_pat n
                               (name n))
                             (field_pat cells
@@ -14774,8 +14774,8 @@
                                         (name waits))
                                       (arg open
                                         (name open))
-                                      (arg free
-                                        (name free))
+                                      (arg nonblocking
+                                        (name nonblocking))
                                       (arg n
                                         (name n))
                                       (arg cells
@@ -15129,8 +15129,8 @@
                               (name waits))
                             (field_pat open
                               (name open))
-                            (field_pat free
-                              (name free))))
+                            (field_pat nonblocking
+                              (name nonblocking))))
                         (block
                           (let
                             (ctor Refl)
@@ -15151,8 +15151,8 @@
                                         (name waits))
                                       (arg open
                                         (name open))
-                                      (arg free
-                                        (name free))))
+                                      (arg nonblocking
+                                        (name nonblocking))))
                                   (arg
                                     (name bound))))
                               (arg same
@@ -16609,7 +16609,7 @@
             (name file))
           (arg
             (name waits)))))
-    (binder free
+    (binder nonblocking
       (type
         (call
           (name Free)
@@ -16646,8 +16646,8 @@
                         (name waits))
                       (arg open
                         (name open))
-                      (arg free
-                        (name free))))
+                      (arg nonblocking
+                        (name nonblocking))))
                   (arg
                     (name bound)))))))))
     (body
@@ -16668,8 +16668,8 @@
                       (name waits))
                     (arg open
                       (name open))
-                    (arg free
-                      (name free))))
+                    (arg nonblocking
+                      (name nonblocking))))
                 (arg
                   (name bound))))
             (arg same
@@ -16684,14 +16684,14 @@
             (name OpKind)))
         (binder op
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name OpOf)
                 (arg
                   (name kind))))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (name Bound))))
         (binder box
           (type
@@ -16743,7 +16743,7 @@
             (name Asking)))
         (binder reply
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name ReplyOf)
                 (arg
@@ -16857,7 +16857,7 @@
           (type
             (name C)))))))
 (def (pub) NoSlots
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) NoSlots))))
 (def (pub) OwnOf
@@ -16870,7 +16870,7 @@
         (function
           (binder args
             (type
-              (mark 0
+              (mark ghost
                 (name Args))))
           (result
             (type)))))
@@ -16879,7 +16879,7 @@
         (function
           (binder args
             (type
-              (mark 0
+              (mark ghost
                 (name Args))))
           (result
             (type)))))
@@ -16888,7 +16888,7 @@
         (function
           (binder args
             (type
-              (mark 0
+              (mark ghost
                 (name Args))))
           (result
             (type)))))
@@ -16897,7 +16897,7 @@
         (function
           (binder args
             (type
-              (mark 0
+              (mark ghost
                 (name Args))))
           (binder at
             (type
@@ -16918,7 +16918,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name State)
                   (arg
@@ -16928,7 +16928,7 @@
               (type))))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (name Args))))
     (binder at
       (type
@@ -16958,7 +16958,7 @@
                 (name args)))))))
     (binder state
       (type
-        (mark 0
+        (mark ghost
           (call
             (name State)
             (arg
@@ -17004,7 +17004,7 @@
         (function
           (binder args
             (type
-              (mark 0
+              (mark ghost
                 (name Args))))
           (result
             (type)))))
@@ -17013,7 +17013,7 @@
         (function
           (binder args
             (type
-              (mark 0
+              (mark ghost
                 (name Args))))
           (result
             (type)))))
@@ -17022,7 +17022,7 @@
         (function
           (binder args
             (type
-              (mark 0
+              (mark ghost
                 (name Args))))
           (result
             (type)))))
@@ -17031,7 +17031,7 @@
         (function
           (binder args
             (type
-              (mark 0
+              (mark ghost
                 (name Args))))
           (binder at
             (type
@@ -17052,7 +17052,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name State)
                   (arg
@@ -17067,7 +17067,7 @@
         (function
           (binder args
             (type
-              (mark 0
+              (mark ghost
                 (name Args))))
           (binder at
             (type
@@ -17088,7 +17088,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name State)
                   (arg
@@ -17098,7 +17098,7 @@
               (type))))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (name Args))))
     (binder at
       (type
@@ -17131,7 +17131,7 @@
         (name Step)))
     (binder after
       (type
-        (mark 0
+        (mark ghost
           (call
             (name State)
             (arg
@@ -17227,7 +17227,7 @@
                             (ctor Uninit)))))
                     (binder value
                       (type
-                        (mark 0
+                        (mark ghost
                           (call
                             (name Output)
                             (arg
@@ -17255,7 +17255,7 @@
                           (arg
                             (ctor Uninit)))))))))))))))
 (def (pub) Machine
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Machine
         (fields
@@ -17267,7 +17267,7 @@
               (function
                 (binder args
                   (type
-                    (mark 0
+                    (mark ghost
                       (name Args))))
                 (result
                   (type)))))
@@ -17276,7 +17276,7 @@
               (function
                 (binder args
                   (type
-                    (mark 0
+                    (mark ghost
                       (name Args))))
                 (result
                   (type)))))
@@ -17285,7 +17285,7 @@
               (function
                 (binder args
                   (type
-                    (mark 0
+                    (mark ghost
                       (name Args))))
                 (result
                   (type)))))
@@ -17294,7 +17294,7 @@
               (function
                 (binder args
                   (type
-                    (mark 0
+                    (mark ghost
                       (name Args))))
                 (binder at
                   (type
@@ -17315,7 +17315,7 @@
                                 (name args)))))))))
                 (binder state
                   (type
-                    (mark 0
+                    (mark ghost
                       (call
                         (name State)
                         (arg
@@ -17330,7 +17330,7 @@
               (function
                 (binder args
                   (type
-                    (mark 0
+                    (mark ghost
                       (name Args))))
                 (binder at
                   (type
@@ -17351,7 +17351,7 @@
                                 (name args)))))))))
                 (binder state
                   (type
-                    (mark 0
+                    (mark ghost
                       (call
                         (name State)
                         (arg
@@ -17408,7 +17408,7 @@
                   (tuple_type
                     (binder state
                       (type
-                        (mark 0
+                        (mark ghost
                           (call
                             (name State)
                             (arg
@@ -17449,7 +17449,7 @@
               (function
                 (binder args
                   (type
-                    (mark 0
+                    (mark ghost
                       (name Args))))
                 (binder at
                   (type
@@ -17479,7 +17479,7 @@
                             (name args)))))))
                 (binder state
                   (type
-                    (mark 0
+                    (mark ghost
                       (call
                         (name State)
                         (arg
@@ -17561,7 +17561,7 @@
                             (name Step)))
                         (binder after
                           (type
-                            (mark 0
+                            (mark ghost
                               (call
                                 (name State)
                                 (arg
@@ -17607,7 +17607,7 @@
         (name Machine)))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -17645,7 +17645,7 @@
                 (name args)))))))
     (binder state
       (type
-        (mark 0
+        (mark ghost
           (call
             (path
               (name F)
@@ -17691,7 +17691,7 @@
         (name Machine)))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -17732,7 +17732,7 @@
         (name Step)))
     (binder after
       (type
-        (mark 0
+        (mark ghost
           (call
             (path
               (name F)
@@ -17835,7 +17835,7 @@
       (tuple_type
         (binder state
           (type
-            (mark 0
+            (mark ghost
               (call
                 (path
                   (name F)
@@ -17900,7 +17900,7 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -17964,7 +17964,7 @@
       (tuple_type
         (binder state
           (type
-            (mark 0
+            (mark ghost
               (call
                 (path
                   (name F)
@@ -18032,7 +18032,7 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -18070,7 +18070,7 @@
                 (name args)))))))
     (binder state
       (type
-        (mark 0
+        (mark ghost
           (call
             (path
               (name F)
@@ -18150,7 +18150,7 @@
                 (name Step)))
             (binder after
               (type
-                (mark 0
+                (mark ghost
                   (call
                     (path
                       (name F)
@@ -18210,7 +18210,7 @@
           (name Machine)))
       (binder args
         (type
-          (mark 0
+          (mark ghost
             (path
               (name F)
               Args)))))
@@ -18279,7 +18279,7 @@
               (arg
                 (name access)))))))))
 (def (pub) Future
-  (mark 1
+  (mark linear
     (type_def
       (params
         (binder F
@@ -18287,7 +18287,7 @@
             (name Machine)))
         (binder first
           (type
-            (mark 0
+            (mark ghost
               (path
                 (name F)
                 Args)))))
@@ -18314,7 +18314,7 @@
           (name Machine)))
       (binder args
         (type
-          (mark 0
+          (mark ghost
             (path
               (name F)
               Args)))))
@@ -18356,7 +18356,7 @@
         (name Machine)))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -18412,7 +18412,7 @@
             (name Machine)))
         (binder args
           (type
-            (mark 0
+            (mark ghost
               (path
                 (name F)
                 Args))))
@@ -18461,7 +18461,7 @@
                   (ctor Uninit)))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -18523,7 +18523,7 @@
             (name Machine)))
         (binder args
           (type
-            (mark 0
+            (mark ghost
               (path
                 (name F)
                 Args))))
@@ -18598,7 +18598,7 @@
                   (ctor Uninit)))))
           (binder value
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -18640,7 +18640,7 @@
             (name Machine)))
         (binder args
           (type
-            (mark 0
+            (mark ghost
               (path
                 (name F)
                 Args))))
@@ -18678,7 +18678,7 @@
                   (ctor Uninit)))))
           (binder bits
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -18739,7 +18739,7 @@
                   (ctor Uninit)))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -18801,7 +18801,7 @@
             (name Machine)))
         (binder args
           (type
-            (mark 0
+            (mark ghost
               (path
                 (name F)
                 Args))))
@@ -18839,7 +18839,7 @@
                   (ctor Uninit)))))
           (binder bits
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -18926,7 +18926,7 @@
                   (ctor Uninit)))))
           (binder value
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -18968,7 +18968,7 @@
             (name Machine)))
         (binder args
           (type
-            (mark 0
+            (mark ghost
               (path
                 (name F)
                 Args))))
@@ -19015,7 +19015,7 @@
                   (ctor Uninit)))))
           (binder bits
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -19076,7 +19076,7 @@
                   (ctor Uninit)))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -19105,7 +19105,7 @@
                   (name state)))))
           (binder want
             (type
-              (mark 0
+              (mark ghost
                 (name Asking))))
           (binder asks
             (type
@@ -19187,7 +19187,7 @@
         (name Machine)))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -19225,7 +19225,7 @@
           (type
             (name ThreadId)))
         (result
-          (mark 0
+          (mark ghost
             (type)))))
     (body
       (block
@@ -19276,7 +19276,7 @@
         (name Machine)))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -19308,7 +19308,7 @@
           (type
             (name View)))
         (result
-          (mark 0
+          (mark ghost
             (type)))))
     (body
       (block
@@ -19351,7 +19351,7 @@
         (name Machine)))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -19400,7 +19400,7 @@
         (name Machine)))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -19544,17 +19544,17 @@
     (function
       (binder F
         (type
-          (mark 0
+          (mark ghost
             (name Machine))))
       (binder args
         (type
-          (mark 0
+          (mark ghost
             (path
               (name F)
               Args))))
       (binder at
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -19566,7 +19566,7 @@
                     (name args))))))))
       (binder back
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -19608,17 +19608,17 @@
     (function
       (binder F
         (type
-          (mark 0
+          (mark ghost
             (name Machine))))
       (binder args
         (type
-          (mark 0
+          (mark ghost
             (path
               (name F)
               Args))))
       (binder at
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -19630,7 +19630,7 @@
                     (name args))))))))
       (binder back
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -19672,17 +19672,17 @@
     (function
       (binder F
         (type
-          (mark 0
+          (mark ghost
             (name Machine))))
       (binder args
         (type
-          (mark 0
+          (mark ghost
             (path
               (name F)
               Args))))
       (binder at
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -19694,7 +19694,7 @@
                     (name args))))))))
       (binder back
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -19757,17 +19757,17 @@
     (function
       (binder F
         (type
-          (mark 0
+          (mark ghost
             (name Machine))))
       (binder args
         (type
-          (mark 0
+          (mark ghost
             (path
               (name F)
               Args))))
       (binder at
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -19779,7 +19779,7 @@
                     (name args))))))))
       (binder back
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -19967,7 +19967,7 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder got
       (type
@@ -20020,15 +20020,15 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder a
       (type
-        (mark 0
+        (mark ghost
           (name T))))
     (binder b
       (type
-        (mark 0
+        (mark ghost
           (name T))))
     (binder same
       (type
@@ -20074,11 +20074,11 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder head
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -20378,7 +20378,7 @@
   (function
     (binder head
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -20388,7 +20388,7 @@
         (name Name)))
     (binder lane
       (type
-        (mark 0
+        (mark ghost
           (name Lane))))
     (binder shielded
       (type
@@ -20566,7 +20566,7 @@
   (function
     (binder head
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -20576,7 +20576,7 @@
         (name Name)))
     (binder lane
       (type
-        (mark 0
+        (mark ghost
           (name Lane))))
     (binder bound
       (type
@@ -20683,7 +20683,7 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder cell
           (type
@@ -20901,7 +20901,7 @@
             (arg host
               (name again))))))))
 (def Probed
-  (mark *
+  (mark free
     (type_def
       (ctor_decl Ended)
       (ctor_decl Running))))
@@ -20917,7 +20917,7 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder word
       (type
@@ -21089,7 +21089,7 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder word
       (type
@@ -21412,11 +21412,11 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder head
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -21720,7 +21720,7 @@
           (name u64)))
       (binder span
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -21740,7 +21740,7 @@
                   (name span)))))))
       (binder held
         (type
-          (mark 0
+          (mark ghost
             (name Span))))
       (binder part
         (type
@@ -22383,8 +22383,8 @@
                         (name size))
                       (field_pat waits
                         (name waits))
-                      (field_pat free
-                        (name free))
+                      (field_pat nonblocking
+                        (name nonblocking))
                       (field_pat full
                         (name full))))
                   (name op))
@@ -22455,8 +22455,8 @@
                     (name unblocked)
                     (arg waits
                       (name waits))
-                    (arg free
-                      (name free))))
+                    (arg nonblocking
+                      (name nonblocking))))
                 (let
                   (tuple
                     (field_pat
@@ -22484,8 +22484,8 @@
                     (name reblocked)
                     (arg waits
                       (name waits))
-                    (arg free
-                      (name free))
+                    (arg nonblocking
+                      (name nonblocking))
                     (arg may
                       (name back))))
                 (tail
@@ -22514,8 +22514,8 @@
                         (name count))
                       (field_pat waits
                         (name waits))
-                      (field_pat free
-                        (name free))))
+                      (field_pat nonblocking
+                        (name nonblocking))))
                   (name op))
                 (let
                   (ctor Go)
@@ -22547,8 +22547,8 @@
                     (name unblocked)
                     (arg waits
                       (name waits))
-                    (arg free
-                      (name free))))
+                    (arg nonblocking
+                      (name nonblocking))))
                 (let
                   (tuple
                     (field_pat result
@@ -22574,8 +22574,8 @@
                     (name reblocked)
                     (arg waits
                       (name waits))
-                    (arg free
-                      (name free))
+                    (arg nonblocking
+                      (name nonblocking))
                     (arg may
                       (name back))))
                 (let
@@ -22674,8 +22674,8 @@
                     (name unblocked)
                     (arg waits
                       (name waits))
-                    (arg free
-                      (name free))))
+                    (arg nonblocking
+                      (name nonblocking))))
                 (let
                   (tuple
                     (field_pat
@@ -22701,8 +22701,8 @@
                     (name reblocked)
                     (arg waits
                       (name waits))
-                    (arg free
-                      (name free))
+                    (arg nonblocking
+                      (name nonblocking))
                     (arg may
                       (name after))))
                 (tail
@@ -24044,14 +24044,14 @@
           (name OpKind))))
     (binder op
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (name Bound))))
     (binder box
       (type
@@ -24807,11 +24807,11 @@
   (function
     (binder op
       (type
-        (mark 0
+        (mark ghost
           (name YieldOp))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (name Bound))))
     (binder box
       (type
@@ -24890,7 +24890,7 @@
             (arg same
               (ctor Refl))))))))
 (def (pub) Laid
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder asked
@@ -24927,7 +24927,7 @@
                   (name file))
                 (arg
                   (name waits)))))
-          (binder free
+          (binder nonblocking
             (type
               (call
                 (name Free)
@@ -25029,8 +25029,8 @@
                   (name waits))
                 (arg open
                   (name given))
-                (arg free
-                  (name free))
+                (arg nonblocking
+                  (name nonblocking))
                 (arg n
                   (name n))
                 (arg before
@@ -25054,8 +25054,8 @@
                   (name waits))
                 (arg open
                   (name open))
-                (arg free
-                  (name free))
+                (arg nonblocking
+                  (name nonblocking))
                 (arg n
                   (name n))
                 (arg before
@@ -25071,25 +25071,25 @@
     (function
       (binder asked
         (type
-          (mark 0
+          (mark ghost
             (name ReadOp))))
       (binder file
         (type
-          (mark 0
+          (mark ghost
             (name Descriptor))))
       (binder waits
         (type
           (name Waits)))
       (binder open
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Open)
               (arg
                 (name file))
               (arg
                 (name waits))))))
-      (binder free
+      (binder nonblocking
         (type
           (call
             (name Free)
@@ -25100,7 +25100,7 @@
           (name Nat)))
       (binder buffer
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -25112,7 +25112,7 @@
                     (name n))))))))
       (binder before
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -25121,7 +25121,7 @@
                 (name n))))))
       (binder access
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Access)
               (arg
@@ -25130,7 +25130,7 @@
                 (name before))))))
       (binder size
         (type
-          (mark 0
+          (mark ghost
             (name usize))))
       (binder whole
         (type
@@ -25168,8 +25168,8 @@
                   (name waits))
                 (arg open
                   (name open))
-                (arg free
-                  (name free))
+                (arg nonblocking
+                  (name nonblocking))
                 (arg n
                   (name n))
                 (arg before
@@ -25184,7 +25184,7 @@
         (tuple_type
           (binder first
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -25193,7 +25193,7 @@
                     (name n))))))
           (binder given
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Open)
                   (arg
@@ -25202,7 +25202,7 @@
                     (name waits))))))
           (binder lent
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Access)
                   (arg
@@ -25234,8 +25234,8 @@
                       (name waits))
                     (arg open
                       (name given))
-                    (arg free
-                      (name free))
+                    (arg nonblocking
+                      (name nonblocking))
                     (arg n
                       (name n))
                     (arg before
@@ -25291,7 +25291,7 @@
                       (arg filled
                         (name f)))))))))))))
 (def (pub) JoinLaid
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder asked
@@ -25324,7 +25324,7 @@
                   (type
                     (name View)))
                 (result
-                  (mark 0
+                  (mark ghost
                     (type))))))
           (binder head
             (type
@@ -25402,7 +25402,7 @@
   (function
     (binder asked
       (type
-        (mark 0
+        (mark ghost
           (name JoinOp))))
     (binder Done
       (type
@@ -25414,18 +25414,18 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder head
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
               (name Header))))))
     (binder place
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -25440,11 +25440,11 @@
             (name head)))))
     (binder key
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Promised)
             (arg
@@ -25476,7 +25476,7 @@
       (tuple_type
         (binder given
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Promised)
                 (arg
@@ -25534,7 +25534,7 @@
   (function
     (binder asked
       (type
-        (mark 0
+        (mark ghost
           (name JoinOp))))
     (binder Done
       (type
@@ -25546,18 +25546,18 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder head
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
               (name Header))))))
     (binder place
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -25572,11 +25572,11 @@
             (name head)))))
     (binder key
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder held
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Promised)
             (arg
@@ -25606,7 +25606,7 @@
                 (name held)))))))
     (binder back
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Promised)
             (arg
@@ -25656,7 +25656,7 @@
             (arg held
               (name back))))))))
 (def (pub) JoinNextLaid
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder asked
@@ -25751,11 +25751,11 @@
   (function
     (binder asked
       (type
-        (mark 0
+        (mark ghost
           (name JoinNextOp))))
     (binder group
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -25771,7 +25771,7 @@
         (name Part)))
     (binder loan
       (type
-        (mark 0
+        (mark ghost
           (call
             (name WaiterLoan)
             (arg
@@ -25805,7 +25805,7 @@
       (tuple_type
         (binder given
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name WaiterLoan)
                 (arg
@@ -25865,11 +25865,11 @@
   (function
     (binder asked
       (type
-        (mark 0
+        (mark ghost
           (name JoinNextOp))))
     (binder group
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -25885,7 +25885,7 @@
         (name Part)))
     (binder loan
       (type
-        (mark 0
+        (mark ghost
           (call
             (name WaiterLoan)
             (arg
@@ -25917,7 +25917,7 @@
                 (name loan)))))))
     (binder back
       (type
-        (mark 0
+        (mark ghost
           (call
             (name WaiterLoan)
             (arg
@@ -25976,14 +25976,14 @@
           (name OpKind))))
     (binder op
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (name Bound))))
     (binder box
       (type
@@ -26550,14 +26550,14 @@
             (name done)))))
     (binder op
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (name Bound))))
     (binder access
       (type
@@ -26615,7 +26615,7 @@
                         (name done)))))))
             (binder reply
               (type
-                (mark 0
+                (mark ghost
                   (call
                     (name ReplyOf)
                     (arg
@@ -28280,7 +28280,7 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -28318,7 +28318,7 @@
                 (name args)))))))
     (binder state
       (type
-        (mark 0
+        (mark ghost
           (call
             (path
               (name F)
@@ -28464,7 +28464,7 @@
                           (ctor Uninit)))))
                   (binder value
                     (type
-                      (mark 0
+                      (mark ghost
                         (call
                           (path
                             (name F)
@@ -28501,7 +28501,7 @@
           (loop
             (loop_state current
               (type
-                (mark 0
+                (mark ghost
                   (call
                     (path
                       (name F)
@@ -28758,7 +28758,7 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -28981,13 +28981,13 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
     (binder at
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -29162,7 +29162,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -29670,13 +29670,13 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
     (binder at
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -29776,7 +29776,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -29935,7 +29935,7 @@
         (tuple_type
           (binder reply
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name ReplyOf)
                   (arg
@@ -30025,14 +30025,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30075,14 +30075,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30125,14 +30125,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30175,14 +30175,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30225,14 +30225,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30275,14 +30275,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30325,14 +30325,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30375,14 +30375,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30425,14 +30425,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30475,14 +30475,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30525,14 +30525,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30575,14 +30575,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30625,14 +30625,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30675,14 +30675,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost)
+                                (name ghost_state)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30967,14 +30967,14 @@
           (name OpKind)))
       (binder op
         (type
-          (mark 0
+          (mark ghost
             (call
               (name OpOf)
               (arg
                 (name kind))))))
       (binder bound
         (type
-          (mark 0
+          (mark ghost
             (name Bound))))
       (binder box
         (type
@@ -30987,7 +30987,7 @@
                   (name kind)))))))
       (binder reply
         (type
-          (mark 0
+          (mark ghost
             (call
               (name ReplyOf)
               (arg
@@ -31262,14 +31262,14 @@
           (name OpKind))))
     (binder op
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (name Bound))))
     (binder box
       (type
@@ -31491,14 +31491,14 @@
           (name OpKind)))
       (binder op
         (type
-          (mark 0
+          (mark ghost
             (call
               (name OpOf)
               (arg
                 (name kind))))))
       (binder bound
         (type
-          (mark 0
+          (mark ghost
             (name Bound))))
       (binder box
         (type
@@ -31511,7 +31511,7 @@
                   (name kind)))))))
       (binder reply
         (type
-          (mark 0
+          (mark ghost
             (call
               (name ReplyOf)
               (arg
@@ -31716,7 +31716,7 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder Parked
       (type
@@ -31734,7 +31734,7 @@
             (type
               (name ThreadId)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder thread
       (type
@@ -31744,14 +31744,14 @@
         (name OpKind)))
     (binder op
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (name Bound))))
     (binder box
       (type
@@ -32045,13 +32045,13 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
     (binder at
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -32112,7 +32112,7 @@
             (ctor Uninit)))))
     (binder bits
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -32173,7 +32173,7 @@
             (ctor Uninit)))))
     (binder state
       (type
-        (mark 0
+        (mark ghost
           (call
             (path
               (name F)
@@ -32289,7 +32289,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -32623,7 +32623,7 @@
                       (name waking)))
                   (call
                     (path
-                      (name ghost)
+                      (name ghost_state)
                       start)
                     (arg law
                       (call
@@ -32642,7 +32642,7 @@
                       (name filling)))
                   (call
                     (path
-                      (name ghost)
+                      (name ghost_state)
                       start)
                     (arg law
                       (call
@@ -32935,13 +32935,13 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
     (binder at
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -33099,7 +33099,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -33484,13 +33484,13 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
     (binder at
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -33590,7 +33590,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -33778,13 +33778,13 @@
         (name Machine)))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
     (binder at
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -33867,7 +33867,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -34080,7 +34080,7 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -34170,7 +34170,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -34774,7 +34774,7 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -35167,7 +35167,7 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -35249,11 +35249,11 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder head
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -35358,11 +35358,11 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder head
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -35513,7 +35513,7 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -35673,7 +35673,7 @@
                 (ctor Uninit)))))
         (binder value
           (type
-            (mark 0
+            (mark ghost
               (call
                 (path
                   (name F)
@@ -37377,7 +37377,7 @@
                                 (arg
                                   (hole))))))))))))))))))
 (def (pub) seat_at
-  (mark 0
+  (mark ghost
     (function
       (binder A
         (type
@@ -38995,7 +38995,7 @@
               (arg
                 (name A)))))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -39310,7 +39310,7 @@
                 (arg
                   (name l))))))))))
 (def Order3
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder a
@@ -41560,7 +41560,7 @@
             (name a))
           (arg
             (name b)))))
-    (binder free
+    (binder empty
       (type
         (call
           (name AllFree)
@@ -41587,9 +41587,9 @@
           (ctor Refl)
           (name same))
         (tail
-          (name free))))))
+          (name empty))))))
 (def (pub) LiveWord
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder A
@@ -41649,7 +41649,7 @@
                         (arg
                           (name j))))))))))))))
 (def (pub) Masked
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder A
@@ -42799,7 +42799,7 @@
               (arg
                 (name n)))))))))
 (def (pub) GroupIds
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) GroupIds
         (fields
@@ -42819,7 +42819,7 @@
             (type
               (name Name))))))))
 (def (pub) Member
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder A
@@ -42897,7 +42897,7 @@
         (tail
           (ctor Refl))))))
 (def opt_args
-  (mark 0
+  (mark ghost
     (function
       (binder A
         (type
@@ -44208,7 +44208,7 @@
         (fields
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -44223,7 +44223,7 @@
               (name Name)))
           (binder v
             (type
-              (mark 0
+              (mark ghost
                 (name u64))))
           (binder cell
             (type
@@ -44271,7 +44271,7 @@
                   (name k)))))
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -44292,7 +44292,7 @@
                   (name Name)))))
           (binder v
             (type
-              (mark 0
+              (mark ghost
                 (name u64))))
           (binder cell
             (type
@@ -44385,7 +44385,7 @@
         (fields
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -44429,7 +44429,7 @@
                   (name k)))))
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -44508,7 +44508,7 @@
                   (name k)))))
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -44532,7 +44532,7 @@
               (name Nat)))
           (binder v
             (type
-              (mark 0
+              (mark ghost
                 (name u64))))
           (binder cell
             (type
@@ -44632,7 +44632,7 @@
         (fields
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -44693,7 +44693,7 @@
                   (name k)))))
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -44810,7 +44810,7 @@
         (fields
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -44856,7 +44856,7 @@
                   (name k)))))
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -44939,7 +44939,7 @@
                   (name k)))))
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -45172,14 +45172,14 @@
     (function
       (binder a
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
                 (name u64))))))
       (binder b
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -45197,7 +45197,7 @@
           (name Name)))
       (binder v
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder cell
         (type
@@ -45235,14 +45235,14 @@
     (function
       (binder a
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
                 (name u64))))))
       (binder b
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -45300,7 +45300,7 @@
           (name Nat)))
       (binder base
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -45341,7 +45341,7 @@
         (tuple_type
           (binder v
             (type
-              (mark 0
+              (mark ghost
                 (name u64))))
           (binder cell
             (type
@@ -45586,7 +45586,7 @@
           (name Nat)))
       (binder base
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -45607,7 +45607,7 @@
           (name Nat)))
       (binder v
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder rest
         (type
@@ -45833,7 +45833,7 @@
           (name Nat)))
       (binder base
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -46108,7 +46108,7 @@
           (name Nat)))
       (binder base
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -46350,7 +46350,7 @@
           (name Nat)))
       (binder base
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -46577,7 +46577,7 @@
           (name Nat)))
       (binder base
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -46876,7 +46876,7 @@
           (name Nat)))
       (binder base
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -47228,7 +47228,7 @@
           (name Nat)))
       (binder base
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -47680,7 +47680,7 @@
       (type
         (name GroupIds)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -47874,7 +47874,7 @@
             (name Nat)))
         (binder args
           (type
-            (mark 0
+            (mark ghost
               (path
                 (name F)
                 Args))))
@@ -47979,7 +47979,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -48062,7 +48062,7 @@
             (name Nat)))
         (binder args
           (type
-            (mark 0
+            (mark ghost
               (path
                 (name F)
                 Args))))
@@ -48207,7 +48207,7 @@
                       (name args)))))))
           (binder value
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -48267,7 +48267,7 @@
         (name Nat)))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -48312,7 +48312,7 @@
           (type
             (name View)))
         (result
-          (mark 0
+          (mark ghost
             (type)))))
     (body
       (block
@@ -48370,7 +48370,7 @@
             (name Nat)))
         (binder args
           (type
-            (mark 0
+            (mark ghost
               (path
                 (name F)
                 Args))))
@@ -48484,7 +48484,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -48513,7 +48513,7 @@
                   (name state)))))
           (binder want
             (type
-              (mark 0
+              (mark ghost
                 (name Asking))))
           (binder asks
             (type
@@ -48616,7 +48616,7 @@
         (name Nat)))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -48667,7 +48667,7 @@
           (type
             (name ThreadId)))
         (result
-          (mark 0
+          (mark ghost
             (type)))))
     (body
       (block
@@ -48876,7 +48876,7 @@
               (name Nat)))
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -48919,7 +48919,7 @@
               (name Nat)))
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -48934,7 +48934,7 @@
                         (name k))))))))
           (binder m
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Option)
                   (arg
@@ -48946,7 +48946,7 @@
                           Args))))))))
           (binder r
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name List)
                   (arg
@@ -49098,7 +49098,7 @@
               (name Nat)))
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -49146,7 +49146,7 @@
               (name Nat)))
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -49161,7 +49161,7 @@
                         (name k))))))))
           (binder m
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Option)
                   (arg
@@ -49173,7 +49173,7 @@
                           Args))))))))
           (binder r
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name List)
                   (arg
@@ -49250,7 +49250,7 @@
               (name Nat)))
           (binder at
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Ref)
                   (arg
@@ -49265,7 +49265,7 @@
                         (name k))))))))
           (binder m
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Option)
                   (arg
@@ -49277,7 +49277,7 @@
                           Args))))))))
           (binder r
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name List)
                   (arg
@@ -49387,7 +49387,7 @@
           (name Nat)))
       (binder front
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -49400,7 +49400,7 @@
           (name GroupIds)))
       (binder from
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -49410,7 +49410,7 @@
                     (name F))))))))
       (binder to
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -49683,7 +49683,7 @@
           (name Nat)))
       (binder front
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -49699,7 +49699,7 @@
           (name Nat)))
       (binder base
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -49984,7 +49984,7 @@
           (name Nat)))
       (binder front
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -50000,7 +50000,7 @@
           (name Nat)))
       (binder base
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -50300,7 +50300,7 @@
           (name Nat)))
       (binder front
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -50316,7 +50316,7 @@
           (name Nat)))
       (binder base
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -50516,7 +50516,7 @@
           (name Nat)))
       (binder front
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -50532,7 +50532,7 @@
           (name Nat)))
       (binder base
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -50835,7 +50835,7 @@
                   (ctor Uninit)))))
           (binder cells
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -50870,7 +50870,7 @@
                   (number 0)))))
           (binder first
             (type
-              (mark 0
+              (mark ghost
                 (name u32))))
           (binder start
             (type
@@ -50892,7 +50892,7 @@
                       (name first)))))))
           (binder c
             (type
-              (mark 0
+              (mark ghost
                 (name u32))))
           (binder count
             (type
@@ -50933,7 +50933,7 @@
                   (name n)))))
           (binder hv
             (type
-              (mark 0
+              (mark ghost
                 (name u32))))
           (binder tally
             (type
@@ -50955,7 +50955,7 @@
                       (name hv)))))))
           (binder lw
             (type
-              (mark 0
+              (mark ghost
                 (name u32))))
           (binder low
             (type
@@ -51011,7 +51011,7 @@
         (fields
           (binder slots
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name List)
                   (arg
@@ -52095,7 +52095,7 @@
                 (name n)))))))
     (binder members
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -52192,7 +52192,7 @@
           (ctor Refl)
           (name named))
         (let
-          (name free)
+          (name vacant)
           (call
             (name args_free)
             (arg
@@ -52219,7 +52219,7 @@
                     (arg
                       (name slots))
                     (arg
-                      (name free))
+                      (name vacant))
                     (arg k
                       (name kept))))))
             (arg
@@ -52426,7 +52426,7 @@
             (arg l
               (name slots))
             (arg empty
-              (name free))
+              (name vacant))
             (arg seats
               (name seats))))))))
 (def live_word
@@ -54041,7 +54041,7 @@
                 (name w)))))))
     (binder cells
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -54050,7 +54050,7 @@
               (name w))))))
     (binder l
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -55466,12 +55466,17 @@
                             (arg
                               (name right))))))))
                 (let
-                  (name bit)
-                  (binary <<
-                    (number 1)
-                    (binary %
-                      (name child)
-                      (number 64))))
+                  (tuple
+                    (field_pat result
+                      (name bit)))
+                  (call
+                    (name shift_left)
+                    (arg a
+                      (number 1))
+                    (arg b
+                      (binary %
+                        (name child)
+                        (number 64)))))
                 (let
                   (tuple
                     (field_pat
@@ -55820,11 +55825,16 @@
                             (arg a
                               (number 0))
                             (arg b
-                              (binary <<
-                                (number 1)
-                                (binary %
-                                  (name pos)
-                                  (number 64))))))
+                              (path
+                                (call
+                                  (name shift_left)
+                                  (arg a
+                                    (number 1))
+                                  (arg b
+                                    (binary %
+                                      (name pos)
+                                      (number 64))))
+                                result))))
                         (let
                           (tuple
                             (field_pat result
@@ -56153,12 +56163,17 @@
                                             (arg right
                                               (name read))))))))
                                 (let
-                                  (name bit)
-                                  (binary <<
-                                    (number 1)
-                                    (binary %
-                                      (name pos)
-                                      (number 64))))
+                                  (tuple
+                                    (field_pat result
+                                      (name bit)))
+                                  (call
+                                    (name shift_left)
+                                    (arg a
+                                      (number 1))
+                                    (arg b
+                                      (binary %
+                                        (name pos)
+                                        (number 64)))))
                                 (let
                                   (tuple
                                     (field_pat result
@@ -56350,7 +56365,7 @@
                 (name n)))))))
     (binder l
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -56365,7 +56380,7 @@
                         Args))))))))))
     (binder cells
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -56767,12 +56782,17 @@
                                     (arg right
                                       (name loaded))))))))
                         (let
-                          (name bit)
-                          (binary <<
-                            (number 1)
-                            (binary %
-                              (name j)
-                              (number 64))))
+                          (tuple
+                            (field_pat result
+                              (name bit)))
+                          (call
+                            (name shift_left)
+                            (arg a
+                              (number 1))
+                            (arg b
+                              (binary %
+                                (name j)
+                                (number 64)))))
                         (let
                           (tuple
                             (field_pat result
@@ -57066,7 +57086,7 @@
                 (name n)))))))
     (binder l
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -57081,7 +57101,7 @@
                         Args))))))))))
     (binder cells
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -57438,7 +57458,7 @@
                 (name n)))))))
     (binder l
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -57453,7 +57473,7 @@
                         Args))))))))))
     (binder cells
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -57744,7 +57764,7 @@
                 (name n)))))))
     (binder l
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -57759,7 +57779,7 @@
                         Args))))))))))
     (binder cells
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -57975,10 +57995,15 @@
     (body
       (block
         (let
-          (name from_low)
-          (binary <<
-            (number 1)
-            (name low)))
+          (tuple
+            (field_pat result
+              (name from_low)))
+          (call
+            (name shift_left)
+            (arg a
+              (number 1))
+            (arg b
+              (name low))))
         (let
           (tuple
             (field_pat diff
@@ -58323,7 +58348,7 @@
                 (name n)))))))
     (binder l
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -58338,7 +58363,7 @@
                         Args))))))))))
     (binder cells
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -58682,7 +58707,7 @@
             (arg live
               (name still))))))))
 (def Drain
-  (mark *
+  (mark free
     (type_def
       (params
         (binder A
@@ -58699,7 +58724,7 @@
                     (name A))))))))
       (ctor_decl Empty
         (fields
-          (binder free
+          (binder empty
             (type
               (call
                 (name AllFree)
@@ -58727,7 +58752,7 @@
                 (name w)))))))
     (binder cells
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -58736,7 +58761,7 @@
               (name w))))))
     (binder l
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -58818,7 +58843,7 @@
               (type
                 (name u64))
               (number 0))
-            (loop_state free
+            (loop_state empty
               (type
                 (call
                   (name AllFree)
@@ -58863,13 +58888,13 @@
                             (arg drain
                               (call
                                 (ctor Empty)
-                                (arg free
+                                (arg empty
                                   (call
                                     (name free_all)
                                     (arg
                                       (name l))
                                     (arg
-                                      (name free))
+                                      (name empty))
                                     (arg
                                       (hole))
                                     (arg k
@@ -59003,7 +59028,7 @@
                         (arg
                           (number 64))))
                     (arg
-                      (name free))
+                      (name empty))
                     (arg
                       (call
                         (name none_live)
@@ -59029,7 +59054,7 @@
                     (self_fn)
                     (arg j
                       (name after))
-                    (arg free
+                    (arg empty
                       (call
                         (name free_at)
                         (arg
@@ -59086,7 +59111,7 @@
                 (name w)))))))
     (binder cells
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -59095,7 +59120,7 @@
               (name w))))))
     (binder l
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -59295,9 +59320,14 @@
                     (arg a
                       (number 0))
                     (arg b
-                      (binary <<
-                        (number 1)
-                        (name low)))))
+                      (path
+                        (call
+                          (name shift_left)
+                          (arg a
+                            (number 1))
+                          (arg b
+                            (name low)))
+                        result))))
                 (let
                   (tuple
                     (field_pat result
@@ -59719,20 +59749,20 @@
     (function
       (binder F
         (type
-          (mark 0
+          (mark ghost
             (name Machine))))
       (binder cap
         (type
           (name Nat)))
       (binder args
         (type
-          (mark 0
+          (mark ghost
             (path
               (name F)
               Args))))
       (binder cell
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -59742,7 +59772,7 @@
                     (name F))))))))
       (binder back
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -59752,7 +59782,7 @@
                     (name F))))))))
       (binder front
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -59818,20 +59848,20 @@
     (function
       (binder F
         (type
-          (mark 0
+          (mark ghost
             (name Machine))))
       (binder cap
         (type
           (name Nat)))
       (binder args
         (type
-          (mark 0
+          (mark ghost
             (path
               (name F)
               Args))))
       (binder cell
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -59841,7 +59871,7 @@
                     (name F))))))))
       (binder back
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -59851,7 +59881,7 @@
                     (name F))))))))
       (binder front
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -59920,7 +59950,7 @@
           (name Nat)))
       (binder a
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -59930,7 +59960,7 @@
                     (name n))))))))
       (binder b
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -60025,7 +60055,7 @@
         (name Spawning)))
     (binder front
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -60400,10 +60430,15 @@
                     (name index)
                     (number 64)))
                 (let
-                  (name bit)
-                  (binary <<
-                    (number 1)
-                    (name low)))
+                  (tuple
+                    (field_pat result
+                      (name bit)))
+                  (call
+                    (name shift_left)
+                    (arg a
+                      (number 1))
+                    (arg b
+                      (name low))))
                 (let
                   (name inside)
                   (type
@@ -61174,13 +61209,13 @@
           (name Nat))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
     (binder cell
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -61190,7 +61225,7 @@
                   (name F))))))))
     (binder front
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -61383,7 +61418,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -61989,13 +62024,13 @@
           (name Nat))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
     (binder cell
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -62005,7 +62040,7 @@
                   (name F))))))))
     (binder front
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -62127,7 +62162,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -62260,20 +62295,20 @@
     (function
       (binder F
         (type
-          (mark 0
+          (mark ghost
             (name Machine))))
       (binder cap
         (type
           (name Nat)))
       (binder args
         (type
-          (mark 0
+          (mark ghost
             (path
               (name F)
               Args))))
       (binder cell
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -62283,7 +62318,7 @@
                     (name F))))))))
       (binder back
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -62293,7 +62328,7 @@
                     (name F))))))))
       (binder front
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -62380,20 +62415,20 @@
     (function
       (binder F
         (type
-          (mark 0
+          (mark ghost
             (name Machine))))
       (binder cap
         (type
           (name Nat)))
       (binder args
         (type
-          (mark 0
+          (mark ghost
             (path
               (name F)
               Args))))
       (binder cell
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -62403,7 +62438,7 @@
                     (name F))))))))
       (binder back
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -62413,7 +62448,7 @@
                     (name F))))))))
       (binder front
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -62507,13 +62542,13 @@
           (name Nat))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
     (binder cell
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -62540,7 +62575,7 @@
             (name cell)))))
     (binder front
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -62648,7 +62683,7 @@
                     (name args)))))))))
     (binder state
       (type
-        (mark 0
+        (mark ghost
           (call
             (path
               (name F)
@@ -62782,7 +62817,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -63204,7 +63239,7 @@
                       (name waking)))
                   (call
                     (path
-                      (name ghost)
+                      (name ghost_state)
                       start)
                     (arg law
                       (call
@@ -63223,7 +63258,7 @@
                       (name filling)))
                   (call
                     (path
-                      (name ghost)
+                      (name ghost_state)
                       start)
                     (arg law
                       (call
@@ -63552,13 +63587,13 @@
           (name Nat))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
     (binder cell
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -63568,7 +63603,7 @@
                   (name F))))))))
     (binder front
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -63744,7 +63779,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -64179,13 +64214,13 @@
           (name Nat))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
     (binder cell
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -64195,7 +64230,7 @@
                   (name F))))))))
     (binder front
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -64317,7 +64352,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -64492,7 +64527,7 @@
           (name Machine)))
       (binder args
         (type
-          (mark 0
+          (mark ghost
             (path
               (name F)
               Args))))
@@ -64543,7 +64578,7 @@
           (name Nat))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -64664,7 +64699,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -65590,7 +65625,7 @@
           (name Nat))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -65605,7 +65640,7 @@
                 (name F)))))))
     (binder front
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -66074,7 +66109,7 @@
         (name Machine)))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -66091,7 +66126,7 @@
                   Args)))))))
     (binder seat
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Result)
             (arg
@@ -66155,7 +66190,7 @@
           (name Nat)))
       (binder front
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -66168,7 +66203,7 @@
           (name GroupIds)))
       (binder cell
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -66288,7 +66323,7 @@
             (field_pat same
               (name shifted)))
           (call
-            (name shl)
+            (name shift_left)
             (arg a
               (number 1))
             (arg b
@@ -66545,7 +66580,7 @@
         (fields
           (binder slots
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name List)
                   (arg
@@ -66728,7 +66763,7 @@
                 (name n)))))))
     (binder members
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -66740,7 +66775,7 @@
                     Args))))))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -66819,7 +66854,7 @@
                           (name args)))))))))
           (binder state
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (path
                     (name F)
@@ -68047,7 +68082,7 @@
                 (name n)))))))
     (binder members
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -68059,7 +68094,7 @@
                     Args))))))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -68076,7 +68111,7 @@
         (name u64)))
     (binder cell
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -69004,7 +69039,7 @@
                         (arg
                           (name rest))))))))))))))
 (def occupant
-  (mark 0
+  (mark ghost
     (function
       (binder A
         (type
@@ -69076,7 +69111,7 @@
           (name Nat)))
       (binder front
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -69089,7 +69124,7 @@
           (name GroupIds)))
       (binder cell
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -69195,7 +69230,7 @@
           (name Nat)))
       (binder front
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -69208,7 +69243,7 @@
           (name GroupIds)))
       (binder cell
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -69356,7 +69391,7 @@
         (fields
           (binder slots
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name List)
                   (arg
@@ -69400,7 +69435,7 @@
               (name Part)))
           (binder held
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Member)
                   (arg
@@ -69706,7 +69741,7 @@
         (fields
           (binder slots
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name List)
                   (arg
@@ -69921,7 +69956,7 @@
                     (name F)))))))
         (binder args
           (type
-            (mark 0
+            (mark ghost
               (path
                 (name F)
                 Args))))
@@ -69946,7 +69981,7 @@
                     (name args)))))))
         (binder value
           (type
-            (mark 0
+            (mark ghost
               (call
                 (path
                   (name F)
@@ -70037,7 +70072,7 @@
             (name GroupIds)))
         (binder m
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Member)
                 (arg
@@ -70190,7 +70225,7 @@
           (name Nat)))
       (binder front
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -70206,7 +70241,7 @@
           (name Nat)))
       (binder base
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Ref)
               (arg
@@ -70308,7 +70343,7 @@
         (name Nat)))
     (binder at
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -70320,7 +70355,7 @@
                   (name n))))))))
     (binder members
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -70332,11 +70367,11 @@
                     Args))))))))
     (binder s
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder cell
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -70349,7 +70384,7 @@
         (name GroupIds)))
     (binder m
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Member)
             (arg
@@ -70677,7 +70712,7 @@
                 (name n)))))))
     (binder members
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -70824,7 +70859,7 @@
                 (name m)))))))
     (binder cell
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -71263,7 +71298,7 @@
                 (name n)))))))
     (binder members
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -71509,8 +71544,8 @@
                 (let
                   (ctor Empty
                     (fields
-                      (field_pat free
-                        (name free))))
+                      (field_pat empty
+                        (name empty))))
                   (name drain)
                   (else
                     (branch
@@ -71603,7 +71638,7 @@
                             (arg
                               (name l))
                             (arg
-                              (name free))))))))))))
+                              (name empty))))))))))))
         (let
           (name front_back)
           (type
@@ -72345,7 +72380,7 @@
                                       (arg
                                         (name n)))))))))))))
                 (result
-                  (mark 0
+                  (mark ghost
                     (type)))
                 (body
                   (block
@@ -72754,7 +72789,7 @@
                 (name n)))))))
     (binder members
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -72778,7 +72813,7 @@
                 (name F)))))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -73603,7 +73638,7 @@
                 (name n)))))))
     (binder members
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -73905,7 +73940,7 @@
                 (name n)))))))
     (binder members
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -74340,7 +74375,7 @@
         (fields
           (binder slots
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name List)
                   (arg
@@ -74488,7 +74523,7 @@
                 (name n)))))))
     (binder members
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -74646,7 +74681,7 @@
                 (name n)))))))
     (binder members
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -74976,7 +75011,7 @@
                 (name n)))))))
     (binder members
       (type
-        (mark 0
+        (mark ghost
           (call
             (name List)
             (arg
@@ -75649,7 +75684,7 @@
             (arg same
               (ctor Refl))))))))
 (def (pub) Driver
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Driver
         (fields
@@ -75671,7 +75706,7 @@
                   (type
                     (type)))
                 (result
-                  (mark 0
+                  (mark ghost
                     (type))))))
           (binder open
             (type
@@ -75799,7 +75834,7 @@
                       (name Machine))))
                 (binder args
                   (type
-                    (mark 0
+                    (mark ghost
                       (path
                         (name F)
                         Args))))
@@ -76135,7 +76170,7 @@
               (name held)))
           (call
             (path
-              (name ghost)
+              (name ghost_state)
               make)
             (arg algebra
               (name names))
@@ -76144,7 +76179,7 @@
         (expr
           (call
             (path
-              (name ghost)
+              (name ghost_state)
               forget)
             (arg own
               (name held))))
@@ -76269,7 +76304,7 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -76441,7 +76476,7 @@
                     (ctor Uninit)))))
             (binder value
               (type
-                (mark 0
+                (mark ghost
                   (call
                     (path
                       (name F)

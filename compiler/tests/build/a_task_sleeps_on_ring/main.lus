@@ -52,7 +52,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
     (until = first) = wake_at(duration = short);
-    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(naps, (first))).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(naps, (first))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = after)) = driver.block_on(fut = naps(first), at = cell, rt = here, D = ring) else {
@@ -62,7 +62,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "every wake came at its deadline or after"); }
         .No { puts(text = "a wake came before its deadline"); }
     };
-    memory.free(at = cell);
+    memory.deallocate(at = cell);
     driver.close(rt = after);
     close_heap();
     .Ok(value = { })

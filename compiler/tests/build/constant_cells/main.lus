@@ -7,7 +7,7 @@
 
 (Host, puts, exit, Exited) = std.effects;
 
-Pair = * type { Pair(first: u64, rest: Array(u64, 3)) };
+Pair = free type { Pair(first: u64, rest: Array(u64, 3)) };
 pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);
 grid: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];
 

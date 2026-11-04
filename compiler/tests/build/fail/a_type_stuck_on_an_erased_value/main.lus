@@ -6,7 +6,7 @@
 
 extern seed: function () -> u64;
 
-Slot = function (n: Nat) -> * Type {
+Slot = function (n: Nat) -> free Type {
     match n {
         .Zero { u64 }
         .Succ(_) { u8 }

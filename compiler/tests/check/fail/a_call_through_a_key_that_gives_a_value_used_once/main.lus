@@ -3,9 +3,9 @@
 // same body with a global name in place of `ops.take` is, so a call of it is
 // no term and stands in code only, even where its key is passed on.
 
-Flag = 1 type { up, down };
+Flag = linear type { up, down };
 
-Ops = * type { Ops(take: function (n: u64) -> Flag) };
+Ops = free type { Ops(take: function (n: u64) -> Flag) };
 
 via = function (n: u64, ops: const Ops) -> u64 {
     match ops.take(n) {

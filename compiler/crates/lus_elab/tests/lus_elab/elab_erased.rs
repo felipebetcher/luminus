@@ -4,7 +4,7 @@
 //! report, from source.
 
 use crate::elab_lib;
-/// A lemma whose result is of class `0` is erased by its type. A pattern
+/// A lemma whose result is of class `ghost` is erased by its type. A pattern
 /// binding of its result reads nothing at runtime (`lang.md` 1.3, rule 5):
 /// the call stands in an erased position, like the same call bound to a
 /// name.
@@ -36,7 +36,7 @@ fn a_definition_whose_result_runs_reports_its_match_on_an_erased_value() {
     let out = elab_lib::main(
         "Box = type { Box(inside: u64) };\n\
          Two = type { Left, Right(x: u64) };\n\
-         pick = function (t: 0 Two, n: u64) -> Box {\n\
+         pick = function (t: ghost Two, n: u64) -> Box {\n\
          \x20   match t { .Left { .Box(inside = n) } .Right(x) { .Box(inside = x) } }\n\
          };\n",
     );
@@ -44,14 +44,14 @@ fn a_definition_whose_result_runs_reports_its_match_on_an_erased_value() {
     assert_eq!(out.pass_codes(), vec!["LUS4003".to_string()]);
 }
 
-/// `x: 0 Box1` has one constructor, so a runtime `match` on it binds `n` as a
-/// ghost, though a `u64` is of class `*` (`lang.md` 1.3, rule 5). A runtime
+/// `x: ghost Box1` has one constructor, so a runtime `match` on it binds `n` as a
+/// ghost, though a `u64` is of class `free` (`lang.md` 1.3, rule 5). A runtime
 /// use of `n` is then the use of a ghost at runtime.
 #[test]
 fn a_runtime_match_on_an_erased_value_of_one_constructor_binds_ghosts() {
     let good = elab_lib::main(
         "Box1 = type { B(n: u64) };\n\
-         good = function (x: 0 Box1, k: u64) -> u64 {\n\
+         good = function (x: ghost Box1, k: u64) -> u64 {\n\
          \x20   match x { .B(n) { k } }\n\
          };\n",
     );
@@ -59,7 +59,7 @@ fn a_runtime_match_on_an_erased_value_of_one_constructor_binds_ghosts() {
     assert_eq!(good.pass_codes(), Vec::<String>::new());
     let bad = elab_lib::main(
         "Box1 = type { B(n: u64) };\n\
-         bad = function (x: 0 Box1) -> u64 {\n\
+         bad = function (x: ghost Box1) -> u64 {\n\
          \x20   match x { .B(n) { n } }\n\
          };\n",
     );
@@ -87,7 +87,7 @@ fn a_lambda_that_mentions_a_runtime_variable_outside_it_is_refused() {
 #[test]
 fn a_function_to_a_type_with_a_binder_used_once_is_erased() {
     let out = elab_lib::main(
-        "Fd = 1 type { Fd(raw: u64) };\n\
+        "Fd = linear type { Fd(raw: u64) };\n\
          Read = function (state: Fd) -> Type { u64 };\n\
          read = function (state: Fd) -> (state: Fd, got: Read(state)) {\n\
          \x20   (state, got = 7)\n\
@@ -97,13 +97,13 @@ fn a_function_to_a_type_with_a_binder_used_once_is_erased() {
     assert_eq!(out.pass_codes(), Vec::<String>::new());
 }
 
-/// The same binder with a result of class `0` makes the function run, so a
+/// The same binder with a result of class `ghost` makes the function run, so a
 /// body that never uses it is LUS4001 (`lang.md` 1.2).
 #[test]
 fn a_function_to_a_fact_with_a_binder_used_once_runs() {
     let out = elab_lib::main(
-        "Fd = 1 type { Fd(raw: u64) };\n\
-         Proof = 0 type { Proof };\n\
+        "Fd = linear type { Fd(raw: u64) };\n\
+         Proof = ghost type { Proof };\n\
          lemma = function (state: Fd) -> Proof { .Proof };\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
@@ -112,11 +112,11 @@ fn a_function_to_a_fact_with_a_binder_used_once_runs() {
 
 /// Only the result of the function itself is read: a function that takes a
 /// value used once and gives a function to `Type` has a result of class
-/// `0`, and runs (`lang.md` 1.2).
+/// `ghost`, and runs (`lang.md` 1.2).
 #[test]
 fn a_function_that_gives_a_function_to_a_type_runs_with_a_binder_used_once() {
     let out = elab_lib::main(
-        "Fd = 1 type { Fd(raw: u64) };\n\
+        "Fd = linear type { Fd(raw: u64) };\n\
          Curried: function (state: Fd) -> function (x: u64) -> Type =\n\
          \x20   function (state) { function (x) { u64 } };\n",
     );
@@ -124,26 +124,26 @@ fn a_function_that_gives_a_function_to_a_type_runs_with_a_binder_used_once() {
     assert_eq!(out.pass_codes(), vec!["LUS4001".to_string()]);
 }
 
-/// `0 function` counts nothing, so a binder of a type used once writes its
-/// `0` there, on a function to `Type` too (`lang.md` 1.2).
+/// `ghost function` counts nothing, so a binder of a type used once writes its
+/// `ghost` there, on a function to `Type` too (`lang.md` 1.2).
 #[test]
 fn a_zero_function_to_a_type_with_a_binder_used_once_writes_its_zero() {
     let out = elab_lib::main(
-        "Fd = 1 type { Fd(raw: u64) };\n\
-         Read = 0 function (state: Fd) -> Type { u64 };\n",
+        "Fd = linear type { Fd(raw: u64) };\n\
+         Read = ghost function (state: Fd) -> Type { u64 };\n",
     );
     let mut codes = out.codes();
     codes.extend(out.pass_codes());
     assert_eq!(codes, vec!["LUS2018".to_string()], "{:?}", out.messages());
 }
 
-/// `0 function` on a function that its result erases already says nothing
-/// (`lang.md` 1.2): a result of class `0` with no binder declared used once.
+/// `ghost function` on a function that its result erases already says nothing
+/// (`lang.md` 1.2): a result of class `ghost` with no binder declared used once.
 #[test]
 fn a_zero_function_that_its_result_erases_already_is_refused() {
     let out = elab_lib::main(
-        "Fact = 0 type { Fact };\n\
-         lemma = 0 function (n: u64) -> Fact { .Fact };\n",
+        "Fact = ghost type { Fact };\n\
+         lemma = ghost function (n: u64) -> Fact { .Fact };\n",
     );
     let mut codes = out.codes();
     codes.extend(out.pass_codes());

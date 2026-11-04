@@ -56,7 +56,7 @@ impl Fx {
     fn new() -> Fx {
         let mut b = Builder::new();
         // u64 = Integer(.Unsigned, .W64), as `machine.lus` has it;
-        // Token = 1 type { };
+        // Token = linear type { };
         let u64 = b.integers();
         let token_type = b.declare_type_of("Token", &[], &[], Some(Class::One));
         let sort = b.sort_of(SortClass::One);
@@ -68,7 +68,7 @@ impl Fx {
             Unfold::Transparent,
             GlobalKind::Def,
         );
-        // Unit = * type { unit; }; Bool = * type { yes; no; }; Empty = type { };
+        // Unit = free type { unit; }; Bool = free type { yes; no; }; Empty = type { };
         let unit = b.declare_type_of("Unit", &[], &[], Some(Class::Many));
         let unit_value = b.declare_ctor(unit, "unit", &[], &[]);
         let boolean = b.declare_type_of("Bool", &[], &[], Some(Class::Many));
@@ -181,12 +181,12 @@ impl Fx {
         self.b.written(Written::None, name, ty)
     }
 
-    /// A binder whose type is written `1 T`.
+    /// A binder whose type is written `linear T`.
     fn once(&mut self, name: &str, ty: TermId) -> Binder {
         self.b.written(Written::Once, name, ty)
     }
 
-    /// A binder whose type is written `0 T`.
+    /// A binder whose type is written `ghost T`.
     fn ghost(&mut self, name: &str, ty: TermId) -> Binder {
         self.b.written(Written::Ghost, name, ty)
     }
@@ -380,7 +380,7 @@ fn an_owned_parameter_used_on_one_branch_only_is_refused_at_the_other() {
     assert_eq!(fx.check(f), refused(f, Why::Marks));
 }
 
-/// `function (x: Token, e: 0 Empty, c: Bool) -> Unit { match c { yes =>
+/// `function (x: Token, e: ghost Empty, c: Bool) -> Unit { match c { yes =>
 /// drop(x), no => match e { } } }`: the second branch never returns, so what
 /// it leaves is not lost (`lang.md` 2.6).
 #[test]
@@ -429,7 +429,7 @@ fn an_owned_parameter_used_twice_on_a_path_that_never_returns_is_refused() {
     assert_eq!(fx.check(f), refused(f, Why::Marks));
 }
 
-/// `function (x: Token, p: 0 Eq(Token, x, x)) -> Token { x }`: `x` in the type
+/// `function (x: Token, p: ghost Eq(Token, x, x)) -> Token { x }`: `x` in the type
 /// of `p` is its erased shadow and counts nothing (`lang.md` 1.3, rule 1).
 #[test]
 fn an_owned_parameter_in_a_type_counts_nothing() {
@@ -447,8 +447,8 @@ fn an_owned_parameter_in_a_type_counts_nothing() {
 
 // ---- an erased parameter ------------------------------------------------------
 
-/// `function (n: 0 u64, x: u64, v: Eq(u64, n, x)) -> u64 { x }`: `n` is only
-/// in types, and `v` is of class `0` with nothing written.
+/// `function (n: ghost u64, x: u64, v: Eq(u64, n, x)) -> u64 { x }`: `n` is only
+/// in types, and `v` is of class `ghost` with nothing written.
 #[test]
 fn an_erased_parameter_used_in_types_only_passes() {
     let mut fx = Fx::new();
@@ -464,7 +464,7 @@ fn an_erased_parameter_used_in_types_only_passes() {
     assert_eq!(fx.check(f), Ok(()));
 }
 
-/// `function (x: 0 u64) -> u64 { x }`.
+/// `function (x: ghost u64) -> u64 { x }`.
 #[test]
 fn an_erased_parameter_used_at_runtime_is_refused_at_the_use() {
     let mut fx = Fx::new();
@@ -476,10 +476,10 @@ fn an_erased_parameter_used_at_runtime_is_refused_at_the_use() {
     assert_eq!(fx.check(f), refused(f, Why::Marks));
 }
 
-/// `f = function (n: u64) -> Eq(u64, n, n) { refl }`: a proof has class `0`
+/// `f = function (n: u64) -> Eq(u64, n, n) { refl }`: a proof has class `ghost`
 /// with nothing written (`lang.md` 4.3), so `f` is erased by its type
 /// (1.2), and a table that says it runs is refused, since it ends. Erased,
-/// it passes, and a runtime caller that binds its result at class `0` does
+/// it passes, and a runtime caller that binds its result at class `ghost` does
 /// not run it.
 #[test]
 fn a_definition_whose_type_is_erased_said_to_run_is_refused() {
@@ -517,8 +517,8 @@ fn a_definition_whose_type_is_erased_said_to_run_is_refused() {
     assert_eq!(why(fx.check(f)), None);
 }
 
-/// `lemma = 0 function (x: u64) -> u64 { x }` with the table saying it runs:
-/// a `0 function` is erased whatever its result (`lang.md` 1.2).
+/// `lemma = ghost function (x: u64) -> u64 { x }` with the table saying it runs:
+/// a `ghost function` is erased whatever its result (`lang.md` 1.2).
 #[test]
 fn a_zero_function_said_to_run_is_refused() {
     let mut fx = Fx::new();
@@ -534,7 +534,7 @@ fn a_zero_function_said_to_run_is_refused() {
     assert_eq!(fx.check(lemma), Ok(()));
 }
 
-/// `keep = function (n: 0 u64, k: u64) -> u64 { k };` and `function (x: 0
+/// `keep = function (n: ghost u64, k: u64) -> u64 { k };` and `function (x: 0
 /// u64, k: u64) -> u64 { keep(x, k) }`: `x` goes to an erased binder.
 #[test]
 fn an_erased_parameter_passed_to_an_erased_binder_passes() {
@@ -603,7 +603,7 @@ fn a_field_of_an_owned_instance_is_used_once() {
 }
 
 /// `function (T: <sort>, x: T) -> tuple (a: T, b: T) { (x, x) }`: a variable
-/// of bare `Type` is of a class not known, which counts as `1`; one of `*
+/// of bare `Type` is of a class not known, which counts as `linear`; one of `*
 /// Type` is copied (`lang.md` 1.3, rule 2).
 fn generic_twice(sort: SortClass) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
@@ -674,7 +674,7 @@ fn a_binding_of_a_copyable_type_used_twice_passes() {
     assert_eq!(fx.check(f), Ok(()));
 }
 
-/// `function (n: u64) -> u64 { y: 0 u64 = n; y }`.
+/// `function (n: u64) -> u64 { y: ghost u64 = n; y }`.
 #[test]
 fn an_erased_binding_used_at_runtime_is_refused() {
     let mut fx = Fx::new();
@@ -688,8 +688,8 @@ fn an_erased_binding_used_at_runtime_is_refused() {
     assert_eq!(fx.check(f), refused(f, Why::Marks));
 }
 
-/// `function (x: 1 u64) -> u64 { y: <written> u64 = x; y }`: the value of a
-/// binding written `1 u64` uses `x` once, and of one of class `*` any number
+/// `function (x: linear u64) -> u64 { y: <written> u64 = x; y }`: the value of a
+/// binding written `linear u64` uses `x` once, and of one of class `free` any number
 /// of times.
 #[test]
 fn the_value_of_a_binding_counts_at_its_class() {
@@ -729,7 +729,7 @@ fn an_owned_binding_nothing_uses_is_refused_at_the_binding() {
 /// `function (t: Token) -> u64 { y: 0 <ty> = loop again(a: Token = t)
 /// unbounded { again(a) }; 0 }`, the loop giving `<ty>`: a binding whose value
 /// may not end runs where it is written, whatever its class (`lang.md` 2.8),
-/// so its value takes `t`. Written `0`, it gives its result to no one: an
+/// so its value takes `t`. Written `ghost`, it gives its result to no one: an
 /// owned result is dropped, which is refused at the binding (2.7), and a
 /// copyable one is not.
 fn ghost_binding_that_runs(owned: bool) -> (Fx, GlobalId) {
@@ -799,7 +799,7 @@ fn a_copyable_loop_state_passed_on_twice_passes() {
     assert_eq!(fx.check(g), Ok(()));
 }
 
-/// `function (x: 1 u64) -> u64 { loop again(a: <written> u64 = x) unbounded
+/// `function (x: linear u64) -> u64 { loop again(a: <written> u64 = x) unbounded
 /// { again(a) } }`: the first value is counted at the class of its state.
 fn first_value(written: Written) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
@@ -1076,7 +1076,7 @@ fn a_runtime_match_on_a_runtime_boolean_passes() {
 }
 
 /// `function (n: Nat) -> u64 { match n { zero => 0, succ(p) => 0 } }`: `Nat`
-/// is of class `0` (`lang.md` 4.3), so this looks at an erased value.
+/// is of class `ghost` (`lang.md` 4.3), so this looks at an erased value.
 #[test]
 fn a_runtime_match_on_specification_data_is_refused() {
     let mut fx = Fx::new();
@@ -1101,7 +1101,7 @@ fn a_runtime_match_on_specification_data_is_refused() {
 /// `Pick = type Pick(n: Nat) { small(x: u64): Pick(zero); large(x: u64, k:
 /// 0 Nat): Pick(succ(k)); }`: its indices leave one constructor at each
 /// instance, so it needs no tag (`lang.md` 3.3), and its bytes tell no
-/// constructor. `function (n: 0 Nat, p: Pick(index)) -> u64 { match p { .. }
+/// constructor. `function (n: ghost Nat, p: Pick(index)) -> u64 { match p { .. }
 /// }` with `index` the variable `n` or `zero`.
 fn match_on_pick(at_zero: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
@@ -1155,7 +1155,7 @@ fn a_runtime_match_on_a_type_with_no_tag_where_one_constructor_fits_passes() {
     assert_eq!(fx.check(f), Ok(()));
 }
 
-/// `function (e: 0 Empty) -> u64 { match e { } }`: no constructor fits, so
+/// `function (e: ghost Empty) -> u64 { match e { } }`: no constructor fits, so
 /// there is nothing to look at.
 #[test]
 fn a_runtime_match_with_no_constructor_that_fits_passes() {
@@ -1171,7 +1171,7 @@ fn a_runtime_match_with_no_constructor_that_fits_passes() {
 }
 
 /// The same `match` on `Bool` inside a definition the table erases: in an
-/// erased position any `match` is allowed. Its result is not of class `0`,
+/// erased position any `match` is allowed. Its result is not of class `ghost`,
 /// so the table may say so only of a definition whose type leaves the class
 /// open; `f` returns a `u64`, so the table is refused for it instead.
 #[test]
@@ -1183,7 +1183,7 @@ fn an_erased_definition_is_one_whose_type_allows_it() {
 
 // ---- erased definitions and declarations (`lang.md` 1.2, 2.2) -----------------------
 
-/// `lemma = 0 function (x: u64) -> u64 { x };`, erased, and `user =
+/// `lemma = ghost function (x: u64) -> u64 { x };`, erased, and `user =
 /// function (y: u64) -> u64 { lemma(y) }`, runtime or erased.
 fn lemma_call(user_erased: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
@@ -1225,7 +1225,7 @@ fn an_erased_definition_called_in_an_erased_one_passes() {
     assert_eq!(fx.check(user), Ok(()));
 }
 
-/// `extern ghost: 0 function (x: u64) -> u64;` and `user = function (y: u64)
+/// `extern ghost: ghost function (x: u64) -> u64;` and `user = function (y: u64)
 /// -> u64 { ghost(y) }`: an erased function is mentioned in erased positions
 /// only (`lang.md` 1.2), and `ghost` takes a value with a size (`lang.md`
 /// 2.2).
@@ -1250,7 +1250,7 @@ fn a_zero_function_declaration_with_a_sized_binder_called_at_runtime_is_refused(
     assert_eq!(fx.check(user), refused(user, Why::ErasedUse));
 }
 
-/// `extern lose: 0 function (t: 0 Token) -> Unit;` and `user = function (t: 0
+/// `extern lose: ghost function (t: ghost Token) -> Unit;` and `user = function (t: 0
 /// Token) -> Unit { lose(t) }`: an erased function is mentioned in erased
 /// positions only, though nothing it takes or gives has a size (`lang.md`
 /// 1.2).
@@ -1345,7 +1345,7 @@ fn a_lambda_bound_to_a_name_captures_no_runtime_variable() {
 
 // ---- more of the class of the instance -------------------------------------------
 
-/// `pass = function (T: 1 Type, x: T) -> T { x };` and `function (v: <ty>)
+/// `pass = function (T: linear Type, x: T) -> T { x };` and `function (v: <ty>)
 /// -> tuple (a: <ty>, b: <ty>) { (pass(<ty>, v), pass(<ty>, v)) }`: each call
 /// takes `v` at the class of its instance.
 fn pass_twice(owned: bool) -> (Fx, GlobalId, GlobalId) {
@@ -1381,7 +1381,7 @@ fn a_generic_function_takes_its_argument_at_the_class_of_the_instance() {
     assert_eq!(fx.check(f), refused(f, Why::Marks));
 }
 
-/// `function (T: * Type, x: 1 T) -> tuple (a: T, b: T) { (x, x) }`: `1`
+/// `function (T: free Type, x: linear T) -> tuple (a: T, b: T) { (x, x) }`: `linear`
 /// before a copyable type uses the value once (`lang.md` 1.2).
 #[test]
 fn a_copyable_generic_value_written_once_used_twice_is_refused() {
@@ -1403,7 +1403,7 @@ fn a_copyable_generic_value_written_once_used_twice_is_refused() {
     assert_eq!(fx.check(f), refused(f, Why::Marks));
 }
 
-/// `function (v: 1 u64, c: Bool) -> tuple (out: u64) { match c { yes =>
+/// `function (v: linear u64, c: Bool) -> tuple (out: u64) { match c { yes =>
 /// (out = v), no => (out = v) } }`: the tuple a body ends in is the result,
 /// which leaves the function, so its field counts once whatever its class,
 /// as `-> u64 { v }` does (`lang.md` 1.2).
@@ -1426,7 +1426,7 @@ fn a_field_of_the_result_tuple_counts_once() {
     assert_eq!(fx.check(f), Ok(()));
 }
 
-/// `function (v: 1 u64) -> tuple (out: u64) { loop again(s: 1 u64 = v)
+/// `function (v: linear u64) -> tuple (out: u64) { loop again(s: linear u64 = v)
 /// unbounded { (out = s) } }`: a loop is a function, and the tuple it exits with is its
 /// result (`lang.md` 1.2, 2.14).
 #[test]
@@ -1447,7 +1447,7 @@ fn a_field_of_the_tuple_a_loop_exits_with_counts_once() {
     assert_eq!(fx.check(f), Ok(()));
 }
 
-/// `function (v: 1 u64) -> tuple (pair: tuple (a: u64)) { (pair = (a = v))
+/// `function (v: linear u64) -> tuple (pair: tuple (a: u64)) { (pair = (a = v))
 /// }`: a value built inside the result holds its fields at their classes,
 /// so `a` copies `v` (`lang.md` 1.2).
 #[test]
@@ -1495,8 +1495,8 @@ fn a_loop_state_used_on_one_branch_and_passed_on_the_other_passes() {
     assert_eq!(fx.check(f), Ok(()));
 }
 
-/// `function (T: 0 Type, g: function (x: u64) -> T, n: u64) -> T { g(n) }`:
-/// a function to a type of class `0` is a lemma (`lang.md` 2.5), so `f` is
+/// `function (T: ghost Type, g: function (x: u64) -> T, n: u64) -> T { g(n) }`:
+/// a function to a type of class `ghost` is a lemma (`lang.md` 2.5), so `f` is
 /// erased by its result, and the table must say so.
 #[test]
 fn a_function_to_a_ghost_type_is_erased() {
@@ -1522,8 +1522,8 @@ fn a_function_to_a_ghost_type_is_erased() {
     assert_eq!(fx.check(f), Ok(()));
 }
 
-/// `Holder = type { hold(h: 0 Token, n: u64) }` is copyable: a ghost field
-/// adds nothing (`lang.md` 2.4). A tuple type with a field written `1 u64` is
+/// `Holder = type { hold(h: ghost Token, n: u64) }` is copyable: a ghost field
+/// adds nothing (`lang.md` 2.4). A tuple type with a field written `linear u64` is
 /// owned.
 #[test]
 fn a_ghost_field_adds_nothing_and_a_field_written_once_makes_the_whole_owned() {
@@ -1564,7 +1564,7 @@ fn typed(fx: &Fx, id: GlobalId) -> Result<(), Refusal> {
     check_global(&mut kernel, id)
 }
 
-/// `rel = function (less: function (a: u64, b: u64) -> 0 Type, p: less(0, 0))
+/// `rel = function (less: function (a: u64, b: u64) -> ghost Type, p: less(0, 0))
 /// -> u64 { 0 };` and `function (t: Token) -> u64 { rel(function (a, b) {
 /// <body> }, t) }`: the body of the lambda is a type given for `0 Type`
 /// (`lang.md` 1.3, rule 2). `Token` is owned, and would make `p` a `Token`
@@ -1610,14 +1610,14 @@ fn a_lambda_whose_expected_result_is_zero_type_gives_a_ghost_type() {
     let (fx, rel, f) = relation_given(true);
     assert_eq!(fx.check(rel), Ok(()));
     assert_eq!(typed(&fx, f), refused(f, Why::Class));
-    // `Eq(u64, a, b)` is of class `0`: it fits, and `p` is a proof.
+    // `Eq(u64, a, b)` is of class `ghost`: it fits, and `p` is a proof.
     let (fx, _, f) = relation_given(false);
     assert_eq!(typed(&fx, f), Ok(()));
 }
 
-/// `pass = function (T: 1 Type, x: T) -> u64 { .. }` called with a `T: Type`
-/// of its caller: a class not known fits `1 Type`, since its instance is `1`
-/// or `*` (`lang.md` 1.3, rule 2).
+/// `pass = function (T: linear Type, x: T) -> u64 { .. }` called with a `T: Type`
+/// of its caller: a class not known fits `linear Type`, since its instance is `linear`
+/// or `free` (`lang.md` 1.3, rule 2).
 #[test]
 fn a_type_of_a_class_not_known_is_given_for_one_type() {
     let mut fx = Fx::new();
@@ -1638,7 +1638,7 @@ fn a_type_of_a_class_not_known_is_given_for_one_type() {
     let call = fx.b.app(head, &[t_use, x_use]);
     let f = fx.function("f", &[t, x], u64, call);
     assert_eq!(typed(&fx, f), Ok(()));
-    // Given for `0 Type`, it is refused: its instance may run.
+    // Given for `ghost Type`, it is refused: its instance may run.
     let zero = fx.b.sort_of(SortClass::Zero);
     let t = fx.ghost("T", zero);
     let body = fx.lit(0);
@@ -1653,8 +1653,8 @@ fn a_type_of_a_class_not_known_is_given_for_one_type() {
     assert_eq!(typed(&fx, g), refused(g, Why::Class));
 }
 
-/// `function (T: Type, x: 1 T) -> T { x }`: `1` before a type of a class not
-/// known is accepted, since its instance may be `*` (`lang.md` 1.2).
+/// `function (T: Type, x: linear T) -> T { x }`: `linear` before a type of a class not
+/// known is accepted, since its instance may be `free` (`lang.md` 1.2).
 #[test]
 fn once_before_a_type_of_a_class_not_known_is_accepted() {
     let mut fx = Fx::new();
@@ -1668,7 +1668,7 @@ fn once_before_a_type_of_a_class_not_known_is_accepted() {
     assert_eq!(fx.check(f), Ok(()));
 }
 
-/// `Box = type (T: 0 Type) { box(v: T) }` and `function (b: Box(Token)) ->
+/// `Box = type (T: ghost Type) { box(v: T) }` and `function (b: Box(Token)) ->
 /// u64 { 0 }`: `Token` is owned, and not a member of `0 Type`.
 #[test]
 fn an_owned_type_given_for_zero_type_is_refused() {
@@ -1691,8 +1691,8 @@ fn an_owned_type_given_for_zero_type_is_refused() {
 }
 
 /// `function (p: <mark> (a: Token, b: Token)) -> tuple (x: .., y: ..) { (p,
-/// p) }`: a tuple type written `*`, `1` or `tracked` is refused (`lang.md`
-/// 2.13), and one written `0` is a ghost.
+/// p) }`: a tuple type written `free`, `linear` or `tracked` is refused (`lang.md`
+/// 2.13), and one written `ghost` is a ghost.
 #[test]
 fn a_tuple_type_written_other_than_zero_is_refused() {
     for (written, expected) in [
@@ -1828,8 +1828,8 @@ fn a_tracked_field_is_taken_out_of_a_value_held_tracked() {
 
 /// `f = function (entry: <mark> Entry) -> (at: u64, access: Heap) { match
 /// entry { Entry(at, access) => (at, access) } }`: in a value in the program
-/// the `*` field is copied. Held `tracked`, nothing of the value is in the
-/// program, and its `*` field is only mentioned (`lang.md` 2.4).
+/// the `free` field is copied. Held `tracked`, nothing of the value is in the
+/// program, and its `free` field is only mentioned (`lang.md` 2.4).
 #[test]
 fn a_copyable_field_of_a_value_held_tracked_is_only_mentioned() {
     let build = |written: Written| {
@@ -1848,7 +1848,7 @@ fn a_copyable_field_of_a_value_held_tracked_is_only_mentioned() {
         let branches = [(tk.t.entry_of, branch)];
         let body = tk.match_on(scrutinee, tk.t.entry, entry_ty, pair, &branches);
         let f = tk.function("f", &[entry], pair, body, Kind::Runs);
-        // A binder declared `1` or `tracked` makes the function an action.
+        // A binder declared `linear` or `tracked` makes the function an action.
         tk.action(f);
         (tk, f)
     };
@@ -1863,7 +1863,7 @@ fn a_copyable_field_of_a_value_held_tracked_is_only_mentioned() {
 /// spare)) } }`: `List` is a `0 type`, and a binder that writes `tracked`
 /// holds its fields as the table of `lang.md` 2.4 says, so the head is a
 /// token and the tail a list of them. With nothing written the binder holds
-/// every field at `0`.
+/// every field at `ghost`.
 #[test]
 fn a_zero_type_held_tracked_holds_its_tokens() {
     let build = |written: Written| {
@@ -1993,7 +1993,7 @@ fn type_former(fx: &mut Fx) -> GlobalId {
 
 /// A function whose result is a type is erased whatever its binders are
 /// (`lang.md` 1.2): `state` is of a type used once, and a table that says
-/// `Read` runs is refused. Erased, it holds `state` at `0`, so the two
+/// `Read` runs is refused. Erased, it holds `state` at `ghost`, so the two
 /// occurrences in its body are mentions.
 #[test]
 fn a_function_to_a_type_with_a_binder_used_once_is_erased() {
@@ -2004,7 +2004,7 @@ fn a_function_to_a_type_with_a_binder_used_once_is_erased() {
     assert_eq!(fx.check(read), Ok(()));
 }
 
-/// `user = function (t: Token, p: 0 Read(t)) -> Token { t }`: the call of
+/// `user = function (t: Token, p: ghost Read(t)) -> Token { t }`: the call of
 /// `Read` stands in a type, where `t` is mentioned and not used (`lang.md`
 /// 1.3, rule 1), and `t` is still there to give.
 #[test]
@@ -2023,9 +2023,9 @@ fn a_call_of_a_function_to_a_type_stands_in_a_type() {
     assert_eq!(fx.check(user), Ok(()));
 }
 
-/// `user = function (t: Token) -> Token { y: 0 Type = Read(t); t }` passes,
+/// `user = function (t: Token) -> Token { y: ghost Type = Read(t); t }` passes,
 /// and `function (t: Token) -> Token { y: Type = Read(t); t }` too: a type
-/// is of class `0` and its binding is erased with nothing written.
+/// is of class `ghost` and its binding is erased with nothing written.
 #[test]
 fn a_call_of_a_function_to_a_type_bound_in_a_body_uses_nothing() {
     for written in [Written::Ghost, Written::None] {
@@ -2046,7 +2046,7 @@ fn a_call_of_a_function_to_a_type_bound_in_a_body_uses_nothing() {
 }
 
 /// `fact = function (state: Token) -> Eq(Unit, unit, unit) { y: Unit =
-/// drop(state); refl };`: its result is of class `0` and is no type, and
+/// drop(state); refl };`: its result is of class `ghost` and is no type, and
 /// `state` is of a type used once, so it runs (`lang.md` 1.2) and a table
 /// that says it is erased is refused. It counts `state`: the body that
 /// leaves it, `{ refl }`, is refused.
@@ -2186,12 +2186,12 @@ fn a_branch_that_uses_the_record_beside_one_that_leaves_it_is_refused() {
 #[test]
 fn a_copyable_field_of_a_value_built_into_a_tracked_binding_is_only_mentioned() {
     // Mixed = type { mixed(n: u64, t: Token) };
-    // make = function (k: 1 u64, t: Token) -> (k: 1 u64, p: tracked Mixed) {
+    // make = function (k: linear u64, t: Token) -> (k: linear u64, p: tracked Mixed) {
     //     p: tracked Mixed = .mixed(n = k, t);
     //     (k, p)
     // };
     // The value is built where a binder held `tracked` takes it, so its
-    // field `n`, declared `*`, is held at `0` there (`lang.md` 2.4): `k` is
+    // field `n`, declared `free`, is held at `ghost` there (`lang.md` 2.4): `k` is
     // used once, by the result.
     let mut fx = Fx::new();
     let mixed = fx.b.declare_type("Mixed", &[], &[]);

@@ -6,7 +6,7 @@
 (Host, puts) = std.effects;
 (Ref, Access) = std.memory;
 
-Kit = * type { Kit(Gate: tracked Type) };
+Kit = free type { Kit(Gate: tracked Type) };
 
 Open = tracked type { Open };
 
@@ -14,12 +14,12 @@ kit: Kit = .Kit(Gate = Open);
 
 Held = type (K: Kit) { Held(n: u64, m: u64, gate: K.Gate) };
 
-at_kit = function (at: Ref(Held(kit)), held: 0 Held(kit), read: Access(at, held))
+at_kit = function (at: Ref(Held(kit)), held: ghost Held(kit), read: Access(at, held))
     -> (m: u64, read) {
     (m = at.m)
 };
 
-generic = function (K: 0 Kit, at: Ref(Held(K)), held: 0 Held(K), read: Access(at, held))
+generic = function (K: ghost Kit, at: Ref(Held(K)), held: ghost Held(K), read: Access(at, held))
     -> (n: u64, read) {
     (n = at.n)
 };

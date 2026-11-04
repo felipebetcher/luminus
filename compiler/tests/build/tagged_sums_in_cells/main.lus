@@ -45,7 +45,7 @@ sizes = function () -> (
 // The tag of a `Slot8` is a byte no field covers, so the shell of a cut
 // holds it and a `match` on the address reads it there (lang.md 2.10).
 // Without the attribute this is LUS4018.
-full = function (slot: Ref(Slot8), s: 0 Slot8, shell: Shell(slot, .Init(s))) -> (k: u64, shell) {
+full = function (slot: Ref(Slot8), s: ghost Slot8, shell: Shell(slot, .Init(s))) -> (k: u64, shell) {
     match slot {
         .Full { (k = 1) }
         .Empty { (k = 0) }
@@ -53,7 +53,7 @@ full = function (slot: Ref(Slot8), s: 0 Slot8, shell: Shell(slot, .Init(s))) -> 
 };
 
 // The number of the constructor of a `Slot16`, read where it lies.
-which = function (at: Ref(Slot16), old: 0 Slot16, access: Access(at, old)) -> (n: u64, access: Access(at, old)) {
+which = function (at: Ref(Slot16), old: ghost Slot16, access: Access(at, old)) -> (n: u64, access: Access(at, old)) {
     match at {
         .Empty { (n = 0) }
         .Full { (n = 1) }

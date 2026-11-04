@@ -18,17 +18,17 @@ pub Pick = type (wide: Bool) {
     Narrow(small: u32): Self(.No),
 };
 
-pub pair_ends = function (pair: Pair) -> u64 { pair.a[2999] ^ pair.b[2999] };
+pub pair_ends = function (pair: Pair) -> u64 { xor(a = pair.a[2999], b = pair.b[2999]).result };
 
 pub pair_of = function (seed: u64) -> Pair { (a = [seed; 3000], b = [7; 3000]) };
 
-pub counted_last = function (counted: Counted) -> u64 { counted.count ^ counted.items[4999] };
+pub counted_last = function (counted: Counted) -> u64 { xor(a = counted.count, b = counted.items[4999]).result };
 
 pub counted_of = function (count: u64) -> Counted { (count, items = [count; 5000]) };
 
 pub wide_sum = function (pick: Pick(.Yes)) -> u64 {
     match pick {
-        .Wide(low, high) { low ^ high }
+        .Wide(low, high) { xor(a = low, b = high).result }
     }
 };
 

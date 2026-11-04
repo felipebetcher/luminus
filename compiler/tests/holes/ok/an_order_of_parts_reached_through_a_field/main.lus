@@ -6,7 +6,7 @@
 
 (Part, PartLe) = std.memory;
 
-Rules = * type { Rules(Inv: function (state: Option(Part)) -> 0 Type) };
+Rules = free type { Rules(Inv: function (state: Option(Part)) -> ghost Type) };
 
 rules: Rules = .Rules(Inv = function (state) { match state { .None { Unit } .Some(value = p) { PartLe(p, 1) } } });
 

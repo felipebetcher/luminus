@@ -13,7 +13,7 @@
 
 atomic = std.atomic;
 invariant = std.invariant;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Ref, Access) = std.memory;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (Phase, Write, View, Cell, Seen, Acquires, At) = std.atomic;
@@ -25,7 +25,7 @@ any = function (value: u64) -> Phase {
 
 // The content of the invariant: the count, with its state and its last write.
 Count = function (at: Ref(u64), id: Name) -> tracked Type {
-    (value: 0 u64, w: Write, cell: Cell(at, id, any, value, w))
+    (value: ghost u64, w: Write, cell: Cell(at, id, any, value, w))
 };
 
 // What the other handle gave up: its half of the Stake and its half of the
@@ -48,7 +48,7 @@ last = function (
     will: Acquires(v, thread),
     kept: At(Gone(at, id, name), v),
     mask: Mask(thread, bound),
-) -> (value: 0 u64, access: Access(at, value), mask) {
+) -> (value: ghost u64, access: Access(at, value), mask) {
     (pending = given) = atomic.pending_at(will = will, kept = kept);
     (left = stake_given, right = seen_given) = atomic.pending_unpair(pending = given);
     // A Stake is objective: it needs no fence.

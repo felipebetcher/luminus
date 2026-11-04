@@ -25,7 +25,7 @@
         (type
           (type)))
       (result
-        (mark 1
+        (mark linear
           (type))))))
 (extern (pub) spawn
   (type

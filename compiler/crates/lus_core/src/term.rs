@@ -119,7 +119,7 @@ pub enum Term {
     /// levels of its scope a solution may name, the outermost first.
     MetaIn(MetaId, Range<TermId>),
     /// `Type` at a level, and the types it admits by their class
-    /// (`lang.md` 1.4): `* Type` holds the types of class `*` only.
+    /// (`lang.md` 1.4): `free Type` holds the types of class `free` only.
     Sort(LevelId, SortClass),
     /// A function type. The result is under all the binders. The class says
     /// whether the type decides its own class or one was written.
@@ -319,19 +319,19 @@ pub struct DecidedData {
 
 /// Which types a `Sort` admits (rule 2 of `lang.md` 1.3, and 1.4). A class
 /// on `Type` selects types and restates nothing: `Option(u64)` has type `Type` and is a member
-/// of `* Type`, which `class::fits` decides and conversion never does.
+/// of `free Type`, which `class::fits` decides and conversion never does.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum SortClass {
     /// Bare `Type`: every type.
     Any,
-    /// `0 Type`: the types of class `0`.
+    /// `ghost Type`: the types of class `ghost`.
     Zero,
-    /// `1 Type`: the types of class `1` or `*`, since a copyable value may be
+    /// `linear Type`: the types of class `linear` or `free`, since a copyable value may be
     /// used once.
     One,
-    /// `* Type`: the types of class `*`.
+    /// `free Type`: the types of class `free`.
     Many,
-    /// `tracked Type`: the types of class `tracked` or `0`, the types that
+    /// `tracked Type`: the types of class `tracked` or `ghost`, the types that
     /// are not in the program.
     Tracked,
 }
@@ -346,9 +346,9 @@ impl SortClass {
     pub fn as_str(self) -> &'static str {
         match self {
             SortClass::Any => "",
-            SortClass::Zero => "0",
-            SortClass::One => "1",
-            SortClass::Many => "*",
+            SortClass::Zero => "ghost",
+            SortClass::One => "linear",
+            SortClass::Many => "free",
             SortClass::Tracked => "tracked",
         }
     }
@@ -358,14 +358,14 @@ impl SortClass {
 /// (`lang.md` 1.2 and 2.5).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum PiClass {
-    /// From its binders and its result: `0` when the result is of class `0`
-    /// or a sort and no binder is declared used once, `*` otherwise, since a
+    /// From its binders and its result: `ghost` when the result is of class `ghost`
+    /// or a sort and no binder is declared used once, `free` otherwise, since a
     /// function value that runs is a code address.
     Computed,
-    /// Written `0 function`: erased whatever its result.
+    /// Written `ghost function`: erased whatever its result.
     Zero,
     /// Written `tracked function`: it takes tokens and gives tokens, and
-    /// emits no code. Its type is of class `0`.
+    /// emits no code. Its type is of class `ghost`.
     Tracked,
 }
 
@@ -374,9 +374,9 @@ pub enum PiClass {
 pub enum Written {
     /// Nothing is written: the binder has the class of its type.
     None,
-    /// `0 T`: a ghost, which the checker reasons about and which has no bits.
+    /// `ghost T`: a ghost, which the checker reasons about and which has no bits.
     Ghost,
-    /// `1 T`: a value of a copyable type used exactly once.
+    /// `linear T`: a value of a copyable type used exactly once.
     Once,
     /// `tracked T`: the binder owns the value out of the program. The value
     /// is counted and has no bits (`lang.md` 1.2).

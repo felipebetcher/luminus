@@ -15,25 +15,25 @@ memory = std.memory;
 // Its arguments are its first state, it asks nothing, and its one step moves
 // the state to the result.
 
-echo_output = function (args: 0 u64) -> Type { u64 };
-echo_state = function (args: 0 u64) -> Type { u64 };
-echo_awaiting = function (args: 0 u64, at: Ref(Frame(u64, NoSlots)), state: 0 u64) -> Option(Asking) { .None };
-echo_slots = function (args: 0 u64) -> Type { NoSlots };
-echo_access = function (args: 0 u64, at: Ref(Frame(u64, NoSlots)), state: 0 u64) -> tracked Type {
+echo_output = function (args: ghost u64) -> Type { u64 };
+echo_state = function (args: ghost u64) -> Type { u64 };
+echo_awaiting = function (args: ghost u64, at: Ref(Frame(u64, NoSlots)), state: ghost u64) -> Option(Asking) { .None };
+echo_slots = function (args: ghost u64) -> Type { NoSlots };
+echo_access = function (args: ghost u64, at: Ref(Frame(u64, NoSlots)), state: ghost u64) -> tracked Type {
     (cell: Access(at.state.ref, .Init(state)), slots: Access(at.slots.ref, .Uninit))
 };
 
 echo_start = function (args: u64, at: Ref(Frame(u64, NoSlots)), cell: Access(at.state.ref, .Uninit), empty: Access(at.slots.ref, .Uninit))
-    -> (state: 0 u64, filled: Filled(state), fresh: Eq(echo_awaiting(args, at, state), .None), slots: echo_access(args, at, state)) {
+    -> (state: ghost u64, filled: Filled(state), fresh: Eq(echo_awaiting(args, at, state), .None), slots: echo_access(args, at, state)) {
     mut at.state = args;
     (state = args, fresh = .Refl)
 };
 
 echo_step = function (
-    args: 0 u64,
+    args: ghost u64,
     at: Ref(Frame(u64, NoSlots)),
     out: Ref(u64),
-    state: 0 u64,
+    state: ghost u64,
     own: (filled: Filled(state), result: Access(out, .Uninit), slots: echo_access(args, at, state)),
     got: Wake(echo_awaiting(args, at, state)),
     thread: ThreadId,
@@ -44,7 +44,7 @@ echo_step = function (
     (
         host: Host(append(_, done)),
         next: Step,
-        after: 0 u64,
+        after: ghost u64,
         own: AfterOf(echo_state, echo_output, echo_slots, echo_awaiting, echo_access, args, at, out, next, after),
         root: Mask(thread, .Top),
     ),
@@ -64,7 +64,7 @@ echo: Machine = .Machine(start = echo_start, step = echo_step, Args = u64, Outpu
 Parent = type { Parent(count: u64, slot: TaskCell(F = echo)) };
 
 // Written over the exact arguments: it reads the state in the cell's frame.
-state_of = function (args: 0 u64, at: Ref(TaskCell(echo, args)), first: 0 u64, state: Access(at.frame.state.ref, .Init(first)))
+state_of = function (args: ghost u64, at: Ref(TaskCell(echo, args)), first: ghost u64, state: Access(at.frame.state.ref, .Init(first)))
     -> (state, value: u64) {
     (got = value) = memory.read(at = at.frame.state.ref);
     (value)
@@ -72,7 +72,7 @@ state_of = function (args: 0 u64, at: Ref(TaskCell(echo, args)), first: 0 u64, s
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
-    .Some(value = (at = parent)) = memory.alloc(T = Parent).made else {
+    .Some(value = (at = parent)) = memory.allocate(T = Parent).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     mut parent.count = 1;
@@ -93,7 +93,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     memory.move_out(at = parent.slot.result.ref);
     memory.move_out(at = parent.slot.frame.state.ref);
     memory.move_out(at = parent.slot.frame.slots.ref);
-    memory.free(at = parent);
+    memory.deallocate(at = parent);
     close_heap();
     .Ok(value = { })
 };

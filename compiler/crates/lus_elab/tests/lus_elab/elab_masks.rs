@@ -11,9 +11,9 @@ use lus_elab::{passes, top};
 
 /// The prelude: the numbers, a type with one value, the lists and `NoMask`.
 const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = 0 type { pub Unit };\n\
-     pub List = 0 type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };\n\
-     pub extern NoMask: function (S: Type) -> 0 Type;\n";
+     pub Unit = ghost type { pub Unit };\n\
+     pub List = ghost type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };\n\
+     pub extern NoMask: function (S: Type) -> ghost Type;\n";
 
 /// The machine: `u64`.
 const MACHINE: &str = crate::machine!();
@@ -21,19 +21,19 @@ const MACHINE: &str = crate::machine!();
 /// The `Host`, over what the program did, which `main` takes with nothing
 /// done and gives back.
 const EFFECTS: &str = "(List) = std.prelude;\n\
-     pub Event = 0 type { pub Event };\n\
+     pub Event = ghost type { pub Event };\n\
      pub extern Host: function (done: List(Event)) -> tracked Type;\n";
 
 /// The threads, the masks and `create`, as the library declares them, and
 /// `lower`, which does to a `Mask` what `open` does. The content of `create`
 /// is a family over the name of the invariant, and so is the fact that it
 /// mentions no mask.
-const INVARIANT: &str = "pub extern ThreadId: 0 Type;\n\
+const INVARIANT: &str = "pub extern ThreadId: ghost Type;\n\
      pub extern first: ThreadId;\n\
-     pub extern Name: 0 Type;\n\
-     pub Kind = 0 type { pub Atomic, pub Local(thread: ThreadId) };\n\
+     pub extern Name: ghost Type;\n\
+     pub Kind = ghost type { pub Atomic, pub Local(thread: ThreadId) };\n\
      pub extern Token: tracked Type;\n\
-     pub Bound = 0 type { pub Top, pub At(level: Nat) };\n\
+     pub Bound = ghost type { pub Top, pub At(level: Nat) };\n\
      pub extern Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
      pub extern Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Bound)\n\
      \x20   -> tracked Type;\n\
@@ -175,7 +175,7 @@ fn a_mask_as_a_parameter_of_a_former_in_a_field_is_refused() {
 fn a_function_over_a_mask_in_a_field_is_accepted() {
     // The binders and the result of a function are where a mask stands.
     accepted(
-        "Step = 0 type (thread: ThreadId) {\n\
+        "Step = ghost type (thread: ThreadId) {\n\
          \x20   pub Step(step: tracked function (mask: Mask(thread, .At(.Zero))) -> (mask)),\n\
          };\n",
     );

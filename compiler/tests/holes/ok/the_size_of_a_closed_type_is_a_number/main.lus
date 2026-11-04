@@ -10,7 +10,7 @@
 pub Padded = type { Padded(small: u8, middle: u32, wide: u64, last: u16) };
 
 // An erased field has no bytes.
-pub Proved = type { Proved(count: u32, below: Lt(nat(count), 10), shadow: 0 u64) };
+pub Proved = type { Proved(count: u32, below: Lt(nat(count), 10), shadow: ghost u64) };
 
 // Three constructors: a tag, one word, then the fields of each.
 pub Shape = type {
@@ -19,9 +19,9 @@ pub Shape = type {
     Wide(low: u64, high: u64),
 };
 
-// A tag alone, where the tag runs. With no `*` the type is of class `0`,
+// A tag alone, where the tag runs. With no `free` the type is of class `ghost`,
 // and has no byte.
-pub Colour = * type { Red, Green, Blue };
+pub Colour = free type { Red, Green, Blue };
 pub Hue = type { Red, Green, Blue };
 
 // The one-word shape: an address, or zero.

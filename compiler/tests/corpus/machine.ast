@@ -1,10 +1,10 @@
 (def (pub) Sign
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Unsigned)
       (ctor_decl (pub) Signed))))
 (def (pub) Width
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) W8)
       (ctor_decl (pub) W16)
@@ -52,7 +52,7 @@
         (type
           (name Width)))
       (result
-        (mark *
+        (mark free
           (type))))))
 (def (pub) u8
   (call
@@ -748,7 +748,7 @@
                             (arg
                               (name width))))))))))))))))
 (def (pub) Arith
-  (mark 0
+  (mark ghost
     (type_def
       (ctor_decl (pub) Add)
       (ctor_decl (pub) Sub)
@@ -927,7 +927,7 @@
           (arg
             (name width)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1014,7 +1014,7 @@
           (arg
             (name width)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1126,7 +1126,7 @@
           (arg
             (name width)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1192,7 +1192,7 @@
           (arg
             (name width)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1266,7 +1266,7 @@
           (arg
             (name width)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1322,7 +1322,7 @@
           (arg
             (name width)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1386,7 +1386,7 @@
           (arg
             (name width)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1455,7 +1455,7 @@
           (arg
             (name width)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1538,7 +1538,7 @@
           (arg
             (name width)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1580,7 +1580,7 @@
           (arg
             (name width)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1639,7 +1639,7 @@
           (arg
             (name width)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -1751,7 +1751,7 @@
           (arg
             (name width)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -2343,7 +2343,7 @@
                         (name pattern)
                         (arg
                           (name b))))))))))))))
-(extern (pub) shl
+(extern (pub) shift_left
   (type
     (function
       (binder sign
@@ -2428,7 +2428,7 @@
                             (name bits)
                             (arg
                               (name width))))))))))))))))
-(extern (pub) shr
+(extern (pub) shift_right
   (type
     (function
       (binder sign
@@ -3083,7 +3083,7 @@
                 (name a))
               (arg
                 (name b)))))))))
-(extern (pub) shl_checked
+(extern (pub) shift_left_checked
   (type
     (function
       (binder sign
@@ -3164,7 +3164,7 @@
               (name ShiftMisses)
               (arg
                 (name b)))))))))
-(extern (pub) shr_checked
+(extern (pub) shift_right_checked
   (type
     (function
       (binder sign
@@ -3244,7 +3244,7 @@
           (arg
             (name width)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -3337,7 +3337,7 @@
           (arg
             (name width)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -3425,7 +3425,7 @@
           (arg
             (name width)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block

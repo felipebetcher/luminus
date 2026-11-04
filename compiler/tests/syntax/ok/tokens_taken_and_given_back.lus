@@ -34,7 +34,7 @@ pub push = function (
     state,
     pushed: Result(Stack(.Cons(item, items), id), (stack: Stack(items, id), item: u64)),
 ) {
-    .Some(value = (at = p)) = A.alloc(T = Node).made else {
+    .Some(value = (at = p)) = A.allocate(T = Node).made else {
         .None { (pushed = .Error(reason = (stack, item))) }
     };
     mut p.deref = .Node(item, next = head);

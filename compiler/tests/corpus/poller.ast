@@ -259,9 +259,14 @@
           (call
             (name convert_wrap)
             (arg x
-              (binary &
-                (name key)
-                (number 4294967295)))
+              (path
+                (call
+                  (name and)
+                  (arg a
+                    (name key))
+                  (arg b
+                    (number 4294967295)))
+                result))
             (arg sign
               (ctor Unsigned))
             (arg width
@@ -284,9 +289,14 @@
           (call
             (name convert_wrap)
             (arg x
-              (binary >>
-                (name key)
-                (number 32)))
+              (path
+                (call
+                  (name shift_right)
+                  (arg a
+                    (name key))
+                  (arg b
+                    (number 32)))
+                result))
             (arg sign
               (ctor Unsigned))
             (arg width
@@ -739,7 +749,7 @@
                         (arg reason
                           (name error))))))))))))))
 (def (pub) Interest
-  (mark *
+  (mark free
     (type_def
       (ctor_decl (pub) Readable)
       (ctor_decl (pub) Writable)
@@ -778,7 +788,7 @@
               (name Event)))))
       (binder held
         (type
-          (mark 0
+          (mark ghost
             (name Event))))
       (binder part
         (type
@@ -858,7 +868,7 @@
                   (name changed)))))))
       (binder held
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -899,7 +909,7 @@
                   (name room)))))))
       (binder before
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -942,7 +952,7 @@
           (given changes_read)
           (binder after
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -1067,31 +1077,61 @@
               (block
                 (tail
                   (const
-                    (binary |
-                      (binary |
-                        (name epoll_in)
-                        (name epoll_read_hang_up))
-                      (name epoll_edge))))))
+                    (path
+                      (call
+                        (name or)
+                        (arg a
+                          (path
+                            (call
+                              (name or)
+                              (arg a
+                                (name epoll_in))
+                              (arg b
+                                (name epoll_read_hang_up)))
+                            result))
+                        (arg b
+                          (name epoll_edge)))
+                      result)))))
             (branch
               (ctor Writable)
               (block
                 (tail
                   (const
-                    (binary |
-                      (name epoll_out)
-                      (name epoll_edge))))))
+                    (path
+                      (call
+                        (name or)
+                        (arg a
+                          (name epoll_out))
+                        (arg b
+                          (name epoll_edge)))
+                      result)))))
             (branch
               (ctor Both)
               (block
                 (tail
                   (const
-                    (binary |
-                      (binary |
-                        (binary |
-                          (name epoll_in)
-                          (name epoll_out))
-                        (name epoll_read_hang_up))
-                      (name epoll_edge))))))))))))
+                    (path
+                      (call
+                        (name or)
+                        (arg a
+                          (path
+                            (call
+                              (name or)
+                              (arg a
+                                (path
+                                  (call
+                                    (name or)
+                                    (arg a
+                                      (name epoll_in))
+                                    (arg b
+                                      (name epoll_out)))
+                                  result))
+                              (arg b
+                                (name epoll_read_hang_up)))
+                            result))
+                        (arg b
+                          (name epoll_edge)))
+                      result)))))))))))
 (def epoll_change
   (function
     (binder done
@@ -1222,9 +1262,14 @@
         (tail
           (match
             (binary ==
-              (binary &
-                (name deleting)
-                (name kevent_delete))
+              (path
+                (call
+                  (name and)
+                  (arg a
+                    (name deleting))
+                  (arg b
+                    (name kevent_delete)))
+                result)
               (number 0))
             (branch
               (ctor Yes)
@@ -1360,16 +1405,26 @@
               (block
                 (tail
                   (const
-                    (binary |
-                      (name kevent_delete)
-                      (name kevent_receipt))))))
+                    (path
+                      (call
+                        (name or)
+                        (arg a
+                          (name kevent_delete))
+                        (arg b
+                          (name kevent_receipt)))
+                      result)))))
             (branch
               (wildcard)
               (block
                 (tail
-                  (binary |
-                    (name flags)
-                    (name kevent_receipt)))))))
+                  (path
+                    (call
+                      (name or)
+                      (arg a
+                        (name flags))
+                      (arg b
+                        (name kevent_receipt)))
+                    result))))))
         (let
           (name writing)
           (type
@@ -1381,16 +1436,26 @@
               (block
                 (tail
                   (const
-                    (binary |
-                      (name kevent_delete)
-                      (name kevent_receipt))))))
+                    (path
+                      (call
+                        (name or)
+                        (arg a
+                          (name kevent_delete))
+                        (arg b
+                          (name kevent_receipt)))
+                      result)))))
             (branch
               (wildcard)
               (block
                 (tail
-                  (binary |
-                    (name flags)
-                    (name kevent_receipt)))))))
+                  (path
+                    (call
+                      (name or)
+                      (arg a
+                        (name flags))
+                      (arg b
+                        (name kevent_receipt)))
+                    result))))))
         (let
           (name changes)
           (type
@@ -1691,9 +1756,14 @@
                       (name interest))
                     (arg flags
                       (const
-                        (binary |
-                          (name kevent_add)
-                          (name kevent_clear))))))))
+                        (path
+                          (call
+                            (name or)
+                            (arg a
+                              (name kevent_add))
+                            (arg b
+                              (name kevent_clear)))
+                          result)))))))
             (branch
               (ctor X86_64Linux)
               (block
@@ -1821,9 +1891,14 @@
                       (name interest))
                     (arg flags
                       (const
-                        (binary |
-                          (name kevent_add)
-                          (name kevent_clear))))))))
+                        (path
+                          (call
+                            (name or)
+                            (arg a
+                              (name kevent_add))
+                            (arg b
+                              (name kevent_clear)))
+                          result)))))))
             (branch
               (ctor X86_64Linux)
               (block
@@ -2009,7 +2084,7 @@
                   (name n)))))))
       (binder before
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -2045,7 +2120,7 @@
                       (name done)))))))
           (binder after
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -2113,7 +2188,7 @@
                   (name n)))))))
       (binder before
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -2164,7 +2239,7 @@
                       (name done)))))))
           (binder after
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -2424,7 +2499,7 @@
                 (name n)))))))
     (binder before
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -2469,7 +2544,7 @@
                     (name done)))))))
         (binder after
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -2823,7 +2898,7 @@
                 (name n)))))))
     (binder before
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -2878,7 +2953,7 @@
         (given polls)
         (binder after
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -3114,9 +3189,14 @@
         (tail
           (match
             (binary ==
-              (binary &
-                (name bits)
-                (name mask))
+              (path
+                (call
+                  (name and)
+                  (arg a
+                    (name bits))
+                  (arg b
+                    (name mask)))
+                result)
               (number 0))
             (branch
               (ctor Yes)
@@ -3175,65 +3255,129 @@
               (ctor W64))))
         (let
           (name what)
-          (binary |
-            (binary |
-              (binary |
-                (call
-                  (name where_set)
-                  (arg
-                    (name bits))
-                  (arg mask
-                    (const
-                      (binary |
-                        (binary |
-                          (binary |
-                            (name epoll_in)
-                            (name epoll_read_hang_up))
-                          (name epoll_hang_up))
-                        (name epoll_error))))
-                  (arg value
-                    (name readable)))
-                (call
-                  (name where_set)
-                  (arg
-                    (name bits))
-                  (arg mask
-                    (const
-                      (binary |
-                        (binary |
-                          (name epoll_out)
-                          (name epoll_hang_up))
-                        (name epoll_error))))
-                  (arg value
-                    (name writable))))
-              (call
-                (name where_set)
-                (arg
-                  (name bits))
-                (arg mask
-                  (const
-                    (binary |
-                      (name epoll_hang_up)
-                      (name epoll_read_hang_up))))
-                (arg value
-                  (name hung_up))))
+          (call
+            (name where_set)
+            (arg
+              (name bits))
+            (arg mask
+              (const
+                (path
+                  (call
+                    (name or)
+                    (arg a
+                      (path
+                        (call
+                          (name or)
+                          (arg a
+                            (path
+                              (call
+                                (name or)
+                                (arg a
+                                  (name epoll_in))
+                                (arg b
+                                  (name epoll_read_hang_up)))
+                              result))
+                          (arg b
+                            (name epoll_hang_up)))
+                        result))
+                    (arg b
+                      (name epoll_error)))
+                  result)))
+            (arg value
+              (name readable))))
+        (write
+          (name what)
+          (path
             (call
-              (name where_set)
-              (arg
-                (name bits))
-              (arg mask
-                (name epoll_error))
-              (arg value
-                (name failed)))))
+              (name or)
+              (arg a
+                (name what))
+              (arg b
+                (call
+                  (name where_set)
+                  (arg
+                    (name bits))
+                  (arg mask
+                    (const
+                      (path
+                        (call
+                          (name or)
+                          (arg a
+                            (path
+                              (call
+                                (name or)
+                                (arg a
+                                  (name epoll_out))
+                                (arg b
+                                  (name epoll_hang_up)))
+                              result))
+                          (arg b
+                            (name epoll_error)))
+                        result)))
+                  (arg value
+                    (name writable)))))
+            result))
+        (write
+          (name what)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name what))
+              (arg b
+                (call
+                  (name where_set)
+                  (arg
+                    (name bits))
+                  (arg mask
+                    (const
+                      (path
+                        (call
+                          (name or)
+                          (arg a
+                            (name epoll_hang_up))
+                          (arg b
+                            (name epoll_read_hang_up)))
+                        result)))
+                  (arg value
+                    (name hung_up)))))
+            result))
+        (write
+          (name what)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name what))
+              (arg b
+                (call
+                  (name where_set)
+                  (arg
+                    (name bits))
+                  (arg mask
+                    (name epoll_error))
+                  (arg value
+                    (name failed)))))
+            result))
         (tail
           (call
             (ctor Happened)
             (arg key
-              (binary |
-                (binary <<
-                  (name high)
-                  (number 32))
-                (name low)))
+              (path
+                (call
+                  (name or)
+                  (arg a
+                    (path
+                      (call
+                        (name shift_left)
+                        (arg a
+                          (name high))
+                        (arg b
+                          (number 32)))
+                      result))
+                  (arg b
+                    (name low)))
+                result))
             (arg
               (name what))))))))
 (def happened_kevent
@@ -3319,32 +3463,66 @@
                   (number 0))))))
         (let
           (name what)
-          (binary |
-            (binary |
-              (binary |
-                (name reads)
-                (name writes))
-              (call
-                (name where_set)
-                (arg bits
-                  (name flags))
-                (arg mask
-                  (number 16384))
-                (arg value
-                  (const
-                    (binary |
-                      (binary |
-                        (name readable)
-                        (name writable))
-                      (name failed))))))
+          (name reads))
+        (write
+          (name what)
+          (path
             (call
-              (name where_set)
-              (arg bits
-                (name flags))
-              (arg mask
-                (number 32768))
-              (arg value
-                (name hung_up)))))
+              (name or)
+              (arg a
+                (name what))
+              (arg b
+                (name writes)))
+            result))
+        (write
+          (name what)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name what))
+              (arg b
+                (call
+                  (name where_set)
+                  (arg bits
+                    (name flags))
+                  (arg mask
+                    (number 16384))
+                  (arg value
+                    (const
+                      (path
+                        (call
+                          (name or)
+                          (arg a
+                            (path
+                              (call
+                                (name or)
+                                (arg a
+                                  (name readable))
+                                (arg b
+                                  (name writable)))
+                              result))
+                          (arg b
+                            (name failed)))
+                        result))))))
+            result))
+        (write
+          (name what)
+          (path
+            (call
+              (name or)
+              (arg a
+                (name what))
+              (arg b
+                (call
+                  (name where_set)
+                  (arg bits
+                    (name flags))
+                  (arg mask
+                    (number 32768))
+                  (arg value
+                    (name hung_up)))))
+            result))
         (tail
           (call
             (ctor Happened)
@@ -3372,7 +3550,7 @@
                 (name n)))))))
     (binder cells
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -3591,7 +3769,7 @@
               (name u64)))))
       (binder before
         (type
-          (mark 0
+          (mark ghost
             (name u64))))
       (binder access
         (type
@@ -3616,7 +3794,7 @@
                       (name done)))))))
           (binder after
             (type
-              (mark 0
+              (mark ghost
                 (name u64))))
           (binder access
             (type
@@ -3831,9 +4009,14 @@
                         number))
                     (arg flags
                       (const
-                        (binary |
-                          (name kevent_add)
-                          (name kevent_clear))))
+                        (path
+                          (call
+                            (name or)
+                            (arg a
+                              (name kevent_add))
+                            (arg b
+                              (name kevent_clear)))
+                          result)))
                     (arg filter_flags
                       (number 0))
                     (arg
@@ -3928,9 +4111,14 @@
                     (name epoll_event)
                     (arg events
                       (const
-                        (binary |
-                          (name epoll_in)
-                          (name epoll_edge))))
+                        (path
+                          (call
+                            (name or)
+                            (arg a
+                              (name epoll_in))
+                            (arg b
+                              (name epoll_edge)))
+                          result)))
                     (arg
                       (name key))))
                 (let

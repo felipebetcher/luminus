@@ -34,7 +34,7 @@ pub fn infer_tuple_type<'r>(
     infer_tuple_type_of_class(ctx, expr, binders, None)
 }
 
-/// The same, with the class written in front of it: `0 (a: T, ...)` is
+/// The same, with the class written in front of it: `ghost (a: T, ...)` is
 /// erased whatever its fields are (`lang.md` 2.13).
 pub fn infer_tuple_type_of_class<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -315,7 +315,7 @@ fn synthesized_fields<'r>(
                 .unwrap_or_else(|| local.clone());
                 let variable = !matches!(local.kind, crate::ctx::LocalKind::Defined(_));
                 // A state of a loop around has no holding of its own while the
-                // body is read: it is held at what its type says, or `0`
+                // body is read: it is held at what its type says, or `ghost`
                 // where it is written so (`lang.md` 1.2, 2.14).
                 let erased = match is_loop_state(ctx, held.level) {
                     true => {
@@ -439,8 +439,8 @@ fn synthesized_type<'r>(
     Ok((ctx.add(Term::Tuple(ty_term, range), origin), ty))
 }
 
-/// The mark of a field a tuple makes its own type with: `0` where the field
-/// is erased and its type is not of class `0` already, where the mark says
+/// The mark of a field a tuple makes its own type with: `ghost` where the field
+/// is erased and its type is not of class `ghost` already, where the mark says
 /// nothing (`lang.md` 1.2, 2.13).
 fn field_mark<'r>(
     ctx: &mut Ctx<'_, 'r>,

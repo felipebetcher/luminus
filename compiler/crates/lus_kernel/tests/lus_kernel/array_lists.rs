@@ -267,7 +267,7 @@ fn a_list_literal_named_by_a_type_is_no_other_list() {
 /// `add(n, m)` cells. The checker carries the proof of its length.
 const JOINED: &str = "\
 (Ref, Access) = std.memory;
-extern joined: function (n: Nat, cells: 0 Array(u64, n), m: Nat, a: 0 Array(u64, m),
+extern joined: function (n: Nat, cells: ghost Array(u64, n), m: Nat, a: ghost Array(u64, m),
     at: Ref(Array(u64, add(n, m)))) -> (access: Access(at, append(cells, a)));
 ";
 
@@ -295,7 +295,7 @@ fn sized(store: &TermStore, signature: &Signature, id: GlobalId) -> (TermId, Ter
 
 #[test]
 fn an_array_in_scope_under_a_list_function_is_the_list_of_its_cells() {
-    // `lang.md` 2.10: `a: 0 Array(u64, m)` is the list of the contents of
+    // `lang.md` 2.10: `a: ghost Array(u64, m)` is the list of the contents of
     // its cells, so `append(cells, a)` is a list, and its length is
     // `add(n, m)` as any list's: the checker proves it and the list
     // carries the proof.
@@ -328,11 +328,11 @@ fn an_array_in_scope_under_a_list_function_is_the_list_of_its_cells() {
     assert_eq!(other, vec![("joined".to_string(), Why::Mismatch)]);
 }
 
-/// `a: 0 Array(u64, m)` is bound as an `Array(u64, n)`, and `same` proves
+/// `a: ghost Array(u64, m)` is bound as an `Array(u64, n)`, and `same` proves
 /// the lengths equal.
 const GIVEN: &str = "\
-given = function (n: Nat, m: Nat, a: 0 Array(u64, m), same: Eq(m, n)) -> Unit {
-    b: 0 Array(u64, n) = a;
+given = function (n: Nat, m: Nat, a: ghost Array(u64, m), same: Eq(m, n)) -> Unit {
+    b: ghost Array(u64, n) = a;
     .Unit
 };
 ";

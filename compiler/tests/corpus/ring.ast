@@ -64,7 +64,7 @@
       (name Name)))
   (path
     (name std)
-    ghost))
+    ghost_state))
 (let
   (tuple
     (field_pat
@@ -224,7 +224,7 @@
           (arg
             (name kind)))))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -305,7 +305,7 @@
       (fields
         (binder reply
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name ReplyOf)
                 (arg
@@ -335,7 +335,7 @@
       (fields
         (binder now
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name OpOf)
                 (arg
@@ -454,14 +454,14 @@
                 (name kind)))))))
     (binder asked
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (path
             (name driver)
             Bound))))
@@ -577,14 +577,14 @@
                 (name kind)))))))
     (binder now
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (path
             (name driver)
             Bound))))
@@ -929,11 +929,11 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder head
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Ref)
             (arg
@@ -1092,17 +1092,27 @@
             (body
               (block
                 (let
-                  (name kept)
-                  (binary &
-                    (name expected)
-                    (path
-                      (name driver)
-                      stop_bit)))
+                  (tuple
+                    (field_pat result
+                      (name kept)))
+                  (call
+                    (name and)
+                    (arg a
+                      (name expected))
+                    (arg b
+                      (path
+                        (name driver)
+                        stop_bit))))
                 (let
-                  (name desired)
-                  (binary |
-                    (name kept)
-                    (name mine)))
+                  (tuple
+                    (field_pat result
+                      (name desired)))
+                  (call
+                    (name or)
+                    (arg a
+                      (name kept))
+                    (arg b
+                      (name mine))))
                 (let
                   (ctor No
                     (fields
@@ -1224,11 +1234,16 @@
                             (arg a
                               (name found))
                             (arg b
-                              (binary &
-                                (name found)
-                                (path
-                                  (name driver)
-                                  stop_bit)))))
+                              (path
+                                (call
+                                  (name and)
+                                  (arg a
+                                    (name found))
+                                  (arg b
+                                    (path
+                                      (name driver)
+                                      stop_bit)))
+                                result))))
                         (tail
                           (match
                             (binary ==
@@ -1438,14 +1453,14 @@
                 (name kind)))))))
     (binder asked
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (path
             (name driver)
             Bound))))
@@ -3139,21 +3154,21 @@
                 (name kind)))))))
     (binder asked
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder now
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (path
             (name driver)
             Bound))))
@@ -3912,21 +3927,21 @@
                 (name kind)))))))
     (binder asked
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder now
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (path
             (name driver)
             Bound))))
@@ -5014,7 +5029,7 @@
                   (type
                     (name Nat)))
                 (result
-                  (mark 0
+                  (mark ghost
                     (type)))
                 (body
                   (block
@@ -5112,21 +5127,21 @@
                 (name kind)))))))
     (binder asked
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder now
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (path
             (name driver)
             Bound))))
@@ -6242,7 +6257,7 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder Parks
           (type
@@ -6260,7 +6275,7 @@
                 (type
                   (name ThreadId)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder step
           (type
@@ -6347,7 +6362,7 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder Parks
           (type
@@ -6365,7 +6380,7 @@
                 (type
                   (name ThreadId)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder step
           (type
@@ -6482,7 +6497,7 @@
                 (type
                   (name View)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder Parks
           (type
@@ -6500,7 +6515,7 @@
                 (type
                   (name ThreadId)))
               (result
-                (mark 0
+                (mark ghost
                   (type))))))
         (binder step
           (type
@@ -6589,21 +6604,21 @@
                     (name kind)))))))
         (binder asked
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name OpOf)
                 (arg
                   (name kind))))))
         (binder now
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name OpOf)
                 (arg
                   (name kind))))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (path
                 (name driver)
                 Bound))))
@@ -6686,7 +6701,7 @@
               (arg
                 (number 1)))))))))
 (def free_seat
-  (mark 0
+  (mark ghost
     (function
       (binder thread
         (type
@@ -6726,7 +6741,7 @@
         (fields
           (binder cells
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -6839,7 +6854,7 @@
                           (arg
                             (name T)))))))
                 (result
-                  (mark 0
+                  (mark ghost
                     (type)))
                 (body
                   (block
@@ -6869,7 +6884,7 @@
   (function
     (binder T
       (type
-        (mark *
+        (mark free
           (type))))
     (binder n
       (type
@@ -7184,7 +7199,7 @@
             (call
               (path
                 (name memory)
-                alloc_array)
+                allocate_array)
               (arg
                 (name count))
               (arg T
@@ -7318,7 +7333,7 @@
           (call
             (path
               (name memory)
-              free_array)
+              deallocate_array)
             (arg at
               (name place))
             (arg access
@@ -7330,7 +7345,7 @@
     (params
       (binder T
         (type
-          (mark 1
+          (mark linear
             (type))))
       (binder n
         (type
@@ -7370,7 +7385,7 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder n
       (type
@@ -7426,7 +7441,7 @@
             (call
               (path
                 (name memory)
-                alloc_array)
+                allocate_array)
               (arg
                 (name count))
               (arg T
@@ -7458,7 +7473,7 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder n
       (type
@@ -7493,7 +7508,7 @@
           (call
             (path
               (name memory)
-              free_array)
+              deallocate_array)
             (arg at
               (name place))
             (arg access
@@ -8342,7 +8357,7 @@
       (params
         (binder T
           (type
-            (mark 1
+            (mark linear
               (type))))
         (binder n
           (type
@@ -8365,7 +8380,7 @@
         (fields
           (binder used
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name List)
                   (arg
@@ -9290,7 +9305,7 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder n
       (type
@@ -9468,7 +9483,7 @@
                       (arg
                         (name T)))))
                 (result
-                  (mark 0
+                  (mark ghost
                     (type)))
                 (body
                   (block
@@ -9705,7 +9720,7 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder n
       (type
@@ -10016,7 +10031,7 @@
   (function
     (binder T
       (type
-        (mark 1
+        (mark linear
           (type))))
     (binder n
       (type
@@ -10265,7 +10280,7 @@
                       (arg
                         (name u64)))))
                 (result
-                  (mark 0
+                  (mark ghost
                     (type)))
                 (body
                   (block
@@ -10415,7 +10430,7 @@
       (type
         (name Nat)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -10458,7 +10473,7 @@
       (type
         (name Nat)))
     (result
-      (mark 0
+      (mark ghost
         (type)))
     (body
       (block
@@ -11159,7 +11174,7 @@
                       (arg
                         (name u64)))))
                 (result
-                  (mark 0
+                  (mark ghost
                     (type)))
                 (body
                   (block
@@ -11431,7 +11446,7 @@
                       (arg
                         (name u64)))))
                 (result
-                  (mark 0
+                  (mark ghost
                     (type)))
                 (body
                   (block
@@ -12324,7 +12339,7 @@
                   (arg
                     (name n)))))))))))
 (def InUse
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder count
@@ -12444,7 +12459,7 @@
                       n)))))))
         (binder v
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Run)
                 (arg
@@ -12623,14 +12638,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -12754,14 +12769,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -12882,14 +12897,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -12975,14 +12990,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -13084,9 +13099,14 @@
         (let
           (ctor Yes)
           (binary ==
-            (binary &
-              (name mark)
-              (name to_visit))
+            (path
+              (call
+                (name and)
+                (arg a
+                  (name mark))
+                (arg b
+                  (name to_visit)))
+              result)
             (number 0))
           (else
             (branch
@@ -13107,9 +13127,14 @@
                     (arg
                       (name i))
                     (arg value
-                      (binary |
-                        (name mark)
-                        (name bits)))
+                      (path
+                        (call
+                          (name or)
+                          (arg a
+                            (name mark))
+                          (arg b
+                            (name bits)))
+                        result))
                     (arg table
                       (name m1))))
                 (tail
@@ -13155,11 +13180,21 @@
             (arg
               (name i))
             (arg value
-              (binary |
-                (binary |
-                  (name mark)
-                  (name bits))
-                (name to_visit)))
+              (path
+                (call
+                  (name or)
+                  (arg a
+                    (path
+                      (call
+                        (name or)
+                        (arg a
+                          (name mark))
+                        (arg b
+                          (name bits)))
+                      result))
+                  (arg b
+                    (name to_visit)))
+                result))
             (arg table
               (name m1))))
         (write
@@ -13295,14 +13330,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -13401,9 +13436,14 @@
         (let
           (ctor Yes)
           (binary ==
-            (binary &
-              (name mark)
-              (name to_visit))
+            (path
+              (call
+                (name and)
+                (arg a
+                  (name mark))
+                (arg b
+                  (name to_visit)))
+              result)
             (number 0))
           (else
             (branch
@@ -13452,9 +13492,14 @@
             (arg
               (name i))
             (arg value
-              (binary |
-                (name mark)
-                (name to_visit)))
+              (path
+                (call
+                  (name or)
+                  (arg a
+                    (name mark))
+                  (arg b
+                    (name to_visit)))
+                result))
             (arg table
               (name m1))))
         (write
@@ -13590,14 +13635,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -13820,9 +13865,14 @@
             (name u64))
           (match
             (binary ==
-              (binary &
-                (name mark)
-                (name on_room))
+              (path
+                (call
+                  (name and)
+                  (arg a
+                    (name mark))
+                  (arg b
+                    (name on_room)))
+                result)
               (number 0))
             (branch
               (ctor Yes)
@@ -13840,9 +13890,14 @@
             (name u64))
           (match
             (binary ==
-              (binary &
-                (name mark)
-                (name on_bell))
+              (path
+                (call
+                  (name and)
+                  (arg a
+                    (name mark))
+                  (arg b
+                    (name on_bell)))
+                result)
               (number 0))
             (branch
               (ctor Yes)
@@ -13863,9 +13918,14 @@
             (arg a
               (name waits))
             (arg b
-              (binary |
-                (name gone)
-                (name unbelled)))))
+              (path
+                (call
+                  (name or)
+                  (arg a
+                    (name gone))
+                  (arg b
+                    (name unbelled)))
+                result))))
         (write
           (path
             (name t)
@@ -13922,14 +13982,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -14013,14 +14073,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -14072,9 +14132,14 @@
                             (arg
                               (name tasks))
                             (arg root_bits
-                              (binary |
-                                (name bits)
-                                (name to_visit)))))))
+                              (path
+                                (call
+                                  (name or)
+                                  (arg a
+                                    (name bits))
+                                  (arg b
+                                    (name to_visit)))
+                                result))))))
                     (branch
                       (ctor No)
                       (block
@@ -14142,14 +14207,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -14163,7 +14228,7 @@
       (tuple_type
         (binder g
           (type
-            (mark 0
+            (mark ghost
               (name u64))))
         (binder grew
           (type
@@ -14616,14 +14681,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -14739,14 +14804,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -14957,14 +15022,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -15178,14 +15243,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -15301,12 +15366,22 @@
         (tail
           (match
             (binary ==
-              (binary &
-                (name flight)
-                (const
-                  (binary |
-                    (name in_kernel)
-                    (name completed))))
+              (path
+                (call
+                  (name and)
+                  (arg a
+                    (name flight))
+                  (arg b
+                    (const
+                      (path
+                        (call
+                          (name or)
+                          (arg a
+                            (name in_kernel))
+                          (arg b
+                            (name completed)))
+                        result))))
+                result)
               (name in_kernel))
             (branch
               (ctor Yes)
@@ -15325,14 +15400,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -15445,14 +15520,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -15649,15 +15724,35 @@
             (arg width
               (ctor W64))))
         (tail
-          (binary |
-            (binary |
-              (binary &
-                (name flight)
-                (name low_flight))
-              (name completed))
-            (binary <<
-              (name wide)
-              (number 32))))))))
+          (path
+            (call
+              (name or)
+              (arg a
+                (path
+                  (call
+                    (name or)
+                    (arg a
+                      (path
+                        (call
+                          (name and)
+                          (arg a
+                            (name flight))
+                          (arg b
+                            (name low_flight)))
+                        result))
+                    (arg b
+                      (name completed)))
+                  result))
+              (arg b
+                (path
+                  (call
+                    (name shift_left)
+                    (arg a
+                      (name wide))
+                    (arg b
+                      (number 32)))
+                  result)))
+            result))))))
 (def result_of
   (function
     (binder flight
@@ -15674,9 +15769,14 @@
           (call
             (name convert_wrap)
             (arg x
-              (binary >>
-                (name flight)
-                (number 32)))
+              (path
+                (call
+                  (name shift_right)
+                  (arg a
+                    (name flight))
+                  (arg b
+                    (number 32)))
+                result))
             (arg sign
               (ctor Signed))
             (arg width
@@ -15698,9 +15798,14 @@
         (let
           (ctor No)
           (binary ==
-            (binary &
-              (name flight)
-              (name cancelling))
+            (path
+              (call
+                (name and)
+                (arg a
+                  (name flight))
+                (arg b
+                  (name cancelling)))
+              result)
             (number 0))
           (else
             (branch
@@ -15711,9 +15816,14 @@
         (tail
           (match
             (binary ==
-              (binary &
-                (name flight)
-                (name timed))
+              (path
+                (call
+                  (name and)
+                  (arg a
+                    (name flight))
+                  (arg b
+                    (name timed)))
+                result)
               (number 0))
             (branch
               (ctor Yes)
@@ -15795,9 +15905,14 @@
         (let
           (ctor No)
           (binary ==
-            (binary &
-              (name flight)
-              (name in_kernel))
+            (path
+              (call
+                (name and)
+                (arg a
+                  (name flight))
+                (arg b
+                  (name in_kernel)))
+              result)
             (number 0))
           (else
             (branch
@@ -15812,12 +15927,22 @@
         (let
           (ctor Yes)
           (binary ==
-            (binary &
-              (name flight)
-              (const
-                (binary |
-                  (name cancelling)
-                  (name completed))))
+            (path
+              (call
+                (name and)
+                (arg a
+                  (name flight))
+                (arg b
+                  (const
+                    (path
+                      (call
+                        (name or)
+                        (arg a
+                          (name cancelling))
+                        (arg b
+                          (name completed)))
+                      result))))
+              result)
             (number 0))
           (else
             (branch
@@ -15851,9 +15976,14 @@
                 (arg target
                   (name who))
                 (arg key
-                  (binary |
-                    (name who)
-                    (name cancel_key)))))))
+                  (path
+                    (call
+                      (name or)
+                      (arg a
+                        (name who))
+                      (arg b
+                        (name cancel_key)))
+                    result))))))
         (tail
           (match
             (name sent)
@@ -15865,11 +15995,21 @@
                     (arg counts
                       (name after))
                     (arg flight
-                      (binary |
-                        (binary |
-                          (name flight)
-                          (name cancelling))
-                        (name reason)))))))
+                      (path
+                        (call
+                          (name or)
+                          (arg a
+                            (path
+                              (call
+                                (name or)
+                                (arg a
+                                  (name flight))
+                                (arg b
+                                  (name cancelling)))
+                              result))
+                          (arg b
+                            (name reason)))
+                        result))))))
             (branch
               (ctor Error)
               (block
@@ -15906,21 +16046,21 @@
                 (name kind)))))))
     (binder asked
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder now
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (path
             (name driver)
             Bound))))
@@ -16108,21 +16248,21 @@
                 (name kind)))))))
     (binder asked
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder now
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (path
             (name driver)
             Bound))))
@@ -17028,14 +17168,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder root
       (type
@@ -17413,9 +17553,14 @@
                 (let
                   (ctor Yes)
                   (binary ==
-                    (binary &
-                      (name flight)
-                      (name in_kernel))
+                    (path
+                      (call
+                        (name and)
+                        (arg a
+                          (name flight))
+                        (arg b
+                          (name in_kernel)))
+                      result)
                     (number 0))
                   (else
                     (branch
@@ -17876,14 +18021,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder root
       (type
@@ -18106,14 +18251,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder root
       (type
@@ -18145,14 +18290,14 @@
                 (name kind)))))))
     (binder asked
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (path
             (name driver)
             Bound))))
@@ -18211,7 +18356,7 @@
                     (ctor Top)))))
             (binder g
               (type
-                (mark 0
+                (mark ghost
                   (name u64))))
             (binder grew
               (type
@@ -19267,14 +19412,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -19379,9 +19524,14 @@
             (arg
               (name i))
             (arg value
-              (binary |
-                (name mark)
-                (name bits)))
+              (path
+                (call
+                  (name or)
+                  (arg a
+                    (name mark))
+                  (arg b
+                    (name bits)))
+                result))
             (arg table
               (name m1))))
         (let
@@ -19390,14 +19540,29 @@
             (name u64))
           (match
             (binary ==
-              (binary &
-                (binary |
-                  (name mark)
-                  (name bits))
-                (name on_room))
-              (binary &
-                (name mark)
-                (name on_room)))
+              (path
+                (call
+                  (name and)
+                  (arg a
+                    (path
+                      (call
+                        (name or)
+                        (arg a
+                          (name mark))
+                        (arg b
+                          (name bits)))
+                      result))
+                  (arg b
+                    (name on_room)))
+                result)
+              (path
+                (call
+                  (name and)
+                  (arg a
+                    (name mark))
+                  (arg b
+                    (name on_room)))
+                result))
             (branch
               (ctor Yes)
               (block
@@ -19414,14 +19579,29 @@
             (name u64))
           (match
             (binary ==
-              (binary &
-                (binary |
-                  (name mark)
-                  (name bits))
-                (name on_bell))
-              (binary &
-                (name mark)
-                (name on_bell)))
+              (path
+                (call
+                  (name and)
+                  (arg a
+                    (path
+                      (call
+                        (name or)
+                        (arg a
+                          (name mark))
+                        (arg b
+                          (name bits)))
+                      result))
+                  (arg b
+                    (name on_bell)))
+                result)
+              (path
+                (call
+                  (name and)
+                  (arg a
+                    (name mark))
+                  (arg b
+                    (name on_bell)))
+                result))
             (branch
               (ctor Yes)
               (block
@@ -19477,14 +19657,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -19554,9 +19734,14 @@
                 (arg seated
                   (name sd))))
             (arg rooming
-              (binary &
-                (name word)
-                (number 4294967295)))))))))
+              (path
+                (call
+                  (name and)
+                  (arg a
+                    (name word))
+                  (arg b
+                    (number 4294967295)))
+                result))))))))
 (def mark_of
   (function
     (binder thread
@@ -19564,14 +19749,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -19684,14 +19869,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -19831,14 +20016,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder root
       (type
@@ -19870,14 +20055,14 @@
                 (name kind)))))))
     (binder asked
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (path
             (name driver)
             Bound))))
@@ -19942,7 +20127,7 @@
                     (ctor Top)))))
             (binder g
               (type
-                (mark 0
+                (mark ghost
                   (name u64))))
             (binder grew
               (type
@@ -20403,14 +20588,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder root
       (type
@@ -20475,7 +20660,7 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder Parks
       (type
@@ -20493,7 +20678,7 @@
             (type
               (name ThreadId)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder step
       (type
@@ -20543,14 +20728,14 @@
                 (name kind)))))))
     (binder op
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (path
             (name driver)
             Bound))))
@@ -20631,7 +20816,7 @@
                     (ctor Top)))))
             (binder g
               (type
-                (mark 0
+                (mark ghost
                   (name u64))))
             (binder grew
               (type
@@ -20881,9 +21066,14 @@
                       (name queued)))
                   (match
                     (binary ==
-                      (binary &
-                        (name group)
-                        (name asked_room))
+                      (path
+                        (call
+                          (name and)
+                          (arg a
+                            (name group))
+                          (arg b
+                            (name asked_room)))
+                        result)
                       (number 0))
                     (branch
                       (ctor Yes)
@@ -21052,14 +21242,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -21140,9 +21330,14 @@
         (let
           (ctor No)
           (binary ==
-            (binary &
-              (name mark)
-              (name on_group))
+            (path
+              (call
+                (name and)
+                (arg a
+                  (name mark))
+                (arg b
+                  (name on_group)))
+              result)
             (number 0))
           (else
             (branch
@@ -21195,14 +21390,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder root
       (type
@@ -21267,7 +21462,7 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder Parks
       (type
@@ -21285,7 +21480,7 @@
             (type
               (name ThreadId)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder step
       (type
@@ -21371,7 +21566,7 @@
                     (ctor Top)))))
             (binder g
               (type
-                (mark 0
+                (mark ghost
                   (name u64))))
             (binder grew
               (type
@@ -22450,14 +22645,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder root
       (type
@@ -22525,7 +22720,7 @@
             (type
               (name View)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder Parks
       (type
@@ -22543,7 +22738,7 @@
             (type
               (name ThreadId)))
           (result
-            (mark 0
+            (mark ghost
               (type))))))
     (binder step
       (type
@@ -22632,14 +22827,14 @@
                 (name kind)))))))
     (binder asked
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (path
             (name driver)
             Bound))))
@@ -22746,7 +22941,7 @@
                     (ctor Top)))))
             (binder g
               (type
-                (mark 0
+                (mark ghost
                   (name u64))))
             (binder grew
               (type
@@ -22921,15 +23116,30 @@
                     (name mail))))
               (block
                 (let
-                  (name group)
-                  (binary &
-                    (name mark)
-                    (const
-                      (binary |
-                        (binary |
-                          (name on_group)
-                          (name on_room))
-                        (name on_bell)))))
+                  (tuple
+                    (field_pat result
+                      (name group)))
+                  (call
+                    (name and)
+                    (arg a
+                      (name mark))
+                    (arg b
+                      (const
+                        (path
+                          (call
+                            (name or)
+                            (arg a
+                              (path
+                                (call
+                                  (name or)
+                                  (arg a
+                                    (name on_group))
+                                  (arg b
+                                    (name on_room)))
+                                result))
+                            (arg b
+                              (name on_bell)))
+                          result)))))
                 (let
                   (ctor Ok
                     (fields
@@ -23087,14 +23297,14 @@
                 (name kind)))))))
     (binder asked
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (path
             (name driver)
             Bound))))
@@ -23287,14 +23497,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder root
       (type
@@ -23373,7 +23583,7 @@
                     (ctor Top)))))
             (binder g
               (type
-                (mark 0
+                (mark ghost
                   (name u64))))
             (binder grew
               (type
@@ -23735,9 +23945,14 @@
                 (let
                   (ctor No)
                   (binary ==
-                    (binary &
-                      (name flight)
-                      (name in_kernel))
+                    (path
+                      (call
+                        (name and)
+                        (arg a
+                          (name flight))
+                        (arg b
+                          (name in_kernel)))
+                      result)
                     (number 0))
                   (else
                     (branch
@@ -24042,9 +24257,14 @@
                 (let
                   (ctor Yes)
                   (binary ==
-                    (binary &
-                      (name flight)
-                      (name completed))
+                    (path
+                      (call
+                        (name and)
+                        (arg a
+                          (name flight))
+                        (arg b
+                          (name completed)))
+                      result)
                     (number 0))
                   (else
                     (branch
@@ -24458,14 +24678,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -24523,11 +24743,16 @@
             (arg a
               (name joiner))
             (arg b
-              (binary &
-                (name joiner)
-                (path
-                  (name driver)
-                  stop_bit)))))
+              (path
+                (call
+                  (name and)
+                  (arg a
+                    (name joiner))
+                  (arg b
+                    (path
+                      (name driver)
+                      stop_bit)))
+                result))))
         (let
           (name who)
           (type
@@ -24616,9 +24841,14 @@
                     (arg tasks
                       (name looked_up))
                     (arg root_bits
-                      (binary |
-                        (name by_join)
-                        (name by_group)))))))))
+                      (path
+                        (call
+                          (name or)
+                          (arg a
+                            (name by_join))
+                          (arg b
+                            (name by_group)))
+                        result))))))))
         (tail
           (loop
             (loop_state i
@@ -24651,9 +24881,14 @@
                             (arg
                               (name tasks))
                             (arg root_bits
-                              (binary |
-                                (name by_join)
-                                (name by_group)))))))))
+                              (path
+                                (call
+                                  (name or)
+                                  (arg a
+                                    (name by_join))
+                                  (arg b
+                                    (name by_group)))
+                                result))))))))
                 (let
                   (tuple
                     (field_pat tasks
@@ -24669,9 +24904,14 @@
                 (tail
                   (match
                     (binary ==
-                      (binary &
-                        (name mark)
-                        (name on_room))
+                      (path
+                        (call
+                          (name and)
+                          (arg a
+                            (name mark))
+                          (arg b
+                            (name on_room)))
+                        result)
                       (number 0))
                     (branch
                       (ctor Yes)
@@ -24716,14 +24956,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -24822,14 +25062,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -24907,14 +25147,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -24990,14 +25230,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -25193,14 +25433,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -25320,9 +25560,14 @@
                 (let
                   (ctor Yes)
                   (binary ==
-                    (binary &
-                      (name key)
-                      (name cancel_key))
+                    (path
+                      (call
+                        (name and)
+                        (arg a
+                          (name key))
+                        (arg b
+                          (name cancel_key)))
+                      result)
                     (number 0))
                   (else
                     (branch
@@ -25358,9 +25603,14 @@
                             (arg
                               (name tasks))
                             (arg bits
-                              (binary |
-                                (name bits)
-                                (name to_visit)))
+                              (path
+                                (call
+                                  (name or)
+                                  (arg a
+                                    (name bits))
+                                  (arg b
+                                    (name to_visit)))
+                                result))
                             (arg got_root
                               (call
                                 (name landed_flight)
@@ -26252,9 +26502,14 @@
                 (let
                   (ctor No)
                   (binary ==
-                    (binary |
-                      (name entries)
-                      (name look))
+                    (path
+                      (call
+                        (name or)
+                        (arg a
+                          (name entries))
+                        (arg b
+                          (name look)))
+                      result)
                     (number 0))
                   (else
                     (branch
@@ -26351,14 +26606,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -26665,14 +26920,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -26806,14 +27061,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -26859,12 +27114,17 @@
                 (name sd))))
           (name tasks))
         (let
-          (name belled)
-          (binary >>
-            (path
-              (name t)
-              waits)
-            (number 32)))
+          (tuple
+            (field_pat result
+              (name belled)))
+          (call
+            (name shift_right)
+            (arg a
+              (path
+                (name t)
+                waits))
+            (arg b
+              (number 32))))
         (tail
           (tuple
             (arg tasks
@@ -26896,11 +27156,11 @@
             (name NotifyMail)))))
     (binder op
       (type
-        (mark 0
+        (mark ghost
           (name NotifyOp))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (path
             (name driver)
             Bound))))
@@ -27018,14 +27278,14 @@
                 (name kind)))))))
     (binder now
       (type
-        (mark 0
+        (mark ghost
           (call
             (name OpOf)
             (arg
               (name kind))))))
     (binder bound
       (type
-        (mark 0
+        (mark ghost
           (path
             (name driver)
             Bound))))
@@ -27107,7 +27367,7 @@
                 (name thread)))))))
     (binder old
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Seat)
             (arg
@@ -27349,7 +27609,7 @@
                           (arg
                             (name thread)))))))
                 (result
-                  (mark 0
+                  (mark ghost
                     (type)))
                 (body
                   (block
@@ -27402,14 +27662,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -27544,14 +27804,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -27710,9 +27970,14 @@
                 (tail
                   (match
                     (binary ==
-                      (binary &
-                        (name mark)
-                        (name on_bell))
+                      (path
+                        (call
+                          (name and)
+                          (arg a
+                            (name mark))
+                          (arg b
+                            (name on_bell)))
+                        result)
                       (number 0))
                     (branch
                       (ctor Yes)
@@ -27826,14 +28091,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -28118,9 +28383,14 @@
                 (let
                   (ctor No)
                   (binary ==
-                    (binary |
-                      (name pending)
-                      (name waits))
+                    (path
+                      (call
+                        (name or)
+                        (arg a
+                          (name pending))
+                        (arg b
+                          (name waits)))
+                      result)
                     (number 0))
                   (else
                     (branch
@@ -28167,9 +28437,14 @@
                     (arg root_until
                       (number 0))
                     (arg look
-                      (binary |
-                        (name held)
-                        (name root_held)))
+                      (path
+                        (call
+                          (name or)
+                          (arg a
+                            (name held))
+                          (arg b
+                            (name root_held)))
+                        result))
                     (arg
                       (name door))
                     (arg
@@ -28242,21 +28517,21 @@
                     (name kind)))))))
         (binder asked
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name OpOf)
                 (arg
                   (name kind))))))
         (binder now
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name OpOf)
                 (arg
                   (name kind))))))
         (binder bound
           (type
-            (mark 0
+            (mark ghost
               (path
                 (name driver)
                 Bound))))
@@ -28612,7 +28887,7 @@
                                   (arg
                                     (name thread)))))))
                         (result
-                          (mark 0
+                          (mark ghost
                             (type)))
                         (body
                           (block
@@ -28744,14 +29019,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder root
       (type
@@ -28816,7 +29091,7 @@
                     (ctor Top)))))
             (binder last
               (type
-                (mark 0
+                (mark ghost
                   (name u64))))
             (binder tasks
               (type
@@ -28834,7 +29109,7 @@
           (loop
             (loop_state g
               (type
-                (mark 0
+                (mark ghost
                   (name u64)))
               (name f))
             (loop_state tasks
@@ -29117,7 +29392,7 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))
@@ -29157,7 +29432,7 @@
                 (name args)))))))
     (binder state
       (type
-        (mark 0
+        (mark ghost
           (call
             (path
               (name F)
@@ -29200,14 +29475,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder root
       (type
@@ -29285,7 +29560,7 @@
                     (name ring)))))
             (binder last
               (type
-                (mark 0
+                (mark ghost
                   (name u64))))
             (binder tasks
               (type
@@ -29322,7 +29597,7 @@
                           (ctor Uninit)))))
                   (binder value
                     (type
-                      (mark 0
+                      (mark ghost
                         (call
                           (path
                             (name F)
@@ -29370,7 +29645,7 @@
           (loop
             (loop_state current
               (type
-                (mark 0
+                (mark ghost
                   (call
                     (path
                       (name F)
@@ -29417,7 +29692,7 @@
                       (name fresh))))))
             (loop_state g
               (type
-                (mark 0
+                (mark ghost
                   (name u64)))
               (name f))
             (loop_state tasks
@@ -29826,9 +30101,14 @@
                                         (tail
                                           (match
                                             (binary ==
-                                              (binary &
-                                                (name group)
-                                                (name yielded))
+                                              (path
+                                                (call
+                                                  (name and)
+                                                  (arg a
+                                                    (name group))
+                                                  (arg b
+                                                    (name yielded)))
+                                                result)
                                               (number 0))
                                             (branch
                                               (ctor Yes)
@@ -30175,9 +30455,14 @@
                                     (arg
                                       (name root_until))
                                     (arg root_bits
-                                      (binary |
-                                        (name root_bits)
-                                        (name by_end)))
+                                      (path
+                                        (call
+                                          (name or)
+                                          (arg a
+                                            (name root_bits))
+                                          (arg b
+                                            (name by_end)))
+                                        result))
                                     (arg
                                       (name root_group))
                                     (arg
@@ -30263,9 +30548,14 @@
                                             (arg
                                               (name root_until))
                                             (arg root_bits
-                                              (binary |
-                                                (name root_bits)
-                                                (name by_turn)))
+                                              (path
+                                                (call
+                                                  (name or)
+                                                  (arg a
+                                                    (name root_bits))
+                                                  (arg b
+                                                    (name by_turn)))
+                                                result))
                                             (arg
                                               (name root_group))
                                             (arg
@@ -30498,9 +30788,14 @@
                                     (arg
                                       (name root_until))
                                     (arg root_bits
-                                      (binary |
-                                        (name root_bits)
-                                        (name by_end)))
+                                      (path
+                                        (call
+                                          (name or)
+                                          (arg a
+                                            (name root_bits))
+                                          (arg b
+                                            (name by_end)))
+                                        result))
                                     (arg
                                       (name root_group))
                                     (arg
@@ -30551,28 +30846,53 @@
                                     (name u64))
                                   (match
                                     (binary ==
-                                      (binary &
-                                        (name root_flight)
-                                        (name in_kernel))
+                                      (path
+                                        (call
+                                          (name and)
+                                          (arg a
+                                            (name root_flight))
+                                          (arg b
+                                            (name in_kernel)))
+                                        result)
                                       (number 0))
                                     (branch
                                       (ctor Yes)
                                       (block
                                         (tail
-                                          (binary |
-                                            (name due)
-                                            (binary &
-                                              (name root_bits)
-                                              (name to_visit))))))
+                                          (path
+                                            (call
+                                              (name or)
+                                              (arg a
+                                                (name due))
+                                              (arg b
+                                                (path
+                                                  (call
+                                                    (name and)
+                                                    (arg a
+                                                      (name root_bits))
+                                                    (arg b
+                                                      (name to_visit)))
+                                                  result)))
+                                            result))))
                                     (branch
                                       (ctor No)
                                       (block
                                         (tail
-                                          (binary |
-                                            (name due)
-                                            (binary &
-                                              (name root_flight)
-                                              (name completed))))))))
+                                          (path
+                                            (call
+                                              (name or)
+                                              (arg a
+                                                (name due))
+                                              (arg b
+                                                (path
+                                                  (call
+                                                    (name and)
+                                                    (arg a
+                                                      (name root_flight))
+                                                    (arg b
+                                                      (name completed)))
+                                                  result)))
+                                            result))))))
                                 (tail
                                   (match
                                     (binary ==
@@ -30609,9 +30929,14 @@
                                             (name u64))
                                           (match
                                             (binary ==
-                                              (binary |
-                                                (name woken)
-                                                (name root_rang))
+                                              (path
+                                                (call
+                                                  (name or)
+                                                  (arg a
+                                                    (name woken))
+                                                  (arg b
+                                                    (name root_rang)))
+                                                result)
                                               (number 0))
                                             (branch
                                               (ctor Yes)
@@ -30798,11 +31123,21 @@
                                             (name u64))
                                           (match
                                             (binary ==
-                                              (binary |
-                                                (binary |
-                                                  (name root_rang)
-                                                  (name early))
-                                                (name late))
+                                              (path
+                                                (call
+                                                  (name or)
+                                                  (arg a
+                                                    (path
+                                                      (call
+                                                        (name or)
+                                                        (arg a
+                                                          (name root_rang))
+                                                        (arg b
+                                                          (name early)))
+                                                      result))
+                                                  (arg b
+                                                    (name late)))
+                                                result)
                                               (number 0))
                                             (branch
                                               (ctor Yes)
@@ -30820,9 +31155,14 @@
                                             (name u64))
                                           (match
                                             (binary ==
-                                              (binary &
-                                                (name got)
-                                                (name completed))
+                                              (path
+                                                (call
+                                                  (name and)
+                                                  (arg a
+                                                    (name got))
+                                                  (arg b
+                                                    (name completed)))
+                                                result)
                                               (number 0))
                                             (branch
                                               (ctor Yes)
@@ -30873,11 +31213,21 @@
                                             (arg
                                               (name root_until))
                                             (arg root_bits
-                                              (binary |
-                                                (binary |
-                                                  (name root_bits)
-                                                  (name by_turn))
-                                                (name rung)))
+                                              (path
+                                                (call
+                                                  (name or)
+                                                  (arg a
+                                                    (path
+                                                      (call
+                                                        (name or)
+                                                        (arg a
+                                                          (name root_bits))
+                                                        (arg b
+                                                          (name by_turn)))
+                                                      result))
+                                                  (arg b
+                                                    (name rung)))
+                                                result))
                                             (arg
                                               (name root_group))
                                             (arg root_flight
@@ -30951,9 +31301,14 @@
                                         (let
                                           (ctor Yes)
                                           (binary ==
-                                            (binary &
-                                              (name root_flight)
-                                              (name in_kernel))
+                                            (path
+                                              (call
+                                                (name and)
+                                                (arg a
+                                                  (name root_flight))
+                                                (arg b
+                                                  (name in_kernel)))
+                                              result)
                                             (number 0))
                                           (else
                                             (branch
@@ -30962,9 +31317,14 @@
                                                 (let
                                                   (ctor Yes)
                                                   (binary ==
-                                                    (binary &
-                                                      (name root_flight)
-                                                      (name completed))
+                                                    (path
+                                                      (call
+                                                        (name and)
+                                                        (arg a
+                                                          (name root_flight))
+                                                        (arg b
+                                                          (name completed)))
+                                                      result)
                                                     (number 0))
                                                   (else
                                                     (branch
@@ -31598,14 +31958,14 @@
         (name ThreadId)))
     (binder places
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Places)
             (arg
               (name thread))))))
     (binder f
       (type
-        (mark 0
+        (mark ghost
           (name u64))))
     (binder tasks
       (type
@@ -31873,7 +32233,7 @@
           (name Machine))))
     (binder args
       (type
-        (mark 0
+        (mark ghost
           (path
             (name F)
             Args))))

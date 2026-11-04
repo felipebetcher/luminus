@@ -7,7 +7,7 @@
 //! word `loop` in place of `function`. The hypotheses of a branch of a
 //! `match` print after its pattern as `with (h: T, ...)`.
 //!
-//! A binder prints as the source writes it: `name: 0 T`, `name: 1 T`,
+//! A binder prints as the source writes it: `name: ghost T`, `name: linear T`,
 //! `name: const T`, `name: T = default` (`lang.md` 1.2 and 2.3).
 //!
 //! A call writes what its source writes (`lang.md` 2.3): a named argument as
@@ -20,7 +20,7 @@
 //! A fourth is written only when a caller hands over [`InferredMarks`]: the
 //! marks a body carries no mark for, those of a binding and of the state of a
 //! loop (`lang.md` 1.2). They are written where the source writes none, and
-//! the erased one is written `0`, which the source never writes: a reader of
+//! the erased one is written `ghost`, which the source never writes: a reader of
 //! a dump wants to tell "inferred erased" from "nothing was inferred".
 
 use std::fmt::Write as _;
@@ -154,26 +154,26 @@ impl InferredMarks for NothingInferred {
     }
 }
 
-/// How an inferred mark is written. The erased one is written `0` here and
+/// How an inferred mark is written. The erased one is written `ghost` here and
 /// nowhere else: on a binder of a signature it is written by leaving it out
 /// (`lang.md` 1.1), but a reader of a dump has to tell it from a mark that no
 /// pass inferred.
 fn inferred_text(mark: Mark) -> &'static str {
     match mark {
-        Mark::Erased => "0",
-        Mark::One => "1",
-        Mark::Many => "*",
+        Mark::Erased => "ghost",
+        Mark::One => "linear",
+        Mark::Many => "free",
         Mark::Tracked => "tracked",
     }
 }
 
-/// How a written mark stands in front of a binder's type: `0 T`, `1 T`,
+/// How a written mark stands in front of a binder's type: `ghost T`, `linear T`,
 /// `tracked T`, or nothing (`lang.md` 1.2).
 fn written_text(written: Written) -> &'static str {
     match written {
         Written::None => "",
-        Written::Ghost => "0 ",
-        Written::Once => "1 ",
+        Written::Ghost => "ghost ",
+        Written::Once => "linear ",
         Written::Tracked => "tracked ",
     }
 }
@@ -695,7 +695,7 @@ impl<'a> Printer<'a> {
             }
             Term::Pi(telescope, result, class) => {
                 let prefix = match class {
-                    PiClass::Zero => "0 function ",
+                    PiClass::Zero => "ghost function ",
                     PiClass::Tracked => "tracked function ",
                     PiClass::Computed => "function ",
                 };
@@ -1262,7 +1262,7 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// A tuple type, `(a: T, b: U)`, with `0` in front when that is its
+    /// A tuple type, `(a: T, b: U)`, with `ghost` in front when that is its
     /// written class. A later field names an earlier one bare
     /// (`lang.md` 2.13).
     fn tuple_ty(&mut self, telescope: TelescopeId, class: Option<Class>, depth: u32) {
@@ -1277,7 +1277,7 @@ impl<'a> Printer<'a> {
     }
 
     /// The fields of a tuple type that is the type of some value of a type
-    /// former (`lang.md` 2.3): every field is written `0` but the last,
+    /// former (`lang.md` 2.3): every field is written `ghost` but the last,
     /// which is the value and whose type is a former applied.
     fn some_fields(&self, telescope: TelescopeId) -> Option<(usize, TermId)> {
         let binders = self.store.telescope(telescope)?;
@@ -1660,7 +1660,7 @@ impl<'a> Printer<'a> {
         binders.len()
     }
 
-    /// One binder, `name: 1 T`. Its type is under the binders before it, so
+    /// One binder, `name: linear T`. Its type is under the binders before it, so
     /// it is written before the name is pushed. `inferred` is the mark a pass
     /// found for a binder the source writes none on.
     fn binder(&mut self, binder: Binder, depth: u32, inferred: Option<Mark>) {

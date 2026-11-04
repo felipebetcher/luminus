@@ -1,6 +1,6 @@
 // bad_mark.lus
-// The only marks are `0`, `1` and `*` (lang.md 2.1). Another number before
-// the type of a binder is a number, and the name after it is the unexpected
-// token, so the error is on this line.
+// A class is written as a word, `free`, `linear` or `ghost` (lang.md 2.1).
+// A number before the type of a binder is a number, and the name after it is
+// the unexpected token, so the error is on this line.
 
 weighed = function (a: 2 u64) -> u64 { a };   //~ ERROR LUS0001

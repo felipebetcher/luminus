@@ -59,7 +59,7 @@ fn taken_apart(
 }
 
 /// ```text
-/// point = function (p: Ref(Point), old: 0 Point, access: Access(p, .Init(old)))
+/// point = function (p: Ref(Point), old: ghost Point, access: Access(p, .Init(old)))
 ///     -> Access(p, .Init(old)) {
 ///     c: T = cut(access);              // with `Taken::Bound`
 ///     match <c or cut(access)> { (x, y, s) =>

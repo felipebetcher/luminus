@@ -16,7 +16,7 @@ use crate::store::TermStore;
 use crate::term::{Range, Term, Unfold};
 
 /// How many globals deep a height is read before a deeper one counts as
-/// `0`: a bound on the walk, which only orders what conversion unfolds.
+/// `ghost`: a bound on the walk, which only orders what conversion unfolds.
 const HEIGHT_DEPTH: usize = 256;
 
 /// What kind of top-level thing a global is.
@@ -536,13 +536,13 @@ pub struct Signature {
     /// formula reads all of those through the types of its fields.
     formulas: Vec<OnceLock<ClassFormula>>,
     /// The same, as a value held `tracked` reads its fields: there a
-    /// `0 type` has the class its fields give (`lang.md` 2.4).
+    /// `ghost type` has the class its fields give (`lang.md` 2.4).
     held_formulas: Vec<OnceLock<ClassFormula>>,
     /// The same, with only what is known counted: a field whose class only
     /// counts as one, by the sort of a variable or of a field, adds nothing
     /// (rule 2 of `lang.md` 1.3).
     known_formulas: Vec<OnceLock<ClassFormula>>,
-    /// The top-level definitions written `0 T`: ghost constants, erased
+    /// The top-level definitions written `ghost T`: ghost constants, erased
     /// whatever the class of `T`, with no place in code (`lang.md` 1.2).
     ghosts: BTreeSet<GlobalId>,
     /// The module each global is defined in, by its number in the run, for
@@ -583,7 +583,7 @@ pub struct Signature {
     /// emptied with the class formulas, which it reads.
     code_binders: Vec<OnceLock<Vec<bool>>>,
     /// For each global whose type is a function type, which of the binders
-    /// of its first `Pi` hold their argument at `0`: the arguments of a call
+    /// of its first `Pi` hold their argument at `ghost`: the arguments of a call
     /// that stand in an erased position. Computed the first time a call
     /// asks, and emptied with the class formulas, which it reads.
     erased_binders: Vec<OnceLock<Vec<bool>>>,
@@ -623,10 +623,10 @@ impl Signature {
         id
     }
 
-    /// The definitional height of a global: `0` for one that does not unfold,
+    /// The definitional height of a global: `ghost` for one that does not unfold,
     /// an `extern` or an opaque definition, and one more than the highest
     /// global its body names for any other. A global met again while its
-    /// own height is asked counts as `0`. Conversion unfolds the higher of two
+    /// own height is asked counts as `ghost`. Conversion unfolds the higher of two
     /// calls first, so that the two meet at one head before either unfolds
     /// past it.
     ///
@@ -636,7 +636,7 @@ impl Signature {
     /// body of the global once, node by node, through [`crate::children::children`],
     /// and asks itself the height of each other global the body names, so it walks
     /// the bodies of every global the body reaches, down to `HEIGHT_DEPTH` deep. A
-    /// global met again while it is asked counts `0`. A height is kept only when no
+    /// global met again while it is asked counts `ghost`. A height is kept only when no
     /// definition it read was missing a body; one that is not kept is walked again at
     /// the next call, and the walk takes the size of the bodies it reaches.
     ///
@@ -838,7 +838,7 @@ impl Signature {
         Ok(())
     }
 
-    /// Makes a definition a ghost constant: it was written `0 T`, so it is
+    /// Makes a definition a ghost constant: it was written `ghost T`, so it is
     /// erased and has no place in code (`lang.md` 1.2). The elaborator says
     /// so as it declares the global, so a rewind to before the declaration
     /// takes it back with the global.
@@ -858,7 +858,7 @@ impl Signature {
         Ok(())
     }
 
-    /// True when the global is a definition written `0 T`, a ghost constant.
+    /// True when the global is a definition written `ghost T`, a ghost constant.
     pub fn is_ghost(&self, id: GlobalId) -> bool {
         self.ghosts.contains(&id)
     }
@@ -1163,7 +1163,7 @@ impl Signature {
         }
     }
 
-    /// Which binders of a global hold their argument at `0`, when a call
+    /// Which binders of a global hold their argument at `ghost`, when a call
     /// asked since the last change to the declarations.
     ///
     /// # Cost
@@ -1183,7 +1183,7 @@ impl Signature {
         )
     }
 
-    /// Keeps which binders of a global hold their argument at `0`, as
+    /// Keeps which binders of a global hold their argument at `ghost`, as
     /// [`Signature::keep_code_binders`] keeps the others.
     pub fn keep_erased_binders(&self, id: GlobalId, binders: Vec<bool>) {
         if let Some(cell) = self.erased_binders.get(id.index() as usize) {
@@ -1446,7 +1446,7 @@ impl Signature {
         self.code_binders.clear();
         self.code_binders
             .resize_with(self.globals.len(), OnceLock::new);
-        // So is whether a binder holds its argument at `0`.
+        // So is whether a binder holds its argument at `ghost`.
         self.erased_binders.clear();
         self.erased_binders
             .resize_with(self.globals.len(), OnceLock::new);

@@ -1,14 +1,14 @@
-// A `0 function` declaration has no code (lang.md 2.2). One whose result is
-// of class `1` or `*` was written to run, and may be called in runtime code
+// A `ghost function` declaration has no code (lang.md 2.2). One whose result is
+// of class `linear` or `free` was written to run, and may be called in runtime code
 // only when its runtime parameters and its result all have no size: then it
 // produces nothing, and the checker verifies that, so "this is not an
 // instruction" is checked and not a comment (lang.md 2.2 and 3.3).
 // `weigh` gives back a `Heap`, which has no size, but `x` is a `u64`, which
 // the backend lays out in eight bytes: the declaration would have to move a
-// value and there is no instruction behind it. A `function` without the `0`
+// value and there is no instruction behind it. A `function` without the `ghost`
 // is the word for that.
 // The marker is on the declaration.
 
-pub Heap = 1 type { Heap };
+pub Heap = linear type { Heap };
 
-pub extern weigh: 0 function (heap: Heap, x: u64) -> Heap;   //~ ERROR LUS6001
+pub extern weigh: ghost function (heap: Heap, x: u64) -> Heap;   //~ ERROR LUS6001

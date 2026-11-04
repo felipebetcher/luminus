@@ -22,13 +22,13 @@ sorted = function (
     values: Ref(Array(u64, nat(count))),
     access: Access(values, [.Uninit; nat(count)]),
     small: Lt(nat(count), pow2(32)),
-) -> (cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         xs: List(u64) = .Nil,
         xs_ok: Eq(nat(i), length(xs)),
         i_ok: Le(nat(i), nat(count)),
-        cells: 0 Array(u64, nat(count)),
+        cells: ghost Array(u64, nat(count)),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u64))),
         access: Access(values, cells),
     ) {
@@ -54,7 +54,7 @@ sorted = function (
 find = function (
     count: u64,
     values: Ref(Array(u64, nat(count))),
-    cells: 0 Array(u64, nat(count)),
+    cells: ghost Array(u64, nat(count)),
     filled: Filled(cells),
     read: Access(values, cells),
     key: u64,
@@ -79,7 +79,7 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     inputs: Array(u64, 2) = [65536, 10000000];
     count = inputs[0];
     searches = inputs[1];
-    .Some(value = (at = values)) = memory.alloc_array(count, T = u64).made else {
+    .Some(value = (at = values)) = memory.allocate_array(count, T = u64).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = cells, filled = filled) = sorted(count, values);
@@ -92,10 +92,10 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     ) {
         .Yes = k < searches else { .No { total } };
         y = data.next(x);
-        (index) = find(count, values, key = { y >> 33 } % 196610, cells = cells, filled = filled);
+        (index) = find(count, values, key = { shift_right(a = y, b = 33).result } % 196610, cells = cells, filled = filled);
         self(k = k + 1, x = y, total = total + index)
     };
-    memory.free_array(at = values);
+    memory.deallocate_array(at = values);
     close_heap();
     report.print_hex(value = total);
     .Ok(value = { })

@@ -8,12 +8,12 @@
 
 pub extern look: function (
     n: Nat, at: Ref(Array(u64, n)), k: Nat, inside: Lt(k, n),
-    c: Content(u64), d: 0 Array(u64, sub(n, add(k, 1))),
+    c: Content(u64), d: ghost Array(u64, sub(n, add(k, 1))),
     cell: Access(at_cell(at, k), c),
     rest: Access(at_offset(at, add(k, 1), count = sub(n, add(k, 1))), d),
 ) -> (cell, rest);
 
-pub f = function (n: Nat, at: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(at, cells), k: Nat, inside: Lt(k, n))
-    -> (now: 0 Array(u64, n), access: Access(at, now)) {
+pub f = function (n: Nat, at: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(at, cells), k: Nat, inside: Lt(k, n))
+    -> (now: ghost Array(u64, n), access: Access(at, now)) {
     look(at, k = k);   //~ ERROR LUS4018
 };

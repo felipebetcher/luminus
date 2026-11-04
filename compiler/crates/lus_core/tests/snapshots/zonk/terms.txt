@@ -1,5 +1,5 @@
 -- a meta in the type of a later binder
-function (T: 0 Type, x: T) -> T
+function (T: ghost Type, x: T) -> T
 
 -- a meta in the motive, in each branch and in the catch-all
 function (n: Nat) { match n as m return Nat { zero => n, succ(pred) => pred, _ => n, }; }

@@ -10,7 +10,7 @@ State = type { Idle, Counting(count: u64, step: u64), Done(total: u64) };
 
 // One step of the state at `at`: `.Idle` starts counting, `.Counting` adds
 // its step until the count reaches 4 and then is done, `.Done` stays.
-step = function (at: Ref(State), old: 0 State, access: Access(at, old)) -> (now: 0 State, access: Access(at, now)) {
+step = function (at: Ref(State), old: ghost State, access: Access(at, old)) -> (now: ghost State, access: Access(at, now)) {
     match at {
         .Idle {
             mut at.deref = .Counting(count = 0, step = 2);
@@ -31,7 +31,7 @@ step = function (at: Ref(State), old: 0 State, access: Access(at, old)) -> (now:
 };
 
 // The total of a state that is done, or 0.
-total = function (at: Ref(State), old: 0 State, access: Access(at, old, part = _)) -> (total: u64, access) {
+total = function (at: Ref(State), old: ghost State, access: Access(at, old, part = _)) -> (total: u64, access) {
     match at {
         .Done { (total = at.total) }
         _ { (total = 0) }

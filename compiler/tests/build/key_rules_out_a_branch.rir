@@ -1,6 +1,6 @@
 variant Pick_i64_i64 { Wide(i64); Narrow(i64); Empty; }
-symbol six() -> i64
 symbol exit(int)
+symbol six() -> i64
 
 function main_dmain() -> () {
 b0():

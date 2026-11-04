@@ -19,7 +19,7 @@
 atomic = std.atomic;
 threads = std.threads;
 invariant = std.invariant;
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Ref, Access) = std.memory;
 (Event, Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
@@ -36,7 +36,7 @@ phase = function (value: u64) -> Phase {
 // The content of the invariant: the flag, with its state and its last write.
 // The flag guards nothing.
 Flag = function (at: Ref(u64), id: Name) -> tracked Type {
-    (value: 0 u64, w: Write, cell: Cell(at, id, phase, value, w))
+    (value: ghost u64, w: Write, cell: Cell(at, id, phase, value, w))
 };
 
 // Makes the flag atomic and puts it in a new invariant. The first write is of

@@ -16,15 +16,15 @@ report = bench.report;
 scramble = function (
     count: u64,
     values: Ref(Array(u64, nat(count))),
-    given: 0 Array(u64, nat(count)),
+    given: ghost Array(u64, nat(count)),
     given_filled: Filled(given),
     whole: Access(values, given),
     seed: u64,
-) -> (cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         x = seed,
-        cells: 0 Array(u64, nat(count)),
+        cells: ghost Array(u64, nat(count)),
         filled: Filled(cells),
         access: Access(values, cells),
     ) {
@@ -43,19 +43,19 @@ sift = function (
     count: u64,
     small: Lt(nat(count), pow2(62)),
     values: Ref(Array(u64, nat(count))),
-    given: 0 Array(u64, nat(count)),
+    given: ghost Array(u64, nat(count)),
     given_filled: Filled(given),
     whole: Access(values, given),
     start: u64,
     end: u64,
     end_ok: Le(nat(end), nat(count)),
     start_ok: Lt(nat(start), nat(end)),
-) -> (cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         root: u64 = start,
         root_ok: Lt(nat(root), nat(end)),
         fuel = wf_nat(n = sub(nat(end), nat(root))),
-        cells: 0 Array(u64, nat(count)),
+        cells: ghost Array(u64, nat(count)),
         filled: Filled(cells),
         access: Access(values, cells),
     ) {
@@ -88,15 +88,15 @@ heap_sort = function (
     count: u64,
     small: Lt(nat(count), pow2(62)),
     values: Ref(Array(u64, nat(count))),
-    given: 0 Array(u64, nat(count)),
+    given: ghost Array(u64, nat(count)),
     given_filled: Filled(given),
     whole: Access(values, given),
-) -> (cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
     // The heap: each cell from the last parent to the first goes down.
-    heap: (cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) = loop (
+    heap: (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) = loop (
         k: u64 = count / 2,
         k_ok: Le(nat(k), div(nat(count), 2)),
-        cells: 0 Array(u64, nat(count)),
+        cells: ghost Array(u64, nat(count)),
         filled: Filled(cells),
         access: Access(values, cells),
     ) {
@@ -110,7 +110,7 @@ heap_sort = function (
     loop (
         end: u64 = count,
         end_ok: Le(nat(end), nat(count)),
-        cells: 0 Array(u64, nat(count)) = built,
+        cells: ghost Array(u64, nat(count)) = built,
         filled: Filled(cells) = built_filled,
         access: Access(values, cells),
     ) {
@@ -129,14 +129,14 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     inputs: Array(u64, 2) = [65536, 150];
     count = inputs[0];
     passes = inputs[1];
-    .Some(value = (at = values)) = memory.alloc_array(count, T = u64).made else {
+    .Some(value = (at = values)) = memory.allocate_array(count, T = u64).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = start, filled = start_filled) = data.random_u64(count, values, seed = 1);
-    done: (total: u64, cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) = loop (
+    done: (total: u64, cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) = loop (
         p: u64 = 0,
         total: u64 = 0,
-        cells: 0 Array(u64, nat(count)) = start,
+        cells: ghost Array(u64, nat(count)) = start,
         filled: Filled(cells) = start_filled,
         access: Access(values, cells),
     ) {
@@ -145,10 +145,10 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         (cells = sorted, filled = sorted_filled) = heap_sort(count, values, given = mixed, given_filled = mixed_filled);
         a = values[p * 7919 % count];
         b = values[count / 2];
-        self(p = p + 1, total = total ^ a ^ b)
+        self(p = p + 1, total = xor(a = xor(a = total, b = a).result, b).result)
     };
     (total) = done;
-    memory.free_array(at = values);
+    memory.deallocate_array(at = values);
     close_heap();
     report.print_hex(value = total);
     .Ok(value = { })

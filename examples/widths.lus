@@ -1,12 +1,14 @@
 // widths.lus
-// One use of each integer type and of each operator.
+// One use of each integer type, of each operator and of each operation of
+// bits.
 //
 // An operator takes two operands of one type, and its result has that type: a
 // literal takes the type of the other operand (lang.md 2.12). What each one
 // owes is decided where it stands, from the parameters and from the bounds of
 // the type, and nothing is checked when the program runs:
-//   mix       u8    & | ^     owe nothing
-//   swap      u16   << >>     8 is below 16
+//   mix       u8    and or xor  owe nothing
+//   swap      u16   shift_left  8 is below 16
+//                   shift_right
 //   whole     u32   / * + %   by a literal; the tens and the units are `x`
 //   middle    u64   - / +     `ordered` gives the difference, and the sum is
 //                             not above `high`
@@ -32,11 +34,11 @@
 (Host, puts) = std.effects;
 
 mix = function (a: u8, b: u8) -> u8 {
-    { a & b } | { a ^ b }
+    or(a = and(a, b).result, b = xor(a, b).result).result
 };
 
 swap = function (x: u16) -> u16 {
-    x << 8 | x >> 8
+    or(a = shift_left(a = x, b = 8).result, b = shift_right(a = x, b = 8).result).result
 };
 
 whole = function (x: u32) -> u32 {

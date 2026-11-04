@@ -3,7 +3,7 @@
 //! an action or binds a local with an address (2.10). A body calls an action
 //! when it mentions one in a position that runs or is tracked, or calls
 //! there through a function value of a type that takes or gives a value
-//! used once, not held at `0`: a parameter, a field of a key. Typing, which
+//! used once, not held at `ghost`: a parameter, a field of a key. Typing, which
 //! knows the types of the locals, finds such calls ([`acts_through`]). A
 //! call of an action is no term: it never reduces, and what it gives is a new value that only
 //! its result type speaks of. The signature carries
@@ -151,7 +151,7 @@ fn acts_by_type<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<bo
 }
 
 /// The kind of the global `id` of type `ty` (`lang.md` 1.2, 2.8): what may
-/// not end runs, a definition written `0 T` is erased, and any other is as
+/// not end runs, a definition written `ghost T` is erased, and any other is as
 /// its type says. Where the type leaves it open, the table of kinds says it.
 ///
 /// # Cost
@@ -325,7 +325,7 @@ fn holds_action<S: Terms>(
                     return Err(kernel.refuse_at(at, Why::Malformed));
                 };
                 let ty = local.ty.clone();
-                // A value held at `0` or `tracked` holds no code address of
+                // A value held at `ghost` or `tracked` holds no code address of
                 // the program: it is out of it (`lang.md` 1.2, 2.4, 2.15).
                 if cx.zero_at(lvl)
                     || cx.tracked_at(lvl)
@@ -621,7 +621,7 @@ fn read_loop_body<S: Terms>(
 }
 
 /// True when the value `fun`, typed already in `cx`, is a function of an
-/// erased function type: a value of it is of class `0`, held at `0`
+/// erased function type: a value of it is of class `ghost`, held at `ghost`
 /// wherever it stands (`lang.md` 1.2).
 fn held_at_zero<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -642,13 +642,13 @@ fn held_at_zero<S: Terms>(
 /// a call of an action by its name is. `via = function (ops: const Ops(id),
 /// n: u64) -> … { ops.take(n) }` is an action as the same body with a global
 /// name in place of `ops.take` is. A global is read by the table of
-/// actions. A function value held at `0` runs nothing: one of an erased or
-/// a tracked function type, which is of class `0` (1.2, 2.5), or one read
-/// off a local held at `0`.
+/// actions. A function value held at `ghost` runs nothing: one of an erased or
+/// a tracked function type, which is of class `ghost` (1.2, 2.5), or one read
+/// off a local held at `ghost`.
 ///
 /// # Cost
 ///
-/// Constant when the position, the kind, the head or a local held at `0`
+/// Constant when the position, the kind, the head or a local held at `ghost`
 /// decides: the last walks the chain of projections of `fun` once. Otherwise
 /// one [`class::takes_or_gives_once_in`] on `fun_ty`: a `whnf` of the type, and
 /// a read of the class of each binder and of the result. [`crate::typing`] asks
@@ -680,9 +680,9 @@ pub(crate) fn acts_through<S: Terms>(
     class::takes_or_gives_once_in(kernel, cx, fun_ty)
 }
 
-/// True when `term`, among the locals of `cx`, is a local held at `0`, or a
+/// True when `term`, among the locals of `cx`, is a local held at `ghost`, or a
 /// projection of a projection, and so on, of one: a field of a value held
-/// at `0` is held there too (`lang.md` 2.4).
+/// at `ghost` is held there too (`lang.md` 2.4).
 fn off_a_local_held_at_zero<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, term: TermId) -> bool {
     let mut at = term;
     loop {
@@ -699,7 +699,7 @@ fn off_a_local_held_at_zero<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, term
 /// True when the call of `fun` with `args`, typed already in `cx`, is a term
 /// (rule 6 of `lang.md` 1.3): its callee is no action, and every argument
 /// that holds a code address is closed and holds no action. A call through a
-/// function value that is not known is no term; a function held at `0` is
+/// function value that is not known is no term; a function held at `ghost` is
 /// closed, so a call through it is one. A constructor, a type former and a
 /// decided hole run nothing.
 ///
@@ -774,11 +774,11 @@ pub(crate) fn is_term<S: Terms>(
         // known function (`lang.md` 2.14).
         Some(Term::Var(ix))
             if Lvl::of_index(cx.depth(), ix).is_some_and(|lvl| cx.names_loop_at(lvl)) => {}
-        // A function value held at `0` is closed, whatever it is read off:
+        // A function value held at `ghost` is closed, whatever it is read off:
         // a field of a record in the program included, or of the machine of
         // an async function at its keys, whose other fields hold its steps.
-        // A value of an erased function type is of class `0` (`lang.md`
-        // 1.2), so it is held at `0`, and nothing there runs (rule 6 of 1.3).
+        // A value of an erased function type is of class `ghost` (`lang.md`
+        // 1.2), so it is held at `ghost`, and nothing there runs (rule 6 of 1.3).
         _ => {
             if !held_at_zero(kernel, cx, fun)?
                 && (holds_action(kernel, cx, fun)? || !typing::is_closed(kernel, cx, fun)?)
@@ -794,9 +794,9 @@ pub(crate) fn is_term<S: Terms>(
     let ValueKind::Pi(telescope, _, _) = fun_ty.kind() else {
         return Ok(true);
     };
-    // A callee whose type is of class `0`, a type former, an erased function
+    // A callee whose type is of class `ghost`, a type former, an erased function
     // or a tracked one, has no binder in the program (`lang.md` 1.2, 2.5):
-    // each is held at `0` or `tracked`, so no argument of it is a code
+    // each is held at `ghost` or `tracked`, so no argument of it is a code
     // address that the call could run.
     let kind = match store.term(fun) {
         Some(Term::Global(id)) => class::kind_of_global(kernel, id, Origin::CHECKER)?,

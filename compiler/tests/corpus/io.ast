@@ -183,7 +183,7 @@
                     (name size)))))))))
     (binder content
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -304,7 +304,7 @@
                             (name from)))))))))))
         (binder cells
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -588,7 +588,7 @@
                     (name size)))))))))
     (binder content
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -674,7 +674,7 @@
                         (name from)))))))))))
     (binder after
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -736,7 +736,7 @@
       (tuple_type
         (binder now
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -890,7 +890,7 @@
                     (name size)))))))))
     (binder content
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -976,7 +976,7 @@
                         (name from)))))))))))
     (binder cells
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -1303,7 +1303,7 @@
         (name usize)))
     (binder start
       (type
-        (mark 0
+        (mark ghost
           (name usize))))
     (binder sent
       (type
@@ -1451,7 +1451,7 @@
       (binder waits
         (type
           (name Waits)))
-      (binder free
+      (binder nonblocking
         (type
           (call
             (name Free)
@@ -1476,7 +1476,7 @@
                       (name size)))))))))
       (binder cells
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -1730,8 +1730,8 @@
                             (name waits))
                           (arg open
                             (name usable))
-                          (arg free
-                            (name free))
+                          (arg nonblocking
+                            (name nonblocking))
                           (arg n
                             (call
                               (name sub)
@@ -2012,7 +2012,7 @@
                     (name size)))))))))
     (binder content
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -2040,7 +2040,7 @@
       (tuple_type
         (binder now
           (type
-            (mark 0
+            (mark ghost
               (call
                 (name Array)
                 (arg
@@ -2141,7 +2141,7 @@
                 (name size)))))))
     (binder start
       (type
-        (mark 0
+        (mark ghost
           (name usize))))
     (binder since
       (type
@@ -2244,7 +2244,7 @@
       (binder waits
         (type
           (name Waits)))
-      (binder free
+      (binder nonblocking
         (type
           (call
             (name Free)
@@ -2269,7 +2269,7 @@
                       (name size)))))))))
       (binder before
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -2333,7 +2333,7 @@
                       (name size)))))))
           (binder after
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -2389,7 +2389,7 @@
                           (name size)))))))
               (loop_state content
                 (type
-                  (mark 0
+                  (mark ghost
                     (call
                       (name Array)
                       (arg
@@ -2557,8 +2557,8 @@
                             (name waits))
                           (arg open
                             (name usable))
-                          (arg free
-                            (name free))
+                          (arg nonblocking
+                            (name nonblocking))
                           (arg n
                             (call
                               (name sub)
@@ -2846,7 +2846,7 @@
                     (name size)))))))))
     (binder content
       (type
-        (mark 0
+        (mark ghost
           (call
             (name Array)
             (arg
@@ -3062,7 +3062,7 @@
       (binder waits
         (type
           (name Waits)))
-      (binder free
+      (binder nonblocking
         (type
           (call
             (name Free)
@@ -3087,7 +3087,7 @@
                       (name size)))))))))
       (binder before
         (type
-          (mark 0
+          (mark ghost
             (call
               (name Array)
               (arg
@@ -3188,7 +3188,7 @@
                       (name size)))))))
           (binder after
             (type
-              (mark 0
+              (mark ghost
                 (call
                   (name Array)
                   (arg
@@ -3248,7 +3248,7 @@
                           (name size)))))))
               (loop_state content
                 (type
-                  (mark 0
+                  (mark ghost
                     (call
                       (name Array)
                       (arg
@@ -3489,8 +3489,8 @@
                             (name waits))
                           (arg open
                             (name usable))
-                          (arg free
-                            (name free))
+                          (arg nonblocking
+                            (name nonblocking))
                           (arg n
                             (call
                               (name sub)

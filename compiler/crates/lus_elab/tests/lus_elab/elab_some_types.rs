@@ -24,7 +24,7 @@ use lus_testkit::{repo_root, snapshot};
 
 /// The prelude, as the library writes it.
 const PRELUDE: &str = "\
-pub Unit = * type { pub Unit };
+pub Unit = free type { pub Unit };
 pub Empty = type { };
 pub Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
@@ -36,7 +36,7 @@ pub Option = type (T: Type) {
     pub None,
     pub Some(value: T),
 };
-pub Dec = * type (P: 0 Type) {
+pub Dec = free type (P: ghost Type) {
     pub Yes(proof: P),
     pub No(refutation: Not(P)),
 };
@@ -44,7 +44,7 @@ pub Nat = type {
     pub Zero,
     pub Succ(pred: Self),
 };
-pub List = 0 type (T: Type) {
+pub List = ghost type (T: Type) {
     pub Nil,
     pub Cons(head: T, tail: Self(T)),
 };
@@ -54,13 +54,13 @@ pub length = function (T: Type, items: List(T)) -> Nat {
         .Cons(_, tail) { .Succ(self(tail)) }
     }
 };
-pub Content = 0 type (T: Type) {
+pub Content = ghost type (T: Type) {
     pub Uninit,
     pub Init(value: T),
 };
-pub Trivial = 0 type { pub Trivial };
-pub Filled = function (T: Type, value: T) -> 0 Type { Trivial };
-pub Full = 0 type (T: Type, content: Content(T)) {
+pub Trivial = ghost type { pub Trivial };
+pub Filled = function (T: Type, value: T) -> ghost Type { Trivial };
+pub Full = ghost type (T: Type, content: Content(T)) {
     pub Full(value: T, filled: Filled(value)): Self(.Init(value)),
 };
 ";
@@ -76,16 +76,16 @@ pub extern equal: function (a: u64, b: u64) -> Dec(Eq(a, b));
 /// `memory.lus`, as far as the programs go. `at_cell` is an erased function
 /// that takes an address and gives one: it names an address in a type.
 const MEMORY: &str = "\
-pub extern Ref: function (T: Type) -> * Type;
-pub Above = 0 type { Last(n: Nat), More(n: Nat, rest: Self) };
-pub Part = 0 type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };
+pub extern Ref: function (T: Type) -> free Type;
+pub Above = ghost type { Last(n: Nat), More(n: Nat, rest: Self) };
+pub Part = ghost type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };
 pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)
     -> tracked Type;
-pub extern Gave: function (T: tracked Type, token: 0 T, rest: Type) -> 0 Type;
+pub extern Gave: function (T: tracked Type, token: ghost T, rest: Type) -> ghost Type;
 pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1, taken: Type = Unit)
     -> tracked Type;
 pub extern read: function (
-    T: * Type,
+    T: free Type,
     at: Ref(T),
     content: Content(T),
     part: Part,
@@ -93,23 +93,23 @@ pub extern read: function (
     access: Access(at, content, part),
 ) -> (got: T, same: Eq(.Init(got), content), access);
 pub extern move_out: function (
-    T: 1 Type,
+    T: linear Type,
     at: Ref(T),
     content: Content(T),
     full: Full(content),
     access: Access(at, content),
 ) -> (got: T, same: Eq(.Init(got), content), access: Access(at, .Uninit));
-pub extern write: function (T: 1 Type, at: Ref(T), access: Access(at, .Uninit), value: T)
+pub extern write: function (T: linear Type, at: Ref(T), access: Access(at, .Uninit), value: T)
     -> (access: Access(at, value));
 pub extern forget: tracked function (
-    T: * Type,
+    T: free Type,
     at: Ref(T),
     content: Content(T),
     access: Access(at, content),
 ) -> (access: Access(at, .Uninit));
-pub extern Region: 0 Type;
+pub extern Region: ghost Type;
 pub extern heap: Region;
-pub extern at_cell: 0 function (T: 1 Type, at: Ref(T), i: Nat) -> Ref(T);
+pub extern at_cell: ghost function (T: linear Type, at: Ref(T), i: Nat) -> Ref(T);
 ";
 
 /// A module of types with parameters to leave out.
@@ -124,10 +124,10 @@ pub extern at_cell: 0 function (T: 1 Type, at: Ref(T), i: Nat) -> Ref(T);
 /// marked sort, so `K.State` is a token type where `K` is a key.
 const SHELF: &str = "\
 (Region, heap) = std.memory;
-pub Shelf = type (T: * Type, items: List(T), id: Region = heap) {
+pub Shelf = type (T: free Type, items: List(T), id: Region = heap) {
     pub Shelf(len: u64, len_ok: Eq(nat(len), length(items))),
 };
-pub Keeper = * type (id: Region) {
+pub Keeper = free type (id: Region) {
     pub Keeper(State: tracked Type, touch: function (state: State, x: u64) -> (state, got: u64)),
 };
 pub extern Plain: tracked Type;
@@ -137,11 +137,11 @@ pub extern other: Region;
 pub extern Odd: tracked Type;
 pub extern odd_touch: function (state: Odd, x: u64) -> (state, got: u64);
 pub odd: Keeper(other) = .Keeper(touch = odd_touch);
-pub Rack = type (T: * Type, items: List(T), id: Region, K: Keeper(id) = plain) {
+pub Rack = type (T: free Type, items: List(T), id: Region, K: Keeper(id) = plain) {
     pub Rack(len: u64),
 };
-pub Seen = 0 type (T: Type, items: List(T)) { pub Seen };
-pub Tagged = type (T: * Type, items: List(T)) {
+pub Seen = ghost type (T: Type, items: List(T)) { pub Seen };
+pub Tagged = type (T: free Type, items: List(T)) {
     pub Tagged(first: u64, seen: Seen(items)),
 };
 pub Pool = type (id: Region = heap) { pub Pool(size: u64) };
@@ -235,22 +235,22 @@ fn refused(name: &str, code: &str, text: &str) -> Out {
 // ---- what passes ----------------------------------------------------------------
 
 /// `Shelf(T = T)` is the type of some `Shelf` of `T`: the tuple type of its
-/// `items`, written `0`, and of the value. A `Shelf(items)` given where it
+/// `items`, written `ghost`, and of the value. A `Shelf(items)` given where it
 /// is expected is packed, with `items` read off its type.
 #[test]
 fn a_value_of_the_full_type_is_packed_where_the_some_type_is_expected() {
     let out = accepted(
         "a_value_of_the_full_type_is_packed_where_the_some_type_is_expected",
-        "pub count = function (T: * Type, held: 0 Shelf(T = T)) -> Nat {\n\
+        "pub count = function (T: free Type, held: ghost Shelf(T = T)) -> Nat {\n\
          \x20   length(held.items)\n\
          };\n\
-         pub demo = function (items: List(u64), shelf: 0 Shelf(items)) -> Nat {\n\
+         pub demo = function (items: List(u64), shelf: ghost Shelf(items)) -> Nat {\n\
          \x20   count(shelf)\n\
          };\n",
     );
     assert!(
         out.dump
-            .contains("held: 0 (items: 0 List(T), self: Shelf(T, items, heap))"),
+            .contains("held: ghost (items: ghost List(T), self: Shelf(T, items, heap))"),
         "{}",
         out.dump
     );
@@ -267,7 +267,7 @@ fn a_value_of_the_full_type_is_packed_where_the_some_type_is_expected() {
 fn a_parameter_left_out_is_reached_by_its_name() {
     let out = accepted(
         "a_parameter_left_out_is_reached_by_its_name",
-        "pub same = function (T: * Type, held: 0 Shelf(T = T))\n\
+        "pub same = function (T: free Type, held: ghost Shelf(T = T))\n\
          \x20   -> Eq(nat(held.len), length(held.items)) {\n\
          \x20   held.len_ok\n\
          };\n",
@@ -326,22 +326,22 @@ fn a_constructor_goes_through_a_some_type_and_is_packed() {
 fn a_parameter_with_a_default_takes_it() {
     let out = accepted(
         "a_parameter_with_a_default_takes_it",
-        "pub at_home = function (held: 0 Shelf(T = u64)) -> Nat {\n\
+        "pub at_home = function (held: ghost Shelf(T = u64)) -> Nat {\n\
          \x20   length(held.items)\n\
          };\n\
-         pub away = function (r: Region, held: 0 Shelf(T = u64, id = r)) -> Nat {\n\
+         pub away = function (r: Region, held: ghost Shelf(T = u64, id = r)) -> Nat {\n\
          \x20   length(held.items)\n\
          };\n",
     );
     assert!(
         out.dump
-            .contains("held: 0 (items: 0 List(u64), self: Shelf(u64, items, heap))"),
+            .contains("held: ghost (items: ghost List(u64), self: Shelf(u64, items, heap))"),
         "{}",
         out.dump
     );
     assert!(
         out.dump
-            .contains("held: 0 (items: 0 List(u64), self: Shelf(u64, items, r))"),
+            .contains("held: ghost (items: ghost List(u64), self: Shelf(u64, items, r))"),
         "{}",
         out.dump
     );
@@ -355,13 +355,13 @@ fn a_parameter_with_a_default_takes_it() {
 fn an_implicit_parameter_that_a_written_one_fixes_is_not_packed() {
     let out = accepted(
         "an_implicit_parameter_that_a_written_one_fixes_is_not_packed",
-        "pub count = function (held: 0 Rack(T = u64, K = odd)) -> Nat {\n\
+        "pub count = function (held: ghost Rack(T = u64, K = odd)) -> Nat {\n\
          \x20   length(held.items)\n\
          };\n",
     );
     assert!(
         out.dump
-            .contains("held: 0 (items: 0 List(u64), self: Rack(u64, items, other, odd))"),
+            .contains("held: ghost (items: ghost List(u64), self: Rack(u64, items, other, odd))"),
         "{}",
         out.dump
     );
@@ -373,13 +373,13 @@ fn an_implicit_parameter_that_a_written_one_fixes_is_not_packed() {
 fn a_some_type_of_a_some_type() {
     let out = accepted(
         "a_some_type_of_a_some_type",
-        "pub outer = function (held: 0 Shelf(T = Shelf(T = u64))) -> Nat {\n\
+        "pub outer = function (held: ghost Shelf(T = Shelf(T = u64))) -> Nat {\n\
          \x20   length(held.items)\n\
          };\n",
     );
     assert!(
         out.dump.contains(
-            "self: Shelf((items'1: 0 List(u64), self: Shelf(u64, items'1, heap)), items, heap)"
+            "self: Shelf((items'1: ghost List(u64), self: Shelf(u64, items'1, heap)), items, heap)"
         ),
         "{}",
         out.dump
@@ -397,7 +397,7 @@ fn the_address_of_a_local_is_a_ref_of_its_some_type() {
         "the_address_of_a_local_is_a_ref_of_its_some_type",
         "pub extern peek: function (\n\
          \x20   vector: Ref(Shelf(T = u64)),\n\
-         \x20   held: 0 Shelf(T = u64),\n\
+         \x20   held: ghost Shelf(T = u64),\n\
          \x20   part: Part,\n\
          \x20   read: Access(vector, held, part),\n\
          ) -> (count: u64, read);\n\
@@ -408,7 +408,7 @@ fn the_address_of_a_local_is_a_ref_of_its_some_type() {
     );
     assert!(
         out.dump
-            .contains("= cell((items'1: 0 List(u64), self: Shelf(u64, items'1, heap)));"),
+            .contains("= cell((items'1: ghost List(u64), self: Shelf(u64, items'1, heap)));"),
         "{}",
         out.dump
     );
@@ -424,7 +424,7 @@ fn a_local_read_by_its_name_is_the_value_its_cell_holds() {
         "a_local_read_by_its_name_is_the_value_its_cell_holds",
         "pub extern peek: function (\n\
          \x20   vector: Ref(Shelf(T = u64)),\n\
-         \x20   held: 0 Shelf(T = u64),\n\
+         \x20   held: ghost Shelf(T = u64),\n\
          \x20   part: Part,\n\
          \x20   read: Access(vector, held, part),\n\
          ) -> (count: u64, read);\n\
@@ -452,7 +452,7 @@ fn a_bare_former_is_a_type() {
     );
     assert!(
         out.dump
-            .contains("stack: (items: 0 List(u64), self: Stack(items, heap))"),
+            .contains("stack: (items: ghost List(u64), self: Stack(items, heap))"),
         "{}",
         out.dump
     );
@@ -494,7 +494,7 @@ fn a_state_of_a_key_answers_no_request_for_an_access() {
          \x20   K: const Keeper(id),\n\
          \x20   state: K.State,\n\
          \x20   at: Ref(u64),\n\
-         \x20   old: 0 u64,\n\
+         \x20   old: ghost u64,\n\
          \x20   access: Access(at, old),\n\
          ) -> (state, got: u64, access) {\n\
          \x20   got = at.deref;\n\
@@ -515,7 +515,7 @@ fn a_state_of_a_key_answers_no_request_for_an_access() {
 fn an_erased_function_gives_an_address() {
     let out = accepted(
         "an_erased_function_gives_an_address",
-        "pub extern first: function (T: 1 Type, at: Ref(T))\n\
+        "pub extern first: function (T: linear Type, at: Ref(T))\n\
          \x20   -> (cell: Ref(T), same: Eq(cell, at_cell(at, 0)));\n\
          pub same_cell = function (at: Ref(u64)) -> (cell: Ref(u64), same: Eq(cell, at_cell(at, 0))) {\n\
          \x20   first(at)\n\
@@ -531,7 +531,7 @@ fn an_erased_function_gives_an_address() {
 fn a_state_of_a_loop_is_a_local_with_an_address() {
     let out = accepted(
         "a_state_of_a_loop_is_a_local_with_an_address",
-        "pub seven = function (at: Ref(u64), old: 0 u64, access: Access(at, old))\n\
+        "pub seven = function (at: Ref(u64), old: ghost u64, access: Access(at, old))\n\
          \x20   -> (access: Access(at, 7)) {\n\
          \x20   mut at.deref = 7;\n\
          };\n\
@@ -555,7 +555,7 @@ fn a_state_of_a_loop_is_a_local_with_an_address() {
 fn a_parameter_of_a_function_that_calls_itself_is_a_local_with_an_address() {
     let out = accepted(
         "a_parameter_of_a_function_that_calls_itself_is_a_local_with_an_address",
-        "pub seven = function (at: Ref(u64), old: 0 u64, access: Access(at, old))\n\
+        "pub seven = function (at: Ref(u64), old: ghost u64, access: Access(at, old))\n\
          \x20   -> (access: Access(at, 7)) {\n\
          \x20   mut at.deref = 7;\n\
          };\n\
@@ -618,7 +618,7 @@ fn a_field_that_a_some_type_does_not_have_is_refused() {
     let out = refused(
         "a_field_that_a_some_type_does_not_have_is_refused",
         "LUS2011",
-        "pub lost = function (held: 0 Shelf(T = u64)) -> Nat {\n\
+        "pub lost = function (held: ghost Shelf(T = u64)) -> Nat {\n\
          \x20   length(held.nothing)\n\
          };\n",
     );
@@ -689,7 +689,7 @@ fn a_parameter_that_is_a_type_written_by_name_leaves_the_others_out() {
         "pub inside = function (wrap: Wrap(T = u64)) -> u64 {\n\
          \x20   wrap.inside\n\
          };\n\
-         pub which = function (wrap: 0 Wrap(T = u64)) -> Nat { wrap.n };\n\
+         pub which = function (wrap: ghost Wrap(T = u64)) -> Nat { wrap.n };\n\
          pub packed = function (n: Nat, wrap: Wrap(u64, n)) -> u64 {\n\
          \x20   inside(wrap)\n\
          };\n",
@@ -728,7 +728,7 @@ fn a_value_of_another_former_is_not_packed() {
 }
 
 /// A tuple type written by hand is a record whatever its marks: no field of
-/// the source is named `self`, so `(k: 0 u64, v: Point)` is no some-type
+/// the source is named `self`, so `(k: ghost u64, v: Point)` is no some-type
 /// (`lang.md` 2.13). In a cell its field `v` is field 1, with a cell and an
 /// address of its own, and the fields of `v` are reached from there.
 #[test]
@@ -736,7 +736,7 @@ fn a_tuple_with_an_erased_field_written_by_hand_is_a_record() {
     let out = accepted(
         "a_tuple_with_an_erased_field_written_by_hand_is_a_record",
         "pub Point = type { pub Point(x: u64, y: u64) };\n\
-         pub demo = function (p: Ref((k: 0 u64, v: Point))) -> u64 {\n\
+         pub demo = function (p: Ref((k: ghost u64, v: Point))) -> u64 {\n\
          \x20   whole: Ref(Point) = p.v.ref;\n\
          \x20   second: Ref(u64) = p.v.y.ref;\n\
          \x20   0\n\
@@ -770,7 +770,7 @@ fn the_cell_of_a_field_that_names_another_is_of_a_some_type() {
     );
     assert!(
         out.dump
-            .contains("a: Ref((cap: 0 u64, self: Rows(cap))) = p.data.ref;"),
+            .contains("a: Ref((cap: ghost u64, self: Rows(cap))) = p.data.ref;"),
         "{}",
         out.dump
     );

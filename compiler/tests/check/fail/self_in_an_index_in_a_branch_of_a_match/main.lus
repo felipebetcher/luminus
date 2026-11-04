@@ -3,7 +3,7 @@
 // takes no occurrence of the type being defined in a branch more than
 // anywhere else (lang.md 2.4). The marker is on the field.
 
-Kind = * type { Leaf, Deep };
+Kind = free type { Leaf, Deep };
 
 Holds = type (T: Type) {
     Holds: Self(Unit),

@@ -373,7 +373,7 @@ fn callee_global<'r>(ctx: &mut Ctx<'_, 'r>, ast: &Ast, call: ExprId) -> Option<G
 }
 
 /// The names of the keys of the definition a call names by its callee, and
-/// of its binders written `0`, bare or through a module (`lang.md` 1.2 and
+/// of its binders written `ghost`, bare or through a module (`lang.md` 1.2 and
 /// 2.15), each with whether it is a key. A callee of any other form has
 /// none here.
 fn key_names<'r>(ctx: &mut Ctx<'_, 'r>, ast: &Ast, call: ExprId) -> Vec<(String, bool)> {
@@ -515,7 +515,7 @@ fn operators<'r>(
             for arg in ast.args(args) {
                 // The argument of a key is computed by the checker, and is a
                 // point of its own, as a `const` is (`lang.md` 2.15). The
-                // argument of a binder written `0` is only mentioned, and
+                // argument of a binder written `ghost` is only mentioned, and
                 // nothing in it runs (`lang.md` 1.2, 2.12): no call and no
                 // read through an access. A bare name there is still read
                 // where the statement runs, before a cell ends in front of a
@@ -1189,11 +1189,6 @@ fn operation_of(op: BinOp) -> Operation {
         BinOp::Mul => Operation::Mul,
         BinOp::Div => Operation::Div,
         BinOp::Rem => Operation::Rem,
-        BinOp::BitAnd => Operation::And,
-        BinOp::BitOr => Operation::Or,
-        BinOp::BitXor => Operation::Xor,
-        BinOp::Shl => Operation::Shl,
-        BinOp::Shr => Operation::Shr,
         BinOp::Lt => Operation::Lt,
         BinOp::EqEq => Operation::Eq,
     }

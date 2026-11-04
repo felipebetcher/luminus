@@ -9,7 +9,7 @@ pub Option = type (T: Type) {
     pub Some(value: T),
 };
 
-pub Eq = 0 type (T: Type, a: T, b: T) { Refl: Self(T, a, a) };
+pub Eq = ghost type (T: Type, a: T, b: T) { Refl: Self(T, a, a) };
 
 pub none: Option(u64) = .None;
 pub three = Option.Some(value = 3);

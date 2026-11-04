@@ -4,7 +4,7 @@
 // path, which every file reaches through its root.
 
 // Two fields hold `content`, and the type of `access` names it.
-twice = function (room: std.memory.Ref(Array(u8, 4)), content: 0 Array(u8, 4), access: std.memory.Access(room, content)) -> (access: std.memory.Access(room, content)) {
+twice = function (room: std.memory.Ref(Array(u8, 4)), content: ghost Array(u8, 4), access: std.memory.Access(room, content)) -> (access: std.memory.Access(room, content)) {
     both = (one = content, two = content, access = access);   //~ ERROR LUS2002
     (one = x, two = y, access = a) = both;
     (access = a)

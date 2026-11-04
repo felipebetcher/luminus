@@ -125,7 +125,7 @@ pub enum Why {
     /// may not end (`lang.md` 2.8).
     Ending(GlobalId),
     /// A call that is no term stands where no code is: in a type, in a
-    /// binding written `0`, as an argument held at `0`, in an erased
+    /// binding written `ghost`, as an argument held at `ghost`, in an erased
     /// function; or a call of what runs, the cell of a local or a literal
     /// of an array stands in a tracked function, which emits no code (rule
     /// 6 of `lang.md` 1.3, 2.5).
@@ -137,9 +137,9 @@ pub enum Why {
     /// The uses of a binder do not fit the class of its type (`lang.md` 1.1,
     /// 2.10).
     Marks,
-    /// An erased definition, or a `0 function` that runtime code may not call,
-    /// is mentioned in a runtime position, or a `0 function` stands there as a
-    /// value (`lang.md` 1.2, 2.2). A `0` binder used at
+    /// An erased definition, or a `ghost function` that runtime code may not call,
+    /// is mentioned in a runtime position, or a `ghost function` stands there as a
+    /// value (`lang.md` 1.2, 2.2). A `ghost` binder used at
     /// runtime is `Why::Marks`.
     ErasedUse,
     /// A `match` at runtime takes apart an erased value, and rule 5 of
@@ -147,20 +147,20 @@ pub enum Why {
     ErasedMatch,
     /// The table of kinds does not follow the type: it calls erased a
     /// definition whose type says it runs or that may not end, it says a
-    /// definition runs whose type says it is erased (a result of class `0` or
-    /// a type, or a `0 function`) and that ends, or it and the type disagree
+    /// definition runs whose type says it is erased (a result of class `ghost` or
+    /// a type, or a `ghost function`) and that ends, or it and the type disagree
     /// on whether a function is tracked (`lang.md` 1.2, 2.8).
     Erased,
-    /// A class written in the core does not fit the type it stands on: `1 T`
-    /// on a type of class `0` or `1`, `tracked T` on a type of class `*` or
-    /// `tracked`, a binder of a `0 function` whose type is used once and
-    /// that does not write its `0`, `* type` over an owned field, a tuple
-    /// type written other than `0`, or a type given for `c Type` that is not
+    /// A class written in the core does not fit the type it stands on: `linear T`
+    /// on a type of class `ghost` or `linear`, `tracked T` on a type of class `free` or
+    /// `tracked`, a binder of a `ghost function` whose type is used once and
+    /// that does not write its `ghost`, `free type` over an owned field, a tuple
+    /// type written other than `ghost`, or a type given for `c Type` that is not
     /// of class `c`, the body of a lambda included (`lang.md` 1.2, 1.3, 2.4,
     /// 2.5, 2.13).
     Class,
     /// A lambda or a local function mentions at runtime a variable of class
-    /// `1` or `*` bound outside it (`lang.md` 2.5).
+    /// `linear` or `free` bound outside it (`lang.md` 2.5).
     Capture,
     /// A key is given, at a call that runs, a term that mentions a runtime
     /// variable (`lang.md` 2.3, 2.15).
@@ -234,14 +234,14 @@ pub enum Why {
     /// declared address; or it is mentioned other than as the value of a
     /// binding at the start of `main` (`lang.md` 2.2, 4.2).
     Device,
-    /// A declared type or former of class `*` or `1` is not one whose layout
+    /// A declared type or former of class `free` or `linear` is not one whose layout
     /// the backend's table gives (`lang.md` 2.2, section 5; LUS6009).
     Table,
     /// A field of a `type` has a type that mentions a `Mask` or an
     /// `Opened`: one is stored (`lang.md` 4.8, LUS4025).
     Stored,
     /// A lambda or a local function mentions a variable of the scope around
-    /// it whose type is of class `0` or of a class not known, and is not
+    /// it whose type is of class `ghost` or of a class not known, and is not
     /// objective (`lang.md` 2.5, 3.8, LUS4028).
     Subjective,
     /// A record is cut, mended or reached by a path where its constructor
@@ -310,7 +310,9 @@ impl fmt::Display for Why {
             Why::Device => {
                 "the device of a declared value is not whole at its address, or is mentioned outside the start of main"
             }
-            Why::Table => "a declared type of class `*` or `1` is not in the backend's table",
+            Why::Table => {
+                "a declared type of class `free` or `linear` is not in the backend's table"
+            }
             Why::Stored => "a field of a type holds a mask or an open invariant",
             Why::Subjective => "a lambda captures a fact that is not objective",
             Why::Hidden => {

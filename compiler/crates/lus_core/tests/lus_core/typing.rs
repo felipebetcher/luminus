@@ -7,8 +7,8 @@
 //! a test sees what a branch taught the context.
 //!
 //! The classes the passes read here are those of `lang.md` 1.3, rule 2: `Nat`
-//! is `0`, a `u64` declared `* Type` is `*`, a `Heap` declared `1 Type` is
-//! `1`, and a variable of bare `Type` is not known and counts as `1`.
+//! is `ghost`, a `u64` declared `free Type` is `free`, a `Heap` declared `linear Type` is
+//! `linear`, and a variable of bare `Type` is not known and counts as `linear`.
 
 use lus_core::check::typing::{Entered, Locals, callee_binders, enter_branch, enter_branch_at};
 use lus_core::check::typing::{class_above, class_at, field_type, leave_branch, type_of};
@@ -260,7 +260,7 @@ fn declare_vect(p: &mut Prelude) -> Vect {
     }
 }
 
-/// A tuple type `(* len: Nat, 1 data: Vect(Nat, len))`: the type of its second
+/// A tuple type `(free len: Nat, linear data: Vect(Nat, len))`: the type of its second
 /// field mentions its first.
 fn vector_tuple(p: &mut Prelude, vect: &Vect) -> TermId {
     let nat_ty = p.nat_ty;
@@ -322,7 +322,10 @@ fn a_type_former_is_a_function_of_its_parameters_and_its_indices() {
     let mut run = Run::of(p, &region);
     // `Nat` takes neither, so it is a sort on its own.
     assert_eq!(run.type_text(nat), "Type");
-    assert_eq!(run.type_text(term), "function (A: 0 Type, n: Nat) -> Type");
+    assert_eq!(
+        run.type_text(term),
+        "function (A: ghost Type, n: Nat) -> Type"
+    );
 }
 
 #[test]
@@ -336,10 +339,13 @@ fn a_constructor_takes_the_parameters_of_its_type_and_then_its_fields() {
     let mut run = Run::of(p, &region);
     // The parameters are erased and implicit, and the result is the type
     // applied to them and to the constructor's own indices.
-    assert_eq!(run.type_text(vnil), "function (A: 0 Type) -> Vect(A, 0)");
+    assert_eq!(
+        run.type_text(vnil),
+        "function (A: ghost Type) -> Vect(A, 0)"
+    );
     assert_eq!(
         run.type_text(vcons),
-        "function (A: 0 Type, k: Nat, head: A, tail: Vect(A, k)) -> Vect(A, succ(k))"
+        "function (A: ghost Type, k: Nat, head: A, tail: Vect(A, k)) -> Vect(A, succ(k))"
     );
     // A constructor with no parameter and no field is not a function at all.
     assert_eq!(run.type_text(zero), "Nat");
@@ -365,7 +371,7 @@ fn the_indices_of_a_constructor_may_repeat_a_parameter() {
     let mut run = Run::of(p, &region);
     assert_eq!(
         run.type_text(term),
-        "function (A: 0 Type, a: 0 A) -> Eq(A, a, a)"
+        "function (A: ghost Type, a: ghost A) -> Eq(A, a, a)"
     );
 }
 
@@ -441,7 +447,10 @@ fn a_lambda_is_the_function_type_of_its_telescope() {
     let body = p.b.var(0);
     let lam = p.b.lam(&[a, b], body);
     let mut run = Run::of(p, &region);
-    assert_eq!(run.type_text(lam), "function (a: Nat, b: 1 Nat) -> Nat");
+    assert_eq!(
+        run.type_text(lam),
+        "function (a: Nat, b: linear Nat) -> Nat"
+    );
 }
 
 #[test]
@@ -464,7 +473,7 @@ fn the_result_of_a_lambda_may_mention_its_own_parameters() {
     let mut run = Run::of(p, &region);
     assert_eq!(
         run.type_text(lam),
-        "function (A: 0 Type, n: Nat, items: Vect(A, n)) -> Vect(A, n)"
+        "function (A: ghost Type, n: Nat, items: Vect(A, n)) -> Vect(A, n)"
     );
 }
 
@@ -507,7 +516,10 @@ fn a_tuple_carries_the_type_it_was_written_with() {
     let mut run = Run::of(p, &region);
     // The printer names the tuple so that the type it writes is valid
     // Luminus: the second field is read through that name.
-    assert_eq!(run.type_text(tuple), "(len: Nat, data: 1 Vect(Nat, len))");
+    assert_eq!(
+        run.type_text(tuple),
+        "(len: Nat, data: linear Vect(Nat, len))"
+    );
     // A tuple type is a type.
     assert_eq!(run.type_text(tuple_ty), "Type");
 }
@@ -745,7 +757,7 @@ fn a_branch_reads_a_variable_at_the_type_the_refinement_gives_it() {
 
     let entered = on.run.enter(on.term, 1, &["k"]);
     assert_eq!(entered.fields.len(), 1);
-    // `k` is a `Nat`, which is of class `0` (`lang.md` 1.3, rule 2).
+    // `k` is a `Nat`, which is of class `ghost` (`lang.md` 1.3, rule 2).
     assert_eq!(
         entered.fields.first().map(|field| field.1),
         Some(Class::Zero)
@@ -771,7 +783,7 @@ fn the_branch_of_a_constructor_with_no_field_still_tells_the_scrutinee() {
     let inside = on.run.at(on.v);
     // The branch says the scrutinee is its constructor applied to its fields,
     // as the elaborator did, so it is `zero` and not the number
-    // `0` that evaluation would have made of it.
+    // `ghost` that evaluation would have made of it.
     assert_eq!(on.run.type_text_under_defs(inside), "Vect(T, zero)");
     on.run.leave(entered);
 }
@@ -1690,7 +1702,7 @@ fn the_branch_of_a_tuple_binds_every_field_and_tells_the_scrutinee() {
     assert_eq!(run.type_text(term), "Nat");
 
     let entered = run.enter(term, 0, &["len", "data"]);
-    // `len` is a `Nat`, and `data` is written `1`.
+    // `len` is a `Nat`, and `data` is written `linear`.
     assert_eq!(
         entered
             .fields
@@ -1980,7 +1992,7 @@ fn going_into_a_branch_stops_at_the_depth_limit() {
 
 // ---- the hypotheses of a branch ----------------------------------------------
 
-/// The prelude with `Eq` as the builtin, and a `* type Word` with one
+/// The prelude with `Eq` as the builtin, and a `free type Word` with one
 /// constructor of no field: a value that runs and may be used any number of
 /// times.
 struct WithEq {
@@ -2273,7 +2285,7 @@ fn a_body_that_ignores_its_hypothesis_owes_nothing_for_it() {
 
 #[test]
 fn a_hypothesis_is_used_in_an_erased_position_and_not_at_runtime() {
-    // `pick(h, w)` with `pick: function (0 e: Eq(Nat, zero, zero), w: Word)
+    // `pick(h, w)` with `pick: function (ghost e: Eq(Nat, zero, zero), w: Word)
     // -> Word`: the hypothesis stands where the parameter is erased.
     let codes = usage_of(|w| {
         let nat_ty = w.p.nat_ty;
@@ -2302,11 +2314,11 @@ fn a_hypothesis_is_used_in_an_erased_position_and_not_at_runtime() {
 /// The declared types of the machine the class tests are written against, and
 /// a callee whose binders stand at every kind of class.
 struct Machine {
-    /// `u64 : * Type`, an extern.
+    /// `u64 : free Type`, an extern.
     num: TermId,
-    /// `Heap : 1 Type`, an axiom.
+    /// `Heap : linear Type`, an axiom.
     heap: TermId,
-    /// `pick : function (T: Type, x: T, y: 0 T, z: 1 u64) -> T`.
+    /// `pick : function (T: Type, x: T, y: ghost T, z: linear u64) -> T`.
     pick: GlobalId,
 }
 
@@ -2364,8 +2376,8 @@ fn the_binders_of_a_callee_have_the_class_of_their_instance() {
     let nat = run.value(nat_ty);
     let any = Value::Integer(IntegerType::U64, 0);
 
-    // `x: T` is the class of what `T` is at the call; `y` is written `0` and
-    // `z` is written `1`, whatever the call gives.
+    // `x: T` is the class of what `T` is at the call; `y` is written `ghost` and
+    // `z` is written `linear`, whatever the call gives.
     let ty = run.ty(pick);
     assert_eq!(
         callee_classes(&run, &ty, num, any),
@@ -2379,7 +2391,7 @@ fn the_binders_of_a_callee_have_the_class_of_their_instance() {
         callee_classes(&run, &ty, nat, any),
         vec![Class::Zero, Class::Zero, Class::Zero, Class::One]
     );
-    // A type variable of bare `Type` is not known, and counts as `1`.
+    // A type variable of bare `Type` is not known, and counts as `linear`.
     let s = run.bind("S", sort);
     let s_value = Value::var(s);
     assert_eq!(
@@ -2387,7 +2399,7 @@ fn the_binders_of_a_callee_have_the_class_of_their_instance() {
         vec![Class::Zero, Class::One, Class::Zero, Class::One]
     );
 
-    // `add` takes two `Nat`, which are of class `0`.
+    // `add` takes two `Nat`, which are of class `ghost`.
     let ty = run.ty(add);
     assert_eq!(
         ok(callee_binders(&run.cx, &run.locals, &ty, &[any, any])),
@@ -2456,7 +2468,7 @@ fn what_is_written_on_a_binder_comes_before_the_class_of_its_type() {
     assert_eq!(run.class(Written::None, m.heap), Class::One);
     assert_eq!(run.class(Written::Ghost, m.heap), Class::Zero);
     assert_eq!(run.class(Written::None, nat_ty), Class::Zero);
-    // A type is of class `0`: it never exists at runtime.
+    // A type is of class `ghost`: it never exists at runtime.
     assert_eq!(run.class(Written::None, sort), Class::Zero);
 }
 
@@ -2478,7 +2490,7 @@ fn a_variable_above_the_scope_is_read_with_the_type_given_for_it() {
         )),
         Class::Many
     );
-    // With no type for it, the class is not known, and counts as `1`.
+    // With no type for it, the class is not known, and counts as `linear`.
     assert_eq!(
         ok(class_at(&run.cx, &run.locals, Written::None, &above)),
         Class::One
@@ -2592,8 +2604,8 @@ fn holds_fields(class: Class) -> Vec<Class> {
 }
 
 /// A value out of the program holds its fields lower, by the table of
-/// `lang.md` 2.4: in a `tracked type` a field of class `*` is held at `0`
-/// and a token `tracked`; in a `0 type` every field is held at `0`.
+/// `lang.md` 2.4: in a `tracked type` a field of class `free` is held at `ghost`
+/// and a token `tracked`; in a `ghost type` every field is held at `ghost`.
 #[test]
 fn the_fields_of_a_branch_on_a_value_out_of_the_program_are_held_lower() {
     assert_eq!(
@@ -2607,7 +2619,7 @@ fn the_fields_of_a_branch_on_a_value_out_of_the_program_are_held_lower() {
 fn a_field_whose_type_holds_an_unknown_parameter_counts_as_owned() {
     let region = Region::new();
     // `vcons(k: Nat, head: A, tail: Vect(A, k))` at `Vect(T, n)` with
-    // `T: Type`: `k` is `0`, and `head` and `tail` are what `T` is, which is
+    // `T: Type`: `k` is `ghost`, and `head` and `tail` are what `T` is, which is
     // not known.
     let OnVect { mut run, term, .. } = on_vect(&region);
     let entered = run.enter(term, 1, &["k", "head", "tail"]);
@@ -2725,7 +2737,7 @@ fn the_scope_keeps_the_type_of_each_field_of_a_branch() {
 #[test]
 fn a_path_asks_for_a_constructor_that_refines_no_index() {
     let region = Region::new();
-    // type Weird(A: Type)(n: Nat) { wrap(* x: A) -> Weird(A, zero); }
+    // type Weird(A: Type)(n: Nat) { wrap(free x: A) -> Weird(A, zero); }
     // It has one constructor, and that constructor says `n` is `zero`, which a
     // projection cannot give back. The elaborator declines the same
     // path, so nothing written today loses a field it could read.
@@ -2913,7 +2925,7 @@ fn one_layout(build: impl FnOnce(&mut Cells) -> (TermId, TermId)) -> bool {
 
 #[test]
 fn an_erased_field_and_a_runtime_field_are_never_one_layout() {
-    // `(a: 0 u64, b: u64)` holds one word and `(a: u64, b: u64)` two.
+    // `(a: ghost u64, b: u64)` holds one word and `(a: u64, b: u64)` two.
     assert!(!one_layout(|c| {
         let a = c.m.b.written(Written::Ghost, "a", c.m.u64_ty);
         let b = c.m.b.binder(Mark::Many, "b", c.m.u64_ty);
@@ -2922,7 +2934,7 @@ fn an_erased_field_and_a_runtime_field_are_never_one_layout() {
         let b = c.m.b.binder(Mark::Many, "b", c.m.u64_ty);
         (ghost, c.m.b.tuple_ty(&[a, b]))
     }));
-    // `(a: u64, h: 0 Nat, b: u64)` and `(a: u64, b: u64)` are two words each:
+    // `(a: u64, h: ghost Nat, b: u64)` and `(a: u64, b: u64)` are two words each:
     // the erased field is removed before the fields are compared.
     assert!(one_layout(|c| {
         let a = c.m.b.binder(Mark::Many, "a", c.m.u64_ty);
@@ -2937,7 +2949,7 @@ fn an_erased_field_and_a_runtime_field_are_never_one_layout() {
 
 #[test]
 fn an_erased_family_of_types_is_part_of_the_layout() {
-    // `Wrap(F: 0 function (Nat) -> Type)`: `Wrap(F)` and `Wrap(G)` hold what
+    // `Wrap(F: ghost function (Nat) -> Type)`: `Wrap(F)` and `Wrap(G)` hold what
     // `F` and `G` pick, so they have one layout only when `F` and `G` are one.
     let family = |c: &mut Cells| {
         let n = c.m.b.binder(Mark::Many, "n", c.m.nat_ty);

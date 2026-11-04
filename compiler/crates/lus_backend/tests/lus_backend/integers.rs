@@ -1479,7 +1479,7 @@ impl<'r> Rows<'r> {
         let mut b = Core::new();
         let mut qualified = BTreeMap::new();
         let mut terms: Vec<(String, lus_core::ids::TermId)> = Vec::new();
-        // Sign = 0 type { Unsigned, Signed } and Width = 0 type { W8, .. }.
+        // Sign = ghost type { Unsigned, Signed } and Width = ghost type { W8, .. }.
         let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
         let mut keys = Vec::new();
@@ -1495,7 +1495,7 @@ impl<'r> Rows<'r> {
         let (sign_ty, width_ty) = (b.type_con(sign), b.type_con(width));
         terms.push(("Sign".to_string(), sign_ty));
         terms.push(("Width".to_string(), width_ty));
-        // extern Integer: function (sign: Sign, width: Width) -> * Type;
+        // extern Integer: function (sign: Sign, width: Width) -> free Type;
         let params = [
             b.written(Written::None, "sign", sign_ty),
             b.written(Written::None, "width", width_ty),
@@ -1559,7 +1559,7 @@ impl<'r> Rows<'r> {
             b.declare_ctor(words, "Words", &fields, &[]);
             terms.push((format!("Words({name})"), b.type_con(words)));
         }
-        // extern Unaligned: function (T: * Type) -> * Type; of bytes.lus,
+        // extern Unaligned: function (T: free Type) -> free Type; of bytes.lus,
         // and Packet = type { Packet(tag: u8, value: Unaligned(u32), tail:
         // u16) }, a record with a field at alignment 1.
         let sort = b.sort_of(SortClass::Many);
@@ -1614,7 +1614,7 @@ impl<'r> Rows<'r> {
             qualified.insert(id, name.clone());
             ids.insert(name, id);
         }
-        // extern Ref: function (T: Type) -> * Type; the library that has it
+        // extern Ref: function (T: Type) -> free Type; the library that has it
         // is the one whose integers are generic in their keys.
         let sort = b.sort();
         let param = b.written(Written::None, "T", sort);

@@ -9,16 +9,16 @@ pub Mine = tracked type (T: Type, at: Ref(T), part: Part) {
     Mine(alloc: Alloc(at, heap, part)),
 };
 
-pub hand_out = function (T: 1 Type, state: Heap)
+pub hand_out = function (T: linear Type, state: Heap)
     -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Mine(at, 1)))) {
-    .Some(value = (at)) = memory.alloc(T = T).made else {
+    .Some(value = (at)) = memory.allocate(T = T).made else {
         .None { (made = .None) }
     };
     (made = .Some(value = (at, alloc = .Mine)))
 };
 
-pub take_back = function (T: 1 Type, state: Heap, at: Ref(T), access: Access(at, .Uninit), alloc: Mine(at, 1))
+pub take_back = function (T: linear Type, state: Heap, at: Ref(T), access: Access(at, .Uninit), alloc: Mine(at, 1))
     -> (state) {
     .Mine = alloc;
-    memory.free(at);
+    memory.deallocate(at);
 };

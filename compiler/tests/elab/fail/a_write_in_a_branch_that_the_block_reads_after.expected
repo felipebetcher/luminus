@@ -1,10 +1,10 @@
-error[LUS2001]: type mismatch: expected `Eq((match m { Zero with (_'2: 0 Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: 0 Eq(m, Succ(p))) => (Unit, n), })._, n)`, found `Eq((match m { Zero with (_'2: 0 Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: 0 Eq(m, Succ(p))) => (Unit, n), })._, (match m { Zero with (_'2: 0 Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: 0 Eq(m, Succ(p))) => (Unit, n), })._)`
+error[LUS2001]: type mismatch: expected `Eq((match m { Zero with (_'2: ghost Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: ghost Eq(m, Succ(p))) => (Unit, n), })._, n)`, found `Eq((match m { Zero with (_'2: ghost Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: ghost Eq(m, Succ(p))) => (Unit, n), })._, (match m { Zero with (_'2: ghost Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: ghost Eq(m, Succ(p))) => (Unit, n), })._)`
   --> compiler/tests/elab/fail/a_write_in_a_branch_that_the_block_reads_after/main.lus:11:22
    |
 11 |     same: Eq(k, n) = .Refl;   //~ ERROR LUS2001
    |                      ^^^^^
-   = expected: Eq((match m { Zero with (_'2: 0 Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: 0 Eq(m, Succ(p))) => (Unit, n), })._, n)
-   = found: Eq((match m { Zero with (_'2: 0 Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: 0 Eq(m, Succ(p))) => (Unit, n), })._, (match m { Zero with (_'2: 0 Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: 0 Eq(m, Succ(p))) => (Unit, n), })._)
+   = expected: Eq((match m { Zero with (_'2: ghost Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: ghost Eq(m, Succ(p))) => (Unit, n), })._, n)
+   = found: Eq((match m { Zero with (_'2: ghost Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: ghost Eq(m, Succ(p))) => (Unit, n), })._, (match m { Zero with (_'2: ghost Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: ghost Eq(m, Succ(p))) => (Unit, n), })._)
    = difference: at = argument 2, the scrutinee, expected = n, found = m
 note: the equation section 3.4 could not prove: `Eq((match m { .Zero { (Unit, m) } .Succ(p) { (Unit, n) } })._, n)`
   --> compiler/tests/elab/fail/a_write_in_a_branch_that_the_block_reads_after/main.lus:11:22

@@ -21,10 +21,10 @@ error[LUS0001]: syntax error: found `tracked`, expected `const` or an expression
   = found: `tracked`
   = expected: `const`, an expression
 
-error[LUS0001]: syntax error: write `1 const e`
+error[LUS0001]: syntax error: write `linear const e`
   --> compiler/tests/syntax/fail/prefixes_out_of_order.lus:10:15
    |
-10 |     d = const 1 Heap;         //~ ERROR LUS0001 write `1 const e`
-   |               ^
-   = found: `1`
+10 |     d = const linear Heap;    //~ ERROR LUS0001 write `linear const e`
+   |               ^^^^^^
+   = found: `linear`
 4 errors

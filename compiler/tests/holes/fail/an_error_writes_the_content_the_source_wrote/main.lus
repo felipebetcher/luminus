@@ -7,9 +7,9 @@
 
 fill = function (seed: u64) -> u64 {
     cells: Array(u64, 8) = [0; 8];
-    done: (items: 0 Array(u64, 8), access: Access(cells.ref, items)) = loop (   //~ ERROR LUS3002
+    done: (items: ghost Array(u64, 8), access: Access(cells.ref, items)) = loop (   //~ ERROR LUS3002
         i: u64 = 0,
-        items: 0 Array(u64, 8) = [1; 8],
+        items: ghost Array(u64, 8) = [1; 8],
         access: Access(cells.ref, items),
     ) {
         .Yes = i < 8 else {

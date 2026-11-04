@@ -8,7 +8,7 @@
 pub Padded = type { Padded(small: u8, middle: u32, wide: u64, last: u16) };
 
 // The erased fields have no bytes: 4 bytes.
-pub Proved = type { Proved(count: u32, below: Lt(nat(count), 10), shadow: 0 u64) };
+pub Proved = type { Proved(count: u32, below: Lt(nat(count), 10), shadow: ghost u64) };
 
 // A tag, one word, then the widest constructor: 24 bytes.
 pub Shape = type {

@@ -139,7 +139,7 @@ fn run(text: &str) -> Left {
 /// `goal` with a hole.
 fn with_the_access(ty: &str, goal: &str) -> String {
     format!(
-        "pub probe = function ({ty}at: Ref(T), x: 0 T, access: Access(at, x, part = _))\n\
+        "pub probe = function ({ty}at: Ref(T), x: ghost T, access: Access(at, x, part = _))\n\
          \x20   -> (fact: {goal}, access) {{\n\
          \x20   fact: {goal} = _;\n\
          \x20   (fact)\n\
@@ -147,11 +147,11 @@ fn with_the_access(ty: &str, goal: &str) -> String {
     )
 }
 
-/// The same goal where the access is only mentioned: a binder held at `0`
+/// The same goal where the access is only mentioned: a binder held at `ghost`
 /// is no token in scope, and gives no fact.
 fn with_no_token(ty: &str, goal: &str) -> String {
     format!(
-        "pub probe = function ({ty}at: Ref(T), x: 0 T, access: 0 Access(at, x, part = _))\n\
+        "pub probe = function ({ty}at: Ref(T), x: ghost T, access: ghost Access(at, x, part = _))\n\
          \x20   -> (fact: {goal}) {{\n\
          \x20   fact: {goal} = _;\n\
          \x20   (fact)\n\
@@ -244,8 +244,8 @@ fn a_cell_one_byte_into_an_aligned_cell_ends_inside() {
 #[test]
 fn the_access_is_given_back_and_the_fact_is_stated_once() {
     let out = run(&format!(
-        "{U64}pub probe = function (at: Ref(T), x: 0 T, access: Access(at, x))\n\
-         \x20   -> (value: T, after: 0 T, access: Access(at, after)) {{\n\
+        "{U64}pub probe = function (at: Ref(T), x: ghost T, access: Access(at, x))\n\
+         \x20   -> (value: T, after: ghost T, access: Access(at, after)) {{\n\
          \x20   first: Lt(0, nat(memory.address(at))) = _;\n\
          \x20   mut at.deref = 7;\n\
          \x20   second: Eq(rem(nat(memory.address(at)), 4), 0) = _;\n\
@@ -262,7 +262,7 @@ fn the_access_is_given_back_and_the_fact_is_stated_once() {
 #[test]
 fn a_goal_of_other_numbers_holds_beside_the_facts_of_a_token() {
     let out = run(&format!(
-        "{U64}pub probe = function (at: Ref(T), x: 0 T, access: Access(at, x, part = _), n: u64)\n\
+        "{U64}pub probe = function (at: Ref(T), x: ghost T, access: Access(at, x, part = _), n: u64)\n\
          \x20   -> (access) {{\n\
          \x20   fact: Le(nat(n), 18446744073709551615) = _;\n\
          }};\n"
@@ -303,7 +303,7 @@ fn codes(left: &Left) -> Vec<&str> {
 /// (`bounded`), and nothing says so of a part that no token is held at.
 #[test]
 fn the_part_of_an_access_is_at_most_one() {
-    let binders = "at: Ref(u64), x: 0 u64, p: memory.Part";
+    let binders = "at: Ref(u64), x: ghost u64, p: memory.Part";
     let goal = "memory.PartLe(p, 1)";
     let held = run(&stating_with(
         binders,
@@ -313,7 +313,7 @@ fn the_part_of_an_access_is_at_most_one() {
     assert_eq!(held.errors, Vec::new(), "{}", held.dump);
     assert_eq!(held.dump.matches("= bounded(").count(), 1, "{}", held.dump);
     let bare = run(&stating(
-        &format!("{binders}, access: 0 Access(at, x, part = p)"),
+        &format!("{binders}, access: ghost Access(at, x, part = p)"),
         goal,
     ));
     assert_eq!(codes(&bare), ["LUS3001"], "{:?}", bare.errors);
@@ -333,7 +333,7 @@ fn the_part_of_an_access_is_at_most_one() {
 fn the_part_is_bounded_only_where_the_cell_has_a_size() {
     let goal = "memory.PartLe(p, 1)";
     let access = "access: Access(at, x, part = p)";
-    let any = "T: Type, at: Ref(T), x: 0 T, p: memory.Part";
+    let any = "T: Type, at: Ref(T), x: ghost T, p: memory.Part";
     let unsized_cell = run(&stating_with(any, access, goal));
     assert_eq!(
         codes(&unsized_cell),
@@ -359,7 +359,7 @@ fn the_part_is_bounded_only_where_the_cell_has_a_size() {
 #[test]
 fn a_whole_access_states_no_bound() {
     let out = run(&stating_with(
-        "at: Ref(u64), x: 0 u64",
+        "at: Ref(u64), x: ghost u64",
         "access: Access(at, x)",
         "memory.PartLe(1, 1)",
     ));
@@ -371,7 +371,7 @@ fn a_whole_access_states_no_bound() {
 /// with no `Frozen` in scope nothing says so.
 #[test]
 fn an_access_beside_the_frozen_of_its_cell_is_below_one() {
-    let binders = "at: Ref(u64), x: 0 u64, y: 0 u64, p: memory.Part";
+    let binders = "at: Ref(u64), x: ghost u64, y: ghost u64, p: memory.Part";
     let access = "access: Access(at, x, part = p)";
     let goal = "memory.PartLt(p, 1)";
     let held = run(&stating_with(
@@ -400,7 +400,7 @@ fn an_access_beside_the_frozen_of_its_cell_is_below_one() {
 /// The access holds what the `Frozen` says: the two contents are one.
 #[test]
 fn an_access_holds_what_the_frozen_of_its_cell_says() {
-    let binders = "at: Ref(u64), x: 0 u64, y: 0 u64, p: memory.Part";
+    let binders = "at: Ref(u64), x: ghost u64, y: ghost u64, p: memory.Part";
     let access = "access: Access(at, x, part = p)";
     let goal = "Eq(.Init(x), .Init(y), T = Content(u64))";
     let held = run(&stating_with(
@@ -416,11 +416,11 @@ fn an_access_holds_what_the_frozen_of_its_cell_says() {
 /// A function that gives a new address with its access, and one that asks
 /// that the address it is given is not null.
 const SOURCE_AND_SINK: &str = "\
-pub source = function (at: Ref(u64), x: 0 u64, access: Access(at, x))
-    -> (to: Ref(u64), y: 0 u64, access: Access(to, y)) {
+pub source = function (at: Ref(u64), x: ghost u64, access: Access(at, x))
+    -> (to: Ref(u64), y: ghost u64, access: Access(to, y)) {
     (to = at, y = x, access = access)
 };
-pub sink = function (to: Ref(u64), y: 0 u64, low: Lt(0, nat(memory.address(at = to))),
+pub sink = function (to: Ref(u64), y: ghost u64, low: Lt(0, nat(memory.address(at = to))),
                      access: Access(to, y)) -> u64 {
     pinned = memory.freeze(at = to);
     0
@@ -434,7 +434,7 @@ pub sink = function (to: Ref(u64), y: 0 u64, low: Lt(0, nat(memory.address(at = 
 fn a_token_that_arrives_inside_an_expression_has_its_facts_there() {
     let held = run(&format!(
         "{SOURCE_AND_SINK}\
-         pub probe = function (at: Ref(u64), x: 0 u64, access: Access(at, x)) -> u64 {{\n\
+         pub probe = function (at: Ref(u64), x: ghost u64, access: Access(at, x)) -> u64 {{\n\
          \x20   sink(to = source(at).to)\n\
          }};\n"
     ));
@@ -465,7 +465,7 @@ fn an_address_that_arrives_with_no_token_has_no_fact() {
 /// scope, as the search finds it (`lang.md` 4.6).
 #[test]
 fn the_frozen_of_a_cell_is_found_in_a_field_of_a_record() {
-    let binders = "at: Ref(u64), x: 0 u64, y: 0 u64, p: memory.Part";
+    let binders = "at: Ref(u64), x: ghost u64, y: ghost u64, p: memory.Part";
     let held = run(&stating_with(
         &format!("{binders}, kept: (pinned: memory.Frozen(at, y), count: u64)"),
         "access: Access(at, x, part = p)",
@@ -486,12 +486,12 @@ fn the_frozen_of_a_cell_is_found_in_a_field_of_a_record() {
 #[test]
 fn the_move_to_the_bytes_reads_the_fact_that_was_stated() {
     let out = run("bytes = std.bytes;\n\
-         pub keep = function (at: Ref(Array(Byte, 8)), cells: 0 Array(Byte, 8),\n\
+         pub keep = function (at: Ref(Array(Byte, 8)), cells: ghost Array(Byte, 8),\n\
          \x20                    access: Access(at, cells)) -> u64 {\n\
          \x20   pinned = memory.freeze(at);\n\
          \x20   0\n\
          };\n\
-         pub over = function (word: Ref(u64), v: 0 u64, access: Access(word, v)) -> u64 {\n\
+         pub over = function (word: Ref(u64), v: ghost u64, access: Access(word, v)) -> u64 {\n\
          \x20   keep(at = bytes.bytes_of(at = word))\n\
          };\n");
     assert_eq!(out.errors, Vec::new(), "{}", out.dump);
@@ -508,7 +508,7 @@ fn the_move_to_the_bytes_reads_the_fact_that_was_stated() {
 /// with the parts each access is held at.
 fn two_cells(left: &str, right: &str, goal: &str) -> String {
     format!(
-        "pub probe = function (p: Ref(u64), q: Ref(u64), x: 0 u64, y: 0 u64,\n\
+        "pub probe = function (p: Ref(u64), q: Ref(u64), x: ghost u64, y: ghost u64,\n\
          \x20                    left: {left}, right: {right})\n\
          \x20   -> (fact: {goal}, left, right) {{\n\
          \x20   fact: {goal} = _;\n\
@@ -533,7 +533,7 @@ fn two_whole_accesses_are_at_two_addresses() {
 #[test]
 fn a_binder_left_out_that_names_two_addresses_reads_their_pair() {
     let text = "pub extern differ: function (a: Ref(u64), b: Ref(u64), apart: Not(Eq(a, b))) -> u64;\n\
-                pub probe = function (p: Ref(u64), q: Ref(u64), x: 0 u64, y: 0 u64,\n\
+                pub probe = function (p: Ref(u64), q: Ref(u64), x: ghost u64, y: ghost u64,\n\
                 \x20                    left: Access(p, x), right: Access(q, y))\n\
                 \x20   -> (got: u64, left, right) {\n\
                 \x20   r = differ(a = p, b = q);\n\
@@ -548,7 +548,7 @@ fn a_binder_left_out_that_names_two_addresses_reads_their_pair() {
 /// names both addresses, with the parts each access is held at.
 fn given_back(left: &str, right: &str, goal: &str) -> String {
     format!(
-        "pub probe = function (p: Ref(u64), q: Ref(u64), r: Ref(u64), x: 0 u64, y: 0 u64,\n\
+        "pub probe = function (p: Ref(u64), q: Ref(u64), r: Ref(u64), x: ghost u64, y: ghost u64,\n\
          \x20                    left: {left}, right: {right})\n\
          \x20   -> (left, right, fact: {goal}) {{\n\
          }};\n"
@@ -571,10 +571,10 @@ fn a_result_that_gives_two_tokens_back_reads_their_pair() {
 /// is stated in front of the call, which takes the tokens it gives back.
 #[test]
 fn a_call_that_takes_two_tokens_reads_their_pair_first() {
-    let text = "pub extern differ: function (a: Ref(u64), b: Ref(u64), x: 0 u64, y: 0 u64,\n\
+    let text = "pub extern differ: function (a: Ref(u64), b: Ref(u64), x: ghost u64, y: ghost u64,\n\
                 \x20                           left: Access(a, x), right: Access(b, y),\n\
                 \x20                           apart: Not(Eq(a, b))) -> (left, right);\n\
-                pub probe = function (p: Ref(u64), q: Ref(u64), x: 0 u64, y: 0 u64,\n\
+                pub probe = function (p: Ref(u64), q: Ref(u64), x: ghost u64, y: ghost u64,\n\
                 \x20                    left: Access(p, x), right: Access(q, y))\n\
                 \x20   -> (left, right) {\n\
                 \x20   differ(a = p, b = q);\n\
@@ -604,7 +604,7 @@ fn a_result_reads_no_pair_where_it_is_not_decided_or_not_named() {
 fn two_addresses_are_not_apart_without_two_parts_above_one() {
     let goal = "Not(Eq(p, q))";
     for (left, right) in [
-        ("Access(p, x)", "0 Access(q, y)"),
+        ("Access(p, x)", "ghost Access(q, y)"),
         ("Access(p, x, 1/2)", "Access(q, y, 1/2)"),
     ] {
         let bare = run(&two_cells(left, right, goal));
@@ -625,7 +625,7 @@ fn a_goal_that_names_no_address_states_no_pair() {
 /// `goal` (`lang.md` 4.6).
 fn two_cells_beside(more: &str, goal: &str) -> String {
     format!(
-        "pub probe = function (p: Ref(u64), q: Ref(u64), x: 0 u64, y: 0 u64, {more},\n\
+        "pub probe = function (p: Ref(u64), q: Ref(u64), x: ghost u64, y: ghost u64, {more},\n\
          \x20                    left: Access(p, x), right: Access(q, y))\n\
          \x20   -> (fact: {goal}, left, right) {{\n\
          \x20   fact: {goal} = _;\n\
@@ -656,7 +656,11 @@ fn two_accesses_at_one_address_hold_one_content() {
     let held = run(&two_cells("Access(p, x, 1/2)", "Access(p, y, 1/2)", goal));
     assert_eq!(held.errors, Vec::new(), "{}", held.dump);
     assert_eq!(held.dump.matches("= agree(u64").count(), 1, "{}", held.dump);
-    let bare = run(&two_cells("Access(p, x, 1/2)", "0 Access(p, y, 1/2)", goal));
+    let bare = run(&two_cells(
+        "Access(p, x, 1/2)",
+        "ghost Access(p, y, 1/2)",
+        goal,
+    ));
     assert_eq!(codes(&bare), ["LUS3002"], "{:?}", bare.errors);
 }
 
@@ -664,7 +668,7 @@ fn two_accesses_at_one_address_hold_one_content() {
 /// what the function does written as its body.
 fn tied(right: &str, more: &str, result: &str, body: &str) -> String {
     format!(
-        "pub peek = function (at: Ref(u64), held: 0 u64, access: Access(at, held))\n\
+        "pub peek = function (at: Ref(u64), held: ghost u64, access: Access(at, held))\n\
          \x20   -> (count: u64, access) {{\n\
          \x20   (count = at.deref)\n\
          }};\n\
@@ -672,7 +676,7 @@ fn tied(right: &str, more: &str, result: &str, body: &str) -> String {
          \x20   memory.leak(at);\n\
          \x20   0\n\
          }};\n\
-         pub probe = function (p: Ref(u64), q: Ref(u64), r: Ref(u64), x: 0 u64, y: 0 u64,\n\
+         pub probe = function (p: Ref(u64), q: Ref(u64), r: Ref(u64), x: ghost u64, y: ghost u64,\n\
          \x20                    tied: Eq(r, q), left: Access(p, x), right: {right}{more})\n\
          \x20   -> ({result}) {{\n\
          {body}\
@@ -695,7 +699,12 @@ fn an_address_tied_to_a_second_token_is_apart_from_the_first() {
     ));
     assert_eq!(held.errors, Vec::new(), "{}", held.dump);
     assert_eq!(held.dump.matches("= apart(u64").count(), 1, "{}", held.dump);
-    let bare = run(&tied("0 Access(q, y)", "", &format!("{goal}, left"), body));
+    let bare = run(&tied(
+        "ghost Access(q, y)",
+        "",
+        &format!("{goal}, left"),
+        body,
+    ));
     assert_eq!(codes(&bare), ["LUS3002"], "{:?}", bare.errors);
 }
 
@@ -705,7 +714,7 @@ fn an_address_tied_to_a_second_token_is_apart_from_the_first() {
 fn two_whole_accesses_at_one_address_are_a_contradiction() {
     let program = |right: &str, back: &str| {
         format!(
-            "pub probe = function (p: Ref(u64), q: Ref(u64), x: 0 u64, y: 0 u64, a: u64, b: u64,\n\
+            "pub probe = function (p: Ref(u64), q: Ref(u64), x: ghost u64, y: ghost u64, a: u64, b: u64,\n\
              \x20                    same: Eq(p, q), left: Access(p, x), right: {right})\n\
              \x20   -> (fact: Eq(a, b), left{back}) {{\n\
              \x20   fact: Eq(a, b) = _;\n\
@@ -716,7 +725,7 @@ fn two_whole_accesses_at_one_address_are_a_contradiction() {
     let held = run(&program("Access(q, y)", ", right"));
     assert_eq!(held.errors, Vec::new(), "{}", held.dump);
     assert_eq!(held.dump.matches("= apart(u64").count(), 1, "{}", held.dump);
-    let bare = run(&program("0 Access(q, y)", ""));
+    let bare = run(&program("ghost Access(q, y)", ""));
     assert_eq!(codes(&bare), ["LUS3002"], "{:?}", bare.errors);
 }
 
@@ -749,7 +758,7 @@ fn a_request_at_a_tied_address_is_decided_apart_from_a_first_token() {
     ));
     assert_eq!(codes(&held), ["LUS4018"], "{:?}", held.errors);
     let bare = run(&tied(
-        "0 Access(q, y)",
+        "ghost Access(q, y)",
         ", mine: memory.Alloc(p)",
         "count: u64, left, mine",
         body,
@@ -764,7 +773,11 @@ fn two_accesses_at_one_address_hold_one_value() {
     let goal = "Eq(x, y)";
     let held = run(&two_cells("Access(p, x, 1/2)", "Access(p, y, 1/2)", goal));
     assert_eq!(held.errors, Vec::new(), "{}", held.dump);
-    let bare = run(&two_cells("Access(p, x, 1/2)", "0 Access(p, y, 1/2)", goal));
+    let bare = run(&two_cells(
+        "Access(p, x, 1/2)",
+        "ghost Access(p, y, 1/2)",
+        goal,
+    ));
     assert_eq!(codes(&bare), ["LUS3002"], "{:?}", bare.errors);
 }
 
@@ -773,7 +786,7 @@ fn two_accesses_at_one_address_hold_one_value() {
 #[test]
 fn the_contradiction_of_two_whole_accesses_proves_empty() {
     let out = run(
-        "pub probe = function (p: Ref(u64), q: Ref(u64), x: 0 u64, y: 0 u64, a: u64,\n\
+        "pub probe = function (p: Ref(u64), q: Ref(u64), x: ghost u64, y: ghost u64, a: u64,\n\
          \x20                    same: Eq(p, q), left: Access(p, x), right: Access(q, y))\n\
          \x20   -> (fact: Lt(nat(a), 1), left, right) {\n\
          \x20   none: Empty = _;\n\
@@ -807,7 +820,7 @@ fn a_hypothesis_of_function_type_is_read_as_a_guarded_fact() {
 fn two_ranges(right: &str, back: &str) -> String {
     format!(
         "pub probe = function (n: Nat, at: Ref(Array(u64, n)), i: Nat, m: Nat, j: Nat, k: Nat,\n\
-         \x20                    x: 0 Array(u64, m), y: 0 Array(u64, k),\n\
+         \x20                    x: ghost Array(u64, m), y: ghost Array(u64, k),\n\
          \x20                    some: Lt(0, m), more: Lt(0, k), meet: Lt(j, add(i, m)),\n\
          \x20                    left: Access(memory.at_offset(at, i, count = m), x),\n\
          \x20                    right: {right})\n\
@@ -833,7 +846,7 @@ fn two_ranges_of_one_array_do_not_meet() {
         "{}",
         held.dump
     );
-    let bare = run(&two_ranges(&format!("0 Access({second}, y)"), ""));
+    let bare = run(&two_ranges(&format!("ghost Access({second}, y)"), ""));
     assert_eq!(codes(&bare), ["LUS3001"], "{:?}", bare.errors);
     assert!(!bare.dump.contains("= apart_ranges("), "{}", bare.dump);
 }

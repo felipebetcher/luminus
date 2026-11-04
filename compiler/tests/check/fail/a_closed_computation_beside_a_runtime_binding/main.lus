@@ -2,7 +2,7 @@
 // it: a call that mentions no runtime variable, next to it or in a branch of
 // a `match` on it, is a closed computation and takes `const` (lang.md 2.15).
 
-Rounds = * type {
+Rounds = free type {
     Done,
     More(rest: Self),
 };

@@ -2,7 +2,7 @@
 // on it adds nothing (lang.md 2.15). A parameter is no value form: `const`
 // on it is computed, and is stuck at the parameter.
 
-P = * type { P(x: u64, y: u64) };
+P = free type { P(x: u64, y: u64) };
 
 pair: (a: u64, b: u64) = const (a = 1, b = 2);   //~ ERROR LUS2018
 

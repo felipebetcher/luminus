@@ -20,7 +20,7 @@ use lus_testkit::memory_files::{self, MemoryFiles};
 const PRELUDE: &str = include_str!("../../../../../std/prelude.lus");
 const MACHINE: &str = include_str!("../../../../../std/machine.lus");
 const MEMORY: &str = include_str!("../../../../../std/memory.lus");
-const GHOST: &str = include_str!("../../../../../std/ghost.lus");
+const GHOST: &str = include_str!("../../../../../std/ghost_state.lus");
 const EFFECTS: &str = include_str!("../../../../../std/effects.lus");
 
 /// A cell, a function that takes its access and gives it back, three
@@ -32,7 +32,7 @@ memory = std.memory;
 
 pub counter = memory.static(value = 0, T = u64);
 
-fill = function (value: 0 u64, access: Access(counter, value)) -> (access: Access(counter, 7)) {
+fill = function (value: ghost u64, access: Access(counter, value)) -> (access: Access(counter, 7)) {
     mut counter.deref = 7;
 };
 
@@ -44,7 +44,7 @@ place = function (seed: u64) -> Ref(u64) {
     counter
 };
 
-second = function (may: 0 Blocking, host: Host(.Nil)) -> (host: Host(_)) {
+second = function (may: ghost Blocking, host: Host(.Nil)) -> (host: Host(_)) {
     (host)
 };
 
@@ -112,7 +112,7 @@ fn kernel_says_of(text: &str, said: &[&str], change: Change) -> Vec<(String, Why
         ("lib/prelude.lus", PRELUDE),
         ("lib/machine.lus", MACHINE),
         ("lib/memory.lus", MEMORY),
-        ("lib/ghost.lus", GHOST),
+        ("lib/ghost_state.lus", GHOST),
         ("lib/effects.lus", EFFECTS),
         ("main.lus", text),
     ]);
@@ -310,8 +310,8 @@ fn a_call_of_static_in_a_body_is_refused() {
 /// The access is bound at the start of `main` and of no other function:
 /// a second function of the type of `main` that starts as `main` does
 /// would hold a second access to the one cell. `main` binds its `Blocking` first, from nothing;
-/// `second` takes one held at `0`, which is no resource, so the copy binds
-/// that one at `0` and goes on to what is named here.
+/// `second` takes one held at `ghost`, which is no resource, so the copy binds
+/// that one at `ghost` and goes on to what is named here.
 #[test]
 fn the_access_bound_by_a_second_function_of_the_type_of_main_is_refused() {
     let refused = kernel_says(&|store, signature, find| {
@@ -326,7 +326,7 @@ fn the_access_bound_by_a_second_function_of_the_type_of_main_is_refused() {
             panic!("`main` starts with no binding");
         };
         let mut data = store.let_data(first).expect("the binding");
-        // `may`, the first parameter of `second`, past `host`, bound at `0`.
+        // `may`, the first parameter of `second`, past `host`, bound at `ghost`.
         data.value = store.add(Term::Var(Ix(1)), Origin::CHECKER);
         data.written = Written::Ghost;
         let binding = store.add_let(data);
@@ -488,7 +488,7 @@ fn an_access_outside_static_memory_is_not_left_by_main() {
 #[test]
 fn the_access_mentioned_in_a_type_is_refused() {
     let text = format!(
-        "{PROGRAM}\nSame = 0 type {{ Same(held: 0 Access(counter, 0), same: Eq(held, held)) }};\n"
+        "{PROGRAM}\nSame = ghost type {{ Same(held: ghost Access(counter, 0), same: Eq(held, held)) }};\n"
     );
     assert_eq!(kernel_says_of(&text, &[], &|_, _, _| {}), Vec::new());
     let refused = kernel_says_of(&text, &[], &|store, signature, find| {
@@ -510,7 +510,7 @@ fn holds_a_ticket(taken: bool) -> String {
 (Event, Host) = std.effects;
 memory = std.memory;
 
-pub Ticket = 1 type {{ pub Ticket(number: u64) }};
+pub Ticket = linear type {{ pub Ticket(number: u64) }};
 
 pub slot = memory.static(value = .Ticket(number = 0), T = Ticket);
 

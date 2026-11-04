@@ -5,7 +5,7 @@
 // in, so LUS2025 answers: nothing gives `.Unit` its type (lang.md 2.6). The
 // marker is on the argument.
 
-same = 0 function (T: Type, x: T) -> T { x };
+same = ghost function (T: Type, x: T) -> T { x };
 
 bad = same(
     .Unit,   //~ ERROR LUS2025

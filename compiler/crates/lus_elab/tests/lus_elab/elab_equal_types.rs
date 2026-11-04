@@ -250,7 +250,7 @@ fn a_length_under_an_address_is_cast_as_the_kernel_reads_it() {
          \x20   buf: Ref(Array(T, nat(cap))) = joined;\n\
          \x20   buf\n\
          };\n\
-         pub erased = 0 function (T: Type, a: Nat, b: Nat, items: Array(T, add(a, b)))\n\
+         pub erased = ghost function (T: Type, a: Nat, b: Nat, items: Array(T, add(a, b)))\n\
          \x20   -> Array(T, add(b, a)) {\n\
          \x20   items\n\
          };\n",
@@ -319,7 +319,7 @@ fn a_position_a_later_argument_depends_on_takes_no_cast() {
     // of `ok` mentions the position (`lang.md` 3.4), so the checker tries
     // nothing else and the program writes the `cast` itself.
     let out = run("\
-pub extern Room: function (n: Nat, ok: Le(n, n)) -> * Type;
+pub extern Room: function (n: Nat, ok: Le(n, n)) -> free Type;
 pub extern room_of: function (n: Nat, ok: Le(n, n), r: Room(ok)) -> u64;
 
 pub probe = function (
@@ -424,8 +424,8 @@ fn a_cast_waits_for_the_argument_that_fixes_the_type() {
     // argument fixes. 3.4 runs only on two types that are fully known
     // (`lang.md` 3.4), so the cast waits for it.
     let out = run("\
-pub extern Room: function (n: Nat) -> * Type;
-pub extern Tag: function (n: Nat) -> * Type;
+pub extern Room: function (n: Nat) -> free Type;
+pub extern Tag: function (n: Nat) -> free Type;
 extern probe: function (n: Nat, r: Room(add(n, .Zero)), t: Tag(n)) -> u64;
 
 pub use_it = function (a: Nat, r: Room(a), t: Tag(a)) -> u64 {
@@ -443,11 +443,11 @@ pub use_it = function (a: Nat, r: Room(a), t: Tag(a)) -> u64 {
 
 #[test]
 fn a_cast_around_an_owned_value_is_one_use_of_it() {
-    // The `value` parameter of `cast` is `1`, so the value inside a cast is
+    // The `value` parameter of `cast` is `linear`, so the value inside a cast is
     // used exactly once and the usage pass is happy (`lang.md` 1.2 and 3.4).
     let out = with_span(
         "\
-pub extern Held: function (n: Nat) -> 1 Type;
+pub extern Held: function (n: Nat) -> linear Type;
 extern hold: function (n: Nat, h: Held(n)) -> u64;
 
 pub probe = function (a: Nat, b: Nat, h: Held(add(a, b))) -> u64 {
@@ -603,7 +603,7 @@ pub probe = function (a: Nat, b: Box(.Succ(a), Nat)) -> u64 {
 const TAG: &str = "\
 pub Tag = type (T: Type, item: T, n: Nat) { Tag(width: u64) };
 
-pub width_of_tag = function (T: Type, item: 0 T, n: Nat, t: Tag(item, n)) -> u64 {
+pub width_of_tag = function (T: Type, item: ghost T, n: Nat, t: Tag(item, n)) -> u64 {
     t.width
 };
 ";
@@ -614,7 +614,7 @@ fn a_family_that_names_a_value_of_a_type_variable_takes_it_as_a_binder() {
     // family takes it from a tuple and the cast is `cast_with` (3.4).
     let out = run(&format!(
         "{TAG}
-pub probe = function (T: Type, item: 0 T, a: Nat, b: Nat, t: Tag(item, add(a, b))) -> u64 {{
+pub probe = function (T: Type, item: ghost T, a: Nat, b: Nat, t: Tag(item, add(a, b))) -> u64 {{
     width_of_tag(t, item = item, n = add(b, a))
 }};
 "
@@ -668,7 +668,7 @@ pub probe = function (
 fn a_family_closed_over_a_value_checks_in_the_kernel() {
     let out = std_lib::run_main(&format!(
         "{TAG}
-pub probe = function (T: Type, item: 0 T, a: Nat, b: Nat, t: Tag(item, add(a, b))) -> u64 {{
+pub probe = function (T: Type, item: ghost T, a: Nat, b: Nat, t: Tag(item, add(a, b))) -> u64 {{
     width_of_tag(t, item = item, n = add(b, a))
 }};
 "
@@ -684,7 +684,7 @@ pub probe = function (T: Type, item: 0 T, a: Nat, b: Nat, t: Tag(item, add(a, b)
 #[test]
 fn a_proof_of_a_hole_closes_its_cong_over_what_it_would_capture() {
     let out = std_lib::run_main(
-        "pub probe = function (T: Type, item: 0 T, a: List(T), b: List(T), same: Eq(a, b))\n\
+        "pub probe = function (T: Type, item: ghost T, a: List(T), b: List(T), same: Eq(a, b))\n\
          \x20   -> Eq(List.Cons(item, a), List.Cons(item, b)) {\n\
          \x20   _\n\
          };\n",

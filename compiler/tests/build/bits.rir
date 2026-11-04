@@ -131,17 +131,17 @@ b9(v23: i32):
     v35 = unary bitreverse i16 v3
     v36 = const i32 4660
     v37 = compare eq i32 v9, v36 : Dec
-    v38 = const i8 202
-    v39 = compare eq i8 v12, v38 : Dec
     switch v37 { Yes => b10, No => b11 }
 b10():
-    v40 = const 0
-    jump b12(v40)
+    v38 = const 0
+    jump b12(v38)
 b11():
-    v42 = const 1
-    jump b12(v42)
-b12(v41: i64):
-    switch v39 { Yes => b13, No => b14 }
+    v40 = const 1
+    jump b12(v40)
+b12(v39: i64):
+    v41 = const i8 202
+    v42 = compare eq i8 v12, v41 : Dec
+    switch v42 { Yes => b13, No => b14 }
 b13():
     v43 = const 0
     jump b15(v43)
@@ -149,7 +149,7 @@ b14():
     v45 = const 2
     jump b15(v45)
 b15(v44: i64):
-    v46 = int or i64 v41, v44
+    v46 = int or i64 v39, v44
     v47 = const 1
     v48 = compare eq i64 v14, v47 : Dec
     switch v48 { Yes => b16, No => b17 }

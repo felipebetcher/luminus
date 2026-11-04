@@ -7,13 +7,13 @@
 //! written, one with a default takes it, and an implicit one is found as in
 //! any call.
 //!
-//! It is a tuple type: the parameters left out, each written `0`, in the
+//! It is a tuple type: the parameters left out, each written `ghost`, in the
 //! order of the declaration, and then the value, in a field named by a word
 //! of the language, which no field of the source has.
 //! The core has no other form for it, and knows it by that name: the last
-//! field is `self`, and every other field is written `0`. So does this
+//! field is `self`, and every other field is written `ghost`. So does this
 //! module, and the type of the cell of a field whose type names other
-//! fields is one too (`lang.md` 2.10): `(cap: 0 u64, self:
+//! fields is one too (`lang.md` 2.10): `(cap: ghost u64, self:
 //! Ref(Array(T, nat(cap))))`.
 //!
 //! A value of the full type where it is expected is packed: the parameters
@@ -45,7 +45,7 @@ pub struct Inner<'r> {
 
 /// The fields of a tuple type that is a some-type: its last field is the
 /// value, named by the word of the language, and every other field is
-/// written `0`. A tuple type written by hand has no field of that name, so
+/// written `ghost`. A tuple type written by hand has no field of that name, so
 /// it is a record whatever its marks (`lang.md` 2.13).
 fn shape<'r>(ctx: &Ctx<'_, 'r>, forced: &Value<'r>) -> Option<(Closure<'r>, Vec<Binder>)> {
     let Value::TupleTy(closure, None) = forced else {
@@ -223,7 +223,7 @@ pub fn former<'r>(
 }
 
 /// The tuple type of the variables that came into scope since `here`, each
-/// written `0`, and of a value of the type `applied`, which stands under
+/// written `ghost`, and of a value of the type `applied`, which stands under
 /// all of them. With no variable it is `applied` itself. The variables are
 /// taken out of scope on the way.
 fn close<'r>(

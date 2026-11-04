@@ -75,7 +75,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     (until = first) = wake_at(duration = short);
-    .Some(value = (at = counter)) = memory.alloc(T = TaskCell(counts, (first))).made else {
+    .Some(value = (at = counter)) = memory.allocate(T = TaskCell(counts, (first))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = once)) = driver.block_on(fut = counts(first), at = counter, rt = here, D = inline) else {
@@ -85,9 +85,9 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the loop ended"); }
         .No { puts(text = "the loop gave another result"); }
     };
-    memory.free(at = counter);
+    memory.deallocate(at = counter);
     (until = later) = wake_at(duration = short);
-    .Some(value = (at = rounder)) = memory.alloc(T = TaskCell(rounds, (first = later))).made else {
+    .Some(value = (at = rounder)) = memory.allocate(T = TaskCell(rounds, (first = later))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = twice)) = driver.block_on(fut = rounds(first = later), at = rounder, rt = once, D = inline) else {
@@ -97,7 +97,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the rounds ended"); }
         .No { puts(text = "the rounds gave another result"); }
     };
-    memory.free(at = rounder);
+    memory.deallocate(at = rounder);
     driver.close(rt = twice);
     close_heap();
     .Ok(value = { })

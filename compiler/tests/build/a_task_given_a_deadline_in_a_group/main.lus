@@ -119,7 +119,7 @@ watch = async function (gc: Ref(GroupCell(slow, 1)), owned: Alloc(gc), opened: G
                     .Drained(group = empty_group, empty = empty) {
                         driver.close_group(at = gc, F = slow, n = 1, group = empty_group, empty = empty);
                         open_heap();
-                        memory.free(at = gc, alloc = cell_alloc);
+                        memory.deallocate(at = gc, alloc = cell_alloc);
                         close_heap();
                         total
                     }
@@ -134,11 +134,11 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { .Error(reason = exit(status = 1)) } };
     deadline = system.after(now, duration = 1000000);
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(slow, 1)).made else {
+    .Some(value = (at = gc, alloc = owned)) = memory.allocate(T = GroupCell(slow, 1)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (group = opened) = driver.open_group(at = gc, count = 1, F = slow, n = 1);
-    .Some(value = (at = root)) = memory.alloc(T = TaskCell(watch, (gc, deadline, owned = owned, opened = opened))).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(watch, (gc, deadline, owned = owned, opened = opened))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = watch(gc, deadline, owned = owned, opened = opened), at = root, rt = here, D = inline) else {
@@ -148,7 +148,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the group gave 7"); }
         .No { puts(text = "the group gave another value"); }
     };
-    memory.free(at = root);
+    memory.deallocate(at = root);
     driver.close(rt = again, D = inline);
     close_heap();
     .Ok(value = { })

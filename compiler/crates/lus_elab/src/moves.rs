@@ -157,7 +157,7 @@ pub enum Kind<'r> {
         /// The access to the cell.
         token: Token,
     },
-    /// The content of class `*` of a cell that a request asks `.Uninit` is
+    /// The content of class `free` of a cell that a request asks `.Uninit` is
     /// forgotten (`lang.md` 2.10): a call of `forget` of `memory.lus`.
     Forget {
         /// The access to the cell.
@@ -210,7 +210,7 @@ pub enum Kind<'r> {
         /// The access to the array.
         token: Token,
     },
-    /// Each full cell of an array of a type of class `*` is forgotten.
+    /// Each full cell of an array of a type of class `free` is forgotten.
     ForgetCells {
         /// The access to the array.
         token: Token,
@@ -1365,7 +1365,7 @@ enum Part<'r> {
     /// The cell of that field holds a record or an array that was cut: it
     /// is mended first.
     Before(First<'r>),
-    /// The cell of that field holds a content of class `*` where it is
+    /// The cell of that field holds a content of class `free` where it is
     /// asked empty: it is forgotten first.
     Forget(Unused<'r>),
     /// No token in scope is the piece.
@@ -1925,7 +1925,7 @@ fn packed_as_asked<'r>(
 /// A content that a request asks, written at the type of the cell it is
 /// asked of. The request wrote `.Uninit` and `.Init(v)` at the type its
 /// callee names the cell by, which a generic callee was still finding where
-/// it asked: `free` names it `T`. The move is written where that statement
+/// it asked: `deallocate` names it `T`. The move is written where that statement
 /// is undone, and nothing solves that unknown there. The content of a mend
 /// is one of the cell the shell is of (`lang.md` 2.10), and that type is
 /// known.
@@ -3054,7 +3054,7 @@ fn one_token<'r>(
     )
 }
 
-/// Forgets each full cell of an array of a type of class `*`, around what
+/// Forgets each full cell of an array of a type of class `free`, around what
 /// `body` makes: one call of `forget_at` of `memory.lus` for each
 /// (`lang.md` 2.10), where the cells are known one by one: the array has a
 /// closed number of them, and the content at each index computes. Where
@@ -3092,7 +3092,7 @@ fn forget_cells<'r>(
     let Some(cells) = held_value(ctx, content)? else {
         return Err(made.error());
     };
-    // An array of a type of class `*` is of class `*` itself: where its
+    // An array of a type of class `free` is of class `free` itself: where its
     // cells are not known one by one, its content is forgotten whole, and
     // the request then finds the array `.Uninit`, which is that many cells
     // that are.
@@ -5582,7 +5582,7 @@ pub fn bytes_held<'r>(ctx: &mut Ctx<'_, 'r>, cell: &Value<'r>, at: &Value<'r>) -
 /// their pieces are mended first, and bytes that are `.Uninit` are spread.
 /// Where `empties` is set the request reads no byte, since it asks the cell
 /// empty or ends it: bytes that are full are forgotten first, as any
-/// content of class `*` is (`lang.md` 2.10), and owe no `Valid`.
+/// content of class `free` is (`lang.md` 2.10), and owe no `Valid`.
 /// `Ok(None)` where no such move answers.
 pub fn bytes_move<'r>(
     ctx: &mut Ctx<'_, 'r>,

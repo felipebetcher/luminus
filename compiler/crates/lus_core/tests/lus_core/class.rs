@@ -25,8 +25,8 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
     }
 }
 
-/// The declarations every test reads: `u64: * Type`, `Heap: 1 Type`,
-/// `Region: 0 Type`, `Lt: function (a: u64, b: u64) -> 0 Type`, and `Str: *
+/// The declarations every test reads: `u64: free Type`, `Heap: linear Type`,
+/// `Region: ghost Type`, `Lt: function (a: u64, b: u64) -> ghost Type`, and `Str: *
 /// Type`, which the checker knows by name.
 struct Fixture {
     b: Builder,
@@ -68,7 +68,7 @@ impl Fixture {
         }
     }
 
-    /// `Lt(x, y)` on two literals: a proposition, of class `0`.
+    /// `Lt(x, y)` on two literals: a proposition, of class `ghost`.
     fn fact(&mut self) -> TermId {
         let head = self.b.global(self.lt);
         let x = self.b.u64_lit(1);
@@ -176,7 +176,7 @@ fn a_function_type_to_a_type_is_zero_whatever_it_takes() {
     let marked = f.b.pi(&[once], sort);
     let lemma = f.b.pi(&[h], f.region);
     // A function that takes a value used once and gives a type former has
-    // a result of class `0`, and runs.
+    // a result of class `ghost`, and runs.
     let h = f.b.written(Written::None, "h", f.heap_ty);
     let x = f.b.written(Written::None, "x", f.u64);
     let sort = f.b.sort();
@@ -230,8 +230,8 @@ fn a_function_type_written_zero_is_zero_whatever_it_returns() {
 
 #[test]
 fn a_function_type_whose_result_is_a_variable_of_a_classed_sort_is_a_function() {
-    // `function (T: * Type, x: T) -> T` is a function: `*`, and not the class
-    // of `T`, which happens to be `*` too; the same with `T: 1 Type` shows it.
+    // `function (T: free Type, x: T) -> T` is a function: `free`, and not the class
+    // of `T`, which happens to be `free` too; the same with `T: linear Type` shows it.
     for (class, expected) in [
         (SortClass::Many, Class4::Many),
         (SortClass::One, Class4::Many),
@@ -278,8 +278,8 @@ fn a_tuple_type_is_the_largest_class_of_its_fields() {
 
 #[test]
 fn a_tuple_type_takes_the_classes_of_unmarked_fields_from_their_types() {
-    // `(a: u64, h: Heap)` is `1` through `Heap`, `(a: u64, p: Lt(1, 2))` is
-    // `*` and `(p: Lt(1, 2))` is `0`: no field is written `0` or `1`.
+    // `(a: u64, h: Heap)` is `linear` through `Heap`, `(a: u64, p: Lt(1, 2))` is
+    // `free` and `(p: Lt(1, 2))` is `ghost`: no field is written `ghost` or `linear`.
     let mut f = Fixture::new();
     let a = f.b.binder(Mark::Many, "a", f.u64);
     let h = f.b.binder(Mark::Many, "h", f.heap_ty);
@@ -325,7 +325,7 @@ fn a_field_written_zero_adds_nothing_and_one_written_one_adds_one() {
 fn a_field_written_tracked_adds_tracked_only_where_its_type_is_counted() {
     // A mark is read at each instance (`lang.md` 1.2): `(x: tracked u64)`
     // only mentions a copyable value and `(x: tracked Lt(1, 2))` holds a
-    // fact, so both are `0`, while `(x: tracked Heap)` owns its `Heap`.
+    // fact, so both are `ghost`, while `(x: tracked Heap)` owns its `Heap`.
     let mut f = Fixture::new();
     let copyable = f.b.written(Written::Tracked, "x", f.u64);
     let copyable = f.b.tuple_ty(&[copyable]);
@@ -348,7 +348,7 @@ fn a_field_written_tracked_adds_tracked_only_where_its_type_is_counted() {
 
 #[test]
 fn a_later_field_of_a_tuple_type_may_have_an_earlier_one_as_its_type() {
-    // `(T: * Type, x: T)`: `T` is a type, of class `0`, and `x` is `*`.
+    // `(T: free Type, x: T)`: `T` is a type, of class `ghost`, and `x` is `free`.
     let mut f = Fixture::new();
     let sort = f.b.sort_of(SortClass::Many);
     let t = f.b.erased("T", sort);
@@ -397,8 +397,8 @@ fn option_has_the_class_of_its_argument() {
 
 #[test]
 fn a_field_written_one_makes_the_former_one_whatever_its_type() {
-    // type W { w(1 x: u64, 0 h: Heap); }: `x` is written `1` and `h` adds
-    // nothing, so `W` is `1`, and so is `Option(W)`.
+    // type W { w(linear x: u64, ghost h: Heap); }: `x` is written `linear` and `h` adds
+    // nothing, so `W` is `linear`, and so is `Option(W)`.
     let mut f = Fixture::new();
     let option = option(&mut f.b);
     let w = f.b.declare_type("W", &[], &[]);
@@ -417,7 +417,7 @@ fn a_field_written_one_makes_the_former_one_whatever_its_type() {
 
 #[test]
 fn a_field_written_zero_adds_nothing_even_of_an_owned_type() {
-    // type G { g(0 h: Heap); }: the only field is erased, so `G` is `0`,
+    // type G { g(ghost h: Heap); }: the only field is erased, so `G` is `ghost`,
     // and so is `Option(G)`.
     let mut f = Fixture::new();
     let option = option(&mut f.b);
@@ -450,8 +450,8 @@ fn boxed(f: &mut Fixture, sort: SortClass) -> TypeConId {
 
 #[test]
 fn a_function_field_whose_result_is_a_parameter_runs_only_when_the_argument_does() {
-    // `Box(R)` holds a function that returns an `R`: it is `0` when `R` is,
-    // and a code address, `*`, at any other argument.
+    // `Box(R)` holds a function that returns an `R`: it is `ghost` when `R` is,
+    // and a code address, `free`, at any other argument.
     let mut f = Fixture::new();
     let boxed = boxed(&mut f, SortClass::Any);
     let head = f.b.type_con(boxed);
@@ -476,7 +476,7 @@ fn a_function_field_whose_result_is_a_parameter_runs_only_when_the_argument_does
     assert_eq!(closed_class(&cx, of_region), Class4::Zero);
     assert_eq!(closed_class(&cx, of_u64), Class4::Many);
     assert_eq!(closed_class(&cx, of_heap), Class4::Many);
-    // `R: 0 Type` is `0` and `R: * Type` is `*`. `R: Type` is not known,
+    // `R: ghost Type` is `ghost` and `R: free Type` is `free`. `R: Type` is not known,
     // but a function that returns it is a function all the same.
     assert_eq!(open_class(&cx, &[zero], of_var), Class4::Zero);
     assert_eq!(open_class(&cx, &[many], of_var), Class4::Many);
@@ -485,7 +485,7 @@ fn a_function_field_whose_result_is_a_parameter_runs_only_when_the_argument_does
 
 #[test]
 fn a_function_field_whose_result_is_a_parameter_of_zero_type_is_zero() {
-    // type P(T: 0 Type) { p(f: function (x: u64) -> T); }: every `T` is `0`,
+    // type P(T: ghost Type) { p(f: function (x: u64) -> T); }: every `T` is `ghost`,
     // so the function returns a proof and is erased.
     let mut f = Fixture::new();
     let p = boxed(&mut f, SortClass::Zero);
@@ -500,8 +500,8 @@ fn a_function_field_whose_result_is_a_parameter_of_zero_type_is_zero() {
 
 #[test]
 fn a_parameter_of_a_classed_sort_has_the_class_of_the_sort() {
-    // type Cell(T: * Type) { cell(value: T); } is `*` at every argument, and
-    // Cell(T: 1 Type) still waits on it: `1 Type` holds `*` types too.
+    // type Cell(T: free Type) { cell(value: T); } is `free` at every argument, and
+    // Cell(T: linear Type) still waits on it: `linear Type` holds `free` types too.
     for (sort, expected) in [
         (SortClass::Many, ClassFormula::Constant(Class::Many)),
         (SortClass::Zero, ClassFormula::Constant(Class::Zero)),
@@ -554,7 +554,7 @@ fn a_formula_waits_on_a_parameter_through_another_former() {
 #[test]
 fn nat_has_no_runtime_field_and_is_zero() {
     // `type Nat { zero; succ(pred: Nat); }`: the recursive field starts at
-    // `0` and nothing raises it.
+    // `ghost` and nothing raises it.
     let mut b = Builder::new();
     let nat = b.declare_type("Nat", &[], &[]);
     b.declare_ctor(nat, "zero", &[], &[]);
@@ -748,7 +748,7 @@ fn a_variable_has_the_class_of_the_sort_that_ends_its_type() {
 
 #[test]
 fn an_applied_variable_has_the_class_of_the_sort_its_type_ends_in() {
-    // F: function (x: u64) -> 1 Type, and the type F(3).
+    // F: function (x: u64) -> linear Type, and the type F(3).
     let mut f = Fixture::new();
     let x = f.b.binder(Mark::Many, "x", f.u64);
     let one = f.b.sort_of(SortClass::One);
@@ -874,7 +874,7 @@ fn stuck_match(f: &mut Fixture, on_yes: TermId, on_no: TermId) -> (TermId, TermI
 
 #[test]
 fn a_definition_that_does_not_unfold_has_the_class_of_its_declared_sort() {
-    // Rule 2 of `lang.md` 1.3: declared `Type` it counts as `1`, which is
+    // Rule 2 of `lang.md` 1.3: declared `Type` it counts as `linear`, which is
     // not known; a marked sort says the class, or what it counts as.
     let mut f = Fixture::new();
     let mut declared = Vec::new();
@@ -983,7 +983,7 @@ fn a_stuck_match_has_the_class_its_branches_share() {
     let region = Region::new();
     let cx = f.b.take_cx(&region);
     assert_eq!(open_class(&cx, &[flag_ty], facts), Class4::Zero);
-    // Where the branches differ the class is not known, and counts as `1`.
+    // Where the branches differ the class is not known, and counts as `linear`.
     let mut f = Fixture::new();
     let (word, heap) = (f.u64, f.heap_ty);
     let (flag_ty, differ) = stuck_match(&mut f, word, heap);
@@ -999,7 +999,7 @@ fn a_stuck_match_has_the_class_its_branches_share() {
 
 #[test]
 fn a_stuck_match_belongs_to_a_sort_when_each_branch_does() {
-    // `match flag { yes => Lt(1, 2), no => Heap }` where `0 Type` is
+    // `match flag { yes => Lt(1, 2), no => Heap }` where `ghost Type` is
     // expected: the branch `no` is what the sort does not hold.
     let mut f = Fixture::new();
     let fact = f.fact();
@@ -1010,10 +1010,10 @@ fn a_stuck_match_belongs_to_a_sort_when_each_branch_does() {
     let cx = b.take_cx(&region);
     let (types, value) = open_value(&cx, &[flag_ty], stuck);
     let found = ok(misfit(&cx, Locals::Types(&types), &value, SortClass::Zero));
-    let found = found.expect("a branch of class `1` is no member of `0 Type`");
+    let found = found.expect("a branch of class `linear` is no member of `ghost Type`");
     assert_eq!(found.class, Class4::One);
     assert_eq!(found.term, Some(heap));
-    // `1 Type` holds neither: the first branch is a fact.
+    // `linear Type` holds neither: the first branch is a fact.
     let found = ok(misfit(&cx, Locals::Types(&types), &value, SortClass::One));
     assert_eq!(found.map(|found| found.term), Some(Some(fact)));
     assert!(ok(misfit(&cx, Locals::Types(&types), &value, SortClass::Any)).is_none());
@@ -1021,7 +1021,7 @@ fn a_stuck_match_belongs_to_a_sort_when_each_branch_does() {
 
 #[test]
 fn a_projection_to_a_field_of_bare_type_is_one() {
-    // Under `pair: (A: Type, B: * Type)`: `pair.A` is stuck.
+    // Under `pair: (A: Type, B: free Type)`: `pair.A` is stuck.
     let mut f = Fixture::new();
     let any = f.b.sort();
     let a = f.b.erased("A", any);
@@ -1075,7 +1075,7 @@ fn a_member_of_a_classed_sort_is_decided_by_its_class() {
     let cx = b.take_cx(&region);
     let of_u64 = closed_class(&cx, of_u64);
     let of_heap = closed_class(&cx, of_heap);
-    // `Option(u64)` has type `Type` and is a member of `* Type`.
+    // `Option(u64)` has type `Type` and is a member of `free Type`.
     assert!(fits(of_u64, SortClass::Many));
     assert!(fits(of_u64, SortClass::One));
     assert!(!fits(of_heap, SortClass::Many));
@@ -1115,7 +1115,7 @@ fn holder(b: &mut Builder, ty: TermId) -> (TypeConId, TermId) {
 #[test]
 fn a_body_given_later_changes_the_class_of_a_former_that_names_it() {
     // `F: Type` is declared ahead of its body, and `A` holds an `F`. Once
-    // `F = u64`, `A` is `*`.
+    // `F = u64`, `A` is `free`.
     let mut f = Fixture::new();
     let sort = f.b.sort();
     let later =
@@ -1162,7 +1162,7 @@ fn a_body_given_to_a_global_forgets_a_kept_formula() {
 
 #[test]
 fn a_new_type_of_a_global_changes_the_class_of_a_former_that_names_it() {
-    // `G: Type` becomes `G: * Type`.
+    // `G: Type` becomes `G: free Type`.
     let mut f = Fixture::new();
     let sort = f.b.sort();
     let later = f.b.declare("G", sort);
@@ -1206,7 +1206,7 @@ fn a_field_of_an_unsolved_type_is_not_kept() {
 // ---- the fourth class ----------------------------------------------------------
 
 /// The four types of the fixture of tokens, one of each class, in the order
-/// `*`, `1`, `tracked`, `0`.
+/// `free`, `linear`, `tracked`, `ghost`.
 fn one_of_each(t: &Tokens) -> [(TermId, Class); 4] {
     [
         (t.u64_ty, Class::Many),
@@ -1267,7 +1267,7 @@ fn one_constructor_over_tokens_and_facts_is_tracked() {
     let region = Region::new();
     let cx = t.b.take_cx(&region);
     assert_eq!(closed_class(&cx, holds), Class4::Tracked);
-    // Bytes beside the token: three words and the tokens of a buffer are `1`.
+    // Bytes beside the token: three words and the tokens of a buffer are `linear`.
     assert_eq!(closed_class(&cx, entry), Class4::One);
 }
 
@@ -1443,7 +1443,7 @@ fn a_type_former_declared_tracked_is_tracked_whatever_its_fields() {
 }
 
 /// The three kinds of function type (`lang.md` 1.2 and 2.5): a tracked one
-/// and an erased one are of class `0`, and one that runs is `*`.
+/// and an erased one are of class `ghost`, and one that runs is `free`.
 #[test]
 fn a_function_type_is_zero_when_it_is_erased_or_tracked_and_many_when_it_runs() {
     let mut t = Tokens::new();
@@ -1457,7 +1457,7 @@ fn a_function_type_is_zero_when_it_is_erased_or_tracked_and_many_when_it_runs() 
     let takes = t.b.pi(&[heap], t.fact_ty);
     let owned = t.b.tracked("owned", t.u64_ty);
     let marked = t.b.pi(&[owned], t.fact_ty);
-    // Written `0`, the binder only mentions the token.
+    // Written `ghost`, the binder only mentions the token.
     let shadow = t.b.written(Written::Ghost, "heap", t.heap_ty);
     let mentions = t.b.pi(&[shadow], t.fact_ty);
     // A function that gives a token runs.
@@ -1473,7 +1473,7 @@ fn a_function_type_is_zero_when_it_is_erased_or_tracked_and_many_when_it_runs() 
     assert_eq!(closed_class(&cx, gives), Class4::Many);
 }
 
-/// "Declared of class `1` or `tracked`" is a class that is known
+/// "Declared of class `linear` or `tracked`" is a class that is known
 /// (`lang.md` 1.2): a binder whose type is a variable is not declared used
 /// once, whatever the sort of the variable, so a lemma generic in `T` is
 /// erased.
@@ -1516,7 +1516,7 @@ fn a_binder_of_a_class_that_is_not_known_does_not_make_a_function_run() {
     assert_eq!(closed_class(&cx, takes), Class4::Many);
 }
 
-/// A binder declared `1` makes a function with a fact for a result run
+/// A binder declared `linear` makes a function with a fact for a result run
 /// (`lang.md` 1.2).
 #[test]
 fn a_binder_declared_one_makes_a_function_run() {
@@ -1608,7 +1608,7 @@ fn a_variable_of_a_tracked_sort_counts_as_tracked() {
 
 #[test]
 fn a_parameter_of_a_tracked_sort_waits_on_its_argument() {
-    // `tracked Type` holds the types of class `tracked` and of class `0`, so
+    // `tracked Type` holds the types of class `tracked` and of class `ghost`, so
     // `type Cell(T: tracked Type) { cell(value: T) }` is the class of `T`.
     let mut t = Tokens::new();
     let sort = t.b.sort_of(SortClass::Tracked);
@@ -1644,7 +1644,7 @@ fn a_tracked_sort_holds_tokens_and_facts_and_nothing_in_the_program() {
     assert!(fits(closed_class(&cx, option), SortClass::One));
 }
 
-/// A `0 type` states the class of a binder with nothing written. A value
+/// A `ghost type` states the class of a binder with nothing written. A value
 /// held `tracked` reads it by its fields (`lang.md` 2.4), at every depth.
 #[test]
 fn a_zero_type_is_what_its_fields_give_to_a_value_held_tracked() {
@@ -1660,7 +1660,7 @@ fn a_zero_type_is_what_its_fields_give_to_a_value_held_tracked() {
         let value = ok(eval(&cx, &Env::empty(), ty));
         ok(class_held_tracked(&cx, Locals::closed(), &value))
     };
-    // `Nil` and `Cons` are told apart by a tag, so a list of tokens is `1`.
+    // `Nil` and `Cons` are told apart by a tag, so a list of tokens is `linear`.
     let expected = [Class4::Many, Class4::One, Class4::One, Class4::Zero];
     for (ty, expected) in lists.iter().zip(expected) {
         assert_eq!(closed_class(&cx, *ty), Class4::Zero);
@@ -1678,7 +1678,7 @@ fn a_zero_type_is_what_its_fields_give_to_a_value_held_tracked() {
 
 // ---- a projection ------------------------------------------------------------
 
-/// `Keeper = * type { keeper(State: tracked Type, Plain: Type, size: u64) }`,
+/// `Keeper = free type { keeper(State: tracked Type, Plain: Type, size: u64) }`,
 /// and its type.
 fn keeper(f: &mut Fixture) -> TermId {
     let keeper = f.b.declare_type_of("Keeper", &[], &[], Some(Class::Many));

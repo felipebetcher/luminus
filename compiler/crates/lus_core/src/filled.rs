@@ -491,7 +491,7 @@ impl<'r> Types<'_, 'r> {
 }
 
 /// The type of the top-level constant `id`: a definition with a body that
-/// unfolds, whose type is no function type and is of class `1` or `*`
+/// unfolds, whose type is no function type and is of class `linear` or `free`
 /// (`lang.md` 2.15). `None` for any other global.
 fn constant_type<'r>(cx: &Cx<'r>, id: GlobalId, rec: u32) -> Result<Option<Value<'r>>, CoreError> {
     let Some(decl) = cx.signature().global(id) else {
@@ -728,7 +728,7 @@ pub fn in_hand_typed<'r>(
 
 /// The type of what a call of the global `id` gives, where the call is a
 /// value in hand (`lang.md` 2.10): the global is a function that runs, no
-/// `0` or `tracked` function, what it gives is held in the program, and
+/// `ghost` or `tracked` function, what it gives is held in the program, and
 /// each argument for a binder held in the program is in hand or a number.
 /// `None` for any other call.
 fn given_values<'r>(
@@ -781,7 +781,7 @@ fn given_values<'r>(
 }
 
 /// Whether the result of a function type is declared held in the program,
-/// at `1` or `*`, read under its binders and not at the arguments of one
+/// at `linear` or `free`, read under its binders and not at the arguments of one
 /// call: a result `T` is of a class not known, whatever `T` a call gives
 /// (`lang.md` 2.10).
 fn declared_held<'r>(

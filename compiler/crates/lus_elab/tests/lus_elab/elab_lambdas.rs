@@ -10,11 +10,11 @@ use lus_elab::{passes, top};
 
 /// The prelude, with `Objective` as the library declares it.
 const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = 0 type { pub Unit };\n\
+     pub Unit = ghost type { pub Unit };\n\
      pub Eq = type (T: Type, left: T, right: T) {\n\
      \x20   pub Refl: Self(left, left),\n\
      };\n\
-     pub extern Objective: function (P: Type) -> 0 Type;\n";
+     pub extern Objective: function (P: Type) -> ghost Type;\n";
 
 /// The machine: `u64` and a sum.
 const MACHINE: &str = crate::machine!(
@@ -25,11 +25,11 @@ const MACHINE: &str = crate::machine!(
 /// The views of the library: `In(v)` says what its thread has seen, so it
 /// is not objective; `ViewLe` is a fact of no thread; `At(Q, v)` is `Q` as
 /// a thread that has seen `v` holds it, and `at_step` works under a stamp.
-const ATOMIC: &str = "pub extern View: 0 Type;\n\
+const ATOMIC: &str = "pub extern View: ghost Type;\n\
      pub extern Token: tracked Type;\n\
-     pub extern Fact: 0 Type;\n\
-     pub extern In: function (v: View) -> 0 Type;\n\
-     pub extern ViewLe: function (a: View, b: View) -> 0 Type;\n\
+     pub extern Fact: ghost Type;\n\
+     pub extern In: function (v: View) -> ghost Type;\n\
+     pub extern ViewLe: function (a: View, b: View) -> ghost Type;\n\
      pub extern At: function (P: tracked Type, v: View) -> tracked Type;\n\
      pub extern at_elim: tracked function (Q: tracked Type, v: View, saw: In(v), kept: At(Q, v))\n\
      \x20   -> (held: Q);\n\
@@ -43,12 +43,12 @@ const ATOMIC: &str = "pub extern View: 0 Type;\n\
      ) -> (given: At(R, w));\n\
      pub extern Inside: function (at: u64, n: Nat) -> tracked Type;\n\
      pub extern family: tracked function (F: function (n: Nat) -> tracked Type) -> Fact;\n\
-     pub extern apply: function (f: 0 function (v: u64) -> u64, a: u64) -> u64;\n\
+     pub extern apply: function (f: ghost function (v: u64) -> u64, a: u64) -> u64;\n\
      pub extern run: function (f: function (v: u64) -> u64, a: u64) -> u64;\n\
      pub extern lemma: tracked function (v: View, f: function (n: Nat) -> In(v)) -> Fact;\n\
      (Objective) = std.prelude;\n\
-     pub Sealed = 0 type (S: 0 Type) { Sealed(empty: S, plain: Objective(S)) };\n\
-     pub Open = 0 type (S: 0 Type) { pub Open(empty: S, plain: Objective(S)) };\n";
+     pub Sealed = ghost type (S: ghost Type) { Sealed(empty: S, plain: Objective(S)) };\n\
+     pub Open = ghost type (S: ghost Type) { pub Open(empty: S, plain: Objective(S)) };\n";
 
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Nat, Eq, Objective) = std.prelude;\n\
@@ -114,7 +114,7 @@ fn a_lambda_that_is_a_family_mentions_a_variable_that_runs() {
     );
 }
 
-/// A lambda given for a binder held at `0` whose type is a function type
+/// A lambda given for a binder held at `ghost` whose type is a function type
 /// that runs is erased too, and LUS4004 is not for it.
 #[test]
 fn a_lambda_for_a_binder_held_at_zero_mentions_a_variable_that_runs() {
@@ -200,7 +200,7 @@ fn the_error_shows_the_part_that_is_not_objective() {
 }
 
 /// A fact that is objective is captured: a `ViewLe` and any other declared
-/// type of class `0` are the same for every thread.
+/// type of class `ghost` are the same for every thread.
 #[test]
 fn a_lambda_captures_a_fact_that_is_objective() {
     passes(
@@ -216,13 +216,13 @@ fn a_lambda_captures_a_fact_that_is_objective() {
 }
 
 /// Where `Objective` is not decided for the type of the variable, a type
-/// variable of sort `0 Type`, the capture needs the fact `Objective(P)` in
+/// variable of sort `ghost Type`, the capture needs the fact `Objective(P)` in
 /// scope.
 #[test]
 fn a_capture_of_a_type_that_is_not_decided_needs_the_fact_in_scope() {
     let text = fails(
         "LUS4028",
-        "open = tracked function (P: 0 Type, v: View, w: View, p: P,\n\
+        "open = tracked function (P: ghost Type, v: View, w: View, p: P,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       again: P = p;\n\
@@ -233,7 +233,7 @@ fn a_capture_of_a_type_that_is_not_decided_needs_the_fact_in_scope() {
     assert!(text.contains("variable: p"), "{text}");
     assert!(text.contains("objective: not decided"), "{text}");
     passes(
-        "closed = tracked function (P: 0 Type, objective: Objective(P), v: View, w: View, p: P,\n\
+        "closed = tracked function (P: ghost Type, objective: Objective(P), v: View, w: View, p: P,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       again: P = p;\n\
@@ -250,8 +250,8 @@ fn a_capture_of_a_type_that_is_not_decided_needs_the_fact_in_scope() {
 #[test]
 fn a_fact_in_a_field_of_a_record_in_scope_allows_the_capture() {
     passes(
-        "Law = 0 type (S: 0 Type) { pub Law(empty: S, plain: Objective(S)) };\n\
-         closed = tracked function (S: 0 Type, law: Law(S), v: View, w: View, p: S,\n\
+        "Law = ghost type (S: ghost Type) { pub Law(empty: S, plain: Objective(S)) };\n\
+         closed = tracked function (S: ghost Type, law: Law(S), v: View, w: View, p: S,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       again: S = p;\n\
@@ -260,8 +260,8 @@ fn a_fact_in_a_field_of_a_record_in_scope_allows_the_capture() {
          };\n",
     );
     passes(
-        "Law = 0 type (S: 0 Type) { pub Law(empty: S, plain: Objective(S)) };\n\
-         nested = tracked function (S: 0 Type, both: (law: Law(S), le: Fact), v: View, w: View,\n\
+        "Law = ghost type (S: ghost Type) { pub Law(empty: S, plain: Objective(S)) };\n\
+         nested = tracked function (S: ghost Type, both: (law: Law(S), le: Fact), v: View, w: View,\n\
          \x20   p: S, stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       again: S = p;\n\
@@ -277,8 +277,8 @@ fn a_fact_in_a_field_of_a_record_in_scope_allows_the_capture() {
 fn a_field_of_another_type_does_not_allow_the_capture() {
     let text = fails(
         "LUS4028",
-        "Law = 0 type (S: 0 Type) { pub Law(empty: S, plain: Objective(S)) };\n\
-         open = tracked function (S: 0 Type, P: 0 Type, law: Law(S), v: View, w: View, p: P,\n\
+        "Law = ghost type (S: ghost Type) { pub Law(empty: S, plain: Objective(S)) };\n\
+         open = tracked function (S: ghost Type, P: ghost Type, law: Law(S), v: View, w: View, p: P,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       again: P = p;\n\
@@ -290,8 +290,8 @@ fn a_field_of_another_type_does_not_allow_the_capture() {
     assert!(text.contains("objective: not decided"), "{text}");
     let text = fails(
         "LUS4028",
-        "Bare = 0 type (S: 0 Type) { pub Bare(empty: S) };\n\
-         open = tracked function (S: 0 Type, bare: Bare(S), v: View, w: View, p: S,\n\
+        "Bare = ghost type (S: ghost Type) { pub Bare(empty: S) };\n\
+         open = tracked function (S: ghost Type, bare: Bare(S), v: View, w: View, p: S,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       again: S = p;\n\
@@ -309,7 +309,7 @@ fn a_field_of_another_type_does_not_allow_the_capture() {
 fn a_fact_in_a_field_is_read_only_where_its_constructor_is_visible() {
     let text = fails(
         "LUS4028",
-        "sealed = tracked function (S: 0 Type, law: Sealed(S), v: View, w: View, p: S,\n\
+        "sealed = tracked function (S: ghost Type, law: Sealed(S), v: View, w: View, p: S,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       again: S = p;\n\
@@ -319,7 +319,7 @@ fn a_fact_in_a_field_is_read_only_where_its_constructor_is_visible() {
     );
     assert!(text.contains("variable: p"), "{text}");
     passes(
-        "open = tracked function (S: 0 Type, law: Open(S), v: View, w: View, p: S,\n\
+        "open = tracked function (S: ghost Type, law: Open(S), v: View, w: View, p: S,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       again: S = p;\n\
@@ -415,7 +415,7 @@ fn a_lambda_is_checked_after_the_token_that_fixes_its_binders() {
 fn a_capture_of_a_variable_of_a_class_not_known_needs_the_fact_in_scope() {
     let text = fails(
         "LUS4028",
-        "open = tracked function (T: Type, head: 0 T, v: View, w: View,\n\
+        "open = tracked function (T: Type, head: ghost T, v: View, w: View,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       same: Eq(head, head) = .Refl;\n\
@@ -426,7 +426,7 @@ fn a_capture_of_a_variable_of_a_class_not_known_needs_the_fact_in_scope() {
     assert!(text.contains("variable: head"), "{text}");
     assert!(text.contains("objective: not decided"), "{text}");
     passes(
-        "closed = tracked function (T: Type, objective: Objective(T), head: 0 T, v: View, w: View,\n\
+        "closed = tracked function (T: Type, objective: Objective(T), head: ghost T, v: View, w: View,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       same: Eq(head, head) = .Refl;\n\
@@ -437,13 +437,13 @@ fn a_capture_of_a_variable_of_a_class_not_known_needs_the_fact_in_scope() {
 }
 
 /// A type of any class is read by `Objective` (`lang.md` 2.5): a variable
-/// of `T: * Type` may be `(n: u64, seen: In(v))` at a call, so its capture
+/// of `T: free Type` may be `(n: u64, seen: In(v))` at a call, so its capture
 /// needs `Objective(T)` in scope.
 #[test]
 fn a_capture_of_a_variable_of_a_type_that_runs_needs_the_fact_in_scope() {
     let text = fails(
         "LUS4028",
-        "copied = tracked function (T: * Type, head: 0 T, v: View, w: View,\n\
+        "copied = tracked function (T: free Type, head: ghost T, v: View, w: View,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       same: Eq(head, head) = .Refl;\n\
@@ -453,7 +453,7 @@ fn a_capture_of_a_variable_of_a_type_that_runs_needs_the_fact_in_scope() {
     );
     assert!(text.contains("variable: head"), "{text}");
     passes(
-        "copied = tracked function (T: * Type, objective: Objective(T), head: 0 T, v: View,\n\
+        "copied = tracked function (T: free Type, objective: Objective(T), head: ghost T, v: View,\n\
          \x20   w: View, stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       same: Eq(head, head) = .Refl;\n\
@@ -463,7 +463,7 @@ fn a_capture_of_a_variable_of_a_type_that_runs_needs_the_fact_in_scope() {
     );
 }
 
-/// A tuple of class `*` that holds an `In`, and a tuple of a token and an
+/// A tuple of class `free` that holds an `In`, and a tuple of a token and an
 /// `In`, are not objective, whatever their class (`lang.md` 2.5).
 #[test]
 fn a_tuple_that_holds_a_fact_of_its_thread_is_not_captured_whatever_its_class() {
@@ -471,7 +471,7 @@ fn a_tuple_that_holds_a_fact_of_its_thread_is_not_captured_whatever_its_class() 
         let text = fails(
             "LUS4028",
             &format!(
-                "open = tracked function (v: View, w: View, both: 0 {ty},\n\
+                "open = tracked function (v: View, w: View, both: ghost {ty},\n\
                  \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {{\n\
                  \x20   at_step(held = stamped, step = function (held = inner) {{\n\
                  \x20       same: Eq(both, both) = .Refl;\n\
@@ -490,28 +490,28 @@ fn a_tuple_that_holds_a_fact_of_its_thread_is_not_captured_whatever_its_class() 
 #[test]
 fn a_call_at_a_known_type_writes_no_fact_of_objective() {
     passes(
-        "copied = tracked function (T: * Type, objective: Objective(T), head: 0 T, v: View,\n\
+        "copied = tracked function (T: free Type, objective: Objective(T), head: ghost T, v: View,\n\
          \x20   w: View, stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       same: Eq(head, head) = .Refl;\n\
          \x20       (given = inner)\n\
          \x20   });\n\
          };\n\
-         caller = tracked function (n: 0 u64, v: View, w: View, stamped: At(At(Token, v), w))\n\
+         caller = tracked function (n: ghost u64, v: View, w: View, stamped: At(At(Token, v), w))\n\
          \x20   -> (given: At(At(Token, v), w)) {\n\
          \x20   copied(T = u64, head = n, stamped = stamped);\n\
          };\n",
     );
 }
 
-/// `tracked Type` holds the types of class `0` too, so a variable of
+/// `tracked Type` holds the types of class `ghost` too, so a variable of
 /// `T: tracked Type` may be a fact (`lang.md` 2.5): its capture needs
 /// `Objective(T)` in scope.
 #[test]
 fn a_capture_of_a_variable_of_a_tracked_sort_needs_the_fact_in_scope() {
     let text = fails(
         "LUS4028",
-        "open = tracked function (T: tracked Type, head: 0 T, v: View, w: View,\n\
+        "open = tracked function (T: tracked Type, head: ghost T, v: View, w: View,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       same: Eq(head, head) = .Refl;\n\
@@ -521,7 +521,7 @@ fn a_capture_of_a_variable_of_a_tracked_sort_needs_the_fact_in_scope() {
     );
     assert!(text.contains("variable: head"), "{text}");
     passes(
-        "closed = tracked function (T: tracked Type, objective: Objective(T), head: 0 T,\n\
+        "closed = tracked function (T: tracked Type, objective: Objective(T), head: ghost T,\n\
          \x20   v: View, w: View, stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       same: Eq(head, head) = .Refl;\n\
@@ -531,12 +531,12 @@ fn a_capture_of_a_variable_of_a_tracked_sort_needs_the_fact_in_scope() {
     );
 }
 
-/// The same for `T: 1 Type`: no sort exempts a type variable.
+/// The same for `T: linear Type`: no sort exempts a type variable.
 #[test]
 fn a_capture_of_a_variable_of_a_sort_in_the_program_needs_the_fact_in_scope() {
     let text = fails(
         "LUS4028",
-        "held = tracked function (T: 1 Type, head: 0 T, v: View, w: View,\n\
+        "held = tracked function (T: linear Type, head: ghost T, v: View, w: View,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       same: Eq(head, head) = .Refl;\n\
@@ -569,7 +569,7 @@ fn a_lambda_in_an_erased_function_captures_no_fact_of_its_thread() {
 fn a_lambda_in_an_erased_function_captures_no_field_of_a_class_not_known() {
     let text = fails(
         "LUS4028",
-        "Box = 0 type (T: Type) { pub Box(item: T) };\n\
+        "Box = ghost type (T: Type) { pub Box(item: T) };\n\
          inside = function (T: Type, b: Box(T)) -> Eq(b, b) {\n\
          \x20   match b {\n\
          \x20       .Box(item) {\n\
@@ -581,7 +581,7 @@ fn a_lambda_in_an_erased_function_captures_no_field_of_a_class_not_known() {
     );
     assert!(text.contains("variable: item"), "{text}");
     passes(
-        "Box = 0 type (T: Type) { pub Box(item: T) };\n\
+        "Box = ghost type (T: Type) { pub Box(item: T) };\n\
          inside = function (T: Type, objective: Objective(T), b: Box(T)) -> Eq(b, b) {\n\
          \x20   match b {\n\
          \x20       .Box(item) {\n\
@@ -662,23 +662,23 @@ fn a_tuple_type_over_a_type_variable_is_the_tuple_type_of_its_instance() {
     );
 }
 
-// ---- a token held at 0 ----------------------------------------------------------
+// ---- a token held at `ghost` ----------------------------------------------------------
 
-/// What a lambda captures is held at `0`, and a token held at `0` is no
+/// What a lambda captures is held at `ghost`, and a token held at `ghost` is no
 /// resource and gives no fact (`lang.md` 2.5): a record that holds a token
 /// is captured, and one that holds a fact beside it is not.
 #[test]
 fn a_captured_token_is_held_at_zero_and_a_captured_fact_is_not_objective() {
     passes(
         "Holder = tracked type { pub Holder(n: u64, token: Token) };\n\
-         token = function (h: 0 Holder) -> (f: function (p: Eq(h, h)) -> Unit) {\n\
+         token = function (h: ghost Holder) -> (f: function (p: Eq(h, h)) -> Unit) {\n\
          \x20   (f = function (p: Eq(h, h)) { .Unit })\n\
          };\n",
     );
     let text = fails(
         "LUS4028",
         "Mixed = tracked type (v: View) { pub Mixed(token: Token, seen: In(v)) };\n\
-         fact = function (v: View, m: 0 Mixed(v)) -> (f: function (p: Eq(m, m)) -> Unit) {\n\
+         fact = function (v: View, m: ghost Mixed(v)) -> (f: function (p: Eq(m, m)) -> Unit) {\n\
          \x20   (f = function (p: Eq(m, m)) { .Unit })\n\
          };\n",
     );

@@ -24,7 +24,7 @@
 //! or for each element. `retype` and the views of a value as bytes have no
 //! equation here, and a `const` that reaches one is stuck at it.
 //!
-//! **A cell ends.** The end of the cell of a local, `free` and `free_array`
+//! **A cell ends.** The end of the cell of a local, `deallocate` and `deallocate_array`
 //! take it out of the memory, and what it held no longer counts against the
 //! bound.
 
@@ -1181,9 +1181,9 @@ impl<'r> Run<'_, '_, 'r> {
     /// of the limit. So reading or writing a whole array of `n` cells costs
     /// `n`, and one cell of it costs the path.
     ///
-    /// `index`, `slice` and `alloc` make one symbol and at most a few
-    /// contents. `alloc_array` and `resize_array` make or move `count` empty
-    /// cells: linear in `count`, at most `CELL_LIMIT`. `free` and `free_array`
+    /// `index`, `slice` and `allocate` make one symbol and at most a few
+    /// contents. `allocate_array` and `resize_array` make or move `count` empty
+    /// cells: linear in `count`, at most `CELL_LIMIT`. `deallocate` and `deallocate_array`
     /// end one cell with a [`leaves`] walk of what it held. `move_array` counts
     /// `len` steps and copies the cells it moves.
     ///
@@ -1441,7 +1441,7 @@ impl<'r> Run<'_, '_, 'r> {
         Ok(eval::refl_of(self.cx, &ty, 0)?.ok_or(CoreError::Malformed)?)
     }
 
-    /// `alloc(T)`: a new empty cell, with its access and its `Alloc`. The
+    /// `allocate(T)`: a new empty cell, with its access and its `Alloc`. The
     /// checker's memory never gives `.None`: past its bound the run is cut
     /// short.
     fn alloc(&mut self, id: GlobalId, args: &[Slot<'r>]) -> Result<Vec<Value<'r>>, Stop> {
@@ -1466,7 +1466,7 @@ impl<'r> Run<'_, '_, 'r> {
         Ok(at)
     }
 
-    /// `alloc_array(T, count)`.
+    /// `allocate_array(T, count)`.
     fn alloc_array(&mut self, id: GlobalId, args: &[Slot<'r>]) -> Result<Vec<Value<'r>>, Stop> {
         let elem = self.argument(args, 0)?;
         let count = self.count_of(id, Self::ready(args, 3)?)?;
@@ -1522,7 +1522,7 @@ impl<'r> Run<'_, '_, 'r> {
         Ok(vec![state, self.made_of(made, ok, cell)?])
     }
 
-    /// `free(at)` and `free_array(at)`: the allocation at `at`, the argument
+    /// `deallocate(at)` and `deallocate_array(at)`: the allocation at `at`, the argument
     /// at `place`, ends.
     fn free_cell(
         &mut self,

@@ -20,7 +20,7 @@
 // bound it had. A thread holds one Mask, at .Top while every invariant of the
 // thread is closed.
 
-(Name) = std.ghost;
+(Name) = std.ghost_state;
 (Ref, Part, part_sum) = std.memory;
 
 // ---- Threads ---------------------------------------------------------------
@@ -28,7 +28,7 @@
 // the thread that runs main, and `spawn` of threads.lus gives the function it
 // runs the identity of the new thread.
 
-pub extern ThreadId: 0 Type;
+pub extern ThreadId: ghost Type;
 pub extern first: ThreadId;
 
 // ---- The types -------------------------------------------------------------
@@ -38,7 +38,7 @@ pub extern first: ThreadId;
 //   .Local(thread)      that thread only, across any number of instructions
 //   .Sequential(cells)  any thread, around one instruction over a sequential
 //                       cell at one of the addresses `cells` (atomic.lus)
-pub Kind = 0 type {
+pub Kind = ghost type {
     pub Atomic,
     pub Local(thread: ThreadId),
     pub Sequential(cells: List(Ref(u64))),
@@ -46,7 +46,7 @@ pub Kind = 0 type {
 
 // The invariant `name` holds a content of type P. A fact: any number of
 // holders know the invariant. The search finds it by its name (lang.md 4.6).
-pub extern Invariant: function (name: Name, P: tracked Type, kind: Kind, level: Nat) -> 0 Type;
+pub extern Invariant: function (name: Name, P: tracked Type, kind: Kind, level: Nat) -> ghost Type;
 
 // The right to cancel the invariant, a token with a part. Any part of it opens
 // the invariant, and the whole one cancels it. A Stake left at the `}` of its
@@ -55,10 +55,10 @@ pub extern Stake: function (name: Name, part: Part) -> tracked Type;
 
 // The invariant lasts for ever. A fact, which opens it as a part of the Stake
 // does.
-pub extern Permanent: function (name: Name) -> 0 Type;
+pub extern Permanent: function (name: Name) -> ghost Type;
 
 // The bound of a Mask: .Top, above every level, or .At(level).
-pub Bound = 0 type {
+pub Bound = ghost type {
     pub Top,
     pub At(level: Nat),
 };
@@ -66,7 +66,7 @@ pub Bound = 0 type {
 // A level below a bound. Where the bound is known the type is Unit, which the
 // checker builds, or `Lt(level, b)`, which it decides: a call leaves `above`
 // out at .Top.
-pub Below = function (level: Nat, bound: Bound) -> 0 Type {
+pub Below = function (level: Nat, bound: Bound) -> ghost Type {
     match bound {
         .Top { Unit }
         .At(b) { Lt(level, b) }
@@ -120,8 +120,8 @@ pub extern join_stake: tracked function (
 // the fact `Q` where any thread opens it, and nothing where one thread does.
 // Where the kind is known the type is `Q`, which the checker decides, or Unit,
 // which the checker builds: a call leaves `objective` out. Both branches are of
-// class `0`, so a binder of this type writes no mark.
-pub Owed = function (kind: Kind, Q: 0 Type) -> 0 Type {
+// class `ghost`, so a binder of this type writes no mark.
+pub Owed = function (kind: Kind, Q: ghost Type) -> ghost Type {
     match kind {
         .Atomic { Q }
         .Local(_) { Unit }
@@ -135,7 +135,7 @@ pub Owed = function (kind: Kind, Q: 0 Type) -> 0 Type {
 // which the checker decides, or Unit: a call leaves `runs` out. With the Mask
 // of another thread the equation fails, and the call is an error. `close`
 // takes the Opened, which records the thread of its `open`.
-pub Runs = function (kind: Kind, thread: ThreadId) -> 0 Type {
+pub Runs = function (kind: Kind, thread: ThreadId) -> ghost Type {
     match kind {
         .Atomic { Unit }
         .Local(owner) { Eq(owner, thread) }

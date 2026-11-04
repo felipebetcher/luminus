@@ -55,7 +55,7 @@ trade = std.trade;
 // of nat(cap) cells, so it owes that length, and the two facts are what decide
 // it (lang.md 2.10).
 
-pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc, inst: A.Instance = A.home(.Unit)) {
+pub Vec = type (T: linear Type, items: List(T), A: Allocator = memory.malloc, inst: A.Instance = A.home(.Unit)) {
     Vec(
         len: usize,
         cap: usize,
@@ -72,14 +72,14 @@ pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc, inst: A
 // value: its owner keeps it in a local, and passes `numbers.ref`.
 
 pub new = function (
-    T: 1 Type,
+    T: linear Type,
     A: const Allocator = memory.malloc,
     inst: A.Instance = A.home(.Unit),
     state: A.State(inst),
     cap: usize,
     fits: A.Fits(T),
 ) -> (state, made: Option(Vec(.Nil, T = T, A = A, inst = inst))) {
-    (state = left, made = got) = A.alloc_array(state, count = cap, T = T, inst = inst, fits = fits);
+    (state = left, made = got) = A.allocate_array(state, count = cap, T = T, inst = inst, fits = fits);
     .Some(value = (at = buf)) = got else {
         .None { (state = left, made = .None) }
     };
@@ -95,11 +95,11 @@ pub new = function (
 // with the fact that it is the length of the items. One load.
 
 pub size = function (
-    T: 1 Type,
-    A: 0 Allocator,
+    T: linear Type,
+    A: ghost Allocator,
     inst: A.Instance,
     vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: 0 Vec(T = T, A = A, inst = inst),
+    held: ghost Vec(T = T, A = A, inst = inst),
     read: Access(vector, held),
 ) -> (count: usize, same: Eq(nat(count), length(held.items)), read) {
     (count = vector.len)
@@ -119,13 +119,13 @@ pub size = function (
 //   }
 
 // How many items the block holds.
-pub capacity = function (T: 1 Type, A: 0 Allocator, inst: A.Instance, held: 0 Vec(T = T, A = A, inst = inst)) -> Nat {
+pub capacity = function (T: linear Type, A: ghost Allocator, inst: A.Instance, held: ghost Vec(T = T, A = A, inst = inst)) -> Nat {
     nat(held.cap)
 };
 
 // `len` counts the items: what `push`'s `room` reads of the length, in words
 // a caller can write.
-pub counted = function (T: 1 Type, A: 0 Allocator, inst: A.Instance, held: 0 Vec(T = T, A = A, inst = inst))
+pub counted = function (T: linear Type, A: ghost Allocator, inst: A.Instance, held: ghost Vec(T = T, A = A, inst = inst))
     -> Eq(nat(held.len), length(held.items)) {
     held.len_ok
 };
@@ -141,11 +141,11 @@ pub counted = function (T: 1 Type, A: 0 Allocator, inst: A.Instance, held: 0 Vec
 // comes out at its part too: the token of an allocator has one (lang.md 4.7).
 
 pub get = function (
-    T: * Type,
-    A: 0 Allocator,
+    T: free Type,
+    A: ghost Allocator,
     inst: A.Instance,
     vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: 0 Vec(T = T, A = A, inst = inst),
+    held: ghost Vec(T = T, A = A, inst = inst),
     read: Access(vector, held, part = _),
     index: usize,
     in_bounds: Lt(nat(index), length(held.items)),
@@ -163,17 +163,17 @@ pub get = function (
 // is the new items followed by the same spare cells: what `after` asks of its
 // block.
 pub set = function (
-    T: * Type,
-    A: 0 Allocator,
+    T: free Type,
+    A: ghost Allocator,
     inst: A.Instance,
     vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: 0 Vec(T = T, A = A, inst = inst),
+    held: ghost Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
     index: usize,
     value: T,
     in_bounds: Lt(nat(index), length(held.items)),
 ) -> (
-    after: 0 Vec(set_nth(held.items, nat(index), value), A = A, inst = inst),
+    after: ghost Vec(set_nth(held.items, nat(index), value), A = A, inst = inst),
     access: Access(vector, after),
 ) {
     mut vector.buf[index] = value;
@@ -194,19 +194,19 @@ pub set = function (
 // the old one. `room` says whether it did; every way out before the move
 // leaves the Vec as it was.
 resize_to = function (
-    T: 1 Type,
+    T: linear Type,
     A: const Allocator,
     inst: A.Instance,
     state: A.State(inst),
     vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: 0 Vec(T = T, A = A, inst = inst),
+    held: ghost Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
     bigger: usize,
     more: Lt(nat(held.cap), nat(bigger)),
     fits: A.Fits(T),
 ) -> (
     state,
-    after: 0 Vec(held.items, A = A, inst = inst),
+    after: ghost Vec(held.items, A = A, inst = inst),
     access: Access(vector, after),
     room: Maybe(Eq(nat(after.cap), nat(bigger))),
 ) {
@@ -248,7 +248,7 @@ resize_to = function (
         .Error {
             // `old` holds the access to the old block and its right to free,
             // as they were. Each is found below by its address.
-            (state = given, made = got) = A.alloc_array(
+            (state = given, made = got) = A.allocate_array(
                 state = resized,
                 count = bigger,
                 T = T,
@@ -268,7 +268,7 @@ resize_to = function (
             // no size that the two are apart, and nothing has to: a token
             // proved at the address is the one asked (lang.md 4.6).
             memory.move_array(count = cap, source = buf, target = front);
-            (state = taken) = A.free_array(state = given, at = buf, inst = inst);
+            (state = taken) = A.deallocate_array(state = given, at = buf, inst = inst);
             mut vector.cap = bigger;
             mut vector.buf = fresh;
             (state = taken, room = .Yes)
@@ -301,17 +301,17 @@ resize_to = function (
 // its fields as that path left them.
 
 pub grow = function (
-    T: 1 Type,
+    T: linear Type,
     A: const Allocator,
     inst: A.Instance,
     state: A.State(inst),
     vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: 0 Vec(T = T, A = A, inst = inst),
+    held: ghost Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
     fits: A.Fits(T),
 ) -> (
     state,
-    after: 0 Vec(held.items, A = A, inst = inst),
+    after: ghost Vec(held.items, A = A, inst = inst),
     access: Access(vector, after),
     room: Maybe(Lt(nat(after.len), nat(after.cap))),
 ) {
@@ -336,16 +336,16 @@ pub grow = function (
 // `+` sees both. The cell at `len` is the first empty one, so the store drops
 // nothing, and snoc_spare says what the block holds after it.
 pub push = function (
-    T: 1 Type,
-    A: 0 Allocator,
+    T: linear Type,
+    A: ghost Allocator,
     inst: A.Instance,
     vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: 0 Vec(T = T, A = A, inst = inst),
+    held: ghost Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
     item: T,
     room: Lt(nat(held.len), nat(held.cap)),
 ) -> (
-    after: 0 Vec(snoc(held.items, item), A = A, inst = inst),
+    after: ghost Vec(snoc(held.items, item), A = A, inst = inst),
     access: Access(vector, after),
     kept: Eq(capacity(after), capacity(held)),
 ) {
@@ -380,18 +380,18 @@ wanted = function (cap: usize, needed: usize, above: Lt(nat(cap), nat(needed)))
 // spare cells are too few, one resize makes the block large enough: to the
 // length and `extra`, or to `2 * cap + 1` where that is more.
 pub reserve = function (
-    T: 1 Type,
+    T: linear Type,
     A: const Allocator,
     inst: A.Instance,
     state: A.State(inst),
     vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: 0 Vec(T = T, A = A, inst = inst),
+    held: ghost Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
     extra: usize,
     fits: A.Fits(T),
 ) -> (
     state,
-    after: 0 Vec(held.items, A = A, inst = inst),
+    after: ghost Vec(held.items, A = A, inst = inst),
     access: Access(vector, after),
     room: Maybe(Le(add(length(held.items), nat(extra)), capacity(after))),
 ) {
@@ -413,14 +413,14 @@ pub reserve = function (
 // Vec is mended with no items, its block is asked empty.
 
 pub clear = function (
-    T: * Type,
-    A: 0 Allocator,
+    T: free Type,
+    A: ghost Allocator,
     inst: A.Instance,
     vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: 0 Vec(T = T, A = A, inst = inst),
+    held: ghost Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
 ) -> (
-    after: 0 Vec(.Nil, T = T, A = A, inst = inst),
+    after: ghost Vec(.Nil, T = T, A = A, inst = inst),
     access: Access(vector, after),
 ) {
     mut vector.len = 0;
@@ -429,17 +429,17 @@ pub clear = function (
 // Only an empty Vec is freed: the elements might be resources themselves. It is
 // taken by value. The pattern puts the access to its block and its right to
 // free in scope. The block is .Nil followed by cap - len empty cells, and
-// `len_ok` says that len is 0: cap empty cells, which is what `free_array`
+// `len_ok` says that len is 0: cap empty cells, which is what `deallocate_array`
 // wants.
-pub free = function (
-    T: 1 Type,
+pub deallocate = function (
+    T: linear Type,
     A: const Allocator,
     inst: A.Instance,
     state: A.State(inst),
     vector: Vec(.Nil, T = T, A = A, inst = inst),
 ) -> (state) {
     .Vec(buf) = vector;
-    A.free_array(state, at = buf, inst = inst)
+    A.deallocate_array(state, at = buf, inst = inst)
 };
 
 // ---- lend ------------------------------------------------------------------
@@ -466,11 +466,11 @@ pub free = function (
 // the type of its range, where it is the same only by computation
 // (lang.md 3.2).
 Rest = function (
-    T: 1 Type,
+    T: linear Type,
     A: Allocator,
     inst: A.Instance,
     vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: 0 Vec(T = T, A = A, inst = inst),
+    held: ghost Vec(T = T, A = A, inst = inst),
     index: Nat,
     in_bounds: Lt(index, length(held.items)),
 ) -> tracked Type {
@@ -505,11 +505,11 @@ Rest = function (
 // trade names `held`, whose items are of `T`, and a trade may be the content
 // of an invariant (lang.md 2.5). A call decides it at its `T`.
 pub lend = function (
-    T: 1 Type,
-    A: 0 Allocator,
+    T: linear Type,
+    A: ghost Allocator,
     inst: A.Instance,
     vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: 0 Vec(T = T, A = A, inst = inst),
+    held: ghost Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
     index: usize,
     in_bounds: Lt(nat(index), length(held.items)),
@@ -527,7 +527,7 @@ pub lend = function (
 ) {
     buf = vector.buf;
     (cell = element) = memory.index(at = buf, i = index);
-    item: 0 T = nth(held.items, nat(index), in_bounds);
+    item: ghost T = nth(held.items, nat(index), in_bounds);
     cells = append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))]);
     // The cell at `index` holds the item, as in `get`. It comes back holding
     // the item, so the block mended around it holds what it held: a cell
@@ -578,6 +578,6 @@ pub lend = function (
 // where the spare cells are too few, a checked add and the resize of grow.
 // capacity and counted are nothing.
 // clear(v) is one store. free(v) is one call to free. A Vec cannot be forgotten
-// (it is of class `1`) and cannot be freed with elements inside: the type wants
+// (it is of class `linear`) and cannot be freed with elements inside: the type wants
 // .Nil.
 // lend(v, i) is a load of buf and one addition. make and use are nothing.

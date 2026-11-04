@@ -94,8 +94,8 @@ fn two_sorts_of_one_level_convert_whatever_types_they_admit() {
 
 #[test]
 fn a_function_type_written_zero_or_tracked_is_another_type() {
-    // The computed one is erased, as `Nat` is of class `0`, so it is of one
-    // kind with the one written `0`, and the two convert (`lang.md` 2.5).
+    // The computed one is erased, as `Nat` is of class `ghost`, so it is of one
+    // kind with the one written `ghost`, and the two convert (`lang.md` 2.5).
     for (left, right, expected) in [(0, 1, true), (0, 2, false), (1, 2, false), (0, 3, true)] {
         let mut p = Prelude::new(true);
         let types = four_function_types(&mut p);
@@ -107,7 +107,7 @@ fn a_function_type_written_zero_or_tracked_is_another_type() {
     }
 }
 
-/// `function (x: Nat) -> Nat` computed, written `0`, written `tracked`, and
+/// `function (x: Nat) -> Nat` computed, written `ghost`, written `tracked`, and
 /// computed again.
 fn four_function_types(p: &mut Prelude) -> [TermId; 4] {
     let classes = [
@@ -200,7 +200,7 @@ fn quoting_keeps_every_class_and_every_part_of_a_binder() {
     assert_eq!(b.print_in(&cx, quoted), before);
     assert_eq!(
         before,
-        "0 function (T: 0 1 Type, n: const 1 Type = 8, x: 1 T) -> 0 (y: T)"
+        "ghost function (T: ghost linear Type, n: const linear Type = 8, x: linear T) -> ghost (y: T)"
     );
     // The role rides along too, which printing does not show.
     let Some(Term::Pi(telescope, _, class)) = cx.store().term(quoted) else {
@@ -235,7 +235,10 @@ fn every_class_of_a_sort_prints_in_front_of_type() {
         b.print(sort)
     })
     .collect();
-    assert_eq!(texts, vec!["Type", "0 Type", "1 Type", "* Type"]);
+    assert_eq!(
+        texts,
+        vec!["Type", "ghost Type", "linear Type", "free Type"]
+    );
 }
 
 /// `match n { zero => 0, succ(m) with (h: Eq(Nat, n, succ(m))) => m }` under
@@ -292,7 +295,7 @@ fn a_branch_prints_its_hypotheses_after_its_pattern() {
     );
     assert_eq!(
         text,
-        "match n { zero => 0, succ(pred) with (h: 0 Eq(Nat, n, succ(pred))) => pred, }"
+        "match n { zero => 0, succ(pred) with (h: ghost Eq(Nat, n, succ(pred))) => pred, }"
     );
 }
 
@@ -410,7 +413,7 @@ fn zonking_reaches_a_meta_in_a_hypothesis_and_in_a_default() {
     );
     assert_eq!(
         text,
-        "match n { zero => 0, succ(pred) with (h: 0 Nat) => pred, }"
+        "match n { zero => 0, succ(pred) with (h: ghost Nat) => pred, }"
     );
     let zonked = ok(zonk(&mut cx, Lvl(0), ty));
     assert_eq!(p.b.print_in(&cx, zonked), "function (x: Nat = Nat) -> Nat");

@@ -699,9 +699,9 @@ pub(crate) fn proofs<S: Terms>(
 }
 
 /// True when the scrutinee is a name, or a path of one, that is no value in
-/// hand: a name held at `0` or `tracked`, or a field of one that is not in
+/// hand: a name held at `ghost` or `tracked`, or a field of one that is not in
 /// the program. Nothing a pattern binds from it is in the program (rule 5 of
-/// `lang.md` 1.3), so each field it binds is held at `0` and is no value in
+/// `lang.md` 1.3), so each field it binds is held at `ghost` and is no value in
 /// hand either (2.10). Any other scrutinee is read by its fields alone.
 fn held_at_zero<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -1054,10 +1054,10 @@ fn bind_fields<S: Terms>(
     for (binder, field) in list.iter().zip(fields) {
         // A field is held as the table of `lang.md` 2.4 says for the class of
         // the value it is read off. A name of a field that is erased, of a
-        // match that is, or of a value held at `0` is held at `0`: it names
+        // match that is, or of a value held at `ghost` is held at `ghost`: it names
         // no value in hand (2.10, rule 5 of 1.3). In a value held `tracked`
-        // a field of class `*` is only mentioned, held at `0`, and one of
-        // class `1` is held `tracked` in its turn.
+        // a field of class `free` is only mentioned, held at `ghost`, and one of
+        // class `linear` is held `tracked` in its turn.
         let (zero, tracked) = match whole {
             Class::Zero => (true, false),
             Class::Tracked => {
@@ -1094,7 +1094,7 @@ fn bind_fields<S: Terms>(
 }
 
 /// The class the scrutinee `scrutinee` of a `match` in `cx` is held at, as
-/// the table of `lang.md` 2.4 reads it: `0` in an erased position or where
+/// the table of `lang.md` 2.4 reads it: `ghost` in an erased position or where
 /// it names no value in hand, `tracked` in a tracked position or where it
 /// is read off a local held `tracked`, and in the program otherwise.
 fn holding<S: Terms>(

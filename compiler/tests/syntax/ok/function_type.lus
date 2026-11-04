@@ -2,6 +2,6 @@
 // A `function` with no body is a function type. It is what a declaration and
 // a result type are written with. A function type with no `->` has no value.
 
-Endo = function (T: * Type, x: T) -> T;
+Endo = function (T: free Type, x: T) -> T;
 
 pub extern puts: function (host: Ref(Host), text: Ref(Str));

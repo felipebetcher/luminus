@@ -344,7 +344,7 @@ fn stated_but<'r>(
 /// not in scope.
 /// Whether the token at `steps` from `root` stands inside a value held in
 /// the program: the root or a field on its path, before the token, whose
-/// type is a `type` of class `1` or `*`. A tuple is no such value: what a
+/// type is a `type` of class `linear` or `free`. A tuple is no such value: what a
 /// call gives as a tuple is taken apart, and a token in it is in scope by
 /// itself (`lang.md` 2.10, 4.6), as the access `alloca` gives is.
 ///

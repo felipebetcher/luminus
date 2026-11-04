@@ -11,7 +11,7 @@
           (type
             (name T)))))))
 (def (pub) Eq
-  (mark 0
+  (mark ghost
     (type_def
       (params
         (binder T

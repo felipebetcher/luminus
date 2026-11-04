@@ -1,6 +1,6 @@
 //! The text and JSON output of a diagnostic, against snapshot files.
 //!
-//! Write the files again with `LUS_BLESS=1 cargo test -p lus_diag`.
+//! Write the files again with `LUS_BLESS=linear cargo test -p lus_diag`.
 
 use std::path::PathBuf;
 

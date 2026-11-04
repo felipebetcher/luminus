@@ -1,18 +1,18 @@
-extern ThreadId : 0 Type
+extern ThreadId : ghost Type
 extern first erased : ThreadId
 Kind erased : Type
 Kind = Kind
-extern Invariant : function (name: Name, P: tracked Type, kind: Kind, level: Nat) -> 0 Type
+extern Invariant : function (name: Name, P: tracked Type, kind: Kind, level: Nat) -> ghost Type
 roles Invariant(name positional, P positional, kind positional, level positional)
 extern Stake : function (name: Name, part: Part) -> tracked Type
 roles Stake(name positional, part positional)
-extern Permanent : function (name: Name) -> 0 Type
+extern Permanent : function (name: Name) -> ghost Type
 roles Permanent(name positional)
 Bound erased : Type
 Bound = Bound
-Below erased : function (level: Nat, bound: Bound) -> 0 Type
+Below erased : function (level: Nat, bound: Bound) -> ghost Type
 roles Below(level positional, bound positional)
-Below = function (level: Nat, bound: Bound) { match bound as _ return 0 Type { Top with (_: 0 Eq(Bound, bound, Top)) => Unit, At(b) with (_: 0 Eq(Bound, bound, At(b))) => Lt(level, b), }; }
+Below = function (level: Nat, bound: Bound) { match bound as _ return ghost Type { Top with (_: ghost Eq(Bound, bound, Top)) => Unit, At(b) with (_: ghost Eq(Bound, bound, At(b))) => Lt(level, b), }; }
 extern Mask : function (thread: ThreadId, bound: Bound) -> tracked Type
 roles Mask(thread positional, bound positional)
 extern Opened : function (name: Name, kind: Kind, thread: ThreadId, bound: Bound) -> tracked Type
@@ -21,15 +21,15 @@ extern split_stake : tracked function (name: Name, p: Part, q: Part, stake: Stak
 roles split_stake(name implicit, p implicit, q implicit, stake found)
 extern join_stake : tracked function (name: Name, p: Part, q: Part, left: Stake(name, p), right: Stake(name, q)) -> (stake: Stake(name, part_sum(p, q)))
 roles join_stake(name implicit, p implicit, q implicit, left found, right found)
-Owed erased : function (kind: Kind, Q: 0 Type) -> 0 Type
+Owed erased : function (kind: Kind, Q: ghost Type) -> ghost Type
 roles Owed(kind positional, Q positional)
-Owed = function (kind: Kind, Q: 0 Type) { match kind as _ return 0 Type { Atomic with (_: 0 Eq(Kind, kind, Atomic)) => Q, Local(_) with (_'1: 0 Eq(Kind, kind, Local(_))) => Unit, Sequential(_) with (_'1: 0 Eq(Kind, kind, Sequential(_))) => Q, }; }
-Runs erased : function (kind: Kind, thread: ThreadId) -> 0 Type
+Owed = function (kind: Kind, Q: ghost Type) { match kind as _ return ghost Type { Atomic with (_: ghost Eq(Kind, kind, Atomic)) => Q, Local(_) with (_'1: ghost Eq(Kind, kind, Local(_))) => Unit, Sequential(_) with (_'1: ghost Eq(Kind, kind, Sequential(_))) => Q, }; }
+Runs erased : function (kind: Kind, thread: ThreadId) -> ghost Type
 roles Runs(kind positional, thread positional)
-Runs = function (kind: Kind, thread: ThreadId) { match kind as _ return 0 Type { Atomic with (_: 0 Eq(Kind, kind, Atomic)) => Unit, Local(owner) with (_: 0 Eq(Kind, kind, Local(owner))) => Eq(ThreadId, owner, thread), Sequential(_) with (_'1: 0 Eq(Kind, kind, Sequential(_))) => Unit, }; }
+Runs = function (kind: Kind, thread: ThreadId) { match kind as _ return ghost Type { Atomic with (_: ghost Eq(Kind, kind, Atomic)) => Unit, Local(owner) with (_: ghost Eq(Kind, kind, Local(owner))) => Eq(ThreadId, owner, thread), Sequential(_) with (_'1: ghost Eq(Kind, kind, Sequential(_))) => Unit, }; }
 extern create : tracked function (P: function (name: Name) -> tracked Type, Left: function (name: Name) -> tracked Type, Kept: tracked Type, kind: Kind, level: Nat, thread: ThreadId, bound: Bound, deep: function (name: Name) -> Lt(depth(P(name)), level), plain: function (name: Name) -> NoMask(P(name)), above: Below(level, bound), runs: Runs(kind, thread), objective: Owed(kind, function (name: Name) -> Objective(P(name))), kept: Kept, fill: tracked function (name: Name, stake: Stake(name, 1), kept'1: Kept) -> (inside: P(name), left: Left(name)), mask: Mask(thread, bound)) -> (name: Name, handle: Invariant(name, P(name), kind, level), left: Left(name), mask'1: Mask(thread, bound))
 roles create(P implicit, Left implicit, Kept implicit, kind implicit, level implicit, thread implicit, bound implicit, deep implicit, plain implicit, above implicit, runs implicit, objective implicit, kept found, fill implicit, mask found)
-extern open : tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat, thread: ThreadId, bound: Bound, handle: Invariant(name, P, kind, level), above: Below(level, bound), runs: Runs(kind, thread), _: 0 Part, stake: Stake(name, _), mask: Mask(thread, bound)) -> (inside: P, opened: Opened(name, kind, thread, bound), stake'1: Stake(name, _), mask'1: Mask(thread, At(level)))
+extern open : tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat, thread: ThreadId, bound: Bound, handle: Invariant(name, P, kind, level), above: Below(level, bound), runs: Runs(kind, thread), _: ghost Part, stake: Stake(name, _), mask: Mask(thread, bound)) -> (inside: P, opened: Opened(name, kind, thread, bound), stake'1: Stake(name, _), mask'1: Mask(thread, At(level)))
 roles open(name implicit, P implicit, kind implicit, level implicit, thread implicit, bound implicit, handle implicit, above implicit, runs implicit, _ implicit, stake found, mask found)
 extern open_permanent : tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat, thread: ThreadId, bound: Bound, handle: Invariant(name, P, kind, level), above: Below(level, bound), runs: Runs(kind, thread), permanent: Permanent(name), mask: Mask(thread, bound)) -> (inside: P, opened: Opened(name, kind, thread, bound), mask'1: Mask(thread, At(level)))
 roles open_permanent(name implicit, P implicit, kind implicit, level implicit, thread implicit, bound implicit, handle implicit, above implicit, runs implicit, permanent implicit, mask found)

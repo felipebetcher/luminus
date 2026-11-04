@@ -5,8 +5,8 @@
 
 Tok = tracked type { Tok };
 
-Box = * type { Box(go: function (t: Tok) -> (t: Tok, no: Empty)) };
+Box = free type { Box(go: function (t: Tok) -> (t: Tok, no: Empty)) };
 
-lemma = function (b: Box, t: 0 Tok) -> Empty {
+lemma = function (b: Box, t: ghost Tok) -> Empty {
     b.go(t = t).no   //~ ERROR LUS4021
 };

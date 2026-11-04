@@ -3,8 +3,8 @@
 // captures `first`, of the type variable `S`, and nothing says `S` is
 // objective (lang.md 2.5).
 
-use_it = function (S: Type, T: function (state: 0 S) -> Type, first: 0 S, all: function (state: 0 S) -> NoMask(T(first))) -> Unit { .Unit };
+use_it = function (S: Type, T: function (state: ghost S) -> Type, first: ghost S, all: function (state: ghost S) -> NoMask(T(first))) -> Unit { .Unit };
 
-probe = function (S: Type, T: function (state: 0 S) -> Type, first: 0 S, gives: NoMask(T(first))) -> Unit {
+probe = function (S: Type, T: function (state: ghost S) -> Type, first: ghost S, gives: NoMask(T(first))) -> Unit {
     use_it(T, first, function (state) { _ }, S = S)   //~ ERROR LUS4028
 };

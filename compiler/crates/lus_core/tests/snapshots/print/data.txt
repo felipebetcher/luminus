@@ -5,10 +5,10 @@
 (first: Nat, second: Nat)
 
 -- a tuple type with a written class
-0 (first: Nat, second: Nat)
+ghost (first: Nat, second: Nat)
 
 -- a tuple type whose field names an earlier one
-function (stored: 0 Nat) -> (got: 1 Nat, same: 0 Eq(Nat, got, stored))
+function (stored: ghost Nat) -> (got: linear Nat, same: ghost Eq(Nat, got, stored))
 
 -- a tuple value
 (1, 2)
@@ -32,10 +32,10 @@ add(1, 1).perm
 function (n: Nat) { match n { zero => zero, succ(pred) => pred, }; }
 
 -- a match with no branch
-function (in_bounds: 0 Le(zero, zero)) { match in_bounds { }; }
+function (in_bounds: ghost Le(zero, zero)) { match in_bounds { }; }
 
 -- a match whose branch binds fields
-function (le: 0 Le(zero, zero)) { match le { le_refl => le_refl, le_step(rest, k: k) => rest, }; }
+function (le: ghost Le(zero, zero)) { match le { le_refl => le_refl, le_step(rest, k: k) => rest, }; }
 
 -- a branch that names its own fields
 function (n: Nat) { match n { zero => zero, succ(a1) => a1, }; }

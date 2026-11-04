@@ -3,7 +3,7 @@
 //! `held` of the prelude proves `Filled` of it (`lang.md` 3.1). A local that
 //! is closed, as the parameter of an erased function is, holds a list of
 //! contents nothing is known of. A top-level constant is in hand by its
-//! name, and a top-level definition of class `0` is not. A call that is a
+//! name, and a top-level definition of class `ghost` is not. A call that is a
 //! term is in hand where a global that runs is given values. Each judgment
 //! on a local is asked under that one local.
 
@@ -34,7 +34,7 @@ impl Fx {
         let byte = b.declare_global("Byte", many, None, Unfold::Transparent, GlobalKind::Extern);
         let byte_ty = b.global(byte);
 
-        // Filled: function (T: Type, value: T) -> 0 Type
+        // Filled: function (T: Type, value: T) -> ghost Type
         let sort = b.sort();
         let t = b.erased("T", sort);
         let of = b.var(0);
@@ -113,7 +113,7 @@ fn a_local_in_hand_is_filled() {
     assert!(fx.filled(Closedness::ByType));
 }
 
-/// A closed local is held at `0`: a parameter of an erased function, which a
+/// A closed local is held at `ghost`: a parameter of an erased function, which a
 /// caller gives any list of contents, `[.Uninit; 8]` among them.
 #[test]
 fn a_closed_local_is_not_filled() {
@@ -183,7 +183,7 @@ fn a_top_level_constant_is_filled() {
     assert_eq!(Fx::constant_filled(SortClass::Many, false), Ok(()));
 }
 
-/// A top-level definition of class `0` is no value in the program, so it is
+/// A top-level definition of class `ghost` is no value in the program, so it is
 /// no constant and is not in hand (`lang.md` 2.15).
 #[test]
 fn a_top_level_definition_of_class_zero_is_not_filled() {
@@ -199,15 +199,15 @@ fn a_top_level_definition_of_class_zero_is_not_filled() {
 enum Callee {
     /// `function (x: Array(Byte, 8)) -> Array(Byte, 8)`.
     Runs,
-    /// The same, written `0 function`.
+    /// The same, written `ghost function`.
     Erased,
     /// The same, written `tracked function`.
     Tracked,
-    /// `function (x: 0 Array(Byte, 8)) -> Array(Byte, 8)`.
+    /// `function (x: ghost Array(Byte, 8)) -> Array(Byte, 8)`.
     ZeroBinder,
     /// `function (T: Type, x: T) -> T`, at `Array(Byte, 8)`.
     Unknown,
-    /// `function (T: * Type, x: T) -> T`, at `Array(Byte, 8)`.
+    /// `function (T: free Type, x: T) -> T`, at `Array(Byte, 8)`.
     Generic,
     /// `function (x: Array(Byte, 8), k: Integer) -> Array(Byte, 8)`, given
     /// `k`, which is closed.
@@ -215,7 +215,7 @@ enum Callee {
     /// `function (x: Array(Byte, 8)) -> (a: Array(Byte, 8), k: Integer)`,
     /// read at its field `a`.
     Field,
-    /// A local `f: 0 function (x: Array(Byte, 8)) -> Array(Byte, 8)`, whose
+    /// A local `f: ghost function (x: Array(Byte, 8)) -> Array(Byte, 8)`, whose
     /// call is a term.
     Local,
 }
@@ -342,7 +342,7 @@ fn a_field_of_a_call_given_values_is_filled() {
     assert_eq!(Fx::call_filled(Callee::Field, true), Ok(()));
 }
 
-/// An argument for a binder held at `0` is not looked at, and one of an
+/// An argument for a binder held at `ghost` is not looked at, and one of an
 /// integer type is given whatever it is.
 #[test]
 fn an_argument_at_zero_or_of_an_integer_type_is_not_asked_in_hand() {
@@ -351,16 +351,16 @@ fn an_argument_at_zero_or_of_an_integer_type_is_not_asked_in_hand() {
 }
 
 /// An argument for a binder held in the program that is no value in hand
-/// makes the call none: `id(cells)` with `cells` held at `0`.
+/// makes the call none: `id(cells)` with `cells` held at `ghost`.
 #[test]
 fn a_call_given_a_value_not_in_hand_is_not_filled() {
     assert_eq!(Fx::call_filled(Callee::Runs, false), Err(Why::Evidence));
     assert_eq!(Fx::call_filled(Callee::Field, false), Err(Why::Evidence));
 }
 
-/// A `0` or a `tracked` function runs nothing, and a result declared of a
+/// A `ghost` or a `tracked` function runs nothing, and a result declared of a
 /// class not known, as `absurd`'s and `cast`'s, is out though the call is
-/// at a type of class `*`.
+/// at a type of class `free`.
 #[test]
 fn a_call_of_a_function_that_runs_nothing_or_of_no_known_class_is_not_filled() {
     assert_eq!(Fx::call_filled(Callee::Erased, true), Err(Why::Evidence));

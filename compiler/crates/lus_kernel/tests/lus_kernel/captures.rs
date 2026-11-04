@@ -8,7 +8,7 @@
 //! wrong would give them: the fact the capture needs is taken away. The
 //! judgment on a type that holds a fact in a field is asked directly.
 //!
-//! What a lambda captures is held at `0`, so a token in it is no resource
+//! What a lambda captures is held at `ghost`, so a token in it is no resource
 //! and gives no fact: it counts as objective there, and only there.
 
 use lus_core::ids::{GlobalId, Ix, Origin, TermId};
@@ -140,7 +140,7 @@ fn no_fact(store: &mut TermStore, signature: &Signature, name: GlobalId, number:
 /// T` in a lambda in its result type, with `extra` as its third binder.
 fn capturing(name: &str, sort: &str, extra: &str) -> String {
     format!(
-        "{name} = function (T: {sort}, item: 0 T, {extra})\n\
+        "{name} = function (T: {sort}, item: ghost T, {extra})\n\
          \x20   -> Eq(function (y: u64) -> T {{ item }}, function (y: u64) -> T {{ item }}) {{\n\
          \x20   .Refl\n\
          }};\n"
@@ -149,11 +149,11 @@ fn capturing(name: &str, sort: &str, extra: &str) -> String {
 
 #[test]
 fn a_value_of_a_type_variable_of_any_sort_is_captured_with_its_fact_only() {
-    // `lang.md` 2.5: with `T: * Type`, `item: T` may be `(n: u64, seen:
-    // In(v))` at a call, and so with `T: 1 Type`.
-    for sort in ["* Type", "1 Type", "tracked Type", "Type"] {
+    // `lang.md` 2.5: with `T: free Type`, `item: T` may be `(n: u64, seen:
+    // In(v))` at a call, and so with `T: linear Type`.
+    for sort in ["free Type", "linear Type", "tracked Type", "Type"] {
         let text = format!(
-            "Keeps = 0 type (T: Type) {{ pub Keeps(plain: Objective(T)) }};\n{}{}",
+            "Keeps = ghost type (T: Type) {{ pub Keeps(plain: Objective(T)) }};\n{}{}",
             capturing("known", sort, "plain: Objective(T)"),
             capturing("field", sort, "keeps: Keeps(T)"),
         );
@@ -191,7 +191,7 @@ fn a_type_that_holds_a_fact_of_a_thread_in_a_field_is_not_objective() {
     // objective, and no fact in scope says otherwise of them.
     let text = "\
 (View, In) = std.atomic;
-pub Tok = 1 type { pub Tok };
+pub Tok = linear type { pub Tok };
 counted = function (v: View) -> Type { (n: u64, seen: In(v)) };
 owned = function (v: View) -> Type { (t: Tok, x: In(v)) };
 ";
@@ -207,7 +207,7 @@ owned = function (v: View) -> Type { (t: Tok, x: In(v)) };
 
 #[test]
 fn a_declared_token_held_at_zero_counts_as_objective_in_a_capture_only() {
-    // `lang.md` 2.5: a `Host` captured is held at `0`, no resource and no
+    // `lang.md` 2.5: a `Host` captured is held at `ghost`, no resource and no
     // fact. A hole of `Objective` (3.8) keeps refusing it, and an `In`
     // beside it is a fact all the same.
     let text = "\
@@ -224,19 +224,19 @@ seen = function (v: View) -> Type { (host: Host(.Nil), seen: In(v)) };
     );
 }
 
-/// `rec`, a record of a number and of a declared token, held at `0`, is
+/// `rec`, a record of a number and of a declared token, held at `ghost`, is
 /// captured in the type of the binder of a lambda. With `Fact(v)` in the
 /// place of the number, the record is `(host: Host(.Nil), seen: Fact(v))`.
 const TOKENED: &str = "\
 (View, In) = std.atomic;
 (Host) = std.effects;
-Fact = function (v: View) -> 0 Type { Eq(v, v) };
-Real = function (v: View) -> 0 Type { In(v) };
-kept = function (rec: 0 (n: u64, host: Host(.Nil)))
+Fact = function (v: View) -> ghost Type { Eq(v, v) };
+Real = function (v: View) -> ghost Type { In(v) };
+kept = function (rec: ghost (n: u64, host: Host(.Nil)))
     -> Eq(function (y: Eq(rec, rec)) -> u64 { 0 }, function (y: Eq(rec, rec)) -> u64 { 0 }) {
     .Refl
 };
-faced = function (v: View, rec: 0 (host: Host(.Nil), seen: Fact(v)))
+faced = function (v: View, rec: ghost (host: Host(.Nil), seen: Fact(v)))
     -> Eq(function (y: Eq(rec, rec)) -> u64 { 0 }, function (y: Eq(rec, rec)) -> u64 { 0 }) {
     .Refl
 };
@@ -256,7 +256,7 @@ fn same_body(store: &mut TermStore, signature: &Signature, from: GlobalId, to: G
 
 #[test]
 fn a_record_of_a_token_is_captured_and_one_with_a_fact_is_not() {
-    // `lang.md` 2.5: the `Host` held at `0` counts as objective, and the
+    // `lang.md` 2.5: the `Host` held at `ghost` counts as objective, and the
     // record is read through its fields: an `In` there is a fact.
     let names = ["kept", "faced"];
     assert_eq!(

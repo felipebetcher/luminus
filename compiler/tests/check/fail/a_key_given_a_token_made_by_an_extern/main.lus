@@ -1,9 +1,9 @@
 // A key is given a closed term (lang.md 2.15). `make` gives a value used
 // once, so its call is no term, and `t`, bound to it, is a new value: it is
-// not closed (rule 6 of lang.md 1.3). So no token reaches a key of class `1`,
+// not closed (rule 6 of lang.md 1.3). So no token reaches a key of class `linear`,
 // and none is spent twice through one.
 
-Tok = 1 type { Tok(serial: u64) };
+Tok = linear type { Tok(serial: u64) };
 
 extern make: function () -> Tok;
 

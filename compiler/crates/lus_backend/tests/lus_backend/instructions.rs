@@ -67,7 +67,7 @@ enum Is {
     Order,
     /// `const Rmw`, the key of an update in place.
     Rmw,
-    /// `0 Fact`: erased.
+    /// `ghost Fact`: erased.
     Erased,
     /// `Token`: counted, and nothing in the program.
     Token,
@@ -123,7 +123,7 @@ impl Hand {
         for name in ["W8", "W16", "W32", "W64"] {
             keys.insert(name, b.declare_ctor(width, name, &[], &[]));
         }
-        // extern Integer: function (sign: Sign, width: Width) -> * Type;
+        // extern Integer: function (sign: Sign, width: Width) -> free Type;
         let (sign_ty, width_ty) = (b.type_con(sign), b.type_con(width));
         let params = [
             b.written(Written::None, "sign", sign_ty),
@@ -136,7 +136,7 @@ impl Hand {
         let head = b.global(integer);
         let word_keys = [b.ctor(keys["Unsigned"]), b.ctor(keys["W64"])];
         let word = b.app(head, &word_keys);
-        // extern Ref: function (T: Type) -> * Type;
+        // extern Ref: function (T: Type) -> free Type;
         let sort = b.sort();
         let param = b.written(Written::None, "T", sort);
         let many = b.sort_of(SortClass::Many);
@@ -1752,7 +1752,7 @@ fn the_arm_assembly_at_o2_has_the_barrier_between_a_load_and_the_read_of_a_seque
 /// `Thread`, `spawn` and `join` of `threads.lus`, with the binders the file
 /// gives them (`lang.md` 4.2).
 struct Threads {
-    /// `extern Thread: function (R: Type) -> 1 Type`.
+    /// `extern Thread: function (R: Type) -> linear Type`.
     thread: GlobalId,
     spawn: GlobalId,
     join: GlobalId,
@@ -1760,7 +1760,7 @@ struct Threads {
 
 impl Threads {
     fn new(hand: &mut Hand) -> Threads {
-        // extern Thread: function (R: Type) -> 1 Type;
+        // extern Thread: function (R: Type) -> linear Type;
         let sort = hand.b.sort();
         let param = hand.b.written(Written::None, "R", sort);
         let one = hand.b.sort_of(SortClass::One);
@@ -2324,7 +2324,7 @@ impl Registers {
                 hand.binder("device", Token),
             ]
         };
-        // pub extern read: function (T: * Type, at: Ref(T), part: Part,
+        // pub extern read: function (T: free Type, at: Ref(T), part: Part,
         //     device: Device(at, part), plain: Plain(T)) -> (got: T, device);
         let mut binders = head(hand);
         binders.push(hand.binder("plain", Erased));
@@ -2334,7 +2334,7 @@ impl Registers {
         let result = hand.b.tuple_ty(&[got, device]);
         let read = hand.declare_of("device.read", &binders, result);
 
-        // pub extern write: function (T: * Type, at: Ref(T), part: Part,
+        // pub extern write: function (T: free Type, at: Ref(T), part: Part,
         //     device: Device(at, part), value: T) -> (device);
         let mut binders = head(hand);
         let under = hand.b.var(3);
@@ -2342,7 +2342,7 @@ impl Registers {
         let written = hand.tuple_ty(&[("device", Token)]);
         let write = hand.declare_of("device.write", &binders, written);
 
-        // pub extern resolve: function (V: * Type, name: Name, values: List(V),
+        // pub extern resolve: function (V: free Type, name: Name, values: List(V),
         //     value: V, prophecy: Prophecy(name, values))
         //     -> (rest: List(V), same: Eq(values, .Cons(value, rest)),
         //         prophecy: Prophecy(name, rest));
@@ -2735,7 +2735,7 @@ impl Numbers {
         ]);
         let expose = hand.declare_of("memory.expose", &binders, exposed);
 
-        // pub extern from_exposed: function (T: Type, a: u64, at: 0 Ref(T),
+        // pub extern from_exposed: function (T: Type, a: u64, at: ghost Ref(T),
         //     content: Content(T), part: Part, exposed: Exposed(at),
         //     same: Eq(nat(a), nat(address(at))), access: Access(at, content, part))
         //     -> (back: Ref(T), is: Eq(back, at), access);
@@ -2771,7 +2771,7 @@ impl Numbers {
         let eq_ref = hand.function_of("memory.eq_ref", &binders, dec);
 
         // `add_exact` and `sub_exact` of `machine.lus`, at their two keys:
-        // `Sign = 0 type { Unsigned, Signed }` and `Width = 0 type { W64 }`.
+        // `Sign = ghost type { Unsigned, Signed }` and `Width = ghost type { W64 }`.
         let sign = hand.b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let unsigned = hand.b.declare_ctor(sign, "Unsigned", &[], &[]);
         hand.b.declare_ctor(sign, "Signed", &[], &[]);
@@ -3326,7 +3326,7 @@ impl<'r> Rows<'r> {
             (id, b.global(id))
         };
         let (byte_id, byte) = scalar(&mut b, "Byte", "prelude");
-        // extern Integer: function (sign: Sign, width: Width) -> * Type; and
+        // extern Integer: function (sign: Sign, width: Width) -> free Type; and
         // `u64` and `u8` as `machine.lus` defines them.
         let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let unsigned = b.declare_ctor(sign, "Unsigned", &[], &[]);
@@ -4023,8 +4023,8 @@ impl Machine {
         };
         let fact = hand.fact_ty;
         // add_exact(sign: const Sign, width: const Width, a: Integer(sign,
-        // width), b: Integer(sign, width), fits: 0 Fact, under: 0 Fact)
-        //     -> (sum: Integer(sign, width), same: 0 Fact)
+        // width), b: Integer(sign, width), fits: ghost Fact, under: ghost Fact)
+        //     -> (sum: Integer(sign, width), same: ghost Fact)
         let mut binders = machine.keyed(hand, &["sign", "width"]);
         binders.push(machine.operand(hand, "a", 1, 0));
         binders.push(machine.operand(hand, "b", 2, 1));
@@ -4043,7 +4043,7 @@ impl Machine {
         machine.div_checked = hand.function_of("machine.div_checked", &binders[..4], result);
         // convert_wrap(from_sign, from_width, to_sign, to_width, x:
         // Integer(from_sign, from_width))
-        //     -> (bits: Integer(to_sign, to_width), same: 0 Fact)
+        //     -> (bits: Integer(to_sign, to_width), same: ghost Fact)
         let mut binders = machine.keyed(hand, &["from_sign", "from_width", "to_sign", "to_width"]);
         binders.push(machine.operand(hand, "x", 3, 2));
         let bits = machine.operand(hand, "bits", 2, 1);

@@ -156,11 +156,11 @@ fn keyed_says(name: &str, text: &str, of: &[Of]) -> (Refused, Refused) {
 #[test]
 fn a_key_of_a_definition_at_the_top_level_is_chosen_at_each_call() {
     // `lang.md` 2.15: `pick` is compiled once per value of `n`, here two.
-    let text = "pick = function (n: const u64, x: u64) -> u64 { n ^ x };\n\
+    let text = "pick = function (n: const u64, x: u64) -> u64 { xor(a = n, b = x).result };\n\
                 f = function (a: u64) -> u64 {\n\
                 \x20   one = pick(x = a, n = 1);\n\
                 \x20   two = pick(x = a, n = 2);\n\
-                \x20   one ^ two\n\
+                \x20   xor(a = one, b = two).result\n\
                 };\n";
     assert_eq!(
         kernel_says("top", text, &["pick", "f"], &|_, _, _| {}),
@@ -239,8 +239,8 @@ fn a_function_a_definition_gives_back_with_a_key_is_refused() {
     );
 }
 
-/// Makes every function type written `0 function` with a binder named `T`
-/// one that runs: a value of it, held at `0` before, is then in the program.
+/// Makes every function type written `ghost function` with a binder named `T`
+/// one that runs: a value of it, held at `ghost` before, is then in the program.
 fn made_to_run(store: &mut TermStore, text: Text) {
     let mut changed = 0;
     for index in 0..store.term_count() {
@@ -257,14 +257,17 @@ fn made_to_run(store: &mut TermStore, text: Text) {
             changed += 1;
         }
     }
-    assert!(changed > 0, "the program has a `0 function` that binds `T`");
+    assert!(
+        changed > 0,
+        "the program has a `ghost function` that binds `T`"
+    );
 }
 
 #[test]
 fn a_function_type_with_a_type_binder_holds_no_value_in_the_program() {
-    // `lang.md` 2.15: held at `0`, `k` is only mentioned; in the program, a
+    // `lang.md` 2.15: held at `ghost`, `k` is only mentioned; in the program, a
     // call through it would have to choose `T` with no definition to copy.
-    let text = "f = function (k: 0 function (T: Type, x: T) -> T, a: u64) -> u64 { a };\n";
+    let text = "f = function (k: ghost function (T: Type, x: T) -> T, a: u64) -> u64 { a };\n";
     assert_eq!(
         kernel_says("type-binder", text, &["f"], &|_, _, _| {}),
         Vec::new()
@@ -287,7 +290,7 @@ fn key_changed_in_self_calls(store: &mut TermStore, signature: &Signature, place
             continue;
         };
         // The body stands under the binders and then the name, the
-        // variable `0` there.
+        // variable `ghost` there.
         let mut todo = vec![(data.body, 0u32)];
         while let Some((at, under)) = todo.pop() {
             let Some(term) = store.term(at) else { continue };
