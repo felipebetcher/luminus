@@ -1,7 +1,7 @@
 //! Conversion: whether two values are equal by the rules of the core. It
-//! compares weak head normal forms, with eta for functions and none for
-//! tuples (`lang.md` 2.10: no rule makes a value equal to its projections),
-//! and unfolds when the heads differ. The only thing it keeps is what it
+//! compares weak head normal forms, with eta for functions, tuples and
+//! records of one constructor (`lang.md` 1.5), and unfolds when the heads
+//! differ. The only thing it keeps is what it
 //! found of the pairs of calls it compared, for the length of one outermost
 //! `conv`.
 //!
@@ -24,16 +24,17 @@
 use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::ids::{CtorId, DecidedId, FixId, Ix, Lvl, MatchId, Origin, TermId};
+use lus_core::ids::{CtorId, DecidedId, FixId, Ix, Lvl, MatchId, Origin, TermId, TypeConId};
 use lus_core::library::Known;
-use lus_core::term::{Term, Unfold};
+use lus_core::term::{Binder, PiClass, Term, Unfold};
 use num_bigint::BigUint;
 
 use crate::eval::{
     self, begin, binder_count, binder_type, binders, end, enter, fresh, leave, open, whnf,
 };
+use crate::typing::{Context, Local};
 use crate::value::few;
-use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
+use crate::value::{Closure, Elim, Env, Few, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, bound};
 
 /// True when `left` and `right`, under `depth` variables, are convertible.
@@ -81,6 +82,58 @@ pub fn conv<S: Terms>(
     left: &Value,
     right: &Value,
 ) -> Result<bool, Refusal> {
+    converts(kernel, None, depth, left, right)
+}
+
+/// [`conv`] in the context `cx`, whose locals give the types of the
+/// variables of the two values: what is skipped by its declared type is
+/// read there too, for a call of a variable as for a call of a global
+/// (`lang.md` 1.5). Without a context, an argument of a variable is
+/// compared whatever its type.
+///
+/// # Cost
+///
+/// As [`conv`]: the context is read only where two arguments, fields or
+/// items differ, to tell whether their declared type skips them.
+///
+/// # Called by
+///
+/// `crate::typing::fits`.
+pub fn conv_in<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    left: &Value,
+    right: &Value,
+) -> Result<bool, Refusal> {
+    converts(kernel, Some(cx), cx.depth(), left, right)
+}
+
+/// [`conv`] with what it knows of the types below `depth`: the context
+/// `base` when the caller gave one.
+fn converts<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    base: Option<&Context>,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+) -> Result<bool, Refusal> {
+    let scope = Scope {
+        base: base.cloned(),
+        from: depth.0,
+        types: Vec::new(),
+    };
+    let outer = std::mem::replace(&mut kernel.cache.scope, scope);
+    let answer = converts_here(kernel, depth, left, right);
+    kernel.cache.scope = outer;
+    answer
+}
+
+fn converts_here<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+) -> Result<bool, Refusal> {
     let outermost = kernel.cache.conv_nesting == 0;
     let mark = kernel.cache.levels.len();
     kernel.cache.conv_nesting += 1;
@@ -105,6 +158,89 @@ pub fn conv<S: Terms>(
         }
     }
     answer
+}
+
+/// What a conversion knows of the types of the variables below the depth
+/// it compares at: the context its caller gave, if any, which ends at the
+/// depth the conversion started at, and the type of each variable the
+/// conversion bound itself past that depth, by level. A variable whose type
+/// is not known has [`unknown`] for it.
+///
+/// # Invariants
+///
+/// `types[i]` is the type of the variable at level `from + i` on the path
+/// the comparison is on: each step that goes under binders writes their
+/// types at their levels before it compares what stands under them, so an
+/// entry past the depth of a comparison is never read by it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Scope {
+    base: Option<Context>,
+    from: u32,
+    types: Vec<Value>,
+}
+
+/// The type of a variable whose type a conversion does not know: no type at
+/// all, so nothing is read of it.
+fn unknown() -> Value {
+    Value::new(ValueKind::Nat(BigUint::ZERO))
+}
+
+/// Writes `types` as the types of the variables at `depth` and after, the
+/// binders the comparison goes under next.
+fn bind<S: Terms>(kernel: &mut Kernel<'_, S>, depth: Lvl, types: impl IntoIterator<Item = Value>) {
+    let scope = &mut kernel.cache.scope;
+    let Some(at) = depth.0.checked_sub(scope.from) else {
+        return;
+    };
+    scope.types.truncate(at as usize);
+    scope.types.resize(at as usize, unknown());
+    scope.types.extend(types);
+}
+
+/// The context of a comparison at `depth`: the caller's, or one of
+/// variables of unknown types, then the variables the conversion bound.
+///
+/// # Cost
+///
+/// One push for each variable the conversion bound, and one for each
+/// variable below the start when the caller gave no context.
+fn scope_at<S: Terms>(kernel: &Kernel<'_, S>, depth: Lvl) -> Context {
+    let scope = &kernel.cache.scope;
+    let none = || Local {
+        ty: unknown(),
+        definition: None,
+    };
+    let mut cx = match &scope.base {
+        Some(cx) => cx.clone(),
+        None => {
+            let mut cx = Context::new();
+            while cx.depth().0 < scope.from.min(depth.0) {
+                cx = cx.push(none());
+            }
+            cx
+        }
+    };
+    while cx.depth().0 < depth.0 {
+        let at = cx.depth().0.saturating_sub(scope.from) as usize;
+        let ty = match scope.types.get(at) {
+            Some(ty) => ty.clone(),
+            None => unknown(),
+        };
+        cx = cx.push(Local {
+            ty,
+            definition: None,
+        });
+    }
+    cx
+}
+
+/// True when two values whose declared type is `ty`, at `depth`, are one
+/// value whatever they are: a claim, or a type of tokens that is all there
+/// is of them (`lang.md` 1.5). Conversion reads the declared type, and
+/// never asks which values are proofs.
+fn skipped<S: Terms>(kernel: &mut Kernel<'_, S>, depth: Lvl, ty: &Value) -> Result<bool, Refusal> {
+    let cx = scope_at(kernel, depth);
+    crate::claims::all_one(kernel, &cx, ty)
 }
 
 /// How a comparison may go about its work.
@@ -517,13 +653,17 @@ fn call_args<S: Terms>(
     mode: Mode,
 ) -> Result<Answer, Refusal> {
     match (left.kind(), right.kind()) {
-        (ValueKind::Global(_, s), ValueKind::Global(_, t)) => spines(kernel, depth, s, t, mode),
+        (ValueKind::Global(id, s), ValueKind::Global(_, t)) => {
+            let head = Value::new(ValueKind::Global(*id, Few::new()));
+            spines(kernel, depth, Some(&head), s, t, mode)
+        }
         (ValueKind::Fix(one, e, s), ValueKind::Fix(other, f, t)) => {
             let heads = fixes(kernel, depth, (*one, e), (*other, f), mode)?;
             if heads != Answer::Equal {
                 return Ok(heads);
             }
-            spines(kernel, depth, s, t, mode)
+            let head = Value::new(ValueKind::Fix(*one, e.clone(), Few::new()));
+            spines(kernel, depth, Some(&head), s, t, mode)
         }
         _ => Ok(Answer::Unknown),
     }
@@ -548,10 +688,12 @@ fn structural<S: Terms>(
     use ValueKind as V;
     match (left.kind(), right.kind()) {
         (V::Lam(one, c), V::Lam(other, d)) => {
-            let (found, vars) = telescopes(kernel, depth, one, other, Roles::Compared, mode)?;
+            let (found, vars, types) =
+                telescopes(kernel, depth, one, other, Roles::Compared, mode)?;
             if found != Answer::Equal {
                 return Ok(found);
             }
+            bind(kernel, depth, types);
             let inner = deeper(depth, vars.len());
             let body = eval::open(kernel, c, &vars, Origin::CHECKER)?;
             let other_body = eval::open(kernel, d, &vars, Origin::CHECKER)?;
@@ -560,6 +702,25 @@ fn structural<S: Terms>(
         (V::Lam(telescope, closure), _) => eta(kernel, depth, telescope, closure, right, mode),
         (_, V::Lam(telescope, closure)) => eta(kernel, depth, telescope, closure, left, mode),
         (V::Tuple(one), V::Tuple(other)) => values(kernel, depth, one, other, mode),
+        // Eta for tuples and records (`lang.md` 1.5): a value of a tuple type
+        // is the tuple of its fields, and a value of a `type` of one
+        // constructor that refines no index is that constructor applied to
+        // its fields. So a value that waits is compared field by field
+        // through its projections.
+        (V::Tuple(fields), _) if waits_on_head(right) => {
+            eta_fields(kernel, depth, fields, right, mode, None)
+        }
+        (_, V::Tuple(fields)) if waits_on_head(left) => {
+            eta_fields(kernel, depth, fields, left, mode, None)
+        }
+        (V::Ctor(id, args), _) if waits_on_head(right) => match record_fields(kernel, *id, args) {
+            Some((fields, declared)) => eta_fields(kernel, depth, fields, right, mode, declared),
+            None => Ok(Answer::Different),
+        },
+        (_, V::Ctor(id, args)) if waits_on_head(left) => match record_fields(kernel, *id, args) {
+            Some((fields, declared)) => eta_fields(kernel, depth, fields, left, mode, declared),
+            None => Ok(Answer::Different),
+        },
         // Two function types are one only of one kind: `ghost function` is no
         // code and `tracked function` emits none, and a function type whose
         // class is computed is erased where its result and binders say so
@@ -571,10 +732,12 @@ fn structural<S: Terms>(
             Ok(Answer::Different)
         }
         (V::Pi(one, c, _), V::Pi(other, d, _)) => {
-            let (found, vars) = telescopes(kernel, depth, one, other, Roles::Compared, mode)?;
+            let (found, vars, types) =
+                telescopes(kernel, depth, one, other, Roles::Compared, mode)?;
             if found != Answer::Equal {
                 return Ok(found);
             }
+            bind(kernel, depth, types);
             let inner = deeper(depth, vars.len());
             let result = eval::open(kernel, c, &vars, Origin::CHECKER)?;
             let other_result = eval::open(kernel, d, &vars, Origin::CHECKER)?;
@@ -610,13 +773,24 @@ fn structural<S: Terms>(
             }
             Ok(Answer::Equal)
         }
-        (V::TypeCon(one, a), V::TypeCon(other, b)) => {
-            if one != other {
-                return Ok(Answer::Different);
+        (V::TypeCon(one, a), V::TypeCon(other, b)) if one == other => {
+            let declared = former_telescope(kernel, *one);
+            let found = values_declared(kernel, depth, a, b, mode, &mut |_| Ok(declared.clone()))?;
+            if found == Answer::Equal || !crate::equality::is_eq(kernel, *one) {
+                return Ok(found);
             }
-            values(kernel, depth, a, b, mode)
+            equalities(kernel, depth, left, right, mode, found)
         }
-        (V::Ctor(one, a), V::Ctor(other, b)) if one == other => values(kernel, depth, a, b, mode),
+        // An `Eq` stands for the claim its type computes, where the two do
+        // not tell as they stand (`lang.md` 1.5).
+        (V::TypeCon(id, _), _) | (_, V::TypeCon(id, _)) if crate::equality::is_eq(kernel, *id) => {
+            equalities(kernel, depth, left, right, mode, Answer::Different)
+        }
+        (V::TypeCon(..), V::TypeCon(..)) => Ok(Answer::Different),
+        (V::Ctor(one, a), V::Ctor(other, b)) if one == other => {
+            let declared = crate::typing::ctor_telescope(kernel, *one);
+            values_declared(kernel, depth, a, b, mode, &mut |_| Ok(declared.clone()))
+        }
         (V::Nat(one), V::Nat(other)) => Ok(Answer::of(one == other)),
         (V::Nat(number), V::Ctor(id, args)) | (V::Ctor(id, args), V::Nat(number)) => {
             peel(kernel, depth, number, *id, args, mode)
@@ -649,20 +823,22 @@ fn structural<S: Terms>(
                     }
                 }
             }
-            spines(kernel, depth, s, t, mode)
+            spines(kernel, depth, Some(&Value::var(*one)), s, t, mode)
         }
         (V::Global(one, s), V::Global(other, t)) => {
             if one != other {
                 return Ok(Answer::Different);
             }
-            spines(kernel, depth, s, t, mode)
+            let head = Value::new(ValueKind::Global(*one, Few::new()));
+            spines(kernel, depth, Some(&head), s, t, mode)
         }
         (V::Fix(one, e, s), V::Fix(other, f, t)) => {
             let heads = fixes(kernel, depth, (*one, e), (*other, f), mode)?;
             if heads != Answer::Equal {
                 return Ok(heads);
             }
-            spines(kernel, depth, s, t, mode)
+            let head = Value::new(ValueKind::Fix(*one, e.clone(), Few::new()));
+            spines(kernel, depth, Some(&head), s, t, mode)
         }
         (V::Decided(one, s), V::Decided(other, t)) => {
             decided(kernel, depth, (*one, s), (*other, t), mode)
@@ -714,10 +890,93 @@ fn structural<S: Terms>(
             }
             compare(kernel, depth, one, other, mode)
         }
-        // A tuple against anything but a tuple is not equal: there is no eta
-        // for tuples (`lang.md` 2.10).
         _ => Ok(Answer::Different),
     }
+}
+
+/// Two values one of which at least is an `Eq`, which compared as they
+/// stand gave `found`: each `Eq` is read as the claim it stands for
+/// (`lang.md` 1.5), and the two are compared again where one changed. In
+/// the mode that unfolds nothing, a change could only be told by computing,
+/// so the answer is then `Unknown`.
+fn equalities<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+    mode: Mode,
+    found: Answer,
+) -> Result<Answer, Refusal> {
+    let cx = scope_at(kernel, depth);
+    let one = crate::equality::unfolded(kernel, &cx, left)?;
+    let other = crate::equality::unfolded(kernel, &cx, right)?;
+    if one.is_none() && other.is_none() {
+        return Ok(found);
+    }
+    if mode == Mode::Rigid {
+        return Ok(Answer::Unknown);
+    }
+    let one = one.unwrap_or_else(|| left.clone());
+    let other = other.unwrap_or_else(|| right.clone());
+    let one = whnf(kernel, &one)?;
+    let other = whnf(kernel, &other)?;
+    compare(kernel, depth, &one, &other, mode)
+}
+
+/// True when `value` is stuck on a head that no rule takes apart: a
+/// variable, a global or a local function that does not unfold, or a
+/// decided term, each with what waits on it. Such a value of a tuple or
+/// record type is the tuple or record of its projections (`lang.md` 1.5).
+fn waits_on_head(value: &Value) -> bool {
+    matches!(
+        value.kind(),
+        ValueKind::Var(..) | ValueKind::Global(..) | ValueKind::Fix(..) | ValueKind::Decided(..)
+    )
+}
+
+/// The fields of `args`, a constructor applied to its parameters and its
+/// fields, when its type has that constructor alone and no index: a record,
+/// which eta takes apart (`lang.md` 1.5). With them, the binders of the
+/// fields at those parameters. `None` for any other constructor, and for
+/// one not applied to all it takes.
+fn record_fields<'v, S: Terms>(
+    kernel: &Kernel<'_, S>,
+    id: CtorId,
+    args: &'v [Value],
+) -> Option<(&'v [Value], Option<Telescope>)> {
+    let decl = kernel.signature.ctor(id)?;
+    let owner = kernel.signature.type_con(decl.type_con)?;
+    if owner.ctors.len() != 1 || kernel.store.telescope_len(owner.indices) != 0 {
+        return None;
+    }
+    let (params, fields) = eval::ctor_shape(kernel, id)?;
+    if args.len() != params + fields {
+        return None;
+    }
+    let declared = Telescope::of_term(Env::new().extend(args.get(..params)?), decl.fields);
+    Some((args.get(params..)?, Some(declared)))
+}
+
+/// `fields` against `other`, a value that waits, field by field: each field
+/// against the projection of `other` at its number. Where `declared` gives
+/// the binders of the fields, two that differ are skipped where the type of
+/// their binder is all there is of its values (`lang.md` 1.5).
+fn eta_fields<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    fields: &[Value],
+    other: &Value,
+    mode: Mode,
+    declared: Option<Telescope>,
+) -> Result<Answer, Refusal> {
+    let mut projected = Vec::with_capacity(fields.len());
+    for at in 0..fields.len() {
+        let number = u32::try_from(at).map_err(|_| kernel.refuse(Origin::CHECKER, Why::Limit))?;
+        projected.push(eval::project(kernel, other, number, Origin::CHECKER)?);
+    }
+    values_declared(kernel, depth, fields, &projected, mode, &mut |_| {
+        Ok(declared.clone())
+    })
 }
 
 /// The level `count` binders below `depth`.
@@ -750,27 +1009,30 @@ fn telescopes<S: Terms>(
     other: &Telescope,
     roles: Roles,
     mode: Mode,
-) -> Result<(Answer, Vec<Value>), Refusal> {
+) -> Result<(Answer, Vec<Value>, Vec<Value>), Refusal> {
     let left = binders(kernel, one, Origin::CHECKER)?;
     let right = binders(kernel, other, Origin::CHECKER)?;
     if left.len() != right.len() {
-        return Ok((Answer::Different, Vec::new()));
+        return Ok((Answer::Different, Vec::new(), Vec::new()));
     }
     let vars = fresh(depth, left.len());
+    let mut types = Vec::with_capacity(left.len());
     for (at, (a, b)) in left.iter().zip(&right).enumerate() {
         let role = roles == Roles::Left || a.implicit == b.implicit;
         if a.written != b.written || !role || a.key != b.key {
-            return Ok((Answer::Different, vars));
+            return Ok((Answer::Different, vars, types));
         }
         let earlier = vars.get(..at).unwrap_or(&[]);
         let a_ty = binder_type(kernel, one, a, earlier)?;
         let b_ty = binder_type(kernel, other, b, earlier)?;
+        bind(kernel, depth, types.iter().cloned());
         let found = compare(kernel, deeper(depth, at), &a_ty, &b_ty, mode)?;
+        types.push(a_ty);
         if found != Answer::Equal {
-            return Ok((found, vars));
+            return Ok((found, vars, types));
         }
     }
-    Ok((Answer::Equal, vars))
+    Ok((Answer::Equal, vars, types))
 }
 
 /// Eta for functions: a function against a value that is not one compares
@@ -788,6 +1050,13 @@ fn eta<S: Terms>(
     }
     let count = binder_count(kernel, telescope, Origin::CHECKER)?;
     let vars = fresh(depth, count);
+    let list = binders(kernel, telescope, Origin::CHECKER)?;
+    let mut types = Vec::with_capacity(list.len());
+    for (at, binder) in list.iter().enumerate() {
+        let earlier = vars.get(..at).unwrap_or(&[]);
+        types.push(binder_type(kernel, telescope, binder, earlier)?);
+    }
+    bind(kernel, depth, types);
     let body = open(kernel, closure, &vars, Origin::CHECKER)?;
     let called = eval::apply(kernel, other, vars, Origin::CHECKER)?;
     compare(kernel, deeper(depth, count), &body, &called, mode)
@@ -854,6 +1123,106 @@ fn peel<S: Terms>(
     }
     let less = Value::new(ValueKind::Nat(less));
     compare(kernel, depth, &less, &pred, mode)
+}
+
+/// The binders of the former `id`: its parameters, then its indices under
+/// them.
+fn former_telescope<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> Option<Telescope> {
+    let decl = kernel.signature.type_con(id)?;
+    Some(Telescope {
+        env: Env::new(),
+        id: decl.params,
+        rest: Some(decl.indices),
+        implicit_first: false,
+        made: None,
+    })
+}
+
+/// The binders of the call that `head`, given the eliminations `before`,
+/// waits for: its type then, as a function type. `None` where the type of
+/// the head is not known, or is no function type there.
+fn declared_after<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    head: &Value,
+    before: &[Elim],
+) -> Result<Option<Telescope>, Refusal> {
+    let ty = match head.kind() {
+        ValueKind::Var(lvl, _) => match scope_at(kernel, depth).at_level(*lvl) {
+            Some(local) => local.ty.clone(),
+            None => return Ok(None),
+        },
+        ValueKind::Global(id, _) => eval::declared_type(kernel, *id, Origin::CHECKER)?,
+        ValueKind::Fix(id, env, _) => {
+            let Some(data) = kernel.store.fix_data(*id) else {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+            };
+            crate::typing::self_name_type(env, data.telescope, data.result, PiClass::Computed)
+        }
+        _ => return Ok(None),
+    };
+    let Some(ty) = crate::class::type_after(kernel, head, &ty, before)? else {
+        return Ok(None);
+    };
+    Ok(match whnf(kernel, &ty)?.kind() {
+        ValueKind::Pi(telescope, _, _) => Some(telescope.clone()),
+        _ => None,
+    })
+}
+
+/// Where [`values_declared`] reads the binders of the values it compares,
+/// when two of them differ: `None` where no type is known.
+type Declared<'f, S> = dyn FnMut(&mut Kernel<'_, S>) -> Result<Option<Telescope>, Refusal> + 'f;
+
+/// Two lists of values, pairwise, each of the type its binder in the
+/// telescope `declared` gives, read at the values before it on the left. A
+/// pair that is not equal is skipped where that type is a claim or is all
+/// there is of its values (`lang.md` 1.5); the first other pair that is not
+/// equal gives the answer. `declared` is asked only where a pair differs,
+/// and once.
+fn values_declared<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    one: &[Value],
+    other: &[Value],
+    mode: Mode,
+    declared: &mut Declared<'_, S>,
+) -> Result<Answer, Refusal> {
+    if one.len() != other.len() {
+        return Ok(Answer::Different);
+    }
+    let mut read: Option<Option<(Telescope, Vec<Binder>)>> = None;
+    for (at, (a, b)) in one.iter().zip(other).enumerate() {
+        let mark = kernel.cache.levels.len();
+        let found = compare(kernel, depth, a, b, mode)?;
+        if found == Answer::Equal {
+            continue;
+        }
+        if read.is_none() {
+            let telescope = declared(kernel)?;
+            read = Some(match telescope {
+                Some(telescope) => {
+                    let list = binders(kernel, &telescope, Origin::CHECKER)?;
+                    Some((telescope, list))
+                }
+                None => None,
+            });
+        }
+        if let Some(Some((telescope, list))) = &read
+            && let Some(binder) = list.get(at)
+        {
+            let earlier = one.get(..at).unwrap_or(&[]);
+            let ty = binder_type(kernel, telescope, binder, earlier)?;
+            if skipped(kernel, depth, &ty)? {
+                // Two values of the type are one: what the comparison of
+                // the two found of levels does not hold.
+                kernel.cache.levels.truncate(mark);
+                continue;
+            }
+        }
+        return Ok(found);
+    }
+    Ok(Answer::Equal)
 }
 
 /// Two lists of values, pairwise. The first pair that is not equal gives the
@@ -1101,10 +1470,15 @@ fn one_kind<S: Terms>(
     )
 }
 
-/// Two spines, elimination by elimination.
+/// Two spines of the head `head`, elimination by elimination. Two
+/// arguments whose binder is declared of a claim, or of a type that is all
+/// there is of its values, are skipped (`lang.md` 1.5): the type of the
+/// head is read through the eliminations before, on the left, where two
+/// arguments differ. With no head, every argument is compared.
 fn spines<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
+    head: Option<&Value>,
     one: &[Elim],
     other: &[Elim],
     mode: Mode,
@@ -1112,9 +1486,15 @@ fn spines<S: Terms>(
     if one.len() != other.len() {
         return Ok(Answer::Different);
     }
-    for (a, b) in one.iter().zip(other) {
+    for (at, (a, b)) in one.iter().zip(other).enumerate() {
         let found = match (a, b) {
-            (Elim::App(x), Elim::App(y)) => values(kernel, depth, x, y, mode)?,
+            (Elim::App(x), Elim::App(y)) => {
+                let before = one.get(..at).unwrap_or(&[]);
+                values_declared(kernel, depth, x, y, mode, &mut |kernel| match head {
+                    Some(head) => declared_after(kernel, depth, head, before),
+                    None => Ok(None),
+                })?
+            }
             (Elim::Proj(x), Elim::Proj(y)) => Answer::of(x == y),
             (Elim::Match(x, e), Elim::Match(y, f)) if x == y => {
                 match_envs(kernel, depth, *x, (e, f), mode)?
@@ -1157,10 +1537,11 @@ fn fixes<S: Terms>(
     }
     let left = Telescope::of_term(e.clone(), a.telescope);
     let right = Telescope::of_term(f.clone(), b.telescope);
-    let (found, vars) = telescopes(kernel, depth, &left, &right, Roles::Compared, mode)?;
+    let (found, vars, types) = telescopes(kernel, depth, &left, &right, Roles::Compared, mode)?;
     if found != Answer::Equal {
         return Ok(found);
     }
+    bind(kernel, depth, types);
     let inner = deeper(depth, vars.len());
     let result = eval::eval(kernel, &e.extend(&vars), a.result)?;
     let other_result = eval::eval(kernel, &f.extend(&vars), b.result)?;
@@ -1168,6 +1549,7 @@ fn fixes<S: Terms>(
     if found != Answer::Equal {
         return Ok(found);
     }
+    bind(kernel, inner, [unknown()]);
     let itself = Value::var(inner);
     let body = eval::eval(kernel, &e.extend(&vars).push(itself.clone()), a.body)?;
     let other_body = eval::eval(kernel, &f.extend(&vars).push(itself), b.body)?;
@@ -1192,6 +1574,7 @@ fn matches<S: Terms>(
         return Ok(Answer::Different);
     }
     let var = fresh(depth, 1);
+    bind(kernel, depth, [unknown()]);
     let motive = eval::eval(kernel, &e.extend(&var), a.motive)?;
     let other_motive = eval::eval(kernel, &f.extend(&var), b.motive)?;
     let found = compare(kernel, deeper(depth, 1), &motive, &other_motive, mode)?;
@@ -1231,6 +1614,7 @@ fn matches<S: Terms>(
         }
         let count = count.saturating_add(mine as usize);
         let vars = fresh(depth, count);
+        bind(kernel, depth, std::iter::repeat_with(unknown).take(count));
         let body = eval::eval(kernel, &e.extend(&vars), x.body)?;
         let other_body = eval::eval(kernel, &f.extend(&vars), y.body)?;
         let found = compare(kernel, deeper(depth, count), &body, &other_body, mode)?;
@@ -1272,13 +1656,13 @@ fn decided<S: Terms>(
         if one != other {
             return Ok(Answer::Different);
         }
-        return spines(kernel, depth, s, t, mode);
+        return spines(kernel, depth, None, s, t, mode);
     };
     let goals = compare(kernel, depth, &goal, &other_goal, mode)?;
     if goals != Answer::Equal {
         return Ok(goals);
     }
-    spines(kernel, depth, rest, other_rest, mode)
+    spines(kernel, depth, None, rest, other_rest, mode)
 }
 
 /// The goal of the decided term `id` at `spine`: its type at the arguments

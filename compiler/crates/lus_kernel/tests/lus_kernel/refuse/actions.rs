@@ -815,18 +815,38 @@ fn pend(tk: &mut Tk) -> (TypeConId, CtorId, TermId) {
     (pend, mk, ty)
 }
 
+/// `Pend = tracked type { Mk(n: u64) }`: a token whose values differ, so
+/// that two of them are one only where their fields are (`lang.md` 1.5).
+fn pend_holding(tk: &mut Tk) -> (TypeConId, CtorId, TermId) {
+    let pend =
+        tk.t.b
+            .declare_type_of("Pend", &[], &[], Some(Class::Tracked));
+    let u64 = tk.t.u64_ty;
+    let n = tk.plain("n", u64);
+    let mk = tk.t.b.declare_ctor(pend, "Mk", &[n], &[]);
+    let ty = tk.t.b.type_con(pend);
+    (pend, mk, ty)
+}
+
 /// `f = function (x: u64) -> u64 { start = <first>; a = loop (s = start) { s
 /// }; same: Eq(<ty>, a, <first>) = Refl; <use a>; x }`, with the state a
-/// `u64` from `ghost`, or a `Pend` from `.Mk`, which is taken apart at the end.
-/// Nothing of the type of `f` is used once: what makes the loop an action is
-/// its own type, whatever stands around it (`lang.md` 2.14, rule 6 of 1.3).
+/// `u64` from `0`, or a `Pend` from `.Mk(0)`, which is taken apart at the
+/// end. Nothing of the type of `f` is used once: what makes the loop an
+/// action is its own type, whatever stands around it (`lang.md` 2.14, rule
+/// 6 of 1.3).
 fn loop_inside_a_plain_function(token: bool) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
     let u64 = tk.t.u64_ty;
-    let (pend, mk, pend_ty) = pend(&mut tk);
+    let (pend, mk, pend_ty) = pend_holding(&mut tk);
     let ty = if token { pend_ty } else { u64 };
     let first = |tk: &mut Tk| {
-        if token { tk.t.b.ctor(mk) } else { tk.lit(0) }
+        if token {
+            let head = tk.t.b.ctor(mk);
+            let zero = tk.lit(0);
+            tk.t.b.app(head, &[zero])
+        } else {
+            tk.lit(0)
+        }
     };
     let x = tk.plain("x", u64);
     let s = tk.plain("s", ty);
@@ -845,9 +865,9 @@ fn loop_inside_a_plain_function(token: bool) -> (Tk, GlobalId) {
     let witness = first(&mut tk);
     let proof = tk.refl_of(ty, witness);
     let proof = tk.here(proof);
-    // Under [x, start, a, same].
+    // Under [x, start, a, same], and the branch under its field too.
     let rest = if token {
-        let (scrutinee, x) = (tk.var(1), tk.var(3));
+        let (scrutinee, x) = (tk.var(1), tk.var(4));
         tk.match_on(scrutinee, pend, pend_ty, u64, &[(mk, x)])
     } else {
         tk.var(3)

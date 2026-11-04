@@ -469,10 +469,10 @@ fn a_function_is_its_own_eta_expansion() {
     assert!(convertible(&mut k, bare, expanded));
 }
 
-/// No rule makes a value equal to its projections (`lang.md` 2.10), so
-/// `(p.0, p.1)` is not `p`.
+/// A value of a tuple type is the tuple of its fields (`lang.md` 1.5), so
+/// `(p.0, p.1)` is `p`, and `(p.1, p.0)` is not.
 #[test]
-fn a_tuple_is_not_its_own_eta_expansion() {
+fn a_tuple_is_its_own_eta_expansion() {
     let mut f = Fixture::new();
     let nat = f.nat();
     let a = f.b().binder(Mark::Many, "a", nat);
@@ -494,11 +494,42 @@ fn a_tuple_is_not_its_own_eta_expansion() {
     ) else {
         panic!("the terms evaluate");
     };
-    assert_eq!(conv(&mut k, Lvl(1), &expanded, &var), Ok(false));
-    assert_eq!(conv(&mut k, Lvl(1), &var, &expanded), Ok(false));
+    assert_eq!(conv(&mut k, Lvl(1), &expanded, &var), Ok(true));
+    assert_eq!(conv(&mut k, Lvl(1), &var, &expanded), Ok(true));
     assert_eq!(conv(&mut k, Lvl(1), &swapped, &var), Ok(false));
+    assert_eq!(conv(&mut k, Lvl(1), &var, &swapped), Ok(false));
     // A tuple is still equal to a tuple of the same fields.
     assert_eq!(conv(&mut k, Lvl(1), &expanded, &expanded.clone()), Ok(true));
+}
+
+/// A value of a `type` of one constructor that refines no index is that
+/// constructor applied to its fields (`lang.md` 1.5), so `pair(p.0, p.1)` is
+/// `p`; `pair(p.1, p.0)` is not.
+#[test]
+fn a_record_is_its_own_eta_expansion() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let pair = f.p.pair_of;
+    let var = f.b().var(0);
+    let first = f.b().proj(var, 0, "first");
+    let second = f.b().proj(var, 1, "second");
+    let head = f.b().ctor(pair);
+    let expanded = f.b().app(head, &[nat, nat, first, second]);
+    let head = f.b().ctor(pair);
+    let swapped = f.b().app(head, &[nat, nat, second, first]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let env = Env::new().push(Value::var(Lvl(0)));
+    let (Ok(expanded), Ok(var), Ok(swapped)) = (
+        eval(&mut k, &env, expanded),
+        eval(&mut k, &env, var),
+        eval(&mut k, &env, swapped),
+    ) else {
+        panic!("the terms evaluate");
+    };
+    assert_eq!(conv(&mut k, Lvl(1), &expanded, &var), Ok(true));
+    assert_eq!(conv(&mut k, Lvl(1), &var, &expanded), Ok(true));
+    assert_eq!(conv(&mut k, Lvl(1), &swapped, &var), Ok(false));
 }
 
 #[test]

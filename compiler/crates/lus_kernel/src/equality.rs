@@ -1,0 +1,419 @@
+//! `Eq(a, b)` computed from the type of its two sides (`lang.md` 1.5). The
+//! prelude's `Eq` is a former of claims, and once the head of the type of
+//! the two sides is known it stands for another claim: the equality of two
+//! functions at every point, of two claims each implying the other, of two
+//! tuples or two values of one constructor field by field, and `Empty` for
+//! two constructors or two formers that differ. Conversion reads an `Eq`
+//! as it stands first, and as what it stands for where that does not tell;
+//! typing reads it so where a proof is called or projected.
+//!
+//! What is not computed this far stays `Eq` as written: two sides one of
+//! which is stuck, a tuple or a constructor one of whose fields has a type
+//! that names an earlier field, two function types, two applications of one
+//! former, and integers, floats, addresses and other declared types but for
+//! two literals that differ.
+
+use lus_core::store::Terms;
+
+use lus_core::ids::{CtorId, Name, Origin, TypeConId};
+use lus_core::library::Known;
+use lus_core::signature::GlobalKind;
+use lus_core::term::{Binder, PiClass, Written};
+use num_bigint::BigUint;
+
+use crate::eval::{binder_type, binders, ctor_shape, placeholders, whnf};
+use crate::typing::Context;
+use crate::value::{Closure, Few, Made, Telescope, Value, ValueKind};
+use crate::{Kernel, Refusal, Why};
+
+/// True when `id` is the prelude's `Eq`.
+pub(crate) fn is_eq<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> bool {
+    kernel.signature.builtins().type_con(Known::PreludeEq) == Some(id)
+}
+
+/// What `value`, in weak head normal form in `cx`, stands for when it is an
+/// `Eq` the table of `lang.md` 1.5 computes; `None` for any other value, and
+/// for an `Eq` that is stuck.
+///
+/// # Cost
+///
+/// One `whnf` of the type of the two sides, one walk of it as a claim, and
+/// what the row that applies reads: the binders of a function type or of a
+/// tuple type, or the `whnf` of the two sides and the fields of their
+/// constructor. Nothing is kept.
+pub(crate) fn unfolded<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    value: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let ValueKind::TypeCon(id, args) = value.kind() else {
+        return Ok(None);
+    };
+    if !is_eq(kernel, *id) {
+        return Ok(None);
+    }
+    // An `Eq` given fewer than its three arguments is a function that
+    // waits for the others, and stands for nothing yet.
+    let [of, left, right] = args.as_slice() else {
+        return Ok(None);
+    };
+    let of = whnf(kernel, of)?;
+    // Any two values of a claim are one, so their equality holds and says
+    // nothing.
+    if crate::claims::is_claim(kernel, cx, &of)? {
+        return Ok(former(kernel, Known::PreludeUnit));
+    }
+    match of.kind() {
+        ValueKind::Pi(telescope, closure, _) => {
+            pointwise(kernel, *id, telescope, closure, left, right)
+        }
+        ValueKind::Sort(_, sort) if crate::claims::claims(*sort) => {
+            both_ways(kernel, *id, left, right)
+        }
+        ValueKind::TupleTy(telescope, _) => {
+            let count = crate::eval::binder_count(kernel, telescope, Origin::CHECKER)?;
+            let left = components(kernel, left, count)?;
+            let right = components(kernel, right, count)?;
+            fieldwise(kernel, *id, telescope, &left, &right)
+        }
+        ValueKind::TypeCon(..) => constructors(kernel, *id, &of, left, right),
+        ValueKind::Sort(..) => Ok(formers(kernel, left, right)?
+            .then(|| empty(kernel))
+            .flatten()),
+        _ => literals(kernel, left, right),
+    }
+}
+
+/// The former `known` of the prelude, applied to nothing.
+fn former<S: Terms>(kernel: &Kernel<'_, S>, known: Known) -> Option<Value> {
+    let id = kernel.signature.builtins().type_con(known)?;
+    Some(Value::new(ValueKind::TypeCon(id, Few::new())))
+}
+
+/// `Empty`, the claim with no proof.
+fn empty<S: Terms>(kernel: &Kernel<'_, S>) -> Option<Value> {
+    former(kernel, Known::PreludeEmpty)
+}
+
+/// `Eq(of, left, right)`.
+fn eq(id: TypeConId, of: Value, left: Value, right: Value) -> Value {
+    Value::new(ValueKind::TypeCon(
+        id,
+        [of, left, right].into_iter().collect(),
+    ))
+}
+
+/// Two functions are equal at every point: `function (x: A) -> Eq(B, a(x),
+/// b(x))`, over the binders of their type as written there, and erased.
+fn pointwise<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+    telescope: &Telescope,
+    closure: &Closure,
+    left: &Value,
+    right: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let count = crate::eval::binder_count(kernel, telescope, Origin::CHECKER)?;
+    let count = u32::try_from(count).map_err(|_| kernel.refuse(Origin::CHECKER, Why::Limit))?;
+    let first = placeholders(kernel, count, Origin::CHECKER)?;
+    let vars = crate::eval::fresh(first, count as usize);
+    let result = crate::eval::open(kernel, closure, &vars, Origin::CHECKER)?;
+    let left = crate::eval::apply(kernel, left, vars.clone(), Origin::CHECKER)?;
+    let right = crate::eval::apply(kernel, right, vars, Origin::CHECKER)?;
+    let body = Closure::Value {
+        first,
+        count,
+        value: eq(id, result, left, right),
+    };
+    Ok(Some(Value::new(ValueKind::Pi(
+        telescope.clone(),
+        body,
+        PiClass::Zero,
+    ))))
+}
+
+/// Two claims are equal when each implies the other: `(to: function (p: a)
+/// -> b, back: function (q: b) -> a)`.
+fn both_ways<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+    left: &Value,
+    right: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let names = sides(kernel, id);
+    let implies = |kernel: &mut Kernel<'_, S>, from: &Value, to: &Value, name: Name| {
+        let first = placeholders(kernel, 1, Origin::CHECKER)?;
+        let binder = made_binder(name);
+        let telescope = Telescope::of_made(Made {
+            binders: vec![binder],
+            first,
+            types: vec![from.clone()],
+            some: false,
+        });
+        let body = Closure::Value {
+            first,
+            count: 1,
+            value: to.clone(),
+        };
+        Ok::<_, Refusal>(Value::new(ValueKind::Pi(
+            telescope,
+            body,
+            PiClass::Computed,
+        )))
+    };
+    let to = implies(kernel, left, right, names.0)?;
+    let back = implies(kernel, right, left, names.1)?;
+    let first = placeholders(kernel, 2, Origin::CHECKER)?;
+    Ok(Some(Value::new(ValueKind::TupleTy(
+        Telescope::of_made(Made {
+            binders: vec![made_binder(names.0), made_binder(names.1)],
+            first,
+            types: vec![to, back],
+            some: false,
+        }),
+        None,
+    ))))
+}
+
+/// The names of the two sides of `Eq`, which name the binders it makes: a
+/// name is for printing only.
+fn sides<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> (Name, Name) {
+    let params = kernel
+        .signature
+        .type_con(id)
+        .and_then(|decl| kernel.store.telescope(decl.params));
+    match params {
+        Some([_, left, right, ..]) => (left.name, right.name),
+        _ => (Name(0), Name(0)),
+    }
+}
+
+/// A binder written with nothing, given by its name, of a type the kernel
+/// made.
+fn made_binder(name: Name) -> Binder {
+    Binder::new(
+        name,
+        lus_core::ids::TermId::new(u32::MAX),
+        Written::None,
+        false,
+    )
+}
+
+/// The `count` fields of `value`, a value of a tuple type: its components
+/// where it is written out, and its projections otherwise.
+fn components<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+    count: usize,
+) -> Result<Vec<Value>, Refusal> {
+    let normal = whnf(kernel, value)?;
+    if let ValueKind::Tuple(fields) = normal.kind()
+        && fields.len() == count
+    {
+        return Ok(fields.to_vec());
+    }
+    let mut out = Vec::with_capacity(count);
+    for at in 0..count {
+        let number = u32::try_from(at).map_err(|_| kernel.refuse(Origin::CHECKER, Why::Limit))?;
+        out.push(crate::eval::project(
+            kernel,
+            value,
+            number,
+            Origin::CHECKER,
+        )?);
+    }
+    Ok(out)
+}
+
+/// Two values of the fields of `telescope`, `left` and `right`, equal
+/// field by field: the tuple type of `Eq(T_i, left_i, right_i)`, each named
+/// as its field. `None` where the type of a field names an earlier field:
+/// its two sides would have two types, and no proof of the equality of
+/// those is built here.
+fn fieldwise<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+    telescope: &Telescope,
+    left: &[Value],
+    right: &[Value],
+) -> Result<Option<Value>, Refusal> {
+    let list = binders(kernel, telescope, Origin::CHECKER)?;
+    let count =
+        u32::try_from(list.len()).map_err(|_| kernel.refuse(Origin::CHECKER, Why::Limit))?;
+    let first = placeholders(kernel, count, Origin::CHECKER)?;
+    let vars = crate::eval::fresh(first, list.len());
+    let mut made = Vec::with_capacity(list.len());
+    let mut types = Vec::with_capacity(list.len());
+    for (at, binder) in list.iter().enumerate() {
+        let earlier = vars.get(..at).unwrap_or(&[]);
+        let ty = binder_type(kernel, telescope, binder, earlier)?;
+        if earlier.iter().any(|var| match var.kind() {
+            ValueKind::Var(lvl, _) => crate::matching::mentions(&ty, *lvl),
+            _ => false,
+        }) {
+            return Ok(None);
+        }
+        let (Some(a), Some(b)) = (left.get(at), right.get(at)) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        made.push(made_binder(binder.name));
+        types.push(eq(id, ty, a.clone(), b.clone()));
+    }
+    let first = placeholders(kernel, count, Origin::CHECKER)?;
+    Ok(Some(Value::new(ValueKind::TupleTy(
+        Telescope::of_made(Made {
+            binders: made,
+            first,
+            types,
+            some: false,
+        }),
+        None,
+    ))))
+}
+
+/// The constructor `value` is written with, and its fields, a closed `Nat`
+/// read as `.Zero` or `.Succ` of the number before it; `None` for a value
+/// written with none.
+fn written<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<Option<(CtorId, Vec<Value>)>, Refusal> {
+    let normal = whnf(kernel, value)?;
+    let builtins = kernel.signature.builtins();
+    Ok(match normal.kind() {
+        ValueKind::Ctor(ctor, args) => {
+            let Some((params, fields)) = ctor_shape(kernel, *ctor) else {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+            };
+            if args.len() != params + fields {
+                return Ok(None);
+            }
+            Some((*ctor, args.get(params..).unwrap_or(&[]).to_vec()))
+        }
+        ValueKind::Nat(number) if *number == BigUint::ZERO => builtins
+            .ctor(Known::PreludeNatCtorZero)
+            .map(|zero| (zero, Vec::new())),
+        ValueKind::Nat(number) => builtins.ctor(Known::PreludeNatCtorSucc).map(|succ| {
+            let less = Value::new(ValueKind::Nat(number - 1u32));
+            (succ, vec![less])
+        }),
+        _ => None,
+    })
+}
+
+/// Two values of a `type`, `of`, each written with a constructor: equal field
+/// by field where the constructors are one, and `Empty` where they differ.
+/// Stuck where a side is written with none.
+fn constructors<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+    of: &Value,
+    left: &Value,
+    right: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let ValueKind::TypeCon(type_con, args) = of.kind() else {
+        return Ok(None);
+    };
+    let (Some((one, a)), Some((other, b))) = (written(kernel, left)?, written(kernel, right)?)
+    else {
+        return Ok(None);
+    };
+    if one != other {
+        return Ok(empty(kernel));
+    }
+    let (Some(decl), Some(owner)) = (
+        kernel.signature.ctor(one),
+        kernel.signature.type_con(*type_con),
+    ) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let params = kernel.store.telescope_len(owner.params) as usize;
+    let Some(params) = args.get(..params) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let fields = Telescope::of_term(crate::value::Env::new().extend(params), decl.fields);
+    fieldwise(kernel, id, &fields, &a, &b)
+}
+
+/// The head of a type as a former: two types of two formers differ.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Former {
+    Declared(TypeConId),
+    Function,
+    Sort,
+    Tuple,
+    Array,
+    Extern(lus_core::ids::GlobalId),
+}
+
+/// The former of `ty`, in weak head normal form: a `type`, a function type,
+/// a sort, a tuple type, an array, or a declared former; `None` for a type
+/// that waits.
+fn former_of<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<Former> {
+    Some(match ty.kind() {
+        ValueKind::TypeCon(id, _) => Former::Declared(*id),
+        ValueKind::Pi(..) => Former::Function,
+        ValueKind::Sort(..) => Former::Sort,
+        ValueKind::TupleTy(..) => Former::Tuple,
+        ValueKind::Array(..) => Former::Array,
+        ValueKind::Global(id, _) => {
+            let decl = kernel.signature.global(*id)?;
+            if decl.kind != GlobalKind::Extern || decl.body.is_some() {
+                return None;
+            }
+            Former::Extern(*id)
+        }
+        _ => return None,
+    })
+}
+
+/// True when two types are made by two different formers, so no proof
+/// makes them one.
+fn formers<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    left: &Value,
+    right: &Value,
+) -> Result<bool, Refusal> {
+    let left = whnf(kernel, left)?;
+    let right = whnf(kernel, right)?;
+    Ok(
+        match (former_of(kernel, &left), former_of(kernel, &right)) {
+            (Some(one), Some(other)) => one != other,
+            _ => false,
+        },
+    )
+}
+
+/// Two literals of an integer type that differ are not equal; any other two
+/// values of a type the table does not take apart leave `Eq` stuck.
+fn literals<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    left: &Value,
+    right: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let left = whnf(kernel, left)?;
+    let right = whnf(kernel, right)?;
+    Ok(match (left.kind(), right.kind()) {
+        (ValueKind::Integer(_, one), ValueKind::Integer(_, other)) if one != other => empty(kernel),
+        _ => None,
+    })
+}
+
+/// `ty` in weak head normal form, and what it stands for when it is an `Eq`
+/// the table computes: what typing reads where a proof is called or
+/// projected (`lang.md` 1.5).
+///
+/// # Called by
+///
+/// `crate::typing::app_type`, `crate::typing::proj_type`.
+pub(crate) fn opened<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+) -> Result<Value, Refusal> {
+    let mut normal = whnf(kernel, ty)?;
+    while let Some(next) = unfolded(kernel, cx, &normal)? {
+        normal = whnf(kernel, &next)?;
+    }
+    Ok(normal)
+}

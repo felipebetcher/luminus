@@ -168,6 +168,10 @@ pub struct Cache {
     /// values, and another reading of the same call under values that
     /// convert is the same value (rule 6 of `lang.md` 1.3).
     pub(crate) bound: BTreeMap<Lvl, (TermId, Env)>,
+    /// What the conversion running knows of the types of the variables it
+    /// compares under, from which it reads the declared type of what it
+    /// skips (`lang.md` 1.5).
+    pub(crate) scope: crate::conv::Scope,
 }
 
 impl Cache {
@@ -207,6 +211,7 @@ impl Cache {
         self.place = Origin::CHECKER;
         self.bound_values.clear();
         self.reading_bound = false;
+        self.scope = crate::conv::Scope::default();
     }
 
     /// How much work the kernel did since it was made: one for each time
@@ -2101,6 +2106,7 @@ pub fn reducible<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
 /// `crate::class::Walk::call_that_waits`.
 pub fn unfoldable<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     !kernel.is_action(id)
+        && !kernel.is_lemma(id)
         && kernel.signature.global(id).is_some_and(|decl| {
             decl.kind == GlobalKind::Def
                 && decl.unfold == Unfold::Transparent

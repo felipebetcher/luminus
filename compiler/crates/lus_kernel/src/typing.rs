@@ -898,7 +898,9 @@ pub(crate) fn checked_type<S: Terms>(
                 Some(Term::Ctor(_) | Term::TypeCon(_)) => type_of(kernel, cx, fun)?,
                 _ => checked_type(kernel, cx, fun)?,
             };
-            let fun_ty = whnf(kernel, &fun_ty)?;
+            // A proof of an equality of functions is called as the
+            // function its type stands for (`lang.md` 1.5).
+            let fun_ty = crate::equality::opened(kernel, cx, &fun_ty)?;
             let ValueKind::Pi(_, closure, _) = fun_ty.kind() else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
@@ -1329,7 +1331,7 @@ fn check_asked<S: Terms>(
     };
     let found = function_class(kernel, term, found, expected)?;
     let at = place(kernel, term);
-    if !fits(kernel, cx.depth(), &found, expected, at)? {
+    if !fits(kernel, cx, &found, expected, at)? {
         return Err(kernel.refuse(at, Why::Mismatch));
     }
     class_fits(kernel, cx, term, expected)
@@ -1525,7 +1527,7 @@ fn function_class<S: Terms>(
 /// True when a value of type `found` may stand where `expected` is asked for.
 fn fits<S: Terms>(
     kernel: &mut Kernel<'_, S>,
-    depth: Lvl,
+    cx: &Context,
     found: &Value,
     expected: &Value,
     at: Origin,
@@ -1540,7 +1542,7 @@ fn fits<S: Terms>(
         return Ok(true);
     }
     kernel.cache.place = at;
-    crate::conv::conv(kernel, depth, &found, &expected)
+    crate::conv::conv_in(kernel, cx, &found, &expected)
 }
 
 /// The level of `term` as a type: its type is a `Sort` (`Why::Mismatch`
@@ -2566,7 +2568,9 @@ fn app_type<S: Terms>(
         (Some(_), Some((goal, _))) => scope_opened(kernel, goal),
         _ => 0,
     };
-    let fun_ty = whnf(kernel, &fun_ty)?;
+    // A proof of an equality of functions is called as the function its
+    // type stands for (`lang.md` 1.5).
+    let fun_ty = crate::equality::opened(kernel, cx, &fun_ty)?;
     let ValueKind::Pi(telescope, closure, _) = fun_ty.kind() else {
         return Err(kernel.refuse(at, Why::Arity));
     };
@@ -3597,7 +3601,9 @@ fn proj_type<S: Terms>(
         (true, Some(Term::Global(id))) => global_type(kernel, id, at)?,
         _ => type_of(kernel, cx, base)?,
     };
-    let base_ty = whnf(kernel, &base_ty)?;
+    // A proof of an equality of tuples is projected as the tuple of
+    // equalities its type stands for (`lang.md` 1.5).
+    let base_ty = crate::equality::opened(kernel, cx, &base_ty)?;
     let base_value = eval(kernel, cx.env(), base)?;
     let earlier = |kernel: &mut Kernel<'_, S>| -> Result<Vec<Value>, Refusal> {
         (0..field)

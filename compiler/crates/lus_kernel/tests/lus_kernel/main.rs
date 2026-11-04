@@ -21,6 +21,7 @@ mod atomic;
 mod captures;
 mod cells;
 mod certificate;
+mod claims;
 mod computed;
 mod const_steps;
 mod cut_types;

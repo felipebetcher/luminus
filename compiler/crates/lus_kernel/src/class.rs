@@ -1038,6 +1038,29 @@ pub(crate) fn waiting_match<S: Terms>(
     Ok(bodies.map(|bodies| (*id, bodies)))
 }
 
+/// The type of the head `head`, of type `ty`, once it is given the
+/// eliminations of `spine`: a call gives the result of the function type at
+/// its arguments, a projection the type of that field of a tuple or a
+/// record, and a `match` its motive. `None` where the type is not one an
+/// elimination reads.
+///
+/// # Cost
+///
+/// One `whnf` per elimination, and an application, a projection or a
+/// `match` of the head for each. Nothing is kept.
+///
+/// # Called by
+///
+/// `crate::claims::ends_in_claims`, `crate::conv::declared_after`.
+pub(crate) fn type_after<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    head: &Value,
+    ty: &Value,
+    spine: &[Elim],
+) -> Result<Option<Value>, Refusal> {
+    Walk::new(kernel, false).spine_type(head, ty, spine)
+}
+
 /// Checks the class written in front of a `type` against its fields
 /// (`lang.md` 2.4): `ghost type`, `linear type` and `tracked type` are always
 /// accepted, and `free type` is refused when a field is used once, or is of a

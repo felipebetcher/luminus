@@ -1561,6 +1561,14 @@ fn unify_typed<S: Terms>(
         if crate::conv::conv(kernel, depth, &left, &right)? {
             continue;
         }
+        // Two values of a claim, or of a type that is all there is of its
+        // values, are one: the equation holds, and is dropped as the K rule
+        // drops any equation between equal terms (`lang.md` 1.5, 2.6).
+        if let Some((left_ty, _)) = &types
+            && crate::claims::all_one(kernel, &crate::claims::unknowns(depth), left_ty)?
+        {
+            continue;
+        }
         let mut decided = false;
         for (var, term) in [(&right, &left), (&left, &right)] {
             let Some(lvl) = variable(var, solvable) else {

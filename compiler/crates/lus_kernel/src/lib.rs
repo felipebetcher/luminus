@@ -19,10 +19,12 @@ pub mod arith;
 pub mod atomic;
 mod bound;
 pub mod cells;
+pub mod claims;
 pub mod class;
 pub mod conv;
 pub mod depth;
 pub mod ending;
+pub mod equality;
 pub mod eval;
 pub mod floats;
 pub mod formation;
@@ -416,6 +418,11 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// Whether each global is an action, by its index: the signature's
     /// table, which never changes, read at every call evaluation meets.
     actions: Vec<bool>,
+    /// Whether each global is a lemma, by its index: its type is a claim,
+    /// so a call of it is never unfolded (`lang.md` 1.5). It is read off
+    /// the type of each global when the kernel is made, and the types never
+    /// change.
+    lemmas: Vec<bool>,
     /// The globals a rule of evaluation computes, with what it reads of
     /// each, by the signature's table of the names of the library: read at
     /// every call evaluation unfolds.
@@ -520,6 +527,7 @@ struct Kept {
     last_classes: Vec<(value::Value, typing::Context, class::Class4)>,
     closed_classes: fx::FxMap<usize, (value::Value, class::Class4)>,
     terms: fx::FxMap<TermId, eval::TermFacts>,
+    lemmas: Vec<bool>,
 }
 
 impl Kept {
@@ -552,6 +560,7 @@ impl Kept {
             last_classes: Vec::new(),
             closed_classes: fx::FxMap::default(),
             terms: fx::FxMap::default(),
+            lemmas: Vec::new(),
         }
     }
 }
@@ -578,7 +587,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
     /// program may have grown since, but what the earlier one read stands
     /// as it was: every value it computed holds here too.
     fn resume(store: &'a S, signature: &'a Signature, info: &'a CheckInfo, kept: Kept) -> Self {
-        Kernel {
+        let mut kernel = Kernel {
             store,
             signature,
             info,
@@ -614,7 +623,10 @@ impl<'a, S: Terms> Kernel<'a, S> {
             last_classes: kept.last_classes,
             closed_classes: kept.closed_classes,
             terms: kept.terms,
-        }
+            lemmas: kept.lemmas,
+        };
+        kernel.find_lemmas();
+        kernel
     }
 
     /// What this kernel keeps for the next part of the program.
@@ -646,7 +658,40 @@ impl<'a, S: Terms> Kernel<'a, S> {
             last_classes: self.last_classes,
             closed_classes: self.closed_classes,
             terms: self.terms,
+            lemmas: self.lemmas,
         }
+    }
+
+    /// Reads off its type whether each global the table does not hold yet
+    /// is a lemma: whether its type is a claim (`lang.md` 1.5). A type the
+    /// kernel cannot read is no claim here; its check refuses it.
+    ///
+    /// # Cost
+    ///
+    /// One evaluation of the type of each global not read before, and one
+    /// walk of it ([`claims::is_claim`]). What the walk computed is dropped
+    /// with the cache.
+    fn find_lemmas(&mut self) {
+        let count = self.signature.global_count();
+        let first = u32::try_from(self.lemmas.len()).unwrap_or(u32::MAX);
+        for at in first..count {
+            let id = GlobalId::new(at);
+            let lemma = self
+                .signature
+                .global(id)
+                .is_some_and(|decl| decl.body.is_some())
+                && eval::declared_type(self, id, Origin::CHECKER)
+                    .and_then(|ty| claims::is_claim(self, &typing::Context::new(), &ty))
+                    .unwrap_or(false);
+            self.lemmas.push(lemma);
+        }
+        self.cache.clear();
+    }
+
+    /// True when the global `id` is a lemma: its type is a claim, and a call
+    /// of it is never unfolded (`lang.md` 1.5).
+    pub fn is_lemma(&self, id: GlobalId) -> bool {
+        self.lemmas.get(id.index() as usize) == Some(&true)
     }
 
     /// True when the global `id` is `main`: it is one of the globals the
