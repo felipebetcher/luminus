@@ -62,7 +62,7 @@ pub type EqNames = [Name; 4];
 ///
 /// # Mirrors
 ///
-/// [`lus_kernel`] computes the same rows from `lang.md` 1.5.
+/// `lus_kernel` computes the same rows from `lang.md` 1.5.
 ///
 /// # Called by
 ///
