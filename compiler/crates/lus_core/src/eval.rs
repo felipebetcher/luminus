@@ -536,7 +536,7 @@ pub struct Cx<'r> {
     knowns: RefCell<Knowns>,
     /// What the work of each cell of a `Lazy` filled while reads were noted
     /// read, by the place the cell keeps.
-    lazy_reads: RefCell<Vec<std::sync::Arc<[crate::read_set::Read]>>>,
+    lazy_reads: RefCell<Vec<crate::read_set::Deps>>,
     /// The module of the definition being checked, by its number in the run:
     /// the constructors it sees are those of that module and the exported
     /// ones (`lang.md` 2.9). `None` sees every constructor.
@@ -547,16 +547,6 @@ pub struct Cx<'r> {
     apart: RefCell<crate::conv::Apart>,
     /// The work of the decisions of holes, counted.
     decisions: Decisions,
-}
-
-/// Notes what the table of builtins says the global `id` is: the read of
-/// the name it is, or that it is none.
-#[inline]
-fn note_known(id: GlobalId, known: Option<Known>) {
-    crate::read_set::note(|| match known {
-        Some(known) => crate::read_set::Read::Builtin(known as u32),
-        None => crate::read_set::Read::Derived(crate::read_set::Derived::NotBuiltin, id),
-    });
 }
 
 impl<'r> Cx<'r> {
@@ -683,14 +673,11 @@ impl<'r> Cx<'r> {
     ///
     /// [`owes_what_fails`].
     pub fn known_of(&self, id: GlobalId) -> Option<Known> {
-        let known = self
-            .knowns()
+        self.knowns()
             .by_global
             .get(id.index() as usize)
             .copied()
-            .flatten();
-        note_known(id, known);
-        known
+            .flatten()
     }
 
     /// The rule of [`builtin_call`] about a global, when one is: what
@@ -707,9 +694,7 @@ impl<'r> Cx<'r> {
     /// [`builtin_call`], [`apply_at`], [`force_borrowed`], [`Cx::has_rule`].
     fn rule_of(&self, id: GlobalId) -> Option<Rule> {
         let knowns = self.knowns();
-        let at = id.index() as usize;
-        note_known(id, knowns.by_global.get(at).copied().flatten());
-        knowns.ruled.get(at).copied().flatten()
+        knowns.ruled.get(id.index() as usize).copied().flatten()
     }
 
     /// True when a rule of [`builtin_call`] is about the global.
@@ -1655,7 +1640,7 @@ impl<'r> Cx<'r> {
     /// # Cost
     ///
     /// One push.
-    pub(crate) fn keep_lazy_reads(&self, reads: std::sync::Arc<[crate::read_set::Read]>) -> u32 {
+    pub(crate) fn keep_lazy_reads(&self, reads: crate::read_set::Deps) -> u32 {
         let mut kept = self.lazy_reads.borrow_mut();
         // The two highest places say "not known" and "nothing"; past them a
         // cell keeps no reads, and is filled again where reads are noted.
@@ -1675,13 +1660,10 @@ impl<'r> Cx<'r> {
     ///
     /// # Cost
     ///
-    /// One note for each read.
+    /// One [`crate::read_set::rest_on`].
     pub(crate) fn replay_lazy_reads(&self, at: u32) -> bool {
         match self.lazy_reads.borrow().get(at as usize) {
-            Some(reads) => {
-                crate::read_set::note_all(reads);
-                true
-            }
+            Some(reads) => crate::read_set::rest_on(reads),
             None => false,
         }
     }

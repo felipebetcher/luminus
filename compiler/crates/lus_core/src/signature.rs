@@ -357,9 +357,10 @@ impl Builtins {
     }
 
     /// What the library declared for a name of the table, as the checker
-    /// reads it. `None` where the library declared nothing for it.
+    /// reads it. `None` where the library declared nothing for it. A run
+    /// reads the names of the table whole (`crate::read_set::start`), so
+    /// this notes nothing.
     pub fn found(&self, known: Known) -> Option<Found> {
-        crate::read_set::note(|| crate::read_set::Read::Builtin(known as u32));
         self.found[known as usize]
     }
 

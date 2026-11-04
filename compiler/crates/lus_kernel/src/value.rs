@@ -53,8 +53,8 @@ struct Node {
 /// What the answers kept in a node read to be found.
 #[derive(Debug, Default)]
 struct NodeReads {
-    step: OnceCell<std::sync::Arc<[lus_core::read_set::Read]>>,
-    normal: OnceCell<std::sync::Arc<[lus_core::read_set::Read]>>,
+    step: OnceCell<lus_core::read_set::Deps>,
+    normal: OnceCell<lus_core::read_set::Deps>,
 }
 
 /// A [`Reach`] that may not be known yet, in twelve bytes where an
@@ -414,7 +414,7 @@ impl Value {
     fn keep_reads(
         &self,
         reads: lus_core::read_set::Kept,
-        which: fn(&NodeReads) -> &OnceCell<std::sync::Arc<[lus_core::read_set::Read]>>,
+        which: fn(&NodeReads) -> &OnceCell<lus_core::read_set::Deps>,
     ) {
         if let Some(reads) = reads {
             let _ = which(self.0.reads.get_or_init(Box::default)).set(reads);
@@ -423,18 +423,12 @@ impl Value {
 
     /// Notes again what finding an answer of the node read: false when a
     /// run notes reads and the answer was found with none noted.
-    fn replay(
-        &self,
-        which: fn(&NodeReads) -> &OnceCell<std::sync::Arc<[lus_core::read_set::Read]>>,
-    ) -> bool {
+    fn replay(&self, which: fn(&NodeReads) -> &OnceCell<lus_core::read_set::Deps>) -> bool {
         if !lus_core::read_set::on() {
             return true;
         }
         match self.0.reads.get().and_then(|reads| which(reads).get()) {
-            Some(reads) => {
-                lus_core::read_set::note_all(reads);
-                true
-            }
+            Some(reads) => lus_core::read_set::rest_on(reads),
             None => false,
         }
     }
@@ -508,7 +502,7 @@ impl Value {
     /// [`crate::eval::whnf`].
     pub(crate) fn keep_normal(&self, normal: &Value, reads: lus_core::read_set::Kept) {
         // That the form found takes no step was read in finding it.
-        normal.keep_reads(reads.clone(), |reads| &reads.normal);
+        normal.keep_reads(reads, |reads| &reads.normal);
         if normal.same(self) {
             self.0.keep_own_normal();
         } else {

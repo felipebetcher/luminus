@@ -584,6 +584,28 @@ impl Answers for Run<'_, '_, '_> {
     }
 
     fn table(&mut self, table: read_set::Table) -> Option<Value> {
+        if table == read_set::Table::Names {
+            // The names as the statement began, before what it declares
+            // itself: what its run read of them.
+            let builtins = match (self.sent, self.state.current()) {
+                (Some(sent), _) => sent.builtins,
+                (None, Some(current)) => current.builtins,
+                (None, None) => *self.ctx.cx().signature().builtins(),
+            };
+            let version = builtins.version() as usize;
+            if let Some(Some(found)) = self.state.names_values.borrow().get(version) {
+                return Some(found.clone());
+            }
+            let found = self.table_now(table, &builtins);
+            let mut kept = self.state.names_values.borrow_mut();
+            if kept.len() <= version {
+                kept.resize(version + 1, None);
+            }
+            if let Some(slot) = kept.get_mut(version) {
+                *slot = Some(found.clone());
+            }
+            return Some(found);
+        }
         let builtins = match self.sent {
             Some(sent) => &sent.builtins,
             None => self.ctx.cx().signature().builtins(),
@@ -682,6 +704,26 @@ impl Run<'_, '_, '_> {
                         Some(id) => {
                             hasher.u8(1);
                             named.push(Entity::Global(id));
+                        }
+                        None => {
+                            hasher.u8(0);
+                        }
+                    }
+                }
+            }
+            // Which declaration each name of the table names, by the key a
+            // later run finds it by.
+            T::Names => {
+                for known in Known::ALL {
+                    let found = builtins.found_unnoted(*known).map(|found| match found {
+                        Found::Global(id) => (super::Kind::Global, id.index()),
+                        Found::Type(id) => (super::Kind::TypeCon, id.index()),
+                        Found::Ctor(id) => (super::Kind::Ctor, id.index()),
+                    });
+                    match found {
+                        Some((kind, index)) => {
+                            let (name, place) = self.state.key_of(kind, index);
+                            hasher.u8(1).text(&name).u32(place);
                         }
                         None => {
                             hasher.u8(0);

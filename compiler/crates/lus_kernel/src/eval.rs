@@ -1474,7 +1474,7 @@ fn facts<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<TermFacts
     known.reads = reads;
     match kernel.terms.get_mut(&term) {
         // The value found stays: what the term names does not change.
-        Some(kept) => kept.reads = known.reads.clone(),
+        Some(kept) => kept.reads = known.reads,
         None => {
             kernel.terms.insert(term, known.clone());
         }
@@ -2853,50 +2853,14 @@ pub(crate) struct Special {
 }
 
 /// The entry of `id` in the table of the globals the rules of evaluation
-/// compute, with what the table of builtins says `id` is noted as read: the
-/// names of the table it is, or that it is none.
+/// compute. What the table of builtins says `id` is, is no read of its own:
+/// a run reads the names of the table whole (`lus_core::read_set::start`).
 ///
 /// # Cost
 ///
-/// One lookup, and when reads are noted one more and a note for each name.
+/// One lookup.
 fn special<'k, S: Terms>(kernel: &'k Kernel<'_, S>, id: GlobalId) -> Option<&'k Special> {
-    if lus_core::read_set::on() {
-        match kernel.names.get(&id) {
-            Some(reads) => lus_core::read_set::note_all(reads),
-            None => lus_core::read_set::note(|| {
-                lus_core::read_set::Read::Derived(lus_core::read_set::Derived::NotBuiltin, id)
-            }),
-        }
-    }
     kernel.specials.get(&id)
-}
-
-/// For each global the table of the names of the library names, the read
-/// of each name it is.
-///
-/// # Cost
-///
-/// One look at each name of the table.
-///
-/// # Called by
-///
-/// `crate::Kernel::resume`.
-pub(crate) fn names(
-    builtins: &lus_core::signature::Builtins,
-) -> FxMap<GlobalId, Box<[lus_core::read_set::Read]>> {
-    let mut found: FxMap<GlobalId, Vec<lus_core::read_set::Read>> = FxMap::default();
-    for known in Known::ALL.iter().copied() {
-        if let Some(lus_core::library::Found::Global(id)) = builtins.found_unnoted(known) {
-            found
-                .entry(id)
-                .or_default()
-                .push(lus_core::read_set::Read::Builtin(known as u32));
-        }
-    }
-    found
-        .into_iter()
-        .map(|(id, reads)| (id, reads.into_boxed_slice()))
-        .collect()
 }
 
 /// The globals the rules of evaluation compute, each with what they read of

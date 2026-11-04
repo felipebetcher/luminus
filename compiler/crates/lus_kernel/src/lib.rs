@@ -426,9 +426,6 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// each, by the signature's table of the names of the library: read at
     /// every call evaluation unfolds.
     pub(crate) specials: fx::FxMap<GlobalId, eval::Special>,
-    /// For each global the table of the names of the library names, the
-    /// read of each name it is: what a lookup in `specials` reads.
-    pub(crate) names: fx::FxMap<GlobalId, Box<[lus_core::read_set::Read]>>,
     /// How many terms of the checker's evidence are being typed around the
     /// term at hand: the proof of the length of a list given for an array,
     /// and the hypotheses a decided hole holds. A decided hole mentions what
@@ -613,7 +610,6 @@ impl<'a, S: Terms> Kernel<'a, S> {
                 .map(|at| signature.is_action(GlobalId::new(at)))
                 .collect(),
             specials: eval::specials(signature.builtins()),
-            names: eval::names(signature.builtins()),
             some_value: &no_name,
             mains: &[],
             levels: kept.levels,

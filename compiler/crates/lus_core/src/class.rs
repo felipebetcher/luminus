@@ -695,7 +695,6 @@ fn structural_as<'r>(
     if !fixpoint.tainted {
         for (former, guess) in &fixpoint.guesses {
             let declared = cx.signature().type_con(*former).and_then(|decl| decl.class);
-            let reads = reads.clone();
             match (held, known, declared) {
                 (false, false, None) => {
                     cx.signature()

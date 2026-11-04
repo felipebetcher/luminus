@@ -13,13 +13,15 @@
 //! Each thread notes its own reads.
 //!
 //! A memo, which answers without making the reads its answer rests on,
-//! keeps those reads ([`capture`]) and notes them again where it answers
+//! keeps what they are ([`capture`], [`Deps`]) and notes it where it answers
 //! ([`replay`]): a run that reads a memo filled in another run reads what
-//! the memo read.
+//! the memo read. What a memo rests on is a set of the reads its work made
+//! and of the memos it read, each a word, kept once per thread however many
+//! memos read alike; a run walks what its answers rest on once, where it
+//! ends.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 use crate::ids::{CtorId, GlobalId, TypeConId};
 
@@ -79,11 +81,16 @@ pub enum Table {
     Devices,
     /// Whether the program declares an action.
     Actions,
+    /// The names of the table of builtins: which declaration of the
+    /// library each one names. Every run reads it whole ([`start`]), so a
+    /// read of one name, or of what a global is to the table, is no read
+    /// of its own.
+    Names,
 }
 
 impl Table {
     /// Every table, in the order of their tags.
-    pub const ALL: [Table; 7] = [
+    pub const ALL: [Table; 8] = [
         Table::Builtins,
         Table::Equations,
         Table::Roots,
@@ -91,6 +98,7 @@ impl Table {
         Table::Statics,
         Table::Devices,
         Table::Actions,
+        Table::Names,
     ];
 
     /// The name a log of reads gives the table.
@@ -107,6 +115,7 @@ impl Table {
             Table::Statics => "statics",
             Table::Devices => "devices",
             Table::Actions => "actions",
+            Table::Names => "names",
         }
     }
 }
@@ -119,6 +128,7 @@ lus_image::image_enum!(Table {
     4 = Statics,
     5 = Devices,
     6 = Actions,
+    7 = Names,
 });
 
 /// A table of the run that derives something of a global.
@@ -214,25 +224,62 @@ struct Noted {
     /// By table, one bit each in the order of [`Table::ALL`].
     tables: u8,
     names: BTreeSet<Read>,
+    /// The memos whose answers the run read, by their place in the book of
+    /// the thread, maybe more than once.
+    parts: Vec<u32>,
 }
 
 impl Noted {
     fn insert(&mut self, read: Read) {
-        match read {
-            Read::Decl(id) => self.decls.insert(id.index()),
-            Read::Body(id) => self.bodies.insert(id.index()),
-            Read::HasBody(id) => self.has.insert(id.index()),
-            Read::TypeCon(id) => self.type_cons.insert(id.index()),
-            Read::Ctor(id) => self.ctors.insert(id.index()),
-            Read::Derived(table, id) => {
+        match pack(&read) {
+            Some(word) => self.insert_word(word),
+            None => {
+                self.names.insert(read);
+            }
+        }
+    }
+
+    /// Notes the read whose word is `word`, which is no name.
+    fn insert_word(&mut self, word: u64) {
+        let (kind, table, id) = (word >> 56, (word >> 32) & 0xff, word as u32);
+        match kind {
+            0 => self.decls.insert(id),
+            1 => self.bodies.insert(id),
+            2 => self.has.insert(id),
+            3 => self.type_cons.insert(id),
+            4 => self.ctors.insert(id),
+            5 => self.tables |= 1 << table,
+            6 => self.builtins.insert(id),
+            7 => {
                 if let Some(bits) = self.derived.get_mut(table as usize) {
-                    bits.insert(id.index());
+                    bits.insert(id);
                 }
             }
-            Read::Builtin(at) => self.builtins.insert(at),
-            Read::Table(table) => self.tables |= 1 << table as u8,
-            name @ Read::Name { .. } => {
-                self.names.insert(name);
+            _ => {}
+        }
+    }
+
+    /// Notes what the memos the run read rest on, each memo walked once.
+    fn take_parts(&mut self, book: &mut Book) {
+        let walk = book.next_walk();
+        let mut todo = std::mem::take(&mut self.parts);
+        while let Some(node) = todo.pop() {
+            let Some([start, end]) = book.visit(node, walk) else {
+                continue;
+            };
+            for at in start..end {
+                let Some(&word) = book.words.get(at as usize) else {
+                    break;
+                };
+                match word >> 56 {
+                    PART_KIND => todo.push(word as u32),
+                    NAME_KIND => {
+                        if let Some(name) = book.names.get(word as u32 as usize) {
+                            self.names.insert(name.clone());
+                        }
+                    }
+                    _ => self.insert_word(word),
+                }
             }
         }
     }
@@ -262,59 +309,323 @@ impl Noted {
     }
 }
 
-/// The runs of a thread, and the reads a memo being filled has made.
+/// The kind of a word of the [`Book`] that names a memo read, by its place.
+const PART_KIND: u64 = 0xfe;
+/// The kind of a word of the [`Book`] that names a read of a name, by its
+/// place in [`Book::names`].
+const NAME_KIND: u64 = 0xfd;
+
+/// What the memos of a thread rest on, for as long as the thread runs: each
+/// distinct set of reads once, its words one after another, a read or a memo
+/// read each. Memos that read alike, which most do, share one set.
+struct Book {
+    /// The number of the book among those of every thread, never 0 once a
+    /// memo was kept: what a [`Deps`] of another thread differs by.
+    id: u32,
+    /// The words of every set kept.
+    words: Vec<u64>,
+    /// Where the words of each set begin and end; the first is no set.
+    sets: Vec<[u32; 2]>,
+    /// The sets by a hash of their words, to keep each once.
+    index: Option<hashbrown::HashTable<u32>>,
+    /// The names the words point to.
+    names: Vec<Read>,
+    /// For each set, the walk of [`Noted::take_parts`] that saw it last.
+    walks: Vec<u32>,
+    walk: u32,
+    /// What the memos being filled have read so far, as they read it.
+    tape: Vec<u64>,
+    /// Where each memo being filled begins on the tape, the innermost last.
+    frames: Vec<u32>,
+}
+
+/// The number the next book takes.
+static NEXT_BOOK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+/// A hash of the words of a set.
+fn hash_words(words: &[u64]) -> u64 {
+    words.iter().fold(0, |hash: u64, word| {
+        (hash.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95)
+    })
+}
+
+/// The words of the set at `at`.
+fn set_words<'w>(words: &'w [u64], sets: &[[u32; 2]], at: u32) -> &'w [u64] {
+    sets.get(at as usize)
+        .and_then(|[start, end]| words.get(*start as usize..*end as usize))
+        .unwrap_or(&[])
+}
+
+impl Book {
+    /// A walk no set was seen by yet.
+    fn next_walk(&mut self) -> u32 {
+        self.walk = self.walk.wrapping_add(1);
+        if self.walk == 0 {
+            self.walks.fill(0);
+            self.walk = 1;
+        }
+        self.walk
+    }
+
+    /// The span of the set at `node` when `walk` did not see it yet, and
+    /// says it saw it.
+    fn visit(&mut self, node: u32, walk: u32) -> Option<[u32; 2]> {
+        let seen = self.walks.get_mut(node as usize)?;
+        if *seen == walk {
+            return None;
+        }
+        *seen = walk;
+        self.sets.get(node as usize).copied()
+    }
+
+    /// Writes a read on the tape, for the memos being filled.
+    fn write(&mut self, read: &Read) {
+        match pack(read) {
+            Some(word) => self.tape.push(word),
+            None => {
+                let at = crate::count(self.names.len());
+                self.names.push(read.clone());
+                self.tape.push(NAME_KIND << 56 | u64::from(at));
+            }
+        }
+    }
+
+    /// Ends the memo begun when `depth` memos were open: what it rests on,
+    /// or `None` when a [`clear`] inside it closed it. The memo around it
+    /// keeps it as one word.
+    fn close(&mut self, depth: usize) -> Kept {
+        if self.frames.len() != depth {
+            self.frames.truncate(depth.saturating_sub(1));
+            if self.frames.is_empty() {
+                self.tape.clear();
+            }
+            return None;
+        }
+        let start = self.frames.pop()? as usize;
+        if self.id == 0 {
+            self.id = NEXT_BOOK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        let tail = self.tape.get_mut(start..)?;
+        tail.sort_unstable();
+        let mut kept = 0;
+        for at in 0..tail.len() {
+            if kept == 0 || tail[at] != tail[kept - 1] {
+                tail[kept] = tail[at];
+                kept += 1;
+            }
+        }
+        let deps = match tail.get(..kept) {
+            None | Some([]) => Deps::NOTHING,
+            // A memo whose work only read another rests on what that one does.
+            Some(&[word]) if word >> 56 == PART_KIND => Deps::new(self.id, word as u32),
+            Some(_) => Deps::new(self.id, self.intern(start, start + kept)),
+        };
+        self.tape.truncate(start);
+        if !self.frames.is_empty() && !deps.is_empty() {
+            self.tape.push(PART_KIND << 56 | u64::from(deps.node()));
+        }
+        Some(deps)
+    }
+
+    /// The place of the set whose words are `tape[start..end]`, kept now if
+    /// no set kept has them.
+    fn intern(&mut self, start: usize, end: usize) -> u32 {
+        if self.sets.is_empty() {
+            self.sets.push([0, 0]);
+            self.walks.push(0);
+        }
+        let Book {
+            words,
+            sets,
+            index,
+            tape,
+            walks,
+            ..
+        } = self;
+        let set = tape.get(start..end).unwrap_or(&[]);
+        let hash = hash_words(set);
+        let index = index.get_or_insert_with(hashbrown::HashTable::new);
+        if let Some(&found) = index.find(hash, |&at| set_words(words, sets, at) == set) {
+            return found;
+        }
+        let at = crate::count(sets.len());
+        let begin = crate::count(words.len());
+        words.extend_from_slice(set);
+        sets.push([begin, crate::count(words.len())]);
+        walks.push(0);
+        index.insert_unique(hash, at, |&at| hash_words(set_words(words, sets, at)));
+        at
+    }
+}
+
+/// The runs of a thread, and what its memos rest on.
 struct Notes {
     runs: Vec<Noted>,
-    /// Every read noted since the outermost [`capture`] open began, as many
-    /// times as it was noted. A capture that ends keeps what it added, once
-    /// each, for the captures around it.
-    tape: Vec<Read>,
-    /// How many captures are open.
-    capturing: u32,
+    book: Book,
     /// The number of the latest run started.
     serial: u32,
 }
 
+/// What a memo's answer rests on: a set of the book of the thread, by the
+/// number of the book in the upper half and the place of the set in the
+/// lower; 0 for nothing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Deps(u64);
+
+impl Deps {
+    /// What an answer that read nothing rests on.
+    const NOTHING: Deps = Deps(0);
+
+    fn new(book: u32, node: u32) -> Deps {
+        Deps(u64::from(book) << 32 | u64::from(node))
+    }
+
+    fn book(self) -> u32 {
+        (self.0 >> 32) as u32
+    }
+
+    fn node(self) -> u32 {
+        self.0 as u32
+    }
+
+    /// Whether the answer rests on nothing.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn is_empty(&self) -> bool {
+        self.node() == 0
+    }
+}
+
 impl Notes {
-    /// What [`NOTING`] says now: whether a run notes, and whether a
-    /// capture listens.
+    /// What [`Fast::noting`] says now: whether a run notes, and whether a
+    /// memo is being filled.
     fn state(&self) -> u8 {
         match self.runs.last() {
-            Some(run) if !run.paused => NOTES | if self.capturing > 0 { TAPES } else { 0 },
+            Some(run) if !run.paused => {
+                NOTES
+                    | if self.book.frames.is_empty() {
+                        0
+                    } else {
+                        TAPES
+                    }
+            }
             _ => 0,
         }
     }
 
-    /// Notes `read` in the innermost run, and on the tape when a capture
-    /// listens. The caller has checked that a run notes.
+    /// Notes `read` in the innermost run, and on the tape when a memo is
+    /// being filled. The caller has checked that a run notes.
     fn note(&mut self, read: Read) {
-        if self.capturing > 0 {
-            self.tape.push(read.clone());
+        if !self.book.frames.is_empty() {
+            self.book.write(&read);
         }
         if let Some(run) = self.runs.last_mut() {
             run.insert(read);
         }
     }
+
+    /// Notes that an answer resting on `deps` was read, in the innermost
+    /// run and on the tape when a memo is being filled: false when `deps`
+    /// is of another thread, whose book this one cannot read.
+    fn rest_on(&mut self, deps: Deps) -> bool {
+        if deps.book() != self.book.id {
+            return false;
+        }
+        if !self.book.frames.is_empty() {
+            self.book
+                .tape
+                .push(PART_KIND << 56 | u64::from(deps.node()));
+        }
+        if let Some(run) = self.runs.last_mut() {
+            run.parts.push(deps.node());
+        }
+        true
+    }
 }
 
 /// A run notes the reads made now.
 const NOTES: u8 = 1;
-/// A capture keeps the reads made now on the tape.
+/// A memo being filled keeps the reads made now.
 const TAPES: u8 = 2;
 
+/// What a read noted asks first, kept apart from the notes in one constant
+/// with no destructor, so that it costs one look at the thread's storage and
+/// no check that the thread's copy was made.
+struct Fast {
+    /// What [`Notes::state`] gives.
+    noting: Cell<u8>,
+    /// Changes where a read goes would hold none noted before: at each run
+    /// started and each memo begun. A memo that ends holds nothing the one
+    /// around it misses, since its span is inside that one's, and a run
+    /// that ends notes what it read in the run around it.
+    epoch: Cell<u32>,
+    /// The reads and memos noted lately, by a hash of their word, each with
+    /// the epoch it was noted in: one noted again in the same epoch is in
+    /// every place it would go already, and costs a look here.
+    recent: [(Cell<u64>, Cell<u32>); RECENT_SIZE],
+}
+
+impl Fast {
+    /// True when `key` was noted in this epoch already; otherwise it is
+    /// kept as noted now.
+    #[inline]
+    fn noted_lately(&self, key: u64) -> bool {
+        let at = (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as usize % RECENT_SIZE;
+        let epoch = self.epoch.get();
+        match self.recent.get(at) {
+            Some((kept, when)) if kept.get() == key && when.get() == epoch => true,
+            Some((kept, when)) => {
+                kept.set(key);
+                when.set(epoch);
+                false
+            }
+            None => false,
+        }
+    }
+}
+
 thread_local! {
-    /// What [`Notes::state`] gives, kept apart from the notes so that a read
-    /// noted with no run open costs one load: a constant with no destructor
-    /// needs no check that the thread's copy was made.
-    static NOTING: Cell<u8> = const { Cell::new(0) };
+    static FAST: Fast = const {
+        Fast {
+            noting: Cell::new(0),
+            epoch: Cell::new(1),
+            recent: [const { (Cell::new(u64::MAX), Cell::new(0)) }; RECENT_SIZE],
+        }
+    };
     static NOTED: RefCell<Notes> = const {
         RefCell::new(Notes {
             runs: Vec::new(),
-            tape: Vec::new(),
-            capturing: 0,
+            book: Book {
+                id: 0,
+                words: Vec::new(),
+                sets: Vec::new(),
+                index: None,
+                names: Vec::new(),
+                walks: Vec::new(),
+                walk: 0,
+                tape: Vec::new(),
+                frames: Vec::new(),
+            },
             serial: 0,
         })
     };
+}
+
+/// How many reads [`Fast::recent`] keeps.
+const RECENT_SIZE: usize = 256;
+
+/// Whether a run notes reads now, as [`Notes::state`] said last.
+#[inline]
+fn noting() -> u8 {
+    FAST.with(|fast| fast.noting.get())
+}
+
+/// Begins an epoch of [`Fast::recent`]: what was noted before need not be
+/// where reads go now.
+fn new_epoch() {
+    FAST.with(|fast| fast.epoch.set(fast.epoch.get().wrapping_add(1).max(1)));
 }
 
 /// Runs `change` on the notes of the thread, and sets the flag again.
@@ -322,22 +633,26 @@ fn with_notes<T>(change: impl FnOnce(&mut Notes) -> T) -> T {
     NOTED.with(|noted| {
         let mut noted = noted.borrow_mut();
         let found = change(&mut noted);
-        NOTING.set(noted.state());
+        let state = noted.state();
+        FAST.with(|fast| fast.noting.set(state));
         found
     })
 }
 
-/// Starts noting reads, with none noted yet, inside the run open now if
-/// there is one.
+/// Starts noting reads inside the run open now if there is one, with one
+/// read noted: the names of the table of builtins, which a run reads at
+/// nearly every step, as it asks what a global it meets is.
 ///
 /// # Cost
 ///
 /// One push on the runs of the thread, and one set of its flag.
 pub fn start() {
+    new_epoch();
     with_notes(|notes| {
         notes.serial = notes.serial.wrapping_add(1).max(1);
         notes.runs.push(Noted {
             serial: notes.serial,
+            tables: 1 << Table::Names as u8,
             ..Noted::default()
         });
     });
@@ -350,22 +665,24 @@ pub fn start() {
 ///
 /// One look at the thread's notes.
 pub fn run_serial() -> u32 {
-    if NOTING.get() == 0 {
+    if noting() == 0 {
         return 0;
     }
     NOTED.with(|noted| noted.borrow().runs.last().map_or(0, |run| run.serial))
 }
 
-/// Stops every run of this thread, and forgets what they noted.
+/// Stops every run of this thread, and forgets what they noted. What the
+/// memos kept rest on stays.
 ///
 /// # Cost
 ///
 /// The drop of what the runs noted.
 pub fn clear() {
+    new_epoch();
     with_notes(|notes| {
         notes.runs.clear();
-        notes.tape.clear();
-        notes.capturing = 0;
+        notes.book.frames.clear();
+        notes.book.tape.clear();
     });
 }
 
@@ -375,17 +692,19 @@ pub fn depth() -> usize {
 }
 
 /// Stops the innermost run and gives the reads it noted, each once, in
-/// order. The run around it, if any, notes them too.
+/// order: those it made, and those the memos it read rest on. The run
+/// around it, if any, notes them too.
 ///
 /// # Cost
 ///
-/// Linear in the ids read and in the words of their sets, twice when a run
-/// is around it.
+/// Linear in the ids read and in the words of their sets, and in the spans
+/// of the memos read, each walked once; twice when a run is around it.
 pub fn finish() -> Vec<Read> {
     with_notes(|notes| {
-        let Some(run) = notes.runs.pop() else {
+        let Some(mut run) = notes.runs.pop() else {
             return Vec::new();
         };
+        run.take_parts(&mut notes.book);
         let reads = run.into_reads();
         if notes.state() & NOTES != 0 {
             for read in &reads {
@@ -403,7 +722,7 @@ pub fn finish() -> Vec<Read> {
 ///
 /// One look at the flag; when a run notes, linear in `reads`.
 pub fn note_all(reads: &[Read]) {
-    if NOTING.get() == 0 {
+    if noting() == 0 {
         return;
     }
     with_notes(|notes| {
@@ -420,24 +739,33 @@ pub fn note_all(reads: &[Read]) {
 /// One load of the flag of the thread.
 #[inline]
 pub fn on() -> bool {
-    NOTING.get() != 0
+    noting() != 0
 }
 
 /// Notes one read, when reads are being noted.
 ///
 /// # Cost
 ///
-/// One load of the flag of the thread and a branch; when reads are noted,
-/// `read` and a bit set, or an insert in an ordered set for a name, and a
-/// push on the tape while a memo is filled.
+/// One load of the flag of the thread and a branch; when reads are noted
+/// and the read was not noted lately where it goes, `read` and a bit set,
+/// or an insert in an ordered set for a name, and a word on the log while
+/// a memo is filled.
 #[inline]
 pub fn note(read: impl FnOnce() -> Read) {
-    if NOTING.get() != 0 {
-        note_one(read());
-    }
+    FAST.with(|fast| {
+        if fast.noting.get() != 0 {
+            let read = read();
+            if let Some(word) = pack(&read)
+                && fast.noted_lately(word)
+            {
+                return;
+            }
+            note_one(read);
+        }
+    });
 }
 
-/// Notes one read in the run open now.
+/// Notes one read in the run open now, which was not noted there lately.
 #[inline(never)]
 fn note_one(read: Read) {
     NOTED.with(|noted| noted.borrow_mut().note(read));
@@ -483,77 +811,89 @@ pub fn resume(was: bool) {
     }
 }
 
-/// The reads a memo made to find an answer it keeps, each once, in order;
-/// `None` when it was filled with no read noted, and so knows none.
-pub type Kept = Option<Arc<[Read]>>;
+/// What a memo's answer rests on; `None` when it was filled with no read
+/// noted, and so knows none.
+pub type Kept = Option<Deps>;
 
-/// The reads of a memo that read nothing: a guess that stands while the
+/// What a memo that read nothing rests on: a guess that stands while the
 /// answer is found, as a height of `0` stands for a global met again
 /// inside its own height.
 pub fn nothing() -> Kept {
-    Some(Arc::from(Vec::new()))
+    Some(Deps::NOTHING)
 }
 
-/// Runs `make`, the work that fills a memo, and gives what it read, to keep
-/// with the answer: `None` when no run notes reads now, so that the work
-/// costs nothing more then.
+/// Runs `make`, the work that fills a memo, and gives what its answer rests
+/// on, to keep with the answer: `None` when no run notes reads now, so that
+/// the work costs nothing more then, or when a [`clear`] inside it closed
+/// the runs.
 ///
 /// # Cost
 ///
-/// One load of the flag when no run notes. Otherwise a push on the tape of
-/// each read `make` notes, and a sort of them at the end.
+/// One load of the flag when no run notes. Otherwise two looks at the
+/// thread's notes: the reads `make` notes go on a tape as they are made,
+/// and at the end they are sorted, each kept once, and looked up among the
+/// sets of the thread, the same set kept once.
 #[inline]
 pub fn capture<T>(make: impl FnOnce() -> T) -> (T, Kept) {
-    if NOTING.get() == 0 {
+    if noting() == 0 {
         return (make(), None);
     }
-    let mark = with_notes(|notes| {
-        notes.capturing = notes.capturing.saturating_add(1);
-        notes.tape.len()
+    new_epoch();
+    let depth = with_notes(|notes| {
+        let at = crate::count(notes.book.tape.len());
+        notes.book.frames.push(at);
+        notes.book.frames.len()
     });
     let made = make();
-    let kept = with_notes(|notes| {
-        notes.capturing = notes.capturing.saturating_sub(1);
-        let mut reads: Vec<Read> = notes.tape.drain(mark.min(notes.tape.len())..).collect();
-        reads.sort();
-        reads.dedup();
-        if notes.capturing > 0 {
-            notes.tape.extend(reads.iter().cloned());
-        }
-        Arc::from(reads)
-    });
-    (made, Some(kept))
+    let kept = with_notes(|notes| notes.book.close(depth));
+    (made, kept)
 }
 
-/// Notes again the reads a memo kept, where it answers: true when the
-/// answer may be used, which is when no run notes or the memo knows its
-/// reads. A memo that answers false is filled again by its caller, under
-/// [`capture`], and keeps the reads then.
+/// Notes that an answer resting on `deps` was read, when reads are noted:
+/// false when `deps` is of another thread, whose answer is found again
+/// here.
 ///
 /// # Cost
 ///
-/// One load of the flag when no run notes; otherwise one note for each
-/// read kept.
+/// One load of the flag when no run notes, or when it was noted lately;
+/// otherwise a word on the tape and one on the parts of the run.
+pub fn rest_on(deps: &Deps) -> bool {
+    if deps.is_empty() {
+        return true;
+    }
+    let skip = FAST.with(|fast| fast.noting.get() == 0 || fast.noted_lately(deps.0 | PART));
+    skip || with_notes(|notes| notes.rest_on(*deps))
+}
+
+/// What marks the key of a memo in [`Fast::recent`] apart from the word of
+/// a read, whose top byte is its kind, below 8.
+const PART: u64 = 0xff << 56;
+
+/// Notes what a memo's answer rests on, where it answers: true when the
+/// answer may be used, which is when no run notes or the memo knows what
+/// it rests on. A memo that answers false is filled again by its caller,
+/// under [`capture`], and keeps what it rests on then.
+///
+/// # Cost
+///
+/// One load of the flag when no run notes; otherwise one [`rest_on`].
 #[inline]
 pub fn replay(kept: &Kept) -> bool {
-    if NOTING.get() == 0 {
+    if noting() == 0 {
         return true;
     }
     match kept {
-        Some(reads) => {
-            note_all(reads);
-            true
-        }
+        Some(deps) => rest_on(deps),
         None => false,
     }
 }
 
-/// An answer kept once, with the reads that found it, which a read of the
-/// answer notes again.
+/// An answer kept once, with what it rests on, which a read of the answer
+/// notes.
 #[derive(Clone, Debug)]
 pub struct Memo<T> {
     answer: std::sync::OnceLock<T>,
-    reads: std::sync::OnceLock<Arc<[Read]>>,
+    reads: std::sync::OnceLock<Deps>,
 }
 
 impl<T> Default for Memo<T> {
@@ -566,25 +906,24 @@ impl<T> Default for Memo<T> {
 }
 
 impl<T> Memo<T> {
-    /// The answer, with its reads noted again; `None` when there is none,
-    /// or when a run notes and the reads that found it are not known.
+    /// The answer, with what it rests on noted; `None` when there is none,
+    /// or when a run notes and what found it is not known here.
     ///
     /// # Cost
     ///
     /// A look at the answer and a load of the flag; when a run notes, one
-    /// note for each read kept.
+    /// [`rest_on`].
     #[inline]
     pub fn get(&self) -> Option<&T> {
         let answer = self.answer.get()?;
-        if NOTING.get() == 0 {
+        if noting() == 0 {
             return Some(answer);
         }
-        note_all(self.reads.get()?);
-        Some(answer)
+        rest_on(self.reads.get()?).then_some(answer)
     }
 
-    /// Keeps `answer` and the reads that found it. An answer kept already
-    /// stays, and takes the reads if it had none.
+    /// Keeps `answer` and what it rests on. An answer kept already stays,
+    /// and takes what it rests on if it had none.
     ///
     /// # Cost
     ///
@@ -689,6 +1028,7 @@ impl Packed {
 /// A read as one word: its kind in the top byte, the table it names in the
 /// byte below, and its id in the low half. The kinds go in the order of the
 /// cases of [`Read`], so the words sort as the reads do. `None` for a name.
+#[inline]
 fn pack(read: &Read) -> Option<u64> {
     let (kind, table, id): (u64, u64, u32) = match read {
         Read::Decl(id) => (0, 0, id.index()),
@@ -763,7 +1103,10 @@ mod tests {
         });
         let first = finish();
         assert_eq!(answer, 1);
-        assert_eq!(first, vec![Read::Body(GlobalId::new(1))]);
+        assert_eq!(
+            first,
+            vec![Read::Body(GlobalId::new(1)), Read::Table(Table::Names)]
+        );
         start();
         assert!(replay(&kept));
         assert_eq!(finish(), first);

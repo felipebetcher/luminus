@@ -1379,6 +1379,9 @@ pub(crate) struct State {
     /// over the pieces before, to write as the run ends.
     passing: Option<Passing>,
     passes_records: Vec<(Hash, Vec<u8>)>,
+    /// What the names of the table of builtins hold, by the version of the
+    /// table: each version is valued once in a run.
+    names_values: RefCell<Vec<Option<slots::Value>>>,
     /// Whether the run ended: the passes over a piece after keep no record.
     ended: bool,
     /// Under `verify`, the verdicts the kernel would have been offered, and
@@ -1425,6 +1428,7 @@ impl State {
             pieces: Default::default(),
             passing: Default::default(),
             passes_records: Default::default(),
+            names_values: Default::default(),
             ended: Default::default(),
             would_offers: Default::default(),
             would_decide: Default::default(),
@@ -4697,8 +4701,10 @@ mod tests {
         let again = ReadRun::start();
         assert_eq!(read_set::depth(), 2);
         read_set::note(|| Read::Builtin(0));
-        assert_eq!(again.finish(), vec![Read::Builtin(0)]);
-        assert_eq!(whole.finish(), vec![Read::Builtin(0)]);
+        // Every run reads the names of the table of builtins.
+        let read = vec![Read::Table(read_set::Table::Names), Read::Builtin(0)];
+        assert_eq!(again.finish(), read);
+        assert_eq!(whole.finish(), read);
         assert_eq!(read_set::depth(), 0);
     }
 }

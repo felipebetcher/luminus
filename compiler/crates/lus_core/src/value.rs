@@ -1240,9 +1240,6 @@ struct Cache<'r> {
     /// ([`Cx::keep_lazy_reads`]), or [`READ_UNKNOWN`] for a work run with
     /// no read noted, or [`READ_NOTHING`].
     reads: u32,
-    /// The run of `crate::read_set` the reads were noted in last, so a cell
-    /// read many times in one run notes them once.
-    noted_in: u32,
 }
 
 /// The reads of a cell filled with no read noted, which are not known.
@@ -1343,7 +1340,6 @@ impl<'r> Lazy<'r> {
                     value,
                     rests_on: None,
                     reads: READ_NOTHING,
-                    noted_in: 0,
                 })),
                 work: Work::Ready,
             }),
@@ -1385,6 +1381,7 @@ impl<'r> Lazy<'r> {
         let (value, reads) = crate::read_set::capture(|| self.run(cx, depth));
         let value = value?;
         let reads = match reads {
+            Some(reads) if reads.is_empty() => READ_NOTHING,
             Some(reads) => cx.keep_lazy_reads(reads),
             None => READ_UNKNOWN,
         };
@@ -1402,7 +1399,6 @@ impl<'r> Lazy<'r> {
             value,
             rests_on,
             reads,
-            noted_in: crate::read_set::run_serial(),
         }));
         Ok(value)
     }
@@ -1504,20 +1500,14 @@ impl<'r> Lazy<'r> {
         }
         let cell = &self.glued.cell;
         let cache = cell.get()?;
-        // The reads the work made are noted again once in each run that
-        // reads the value; a value whose reads are not known is computed
-        // again where they are noted.
-        if crate::read_set::on() && cache.reads != READ_NOTHING {
-            let serial = crate::read_set::run_serial();
-            if cache.noted_in != serial {
-                if !cx.replay_lazy_reads(cache.reads) {
-                    return None;
-                }
-                cell.set(Some(Cache {
-                    noted_in: serial,
-                    ..cache
-                }));
-            }
+        // The reads the work made are noted again in each run that reads the
+        // value, once: `crate::read_set` keeps what it noted lately. A value
+        // whose reads are not known is computed again where they are noted.
+        if crate::read_set::on()
+            && cache.reads != READ_NOTHING
+            && !cx.replay_lazy_reads(cache.reads)
+        {
+            return None;
         }
         match cache.rests_on {
             None => Some(cache.value),
@@ -1572,9 +1562,8 @@ mod tests {
         assert_eq!(size_of::<Option<Value>>(), 28);
         assert_eq!(size_of::<Node>(), 64);
         // The cell of a glued value, with the place of the reads its work
-        // made and the run that noted them last; its work is wider in a
-        // test, which has a work of its own.
-        assert_eq!(size_of::<Cell<Option<Cache>>>(), 48);
+        // made.
+        assert_eq!(size_of::<Cell<Option<Cache>>>(), 44);
         assert_eq!(size_of::<FormValue>(), 60);
         assert_eq!(Bits::new(u64::MAX - 3).get(), u64::MAX - 3);
     }
