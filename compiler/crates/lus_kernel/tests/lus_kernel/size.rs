@@ -2435,6 +2435,7 @@ fn tagged_type(m: &mut Machine, name: &str, width: u32, ctors: &[&[(Mark, TermId
         indices: empty,
         level,
         class: Some(Class::Many),
+        claim: false,
         ctors: Vec::new(),
         tagged: Some(width),
     });

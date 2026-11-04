@@ -43,7 +43,11 @@ pub absurd = function (T: Type, e: Empty) -> T { match e { } };
 
 // ---- Equality --------------------------------------------------------------
 
-pub Eq = type (T: Type, left: T, right: T) {
+// Eq is a claim (lang.md 1.5): two proofs of it are one value, and it
+// computes from the type of its sides, so two functions equal at every point
+// are equal. A `match` on a proof of it takes its branch where its two sides
+// are one, whatever the proof is.
+pub Eq = prop type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
 
@@ -76,8 +80,10 @@ pub cong = function (
 };
 
 // Transport: give `value` the type Family(to) using a proof that from = to.
-// Eq has one constructor and no fields, so code that runs may match on an
-// erased Eq (lang.md 1.3, rule 5). It compiles to `value`.
+// Eq is a claim of one constructor and no field, so its `match` gives any
+// value (lang.md 1.3, rule 4) and its branch is cast along the proof: it is
+// `value` where `from` and `to` are one (lang.md 1.5). It compiles to
+// `value`.
 pub cast = function (
     T: Type,
     from: ghost T,

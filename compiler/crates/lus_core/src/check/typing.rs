@@ -403,6 +403,16 @@ pub fn type_of_at<'r>(
             let env = *locals.env();
             let value = eval_at(cx, &env, base, next)?;
             let (_, ty) = field_type_at(cx, &value, &base_type, field, next)?;
+            // A field of a proof is read only where its type is a claim: which
+            // proof shows a claim is no data (rule 4 of `lang.md` 1.3).
+            let depth = locals.depth();
+            let lookup = |level: Lvl| locals.ty(level).cloned();
+            let seen = crate::class::Locals::Lookup(depth, &lookup);
+            if crate::class::is_claim(cx, seen, &base_type)?
+                && !crate::class::is_claim(cx, seen, &ty)?
+            {
+                return Err(CoreError::Malformed);
+            }
             Ok(ty)
         }
         Term::Match(id) => {
@@ -415,9 +425,14 @@ pub fn type_of_at<'r>(
                     return Err(CoreError::Malformed);
                 }
             }
+            proof_type(cx, levels, locals, data.of, &scrutinee_ty, next)?;
             let env = *locals.env();
             let scrutinee = eval_at(cx, &env, data.scrutinee, next)?;
-            eval_at(cx, &env.push(cx.region(), scrutinee), data.motive, next)
+            let whole = eval_at(cx, &env.push(cx.region(), scrutinee), data.motive, next)?;
+            if !gives_no_data(cx, locals, &data, &whole)? {
+                return Err(CoreError::Malformed);
+            }
+            Ok(whole)
         }
         Term::Fix(id) => {
             let data = cx.store().fix_data(id).ok_or(CoreError::BadId)?;
@@ -466,6 +481,28 @@ pub fn type_of_at<'r>(
             let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
             eval_at(cx, &Env::empty(), data.goal, next)
         }
+        // `cast(A, B, e, x)`: `A` and `B` types of one sort, `e` a proof of
+        // `Eq(A, B)` at it, `x` of `A`; the cast is of `B` (`lang.md` 1.5).
+        Term::Cast(parts) => {
+            let data = cx.store().cast(parts).ok_or(CoreError::BadId)?;
+            let sort = type_of_at(cx, levels, locals, data.from, next)?;
+            let sort = force_at(cx, sort, next)?;
+            if !matches!(sort, Value::Sort(..)) {
+                return Err(CoreError::Malformed);
+            }
+            let env = *locals.env();
+            let from = eval_at(cx, &env, data.from, next)?;
+            let to = type_value(cx, levels, locals, data.to, next)?;
+            let eq = cx
+                .signature()
+                .builtins()
+                .type_con(Known::PreludeEq)
+                .ok_or(CoreError::BadId)?;
+            let args = cx.region().run(vec![sort, from, to]);
+            of_type(cx, levels, locals, data.eq, &Value::TypeCon(eq, args), next)?;
+            of_type(cx, levels, locals, data.value, &from, next)?;
+            Ok(to)
+        }
         // A built-in form of memory that is refused where it stands has no
         // type: the pass that counts says why (`check::usage`).
         Term::Form(id) => {
@@ -476,6 +513,70 @@ pub fn type_of_at<'r>(
             super::tokens::form_type(cx, levels, locals, form, next)?
                 .map_err(|_| CoreError::Malformed)
         }
+    }
+}
+
+/// Whether a `match` takes no data out of a proof (rule 4 of `lang.md`
+/// 1.3): its scrutinee is no proof, or no constructor fits, or the claim is
+/// taken apart wherever any value is expected, or the `match` gives a
+/// claim.
+///
+/// # Cost
+///
+/// Constant where the scrutinee is no proof; otherwise one
+/// [`crate::class::taken_apart_anywhere`] and one
+/// [`crate::class::is_claim`] of the type of the whole.
+fn gives_no_data<'r>(
+    cx: &Cx<'r>,
+    locals: &Locals<'r>,
+    data: &MatchData,
+    whole: &Value<'r>,
+) -> Result<bool, CoreError> {
+    let (Some(_), Some(type_con)) = (data.of, data.type_con) else {
+        return Ok(true);
+    };
+    if cx.store().branches(data.branches).is_empty() && data.default.is_none() {
+        return Ok(true);
+    }
+    if crate::class::taken_apart_anywhere(cx, type_con)? {
+        return Ok(true);
+    }
+    let depth = locals.depth();
+    let lookup = |level: Lvl| locals.ty(level).cloned();
+    let seen = crate::class::Locals::Lookup(depth, &lookup);
+    crate::class::is_claim(cx, seen, whole)
+}
+
+/// The type a `match` holds of its scrutinee, against the one the
+/// scrutinee has: held exactly when that type is a claim, and then the same
+/// type (`lang.md` 1.5).
+///
+/// # Cost
+///
+/// One [`crate::class::is_claim`] of the scrutinee's type, and where the
+/// type is held, its evaluation and one comparison.
+fn proof_type<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    locals: &Locals<'r>,
+    of: Option<TermId>,
+    scrutinee_ty: &Value<'r>,
+    rec: u32,
+) -> Result<(), CoreError> {
+    let depth = locals.depth();
+    let lookup = |level: Lvl| locals.ty(level).cloned();
+    let seen = crate::class::Locals::Lookup(depth, &lookup);
+    let claim = crate::class::is_claim(cx, seen, scrutinee_ty)?;
+    match (of, claim) {
+        (None, false) => Ok(()),
+        (Some(of), true) => {
+            let held = eval_at(cx, locals.env(), of, rec)?;
+            match same(cx, levels, depth, &held, scrutinee_ty, rec)? {
+                true => Ok(()),
+                false => Err(CoreError::Malformed),
+            }
+        }
+        _ => Err(CoreError::Malformed),
     }
 }
 

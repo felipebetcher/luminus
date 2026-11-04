@@ -570,6 +570,13 @@ pub(crate) fn occurs<'r>(
             in_closure(cx, level, depth, &closure, &fresh, next)
         }
         Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Ok(Occurs::Absent),
+        // A cast that does not compute holds its parts, and nothing reads
+        // them back out of it.
+        Value::Rigid(Head::Cast(cast), spine) => {
+            let parts = [cast.from, cast.to, cast.value];
+            let held = in_values(cx, level, depth, &parts, false, next)?;
+            Ok(held.and(in_spine(cx, level, depth, &spine, next)?))
+        }
         // A built-in form of memory holds its parts, and nothing reads them
         // back out of it.
         Value::Rigid(Head::Form(form), spine) => {

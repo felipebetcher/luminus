@@ -774,6 +774,17 @@ impl<'a> Printer<'a> {
                 self.term(count, Place::Top, next);
                 self.out.push(']');
             }
+            // The primitive of `lang.md` 1.5, with its four parts.
+            Term::Cast(parts) => {
+                self.out.push_str("cast(");
+                for (at, part) in self.store.terms(parts).to_vec().into_iter().enumerate() {
+                    if at > 0 {
+                        self.out.push_str(", ");
+                    }
+                    self.term(part, Place::Top, next);
+                }
+                self.out.push(')');
+            }
             // What the source wrote, and not the value it computed.
             Term::Const(written, _) => {
                 self.out.push_str("const ");

@@ -47,7 +47,7 @@ fn compares(op: BinOp) -> bool {
 /// One prefix of an operand.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Prefix {
-    /// `ghost`, `linear`, `tracked` or `free`.
+    /// `ghost`, `linear`, `tracked`, `free` or `prop`.
     Mark(Mark),
     /// `const`
     Const,
@@ -70,6 +70,7 @@ impl Prefix {
             Prefix::Mark(Mark::One) => "linear",
             Prefix::Mark(Mark::Tracked) => "tracked",
             Prefix::Mark(Mark::Many) => "free",
+            Prefix::Mark(Mark::Prop) => "prop",
             Prefix::Const => "const",
         }
     }
@@ -133,6 +134,7 @@ impl Parser<'_> {
             TokenKind::KwLinear => Some(Prefix::Mark(Mark::One)),
             TokenKind::KwGhost => Some(Prefix::Mark(Mark::Zero)),
             TokenKind::KwTracked => Some(Prefix::Mark(Mark::Tracked)),
+            TokenKind::KwProp => Some(Prefix::Mark(Mark::Prop)),
             TokenKind::KwConst => Some(Prefix::Const),
             _ => None,
         }

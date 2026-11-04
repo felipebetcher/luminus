@@ -505,6 +505,12 @@ fn walk<'r>(
     // binding made, or nothing more than the caller had.
     let env_match = *ctx.env();
     let depth_match = ctx.depth();
+    // A proof says nothing by its value, so the `match` holds the type it
+    // takes apart, where the indices are read (`lang.md` 1.5).
+    let of = match ctx.is_claim(&subject.ty) {
+        true => Some(ctx.quote(&subject.ty)?),
+        false => None,
+    };
     // The same at run time, where the binding holds the scrutinee's value.
     let env_runtime = match bound {
         Some(_) => env_outer.push(ctx.cx().region(), outer_value),
@@ -551,6 +557,7 @@ fn walk<'r>(
         motive_name,
         motive_term,
         unrefined,
+        of,
     };
     let term = match ctx.force(&subject.ty)? {
         Value::TypeCon(type_con, _)
@@ -1211,6 +1218,9 @@ struct Shape<'a, 'r> {
     /// True when the expected type keeps the scrutinee because the abstracted
     /// type does not check (`lang.md` 2.6), which a mismatch in a branch says.
     unrefined: bool,
+    /// The type of the scrutinee where the `Match` stands, when it is a
+    /// claim: what the `Match` holds to read the indices of a proof by.
+    of: Option<TermId>,
 }
 
 impl<'r> Shape<'_, 'r> {
@@ -1427,6 +1437,20 @@ fn inductive<'r>(
         }
         None => None,
     };
+    // Which constructor proved a claim is no data: a `match` on a proof
+    // gives a claim, refutes, or takes apart a claim of at most one
+    // constructor whose fields are claims that do not name it (rule 4 of
+    // `lang.md` 1.3).
+    if shape.of.is_some()
+        && (!branches.is_empty() || default_body.is_some())
+        && !lus_core::class::taken_apart_anywhere(ctx.cx(), type_con)?
+    {
+        let whole = shape.expected(ctx, &shape.inner_value)?;
+        let whole = ctx.force(&whole)?;
+        if !matches!(whole, Value::Flex(..)) && !ctx.is_claim(&whole) {
+            return Err(data_out_of_a_match(ctx, &shape.subject.ty, &whole, at));
+        }
+    }
     let id = ctx.cx_mut().store_mut().add_match(MatchData {
         scrutinee: shape.scrutinee,
         type_con: Some(type_con),
@@ -1436,6 +1460,7 @@ fn inductive<'r>(
         default: default_body,
         on_a_binding: shape.named.is_some(),
         place,
+        of: shape.of,
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -2144,6 +2169,7 @@ pub(crate) fn open_token<'r>(
         default: None,
         on_a_binding: false,
         place: None,
+        of: None,
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -2985,6 +3011,18 @@ impl<'r> Inline<'_, 'r> {
                 };
                 Term::Form(ctx.cx_mut().store_mut().add_form(made))
             }
+            // A cast binds nothing, so each part stands at the depth of the
+            // term (`lang.md` 1.5).
+            Term::Cast(parts) => {
+                let mut made = Vec::with_capacity(4);
+                for part in ctx.cx().store().terms(parts).to_vec() {
+                    let Some(part) = self.term(ctx, part, depth, mode, next)? else {
+                        return Ok(None);
+                    };
+                    made.push(part);
+                }
+                Term::Cast(ctx.cx_mut().store_mut().add_terms(&made))
+            }
             // The array type and the two array literals of `lang.md` 2.10
             // bind nothing, so each part stands at the depth of the term.
             Term::Array(elem, len) => {
@@ -3663,6 +3701,7 @@ fn tuple<'r>(
         default,
         on_a_binding: shape.named.is_some(),
         place: None,
+        of: None,
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -4312,6 +4351,31 @@ fn no_branch<'r>(ctx: &mut Ctx<'_, 'r>, missing: &[CtorId], at: Origin) -> ElabE
             "constructors",
             Data::List(names.into_iter().map(Data::Str).collect()),
         ),
+    )
+}
+
+/// LUS2045 on a `match` on a proof that gives what is no claim (rule 4 of
+/// `lang.md` 1.3).
+fn data_out_of_a_match<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    claim: &Value<'r>,
+    whole: &Value<'r>,
+    at: Origin,
+) -> ElabError<'r> {
+    let names = ctx.names();
+    let claim = ctx.show(claim, &names);
+    let whole = ctx.show(whole, &names);
+    let loc = ctx.loc(at);
+    ElabError::of(
+        Diagnostic::new(
+            codes::DATA_FROM_A_PROOF,
+            loc,
+            format!(
+                "this `match` on a proof of `{claim}` gives a `{whole}`: which constructor proved a claim is no data, so it gives a claim or refutes; compute with a `ghost type` instead"
+            ),
+        )
+        .with_data("claim", Data::str(claim))
+        .with_data("type", Data::str(whole)),
     )
 }
 

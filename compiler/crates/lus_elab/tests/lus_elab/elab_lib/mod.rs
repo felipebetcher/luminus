@@ -297,6 +297,7 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
         indices: empty,
         level,
         class: None,
+        claim: false,
         ctors: Vec::new(),
         tagged: None,
     });
@@ -377,6 +378,7 @@ pub fn with_unit(ctx: &mut Ctx, unit: Symbol) {
         indices: empty,
         level,
         class: None,
+        claim: false,
         ctors: Vec::new(),
         tagged: None,
     });

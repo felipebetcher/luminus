@@ -8,6 +8,7 @@ pub mod class;
 pub mod components;
 pub mod conv;
 pub mod depth;
+pub mod equality;
 pub mod error;
 pub mod eval;
 pub mod filled;

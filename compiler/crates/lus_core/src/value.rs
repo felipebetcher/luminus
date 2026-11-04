@@ -158,6 +158,7 @@ impl Value<'_> {
                     Head::Decided(id) => (3, id.index() as usize, 0),
                     Head::Bound(id, env) => (4, id.index() as usize, env.address()),
                     Head::Form(form) => (5, std::ptr::from_ref(*form).addr(), 0),
+                    Head::Cast(cast) => (21, std::ptr::from_ref(*cast).addr(), 0),
                 };
                 (tag, a, b, 0, Some(spine))
             }
@@ -217,6 +218,24 @@ pub enum Head<'r> {
     /// A built-in form of memory (`lang.md` 2.10), with its parts evaluated.
     /// Nothing computes on one.
     Form(&'r FormValue<'r>),
+    /// A `cast` that does not compute: its two types are not found to be
+    /// one, and it is no cast that computes on the structure of its types
+    /// (`lang.md` 1.5). Conversion takes it away by Cast-Refl where its two
+    /// types convert.
+    Cast(&'r CastValue<'r>),
+}
+
+/// The parts of a cast that does not compute, evaluated.
+#[derive(Clone, Copy, Debug)]
+pub struct CastValue<'r> {
+    /// The type the value has.
+    pub from: Value<'r>,
+    /// The type the cast gives it.
+    pub to: Value<'r>,
+    /// The proof that the two are equal. No rule reads it.
+    pub eq: Value<'r>,
+    /// The value cast.
+    pub value: Value<'r>,
 }
 
 /// A built-in form of memory with its parts evaluated: what `Form` of the

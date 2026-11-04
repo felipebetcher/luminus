@@ -1238,6 +1238,7 @@ fn highest<'r>(value: &Value<'r>, rec: u32) -> Result<u32, CoreError> {
                 Head::Var(level) => level.0.saturating_add(1),
                 Head::Fix(_, held) | Head::Bound(_, held) => env(held)?,
                 Head::Form(form) => all(&form.values())?,
+                Head::Cast(cast) => all(&[cast.from, cast.to, cast.eq, cast.value])?,
                 Head::Global(_) | Head::Decided(_) => 0,
             };
             head.max(spine(waits)?)

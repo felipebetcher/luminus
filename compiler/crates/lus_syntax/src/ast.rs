@@ -157,6 +157,9 @@ pub enum Mark {
     Tracked,
     /// `free`
     Many,
+    /// `prop`: before `type` or `Type` only, the class of a claim
+    /// (`lang.md` 1.1).
+    Prop,
 }
 
 /// A machine operator. Each one is sugar for an extern of `machine.lus`.
@@ -202,7 +205,7 @@ pub enum Expr {
     Hole,
     /// `.Name`, a constructor looked up in the type the context expects.
     Ctor(Ident),
-    /// `ghost e`, `linear e`, `tracked e` or `free e`.
+    /// `ghost e`, `linear e`, `tracked e`, `free e` or `prop e`.
     Marked {
         /// The mark.
         mark: Mark,

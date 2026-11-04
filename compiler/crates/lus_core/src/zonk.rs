@@ -665,6 +665,9 @@ fn unsolved_in_value<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Option<Met
                     FormValue::Sized(list, _) => unsolved_in_value(cx, list, next),
                     _ => unsolved_in_values(cx, &form.values(), next),
                 },
+                Head::Cast(cast) => {
+                    unsolved_in_values(cx, &[cast.from, cast.to, cast.eq, cast.value], next)
+                }
             };
             inside.or_else(|| unsolved_in_spine(cx, spine, next))
         }

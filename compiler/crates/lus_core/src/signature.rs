@@ -105,8 +105,13 @@ pub struct TypeConDecl {
     /// The universe level of the type.
     pub level: LevelId,
     /// The class written in front of `type`, when one was. With none, the
-    /// class comes from the fields of the constructors (`lang.md` 2.4).
+    /// class comes from the fields of the constructors (`lang.md` 2.4). A
+    /// `prop type` writes `ghost` here and sets `claim`.
     pub class: Option<Class>,
+    /// True for a `prop type`: its values are proofs, two of one claim are
+    /// one value, and a `match` on one gives no data out of which
+    /// constructor proved it (rule 4 of `lang.md` 1.3, 1.5).
+    pub claim: bool,
     /// Its constructors, in declaration order. `add_ctor` fills this.
     pub ctors: Vec<CtorId>,
     /// The width in bytes of its tag when its definition says
@@ -564,6 +569,9 @@ pub struct Signature {
     /// The actions: a call of one is no term, so evaluation never unfolds
     /// it (rule 6 of `lang.md` 1.3).
     actions: Vec<bool>,
+    /// The lemmas: the globals whose type ends, past its function types, in
+    /// a claim. Evaluation never unfolds one (`lang.md` 1.5).
+    lemmas: Vec<bool>,
     /// How each global is compiled, one for each global. Typing reads none
     /// of it (`lang.md` 2.2).
     compiles: Vec<Compile>,
@@ -1060,6 +1068,42 @@ impl Signature {
         }
         self.actions[at] = true;
         Ok(())
+    }
+
+    /// Says whether a global is a lemma: its type ends, past its function
+    /// types, in a claim, so evaluation never unfolds it (`lang.md` 1.5).
+    /// Whoever writes the type of a global says so here.
+    ///
+    /// # Cost
+    ///
+    /// One write; the table grows to the global, so linear in the gap the
+    /// first time it reaches a new global and constant after.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::declare_global`, `lus_elab::top::zonk_global_ty`.
+    pub fn set_lemma(&mut self, id: GlobalId, lemma: bool) -> Result<(), CoreError> {
+        let at = id.index() as usize;
+        if self.globals.get(at).is_none() {
+            return Err(CoreError::BadId);
+        }
+        if self.lemmas.len() <= at {
+            self.lemmas.resize(at.saturating_add(1), false);
+        }
+        self.lemmas[at] = lemma;
+        Ok(())
+    }
+
+    /// True when the global is a lemma (`lang.md` 1.5).
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one index.
+    pub fn is_lemma(&self, id: GlobalId) -> bool {
+        self.lemmas
+            .get(id.index() as usize)
+            .copied()
+            .unwrap_or(false)
     }
 
     /// Takes the global `id` out of the table of actions.
@@ -1636,6 +1680,7 @@ impl Signature {
         self.c_symbols
             .retain(|id, _| (id.index() as usize) < mark.globals);
         self.actions.truncate(mark.globals);
+        self.lemmas.truncate(mark.globals);
         self.compiles.truncate(mark.globals);
         self.objective
             .retain(|id, _| (id.index() as usize) < mark.globals);
@@ -1707,6 +1752,7 @@ impl Signature {
             && (0..globals).all(|at| {
                 let id = GlobalId::new(count(at));
                 self.is_action(id) == earlier.is_action(id)
+                    && self.is_lemma(id) == earlier.is_lemma(id)
             })
             && same_below(&self.ghosts, &earlier.ghosts, old_global)
             && same_below(&self.checker_runs, &earlier.checker_runs, old_global)
@@ -1777,6 +1823,7 @@ mod tests {
             indices: empty,
             level: LevelId::new(0),
             class: None,
+            claim: false,
             ctors: Vec::new(),
             tagged: None,
         })

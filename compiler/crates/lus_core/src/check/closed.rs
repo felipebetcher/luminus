@@ -738,6 +738,12 @@ impl<'r> Walk<'_, 'r> {
             }),
             // The checker computed it already: its value form stands here.
             Term::Const(..) => Ok(Info::leaf(true)),
+            // A cast is its value: nothing of the types or the proof runs
+            // (`lang.md` 1.5).
+            Term::Cast(parts) => {
+                let data = self.cx.store().cast(parts).ok_or(CoreError::BadId)?;
+                self.visit(data.value, next)
+            }
             Term::Var(ix) => {
                 let level =
                     crate::ids::Lvl::of_index(self.locals.depth(), ix).ok_or(CoreError::BadId)?;

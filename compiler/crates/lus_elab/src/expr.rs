@@ -145,6 +145,14 @@ fn check_form<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, expected: &Value<'r>) -> 
             ForContent::AsIs => {}
         }
     }
+    // A function or a tuple where an `Eq` is expected proves what the `Eq`
+    // computes to: two functions are equal at every point, two claims when
+    // each implies the other (`lang.md` 1.5).
+    if matches!(ctx.expr(expr), Expr::Lambda { .. } | Expr::Tuple(_))
+        && let Some(computed) = ctx.unfold_equality(expected)?
+    {
+        return check(ctx, expr, &computed);
+    }
     match ctx.expr(expr) {
         Expr::Hole => {
             let origin = ctx.origin_of_expr(expr);
@@ -738,6 +746,7 @@ fn sort_class(mark: AstMark) -> SortClass {
         AstMark::One => SortClass::One,
         AstMark::Tracked => SortClass::Tracked,
         AstMark::Many => SortClass::Many,
+        AstMark::Prop => SortClass::Prop,
     }
 }
 
@@ -762,8 +771,13 @@ fn marked<'r>(
             sort_of_class(ctx, expr, sort_class(mark))
         }
         (_, Expr::TypeDef(id)) => {
-            inductive::infer_type_def_of_class(ctx, expr, id, Some(class_of_mark(mark)))
+            let stated = inductive::Stated {
+                class: class_of_mark(mark),
+                claim: mark == AstMark::Prop,
+            };
+            inductive::infer_type_def_of_class(ctx, expr, id, Some(stated))
         }
+        (AstMark::Prop, _) => Err(function::plain_prefix_error(ctx, expr, PROP_PLACE)),
         (AstMark::Zero, Expr::Function(id)) => {
             function::infer_function_of_class(ctx, expr, id, SelfAs::Local, PiClass::Zero)
         }
@@ -787,9 +801,16 @@ fn marked<'r>(
     }
 }
 
-/// The class a mark before `type` declares.
+/// Why `prop` anywhere but before `type` or `Type` is LUS2018: it is the
+/// class of a claim, which a type states, and a binder holds a proof as its
+/// type says (`lang.md` 1.1, 1.2).
+pub const PROP_PLACE: &str = "`prop` stands before `type` or `Type`: a claim is a type of class `prop`, and a binder holds a proof as its type says";
+
+/// The class a mark before `type` declares. `prop` declares `ghost`, and the
+/// type is a claim besides.
 fn class_of_mark(mark: AstMark) -> Class {
     match mark {
+        AstMark::Prop => Class::Zero,
         AstMark::Zero => Class::Zero,
         AstMark::One => Class::One,
         AstMark::Tracked => Class::Tracked,

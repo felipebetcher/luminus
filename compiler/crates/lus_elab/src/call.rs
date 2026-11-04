@@ -234,6 +234,12 @@ fn call<'r>(
         }
         None => (fun, fun_ty),
     };
+    // A proof of `Eq` at a function type is a function: it is applied at
+    // every point (`lang.md` 1.5).
+    let fun_ty = match ctx.unfold_equality(&fun_ty)? {
+        Some(computed) => computed,
+        None => fun_ty,
+    };
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(not_a_function(ctx, callee, &fun_ty));
     };

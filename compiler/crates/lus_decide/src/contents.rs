@@ -2654,6 +2654,7 @@ fn decision_match<'r>(
         default: None,
         on_a_binding: false,
         place: None,
+        of: None,
     });
     Ok(cx.store_mut().add(Term::Match(id), Origin::CHECKER))
 }

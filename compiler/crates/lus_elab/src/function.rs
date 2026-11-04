@@ -758,7 +758,8 @@ pub fn function_written(ast: &Ast, written: ExprId) -> Option<FunctionId> {
 /// Type` is `c Type` (`lang.md` 2.15).
 pub fn is_class_form(ast: &Ast, mark: AstMark, inner: ExprId) -> bool {
     match ast.expr(inner) {
-        Expr::Type | Expr::TypeDef(_) | Expr::Function(_) => true,
+        Expr::Type | Expr::TypeDef(_) => true,
+        Expr::Function(_) => mark != AstMark::Prop,
         Expr::TupleType(_) => mark == AstMark::Zero,
         _ => is_const_of_type(ast, inner),
     }
@@ -1259,6 +1260,7 @@ pub fn mark_on<'r>(
             };
             Err(prefix_error(ctx, at, ty, class, why))
         }
+        AstMark::Prop => Err(prefix_error(ctx, at, ty, class, crate::expr::PROP_PLACE)),
     }
 }
 

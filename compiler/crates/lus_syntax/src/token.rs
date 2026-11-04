@@ -104,6 +104,8 @@ pub enum TokenKind {
     KwGhost,
     /// `tracked`, the word of what is owned out of the program.
     KwTracked,
+    /// `prop`, the word of a claim, written before `type` or `Type`.
+    KwProp,
     /// `ref`
     KwRef,
     /// `mut`
@@ -129,7 +131,7 @@ pub enum TokenKind {
 }
 
 /// The reserved words of `lang.md` 2.1, each with the token it makes.
-const RESERVED: [(&str, TokenKind); 22] = [
+const RESERVED: [(&str, TokenKind); 23] = [
     ("Type", TokenKind::KwType),
     ("type", TokenKind::KwTypeDef),
     ("function", TokenKind::KwFunction),
@@ -147,6 +149,7 @@ const RESERVED: [(&str, TokenKind); 22] = [
     ("linear", TokenKind::KwLinear),
     ("ghost", TokenKind::KwGhost),
     ("tracked", TokenKind::KwTracked),
+    ("prop", TokenKind::KwProp),
     ("ref", TokenKind::KwRef),
     ("mut", TokenKind::KwMut),
     ("deref", TokenKind::KwDeref),
@@ -158,7 +161,7 @@ impl TokenKind {
     /// Every kind, in the order they are declared. The tests that must
     /// cover every token (the lexer's, the robustness test's texts) read
     /// this one table, so that a kind added here reaches all of them.
-    pub const ALL: [TokenKind; 50] = [
+    pub const ALL: [TokenKind; 51] = [
         TokenKind::LParen,
         TokenKind::RParen,
         TokenKind::LBrace,
@@ -198,6 +201,7 @@ impl TokenKind {
         TokenKind::KwLinear,
         TokenKind::KwGhost,
         TokenKind::KwTracked,
+        TokenKind::KwProp,
         TokenKind::KwRef,
         TokenKind::KwMut,
         TokenKind::KwDeref,
@@ -313,6 +317,7 @@ impl TokenKind {
             TokenKind::KwLinear => "`linear`",
             TokenKind::KwGhost => "`ghost`",
             TokenKind::KwTracked => "`tracked`",
+            TokenKind::KwProp => "`prop`",
             TokenKind::KwRef => "`ref`",
             TokenKind::KwMut => "`mut`",
             TokenKind::KwDeref => "`deref`",

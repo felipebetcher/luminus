@@ -6570,6 +6570,18 @@ fn equation_of<'r>(cx: &Cx<'r>, goal: (&Value<'r>, &Value<'r>, &Value<'r>)) -> V
     equation(cx, ty, left, right)
 }
 
+/// Whether two types are applications of one former, read as they stand:
+/// an equation that computes to another type is not that type here.
+fn same_former<'r>(cx: &Cx<'r>, one: &Value<'r>, other: &Value<'r>) -> Result<bool, CoreError> {
+    let one = force_at_with(cx, *one, 0, Unfolding::Yes)?;
+    let other = force_at_with(cx, *other, 0, Unfolding::Yes)?;
+    Ok(match (one, other) {
+        (Value::TypeCon(a, _), Value::TypeCon(b, _)) => a == b,
+        (Value::TypeCon(..), _) | (_, Value::TypeCon(..)) => false,
+        _ => true,
+    })
+}
+
 /// The type and the two sides of a hypothesis that is an equality.
 fn sides_of_equation<'r>(
     cx: &mut Cx<'r>,
@@ -9429,8 +9441,12 @@ impl<'r> Decide<'_, 'r> {
             for (ty, term, text) in found {
                 let mut known = false;
                 for fact in &scope.facts {
-                    known =
-                        known || convert(cx, levels, at, &fact.ty, &ty, &mut NoSolving)?.is_equal();
+                    // An equation that computes to `Empty` is no fact of
+                    // `Empty` the closure reads: one of the same former is
+                    // (`lang.md` 1.5).
+                    known = known
+                        || (same_former(cx, &fact.ty, &ty)?
+                            && convert(cx, levels, at, &fact.ty, &ty, &mut NoSolving)?.is_equal());
                 }
                 if known {
                     continue;
@@ -9721,6 +9737,10 @@ impl<'r> Decide<'_, 'r> {
             // match proof { }: no constructor of `Eq` fits two constructors.
             let motive = cx.store_mut().add(Term::TypeCon(empty), Origin::CHECKER);
             let branches = cx.store_mut().add_branches(&[]);
+            // A proof of `Eq` is taken apart by the type it is of
+            // (`lang.md` 1.5).
+            let stated = equation(cx, &built.ty, &built.left, &built.right);
+            let of = quote(cx, depth, &stated, QuoteMode::Folded)?;
             let id = cx.store_mut().add_match(MatchData {
                 scrutinee: proof,
                 type_con: Some(eq),
@@ -9730,6 +9750,7 @@ impl<'r> Decide<'_, 'r> {
                 default: None,
                 on_a_binding: false,
                 place: None,
+                of: Some(of),
             });
             let term = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
             found.push((
@@ -9842,6 +9863,7 @@ impl<'r> Decide<'_, 'r> {
                 default,
                 on_a_binding: false,
                 place: None,
+                of: None,
             });
             let taken = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
             let telescope =
@@ -9934,6 +9956,13 @@ fn no_branch<'r>(
         QuoteMode::Folded,
     )?;
     let branches = cx.store_mut().add_branches(&[]);
+    // A claim is taken apart by the type it is of (`lang.md` 1.5).
+    let of = match empty {
+        Some(id) if cx.signature().type_con(id).is_some_and(|decl| decl.claim) => {
+            Some(cx.store_mut().add(Term::TypeCon(id), Origin::CHECKER))
+        }
+        _ => None,
+    };
     let id = cx.store_mut().add_match(MatchData {
         scrutinee,
         type_con: empty,
@@ -9943,6 +9972,7 @@ fn no_branch<'r>(
         default: None,
         on_a_binding: false,
         place: None,
+        of,
     });
     Ok(cx.store_mut().add(Term::Match(id), Origin::CHECKER))
 }

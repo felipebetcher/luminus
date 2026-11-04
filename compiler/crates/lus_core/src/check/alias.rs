@@ -593,6 +593,11 @@ impl Walk<'_> {
             | Term::Str(_)
             | Term::Decided(_) => Abs::Clean,
             Term::Const(_, value) => self.abs(value, next),
+            // A cast is its value (`lang.md` 1.5).
+            Term::Cast(parts) => match self.store.terms(parts).get(3) {
+                Some(&value) => self.abs(value, next),
+                None => self.fail(),
+            },
             Term::Lam(telescope, body) => {
                 let count = self.store.telescope_len(telescope);
                 self.closed(count, body, next)

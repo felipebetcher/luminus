@@ -252,7 +252,7 @@ pub fn fits(class: Class4, sort: SortClass) -> bool {
     match sort {
         SortClass::Any => true,
         SortClass::Tracked => matches!(class, Class4::Tracked | Class4::Zero | Class4::Absent),
-        SortClass::Zero => class == Class4::Zero,
+        SortClass::Zero | SortClass::Prop => class == Class4::Zero,
         SortClass::One => matches!(
             class,
             Class4::One | Class4::Many | Class4::Unknown | Class4::Once
@@ -268,7 +268,7 @@ fn of_sort(sort: SortClass) -> Class4 {
     match sort {
         SortClass::Any | SortClass::One => Class4::Unknown,
         SortClass::Tracked => Class4::Absent,
-        SortClass::Zero => Class4::Zero,
+        SortClass::Zero | SortClass::Prop => Class4::Zero,
         SortClass::Many => Class4::Many,
     }
 }
@@ -280,7 +280,7 @@ fn of_declared_sort(sort: SortClass) -> Class4 {
     match sort {
         SortClass::Any => Class4::Unknown,
         SortClass::Tracked => Class4::Tracked,
-        SortClass::Zero => Class4::Zero,
+        SortClass::Zero | SortClass::Prop => Class4::Zero,
         SortClass::One => Class4::One,
         SortClass::Many => Class4::Many,
     }

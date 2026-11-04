@@ -2700,6 +2700,7 @@ pub(crate) fn with_tuple<'r>(
             default: None,
             on_a_binding: false,
             place: None,
+            of: None,
         });
         let taken = ctx.add(Term::Match(id), origin);
         Ok(binding(

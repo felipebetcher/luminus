@@ -436,6 +436,7 @@ fn by_case<'r>(
         default: None,
         on_a_binding: false,
         place: None,
+        of: None,
     });
     Ok(ctx.add(Term::Match(id), origin))
 }

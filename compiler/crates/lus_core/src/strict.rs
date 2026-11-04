@@ -1100,6 +1100,12 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                     return Ok(Next::Done(value));
                 }
                 Term::Global(id) => return Ok(Next::Done(self.global(id)?)),
+                // A cast runs as its value: nothing of it is in the program
+                // (`lang.md` 1.5).
+                Term::Cast(parts) => {
+                    let data = self.cx.store().cast(parts).ok_or(CoreError::BadId)?;
+                    term = data.value;
+                }
                 Term::App(fun, args) => {
                     let head = self.eval(&vars, fun)?;
                     let head = self.whnf(head)?;

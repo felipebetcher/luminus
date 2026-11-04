@@ -173,6 +173,24 @@ pub enum Term {
     /// value and the right to use it a token (`lang.md` 0 and 2.10). Its
     /// parts are in the store under the id.
     Form(FormId),
+    /// `cast(A, B, e, x)`, the primitive of `lang.md` 1.5: a value `x` of
+    /// `A` given the type `B` along a proof `e` of `Eq(A, B)` at a sort. The
+    /// run holds the four parts in that order, read by
+    /// [`crate::store::TermStore::cast`]. It compiles to `x`: nothing runs.
+    Cast(Range<TermId>),
+}
+
+/// The four parts of a [`Term::Cast`], in the order its run holds them.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct CastData {
+    /// `A`, the type `value` has.
+    pub from: TermId,
+    /// `B`, the type the cast gives it.
+    pub to: TermId,
+    /// A proof of `Eq(A, B)` at the sort of the two. No rule reads it.
+    pub eq: TermId,
+    /// The value cast.
+    pub value: TermId,
 }
 
 /// The forms of memory the checker has built in (`lang.md` 0, 2.10 and
@@ -334,6 +352,11 @@ pub enum SortClass {
     /// `tracked Type`: the types of class `tracked` or `ghost`, the types that
     /// are not in the program.
     Tracked,
+    /// `prop Type`: the claims, the types of class `prop` (`lang.md` 1.1).
+    /// A claim is held, counted and erased as a type of class `ghost` is, so
+    /// as a class it is `ghost`, and the sort holds only the types that are
+    /// claims (rule 4 of `lang.md` 1.3).
+    Prop,
 }
 
 impl SortClass {
@@ -350,6 +373,7 @@ impl SortClass {
             SortClass::One => "linear",
             SortClass::Many => "free",
             SortClass::Tracked => "tracked",
+            SortClass::Prop => "prop",
         }
     }
 }
@@ -566,6 +590,13 @@ pub struct MatchData {
     /// 2.6): the scrutinee is the value in that cell, erased, and the tag
     /// is read from the cell. `None` for a `match` on a value.
     pub place: Option<InPlace>,
+    /// The type of the scrutinee as the checker found it, in the scope of
+    /// the `match`, where that type is a claim, and `None` where it is not.
+    /// A proof says nothing by its value, so a `match` on one reads the
+    /// indices it takes apart from here: it takes the branch of the one
+    /// constructor where those indices convert with the constructor's, as
+    /// Cast-Refl does (`lang.md` 1.5).
+    pub of: Option<TermId>,
 }
 
 /// The cell a `match` on an address reads its tag from (`lang.md` 2.6).

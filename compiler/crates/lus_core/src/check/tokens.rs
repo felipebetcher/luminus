@@ -439,19 +439,15 @@ pub fn shell_taken<'r>(
     Err(CoreError::TooDeep)
 }
 
-/// Whether any token of this type is the one a content names, its type
-/// being all there is of it (`lang.md` 2.10): a type of an `extern` former
-/// none of whose arguments is a `tracked Type`, which has no constructor to
-/// tell two apart, a declared type of one constructor with no field, whose
-/// one value is that constructor, or a tuple of such types. A variable, a
-/// projection of one, and anything else a later instance fills in is none
-/// of these. `depth` is where the type stands: a tuple's fields are read
-/// under variables past it.
+/// Whether any token of this type is the one a content names: two tokens
+/// of a type that is all there is of them are one value (`lang.md` 1.5,
+/// 2.10), and the mend reads that rule of conversion. A variable, a
+/// projection of one, and anything else a later instance fills in is no
+/// such type. `depth` is where the type stands.
 ///
 /// # Cost
 ///
-/// One force of the type and a look at the binders of the former's type,
-/// or at the constructors of the declared type.
+/// One [`crate::class::all_there_is`] of the type.
 ///
 /// # Called by
 ///
@@ -465,61 +461,8 @@ pub fn whole_by_type<'r>(
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
-    let (id, spine) = match force_at(cx, *ty, rec)? {
-        Value::TupleTy(closure, _) => {
-            let binders = cx
-                .store()
-                .telescope(closure.telescope)
-                .ok_or(CoreError::BadId)?
-                .to_vec();
-            let mut env = closure.env;
-            let mut level = depth;
-            for binder in &binders {
-                let field = eval_at(cx, &env, binder.ty, rec)?;
-                if !whole_by_type(cx, level, &field, rec.saturating_add(1))? {
-                    return Ok(false);
-                }
-                env = env.push(cx.region(), Value::var(level));
-                level = Lvl(level.0.saturating_add(1));
-            }
-            return Ok(true);
-        }
-        Value::Rigid(Head::Global(id), spine) => (id, spine),
-        Value::TypeCon(type_con, _) => {
-            let Some(decl) = cx.signature().type_con(type_con) else {
-                return Ok(false);
-            };
-            let [ctor] = decl.ctors.as_slice() else {
-                return Ok(false);
-            };
-            let Some(ctor) = cx.signature().ctor(*ctor) else {
-                return Ok(false);
-            };
-            return Ok(cx
-                .store()
-                .telescope(ctor.fields)
-                .is_some_and(|fields| fields.is_empty()));
-        }
-        _ => return Ok(false),
-    };
-    if !spine.iter().all(|elim| matches!(elim, Elim::App(_))) {
-        return Ok(false);
-    }
-    let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
-    if decl.kind != GlobalKind::Extern {
-        return Ok(false);
-    }
-    let store = cx.store();
-    let Some(Term::Pi(telescope, _, _)) = store.term(decl.ty) else {
-        return Ok(spine.is_empty());
-    };
-    let binders = store.telescope(telescope).ok_or(CoreError::BadId)?;
-    Ok(binders.iter().all(|binder| {
-        !matches!(
-            store.term(binder.ty),
-            Some(Term::Sort(_, SortClass::Tracked))
-        )
-    }))
+    let none = |_: Lvl| None;
+    crate::class::all_there_is(cx, crate::class::Locals::Lookup(depth, &none), ty)
 }
 
 impl<'r> Token<'r> {

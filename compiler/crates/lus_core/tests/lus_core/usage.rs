@@ -123,6 +123,7 @@ fn match_at(
         default,
         on_a_binding: false,
         place: None,
+        of: None,
     });
     b.add_at(Term::Match(id), Origin(origin))
 }

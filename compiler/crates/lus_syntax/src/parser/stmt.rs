@@ -538,6 +538,7 @@ fn starts_an_expression(kind: TokenKind) -> bool {
             | TokenKind::KwLinear
             | TokenKind::KwGhost
             | TokenKind::KwTracked
+            | TokenKind::KwProp
             | TokenKind::KwAsync
             | TokenKind::KwAwait
             | TokenKind::Name

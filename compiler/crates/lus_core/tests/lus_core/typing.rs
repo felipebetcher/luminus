@@ -863,6 +863,7 @@ fn match_on_nat(run: &mut Run, level: Lvl) -> TermId {
         default: None,
         on_a_binding: false,
         place: None,
+        of: None,
     });
     run.cx.store_mut().add(Term::Match(id), Origin::CHECKER)
 }

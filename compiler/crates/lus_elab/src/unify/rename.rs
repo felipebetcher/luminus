@@ -247,6 +247,17 @@ impl<'r> Rename<'r> {
                 let base = self.form(cx, depth, form, next)?;
                 self.spine(cx, depth, base, spine, next)
             }
+            // A cast that does not compute is renamed part by part
+            // (`lang.md` 1.5).
+            Value::Rigid(Head::Cast(cast), spine) => {
+                let mut parts = Vec::with_capacity(4);
+                for part in [cast.from, cast.to, cast.eq, cast.value] {
+                    parts.push(self.value(cx, depth, &part, next)?);
+                }
+                let run = cx.store_mut().add_terms(&parts);
+                let base = add(cx, Term::Cast(run));
+                self.spine(cx, depth, base, spine, next)
+            }
             // An array type is renamed part by part (`lang.md` 2.10).
             Value::Array(parts) => {
                 let elem = self.value(cx, depth, &parts.0, next)?;
@@ -701,6 +712,13 @@ impl<'r> Rename<'r> {
             }
             None => None,
         };
+        let of = match data.of {
+            Some(of) => {
+                let ty = eval_at(cx, made_in, of, rec)?;
+                Some(self.value(cx, depth, &ty, next)?)
+            }
+            None => None,
+        };
         let made = cx.store_mut().add_match(MatchData {
             scrutinee,
             type_con: data.type_con,
@@ -710,6 +728,7 @@ impl<'r> Rename<'r> {
             default,
             on_a_binding: false,
             place,
+            of,
         });
         Ok(add(cx, Term::Match(made)))
     }

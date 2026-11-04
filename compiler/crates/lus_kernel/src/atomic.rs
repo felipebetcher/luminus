@@ -479,6 +479,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             // The term of a `const` never runs; its value form does
             // (`lang.md` 2.15).
             Term::Const(_, form) => self.walk(cx, form, scale, state),
+            Term::Cast(_) => Err(self.refuse(at, Why::Malformed)),
             Term::Proj(base, _, _) => self.walk(cx, base, scale, state),
             Term::Meta(_) | Term::MetaIn(..) => Err(self.refuse(at, Why::Meta)),
             // A name, a literal, a type and a proof run nothing.

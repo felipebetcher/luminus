@@ -3109,6 +3109,7 @@ mod shells {
             indices: empty,
             level,
             class: Some(Class::Many),
+            claim: false,
             ctors: Vec::new(),
             tagged,
         });

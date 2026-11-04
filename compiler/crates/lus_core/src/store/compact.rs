@@ -200,6 +200,7 @@ impl Tail {
                 self.term_at(store, value, next)?,
             ),
             Term::Form(id) => Term::Form(self.form(store, id, next)?),
+            Term::Cast(parts) => Term::Cast(self.list(store, parts, next)?),
         };
         let moved = store.add(made, origin);
         self.moved_terms.insert(term.index(), moved);
@@ -341,12 +342,17 @@ impl Tail {
             }),
             None => None,
         };
+        let of = match data.of {
+            Some(of) => Some(self.term_at(store, of, rec)?),
+            None => None,
+        };
         let made = MatchData {
             scrutinee: self.term_at(store, data.scrutinee, rec)?,
             motive: self.term_at(store, data.motive, rec)?,
             branches: store.add_branches(&branches),
             default,
             place,
+            of,
             ..data
         };
         Ok(store.add_match(made))

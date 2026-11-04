@@ -770,8 +770,10 @@ impl<'a, 'r> Walk<'a, 'r> {
         }
         let next = rec.saturating_add(1);
         let node = self.cx.store().term(term).ok_or(CoreError::BadId)?;
+        // A cast is its value, so the value stands where the cast does
+        // (`lang.md` 1.5).
         let tail = match node {
-            Term::Let(_) | Term::Match(_) => self.tail,
+            Term::Let(_) | Term::Match(_) | Term::Cast(_) => self.tail,
             _ => std::mem::take(&mut self.tail),
         };
         // A path given as a result of class `ghost` is only mentioned.
@@ -867,6 +869,15 @@ impl<'a, 'r> Walk<'a, 'r> {
             }
             Term::Let(id) => self.binding(id, origin, scale, next),
             Term::Match(id) => self.match_on(id, origin, scale, next),
+            // The two types and the proof are erased; the value is what the
+            // cast is (`lang.md` 1.5).
+            Term::Cast(parts) => {
+                let data = self.cx.store().cast(parts).ok_or(CoreError::BadId)?;
+                self.erased_position(data.from, next)?;
+                self.erased_position(data.to, next)?;
+                self.erased_position(data.eq, next)?;
+                self.count(data.value, scale, next)
+            }
             Term::Lam(telescope, body) => {
                 self.lam(term, (telescope, body), origin, scale, expected, next)?;
                 Ok(Flow::Normal)

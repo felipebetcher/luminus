@@ -686,6 +686,14 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
                     quote_bound(cx, sink, vars, depth, *id, &env.clone(), mode, next)?
                 }
                 Head::Form(form) => quote_form(cx, sink, vars, depth, form, mode, next)?,
+                Head::Cast(cast) => {
+                    let mut parts = [TermId::new(0); 4];
+                    for (at, part) in [cast.from, cast.to, cast.eq, cast.value].iter().enumerate() {
+                        parts[at] = quote_in(cx, sink, vars, depth, part, mode, next)?;
+                    }
+                    let run = sink.terms(cx, &parts);
+                    sink.term(cx, Term::Cast(run))
+                }
             };
             quote_spine(cx, sink, vars, depth, base, spine, mode, next)
         }
@@ -1627,6 +1635,13 @@ fn quote_match<'r, V: Vars<'r>, S: Sink<'r>>(
         }
         None => None,
     };
+    let of = match data.of {
+        Some(of) => {
+            let of = eval_at(cx, made_in, of, rec)?;
+            Some(quote_in(cx, sink, vars, depth, &of, mode, next)?)
+        }
+        None => None,
+    };
     let made = sink.matching(
         cx,
         MatchData {
@@ -1638,6 +1653,7 @@ fn quote_match<'r, V: Vars<'r>, S: Sink<'r>>(
             default,
             on_a_binding: data.on_a_binding,
             place,
+            of,
         },
     );
     Ok(sink.term(cx, Term::Match(made)))

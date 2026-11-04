@@ -1666,6 +1666,11 @@ fn case_match<'r>(
             .map_err(|_| ElabError::Core(CoreError::Malformed))?;
         let branches = ctx.cx_mut().store_mut().add_branches(&branches);
         let motive_name = ctx.no_name();
+        // A proof is taken apart by the type it is of (`lang.md` 1.5).
+        let of = match ctx.local_at(level).map(|local| local.ty) {
+            Some(ty) if ctx.is_claim(&ty) => Some(ctx.quote(&ty)?),
+            _ => None,
+        };
         let id = ctx.cx_mut().store_mut().add_match(MatchData {
             scrutinee,
             type_con: Some(type_con),
@@ -1675,6 +1680,7 @@ fn case_match<'r>(
             default: None,
             on_a_binding: false,
             place: None,
+            of,
         });
         Ok(ctx.add(Term::Match(id), origin))
     })?;

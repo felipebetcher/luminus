@@ -29,7 +29,7 @@ use crate::signature::{Builtins, Computed, Signature};
 use crate::store::TermStore;
 use crate::term::{FixKind, Form, MatchData, Range, Role, Term};
 use crate::term::{Unfold, Written};
-use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Lazy, Spine};
+use crate::value::{Args, CastValue, Closure, Elim, Env, FormValue, Head, Lazy, Spine};
 use crate::value::{UnfoldHead, Value, Work};
 
 /// A variable that a `match` gave a definition.
@@ -1654,7 +1654,135 @@ pub fn eval_at<'r>(
             }
             Ok(form_value(cx.region(), form_parts(cx, env, form, next)?))
         }
+        Term::Cast(parts) => {
+            let data = cx.store.cast(parts).ok_or(CoreError::BadId)?;
+            let from = eval_at(cx, env, data.from, next)?;
+            let to = eval_at(cx, env, data.to, next)?;
+            let value = eval_at(cx, env, data.value, next)?;
+            cast_value(cx, (from, to), data.eq, env, value, next)
+        }
     }
+}
+
+/// `cast(from, to, e, value)` once its parts are evaluated (`lang.md` 1.5).
+/// Where the two types are plainly one, the cast is its value: that is
+/// Cast-Refl where evaluation sees it without comparing. Anywhere else it
+/// is a cast that does not compute here, and conversion takes it away where
+/// the two types convert.
+///
+/// # Cost
+///
+/// One [`plainly_same`] of the two types, and the proof evaluated only
+/// where the cast stays.
+fn cast_value<'r>(
+    cx: &Cx<'r>,
+    (from, to): (Value<'r>, Value<'r>),
+    eq: TermId,
+    env: &Env<'r>,
+    value: Value<'r>,
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
+    if plainly_same(cx, &from, &to, depth)? {
+        return Ok(value);
+    }
+    let eq = eval_at(cx, env, eq, depth)?;
+    let parts = cx.region().alloc(CastValue {
+        from,
+        to,
+        eq,
+        value,
+    });
+    Ok(Value::Rigid(Head::Cast(parts), Spine::new()))
+}
+
+/// How deep [`plainly_same`] reads before it says no.
+const PLAIN_DEPTH: u32 = 32;
+
+/// Whether two values are one by their forms alone, with nothing compared
+/// past what their heads say: the same variable or global applied to
+/// arguments that are plainly one, the same former or constructor so
+/// applied, one literal, a sort at one level, one closure. It is a part of
+/// conversion that needs no unknown solved and no level written, so
+/// evaluation may ask it; a `false` says nothing.
+///
+/// # Cost
+///
+/// Forces each node it reads, and reads at most [`PLAIN_DEPTH`] levels of
+/// the two values.
+pub fn plainly_same<'r>(
+    cx: &Cx<'r>,
+    left: &Value<'r>,
+    right: &Value<'r>,
+    depth: u32,
+) -> Result<bool, CoreError> {
+    plain_at(cx, left, right, depth, 0)
+}
+
+fn plain_at<'r>(
+    cx: &Cx<'r>,
+    left: &Value<'r>,
+    right: &Value<'r>,
+    depth: u32,
+    walked: u32,
+) -> Result<bool, CoreError> {
+    if walked >= PLAIN_DEPTH {
+        return Ok(false);
+    }
+    let walked = walked.saturating_add(1);
+    let left = force_at(cx, *left, depth)?;
+    let right = force_at(cx, *right, depth)?;
+    let all = |xs: &[Value<'r>], ys: &[Value<'r>]| -> Result<bool, CoreError> {
+        if xs.len() != ys.len() {
+            return Ok(false);
+        }
+        for (x, y) in xs.iter().zip(ys) {
+            if !plain_at(cx, x, y, depth, walked)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    let spines = |xs: &Spine<'r>, ys: &Spine<'r>| -> Result<bool, CoreError> {
+        if xs.len() != ys.len() {
+            return Ok(false);
+        }
+        for (x, y) in xs.iter().zip(ys.iter()) {
+            match (x, y) {
+                (Elim::App(xs), Elim::App(ys)) => {
+                    if !all(xs, ys)? {
+                        return Ok(false);
+                    }
+                }
+                (Elim::Proj(a, _), Elim::Proj(b, _)) if a == b => {}
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
+    };
+    let same_closure = |a: &Closure<'r>, b: &Closure<'r>| {
+        a.telescope == b.telescope && a.body == b.body && a.env.address() == b.env.address()
+    };
+    Ok(match (&left, &right) {
+        (Value::Rigid(Head::Var(a), xs), Value::Rigid(Head::Var(b), ys)) => {
+            a == b && spines(xs, ys)?
+        }
+        (Value::Rigid(Head::Global(a), xs), Value::Rigid(Head::Global(b), ys)) => {
+            a == b && spines(xs, ys)?
+        }
+        (Value::TypeCon(a, xs), Value::TypeCon(b, ys)) => a == b && all(xs, ys)?,
+        (Value::Ctor(a, xs), Value::Ctor(b, ys)) => a == b && all(xs, ys)?,
+        (Value::Nat(a), Value::Nat(b)) => a == b,
+        (Value::Integer(a, x), Value::Integer(b, y)) => a == b && x == y,
+        (Value::Str(a), Value::Str(b)) => a == b,
+        (Value::Sort(a, _), Value::Sort(b, _)) => a == b,
+        (Value::Array(a), Value::Array(b)) => {
+            plain_at(cx, &a.0, &b.0, depth, walked)? && plain_at(cx, &a.1, &b.1, depth, walked)?
+        }
+        (Value::Pi(a, x), Value::Pi(b, y)) => x == y && same_closure(a, b),
+        (Value::Lam(a), Value::Lam(b)) => same_closure(a, b),
+        (Value::TupleTy(a, x), Value::TupleTy(b, y)) => x == y && same_closure(a, b),
+        _ => false,
+    })
 }
 
 /// A built-in form of memory with its parts evaluated. Nothing computes on
@@ -1808,11 +1936,17 @@ fn no_values<'r>() -> Args<'r> {
 pub(crate) fn global_value<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Value<'r>, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
     match (decl.body, decl.unfold) {
-        (Some(body), Unfold::Transparent) if !cx.signature.is_action(id) => Ok(Value::Unfold(
-            UnfoldHead::Global(id),
-            Spine::new(),
-            cx.global_work(id, body),
-        )),
+        // A lemma never unfolds: its value is a proof, and no rule reads one
+        // (`lang.md` 1.5).
+        (Some(body), Unfold::Transparent)
+            if !cx.signature.is_action(id) && !cx.signature.is_lemma(id) =>
+        {
+            Ok(Value::Unfold(
+                UnfoldHead::Global(id),
+                Spine::new(),
+                cx.global_work(id, body),
+            ))
+        }
         _ => Ok(Value::Rigid(Head::Global(id), Spine::new())),
     }
 }
@@ -4449,6 +4583,10 @@ pub fn match_value<'r>(
         }
         // A tuple has one branch, which binds every field.
         Value::Tuple(_, fields) => take_branch(cx, &data, None, fields.to_vec(), &env, next),
+        // A proof says nothing by its value: the `match` takes its one
+        // branch where the indices it is at are plainly the constructor's
+        // (`lang.md` 1.5).
+        proof if let Some(taken) = proof_branch(cx, &data, proof, &env, next)? => Ok(taken),
         Value::Rigid(head, mut spine) => {
             spine.push(cx.region(), Elim::Match(id, env));
             Ok(Value::Rigid(head, spine))
@@ -4465,6 +4603,135 @@ pub fn match_value<'r>(
         // A `match` on a function or on a sort is a term that cannot be.
         _ => Err(CoreError::Malformed),
     }
+}
+
+/// The branch a `match` on a proof takes whatever the proof is, where the
+/// claim has one constructor and the indices the scrutinee is at are those
+/// the constructor gives at the projections of the proof (`lang.md` 1.5):
+/// Cast-Refl at the indices, where evaluation sees it with no comparison
+/// ([`plainly_same`]). `None` where it does not take it: the `match` waits,
+/// and conversion compares the indices in full.
+///
+/// # Cost
+///
+/// The type of the scrutinee evaluated, one projection per field, the
+/// result indices of the constructor evaluated and each compared by
+/// [`plainly_same`]; the branch evaluated where they agree.
+pub(crate) fn proof_branch<'r>(
+    cx: &Cx<'r>,
+    data: &MatchData,
+    scrutinee: Value<'r>,
+    env: &Env<'r>,
+    depth: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let Some((ctor, fields)) = proof_fields(cx, data, scrutinee, env, depth, plainly_same)? else {
+        return Ok(None);
+    };
+    take_branch(cx, data, Some(ctor), fields, env, depth).map(Some)
+}
+
+/// The one constructor of the claim a `match` on a proof takes apart, with
+/// the projections of the proof as its fields, where `same` finds each index
+/// the scrutinee is at equal to the one the constructor gives there.
+pub(crate) fn proof_fields<'r>(
+    cx: &Cx<'r>,
+    data: &MatchData,
+    scrutinee: Value<'r>,
+    env: &Env<'r>,
+    depth: u32,
+    same: fn(&Cx<'r>, &Value<'r>, &Value<'r>, u32) -> Result<bool, CoreError>,
+) -> Result<Option<(CtorId, Vec<Value<'r>>)>, CoreError> {
+    let (Some(of), Some(type_con)) = (data.of, data.type_con) else {
+        return Ok(None);
+    };
+    let Some(indices) = proof_indices(cx, (of, type_con), scrutinee, env, depth)? else {
+        return Ok(None);
+    };
+    for (written, at) in indices.pairs {
+        if !same(cx, &written, &at, depth)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some((indices.ctor, indices.fields)))
+}
+
+/// What [`proof_indices`] reads off a `match` on a proof: its one
+/// constructor, the projections of the proof as its fields, and each index
+/// the constructor gives beside the one the scrutinee is at.
+pub(crate) struct ProofIndices<'r> {
+    /// The one constructor of the claim.
+    pub ctor: CtorId,
+    /// The fields of the proof, as its projections.
+    pub fields: Vec<Value<'r>>,
+    /// Each index the constructor gives at the fields, and the one the
+    /// scrutinee is at.
+    pub pairs: Vec<(Value<'r>, Value<'r>)>,
+}
+
+/// The parts of a `match` on a proof that the indices are compared by:
+/// `None` where the claim is not one of one constructor, or the type the
+/// `match` holds is no application of it.
+pub(crate) fn proof_indices<'r>(
+    cx: &Cx<'r>,
+    (of, type_con): (TermId, TypeConId),
+    scrutinee: Value<'r>,
+    env: &Env<'r>,
+    depth: u32,
+) -> Result<Option<ProofIndices<'r>>, CoreError> {
+    let decl = cx.signature.type_con(type_con).ok_or(CoreError::BadId)?;
+    let [ctor] = decl.ctors.as_slice() else {
+        return Ok(None);
+    };
+    let ctor = *ctor;
+    let params = cx.store.telescope_len(decl.params) as usize;
+    let Value::TypeCon(found, args) = force_at(cx, eval_at(cx, env, of, depth)?, depth)? else {
+        return Ok(None);
+    };
+    if found != type_con || args.len() < params {
+        return Ok(None);
+    }
+    let ctor_decl = cx.signature.ctor(ctor).ok_or(CoreError::BadId)?;
+    let names: Vec<Name> = cx
+        .store
+        .telescope(ctor_decl.fields)
+        .ok_or(CoreError::BadId)?
+        .iter()
+        .map(|binder| binder.name)
+        .collect();
+    let mut fields = Vec::with_capacity(names.len());
+    for (place, name) in names.into_iter().enumerate() {
+        fields.push(project_at(cx, scrutinee, count(place), name, depth)?);
+    }
+    let under = Env::empty()
+        .extend(cx.region(), args.iter().take(params).cloned())
+        .extend(cx.region(), fields.iter().cloned());
+    let written = cx.store.terms(ctor_decl.result_indices).to_vec();
+    if written.len() != args.len().saturating_sub(params) {
+        return Err(CoreError::Malformed);
+    }
+    let mut pairs = Vec::with_capacity(written.len());
+    for (term, at) in written.into_iter().zip(args.iter().skip(params)) {
+        pairs.push((eval_at(cx, &under, term, depth)?, *at));
+    }
+    Ok(Some(ProofIndices {
+        ctor,
+        fields,
+        pairs,
+    }))
+}
+
+/// The branch of a constructor of a `match`, with its fields: what
+/// conversion takes where Cast-Refl holds at a `match` on a proof
+/// (`lang.md` 1.5).
+pub(crate) fn branch_of<'r>(
+    cx: &Cx<'r>,
+    data: &MatchData,
+    ctor: CtorId,
+    fields: Vec<Value<'r>>,
+    env: &Env<'r>,
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
+    take_branch(cx, data, Some(ctor), fields, env, depth)
 }
 
 /// The branch of this constructor, or the catch-all when it has none. The body

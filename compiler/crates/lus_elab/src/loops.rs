@@ -2718,6 +2718,7 @@ fn open_fuel<'r>(
         default: None,
         on_a_binding: false,
         place: None,
+        of: None,
     });
     Ok(ctx.add(Term::Match(id), plan.origin))
 }
@@ -2836,6 +2837,11 @@ fn state_prefix<'r>(ctx: &Ctx<'_, 'r>, written: ExprId) -> Elab<'r, (Written, Ex
             ctx,
             at,
             "`free` at the head of a state's type says what its class says already: leave it out",
+        )),
+        AstMark::Prop => Err(function::plain_prefix_error(
+            ctx,
+            at,
+            crate::expr::PROP_PLACE,
         )),
     }
 }

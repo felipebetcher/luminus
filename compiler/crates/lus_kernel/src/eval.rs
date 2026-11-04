@@ -579,6 +579,7 @@ fn eval_term<S: Terms>(
         // A `const` is its value form: typing checked that the term computes
         // to it, and the term itself never runs (`lang.md` 2.15).
         Term::Const(_, form) => eval(kernel, env, form)?,
+        Term::Cast(_) => return Err(kernel.refuse(at, Why::Malformed)),
         Term::Var(ix) => match env.get(ix) {
             Some(value) => value.clone(),
             None => return Err(kernel.refuse(at, Why::Malformed)),

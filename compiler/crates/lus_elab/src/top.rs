@@ -1596,6 +1596,10 @@ fn zonk_global_ty<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId) -> Elab<'r, ()> {
     let zonked = zonked(ctx, ty)?;
     if zonked != ty {
         ctx.cx_mut().signature_mut().set_global_ty(global, zonked)?;
+        // A type the body settled may end in a claim only now
+        // (`lang.md` 1.5).
+        let lemma = lus_core::class::lemma_by_type(ctx.cx(), zonked).unwrap_or(false);
+        ctx.cx_mut().signature_mut().set_lemma(global, lemma)?;
     }
     Ok(())
 }

@@ -988,6 +988,11 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
                 metas_of_term(cx, argument, found);
             }
         }
+        Term::Cast(parts) => {
+            for &part in &cx.store().terms(parts).to_vec() {
+                metas_of_term(cx, part, found);
+            }
+        }
         Term::Pi(telescope, body, _) | Term::Lam(telescope, body) => {
             metas_of_telescope(cx, telescope, found);
             metas_of_term(cx, body, found);

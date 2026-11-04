@@ -64,7 +64,26 @@ use crate::nat::{self, BigUint};
 use crate::term::BranchData;
 use crate::value::UnfoldHead;
 use crate::value::Value;
-use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Identity, Spine};
+use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Identity, Lazy, Spine};
+
+/// Where the declared types of a list of arguments are read, so that
+/// conversion skips the arguments whose declared type is a claim or a type
+/// that is all there is of its values (`lang.md` 1.5). It reads the type the
+/// binder, the field or the item is declared at, and never asks which terms
+/// are proofs.
+#[derive(Clone, Copy)]
+enum Declared<'r> {
+    /// No declared type is read.
+    Nothing,
+    /// The parameters and then the indices of a type former.
+    Former(crate::ids::TypeConId),
+    /// The parameters of the type of a constructor, and then its fields.
+    Ctor(CtorId),
+    /// The binders of the type of the callee, a function type.
+    Callee(Value<'r>),
+    /// The fields of the type a tuple was written with.
+    Tuple(Lazy<'r>),
+}
 
 /// What a comparison says about two values.
 #[derive(Clone, Debug)]
@@ -558,21 +577,142 @@ impl<'r> Conversion<'_, 'r> {
         right: &Value<'r>,
     ) -> Result<Conv<'r>, CoreError> {
         let found = self.values_as_they_are(at, left, right)?;
-        if !matches!(found, Conv::Different { .. })
-            || self.reading_bound
-            || at.mode == ConvMode::Rigid
-            || !self.cx.has_bound_values()
-        {
+        if !matches!(found, Conv::Different { .. }) {
             return Ok(found);
         }
-        let read_left = self.read_bound(at, left)?;
-        let read_right = self.read_bound(at, right)?;
-        if read_left.is_none() && read_right.is_none() {
-            return Ok(found);
+        if !self.reading_bound && at.mode != ConvMode::Rigid && self.cx.has_bound_values() {
+            let read_left = self.read_bound(at, left)?;
+            let read_right = self.read_bound(at, right)?;
+            if read_left.is_some() || read_right.is_some() {
+                let left = read_left.unwrap_or(*left);
+                let right = read_right.unwrap_or(*right);
+                return self.values(at.deeper()?, &left, &right);
+            }
         }
-        let left = read_left.unwrap_or(*left);
-        let right = read_right.unwrap_or(*right);
-        self.values(at.deeper()?, &left, &right)
+        match self.eta_holds(at, left, right)? {
+            true => Ok(Conv::Equal),
+            false => Ok(found),
+        }
+    }
+
+    /// Whether two values are one by eta for tuples and records, compared
+    /// in full and solving no unknown: an attempt that fails leaves nothing
+    /// behind, and the difference found as the two stand is the answer.
+    fn eta_holds(
+        &mut self,
+        at: At,
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<bool, CoreError> {
+        let mut run = Conversion {
+            cx: &mut *self.cx,
+            levels: &mut *self.levels,
+            flex: &mut NoSolving,
+            path: Vec::new(),
+            under: Vec::new(),
+            pending: Vec::new(),
+            reading_bound: self.reading_bound,
+            same: IdMap::default(),
+            found: Vec::new(),
+            asked: 0,
+            apart: IdMap::default(),
+        };
+        let full = At {
+            mode: ConvMode::Full,
+            ..at
+        };
+        let answer = run.eta_records(full, left, right)?;
+        let pending = std::mem::take(&mut run.pending);
+        if !matches!(answer, Some(Conv::Equal)) {
+            return Ok(false);
+        }
+        self.pending.extend(pending);
+        Ok(true)
+    }
+
+    /// Eta for tuples and records (`lang.md` 1.5): a value is the tuple of
+    /// its fields, and a value of a `type` of one constructor that refines
+    /// no index is that constructor applied to its fields. It is the last
+    /// rule tried, once the two are found different as they stand and as the
+    /// bindings of the scope read them: a stuck value against a tuple, or
+    /// against such a constructor, is compared field by field through its
+    /// projections. `None` where neither side is one.
+    fn eta_records(
+        &mut self,
+        at: At,
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<Option<Conv<'r>>, CoreError> {
+        let at = at.deeper()?;
+        let left = force_at(self.cx, *left, at.rec)?;
+        let right = force_at(self.cx, *right, at.rec)?;
+        let here = (&left, &right);
+        match (&left, &right) {
+            (Value::Tuple(ty, fields), Value::Rigid(..)) => {
+                let projected =
+                    self.projections(&right, &self.tuple_names(*ty, fields.len(), at)?)?;
+                self.args(
+                    at,
+                    here,
+                    (fields, &projected),
+                    Step::Field,
+                    Declared::Tuple(*ty),
+                )
+                .map(Some)
+            }
+            (Value::Rigid(..), Value::Tuple(ty, fields)) => {
+                let projected =
+                    self.projections(&left, &self.tuple_names(*ty, fields.len(), at)?)?;
+                self.args(
+                    at,
+                    here,
+                    (&projected, fields),
+                    Step::Field,
+                    Declared::Tuple(*ty),
+                )
+                .map(Some)
+            }
+            (Value::Ctor(id, args), Value::Rigid(..)) => match self.record(*id)? {
+                Some((params, names)) => {
+                    let mut projected = args.get(..params).unwrap_or_default().to_vec();
+                    projected.extend(self.projections(&right, &names)?);
+                    self.args(
+                        at,
+                        here,
+                        (args, &projected),
+                        Step::Argument,
+                        Declared::Ctor(*id),
+                    )
+                    .map(Some)
+                }
+                None => Ok(None),
+            },
+            (Value::Rigid(..), Value::Ctor(id, args)) => match self.record(*id)? {
+                Some((params, names)) => {
+                    let mut projected = args.get(..params).unwrap_or_default().to_vec();
+                    projected.extend(self.projections(&left, &names)?);
+                    self.args(
+                        at,
+                        here,
+                        (&projected, args),
+                        Step::Argument,
+                        Declared::Ctor(*id),
+                    )
+                    .map(Some)
+                }
+                None => Ok(None),
+            },
+            _ => Ok(None),
+        }
+    }
+
+    /// The names of the fields of the type a tuple was written with, for the
+    /// projections eta writes; nameless where the type is no tuple type.
+    fn tuple_names(&self, ty: Lazy<'r>, count: usize, at: At) -> Result<Vec<Name>, CoreError> {
+        Ok(match force_at(self.cx, ty.get(self.cx, at.rec)?, at.rec)? {
+            Value::TupleTy(closure, _) => self.telescope_names(closure.telescope),
+            _ => nameless(index(count)),
+        })
     }
 
     /// `value` read as the constructor of a branch, with the rest of its
@@ -766,7 +906,306 @@ impl<'r> Conversion<'_, 'r> {
         if matches!(left, Value::Unfold(..)) || matches!(right, Value::Unfold(..)) {
             return self.calls(at, left, right);
         }
+        if self.cast_in_the_way(left) || self.cast_in_the_way(right) {
+            return self.casts(at, left, right);
+        }
+        if let Some(answer) = self.equalities(at, left, right)? {
+            return Ok(answer);
+        }
         self.shapes(at, left, right)
+    }
+
+    /// The parts of an application of `Eq`: its type and its two sides.
+    fn equality_parts(&self, value: &Value<'r>) -> Option<[Value<'r>; 3]> {
+        let Value::TypeCon(id, args) = value else {
+            return None;
+        };
+        if self.cx.signature().builtins().type_con(Known::PreludeEq) != Some(*id) {
+            return None;
+        }
+        match args.as_slice() {
+            [ty, left, right] => Some([*ty, *left, *right]),
+            _ => None,
+        }
+    }
+
+    /// Two values of which one at least is an `Eq`, compared by what the
+    /// `Eq` computes to (`lang.md` 1.5): two of them by their arguments
+    /// first, and then by what each computes to. `None` where neither side
+    /// is an `Eq`, or no `Eq` computes and the arguments say the answer.
+    fn equalities(
+        &mut self,
+        at: At,
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<Option<Conv<'r>>, CoreError> {
+        let (mine, theirs) = (self.equality_parts(left), self.equality_parts(right));
+        if mine.is_none() && theirs.is_none() {
+            return Ok(None);
+        }
+        // Two of them meet by their arguments, where an unknown among them is
+        // solved as at any former. What both compute to is not compared: two
+        // equalities of data compute field by field, as deep as the data,
+        // and two claims of one type are compared as types only where a proof
+        // of one is given for the other, which their arguments decide.
+        if mine.is_some() && theirs.is_some() {
+            return Ok(None);
+        }
+        let names = [Name(0); 4];
+        let computed = |run: &mut Self, parts: Option<[Value<'r>; 3]>| match parts {
+            Some([ty, one, other]) => {
+                crate::equality::unfold_eq(run.cx, at.depth, (&ty, &one, &other), names, at.rec)
+            }
+            None => Ok(None),
+        };
+        let left_now = computed(self, mine)?;
+        let right_now = computed(self, theirs)?;
+        if left_now.is_none() && right_now.is_none() {
+            return Ok(None);
+        }
+        let left = left_now.unwrap_or(*left);
+        let right = right_now.unwrap_or(*right);
+        self.values(at.deeper()?, &left, &right).map(Some)
+    }
+
+    /// Whether a value is stuck on a cast, or on a `match` on a proof: what
+    /// Cast-Refl may take away (`lang.md` 1.5).
+    fn cast_in_the_way(&self, value: &Value<'r>) -> bool {
+        let Value::Rigid(head, spine) = value else {
+            return false;
+        };
+        matches!(head, Head::Cast(_))
+            || spine.iter().any(|elim| match elim {
+                Elim::Match(id, _) => self
+                    .cx
+                    .store()
+                    .match_data(*id)
+                    .is_some_and(|data| data.of.is_some()),
+                _ => false,
+            })
+    }
+
+    /// Two values of which one at least is stuck on a cast or on a `match` on
+    /// a proof. Conversion tries the congruence of two casts, then Cast-Refl
+    /// on the left and on the right, and takes the first that holds
+    /// (`lang.md` 1.5): a cast whose two types convert is its value, and a
+    /// `match` on a proof whose indices convert with its constructor's is
+    /// its branch. Where none holds, the two are compared as they stand.
+    fn casts(
+        &mut self,
+        at: At,
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
+        let both = matches!(
+            (left, right),
+            (
+                Value::Rigid(Head::Cast(_), _),
+                Value::Rigid(Head::Cast(_), _)
+            )
+        );
+        if both {
+            let congruent = self.attempt(at, |run, at| run.shapes(at, left, right))?;
+            if congruent.is_equal() {
+                return Ok(congruent);
+            }
+        }
+        if let Some(taken) = self.cast_refl(at, left)? {
+            return self.values(at.deeper()?, &taken, right);
+        }
+        if let Some(taken) = self.cast_refl(at, right)? {
+            return self.values(at.deeper()?, left, &taken);
+        }
+        self.shapes(at, left, right)
+    }
+
+    /// `value` with the first cast or `match` on a proof it is stuck on
+    /// taken away by Cast-Refl, and the rest of its spine run on what is
+    /// left; `None` where that step does not hold.
+    fn cast_refl(&mut self, at: At, value: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
+        let Value::Rigid(head, spine) = value else {
+            return Ok(None);
+        };
+        let region = self.cx.region();
+        if let Head::Cast(cast) = head {
+            let (from, to) = (cast.from, cast.to);
+            if self.converts(at, &from, &to)? {
+                return apply_spine(self.cx, cast.value, *spine, at.rec).map(Some);
+            }
+            return Ok(None);
+        }
+        let elims = spine.as_slice();
+        for (place, elim) in elims.iter().enumerate() {
+            let Elim::Match(id, env) = elim else {
+                continue;
+            };
+            let data = self.cx.store().match_data(*id).ok_or(CoreError::BadId)?;
+            let (Some(of), Some(type_con)) = (data.of, data.type_con) else {
+                continue;
+            };
+            let scrutinee = Value::Rigid(*head, Spine::of(region, &elims[..place]));
+            let found =
+                crate::eval::proof_indices(self.cx, (of, type_con), scrutinee, env, at.rec)?;
+            let Some(found) = found else {
+                return Ok(None);
+            };
+            for (written, held) in &found.pairs {
+                if !self.converts(at, written, held)? {
+                    return Ok(None);
+                }
+            }
+            let taken =
+                crate::eval::branch_of(self.cx, &data, found.ctor, found.fields, env, at.rec)?;
+            let rest = Spine::of(region, &elims[place.saturating_add(1)..]);
+            return apply_spine(self.cx, taken, rest, at.rec).map(Some);
+        }
+        Ok(None)
+    }
+
+    /// Whether two values convert, as the premise of a rule: a comparison
+    /// in full, which unfolds what stands in the way and reads the bindings
+    /// of the scope, and solves no unknown. Its level equalities join this
+    /// run only where it holds.
+    fn converts(&mut self, at: At, left: &Value<'r>, right: &Value<'r>) -> Result<bool, CoreError> {
+        let mut run = Conversion {
+            cx: &mut *self.cx,
+            levels: &mut *self.levels,
+            flex: &mut NoSolving,
+            path: Vec::new(),
+            under: Vec::new(),
+            pending: Vec::new(),
+            reading_bound: self.reading_bound,
+            same: IdMap::default(),
+            found: Vec::new(),
+            asked: 0,
+            apart: IdMap::default(),
+        };
+        let full = At {
+            mode: ConvMode::Full,
+            ..at
+        };
+        let answer = run.values(full, left, right)?;
+        let pending = std::mem::take(&mut run.pending);
+        if !answer.is_equal() {
+            return Ok(false);
+        }
+        self.pending.extend(pending);
+        Ok(true)
+    }
+
+    /// Whether the place `place` of a list is declared at a type that is all
+    /// there is of its values, a claim or a token (`lang.md` 1.5), reading
+    /// the binders before it at the values `args` gives.
+    fn irrelevant(
+        &self,
+        at: At,
+        declared: Declared<'r>,
+        args: &[Value<'r>],
+        place: usize,
+    ) -> Result<bool, CoreError> {
+        let Some(ty) = self.declared_type(at, declared, args, place)? else {
+            return Ok(false);
+        };
+        let none = |_: Lvl| None;
+        let locals = crate::class::Locals::Lookup(at.depth, &none);
+        crate::class::all_there_is(self.cx, locals, &ty)
+    }
+
+    /// The type the place `place` of a list is declared at, read at the
+    /// values before it.
+    fn declared_type(
+        &self,
+        at: At,
+        declared: Declared<'r>,
+        args: &[Value<'r>],
+        place: usize,
+    ) -> Result<Option<Value<'r>>, CoreError> {
+        let signature = self.cx.signature();
+        match declared {
+            Declared::Nothing => Ok(None),
+            Declared::Former(id) => {
+                let decl = signature.type_con(id).ok_or(CoreError::BadId)?;
+                let params = self.cx.store().telescope_len(decl.params) as usize;
+                let (params_id, indices_id) = (decl.params, decl.indices);
+                match place < params {
+                    true => self.telescope_type(at, Env::empty(), params_id, args, place),
+                    false => {
+                        let env = Env::empty()
+                            .extend(self.cx.region(), args.iter().take(params).cloned());
+                        let rest = args.get(params..).unwrap_or_default();
+                        self.telescope_type(at, env, indices_id, rest, place - params)
+                    }
+                }
+            }
+            Declared::Ctor(id) => {
+                let ctor = signature.ctor(id).ok_or(CoreError::BadId)?;
+                let owner = signature.type_con(ctor.type_con).ok_or(CoreError::BadId)?;
+                let params = self.cx.store().telescope_len(owner.params) as usize;
+                let (params_id, fields_id) = (owner.params, ctor.fields);
+                match place < params {
+                    true => self.telescope_type(at, Env::empty(), params_id, args, place),
+                    false => {
+                        let env = Env::empty()
+                            .extend(self.cx.region(), args.iter().take(params).cloned());
+                        let rest = args.get(params..).unwrap_or_default();
+                        self.telescope_type(at, env, fields_id, rest, place - params)
+                    }
+                }
+            }
+            Declared::Callee(ty) => match force_at(self.cx, ty, at.rec)? {
+                Value::Pi(closure, _) => {
+                    self.telescope_type(at, closure.env, closure.telescope, args, place)
+                }
+                _ => Ok(None),
+            },
+            Declared::Tuple(ty) => match force_at(self.cx, ty.get(self.cx, at.rec)?, at.rec)? {
+                Value::TupleTy(closure, _) => {
+                    self.telescope_type(at, closure.env, closure.telescope, args, place)
+                }
+                _ => Ok(None),
+            },
+        }
+    }
+
+    /// The type of the binder at `place` of a telescope over `env`, with the
+    /// binders before it at the values `args` gives.
+    fn telescope_type(
+        &self,
+        at: At,
+        env: Env<'r>,
+        telescope: TelescopeId,
+        args: &[Value<'r>],
+        place: usize,
+    ) -> Result<Option<Value<'r>>, CoreError> {
+        let binders = self
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or(CoreError::BadId)?;
+        let Some(binder) = binders.get(place) else {
+            return Ok(None);
+        };
+        let ty = binder.ty;
+        let Some(before) = args.get(..place) else {
+            return Ok(None);
+        };
+        let env = env.extend(self.cx.region(), before.iter().cloned());
+        eval_at(self.cx, &env, ty, at.rec).map(Some)
+    }
+
+    /// The type of a global, where a spine on it is compared.
+    fn callee_type(&self, value: &Value<'r>) -> Result<Declared<'r>, CoreError> {
+        let id = match value {
+            Value::Rigid(Head::Global(id), _) | Value::Unfold(UnfoldHead::Global(id), _, _) => *id,
+            _ => return Ok(Declared::Nothing),
+        };
+        let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
+        Ok(Declared::Callee(eval_at(
+            self.cx,
+            &Env::empty(),
+            decl.ty,
+            0,
+        )?))
     }
 
     /// Two values of which one at least is a call that may unfold, compared
@@ -1520,20 +1959,37 @@ impl<'r> Conversion<'_, 'r> {
                 }
                 self.binders(at, (left, right), left_closure, right_closure, true)
             }
-            // The type a tuple was written with is not compared, so
-            // it is never even evaluated here.
-            (Value::Tuple(_, left_fields), Value::Tuple(_, right_fields)) => {
-                self.list(at, (left, right), (left_fields, right_fields), Step::Field)
-            }
+            // The type a tuple was written with is not compared, and it is
+            // read only where two fields differ: a field it declares a claim
+            // is equal whatever the two hold (`lang.md` 1.5).
+            (Value::Tuple(ty, left_fields), Value::Tuple(_, right_fields)) => self.args(
+                at,
+                (left, right),
+                (left_fields, right_fields),
+                Step::Field,
+                Declared::Tuple(*ty),
+            ),
             (Value::TypeCon(left_id, left_args), Value::TypeCon(right_id, right_args))
                 if left_id == right_id =>
             {
-                self.list(at, (left, right), (left_args, right_args), Step::Argument)
+                self.args(
+                    at,
+                    (left, right),
+                    (left_args, right_args),
+                    Step::Argument,
+                    Declared::Former(*left_id),
+                )
             }
             (Value::Ctor(left_id, left_args), Value::Ctor(right_id, right_args))
                 if left_id == right_id =>
             {
-                self.list(at, (left, right), (left_args, right_args), Step::Argument)
+                self.args(
+                    at,
+                    (left, right),
+                    (left_args, right_args),
+                    Step::Argument,
+                    Declared::Ctor(*left_id),
+                )
             }
             (Value::Nat(left_number), Value::Nat(right_number)) => {
                 Ok(self.answer(left_number == right_number, left, right))
@@ -1564,6 +2020,33 @@ impl<'r> Conversion<'_, 'r> {
             }
             _ => Ok(self.different(left, right)),
         }
+    }
+
+    /// The fields of a value that does not compute, one for each name, as
+    /// projections of it.
+    fn projections(&self, value: &Value<'r>, names: &[Name]) -> Result<Vec<Value<'r>>, CoreError> {
+        let mut found = Vec::with_capacity(names.len());
+        for (place, name) in names.iter().enumerate() {
+            found.push(crate::eval::project(self.cx, *value, index(place), *name)?);
+        }
+        Ok(found)
+    }
+
+    /// How many parameters the type of a constructor takes, and the names of
+    /// its fields, where the type is a record: one constructor, and no index
+    /// it refines. `None` for any other.
+    fn record(&self, id: CtorId) -> Result<Option<(usize, Vec<Name>)>, CoreError> {
+        let ctor = self.cx.signature().ctor(id).ok_or(CoreError::BadId)?;
+        let owner = self
+            .cx
+            .signature()
+            .type_con(ctor.type_con)
+            .ok_or(CoreError::BadId)?;
+        if owner.ctors.len() != 1 || self.cx.store().telescope_len(owner.indices) != 0 {
+            return Ok(None);
+        }
+        let params = self.cx.store().telescope_len(owner.params) as usize;
+        Ok(Some((params, self.telescope_names(ctor.fields))))
     }
 
     /// The unknown a call of `lane` waits on, when its vector is one.
@@ -1600,6 +2083,19 @@ impl<'r> Conversion<'_, 'r> {
             // arguments waiting on them, and the goals were not read off them:
             // what waits on each is compared.
             (Head::Decided(_), Head::Decided(_)) => Ok(Conv::Equal),
+            // Two casts are one where their types and their values are; the
+            // proofs are not compared (`lang.md` 1.5).
+            (Head::Cast(left_cast), Head::Cast(right_cast)) => {
+                let mine = [left_cast.from, left_cast.to, left_cast.value];
+                let theirs = [right_cast.from, right_cast.to, right_cast.value];
+                let (bare_left, bare_right) = (bare(left), bare(right));
+                self.list(
+                    at,
+                    (&bare_left, &bare_right),
+                    (&mine, &theirs),
+                    Step::Argument,
+                )
+            }
             (Head::Form(left_form), Head::Form(right_form)) => {
                 let (bare_left, bare_right) = (bare(left), bare(right));
                 self.forms(at, (&bare_left, &bare_right), left_form, right_form)
@@ -1771,12 +2267,37 @@ impl<'r> Conversion<'_, 'r> {
         values: (&[Value<'r>], &[Value<'r>]),
         step: fn(u32) -> Step,
     ) -> Result<Conv<'r>, CoreError> {
+        self.args(at, here, values, step, Declared::Nothing)
+    }
+
+    /// Every value of two lists, pairwise, where a place whose declared type
+    /// is all there is of its values is equal whatever the two hold
+    /// (`lang.md` 1.5). The declared type is read only at a place that is
+    /// not found equal.
+    fn args(
+        &mut self,
+        at: At,
+        here: (&Value<'r>, &Value<'r>),
+        values: (&[Value<'r>], &[Value<'r>]),
+        step: fn(u32) -> Step,
+        declared: Declared<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         if values.0.len() != values.1.len() {
             return Ok(self.different(here.0, here.1));
         }
         let mut places = Places::default();
         for (place, (left, right)) in values.0.iter().zip(values.1.iter()).enumerate() {
-            let answer = self.step(step(index(place)), |run| run.values(at, left, right))?;
+            let mark = self.mark();
+            let mut answer = self.step(step(index(place)), |run| run.values(at, left, right))?;
+            // A place that waits on an unknown keeps waiting: the unknown is
+            // solved where the two meet, whatever it stands for.
+            if matches!(answer, Conv::Different { .. })
+                && !matches!(declared, Declared::Nothing)
+                && self.irrelevant(at, declared, values.0, place)?
+            {
+                self.take_back(mark);
+                answer = Conv::Equal;
+            }
             if let Some(settled) = places.add(answer) {
                 return Ok(settled);
             }
@@ -1827,9 +2348,16 @@ impl<'r> Conversion<'_, 'r> {
             return Ok(self.different(here.0, here.1));
         }
         let mut places = Places::default();
+        // The arguments of the first call are skipped by the binders of the
+        // callee's type, where it is a global (`lang.md` 1.5).
+        let mut declared = Some(self.callee_type(here.0)?);
         for (left, right) in left.iter().zip(right.iter()) {
             let answer = match (left, right) {
-                (Elim::App(left), Elim::App(right)) | (Elim::Scope(left), Elim::Scope(right)) => {
+                (Elim::App(left), Elim::App(right)) => {
+                    let declared = declared.take().unwrap_or(Declared::Nothing);
+                    self.args(at, here, (left, right), Step::Argument, declared)?
+                }
+                (Elim::Scope(left), Elim::Scope(right)) => {
                     self.list(at, here, (left, right), Step::Argument)?
                 }
                 (Elim::Proj(left, _), Elim::Proj(right, _)) => {

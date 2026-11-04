@@ -93,6 +93,16 @@ pub fn infer_type_def<'r>(
     infer_type_def_of_class(ctx, expr, id, None)
 }
 
+/// The class written before `type`: `ghost`, `linear`, `tracked` or `free`, or `prop`,
+/// which is `ghost` and makes the type a claim (`lang.md` 1.1, 2.4).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Stated {
+    /// The class the type declares.
+    pub class: Class,
+    /// True for `prop type`.
+    pub claim: bool,
+}
+
 /// The same, with the class written before `type`, which the type declares
 /// (`lang.md` 2.4). `expr` is the whole expression, the mark included, which
 /// is what a top-level definition's value is.
@@ -100,7 +110,7 @@ pub fn infer_type_def_of_class<'r>(
     ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     id: TypeDefId,
-    class: Option<Class>,
+    class: Option<Stated>,
 ) -> Elab<'r, (TermId, Value<'r>)> {
     let Some(data) = ctx.ast().and_then(|ast| ast.type_def(id)).copied() else {
         return Err(ElabError::Core(CoreError::BadId));
@@ -147,7 +157,7 @@ fn with_what_holes_read<'r>(
     (expr, id): (ExprId, TypeDefId),
     data: &TypeDefData,
     outer: usize,
-    class: Option<Class>,
+    class: Option<Stated>,
 ) -> Elab<'r, (TermId, Value<'r>)> {
     let mut extra: Vec<Lvl> = Vec::new();
     let mut opened = false;
@@ -193,7 +203,7 @@ fn type_def<'r>(
     (expr, id): (ExprId, TypeDefId),
     data: &TypeDefData,
     outer: usize,
-    class: Option<Class>,
+    class: Option<Stated>,
     (extra, taken): (&[Lvl], Taken),
 ) -> Elab<'r, Former<'r>> {
     let origin = ctx.origin_of_expr(expr);
@@ -267,7 +277,7 @@ fn type_body<'r>(
     (binders, params, held, all): (&[Binder], &[Param<'r>], &[Binder], TelescopeId),
     (sort, self_ty, self_value, level): (TermId, TermId, &Value<'r>, LevelId),
     (outer, base, captured): (usize, Lvl, &[Captured<'r>]),
-    (class, first_site, taken): (Option<Class>, usize, Taken),
+    (class, first_site, taken): (Option<Stated>, usize, Taken),
 ) -> Elab<'r, Former<'r>> {
     let count = u32::try_from(captured.len()).unwrap_or(u32::MAX);
     // A `type` that names itself, by `Self` or by its label, has a self name
@@ -804,7 +814,7 @@ fn declare<'r>(
     kept: usize,
     level: LevelId,
     name: Name,
-    class: Option<Class>,
+    class: Option<Stated>,
 ) -> TypeConId {
     let (params, indices) = binders.split_at(kept.min(binders.len()));
     let params = ctx.cx_mut().store_mut().add_telescope(params);
@@ -814,7 +824,8 @@ fn declare<'r>(
         params,
         indices,
         level,
-        class,
+        class: class.map(|stated| stated.class),
+        claim: class.is_some_and(|stated| stated.claim),
         ctors: Vec::new(),
         tagged: None,
     })
@@ -869,9 +880,9 @@ fn declared_class<'r>(
     ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     type_con: TypeConId,
-    class: Option<Class>,
+    class: Option<Stated>,
 ) -> Elab<'r, ()> {
-    if class != Some(Class::Many) {
+    if class.map(|stated| stated.class) != Some(Class::Many) {
         return Ok(());
     }
     let structural = roles::structural_class(ctx, type_con)?;

@@ -210,6 +210,9 @@ pub fn fits(class: Class4, sort: SortClass) -> bool {
         SortClass::One => matches!(class, Class4::One | Class4::Many | Class4::Unknown),
         SortClass::Many => class == Class4::Many,
         SortClass::Tracked => matches!(class, Class4::Tracked | Class4::Zero),
+        // A claim is of class `ghost`; that it is a claim is asked apart
+        // ([`is_claim`]), since a class does not say it.
+        SortClass::Prop => class == Class4::Zero,
     }
 }
 
@@ -502,6 +505,175 @@ pub fn misfit<'r>(
 ) -> Result<Option<Misfit<'r>>, CoreError> {
     let mut walk = Walk::new(cx, locals, None);
     walk.misfit(*ty, sort, &[], None, 0)
+}
+
+/// Whether a type that stands under `locals` is a claim (rule 4 of
+/// `lang.md` 1.3): a `prop type`, `Eq`, a call of a former or a variable
+/// whose type ends in `prop Type`, a projection to a field whose type ends
+/// so, a function type whose result is a claim, a tuple of claims, and a
+/// `match` that does not reduce whose branches are claims. A cast of a type
+/// is the type it casts. A type whose head is not known yet is no claim.
+///
+/// # Cost
+///
+/// One walk down the head of the type: a function type opens its binders
+/// and reads its result, a tuple type reads each field, a `match` reads
+/// each branch body, a variable or a global evaluates its type and follows
+/// its spine.
+///
+/// # Mirrors
+///
+/// `lus_kernel` asks the same of a type from `lang.md` alone.
+pub fn is_claim<'r>(
+    cx: &Cx<'r>,
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
+) -> Result<bool, CoreError> {
+    let mut walk = Walk::new(cx, locals, None);
+    walk.claim(*ty, 0)
+}
+
+/// Whether a closed type is the type of a lemma: past its function types it
+/// ends in a claim (`lang.md` 1.5). A type that is not read yet is no
+/// lemma's.
+///
+/// # Cost
+///
+/// Evaluates the type, opens the binders of each function type it ends
+/// through, and one [`Walk::claim`] of the end.
+///
+/// # Called by
+///
+/// `lus_elab::ctx::Ctx::declare_global`, `lus_elab::top::zonk_global_ty`.
+pub fn lemma_by_type<'r>(cx: &Cx<'r>, ty: TermId) -> Result<bool, CoreError> {
+    let mut walk = Walk::new(cx, Locals::closed_in(cx), None);
+    let mut current = eval_at(cx, &Env::empty(), ty, 0)?;
+    let mut opened = 0;
+    let found = loop {
+        match force_at(cx, current, 0) {
+            Ok(Value::Pi(closure, _)) => {
+                let fresh = match walk.open(&closure, 0) {
+                    Ok(fresh) => fresh,
+                    Err(error) => break Err(error),
+                };
+                opened += fresh.len();
+                current = match close_body(cx, &closure, &fresh, 0) {
+                    Ok(body) => body,
+                    Err(error) => break Err(error),
+                };
+            }
+            Ok(end) => break walk.claim(end, 0),
+            Err(error) => break Err(error),
+        }
+    };
+    walk.close(opened);
+    found
+}
+
+/// Whether a proof of the claim `id` is taken apart wherever any value is
+/// expected (rule 4 of `lang.md` 1.3): the claim has at most one
+/// constructor, and each field of it is a claim whose type does not name
+/// the claim. Any other claim is taken apart only where a claim is expected,
+/// or where no constructor fits.
+///
+/// # Cost
+///
+/// For the one constructor, its fields opened once over fresh variables, and
+/// one [`Walk::claim`] and one walk of the term of each field type.
+pub fn taken_apart_anywhere<'r>(cx: &Cx<'r>, id: TypeConId) -> Result<bool, CoreError> {
+    let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+    let ctor = match decl.ctors.as_slice() {
+        [] => return Ok(true),
+        [only] => *only,
+        _ => return Ok(false),
+    };
+    let params = decl.params;
+    let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
+    let binders = cx
+        .store()
+        .telescope(fields)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    for binder in &binders {
+        if names_former(cx, binder.ty, id, 0)? {
+            return Ok(false);
+        }
+    }
+    let mut walk = Walk::new(cx, Locals::closed_in(cx), None);
+    let opened = walk.open(
+        &Closure {
+            env: Env::empty(),
+            telescope: params,
+            body: binders.first().map_or(TermId::new(0), |binder| binder.ty),
+        },
+        0,
+    )?;
+    let env = Env::empty().extend(cx.region(), opened.iter().cloned());
+    let mut count = opened.len();
+    let fields_open = walk.open(
+        &Closure {
+            env,
+            telescope: fields,
+            body: TermId::new(0),
+        },
+        0,
+    );
+    let found = match fields_open {
+        Ok(fresh) => {
+            count += fresh.len();
+            let first = walk.inner.len().saturating_sub(fresh.len());
+            let types: Vec<Option<Value<'r>>> = walk.inner[first..].to_vec();
+            let mut all = Ok(true);
+            for ty in types {
+                match ty.map(|ty| walk.claim(ty, 0)).unwrap_or(Ok(false)) {
+                    Ok(true) => {}
+                    other => {
+                        all = other;
+                        break;
+                    }
+                }
+            }
+            all
+        }
+        Err(error) => Err(error),
+    };
+    walk.close(count);
+    found
+}
+
+/// Whether a term names the former `id`.
+fn names_former<'r>(cx: &Cx<'r>, term: TermId, id: TypeConId, rec: u32) -> Result<bool, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+    if node == crate::term::Term::TypeCon(id) {
+        return Ok(true);
+    }
+    for child in crate::children::children(cx.store(), cx.signature(), node)? {
+        if names_former(cx, child.term, id, rec.saturating_add(1))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a type is all there is of its values (`lang.md` 1.5): a claim,
+/// a type of a declared former of `tracked Type` none of whose binders has
+/// the sort `tracked Type`, a `type` of one constructor with no field, and
+/// a tuple of such types. Two values of one such type are one value, and
+/// conversion skips them where it reads their type.
+///
+/// # Cost
+///
+/// [`is_claim`], then one more walk down the head of the type.
+pub fn all_there_is<'r>(
+    cx: &Cx<'r>,
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
+) -> Result<bool, CoreError> {
+    let mut walk = Walk::new(cx, locals, None);
+    walk.singleton(*ty, 0)
 }
 
 /// The class of a type as far as it is known: what rule 2 of `lang.md` 1.3
@@ -1888,6 +2060,9 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             }
             Head::Global(id) => self.global(id, spine, rec),
             Head::Fix(..) | Head::Decided(_) | Head::Bound(..) => Ok(self.taken(Class4::One)),
+            // A cast of a type is the type it casts (`lang.md` 1.5).
+            Head::Cast(cast) if spine.is_empty() => self.class(cast.value, rec),
+            Head::Cast(_) => Ok(self.taken(Class4::One)),
             // The frame mark of a cell is a token: it is counted, and it is
             // not in the program (`lang.md` 2.10). No other form is a type.
             Head::Form(form) => match form {
@@ -1951,7 +2126,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             self.taint();
         }
         Ok(match ended {
-            Value::Sort(_, SortClass::Zero) => Sym::zero(),
+            Value::Sort(_, SortClass::Zero | SortClass::Prop) => Sym::zero(),
             Value::Sort(_, SortClass::One) => Sym::constant(Class4::One),
             Value::Sort(_, SortClass::Many) => Sym::constant(Class4::Many),
             Value::Sort(_, SortClass::Tracked) => Sym::constant(Class4::Tracked),
@@ -1968,7 +2143,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             return Ok(Sym::param(index));
         };
         match force_at(self.cx, ty, rec)? {
-            Value::Sort(_, SortClass::Zero) => Ok(Sym::zero()),
+            Value::Sort(_, SortClass::Zero | SortClass::Prop) => Ok(Sym::zero()),
             Value::Sort(_, SortClass::Many) => Ok(Sym::constant(Class4::Many)),
             Value::Flex(..) => {
                 self.taint();
@@ -2027,7 +2202,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         }
         Ok(match current {
             Value::Sort(_, SortClass::Any) => self.taken(Class4::Unknown),
-            Value::Sort(_, SortClass::Zero) => Sym::zero(),
+            Value::Sort(_, SortClass::Zero | SortClass::Prop) => Sym::zero(),
             Value::Sort(_, SortClass::One) => Sym::constant(Class4::One),
             Value::Sort(_, SortClass::Many) => Sym::constant(Class4::Many),
             Value::Sort(_, SortClass::Tracked) => Sym::constant(Class4::Tracked),
@@ -2058,7 +2233,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         }
         Ok(match current {
             Value::Sort(_, SortClass::Any) => Some(self.taken(Class4::Unknown)),
-            Value::Sort(_, SortClass::Zero) => Some(Sym::zero()),
+            Value::Sort(_, SortClass::Zero | SortClass::Prop) => Some(Sym::zero()),
             Value::Sort(_, SortClass::Many) => Some(Sym::constant(Class4::Many)),
             Value::Sort(_, SortClass::One) => Some(self.taken(Class4::One)),
             Value::Sort(_, SortClass::Tracked) => Some(self.taken(Class4::Tracked)),
@@ -2136,6 +2311,206 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         })
     }
 
+    /// [`is_claim`] of `ty`.
+    fn claim(&mut self, ty: Value<'r>, rec: u32) -> Result<bool, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let glued = force_at_with(self.cx, ty, rec, Unfolding::No)?;
+        // A call of a definition that declares `prop Type` is a claim before
+        // anything it unfolds to is read (rule 2 of `lang.md` 1.3).
+        if let Some((id, spine)) = a_call(&glued)
+            && self.sort_ending(Head::Global(id), &spine, next)? == Some(SortClass::Prop)
+        {
+            return Ok(true);
+        }
+        let forced = force_at(self.cx, glued, rec)?;
+        Ok(match forced {
+            Value::TypeCon(id, _) => {
+                let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+                decl.claim || self.cx.signature().builtins().type_con(Known::PreludeEq) == Some(id)
+            }
+            Value::Pi(closure, _) => {
+                let fresh = self.open(&closure, next)?;
+                let found = close_body(self.cx, &closure, &fresh, next)
+                    .and_then(|body| self.claim(body, next));
+                self.close(fresh.len());
+                found?
+            }
+            Value::TupleTy(closure, _) => {
+                let fresh = self.open(&closure, next)?;
+                let opened = fresh.len();
+                let first = self.inner.len().saturating_sub(opened);
+                let types: Vec<Option<Value<'r>>> = self.inner[first..].to_vec();
+                let mut all = Ok(true);
+                for ty in types {
+                    match ty.map(|ty| self.claim(ty, next)).unwrap_or(Ok(false)) {
+                        Ok(true) => {}
+                        other => {
+                            all = other;
+                            break;
+                        }
+                    }
+                }
+                self.close(opened);
+                all?
+            }
+            Value::Rigid(head, spine) => match spine.last() {
+                Some(Elim::Match(id, env)) => {
+                    let (id, env) = (*id, *env);
+                    self.claim_branches(id, &env, next)?
+                }
+                _ => match head {
+                    Head::Cast(cast) if spine.is_empty() => self.claim(cast.value, next)?,
+                    _ => self.sort_ending(head, &spine, next)? == Some(SortClass::Prop),
+                },
+            },
+            _ => false,
+        })
+    }
+
+    /// Whether every branch of a `match` that does not reduce is a claim. A
+    /// branch that is the same `match` again adds nothing.
+    fn claim_branches(&mut self, id: MatchId, env: &Env<'r>, rec: u32) -> Result<bool, CoreError> {
+        self.matches.push(id);
+        let bodies = branch_bodies(self.cx, self.level(), id, env, rec);
+        let mut all = Ok(true);
+        for body in bodies? {
+            let opened = body.under.len();
+            self.inner.extend(body.under.iter().map(|_| None));
+            let found = match self.is_open_match(&body.value, rec) {
+                Ok(true) => Ok(true),
+                Ok(false) => self.claim(body.value, rec),
+                Err(error) => Err(error),
+            };
+            self.close(opened);
+            if !matches!(found, Ok(true)) {
+                all = found;
+                break;
+            }
+        }
+        self.matches.pop();
+        all
+    }
+
+    /// The sort the type of `head` ends in once the spine is applied and
+    /// projected, where the walk reads it: `None` where the head has no type
+    /// it knows, or the spine holds a `match`.
+    fn sort_ending(
+        &mut self,
+        head: Head<'r>,
+        spine: &Spine<'r>,
+        rec: u32,
+    ) -> Result<Option<SortClass>, CoreError> {
+        let ty = match &head {
+            Head::Var(level) => self.type_of(*level),
+            Head::Global(id) => {
+                let decl = self.cx.signature().global(*id).ok_or(CoreError::BadId)?;
+                Some(eval_at(self.cx, &Env::empty(), decl.ty, rec)?)
+            }
+            _ => None,
+        };
+        let Some(mut ty) = ty else {
+            return Ok(None);
+        };
+        for (at, elim) in spine.iter().enumerate() {
+            ty = match elim {
+                Elim::Scope(_) | Elim::Match(..) => return Ok(None),
+                Elim::App(args) => match force_at(self.cx, ty, rec)? {
+                    Value::Pi(closure, _) => close_body(self.cx, &closure, args, rec)?,
+                    _ => return Ok(None),
+                },
+                Elim::Proj(field, _) => {
+                    let before = Spine::of(self.cx.region(), spine.get(..at).unwrap_or_default());
+                    let base = Value::Rigid(head, before);
+                    match field_type_at(self.cx, &base, &ty, *field, rec) {
+                        Ok((_, found)) => found,
+                        Err(CoreError::Malformed) => return Ok(None),
+                        Err(other) => return Err(other),
+                    }
+                }
+            };
+        }
+        Ok(match force_at(self.cx, ty, rec)? {
+            Value::Sort(_, class) => Some(class),
+            _ => None,
+        })
+    }
+
+    /// [`all_there_is`] of `ty`.
+    fn singleton(&mut self, ty: Value<'r>, rec: u32) -> Result<bool, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        if self.claim(ty, next)? {
+            return Ok(true);
+        }
+        Ok(match force_at(self.cx, ty, rec)? {
+            Value::TypeCon(id, _) => {
+                let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+                match decl.ctors.as_slice() {
+                    [only] => {
+                        let ctor = self.cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
+                        self.cx.store().telescope_len(ctor.fields) == 0
+                    }
+                    _ => false,
+                }
+            }
+            Value::TupleTy(closure, _) => {
+                let fresh = self.open(&closure, next)?;
+                let opened = fresh.len();
+                let first = self.inner.len().saturating_sub(opened);
+                let types: Vec<Option<Value<'r>>> = self.inner[first..].to_vec();
+                let mut all = Ok(true);
+                for ty in types {
+                    match ty.map(|ty| self.singleton(ty, next)).unwrap_or(Ok(false)) {
+                        Ok(true) => {}
+                        other => {
+                            all = other;
+                            break;
+                        }
+                    }
+                }
+                self.close(opened);
+                all?
+            }
+            Value::Rigid(Head::Global(id), spine) => self.token_former(id, &spine, next)?,
+            _ => false,
+        })
+    }
+
+    /// Whether a global applied to what `spine` holds is a type of a
+    /// declared former of `tracked Type` none of whose binders has the sort
+    /// `tracked Type`: a token whose type is all there is of it, as an
+    /// `Access` is (`lang.md` 1.5).
+    fn token_former(
+        &mut self,
+        id: GlobalId,
+        spine: &Spine<'r>,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
+        if decl.body.is_some() || decl.kind == GlobalKind::Def {
+            return Ok(false);
+        }
+        let mut ty = force_at(self.cx, eval_at(self.cx, &Env::empty(), decl.ty, rec)?, rec)?;
+        for elim in spine {
+            let (Elim::App(args), Value::Pi(closure, _)) = (elim, &ty) else {
+                return Ok(false);
+            };
+            let opened = crate::eval::open_telescope(self.cx, closure, args, rec)?;
+            for binder in &opened {
+                if let Value::Sort(_, SortClass::Tracked) = force_at(self.cx, binder.ty, rec)? {
+                    return Ok(false);
+                }
+            }
+            ty = force_at(self.cx, close_body(self.cx, closure, args, rec)?, rec)?;
+        }
+        Ok(matches!(ty, Value::Sort(_, SortClass::Tracked)))
+    }
+
     /// The first type a sort does not hold, in `ty` (rules 2 of `lang.md`
     /// 1.3 and 1.4). A `match` that does not reduce and is no call of a
     /// definition belongs to the sort when each of its branches does, so it
@@ -2196,7 +2571,9 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         rec: u32,
     ) -> Result<Option<Misfit<'r>>, CoreError> {
         let class = self.class(ty, rec)?.base;
-        if fits(class, sort) {
+        // `prop Type` holds the claims, which a class does not tell apart
+        // from the other types of class `ghost` (rule 4 of `lang.md` 1.3).
+        if fits(class, sort) && (sort != SortClass::Prop || self.claim(ty, rec)?) {
             return Ok(None);
         }
         Ok(Some(Misfit {

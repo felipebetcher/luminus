@@ -626,6 +626,7 @@ mod tests {
             ("linear", TokenKind::KwLinear),
             ("ghost", TokenKind::KwGhost),
             ("tracked", TokenKind::KwTracked),
+            ("prop", TokenKind::KwProp),
             ("ref", TokenKind::KwRef),
             ("mut", TokenKind::KwMut),
             ("deref", TokenKind::KwDeref),

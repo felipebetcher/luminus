@@ -275,6 +275,9 @@ pub fn each_child<S: Terms + ?Sized>(
                 out(Child::here(place.at));
                 out(Child::here(place.access));
             }
+            if let Some(of) = data.of {
+                out(Child::here(of));
+            }
         }
         Term::Fix(id) => {
             let data = store.fix_data(id).ok_or(CoreError::BadId)?;
@@ -288,6 +291,7 @@ pub fn each_child<S: Terms + ?Sized>(
                 out(Child::here(part));
             }
         }
+        Term::Cast(parts) => terms(out, parts),
     }
     Ok(())
 }
@@ -417,6 +421,10 @@ fn with_children(
                 }),
                 None => None,
             };
+            let of = match data.of {
+                Some(_) => Some(next()?),
+                None => None,
+            };
             let branches = store.add_branches(&branches);
             Term::Match(store.add_match(MatchData {
                 scrutinee,
@@ -424,6 +432,7 @@ fn with_children(
                 branches,
                 default,
                 place,
+                of,
                 ..data
             }))
         }
@@ -445,6 +454,7 @@ fn with_children(
             Term::List(elem, terms_with(store, items.len(), &mut next)?)
         }
         Term::Repeat(..) => Term::Repeat(next()?, next()?, next()?),
+        Term::Cast(parts) => Term::Cast(terms_with(store, parts.len(), &mut next)?),
         Term::Form(id) => {
             let form = store.form(id).ok_or(CoreError::BadId)?;
             let count = store.form_parts(form).len();
@@ -538,6 +548,12 @@ pub fn running_parts<S: Terms + ?Sized>(
         Term::List(_, items) => terms(items, false).collect(),
         Term::Repeat(_, item, _) => vec![(item, false)],
         Term::Const(_, value) => vec![(value, false)],
+        // A cast is its value: nothing of the two types or the proof runs
+        // (`lang.md` 1.5).
+        Term::Cast(parts) => {
+            let value = *store.terms(parts).get(3).ok_or(CoreError::BadId)?;
+            vec![(value, false)]
+        }
         Term::Lam(_, body) => vec![(body, false)],
         Term::App(fun, args) => {
             let mut parts = vec![(fun, false)];

@@ -2558,6 +2558,16 @@ impl<'a, 'r> Lowering<'a, 'r> {
             // The checker computed the term: its value form is what runs
             // (`lang.md` 2.15).
             Term::Const(_, value) => self.lower(w, value, tail, rec),
+            // A cast compiles to its value: nothing runs (`lang.md` 1.5).
+            Term::Cast(parts) => {
+                let value = *self
+                    .cx
+                    .store()
+                    .terms(parts)
+                    .get(3)
+                    .ok_or_else(|| internal(origin, "a cast the store does not hold"))?;
+                self.lower(w, value, tail, rec)
+            }
             Term::List(..) | Term::Repeat(..) => self.array_value(w, term, origin, tail, rec),
             Term::Form(id) => self.form(w, id, origin, tail, rec),
             _ => Err(internal(

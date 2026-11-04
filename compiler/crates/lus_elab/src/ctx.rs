@@ -2431,6 +2431,54 @@ impl<'s, 'r> Ctx<'s, 'r> {
         level
     }
 
+    /// What a type that is an `Eq` computes to, by the table of `lang.md`
+    /// 1.5, where a function, a tuple, a call or a field meets it; `None`
+    /// for any other type, and for an `Eq` that does not compute.
+    ///
+    /// # Cost
+    ///
+    /// One force of the type, and where it is an `Eq` one
+    /// [`lus_core::equality::unfold_eq`].
+    pub fn unfold_equality(&mut self, ty: &Value<'r>) -> Elab<'r, Option<Value<'r>>> {
+        let forced = self.force(ty)?;
+        let Value::TypeCon(id, args) = forced else {
+            return Ok(None);
+        };
+        if self.cx.signature().builtins().type_con(Known::PreludeEq) != Some(id) {
+            return Ok(None);
+        }
+        let [ty, left, right] = args.as_slice() else {
+            return Ok(None);
+        };
+        let (ty, left, right) = (*ty, *left, *right);
+        let names = [
+            self.made_name("to"),
+            self.made_name("back"),
+            self.made_name("p"),
+            self.made_name("q"),
+        ];
+        let depth = self.depth();
+        Ok(lus_core::equality::unfold_eq(
+            &mut self.cx,
+            depth,
+            (&ty, &left, &right),
+            names,
+            0,
+        )?)
+    }
+
+    /// Whether a type in scope is a claim (rule 4 of `lang.md` 1.3). A type
+    /// that cannot be read is no claim.
+    ///
+    /// # Cost
+    ///
+    /// The types of the scope read once, and one
+    /// [`lus_core::class::is_claim`].
+    pub fn is_claim(&self, ty: &Value<'r>) -> bool {
+        let types = self.types_in_scope();
+        lus_core::class::is_claim(&self.cx, ClassLocals::Types(&types), ty).unwrap_or(false)
+    }
+
     /// How a binder that comes into scope here holds its value
     /// (`lang.md` 1.1 and 1.2).
     ///
@@ -6834,6 +6882,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
         if lus_core::check::action::action_by_type(&self.cx, decl.ty).unwrap_or(false) {
             let _ = self.cx.signature_mut().set_action(global);
         }
+        // A function whose result is a claim never unfolds (`lang.md` 1.5).
+        let lemma = lus_core::class::lemma_by_type(&self.cx, decl.ty).unwrap_or(false);
+        let _ = self.cx.signature_mut().set_lemma(global, lemma);
         if let Some(item) = item {
             if let Some(was) = self.globals.insert(item, global) {
                 self.replaced.push(Replaced::Global(item, was));

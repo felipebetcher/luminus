@@ -500,6 +500,7 @@ impl Builder {
             default,
             on_a_binding: false,
             place: None,
+            of: None,
         });
         self.add(Term::Match(id))
     }
@@ -774,6 +775,7 @@ impl Builder {
             level,
             class,
             ctors: Vec::new(),
+            claim: false,
             tagged: None,
         })
     }

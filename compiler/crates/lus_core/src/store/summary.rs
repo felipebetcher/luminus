@@ -274,7 +274,11 @@ impl TermStore {
                         out.add(of(place.at), 0);
                         out.add(of(place.access), 0);
                     }
+                    if let Some(ty) = data.of {
+                        out.add(of(ty), 0);
+                    }
                 }
+                Term::Cast(parts) => list(&mut out, parts),
                 Term::Fix(id) => {
                     let data = self.fix_data(id)?;
                     let count = telescope(&mut out, data.telescope, 0)?;

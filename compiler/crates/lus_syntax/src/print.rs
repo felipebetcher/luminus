@@ -609,6 +609,7 @@ fn mark(mark: Mark) -> &'static str {
         Mark::One => "linear",
         Mark::Tracked => "tracked",
         Mark::Many => "free",
+        Mark::Prop => "prop",
     }
 }
 

@@ -156,6 +156,11 @@ fn read_path<'r>(
     let (base_term, base_ty, base_value) =
         through_some(ctx, origin, (base_term, base_ty, base_value), field)?;
     let found = field_by_name(ctx, &base_ty, &base_value, field)?;
+    // Which proof shows a claim is no data: a field of a proof is read only
+    // where its type is a claim (rule 4 of `lang.md` 1.3).
+    if ctx.is_claim(&base_ty) && !ctx.is_claim(&found.ty) {
+        return Err(data_from_a_proof(ctx, expr, &base_ty));
+    }
     // A field a rebind moved is read where it stands now (`lang.md` 2.10).
     let made = match how {
         Read::Value(expected) => {
@@ -291,7 +296,12 @@ pub(crate) fn field_by_name<'r>(
     base: &Value<'r>,
     field: Ident,
 ) -> Elab<'r, Field<'r>> {
-    let forced = ctx.force(base_ty)?;
+    // A proof of `Eq` at a tuple type, or between two claims, has the
+    // fields of what it computes to (`lang.md` 1.5).
+    let forced = match ctx.unfold_equality(base_ty)? {
+        Some(computed) => ctx.force(&computed)?,
+        None => ctx.force(base_ty)?,
+    };
     let wanted = ctx.name(field.sym);
     let found = fields_of(ctx, &forced, base)?;
     if let Some(fields) = &found
@@ -431,6 +441,24 @@ pub(crate) fn the_one_constructor<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId) ->
         return None;
     };
     ctx.ctor_is_visible(type_con, only).then_some(only)
+}
+
+/// LUS2045 on a field of a proof whose type is no claim (rule 4 of
+/// `lang.md` 1.3).
+fn data_from_a_proof<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, claim: &Value<'r>) -> ElabError<'r> {
+    let names = ctx.names();
+    let text = ctx.show(claim, &names);
+    let loc = ctx.expr_loc(expr);
+    ElabError::of(
+        Diagnostic::new(
+            codes::DATA_FROM_A_PROOF,
+            loc,
+            format!(
+                "this reads data out of a proof of `{text}`: which proof shows a claim is no data, so only a field that is a claim is read; give the data a `ghost type` of its own"
+            ),
+        )
+        .with_data("claim", Data::str(text)),
+    )
 }
 
 /// The term of a path. The base of a `Proj` is always a path, so a base that

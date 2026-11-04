@@ -239,7 +239,12 @@ pub(crate) fn parts_into<S: Terms>(
     match term {
         // An array type, a list, a built-in form of memory or a `const`
         // binds nothing, so each of its parts stands under no binder of it.
-        Term::Form(_) | Term::Array(..) | Term::List(..) | Term::Repeat(..) | Term::Const(..) => {
+        Term::Form(_)
+        | Term::Array(..)
+        | Term::List(..)
+        | Term::Repeat(..)
+        | Term::Const(..)
+        | Term::Cast(_) => {
             out.extend(
                 store
                     .flat_parts(term)?
