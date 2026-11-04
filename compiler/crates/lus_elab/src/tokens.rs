@@ -3244,6 +3244,12 @@ fn stopped_trace<'r>(
     let motive =
         lus_core::quote::quote(ctx.cx_mut(), under, &ty, lus_core::quote::QuoteMode::Folded)?;
     let motive_name = ctx.no_name();
+    // A proof the branch stopped on is taken apart by its type
+    // (`lang.md` 1.5).
+    let of = match ctx.local_at(stopped.0).map(|local| local.ty) {
+        Some(ty) => ctx.of_proof(&ty)?,
+        None => None,
+    };
     let store = ctx.cx_mut().store_mut();
     let branches = store.add_branches(&[]);
     let id = store.add_match(lus_core::term::MatchData {
@@ -3255,7 +3261,7 @@ fn stopped_trace<'r>(
         default: None,
         on_a_binding: false,
         place: None,
-        of: None,
+        of,
     });
     let term = ctx.add(Term::Match(id), request.origin);
     let value = ctx.eval(term)?;

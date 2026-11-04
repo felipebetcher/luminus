@@ -1794,6 +1794,17 @@ pub fn field_type_at<'r>(
     }
     let next = rec.saturating_add(1);
     let forced = force_at(cx, *base_type, next)?;
+    // A proof of `Eq` that computes to a tuple has the fields of that
+    // tuple, each the equality of a field of the two sides (`lang.md` 1.5).
+    if let Value::TypeCon(id, args) = &forced
+        && cx.signature().builtins().type_con(Known::PreludeEq) == Some(*id)
+        && let [ty, left, right] = args.as_slice()
+    {
+        return match crate::equality::field_of_eq(cx, (ty, left, right), field, next)? {
+            Some(found) => Ok((Written::None, found)),
+            None => Err(CoreError::Malformed),
+        };
+    }
     match forced {
         Value::TupleTy(closure, _) => {
             let binders = cx

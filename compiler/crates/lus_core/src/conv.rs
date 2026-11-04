@@ -621,7 +621,13 @@ impl<'r> Conversion<'_, 'r> {
             mode: ConvMode::Full,
             ..at
         };
-        let answer = run.eta_records(full, left, right)?;
+        // An attempt that reaches the bound of the walk does not hold: the
+        // difference found as the two stand is the answer.
+        let answer = match run.eta_records(full, left, right) {
+            Ok(answer) => answer,
+            Err(CoreError::TooDeep) => return Ok(false),
+            Err(other) => return Err(other),
+        };
         let pending = std::mem::take(&mut run.pending);
         if !matches!(answer, Some(Conv::Equal)) {
             return Ok(false);
@@ -644,9 +650,40 @@ impl<'r> Conversion<'_, 'r> {
         right: &Value<'r>,
     ) -> Result<Option<Conv<'r>>, CoreError> {
         let at = at.deeper()?;
-        let left = force_at(self.cx, *left, at.rec)?;
-        let right = force_at(self.cx, *right, at.rec)?;
+        // The two are read as they are, with nothing unfolded: what a call
+        // unfolds to was compared already, and reaches this rule itself.
+        let left = force_at_with(self.cx, *left, at.rec, Unfolding::No)?;
+        let right = force_at_with(self.cx, *right, at.rec, Unfolding::No)?;
         let here = (&left, &right);
+        // A some-type is told by its field `self`, and is no record of its
+        // fields (`lang.md` 2.3).
+        for side in [&left, &right] {
+            if let Value::Tuple(ty, _) = side
+                && let Value::TupleTy(closure, _) =
+                    force_at(self.cx, ty.get(self.cx, at.rec)?, at.rec)?
+                && let Some(binders) = self.cx.store().telescope(closure.telescope)
+                && crate::check::tokens::is_some_type(self.cx, binders)
+            {
+                return Ok(None);
+            }
+        }
+        // A record of no field would make any stuck value its one value,
+        // whatever the type of that value: conversion reads no type, so
+        // such a type is one value only where its type is declared
+        // (`lang.md` 1.5).
+        let fieldless = |value: &Value<'r>| -> Result<bool, CoreError> {
+            Ok(match value {
+                Value::Tuple(_, fields) => fields.is_empty(),
+                Value::Ctor(id, _) => {
+                    let ctor = self.cx.signature().ctor(*id).ok_or(CoreError::BadId)?;
+                    self.cx.store().telescope_len(ctor.fields) == 0
+                }
+                _ => false,
+            })
+        };
+        if fieldless(&left)? || fieldless(&right)? {
+            return Ok(None);
+        }
         match (&left, &right) {
             (Value::Tuple(ty, fields), Value::Rigid(..)) => {
                 let projected =

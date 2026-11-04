@@ -166,6 +166,90 @@ pub fn unfold_eq<'r>(
     eval_at(cx, &env, term, rec).map(Some)
 }
 
+/// The type of the field `field` of a proof of `Eq(ty, left, right)`, where
+/// the equality computes to a tuple: the equality of that field of the two
+/// sides, read without writing a term. `None` where it computes to no tuple,
+/// or where the field's type mentions an earlier field.
+///
+/// # Cost
+///
+/// Forces the type and the two sides, evaluates the type of the field, and
+/// walks the term of each earlier field type once to see that it mentions no
+/// earlier field.
+///
+/// # Called by
+///
+/// `crate::check::typing::field_type_at`.
+pub fn field_of_eq<'r>(
+    cx: &Cx<'r>,
+    (ty, left, right): (&Value<'r>, &Value<'r>, &Value<'r>),
+    field: u32,
+    rec: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEq) else {
+        return Ok(None);
+    };
+    let place = field as usize;
+    let equation = |cx: &Cx<'r>, parts: Vec<Value<'r>>| Value::TypeCon(eq, cx.region().run(parts));
+    match force_at(cx, *ty, rec)? {
+        Value::TupleTy(closure, _) => {
+            let binders = cx
+                .store()
+                .telescope(closure.telescope)
+                .ok_or(CoreError::BadId)?;
+            let Some(binder) = binders.get(place).copied() else {
+                return Ok(None);
+            };
+            if mentions_below(cx, binder.ty, field, 0, 0)? {
+                return Ok(None);
+            }
+            let side = |side: &Value<'r>| -> Result<Value<'r>, CoreError> {
+                match force_at(cx, *side, rec)? {
+                    Value::Tuple(_, fields) => {
+                        fields.get(place).copied().ok_or(CoreError::Malformed)
+                    }
+                    other => project(cx, other, field, binder.name),
+                }
+            };
+            let (one, other) = (side(left)?, side(right)?);
+            let env = closure
+                .env
+                .extend(cx.region(), (0..place).map(|_| Value::var(Lvl(0))));
+            let field_ty = eval_at(cx, &env, binder.ty, rec)?;
+            Ok(Some(equation(cx, vec![field_ty, one, other])))
+        }
+        Value::TypeCon(id, args) => {
+            let (Some((one, mine)), Some((two, theirs))) =
+                (written(cx, *left, rec)?, written(cx, *right, rec)?)
+            else {
+                return Ok(None);
+            };
+            if one != two {
+                return Ok(None);
+            }
+            let decl = cx.signature().ctor(one).ok_or(CoreError::BadId)?;
+            let owner = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+            let params = cx.store().telescope_len(owner.params) as usize;
+            let binders = cx.store().telescope(decl.fields).ok_or(CoreError::BadId)?;
+            let Some(binder) = binders.get(place).copied() else {
+                return Ok(None);
+            };
+            if mentions_below(cx, binder.ty, field, 0, 0)? {
+                return Ok(None);
+            }
+            let env = Env::empty()
+                .extend(cx.region(), args.iter().take(params).cloned())
+                .extend(cx.region(), mine.iter().take(place).cloned());
+            let field_ty = eval_at(cx, &env, binder.ty, rec)?;
+            let (Some(a), Some(b)) = (mine.get(place), theirs.get(place)) else {
+                return Ok(None);
+            };
+            Ok(Some(equation(cx, vec![field_ty, *a, *b])))
+        }
+        _ => Ok(None),
+    }
+}
+
 /// The environment in which a term written at `depth` reads each variable
 /// as itself.
 fn identity<'r>(cx: &Cx<'r>, depth: Lvl) -> Env<'r> {

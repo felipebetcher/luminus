@@ -910,6 +910,15 @@ fn abstract_match<'r>(
     let (scrutinee, mut changed) = abstract_in(ctx, data.scrutinee, sought, under, rec)?;
     let (motive, one) = abstract_in(ctx, data.motive, sought, under.saturating_add(1), rec)?;
     changed |= one;
+    // The type the `match` holds of a proof stands where its scrutinee does.
+    let of = match data.of {
+        Some(of) => {
+            let (of, one) = abstract_in(ctx, of, sought, under, rec)?;
+            changed |= one;
+            Some(of)
+        }
+        None => None,
+    };
     let written = ctx.cx().store().branches(data.branches).to_vec();
     let mut branches = Vec::with_capacity(written.len());
     for branch in written {
@@ -947,6 +956,7 @@ fn abstract_match<'r>(
         motive,
         branches,
         default,
+        of,
         ..data
     })))
 }
@@ -2032,6 +2042,8 @@ pub(crate) fn open_token<'r>(
     body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
 ) -> Elab<'r, TermId> {
     let (scrutinee, ty, text) = subject;
+    // A proof is taken apart by its type (`lang.md` 1.5).
+    let of = ctx.of_proof(ty)?;
     let Value::TypeCon(type_con, applied) = ctx.force(ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
@@ -2169,7 +2181,7 @@ pub(crate) fn open_token<'r>(
         default: None,
         on_a_binding: false,
         place: None,
-        of: None,
+        of,
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -3353,12 +3365,22 @@ impl<'r> Inline<'_, 'r> {
             },
             None => None,
         };
+        // The type the `match` holds of a proof stands where its scrutinee
+        // does.
+        let of = match data.of {
+            Some(of) => match self.term(ctx, of, depth, mode, rec)? {
+                Some(of) => Some(of),
+                None => return Ok(None),
+            },
+            None => None,
+        };
         let range = ctx.cx_mut().store_mut().add_branches(&branches);
         Ok(Some(ctx.cx_mut().store_mut().add_match(MatchData {
             scrutinee,
             motive,
             branches: range,
             default,
+            of,
             ..data
         })))
     }

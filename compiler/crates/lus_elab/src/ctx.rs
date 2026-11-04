@@ -2467,6 +2467,20 @@ impl<'s, 'r> Ctx<'s, 'r> {
         )?)
     }
 
+    /// What a `match` the checker writes holds of its scrutinee: the type of
+    /// the scrutinee where it is a claim, written where the `match` stands,
+    /// and `None` where it is not (`lang.md` 1.5).
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::is_claim`], and where it is one a quote of the type.
+    pub fn of_proof(&mut self, ty: &Value<'r>) -> Elab<'r, Option<TermId>> {
+        match self.is_claim(ty) {
+            true => Ok(Some(self.quote(ty)?)),
+            false => Ok(None),
+        }
+    }
+
     /// Whether a type in scope is a claim (rule 4 of `lang.md` 1.3). A type
     /// that cannot be read is no claim.
     ///

@@ -6570,6 +6570,60 @@ fn equation_of<'r>(cx: &Cx<'r>, goal: (&Value<'r>, &Value<'r>, &Value<'r>)) -> V
     equation(cx, ty, left, right)
 }
 
+/// The former of a type of values written with constructors that has an
+/// index: its equations are read off their proofs, as they compute
+/// (`lang.md` 1.5, 3.2).
+fn indexed_type<'r>(
+    cx: &mut Cx<'r>,
+    builtins: &Builtins,
+    ty: &Value<'r>,
+) -> Result<Option<TypeConId>, CoreError> {
+    let Value::TypeCon(id, _) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
+        return Ok(None);
+    };
+    if builtins.type_con(Known::PreludeNat) == Some(id)
+        || builtins.type_con(Known::PreludeInt) == Some(id)
+        || builtins.type_con(Known::PreludeEq) == Some(id)
+    {
+        return Ok(None);
+    }
+    let Some(decl) = cx.signature().type_con(id) else {
+        return Ok(None);
+    };
+    Ok((cx.store().telescope_len(decl.indices) > 0 && !decl.claim).then_some(id))
+}
+
+/// The field `number` of a proof of an equation that computes to the tuple
+/// of the equations of the fields: a projection of the proof, bound first
+/// where the proof is no path (`lang.md` 1.5).
+fn field_of_proof<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    (proof, stated): (TermId, &Value<'r>),
+    number: usize,
+    name: Name,
+) -> Result<TermId, CoreError> {
+    let number = u32::try_from(number).unwrap_or(u32::MAX);
+    if matches!(cx.store().term(proof), Some(Term::Var(_))) {
+        return Ok(cx
+            .store_mut()
+            .add(Term::Proj(proof, number, name), Origin::CHECKER));
+    }
+    let ty = quote(cx, depth, stated, QuoteMode::Folded)?;
+    let bound = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
+    let body = cx
+        .store_mut()
+        .add(Term::Proj(bound, number, name), Origin::CHECKER);
+    let id = cx.store_mut().add_let(lus_core::term::LetData {
+        name: NO_NAME,
+        ty,
+        written: Written::Ghost,
+        value: proof,
+        body,
+    });
+    Ok(cx.store_mut().add(Term::Let(id), Origin::CHECKER))
+}
+
 /// Whether two types are applications of one former, read as they stand:
 /// an equation that computes to another type is not that type here.
 fn same_former<'r>(cx: &Cx<'r>, one: &Value<'r>, other: &Value<'r>) -> Result<bool, CoreError> {
@@ -9383,8 +9437,14 @@ impl<'r> Decide<'_, 'r> {
                 if !written(cx, &left)? && !written(cx, &right)? {
                     continue;
                 }
-                let Some(former) = constructed_type(cx, &builtins, &ty)? else {
-                    continue;
+                // A type with an index takes part too: its equation computes
+                // as any other does (`lang.md` 1.5, 3.2).
+                let (former, indexed) = match constructed_type(cx, &builtins, &ty)? {
+                    Some(former) => (former, false),
+                    None => match indexed_type(cx, &builtins, &ty)? {
+                        Some(former) => (former, true),
+                        None => continue,
+                    },
                 };
                 let one = force_at_with(cx, left, 0, Unfolding::Yes)?;
                 let two = force_at_with(cx, right, 0, Unfolding::Yes)?;
@@ -9410,9 +9470,9 @@ impl<'r> Decide<'_, 'r> {
                             });
                         }
                     }
-                    (true, false) => lone.push((former, ty, one)),
-                    (false, true) => lone.push((former, ty, two)),
-                    (false, false) => {}
+                    (true, false) if !indexed => lone.push((former, ty, one)),
+                    (false, true) if !indexed => lone.push((former, ty, two)),
+                    _ => {}
                 }
             }
             if closed {
@@ -9733,6 +9793,18 @@ impl<'r> Decide<'_, 'r> {
         };
         let depth = scope.depth;
         let proof = quote(cx, depth, &built.proof, QuoteMode::Folded)?;
+        // An equation of a type with an index is read off its proof, as it
+        // computes (`lang.md` 1.5): of two constructors it is a proof of
+        // `Empty`, and of one its fields are the equations of the fields.
+        let indexed = indexed_type(cx, &builtins, &built.ty)?.is_some();
+        if one != two && indexed {
+            found.push((
+                Value::TypeCon(empty, cx.region().run(Vec::new())),
+                proof,
+                "an equation between two constructors".to_string(),
+            ));
+            return Ok(());
+        }
         if one != two {
             // match proof { }: no constructor of `Eq` fits two constructors.
             let motive = cx.store_mut().add(Term::TypeCon(empty), Origin::CHECKER);
@@ -9816,6 +9888,17 @@ impl<'r> Decide<'_, 'r> {
                 origin: Origin::CHECKER,
             };
             if convert(cx, levels, same, first, second, &mut NoSolving)?.is_equal() {
+                continue;
+            }
+            if indexed {
+                let stated = equation(cx, &built.ty, &built.left, &built.right);
+                let term = field_of_proof(cx, depth, (proof, &stated), number, binder.name)?;
+                let name = self.text_of(binder.name);
+                found.push((
+                    equation(cx, &part, first, second),
+                    term,
+                    format!("the field `{name}` of an equation between two constructors"),
+                ));
                 continue;
             }
             // cong(T, F, function (x: T) { match x { .C(fields) { field }

@@ -24,10 +24,8 @@ fn two_proofs_of_one_claim_are_one_value() {
 /// The same with data in the place of the proof is a mismatch.
 #[test]
 fn two_values_of_data_are_not_one() {
-    let out = run(
-        "Boxed = type (n: Nat) { Boxed };\n\
-         same = function (one: Nat, two: Nat) -> Eq(Boxed(one), Boxed(two)) { .Refl };\n",
-    );
+    let out = run("Boxed = type (n: Nat) { Boxed };\n\
+         same = function (one: Nat, two: Nat) -> Eq(Boxed(one), Boxed(two)) { .Refl };\n");
     assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
 }
 
@@ -81,20 +79,16 @@ fn a_claim_of_one_constructor_is_taken_apart_by_its_fields() {
          };\n",
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
-    let out = run(
-        "Some = prop type { Some(n: Nat) };\n\
-         get = function (some: Some) -> Nat { match some { .Some(n) { n } } };\n",
-    );
+    let out = run("Some = prop type { Some(n: Nat) };\n\
+         get = function (some: Some) -> Nat { match some { .Some(n) { n } } };\n");
     assert_eq!(out.codes, vec!["LUS2045".to_string()], "{}", out.text);
 }
 
 /// A field of a proof is read only where its type is a claim.
 #[test]
 fn a_field_of_a_proof_is_read_where_it_is_a_claim() {
-    let out = run(
-        "Some = prop type { Some(n: Nat) };\n\
-         get = function (some: Some) -> Nat { some.n };\n",
-    );
+    let out = run("Some = prop type { Some(n: Nat) };\n\
+         get = function (some: Some) -> Nat { some.n };\n");
     assert_eq!(out.codes, vec!["LUS2045".to_string()], "{}", out.text);
     let out = run(
         "Both = prop type (P: prop Type, Q: prop Type) { Both(left: P, right: Q) };\n\
@@ -107,25 +101,21 @@ fn a_field_of_a_proof_is_read_where_it_is_a_claim() {
 /// their equality.
 #[test]
 fn two_functions_equal_at_every_point_are_equal() {
-    let out = run(
-        "add_zero = function (x: Nat) -> Eq(add(x, 0), x) {\n\
+    let out = run("add_zero = function (x: Nat) -> Eq(add(x, 0), x) {\n\
              match x { .Zero { .Refl } .Succ(y) { cong(function (n) { Nat.Succ(n) }, self(x = y)) } }\n\
          };\n\
          plus_zero = function (x: Nat) -> Nat { add(x, 0) };\n\
          same = function (x: Nat) -> Nat { x };\n\
-         equal: Eq(plus_zero, same) = function (x) { add_zero(x = x) };\n",
-    );
+         equal: Eq(plus_zero, same) = function (x) { add_zero(x = x) };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
 
 /// Two claims each of which implies the other are equal.
 #[test]
 fn two_claims_each_implying_the_other_are_equal() {
-    let out = run(
-        "One = prop type { One };\n\
+    let out = run("One = prop type { One };\n\
          Other = prop type { Other };\n\
-         equal: Eq(One, Other) = (function (p) { .Other }, function (q) { .One });\n",
-    );
+         equal: Eq(One, Other) = (function (p) { .Other }, function (q) { .One });\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
 
@@ -146,21 +136,17 @@ fn an_equality_of_constructors_computes() {
 /// never unfolded, and the `match` of `cast` reads the indices.
 #[test]
 fn a_cast_along_a_lemma_computes_where_its_sides_are_one() {
-    let out = run(
-        "two: Eq(add(1, 1), 2) = .Refl;\n\
+    let out = run("two: Eq(add(1, 1), 2) = .Refl;\n\
          five: Nat = cast(value = 5, Family = function (x: Nat) -> Type { Nat }, eq = two);\n\
-         is_five: Eq(five, 5) = .Refl;\n",
-    );
+         is_five: Eq(five, 5) = .Refl;\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
 
 /// Eta for tuples and records: a value is its fields again.
 #[test]
 fn a_value_is_the_tuple_of_its_fields() {
-    let out = run(
-        "Pair = type { Pair(first: Nat, second: Nat) };\n\
+    let out = run("Pair = type { Pair(first: Nat, second: Nat) };\n\
          again = function (e: (a: Nat, b: Nat)) -> Eq(e, (e.a, e.b)) { .Refl };\n\
-         record = function (p: Pair) -> Eq(p, Pair.Pair(p.first, p.second)) { .Refl };\n",
-    );
+         record = function (p: Pair) -> Eq(p, Pair.Pair(p.first, p.second)) { .Refl };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
