@@ -654,14 +654,14 @@ the checker computes from `T` once the head of `T` is known:
 | `T` | `Eq(a, b)` |
 |---|---|
 | a function type `function (x: A) -> B` | `function (x: A) -> Eq(a(x), b(x))` |
-| `prop Type`: `a` and `b` are claims | `(to: function (p: a) -> b, back: function (q: b) -> a)` |
+| `prop Type`, or any sort where `a` and `b` are claims | `(to: function (p: a) -> b, back: function (q: b) -> a)` |
 | a claim | `Unit` |
 | a tuple type | the tuple of the equalities of the fields |
 | a `type`, `a` and `b` written with one constructor | the tuple of the equalities of its fields |
 | a `type`, `a` and `b` written with two constructors | `Empty` |
 | `Quotient(U, r)`, `a` and `b` written `.Class(u)` and `.Class(v)` | `r(u, v)` |
 | `Type`: two function types | the equality of the parameter types, and under it the equality of the result types |
-| `Type`: two different formers, or a former and a function type | `Empty` |
+| `Type`: two different formers, or a former and a function type, neither a claim | `Empty` |
 | `Type`: two applications of one former | a claim whose projections give, for each constructor, the equality of the types of its fields, and nothing more |
 
 The rows are tried in this order, so a claim gives `Unit` whatever its
