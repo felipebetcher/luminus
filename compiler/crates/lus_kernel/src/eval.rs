@@ -916,6 +916,10 @@ fn push_elim(value: &Value, elim: Elim) -> Option<Value> {
         ValueKind::Global(id, spine) => ValueKind::Global(*id, grow(spine)),
         ValueKind::Fix(id, env, spine) => ValueKind::Fix(*id, env.clone(), grow(spine)),
         ValueKind::Decided(id, spine) => ValueKind::Decided(*id, grow(spine)),
+        ValueKind::Cast(from, to, value, spine) => {
+            ValueKind::Cast(from.clone(), to.clone(), value.clone(), grow(spine))
+        }
+        ValueKind::Proof(id, env, spine) => ValueKind::Proof(*id, env.clone(), grow(spine)),
         _ => return None,
     };
     Some(Value::new(kind))

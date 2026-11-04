@@ -751,3 +751,58 @@ fn a_field_whose_type_names_an_earlier_field_is_compared_after_a_cast() {
     });
     says(fx, g, true, Why::Mismatch);
 }
+
+#[test]
+fn a_field_of_a_cast_that_waits_waits_with_it() {
+    // `function (n: Nat, m: Nat, h: Eq(Type, (k: Nat, y: Le(n, k)), (k: Nat,
+    // y: Le(m, k))), p: (k: Nat, y: Le(n, k))) -> Le(m, c.k) { c.y }`, with
+    // `c` the cast of `p` along `h`. A variable is no tuple, so the cast
+    // waits, and the field `k` the type of `c.y` reads waits on it.
+    let (fx, g) = proves(|fx| {
+        // `(k: Nat, y: Le(<bound>, k))`, with `<bound>` the variable at `at`.
+        let pair = |fx: &mut Fx, at: u32| {
+            let nat = fx.nat_ty();
+            let k = fx.erased("k", nat);
+            let (bound, k_at) = (fx.var(at + 1), fx.var(0));
+            let field = fx.le_of(bound, k_at);
+            let y = fx.erased("y", field);
+            fx.b.tuple_ty(&[k, y])
+        };
+        // The cast of `p` along `h`, `under` binders past [n, m, h, p].
+        let cast = |fx: &mut Fx, under: u32| {
+            let (from, to) = (pair(fx, 3 + under), pair(fx, 2 + under));
+            let (eq, value) = (fx.var(1 + under), fx.var(under));
+            fx.b.store.add_cast(
+                lus_core::term::CastData {
+                    from,
+                    to,
+                    eq,
+                    value,
+                },
+                Origin::CHECKER,
+            )
+        };
+        let nat = fx.nat_ty();
+        let n = fx.erased("n", nat);
+        let nat = fx.nat_ty();
+        let m = fx.erased("m", nat);
+        // Under [n, m].
+        let sort = fx.sort();
+        let (one, other) = (pair(fx, 1), pair(fx, 0));
+        let ty = fx.eq_of(sort, one, other);
+        let h = fx.erased("h", ty);
+        // Under [n, m, h].
+        let ty = pair(fx, 2);
+        let p = fx.erased("p", ty);
+        // Under [n, m, h, p].
+        let read = cast(fx, 0);
+        let k = fx.b.proj(read, 0, "k");
+        let m_at = fx.var(2);
+        let result = fx.le_of(m_at, k);
+        let read = cast(fx, 0);
+        let y = fx.b.proj(read, 1, "y");
+        let body = fx.here(y);
+        (vec![n, m, h, p], result, body)
+    });
+    says(fx, g, true, Why::Mismatch);
+}
