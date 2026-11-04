@@ -43,7 +43,7 @@ use crate::top::Elaboration;
 
 /// The version of the bytes of what the cache keeps. It is part of the
 /// identity of the compiler, which names the store, so no row repeats it.
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 
 /// Whether two verdicts of the kernel, each in its bytes with the map that
 /// moves its ids into one run, say the same of that run.
@@ -764,6 +764,12 @@ struct ModuleStmt {
     /// places of statements and the ids of modules while the run lasts, by
     /// the names of its record once written.
     binding: lus_image::Words,
+    /// What each read of what `check::closed` derives of a global found, by
+    /// the slot of the global. Such a value follows what the global
+    /// mentions, through every statement that made it, and no sum of the
+    /// statement that made the global pins it: a statement made from the
+    /// record reads it again.
+    closed: Vec<(u32, Hash)>,
     /// The bytes of the statement in its file and its tokens, which the
     /// same prefix lays out alike: no lexing makes them again.
     span: (u32, u32),
@@ -775,9 +781,29 @@ lus_image::image_struct!(ModuleStmt {
     sum,
     fuels,
     binding,
+    closed,
     span,
     tokens
 });
+
+/// The reads of `reads` of what `check::closed` derives of a global, as
+/// [`ModuleStmt::closed`] keeps them.
+fn closed_reads(reads: &Reads) -> Vec<(u32, Hash)> {
+    let mut found = Vec::new();
+    reads.each(|rec| {
+        if let slots::Rec::Value {
+            of: Of::Closed,
+            at,
+            hash,
+            ..
+        } = rec
+        {
+            found.push((at, *hash));
+        }
+        true
+    });
+    found
+}
 
 /// The record of the module being elaborated, the place of the next of its
 /// statements, and the bytes of the entry of each, read at once.
@@ -822,12 +848,12 @@ lus_image::image_struct!(ModuleRecord {
 });
 
 /// A record of a module this run kept, to write as it ends: under its own
-/// key, with the tables as it began and what its statements read.
+/// key, with the tables as it began. What its statements read is found as
+/// it is written.
 struct RecordMade {
+    module: ModuleId,
     own: Hash,
     tables: Hash,
-    stmts_read: Vec<(u32, [u8; 16])>,
-    modules_read: Vec<(ModuleId, Hash)>,
     making: Vec<Making>,
 }
 
@@ -1064,19 +1090,33 @@ fn record_holds(ctx: &Ctx<'_, '_>, record: &ModuleRecord, tables: Hash) -> bool 
         return false;
     };
     let name = |at: u32| record.names.get(at as usize);
-    record.tables == tables
-        && record.modules_read.iter().all(|(module, own)| {
-            name(*module)
-                .and_then(|module| state.module_ids.get(module))
-                .and_then(|module| state.own_keys.as_ref()?.get(module.index() as usize))
-                == Some(own)
-        })
-        && record.stmts_read.iter().all(|(stmt, sum)| {
-            name(*stmt)
-                .and_then(|key| state.by_key.get(key))
-                .and_then(|at| state.made_sum(ctx, count_of(*at)))
-                == Some(*sum)
-        })
+    let broken = if record.tables != tables {
+        Some("the tables it starts with".to_string())
+    } else if let Some((module, _)) = record.modules_read.iter().find(|(module, own)| {
+        name(*module)
+            .and_then(|module| state.module_ids.get(module))
+            .and_then(|module| state.own_keys.as_ref()?.get(module.index() as usize))
+            != Some(own)
+    }) {
+        Some(format!("module {:?}", name(*module)))
+    } else {
+        record
+            .stmts_read
+            .iter()
+            .find(|(stmt, sum)| {
+                name(*stmt)
+                    .and_then(|key| state.by_key.get(key))
+                    .and_then(|at| state.made_sum(ctx, count_of(*at)))
+                    != Some(*sum)
+            })
+            .map(|(stmt, _)| format!("statement {:?}", name(*stmt)))
+    };
+    if let Some(broken) = &broken
+        && state.cache.debug
+    {
+        eprintln!("cache: record of {}: {broken}", current_name(ctx));
+    }
+    broken.is_none()
 }
 
 /// What the module being elaborated kept of each of its statements so far
@@ -1098,16 +1138,7 @@ fn record_stops(ctx: &mut Ctx<'_, '_>) {
         }
         let own = *state.own_keys.as_ref()?.get(module.index() as usize)?;
         let tables = state.module_tables?;
-        let (stmts, modules) = what_records_read(ctx, state, module, making)?;
-        let stmts_read: Option<Vec<(u32, [u8; 16])>> = stmts
-            .into_iter()
-            .map(|stmt| Some((stmt, state.made_sum(ctx, stmt)?)))
-            .collect();
-        let modules_read: Option<Vec<(ModuleId, Hash)>> = modules
-            .into_iter()
-            .map(|dep| Some((dep, *state.own_keys.as_ref()?.get(dep.index() as usize)?)))
-            .collect();
-        Some((own, tables, stmts_read?, modules_read?))
+        Some((module, own, tables))
     });
     let Some(state) = ctx.cache_mut() else {
         return;
@@ -1115,15 +1146,37 @@ fn record_stops(ctx: &mut Ctx<'_, '_>) {
     let Some(making) = state.making.take() else {
         return;
     };
-    if let Some((own, tables, stmts_read, modules_read)) = made {
+    if let Some((module, own, tables)) = made {
         state.records.push(RecordMade {
+            module,
             own,
             tables,
-            stmts_read,
-            modules_read,
             making,
         });
     }
+}
+
+/// What the record of `module`, whose statements are `making`, reads: the
+/// statements of other modules it reads, each with the sum of what it
+/// made, and the modules, each with its own key. Read once every entry of
+/// the run is written, since a statement kept whole has its binding then.
+#[allow(clippy::type_complexity)]
+fn module_record_reads(
+    ctx: &Ctx<'_, '_>,
+    module: ModuleId,
+    making: &[Making],
+) -> Option<(Vec<(u32, [u8; 16])>, Vec<(ModuleId, Hash)>)> {
+    let state = ctx.cache()?;
+    let (stmts, modules) = what_records_read(ctx, state, module, making)?;
+    let stmts_read = stmts
+        .into_iter()
+        .map(|stmt| Some((stmt, state.made_sum(ctx, stmt)?)))
+        .collect::<Option<Vec<_>>>()?;
+    let modules_read = modules
+        .into_iter()
+        .map(|dep| Some((dep, *state.own_keys.as_ref()?.get(dep.index() as usize)?)))
+        .collect::<Option<Vec<_>>>()?;
+    Some((stmts_read, modules_read))
 }
 
 /// What the statements `making` keeps of `module` read: the statements of
@@ -1183,7 +1236,10 @@ fn module_ends(ctx: &mut Ctx<'_, '_>) {
 /// The entry the record of the module keeps for the statement begun, and
 /// the binding it was made under, when the record holds one for it.
 #[allow(clippy::type_complexity)]
-fn recorded(ctx: &mut Ctx<'_, '_>) -> Option<(Entry, slots::Binding, Vec<i64>, ModuleStmt)> {
+fn recorded(
+    ctx: &mut Ctx<'_, '_>,
+    closed: &mut Table,
+) -> Option<(Entry, slots::Binding, Vec<i64>, ModuleStmt)> {
     let counts = counts(ctx);
     let equations = equations(ctx);
     let state = ctx.cache_mut()?;
@@ -1203,6 +1259,30 @@ fn recorded(ctx: &mut Ctx<'_, '_>) -> Option<(Entry, slots::Binding, Vec<i64>, M
             let bound = slots::Binding::of_anchor_words(&stmt.binding.0, &mut |anchor| {
                 state.find_anchor(anchor, &names, counts, &equations)
             })?;
+            let mut run = Run {
+                ctx,
+                closed: Some(&mut *closed),
+                state,
+                info: None,
+                sent: None,
+            };
+            let changed = stmt.closed.iter().find(|(slot, hash)| {
+                bound
+                    .get(*slot as usize)
+                    .copied()
+                    .flatten()
+                    .and_then(|entity| slots::Answers::value(&mut run, Of::Closed, entity))
+                    .is_none_or(|(now, _)| now != *hash)
+            });
+            if let Some((slot, _)) = changed {
+                if state.cache.debug {
+                    eprintln!(
+                        "cache: record of {}: what slot {slot} never reduces through",
+                        current_name(ctx)
+                    );
+                }
+                return None;
+            }
             // The record this run writes names things by this run's places.
             let here = slots::Binding::anchor_words(&bound, &mut |entity| state.anchor_of(entity))?;
             let binding = slots::Binding::known(bound);
@@ -1671,6 +1751,10 @@ pub(crate) struct State {
     /// statements the run went through: its key and the sum of its entry,
     /// which the key of a verdict of a global it made names.
     entry_sums: BTreeMap<u32, (Hash, [u8; 16])>,
+    /// The statements, by place, that declared a global a later statement
+    /// gave its body. Their entries hold no body, so what they made is
+    /// summed by what a read of it finds now.
+    bodied_later: BTreeSet<u32>,
     /// What the passes found of each type former taken from an entry that
     /// holds it, to write in place of passing it.
     taken_type_passes: BTreeMap<TypeConId, TypePasses>,
@@ -1751,6 +1835,7 @@ impl State {
             type_passed: Default::default(),
             taken_type_passes: Default::default(),
             entry_sums: Default::default(),
+            bodied_later: Default::default(),
             kept_whole: Default::default(),
             taken_whole: Default::default(),
             by_record: Default::default(),
@@ -1833,11 +1918,14 @@ impl State {
     }
 
     /// What the statement at `stmt` among those the run went through made,
-    /// as a sum: the sum of its entry, when it has one; else a sum of what a
-    /// read finds of each thing it made, each named thing by its key, which
-    /// is what a statement of another module that reads them depends on.
+    /// as a sum: the sum of its entry, when it has one that holds all it
+    /// made; else a sum of what a read finds of each thing it made, each
+    /// named thing by its key, which is what a statement of another module
+    /// that reads them depends on.
     fn made_sum(&self, ctx: &Ctx<'_, '_>, stmt: u32) -> Option<[u8; 16]> {
-        if let Some((_, sum)) = self.entry_sums.get(&stmt) {
+        if let Some((_, sum)) = self.entry_sums.get(&stmt)
+            && !self.bodied_later.contains(&stmt)
+        {
             return Some(*sum);
         }
         let made = self.stmts.get(stmt as usize)?;
@@ -2243,6 +2331,12 @@ pub(crate) fn end_statement(
         item_global.filter(|global| global.index() < current.starts[Kind::Global as usize])
     {
         state.found.borrow_mut().forget(global);
+        if let Some(&(declared, _)) =
+            state.owners[Kind::Global as usize].get(global.index() as usize)
+            && declared != u32::MAX
+        {
+            state.bodied_later.insert(declared);
+        }
     }
     // What the module's record keeps of the statement: the entry it was
     // taken whole from, or the one it is kept whole as. A statement with
@@ -2344,7 +2438,7 @@ pub(crate) fn take_whole(
     // an earlier run had them is made again as that run made it: each of
     // its statements from the entry it was, under the things its slots
     // stood for, with no read checked.
-    let mut chosen = recorded(ctx);
+    let mut chosen = recorded(ctx, closed);
     let by_record = chosen.is_some();
     let entries = match chosen {
         Some(_) => Rc::new(Vec::new()),
@@ -2379,6 +2473,7 @@ pub(crate) fn take_whole(
                         sum: kept.entry,
                         fuels: kept.fuels.clone(),
                         binding: lus_image::Words(anchored.unwrap_or_default()),
+                        closed: closed_reads(&kept.reads),
                         span,
                         tokens: lus_image::Words(tokens),
                     };
@@ -3848,11 +3943,13 @@ fn entries_of_finished(
                 let anchored = ctx.cache().and_then(|state| {
                     slots::Binding::anchor_words(&bound, &mut |entity| state.anchor_of(entity))
                 });
+                let closed = closed_reads(&kept.reads);
                 anchored.map(|anchored| ModuleStmt {
                     key: hash,
                     sum: kept.entry,
                     fuels: kept.fuels,
                     binding: lus_image::Words(anchored),
+                    closed,
                     span: (0, 0),
                     tokens: lus_image::Words(Vec::new()),
                 })
@@ -3882,18 +3979,30 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
     };
     let records = std::mem::take(&mut state.records);
     state.ended = true;
+    let reads: Vec<_> = records
+        .iter()
+        .map(|record| module_record_reads(ctx, record.module, &record.making))
+        .collect();
+    let Some(state) = ctx.cache_mut() else {
+        return;
+    };
     let made = std::mem::take(&mut state.made);
     // A module every statement of which is taken or kept whole keeps its
     // record.
     let mut modules = Vec::new();
-    for RecordMade {
-        own,
-        tables,
-        stmts_read,
-        modules_read,
-        making,
-    } in records
+    for (
+        RecordMade {
+            own,
+            tables,
+            making,
+            ..
+        },
+        reads,
+    ) in records.into_iter().zip(reads)
     {
+        let Some((stmts_read, modules_read)) = reads else {
+            continue;
+        };
         let stmts: Option<Vec<ModuleStmt>> = making
             .into_iter()
             .map(|making| match making {

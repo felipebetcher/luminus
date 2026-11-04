@@ -53,7 +53,22 @@ struct Made {
 /// differences a run under `verify` found, and whether the store holds
 /// entries after it.
 fn run(main: &str, dir: Option<(PathBuf, lus_cache::Mode)>) -> (Made, Vec<String>, bool) {
+    run_beside(&[], main, dir)
+}
+
+/// The same with more modules beside the library: each is a path under
+/// `lib/` and its text.
+fn run_beside(
+    beside: &[(&str, String)],
+    main: &str,
+    dir: Option<(PathBuf, lus_cache::Mode)>,
+) -> (Made, Vec<String>, bool) {
     let mut files = std_lib::library();
+    files.extend(
+        beside
+            .iter()
+            .map(|(path, text)| (path.to_string(), text.clone())),
+    );
     files.push(("main.lus".to_string(), main.to_string()));
     lus_testkit::with_big_stack(move || {
         let files: Vec<(&str, &str)> = files
@@ -143,4 +158,114 @@ fn a_universe_cycle_is_shown_again_where_it_closes() {
     assert_eq!(verified, none);
     assert_eq!(differences, Vec::<String>::new());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Runs `main` beside `before` with the cache, then beside `after`, the
+/// same modules with one edited, which a run with no cache refuses with
+/// `code`: the run that takes what it can from the first refuses it so.
+fn edited(
+    name: &str,
+    before: &[(&str, String)],
+    after: &[(&str, String)],
+    main: &str,
+    code: lus_diag::codes::Code,
+) {
+    let dir = store_dir(name);
+    let (first, _, _) = run_beside(before, main, Some((dir.clone(), lus_cache::Mode::On)));
+    assert_eq!(first.diagnostics, Vec::new(), "{}", first.dump);
+    let (none, _, _) = run_beside(after, main, None);
+    assert_eq!(
+        none.diagnostics
+            .iter()
+            .map(|diag| diag.code)
+            .collect::<Vec<_>>(),
+        vec![code],
+        "{:?}",
+        none.diagnostics
+    );
+    let (again, _, _) = run_beside(after, main, Some((dir.clone(), lus_cache::Mode::On)));
+    assert_eq!(again, none);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn what_never_reduces_is_read_again_through_what_a_proof_mentions() {
+    // `k` calls an `extern` with no equation, so it never reduces, and so
+    // do `h` and `g`, which mention it in a proof, and `e`, which calls `g`:
+    // `e(x = 3)` is no closed computation. Once `k` reduces, it is one, and
+    // takes `const` (`lang.md` 2.15). No statement but `k`'s is edited, and
+    // the one that reads what `e` is, two modules away from `h`, is read
+    // again.
+    let k = |body: &str| {
+        format!(
+            "pub extern tick: function (x: u64) -> u64;\n\
+             pub k = function (x: u64) -> u64 {{ {body} }};\n"
+        )
+    };
+    let rest = [
+        (
+            "lib/closed_b.lus",
+            "pub h = function (x: u64) -> u64 {\n\
+             same: Eq(std.closed_a.k, std.closed_a.k) = .Refl;\n x\n};\n"
+                .to_string(),
+        ),
+        (
+            "lib/closed_c.lus",
+            "pub g = function (x: u64) -> u64 {\n\
+             same: Eq(std.closed_b.h, std.closed_b.h) = .Refl;\n x\n};\n"
+                .to_string(),
+        ),
+        (
+            "lib/closed_d.lus",
+            "pub e = function (x: u64) -> u64 { std.closed_c.g(x) };\n".to_string(),
+        ),
+    ];
+    let main = "f = function (x: u64) -> u64 {\n y = std.closed_d.e(x = 3);\n x\n};\n";
+    let with = |a: String| {
+        let mut files = vec![("lib/closed_a.lus", a)];
+        files.extend(rest.iter().cloned());
+        files
+    };
+    edited(
+        "closed",
+        &with(k("tick(x)")),
+        &with(k("x")),
+        main,
+        codes::CLOSED_COMPUTATION_WITHOUT_CONST,
+    );
+}
+
+#[test]
+fn a_body_a_later_statement_gives_is_read_again() {
+    // `g` is declared, then given its body by a later statement. `main`
+    // reads that body through `r.g` and `c.k`, and names neither module
+    // of `g`: what it read is the body, which is no part of the statement
+    // that declared `g`.
+    let b = |body: &str| {
+        format!(
+            "pub g: function (x: u64) -> u64;\n\
+             other = function (x: u64) -> u64 {{ x }};\n\
+             pub g = function (x: u64) -> u64 {{ {body} }};\n"
+        )
+    };
+    let rest = [
+        ("lib/later_r.lus", "pub g = std.later_b.g;\n".to_string()),
+        (
+            "lib/later_c.lus",
+            "pub k = function (x: u64) -> u64 { std.later_r.g(x) };\n".to_string(),
+        ),
+    ];
+    let main = "p: Eq(std.later_c.k(x = 1), 1) = .Refl;\n";
+    let with = |b: String| {
+        let mut files = vec![("lib/later_b.lus", b)];
+        files.extend(rest.iter().cloned());
+        files
+    };
+    edited(
+        "later",
+        &with(b("x")),
+        &with(b("2")),
+        main,
+        codes::TYPE_MISMATCH,
+    );
 }
