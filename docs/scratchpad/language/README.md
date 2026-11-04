@@ -1,13 +1,12 @@
 # Language
 
-What this round decides: the words that mark how a value is used, a sort
-of claims, `prop`, and the rules of `lang.md` that refuse sound programs.
-Compatibility is no criterion: `std/` and `examples/` are rewritten to
-whatever the language becomes.
+What this round decides: the words that mark how a value is used, a sort of
+claims, `prop`, an observational equality, operators and comparisons in
+types, and the rules of `lang.md` that refuse sound programs. Compatibility is
+no criterion: `std/` and `examples/` are rewritten to whatever the language
+becomes. Nothing is open: every point below is decided and not written yet.
 
-## Decided, not written yet
-
-### Marks are words
+## Marks are words
 
 | Now | Word | In the program | Uses | Which value matters |
 |---|---|---|---|---|
@@ -23,30 +22,30 @@ whatever the language becomes.
 - One word does every job its mark does now: a declared type
   (`linear type`), a set of types (`T: free Type`), a binder
   (`value: ghost u64`), a function (`ghost function`).
+- A word that changes nothing stays an error (LUS2018): `ghost Nat`,
+  `ghost Type`, `prop` before a comparison. One spelling for each thing.
 - `free` and `linear` are Austral's two universes. `ghost` and `tracked`
-  are Verus's modes. `prop` is the sort of Lean and Coq. `ghost`, not
+  are Verus's modes. `prop` is the sort of Lean and Rocq. `ghost`, not
   `erased`: `tracked` and `prop` are erased too.
 
 ```
 pub Dec    = free type (P: prop Type) { pub Yes(proof: P), pub No(refutation: Not(P)) };
 pub Buffer = linear type { ... };
-pub Le     = prop type (m: Nat, n: Nat) { ... };
 Total      = ghost type { ... };
 
 fill = function (T: free Type, value: ghost u64,
                  access: tracked Access(at, value), F: const Machine) -> ...
 ```
 
-### Memory
+## Memory
 
 `alloc` becomes `allocate` and `free` becomes `deallocate`, as Rust's
 `Allocator`, C++'s `std::allocator` and Austral name them. `free` is then
 the mark.
 
-### `prop`
+## `prop`
 
-A `prop type` is a claim: what matters is that a value exists, not which
-one.
+A `prop` is a claim: what matters is that a value exists, not which one.
 
 - Two values of one `prop` are the same. Conversion skips an argument, a
   field or an element whose declared type is a `prop`, as Agda skips an
@@ -58,88 +57,184 @@ one.
 - A `match` on a value of a `prop` with more than one constructor gives a
   `prop`, or refutes with no branch. A `prop` with at most one
   constructor, whose fields are `prop`s that do not name the type itself,
-  gives anything: `Eq` transports, `Empty` refutes.
+  gives anything: `Empty` refutes.
 - No impredicativity: a `prop` that quantifies over `prop`s sits a level
-  up, as a type does. Lean's conversion is undecidable through `Acc` in an
-  irrelevant sort; here `Acc` stays `ghost` and computes (`lang.md` 2.14).
-- In `std/`: `Eq`, `Le` and so `Lt`, `Empty`, `Not`, the facts of
+  up, as a type does. An impredicative sort with this equality makes
+  checking undecidable (Pujet 2023, section 6).
+- `Acc` stays `ghost` and computes (`lang.md` 2.14). In a sort of strict
+  propositions it either stops computing or lets checking diverge
+  (Felicissimo et al., LICS 2026): a fuel has to compute at closed
+  arguments, and checking has to end.
+- In `std/`: `Eq` (below), `Le` and so `Lt`, `Empty`, `Not`, the facts of
   `atomic.lus` such as `ViewLe`. Not `Acc`, `Dec`, `Order`, nor ghost data
   such as `List` and `Nat`.
+- `Le` is a function by recursion on the numbers, as Agda's `Prop`
+  recommends: `Le(.Zero, n)` is `Unit`, `Le(.Succ(m), .Zero)` is `Empty`,
+  `Le(.Succ(m), .Succ(n))` is `Le(m, n)`. It has no index, its match is
+  never restricted, and `le_pred_both`, `lt_pred` and `le_of_succ_le` are
+  conversion. A call of a lemma of `Le` names its numbers, as one of `Lt`
+  does now.
 - How to choose: a claim (`Le`, `Sorted`, `Reach`, `Aligned`) is a `prop`.
   A thing a program computes with (`Path`, `Acc`, a ghost list) is `ghost`.
-- What it buys:
-  - `nth_same` and its call in `vec.lus` go;
-  - a proof kept in a value is one value whatever the proof (`Holds` in
-    `examples/binary_search.lus`, an index that knows it is in bounds);
-  - a relation by rules (`Reach`, `Perm`) needs no restatement as a
-    recursive function;
-  - excluded middle can be stated later without a value no machine
-    computes.
+- What it buys: `nth_same` and its call in `vec.lus` go; a proof kept in a
+  value is one value whatever the proof (`Holds` in
+  `examples/binary_search.lus`); a relation by rules (`Reach`, `Perm`)
+  needs no restatement as a recursive function.
 - What it costs: a function that computes data from which rule proved a
   `prop` is refused, and takes a `ghost` type instead (`Path` beside
-  `Reach`). Every `match` on a proof of `Le` seen in `std/` gives a proof
-  of `Le`; check them all.
+  `Reach`).
 - It replaces rationale 1.3 "No `Prop` universe", and the rejected
   alternatives that rest on it: 2.3 (the proposition search, the K rule),
-  3.1 (`decided` terms), 4.9 (the map as a trie).
+  3.1 (`decided` terms), 4.9 (the map as a trie, and the map as a function,
+  which funext now allows).
 
-### A comparison where a type is expected is a claim
+## Equality is observational
 
-There `a < b` is `Less(a, b)` and `a == b` is `Eq(a, b)`. Anywhere else
-each is the test that runs and gives a `Dec`, as now. Today a comparison in
-a type is LUS2016 (2.12).
+`Eq` stops being a declared type. This is CIC^obs (Pujet, Leray, Tabareau
+2025), the equality of Pujet and Tabareau 2022 with Cast-Refl.
+
+- `Eq(a, b)` is a `prop` computed from the type of `a` and `b`: two
+  functions pointwise, two `prop`s each implying the other, a constructor
+  against the same one field by field and against another `Empty`, tuples
+  and records field by field, `Type` by the structure of the two types, a
+  quotient by its relation. Type formers are injective only in the weak
+  form of the paper: full injectivity is inconsistent (2025, 2.3).
+- `.Refl` proves `Eq(a, a)`. Uniqueness of identity proofs holds by
+  irrelevance, so the K rule of index unification (2.6) stays.
+- `cast` is primitive and computes on the structure of the two types.
+  Cast-Refl is a rule of conversion: a `cast` between two convertible
+  types is its value. It fires only once the two are found convertible
+  (2025, 5.1), and conversion may try three rules at a `cast` (2025, 5).
+- An indexed type is elaborated with an equality field in each constructor
+  (2025, 4.2), and its `match` keeps its computation by Cast-Refl. A closed
+  value may then be a constructor under a `cast` where two indices are
+  equal and not convertible.
+- Function extensionality, propositional extensionality and quotients are
+  theorems: no `extern`.
+- Containment. The rules are written as the papers state them. The
+  rationale states the set model of each rule the papers do not have
+  (types are sets, a `prop` is true or false, classes and erasure vanish).
+  The kernel stays written from `lang.md`, apart from `lus_core`.
+  Conversion has a bound, and a search that reaches it is an error.
+- The decidability of Cast-Refl is mechanized for `Nat` only (2025, 5);
+  consistency is proved by a set model (2025, 6.5), and for the extension
+  with strict propositions in Rocq (2026).
+
+## Extensions of conversion
+
+Each has a set model and a decision procedure.
+
+- An equation proved in the library may be declared a rule of
+  computation: `length(append(xs, ys))` computes to
+  `add(length(xs), length(ys))`. A rule carries its proof `Eq(lhs, rhs)`,
+  where Agda's `--rewriting` and Rocq's rewrite rules take any rule. The
+  checker checks confluence by the triangle criterion and termination
+  (Cockx, Tabareau, Winterhalter, POPL 2021; Leray et al., ITP 2024).
+- Conversion decides linear arithmetic over `Nat` and `Int` with no
+  hypothesis: `Array(T, a + b)` and `Array(T, b + a)` are one type (CoqMT:
+  Strub 2010; Jouannaud, Strub 2017). An equality that needs a hypothesis
+  stays a `cast` that 3.4 inserts. Its cost on the corpus decides how it
+  is built.
+- Quotient types, of erased and of runtime data. The program holds the
+  carrier; a function out of a quotient proves that it respects the
+  relation. A set may be an unsorted array modulo permutation: an insert
+  is a write at the end, and two orders are one set.
+
+## Tokens
+
+A value of a type that is all there is of it is one value in conversion
+everywhere, as a `prop` is: a type of an `extern` former none of whose
+arguments is a `tracked Type` (`Access`, `Alloc`, `Shell`, `Stake`), a
+declared type of one constructor with no field, or a tuple of such. Two
+tokens of one such type say the same address, content and part. The
+exception of the mend (2.10) and a shell that names only the other tokens
+follow from it. A token is still used once.
+
+## The classical base
+
+An optional module of `std/` declares choice, `Nonempty(T)` to a `ghost T`,
+as its one `extern`. Excluded middle is proved from it with the two
+extensionalities (Diaconescu). `std/` never imports the module.
+
+## Comparisons and operators
+
+- No `!`, `&&` or `||`. A short circuit is a branch, and an operator is one
+  instruction bound in front of its statement (2.12). Tests chain with a
+  binding with exits: `.Yes = i < count else { .No { .None } };`.
+- Six comparisons: `<`, `<=`, `>`, `>=`, `==`, `!=`, each one instruction
+  (`icmp ult`, `ule`, `ugt`, `uge`, `eq`, `ne` on unsigned operands), each
+  giving a `Dec` of its claim. Operands run left to right, so `f() > g()`
+  and `g() < f()` are two programs.
+- Where a type is expected, a comparison is the claim: `a < b` is
+  `Less(a, b)`, `a <= b` is `Le`, `a > b` is `Less(b, a)`, `a >= b` is
+  `Le(b, a)`, `a == b` is `Eq(a, b)`, `a != b` is `Not(Eq(a, b))`. Today
+  a comparison in a type is LUS2016 (2.12).
+- Where `Nat` or `Int` is expected, `+`, `-`, `*`, `/` and `%` are the
+  functions of those numbers, with no width, and an operand of a machine
+  type is read by `nat` or `int`. Where `u64` is expected, an operator is
+  the machine's, erased where its position is. The position says whether
+  it runs; the expected type says which operation it is.
+- `-` on `Nat` owes `b <= a`, as in code; `/` and `%` owe a divisor that is
+  not zero. Nothing else is owed: there is no width.
+- The operator is the one spelling: `add(x, y)`, `Lt(a, b)` or `nat(cap)`
+  where an operator serves is an error that names the operator.
+- The bitwise operators leave the language. `and`, `or`, `xor`, `not`,
+  `shift_left` and `shift_right` are functions of `machine.lus`, as
+  `rotate_left` and `popcount` are (Gleam, Elm and Roc have no bitwise
+  operator either).
 
 ```
-fill = function (items: List(u64), index: u64, count: u64,
-                 in_bounds: index < count) -> u64 { ... };
+// joined: Ref(Array(T, len + { cap - len })), cap_ok: len <= cap
+buf: Ref(Array(T, cap)) = joined;    // no cast: the proof of len <= cap is inside `-`
+n = len + 1;                         // runs: a u64 sum that owes that it fits
+m: Nat = len + 1;                    // erased: the number nat(len) + 1
 ```
 
-## Open
+## Floats
 
-- `prop { condition }`: the word before a condition, as in
-  `in_bounds: prop { index < count }`, where `index < count` alone is
-  already the claim (above). It is a mark that changes nothing, item 10.
-- Excluded middle, once `prop` exists.
-- A task chosen at run time. `Machine` holds types, so it is a key or
-  nothing (4.11), and a router or a set of plugins chosen at run time
-  cannot be written. An explicit boxed task would do it: the frame in an
-  allocation the program sees, `step` called through a code address.
-- Rules of `lang.md` that refuse sound programs, in the order to take
-  them:
-  1. Eta for records and tuples (2.10, LUS2001).
-  2. Congruence at a dependent position (3.2, LUS3002). The stated reason,
-     "uniqueness of identity proofs in the core", already holds through K.
-  3. A path on a type of one constructor that refines an index (2.10,
-     LUS2011).
-  4. Injectivity and disjointness of the constructors of an indexed type
-     in the decider (3.2).
-  5. Callbacks to C (LUS6011): a mark of C's convention on a definition,
-     as Rust's `extern "C" fn` and Zig's `callconv(.C)`.
-  6. Floats to C (LUS6012): floats classified in the backend's ABI.
-  7. Level polymorphism, inferred per definition with no variable written
-     (1.4, LUS2006). `std/` worked around its absence three times.
-  8. Function extensionality: a primitive, or an observational `Eq` on
-     functions.
-  9. Each said to be needed by no program yet: a spec over a call through
-     a function value (LUS4021), the bound of `nat(x)` at an open width
-     (3.1), positivity through a type function (LUS5004), a tag over one
-     decided pair (5), `Valid` of a tag that is not closed (3.5), ranges
-     of two counts (3.2), two causes of LUS2044 (2.5), a local function
-     with a `const` result (LUS2018), an async function that awaits itself
-     through a box (2.5), an invariant over a `Type` field (4.8).
-  10. Rules of spelling that refuse no program: the redundant marks of
-      LUS2018, LUS2026, LUS2003, LUS2032 (no shadowing), LUS2028, LUS1012,
-      LUS2037, LUS4016.
+- A float crosses to C in the registers the C convention of the target
+  gives; LUS6012 goes.
+- A comparison and a test of floats compute in `const`, as their
+  arithmetic does: `Before` and `Same` are definitions over the bits.
+
+## Rules of `lang.md` that refuse sound programs
+
+In this round:
+
+1. Eta for records and tuples (2.10, LUS2001).
+2. Congruence at a dependent position (3.2, LUS3002).
+3. A path on a type of one constructor that refines an index (2.10,
+   LUS2011).
+4. Injectivity and disjointness of constructors: computation of `Eq`.
+5. Floats to C: above.
+6. Level polymorphism, inferred per definition with no variable written
+   (1.4, LUS2006). `std/` worked around its absence three times.
+7. Function extensionality: a theorem of `Eq`.
+8. Each said to be needed by no program yet: a spec over a call through a
+   function value (LUS4021), the bound of `nat(x)` at an open width (3.1),
+   positivity through a type function (LUS5004), a tag over one decided
+   pair (5), `Valid` of a tag that is not closed (3.5), ranges of two
+   counts (3.2), a local function with a `const` result (LUS2018), an
+   invariant over a `Type` field (4.8).
+
+The rules of spelling stay: LUS2018, LUS2026, LUS2003, LUS2032, LUS2028,
+LUS1012, LUS2037, LUS4016 each keep one way to write a thing.
+
+## Not in this round
+
+- Callbacks to C (LUS6011).
+- A task chosen at run time, an explicit boxed task, and the two async
+  restrictions: two causes of LUS2044 (2.5), an async function that awaits
+  itself through a box (2.5).
 
 ## Order of work
 
-1. The words, and `allocate` and `deallocate`: mechanical, and the whole
-   gate shows nothing changed in meaning.
-2. `prop`, in the checker and in the kernel, the kernel from `lang.md`.
-3. Items 1 to 4 above, which `prop` makes simpler.
-4. Items 5 and 6, then items 7 and 8.
-
-The boxed task is not in this round: it is a round of its own.
+1. The words, `allocate` and `deallocate`, the bits by name: mechanical.
+2. `prop`, the observational equality, tokens, `Le`, and rules 1 to 4, in
+   the checker and in the kernel, the kernel from `lang.md`.
+3. Comparisons and operators in types, one spelling.
+4. The extensions of conversion, the arithmetic after its cost is measured.
+5. The classical module, floats, levels, and rule 8.
 
 ## Sources
 
@@ -147,18 +242,31 @@ The boxed task is not in this round: it is a round of its own.
   https://austral.github.io/tutorial/generic-types
 - Verus, modes `ghost` and `tracked`:
   https://verus-lang.github.io/verus/guide/reference-var-modes.html
-- Idris 2, multiplicities erased, linear, unrestricted:
-  https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html
-- Lean, propositions: https://lean-lang.org/doc/reference/4.21.0-rc3/The-Type-System/Propositions/
+- Verus, arithmetic in specifications:
+  https://verus-lang.github.io/verus/guide/spec-arithmetic.html
+- Agda, `Prop`: https://agda.readthedocs.io/en/latest/language/prop.html
 - Lean, axioms and computation:
   https://lean-lang.org/theorem_proving_in_lean4/axioms_and_computation.html
-- Agda, irrelevance: https://agda.readthedocs.io/en/latest/language/irrelevance.html
-- Agda, `Prop`: https://agda.readthedocs.io/en/latest/language/prop.html
+- Rocq, the logic and its axioms:
+  https://github.com/rocq-prover/rocq/wiki/The-Logic-of-Coq
+- Pujet, Tabareau, "Observational Equality: Now For Good", POPL 2022:
+  https://pujet.fr/pdf/OTT_now_for_good.pdf
+- Pujet, "Impredicative Observational Equality", POPL 2023:
+  https://pujet.fr/pdf/impredicative_obseq.pdf
+- Pujet, Leray, Tabareau, "Observational Equality Meets CIC", TOPLAS
+  2025: https://pujet.fr/pdf/toplas25_cicobs.pdf
+- Felicissimo et al., "Definitional Proof Irrelevance Made Accessible",
+  LICS 2026: https://pujet.fr/pdf/irrelevant_accessibility.pdf
 - Gilbert, Cockx, Sozeau, Tabareau, "Definitional Proof-Irrelevance
   without K", POPL 2019:
   https://rocq-prover.org/papers/definitional-proof-irrelevance-without-k
-- Abel, Scherer, "On Irrelevance and Algorithmic Equality in Predicative
-  Type Theory": https://lmcs.episciences.org/1045
+- Cockx, Tabareau, Winterhalter, "The Taming of the Rew", POPL 2021:
+  https://repository.tudelft.nl/record/uuid:14ecb3cc-e435-4e5e-afe9-a6af3d25c352
+- Leray, Gilbert, Tabareau, Winterhalter, "The Rewster", ITP 2024:
+  https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ITP.2024.26
+- Strub, "Coq Modulo Theory", CSL 2010:
+  https://rd.springer.com/content/pdf/10.1007%2F978-3-642-15205-4_40.pdf
+- Danielsson, "Erased Postulates, Identity Types and Quotients", 2026:
+  https://arxiv.org/abs/2609.08578
 - Tejiščák, "Erasure in dependently typed programming":
   https://research-repository.st-andrews.ac.uk/handle/10023/28867
-- Move, abilities: https://move-book.com/move-basics/abilities-introduction.md
