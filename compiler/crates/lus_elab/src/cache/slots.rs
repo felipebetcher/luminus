@@ -121,11 +121,13 @@ pub(crate) enum Of {
     Seen,
     /// That a global is no name of the table of builtins.
     NotBuiltin,
+    /// Whether the body of a global is a function.
+    Function,
 }
 
 impl Of {
     /// Every kind of value read, by the number a record writes.
-    pub(crate) const ALL: [Of; 9] = [
+    pub(crate) const ALL: [Of; 10] = [
         Of::Decl,
         Of::Body,
         Of::Has,
@@ -135,6 +137,7 @@ impl Of {
         Of::Info,
         Of::Seen,
         Of::NotBuiltin,
+        Of::Function,
     ];
 }
 
@@ -147,7 +150,8 @@ lus_image::image_enum!(Of {
     5 = Closed,
     6 = Info,
     7 = Seen,
-    8 = NotBuiltin
+    8 = NotBuiltin,
+    9 = Function
 });
 
 /// One read of a record, in slots, as a record holds it.

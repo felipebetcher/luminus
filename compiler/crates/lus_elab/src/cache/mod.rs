@@ -3034,12 +3034,15 @@ fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: &[GlobalId])
             Read::Derived(Derived::NotBuiltin, id) => {
                 values.push((Of::NotBuiltin, Entity::Global(id)));
             }
+            Read::Derived(Derived::Function, id) if !own.contains(&id) => {
+                values.push((Of::Function, Entity::Global(id)));
+            }
             Read::Table(table) => tables.push(table),
             Read::Builtin(at) => builtins.push(at),
             // A read of the reader's own global, which is what it keeps.
             Read::Body(_)
             | Read::HasBody(_)
-            | Read::Derived(Derived::Closed | Derived::Info, _) => {}
+            | Read::Derived(Derived::Closed | Derived::Info | Derived::Function, _) => {}
         }
     }
     for table in tables {

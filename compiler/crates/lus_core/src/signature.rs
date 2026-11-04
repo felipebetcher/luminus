@@ -129,6 +129,27 @@ impl GlobalDecl {
         self.body
     }
 
+    /// Whether the body is a function, a `Lam` or a `Fix`, noted as that
+    /// read alone: a reader that asks only this depends on nothing else of
+    /// the body. `None` when there is no body.
+    ///
+    /// # Cost
+    ///
+    /// One lookup in `store`, and a note when reads are noted.
+    #[inline]
+    pub fn body_is_function<S: crate::store::Terms>(&self, store: &S) -> Option<bool> {
+        if let Some(id) = self.id() {
+            crate::read_set::note(|| {
+                crate::read_set::Read::Derived(crate::read_set::Derived::Function, id)
+            });
+        }
+        let body = self.body?;
+        Some(matches!(
+            store.term(body),
+            Some(Term::Lam(..) | Term::Fix(_))
+        ))
+    }
+
     /// The body, not noted: for what copies, writes or prints the
     /// signature, and reads no body to decide anything.
     #[inline]
@@ -930,6 +951,23 @@ impl Signature {
     pub fn global(&self, id: GlobalId) -> Option<&GlobalDecl> {
         crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.globals.get(id.index() as usize)
+    }
+
+    /// Whether the body of the global is a function, as
+    /// [`GlobalDecl::body_is_function`] says, with nothing else of the
+    /// global noted. `None` when there is no such global or no body.
+    ///
+    /// # Cost
+    ///
+    /// Two lookups, and a note when reads are noted.
+    pub fn body_is_function<S: crate::store::Terms>(
+        &self,
+        store: &S,
+        id: GlobalId,
+    ) -> Option<bool> {
+        self.globals
+            .get(id.index() as usize)?
+            .body_is_function(store)
     }
 
     /// Gives a body to a global that was declared without one. A forward
@@ -2147,6 +2185,40 @@ mod tests {
             number: 99,
             visible: Visible::Everywhere,
         }
+    }
+
+    #[test]
+    fn asking_whether_a_body_is_a_function_reads_that_alone() {
+        use crate::read_set::{self, Derived, Read, Table};
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let ty = a_term(&mut store);
+        let inner = a_term(&mut store);
+        let empty = store.add_telescope(&[]);
+        let function = store.add(Term::Lam(empty, inner), Origin::CHECKER);
+        let global = |signature: &mut Signature, body| {
+            signature.add_global(GlobalDecl::new(
+                Name(1),
+                ty,
+                body,
+                Unfold::Transparent,
+                GlobalKind::Def,
+            ))
+        };
+        let lam = global(&mut signature, Some(function));
+        let sort = global(&mut signature, Some(inner));
+        let none = global(&mut signature, None);
+        read_set::start();
+        assert_eq!(signature.body_is_function(&store, lam), Some(true));
+        assert_eq!(
+            read_set::finish(),
+            vec![
+                Read::Table(Table::Names),
+                Read::Derived(Derived::Function, lam)
+            ]
+        );
+        assert_eq!(signature.body_is_function(&store, sort), Some(false));
+        assert_eq!(signature.body_is_function(&store, none), None);
     }
 
     #[test]

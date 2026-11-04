@@ -705,10 +705,16 @@ fn record_holds(
 /// The record a global is, through the bodies of the globals it is an alias
 /// of: a constructor applied or a tuple.
 fn record_of(store: &TermStore, signature: &Signature, id: GlobalId) -> Option<TermId> {
-    let mut at = signature.global(id)?.body()?;
+    let mut id = id;
     for _ in 0..MAX_HELD {
+        // A function is no record, and that is all a function's body is
+        // read for here.
+        if signature.body_is_function(store, id)? {
+            return None;
+        }
+        let at = signature.global(id)?.body()?;
         match store.term(at)? {
-            Term::Global(other) => at = signature.global(other)?.body()?,
+            Term::Global(other) => id = other,
             _ if is_record(store, at) => return Some(at),
             _ => return None,
         }

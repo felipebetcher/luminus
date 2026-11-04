@@ -143,15 +143,20 @@ pub enum Derived {
     /// That the global is no name of the table of builtins: what a name of
     /// the table is, is the read of that name.
     NotBuiltin,
+    /// Whether the body of the global is a function, a `Lam` or a `Fix`:
+    /// what a reader that asks only that depends on, so that a body edited
+    /// inside its function leaves the reader as it was.
+    Function,
 }
 
 impl Derived {
     /// Every table, in the order of their tags.
-    pub const ALL: [Derived; 4] = [
+    pub const ALL: [Derived; 5] = [
         Derived::Closed,
         Derived::Info,
         Derived::Seen,
         Derived::NotBuiltin,
+        Derived::Function,
     ];
 
     /// The name a log of reads gives the table.
@@ -165,6 +170,7 @@ impl Derived {
             Derived::Info => "info",
             Derived::Seen => "seen",
             Derived::NotBuiltin => "not builtin",
+            Derived::Function => "function",
         }
     }
 }
@@ -174,6 +180,7 @@ lus_image::image_enum!(Derived {
     1 = Info,
     2 = Seen,
     3 = NotBuiltin,
+    4 = Function,
 });
 
 /// A set of ids, one bit each.
@@ -219,7 +226,7 @@ struct Noted {
     type_cons: Bits,
     ctors: Bits,
     /// By table, in the order of [`Derived::ALL`].
-    derived: [Bits; 4],
+    derived: [Bits; Derived::ALL.len()],
     builtins: Bits,
     /// By table, one bit each in the order of [`Table::ALL`].
     tables: u8,

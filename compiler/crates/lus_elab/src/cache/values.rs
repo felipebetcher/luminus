@@ -252,6 +252,16 @@ impl Run<'_, '_, '_> {
                 let mut hasher = Hasher::new("luminus cache 1 has");
                 Some((hasher.u8(u8::from(has)).finish_hash(), Vec::new()))
             }
+            (Of::Function, Entity::Global(id)) => {
+                let function = signature.body_is_function(self.ctx.cx().store(), id);
+                let mut hasher = Hasher::new("luminus cache 1 function");
+                let tag = match function {
+                    None => 0,
+                    Some(true) => 1,
+                    Some(false) => 2,
+                };
+                Some((hasher.u8(tag).finish_hash(), Vec::new()))
+            }
             (Of::TypeCon, Entity::TypeCon(id)) => {
                 let decl = signature.type_con(id)?.clone();
                 let ((params, indices), mut named) = self.shapes(|export| {
