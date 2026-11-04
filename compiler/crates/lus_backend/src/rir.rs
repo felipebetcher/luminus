@@ -1609,6 +1609,17 @@ pub enum Op {
         /// The integer.
         a: ValueId,
     },
+    /// A float at another precision: `fpext` to a wider one, which keeps
+    /// the value, and `fptrunc` to a narrower one, which rounds it to the
+    /// nearest. The two types differ.
+    FloatConvert {
+        /// The float type of `a`.
+        from: Ty,
+        /// The float type of the result.
+        to: Ty,
+        /// The float.
+        a: ValueId,
+    },
     /// A vector whose every lane is `a`, an integer of its lane type.
     Splat {
         /// The vector type of the result.
@@ -2414,9 +2425,10 @@ impl Program {
                 one(Ty::Variant(*option))
             }
             Op::IntCompare { dec, .. } => one(Ty::Variant(*dec)),
-            Op::Bitcast { to, .. } | Op::FloatToInt { to, .. } | Op::IntToFloat { to, .. } => {
-                one(*to)
-            }
+            Op::Bitcast { to, .. }
+            | Op::FloatToInt { to, .. }
+            | Op::IntToFloat { to, .. }
+            | Op::FloatConvert { to, .. } => one(*to),
             Op::FloatSign { ty, .. } | Op::FloatArith { ty, .. } => one(*ty),
             Op::ConstVector { ty, .. }
             | Op::Splat { ty, .. }

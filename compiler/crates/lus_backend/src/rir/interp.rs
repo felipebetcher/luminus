@@ -1618,6 +1618,10 @@ impl<'a> Machine<'a> {
                 let x = self.integer(base, *a, *from)?;
                 Self::of_bits(*to, float::to_float(*from, *signed, *to, x))?
             }
+            Op::FloatConvert { from, to, a } => {
+                let x = self.bits(base, *a, *from)?;
+                Self::of_bits(*to, float::convert(*from, *to, x))?
+            }
             Op::Splat { ty, a } => {
                 let x = self.integer(base, *a, ty.lane())?;
                 Self::vector(*ty, vec![x; ty.count() as usize])?

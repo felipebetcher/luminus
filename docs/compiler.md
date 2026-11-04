@@ -862,7 +862,7 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 | `machine` | `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`; `add_wrap`, `sub_wrap`, `mul_wrap`; the `_checked` forms of `add`, `sub`, `mul`, `div`, `rem`, `shl`, `shr`; `and`, `or`, `xor`, `shl`, `shr`, `lt`, `eq`; `min`, `max`, `rotate_left`, `rotate_right`; `convert`, `convert_wrap`, `convert_checked` | One instruction on integers, `int`, `checked`, `compare` or `convert`. The sign and the width are keys, closed at every instance |
 | `machine` | `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse` | `unary`: one instruction on one integer |
 | `machine` | `mul_wide`, `add_carry`, `sub_borrow` | `wide`: one instruction on unsigned integers that gives two, the low word and the high word. The width is the one key |
-| `floats` | `to_bits`, `from_bits`; `negate`, `abs`, `copysign`; `is_negative`, `is_nan`, `is_infinite`, `is_zero`, `is_subnormal`; `less`, `less_equal`, `equal`; `to_integer`, `from_integer` | `bitcast`, `sign`, `ftest`, `fcompare`, `fptoint` or `inttofp`: one instruction on floats. The precision is a key, and so are the sign and the width of a conversion |
+| `floats` | `to_bits`, `from_bits`; `negate`, `abs`, `copysign`; `is_negative`, `is_nan`, `is_infinite`, `is_zero`, `is_subnormal`; `less`, `less_equal`, `equal`; `to_integer`, `from_integer`; `sum`, `difference`, `product`, `quotient`, `square_root`, `fused_multiply_add`; `to_precision` | `bitcast`, `sign`, `ftest`, `fcompare`, `fptoint`, `inttofp`, `farith` or `fpconvert`: one instruction on floats, and `to_precision` to the precision of its operand none. The precision is a key, and so are the sign and the width of a conversion and the precision it goes to |
 | `simd` | `splat`, `extract`, `insert` | `splat`, `extract` or `insert`: the lane is the `u64` the call gives, an `i64` |
 | `simd` | `shuffle` | `shuffle`: its mask is the value form of the key `indices`, and its two counts are the keys `lanes` and `out` |
 | `simd` | `load_lanes`, `store_lanes`, and their `_aligned` forms | `elemaddr` of cell `i`, then a `load` or a `store` of the vector type, `unaligned` for the plain forms |
@@ -881,7 +881,7 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 | `prophecy` | `resolve` | Nothing |
 | `effects` | `puts`, `exit` | The C functions |
 
-The table has 118 rows, 25 of them of `machine`, 15 of `floats` and 30 of
+The table has 143 rows, 38 of them of `machine`, 22 of `floats` and 35 of
 `simd`. An extern of `std/` that is
 no row is a proof, a token, of class `0` or a type former, and nothing of it
 runs; `memory.static` is lowered by the walk as a cell of static memory.

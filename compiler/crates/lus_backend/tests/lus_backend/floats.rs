@@ -504,6 +504,21 @@ fn integer_samples(width: u32) -> Vec<u64> {
     found.into_iter().map(|bits| bits & mask).collect()
 }
 
+/// A float at the other precision, by the floats of Rust: an `f32` widened
+/// with no rounding, an `f64` rounded to the nearest, a tie to the even
+/// one. The bits, or `None` for a NaN, whose sign and payload are the
+/// target's.
+fn precision_oracle(ty: &str, bits: u64) -> Option<u64> {
+    let x = value(ty, bits);
+    if x.is_nan() {
+        return None;
+    }
+    Some(match ty {
+        "f32" => x.to_bits(),
+        _ => u64::from((x as f32).to_bits()),
+    })
+}
+
 /// An integer as the nearest float, a tie to the even one. The bits.
 fn to_float_oracle(width: u32, signed: bool, bits: u64, ty: &str) -> u64 {
     let number = match signed {
@@ -620,15 +635,34 @@ fn a_test_and_a_comparison_of_an_f32_agree_with_rust() {
     passes(decision_program("f32"), "decide_f32");
 }
 
-/// Every sample to every integer type, saturated, and every integer sample
-/// of every type to the float type, rounded.
+/// Every sample to every integer type, saturated, every integer sample of
+/// every type to the float type, rounded, and every sample to the other
+/// float type: widened exactly, or rounded to the nearest.
 fn conversion_program(ty: &str) -> Checks {
     let mut checks = Checks::new();
+    let other = match ty {
+        "f32" => "f64",
+        _ => "f32",
+    };
+    checks
+        .functions
+        .push(decision_function("is_nan", other, "ftest nan", false));
     let all = samples(ty);
     let values: Vec<String> = all
         .iter()
         .map(|bits| checks.opaque_float(ty, *bits))
         .collect();
+    for (a, x) in all.iter().zip(&values) {
+        let found = checks.value(&format!("fpconvert {ty} to {other} {x}"));
+        let what = format!("fpconvert {ty} {a:#x} to {other}");
+        match precision_oracle(ty, *a) {
+            Some(bits) => checks.expect_float(what, other, &found, bits),
+            None => {
+                let nan = checks.value(&format!("call is_nan({found})"));
+                checks.expect(what, "i64", &nan, 1);
+            }
+        }
+    }
     for (a, x) in all.iter().zip(&values) {
         for (int, width, signed) in INTEGERS {
             let marked = if signed { " signed" } else { "" };
@@ -919,6 +953,18 @@ fn the_text_form_reads_a_float_type_where_an_instruction_on_floats_names_one() {
         let text = format!("function run(v0: i64) -> () {{\nb0(v0: i64):\n{line}    return\n}}\n");
         assert!(parse_program(&text).is_err(), "{line}");
     }
+}
+
+#[test]
+fn a_conversion_goes_between_two_float_types_that_differ() {
+    assert_eq!(
+        refused("v0: f32", "    v1 = fpconvert f32 to f64 v0\n"),
+        Vec::new()
+    );
+    assert_eq!(
+        refused("v0: f64", "    v1 = fpconvert f64 to f64 v0\n"),
+        vec![RirErrorKind::ConvertToItself(Ty::F64)]
+    );
 }
 
 #[test]

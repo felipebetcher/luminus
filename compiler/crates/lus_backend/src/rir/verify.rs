@@ -25,6 +25,7 @@
 //! | `fcompare` | a float type, and two values of it; the same variant as `compare` |
 //! | `fptoint` | a float type and an integer type, and a value of the first |
 //! | `inttofp` | an integer type and a float type, and a value of the first |
+//! | `fpconvert` | two float types that differ, and a value of the first |
 //! | `int` of a vector type | an op that is no division, no remainder and no `add`, `sub` or `mul` marked not to wrap, and two values of the type |
 //! | `unary` of a vector type | a value of the type |
 //! | `compare` of a vector type | two values of the type; the mask it gives is of the type too |
@@ -363,6 +364,9 @@ pub enum RirErrorKind {
     NotAnInteger(Ty),
     /// An instruction on floats names a type that is no float.
     NotAFloat(Ty),
+    /// An `fpconvert` from a float type to itself, which LLVM has no
+    /// instruction for.
+    ConvertToItself(Ty),
     /// An `int` of vectors names an op that does not act on lanes.
     NotOnVectors(IntOp),
     /// A `shuffle` whose mask does not fit its types: not one index for
@@ -1956,6 +1960,14 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
             check_float(*to, at, errors);
             body.read(*a, Some(Want::Is(*from)), site, errors);
         }
+        Op::FloatConvert { from, to, a } => {
+            check_float(*from, at, errors);
+            check_float(*to, at, errors);
+            if from == to {
+                report(errors, at, RirErrorKind::ConvertToItself(*to));
+            }
+            body.read(*a, Some(Want::Is(*from)), site, errors);
+        }
         Op::ConstString(id) => {
             if body.program.string(*id).is_none() {
                 report(errors, at, RirErrorKind::UnknownString(*id));
@@ -2920,6 +2932,11 @@ fn write_kind(
         RirErrorKind::NotAFloat(ty) => write!(
             out,
             "this instruction is on floats, and {} is none",
+            ty_text(names, *ty)
+        ),
+        RirErrorKind::ConvertToItself(ty) => write!(
+            out,
+            "this `fpconvert` goes from {} to itself, which no instruction does",
             ty_text(names, *ty)
         ),
         RirErrorKind::ShuffleMask { ty, out: result } => write!(

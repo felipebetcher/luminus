@@ -7,4 +7,5 @@ and the integer beside it
 and an f32 in a word with an integer
 and a struct after every vector register
 1.50 and 0.125, through printf
+1.50 and 0.250, an f32 widened
 exit 0

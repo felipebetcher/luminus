@@ -614,6 +614,20 @@ pub nearest = function (precision: Precision, sign: Nat, n: Int, d: Nat) -> Outc
     }
 };
 
+// The float of the precision `to` that the float of the precision `from` and
+// the bits `b` is: a NaN for a NaN, the infinity of its sign for an infinity,
+// and the nearest float for any other, a zero to the zero of its sign. An
+// f32 is an f64, so from `.Single` to `.Double` nothing rounds; from
+// `.Double` to `.Single` a value rounds, past the largest finite f32 to an
+// infinity, below the least to a zero.
+pub converted_outcome = function (from: Precision, to: Precision, b: Nat) -> Outcome {
+    match class_of(from, b) {
+        .Nan { .Nan }
+        .Infinite { .Bits(infinity_of(to, sign_bit(from, b))) }
+        _ { nearest(to, sign_bit(from, b), value_top(from, b), value_bottom(from, b)) }
+    }
+};
+
 // a + b. An exact sum of zero is +0.0, but for two -0.0, whose sum is -0.0;
 // the sum of two infinities of two signs is a NaN.
 pub sum_outcome = function (precision: Precision, a: Nat, b: Nat) -> Outcome {
@@ -896,3 +910,9 @@ pub extern fused_multiply_add: function (
     result: Float(precision),
     same: Gives(precision, fused_outcome(precision, bits_of(a), bits_of(b), bits_of(c)), bits_of(result)),
 );
+
+// `x` at the precision the call names: `fpext` to a wider one, `fptrunc` to a
+// narrower one, which rounds to the nearest, and nothing to its own. It owes
+// nothing; of a NaN it gives any NaN.
+pub extern to_precision: function (from: const Precision, precision: const Precision, x: Float(from))
+    -> (result: Float(precision), same: Gives(precision, converted_outcome(from, precision, bits_of(x)), bits_of(result)));

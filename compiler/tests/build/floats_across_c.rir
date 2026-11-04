@@ -13,22 +13,23 @@ symbol twice(tuple_2) -> tuple_2
 symbol next(tuple_3) -> tuple_3
 symbol after_eight(f64, f64, f64, f64, f64, f64, f64, f64, tuple_2) -> f64
 string s0 = "%.2f and %.3f, through printf\n"
-string s1 = "C takes and gives an f32"
-string s2 = "the f32 C gave is wrong"
-string s3 = "and f64 beside an integer"
-string s4 = "the f64 C gave is wrong"
-string s5 = "C takes and gives a struct of two f32"
-string s6 = "the pair C gave is wrong"
-string s7 = "and of three f64"
-string s8 = "the triple C gave is wrong"
-string s9 = "and an f64 beside an integer"
-string s10 = "the f64 of the mixed struct is wrong"
-string s11 = "and the integer beside it"
-string s12 = "the integer of the mixed struct is wrong"
-string s13 = "and an f32 in a word with an integer"
-string s14 = "the f32 of the counted struct is wrong"
-string s15 = "and a struct after every vector register"
-string s16 = "the struct after eight doubles is wrong"
+string s1 = "%.2f and %.3f, an f32 widened\n"
+string s2 = "C takes and gives an f32"
+string s3 = "the f32 C gave is wrong"
+string s4 = "and f64 beside an integer"
+string s5 = "the f64 C gave is wrong"
+string s6 = "C takes and gives a struct of two f32"
+string s7 = "the pair C gave is wrong"
+string s8 = "and of three f64"
+string s9 = "the triple C gave is wrong"
+string s10 = "and an f64 beside an integer"
+string s11 = "the f64 of the mixed struct is wrong"
+string s12 = "and the integer beside it"
+string s13 = "the integer of the mixed struct is wrong"
+string s14 = "and an f32 in a word with an integer"
+string s15 = "the f32 of the counted struct is wrong"
+string s16 = "and a struct after every vector register"
+string s17 = "the struct after eight doubles is wrong"
 
 function main_dmain() -> () {
 b0():
@@ -40,6 +41,16 @@ b0():
     v3 = const 4593671619917905920
     v4 = bitcast i64 to f64 v3
     v5 = callsymbol printf(v0, v2, v4)
+    v6 = const i32 1061158912
+    v7 = bitcast i32 to f32 v6
+    v8 = const i32 1073741824
+    v9 = bitcast i32 to f32 v8
+    v10 = callsymbol scale(v7, v9)
+    v11 = string s1
+    v12 = fpconvert f32 to f64 v10
+    v13 = const 4598175219545276416
+    v14 = bitcast i64 to f64 v13
+    v15 = callsymbol printf(v11, v12, v14)
     return
 }
 
@@ -55,11 +66,11 @@ b0():
     v7 = fcompare oeq f32 v4, v6 : Dec
     switch v7 { Yes => b1, No => b2 }
 b1():
-    v8 = string s1
+    v8 = string s2
     v9 = callsymbol puts(v8)
     jump b3()
 b2():
-    v10 = string s2
+    v10 = string s3
     v11 = callsymbol puts(v10)
     jump b3()
 b3():
@@ -76,11 +87,11 @@ b3():
     v22 = fcompare oeq f64 v19, v21 : Dec
     switch v22 { Yes => b4, No => b5 }
 b4():
-    v23 = string s3
+    v23 = string s4
     v24 = callsymbol puts(v23)
     jump b6()
 b5():
-    v25 = string s4
+    v25 = string s5
     v26 = callsymbol puts(v25)
     jump b6()
 b6():
@@ -99,11 +110,11 @@ b0():
     v8 = fcompare oeq f32 v4, v7 : Dec
     switch v8 { Yes => b1, No => b2 }
 b1():
-    v9 = string s5
+    v9 = string s6
     v10 = callsymbol puts(v9)
     jump b3()
 b2():
-    v11 = string s6
+    v11 = string s7
     v12 = callsymbol puts(v11)
     jump b3()
 b3():
@@ -121,11 +132,11 @@ b3():
     v26 = fcompare oeq f64 v23, v25 : Dec
     switch v26 { Yes => b4, No => b5 }
 b4():
-    v27 = string s7
+    v27 = string s8
     v28 = callsymbol puts(v27)
     jump b6()
 b5():
-    v29 = string s8
+    v29 = string s9
     v30 = callsymbol puts(v29)
     jump b6()
 b6():
@@ -138,11 +149,11 @@ b6():
     v38 = fcompare oeq f64 v34, v37 : Dec
     switch v38 { Yes => b7, No => b8 }
 b7():
-    v39 = string s9
+    v39 = string s10
     v40 = callsymbol puts(v39)
     jump b9()
 b8():
-    v41 = string s10
+    v41 = string s11
     v42 = callsymbol puts(v41)
     jump b9()
 b9():
@@ -150,11 +161,11 @@ b9():
     v44 = compare eq i64 v35, v43 : Dec
     switch v44 { Yes => b10, No => b11 }
 b10():
-    v45 = string s11
+    v45 = string s12
     v46 = callsymbol puts(v45)
     jump b12()
 b11():
-    v47 = string s12
+    v47 = string s13
     v48 = callsymbol puts(v47)
     jump b12()
 b12():
@@ -167,11 +178,11 @@ b12():
     v56 = fcompare oeq f32 v52, v55 : Dec
     switch v56 { Yes => b13, No => b14 }
 b13():
-    v57 = string s13
+    v57 = string s14
     v58 = callsymbol puts(v57)
     jump b15()
 b14():
-    v59 = string s14
+    v59 = string s15
     v60 = callsymbol puts(v59)
     jump b15()
 b15():
@@ -200,11 +211,11 @@ b15():
     v83 = fcompare oeq f64 v80, v82 : Dec
     switch v83 { Yes => b16, No => b17 }
 b16():
-    v84 = string s15
+    v84 = string s16
     v85 = callsymbol puts(v84)
     jump b18()
 b17():
-    v86 = string s16
+    v86 = string s17
     v87 = callsymbol puts(v86)
     jump b18()
 b18():

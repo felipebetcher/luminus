@@ -1886,3 +1886,125 @@ Proof.
 Qed.
 
 End Format.
+
+(** * A float at another precision *)
+
+Section Conversion.
+
+Variables mw ew mw' ew' : Z.
+Hypothesis Hmw : 0 < mw.
+Hypothesis Hew : 0 < ew.
+Hypothesis Hmax : mw + 1 < 2 ^ (ew - 1).
+Hypothesis Hmw' : 0 < mw'.
+Hypothesis Hew' : 0 < ew'.
+Hypothesis Hmax' : mw' + 1 < 2 ^ (ew' - 1).
+Notation prec' := (mw' + 1).
+Notation emax' := (2 ^ (ew' - 1)).
+Let Hprec' : 0 < prec'.
+Proof. lia. Qed.
+
+Notation of_bits := (binary_float_of_bits mw ew Hmw Hew Hmax).
+
+(** [converted_outcome from to b], as [floats.lus] writes it. *)
+Definition converted_outcome (b : Z) : Outcome :=
+  match class_of mw ew b with
+  | CNan => Nan
+  | CInfinite => Bits (infinity_of mw' ew' (sign_bit mw ew b))
+  | _ => nearest mw' ew' (sign_bit mw ew b) (value_top mw ew b) (value_bottom mw ew b)
+  end.
+
+(** The conversion of IEEE-754 to the format of [mw'] and [ew'], to the
+    nearest with ties to even, as LLVM states [fpext] and [fptrunc]: a NaN
+    to the NaN [nan], an infinity and a zero to those of their sign, and a
+    finite float to its value rounded. *)
+Definition convert (nan : binary_float prec' emax') (f : binary_float (mw + 1) (2 ^ (ew - 1))) :
+    binary_float prec' emax' :=
+  match B2BSN (mw + 1) (2 ^ (ew - 1)) f with
+  | BinarySingleNaN.B754_nan => nan
+  | BinarySingleNaN.B754_infinity s => @B754_infinity prec' emax' s
+  | BinarySingleNaN.B754_zero s => @B754_zero prec' emax' s
+  | BinarySingleNaN.B754_finite s m e _ =>
+      binary_normalize prec' emax' Hprec' Hmax' BinarySingleNaN.mode_NE (cond_Zopp s (Zpos m)) e s
+  end.
+
+(** Of a finite float that is not zero, the bits of the conversion are
+    [nearest] of its value at the other format. *)
+Lemma convert_finite nan b :
+  0 <= b < 2 ^ (mw + ew + 1) ->
+  (class_of mw ew b = CSubnormal \/ class_of mw ew b = CNormal) ->
+  Gives mw' ew' (nearest mw' ew' (sign_bit mw ew b) (value_top mw ew b) (value_bottom mw ew b))
+    (bits_of_binary_float mw' ew' (convert nan (of_bits b))).
+Proof.
+  intros Hb Cl.
+  destruct (value_nonzero mw ew Hmw Hew Hmax b Hb Cl) as [N0 _].
+  assert (Fin : Finite mw ew b).
+  { apply class_finite; [lia|lia|lia|]. destruct Cl as [C|C]; rewrite C; reflexivity. }
+  pose proof (value_B2R mw ew Hmw Hew Hmax b Hb Fin) as V.
+  set (N := value_top mw ew b) in *. set (D := value_bottom mw ew b) in *.
+  assert (HD : 0 < D) by (unfold D, value_bottom; apply Z.pow_pos_nonneg; lia).
+  assert (Sh : exists m e H, B2BSN (mw + 1) (2 ^ (ew - 1)) (of_bits b) =
+                 BinarySingleNaN.B754_finite (negb (Z.eqb (sign_bit mw ew b) 0)) m e H).
+  { pose proof (shape_of mw ew Hmw Hew Hmax b Hb) as Sh.
+    destruct Cl as [C|C]; rewrite C in Sh; exact Sh. }
+  destruct Sh as (m & e & Hm & Sh).
+  set (s := negb (Z.eqb (sign_bit mw ew b) 0)) in *.
+  assert (Val : F2R (Float radix2 (cond_Zopp s (Zpos m)) e) = (IZR N / IZR D)%R).
+  { rewrite <- V, <- B2R_B2BSN, Sh. reflexivity. }
+  unfold convert. rewrite Sh.
+  pose proof (binary_normalize_correct prec' emax' Hprec' Hmax' BinarySingleNaN.mode_NE
+                (cond_Zopp s (Zpos m)) e s) as C.
+  set (z := binary_normalize prec' emax' Hprec' Hmax' BinarySingleNaN.mode_NE
+              (cond_Zopp s (Zpos m)) e s) in *.
+  change (BinarySingleNaN.round_mode BinarySingleNaN.mode_NE) with ZnearestE in C.
+  rewrite Val in C.
+  assert (Pd : (0 < IZR D)%R) by (apply IZR_lt; lia).
+  assert (SgN : Rcompare (IZR N / IZR D) 0 = Z.compare N 0).
+  { rewrite <- (Rcompare_mult_r (IZR D)) by exact Pd.
+    replace (IZR N / IZR D * IZR D)%R with (IZR N) by (field; lra). rewrite Rmult_0_l.
+    apply Rcompare_IZR. }
+  unfold nearest. rewrite (proj2 (Z.eqb_neq N 0) N0).
+  pose proof (round_fraction_nearest mw' ew' Hmw' Hew' Hmax' N D HD N0) as T. simpl in T.
+  change (FLT_exp (SpecFloat.emin prec' emax') prec') with (SpecFloat.fexp prec' emax') in T.
+  revert C T. case Rlt_bool_spec; intros Lim C T.
+  - destruct C as [Bz [Fz Sz]]. rewrite SgN in Sz.
+    apply (round_fraction_bits mw' ew' Hmw' Hew' Hmax'); [exact HD|exact N0|exact Fz|exact Bz|].
+    rewrite Sz. destruct (Z.compare_spec N 0); [lia| |]; symmetry; [apply Z.ltb_lt|apply Z.ltb_ge]; lia.
+  -
+    (* An overflow is the infinity of the sign of the value. *)
+    assert (Neg : Rlt_bool (IZR N / IZR D) 0 = Z.ltb N 0).
+    { destruct (Rlt_bool_spec (IZR N / IZR D) 0) as [L|L]; symmetry.
+      - apply Z.ltb_lt. destruct (Z.compare_spec N 0) as [E|E|E]; [lia|lia|].
+        exfalso. assert ((0 < IZR N / IZR D)%R) by (apply Rdiv_lt_0_compat; [apply IZR_lt; lia|exact Pd]). lra.
+      - apply Z.ltb_ge. destruct (Z.compare_spec N 0) as [E|E|E]; [lia| |lia].
+        exfalso. assert ((IZR N / IZR D < 0)%R).
+        { apply Rmult_lt_reg_r with (IZR D); [lra|].
+          replace (IZR N / IZR D * IZR D)%R with (IZR N) by (field; lra).
+          rewrite Rmult_0_l. apply IZR_lt. lia. }
+        lra. }
+    assert (Zinf : z = @B754_infinity prec' emax' (Z.ltb N 0)).
+    { apply B2FF_inj. rewrite C, Neg. reflexivity. }
+    simpl. rewrite Zinf, (infinity_bits mw' ew' Hmw' Hew'), T. unfold infinity_of.
+    destruct (Z.ltb N 0); lia.
+Qed.
+
+Theorem converted_outcome_spec nan b :
+  is_nan prec' emax' nan = true ->
+  0 <= b < 2 ^ (mw + ew + 1) ->
+  Gives mw' ew' (converted_outcome b) (bits_of_binary_float mw' ew' (convert nan (of_bits b))).
+Proof.
+  intros Nan Hb. unfold converted_outcome.
+  pose proof (shape_of mw ew Hmw Hew Hmax b Hb) as Sh.
+  destruct (class_of mw ew b) eqn:Cb.
+  - unfold convert. rewrite Sh. apply nan_class; assumption.
+  - unfold convert. rewrite Sh. cbv beta iota. rewrite infinity_bits by assumption. f_equal.
+    destruct (range_split mw ew Hmw Hew b Hb) as [E|E]; rewrite E; reflexivity.
+  - unfold convert. rewrite Sh. rewrite (value_zero mw ew b Hb Cb). unfold nearest. cbv beta iota.
+    rewrite Z.eqb_refl. simpl.
+    unfold zero_of. simpl. unfold join_bits. rewrite Z.shiftl_mul_pow2 by lia.
+    rewrite (sign_place_split mw' ew' Hmw' Hew').
+    destruct (range_split mw ew Hmw Hew b Hb) as [E|E]; rewrite E; cbn -[Z.pow Z.mul Z.add]; ring.
+  - apply convert_finite; [exact Hb|left; exact Cb].
+  - apply convert_finite; [exact Hb|right; exact Cb].
+Qed.
+
+End Conversion.

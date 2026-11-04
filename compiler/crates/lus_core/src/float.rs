@@ -112,11 +112,14 @@ pub enum FloatOp {
     SquareRoot,
     /// `fused_multiply_add(a, b, c)`: `llvm.fma`, `a * b + c` rounded once.
     FusedMultiplyAdd,
+    /// `to_precision(x)`: `fpext` or `fptrunc`, or nothing to the precision
+    /// of `x`.
+    ToPrecision,
 }
 
 impl FloatOp {
     /// Every operation, in the order of [`Known::FLOATS`].
-    pub const ALL: [FloatOp; 21] = [
+    pub const ALL: [FloatOp; 22] = [
         FloatOp::ToBits,
         FloatOp::FromBits,
         FloatOp::Negate,
@@ -138,6 +141,7 @@ impl FloatOp {
         FloatOp::Quotient,
         FloatOp::SquareRoot,
         FloatOp::FusedMultiplyAdd,
+        FloatOp::ToPrecision,
     ];
 
     /// The tests and the comparisons: each gives a `Dec`, which on literals
@@ -192,6 +196,7 @@ impl FloatOp {
     pub fn keys(self) -> usize {
         match self {
             FloatOp::ToInteger | FloatOp::FromInteger => 3,
+            FloatOp::ToPrecision => 2,
             _ => 1,
         }
     }
@@ -509,6 +514,31 @@ pub fn decide(op: FloatOp, precision: Precision, operands: &[u64]) -> Option<boo
     })
 }
 
+/// What `to_precision` gives of the float of these bits at the precision
+/// `to`, as bits: the float of Rust widened or rounded to the nearest, a
+/// tie to the even one, as IEEE-754 converts in its default environment.
+/// `None` of a NaN: which NaN is the target's (`lang.md` 2.11).
+///
+/// # Cost
+///
+/// Constant time: one conversion of a machine float.
+///
+/// # Called by
+///
+/// `crate::eval::float_call`.
+pub fn converted(from: Precision, to: Precision, bits: u64) -> Option<u64> {
+    let value = widened(from, bits);
+    if value.is_nan() {
+        return None;
+    }
+    Some(match to {
+        // A cast of Rust from `f64` to `f32` rounds to the nearest, ties to
+        // even, and is an infinity past the largest `f32`.
+        Precision::Single => u64::from((value as f32).to_bits()),
+        Precision::Double => value.to_bits(),
+    })
+}
+
 /// What `to_integer` gives of the float of these bits, as the bits of an
 /// integer of `ty`: rounded towards zero, saturated at the ends of the
 /// range of the type, and zero of a NaN (`lang.md` 2.11).
@@ -675,6 +705,41 @@ mod tests {
 
     fn decide_single(op: FloatOp, operands: &[u64]) -> Option<bool> {
         decide(op, SINGLE, operands)
+    }
+
+    #[test]
+    fn a_conversion_widens_exactly_and_rounds_to_the_nearest() {
+        let single = |x: f32| u64::from(x.to_bits());
+        assert_eq!(
+            converted(SINGLE, DOUBLE, single(0.1)),
+            Some(f64::from(0.1f32).to_bits())
+        );
+        assert_eq!(
+            converted(SINGLE, DOUBLE, single(-0.0)),
+            Some((-0.0f64).to_bits())
+        );
+        // The least subnormal f32 is a normal f64.
+        assert_eq!(
+            converted(SINGLE, DOUBLE, 1),
+            Some(2f64.powi(-149).to_bits())
+        );
+        assert_eq!(
+            converted(DOUBLE, SINGLE, 0.1f64.to_bits()),
+            Some(single(0.1))
+        );
+        assert_eq!(
+            converted(DOUBLE, SINGLE, 1e300f64.to_bits()),
+            Some(single(f32::INFINITY))
+        );
+        assert_eq!(
+            converted(DOUBLE, SINGLE, (-1e-300f64).to_bits()),
+            Some(single(-0.0))
+        );
+        assert_eq!(
+            converted(DOUBLE, DOUBLE, 2.5f64.to_bits()),
+            Some(2.5f64.to_bits())
+        );
+        assert_eq!(converted(DOUBLE, SINGLE, f64::NAN.to_bits()), None);
     }
 
     #[test]

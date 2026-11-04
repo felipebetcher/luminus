@@ -33,7 +33,7 @@ error[LUS6013]: a C function with `...` takes what C does not pass there: `pair`
    |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = declared: main.paired
 
-error[LUS6013]: a C function with `...` takes what C does not pass there: `x` after `...` of `main.single` is an `f32`, and C promotes it to `double` before the call: write an `f64`
+error[LUS6013]: a C function with `...` takes what C does not pass there: `x` after `...` of `main.single` is an `f32`, and C promotes it to `double` before the call: write an `f64`, which `to_precision(x, precision = .Double)` makes of it with no rounding
   --> compiler/tests/build/fail/after_the_ellipsis_what_c_does_not_pass/main.lus:29:32
    |
 29 | i = function (d: i32) -> i32 { single(descriptor = d, x = 1.5).result };   //~ ERROR LUS6013

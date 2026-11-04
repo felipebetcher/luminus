@@ -354,6 +354,7 @@ Print Assumptions rounding.product_outcome_spec.
 Print Assumptions rounding.quotient_outcome_spec.
 Print Assumptions rounding.fused_outcome_spec.
 Print Assumptions rounding.root_outcome_spec.
+Print Assumptions rounding.converted_outcome_spec.
 
 (** The vectors of machine integers, of [std/simd.lus]. *)
 From luminus Require simd.

@@ -644,7 +644,8 @@ impl<'a> Func<'a> {
             | Op::FloatTest { .. }
             | Op::FloatCompare { .. }
             | Op::FloatToInt { .. }
-            | Op::IntToFloat { .. } => self.float_op(out, inst),
+            | Op::IntToFloat { .. }
+            | Op::FloatConvert { .. } => self.float_op(out, inst),
             Op::Splat { .. }
             | Op::Extract { .. }
             | Op::Insert { .. }
@@ -1267,6 +1268,25 @@ impl<'a> Func<'a> {
                     false => "uitofp",
                 };
                 let _ = writeln!(out, "  %v{result} = {cast} {source} {operand} to {target}");
+            }
+            Op::FloatConvert { from, to, a } => {
+                let source = self.precision(*from, "fpconvert")?;
+                let target = self.precision(*to, "fpconvert")?;
+                self.wants(*a, *from, "fpconvert")?;
+                let operand = self.operand(*a)?;
+                // No flag: `fptrunc` rounds to the nearest, ties to even, in
+                // the default environment, and `fpext` changes no value.
+                let cast = match (*from, *to) {
+                    (Ty::F32, Ty::F64) => "fpext",
+                    (Ty::F64, Ty::F32) => "fptrunc",
+                    _ => return Err(self.broken("a conversion of a float to its own type")),
+                };
+                let _ = writeln!(
+                    out,
+                    "  %v{result} = {cast} {} {operand} to {}",
+                    source.text(),
+                    target.text()
+                );
             }
             _ => return Err(self.broken("an instruction on floats that is none")),
         }

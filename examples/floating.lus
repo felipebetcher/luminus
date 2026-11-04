@@ -8,7 +8,7 @@
 //   no_number   difference         f64  an infinity less itself is a NaN
 //   mean        + /                f64  the operators, and a literal
 // `negate`, the tests, `less_equal`, `equal`, `to_integer`, `from_integer`,
-// the arithmetic and its operators are used in `wrong`, on bits no checker
+// `to_precision`, the arithmetic and its operators are used in `wrong`, on bits no checker
 // knows, and several of them on literals in `main`: on literals each
 // computes, a float or an integer with its equation, a test or a comparison
 // to `.Yes` or `.No` with its proof.
@@ -18,6 +18,7 @@
     f32, f64, bits_of, bits_inj, to_bits, from_bits, sign_bit, class_of, Before, NotAfter, Same, negate, abs,
     copysign, is_negative, is_nan, is_infinite, is_zero, is_subnormal, less, less_equal, equal,
     to_integer, from_integer, sum, difference, product, quotient, square_root, fused_multiply_add, Gives, difference_outcome,
+    to_precision,
 ) = std.floats;
 
 round_trip = function (x: f64) -> (y: f64, same: Eq(y, x)) {
@@ -83,6 +84,12 @@ wrong = function (one: u64, nan: u64, tiny: u32, count: i64) -> u64 {
     (n = truncated) = to_integer(x = minus, sign = .Signed, width = .W64);
     (x = made) = from_integer(n = count, precision = .Single);
     (bits = made_bits) = to_bits(x = made);
+    // 1.0 at the other precision, and the least f32 above zero, a subnormal
+    // number, widened to an f64, where it is a normal one.
+    (result = narrowed) = to_precision(x, precision = .Single);
+    (result = widened) = to_precision(x = t, precision = .Double);
+    (bits = narrowed_bits) = to_bits(x = narrowed);
+    (bits = widened_bits) = to_bits(x = widened);
     // 1 + 1, 1 * 1 - 1, 1 / 1, the root of 1, 1 * 1 + 1, and the mean of 1
     // and 1, of a 1.0 no checker knows.
     (result = two) = sum(a = x, b = x);
@@ -121,6 +128,8 @@ wrong = function (one: u64, nan: u64, tiny: u32, count: i64) -> u64 {
         | match fused_bits == 4611686018427387904 { .Yes { 0 } .No { 65536 } }
         | match mean_bits == 4607182418800017408 { .Yes { 0 } .No { 131072 } }
         | match two < x { .Yes { 262144 } .No { 0 } }
+        | match narrowed_bits == 1065353216 { .Yes { 0 } .No { 524288 } }
+        | match widened_bits == 3936146074321813504 { .Yes { 0 } .No { 1048576 } }
 };
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
@@ -163,6 +172,12 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     is_infinity: Eq(nat(answer(decided = infinite_class)), 1) = _;
     nan_class: Dec(Eq(class_of(.Double, bits_of(infinity)), .Nan)) = const is_nan(x = infinity);
     no_nan: Eq(nat(answer(decided = nan_class)), 0) = _;
+    // A conversion computes on literals too: 0.1 rounds to the f32 nearest
+    // it, which widens with no rounding to an f64 that is not 0.1.
+    narrowed: f32 = const to_precision(x = tenth, precision = .Single).result;
+    rounded_tenth: Eq(bits_of(narrowed), 1036831949) = _;
+    widened: f64 = const to_precision(x = narrowed, precision = .Double).result;
+    exact: Eq(bits_of(widened), 4591870180174331904) = _;
 
     words: Array(u64, 2) = [4607182418800017408, 9221120237041090561];
     singles: Array(u32, 1) = [1];

@@ -642,6 +642,7 @@ table! {
     FloatsQuotient: "floats" "quotient" Global;
     FloatsSquareRoot: "floats" "square_root" Global;
     FloatsFusedMultiplyAdd: "floats" "fused_multiply_add" Global;
+    FloatsToPrecision: "floats" "to_precision" Global;
     // `simd.lus`
     ///
     /// `Vector` of `simd.lus`, the one declared former of the vector types:
@@ -1321,7 +1322,7 @@ impl Known {
 
     /// The operations of `floats.lus` that run, in the order of
     /// [`FloatOp::ALL`](crate::float::FloatOp::ALL).
-    pub const FLOATS: [Known; 21] = [
+    pub const FLOATS: [Known; 22] = [
         Known::FloatsToBits,
         Known::FloatsFromBits,
         Known::FloatsNegate,
@@ -1343,6 +1344,7 @@ impl Known {
         Known::FloatsQuotient,
         Known::FloatsSquareRoot,
         Known::FloatsFusedMultiplyAdd,
+        Known::FloatsToPrecision,
     ];
 
     /// The constructors of `Lanes` of `simd.lus`, from `X2` to `X64`.

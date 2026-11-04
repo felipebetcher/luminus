@@ -121,6 +121,18 @@ pub fn to_float(from: Ty, signed: bool, to: Ty, a: u64) -> u64 {
     }
 }
 
+/// A float at the float type `to`: the same value where `to` is wider,
+/// and the nearest, a tie to the even one, where it is narrower.
+pub fn convert(from: Ty, to: Ty, a: u64) -> u64 {
+    let x = value(from, a);
+    // A cast of Rust from `f64` to `f32` rounds to the nearest, ties to
+    // even; one from `f32` to `f64` is exact.
+    match to {
+        Ty::F32 => u64::from((x as f32).to_bits()),
+        _ => x.to_bits(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

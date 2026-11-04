@@ -1,13 +1,13 @@
 // A float crosses to C in the registers the C convention of the target
 // gives it (lang.md 5): alone, in a struct of floats, and in a struct
 // beside an integer. `printf` takes doubles after `...`, and the call says
-// how many vector registers it fills.
+// how many vector registers it fills; an `f32` goes there widened.
 //
 // `floats_across_c.c` defines the functions C runs.
 
 (Event, Host, Str, puts) = std.effects;
 (Ref, Access) = std.memory;
-(f32, f64) = std.floats;
+(f32, f64, to_precision) = std.floats;
 
 Pair = (a: f32, b: f32);
 Triple = (a: f64, b: f64, c: f64);
@@ -56,4 +56,6 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     alone();
     structs();
     print_two(format = "%.2f and %.3f, through printf\n", x = 1.5, y = 0.125);
+    single: f32 = scale(x = 0.75, by = 2.0);
+    print_two(format = "%.2f and %.3f, an f32 widened\n", x = to_precision(x = single, precision = .Double).result, y = 0.25);
 };

@@ -127,6 +127,7 @@ numbers.v size_word_spec b442de4ff79d4553
 numbers.v with_address_address 67c74e43ec7b86af
 numbers.v with_address_spec f490e04051bb29dd
 numbers.v with_address_with_address 478a05251b98c6d9
+rounding.v converted_outcome_spec 8f34f0eed23746dd
 rounding.v difference_outcome_spec 4591b85e2af75d17
 rounding.v fused_outcome_spec 9c8d06d21258d256
 rounding.v isqrt_spec 8b4c758e283596fa

@@ -2,22 +2,23 @@
 target triple = "x86_64-unknown-linux-gnu"
 
 @s.0 = private constant [31 x i8] c"%.2f and %.3f, through printf\0A\00"
-@s.1 = private constant [25 x i8] c"C takes and gives an f32\00"
-@s.2 = private constant [24 x i8] c"the f32 C gave is wrong\00"
-@s.3 = private constant [26 x i8] c"and f64 beside an integer\00"
-@s.4 = private constant [24 x i8] c"the f64 C gave is wrong\00"
-@s.5 = private constant [38 x i8] c"C takes and gives a struct of two f32\00"
-@s.6 = private constant [25 x i8] c"the pair C gave is wrong\00"
-@s.7 = private constant [17 x i8] c"and of three f64\00"
-@s.8 = private constant [27 x i8] c"the triple C gave is wrong\00"
-@s.9 = private constant [29 x i8] c"and an f64 beside an integer\00"
-@s.10 = private constant [37 x i8] c"the f64 of the mixed struct is wrong\00"
-@s.11 = private constant [26 x i8] c"and the integer beside it\00"
-@s.12 = private constant [41 x i8] c"the integer of the mixed struct is wrong\00"
-@s.13 = private constant [37 x i8] c"and an f32 in a word with an integer\00"
-@s.14 = private constant [39 x i8] c"the f32 of the counted struct is wrong\00"
-@s.15 = private constant [41 x i8] c"and a struct after every vector register\00"
-@s.16 = private constant [40 x i8] c"the struct after eight doubles is wrong\00"
+@s.1 = private constant [31 x i8] c"%.2f and %.3f, an f32 widened\0A\00"
+@s.2 = private constant [25 x i8] c"C takes and gives an f32\00"
+@s.3 = private constant [24 x i8] c"the f32 C gave is wrong\00"
+@s.4 = private constant [26 x i8] c"and f64 beside an integer\00"
+@s.5 = private constant [24 x i8] c"the f64 C gave is wrong\00"
+@s.6 = private constant [38 x i8] c"C takes and gives a struct of two f32\00"
+@s.7 = private constant [25 x i8] c"the pair C gave is wrong\00"
+@s.8 = private constant [17 x i8] c"and of three f64\00"
+@s.9 = private constant [27 x i8] c"the triple C gave is wrong\00"
+@s.10 = private constant [29 x i8] c"and an f64 beside an integer\00"
+@s.11 = private constant [37 x i8] c"the f64 of the mixed struct is wrong\00"
+@s.12 = private constant [26 x i8] c"and the integer beside it\00"
+@s.13 = private constant [41 x i8] c"the integer of the mixed struct is wrong\00"
+@s.14 = private constant [37 x i8] c"and an f32 in a word with an integer\00"
+@s.15 = private constant [39 x i8] c"the f32 of the counted struct is wrong\00"
+@s.16 = private constant [41 x i8] c"and a struct after every vector register\00"
+@s.17 = private constant [40 x i8] c"the struct after eight doubles is wrong\00"
 
 declare i32 @printf(ptr noundef, ...)
 declare float @scale(float noundef, float noundef)
@@ -38,6 +39,14 @@ b0:
   %v4 = bitcast i64 4593671619917905920 to double
   %t.0 = call i32 (ptr, ...) @printf(ptr noundef @s.0, double noundef %v2, double noundef %v4)
   %v5 = freeze i32 %t.0
+  %v7 = bitcast i32 1061158912 to float
+  %v9 = bitcast i32 1073741824 to float
+  %t.1 = call float @scale(float noundef %v7, float noundef %v9)
+  %v10 = freeze float %t.1
+  %v12 = fpext float %v10 to double
+  %v14 = bitcast i64 4598175219545276416 to double
+  %t.2 = call i32 (ptr, ...) @printf(ptr noundef @s.1, double noundef %v12, double noundef %v14)
+  %v15 = freeze i32 %t.2
   ret void
 }
 
@@ -52,12 +61,12 @@ b0:
   %v7 = fcmp une float %v4, %v6
   br i1 %v7, label %b2, label %b1
 b1:
-  %t.1 = call i32 @puts(ptr noundef @s.1)
+  %t.1 = call i32 @puts(ptr noundef @s.2)
   %t.2 = freeze i32 %t.1
   %v9 = sext i32 %t.2 to i64
   br label %b3
 b2:
-  %t.3 = call i32 @puts(ptr noundef @s.2)
+  %t.3 = call i32 @puts(ptr noundef @s.3)
   %t.4 = freeze i32 %t.3
   %v11 = sext i32 %t.4 to i64
   br label %b3
@@ -71,12 +80,12 @@ b3:
   %v22 = fcmp une double %v19, %v21
   br i1 %v22, label %b5, label %b4
 b4:
-  %t.6 = call i32 @puts(ptr noundef @s.3)
+  %t.6 = call i32 @puts(ptr noundef @s.4)
   %t.7 = freeze i32 %t.6
   %v24 = sext i32 %t.7 to i64
   br label %b6
 b5:
-  %t.8 = call i32 @puts(ptr noundef @s.4)
+  %t.8 = call i32 @puts(ptr noundef @s.5)
   %t.9 = freeze i32 %t.8
   %v26 = sext i32 %t.9 to i64
   br label %b6
@@ -115,12 +124,12 @@ b0:
   %v8 = fcmp une float %v4, %v7
   br i1 %v8, label %b2, label %b1
 b1:
-  %t.17 = call i32 @puts(ptr noundef @s.5)
+  %t.17 = call i32 @puts(ptr noundef @s.6)
   %t.18 = freeze i32 %t.17
   %v10 = sext i32 %t.18 to i64
   br label %b3
 b2:
-  %t.19 = call i32 @puts(ptr noundef @s.6)
+  %t.19 = call i32 @puts(ptr noundef @s.7)
   %t.20 = freeze i32 %t.19
   %v12 = sext i32 %t.20 to i64
   br label %b3
@@ -147,12 +156,12 @@ b3:
   %v26 = fcmp une double %v23, %v25
   br i1 %v26, label %b5, label %b4
 b4:
-  %t.28 = call i32 @puts(ptr noundef @s.7)
+  %t.28 = call i32 @puts(ptr noundef @s.8)
   %t.29 = freeze i32 %t.28
   %v28 = sext i32 %t.29 to i64
   br label %b6
 b5:
-  %t.30 = call i32 @puts(ptr noundef @s.8)
+  %t.30 = call i32 @puts(ptr noundef @s.9)
   %t.31 = freeze i32 %t.30
   %v30 = sext i32 %t.31 to i64
   br label %b6
@@ -183,12 +192,12 @@ b6:
   %v38 = fcmp une double %v34, %v37
   br i1 %v38, label %b8, label %b7
 b7:
-  %t.47 = call i32 @puts(ptr noundef @s.9)
+  %t.47 = call i32 @puts(ptr noundef @s.10)
   %t.48 = freeze i32 %t.47
   %v40 = sext i32 %t.48 to i64
   br label %b9
 b8:
-  %t.49 = call i32 @puts(ptr noundef @s.10)
+  %t.49 = call i32 @puts(ptr noundef @s.11)
   %t.50 = freeze i32 %t.49
   %v42 = sext i32 %t.50 to i64
   br label %b9
@@ -196,12 +205,12 @@ b9:
   %v44 = icmp ne i64 %v35, 6
   br i1 %v44, label %b11, label %b10
 b10:
-  %t.51 = call i32 @puts(ptr noundef @s.11)
+  %t.51 = call i32 @puts(ptr noundef @s.12)
   %t.52 = freeze i32 %t.51
   %v46 = sext i32 %t.52 to i64
   br label %b12
 b11:
-  %t.53 = call i32 @puts(ptr noundef @s.12)
+  %t.53 = call i32 @puts(ptr noundef @s.13)
   %t.54 = freeze i32 %t.53
   %v48 = sext i32 %t.54 to i64
   br label %b12
@@ -224,12 +233,12 @@ b12:
   %v56 = fcmp une float %v52, %v55
   br i1 %v56, label %b14, label %b13
 b13:
-  %t.63 = call i32 @puts(ptr noundef @s.13)
+  %t.63 = call i32 @puts(ptr noundef @s.14)
   %t.64 = freeze i32 %t.63
   %v58 = sext i32 %t.64 to i64
   br label %b15
 b14:
-  %t.65 = call i32 @puts(ptr noundef @s.14)
+  %t.65 = call i32 @puts(ptr noundef @s.15)
   %t.66 = freeze i32 %t.65
   %v60 = sext i32 %t.66 to i64
   br label %b15
@@ -252,12 +261,12 @@ b15:
   %v83 = fcmp une double %v80, %v82
   br i1 %v83, label %b17, label %b16
 b16:
-  %t.69 = call i32 @puts(ptr noundef @s.15)
+  %t.69 = call i32 @puts(ptr noundef @s.16)
   %t.70 = freeze i32 %t.69
   %v85 = sext i32 %t.70 to i64
   br label %b18
 b17:
-  %t.71 = call i32 @puts(ptr noundef @s.16)
+  %t.71 = call i32 @puts(ptr noundef @s.17)
   %t.72 = freeze i32 %t.71
   %v87 = sext i32 %t.72 to i64
   br label %b18

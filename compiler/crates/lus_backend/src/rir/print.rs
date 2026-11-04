@@ -682,6 +682,15 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
                 value_text(*a)
             );
         }
+        Op::FloatConvert { from, to, a } => {
+            let _ = write!(
+                out,
+                "fpconvert {} to {} {}",
+                ty_text(program, *from),
+                ty_text(program, *to),
+                value_text(*a)
+            );
+        }
         Op::IntToFloat {
             from,
             signed,

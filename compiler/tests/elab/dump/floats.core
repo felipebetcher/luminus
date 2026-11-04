@@ -172,6 +172,9 @@ sign_xor = function (precision: Precision, a: Nat, b: Nat) { rem(add(sign_bit(pr
 nearest erased : function (precision: Precision, sign: Nat, n: Int, d: Nat) -> Outcome
 roles nearest(precision positional, sign positional, n positional, d positional)
 nearest = function (precision: Precision, sign: Nat, n: Int, d: Nat) { match n as _ return Outcome { NonNeg(a) with (_: 0 Eq(Int, n, NonNeg(a))) => match a as _'1 return Outcome { Zero with (_'1: 0 Eq(Nat, a, Zero)) => Bits(zero_of(precision, sign)), Succ(_'1) with (_'2: 0 Eq(Nat, a, Succ(_'1))) => Bits(round_fraction(precision, Nearest, n, d)), }, Neg(_) with (_'1: 0 Eq(Int, n, Neg(_))) => Bits(round_fraction(precision, Nearest, n, d)), }; }
+converted_outcome erased : function (from: Precision, to: Precision, b: Nat) -> Outcome
+roles converted_outcome(from positional, to positional, b positional)
+converted_outcome = function (from: Precision, to: Precision, b: Nat) { { class_of(from, b): Class = class_of(from, b); match class_of(from, b) as _ return Outcome { Nan with (_: 0 Eq(Class, class_of(from, b), Nan)) => Nan, Infinite with (_: 0 Eq(Class, class_of(from, b), Infinite)) => Bits(infinity_of(to, sign_bit(from, b))), _ => nearest(to, sign_bit(from, b), value_top(from, b), value_bottom(from, b)), }; }; }
 sum_outcome erased : function (precision: Precision, a: Nat, b: Nat) -> Outcome
 roles sum_outcome(precision positional, a positional, b positional)
 sum_outcome = function (precision: Precision, a: Nat, b: Nat) { { class_of(precision, a): Class = class_of(precision, a); match class_of(precision, a) as _ return Outcome { Nan with (_: 0 Eq(Class, class_of(precision, a), Nan)) => Nan, Infinite with (_: 0 Eq(Class, class_of(precision, a), Infinite)) => { class_of(precision, b): Class = class_of(precision, b); match class_of(precision, b) as _'1 return Outcome { Nan with (_'1: 0 Eq(Class, class_of(precision, b), Nan)) => Nan, Infinite with (_'1: 0 Eq(Class, class_of(precision, b), Infinite)) => { sign_xor(precision, a, b): Nat = sign_xor(precision, a, b); match sign_xor(precision, a, b) as _'2 return Outcome { Zero with (_'2: 0 Eq(Nat, sign_xor(precision, a, b), Zero)) => Bits(a), Succ(_'2) with (_'3: 0 Eq(Nat, sign_xor(precision, a, b), Succ(_'2))) => Nan, }; }, _ => Bits(a), }; }, _ => { class_of(precision, b): Class = class_of(precision, b); match class_of(precision, b) as _ return Outcome { Nan with (_: 0 Eq(Class, class_of(precision, b), Nan)) => Nan, Infinite with (_: 0 Eq(Class, class_of(precision, b), Infinite)) => Bits(b), _ => nearest(precision, mul(sign_bit(precision, a), sign_bit(precision, b)), int_add(int_mul(value_top(precision, a), NonNeg(value_bottom(precision, b))), int_mul(value_top(precision, b), NonNeg(value_bottom(precision, a)))), mul(value_bottom(precision, a), value_bottom(precision, b))), }; }, }; }; }
@@ -208,6 +211,8 @@ extern square_root : function (precision: const Precision, x: Float(precision)) 
 roles square_root(precision implicit, x named)
 extern fused_multiply_add : function (precision: const Precision, a: Float(precision), b: Float(precision), c: Float(precision)) -> (result: Float(precision), same: Gives(precision, fused_outcome(precision, bits_of(precision, a), bits_of(precision, b), bits_of(precision, c)), bits_of(precision, result)))
 roles fused_multiply_add(precision implicit, a named, b named, c named)
+extern to_precision : function (from: const Precision, precision: const Precision, x: Float(from)) -> (result: Float(precision), same: Gives(precision, converted_outcome(from, precision, bits_of(from, x)), bits_of(precision, result)))
+roles to_precision(from implicit, precision implicit, x named)
 roles Precision.Single()
 roles Precision.Double()
 roles Class.Nan()

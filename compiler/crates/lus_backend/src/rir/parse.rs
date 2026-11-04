@@ -148,6 +148,7 @@
 //!                                                     the result
 //!            | "inttofp" [ "signed" ] int "to" float VALUE
 //!                                                     `signed` is of the source
+//!            | "fpconvert" float "to" float VALUE    two float types
 //!            | "null"
 //!            | "string" STRINGID
 //!            | "data" DATAID                          a constant's address
@@ -1030,6 +1031,11 @@ enum RawOp {
     IntToFloat {
         from: Ty,
         signed: bool,
+        to: Ty,
+        a: Tagged,
+    },
+    FloatConvert {
+        from: Ty,
         to: Ty,
         a: Tagged,
     },
@@ -2227,6 +2233,15 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
                 to,
                 a,
             })
+        }
+        "fpconvert" => {
+            let from = read_float_ty(line)?;
+            if !line.eat_word("to") {
+                return Err(line.error("`to` was expected here"));
+            }
+            let to = read_float_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            Ok(RawOp::FloatConvert { from, to, a })
         }
         "splat" => {
             let ty = read_vector_ty(line)?;
@@ -3688,6 +3703,11 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
         } => Op::IntToFloat {
             from: *from,
             signed: *signed,
+            to: *to,
+            a: body.value(*a, errors)?,
+        },
+        RawOp::FloatConvert { from, to, a } => Op::FloatConvert {
+            from: *from,
             to: *to,
             a: body.value(*a, errors)?,
         },

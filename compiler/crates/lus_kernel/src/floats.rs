@@ -756,6 +756,28 @@ mod arithmetic {
         }?;
         u128::try_from(bits).ok()
     }
+
+    /// `converted_outcome(from, to, b)` of `floats.lus`, as bits: a NaN has
+    /// none, an infinity is the infinity of its sign at `to`, and any other
+    /// float the nearest of its value at `to`.
+    ///
+    /// # Cost
+    ///
+    /// One rounding of the value, on integers of a few hundred bits at most:
+    /// constant for each pair of precisions.
+    pub fn converted(from: Precision, to: Precision, b: u128) -> Option<u128> {
+        let (source, target) = (Format::of(from), Format::of(to));
+        let sign = fields(&source, b).0;
+        let bits = match class(&source, b) {
+            Class::Nan => return None,
+            Class::Infinite => infinity_of(&target, sign),
+            _ => {
+                let (top, bottom) = value(&source, b);
+                nearest(&target, sign, &top, &bottom)
+            }
+        };
+        u128::try_from(bits).ok()
+    }
 }
 
 /// The operation `op`, the extern `id`, on `args`: on float literals, and
@@ -772,7 +794,8 @@ mod arithmetic {
 /// Reads each operand, one or two, with [`float_literal`], once each.
 /// `to_integer` reads its two keys with [`crate::integers::keys_type`], two
 /// [`whnf`], and one operand. `from_integer` reads one key with
-/// [`precision_of`] and one literal with [`literal`]. The arithmetic is on
+/// [`precision_of`] and one literal with [`literal`], and `to_precision` one
+/// key with [`precision_of`] and one operand. The arithmetic is on
 /// `u128` and has no loop, so it takes constant time.
 ///
 /// Then it asks [`crate::eval::result_type`] once, which evaluates the type of
@@ -882,6 +905,28 @@ pub fn float<S: Terms>(
                 return Ok(None);
             };
             literal_value(ty, bits)
+        }
+        FloatOp::ToPrecision => {
+            let (Some(key), [x]) = (args.get(1), operands.as_slice()) else {
+                return Ok(None);
+            };
+            let Some(to) = precision_of(kernel, key)? else {
+                return Ok(None);
+            };
+            let Some((from, bits)) = float_literal(kernel, x)? else {
+                return Ok(None);
+            };
+            let Some(bits) = arithmetic::converted(from, to, u128::from(bits)) else {
+                return Ok(None);
+            };
+            let bits_type = IntegerType {
+                sign: Sign::Unsigned,
+                width: width(to),
+            };
+            let Some(made) = made(kernel, key, bits_type, bits)? else {
+                return Ok(None);
+            };
+            made
         }
         FloatOp::FromInteger => {
             let (Some(key), [n]) = (args.get(2), operands.as_slice()) else {
@@ -1053,6 +1098,58 @@ mod tests {
 
     fn ty(sign: Sign, width: Width) -> IntegerType {
         IntegerType { sign, width }
+    }
+
+    #[test]
+    fn a_conversion_is_the_nearest_float_of_the_host() {
+        let doubles = [
+            0.0,
+            -0.0,
+            0.1,
+            -1.5,
+            1e300,
+            -1e-300,
+            f64::from(f32::MAX) * (1.0 + f64::EPSILON),
+            f64::from(f32::from_bits(1)) * 0.5,
+            f64::MIN_POSITIVE,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for x in doubles {
+            let narrowed = arithmetic::converted(
+                Precision::Double,
+                Precision::Single,
+                u128::from(x.to_bits()),
+            );
+            assert_eq!(narrowed, Some(u128::from((x as f32).to_bits())), "{x}");
+            let kept = arithmetic::converted(
+                Precision::Double,
+                Precision::Double,
+                u128::from(x.to_bits()),
+            );
+            assert_eq!(kept, Some(u128::from(x.to_bits())), "{x}");
+        }
+        let singles = [
+            0.0f32,
+            -0.0,
+            0.1,
+            f32::from_bits(1),
+            f32::MAX,
+            f32::NEG_INFINITY,
+        ];
+        for x in singles {
+            let widened = arithmetic::converted(
+                Precision::Single,
+                Precision::Double,
+                u128::from(x.to_bits()),
+            );
+            assert_eq!(widened, Some(u128::from(f64::from(x).to_bits())), "{x}");
+        }
+        let nan = u128::from(f64::NAN.to_bits());
+        assert_eq!(
+            arithmetic::converted(Precision::Double, Precision::Single, nan),
+            None
+        );
     }
 
     #[test]

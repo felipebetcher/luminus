@@ -1052,6 +1052,7 @@ fn check_op(program: &Program, op: &Op) -> Result<(), BuildError> {
         | Op::FloatArith { .. }
         | Op::FloatToInt { .. }
         | Op::IntToFloat { .. }
+        | Op::FloatConvert { .. }
         | Op::Splat { .. }
         | Op::Extract { .. }
         | Op::Insert { .. }

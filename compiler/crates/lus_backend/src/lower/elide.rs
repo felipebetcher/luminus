@@ -352,7 +352,8 @@ fn operands_mut(op: &mut Op) -> Vec<&mut ValueId> {
         | Op::Bitcast { a, .. }
         | Op::FloatTest { a, .. }
         | Op::FloatToInt { a, .. }
-        | Op::IntToFloat { a, .. } => vec![a],
+        | Op::IntToFloat { a, .. }
+        | Op::FloatConvert { a, .. } => vec![a],
         Op::FloatSign { a, b, .. } => {
             let mut all = vec![a];
             all.extend(b.as_mut());

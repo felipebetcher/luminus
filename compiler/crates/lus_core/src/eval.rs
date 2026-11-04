@@ -3479,6 +3479,27 @@ fn float_call<'r>(
             };
             decision(cx, id, args, proof, depth)
         }
+        FloatOp::ToPrecision => {
+            let Some(key) = args.get(1) else {
+                return Ok(None);
+            };
+            let Some(to) = crate::float::precision_at(cx, key, depth)? else {
+                return Ok(None);
+            };
+            let Some((from, bits)) = floats(cx)? else {
+                return Ok(None);
+            };
+            let [value] = bits.as_slice() else {
+                return Ok(None);
+            };
+            let Some(value) = crate::float::converted(from, to, *value) else {
+                return Ok(None);
+            };
+            let Some(float) = float_literal(cx, to, Some(key), value, depth)? else {
+                return Ok(None);
+            };
+            pair_with_refl(cx, &result()?, float, depth)
+        }
         FloatOp::FromInteger => {
             let (Some(key), Some(n)) = (args.get(2), args.get(3)) else {
                 return Ok(None);

@@ -400,7 +400,8 @@ fn variadic_message(
         ),
         VariadicWrong::Single(index) => format!(
             "`{}` after `...` of `{declared}` is an `f32`, and C promotes it to `double` before \
-             the call: write an `f64`",
+             the call: write an `f64`, which `to_precision(x, precision = .Double)` makes of it \
+             with no rounding",
             binder(index)
         ),
         VariadicWrong::FixedStruct => format!(

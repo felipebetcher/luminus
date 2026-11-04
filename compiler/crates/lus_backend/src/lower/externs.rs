@@ -1516,6 +1516,12 @@ impl Externs {
                     to: *to,
                 }
             }
+            (FloatOp::ToPrecision, [from], [to]) if float(from) && float(to) => {
+                FloatPlan::Precision {
+                    from: *from,
+                    to: *to,
+                }
+            }
             _ => return Err(wrong(ask)),
         })
     }
@@ -2964,6 +2970,9 @@ enum FloatPlan {
     ToInt { from: Ty, to: Ty, signed: bool },
     /// `from_integer`.
     ToFloat { from: Ty, signed: bool, to: Ty },
+    /// `to_precision`: `fpext` or `fptrunc`, or nothing to the type of the
+    /// operand.
+    Precision { from: Ty, to: Ty },
 }
 
 /// The plan of a row of `simd.lus`: the instruction its operation, the sign
@@ -3501,6 +3510,16 @@ impl Plan {
                             to,
                             a,
                         }
+                    }
+                    // A float at its own precision is itself: no
+                    // instruction (`lang.md` 5).
+                    FloatPlan::Precision { from, to } if from == to => {
+                        let [a] = out.ones()?;
+                        return Ok(value(vec![a]));
+                    }
+                    FloatPlan::Precision { from, to } => {
+                        let [a] = out.ones()?;
+                        Op::FloatConvert { from, to, a }
                     }
                 };
                 value(out.op(op)?)
