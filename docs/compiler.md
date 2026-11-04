@@ -992,13 +992,15 @@ version is an error. Apple's `clang` numbers itself, so its LLVM is not
 known: the build goes on with a warning.
 
 The command line has no shell:
-`clang -O2 -Wno-override-module -ffp-contract=off [-target TRIPLE] [-c | -pthread] -o OUT OUT.ll [LINK]...`.
+`clang -O2 -Wno-override-module -ffp-contract=off [-target TRIPLE] [-c | -pthread] -o OUT OUT.ll [LINK]... [-lm]`.
 `LINK` is what the command was given to link, `-l NAME`, `-L DIR` and the
 paths of C files, objects and static libraries, in the order given; an
 object file links nothing, so a build for another machine leaves them out.
 `-target` is given when the target is not this machine, and the build then
 stops at the object file (`-c`), with a note on standard error. `-pthread`
-is given when the program makes threads. The IR is written beside the
+is given when the program makes threads, and `-lm` when it calls
+`llvm.fma`, which a target with no fused multiply-add of its own makes a
+call of `fma` of the C library, kept in `libm` by glibc. The IR is written beside the
 output as `OUT.ll`; without `--emit-ir` the build runs in a directory of its
 own and only the result is copied.
 

@@ -269,6 +269,7 @@ impl Clang {
         })?;
 
         let mut args: Vec<OsString> = Vec::new();
+        let links = !job.object_only;
         args.push(OsString::from(job.opt.flag()));
         // The IR carries a `target triple` line of its own. Without this the
         // build is noisy whenever the two agree only in spirit.
@@ -291,10 +292,18 @@ impl Clang {
         args.push(OsString::from("-o"));
         args.push(job.out.clone().into_os_string());
         args.push(ir.clone().into_os_string());
-        if !job.object_only {
+        if links {
             for link in job.link {
                 link.push_to(&mut args);
             }
+        }
+        if links && fuses(job.ir) {
+            // A target with no instruction of its own for a fused
+            // multiply-add calls `fma` of the C library, which glibc keeps
+            // in `libm`; on macOS `-lm` names the C library itself. It goes
+            // after every object, where the linker looks for what they
+            // call.
+            args.push(OsString::from("-lm"));
         }
 
         let ran = Command::new(&self.program).args(&args).output();
@@ -324,6 +333,16 @@ impl Clang {
 fn makes_threads(ir: &str) -> bool {
     ir.lines()
         .any(|line| line.starts_with("declare i32 @pthread_create("))
+}
+
+/// True when the IR calls `llvm.fma`, which a target with no fused
+/// multiply-add of its own lowers to a call of `fma` or `fmaf` of `libm`
+/// (`lang.md` 5).
+fn fuses(ir: &str) -> bool {
+    ir.lines().any(|line| {
+        line.starts_with("declare ")
+            && (line.contains("@llvm.fma.f64(") || line.contains("@llvm.fma.f32("))
+    })
 }
 
 /// Where [`Clang::build`] writes the IR: the output path with `.ll` after it.
@@ -698,6 +717,15 @@ mod tests {
             "target triple = \"x\"\n\ndeclare i32 @pthread_create(ptr, ptr, ptr, ptr)\n"
         ));
         assert!(!makes_threads("declare ptr @malloc(i64 noundef)\n"));
+    }
+
+    #[test]
+    fn a_program_that_fuses_is_linked_with_the_library_of_fma() {
+        assert!(fuses(
+            "declare double @llvm.fma.f64(double, double, double)\n"
+        ));
+        assert!(fuses("declare float @llvm.fma.f32(float, float, float)\n"));
+        assert!(!fuses("declare double @llvm.sqrt.f64(double)\n"));
     }
 
     #[test]
