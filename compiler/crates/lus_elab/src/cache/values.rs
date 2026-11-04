@@ -8,6 +8,9 @@
 //! or check. Reading a value notes no read: the record checks what was read,
 //! it does not read again.
 
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
 use lus_core::check::closed::Table;
 use lus_core::ids::{CtorId, GlobalId, LevelId, Name, TypeConId};
 use lus_core::library::{Found, Known};
@@ -205,8 +208,17 @@ impl Run<'_, '_, '_> {
         work: impl FnOnce(&mut Export<'_>) -> Option<T>,
     ) -> Option<(T, Vec<Entity>)> {
         let text = |name: Name| name_text(self.ctx, name);
+        self.shapes_named(&text, work)
+    }
+
+    /// The same, with the names hashed as `text` gives them.
+    fn shapes_named<T>(
+        &self,
+        text: &dyn Fn(Name) -> String,
+        work: impl FnOnce(&mut Export<'_>) -> Option<T>,
+    ) -> Option<(T, Vec<Entity>)> {
         let known = |id| identified(self.ctx, id);
-        let mut export = Export::new(self.ctx.cx().store(), &text, &known);
+        let mut export = Export::new(self.ctx.cx().store(), text, &known);
         let found = work(&mut export)?;
         let named = export
             .outside_list()
@@ -233,8 +245,11 @@ impl Run<'_, '_, '_> {
             (Of::Body, Entity::Global(id)) => {
                 let decl = *signature.global(id)?;
                 match decl.body_unnoted() {
+                    // The names of the binders of a body are no part of it,
+                    // as the evaluation that unfolds it reads none: a name
+                    // copied out of it is read by itself ([`Answers::param`]).
                     Some(body) => {
-                        let (shape, named) = self.shapes(|export| {
+                        let (shape, named) = self.shapes_named(&|_| String::new(), |export| {
                             let at = export.term(body).ok()?;
                             export.hash_of(at)
                         })?;
@@ -378,9 +393,39 @@ impl Run<'_, '_, '_> {
         if let Some(found) = found {
             return found;
         }
+        // The names of the parameters are no part of it: a reader that goes
+        // by one reads where it stands ([`Answers::param`]), and a call that
+        // gives its arguments by place or leaves them to the checker reads
+        // none.
+        let store = self.ctx.cx().store();
         let found = self.shapes(|export| {
             let at = export.term(ty).ok()?;
-            export.hash_of(at)
+            let Some(lus_core::term::Term::Pi(telescope, result, class)) = store.term(ty) else {
+                return export.hash_of(at);
+            };
+            let mut hasher = Hasher::new("luminus cache 1 type by its parameters");
+            hasher.text(&format!("{class:?}"));
+            let binders = store.telescope(telescope)?.to_vec();
+            hasher.u64(binders.len() as u64);
+            for binder in &binders {
+                let ty = export.term(binder.ty).ok()?;
+                hasher.hash(&export.hash_of(ty)?).text(&format!(
+                    "{:?} {} {:?} {}",
+                    binder.written, binder.implicit, binder.role, binder.key
+                ));
+                match binder.default {
+                    Some(default) => {
+                        let default = export.term(default).ok()?;
+                        hasher.u8(1).hash(&export.hash_of(default)?);
+                    }
+                    None => {
+                        hasher.u8(0);
+                    }
+                }
+            }
+            let result = export.term(result).ok()?;
+            hasher.hash(&export.hash_of(result)?);
+            Some(hasher.finish_hash())
         });
         if kept {
             self.state
@@ -392,7 +437,146 @@ impl Run<'_, '_, '_> {
     }
 }
 
+/// The names the binders of the body of the global `id` have, found in one
+/// walk of the body. Kept while the run lasts once the statement that made
+/// the global ended, as a body is set once.
+pub(crate) fn body_names(ctx: &Ctx<'_, '_>, id: GlobalId) -> Rc<BTreeSet<String>> {
+    let kept = ctx
+        .cache()
+        .is_some_and(|state| state.final_entity(Entity::Global(id)));
+    if kept
+        && let Some(found) = ctx
+            .cache()
+            .and_then(|state| state.body_names.borrow().get(&id).cloned())
+    {
+        return found;
+    }
+    let was = read_set::pause();
+    let mut names = BTreeSet::new();
+    if let Some(body) = ctx
+        .cx()
+        .signature()
+        .global(id)
+        .and_then(|decl| decl.body_unnoted())
+    {
+        let text = |_: Name| String::new();
+        let known = |id| identified(ctx, id);
+        let mut export = Export::new(ctx.cx().store(), &text, &known).without_hashes();
+        if export.term(body).is_ok() {
+            for outside in export.outside_list() {
+                if let Outside::Name(name) = outside {
+                    names.insert(name_text(ctx, *name));
+                }
+            }
+        }
+    }
+    read_set::resume(was);
+    let found = Rc::new(names);
+    if kept && let Some(state) = ctx.cache() {
+        state.body_names.borrow_mut().insert(id, found.clone());
+    }
+    found
+}
+
+/// The names of the parameters of the type of the global `id`: those of the
+/// `Pi` at its head, in order.
+pub(crate) fn parameter_names(ctx: &Ctx<'_, '_>, id: GlobalId) -> Rc<[String]> {
+    let kept = ctx
+        .cache()
+        .is_some_and(|state| state.final_entity(Entity::Global(id)));
+    if kept
+        && let Some(found) = ctx
+            .cache()
+            .and_then(|state| state.param_names.borrow().get(&id).cloned())
+    {
+        return found;
+    }
+    let was = read_set::pause();
+    let store = ctx.cx().store();
+    let names: Vec<String> = ctx
+        .cx()
+        .signature()
+        .global(id)
+        .and_then(|decl| match store.term(decl.ty) {
+            Some(lus_core::term::Term::Pi(telescope, _, _)) => store.telescope(telescope),
+            _ => None,
+        })
+        .map(|binders| {
+            binders
+                .iter()
+                .map(|binder| name_text(ctx, binder.name))
+                .collect()
+        })
+        .unwrap_or_default();
+    read_set::resume(was);
+    let names: Rc<[String]> = Rc::from(names);
+    if kept && let Some(state) = ctx.cache() {
+        state.param_names.borrow_mut().insert(id, names.clone());
+    }
+    names
+}
+
+impl Run<'_, '_, '_> {
+    /// Where the parameters of the type of `id`, or the binders of its
+    /// body when `body`, have the name `text`, as a hash, found now.
+    fn param_now(&mut self, id: GlobalId, text: &str, body: bool) -> Option<Hash> {
+        if body {
+            // The body with that name alone kept: where it stands in it,
+            // whatever the sharing of its nodes.
+            let found = self.ctx.cx().signature().global(id)?.body_unnoted();
+            let ctx = self.ctx;
+            let only = |name: Name| {
+                let found = name_text(ctx, name);
+                if found == text { found } else { String::new() }
+            };
+            let mut hasher = Hasher::new("luminus cache 1 name in a body");
+            if let Some(found) = found {
+                let (shape, _) = self.shapes_named(&only, |export| {
+                    let at = export.term(found).ok()?;
+                    export.hash_of(at)
+                })?;
+                hasher.hash(&shape);
+            }
+            return Some(hasher.finish_hash());
+        }
+        let mut hasher = Hasher::new("luminus cache 1 parameter by name");
+        for (at, name) in parameter_names(self.ctx, id).iter().enumerate() {
+            if name == text {
+                hasher.u64(at as u64);
+            }
+        }
+        Some(hasher.finish_hash())
+    }
+}
+
 impl Answers for Run<'_, '_, '_> {
+    fn param(&mut self, entity: Entity, text: &str, body: bool) -> Option<Hash> {
+        let Entity::Global(id) = entity else {
+            return None;
+        };
+        let kept = self.state.final_entity(entity);
+        if kept
+            && let Some(found) = self
+                .state
+                .names_found
+                .borrow()
+                .get(&(id, body))
+                .and_then(|found| found.get(text))
+        {
+            return Some(*found);
+        }
+        let found = self.param_now(id, text, body)?;
+        if kept {
+            self.state
+                .names_found
+                .borrow_mut()
+                .entry((id, body))
+                .or_default()
+                .insert(text.to_string(), found);
+        }
+        Some(found)
+    }
+
     fn name(&mut self, member: bool, scope: ModuleId, text: &str) -> Option<Entity> {
         let session = self.ctx.session();
         let sym = session.interner.find(text)?;

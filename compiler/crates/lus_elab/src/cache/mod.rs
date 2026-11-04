@@ -43,7 +43,7 @@ use crate::top::Elaboration;
 
 /// The version of the bytes of what the cache keeps. It is part of the
 /// identity of the compiler, which names the store, so no row repeats it.
-const VERSION: u32 = 14;
+const VERSION: u32 = 18;
 
 /// Whether two verdicts of the kernel, each in its bytes with the map that
 /// moves its ids into one run, say the same of that run.
@@ -1980,6 +1980,15 @@ pub(crate) struct State {
     timing: Timing,
     /// What a read finds of each thing a statement that ended made.
     pub(crate) found: RefCell<values::Finds>,
+    /// What a read of a name finds among the parameters or the binders of
+    /// the body of a global whose statement ended, by global, name and
+    /// whether it is of the body; and the names the binders of each such
+    /// body have. A body is set once, so these stand while the run lasts.
+    pub(crate) names_found: RefCell<BTreeMap<(GlobalId, bool), BTreeMap<String, Hash>>>,
+    /// The names of the parameters of the type of each global whose
+    /// statement ended.
+    pub(crate) param_names: RefCell<BTreeMap<GlobalId, Rc<[String]>>>,
+    pub(crate) body_names: RefCell<BTreeMap<GlobalId, Rc<BTreeSet<String>>>>,
     /// The reads of the passes over each global whose statement wrote an
     /// entry, when they found nothing wrong.
     passed: BTreeMap<GlobalId, Reads>,
@@ -2087,6 +2096,9 @@ impl State {
             written: Default::default(),
             timing: Default::default(),
             found: Default::default(),
+            names_found: Default::default(),
+            param_names: Default::default(),
+            body_names: Default::default(),
             passed: Default::default(),
             taken_passes: Default::default(),
             passes_skipped: Default::default(),
@@ -3917,8 +3929,13 @@ fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: &[GlobalId])
     let mut values = Vec::new();
     let mut tables = Vec::new();
     let mut builtins = Vec::new();
+    let mut params = Vec::new();
     for read in reads {
         match read {
+            Read::Param { global, name } if !own.contains(&global) => {
+                params.push((Entity::Global(global), name));
+            }
+            Read::Param { .. } => {}
             Read::Name {
                 member,
                 module,
@@ -4019,6 +4036,71 @@ fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: &[GlobalId])
             break;
         };
         ready.push_back(entity);
+    }
+    for (entity, name) in params {
+        recorder.param(entity, &name, false);
+    }
+}
+
+/// The words written in the bytes `span` of `file`: each run of letters,
+/// digits and `_`.
+fn written_words(
+    ctx: &Ctx<'_, '_>,
+    file: lus_diag::span::FileId,
+    span: (u32, u32),
+) -> BTreeSet<String> {
+    let text = ctx.session().sources.text(file);
+    let bytes = text
+        .get(span.0 as usize..span.1 as usize)
+        .unwrap_or_default();
+    bytes
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The reads of the names that the parameters of what a statement made may
+/// hold copied: for each global of another statement the record names, each
+/// name of one of its parameters, or of a binder of its body when the
+/// statement unfolded it, that a name of `names` is. A type that a
+/// definition takes from a call of another, such as `g = f(a)`, holds the
+/// names of the parameters `f` has left, and a call of `g` goes by them, so
+/// the statement reads them; a name it holds by chance makes a read too,
+/// which only makes it read more.
+fn copied_names(
+    ctx: &Ctx<'_, '_>,
+    recorder: &mut Recorder<'_>,
+    names: &BTreeSet<String>,
+    unfolded: &[GlobalId],
+) {
+    if names.is_empty() {
+        return;
+    }
+    let globals: Vec<GlobalId> = recorder
+        .slotted()
+        .iter()
+        .filter_map(|entity| match entity {
+            Entity::Global(id) => Some(*id),
+            _ => None,
+        })
+        .collect();
+    for global in globals {
+        let params = values::parameter_names(ctx, global);
+        let mut seen = BTreeSet::new();
+        for name in params.iter() {
+            if names.contains(name) && seen.insert(name.clone()) {
+                recorder.param(Entity::Global(global), name, false);
+            }
+        }
+    }
+    // A body unfolded may leave the names of its binders in what the
+    // statement made, as a function it gives back.
+    for &global in unfolded {
+        let found = values::body_names(ctx, global);
+        for name in found.intersection(names) {
+            recorder.param(Entity::Global(global), name, true);
+        }
     }
 }
 
@@ -4699,6 +4781,24 @@ fn entry_of(
     for found in &piece.outside {
         outside.push(reference(&mut recorder, ctx, starts, ends, *found)?);
     }
+    // The names a call of what the statement made goes by are those of the
+    // parameters of their types; any other name a term holds is for
+    // printing. A name the statement writes itself is its own, and one it
+    // does not write came from what it read.
+    let mut held_names: BTreeSet<String> = (starts[Kind::Global as usize]
+        ..ends[Kind::Global as usize])
+        .map(GlobalId::new)
+        .chain(std::iter::once(pending.global))
+        .flat_map(|global| values::parameter_names(ctx, global).to_vec())
+        // A name the checker makes, with `#`, is no name a call can write.
+        .filter(|name| !name.contains('#'))
+        .collect();
+    if !held_names.is_empty() {
+        let written = written_words(ctx, file, (start, end));
+        held_names.retain(|name| !written.contains(name));
+    }
+    let unfolded = recorder.bodies_read();
+    copied_names(ctx, &mut recorder, &held_names, &unfolded);
     let mut edges = Vec::with_capacity(pending.edges.len());
     for ((from, to, strict, _), place) in pending.edges.iter().zip(edge_places) {
         edges.push((

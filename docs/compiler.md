@@ -1121,6 +1121,20 @@ another check notes what that answer read. Every run reads the names of
 the table of builtins whole, valued as they stood where its statement
 began, so what a global is to the table is no read of its own.
 
+What a read of a global finds is hashed by what the reader can tell
+apart. A name of a binder is for printing, so the hash of a body holds none,
+and the hash of a type holds none of its parameters: a call that gives its
+arguments by place or leaves them to the checker reads no name. A call that
+goes by a name, or by a bare variable of a binder's name, reads where the
+parameters have that name. The names a call of a global goes by are those of
+the parameters of its type, so a statement whose globals have parameters
+named as a global it read has them, and that it does not write itself, reads
+where that global's parameters, or the binders of the body it unfolded, have
+those names: `g = f` takes the parameters of `f` with their names. A name the
+checker makes, with `#`, is no name a call can write. Any other name a term
+of an entry holds is the one it held when the entry was written, so a
+message may print a binder by an older name.
+
 A record of a module holds because its statements read only the tables of
 the run, the things their bindings name and the names of the modules they
 look names up in: where each is as it was, they make what they made, and the

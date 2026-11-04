@@ -200,6 +200,14 @@ pub(crate) enum Rec<'a> {
     /// table, which a store of one compiler keeps: the slot of what it
     /// declared, or none.
     Builtin { at: u32, found: Option<u32> },
+    /// Where the parameters of the type of the global at `at`, or the
+    /// binders of its body, have the name `text`, as a hash.
+    Param {
+        body: bool,
+        at: u32,
+        text: &'a str,
+        hash: &'a Hash,
+    },
 }
 
 /// The tag of each kind of read in a record.
@@ -209,6 +217,7 @@ const ANCHOR: u32 = 2;
 const VALUE: u32 = 3;
 const TABLE: u32 = 4;
 const BUILTIN: u32 = 5;
+const PARAM: u32 = 6;
 
 /// What stands for no slot in a record.
 const NONE: u32 = u32::MAX;
@@ -333,6 +342,16 @@ impl Reads {
                 Rec::Builtin {
                     at: known,
                     found: some(found),
+                }
+            }
+            PARAM => {
+                let (body, at_slot, start, len, hash) =
+                    (next()?, next()?, next()?, next()?, next()?);
+                Rec::Param {
+                    body: body != 0,
+                    at: at_slot,
+                    text: text(start, len)?,
+                    hash: self.hashes.get(hash as usize)?,
                 }
             }
             _ => return None,
@@ -630,6 +649,9 @@ impl Binding {
 pub(crate) trait Answers {
     /// What `text` reaches from the module, or among its `pub` names.
     fn name(&mut self, member: bool, scope: ModuleId, text: &str) -> Option<Entity>;
+    /// Where the parameters of the type of a global have a name, or the
+    /// binders of its body when `body`, as a hash.
+    fn param(&mut self, entity: Entity, text: &str, body: bool) -> Option<Hash>;
     /// What an item made: its global, its type former, whether it is
     /// absent; `None` when the run cannot say.
     fn made(&mut self, item: ItemRef) -> Option<(Option<GlobalId>, Option<TypeConId>, bool)>;
@@ -757,6 +779,15 @@ fn holds(rec: Rec<'_>, binding: &mut Binding, answers: &mut dyn Answers) -> bool
             Some(now) => same(binding, found, now),
             None => false,
         },
+        Rec::Param {
+            body,
+            at,
+            text,
+            hash,
+        } => binding
+            .get(at)
+            .and_then(|entity| answers.param(entity, text, body))
+            .is_some_and(|now| now == *hash),
     }
 }
 
@@ -853,6 +884,22 @@ impl<'a> Recorder<'a> {
     /// The things given a slot so far, in the order of their slots.
     pub(crate) fn slotted(&self) -> &[Entity] {
         &self.parts.order
+    }
+
+    /// The globals whose bodies the record reads so far.
+    pub(crate) fn bodies_read(&self) -> Vec<GlobalId> {
+        let mut found = Vec::new();
+        self.parts.recs.each(|rec| {
+            if let Rec::Value {
+                of: Of::Body, at, ..
+            } = rec
+                && let Some(Entity::Global(id)) = self.parts.order.get(at as usize)
+            {
+                found.push(*id);
+            }
+            true
+        });
+        found
     }
 
     /// The slot of a thing named by what a read found: a new slot the read
@@ -963,6 +1010,27 @@ impl<'a> Recorder<'a> {
             .data
             .extend_from_slice(&[VALUE, of as u32, at, hash]);
         self.parts.recs.outs_of(&outs);
+    }
+
+    /// A read of where the parameters of a global have a name, or the
+    /// binders of its body when `body`.
+    pub(crate) fn param(&mut self, entity: Entity, text: &str, body: bool) {
+        if (self.own)(entity) {
+            return;
+        }
+        let Some(at) = self.reach(entity) else {
+            return;
+        };
+        let Some(hash) = self.answers.param(entity, text, body) else {
+            self.parts.lost = true;
+            return;
+        };
+        let hash = self.parts.recs.hash_of(hash);
+        let (start, len) = self.parts.recs.text_of(text);
+        self.parts
+            .recs
+            .data
+            .extend_from_slice(&[PARAM, u32::from(body), at, start, len, hash]);
     }
 
     /// A table read.

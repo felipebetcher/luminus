@@ -269,3 +269,27 @@ fn a_body_a_later_statement_gives_is_read_again() {
         codes::TYPE_MISMATCH,
     );
 }
+
+#[test]
+fn a_parameter_renamed_is_read_by_a_call_by_its_name_and_by_a_copy() {
+    // The hash of a type does not hold the names of its parameters, so a
+    // call that gives its arguments by place does not read them. `g` is
+    // `f` and takes its type with the names of its parameters, and `main`
+    // calls `g` by one: renaming it in `f` refuses `main`, through `g`,
+    // whose own text does not change.
+    let a = |param: &str| format!("pub f = function ({param}: u64) -> u64 {{ {param} }};\n");
+    let rest = [("lib/copy_b.lus", "pub g = std.copy_a.f;\n".to_string())];
+    let main = "y = function (n: u64) -> u64 { std.copy_b.g(x = n) };\n";
+    let with = |a: String| {
+        let mut files = vec![("lib/copy_a.lus", a)];
+        files.extend(rest.iter().cloned());
+        files
+    };
+    edited(
+        "copied",
+        &with(a("x")),
+        &with(a("z")),
+        main,
+        codes::NO_IMPLICIT_PARAMETER,
+    );
+}

@@ -61,6 +61,16 @@ pub enum Read {
         /// What it reached.
         answer: Option<(u32, u32)>,
     },
+    /// Where the parameters of a global's type have a name: a call that
+    /// gives an argument by name, or by a bare name of a binder, reads
+    /// this, and a hash of the type does not hold the names of its
+    /// parameters.
+    Param {
+        /// The global.
+        global: GlobalId,
+        /// The name, shared as that of [`Read::Name`].
+        name: std::sync::Arc<str>,
+    },
 }
 
 /// A table of the signature or of the run, read whole.
@@ -1055,7 +1065,7 @@ fn pack(read: &Read) -> Option<u64> {
         Read::Table(table) => (5, *table as u64, 0),
         Read::Builtin(at) => (6, 0, *at),
         Read::Derived(table, id) => (7, *table as u64, id.index()),
-        Read::Name { .. } => return None,
+        Read::Name { .. } | Read::Param { .. } => return None,
     };
     Some(kind << 56 | table << 32 | u64::from(id))
 }

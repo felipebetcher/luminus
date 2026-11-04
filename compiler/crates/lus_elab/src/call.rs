@@ -2079,6 +2079,16 @@ struct Plan {
 /// Reads the entries of a call against the roles of the binders, and
 /// reports the first one that is not written as the callee asks
 /// (`lang.md` 2.3).
+/// Notes that the call went by the name `sym` among the parameters of what
+/// it calls, when that is a global: where its parameters have that name is
+/// what the call depends on, and a hash of the type does not hold it.
+fn note_param(ctx: &Ctx<'_, '_>, call: &Call, sym: Symbol) {
+    if let Some(global) = call.global {
+        let name = ctx.session().interner.shared(sym);
+        lus_core::read_set::note(|| lus_core::read_set::Read::Param { global, name });
+    }
+}
+
 fn read_entries<'r>(
     ctx: &mut Ctx<'_, 'r>,
     list: &[Binder],
@@ -2109,6 +2119,7 @@ fn read_entries<'r>(
         };
         let is_hole = matches!(ctx.expr(arg.value), Expr::Hole);
         if let Some(name) = arg.name {
+            note_param(ctx, call, name.sym);
             let wanted = ctx.name(name.sym);
             let loc = ctx.loc_of_span(name.span);
             let text = ctx.text(name.sym).to_string();
@@ -2208,6 +2219,7 @@ fn read_entries<'r>(
                 }
                 let found = match pun_of(ctx, arg.value) {
                     Some(sym) => {
+                        note_param(ctx, call, sym);
                         let wanted = ctx.name(sym);
                         list.iter()
                             .position(|binder| binder.name == wanted)
