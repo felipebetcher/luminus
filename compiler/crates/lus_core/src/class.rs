@@ -508,7 +508,7 @@ pub fn misfit<'r>(
 }
 
 /// Whether a type that stands under `locals` is a claim (rule 4 of
-/// `lang.md` 1.3): a `prop type`, `Eq`, a call of a former or a variable
+/// `lang.md` 1.3): a `prop type`, `Eq` among them, a call of a former or a variable
 /// whose type ends in `prop Type`, a projection to a field whose type ends
 /// so, a function type whose result is a claim, a tuple of claims, and a
 /// `match` that does not reduce whose branches are claims. A cast of a type
@@ -656,6 +656,56 @@ fn names_former<'r>(cx: &Cx<'r>, term: TermId, id: TypeConId, rec: u32) -> Resul
         }
     }
     Ok(false)
+}
+
+/// The type of a value that does not compute, read off the type of its head
+/// and through its spine: `None` where the head's type is not known, or the
+/// spine holds a `match`.
+///
+/// # Cost
+///
+/// One evaluation of the head's type, and one step for each elimination of
+/// the spine.
+pub fn type_of_stuck<'r>(
+    cx: &Cx<'r>,
+    locals: Locals<'_, 'r>,
+    value: &Value<'r>,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let (head, spine) = match force_at(cx, *value, 0)? {
+        Value::Rigid(head, spine) => (head, spine),
+        _ => return Ok(None),
+    };
+    let mut walk = Walk::new(cx, locals, None);
+    walk.type_through(head, &spine, 0)
+}
+
+/// Whether a type has exactly one value, the constructor or the tuple of no
+/// field it names: a `type` of one constructor with no field and no index,
+/// or a tuple type of no field. Eta makes any value of it that value
+/// (`lang.md` 1.5).
+pub fn one_value<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
+    Ok(match force_at(cx, *ty, 0)? {
+        Value::TypeCon(id, args) => {
+            let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+            let [ctor] = decl.ctors.as_slice() else {
+                return Ok(None);
+            };
+            let ctor = *ctor;
+            let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
+            if cx.store().telescope_len(decl.indices) != 0 || cx.store().telescope_len(fields) != 0 {
+                return Ok(None);
+            }
+            let params = cx.store().telescope_len(decl.params) as usize;
+            Some(Value::Ctor(ctor, cx.region().run(args.iter().take(params).cloned().collect::<Vec<_>>())))
+        }
+        Value::TupleTy(closure, _) if cx.store().telescope_len(closure.telescope) == 0 => {
+            Some(Value::Tuple(
+                crate::value::Lazy::ready(cx.region(), Value::TupleTy(closure, None)),
+                cx.region().run(Vec::new()),
+            ))
+        }
+        _ => None,
+    })
 }
 
 /// Whether a type is all there is of its values (`lang.md` 1.5): a claim,
@@ -2329,7 +2379,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         Ok(match forced {
             Value::TypeCon(id, _) => {
                 let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-                decl.claim || self.cx.signature().builtins().type_con(Known::PreludeEq) == Some(id)
+                decl.claim
             }
             Value::Pi(closure, _) => {
                 let fresh = self.open(&closure, next)?;
@@ -2403,6 +2453,24 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         spine: &Spine<'r>,
         rec: u32,
     ) -> Result<Option<SortClass>, CoreError> {
+        let Some(ty) = self.type_through(head, spine, rec)? else {
+            return Ok(None);
+        };
+        Ok(match force_at(self.cx, ty, rec)? {
+            Value::Sort(_, class) => Some(class),
+            _ => None,
+        })
+    }
+
+    /// The type of `head` once the spine is applied and projected, where
+    /// the walk reads it: `None` where the head has no type it knows, or
+    /// the spine holds a `match`.
+    fn type_through(
+        &mut self,
+        head: Head<'r>,
+        spine: &Spine<'r>,
+        rec: u32,
+    ) -> Result<Option<Value<'r>>, CoreError> {
         let ty = match &head {
             Head::Var(level) => self.type_of(*level),
             Head::Global(id) => {
@@ -2432,10 +2500,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
                 }
             };
         }
-        Ok(match force_at(self.cx, ty, rec)? {
-            Value::Sort(_, class) => Some(class),
-            _ => None,
-        })
+        Ok(Some(ty))
     }
 
     /// [`all_there_is`] of `ty`.

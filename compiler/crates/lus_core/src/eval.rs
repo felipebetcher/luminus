@@ -416,6 +416,11 @@ struct Knowns {
 pub struct Cx<'r> {
     /// Where the values are made.
     region: &'r Region,
+    /// The type of each variable of the scope a caller compares in, by
+    /// level, where the caller knows them: conversion reads a variable's type
+    /// to skip a proof and to take a value of a type of no field as its one
+    /// value (`lang.md` 1.5).
+    scope_types: Option<Rc<Vec<Value<'r>>>>,
     store: TermStore,
     signature: Signature,
     metas: MetaStore<'r>,
@@ -497,6 +502,7 @@ impl<'r> Cx<'r> {
         metas: MetaStore<'r>,
     ) -> Cx<'r> {
         Cx {
+            scope_types: None,
             region,
             store,
             signature,
@@ -544,6 +550,27 @@ impl<'r> Cx<'r> {
         self.region
     }
 
+    /// Says the type of each variable of the scope the next comparisons
+    /// stand in, by level, or that none is known (`lang.md` 1.5).
+    ///
+    /// # Cost
+    ///
+    /// Constant: the list is shared.
+    pub fn set_scope_types(&mut self, types: Option<Rc<Vec<Value<'r>>>>) {
+        self.scope_types = types;
+    }
+
+    /// The type of the variable at `level` of the scope, where it is known.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one index.
+    pub fn local_type(&self, level: Lvl) -> Option<Value<'r>> {
+        self.scope_types
+            .as_ref()
+            .and_then(|types| types.get(level.0 as usize).copied())
+    }
+
     /// This context over `region`: the store, the signature, the metas with
     /// their solutions as terms, and the counters move over; every value of
     /// the old region is left behind, and with them every table that holds
@@ -560,6 +587,7 @@ impl<'r> Cx<'r> {
     /// `lus_elab::ctx::Ctx::rebrand`, `lus_backend::lower::lower_entries_laid`.
     pub fn rebrand<'q>(self, region: &'q Region) -> Cx<'q> {
         Cx {
+            scope_types: None,
             region,
             store: self.store,
             signature: self.signature,
@@ -1658,41 +1686,204 @@ pub fn eval_at<'r>(
             let data = cx.store.cast(parts).ok_or(CoreError::BadId)?;
             let from = eval_at(cx, env, data.from, next)?;
             let to = eval_at(cx, env, data.to, next)?;
+            let eq = eval_at(cx, env, data.eq, next)?;
             let value = eval_at(cx, env, data.value, next)?;
-            cast_value(cx, (from, to), data.eq, env, value, next)
+            cast_of(cx, (from, to), eq, value, next)
         }
     }
 }
 
 /// `cast(from, to, e, value)` once its parts are evaluated (`lang.md` 1.5).
 /// Where the two types are plainly one, the cast is its value: that is
-/// Cast-Refl where evaluation sees it without comparing. Anywhere else it
-/// is a cast that does not compute here, and conversion takes it away where
-/// the two types convert.
+/// Cast-Refl where evaluation sees it without comparing. A tuple between two
+/// tuple types is the tuple of its fields cast, and a constructor between
+/// two applications of its `type` is the constructor of its fields cast,
+/// where the indices it fixes are plainly the ones the cast gives it. A
+/// cast between two function types computes when it is applied. Anything
+/// else is a cast that does not compute here, and conversion takes it away
+/// where the two types convert.
 ///
 /// # Cost
 ///
-/// One [`plainly_same`] of the two types, and the proof evaluated only
-/// where the cast stays.
-fn cast_value<'r>(
+/// One [`plainly_same`] of the two types; for a tuple or a constructor one
+/// cast of each field, each with the type of its field evaluated twice.
+pub fn cast_of<'r>(
     cx: &Cx<'r>,
     (from, to): (Value<'r>, Value<'r>),
-    eq: TermId,
-    env: &Env<'r>,
+    eq: Value<'r>,
     value: Value<'r>,
     depth: u32,
 ) -> Result<Value<'r>, CoreError> {
-    if plainly_same(cx, &from, &to, depth)? {
+    if depth >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = depth.saturating_add(1);
+    if plainly_same(cx, &from, &to, next)? {
         return Ok(value);
     }
-    let eq = eval_at(cx, env, eq, depth)?;
-    let parts = cx.region().alloc(CastValue {
-        from,
-        to,
-        eq,
-        value,
-    });
-    Ok(Value::Rigid(Head::Cast(parts), Spine::new()))
+    let stuck = |cx: &Cx<'r>| {
+        let parts = cx.region().alloc(CastValue {
+            from,
+            to,
+            eq,
+            value,
+        });
+        Value::Rigid(Head::Cast(parts), Spine::new())
+    };
+    let one = force_at(cx, from, next)?;
+    let other = force_at(cx, to, next)?;
+    match (&one, &other, force_at(cx, value, next)?) {
+        (Value::TupleTy(mine, _), Value::TupleTy(theirs, _), Value::Tuple(_, fields)) => {
+            match cast_fields(cx, (mine, theirs), eq, &fields, next)? {
+                Some(cast) => Ok(Value::Tuple(Lazy::ready(cx.region(), other), cast)),
+                None => Ok(stuck(cx)),
+            }
+        }
+        (Value::TypeCon(..), Value::TypeCon(..), Value::Ctor(ctor, args)) => {
+            match cast_constructor(cx, (&one, &other), eq, (ctor, &args), next)? {
+                Some((cast, true)) => Ok(cast),
+                _ => Ok(stuck(cx)),
+            }
+        }
+        _ => Ok(stuck(cx)),
+    }
+}
+
+/// The fields of a tuple cast from the telescope `mine` to `theirs`, one at
+/// a time: each field from its type at the earlier fields as they were to
+/// its type at the earlier fields cast, along the field of `eq` that the row
+/// of two tuple types gives it (`lang.md` 1.5). `None` where the two
+/// telescopes are of two lengths.
+fn cast_fields<'r>(
+    cx: &Cx<'r>,
+    (mine, theirs): (&Closure<'r>, &Closure<'r>),
+    eq: Value<'r>,
+    fields: &[Value<'r>],
+    depth: u32,
+) -> Result<Option<Args<'r>>, CoreError> {
+    let source = cx.store.telescope(mine.telescope).ok_or(CoreError::BadId)?.to_vec();
+    let target = cx.store.telescope(theirs.telescope).ok_or(CoreError::BadId)?.to_vec();
+    if source.len() != target.len() || source.len() != fields.len() {
+        return Ok(None);
+    }
+    let mut cast = Vec::with_capacity(fields.len());
+    for (place, field) in fields.iter().enumerate() {
+        let from = eval_at(cx, &mine.env.extend(cx.region(), fields[..place].iter().cloned()), source[place].ty, depth)?;
+        let to = eval_at(cx, &theirs.env.extend(cx.region(), cast.iter().cloned()), target[place].ty, depth)?;
+        let proof = project_at(cx, eq, count(place), source[place].name, depth)?;
+        let proof = match place {
+            0 => proof,
+            _ => apply_at(cx, proof, cx.region().run(fields[..place].to_vec()), depth)?,
+        };
+        cast.push(cast_of(cx, (from, to), proof, *field, depth)?);
+    }
+    Ok(Some(cx.region().run(cast)))
+}
+
+/// A constructor cast between two applications of its `type`: the
+/// constructor at the parameters of the target, with each field cast along
+/// the field of `eq` its constructor gives (`lang.md` 1.5), and whether the
+/// indices it then fixes are plainly the target's. `None` where the two are
+/// no applications of the constructor's `type`.
+pub(crate) fn cast_constructor<'r>(
+    cx: &Cx<'r>,
+    (from, to): (&Value<'r>, &Value<'r>),
+    eq: Value<'r>,
+    (ctor, args): (CtorId, &[Value<'r>]),
+    depth: u32,
+) -> Result<Option<(Value<'r>, bool)>, CoreError> {
+    let (Value::TypeCon(id, mine), Value::TypeCon(other, theirs)) = (from, to) else {
+        return Ok(None);
+    };
+    let decl = cx.signature.ctor(ctor).ok_or(CoreError::BadId)?;
+    if id != other || decl.type_con != *id {
+        return Ok(None);
+    }
+    let owner = cx.signature.type_con(*id).ok_or(CoreError::BadId)?;
+    let params = cx.store.telescope_len(owner.params) as usize;
+    let binders = cx.store.telescope(decl.fields).ok_or(CoreError::BadId)?.to_vec();
+    if args.len() != params.saturating_add(binders.len())
+        || mine.len() < params
+        || theirs.len() < params
+    {
+        return Ok(None);
+    }
+    let fields = &args[params..];
+    // The equality of the fields of this constructor at the two parameters.
+    let of_ctor = project_at(cx, eq, decl.number, decl.name, depth)?;
+    let source = Env::empty().extend(cx.region(), mine[..params].iter().cloned());
+    let target = Env::empty().extend(cx.region(), theirs[..params].iter().cloned());
+    let mut cast = Vec::with_capacity(binders.len());
+    for (place, field) in fields.iter().enumerate() {
+        let from = eval_at(cx, &source.extend(cx.region(), fields[..place].iter().cloned()), binders[place].ty, depth)?;
+        let to = eval_at(cx, &target.extend(cx.region(), cast.iter().cloned()), binders[place].ty, depth)?;
+        let proof = project_at(cx, of_ctor, count(place), binders[place].name, depth)?;
+        let proof = match place {
+            0 => proof,
+            _ => apply_at(cx, proof, cx.region().run(fields[..place].to_vec()), depth)?,
+        };
+        cast.push(cast_of(cx, (from, to), proof, *field, depth)?);
+    }
+    // The indices the constructor fixes at the target's parameters and the
+    // cast fields, against the target's own.
+    let under = target.extend(cx.region(), cast.iter().cloned());
+    let mut fits = true;
+    for (term, index) in cx
+        .store
+        .terms(decl.result_indices)
+        .to_vec()
+        .into_iter()
+        .zip(theirs.iter().skip(params))
+    {
+        let fixed = eval_at(cx, &under, term, depth)?;
+        if !plainly_same(cx, &fixed, index, depth)? {
+            fits = false;
+        }
+    }
+    let mut whole = theirs[..params].to_vec();
+    whole.extend(cast);
+    Ok(Some((Value::Ctor(ctor, cx.region().run(whole)), fits)))
+}
+
+/// A cast between two function types applied to `args`, the parameters of
+/// the target: each argument cast back to the source's parameter in order,
+/// along the fields of `eq` the row of two function types gives, then the
+/// function applied to them and its result cast forward (`lang.md` 1.5).
+/// `None` where the two are not function types of one count and one kind.
+fn cast_applied<'r>(
+    cx: &Cx<'r>,
+    cast: &CastValue<'r>,
+    args: &Args<'r>,
+    depth: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let (Value::Pi(mine, one), Value::Pi(theirs, other)) =
+        (force_at(cx, cast.from, depth)?, force_at(cx, cast.to, depth)?)
+    else {
+        return Ok(None);
+    };
+    let source = cx.store.telescope(mine.telescope).ok_or(CoreError::BadId)?.to_vec();
+    let target = cx.store.telescope(theirs.telescope).ok_or(CoreError::BadId)?.to_vec();
+    if one != other || source.len() != target.len() || args.len() != source.len() {
+        return Ok(None);
+    }
+    let mut back = Vec::with_capacity(args.len());
+    for (place, arg) in args.iter().enumerate() {
+        let from = eval_at(cx, &theirs.env.extend(cx.region(), args[..place].iter().cloned()), target[place].ty, depth)?;
+        let to = eval_at(cx, &mine.env.extend(cx.region(), back.iter().cloned()), source[place].ty, depth)?;
+        let proof = project_at(cx, cast.eq, count(place), target[place].name, depth)?;
+        let proof = match place {
+            0 => proof,
+            _ => apply_at(cx, proof, cx.region().run(args[..place].to_vec()), depth)?,
+        };
+        back.push(cast_of(cx, (from, to), proof, *arg, depth)?);
+    }
+    let back = cx.region().run(back);
+    let from = close_body(cx, &mine, &back, depth)?;
+    let to = close_body(cx, &theirs, args, depth)?;
+    let proof = project_at(cx, cast.eq, count(args.len()), Name(0), depth)?;
+    let proof = apply_at(cx, proof, *args, depth)?;
+    let result = apply_at(cx, cast.value, back, depth)?;
+    cast_of(cx, (from, to), proof, result, depth).map(Some)
 }
 
 /// How deep [`plainly_same`] reads before it says no.
@@ -2426,6 +2617,15 @@ pub fn apply_at<'r>(
         Value::Rigid(head, mut spine) => {
             if args.is_empty() && is_call_already(cx, &head_fix(&head), &spine) {
                 return Ok(Value::Rigid(head, spine));
+            }
+            // A cast between two function types is a function: applied, it
+            // casts its arguments back and its result forward (`lang.md`
+            // 1.5).
+            if spine.is_empty()
+                && let Head::Cast(cast) = &head
+                && let Some(value) = cast_applied(cx, cast, &args, next)?
+            {
+                return Ok(value);
             }
             if spine.is_empty()
                 && let Head::Global(id) = &head
@@ -4587,6 +4787,16 @@ pub fn match_value<'r>(
         // branch where the indices it is at are plainly the constructor's
         // (`lang.md` 1.5).
         proof if let Some(taken) = proof_branch(cx, &data, proof, &env, next)? => Ok(taken),
+        // A constructor under a cast is that constructor, with the cast
+        // pushed through its fields: its branch is taken whatever the indices
+        // the cast gives it, since the equality the cast holds makes them the
+        // ones the constructor fixes (`lang.md` 1.5).
+        Value::Rigid(Head::Cast(cast), spine)
+            if spine.is_empty()
+                && let Some(taken) = under_cast(cx, &data, cast, &env, next)? =>
+        {
+            Ok(taken)
+        }
         Value::Rigid(head, mut spine) => {
             spine.push(cx.region(), Elim::Match(id, env));
             Ok(Value::Rigid(head, spine))
@@ -4720,6 +4930,48 @@ pub(crate) fn proof_indices<'r>(
     }))
 }
 
+/// The branch a `match` takes on a constructor under a cast: the branch of
+/// that constructor, at its fields with the cast pushed through them. The
+/// hypotheses of the branch are given the proof of the cast, which no rule
+/// reads. `None` where the value cast is no constructor of the type the
+/// `match` takes apart.
+fn under_cast<'r>(
+    cx: &Cx<'r>,
+    data: &MatchData,
+    cast: &CastValue<'r>,
+    env: &Env<'r>,
+    depth: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let Value::Ctor(ctor, args) = force_at(cx, cast.value, depth)? else {
+        return Ok(None);
+    };
+    let decl = cx.signature.ctor(ctor).ok_or(CoreError::BadId)?;
+    if data.type_con != Some(decl.type_con) {
+        return Ok(None);
+    }
+    let from = force_at(cx, cast.from, depth)?;
+    let to = force_at(cx, cast.to, depth)?;
+    let Some((Value::Ctor(_, whole), _)) =
+        cast_constructor(cx, (&from, &to), cast.eq, (ctor, &args), depth)?
+    else {
+        return Ok(None);
+    };
+    let (params, _) = ctor_arity(cx, ctor)?;
+    let fields: Vec<Value<'r>> = whole.iter().skip(params).cloned().collect();
+    let Some(branch) = cx
+        .store
+        .branches(data.branches)
+        .iter()
+        .find(|branch| branch.ctor == Some(ctor))
+        .copied()
+    else {
+        return take_branch(cx, data, Some(ctor), fields, env, depth).map(Some);
+    };
+    let env = env.extend(cx.region(), fields);
+    let env = branch_proofs_or(cx, &env, branch.hypotheses, Some(cast.eq), depth)?;
+    eval_at(cx, &env, branch.body, depth).map(Some)
+}
+
 /// The branch of a constructor of a `match`, with its fields: what
 /// conversion takes where Cast-Refl holds at a `match` on a proof
 /// (`lang.md` 1.5).
@@ -4793,6 +5045,19 @@ pub(crate) fn branch_proofs<'r>(
     hypotheses: TelescopeId,
     depth: u32,
 ) -> Result<Env<'r>, CoreError> {
+    branch_proofs_or(cx, env, hypotheses, None, depth)
+}
+
+/// [`branch_proofs`], where a hypothesis that is no `Eq` of two sides that
+/// are one takes `otherwise` as its proof, where one is given: the branch of
+/// a constructor under a cast, whose equations hold by the cast.
+fn branch_proofs_or<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
+    hypotheses: TelescopeId,
+    otherwise: Option<Value<'r>>,
+    depth: u32,
+) -> Result<Env<'r>, CoreError> {
     let binders: Vec<TermId> = cx
         .store
         .telescope(hypotheses)
@@ -4804,7 +5069,10 @@ pub(crate) fn branch_proofs<'r>(
     for ty in binders {
         // Each hypothesis's type stands under the ones before it.
         let ty = eval_at(cx, &env, ty, depth)?;
-        let proof = refl_of(cx, &ty, depth)?.ok_or(CoreError::Malformed)?;
+        let proof = match (refl_of(cx, &ty, depth)?, otherwise) {
+            (Some(proof), _) | (None, Some(proof)) => proof,
+            (None, None) => return Err(CoreError::Malformed),
+        };
         env = env.push(cx.region(), proof);
     }
     Ok(env)

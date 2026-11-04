@@ -1820,6 +1820,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
 
     /// The same, to add to them.
     pub fn cx_mut(&mut self) -> &mut Cx<'r> {
+        // Conversion reads the type of a variable of this scope (`lang.md`
+        // 1.5).
+        let types = self.types_in_scope();
+        self.cx.set_scope_types(Some(types));
         &mut self.cx
     }
 
@@ -1853,6 +1857,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// The core and the levels at once, for what needs both: conversion and
     /// index unification take the two.
     pub fn core_mut(&mut self) -> (&mut Cx<'r>, &mut LevelGraph) {
+        let types = self.types_in_scope();
+        self.cx.set_scope_types(Some(types));
         (&mut self.cx, &mut self.levels)
     }
 

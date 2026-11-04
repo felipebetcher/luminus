@@ -85,8 +85,13 @@ pub fn unfold_eq<'r>(
         return Ok(None);
     };
     let ty = force_at(cx, *ty, rec)?;
-    let none = |_: Lvl| None;
-    if is_claim(cx, Locals::Lookup(depth, &none), &ty)? {
+    // A claim is read with the types of the variables of the scope, where
+    // the caller gave them.
+    let claim = |cx: &Cx<'r>, value: &Value<'r>| -> Result<bool, CoreError> {
+        let lookup = |level: Lvl| cx.local_type(level);
+        is_claim(cx, Locals::Lookup(depth, &lookup), value)
+    };
+    if claim(cx, &ty)? {
         return Ok(Some(Value::TypeCon(unit, cx.region().run(Vec::new()))));
     }
     let built = match ty {
@@ -95,12 +100,8 @@ pub fn unfold_eq<'r>(
         // Sorts are compared by level alone, so two claims at any sort are
         // equal when each implies the other, and a claim is no other former
         // than a type is (`lang.md` 1.4).
-        Value::Sort(..)
-            if is_claim(cx, Locals::Lookup(depth, &none), left)?
-                || is_claim(cx, Locals::Lookup(depth, &none), right)? =>
-        {
-            let both = is_claim(cx, Locals::Lookup(depth, &none), left)?
-                && is_claim(cx, Locals::Lookup(depth, &none), right)?;
+        Value::Sort(..) if claim(cx, left)? || claim(cx, right)? => {
+            let both = claim(cx, left)? && claim(cx, right)?;
             match both {
                 true => both_ways(cx, depth, (left, right), names)?,
                 false => None,
@@ -143,11 +144,23 @@ pub fn unfold_eq<'r>(
             }
         }
         Value::Sort(..) => {
-            let left = former(cx, *left, rec)?;
-            let right = former(cx, *right, rec)?;
-            match (left, right) {
-                (Some(one), Some(two)) if one != two => Some(term_of_former(cx, empty)),
-                _ => None,
+            let one = force_at(cx, *left, rec)?;
+            let other = force_at(cx, *right, rec)?;
+            match (&one, &other) {
+                (Value::Pi(..), Value::Pi(..)) => {
+                    let sort = quote(cx, depth, &ty, QuoteMode::Folded)?;
+                    let empty = term_of_former(cx, empty);
+                    Rows::new(eq, sort, depth).functions(cx, (&one, &other), empty)?
+                }
+                (Value::TupleTy(..), Value::TupleTy(..)) => {
+                    let sort = quote(cx, depth, &ty, QuoteMode::Folded)?;
+                    let empty = term_of_former(cx, empty);
+                    Rows::new(eq, sort, depth).tuples(cx, (&one, &other), empty)?
+                }
+                _ => match (former(cx, one, rec)?, former(cx, other, rec)?) {
+                    (Some(one), Some(two)) if one != two => Some(term_of_former(cx, empty)),
+                    _ => None,
+                },
             }
         }
         _ => match (force_at(cx, *left, rec)?, force_at(cx, *right, rec)?) {
@@ -247,6 +260,307 @@ pub fn field_of_eq<'r>(
             Ok(Some(equation(cx, vec![field_ty, *a, *b])))
         }
         _ => Ok(None),
+    }
+}
+
+/// The rows of `Eq` between two function types and between two tuple
+/// types (`lang.md` 1.5), written as terms. Every term is placed by the
+/// absolute levels of the variables it names, so a term moved under new
+/// binders and `let`s keeps naming what it named.
+struct Rows {
+    /// The former `Eq`.
+    eq: TypeConId,
+    /// The sort the two types are compared at, written where the equality
+    /// stands; every equality of the row is at it.
+    sort: TermId,
+    /// Where the equality stands.
+    depth: Lvl,
+}
+
+impl Rows {
+    fn new(eq: TypeConId, sort: TermId, depth: Lvl) -> Rows {
+        Rows { eq, sort, depth }
+    }
+
+    /// The outer scope, as levels.
+    fn outer(&self) -> Vec<Lvl> {
+        (0..self.depth.0).map(Lvl).collect()
+    }
+
+    /// `term`, written under the scope `scope` (one level for each of its
+    /// variables, the outermost first), placed at `depth`.
+    fn place(
+        &self,
+        cx: &mut Cx<'_>,
+        term: TermId,
+        scope: &[Lvl],
+        depth: Lvl,
+    ) -> Result<TermId, CoreError> {
+        let len = crate::count(scope.len());
+        crate::weaken::rename(cx, term, Lvl(len), &mut |Ix(ix)| {
+            let place = len.checked_sub(ix.saturating_add(1)).ok_or(CoreError::BadId)?;
+            let level = scope.get(place as usize).ok_or(CoreError::BadId)?;
+            let index = depth.0.checked_sub(level.0.saturating_add(1)).ok_or(CoreError::BadId)?;
+            Ok(Ix(index))
+        })
+    }
+
+    /// The variable at `level`, read at `depth`.
+    fn var(cx: &mut Cx<'_>, level: Lvl, depth: Lvl) -> Result<TermId, CoreError> {
+        let index = depth.0.checked_sub(level.0.saturating_add(1)).ok_or(CoreError::BadId)?;
+        Ok(cx.store_mut().add(Term::Var(Ix(index)), Origin::CHECKER))
+    }
+
+    /// `head(args)`, or `head` alone with no argument.
+    fn applied(cx: &mut Cx<'_>, head: TermId, args: &[TermId]) -> TermId {
+        if args.is_empty() {
+            return head;
+        }
+        let args = cx.store_mut().add_terms(args);
+        cx.store_mut().add(Term::App(head, args), Origin::CHECKER)
+    }
+
+    /// `Eq(sort, one, other)` at `depth`.
+    fn equation(
+        &self,
+        cx: &mut Cx<'_>,
+        (one, other): (TermId, TermId),
+        depth: Lvl,
+    ) -> Result<TermId, CoreError> {
+        let sort = self.place(cx, self.sort, &self.outer(), depth)?;
+        Ok(equation(cx, self.eq, [sort, one, other]))
+    }
+
+    /// The row of two function types of one count of binders and of one
+    /// kind: the equality of each parameter type, from the target's to the
+    /// source's, under the earlier parameters of the target cast back, and
+    /// the equality of the results under all of them. `Empty` for another
+    /// count; two kinds written apart do not compute.
+    fn functions<'r>(
+        &self,
+        cx: &mut Cx<'r>,
+        (left, right): (&Value<'r>, &Value<'r>),
+        empty: TermId,
+    ) -> Result<Option<TermId>, CoreError> {
+        let (Value::Pi(_, mine), Value::Pi(_, theirs)) = (left, right) else {
+            return Ok(None);
+        };
+        // Two kinds written apart may still be one kind, so the equality
+        // stays as it is written: `Empty` would refute a type equal to
+        // itself.
+        if mine != theirs {
+            return Ok(None);
+        }
+        let one = quote(cx, self.depth, left, QuoteMode::Folded)?;
+        let other = quote(cx, self.depth, right, QuoteMode::Folded)?;
+        let (Some(Term::Pi(source, result, _)), Some(Term::Pi(target, result_there, _))) =
+            (cx.store().term(one), cx.store().term(other))
+        else {
+            return Ok(None);
+        };
+        let source = cx.store().telescope(source).ok_or(CoreError::BadId)?.to_vec();
+        let target = cx.store().telescope(target).ok_or(CoreError::BadId)?.to_vec();
+        if source.len() != target.len() {
+            return Ok(Some(empty));
+        }
+        let count = source.len();
+        let outer = self.outer();
+        let mut fields = Vec::with_capacity(count.saturating_add(1));
+        for at in 0..=count {
+            // The field stands under the fields before it.
+            let here = Lvl(self.depth.0.saturating_add(crate::count(at)));
+            let params = if at < count { at } else { count };
+            // The parameters of the target, then the parameters of the
+            // source cast back to them, as `let`s.
+            let ys: Vec<Lvl> = (0..params)
+                .map(|place| Lvl(here.0.saturating_add(crate::count(place))))
+                .collect();
+            let mut binders = Vec::with_capacity(params);
+            for (place, y) in ys.iter().enumerate() {
+                let mut scope = outer.clone();
+                scope.extend_from_slice(&ys[..place]);
+                let ty = self.place(cx, target[place].ty, &scope, *y)?;
+                binders.push(Binder::new(target[place].name, ty, Written::None, false));
+            }
+            let lets = Lvl(here.0.saturating_add(crate::count(params)));
+            let xs: Vec<Lvl> = (0..params)
+                .map(|place| Lvl(lets.0.saturating_add(crate::count(place))))
+                .collect();
+            let inner = Lvl(lets.0.saturating_add(crate::count(params)));
+            let body = if at < count {
+                let mut there = outer.clone();
+                there.extend_from_slice(&ys);
+                let mut back = outer.clone();
+                back.extend_from_slice(&xs);
+                let one = self.place(cx, target[at].ty, &there, inner)?;
+                let other = self.place(cx, source[at].ty, &back, inner)?;
+                self.equation(cx, (one, other), inner)?
+            } else {
+                let mut back = outer.clone();
+                back.extend_from_slice(&xs);
+                let mut there = outer.clone();
+                there.extend_from_slice(&ys);
+                let one = self.place(cx, result, &back, inner)?;
+                let other = self.place(cx, result_there, &there, inner)?;
+                self.equation(cx, (one, other), inner)?
+            };
+            // The `let`s, innermost first: `x_j` is the target's parameter
+            // `y_j` cast back along the field `d_j` at the earlier ones.
+            let mut body = body;
+            for place in (0..params).rev() {
+                let at_let = xs[place];
+                let mut there = outer.clone();
+                there.extend_from_slice(&ys[..place]);
+                let mut back = outer.clone();
+                back.extend_from_slice(&xs[..place]);
+                let from = self.place(cx, target[place].ty, &there, at_let)?;
+                let to = self.place(cx, source[place].ty, &back, at_let)?;
+                let field = Self::var(cx, Lvl(self.depth.0.saturating_add(crate::count(place))), at_let)?;
+                let earlier: Vec<TermId> = ys[..place]
+                    .iter()
+                    .map(|y| Self::var(cx, *y, at_let))
+                    .collect::<Result<_, _>>()?;
+                let proof = Self::applied(cx, field, &earlier);
+                let value = Self::var(cx, ys[place], at_let)?;
+                let cast = cx.store_mut().add_cast(
+                    crate::term::CastData {
+                        from,
+                        to: to,
+                        eq: proof,
+                        value,
+                    },
+                    Origin::CHECKER,
+                );
+                let id = cx.store_mut().add_let(crate::term::LetData {
+                    name: source[place].name,
+                    ty: to,
+                    written: Written::None,
+                    value: cast,
+                    body,
+                });
+                body = cx.store_mut().add(Term::Let(id), Origin::CHECKER);
+            }
+            let ty = match params {
+                0 => body,
+                _ => {
+                    let telescope = cx.store_mut().add_telescope(&binders);
+                    cx.store_mut()
+                        .add(Term::Pi(telescope, body, PiClass::Zero), Origin::CHECKER)
+                }
+            };
+            let name = match target.get(at) {
+                Some(binder) => binder.name,
+                None => Name(0),
+            };
+            fields.push(Binder::new(name, ty, Written::None, false));
+        }
+        let telescope = cx.store_mut().add_telescope(&fields);
+        Ok(Some(
+            cx.store_mut()
+                .add(Term::TupleTy(telescope, None), Origin::CHECKER),
+        ))
+    }
+
+    /// The row of two tuple types of one length: the equality of each field
+    /// type, under the earlier fields of the source and their casts forward.
+    /// `Empty` for another length, or where one is a some-type and the
+    /// other is not.
+    fn tuples<'r>(
+        &self,
+        cx: &mut Cx<'r>,
+        (left, right): (&Value<'r>, &Value<'r>),
+        empty: TermId,
+    ) -> Result<Option<TermId>, CoreError> {
+        let one = quote(cx, self.depth, left, QuoteMode::Folded)?;
+        let other = quote(cx, self.depth, right, QuoteMode::Folded)?;
+        let (Some(Term::TupleTy(source, _)), Some(Term::TupleTy(target, _))) =
+            (cx.store().term(one), cx.store().term(other))
+        else {
+            return Ok(None);
+        };
+        let source = cx.store().telescope(source).ok_or(CoreError::BadId)?.to_vec();
+        let target = cx.store().telescope(target).ok_or(CoreError::BadId)?.to_vec();
+        if source.len() != target.len()
+            || crate::check::tokens::is_some_type(cx, &source)
+                != crate::check::tokens::is_some_type(cx, &target)
+        {
+            return Ok(Some(empty));
+        }
+        let outer = self.outer();
+        let mut fields = Vec::with_capacity(source.len());
+        for at in 0..source.len() {
+            let here = Lvl(self.depth.0.saturating_add(crate::count(at)));
+            // The earlier fields of the source, then their casts forward.
+            let xs: Vec<Lvl> = (0..at)
+                .map(|place| Lvl(here.0.saturating_add(crate::count(place))))
+                .collect();
+            let mut binders = Vec::with_capacity(at);
+            for (place, x) in xs.iter().enumerate() {
+                let mut scope = outer.clone();
+                scope.extend_from_slice(&xs[..place]);
+                let ty = self.place(cx, source[place].ty, &scope, *x)?;
+                binders.push(Binder::new(source[place].name, ty, Written::None, false));
+            }
+            let lets = Lvl(here.0.saturating_add(crate::count(at)));
+            let forth: Vec<Lvl> = (0..at)
+                .map(|place| Lvl(lets.0.saturating_add(crate::count(place))))
+                .collect();
+            let inner = Lvl(lets.0.saturating_add(crate::count(at)));
+            let mut mine_scope = outer.clone();
+            mine_scope.extend_from_slice(&xs);
+            let mut theirs_scope = outer.clone();
+            theirs_scope.extend_from_slice(&forth);
+            let one = self.place(cx, source[at].ty, &mine_scope, inner)?;
+            let other = self.place(cx, target[at].ty, &theirs_scope, inner)?;
+            let mut body = self.equation(cx, (one, other), inner)?;
+            for place in (0..at).rev() {
+                let at_let = forth[place];
+                let mut mine = outer.clone();
+                mine.extend_from_slice(&xs[..place]);
+                let mut theirs = outer.clone();
+                theirs.extend_from_slice(&forth[..place]);
+                let from = self.place(cx, source[place].ty, &mine, at_let)?;
+                let to = self.place(cx, target[place].ty, &theirs, at_let)?;
+                let field = Self::var(cx, Lvl(self.depth.0.saturating_add(crate::count(place))), at_let)?;
+                let earlier: Vec<TermId> = xs[..place]
+                    .iter()
+                    .map(|x| Self::var(cx, *x, at_let))
+                    .collect::<Result<_, _>>()?;
+                let proof = Self::applied(cx, field, &earlier);
+                let value = Self::var(cx, xs[place], at_let)?;
+                let cast = cx.store_mut().add_cast(
+                    crate::term::CastData {
+                        from,
+                        to,
+                        eq: proof,
+                        value,
+                    },
+                    Origin::CHECKER,
+                );
+                let id = cx.store_mut().add_let(crate::term::LetData {
+                    name: target[place].name,
+                    ty: to,
+                    written: Written::None,
+                    value: cast,
+                    body,
+                });
+                body = cx.store_mut().add(Term::Let(id), Origin::CHECKER);
+            }
+            let ty = match at {
+                0 => body,
+                _ => {
+                    let telescope = cx.store_mut().add_telescope(&binders);
+                    cx.store_mut()
+                        .add(Term::Pi(telescope, body, PiClass::Zero), Origin::CHECKER)
+                }
+            };
+            fields.push(Binder::new(source[at].name, ty, Written::None, false));
+        }
+        let telescope = cx.store_mut().add_telescope(&fields);
+        Ok(Some(
+            cx.store_mut()
+                .add(Term::TupleTy(telescope, None), Origin::CHECKER),
+        ))
     }
 }
 

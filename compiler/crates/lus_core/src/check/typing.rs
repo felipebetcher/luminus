@@ -107,6 +107,9 @@ pub struct Locals<'r> {
     /// What the binders stand for, which is what a term of this scope is
     /// evaluated in.
     env: Env<'r>,
+    /// The types of the binders by level, made when a comparison asks and
+    /// dropped when the scope changes.
+    types: Option<std::rc::Rc<Vec<Value<'r>>>>,
 }
 
 impl<'r> Locals<'r> {
@@ -121,6 +124,7 @@ impl<'r> Locals<'r> {
             region,
             entries: Vec::new(),
             env: Env::empty(),
+            types: None,
         }
     }
 
@@ -184,6 +188,7 @@ impl<'r> Locals<'r> {
     /// `crate::check::usage::Walk::push_binder`,
     /// [`crate::check::typing::enter_branch_at`].
     pub fn push_bound(&mut self, ty: Value<'r>) -> Lvl {
+        self.types = None;
         let level = self.depth();
         // The environment keeps the type too: a call through the variable
         // is read by it (rule 6 of `lang.md` 1.3).
@@ -212,6 +217,7 @@ impl<'r> Locals<'r> {
     ///
     /// `crate::check::usage::Walk::push_binding`, [`push_let`].
     pub fn push_defined(&mut self, ty: Value<'r>, value: Value<'r>) -> Lvl {
+        self.types = None;
         let level = self.depth();
         self.entries.push(Entry {
             ty,
@@ -243,10 +249,29 @@ impl<'r> Locals<'r> {
         if self.entries.len() <= len {
             return;
         }
+        self.types = None;
         if let Some(entry) = self.entries.get(len) {
             self.env = entry.env_before;
         }
         self.entries.truncate(len);
+    }
+}
+
+impl<'r> Locals<'r> {
+    /// The types of the binders by level, which conversion reads to know the
+    /// type of a variable (`lang.md` 1.5).
+    ///
+    /// # Cost
+    ///
+    /// Linear in the binders the first time after the scope changed, and a
+    /// pointer copy after that.
+    pub fn scope_types(&mut self) -> std::rc::Rc<Vec<Value<'r>>> {
+        if let Some(types) = &self.types {
+            return std::rc::Rc::clone(types);
+        }
+        let types = std::rc::Rc::new(self.entries.iter().map(|entry| entry.ty).collect());
+        self.types = Some(std::rc::Rc::clone(&types));
+        types
     }
 }
 
@@ -939,6 +964,7 @@ pub(crate) fn of_type<'r>(
     }
     let found = type_of_at(cx, levels, locals, term, rec)?;
     let depth = locals.depth();
+    cx.set_scope_types(Some(locals.scope_types()));
     if same(cx, levels, depth, &found, expected, rec)?
         || is_content_of_array(cx, levels, locals, term, &found, expected, rec)?
         || is_array_as_content(cx, levels, depth, &found, expected, rec)?

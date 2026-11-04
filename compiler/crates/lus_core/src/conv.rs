@@ -667,10 +667,10 @@ impl<'r> Conversion<'_, 'r> {
                 return Ok(None);
             }
         }
-        // A record of no field would make any stuck value its one value,
-        // whatever the type of that value: conversion reads no type, so
-        // such a type is one value only where its type is declared
-        // (`lang.md` 1.5).
+        // A value of a type of one constructor with no field, or of a tuple
+        // type of no field, is that one value. The type of a stuck value is
+        // read off its head and spine, so a value of another type is never
+        // taken for it (`lang.md` 1.5).
         let fieldless = |value: &Value<'r>| -> Result<bool, CoreError> {
             Ok(match value {
                 Value::Tuple(_, fields) => fields.is_empty(),
@@ -681,6 +681,39 @@ impl<'r> Conversion<'_, 'r> {
                 _ => false,
             })
         };
+        let one_of = |value: &Value<'r>| -> Result<Option<Value<'r>>, CoreError> {
+            if !matches!(value, Value::Rigid(..)) {
+                return Ok(None);
+            }
+            let cx: &Cx<'r> = self.cx;
+            let lookup = |level: Lvl| cx.local_type(level);
+            let locals = crate::class::Locals::Lookup(at.depth, &lookup);
+            match crate::class::type_of_stuck(cx, locals, value)? {
+                Some(ty) => crate::class::one_value(cx, &ty),
+                None => Ok(None),
+            }
+        };
+        let same_one = |one: &Value<'r>, other: &Value<'r>| match (one, other) {
+            (Value::Ctor(a, _), Value::Ctor(b, _)) => a == b,
+            (Value::Tuple(_, a), Value::Tuple(_, b)) => a.is_empty() && b.is_empty(),
+            _ => false,
+        };
+        match (&left, &right) {
+            (Value::Rigid(..), Value::Rigid(..)) => {
+                return Ok(match (one_of(&left)?, one_of(&right)?) {
+                    (Some(one), Some(other)) if same_one(&one, &other) => Some(Conv::Equal),
+                    _ => None,
+                });
+            }
+            (Value::Rigid(..), other) | (other, Value::Rigid(..)) if fieldless(other)? => {
+                let stuck = if matches!(left, Value::Rigid(..)) { &left } else { &right };
+                return Ok(match one_of(stuck)? {
+                    Some(one) if same_one(&one, other) => Some(Conv::Equal),
+                    _ => None,
+                });
+            }
+            _ => {}
+        }
         if fieldless(&left)? || fieldless(&right)? {
             return Ok(None);
         }
@@ -1069,6 +1102,12 @@ impl<'r> Conversion<'_, 'r> {
             if self.converts(at, &from, &to)? {
                 return apply_spine(self.cx, cast.value, *spine, at.rec).map(Some);
             }
+            // A constructor cast between two applications of its `type` is
+            // the constructor of its fields cast, where the indices it then
+            // fixes convert with the target's (`lang.md` 1.5).
+            if let Some(pushed) = self.pushed_through(at, cast)? {
+                return apply_spine(self.cx, pushed, *spine, at.rec).map(Some);
+            }
             return Ok(None);
         }
         let elims = spine.as_slice();
@@ -1097,6 +1136,44 @@ impl<'r> Conversion<'_, 'r> {
             return apply_spine(self.cx, taken, rest, at.rec).map(Some);
         }
         Ok(None)
+    }
+
+    /// A constructor under a cast, pushed through it: the constructor at the
+    /// target's parameters with its fields cast, where the indices it fixes
+    /// there convert with the target's. `None` otherwise.
+    fn pushed_through(
+        &mut self,
+        at: At,
+        cast: &crate::value::CastValue<'r>,
+    ) -> Result<Option<Value<'r>>, CoreError> {
+        let Value::Ctor(ctor, args) = force_at(self.cx, cast.value, at.rec)? else {
+            return Ok(None);
+        };
+        let from = force_at(self.cx, cast.from, at.rec)?;
+        let to = force_at(self.cx, cast.to, at.rec)?;
+        let pushed =
+            crate::eval::cast_constructor(self.cx, (&from, &to), cast.eq, (ctor, &args), at.rec)?;
+        let Some((pushed, fits)) = pushed else {
+            return Ok(None);
+        };
+        if fits {
+            return Ok(Some(pushed));
+        }
+        let (Value::Ctor(_, whole), Value::TypeCon(id, theirs)) = (&pushed, &to) else {
+            return Ok(None);
+        };
+        let decl = self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
+        let owner = self.cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
+        let params = self.cx.store().telescope_len(owner.params) as usize;
+        let under = Env::empty().extend(self.cx.region(), whole.iter().cloned());
+        let written = self.cx.store().terms(decl.result_indices).to_vec();
+        for (term, index) in written.into_iter().zip(theirs.iter().skip(params)) {
+            let fixed = eval_at(self.cx, &under, term, at.rec)?;
+            if !self.converts(at, &fixed, index)? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(pushed))
     }
 
     /// Whether two values convert, as the premise of a rule: a comparison
@@ -1143,9 +1220,10 @@ impl<'r> Conversion<'_, 'r> {
         let Some(ty) = self.declared_type(at, declared, args, place)? else {
             return Ok(false);
         };
-        let none = |_: Lvl| None;
-        let locals = crate::class::Locals::Lookup(at.depth, &none);
-        crate::class::all_there_is(self.cx, locals, &ty)
+        let cx: &Cx<'r> = self.cx;
+        let lookup = |level: Lvl| cx.local_type(level);
+        let locals = crate::class::Locals::Lookup(at.depth, &lookup);
+        crate::class::all_there_is(cx, locals, &ty)
     }
 
     /// The type the place `place` of a list is declared at, read at the
@@ -1234,6 +1312,14 @@ impl<'r> Conversion<'_, 'r> {
     fn callee_type(&self, value: &Value<'r>) -> Result<Declared<'r>, CoreError> {
         let id = match value {
             Value::Rigid(Head::Global(id), _) | Value::Unfold(UnfoldHead::Global(id), _, _) => *id,
+            // A variable of the scope is read by its type, where the caller
+            // knows it.
+            Value::Rigid(Head::Var(level), _) => {
+                return Ok(match self.cx.local_type(*level) {
+                    Some(ty) => Declared::Callee(ty),
+                    None => Declared::Nothing,
+                });
+            }
             _ => return Ok(Declared::Nothing),
         };
         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
@@ -1777,6 +1863,20 @@ impl<'r> Conversion<'_, 'r> {
                 self.waiting_fix(*id)
             }
             Value::Rigid(Head::Fix(id, _), spine) if spine.is_empty() => self.waiting_fix(*id),
+            // A cast between two function types of one count and one kind is
+            // a function (`lang.md` 1.5).
+            Value::Rigid(Head::Cast(cast), spine) if spine.is_empty() => {
+                match (
+                    force_at(self.cx, cast.from, 0).ok()?,
+                    force_at(self.cx, cast.to, 0).ok()?,
+                ) {
+                    (Value::Pi(mine, one), Value::Pi(theirs, other)) if one == other => {
+                        let count = self.cx.store().telescope_len(mine.telescope);
+                        (count == self.cx.store().telescope_len(theirs.telescope)).then_some(count)
+                    }
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
