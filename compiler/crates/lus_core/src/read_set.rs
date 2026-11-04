@@ -467,25 +467,34 @@ struct Notes {
 }
 
 /// What a memo's answer rests on: a set of the book of the thread, by the
-/// number of the book in the upper half and the place of the set in the
-/// lower; 0 for nothing.
+/// number of the book below the top bit of the upper half and the place of
+/// the set in the lower; place 0 for nothing. The top bit is always set, so
+/// an `Option<Deps>` takes no more room than a `Deps`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Deps(u64);
+pub struct Deps(std::num::NonZeroU64);
+
+/// The bit every [`Deps`] sets.
+const SET: u64 = 1 << 63;
 
 impl Deps {
     /// What an answer that read nothing rests on.
-    const NOTHING: Deps = Deps(0);
+    const NOTHING: Deps = Deps(std::num::NonZeroU64::MIN.saturating_add(SET - 1));
 
     fn new(book: u32, node: u32) -> Deps {
-        Deps(u64::from(book) << 32 | u64::from(node))
+        let word = SET | (u64::from(book) & 0x7fff_ffff) << 32 | u64::from(node);
+        Deps(std::num::NonZeroU64::new(word).unwrap_or(Deps::NOTHING.0))
+    }
+
+    fn word(self) -> u64 {
+        self.0.get()
     }
 
     fn book(self) -> u32 {
-        (self.0 >> 32) as u32
+        ((self.word() >> 32) & 0x7fff_ffff) as u32
     }
 
     fn node(self) -> u32 {
-        self.0 as u32
+        self.word() as u32
     }
 
     /// Whether the answer rests on nothing.
@@ -861,7 +870,7 @@ pub fn rest_on(deps: &Deps) -> bool {
     if deps.is_empty() {
         return true;
     }
-    let skip = FAST.with(|fast| fast.noting.get() == 0 || fast.noted_lately(deps.0 | PART));
+    let skip = FAST.with(|fast| fast.noting.get() == 0 || fast.noted_lately(deps.word() | PART));
     skip || with_notes(|notes| notes.rest_on(*deps))
 }
 
