@@ -1541,6 +1541,15 @@ fn cast_each<S: Terms>(
 /// cast to: `value` at the parameters of `to`, each field cast to its type
 /// there, whatever the indices (`lang.md` 1.5). `None` where `value` is no
 /// constructor or the two types are not applications of its type.
+///
+/// # Cost
+///
+/// Three `whnf`s, of the two types and the value, and for each field two
+/// evaluations of its type, at the two parameters.
+///
+/// # Called by
+///
+/// [`take_apart`].
 pub(crate) fn cast_fields<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     from: &Value,

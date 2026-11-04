@@ -653,6 +653,16 @@ fn literals<S: Terms>(
 /// the left side against the same at the right side. The fields only, and
 /// nothing more: the types of the fields of two equal applications are
 /// equal. `None` for any other type.
+///
+/// # Cost
+///
+/// Three `whnf`s, of the sort and the two sides, and lookups in the
+/// signature: the tuple types are made over the store's telescope of the
+/// fields, and nothing is evaluated.
+///
+/// # Called by
+///
+/// `crate::typing::proj_field_type`.
 pub(crate) fn former_field<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -702,6 +712,11 @@ pub(crate) fn former_field<S: Terms>(
 /// `ty` in weak head normal form, and what it stands for when it is an `Eq`
 /// the table computes: what typing reads where a proof is called or
 /// projected (`lang.md` 1.5).
+///
+/// # Cost
+///
+/// One `whnf`, and one [`unfolded`] and one `whnf` for each `Eq` the table
+/// computes on the way.
 ///
 /// # Called by
 ///

@@ -91,6 +91,10 @@ pub fn conv<S: Terms>(
 /// types is its value where they are one, and the test makes no two
 /// levels one.
 ///
+/// # Cost
+///
+/// As [`conv`]: two counts move around one comparison.
+///
 /// # Called by
 ///
 /// `crate::eval::step_at_head`, `crate::eval::proof_taken`,
@@ -1613,7 +1617,7 @@ fn join(out: &mut BTreeMap<u32, Taken>, read: &BTreeMap<u32, Taken>, binders: u3
 ///
 /// # Called by
 ///
-/// `structural`.
+/// [`structural`], `crate::eval::cast_step`, `crate::equality::types`.
 pub(crate) fn one_kind<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
