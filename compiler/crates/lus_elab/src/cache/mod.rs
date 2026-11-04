@@ -43,7 +43,7 @@ use crate::top::Elaboration;
 
 /// The version of the bytes of what the cache keeps. It is part of the
 /// identity of the compiler, which names the store, so no row repeats it.
-const VERSION: u32 = 12;
+const VERSION: u32 = 13;
 
 /// Whether two verdicts of the kernel, each in its bytes with the map that
 /// moves its ids into one run, say the same of that run.
@@ -817,11 +817,10 @@ struct Taking {
     took: usize,
 }
 
-/// The record of a module, under the prefix of the run up to it: each of
-/// its statements, in order. Elaborating a module reads only what the run
-/// made before it, so the same prefix makes the same things under the same
-/// ids, and each statement is made again from its entry under the binding
-/// kept, with no read checked.
+/// The record of a module, under its own key: each of its statements, in
+/// order, and what they read of the rest of the run. Where that reads as it
+/// did, each statement is made again from its entry under the binding kept,
+/// with no read checked but those [`ModuleStmt::closed`] keeps.
 #[derive(Clone, Debug, Default)]
 struct ModuleRecord {
     /// The keys of the statements, the names of the modules and the names
@@ -834,7 +833,8 @@ struct ModuleRecord {
     /// ([`State::made_sum`]).
     stmts_read: Vec<(u32, [u8; 16])>,
     /// Each module a name of its statements was looked up in, or whose items
-    /// their bindings name, by its name in `names`, with its own key then.
+    /// their bindings name, by its name in `names`, with its interface key
+    /// then ([`interface_keys`]).
     modules_read: Vec<(u32, Hash)>,
     stmts: Vec<ModuleStmt>,
 }
@@ -943,6 +943,52 @@ fn own_keys(ctx: &Ctx<'_, '_>) -> Vec<Hash> {
         .collect()
 }
 
+/// The key of each module of the session by what another module may read of
+/// it, by its id: its name, its state, and its names in order, each item with
+/// whether it is `pub` and its kind, each name it binds from a module with
+/// whether it is `pub` and what it stands for. A name looked up in it, or an
+/// item of it named by its place, finds the same where these are the same,
+/// whatever its definitions hold (`lang.md` 2.9).
+fn interface_keys(ctx: &Ctx<'_, '_>) -> Vec<Hash> {
+    let session = ctx.session();
+    let text = |sym| session.interner.get(sym);
+    session
+        .modules()
+        .iter()
+        .map(|module| {
+            let mut hasher = Hasher::new("luminus cache 1 module interface");
+            hasher
+                .text(&module.name)
+                .text(&format!("{:?}", module.state));
+            let items = session.items(module.id);
+            hasher.u64(items.len() as u64);
+            for item in items {
+                hasher
+                    .text(text(item.name.sym))
+                    .u8(u8::from(item.is_pub))
+                    .text(&format!("{:?}", item.kind));
+            }
+            let bound = session.bound(module.id);
+            hasher.u64(bound.len() as u64);
+            for found in bound {
+                hasher.text(text(found.name.sym)).u8(u8::from(found.is_pub));
+                match found.target {
+                    crate::lookup::Head::Module(target) => {
+                        hasher.u8(0).text(session.name_of(target));
+                    }
+                    crate::lookup::Head::Item(item) => {
+                        hasher
+                            .u8(1)
+                            .text(session.name_of(item.module))
+                            .u32(item.index);
+                    }
+                }
+            }
+            hasher.finish_hash()
+        })
+        .collect()
+}
+
 /// What the tables of the run hold as a module begins, by what finds each
 /// thing they name in any run: a module's statements read them, and the
 /// modules before it, whichever they are, fill them.
@@ -988,6 +1034,7 @@ pub(crate) fn begin_run(ctx: &mut Ctx<'_, '_>, first: bool) {
     }
     let chain = first.then(|| prefixes(ctx));
     let own = first.then(|| own_keys(ctx));
+    let interfaces = first.then(|| interface_keys(ctx));
     let module_ids = ctx
         .session()
         .modules()
@@ -998,6 +1045,7 @@ pub(crate) fn begin_run(ctx: &mut Ctx<'_, '_>, first: bool) {
     if let Some(state) = ctx.cache_mut() {
         state.chain = chain;
         state.own_keys = own;
+        state.interface_keys = interfaces;
         state.module_ids = module_ids;
         // What an attempt before sent the kernel's thread holds for none of
         // this one.
@@ -1009,7 +1057,7 @@ pub(crate) fn begin_run(ctx: &mut Ctx<'_, '_>, first: bool) {
 /// record an earlier run kept of this one under its own key is read, when
 /// it holds ([`record_holds`]): the tables are as they were as the module
 /// began, every statement it read made what it made, and every module it
-/// read anything of has the key it had.
+/// looked a name up in has the names it had ([`interface_keys`]).
 fn module_begins(ctx: &mut Ctx<'_, '_>, module: ModuleId) {
     module_ends(ctx);
     let tables = start_tables(ctx);
@@ -1092,11 +1140,11 @@ fn record_holds(ctx: &Ctx<'_, '_>, record: &ModuleRecord, tables: Hash) -> bool 
     let name = |at: u32| record.names.get(at as usize);
     let broken = if record.tables != tables {
         Some("the tables it starts with".to_string())
-    } else if let Some((module, _)) = record.modules_read.iter().find(|(module, own)| {
+    } else if let Some((module, _)) = record.modules_read.iter().find(|(module, key)| {
         name(*module)
             .and_then(|module| state.module_ids.get(module))
-            .and_then(|module| state.own_keys.as_ref()?.get(module.index() as usize))
-            != Some(own)
+            .and_then(|module| state.interface_keys.as_ref()?.get(module.index() as usize))
+            != Some(key)
     }) {
         Some(format!("module {:?}", name(*module)))
     } else {
@@ -1158,7 +1206,7 @@ fn record_stops(ctx: &mut Ctx<'_, '_>) {
 
 /// What the record of `module`, whose statements are `making`, reads: the
 /// statements of other modules it reads, each with the sum of what it
-/// made, and the modules, each with its own key. Read once every entry of
+/// made, and the modules, each with its interface key. Read once every entry of
 /// the run is written, since a statement kept whole has its binding then.
 #[allow(clippy::type_complexity)]
 fn module_record_reads(
@@ -1174,7 +1222,12 @@ fn module_record_reads(
         .collect::<Option<Vec<_>>>()?;
     let modules_read = modules
         .into_iter()
-        .map(|dep| Some((dep, *state.own_keys.as_ref()?.get(dep.index() as usize)?)))
+        .map(|dep| {
+            Some((
+                dep,
+                *state.interface_keys.as_ref()?.get(dep.index() as usize)?,
+            ))
+        })
         .collect::<Option<Vec<_>>>()?;
     Some((stmts_read, modules_read))
 }
@@ -1777,6 +1830,10 @@ pub(crate) struct State {
     /// of modules: its name, its state, its source and the modules its
     /// imports reach. A record of the module is kept under it.
     own_keys: Option<Vec<Hash>>,
+    /// The key of each module by what another module may read of it, when
+    /// the run keeps records of modules: a record holds for each module it
+    /// read while that key is the same.
+    interface_keys: Option<Vec<Hash>>,
     /// The tables as the module begun last began, and the place of its
     /// first statement among those the run went through.
     module_tables: Option<Hash>,
@@ -1845,6 +1902,7 @@ impl State {
             refused: Default::default(),
             chain: Default::default(),
             own_keys: None,
+            interface_keys: None,
             module_tables: None,
             module_first_stmt: 0,
             module_ids: BTreeMap::new(),
