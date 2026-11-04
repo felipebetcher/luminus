@@ -509,6 +509,9 @@ impl<S: Terms> Walker<'_, '_, S> {
             | ValueKind::ArmAt(..)
             | ValueKind::ValueAt(..)
             | ValueKind::FrozenValue(..) => self.occurs_values(&value.memory_parts()),
+            ValueKind::Cast(.., spine) => {
+                Ok(self.occurs_values(&value.memory_parts())? || self.occurs_spine(spine)?)
+            }
         }
     }
 

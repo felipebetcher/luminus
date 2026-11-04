@@ -532,6 +532,49 @@ fn a_record_is_its_own_eta_expansion() {
     assert_eq!(conv(&mut k, Lvl(1), &swapped, &var), Ok(false));
 }
 
+/// Cast-Refl (`lang.md` 1.5): a `cast` between two types that convert is
+/// its value, on either side of a comparison and under what waits on it;
+/// one between two types that do not is not. Two casts that stay are one
+/// where their types and values are.
+#[test]
+fn a_cast_between_types_that_convert_is_its_value() {
+    let f = Fixture::new();
+    let nat = f.nat();
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let nat = match eval(&mut k, &Env::new(), nat) {
+        Ok(nat) => nat,
+        Err(refusal) => panic!("Nat evaluates: {refusal:?}"),
+    };
+    let two = Value::new(ValueKind::Nat(BigUint::from(2u32)));
+    let three = Value::new(ValueKind::Nat(BigUint::from(3u32)));
+    let x = Value::var(Lvl(0));
+    let cast = |from: &Value, to: &Value, value: &Value| {
+        Value::new(ValueKind::Cast(
+            from.clone(),
+            to.clone(),
+            value.clone(),
+            Default::default(),
+        ))
+    };
+    let same = cast(&nat, &nat, &two);
+    assert_eq!(conv(&mut k, Lvl(1), &same, &two), Ok(true));
+    assert_eq!(conv(&mut k, Lvl(1), &three, &same), Ok(false));
+    // A cast to a type that does not convert stays, and is not its value.
+    let elsewhere = Value::new(ValueKind::Integer(lus_core::integer::IntegerType::U64, 0));
+    let other = cast(&nat, &elsewhere, &x);
+    assert_eq!(conv(&mut k, Lvl(1), &other, &x), Ok(false));
+    assert_eq!(conv(&mut k, Lvl(1), &other, &other.clone()), Ok(true));
+    let again = cast(&nat, &elsewhere, &x);
+    assert_eq!(conv(&mut k, Lvl(1), &other, &again), Ok(true));
+    // `whnf` drops a cast whose types convert.
+    let dropped = whnf(&mut k, &same);
+    assert!(matches!(
+        dropped.as_ref().map(|value| value.kind()),
+        Ok(ValueKind::Nat(_))
+    ));
+}
+
 #[test]
 fn a_literal_converts_with_its_succ_chain() {
     let mut f = Fixture::new();

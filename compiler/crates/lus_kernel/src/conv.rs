@@ -701,6 +701,7 @@ fn structural<S: Terms>(
         }
         (V::Lam(telescope, closure), _) => eta(kernel, depth, telescope, closure, right, mode),
         (_, V::Lam(telescope, closure)) => eta(kernel, depth, telescope, closure, left, mode),
+        (V::Cast(..), _) | (_, V::Cast(..)) => casts(kernel, depth, left, right, mode),
         (V::Tuple(one), V::Tuple(other)) => values(kernel, depth, one, other, mode),
         // Eta for tuples and records (`lang.md` 1.5): a value of a tuple type
         // is the tuple of its fields, and a value of a `type` of one
@@ -923,6 +924,75 @@ fn equalities<S: Terms>(
     compare(kernel, depth, &one, &other, mode)
 }
 
+/// Two values one of which at least is a `cast` that does not reduce
+/// (`lang.md` 1.5). Cast-Refl is tried on the left, then on the right: a
+/// cast whose two types convert is its value, whatever its proof. Then two
+/// casts are one where their types, their values and what waits on them
+/// are. Last, a tuple or a record against a cast is compared through its
+/// projections, as against any value that waits.
+fn casts<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+    mode: Mode,
+) -> Result<Answer, Refusal> {
+    use ValueKind as V;
+    if let Some(dropped) = refl(kernel, depth, left, mode)? {
+        return compare(kernel, depth, &dropped, right, mode);
+    }
+    if let Some(dropped) = refl(kernel, depth, right, mode)? {
+        return compare(kernel, depth, left, &dropped, mode);
+    }
+    match (left.kind(), right.kind()) {
+        (V::Cast(from, to, one, s), V::Cast(other_from, other_to, other, t)) => {
+            for (a, b) in [(from, other_from), (to, other_to), (one, other)] {
+                let found = compare(kernel, depth, a, b, mode)?;
+                if found != Answer::Equal {
+                    return Ok(found);
+                }
+            }
+            spines(kernel, depth, None, s, t, mode)
+        }
+        (V::Tuple(fields), _) => eta_fields(kernel, depth, fields, right, mode, None),
+        (_, V::Tuple(fields)) => eta_fields(kernel, depth, fields, left, mode, None),
+        (V::Ctor(id, args), _) | (_, V::Ctor(id, args)) => {
+            let other = if matches!(left.kind(), V::Ctor(..)) {
+                right
+            } else {
+                left
+            };
+            match record_fields(kernel, *id, args) {
+                Some((fields, declared)) => {
+                    eta_fields(kernel, depth, fields, other, mode, declared)
+                }
+                None => Ok(Answer::Different),
+            }
+        }
+        _ => Ok(Answer::Different),
+    }
+}
+
+/// What `value` is once Cast-Refl drops it, when it is a `cast` whose two
+/// types convert: its value, with what waited on the cast. `None` for any
+/// other value. In the mode that unfolds nothing, two types that only
+/// computing could tell apart leave the cast as it is.
+fn refl<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    value: &Value,
+    mode: Mode,
+) -> Result<Option<Value>, Refusal> {
+    let ValueKind::Cast(from, to, cast, spine) = value.kind() else {
+        return Ok(None);
+    };
+    if compare(kernel, depth, from, to, mode)? != Answer::Equal {
+        return Ok(None);
+    }
+    let dropped = eval::replay(kernel, cast.clone(), spine, Origin::CHECKER)?;
+    Ok(Some(whnf(kernel, &dropped)?))
+}
+
 /// True when `value` is stuck on a head that no rule takes apart: a
 /// variable, a global or a local function that does not unfold, or a
 /// decided term, each with what waits on it. Such a value of a tuple or
@@ -1066,7 +1136,9 @@ fn eta<S: Terms>(
 /// or a constructor or a type former that waits for arguments.
 fn callable<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
     match value.kind() {
-        ValueKind::Var(..) | ValueKind::Global(..) | ValueKind::Fix(..) => true,
+        ValueKind::Var(..) | ValueKind::Global(..) | ValueKind::Fix(..) | ValueKind::Cast(..) => {
+            true
+        }
         ValueKind::Decided(..) => true,
         ValueKind::Ctor(id, args) => {
             eval::ctor_shape(kernel, *id).is_some_and(|(p, f)| args.len() < p + f)

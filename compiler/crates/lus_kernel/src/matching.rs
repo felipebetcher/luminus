@@ -303,6 +303,7 @@ fn ctor_match<S: Terms>(
     else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
+    claim_taken(kernel, cx, data, ty, type_con, &ctors)?;
     let mut fitting: Vec<(CtorId, Solution)> = Vec::new();
     for &ctor in &ctors {
         if let Some(solution) = unify_ctor(kernel, cx, ty, ctor)? {
@@ -380,6 +381,109 @@ fn ctor_match<S: Terms>(
         typing::check(kernel, cx, default, &expected)?;
     }
     Ok(())
+}
+
+/// Rule 4 of `lang.md` 1.3: which constructor proved a claim is no data. A
+/// `match` with a branch on a proof of a claim gives a claim, unless the
+/// claim has at most one constructor whose fields are claims that do not
+/// name it: such a proof is taken apart wherever any value is expected,
+/// `Empty` refuting. `ty` is the type of the scrutinee in weak head normal
+/// form, an application of `type_con`, whose constructors are `ctors`.
+fn claim_taken<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    data: &MatchData,
+    ty: &Value,
+    type_con: TypeConId,
+    ctors: &[CtorId],
+) -> Result<(), Refusal> {
+    if (data.branches.is_empty() && data.default.is_none())
+        || !crate::claims::is_claim(kernel, cx, ty)?
+        || anywhere(kernel, cx, ty, type_con, ctors)?
+    {
+        return Ok(());
+    }
+    let inner = cx.push(Local {
+        ty: ty.clone(),
+        definition: None,
+    });
+    let motive = eval(kernel, inner.env(), data.motive)?;
+    if crate::claims::is_claim(kernel, &inner, &motive)? {
+        return Ok(());
+    }
+    Err(kernel.refuse_at(data.scrutinee, Why::Claim))
+}
+
+/// True when a proof of `ty`, an application of `type_con`, is taken apart
+/// wherever any value is expected: `type_con` has at most one constructor,
+/// and each field of it is a claim whose type does not name `type_con`
+/// (rule 4 of `lang.md` 1.3).
+fn anywhere<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+    type_con: TypeConId,
+    ctors: &[CtorId],
+) -> Result<bool, Refusal> {
+    let [only] = ctors else {
+        return Ok(ctors.is_empty());
+    };
+    let (Some(decl), Some(owner)) = (
+        kernel.signature.ctor(*only),
+        kernel.signature.type_con(type_con),
+    ) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let ValueKind::TypeCon(_, args) = ty.kind() else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let params = kernel.store.telescope_len(owner.params) as usize;
+    let Some(params) = args.get(..params) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let Some(list) = kernel.store.telescope(decl.fields) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    if list.iter().any(|binder| names(kernel, binder.ty, type_con)) {
+        return Ok(false);
+    }
+    let fields = Telescope::of_term(Env::new().extend(params), decl.fields);
+    let list = binders(kernel, &fields, Origin::CHECKER)?;
+    let mut inner = cx.clone();
+    let mut vars = Vec::with_capacity(list.len());
+    for binder in &list {
+        let field = eval::binder_type(kernel, &fields, binder, &vars)?;
+        if !crate::claims::is_claim(kernel, &inner, &field)? {
+            return Ok(false);
+        }
+        vars.push(Value::var(inner.depth()));
+        inner = inner.push(Local {
+            ty: field,
+            definition: None,
+        });
+    }
+    Ok(true)
+}
+
+/// True when the term `term`, as written, names the former `type_con`.
+fn names<S: Terms>(kernel: &Kernel<'_, S>, term: TermId, type_con: TypeConId) -> bool {
+    let mut seen = FxSet::default();
+    let mut stack = vec![term];
+    while let Some(at) = stack.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(node) = kernel.store.term(at) else {
+            continue;
+        };
+        if node == Term::TypeCon(type_con) {
+            return true;
+        }
+        if let Ok(parts) = lus_core::children::children(kernel.store, kernel.signature, node) {
+            stack.extend(parts.iter().map(|part| part.term));
+        }
+    }
+    false
 }
 
 /// The type a branch of a `match` is checked against: `expected`, its motive
@@ -1942,6 +2046,10 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                     }
                     ValueKind::Fix(_, env, spine) => {
                         stack.push(Item::Env(env.clone()));
+                        push_spine(&mut stack, spine);
+                    }
+                    ValueKind::Cast(.., spine) => {
+                        stack.extend(value.memory_parts().into_iter().map(Item::Value));
                         push_spine(&mut stack, spine);
                     }
                 }

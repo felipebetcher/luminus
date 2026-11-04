@@ -858,6 +858,12 @@ fn occurring_in<S: Terms>(
             }
             spine_of = spine;
         }
+        ValueKind::Cast(.., spine) => {
+            for part in value.memory_parts() {
+                occurring(kernel, &part, range, depth, found)?;
+            }
+            spine_of = spine;
+        }
     }
     for elim in spine_of {
         match elim {

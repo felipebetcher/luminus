@@ -130,6 +130,20 @@ impl Reach {
         Lvl(self.context)
     }
 
+    /// One past the highest variable of a context that either of two may
+    /// mention: a depth above every such variable of both.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Called by
+    ///
+    /// `crate::eval::step_at_head`.
+    pub fn join_end(self, other: Reach) -> Lvl {
+        Lvl(self.context.max(other.context))
+    }
+
     /// True when every variable mentioned is a variable of a closure from
     /// `first` to before `end`. False says nothing: the bounds may hold a
     /// variable that is not mentioned.
@@ -251,6 +265,12 @@ fn kind_parts<'v>(kind: &'v ValueKind, visit: &mut dyn FnMut(Part<'v>)) -> Optio
         ValueKind::ValueAt(ty, at) | ValueKind::FrozenValue(ty, at) => {
             visit(Part::Value(ty));
             visit(Part::Value(at));
+        }
+        ValueKind::Cast(from, to, value, spine) => {
+            visit(Part::Value(from));
+            visit(Part::Value(to));
+            visit(Part::Value(value));
+            spine_parts(spine, visit);
         }
     }
     None
@@ -540,6 +560,10 @@ pub enum ValueKind {
     /// The fact `Frozen` that holds of the address of such a value: the
     /// type and the value, as the address has them.
     FrozenValue(Value, Value),
+    /// A `cast` that does not reduce: the type it is from, the type it is
+    /// to and the value it casts, with the eliminations waiting on it
+    /// (`lang.md` 1.5). Its proof is not kept: no rule reads a proof.
+    Cast(Value, Value, Value, Spine),
 }
 
 /// A list of values or eliminations, most often of one or two. Up to two
@@ -1231,8 +1255,9 @@ impl Env {
 impl Value {
     /// The values a memory value holds directly, apart from its spine: the
     /// parts of an `Array`, the type of a frame mark, the address of a
-    /// field, or the type and the value of the address of a closed value.
-    /// Any other value has none.
+    /// field, or the type and the value of the address of a closed value;
+    /// and the two types and the value of a `cast`. Any other value has
+    /// none.
     ///
     /// # Cost
     ///
@@ -1251,6 +1276,7 @@ impl Value {
             ValueKind::ValueAt(ty, at) | ValueKind::FrozenValue(ty, at) => {
                 vec![ty.clone(), at.clone()]
             }
+            ValueKind::Cast(from, to, value, _) => vec![from.clone(), to.clone(), value.clone()],
             _ => Vec::new(),
         }
     }
@@ -1392,6 +1418,12 @@ impl Dismantle {
                 self.value(one);
                 self.value(two);
             }
+            ValueKind::Cast(from, to, value, spine) => {
+                self.value(from);
+                self.value(to);
+                self.value(value);
+                self.spine(spine);
+            }
         }
     }
 
@@ -1456,6 +1488,7 @@ fn holds_parts(kind: &ValueKind) -> bool {
         | ValueKind::Lam(..)
         | ValueKind::TupleTy(..)
         | ValueKind::Fix(..)
+        | ValueKind::Cast(..)
         | ValueKind::Array(..)
         | ValueKind::Frame(_)
         | ValueKind::FieldAt(..)

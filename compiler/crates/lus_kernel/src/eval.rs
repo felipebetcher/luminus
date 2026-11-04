@@ -859,6 +859,9 @@ fn push_all<S: Terms>(kernel: &Kernel<'_, S>, value: &Value, rest: &[Elim]) -> O
             ValueKind::Fix(*id, env.clone(), grow(spine))
         }
         ValueKind::Decided(id, spine) => ValueKind::Decided(*id, grow(spine)),
+        ValueKind::Cast(from, to, value, spine) => {
+            ValueKind::Cast(from.clone(), to.clone(), value.clone(), grow(spine))
+        }
         _ => return None,
     };
     Some(Value::new(kind))
@@ -870,7 +873,8 @@ fn spine_len(value: &Value) -> usize {
         ValueKind::Var(_, spine)
         | ValueKind::Global(_, spine)
         | ValueKind::Fix(_, _, spine)
-        | ValueKind::Decided(_, spine) => spine.len(),
+        | ValueKind::Decided(_, spine)
+        | ValueKind::Cast(.., spine) => spine.len(),
         _ => 0,
     }
 }
@@ -1836,6 +1840,20 @@ fn subst_kind<S: Terms>(
             }
             ValueKind::Decided(*id, made)
         }
+        ValueKind::Cast(from, to, cast, spine) => {
+            let made_from = subst_value(kernel, work, from)?;
+            let made_to = subst_value(kernel, work, to)?;
+            let made = subst_value(kernel, work, cast)?;
+            let elims = subst_spine(kernel, work, spine)?;
+            if made_from.same(from)
+                && made_to.same(to)
+                && made.same(cast)
+                && same_spine(&elims, spine)
+            {
+                return Ok(value.clone());
+            }
+            ValueKind::Cast(made_from, made_to, made, elims)
+        }
         ValueKind::Array(elem, len) => {
             let made = subst_value(kernel, work, elem)?;
             let count = subst_value(kernel, work, len)?;
@@ -2288,6 +2306,18 @@ fn step_at_head<S: Terms>(
             Some(unfolded) => unfolded,
             None => return Ok(None),
         },
+        // Cast-Refl (`lang.md` 1.5): a `cast` between two types that convert
+        // is its value, whatever its proof. It is asked of the two types as
+        // they are, once neither computes further.
+        ValueKind::Cast(from, to, cast, spine) => {
+            let depth = from.reach().join_end(to.reach());
+            let from = whnf(kernel, from)?;
+            let to = whnf(kernel, to)?;
+            if !crate::conv::conv(kernel, depth, &from, &to)? {
+                return Ok(None);
+            }
+            replay(kernel, cast.clone(), spine, Origin::CHECKER)?
+        }
         _ => return Ok(None),
     };
     // A body that gives its own call back under one more elimination

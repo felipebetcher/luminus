@@ -399,6 +399,10 @@ fn children_of(value: &Value, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) 
         | ValueKind::FrozenValue(..) => {
             out.extend(value.memory_parts());
         }
+        ValueKind::Cast(.., elims) => {
+            out.extend(value.memory_parts());
+            spine(elims, envs, out);
+        }
     }
 }
 

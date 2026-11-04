@@ -254,6 +254,11 @@ pub enum Why {
     /// or does not hold the number of its last constructor (`lang.md` 2.2,
     /// section 5, LUS1015).
     Tagged,
+    /// Data is taken out of a proof: a `match` on a proof of a claim of
+    /// several constructors gives what is no claim, or a field of a proof
+    /// is read whose type is no claim (rule 4 of `lang.md` 1.3). Which
+    /// proof stands is no data, since two proofs of a claim are one.
+    Claim,
 }
 
 impl fmt::Display for Why {
@@ -323,6 +328,7 @@ impl fmt::Display for Why {
             Why::Tagged => {
                 "the tag width a type fixes is no width of a tag or does not hold its constructors"
             }
+            Why::Claim => "data is taken out of a proof, where only a claim may be",
         };
         out.write_str(text)
     }
@@ -1359,6 +1365,7 @@ mod tests {
             Why::Subjective,
             Why::Hidden,
             Why::Tagged,
+            Why::Claim,
         ];
         let mut counted = 0;
         for why in &all {
@@ -1407,10 +1414,11 @@ mod tests {
                 | Why::Stored
                 | Why::Subjective
                 | Why::Hidden
-                | Why::Tagged => 1,
+                | Why::Tagged
+                | Why::Claim => 1,
             };
         }
-        assert_eq!(counted, 45);
+        assert_eq!(counted, 46);
         all
     }
 

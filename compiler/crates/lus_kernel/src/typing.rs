@@ -3604,6 +3604,28 @@ fn proj_type<S: Terms>(
     // A proof of an equality of tuples is projected as the tuple of
     // equalities its type stands for (`lang.md` 1.5).
     let base_ty = crate::equality::opened(kernel, cx, &base_ty)?;
+    let field_ty = proj_field_type(kernel, cx, base, &base_ty, field, at)?;
+    // Two proofs of a claim are one, so a field read off a proof is a claim
+    // too, or two equal proofs would give two values (rule 4 of `lang.md`
+    // 1.3).
+    if crate::claims::is_claim(kernel, cx, &base_ty)?
+        && !crate::claims::is_claim(kernel, cx, &field_ty)?
+    {
+        return Err(kernel.refuse(at, Why::Claim));
+    }
+    Ok(field_ty)
+}
+
+/// The type of the field `field` of `base`, whose type in weak head normal
+/// form is `base_ty`: a field of a tuple type or of a record.
+fn proj_field_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    base: TermId,
+    base_ty: &Value,
+    field: u32,
+    at: Origin,
+) -> Result<Value, Refusal> {
     let base_value = eval(kernel, cx.env(), base)?;
     let earlier = |kernel: &mut Kernel<'_, S>| -> Result<Vec<Value>, Refusal> {
         (0..field)
