@@ -135,10 +135,20 @@ Each has a set model and a decision procedure.
   Strub 2010; Jouannaud, Strub 2017). An equality that needs a hypothesis
   stays a `cast` that 3.4 inserts. Its cost on the corpus decides how it
   is built.
-- Quotient types, of erased and of runtime data. The program holds the
-  carrier; a function out of a quotient proves that it respects the
-  relation. A set may be an unsorted array modulo permutation: an insert
-  is a write at the end, and two orders are one set.
+- Quotient types, of erased and of runtime data, as a former of the
+  prelude with no syntax of its own: `Quotient(T, relation)`, a value made
+  by `.Class(value)`, read by a `match` whose result is the same for two
+  related values, proved where the checker asks. The program holds the
+  carrier, with no tag, and the `match` emits nothing. A bag may be an
+  unsorted array modulo permutation: an insert is a write at the end, and
+  two orders are one bag.
+
+```
+Bag = Quotient(Array(u64, 3), Permutation);
+bag: Bag = .Class(items);
+total = match bag { .Class(items) { sum(items) } };    // accepted, with a lemma that sum ignores order
+first = match bag { .Class(items) { items[0] } };      // refused: the first item depends on the order
+```
 
 ## Tokens
 
