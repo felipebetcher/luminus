@@ -91,9 +91,12 @@ to be 1?
 | `1` | yes | yes | Is used exactly once. |
 | `tracked` | no | yes | Is used exactly once, and is never present at runtime. |
 | `0` | no | no | Exists only for the checker. |
+| `prop` | no | no | Exists only for the checker, and is the same value as every other of its type. |
 
 A value of a type of class `tracked` is a **token**. What is of class `0` is
-**erased**.
+**erased**. A type of class `prop` is a **claim**, and a value of it is a
+**proof**: it is erased, held and counted as a value of class `0` is, and
+two proofs of one claim are one value (section 1.5).
 
 The class comes from the type (rule 2 of 1.3): `u64` and `Ref(u64)` are `*`,
 a `Vec` and a `Thread(R)` are `1`, `Access`, `Alloc` and `Heap` are
@@ -426,10 +429,17 @@ position that runs or is tracked is reported at the mention (LUS4002).
    `Type` is erased. No type descriptors at runtime, no `match` on a `Type`.
    Generic code is compiled by monomorphization (section 5). A function may
    return a `Type`; it is then only usable in type positions.
-4. **Proofs are ordinary erased values.** There is no separate universe of
-   propositions. A proposition is an inductive type; a proof is a value of
-   it, always in an erased position. A value of a type of class `0` that is
-   a proposition is a **fact**.
+4. **Proofs are values of claims.** A claim is a type of class `prop`: a
+   `prop type`, a call of a former that declares `-> prop Type`, `Eq`, a
+   function type whose result is a claim, and a tuple of claims. A proof is
+   a value of a claim, always erased. A proof is a **fact**, and so is a
+   value of class `0` of a type that states something without being a
+   claim, as an `Acc` does: the checker computes with it (section 2.14).
+   A `match` on a proof of a claim of more than one constructor gives a
+   proof, or refutes with no branch: which constructor proved a claim is
+   no data. A claim of at most one constructor, whose fields are claims
+   that do not name it, is taken apart wherever any value is expected:
+   `Empty` refutes.
 5. **Matching with nothing to look at.** In an erased position, and in a
    tracked function, any `match` is allowed. In a function that runs, a
    `match` on a value that is not in the program, erased or held `tracked`,
@@ -440,8 +450,8 @@ position that runs or is tracked is reported at the mention (LUS4002).
    the program, and is no instruction: it compiles to the branch body. On an
    erased value it is no use of the value it looks at; on a value held
    `tracked` it is the one use of it. A type with one constructor whose
-   fields are all `0` (a subsingleton) is the common case: `Eq` is the main
-   example, and it is how `cast` works. A type with several constructors is
+   fields are all `0` (a subsingleton) is the common case, as `Acc` is. A
+   type with several constructors is
    taken apart where its indices leave one: the program first learns which
    one from a test that runs. In `pop` of `chain.lus` the head of the chain
    is matched, and under `.Some` the index of `Holds` leaves `.Cons` alone.
@@ -580,6 +590,102 @@ alone, and whether `X` belongs to `c Type` is decided by the class of `X`
 (rule 2 of 1.3), not by conversion: `Option(u64)` has type `Type`, and it is
 a member of `* Type`. A `match` that does not reduce belongs to `c Type` when
 each of its branches does.
+
+`prop Type` has levels as `Type` has, inferred the same way. A function type
+whose result is a claim is a claim at the greatest level of its parameter
+types and of its result, so a claim that quantifies over `prop Type` lives
+one level above it. No sort is impredicative.
+
+### 1.5 Conversion and equality
+
+Two terms are **convertible** when computation brings them to one form, up
+to the rules of this section. Computation unfolds a definition, takes a
+`match` on a constructor, calls a lambda, reads a field of a tuple or of a
+constructor written out, and reduces the externs of section 2.15 on
+literals. A binder's type, `.Refl`, unification and a hole compare by
+conversion.
+
+**Eta.** A function value `f` is convertible with `function (x) { f(x) }`.
+A value `e` of a tuple type is convertible with the tuple of its fields,
+`(a = e.a, b = e.b)`, and a value of a `type` of one constructor that
+refines no index with that constructor applied to its fields, `.C(a = e.a,
+b = e.b)`. So two values of a type of one constructor with no field are
+convertible: two values of `Unit` are one.
+
+**Claims.** Two proofs of one claim are convertible. Conversion takes two
+applications apart argument by argument, and skips two arguments whose
+binder is declared of a claim, two fields whose type is a claim and two
+items of a list of claims: it reads the declared type, and never asks which
+terms are proofs.
+
+**Lemmas.** A function whose result type is a claim is a **lemma**. A call
+of a lemma is never unfolded: its value is a proof, and no rule reads a
+proof. What uses a lemma depends on its type alone.
+
+**Tokens.** Two values of a type that is all there is of them are
+convertible: a type of an `extern` former none of whose arguments is a
+`tracked Type`, such as `Access`, `Alloc`, `Shell` or `Stake`. A type of one
+constructor with no field, and a tuple of such types, are so by eta. Two
+tokens of one such type state one address, one content and one part. Each
+is still used once (section 1.1).
+
+**Equality.** `Eq(a, b)`, with `a` and `b` of a type `T`, is a claim that
+the checker computes from `T` once the head of `T` is known:
+
+| `T` | `Eq(a, b)` |
+|---|---|
+| a function type `function (x: A) -> B` | `function (x: A) -> Eq(a(x), b(x))` |
+| `prop Type`: `a` and `b` are claims | `(to: function (p: a) -> b, back: function (q: b) -> a)` |
+| a claim | `Unit` |
+| a tuple type | the tuple of the equalities of the fields |
+| a `type`, `a` and `b` written with one constructor | the tuple of the equalities of its fields; a field whose type mentions an earlier field is compared after a `cast` along the equality of that one |
+| a `type`, `a` and `b` written with two constructors | `Empty` |
+| `Quotient(U, r)`, `a` and `b` written `.Class(u)` and `.Class(v)` | `r(u, v)` |
+| `Type`: two function types | the equality of the parameter types, and under it the equality of the result types |
+| `Type`: two different formers, or a former and a function type | `Empty` |
+| `Type`: two applications of one former | a claim whose projections give, for each constructor, the equality of the types of its fields, and nothing more |
+
+Where `a` or `b` is stuck, `Eq(a, b)` is stuck with it. An integer, a float,
+an address and an array are compared as the types they stand for (sections
+2.10 and 2.11). `.Refl` proves `Eq(a, a)` at every `T`. Two proofs of one
+equality are one value, as two proofs of any claim are, and the K rule of
+section 2.6 rests on it. Function extensionality and propositional
+extensionality are proofs and no `extern`:
+
+```
+same: Eq(f, g) = function (x) { add_zero(x) };    // f(x) = add(x, 0) and g(x) = x
+```
+
+**Cast.** `cast(A, B, e, x)`, with `e: Eq(A, B)` at `Type` and `x: A`, is a
+value of `B`. It is a primitive, and computes on the two types and the
+value. Between two function types it is a lambda that casts its argument
+back and its result forward. Between two applications of one `type`, on a
+value written with a constructor, it is that constructor with each field
+cast. On a quotient it is the class of the cast value. Between two claims it
+is the value, as any proof is. A `cast` compiles to its value: nothing runs
+(section 5). The `cast` of the prelude keeps its signature, `cast(Family,
+value, eq)`, and is a definition over the primitive.
+
+**Cast-Refl.** Where `A` and `B` are convertible, `cast(A, B, e, x)` is
+convertible with `x`, whatever `e` is. The rule applies once the two types
+are found convertible, never before. At a `cast`, conversion tries the rule
+on either side and the congruence of two casts, and takes the first that
+holds.
+
+**Indexed types.** A constructor whose result type fixes an index, as
+`Self(m, m)` does, holds in the core a field of the equality between the
+index it fixes and the index of the value. `.Refl` fills it where the
+program builds the constructor, so the source writes nothing of it. A
+`match` unifies the indices as section 2.6 says, and its branch is the value
+cast along those equalities: Cast-Refl takes the cast away wherever the two
+sides are convertible, so a `match` computes as it would on the constructor.
+A closed value of such a type may be a constructor under a `cast`, where an
+index is equal to another and not convertible with it, as two functions
+equal at every point are.
+
+**A bound.** The checker compares within a bound of the compiler. A
+comparison that reaches it is refused with an error that says so, never
+accepted.
 
 ## 2. Syntax
 
@@ -1482,8 +1588,6 @@ pub Nat = type {
     pub Zero,
     pub Succ(pred: Self),
 };
-
-pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
 
 pub Le = type (m: Nat, n: Nat) {
     pub LeRefl: Self(m, m),
@@ -3336,14 +3440,11 @@ checker does both, where a field or the whole is asked (section 4.6):
   is a request at the type that the content of the shell gives it, answered by
   conversion and then by 3.2 (section 4.6), and the token that answers holds
   what the content of the shell has there only where it is **the one the
-  shell names**: the token of its place in `taken`, by conversion, or any
-  token of its type where its **type is all there is of it**: a type of an
-  `extern` former none of whose arguments is a `tracked Type`, such as
-  `Access`, `Alloc`, `Shell` or `Stake`, which has no constructor to tell two
-  apart, a declared type of one constructor with no field, such as `Open`
-  of `system.lus`, whose one value is that constructor, or a tuple of such
-  types. A type a later
-  instance fills in, `A.Owned` of an allocator `A`, is neither. Any other
+  shell names**: the token of its place in `taken`, by conversion. Where
+  the **type is all there is of it**, every token of the type is that one,
+  by conversion too (section 1.5): `Access`, `Alloc`, `Shell` or `Stake`,
+  `Open` of `system.lus`, or a tuple of such types. A type a later
+  instance fills in, `A.Owned` of an allocator `A`, is not one. Any other
   token of the type holds what it is: a `.Pending` given back where the
   cut gave out a `.Read` of the same type holds `.Pending`, and so does a
   token that a call gave back for the one the cut gave out. Where each field
@@ -6887,12 +6988,11 @@ it, and the closure instantiates no lemma on the terms of the goal.
 - Two `Nat` arguments in the same position count as equal when 3.1 decides
   `Eq(x, y)`, and so for two `Int` and for two `Part`. It is asked, it never
   asks back.
-- Congruence is taken at the argument positions that nothing depends on: no
-  later parameter's type and not the result type mentions that parameter.
-  `cong` of the prelude proves exactly these steps. At a position that
-  something depends on, such as `items` and `index` of `nth(items, index,
-  in_bounds)`, the two arguments have to be equal by computation. A lemma
-  covers the rest, once for each such function: `nth_same`.
+- Congruence is taken at every argument position. Where the type of a later
+  parameter or of the result mentions the position, the later argument is
+  compared after a `cast` along the equation (section 1.5), and an argument
+  whose binder is a claim is skipped: `nth(items, i, p)` and `nth(items, j,
+  q)` are equal where `i` and `j` are.
 - A field of a value that does not compute, `e.f`, is the function that takes
   the field applied to `e`, where the type of the field does not depend on the
   value: congruence is taken there, by `cong` at `function (x) { x.f }`, so
@@ -6939,8 +7039,9 @@ it, and the closure instantiates no lemma on the terms of the goal.
   apart at most 64 equations between constructors for one reading, a limit
   of the compiler and not of the language: a goal not proved where it bit
   is LUS9002 with a note, as at a limit of 3.1, and never a difference.
-- Both are of a `type` with no index, and of no other term. `Nat` and `Int`
-  are read by 3.1, which knows their constructors as numbers. A function
+- Both hold of every `type`, one with an index too: they are how `Eq`
+  computes (section 1.5). `Nat` and `Int` are read by 3.1, which knows
+  their constructors as numbers. A function
   call is not injective: `Eq(f(a), f(b))` says nothing of `a` and `b`.
 - What the constructors say of a hypothesis of the scope is a fact of the
   scope, with its proof: a `decided` term of 3.1 that reads it holds it as
