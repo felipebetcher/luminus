@@ -414,7 +414,7 @@ impl<'r> Unifier<'r> {
     ///
     /// # Cost
     ///
-    /// One [`convert`] of the two values in `Full` mode, whose cost is the core's
+    /// One [`convert`](lus_core::conv::convert) of the two values in `Full` mode, whose cost is the core's
     /// (it reads both as far as they differ), and a copy of the stack of local
     /// definitions for the equation. A difference is looked at once more to see
     /// whether it waits on an unknown (`waits_on_an_argument`: a force and a walk of
