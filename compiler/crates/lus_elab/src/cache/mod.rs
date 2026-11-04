@@ -28,7 +28,7 @@ use lus_core::check::closed::Table;
 use lus_core::ids::{CtorId, GlobalId, LevelId, Name, Origin, TermId, TypeConId};
 use lus_core::library::{Found, Known};
 use lus_core::read_set::{self, Derived, Read};
-use lus_core::store::portable::{Export, Outside, Piece, PieceImage};
+use lus_core::store::portable::{Export, Outside, PieceImage};
 use lus_image::hash::{Hash, Hasher};
 use lus_image::{Image, Reader, Writer};
 use lus_syntax::ast::StmtId;
@@ -69,10 +69,6 @@ pub struct Cache {
     verify: bool,
     say: bool,
     debug: bool,
-    /// Whether the store held entries when it was opened: a run that checks
-    /// again, where a statement elaborated again is likely to be elaborated
-    /// once more, so its decisions are worth what keeping them costs.
-    again: bool,
     /// What a run under `verify` made that differs from what it would have
     /// taken, one line each.
     differences: RefCell<Vec<String>>,
@@ -105,13 +101,11 @@ impl Cache {
             return None;
         }
         let store = lus_cache::Store::open(config)?;
-        let again = store.has_rows(lus_cache::Table::Statement);
         Some(Rc::new(Cache {
             store,
             verify: config.mode == lus_cache::Mode::Verify,
             say: config.say,
             debug: std::env::var_os("LUS_CACHE_DEBUG").is_some(),
-            again,
             differences: RefCell::new(Vec::new()),
         }))
     }
@@ -227,31 +221,6 @@ fn difference(would: &Would, kept: &Kept, held: &[u8], bound: &[Entity]) -> Opti
         .map(|(name, _)| *name)
         .collect();
     (!differ.is_empty()).then(|| format!("makes other {}", differ.join(", ")))
-}
-
-/// What a run under `verify` would have taken for a decision of a hole:
-/// its problem, and each decision kept for it, by its piece and the ids its
-/// piece names outside in this run. A decision is the same as another by
-/// its ops and those ids: the places its nodes came from move with any edit
-/// above them, and the ids the piece kept are those of the run it was made
-/// in.
-struct WouldDecide {
-    key: Hash,
-    outside: Vec<Outside>,
-    taken: Vec<(Piece, Vec<u32>)>,
-}
-
-/// The id in this run of a thing a piece names outside, as
-/// `TermStore::import` takes it.
-fn outside_id(outside: Outside) -> u32 {
-    match outside {
-        Outside::Global(id) => id.index(),
-        Outside::TypeCon(id) => id.index(),
-        Outside::Ctor(id) => id.index(),
-        Outside::Level(id) => id.index(),
-        Outside::Name(name) => name.0,
-        Outside::Decided(id) => id.index(),
-    }
 }
 
 // ---- the store -------------------------------------------------------------
@@ -1344,15 +1313,6 @@ pub(crate) struct State {
     taken_whole: u32,
     /// Of those, the statements taken by the record of their module.
     by_record: u32,
-    /// The decisions of holes made in this run, to write with the entries.
-    decisions: Vec<(Hash, Vec<u8>)>,
-    /// The same, by the key of their problem, for a later problem of the
-    /// same key in this run.
-    made_decisions: BTreeMap<Hash, Vec<KeptDecision>>,
-    /// Whether the store held entries when the run began: a run that checks
-    /// again, where a statement elaborated again is likely to be elaborated
-    /// once more, so its decisions are worth what keeping them costs.
-    pub(crate) again: bool,
     /// Whether the passes running now run over a part as the elaborator
     /// left it.
     per_part: bool,
@@ -1387,17 +1347,14 @@ pub(crate) struct State {
     names_values: RefCell<Vec<Option<slots::Value>>>,
     /// Whether the run ended: the passes over a piece after keep no record.
     ended: bool,
-    /// Under `verify`, the verdicts the kernel would have been offered, and
-    /// the decisions of holes that would have been taken.
+    /// Under `verify`, the verdicts the kernel would have been offered.
     would_offers: Vec<VerdictKept>,
-    would_decide: RefCell<Vec<WouldDecide>>,
 }
 
 impl State {
     /// The state of a run given `cache`.
     pub(crate) fn new(cache: Rc<Cache>) -> Option<Box<State>> {
         Some(Box::new(State {
-            again: cache.again,
             cache,
             stmts: Default::default(),
             by_key: Default::default(),
@@ -1417,8 +1374,6 @@ impl State {
             kept_whole: Default::default(),
             taken_whole: Default::default(),
             by_record: Default::default(),
-            decisions: Default::default(),
-            made_decisions: Default::default(),
             per_part: Default::default(),
             passed_per_part: Default::default(),
             sent: Default::default(),
@@ -1435,7 +1390,6 @@ impl State {
             made: Default::default(),
             ended: Default::default(),
             would_offers: Default::default(),
-            would_decide: Default::default(),
         }))
     }
 
@@ -1571,9 +1525,7 @@ fn statement_name(
 
 /// The decided holes the table of the library holds by their ids, each by
 /// a name of its place in the table.
-pub(crate) fn equations(
-    ctx: &dyn values::View<'_, '_>,
-) -> Vec<(String, Option<lus_core::ids::DecidedId>)> {
+pub(crate) fn equations(ctx: &Ctx<'_, '_>) -> Vec<(String, Option<lus_core::ids::DecidedId>)> {
     equations_in(ctx.cx().signature().builtins())
 }
 
@@ -3366,7 +3318,6 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
     };
     module_done(state);
     let finished = std::mem::take(&mut state.finished);
-    let decisions = std::mem::take(&mut state.decisions);
     let records = std::mem::take(&mut state.records);
     let passes = std::mem::take(&mut state.passes_records);
     state.ended = true;
@@ -3420,9 +3371,6 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
         }
         for (prefix, bytes) in modules.iter().chain(&passes) {
             write.row(lus_cache::Table::Module, prefix, bytes);
-        }
-        for (hash, bytes) in &decisions {
-            write.row(lus_cache::Table::Hole, hash, bytes);
         }
         if write.commit() { rows.len() } else { 0 }
     };
@@ -4008,7 +3956,7 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
     );
 }
 
-// ---- verdicts of the kernel and decided holes -------------------------------------
+// ---- verdicts of the kernel ------------------------------------------------------
 
 /// A verdict of the kernel as the store keeps it, under the key of each of
 /// its globals: the keys of all of them in order, what their check read in
@@ -4505,283 +4453,6 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
         }
         write.commit();
     }
-}
-
-/// A decision of a hole an earlier run kept for a problem of the same
-/// shape, whose reads hold now, moved into this run.
-pub(crate) struct TakenDecision {
-    /// What the decision made: the piece the decider gave to keep.
-    pub(crate) piece: Piece,
-    /// What the decision says of itself besides its terms.
-    pub(crate) trailer: crate::decisions::Trailer,
-    /// The id in this run of each thing `piece` names outside, in the order
-    /// of `piece.outside`, as `TermStore::import` takes them.
-    pub(crate) outside: Vec<u32>,
-    /// What the decision read, in the ids of this run, for the statement
-    /// to note as its own reads.
-    pub(crate) reads: Vec<Read>,
-}
-
-/// A decision made in this run, to keep: what it made, in the ids of this
-/// run, and what it read.
-pub(crate) struct MadeDecision {
-    pub(crate) piece: Piece,
-    pub(crate) trailer: crate::decisions::Trailer,
-    pub(crate) reads: Vec<Read>,
-}
-
-/// A decision as the store keeps it: its reads in slots, the first slots
-/// being what its problem names outside, and its piece, naming outside
-/// things by slot and names by their text.
-#[derive(Clone, Debug)]
-pub(crate) struct KeptDecision {
-    reads: Reads,
-    pub(crate) piece: Piece,
-    pub(crate) trailer: crate::decisions::Trailer,
-    outside: Vec<Ref>,
-}
-
-lus_image::image_struct!(KeptDecision {
-    reads,
-    piece,
-    trailer,
-    outside
-});
-
-/// What a problem names outside itself, as the first slots of a decision.
-fn problem_seeds(outside: &[Outside]) -> Vec<Entity> {
-    outside
-        .iter()
-        .filter_map(|found| values::entity_of(*found))
-        .collect()
-}
-
-/// The reads of a record as the reads of this run, under its binding, for
-/// a reader that takes what the record kept in place of reading it.
-fn reads_of(reads: &Reads, binding: &slots::Binding) -> Option<Vec<Read>> {
-    let mut found = Vec::new();
-    let whole = reads.each(|rec| {
-        let read = match rec {
-            slots::Rec::Value { of, at, .. } => match (of, binding.get(at)) {
-                (Of::Decl, Some(Entity::Global(id))) => Read::Decl(id),
-                (Of::Body, Some(Entity::Global(id))) => Read::Body(id),
-                (Of::Has, Some(Entity::Global(id))) => Read::HasBody(id),
-                (Of::TypeCon, Some(Entity::TypeCon(id))) => Read::TypeCon(id),
-                (Of::Ctor, Some(Entity::Ctor(id))) => Read::Ctor(id),
-                (Of::Closed, Some(Entity::Global(id))) => Read::Derived(Derived::Closed, id),
-                (Of::Info, Some(Entity::Global(id))) => Read::Derived(Derived::Info, id),
-                (Of::Seen, Some(Entity::Global(id))) => Read::Derived(Derived::Seen, id),
-                (Of::NotBuiltin, Some(Entity::Global(id))) => {
-                    Read::Derived(Derived::NotBuiltin, id)
-                }
-                // A read the reader could not note again would leave it
-                // trusting what it no longer reads.
-                _ => return false,
-            },
-            slots::Rec::Builtin { at, .. } => Read::Builtin(at),
-            slots::Rec::Table { table, .. } => Read::Table(table),
-            slots::Rec::Name {
-                member,
-                scope,
-                text,
-                answer,
-            } => {
-                let Some(Entity::Module(module)) = binding.get(scope) else {
-                    return false;
-                };
-                let answer = match answer.and_then(|slot| binding.get(slot)) {
-                    Some(Entity::Item(item)) => Some((item.module.index(), item.index)),
-                    Some(Entity::Module(target)) => Some((target.index(), u32::MAX)),
-                    _ => None,
-                };
-                Read::Name {
-                    member,
-                    module: module.index(),
-                    name: text.into(),
-                    answer,
-                }
-            }
-            slots::Rec::Made { .. } | slots::Rec::Anchor { .. } => return true,
-        };
-        found.push(read);
-        true
-    });
-    whole.then_some(found)
-}
-
-/// The decisions kept for a problem whose shape hashes to `key`, which
-/// names `outside` outside itself in this run, whose reads hold: those of
-/// the store, then those made earlier in this run. Under `verify` none is
-/// given: they are noted, and the decision made is compared with them
-/// ([`keep_decision`]).
-///
-/// # Cost
-///
-/// One read of the rows of the key; for each decision of the key, one
-/// check of its reads and one lookup of each thing its piece names.
-pub(crate) fn decision_candidates(
-    ctx: &dyn values::View<'_, '_>,
-    key: &Hash,
-    outside: &[Outside],
-) -> Vec<TakenDecision> {
-    let found = decisions_holding(ctx, key, outside);
-    let Some(state) = ctx.cache() else {
-        return found;
-    };
-    if !state.cache.verify {
-        return found;
-    }
-    if !found.is_empty() {
-        state.would_decide.borrow_mut().push(WouldDecide {
-            key: *key,
-            outside: outside.to_vec(),
-            taken: found
-                .into_iter()
-                .map(|taken| (taken.piece, taken.outside))
-                .collect(),
-        });
-    }
-    Vec::new()
-}
-
-/// The decisions kept for a problem, whose reads hold.
-fn decisions_holding(
-    ctx: &dyn values::View<'_, '_>,
-    key: &Hash,
-    outside: &[Outside],
-) -> Vec<TakenDecision> {
-    let Some(state) = ctx.cache() else {
-        return Vec::new();
-    };
-    let seeds = problem_seeds(outside);
-    let mut found = Vec::new();
-    let mut offer = |kept: &KeptDecision| {
-        let mut run = Run {
-            ctx,
-            closed: None,
-            state,
-            info: None,
-            sent: None,
-        };
-        let binding = slots::check(&kept.reads, &seeds, &mut run)?;
-        let ids: Option<Vec<u32>> = kept
-            .outside
-            .iter()
-            .map(|reference| match reference {
-                Ref::Name(text) => ctx.find_name(text).map(|name| name.0),
-                Ref::Own(..) => None,
-                Ref::Slot(_) => resolved(&binding, [0; 4], [0; 4], reference),
-            })
-            .collect();
-        found.push(TakenDecision {
-            reads: reads_of(&kept.reads, &binding)?,
-            piece: kept.piece.clone(),
-            trailer: kept.trailer,
-            outside: ids?,
-        });
-        Some(())
-    };
-    for row in rows(&state.cache, lus_cache::Table::Hole, key) {
-        let Some(kept) = read_row::<KeptDecision>(&row.bytes) else {
-            continue;
-        };
-        if offer(&kept).is_some() {
-            state.cache.store.used(&[row.id]);
-        }
-    }
-    for kept in state.made_decisions.get(key).into_iter().flatten() {
-        offer(kept);
-    }
-    found
-}
-
-/// A decision as the store keeps it, made as the decision is: the
-/// problem's key and what it names outside in this run, what the decision
-/// made, and what it read, each value read as the decision read it.
-/// `None` when a thing it names cannot be found again.
-///
-/// # Cost
-///
-/// One value of each thing read and an anchor of each thing reached.
-pub(crate) fn record_decision(
-    ctx: &dyn values::View<'_, '_>,
-    outside: &[Outside],
-    made: MadeDecision,
-) -> Option<KeptDecision> {
-    let state = ctx.cache()?;
-    let seeds = problem_seeds(outside);
-    let own = |_: Entity| false;
-    let mut run = Run {
-        ctx,
-        closed: None,
-        state,
-        info: None,
-        sent: None,
-    };
-    let mut recorder = Recorder::new(&mut run, &seeds, &own);
-    record_reads(&mut recorder, made.reads, &[]);
-    let mut references = Vec::with_capacity(made.piece.outside.len());
-    for found in &made.piece.outside {
-        let reference = match found {
-            Outside::Name(name) => Ref::Name(ctx.text_of(*name)),
-            other => Ref::Slot(recorder.reach(values::entity_of(*other)?)?),
-        };
-        references.push(reference);
-    }
-    Some(KeptDecision {
-        reads: recorder.finish()?,
-        piece: made.piece,
-        trailer: made.trailer,
-        outside: references,
-    })
-}
-
-/// Keeps a decision for the problem of key `key`, which names `outside`
-/// outside itself in this run: for a later problem of the same key in this
-/// run, and in the store, where it is written with the entries when the
-/// run ends. Under `verify`, a decision noted for the same problem whose
-/// reads held is what the decider makes again, or the run differs.
-///
-/// # Cost
-///
-/// One write of the decision into bytes; under `verify`, one comparison
-/// with each decision noted for the problem.
-pub(crate) fn keep_decision(
-    ctx: &mut Ctx<'_, '_>,
-    key: Hash,
-    outside: &[Outside],
-    kept: KeptDecision,
-) {
-    let Some(state) = ctx.cache_mut() else {
-        return;
-    };
-    let same = state
-        .would_decide
-        .borrow()
-        .iter()
-        .find(|would| would.key == key && would.outside == outside)
-        .map(|would| {
-            let ids: Vec<u32> = kept
-                .piece
-                .outside
-                .iter()
-                .map(|one| outside_id(*one))
-                .collect();
-            would
-                .taken
-                .iter()
-                .any(|(taken, taken_ids)| taken.ops == kept.piece.ops && *taken_ids == ids)
-        });
-    if same == Some(false) {
-        state.cache.differ(format!(
-            "a decision of a hole would be taken in {}, and the decider makes another",
-            state.current().map_or("", |current| current.name.as_str())
-        ));
-    }
-    if let Some(bytes) = row_bytes(&kept) {
-        state.decisions.push((key, bytes));
-    }
-    state.made_decisions.entry(key).or_default().push(kept);
 }
 
 #[cfg(test)]

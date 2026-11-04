@@ -1084,7 +1084,6 @@ and a build of other sources never meets what another kept.
 | A whole `check` | the compiler, the arguments, the directory | every question the check asked of the file system has the same answer: the text of each file it read, what each path it asked of is, the files under each directory it listed. A file whose size, times and inode are those the store saw it with is not read again, but for one changed less than 2 s before the store saw it. What it wrote and its status are written again |
 | A top-level statement, whole | its tokens, without layout, and the name of its item | every read the statement made of what earlier statements made reads the same. What it left is made again: its levels, terms, globals with what the signature says of each, its type formers and constructors with what the context knows of them, the names of the table of builtins it declared, its fuels. A part of an async function reads what its plain function saw at each `await` and what building its tree read; the plain function keeps what it saw. One that defines what an earlier statement declared or changes the equations or the first thread is kept as its body only |
 | The body of a top-level definition | its tokens, without layout, and the name of its item | every read its elaboration made reads the same; its declaration is elaborated again |
-| A decided hole | its problem: the goal and the hypotheses as the decider reads them, the options of the decision | every read the decision made reads the same |
 | The verdict of the kernel on a global or a cycle | the shapes of its type and body, what the passes say of it | every read the kernel made of other globals reads the same |
 | The statements of a module, as a record | the prefix of the module: a chain of hashes of the name, the state and the text of each module up to it, in the order a run elaborates them, and the options that change elaboration | a first attempt of the run: one given no fuels or actions by an earlier attempt. Each statement is made again from the entry the record names, under the binding the record keeps, with no read checked and no token lexed. A statement the record misses ends it for the rest of the module, and a statement not kept whole ends the record a run keeps |
 | The passes over a piece of a module, as a record | the prefix of its module, its ranges of globals and type formers, and whether the passes run over a part | as for the record of a module: the groups of the globals are those the record keeps, with no edge read, and a group whose members were taken from the entries the record names takes the passes of those entries with no read checked |
@@ -1108,13 +1107,16 @@ item is in its key: what it makes is named from it, as the symbol of an
 `extern` is, and the parts of an async function share the text of the
 function.
 
-A decided hole is kept only by a check whose store held entries when it
-began: keeping a decision makes it dearer, and pays where its statement is
-elaborated again. A verdict is kept for every global the kernel accepted,
-beside a refusal of another. Each memo of the checker and of the kernel
-keeps the reads that found its answer and notes them again where it
-answers (`read_set::capture`), so a check that takes an answer found in
-another check notes what that answer read.
+A decided hole is not kept: checking the reads of a kept decision and
+taking its terms costs more than deciding the hole again, measured over
+the library and a project. A verdict is kept for every global the kernel
+accepted, beside a refusal of another. Each memo of the checker and of the
+kernel keeps what its answer rests on (`read_set::capture`): a set of the
+reads its work made and of the memos it read, kept once per thread for
+every memo that read alike, so a check that takes an answer found in
+another check notes what that answer read. Every run reads the names of
+the table of builtins whole, valued as they stood where its statement
+began, so what a global is to the table is no read of its own.
 
 A record holds because elaborating a module reads only what the run made
 before it: the same prefix makes the same things under the same ids, so the
@@ -1136,12 +1138,12 @@ goes into the store as it is read.
 
 | Variable | What it does |
 |---|---|
-| `LUS_CACHE` | `on` (the default of `lus check`), `off` or `verify`. `verify` takes nothing: it checks as with no cache and compares what it makes with what the cache would have given (each statement, verdict, decision of a hole and group of the passes) and with what a whole check kept: a difference is said on standard error, and the status is 3 |
+| `LUS_CACHE` | `on` (the default of `lus check`), `off` or `verify`. `verify` takes nothing: it checks as with no cache and compares what it makes with what the cache would have given (each statement, verdict and group of the passes) and with what a whole check kept: a difference is said on standard error, and the status is 3 |
 | `LUS_CACHE_DIR` | The directory of the stores, in place of the user's cache directory |
 | `LUS_CACHE_FROM` | Stores of other machines, read only, asked after the local one |
 | `LUS_CACHE_SAY` | Says what a run took and wrote |
 | `LUS_CACHE_DEBUG` | Says why an entry was not taken |
-| `LUS_CACHE_RUNS=off`, `LUS_CACHE_HOLES=off` | Leave out whole checks or decided holes, so the rest can be measured |
+| `LUS_CACHE_RUNS=off` | Leave out whole checks, so the rest can be measured |
 
 The file holds one table of rows, each of a kind, a key, the sum of its
 bytes and the day it was last used, one row for each kind, key and sum. A

@@ -98,15 +98,15 @@ fn several_rows_under_a_key_come_oldest_first() {
     let scratch = Scratch::new("several");
     let store = open(scratch.path());
     let mut write = store.write();
-    write.row(Table::Hole, &key(1), b"a");
+    write.row(Table::Verdict, &key(1), b"a");
     assert!(write.commit());
     let mut write = store.write();
-    write.row(Table::Hole, &key(1), b"b");
-    write.row(Table::Hole, &key(1), b"c");
-    write.row(Table::Hole, &key(2), b"other");
+    write.row(Table::Verdict, &key(1), b"b");
+    write.row(Table::Verdict, &key(1), b"c");
+    write.row(Table::Verdict, &key(2), b"other");
     assert!(write.commit());
     assert_eq!(
-        bytes_of(&store.rows(Table::Hole, &key(1))),
+        bytes_of(&store.rows(Table::Verdict, &key(1))),
         [b"a".to_vec(), b"b".to_vec(), b"c".to_vec()]
     );
 }
@@ -117,14 +117,14 @@ fn many_keys_are_asked_at_once_each_with_its_rows() {
     let store = open(scratch.path());
     let mut write = store.write();
     for n in 0..=255u8 {
-        write.row(Table::Hole, &key(n), &[n]);
+        write.row(Table::Verdict, &key(n), &[n]);
     }
-    write.row(Table::Hole, &key(7), b"later");
+    write.row(Table::Verdict, &key(7), b"later");
     assert!(write.commit());
     // More keys than one query asks, one asked twice, one with no row.
     let mut keys: Vec<Hash> = (0..=255u8).map(key).collect();
     keys.extend([key(7), hash_bytes("luminus test key", b"none")]);
-    let found = store.rows_of(Table::Hole, &keys);
+    let found = store.rows_of(Table::Verdict, &keys);
     assert_eq!(found.len(), keys.len());
     assert_eq!(bytes_of(&found[3]), [vec![3]]);
     assert_eq!(bytes_of(&found[7]), [vec![7], b"later".to_vec()]);
@@ -391,11 +391,11 @@ fn a_write_while_another_holds_the_lock_is_dropped_soon() {
         .expect("the lock of the writer is taken");
     let start = std::time::Instant::now();
     let mut write = store.write();
-    write.row(Table::Hole, &key(1), b"late");
+    write.row(Table::Verdict, &key(1), b"late");
     assert!(!write.commit());
     assert!(start.elapsed() < BUSY + Duration::from_secs(2));
     conn.execute_batch("ROLLBACK").expect("the lock is let go");
-    assert!(store.rows(Table::Hole, &key(1)).is_empty());
+    assert!(store.rows(Table::Verdict, &key(1)).is_empty());
 }
 
 #[test]

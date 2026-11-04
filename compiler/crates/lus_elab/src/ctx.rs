@@ -2161,11 +2161,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.machines.len()
     }
 
-    /// The name of that text, when the run has made it.
-    pub(crate) fn find_name(&self, text: &str) -> Option<Name> {
-        self.by_text.get(text).copied()
-    }
-
     /// The name a binding the checker made carries. It prints as `_`.
     pub fn no_name(&self) -> Name {
         Name(0)
@@ -5119,7 +5114,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
             // at the end of the definition: what this scope defines is put
             // away meanwhile.
             let here = self.put_aside();
-            crate::decisions::open_frame(self);
             let Ctx {
                 cx,
                 levels,
@@ -5135,9 +5129,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
                 module,
                 items,
                 types,
-                cache,
-                by_text,
-                statement,
                 ..
             } = self;
             let mut holes = Decide::new(
@@ -5153,16 +5144,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
             .within(*hole_budget)
             .reporting(*reports_holes)
             .keeping(hole_reads)
-            .asking(crate::decisions::Asking::of(
-                cache.as_deref(),
-                by_text,
-                texts,
-                session,
-                *statement,
-            ))
             .searching(measures);
             let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta);
-            crate::decisions::close(self);
             self.put_back(here);
             if solved? {
                 return Ok(true);
@@ -5261,7 +5244,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // branches define and which of its variables run are named by
         // levels of their own, and are put away meanwhile.
         let here = self.put_aside();
-        crate::decisions::open_frame(self);
         let base = self.meta_base;
         let measures = self.searched_measures();
         let Ctx {
@@ -5279,9 +5261,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
             module,
             items,
             types,
-            cache,
-            by_text,
-            statement,
             ..
         } = self;
         let mut holes = Decide::new(
@@ -5298,19 +5277,11 @@ impl<'s, 'r> Ctx<'s, 'r> {
         .reporting(*reports_holes)
         .quiet(quiet)
         .keeping(hole_reads)
-        .asking(crate::decisions::Asking::of(
-            cache.as_deref(),
-            by_text,
-            texts,
-            session,
-            *statement,
-        ))
         .staged(stages)
         .reading_on(binders)
         .searching(measures);
         let answered = holes.ask(cx, levels, closed, site);
         let binders = holes.take_binders();
-        crate::decisions::close(self);
         self.put_back(here);
         Ok((answered?, binders))
     }
@@ -6190,7 +6161,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.holes_decided = true;
         let base = self.meta_base;
         let first_hole = self.found_holes.len();
-        crate::decisions::open_frame(self);
         let Ctx {
             cx,
             levels,
@@ -6207,9 +6177,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
             module,
             items,
             types,
-            cache,
-            by_text,
-            statement,
             ..
         } = self;
         let mut holes = Decide::new(
@@ -6224,16 +6191,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
         ))
         .within(*hole_budget)
         .reporting(*reports_holes)
-        .keeping(hole_reads)
-        .asking(crate::decisions::Asking::of(
-            cache.as_deref(),
-            by_text,
-            texts,
-            session,
-            *statement,
-        ));
+        .keeping(hole_reads);
         let ended = unifier.decide(cx, levels, &mut AtEnd(&mut holes));
-        crate::decisions::close(self);
         // A hole that was not decided leaves its metavariable unsolved, so the
         // unifier answers `Unsolved` for the very hole that has a better error
         // of its own (`lang.md` section 3). The hole's error wins.

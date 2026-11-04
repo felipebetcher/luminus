@@ -133,8 +133,6 @@ pub enum Table {
     Entry,
     /// A verdict of the kernel, by the key of what it checked.
     Verdict,
-    /// A decided hole, by the key of its problem.
-    Hole,
     /// What a whole command wrote, by the key of its arguments: one row a
     /// key, the one written last, which read the files as they are now.
     Run,
@@ -152,7 +150,6 @@ impl Table {
             Table::Statement => 0,
             Table::Module => 1,
             Table::Verdict => 2,
-            Table::Hole => 3,
             Table::Run => 4,
             Table::Entry => 5,
         }

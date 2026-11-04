@@ -361,12 +361,6 @@ pub struct Decide<'a, 'r> {
     /// ([`Decide::rings`]): what is read of those facts is kept with that
     /// scope alone, and never for the holes after it.
     ringed: Cell<bool>,
-    /// True while a goal is decided to be kept by its problem: what the
-    /// holes before it read of their scope is not read, so the decision
-    /// notes every read of the signature it rests on.
-    unkept: Cell<bool>,
-    /// What the store is asked with for the decisions of a problem.
-    asking: Option<crate::decisions::Asking<'a>>,
 }
 
 /// The binders of a goal with their types, as the first stage of its
@@ -551,17 +545,8 @@ impl<'a, 'r> Decide<'a, 'r> {
             stages: Stages::Both,
             binders: RefCell::new(None),
             ringed: Cell::new(false),
-            unkept: Cell::new(false),
             measures: Vec::new(),
-            asking: None,
         }
-    }
-
-    /// The same solver, which asks the store with `asking` for what
-    /// earlier decisions of the problem of a goal made.
-    pub(crate) fn asking(mut self, asking: Option<crate::decisions::Asking<'a>>) -> Decide<'a, 'r> {
-        self.asking = asking;
-        self
     }
 
     /// The binders the first stage read of a goal it did not prove.
@@ -627,22 +612,7 @@ impl<'a, 'r> Decide<'a, 'r> {
 
     /// What is kept, where it may be read: no local definition is in force.
     fn kept(&self, cx: &Cx<'r>) -> Option<&'a crate::reads::Reads<'r>> {
-        self.kept_reads().filter(|reads| reads.stands(cx))
-    }
-
-    /// What the holes before this one read of their scope, unless the goal
-    /// is decided to be kept by its problem.
-    fn kept_reads(&self) -> Option<&'a crate::reads::Reads<'r>> {
-        self.reads.filter(|_| !self.unkept.get())
-    }
-
-    /// The options of a decision that the key of its problem holds.
-    fn options(&self) -> crate::decisions::Options {
-        crate::decisions::Options {
-            budget: self.budget,
-            stages: self.stages,
-            quiet: self.quiet,
-        }
+        self.reads.filter(|reads| reads.stands(cx))
     }
 
     /// The same solver, while the checker still searches these measures.
@@ -798,37 +768,13 @@ impl<'r> Decide<'_, 'r> {
         site: Option<&HoleSite<'r>>,
         shown: bool,
     ) -> Result<(Option<Value<'r>>, FoundHole), CoreError> {
-        // A goal whose problem an earlier decision decided takes what that
-        // decision made. A report writes out every hole it decides, and
-        // what it writes is no part of the problem.
-        let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
-        let problem = match crate::decisions::open() && !(shown && self.reporting) {
-            true => crate::decisions::problem(cx, self.texts, closed, arity, site, self.options()),
-            false => None,
-        };
-        if let Some(problem) = &problem
-            && let Some((value, kind)) = crate::decisions::take(cx, problem, |cx| {
-                Some(self.asking?.offered(cx, levels, problem))
-            })
-        {
-            return Ok((Some(value), crate::decisions::taken_hole(kind)));
-        }
-        if problem.is_some() {
-            // The binders a first stage read were read in a decision of
-            // its own, whose reads are not this one's.
-            drop(self.binders.take());
-        }
         let held = cx.def_count();
         if let Some(site) = site {
             for (level, value) in &site.defs_at {
                 cx.push_def(*level, *value);
             }
         }
-        let was = self.unkept.replace(problem.is_some());
-        let made = crate::decisions::deciding(cx, levels, problem, self.asking, |cx, levels| {
-            self.run(cx, levels, closed, parts, site, shown)
-        });
-        self.unkept.set(was);
+        let made = self.run(cx, levels, closed, parts, site, shown);
         // What the binders of this hole are written as says nothing of the
         // next one.
         self.by_origin.borrow_mut().clear();
@@ -2023,7 +1969,7 @@ impl<'r> Decide<'_, 'r> {
         binders: Scope<'r>,
     ) -> Result<(Scope<'r>, Option<Rc<Prepared<'r>>>), CoreError> {
         let key = self.scope_key(cx, parts, site);
-        let kept = match (self.kept_reads(), &key) {
+        let kept = match (self.reads, &key) {
             (Some(reads), Some(key)) => reads.prepared(cx, key),
             _ => None,
         };
@@ -2043,7 +1989,7 @@ impl<'r> Decide<'_, 'r> {
         let mut scope = binders;
         self.read_hypotheses(cx, parts, site, &mut scope)?;
         // A read the limit of work cut short is not the scope.
-        let prepared = match (self.kept_reads(), key) {
+        let prepared = match (self.reads, key) {
             (Some(reads), Some(key)) if cx.work_left() > 0 => {
                 let prepared = Rc::new(Prepared {
                     key,
@@ -2213,7 +2159,7 @@ impl<'r> Decide<'_, 'r> {
         for (at, ty) in parts.types.iter().enumerate() {
             let here = u32::try_from(at).unwrap_or(u32::MAX);
             let known = self
-                .kept_reads()
+                .reads
                 .and_then(|reads| reads.binder_type(cx, *ty, here));
             let (value, unknown) = match known {
                 Some(value) => {
@@ -2228,8 +2174,7 @@ impl<'r> Decide<'_, 'r> {
                     let value = eval_at(cx, &before, *ty, 0)?;
                     let through = cx.def_asks() != asks;
                     let unknown = has_unsolved_meta(cx, *ty);
-                    if let Some(kept) = self.kept_reads().filter(|_| unknown.is_none() && !through)
-                    {
+                    if let Some(kept) = self.reads.filter(|_| unknown.is_none() && !through) {
                         kept.keep_binder_type(cx, *ty, here, value);
                     }
                     (value, unknown)
