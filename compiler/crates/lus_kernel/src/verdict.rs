@@ -257,6 +257,25 @@ impl Left {
         writer.finish().ok()
     }
 
+    /// Whether two verdicts, each in bytes [`Left::to_bytes`] wrote with ids
+    /// its map moves into one run, say the same of that run: a run that
+    /// numbered what a verdict names otherwise writes other bytes for it.
+    /// False for bytes it did not write.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the bytes of the two.
+    pub fn same_in_one_run(
+        one: &[u8],
+        one_map: &mut dyn Relocate,
+        other: &[u8],
+        other_map: &mut dyn Relocate,
+    ) -> bool {
+        let one = Left::from_bytes(one).and_then(|left| left.relocate(one_map));
+        let other = Left::from_bytes(other).and_then(|left| left.relocate(other_map));
+        matches!((one, other), (Some(one), Some(other)) if one == other)
+    }
+
     /// What [`Left::to_bytes`] wrote, or `None` for bytes it did not write.
     ///
     /// # Cost

@@ -45,6 +45,11 @@ use crate::top::Elaboration;
 /// identity of the compiler, which names the store, so no row repeats it.
 const VERSION: u32 = 10;
 
+/// Whether two verdicts of the kernel, each in its bytes with the map that
+/// moves its ids into one run, say the same of that run.
+pub type SameVerdicts =
+    fn(&[u8], &mut dyn lus_core::ids::Relocate, &[u8], &mut dyn lus_core::ids::Relocate) -> bool;
+
 /// The identity of this compiler: a hash of the sources that build it, so
 /// two builds of the same sources share what they keep.
 pub fn identity() -> Hash {
@@ -69,6 +74,11 @@ pub struct Cache {
     verify: bool,
     say: bool,
     debug: bool,
+    /// How `verify` tells whether two verdicts of the kernel say the same,
+    /// each with the map that moves its ids into this run: the bytes are the
+    /// kernel's, and a run that numbers what a verdict names otherwise
+    /// writes other bytes for the same verdict.
+    same_verdicts: std::cell::Cell<Option<SameVerdicts>>,
     /// What a run under `verify` made that differs from what it would have
     /// taken, one line each.
     differences: RefCell<Vec<String>>,
@@ -106,8 +116,14 @@ impl Cache {
             verify: config.mode == lus_cache::Mode::Verify,
             say: config.say,
             debug: std::env::var_os("LUS_CACHE_DEBUG").is_some(),
+            same_verdicts: std::cell::Cell::new(None),
             differences: RefCell::new(Vec::new()),
         }))
+    }
+
+    /// Gives `verify` the kernel's comparison of two verdicts.
+    pub fn compare_verdicts_by(&self, same: SameVerdicts) {
+        self.same_verdicts.set(Some(same));
     }
 
     /// The store.
@@ -200,15 +216,43 @@ fn difference(would: &Would, kept: &Kept, held: &[u8], bound: &[Entity]) -> Opti
         &made,
         &slots::Binding::known(bound.iter().copied().map(Some).collect()),
     );
+    // The piece lists what its terms name by the ids of the run that wrote
+    // it, which another run gives otherwise; what each stands for is the
+    // entry's references, compared below. So the terms are the ops and
+    // their places.
+    let terms = match (
+        read_row::<lus_core::store::portable::Piece>(&was.piece.0),
+        read_row::<lus_core::store::portable::Piece>(&made.piece.0),
+    ) {
+        (Some(one), Some(other)) => {
+            one.ops == other.ops && one.places == other.places && one.placed == other.placed
+        }
+        _ => same(&was.piece, &made.piece),
+    };
     let fields = [
-        ("terms", same(&was.piece, &made.piece)),
+        ("terms", terms),
         ("things its terms name", same(&was.outside, &made.outside)),
         ("body", was.body == made.body && was.ty == made.ty),
         (
             "levels",
             was.levels == made.levels && same(&was.edges, &made.edges),
         ),
-        ("passes", same(&was.passes, &made.passes)),
+        // What the passes found, and not what they read: the reads are
+        // what a later run checks, and two runs may note them otherwise.
+        (
+            "passes",
+            match (&was.passes, &made.passes) {
+                (Some(one), Some(other)) => {
+                    one.per_part == other.per_part
+                        && one.erased == other.erased
+                        && one.may_not_end == other.may_not_end
+                        && one.action == other.action
+                        && one.lets == other.lets
+                        && one.loops == other.loops
+                }
+                (one, other) => one.is_none() && other.is_none(),
+            },
+        ),
         (
             "types",
             same(&was.types, &made.types) && same(&was.ctors, &made.ctors),
@@ -4474,6 +4518,47 @@ fn verdict_difference(would: &VerdictKept, accepted: &[VerdictKept]) -> Option<&
     (!same).then_some("finds a verdict that names other things")
 }
 
+/// Whether the verdict `would` offered and the one the kernel accepted for
+/// the same globals say the same of this run, once each is read through
+/// what its slots stood for: two runs may number those slots otherwise.
+fn same_verdict(
+    cache: &Cache,
+    would: &VerdictKept,
+    accepted: &[VerdictKept],
+    accepted_bytes: &[Vec<u8>],
+) -> bool {
+    let Some(same) = cache.same_verdicts.get() else {
+        return false;
+    };
+    let Some(at) = accepted
+        .iter()
+        .position(|made| made.members == would.members)
+    else {
+        return false;
+    };
+    let (Some(made), Some(payload)) = (accepted.get(at), accepted_bytes.get(at)) else {
+        return false;
+    };
+    let offered = cache
+        .store
+        .rows_named(lus_cache::Table::Entry, &[(would.key, would.sum)]);
+    let Some(Some(offered)) = offered.into_iter().next() else {
+        return false;
+    };
+    let (Some(was), Some(now)) = (
+        slots::Binding::of_words(&would.binding.0),
+        slots::Binding::of_words(&made.binding.0),
+    ) else {
+        return false;
+    };
+    same(
+        &offered.bytes,
+        &mut IntoRun(was),
+        payload,
+        &mut IntoRun(now),
+    )
+}
+
 /// A verdict whose reads hold, before the kernel's bytes of it are read:
 /// its globals, what each slot of its reads stood for, and the key and sum
 /// of the row of those bytes.
@@ -4493,6 +4578,9 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
     let mut rows = Vec::new();
     let mut payloads = Vec::new();
     let mut accepted: Vec<VerdictKept> = Vec::new();
+    // The bytes of each verdict accepted, beside it: two globals of one key
+    // keep two verdicts under it.
+    let mut accepted_bytes: Vec<Vec<u8>> = Vec::new();
     for verdict in found {
         let keys: Option<Vec<Hash>> = verdict
             .globals
@@ -4564,6 +4652,7 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
                 sum: kept.payload,
                 binding: lus_image::Words(slots::Binding::words(&bound)),
             });
+            accepted_bytes.push(payload.clone());
             for key in keys {
                 rows.push((key, bytes.clone()));
             }
@@ -4576,12 +4665,16 @@ pub(crate) fn keep_verdicts(run: &mut Elaboration<'_, '_>, found: Vec<crate::ver
     let mut pieces = Vec::new();
     if let Some(state) = run.ctx_mut().cache_mut() {
         for would in std::mem::take(&mut state.would_offers) {
-            if let Some(why) = verdict_difference(&would, &accepted) {
-                state.cache.differ(format!(
-                    "the verdict of the globals {:?} would be taken, and the kernel {why}",
-                    would.members
-                ));
+            let Some(why) = verdict_difference(&would, &accepted) else {
+                continue;
+            };
+            if same_verdict(&state.cache, &would, &accepted, &accepted_bytes) {
+                continue;
             }
+            state.cache.differ(format!(
+                "the verdict of the globals {:?} would be taken, and the kernel {why}",
+                would.members
+            ));
         }
         for verdict in accepted {
             let first = verdict.members.first().copied().unwrap_or(u32::MAX);

@@ -313,6 +313,9 @@ fn check_kept(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut 
         .cache
         .then(lus_elab::kept::Cache::for_check)
         .flatten();
+    if let Some(cache) = &cache {
+        cache.compare_verdicts_by(lus_kernel::verdict::Left::same_in_one_run);
+    }
     let key = cache.as_ref().and_then(|_| runs::key(check));
     let (Some(cache), Some(key)) = (cache.clone(), key) else {
         let status = check_files(check, settings, &DiskFiles, cache.clone(), out, err);
