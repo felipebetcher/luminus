@@ -150,3 +150,58 @@ fn a_value_is_the_tuple_of_its_fields() {
          record = function (p: Pair) -> Eq(p, Pair.Pair(p.first, p.second)) { .Refl };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
+
+/// A value of a type of one constructor with no field is that constructor,
+/// its type read off the variable.
+#[test]
+fn a_value_of_a_type_of_no_field_is_its_constructor() {
+    let out = run("again = function (u: Unit) -> Eq(u, Unit.Unit) { .Refl };\n");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+}
+
+/// Two proofs given to a function the scope binds are skipped by the type
+/// of that function.
+#[test]
+fn proofs_given_to_a_variable_are_one() {
+    let out = run(
+        "same = function (P: prop Type, h: function (p: P) -> Nat, one: P, two: P)\n\
+         \x20   -> Eq(h(one), h(two)) { .Refl };\n",
+    );
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+}
+
+/// Two functions equal at every point, and the parameters they fill.
+const POINTWISE: &str = "add_zero = function (x: Nat) -> Eq(add(x, 0), x) {\n\
+         \x20   match x { .Zero { .Refl } .Succ(y) { cong(function (n) { Nat.Succ(n) }, self(x = y)) } }\n\
+         };\n\
+         plus_zero = function (x: Nat) -> Nat { add(x, 0) };\n\
+         ident = function (x: Nat) -> Nat { x };\n\
+         equal: Eq(plus_zero, ident) = function (x) { add_zero(x = x) };\n";
+
+/// A constructor cast between two applications of its type whose
+/// parameters are equal and not convertible is the constructor of its
+/// fields cast: a `match` on it computes.
+#[test]
+fn a_constructor_cast_along_equal_parameters_computes() {
+    let out = run(&format!(
+        "{POINTWISE}Boxed = type (h: function (n: Nat) -> Nat) {{ Box(n: Nat) }};\n\
+         moved: Boxed(ident) = cast(value = Boxed.Box(5), Family = function (h: function (n: Nat) -> Nat) -> Type {{ Boxed(h) }}, eq = equal);\n\
+         read = function (b: Boxed(ident)) -> Nat {{ match b {{ .Box(n) {{ n }} }} }};\n\
+         five: Eq(read(moved), 5) = .Refl;\n"
+    ));
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+}
+
+/// A `match` on a constructor under a cast whose index is equal to the
+/// one the constructor fixes and not convertible with it takes its branch.
+#[test]
+fn a_match_on_a_constructor_under_a_cast_takes_its_branch() {
+    let out = run(&format!(
+        "{POINTWISE}Pin = type (f: function (n: Nat) -> Nat) {{ At: Self(ident) }};\n\
+         back: Eq(ident, plus_zero) = sym(equal);\n\
+         moved: Pin(plus_zero) = cast(value = Pin.At, Family = function (f: function (n: Nat) -> Nat) -> Type {{ Pin(f) }}, eq = back);\n\
+         read = function (p: Pin(plus_zero)) -> Nat {{ match p {{ .At {{ 3 }} }} }};\n\
+         three: Eq(read(moved), 3) = .Refl;\n"
+    ));
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+}

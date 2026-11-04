@@ -1461,6 +1461,16 @@ fn inductive<'r>(
             return Err(data_out_of_a_match(ctx, &shape.subject.ty, &whole, at));
         }
     }
+    // A `match` on a proof of `Eq` whose branch is cast along it is the
+    // primitive cast, where the branch refines a variable that neither its
+    // body nor the motive names (`lang.md` 1.5).
+    if place.is_none()
+        && default_body.is_none()
+        && let [only] = branches.as_slice()
+        && let Some(cast) = as_cast(ctx, shape, type_con, only, at)?
+    {
+        return Ok(cast);
+    }
     let id = ctx.cx_mut().store_mut().add_match(MatchData {
         scrutinee: shape.scrutinee,
         type_con: Some(type_con),
@@ -1473,6 +1483,223 @@ fn inductive<'r>(
         of: shape.of,
     });
     Ok(ctx.add(Term::Match(id), at))
+}
+
+/// The primitive cast a `match` on a proof of `Eq(T, a, b)` is, where its
+/// one branch refined `b` to `a`, or `a` to `b`: `cast(F(a), F(b), cong(T,
+/// sort, F, a, b, e), body)`, with `F` the motive read as a function of the
+/// refined side, and the other way with `sym` (`lang.md` 1.5). `None` where
+/// the motive is a claim, the branch keeps a hypothesis, the side refined
+/// is no variable, or the body or the motive names it or the proof.
+fn as_cast<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    shape: &Shape<'_, 'r>,
+    type_con: TypeConId,
+    branch: &BranchData,
+    at: Origin,
+) -> Elab<'r, Option<TermId>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(eq), Some(cong), Some(sym)) = (
+        builtins.type_con(Known::PreludeEq),
+        builtins.global(Known::PreludeCong),
+        builtins.global(Known::PreludeSym),
+    ) else {
+        return Ok(None);
+    };
+    if eq != type_con || shape.of.is_none() {
+        return Ok(None);
+    }
+    // The branch stands under its hypotheses, the one about the scrutinee
+    // among them; a body that names none of them stands outside it too.
+    let kept = ctx.cx().store().telescope_len(branch.hypotheses);
+    let Value::TypeCon(_, sides) = ctx.force(&shape.subject.ty)? else {
+        return Ok(None);
+    };
+    let [ty, left, right] = sides.as_slice() else {
+        return Ok(None);
+    };
+    let (ty, left, right) = (*ty, *left, *right);
+    let whole = shape.expected(ctx, &shape.inner_value)?;
+    if ctx.is_claim(&whole) {
+        return Ok(None);
+    }
+    let depth = shape.depth_match;
+    // The side the branch refined: a variable nothing defines.
+    let refined = |ctx: &Ctx<'_, 'r>, side: &Value<'r>| match side {
+        Value::Rigid(Head::Var(level), spine) if spine.is_empty() && level.0 < depth.0 => {
+            Some(*level)
+        }
+        _ => {
+            let _ = ctx;
+            None
+        }
+    };
+    let forward = refined(ctx, &ctx.force(&right)?);
+    let backward = refined(ctx, &ctx.force(&left)?);
+    let (refined_level, forward) = match (forward, backward) {
+        (Some(level), _) => (level, true),
+        (None, Some(level)) => (level, false),
+        (None, None) => return Ok(None),
+    };
+    let inside = Lvl(depth.0.saturating_add(kept));
+    if names_level(ctx, branch.body, inside, refined_level, 0)? {
+        return Ok(None);
+    }
+    for hypothesis in depth.0..inside.0 {
+        if names_level(ctx, branch.body, inside, Lvl(hypothesis), 0)? {
+            return Ok(None);
+        }
+    }
+    let body_out = lus_core::weaken::rename(ctx.cx_mut(), branch.body, inside, &mut |Ix(ix)| {
+        ix.checked_sub(kept).map(Ix).ok_or(CoreError::Malformed)
+    })?;
+    // A local whose type names the refined side is read in the branch at
+    // the other side: the body would not have the type of the cast outside
+    // it. The proof itself is the one that may.
+    let proof_level = match ctx.cx().store().term(shape.scrutinee) {
+        Some(Term::Var(Ix(ix))) => depth.0.checked_sub(ix.saturating_add(1)),
+        _ => None,
+    };
+    let types = ctx.types_in_scope();
+    for (level, local) in types.iter().enumerate() {
+        let level = u32::try_from(level).unwrap_or(u32::MAX);
+        if level == refined_level.0 || Some(level) == proof_level {
+            continue;
+        }
+        let written = ctx.quote(local)?;
+        if names_level(ctx, written, depth, refined_level, 0)? {
+            return Ok(None);
+        }
+    }
+    // The motive as a function of the refined side: it stands under the
+    // scrutinee, which it must not name.
+    let motive = shape.motive_term;
+    let scope = Lvl(depth.0.saturating_add(1));
+    if names_level(ctx, motive, scope, depth, 0)? {
+        return Ok(None);
+    }
+    let body = lus_core::weaken::rename(ctx.cx_mut(), motive, scope, &mut |Ix(ix)| {
+        let level = depth.0.checked_sub(ix).ok_or(CoreError::BadId)?;
+        if level == refined_level.0 {
+            return Ok(Ix(0));
+        }
+        Ok(Ix(depth.0.checked_sub(level).ok_or(CoreError::BadId)?))
+    })?;
+    let ty_term = ctx.quote(&ty)?;
+    let nameless = ctx.no_name();
+    let telescope = ctx.cx_mut().store_mut().add_telescope(&[Binder::new(
+        nameless,
+        ty_term,
+        Written::None,
+        false,
+    )]);
+    let family = ctx.add(Term::Lam(telescope, body), at);
+    // The sort the motive is at, which `cong` takes as its `B`.
+    let mut locals = ctx.scope_locals();
+    let whole_term = ctx.quote(&whole)?;
+    let sort = {
+        let (cx, levels) = ctx.core_mut();
+        type_of(cx, levels, &mut locals, whole_term)
+    };
+    let Ok(sort) = sort else {
+        return Ok(None);
+    };
+    let Value::Sort(level, _) = ctx.force(&sort)? else {
+        return Ok(None);
+    };
+    // `B` of `cong` is a binder of a sort a level up.
+    let cong_ty = crate::expr::global_type(ctx, cong)?;
+    let Value::Pi(closure, _) = ctx.force(&cong_ty)? else {
+        return Ok(None);
+    };
+    let binders = ctx.cx().store().telescope(closure.telescope).map(<[Binder]>::to_vec);
+    let Some(binders) = binders else {
+        return Ok(None);
+    };
+    let Some(second) = binders.get(1) else {
+        return Ok(None);
+    };
+    let first = ctx.eval_in(&closure.env, binders[0].ty)?;
+    let env = closure.env.push(ctx.cx().region(), ty);
+    let _ = first;
+    let Value::Sort(above, _) = ctx.force(&ctx.eval_in(&env, second.ty)?)? else {
+        return Ok(None);
+    };
+    ctx.level_lt(level, above, at)?;
+    let sort_term = ctx.add(Term::Sort(level, lus_core::term::SortClass::Any), at);
+    let left_term = ctx.quote(&left)?;
+    let right_term = ctx.quote(&right)?;
+    let proof = shape.scrutinee;
+    let (from_side, to_side, along) = if forward {
+        (left_term, right_term, proof)
+    } else {
+        let args = ctx.cx_mut().store_mut().add_terms(&[ty_term, left_term, right_term, proof]);
+        let head = ctx.add(Term::Global(sym), at);
+        (right_term, left_term, ctx.add(Term::App(head, args), at))
+    };
+    let equal = crate::bundled::cong_call(
+        ctx,
+        cong,
+        [ty_term, sort_term, family, from_side, to_side, along],
+        at,
+    )?;
+    // The motive at each side, as a binding of the side: no lambda is
+    // written in the types, since one would capture what the motive names
+    // of the scope (`lang.md` 2.5).
+    let at_side = |ctx: &mut Ctx<'_, 'r>, side: TermId| {
+        let id = ctx.cx_mut().store_mut().add_let(LetData {
+            name: nameless,
+            ty: ty_term,
+            written: Written::None,
+            value: side,
+            body,
+        });
+        ctx.add(Term::Let(id), at)
+    };
+    let from = at_side(ctx, from_side);
+    let to = at_side(ctx, to_side);
+    let cast = ctx.cx_mut().store_mut().add_cast(
+        lus_core::term::CastData {
+            from,
+            to,
+            eq: equal,
+            value: body_out,
+        },
+        at,
+    );
+    Ok(Some(cast))
+}
+
+/// Whether `term`, standing under `depth` binders, names the variable at
+/// `level`.
+fn names_level<'r>(
+    ctx: &Ctx<'_, 'r>,
+    term: TermId,
+    depth: Lvl,
+    level: Lvl,
+    rec: u32,
+) -> Elab<'r, bool> {
+    if rec >= MAX_DEPTH {
+        return Err(ElabError::Core(CoreError::TooDeep));
+    }
+    let Some(node) = ctx.cx().store().term(term) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    match node {
+        Term::Var(Ix(ix)) => return Ok(depth.0.checked_sub(ix.saturating_add(1)) == Some(level.0)),
+        // An unknown may name any variable of its scope.
+        Term::Meta(_) | Term::MetaIn(..) => return Ok(true),
+        Term::Decided(_) => return Ok(false),
+        _ => {}
+    }
+    let children = lus_core::children::children(ctx.cx().store(), ctx.cx().signature(), node)?;
+    for child in children {
+        let under = Lvl(depth.0.saturating_add(child.binders));
+        if names_level(ctx, child.term, under, level, rec.saturating_add(1))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The branch that covers a constructor, when one does.
