@@ -1084,8 +1084,8 @@ and a build of other sources never meets what another kept.
 | A whole `check` | the compiler, the arguments, the directory | every question the check asked of the file system has the same answer: the text of each file it read, what each path it asked of is, the files under each directory it listed. A file whose size, times and inode are those the store saw it with is not read again, but for one changed less than 2 s before the store saw it. What it wrote and its status are written again |
 | A top-level statement, whole | its tokens, without layout, and the name of its item | every read the statement made of what earlier statements made reads the same. What it left is made again: its levels, terms, globals with what the signature says of each, its type formers and constructors with what the context knows of them, the names of the table of builtins it declared, its fuels. A part of an async function reads what its plain function saw at each `await` and what building its tree read; the plain function keeps what it saw. One that defines what an earlier statement declared or changes the equations or the first thread is kept as its body only |
 | The body of a top-level definition | its tokens, without layout, and the name of its item | every read its elaboration made reads the same; its declaration is elaborated again |
-| The verdict of the kernel on a global or a cycle | the shapes of its type and body, what the passes say of it | every read the kernel made of other globals reads the same |
-| The statements of a module, as a record | the prefix of the module: a chain of hashes of the name, the state and the text of each module up to it, in the order a run elaborates them, and the options that change elaboration | a first attempt of the run: one given no fuels or actions by an earlier attempt. Each statement is made again from the entry the record names, under the binding the record keeps, with no read checked and no token lexed. A statement the record misses ends it for the rest of the module, and a statement not kept whole ends the record a run keeps |
+| The verdict of the kernel on a global or a cycle | the key of the statement that made the global, its place among the globals that statement made, the sum of the statement's entry, and what the passes say of it; for a global of a statement with no entry, the shapes of its type and body in place of the statement | every read the kernel made of other globals reads the same |
+| The statements of a module, as a record | the module alone: its name, its state, its text, the names of the modules its imports reach, and the options that change elaboration | a first attempt of the run: one given no fuels or actions by an earlier attempt, where the tables of the run hold as the module begins what they held then, every statement of another module whose things the bindings of its statements name made what it made then, and every module a name of its statements was looked up in, or whose items they name, has the key it had. What a statement made is the sum of its entry, or, with no entry, a sum of what a read finds of each thing it made. Each statement is made again from the entry the record names, under the binding the record keeps, with no read checked and no token lexed. A statement the record misses ends it for the rest of the module, and a statement not kept whole ends the record a run keeps |
 | The passes over a piece of a module, as a record | the prefix of its module, its ranges of globals and type formers, and whether the passes run over a part | as for the record of a module: the groups of the globals are those the record keeps, with no edge read, and a group whose members were taken from the entries the record names takes the passes of those entries with no read checked |
 | The verdicts of a piece sent to the kernel's thread, as a record | the prefix of its module and its range of globals; for the kernel run over the whole at the end, the prefix of the last module and the count of globals | as for the record of a module: each verdict is offered under the binding the record keeps, with no read checked |
 
@@ -1118,9 +1118,16 @@ another check notes what that answer read. Every run reads the names of
 the table of builtins whole, valued as they stood where its statement
 began, so what a global is to the table is no read of its own.
 
-A record holds because elaborating a module reads only what the run made
-before it: the same prefix makes the same things under the same ids, so the
-binding a record keeps is the one its reads would bind again. A record names
+A record of a module holds because its statements read only the tables of
+the run, the things their bindings name and the names of the modules they
+look names up in: where each is as it was, they make what they made, and the
+binding a record keeps is the one their reads would bind again. It keeps
+each thing by what finds it in any run, the statement that made it and its
+place there, a module or an item by its module's name, a decided hole by
+the equation that holds it, so it holds wherever the run puts the module
+and whatever changed in the modules it does not read. The records of the
+passes and of the verdicts of a piece still hold under the prefix of the
+module: the same prefix makes the same things under the same ids. A record names
 each entry by its key and the sum of its row, and a row gone leaves the
 record to the checks of reads. A record written takes the place of the one
 before under its key, and one made again as it was read is not written.
@@ -1131,7 +1138,11 @@ reads of each only what it takes. The terms of a statement and the
 kernel's bytes of a verdict are rows of their own beside the row of their
 reads, which names them by their sum, so a record reads no read, and a
 check reads them only once the reads hold. The reads of the passes in an
-entry are read only when they are checked. A row a
+entry are read only when they are checked. An entry keeps what the passes
+found of each type former its statement made, when they went over it alone,
+with what they read and what the tables of the passes said of each other
+type former and constructor they read, which they read with no note: a run
+that takes the statement takes what they found when both read the same. A row a
 record takes is marked used as one a check finds is, and the rows of reads
 it stands for are marked with the record, once a day. The piece of an entry keeps its ops last, and each op
 goes into the store as it is read.

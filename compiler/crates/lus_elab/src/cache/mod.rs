@@ -785,13 +785,38 @@ struct Taking {
 /// kept, with no read checked.
 #[derive(Clone, Debug, Default)]
 struct ModuleRecord {
-    /// The keys of the statements and the names of the modules the
-    /// bindings of its statements hold things by ([`slots::Anchor`]).
+    /// The keys of the statements, the names of the modules and the names
+    /// of the equations the record holds things by ([`slots::Anchor`]).
     names: Vec<String>,
+    /// The tables as the module began.
+    tables: Hash,
+    /// Each statement of another module the bindings of its statements name
+    /// a thing of, by its key in `names`, with what it made then
+    /// ([`State::made_sum`]).
+    stmts_read: Vec<(u32, [u8; 16])>,
+    /// Each module a name of its statements was looked up in, or whose items
+    /// their bindings name, by its name in `names`, with its own key then.
+    modules_read: Vec<(u32, Hash)>,
     stmts: Vec<ModuleStmt>,
 }
 
-lus_image::image_struct!(ModuleRecord { names, stmts });
+lus_image::image_struct!(ModuleRecord {
+    names,
+    tables,
+    stmts_read,
+    modules_read,
+    stmts
+});
+
+/// A record of a module this run kept, to write as it ends: under its own
+/// key, with the tables as it began and what its statements read.
+struct RecordMade {
+    own: Hash,
+    tables: Hash,
+    stmts_read: Vec<(u32, [u8; 16])>,
+    modules_read: Vec<(ModuleId, Hash)>,
+    making: Vec<Making>,
+}
 
 /// A statement of the module being elaborated, as its record keeps it.
 #[derive(Clone, Debug)]
@@ -840,6 +865,82 @@ fn prefixes(ctx: &Ctx<'_, '_>) -> Vec<Hash> {
         .collect()
 }
 
+/// What a read finds of a thing a statement made: the declaration of a
+/// global, a type former, a constructor.
+fn of_entity(entity: Entity) -> Option<Of> {
+    match entity {
+        Entity::Global(_) => Some(Of::Decl),
+        Entity::TypeCon(_) => Some(Of::TypeCon),
+        Entity::Ctor(_) => Some(Of::Ctor),
+        _ => None,
+    }
+}
+
+/// The key of each module of the session by what it is alone, by its id:
+/// its name, its state, its source and the names of the modules its imports
+/// reach, under the way the run elaborates.
+fn own_keys(ctx: &Ctx<'_, '_>) -> Vec<Hash> {
+    let session = ctx.session();
+    session
+        .modules()
+        .iter()
+        .map(|module| {
+            let mut hasher = Hasher::new("luminus cache 1 module alone");
+            hasher
+                .u8(u8::from(ctx.compacts()))
+                .u8(u8::from(ctx.reports_holes()))
+                .text(&module.name)
+                .text(&format!("{:?}", module.state))
+                .sized(session.sources.text(module.file).as_bytes())
+                .u64(module.imports.len() as u64);
+            for import in &module.imports {
+                match import.target {
+                    Some(target) => hasher.u8(1).text(session.name_of(target)),
+                    None => hasher.u8(0),
+                };
+            }
+            hasher.finish_hash()
+        })
+        .collect()
+}
+
+/// What the tables of the run hold as a module begins, by what finds each
+/// thing they name in any run: a module's statements read them, and the
+/// modules before it, whichever they are, fill them.
+fn start_tables(ctx: &Ctx<'_, '_>) -> Option<Hash> {
+    let state = ctx.cache()?;
+    let mut run = Run {
+        ctx,
+        closed: None,
+        state,
+        info: None,
+        sent: None,
+    };
+    let equations = equations(ctx);
+    let mut hasher = Hasher::new("luminus cache 1 tables at a module");
+    for table in read_set::Table::ALL {
+        let (hash, named) = slots::Answers::table(&mut run, table)?;
+        hasher.hash(&hash).u64(named.len() as u64);
+        for entity in named.iter() {
+            match *entity {
+                Entity::Decided(id) => {
+                    let name = equations.iter().find(|(_, found)| *found == Some(id));
+                    hasher.text(name.map_or("", |(name, _)| name.as_str()));
+                }
+                entity => match state.anchor_key(entity) {
+                    Some((key, local)) => {
+                        hasher.text(&key).u32(local);
+                    }
+                    None => {
+                        hasher.text(&format!("{entity:?}"));
+                    }
+                },
+            }
+        }
+    }
+    Some(hasher.finish_hash())
+}
+
 /// Begins a run: a first attempt, with no fuels or actions given by an
 /// earlier one, takes and keeps the records of modules.
 pub(crate) fn begin_run(ctx: &mut Ctx<'_, '_>, first: bool) {
@@ -847,6 +948,7 @@ pub(crate) fn begin_run(ctx: &mut Ctx<'_, '_>, first: bool) {
         return;
     }
     let chain = first.then(|| prefixes(ctx));
+    let own = first.then(|| own_keys(ctx));
     let module_ids = ctx
         .session()
         .modules()
@@ -856,6 +958,7 @@ pub(crate) fn begin_run(ctx: &mut Ctx<'_, '_>, first: bool) {
         .collect();
     if let Some(state) = ctx.cache_mut() {
         state.chain = chain;
+        state.own_keys = own;
         state.module_ids = module_ids;
         // What an attempt before sent the kernel's thread holds for none of
         // this one.
@@ -863,29 +966,36 @@ pub(crate) fn begin_run(ctx: &mut Ctx<'_, '_>, first: bool) {
     }
 }
 
-/// The module of the statement begun moves on: what was kept of the one
-/// before is done, and the record an earlier run kept of this one, under
-/// its prefix, is read.
+/// The module of the statement begun moves on: the one before ends, and a
+/// record an earlier run kept of this one under its own key is read, when
+/// it holds ([`record_holds`]): the tables are as they were as the module
+/// began, every statement it read made what it made, and every module it
+/// read anything of has the key it had.
 fn module_begins(ctx: &mut Ctx<'_, '_>, module: ModuleId) {
+    module_ends(ctx);
+    let tables = start_tables(ctx);
     let Some(state) = ctx.cache_mut() else {
         return;
     };
-    module_done(state);
     state.at_module = Some(module);
     state.taking = None;
-    state.making = state.chain.as_ref().map(|_| Vec::new());
-    let prefix = state
-        .chain
+    state.making = state.own_keys.as_ref().map(|_| Vec::new());
+    state.module_tables = tables;
+    state.module_first_stmt = count_of(state.keys.len());
+    let own = state
+        .own_keys
         .as_ref()
-        .and_then(|chain| chain.get(module.index() as usize))
+        .and_then(|keys| keys.get(module.index() as usize))
         .copied();
-    let Some(prefix) = prefix else {
+    let (Some(own), Some(tables)) = (own, tables) else {
         return;
     };
     let cache = state.cache.clone();
-    let record = rows(&cache, lus_cache::Table::Module, &prefix)
-        .into_iter()
-        .find_map(|row| Some((read_row::<ModuleRecord>(&row.bytes)?, row.id)));
+    let candidates = rows(&cache, lus_cache::Table::Module, &own);
+    let record = candidates.into_iter().find_map(|row| {
+        let record = read_row::<ModuleRecord>(&row.bytes)?;
+        record_holds(ctx, &record, tables).then_some((record, row.id))
+    });
     let Some((record, id)) = record else {
         return;
     };
@@ -933,28 +1043,128 @@ fn recorded_key(state: &State, span: (u32, u32)) -> Option<(Hash, Tokens)> {
     Some((stmt.key, Tokens::of_words(&stmt.tokens.0)?))
 }
 
-/// What the module ending kept of each of its statements, when it kept
-/// all of them, goes to be written as its record.
-fn module_done(state: &mut State) {
-    let (Some(module), Some(making)) = (state.at_module, state.making.take()) else {
+/// Whether a record of a module holds now: the tables are as they were as
+/// the module began, every statement it read makes what it made then, and
+/// every module it looked names up in is as it was.
+fn record_holds(ctx: &Ctx<'_, '_>, record: &ModuleRecord, tables: Hash) -> bool {
+    let Some(state) = ctx.cache() else {
+        return false;
+    };
+    let name = |at: u32| record.names.get(at as usize);
+    record.tables == tables
+        && record.modules_read.iter().all(|(module, own)| {
+            name(*module)
+                .and_then(|module| state.module_ids.get(module))
+                .and_then(|module| state.own_keys.as_ref()?.get(module.index() as usize))
+                == Some(own)
+        })
+        && record.stmts_read.iter().all(|(stmt, sum)| {
+            name(*stmt)
+                .and_then(|key| state.by_key.get(key))
+                .and_then(|at| state.made_sum(ctx, count_of(*at)))
+                == Some(*sum)
+        })
+}
+
+/// What the module being elaborated kept of each of its statements so far
+/// goes to be written as its record, with what those statements read;
+/// nothing more of the module is kept. A record that misses a statement
+/// holds for none after it, so this is called where one does, and where
+/// the module ends.
+fn record_stops(ctx: &mut Ctx<'_, '_>) {
+    let made = ctx.cache().and_then(|state| {
+        let module = state.at_module?;
+        let making = state.making.as_ref()?;
+        // A record made again whole from the one an earlier run kept is
+        // that one, and is not written again.
+        let same = state.taking.as_ref().is_some_and(|taking| {
+            taking.took == making.len() && taking.record.stmts.len() == making.len()
+        });
+        if making.is_empty() || same {
+            return None;
+        }
+        let own = *state.own_keys.as_ref()?.get(module.index() as usize)?;
+        let tables = state.module_tables?;
+        let (stmts, modules) = what_records_read(ctx, state, module, making)?;
+        let stmts_read: Option<Vec<(u32, [u8; 16])>> = stmts
+            .into_iter()
+            .map(|stmt| Some((stmt, state.made_sum(ctx, stmt)?)))
+            .collect();
+        let modules_read: Option<Vec<(ModuleId, Hash)>> = modules
+            .into_iter()
+            .map(|dep| Some((dep, *state.own_keys.as_ref()?.get(dep.index() as usize)?)))
+            .collect();
+        Some((own, tables, stmts_read?, modules_read?))
+    });
+    let Some(state) = ctx.cache_mut() else {
         return;
     };
-    let prefix = state
-        .chain
-        .as_ref()
-        .and_then(|chain| chain.get(module.index() as usize))
-        .copied();
-    // A record made again whole from the one an earlier run kept is that
-    // one, and is not written again.
-    let same = state.taking.as_ref().is_some_and(|taking| {
-        taking.took == making.len() && taking.record.stmts.len() == making.len()
-    });
-    if let Some(prefix) = prefix
-        && !making.is_empty()
-        && !same
-    {
-        state.records.push((prefix, making));
+    let Some(making) = state.making.take() else {
+        return;
+    };
+    if let Some((own, tables, stmts_read, modules_read)) = made {
+        state.records.push(RecordMade {
+            own,
+            tables,
+            stmts_read,
+            modules_read,
+            making,
+        });
     }
+}
+
+/// What the statements `making` keeps of `module` read: the statements of
+/// other modules whose things their bindings name, by their places among
+/// the statements the run went through, and the modules whose items their
+/// bindings name, with the modules `module` imports and the prelude, in
+/// whose names a name of its statements is looked up. `None` when one keeps
+/// no binding.
+fn what_records_read(
+    ctx: &Ctx<'_, '_>,
+    state: &State,
+    module: ModuleId,
+    making: &[Making],
+) -> Option<(BTreeSet<u32>, BTreeSet<ModuleId>)> {
+    let session = ctx.session();
+    let mut stmts: BTreeSet<u32> = BTreeSet::new();
+    let mut modules: BTreeSet<ModuleId> = BTreeSet::new();
+    for made in making {
+        let stmt = match made {
+            Making::Taken(stmt) => stmt,
+            Making::Kept { at, key, .. } => state
+                .made
+                .get(*at)?
+                .as_ref()
+                .filter(|stmt| stmt.key == *key)?,
+        };
+        let mut words = stmt.binding.0.clone();
+        slots::Binding::map_anchors(&mut words, &mut |anchor| {
+            match anchor {
+                slots::Anchor::Made { stmt: Some(at), .. } => {
+                    let of = state.stmts.get(at as usize).and_then(|stmt| stmt.module);
+                    if of != Some(module) {
+                        stmts.insert(at);
+                    }
+                }
+                slots::Anchor::Module(at) | slots::Anchor::Item(at, _) => {
+                    modules.insert(ModuleId::new(at));
+                }
+                slots::Anchor::Made { stmt: None, .. } | slots::Anchor::Decided(_) => {}
+            }
+            Some(anchor)
+        })?;
+    }
+    let of = session.modules().get(module.index() as usize)?;
+    modules.extend(of.imports.iter().filter_map(|import| import.target));
+    modules.extend(state.module_ids.get("std.prelude"));
+    modules.remove(&module);
+    Some((stmts, modules))
+}
+
+/// The module begun last ends: what it kept goes to be written as its
+/// record.
+fn module_ends(ctx: &mut Ctx<'_, '_>) {
+    record_stops(ctx);
 }
 
 /// The entry the record of the module keeps for the statement begun, and
@@ -962,6 +1172,7 @@ fn module_done(state: &mut State) {
 #[allow(clippy::type_complexity)]
 fn recorded(ctx: &mut Ctx<'_, '_>) -> Option<(Entry, slots::Binding, Vec<i64>, ModuleStmt)> {
     let counts = counts(ctx);
+    let equations = equations(ctx);
     let state = ctx.cache_mut()?;
     let current = state.current()?;
     let (key, span) = (current.hash, current.span);
@@ -977,7 +1188,7 @@ fn recorded(ctx: &mut Ctx<'_, '_>) -> Option<(Entry, slots::Binding, Vec<i64>, M
         .and_then(|(stmt, bytes)| {
             let entry = open_entry(&bytes).filter(|entry| entry.whole.is_some())?;
             let bound = slots::Binding::of_anchor_words(&stmt.binding.0, &mut |anchor| {
-                state.find_anchor(anchor, &names, counts)
+                state.find_anchor(anchor, &names, counts, &equations)
             })?;
             // The record this run writes names things by this run's places.
             let here = slots::Binding::anchor_words(&bound, &mut |entity| state.anchor_of(entity))?;
@@ -1186,10 +1397,12 @@ pub(crate) enum Kind {
     Level = 3,
 }
 
-/// One statement the run went through, with the ids of what it made.
+/// One statement the run went through, with the ids of what it made and
+/// the module it is of.
 struct Stmt {
     starts: [u32; 4],
     ends: [u32; 4],
+    module: Option<ModuleId>,
 }
 
 /// The statement being elaborated.
@@ -1463,6 +1676,14 @@ pub(crate) struct State {
     refused: BTreeMap<&'static str, u32>,
     /// The prefix of each module, when the run keeps records of modules.
     chain: Option<Vec<Hash>>,
+    /// The key of each module by what it is alone, when the run keeps records
+    /// of modules: its name, its state, its source and the modules its
+    /// imports reach. A record of the module is kept under it.
+    own_keys: Option<Vec<Hash>>,
+    /// The tables as the module begun last began, and the place of its
+    /// first statement among those the run went through.
+    module_tables: Option<Hash>,
+    module_first_stmt: u32,
     /// Each module of the session by its name, which a record of a module
     /// names the modules its bindings hold by.
     module_ids: BTreeMap<String, ModuleId>,
@@ -1474,8 +1695,8 @@ pub(crate) struct State {
     /// What that module's record keeps so far; `None` once a statement left
     /// nothing a record keeps.
     making: Option<Vec<Making>>,
-    /// The records of the modules this run kept whole, by their prefixes.
-    records: Vec<(Hash, Vec<Making>)>,
+    /// The records of the modules this run kept, to write as it ends.
+    records: Vec<RecordMade>,
     /// The pieces sent to the kernel's thread this run, in order.
     pieces: Vec<PieceMade>,
     /// The piece the passes go over now, and the records of the passes
@@ -1525,6 +1746,9 @@ impl State {
             sent: Default::default(),
             refused: Default::default(),
             chain: Default::default(),
+            own_keys: None,
+            module_tables: None,
+            module_first_stmt: 0,
             module_ids: BTreeMap::new(),
             at_module: Default::default(),
             taking: Default::default(),
@@ -1595,6 +1819,50 @@ impl State {
         Some(self.key_of(kind, index))
     }
 
+    /// What the statement at `stmt` among those the run went through made,
+    /// as a sum: the sum of its entry, when it has one; else a sum of what a
+    /// read finds of each thing it made, each named thing by its key, which
+    /// is what a statement of another module that reads them depends on.
+    fn made_sum(&self, ctx: &Ctx<'_, '_>, stmt: u32) -> Option<[u8; 16]> {
+        if let Some((_, sum)) = self.entry_sums.get(&stmt) {
+            return Some(*sum);
+        }
+        let made = self.stmts.get(stmt as usize)?;
+        let mut run = Run {
+            ctx,
+            closed: None,
+            state: self,
+            info: None,
+            sent: None,
+        };
+        let mut hasher = Hasher::new("luminus cache 1 made by a statement");
+        let named = |hasher: &mut Hasher, entity: Entity, run: &mut Run<'_, '_, '_>| {
+            let (hash, things) = slots::Answers::value(run, of_entity(entity)?, entity)?;
+            hasher.hash(&hash).u64(things.len() as u64);
+            for thing in things.iter() {
+                let (key, local) = self.anchor_key(*thing).unwrap_or_default();
+                hasher.text(&key).u32(local);
+            }
+            Some(())
+        };
+        for at in made.starts[Kind::Global as usize]..made.ends[Kind::Global as usize] {
+            let global = Entity::Global(GlobalId::new(at));
+            let (body, things) = slots::Answers::value(&mut run, Of::Body, global)?;
+            hasher.hash(&body).u64(things.len() as u64);
+            named(&mut hasher, global, &mut run)?;
+        }
+        for at in made.starts[Kind::TypeCon as usize]..made.ends[Kind::TypeCon as usize] {
+            named(&mut hasher, Entity::TypeCon(TypeConId::new(at)), &mut run)?;
+        }
+        for at in made.starts[Kind::Ctor as usize]..made.ends[Kind::Ctor as usize] {
+            named(&mut hasher, Entity::Ctor(CtorId::new(at)), &mut run)?;
+        }
+        let hash = hasher.finish_hash();
+        let mut sum = [0u8; 16];
+        sum.copy_from_slice(hash.0.get(..16)?);
+        Some(sum)
+    }
+
     /// What finds `entity` in any run, while this run lasts: the statement
     /// that made it by its place among the statements the run went through,
     /// the statement begun now by the place it takes when it ends. As
@@ -1636,6 +1904,7 @@ impl State {
         anchor: slots::Anchor,
         names: &[String],
         counts: [u32; 4],
+        equations: &[(String, Option<lus_core::ids::DecidedId>)],
     ) -> Option<Entity> {
         let module = |at: u32| self.module_ids.get(names.get(at as usize)?).copied();
         Some(match anchor {
@@ -1644,7 +1913,11 @@ impl State {
                 module: module(at)?,
                 index,
             }),
-            slots::Anchor::Decided(id) => Entity::Decided(lus_core::ids::DecidedId::new(id)),
+            slots::Anchor::Decided(at) => {
+                let name = names.get(at as usize)?;
+                let (_, found) = equations.iter().find(|(equation, _)| equation == name)?;
+                Entity::Decided((*found)?)
+            }
             slots::Anchor::Made { kind, stmt, local } => {
                 let made = match kind {
                     slots::EntityKind::Global => Kind::Global,
@@ -1978,10 +2251,9 @@ pub(crate) fn end_statement(
         }),
         _ => None,
     };
-    match (making, state.making.as_mut()) {
-        (Some(making), Some(kept)) => kept.push(making),
-        (None, Some(_)) => module_done(state),
-        _ => {}
+    let stops = making.is_none() && state.making.is_some();
+    if let (Some(making), Some(kept)) = (making, state.making.as_mut()) {
+        kept.push(making);
     }
     // What the run would have taken for the statement under `verify` is
     // compared with the entry it keeps once the run ends.
@@ -2031,7 +2303,11 @@ pub(crate) fn end_statement(
     state.stmts.push(Stmt {
         starts: current.starts,
         ends,
+        module: state.at_module,
     });
+    if stops {
+        record_stops(ctx);
+    }
 }
 
 // ---- statements taken whole -------------------------------------------------
@@ -3563,20 +3839,29 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
     let Some(state) = ctx.cache_mut() else {
         return;
     };
-    module_done(state);
     let finished = std::mem::take(&mut state.finished);
-    let records = std::mem::take(&mut state.records);
     let passes = std::mem::take(&mut state.passes_records);
-    state.ended = true;
+    // The entries of the statements left first: the record of the last
+    // module names what their bindings hold.
     let (rows, held_rows) = entries_of_finished(ctx, info, finished);
-    let made = ctx
-        .cache_mut()
-        .map(|state| std::mem::take(&mut state.made))
-        .unwrap_or_default();
+    module_ends(ctx);
+    let Some(state) = ctx.cache_mut() else {
+        return;
+    };
+    let records = std::mem::take(&mut state.records);
+    state.ended = true;
+    let made = std::mem::take(&mut state.made);
     // A module every statement of which is taken or kept whole keeps its
     // record.
     let mut modules = Vec::new();
-    for (prefix, making) in records {
+    for RecordMade {
+        own,
+        tables,
+        stmts_read,
+        modules_read,
+        making,
+    } in records
+    {
         let stmts: Option<Vec<ModuleStmt>> = making
             .into_iter()
             .map(|making| match making {
@@ -3603,12 +3888,12 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
         };
         let Some(record) = ctx
             .cache()
-            .and_then(|state| named_record(state, ctx, stmts))
+            .and_then(|state| named_record(state, ctx, stmts, tables, &stmts_read, &modules_read))
         else {
             continue;
         };
         if let Some(bytes) = row_bytes(&record) {
-            modules.push((prefix, bytes));
+            modules.push((own, bytes));
         }
     }
     let Some(cache) = ctx.cache().map(|state| state.cache.clone()) else {
@@ -3636,8 +3921,16 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
 /// The record of a module of these statements, their bindings naming the
 /// statements and modules they hold things by in the record's table of
 /// names, as a later run reads them.
-fn named_record(state: &State, ctx: &Ctx<'_, '_>, stmts: Vec<ModuleStmt>) -> Option<ModuleRecord> {
+fn named_record(
+    state: &State,
+    ctx: &Ctx<'_, '_>,
+    stmts: Vec<ModuleStmt>,
+    tables: Hash,
+    stmts_read: &[(u32, [u8; 16])],
+    modules_read: &[(ModuleId, Hash)],
+) -> Option<ModuleRecord> {
     let session = ctx.session();
+    let equations = equations(ctx);
     let mut names: Vec<String> = Vec::new();
     let mut at: BTreeMap<String, u32> = BTreeMap::new();
     let mut name = |text: &str| -> u32 {
@@ -3671,6 +3964,13 @@ fn named_record(state: &State, ctx: &Ctx<'_, '_>, stmts: Vec<ModuleStmt>) -> Opt
                 },
                 slots::Anchor::Module(at) => slots::Anchor::Module(name(module(at)?)),
                 slots::Anchor::Item(at, index) => slots::Anchor::Item(name(module(at)?), index),
+                // A decided hole a table holds is the one of its equation.
+                slots::Anchor::Decided(id) => {
+                    let (equation, _) = equations
+                        .iter()
+                        .find(|(_, found)| found.is_some_and(|found| found.index() == id))?;
+                    slots::Anchor::Decided(name(equation))
+                }
                 other => other,
             })
         })?;
@@ -3679,8 +3979,20 @@ fn named_record(state: &State, ctx: &Ctx<'_, '_>, stmts: Vec<ModuleStmt>) -> Opt
             ..stmt
         });
     }
+    let mut stmts_named = Vec::with_capacity(stmts_read.len());
+    for (stmt, sum) in stmts_read {
+        stmts_named.push((name(state.keys.get(*stmt as usize)?), *sum));
+    }
+    let mut modules_named = Vec::with_capacity(modules_read.len());
+    for (module, own) in modules_read {
+        let module = session.modules().get(module.index() as usize)?;
+        modules_named.push((name(&module.name), *own));
+    }
     Some(ModuleRecord {
         names,
+        tables,
+        stmts_read: stmts_named,
+        modules_read: modules_named,
         stmts: named,
     })
 }
