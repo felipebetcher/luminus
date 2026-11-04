@@ -82,7 +82,7 @@ impl Entity {
 
     /// The thing of `kind` at `index` among those of its kind; an item is
     /// none, as it is no index alone.
-    fn of_index(kind: EntityKind, index: u32) -> Option<Entity> {
+    pub(crate) fn of_index(kind: EntityKind, index: u32) -> Option<Entity> {
         Some(match kind {
             EntityKind::Module => Entity::Module(ModuleId::new(index)),
             EntityKind::Item => return None,
@@ -371,6 +371,56 @@ struct Marks {
     by_kind: [Vec<(u32, u32)>; EntityKind::ALL.len()],
 }
 
+/// What finds a thing in any run, whatever ids the run gave: a record of a
+/// module keeps its bindings so, and holds wherever the run puts its module.
+/// While a run lasts a statement is its place among the statements the run
+/// went through, and a module its id; a record names both in a table of
+/// names of its own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Anchor {
+    /// The thing of `kind` at `local` among what the statement `stmt` made,
+    /// or, with no statement, at `local` among what the run made outside
+    /// every statement.
+    Made {
+        kind: EntityKind,
+        stmt: Option<u32>,
+        local: u32,
+    },
+    /// A module.
+    Module(u32),
+    /// The item at its place in a module.
+    Item(u32, u32),
+    /// A decided hole, by its id: a table of the run holds it so.
+    Decided(u32),
+}
+
+/// The word of an [`Anchor::Made`] made outside every statement.
+const OUTSIDE: u32 = u32::MAX;
+
+impl Anchor {
+    fn words(self) -> [u32; 3] {
+        match self {
+            Anchor::Made { kind, stmt, local } => [kind as u32, stmt.unwrap_or(OUTSIDE), local],
+            Anchor::Module(module) => [EntityKind::Module as u32, module, 0],
+            Anchor::Item(module, index) => [EntityKind::Item as u32, module, index],
+            Anchor::Decided(id) => [EntityKind::Decided as u32, id, 0],
+        }
+    }
+
+    fn of_words([kind, a, b]: [u32; 3]) -> Option<Anchor> {
+        Some(match EntityKind::of_code(kind)? {
+            EntityKind::Module => Anchor::Module(a),
+            EntityKind::Item => Anchor::Item(a, b),
+            EntityKind::Decided => Anchor::Decided(a),
+            kind => Anchor::Made {
+                kind,
+                stmt: (a != OUTSIDE).then_some(a),
+                local: b,
+            },
+        })
+    }
+}
+
 /// A map from slots to things of the run, one to one. Whether a thing is
 /// bound already is a look in the marks of its kind, by its index.
 #[derive(Clone, Default, Debug)]
@@ -452,6 +502,62 @@ impl Binding {
             words.extend_from_slice(&[kind, a, b]);
         }
         words
+    }
+
+    /// The binding as numbers by what finds each thing in any run, three
+    /// for each slot: its kind and the two numbers of its [`Anchor`].
+    /// `None` when `anchor` finds nothing for a thing.
+    pub(crate) fn anchor_words(
+        bound: &[Option<Entity>],
+        anchor: &mut dyn FnMut(Entity) -> Option<Anchor>,
+    ) -> Option<Vec<u32>> {
+        let mut words = Vec::with_capacity(bound.len() * 3);
+        for entity in bound {
+            let triple = match *entity {
+                None => [NONE, 0, 0],
+                Some(entity) => anchor(entity)?.words(),
+            };
+            words.extend_from_slice(&triple);
+        }
+        Some(words)
+    }
+
+    /// Each anchor of [`Binding::anchor_words`] given to `each`, which may
+    /// rewrite it; `None` when the words are no such binding or `each`
+    /// gives up on one.
+    pub(crate) fn map_anchors(
+        words: &mut [u32],
+        each: &mut dyn FnMut(Anchor) -> Option<Anchor>,
+    ) -> Option<()> {
+        let mut triples = words.chunks_exact_mut(3);
+        for triple in &mut triples {
+            if triple[0] == NONE {
+                continue;
+            }
+            let anchor = Anchor::of_words([triple[0], triple[1], triple[2]])?;
+            triple.copy_from_slice(&each(anchor)?.words());
+        }
+        triples.into_remainder().is_empty().then_some(())
+    }
+
+    /// A binding read back from [`Binding::anchor_words`], each anchor
+    /// found by `find`.
+    pub(crate) fn of_anchor_words(
+        words: &[u32],
+        find: &mut dyn FnMut(Anchor) -> Option<Entity>,
+    ) -> Option<Vec<Option<Entity>>> {
+        let triples = words.chunks_exact(3);
+        if !triples.remainder().is_empty() {
+            return None;
+        }
+        triples
+            .map(|triple| {
+                if triple[0] == NONE {
+                    return Some(None);
+                }
+                find(Anchor::of_words([triple[0], triple[1], triple[2]])?).map(Some)
+            })
+            .collect()
     }
 
     /// A binding read back from [`Binding::words`].

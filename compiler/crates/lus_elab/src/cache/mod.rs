@@ -43,7 +43,7 @@ use crate::top::Elaboration;
 
 /// The version of the bytes of what the cache keeps. It is part of the
 /// identity of the compiler, which names the store, so no row repeats it.
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 
 /// The identity of this compiler: a hash of the sources that build it, so
 /// two builds of the same sources share what they keep.
@@ -646,6 +646,9 @@ struct ModuleStmt {
     /// The sum of the row of its entry in [`lus_cache::Table::Entry`].
     sum: [u8; 16],
     fuels: Vec<i64>,
+    /// What each slot of its entry stood for, by [`slots::Anchor`]: by the
+    /// places of statements and the ids of modules while the run lasts, by
+    /// the names of its record once written.
     binding: lus_image::Words,
     /// The bytes of the statement in its file and its tokens, which the
     /// same prefix lays out alike: no lexing makes them again.
@@ -681,10 +684,13 @@ struct Taking {
 /// kept, with no read checked.
 #[derive(Clone, Debug, Default)]
 struct ModuleRecord {
+    /// The keys of the statements and the names of the modules the
+    /// bindings of its statements hold things by ([`slots::Anchor`]).
+    names: Vec<String>,
     stmts: Vec<ModuleStmt>,
 }
 
-lus_image::image_struct!(ModuleRecord { stmts });
+lus_image::image_struct!(ModuleRecord { names, stmts });
 
 /// A statement of the module being elaborated, as its record keeps it.
 #[derive(Clone, Debug)]
@@ -740,8 +746,16 @@ pub(crate) fn begin_run(ctx: &mut Ctx<'_, '_>, first: bool) {
         return;
     }
     let chain = first.then(|| prefixes(ctx));
+    let module_ids = ctx
+        .session()
+        .modules()
+        .iter()
+        .enumerate()
+        .map(|(at, module)| (module.name.clone(), ModuleId::new(count_of(at))))
+        .collect();
     if let Some(state) = ctx.cache_mut() {
         state.chain = chain;
+        state.module_ids = module_ids;
         // What an attempt before sent the kernel's thread holds for none of
         // this one.
         state.pieces.clear();
@@ -846,6 +860,7 @@ fn module_done(state: &mut State) {
 /// the binding it was made under, when the record holds one for it.
 #[allow(clippy::type_complexity)]
 fn recorded(ctx: &mut Ctx<'_, '_>) -> Option<(Entry, slots::Binding, Vec<i64>, ModuleStmt)> {
+    let counts = counts(ctx);
     let state = ctx.cache_mut()?;
     let current = state.current()?;
     let (key, span) = (current.hash, current.span);
@@ -853,15 +868,29 @@ fn recorded(ctx: &mut Ctx<'_, '_>) -> Option<(Entry, slots::Binding, Vec<i64>, M
     let stmt = taking.record.stmts.get(taking.at).cloned();
     let bytes = taking.rows.get_mut(taking.at).and_then(Option::take);
     taking.at += 1;
+    let names = std::mem::take(&mut taking.record.names);
+    let state = ctx.cache()?;
     let found = stmt
         .filter(|stmt| stmt.key == key && stmt.span == span)
         .zip(bytes)
         .and_then(|(stmt, bytes)| {
             let entry = open_entry(&bytes).filter(|entry| entry.whole.is_some())?;
-            let binding = slots::Binding::known(slots::Binding::of_words(&stmt.binding.0)?);
+            let bound = slots::Binding::of_anchor_words(&stmt.binding.0, &mut |anchor| {
+                state.find_anchor(anchor, &names, counts)
+            })?;
+            // The record this run writes names things by this run's places.
+            let here = slots::Binding::anchor_words(&bound, &mut |entity| state.anchor_of(entity))?;
+            let binding = slots::Binding::known(bound);
             let fuels = stmt.fuels.clone();
+            let stmt = ModuleStmt {
+                binding: lus_image::Words(here),
+                ..stmt
+            };
             terms_bound(&entry, &binding).then_some((entry, binding, fuels, stmt))
         });
+    let state = ctx.cache_mut()?;
+    let taking = state.taking.as_mut()?;
+    taking.record.names = names;
     // A record that misses one statement holds for none after it.
     if found.is_none() {
         taking.holds = false;
@@ -1323,6 +1352,9 @@ pub(crate) struct State {
     refused: BTreeMap<&'static str, u32>,
     /// The prefix of each module, when the run keeps records of modules.
     chain: Option<Vec<Hash>>,
+    /// Each module of the session by its name, which a record of a module
+    /// names the modules its bindings hold by.
+    module_ids: BTreeMap<String, ModuleId>,
     /// The module the statement begun last is of.
     at_module: Option<ModuleId>,
     /// The record of that module an earlier run kept, and the place of the
@@ -1379,6 +1411,7 @@ impl State {
             sent: Default::default(),
             refused: Default::default(),
             chain: Default::default(),
+            module_ids: BTreeMap::new(),
             at_module: Default::default(),
             taking: Default::default(),
             making: Default::default(),
@@ -1446,6 +1479,74 @@ impl State {
             Entity::Module(_) | Entity::Item(_) | Entity::Decided(_) => return None,
         };
         Some(self.key_of(kind, index))
+    }
+
+    /// What finds `entity` in any run, while this run lasts: the statement
+    /// that made it by its place among the statements the run went through,
+    /// the statement begun now by the place it takes when it ends. As
+    /// [`State::key_of`] names it.
+    fn anchor_of(&self, entity: Entity) -> Option<slots::Anchor> {
+        let (kind, index) = match entity {
+            Entity::Global(id) => (Kind::Global, id.index()),
+            Entity::TypeCon(id) => (Kind::TypeCon, id.index()),
+            Entity::Ctor(id) => (Kind::Ctor, id.index()),
+            Entity::Level(id) => (Kind::Level, id.index()),
+            Entity::Module(id) => return Some(slots::Anchor::Module(id.index())),
+            Entity::Item(item) => {
+                return Some(slots::Anchor::Item(item.module.index(), item.index));
+            }
+            Entity::Decided(id) => return Some(slots::Anchor::Decided(id.index())),
+        };
+        let made = |stmt: Option<u32>, local: u32| slots::Anchor::Made {
+            kind: entity.kind(),
+            stmt,
+            local,
+        };
+        if let Some(current) = self.current()
+            && index >= current.starts[kind as usize]
+        {
+            let local = index - current.starts[kind as usize];
+            return Some(made(Some(count_of(self.keys.len())), local));
+        }
+        Some(match self.owners[kind as usize].get(index as usize) {
+            Some(&(stmt, local)) if stmt != u32::MAX => made(Some(stmt), local),
+            _ => made(None, index),
+        })
+    }
+
+    /// The thing of this run an anchor of a record finds, the record naming
+    /// statements and modules by `names`; `counts` is what the run has made
+    /// of each kind.
+    fn find_anchor(
+        &self,
+        anchor: slots::Anchor,
+        names: &[String],
+        counts: [u32; 4],
+    ) -> Option<Entity> {
+        let module = |at: u32| self.module_ids.get(names.get(at as usize)?).copied();
+        Some(match anchor {
+            slots::Anchor::Module(at) => Entity::Module(module(at)?),
+            slots::Anchor::Item(at, index) => Entity::Item(ItemRef {
+                module: module(at)?,
+                index,
+            }),
+            slots::Anchor::Decided(id) => Entity::Decided(lus_core::ids::DecidedId::new(id)),
+            slots::Anchor::Made { kind, stmt, local } => {
+                let made = match kind {
+                    slots::EntityKind::Global => Kind::Global,
+                    slots::EntityKind::TypeCon => Kind::TypeCon,
+                    slots::EntityKind::Ctor => Kind::Ctor,
+                    slots::EntityKind::Level => Kind::Level,
+                    _ => return None,
+                };
+                let key = match stmt {
+                    Some(at) => names.get(at as usize)?.as_str(),
+                    None => "",
+                };
+                let index = self.resolve(made, key, local, counts[made as usize])?;
+                Entity::of_index(kind, index)?
+            }
+        })
     }
 
     /// The index in this run of the thing of `kind` with the key, when the
@@ -1856,11 +1957,16 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
                         .and_then(|state| state.current())
                         .map(|current| current.tokens.words())
                         .unwrap_or_default();
+                    let anchored = ctx.cache().and_then(|state| {
+                        slots::Binding::anchor_words(binding.bound(), &mut |entity| {
+                            state.anchor_of(entity)
+                        })
+                    });
                     let taken = ModuleStmt {
                         key,
                         sum: kept.entry,
                         fuels: kept.fuels.clone(),
-                        binding: lus_image::Words(slots::Binding::words(binding.bound())),
+                        binding: lus_image::Words(anchored.unwrap_or_default()),
                         span,
                         tokens: lus_image::Words(tokens),
                     };
@@ -3296,11 +3402,14 @@ fn entries_of_finished(
                 let bound: Vec<Option<Entity>> = bound.into_iter().map(Some).collect();
                 rows.push((hash, bytes));
                 held_rows.push((hash, held));
-                Some(ModuleStmt {
+                let anchored = ctx.cache().and_then(|state| {
+                    slots::Binding::anchor_words(&bound, &mut |entity| state.anchor_of(entity))
+                });
+                anchored.map(|anchored| ModuleStmt {
                     key: hash,
                     sum: kept.entry,
                     fuels: kept.fuels,
-                    binding: lus_image::Words(slots::Binding::words(&bound)),
+                    binding: lus_image::Words(anchored),
                     span: (0, 0),
                     tokens: lus_image::Words(Vec::new()),
                 })
@@ -3357,7 +3466,13 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
         let Some(stmts) = stmts else {
             continue;
         };
-        if let Some(bytes) = row_bytes(&ModuleRecord { stmts }) {
+        let Some(record) = ctx
+            .cache()
+            .and_then(|state| named_record(state, ctx, stmts))
+        else {
+            continue;
+        };
+        if let Some(bytes) = row_bytes(&record) {
             modules.push((prefix, bytes));
         }
     }
@@ -3381,6 +3496,58 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
         state.written += count_of(written);
         state.timing.written += clock.elapsed();
     }
+}
+
+/// The record of a module of these statements, their bindings naming the
+/// statements and modules they hold things by in the record's table of
+/// names, as a later run reads them.
+fn named_record(state: &State, ctx: &Ctx<'_, '_>, stmts: Vec<ModuleStmt>) -> Option<ModuleRecord> {
+    let session = ctx.session();
+    let mut names: Vec<String> = Vec::new();
+    let mut at: BTreeMap<String, u32> = BTreeMap::new();
+    let mut name = |text: &str| -> u32 {
+        if let Some(found) = at.get(text) {
+            return *found;
+        }
+        let place = count_of(names.len());
+        names.push(text.to_string());
+        at.insert(text.to_string(), place);
+        place
+    };
+    let mut named = Vec::with_capacity(stmts.len());
+    for stmt in stmts {
+        let mut words = stmt.binding.0.clone();
+        slots::Binding::map_anchors(&mut words, &mut |anchor| {
+            let module = |at: u32| {
+                session
+                    .modules()
+                    .get(at as usize)
+                    .map(|module| &module.name)
+            };
+            Some(match anchor {
+                slots::Anchor::Made {
+                    kind,
+                    stmt: Some(at),
+                    local,
+                } => slots::Anchor::Made {
+                    kind,
+                    stmt: Some(name(state.keys.get(at as usize)?)),
+                    local,
+                },
+                slots::Anchor::Module(at) => slots::Anchor::Module(name(module(at)?)),
+                slots::Anchor::Item(at, index) => slots::Anchor::Item(name(module(at)?), index),
+                other => other,
+            })
+        })?;
+        named.push(ModuleStmt {
+            binding: lus_image::Words(words),
+            ..stmt
+        });
+    }
+    Some(ModuleRecord {
+        names,
+        stmts: named,
+    })
 }
 
 /// How a term kept by the statement that began with `starts` and ended with
