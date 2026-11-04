@@ -1090,7 +1090,7 @@ and a build of other sources never meets what another kept.
 | The verdict of the kernel on a global or a cycle | the key of the statement that made the global, its place among the globals that statement made, the sum of the statement's entry, and what the passes say of it; for a global of a statement with no entry, the shapes of its type and body in place of the statement | every read the kernel made of other globals reads the same |
 | The statements of a module, as a record | the module alone: its name, its state, its text, the names of the modules its imports reach, and the options that change elaboration | a first attempt of the run: one given no fuels or actions by an earlier attempt, where the tables of the run hold as the module begins what they held then, every statement of another module whose things the bindings of its statements name made what it made then, and every module a name of its statements was looked up in, or whose items they name, has the names it had: its state and its names in order, each with whether it is `pub`, its kind or what it binds, whatever its definitions hold. What a statement made is the sum of its entry, or, with no entry or one that holds no body a later statement gave, a sum of what a read finds of each thing it made. Each statement is made again from the entry the record names, under the binding the record keeps, with no token lexed and no read checked but those of what `check::closed` derives of a global. A statement the record misses ends it for the rest of the module, and a statement not kept whole ends the record a run keeps |
 | The passes over a piece of a module, as a record | the prefix of its module, its ranges of globals and type formers, and whether the passes run over a part; and the groups of the whole module, under the sum of the bytes of the module's record and whether the passes run over parts | as for the record of a module: the groups of the globals are those the record keeps, with no edge read, and a group whose members were taken from the entries the record names takes the passes of those entries with no read checked. A module made from its record has the bodies that record's run had, so a piece of it takes the groups of the module that fall in it, with no edge read, and checks the reads of the passes of each: no group spans two pieces, since a cycle goes through a forward declaration and a piece waits for its definition |
-| The verdicts of a piece sent to the kernel's thread, as a record | the prefix of its module and its range of globals; for the kernel run over the whole at the end, the prefix of the last module and the count of globals | as for the record of a module: each verdict is offered under the binding the record keeps, with no read checked |
+| The verdicts of a module, as a record | the prefix of the module; for the kernel run over the whole at the end, the prefix of the last module and the count of globals | as for the record of a module: a piece sent to the kernel's thread is offered each verdict whose globals all fall in it, under the binding the record keeps, with no read checked, and a global the record has no verdict for is offered one whose reads hold. The run cuts a module into pieces as the store grows, which taking a statement and elaborating it make differ, so the record is of the whole module and not of a piece |
 
 A read is noted where it is made (`lus_core::read_set`): the declaration,
 the body or whether there is a body of a global, a type former, a
@@ -1150,18 +1150,22 @@ body a later statement gives a forward declaration is no part of the entry
 that declared it, so that statement is summed by what a read finds. A
 record is made as the run ends, once every entry is written and names what
 its binding holds. The records of the
-passes and of the verdicts of a piece still hold under the prefix of the
-module: the same prefix makes the same things under the same ids. A record names
+passes over a piece and of the verdicts of a module still hold under the
+prefix of the module: the same prefix makes the same things under the same
+ids. A record names
 each entry by its key and the sum of its row, and a row gone leaves the
 record to the checks of reads. A record written takes the place of the one
 before under its key, and one made again as it was read is not written.
 Every row carries an XXH3 sum of its bytes,
 which drops a row written wrong and names a row among those of one key. A
 record asks the rows it names by key and sum, up to 256 in one query, and
-reads of each only what it takes. The terms of a statement and the
-kernel's bytes of a verdict are rows of their own beside the row of their
-reads, which names them by their sum, so a record reads no read, and a
-check reads them only once the reads hold. The reads of the passes in an
+reads of each only what it takes. A run that takes its statements reads
+most of the file, so the file is mapped whole, up to the 2 GiB SQLite
+maps, and a new file has pages of 16 KiB, which hold most rows whole. A
+writer waits up to 2 s by the clock for another, then drops its batch.
+The terms of a statement and the kernel's bytes of a verdict are rows of
+their own beside the row of their reads, which names them by their sum, so
+a record reads no read, and a check reads them only once the reads hold. The reads of the passes in an
 entry are read only when they are checked. An entry keeps what the passes
 found of each type former its statement made, when they went over it alone,
 with what they read and what the tables of the passes said of each other
