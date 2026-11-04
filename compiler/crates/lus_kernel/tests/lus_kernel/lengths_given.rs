@@ -35,7 +35,7 @@ pub Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
 pub absurd = function (T: Type, e: Empty) -> T { match e { } };
-pub Eq = type (T: Type, left: T, right: T) {
+pub Eq = prop type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
 pub Option = type (T: Type) {

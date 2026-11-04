@@ -15,7 +15,7 @@ use lus_testkit::memory_files::{self, MemoryFiles};
 const PRELUDE: &str = "\
 pub Nat = type { pub Zero, pub Succ(pred: Self) };
 pub Unit = ghost type { pub Unit };
-pub Eq = type (T: Type, left: T, right: T) {
+pub Eq = prop type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
 pub Flag = free type { pub Yes, pub No };

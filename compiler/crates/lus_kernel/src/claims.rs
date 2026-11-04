@@ -13,7 +13,6 @@
 use lus_core::store::Terms;
 
 use lus_core::ids::{GlobalId, Lvl, Origin, TypeConId};
-use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{PiClass, SortClass};
 
@@ -229,12 +228,10 @@ fn claims(sort: SortClass) -> bool {
     sort == SortClass::Prop
 }
 
-/// True when the former `id` declares its types claims: a `prop type`, and
-/// `Eq` of the prelude, which is a claim whatever its declaration writes
-/// (`lang.md` 1.3, rule 4; 1.5).
+/// True when the former `id` declares its types claims: a `prop type`, as
+/// `Eq` of the prelude is (`lang.md` 1.3, rule 4; 1.5).
 fn declared_claim<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> bool {
-    kernel.signature.builtins().type_con(Known::PreludeEq) == Some(id)
-        || kernel.signature.type_con(id).is_some_and(|decl| decl.claim)
+    kernel.signature.type_con(id).is_some_and(|decl| decl.claim)
 }
 
 /// True when the former `id` has one constructor with no field and no index:

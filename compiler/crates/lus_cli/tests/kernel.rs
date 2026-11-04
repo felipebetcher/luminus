@@ -544,7 +544,7 @@ fn the_kernel_admits_what_stands_while_an_atomic_invariant_is_open() {
             "prelude.lus",
             "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
              pub Unit = ghost type { pub Unit };\n\
-             pub Eq = type (T: Type, left: T, right: T) {\n\
+             pub Eq = prop type (T: Type, left: T, right: T) {\n\
              \x20   pub Refl: Self(left, left),\n\
              };\n",
         ),
