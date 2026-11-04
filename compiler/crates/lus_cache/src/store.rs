@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lus_image::hash::Hash;
 use rusqlite::{
@@ -995,6 +995,35 @@ fn file_name(identity: &Hash) -> String {
     format!("{}-{SCHEMA}.db", &identity.to_hex()[..16])
 }
 
+/// Waits for a lock another connection holds, the `count`-th time for one
+/// lock: true to try again. SQLite's own wait adds up the sleeps it asks
+/// for, and a sleep of a process the system runs in the background may last
+/// several times as long: the wait is bounded by the clock instead, at
+/// [`BUSY`] from the first try.
+fn wait_busy(count: i32) -> bool {
+    thread_local! {
+        static SINCE: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+    let now = Instant::now();
+    let since = SINCE.with(|since| {
+        if count == 0 || since.get().is_none() {
+            since.set(Some(now));
+        }
+        since.get().unwrap_or(now)
+    });
+    let Some(left) = BUSY.checked_sub(now.duration_since(since)) else {
+        return false;
+    };
+    // Short sleeps first, as SQLite's own: most locks are let go soon.
+    let step = match count {
+        0..=3 => Duration::from_millis(1),
+        4..=7 => Duration::from_millis(10),
+        _ => Duration::from_millis(50),
+    };
+    std::thread::sleep(step.min(left));
+    true
+}
+
 /// Opens `file` read and write, sets the pragmas, and makes the schema if
 /// it is not there.
 fn connect(file: &Path, identity: &Hash) -> rusqlite::Result<Connection> {
@@ -1003,7 +1032,7 @@ fn connect(file: &Path, identity: &Hash) -> rusqlite::Result<Connection> {
         | OpenFlags::SQLITE_OPEN_URI
         | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(file, flags)?;
-    conn.busy_timeout(BUSY)?;
+    conn.busy_handler(Some(wait_busy))?;
     conn.set_prepared_statement_cache_capacity(STATEMENTS);
     conn.execute_batch(&pragmas())?;
     // A file SQLite opened read only, as on a read-only file system, is
