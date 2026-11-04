@@ -1441,6 +1441,10 @@ pub(crate) struct State {
     /// What the passes read of each type former whose statement waits to
     /// keep its entry, when they passed it alone.
     type_passed: BTreeMap<TypeConId, TypePassed>,
+    /// For each statement that has an entry, by its place among the
+    /// statements the run went through: its key and the sum of its entry,
+    /// which the key of a verdict of a global it made names.
+    entry_sums: BTreeMap<u32, (Hash, [u8; 16])>,
     /// What the passes found of each type former taken from an entry that
     /// holds it, to write in place of passing it.
     taken_type_passes: BTreeMap<TypeConId, TypePasses>,
@@ -1512,6 +1516,7 @@ impl State {
             passes_skipped: Default::default(),
             type_passed: Default::default(),
             taken_type_passes: Default::default(),
+            entry_sums: Default::default(),
             kept_whole: Default::default(),
             taken_whole: Default::default(),
             by_record: Default::default(),
@@ -1957,6 +1962,10 @@ pub(crate) fn end_statement(
     // taken whole from, or the one it is kept whole as. A statement with
     // neither ends the record: what it holds before is written, since a
     // record that misses a statement holds for none after it.
+    if let Some(taken) = &taken_now {
+        let stmt = count_of(state.keys.len());
+        state.entry_sums.insert(stmt, (taken.key, taken.sum));
+    }
     let making = match (taken_now, &held, &relative) {
         (Some(taken), _, _) => Some(Making::Taken(taken)),
         (None, Some(_), Some(_)) => Some(Making::Kept {
@@ -3493,7 +3502,22 @@ fn entries_of_finished(
     };
     for (hash, mut pending) in batch {
         let would = pending.would.take();
+        // The statement, by its place among those the run went through, as
+        // the first global it made names it.
+        let stmt = ctx.cache().and_then(|state| {
+            let first = pending.starts[Kind::Global as usize];
+            let made = pending
+                .ends
+                .is_some_and(|ends| ends[Kind::Global as usize] > first);
+            let (stmt, _) = *state.owners[Kind::Global as usize].get(first as usize)?;
+            (made && stmt != u32::MAX).then_some(stmt)
+        });
         let found = entry_of(ctx, info, pending);
+        if let (Some(stmt), Some((kept, _, _))) = (stmt, &found)
+            && let Some(state) = ctx.cache_mut()
+        {
+            state.entry_sums.insert(stmt, (hash, kept.entry));
+        }
         if let Some(would) = &would {
             let differs = match &found {
                 Some((kept, held, bound)) => difference(would, kept, held, bound),
@@ -4500,15 +4524,30 @@ lus_image::image_struct!(KeptVerdict {
     payload
 });
 
-/// The key of a global for a verdict: the shapes of its type and of its
-/// body, and what the tables of the passes say of it. Its own reads are
-/// what the verdict's record holds.
+/// The key of a global for a verdict, which covers what the global is: the
+/// key of the statement that made it, its place among the globals that
+/// statement made and the sum of the statement's entry, which holds its
+/// type, its body and what the passes found of it; and what the tables of
+/// the passes say of it. A global of a statement with no entry is keyed by
+/// the shapes of its type and of its body. The verdict's record holds the
+/// reads of all else.
 fn verdict_key(
     ctx: &Ctx<'_, '_>,
     info: &lus_core::check::CheckInfo,
     global: GlobalId,
 ) -> Option<Hash> {
     let state = ctx.cache()?;
+    if let Some(&(stmt, local)) = state.owners[Kind::Global as usize].get(global.index() as usize)
+        && let Some((key, sum)) = state.entry_sums.get(&stmt)
+    {
+        let mut hasher = Hasher::new("luminus cache 1 verdict of an entry");
+        hasher
+            .hash(key)
+            .u32(local)
+            .bytes(sum)
+            .hash(&info.global_hash(global));
+        return Some(hasher.finish_hash());
+    }
     let mut answers = Run {
         ctx,
         closed: None,
