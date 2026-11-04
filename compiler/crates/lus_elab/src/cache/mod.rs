@@ -43,7 +43,7 @@ use crate::top::Elaboration;
 
 /// The version of the bytes of what the cache keeps. It is part of the
 /// identity of the compiler, which names the store, so no row repeats it.
-const VERSION: u32 = 13;
+const VERSION: u32 = 14;
 
 /// Whether two verdicts of the kernel, each in its bytes with the map that
 /// moves its ids into one run, say the same of that run.
@@ -539,12 +539,43 @@ struct PassesGroup {
 
 lus_image::image_struct!(PassesGroup { members, taken });
 
+/// The sum of the bytes of a record of a module, which names it among the
+/// records of other runs.
+fn record_sum(bytes: &[u8]) -> Hash {
+    Hasher::new("luminus cache 1 module record")
+        .sized(bytes)
+        .finish_hash()
+}
+
+/// The key of the record of the groups of the passes over a whole module,
+/// under the record of the module whose bytes sum to `record`: the same
+/// record makes the same statements of the same entries under the same
+/// anchors, so the same bodies and the same groups, wherever the run puts
+/// the module. A group never spans two pieces, since a cycle goes through a
+/// forward declaration and a piece waits for its definition, so a piece
+/// takes the groups that fall in it, in the order the module has them.
+fn passes_key_by_record(record: &Hash, per_part: bool) -> Hash {
+    let mut hasher = Hasher::new("luminus cache 1 passes by record");
+    hasher.hash(record).u8(u8::from(per_part));
+    hasher.finish_hash()
+}
+
 /// The piece the passes go over now: the key of its record, the record an
 /// earlier run kept, and the groups gone over so far.
 struct Passing {
     key: Hash,
     recorded: Option<PassesRecord>,
     made: PassesRecord,
+    /// Whether the record was kept under the prefix of the module, under
+    /// which it holds with no read checked, and whether one is kept under
+    /// the record of the module.
+    by_prefix: bool,
+    kept_under_record: bool,
+    /// The first global of the piece, which the members of a record count
+    /// from, and the piece as the module it is of places it.
+    start: u32,
+    module: ModuleId,
+    within: [u32; 4],
 }
 
 /// The key of the record of the passes over `piece`, when the run keeps
@@ -574,22 +605,92 @@ pub(crate) fn passes_groups(
         return None;
     }
     let key = passes_key(state, piece)?;
+    let starts = *state.module_starts.get(&piece.module)?;
+    let within = [
+        piece.globals.0.checked_sub(starts[0])?,
+        piece.globals.1.checked_sub(starts[0])?,
+        piece.type_cons.0.checked_sub(starts[1])?,
+        piece.type_cons.1.checked_sub(starts[1])?,
+    ];
+    // A module every statement of which so far was made from its record
+    // has the bodies that record's run had.
+    let by_record = state
+        .taking
+        .as_ref()
+        .filter(|taking| taking.holds && state.at_module == Some(piece.module))
+        .map(|taking| passes_key_by_record(&taking.id, state.per_part));
     let cache = state.cache.clone();
-    let recorded = rows(&cache, lus_cache::Table::Module, &key)
-        .into_iter()
-        .find_map(|row| Some((read_row::<PassesRecord>(&row.bytes)?, row.id)))
-        // The groups are the globals of the piece, each once, in order.
-        .filter(|(record, _)| {
-            let mut members: Vec<u32> = record
-                .groups
-                .iter()
-                .flat_map(|group| group.members.iter().copied())
-                .collect();
-            members.sort_unstable();
-            members.iter().copied().eq(piece.globals.0..piece.globals.1)
-        });
+    let found = |key: &Hash| {
+        rows(&cache, lus_cache::Table::Module, key)
+            .into_iter()
+            .find_map(|row| Some((read_row::<PassesRecord>(&row.bytes)?, row.id)))
+            // The groups are the globals of the piece, each once, in order.
+            .filter(|(record, _)| {
+                let mut members: Vec<u32> = record
+                    .groups
+                    .iter()
+                    .flat_map(|group| group.members.iter().copied())
+                    .collect();
+                members.sort_unstable();
+                members
+                    .iter()
+                    .copied()
+                    .eq(0..piece.globals.1.saturating_sub(piece.globals.0))
+            })
+    };
+    // The groups of the module that fall in the piece, counted from it.
+    let under_record = by_record.as_ref().and_then(|key| {
+        let (record, id) = rows(&cache, lus_cache::Table::Module, key)
+            .into_iter()
+            .find_map(|row| Some((read_row::<PassesRecord>(&row.bytes)?, row.id)))?;
+        let inside = |at: u32| at >= within[0] && at < within[1];
+        let groups: Vec<PassesGroup> = record
+            .groups
+            .into_iter()
+            .filter(|group| group.members.iter().any(|at| inside(*at)))
+            .map(|group| {
+                let members = group
+                    .members
+                    .iter()
+                    .map(|at| inside(*at).then(|| at - within[0]))
+                    .collect::<Option<Vec<u32>>>()?;
+                Some(PassesGroup {
+                    members,
+                    taken: Vec::new(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let mut members: Vec<u32> = groups
+            .iter()
+            .flat_map(|group| group.members.iter().copied())
+            .collect();
+        members.sort_unstable();
+        members
+            .iter()
+            .copied()
+            .eq(0..within[1] - within[0])
+            .then_some((PassesRecord { groups }, id))
+    });
+    let kept_under_record = under_record.is_some();
+    let (recorded, by_prefix) = match found(&key) {
+        Some(found) => (Some(found), true),
+        None => (under_record, false),
+    };
+    if cache.debug {
+        eprintln!(
+            "cache: passes of {:?} {within:?}: {}",
+            piece.module,
+            match (&recorded, by_prefix, by_record.is_some()) {
+                (Some(_), true, _) => "groups by prefix",
+                (Some(_), false, _) => "groups by record",
+                (None, _, true) => "no groups under the record",
+                (None, _, false) => "no record of the module",
+            }
+        );
+    }
     // Under `verify` the groups are found again, and compared with these
     // as the piece is done.
+    let start = piece.globals.0;
     let groups = recorded
         .as_ref()
         .filter(|_| !cache.verify)
@@ -598,7 +699,13 @@ pub(crate) fn passes_groups(
             record
                 .groups
                 .iter()
-                .map(|group| group.members.iter().map(|at| GlobalId::new(*at)).collect())
+                .map(|group| {
+                    group
+                        .members
+                        .iter()
+                        .map(|at| GlobalId::new(start.saturating_add(*at)))
+                        .collect()
+                })
                 .collect()
         });
     let state = ctx.cache_mut()?;
@@ -606,6 +713,11 @@ pub(crate) fn passes_groups(
         key,
         recorded: recorded.map(|(record, _)| record),
         made: PassesRecord::default(),
+        by_prefix,
+        kept_under_record,
+        start,
+        module: piece.module,
+        within,
     });
     groups
 }
@@ -620,16 +732,15 @@ pub(crate) fn passes_recorded(ctx: &Ctx<'_, '_>, group: &[GlobalId], taken: &[Ta
     let Some(recorded) = passing
         .recorded
         .as_ref()
+        .filter(|_| passing.by_prefix)
         .and_then(|record| record.groups.get(passing.made.groups.len()))
     else {
         return false;
     };
     !recorded.taken.is_empty()
-        && recorded
-            .members
+        && recorded.members.iter().copied().eq(group
             .iter()
-            .copied()
-            .eq(group.iter().map(|global| global.index()))
+            .map(|global| global.index().wrapping_sub(passing.start)))
         && recorded
             .taken
             .iter()
@@ -655,8 +766,12 @@ pub(crate) fn passes_group_done(
                 .collect::<Option<Vec<_>>>()
         })
         .unwrap_or_default();
+    let start = passing.start;
     passing.made.groups.push(PassesGroup {
-        members: group.iter().map(|global| global.index()).collect(),
+        members: group
+            .iter()
+            .map(|global| global.index().wrapping_sub(start))
+            .collect(),
         taken,
     });
 }
@@ -683,12 +798,33 @@ pub(crate) fn passes_piece_done(ctx: &mut Ctx<'_, '_>) {
                 .to_string(),
         );
     }
-    if passing.recorded.as_ref() == Some(&passing.made) || passing.made.groups.is_empty() {
+    if passing.made.groups.is_empty() {
         return;
     }
-    if let Some(bytes) = row_bytes(&passing.made) {
+    // Each key that has no row of these groups gets one.
+    let same = passing.recorded.as_ref() == Some(&passing.made);
+    let under_prefix = !(same && passing.by_prefix);
+    let under_record = !passing.kept_under_record;
+    if under_prefix && let Some(bytes) = row_bytes(&passing.made) {
         state.passes_records.push((passing.key, bytes));
     }
+    // The groups of the module go to be kept under its record once that
+    // record is known, as the run ends, counted from the module.
+    let groups = state
+        .module_groups
+        .entry(passing.module)
+        .or_insert_with(|| (state.per_part, under_record, Vec::new()));
+    groups.1 |= under_record;
+    groups.2.extend(passing.made.groups.iter().map(|group| {
+        PassesGroup {
+            members: group
+                .members
+                .iter()
+                .map(|at| at.saturating_add(passing.within[0]))
+                .collect(),
+            taken: Vec::new(),
+        }
+    }));
 }
 
 /// The key of the record of the verdicts of the piece of `module` holding
@@ -809,6 +945,8 @@ fn closed_reads(reads: &Reads) -> Vec<(u32, Hash)> {
 /// statements, and the bytes of the entry of each, read at once.
 struct Taking {
     record: ModuleRecord,
+    /// The sum of the bytes of the record.
+    id: Hash,
     /// Each name of the record by its place in [`ModuleRecord::names`], and
     /// the place among the statements the run went through of the statement
     /// each name keys, once found: a record names the same statements again
@@ -1058,6 +1196,7 @@ pub(crate) fn begin_run(ctx: &mut Ctx<'_, '_>, first: bool) {
         // What an attempt before sent the kernel's thread holds for none of
         // this one.
         state.pieces.clear();
+        state.module_groups.clear();
     }
 }
 
@@ -1069,9 +1208,11 @@ pub(crate) fn begin_run(ctx: &mut Ctx<'_, '_>, first: bool) {
 fn module_begins(ctx: &mut Ctx<'_, '_>, module: ModuleId) {
     module_ends(ctx);
     let tables = start_tables(ctx);
+    let [globals, type_cons, _, _] = counts(ctx);
     let Some(state) = ctx.cache_mut() else {
         return;
     };
+    state.module_starts.insert(module, [globals, type_cons]);
     state.at_module = Some(module);
     state.taking = None;
     state.making = state.own_keys.as_ref().map(|_| Vec::new());
@@ -1089,9 +1230,10 @@ fn module_begins(ctx: &mut Ctx<'_, '_>, module: ModuleId) {
     let candidates = rows(&cache, lus_cache::Table::Module, &own);
     let record = candidates.into_iter().find_map(|row| {
         let record = read_row::<ModuleRecord>(&row.bytes)?;
-        record_holds(ctx, &record, tables).then_some((record, row.id))
+        let sum = record_sum(&row.bytes);
+        record_holds(ctx, &record, tables).then_some((record, row.id, sum))
     });
-    let Some((record, id)) = record else {
+    let Some((record, id, sum)) = record else {
         return;
     };
     // The entries of every statement of the module, asked at once by the
@@ -1128,6 +1270,7 @@ fn module_begins(ctx: &mut Ctx<'_, '_>, module: ModuleId) {
         let stmt_of_name = vec![None; record.names.len()];
         state.taking = Some(Taking {
             record,
+            id: sum,
             name_at,
             stmt_of_name,
             at: 0,
@@ -1211,6 +1354,15 @@ fn record_stops(ctx: &mut Ctx<'_, '_>) {
     let Some(making) = state.making.take() else {
         return;
     };
+    // A record made again whole is the one the run read, and its sum
+    // stands.
+    if let (Some(module), Some(taking)) = (state.at_module, &state.taking)
+        && taking.took == making.len()
+        && taking.record.stmts.len() == making.len()
+        && !making.is_empty()
+    {
+        state.record_ids.insert(module, taking.id);
+    }
     if let Some((module, own, tables)) = made {
         state.records.push(RecordMade {
             module,
@@ -1895,6 +2047,17 @@ pub(crate) struct State {
     /// over the pieces before, to write as the run ends.
     passing: Option<Passing>,
     passes_records: Vec<(Hash, Vec<u8>)>,
+    /// The groups of the passes over each module so far, counted from its
+    /// first global, with whether the passes ran over parts and whether a
+    /// piece found none kept under the record of the module, to keep under
+    /// that record as the run ends.
+    module_groups: BTreeMap<ModuleId, (bool, bool, Vec<PassesGroup>)>,
+    /// The first global and the first type former of each module the run
+    /// began.
+    module_starts: BTreeMap<ModuleId, [u32; 2]>,
+    /// The sum of the bytes of the record of each module the run made from
+    /// its record or kept one of.
+    record_ids: BTreeMap<ModuleId, Hash>,
     /// For each statement finished this run whose entry was written, in
     /// the order they finished, what the record of its module keeps of it.
     made: Vec<Option<ModuleStmt>>,
@@ -1951,6 +2114,9 @@ impl State {
             pieces: Default::default(),
             passing: Default::default(),
             passes_records: Default::default(),
+            module_groups: Default::default(),
+            module_starts: Default::default(),
+            record_ids: Default::default(),
             names_values: Default::default(),
             made: Default::default(),
             ended: Default::default(),
@@ -4115,10 +4281,10 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
     let mut modules = Vec::new();
     for (
         RecordMade {
+            module,
             own,
             tables,
             making,
-            ..
         },
         reads,
     ) in records.into_iter().zip(reads)
@@ -4157,9 +4323,29 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
             continue;
         };
         if let Some(bytes) = row_bytes(&record) {
+            if let Some(state) = ctx.cache_mut() {
+                state.record_ids.insert(module, record_sum(&bytes));
+            }
             modules.push((own, bytes));
         }
     }
+    // The records of the passes over the pieces of a module with a record,
+    // under that record.
+    let by_record: Vec<(Hash, Vec<u8>)> = ctx
+        .cache_mut()
+        .map(|state| {
+            let pending = std::mem::take(&mut state.module_groups);
+            pending
+                .into_iter()
+                .filter(|(_, (_, missing, _))| *missing)
+                .filter_map(|(module, (per_part, _, groups))| {
+                    let record = state.record_ids.get(&module)?;
+                    let bytes = row_bytes(&PassesRecord { groups })?;
+                    Some((passes_key_by_record(record, per_part), bytes))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let Some(cache) = ctx.cache().map(|state| state.cache.clone()) else {
         return;
     };
@@ -4171,7 +4357,7 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
         for (hash, bytes) in &held_rows {
             write.row(lus_cache::Table::Entry, hash, bytes);
         }
-        for (prefix, bytes) in modules.iter().chain(&passes) {
+        for (prefix, bytes) in modules.iter().chain(&passes).chain(&by_record) {
             write.row(lus_cache::Table::Module, prefix, bytes);
         }
         if write.commit() { rows.len() } else { 0 }
