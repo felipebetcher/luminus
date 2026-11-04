@@ -684,3 +684,70 @@ fn an_equality_of_one_former_gives_the_equality_of_the_fields_of_each_constructo
     });
     says(fx, g, true, Why::Mismatch);
 }
+
+#[test]
+fn a_field_whose_type_names_an_earlier_field_is_compared_after_a_cast() {
+    // `function (n: Nat, m: Nat, p: Le(0, n), q: Le(0, m), h: Eq(Type,
+    // Le(0, n), Le(0, m)), e: Eq((x: Nat, y: Le(0, x)), (n, p), (m, q))) ->
+    // Eq(Le(0, m), cast(Le(0, n), Le(0, m), h, p), q) { e.1 }`.
+    let (fx, g) = proves(|fx| {
+        let le = fx.le;
+        let le_of = |fx: &mut Fx, at: u32| {
+            let (zero, index) = (fx.lit(0), fx.var(at));
+            fx.type_app(le, &[zero, index])
+        };
+        let nat = fx.nat_ty();
+        let n = fx.erased("n", nat);
+        let nat = fx.nat_ty();
+        let m = fx.erased("m", nat);
+        // Under [n, m].
+        let ty = le_of(fx, 1);
+        let p = fx.erased("p", ty);
+        // Under [n, m, p].
+        let ty = le_of(fx, 1);
+        let q = fx.erased("q", ty);
+        // Under [n, m, p, q].
+        let sort = fx.sort();
+        let (one, other) = (le_of(fx, 3), le_of(fx, 2));
+        let ty = fx.eq_of(sort, one, other);
+        let h = fx.erased("h", ty);
+        // Under [n, m, p, q, h]: the tuple type and its two values.
+        let pair_ty = |fx: &mut Fx| {
+            let nat = fx.nat_ty();
+            let x = fx.erased("x", nat);
+            let field = le_of(fx, 0);
+            let y = fx.erased("y", field);
+            fx.b.tuple_ty(&[x, y])
+        };
+        let ty = pair_ty(fx);
+        let (n_at, p_at) = (fx.var(4), fx.var(2));
+        let left = fx.b.tuple(ty, &[n_at, p_at]);
+        let ty = pair_ty(fx);
+        let (m_at, q_at) = (fx.var(3), fx.var(1));
+        let right = fx.b.tuple(ty, &[m_at, q_at]);
+        let ty = pair_ty(fx);
+        let ty = fx.eq_of(ty, left, right);
+        let e = fx.erased("e", ty);
+        // Under [n, m, p, q, h, e].
+        let (from, to) = (le_of(fx, 5), le_of(fx, 4));
+        let (h_at, p_at) = (fx.var(1), fx.var(3));
+        let cast = fx.b.store.add_cast(
+            lus_core::term::CastData {
+                from,
+                to,
+                eq: h_at,
+                value: p_at,
+            },
+            Origin::CHECKER,
+        );
+        let ty = le_of(fx, 4);
+        let q_at = fx.var(2);
+        let result = fx.eq_of(ty, cast, q_at);
+        let e_at = fx.var(0);
+        let name = fx.b.name("y");
+        let read = fx.b.add(Term::Proj(e_at, 1, name));
+        let body = fx.here(read);
+        (vec![n, m, p, q, h, e], result, body)
+    });
+    says(fx, g, true, Why::Mismatch);
+}

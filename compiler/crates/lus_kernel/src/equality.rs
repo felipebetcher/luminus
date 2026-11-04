@@ -448,9 +448,10 @@ fn components<S: Terms>(
 
 /// Two values of the fields of `telescope`, `left` and `right`, equal
 /// field by field: the tuple type of `Eq(T_i, left_i, right_i)`, each named
-/// as its field. `None` where the type of a field names an earlier field:
-/// its two sides would have two types, and no proof of the equality of
-/// those is built here.
+/// as its field. Where the type of a field names earlier fields, its two
+/// sides have two types: the left one is cast to the right one's type, and
+/// the two are compared at that type. No proof of the cast is built: no
+/// rule reads one.
 fn fieldwise<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: TypeConId,
@@ -468,17 +469,25 @@ fn fieldwise<S: Terms>(
     for (at, binder) in list.iter().enumerate() {
         let earlier = vars.get(..at).unwrap_or(&[]);
         let ty = binder_type(kernel, telescope, binder, earlier)?;
-        if earlier.iter().any(|var| match var.kind() {
-            ValueKind::Var(lvl, _) => crate::matching::mentions(&ty, *lvl),
-            _ => false,
-        }) {
-            return Ok(None);
-        }
         let (Some(a), Some(b)) = (left.get(at), right.get(at)) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
         made.push(made_binder(binder.name));
-        types.push(eq(id, ty, a.clone(), b.clone()));
+        let names_earlier = earlier.iter().any(|var| match var.kind() {
+            ValueKind::Var(lvl, _) => crate::matching::mentions(&ty, *lvl),
+            _ => false,
+        });
+        if !names_earlier {
+            types.push(eq(id, ty, a.clone(), b.clone()));
+            continue;
+        }
+        // A field whose type names earlier fields has a type on each side:
+        // the left one is cast along the equality of the earlier fields to
+        // the right one's type, and compared there (`lang.md` 1.5).
+        let mine = binder_type(kernel, telescope, binder, left.get(..at).unwrap_or(&[]))?;
+        let theirs = binder_type(kernel, telescope, binder, right.get(..at).unwrap_or(&[]))?;
+        let cast = Value::new(ValueKind::Cast(mine, theirs.clone(), a.clone(), Few::new()));
+        types.push(eq(id, theirs, cast, b.clone()));
     }
     let first = placeholders(kernel, count, Origin::CHECKER)?;
     Ok(Some(Value::new(ValueKind::TupleTy(

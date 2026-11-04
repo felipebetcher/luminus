@@ -172,6 +172,11 @@ pub struct Cache {
     /// compares under, from which it reads the declared type of what it
     /// skips (`lang.md` 1.5).
     pub(crate) scope: crate::conv::Scope,
+    /// How many comparisons that fix the levels are running: inside one,
+    /// two sorts are one only at one level, and no equality of levels is
+    /// written. Cast-Refl asks so (`lang.md` 1.5): it checks that two
+    /// types are one, and makes no two levels one.
+    pub(crate) levels_fixed: u32,
 }
 
 impl Cache {
@@ -212,6 +217,7 @@ impl Cache {
         self.bound_values.clear();
         self.reading_bound = false;
         self.scope = crate::conv::Scope::default();
+        self.levels_fixed = 0;
     }
 
     /// How much work the kernel did since it was made: one for each time
@@ -1343,7 +1349,7 @@ pub(crate) fn proof_taken<S: Terms>(
     }
     for (index, given) in indices.iter().zip(&fixed) {
         let depth = index.reach().join_end(given.reach());
-        if !crate::conv::conv(kernel, depth, index, given)? {
+        if !crate::conv::conv_fixed(kernel, depth, index, given)? {
             return Ok(None);
         }
     }
@@ -1472,7 +1478,7 @@ fn cast_step<S: Terms>(
             }
             for (index, given) in fixed.iter().zip(wanted) {
                 let depth = index.reach().join_end(given.reach());
-                if !crate::conv::conv(kernel, depth, index, given)? {
+                if !crate::conv::conv_fixed(kernel, depth, index, given)? {
                     return Ok(None);
                 }
             }
@@ -2660,7 +2666,7 @@ fn step_at_head<S: Terms>(
             let depth = from.reach().join_end(to.reach());
             let from = whnf(kernel, from)?;
             let to = whnf(kernel, to)?;
-            let reduced = match crate::conv::conv(kernel, depth, &from, &to)? {
+            let reduced = match crate::conv::conv_fixed(kernel, depth, &from, &to)? {
                 true => Some(cast.clone()),
                 false => cast_step(kernel, &from, &to, cast)?,
             };

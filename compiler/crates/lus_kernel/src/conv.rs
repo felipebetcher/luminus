@@ -85,6 +85,28 @@ pub fn conv<S: Terms>(
     converts(kernel, None, depth, left, right)
 }
 
+/// [`conv`] with the levels fixed: two sorts are one only at one level,
+/// and no equality of levels is written. Cast-Refl asks so (`lang.md` 1.5,
+/// as the paper's rule checks its levels, 2025 7.2): a cast between two
+/// types is its value where they are one, and the test makes no two
+/// levels one.
+///
+/// # Called by
+///
+/// `crate::eval::step_at_head`, `crate::eval::proof_taken`,
+/// `crate::eval::cast_step`.
+pub(crate) fn conv_fixed<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+) -> Result<bool, Refusal> {
+    kernel.cache.levels_fixed = kernel.cache.levels_fixed.saturating_add(1);
+    let answer = conv(kernel, depth, left, right);
+    kernel.cache.levels_fixed = kernel.cache.levels_fixed.saturating_sub(1);
+    answer
+}
+
 /// [`conv`] in the context `cx`, whose locals give the types of the
 /// variables of the two values: what is skipped by its declared type is
 /// read there too, for a call of a variable as for a call of a global
@@ -835,6 +857,9 @@ fn shapes<S: Terms>(
         // types and is never a matter of conversion (`lang.md` 1.4).
         (V::Sort(one, _), V::Sort(other, _)) => {
             if one != other {
+                if kernel.cache.levels_fixed > 0 {
+                    return Ok(Answer::Different);
+                }
                 kernel.cache.levels.push((*one, *other));
             }
             Ok(Answer::Equal)
@@ -1054,7 +1079,10 @@ fn refl<S: Terms>(
     let ValueKind::Cast(from, to, cast, spine) = value.kind() else {
         return Ok(None);
     };
-    if compare(kernel, depth, from, to, mode)? != Answer::Equal {
+    kernel.cache.levels_fixed = kernel.cache.levels_fixed.saturating_add(1);
+    let found = compare(kernel, depth, from, to, mode);
+    kernel.cache.levels_fixed = kernel.cache.levels_fixed.saturating_sub(1);
+    if found? != Answer::Equal {
         return Ok(None);
     }
     let dropped = eval::replay(kernel, cast.clone(), spine, Origin::CHECKER)?;
