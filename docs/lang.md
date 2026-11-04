@@ -257,7 +257,9 @@ into a field held at `free`, and uses it more than once (LUS4001).
 
 A mark before `Type`, `type` or `function` is not a mark of a binder. It
 selects a set of types (rule 2 of 1.3), states the class of a `type`
-(section 2.4), or states the kind of a function (below).
+(section 2.4), or states the kind of a function (below). `prop` is written
+before `Type` and `type` only: a claim is a type, and a binder holds a proof
+as the class of its type says, so `prop` on a binder is LUS2018.
 
 | Mark | On | Result |
 |---|---|---|
@@ -276,6 +278,9 @@ selects a set of types (rule 2 of 1.3), states the class of a `type`
 | `free` | any type | error: a type is `free` by itself or cannot be |
 | `ghost`, `linear`, `tracked`, `free` | `Type` | a set of types (rule 2 of 1.3) |
 | `ghost`, `linear`, `tracked`, `free` | `type` | a stated class (section 2.4) |
+| `prop` | `Type` | the claims (rule 4 of 1.3) |
+| `prop` | `type` | a claim, of class `prop` (section 1.1) |
+| `prop` | anything else | error: a binder holds a proof as its type says |
 | `ghost`, `tracked` | `function` | an erased function, a tracked function |
 | `linear`, `free` | `function` | error: a function that runs writes no mark, and no function is used once |
 
@@ -416,7 +421,10 @@ position that runs or is tracked is reported at the mention (LUS4002).
    A mark on `Type` selects types. `free Type` is the types of class `free`. `linear
    Type` is the types of class `linear` or `free`: the types in the program.
    `tracked Type` is the types of class `tracked` or `ghost`: the types that are
-   not. `ghost Type` is the types of class `ghost`, and `Type` is every type. An
+   not. `ghost Type` is the types of class `ghost`, and `Type` is every type.
+   `prop Type` is the claims (rule 4). A claim is held and counted as a type
+   of class `ghost` is, so it is a member of `ghost Type` and of `tracked Type` too,
+   and a variable `P: prop Type` is of class `ghost`. An
    argument for a binder of a marked sort must have a class the sort holds,
    and that is checked at each call (LUS2019): `vec.get` leaves the element
    it reads in its cell, so it takes `T: free Type`, and at `T = Thread(R)` it
@@ -444,7 +452,11 @@ position that runs or is tracked is reported at the mention (LUS4002).
    proof, or refutes with no branch: which constructor proved a claim is
    no data. A claim of at most one constructor, whose fields are claims
    that do not name it, is taken apart wherever any value is expected:
-   `Empty` refutes.
+   `Empty` refutes. A claim of one constructor with a field that is no
+   claim is taken apart only where a proof is expected. A field of a proof
+   is read only where its type is a claim, in a type too: two proofs are
+   one value, and their fields would be one. Data taken out of a proof is
+   LUS2045.
 5. **Matching with nothing to look at.** In an erased position, and in a
    tracked function, any `match` is allowed. In a function that runs, a
    `match` on a value that is not in the program, erased or held `tracked`,
@@ -612,10 +624,10 @@ conversion.
 
 **Eta.** A function value `f` is convertible with `function (x) { f(x) }`.
 A value `e` of a tuple type is convertible with the tuple of its fields,
-`(a = e.a, b = e.b)`, and a value of a `type` of one constructor that
-refines no index with that constructor applied to its fields, `.C(a = e.a,
-b = e.b)`. So two values of a type of one constructor with no field are
-convertible: two values of `Unit` are one.
+`(a = e.a, b = e.b)`, and a value of a `type` of one constructor and no
+index with that constructor applied to its fields, `.C(a = e.a, b = e.b)`.
+So two values of a type of one constructor with no field are convertible:
+two values of `Unit` are one.
 
 **Claims.** Two proofs of one claim are convertible. Conversion takes two
 applications apart argument by argument, and skips two arguments whose
@@ -628,11 +640,13 @@ of a lemma is never unfolded: its value is a proof, and no rule reads a
 proof. What uses a lemma depends on its type alone.
 
 **Tokens.** Two values of a type that is all there is of them are
-convertible: a type of an `extern` former none of whose arguments is a
-`tracked Type`, such as `Access`, `Alloc`, `Shell` or `Stake`. A type of one
-constructor with no field, and a tuple of such types, are so by eta. Two
-tokens of one such type state one address, one content and one part. Each
-is still used once (section 1.1).
+convertible: a type of an `extern` former of `tracked Type` none of whose
+binders has the sort `tracked Type`, such as `Access`, `Alloc`, `Shell` or
+`Stake`. A type of one constructor with no field, and a tuple of such types,
+are so by eta. Conversion skips them as it skips claims, by the type an
+argument, a field or an item is declared at. Two tokens of one such type
+state one address, one content and one part. Each is still used once
+(section 1.1).
 
 **Equality.** `Eq(a, b)`, with `a` and `b` of a type `T`, is a claim that
 the checker computes from `T` once the head of `T` is known:
@@ -643,14 +657,20 @@ the checker computes from `T` once the head of `T` is known:
 | `prop Type`: `a` and `b` are claims | `(to: function (p: a) -> b, back: function (q: b) -> a)` |
 | a claim | `Unit` |
 | a tuple type | the tuple of the equalities of the fields |
-| a `type`, `a` and `b` written with one constructor | the tuple of the equalities of its fields; a field whose type mentions an earlier field is compared after a `cast` along the equality of that one |
+| a `type`, `a` and `b` written with one constructor | the tuple of the equalities of its fields |
 | a `type`, `a` and `b` written with two constructors | `Empty` |
 | `Quotient(U, r)`, `a` and `b` written `.Class(u)` and `.Class(v)` | `r(u, v)` |
 | `Type`: two function types | the equality of the parameter types, and under it the equality of the result types |
 | `Type`: two different formers, or a former and a function type | `Empty` |
 | `Type`: two applications of one former | a claim whose projections give, for each constructor, the equality of the types of its fields, and nothing more |
 
-Where `a` or `b` is stuck, `Eq(a, b)` is stuck with it. An integer, a float,
+The rows are tried in this order, so a claim gives `Unit` whatever its
+form. A field of a side is its component where the side is written with the
+tuple or the constructor, and its projection otherwise. Where the type of a
+field mentions an earlier field, the tuple and the `type` rows do not
+compute: the equality stays as it is written, and its proofs are `.Refl` and
+the hypotheses that say it. Where `a` or `b` is stuck, `Eq(a, b)` is stuck
+with it. An integer, a float,
 an address and an array are compared as the types they stand for (sections
 2.10 and 2.11). `.Refl` proves `Eq(a, a)` at every `T`. Two proofs of one
 equality are one value, as two proofs of any claim are, and the K rule of
@@ -669,7 +689,8 @@ value written with a constructor, it is that constructor with each field
 cast. On a quotient it is the class of the cast value. Between two claims it
 is the value, as any proof is. A `cast` compiles to its value: nothing runs
 (section 5). The `cast` of the prelude keeps its signature, `cast(Family,
-value, eq)`, and is a definition over the primitive.
+value, eq)`, and is a definition: a `match` on `eq` whose branch is
+`value`, which is that branch cast along `eq` (below).
 
 **Cast-Refl.** Where `A` and `B` are convertible, `cast(A, B, e, x)` is
 convertible with `x`, whatever `e` is. The rule applies once the two types
@@ -678,15 +699,26 @@ on either side and the congruence of two casts, and takes the first that
 holds.
 
 **Indexed types.** A constructor whose result type fixes an index, as
-`Self(m, m)` does, holds in the core a field of the equality between the
-index it fixes and the index of the value. `.Refl` fills it where the
-program builds the constructor, so the source writes nothing of it. A
+`Self(m, m)` does, holds the equality between the index it fixes and the
+index of the value. Where the program builds the constructor that equality
+is `.Refl`, and nothing of it is written, in the source or in the core: the
+index of a constructor is the one its result type fixes at its fields. A
+constructor whose index is another value is a constructor under a `cast`,
+where an index is equal to another and not convertible with it, as two
+functions equal at every point are, and the cast holds the equality. A
 `match` unifies the indices as section 2.6 says, and its branch is the value
-cast along those equalities: Cast-Refl takes the cast away wherever the two
-sides are convertible, so a `match` computes as it would on the constructor.
-A closed value of such a type may be a constructor under a `cast`, where an
-index is equal to another and not convertible with it, as two functions
-equal at every point are.
+cast along those equalities. So a `match` takes the branch of a constructor
+where the indices of the value convert with the ones the constructor fixes:
+on the constructor itself, and on a cast of it once Cast-Refl takes the cast
+away.
+
+A `match` on a proof reads no constructor: a proof says nothing by its
+value. Where the claim has one constructor, the `match` takes its branch
+where the indices of the type of the scrutinee convert with the ones that
+constructor fixes at the fields of the proof, whatever the proof is: a call
+of a lemma, a variable, a function. That is Cast-Refl at the indices. So
+`cast(Family, value, eq)` is `value` wherever its two sides are convertible,
+whatever `eq` is.
 
 **A bound.** The checker compares within a bound of the compiler. A
 comparison that reaches it is refused with an error that says so, never
@@ -713,7 +745,7 @@ attr    ::= name [ ( expr, ... ) ]
 block   ::= { stmt* [ expr ] }                        the last expression has no ;
 expr    ::= prefix* operand | expr op expr
 prefix  ::= mark | const                              in this order, each at most once
-mark    ::= free | linear | ghost | tracked
+mark    ::= free | linear | ghost | tracked | prop
 operand ::= primary postfix*                          no postfix after a primary that ends in }
 postfix ::= ( arg, ... ) | step | . ref | . await
 step    ::= . name | . deref | [ expr ]
@@ -879,9 +911,9 @@ it is ASCII. White space only separates tokens.
   a name is not a type by its first letter. `_` by itself is the hole.
 - The reserved words are `Type`, `type`, `function`, `match`, `as`, `else`,
   `loop`, `unbounded`, `pub`, `extern`, `self`, `Self`, `const`, `free`,
-  `linear`, `ghost`, `tracked`, `ref`, `mut`, `deref`, `async` and `await`. None of them can be a name, a
+  `linear`, `ghost`, `tracked`, `prop`, `ref`, `mut`, `deref`, `async` and `await`. None of them can be a name, a
   field included. `ref`, `deref` and `await` stand after a dot only, `async`
-  before `function` only, and `mut` at the head of a write only. `tuple`, `return`, `decreases`, `import` and `axiom` are names, and
+  before `function` only, `prop` before `Type` and `type` only, and `mut` at the head of a write only. `tuple`, `return`, `decreases`, `import` and `axiom` are names, and
   `Ref` is a name of the library.
 - A number is decimal digits: no separator, no other base. `-` right before
   the digits, with no white space between them, where an operand starts, is
@@ -13698,6 +13730,7 @@ name of another module is written behind the module's whole path,
 | LUS2042 | a `match` on an `Exited` | The scrutinee: "an `Exited` is never taken apart: give it back, in the result of the function, up to `main`" (section 4.2). |
 | LUS2043 | an `await` where no async body stops | One text for each cause, with the line of the `await`, then why and the fix as code: outside an async function, "`await` outside an async function: `name` is not `async`", fix "write `name = async function (...) -> T { ... }`, or await in an async function that calls it"; inside an expression, "the task stops here, and what is evaluated before it would be kept with no name", fix "bind it first: `x = e.await;` in front of the statement, and read `x` where the `await` stood"; in a lambda or a local function, "a lambda is a code address with no state of its own, so it cannot stop", fix "await before the lambda and pass the value in"; in the start value of a loop's state, "the loop has not begun, so no turn of it can stop", fix "bind it before the loop: `first = e.await; loop (x: T = first) { ... }`"; an async function that awaits itself, "`ping` awaits itself, through `pong`: its frame would hold a slot for its own frame, which has no size", fix "write the recursion as a loop over an explicit stack of the work left" (section 2.5). A part of the function not checked because another part failed is not listed, and a failed build of the parts is reported once. |
 | LUS2044 | what lives across an `await` cannot be kept | One text for each cause, naming the value, the field and the line of the `await`, once, then why and the fix: a token in a field that nothing after the `await` names, "`held` cannot live across this `await`: its field `held.listen` is a token that nothing after it names", fix "name `held` after the `await`, which keeps it whole, or take it apart before it"; a value whose type names what the driver gives, "`same` cannot live across this `await`: its type names `done`, which the driver gives again at each step", fix "use `same` before the `await`, or make it again after it from what the driver gives there"; a request that names it, "this request names `host`, which the driver gives the step again where it resumes"; code after a loop that awaits that names what the loop binds, "the code after the loop at line 6 names `count`, which the loop binds", fix "give the `count` of the loop another name"; a request that names a fact a pattern left out, "this request names the `proof` that `.Yes` leaves out at line 18, which has no name", fix "name it where it is bound, `.Yes(proof = below) = i < n`, and leave the argument that reads it out" (section 2.5). |
+| LUS2045 | data taken out of a proof | The claim, and what was taken out of it: "this `match` on a proof of `Le(a, b)` gives a `Nat`: which constructor proved a claim is no data, so it gives a claim or refutes", and "this reads data out of a proof of `Holds(xs)`: only a field that is a claim is read". The fix is a `ghost type` for the data (rule 4 of 1.3). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lex` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |
