@@ -1271,13 +1271,13 @@ pub fn is_c_scalar(program: &Program, ctype: CType) -> bool {
 }
 
 /// True for a C type C passes as it is among the arguments of `...`: an
-/// integer of 32 or 64 bits, or an address. C promotes a narrower integer
-/// to `int` first, and passes a struct in a way of its own on each target
-/// (`lang.md` 5).
+/// integer of 32 or 64 bits, an address, or a `double`. C promotes a
+/// narrower integer to `int` first and a `float` to `double`, and passes a
+/// struct in a way of its own on each target (`lang.md` 5).
 pub fn passes_unpromoted(ctype: CType) -> bool {
     matches!(
         ctype,
-        CType::Leaf(Ty::I32 | Ty::I64 | Ty::Ptr)
+        CType::Leaf(Ty::I32 | Ty::I64 | Ty::Ptr | Ty::F64)
             | CType::Signed(Ty::I32 | Ty::I64)
             | CType::ConstPtr
             | CType::Int

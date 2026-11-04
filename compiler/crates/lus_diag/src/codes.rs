@@ -277,9 +277,6 @@ codes! {
     /// An `extern` symbol whose argument or result holds a code address,
     /// which C would call with its own convention.
     CODE_TO_C = 6011, "a code address crosses to C";
-    /// An `extern` symbol whose argument or result holds a float, which no
-    /// C prototype carries yet.
-    FLOAT_TO_C = 6012, "a float crosses to C";
     /// A declared C function written with `...` that takes after it what C
     /// promotes or passes in a way of its own, or nothing before it.
     VARIADIC_TAKES_WHAT_C_DOES_NOT_PASS = 6013, "a C function with `...` takes what C does not pass there";
@@ -311,7 +308,7 @@ codes! {
 /// take its number again.
 pub const RETIRED: &[u16] = &[
     6, 1001, 1008, 2004, 2005, 2007, 3004, 4007, 4009, 4010, 4011, 4012, 4013, 4014, 4015, 4017,
-    6003, 6007, 9001, 9004,
+    6003, 6007, 6012, 9001, 9004,
 ];
 
 /// The "Error" column of the row of a retired code.

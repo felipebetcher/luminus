@@ -1,0 +1,10 @@
+C takes and gives an f32
+and f64 beside an integer
+C takes and gives a struct of two f32
+and of three f64
+and an f64 beside an integer
+and the integer beside it
+and an f32 in a word with an integer
+and a struct after every vector register
+1.50 and 0.125, through printf
+exit 0

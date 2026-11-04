@@ -4104,7 +4104,8 @@ lays out every type by its own code. Where it compiles a type whose
 difference (section 5).
 
 **Floats.** `f32` and `f64` are the binary32 and the binary64 formats of
-IEEE-754. The two are one declared former of `floats.lus`, of class `*`, in the
+IEEE-754, C's `float` and `double` where they cross to C (section 5). The
+two are one declared former of `floats.lus`, of class `*`, in the
 backend's table, which a program reaches by a path, `std.floats`:
 
 ```
@@ -13018,10 +13019,25 @@ definition and every tracked function. After that:
     the function it names has the convention of the program, not C's, so
     C could not call it. A binder in the program or a result whose type
     holds a function that runs, on its own or in a field, is an error
-    (LUS6011). A float crosses in no way yet: a binder in the program or a
-    result whose type holds a `Float`, on its own or in a field, is an
-    error (LUS6012), and a program passes its bits, `to_bits` of it, or the
-    address of a cell that holds it. A vector crosses in no way: a binder
+    (LUS6011). An `f32` is C's `float` and an `f64` its `double`, on its
+    own or in a field. A float crosses where the C convention of the
+    target puts it, which the backend follows: on its own in a vector
+    register on both targets. A record crosses by the rules of the target
+    for a struct, its floats among its fields. On x86-64 System V each
+    eight bytes of a record of 16 bytes or less is of the SSE class where
+    every scalar in it, of every constructor of a union, is a float, and
+    of the INTEGER class otherwise; an SSE word goes in a vector register,
+    as `double`, `<2 x float>` or `float`, and an INTEGER word in an
+    integer register. A call has six integer registers and eight vector
+    ones, counted apart: a record that does not find a register for each
+    of its words goes through memory whole, or, of one word with no
+    integer register left, on the stack as an integer of its size. On
+    arm64 a record of one to four floats of one type and nothing else, a
+    homogeneous aggregate, crosses in that many vector registers whatever
+    its size, an argument as `[n x float]` or `[n x double]` and a result
+    as the struct of them; any other record crosses as it does with no
+    float, in words. A variant with a tag is never a homogeneous
+    aggregate. A vector crosses in no way: a binder
     in the program or a result whose type holds a `Vector`, on its own or
     in a field, is an error (LUS6015), and a program passes the address of
     a cell that holds it. Tokens and erased
@@ -13055,10 +13071,15 @@ definition and every tracked function. After that:
     stands there and the result are scalars. A binder written after `...`
     crosses to C: a token, an erased binder or a value of no size there is
     an error, and so is an integer narrower than 32 bits, a `Byte` or a
-    variant, which C promotes to `int` before such a call, and a struct,
-    which each target passes there in its own way: write a `u32`, an `i32`,
-    a wider integer or a `Ref` (LUS6013). A binder the checker adds for a
-    `_` there is erased, and is no error.
+    variant, which C promotes to `int` before such a call, an `f32`, which
+    C promotes to `double`, and a struct, which each target passes there in
+    its own way: write a `u32`, an `i32`, a wider integer, a `Ref` or an
+    `f64` (LUS6013). An `f64` there goes where the target passes a `double`
+    of `...`: on the stack on Apple arm64, and in the next vector register
+    on x86-64, where `%al` is a bound of the count of vector registers the
+    call fills, which the code generator sets from the type written at the
+    call. A binder the checker adds for a `_` there is erased, and is no
+    error.
     A declared C function is called and never a function value: its address
     has C's convention, and a function value the program's (LUS6014). A
     function of the program that calls it is one.
@@ -13696,8 +13717,8 @@ name of another module is written behind the module's whole path,
 | LUS6009 | a declared type in the program that the backend does not know | The declaration: a declared `* Type` or `1 Type` has to be in the backend's table. A token is declared `tracked Type`, and an opaque C type `0 Type`, held behind a `Ref` (section 2.2). Every run reports it, whether or not the program holds a value of the type. |
 | LUS6010 | an array crosses to C by value | The call and the `extern`: "pass its address, a `Ref(Array(..))`, or put the array in a record". |
 | LUS6011 | a code address crosses to C | The call and the `extern`: "C calls with its own convention, and a function of the program has another". |
-| LUS6012 | a float crosses to C | The call and the `extern`: "no float crosses to C yet: pass its bits, `to_bits` of it, or the address of a cell that holds it". |
-| LUS6013 | a C function with `...` takes what C does not pass there | The call, the `extern` and the binder: one after `...` narrower than 32 bits, "C promotes it to `int` before the call: write `u32` or `i32`"; a struct, "pass its address"; a token or a value of no size, "put it before `...`"; nothing that crosses before `...`; a struct before it or as the result (section 5). |
+| LUS6012 | retired | Was "a float crosses to C". A float crosses where the C convention of the target puts it (section 5). |
+| LUS6013 | a C function with `...` takes what C does not pass there | The call, the `extern` and the binder: one after `...` narrower than 32 bits, "C promotes it to `int` before the call: write `u32` or `i32`"; an `f32`, "C promotes it to `double` before the call: write an `f64`"; a struct, "pass its address"; a token or a value of no size, "put it before `...`"; nothing that crosses before `...`; a struct before it or as the result (section 5). |
 | LUS6014 | a declared C function is used as a function value | The mention and the `extern`: "call it, or wrap the call in a function of the program" (section 5). |
 | LUS6015 | a vector crosses to C | The call and the `extern`: "no vector crosses to C: pass the address of a cell that holds it". |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |

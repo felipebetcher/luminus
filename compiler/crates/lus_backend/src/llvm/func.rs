@@ -28,7 +28,7 @@ use std::fmt::Write as _;
 
 use crate::abi::{
     Crossing, Crossings, Pass, Word, block_type, parameter_words, result_words, sret_parameter,
-    struct_parameters, struct_result, words_stay_whole, words_type,
+    struct_parameters, struct_result, whole_type, word_offset, words_stay_whole,
 };
 use crate::layout::{Layouts, Target};
 use crate::llvm::atomic::{barrier_after_store, barrier_before_read, branch_on_read, order_text};
@@ -161,6 +161,8 @@ enum Back {
     Words {
         /// The LLVM type of each word.
         words: Vec<Word>,
+        /// The byte each word sits at in the block.
+        offsets: Vec<u64>,
         /// The LLVM type the call gives back.
         whole: String,
         /// The block of memory the words are written into.
@@ -2130,9 +2132,10 @@ impl<'a> Func<'a> {
         let path = format!("b{}.i{number}", self.at);
         let mut list =
             self.c_argument_list(out, &path, &found.params, &crossings, &places, args)?;
-        // What a call passes after `...` is a word or an integer of 32 bits
-        // or more, of the type of its operand: LLVM's backend puts it where
-        // the target passes the arguments of `...` (`lang.md` 5).
+        // What a call passes after `...` is a word, an integer of 32 bits
+        // or more or a double, of the type of its operand: LLVM's backend
+        // puts it where the target passes the arguments of `...`, and on
+        // x86-64 sets `%al` from the type of the call (`lang.md` 5).
         for arg in tail {
             let CArg::Leaf(value) = arg else {
                 return Err(self.broken("an argument after `...` is a struct"));
@@ -2178,8 +2181,13 @@ impl<'a> Func<'a> {
                         return Err(self.broken("this call gives back a struct of no LLVM type"));
                     };
                     ret = whole.clone();
+                    let words = result_words(target, crossing);
+                    let offsets = (0..words.len())
+                        .map(|index| word_offset(crossing, index))
+                        .collect();
                     back = Back::Words {
-                        words: result_words(target, crossing),
+                        words,
+                        offsets,
                         whole,
                         place,
                     };
@@ -2279,10 +2287,12 @@ impl<'a> Func<'a> {
             }
             Back::Words {
                 words,
+                offsets,
                 whole,
                 place,
             } => {
                 let (words, whole, place) = (words.clone(), whole.clone(), place.clone());
+                let offsets = offsets.clone();
                 let given = self.names.take();
                 let _ = writeln!(out, "  {given} = {}", call.text());
                 for (index, word) in words.iter().enumerate() {
@@ -2295,7 +2305,7 @@ impl<'a> Func<'a> {
                     };
                     let frozen = self.names.take();
                     let _ = writeln!(out, "  {frozen} = freeze {} {piece}", word.text());
-                    let at = u64::try_from(index).unwrap_or(0);
+                    let at = offsets.get(index).copied().unwrap_or(0);
                     let address = self.word_address(out, &place, at);
                     let _ = writeln!(
                         out,
@@ -2854,8 +2864,7 @@ impl<'a> Func<'a> {
         let words = parameter_words(target, crossing);
         let mut loaded = Vec::with_capacity(words.len());
         for (index, word) in words.iter().enumerate() {
-            let at = u64::try_from(index).unwrap_or(0);
-            let address = self.word_address(out, place, at);
+            let address = self.word_address(out, place, word_offset(crossing, index));
             let raw = self.names.take();
             let _ = writeln!(
                 out,
@@ -2867,8 +2876,10 @@ impl<'a> Func<'a> {
             loaded.push(frozen);
         }
         if words_stay_whole(target) {
-            let kind = words_type(&words);
-            let value = if let [only] = loaded.as_slice() {
+            let kind = whole_type(crossing, &words);
+            let value = if let [only] = loaded.as_slice()
+                && !crossing.homogeneous
+            {
                 only.clone()
             } else {
                 let mut held = "poison".to_string();
@@ -2909,8 +2920,7 @@ impl<'a> Func<'a> {
     }
 
     /// The address of one word of a block of memory.
-    fn word_address(&mut self, out: &mut String, base: &str, index: u64) -> String {
-        let offset = index.saturating_mul(8);
+    fn word_address(&mut self, out: &mut String, base: &str, offset: u64) -> String {
         if offset == 0 {
             return base.to_string();
         }

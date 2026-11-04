@@ -1,10 +1,12 @@
-// After `...` C passes an integer of 32 bits or more or an address as it
-// is; it promotes a narrower integer to `int` first, and passes a struct in
-// a way of its own on each target. So what a declaration takes after `...`
-// is a word, a `u32`, an `i32` or wider, or a `Ref`, never a token, and
-// something with a size stands before it (lang.md 5).
+// After `...` C passes an integer of 32 bits or more, an address or a
+// `double` as it is; it promotes a narrower integer to `int` and a `float`
+// to `double` first, and passes a struct in a way of its own on each
+// target. So what a declaration takes after `...` is a word, a `u32`, an
+// `i32` or wider, a `Ref` or an `f64`, never a token, and something with a
+// size stands before it (lang.md 5).
 
 (Event, Host, exit, Exited) = std.effects;
+(f32) = std.floats;
 
 Pair = (a: u32, b: u32);
 
@@ -15,6 +17,7 @@ extern byte: function (descriptor: i32, ..., small: u8) -> (result: i32);
 extern decision: function (descriptor: i32, ..., flag: Flag) -> (result: i32);
 extern erased: function (descriptor: i32, ..., flag: Bool) -> (result: i32);
 extern paired: function (descriptor: i32, ..., pair: Pair) -> (result: i32);
+extern single: function (descriptor: i32, ..., x: f32) -> (result: i32);
 extern token: function (descriptor: i32, ..., done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), result: i32);
 extern nothing_before: function (done: List(Event), host: Host(done), ..., value: i32) -> (host: Host(append(_, done)), result: i32);
 
@@ -23,6 +26,7 @@ b = function (d: i32) -> i32 { byte(descriptor = d, small = 1).result };   //~ E
 c = function (d: i32) -> i32 { decision(descriptor = d, flag = .On).result };   //~ ERROR LUS6013
 h = function (d: i32) -> i32 { erased(descriptor = d, flag = .Yes).result };   //~ ERROR LUS6013
 e = function (d: i32) -> i32 { paired(descriptor = d, pair = (a = 1, b = 2)).result };   //~ ERROR LUS6013
+i = function (d: i32) -> i32 { single(descriptor = d, x = 1.5).result };   //~ ERROR LUS6013
 
 f = function (done: List(Event), host: Host(done), d: i32) -> (host: Host(append(_, done)), result: i32) {
     token(descriptor = d)   //~ ERROR LUS6013
@@ -40,5 +44,6 @@ pub main = function (host: Host(.Nil)) -> Exited {
     fourth = e(d = result);
     fifth = h(d = result);
     sixth = f(d = result).result;
+    seventh = i(d = result);
     exit(status = 0)
 };

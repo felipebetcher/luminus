@@ -1169,27 +1169,22 @@ pub(crate) fn holds_code(program: &Program, ctype: CType) -> bool {
     holds(program, ctype, |ty| ty == Ty::Code)
 }
 
-/// True when a C type holds a float, as its own leaf, in a struct it names
-/// or in a variant it holds, however deep.
-pub(crate) fn holds_float(program: &Program, ctype: CType) -> bool {
-    holds(program, ctype, Ty::is_float)
-}
-
 /// True when a C type holds a vector, as its own leaf, in a struct it names
 /// or in a variant it holds, however deep.
 pub(crate) fn holds_vector(program: &Program, ctype: CType) -> bool {
     holds(program, ctype, |ty| ty.vector().is_some())
 }
 
-/// True when a C type may cross: it holds no code address, no float and no
-/// vector, and a struct it names has no more leaves than cross.
+/// True when a C type may cross: it holds no code address and no vector,
+/// and a struct it names has no more leaves than cross. A float crosses in
+/// the registers the C ABI of the target gives it (`crate::abi`).
 pub(crate) fn crosses(program: &Program, ctype: CType) -> bool {
     if let CType::Struct(id) = ctype
         && program.layout_leaves(id).is_err()
     {
         return false;
     }
-    !holds_code(program, ctype) && !holds_float(program, ctype) && !holds_vector(program, ctype)
+    !holds_code(program, ctype) && !holds_vector(program, ctype)
 }
 
 /// One thing the walk for a code address still has to look into.
@@ -2261,14 +2256,14 @@ fn check_call_symbol(
             },
         );
     }
-    // After `...` a call passes words and integers of 32 bits or more,
-    // which C passes there as they are (`lang.md` 5).
+    // After `...` a call passes words, integers of 32 bits or more and
+    // doubles, which C passes there as they are (`lang.md` 5).
     for (index, arg) in args.iter().enumerate().skip(symbol.params.len()) {
         let passed = match arg {
             CArg::Leaf(value) => body.read(*value, None, site, errors),
             CArg::Struct(..) | CArg::Block(_) => None,
         };
-        if symbol.variadic && !matches!(passed, Some(Ty::I32 | Ty::I64 | Ty::Ptr)) {
+        if symbol.variadic && !matches!(passed, Some(Ty::I32 | Ty::I64 | Ty::Ptr | Ty::F64)) {
             let param = as_index(index);
             report(errors, at, RirErrorKind::WrongCArg { param });
         }

@@ -1,0 +1,59 @@
+// A float crosses to C in the registers the C convention of the target
+// gives it (lang.md 5): alone, in a struct of floats, and in a struct
+// beside an integer. `printf` takes doubles after `...`, and the call says
+// how many vector registers it fills.
+//
+// `floats_across_c.c` defines the functions C runs.
+
+(Event, Host, Str, puts) = std.effects;
+(Ref, Access) = std.memory;
+(f32, f64) = std.floats;
+
+Pair = (a: f32, b: f32);
+Triple = (a: f64, b: f64, c: f64);
+Mixed = (d: f64, w: u64);
+Counted = (f: f32, n: u32);
+
+extern scale: function (x: f32, by: f32) -> f32;
+extern mix: function (a: f64, n: u64, b: f32, c: f64) -> f64;
+extern swap: function (p: Pair) -> Pair;
+extern shift: function (t: Triple, by: f64) -> Triple;
+extern twice: function (m: Mixed) -> Mixed;
+extern next: function (c: Counted) -> Counted;
+extern after_eight: function (a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, m: Mixed) -> f64;
+
+extern print_two: function (
+    done: List(Event),
+    host: Host(done),
+    format: Ref(Str),
+    format_bytes: 0 Str,
+    format_read: Access(format, format_bytes, part = _),
+    ...,
+    x: f64,
+    y: f64,
+) -> (host: Host(append(_, done)), format_read, count: i32) = "printf";
+
+alone = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+    match scale(x = 1.5, by = 4.0) == 6.0 { .Yes { puts(text = "C takes and gives an f32"); } .No { puts(text = "the f32 C gave is wrong"); } };
+    match mix(a = 0.5, n = 2, b = 0.25, c = 1.25) == 4.0 { .Yes { puts(text = "and f64 beside an integer"); } .No { puts(text = "the f64 C gave is wrong"); } };
+};
+
+structs = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+    swapped = swap(p = (a = 1.0, b = 2.0));
+    match swapped.a == 2.0 { .Yes { puts(text = "C takes and gives a struct of two f32"); } .No { puts(text = "the pair C gave is wrong"); } };
+    shifted = shift(t = (a = 1.0, b = 2.0, c = 3.0), by = 0.5);
+    match shifted.c == 3.5 { .Yes { puts(text = "and of three f64"); } .No { puts(text = "the triple C gave is wrong"); } };
+    doubled = twice(m = (d = 1.25, w = 3));
+    match doubled.d == 2.5 { .Yes { puts(text = "and an f64 beside an integer"); } .No { puts(text = "the f64 of the mixed struct is wrong"); } };
+    match doubled.w == 6 { .Yes { puts(text = "and the integer beside it"); } .No { puts(text = "the integer of the mixed struct is wrong"); } };
+    counted = next(c = (f = 0.5, n = 7));
+    match counted.f == 1.5 { .Yes { puts(text = "and an f32 in a word with an integer"); } .No { puts(text = "the f32 of the counted struct is wrong"); } };
+    total = after_eight(a = 1.0, b = 2.0, c = 3.0, d = 4.0, e = 5.0, f = 6.0, g = 7.0, h = 8.0, m = (d = 0.5, w = 4));
+    match total == 40.5 { .Yes { puts(text = "and a struct after every vector register"); } .No { puts(text = "the struct after eight doubles is wrong"); } };
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    alone();
+    structs();
+    print_two(format = "%.2f and %.3f, through printf\n", x = 1.5, y = 0.125);
+};

@@ -24,7 +24,7 @@ use std::fmt::Write as _;
 
 use crate::abi::{
     Crossing, Pass, Word, block_type, parameter_words, result_words, sret_parameter,
-    struct_parameters, struct_result, words_stay_whole, words_type,
+    struct_parameters, struct_result, whole_type, word_offset, words_stay_whole,
 };
 use crate::layout::Layouts;
 use crate::llvm::func::{BLOCK_ALIGN, convention};
@@ -85,9 +85,9 @@ impl Writer<'_> {
         address
     }
 
-    /// The address of one word of a block of memory.
-    fn word_address(&mut self, base: &str, index: usize) -> String {
-        let offset = u64::try_from(index).unwrap_or(0).saturating_mul(8);
+    /// The address of the byte `offset` of a block of memory, where one of
+    /// its words sits.
+    fn word_address(&mut self, base: &str, offset: u64) -> String {
         if offset == 0 {
             return base.to_string();
         }
@@ -333,10 +333,10 @@ pub fn entry_text(
                 let words = parameter_words(target, crossing);
                 let place = w.block_of_memory(crossing.size);
                 let handed: Vec<String> = if words_stay_whole(target) {
-                    let whole = words_type(&words);
+                    let whole = whole_type(crossing, &words);
                     list.push(format!("{whole} {name}"));
                     types.push(whole.clone());
-                    if words.len() == 1 {
+                    if words.len() == 1 && !crossing.homogeneous {
                         vec![name.clone()]
                     } else {
                         let mut pieces = Vec::with_capacity(words.len());
@@ -359,7 +359,7 @@ pub fn entry_text(
                     pieces
                 };
                 for (at, (word, piece)) in words.iter().zip(&handed).enumerate() {
-                    let address = w.word_address(&place, at);
+                    let address = w.word_address(&place, word_offset(crossing, at));
                     let _ = writeln!(
                         w.body,
                         "  store {} {piece}, ptr {address}, align {BLOCK_ALIGN}",
@@ -497,7 +497,7 @@ pub fn entry_text(
             let words: Vec<Word> = result_words(target, crossing);
             let mut loaded = Vec::with_capacity(words.len());
             for (at, word) in words.iter().enumerate() {
-                let address = w.word_address(&place, at);
+                let address = w.word_address(&place, word_offset(crossing, at));
                 let raw = w.names.take();
                 let _ = writeln!(
                     w.body,

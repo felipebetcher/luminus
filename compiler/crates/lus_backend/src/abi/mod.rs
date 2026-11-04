@@ -6,8 +6,9 @@
 //! emitter follows the answer.
 //!
 //! What crosses: a leaf (an integer of any width, a `byte` as an `unsigned
-//! char`, an address, a variant with no field as a word, a niche variant as its
-//! address), a signed integer, `Int`, a struct, and a variant with fields,
+//! char`, a float as a `float` or a `double`, an address, a variant with no
+//! field as a word, a niche variant as its address), a signed integer,
+//! `Int`, a struct, and a variant with fields,
 //! which crosses as the struct of lang.md 5: the tag word, then the payload.
 //! An array inside a struct is its elements one after the other, which is
 //! what C makes of `T a[n]` in a struct. A struct of size 0 does not cross,
@@ -22,27 +23,35 @@
 //!
 //! **The rule, both targets.** A struct of up to 8 bytes is [`Pass::Words`]
 //! of one, of up to 16 bytes [`Pass::Words`] of two, larger is
-//! [`Pass::Memory`]. With only integer and pointer leaves there is no
-//! floating point class and no homogeneous aggregate; when `f64` comes, this
-//! rule grows and `tests/abi.rs` says so first.
+//! [`Pass::Memory`]. A float leaf, `float` or `double`, crosses on its own
+//! in a vector register on both targets.
 //!
-//! **x86-64 System V.** Six integer registers. A `Memory` result takes the
-//! first for its address. Parameters are taken left to right: `Direct` takes
-//! one, `Words(n)` takes `n` when `n` are free, and when they are not it
-//! becomes `Memory` and takes none. Later `Direct` arguments still take what
-//! is free. Each word of a struct in registers has a type of its own: the
-//! scalar that starts the word, when it is a word, an address, or a narrower
-//! integer with nothing after it in the word; and otherwise an integer of as
-//! many bytes as the struct has left, eight at most, so three bytes cross
-//! as an `i24`. In a variant the scalar that starts the payload is the one
-//! of the constructor C keeps the union as: the one of the largest
-//! alignment, and of the largest size among those. A struct that holds a
-//! scalar where the alignment of that scalar does not divide, as a field at
-//! alignment 1 may sit, goes through memory whatever its size.
+//! **x86-64 System V.** Six integer registers and eight vector ones. Each
+//! word of a struct is of one class: SSE where every scalar in it, of every
+//! member of a union, is a float, and INTEGER otherwise. A `Memory` result
+//! takes the first integer register for its address. Parameters are taken
+//! left to right: `Direct` takes one register of its class, `Words(n)` takes
+//! one of each word's class when all are free, and when they are not it
+//! becomes `Memory` and takes none, or, with no integer register left and
+//! one word, lands on the stack as an integer of its size. Later arguments
+//! still take what is free. Each word of a struct in registers has a type of
+//! its own. An SSE word is `double`, `<2 x float>` where two floats sit in
+//! it, or `float` where one sits alone. An INTEGER word is the scalar that
+//! starts it, when it is a word, an address, or a narrower integer with
+//! nothing after it in the word; and otherwise an integer of as many bytes
+//! as the struct has left, eight at most, so three bytes cross as an `i24`.
+//! In a variant the scalar that starts the payload is the one of the
+//! constructor C keeps the union as: the one of the largest alignment, and
+//! of the largest size among those. A struct that holds a scalar where the
+//! alignment of that scalar does not divide, as a field at alignment 1 may
+//! sit, goes through memory whatever its size.
 //!
-//! **arm64 macOS.** No counting: a small struct stays whole. As an argument
-//! it is whole words, whatever its size. As a result of up to 8 bytes it is
-//! an integer of exactly its size.
+//! **arm64 macOS.** No counting: a small struct stays whole. A homogeneous
+//! aggregate, one to four floats of one type and nothing else, crosses in
+//! that many vector registers, an argument as `[n x float]` or
+//! `[n x double]` and a result as the literal struct of them, whatever its
+//! size. Any other struct as an argument is whole words, whatever its size,
+//! and as a result of up to 8 bytes an integer of exactly its size.
 //!
 //! `clang` is the specification here, as it is for [`crate::layout`], and
 //! `tests/abi.rs` compares every answer of this module with the `declare` line
@@ -54,12 +63,19 @@ use crate::rir::{CType, Lay, LayoutId, LeavesError, MOST_LEAVES, Program, Symbol
 /// How many integer registers the C ABI of x86-64 hands arguments in.
 const INTEGER_REGISTERS: u8 = 6;
 
+/// How many vector registers the C ABI of x86-64 hands arguments in.
+const VECTOR_REGISTERS: u8 = 8;
+
+/// The most floats a homogeneous aggregate of arm64 holds.
+const MOST_MEMBERS: u64 = 4;
+
 /// How one parameter or one result of a C function crosses.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pass {
     /// A leaf or an `Int`: one LLVM argument of the type it has.
     Direct,
-    /// A struct as that many words in registers. It is 1 or 2.
+    /// A struct as that many words in registers: 1 or 2, or on arm64 the
+    /// count of floats of a homogeneous aggregate, 1 to 4.
     Words(u8),
     /// A struct through memory.
     Memory {
@@ -101,7 +117,8 @@ impl std::fmt::Display for AbiError {
     }
 }
 
-/// The LLVM type of one machine word that crosses.
+/// The LLVM type of one machine word that crosses, or of one float of a
+/// homogeneous aggregate.
 ///
 /// An address stays an address wherever the C ABI lets it: word by word on
 /// x86-64, and on arm64 for a struct whose every scalar is an address. It does
@@ -120,6 +137,13 @@ pub enum Word {
     /// An integer of that many bytes, fewer than eight: `i8`, `i16`, `i24`
     /// and so on. It is what a struct that ends inside the word crosses as.
     Short(u8),
+    /// `float`: one float, alone in a word of the SSE class or a member of a
+    /// homogeneous aggregate.
+    Float,
+    /// `double`.
+    Double,
+    /// `<2 x float>`: two floats in one word of the SSE class.
+    Floats,
 }
 
 impl Word {
@@ -129,6 +153,23 @@ impl Word {
             Word::Int => "i64".to_string(),
             Word::Pointer => "ptr".to_string(),
             Word::Short(bytes) => format!("i{}", u32::from(bytes) * 8),
+            Word::Float => "float".to_string(),
+            Word::Double => "double".to_string(),
+            Word::Floats => "<2 x float>".to_string(),
+        }
+    }
+
+    /// True when it goes in a vector register: a word of the SSE class.
+    pub fn is_vector(self) -> bool {
+        matches!(self, Word::Float | Word::Double | Word::Floats)
+    }
+
+    /// How many bytes it takes.
+    fn size(self) -> u64 {
+        match self {
+            Word::Float => 4,
+            Word::Short(bytes) => u64::from(bytes),
+            Word::Int | Word::Pointer | Word::Double | Word::Floats => 8,
         }
     }
 
@@ -167,6 +208,11 @@ pub struct Crossing {
     /// True when every scalar it holds is an address. `clang` writes a pointer
     /// and not a word for such a struct on arm64.
     pub all_pointers: bool,
+    /// True when it is a homogeneous aggregate of arm64: its words are its
+    /// floats, one after the other, and not machine words.
+    pub homogeneous: bool,
+    /// True when it is a float leaf, which crosses in a vector register.
+    pub vector: bool,
     /// True when this parameter is a `Words(1)` that found no register free,
     /// so its one word lands on the stack. `clang` coerces such a struct to
     /// an integer of its size whatever its word holds, and does not go
@@ -219,7 +265,7 @@ pub fn crossings(
     // What x86-64 makes of a small struct with a scalar off its alignment.
     let through_memory = |mut found: Crossing| {
         let small = matches!(found.pass, Pass::Words(_));
-        if target == Target::X8664Linux && found.misaligned && small {
+        if target == Target::X8664Linux && found.misaligned && small && !found.homogeneous {
             found.pass = Pass::Memory { size: found.size };
         }
         found
@@ -250,28 +296,38 @@ pub fn crossings(
     })
 }
 
-/// The register counting of x86-64 System V.
+/// The register counting of x86-64 System V, of the integer registers and
+/// of the vector ones apart.
 ///
-/// A struct is never split between registers and the stack, so a `Words(2)`
-/// that does not fit goes through memory whole and takes no register at all. A
-/// `Words(1)` that finds none stays a `Words(1)`: `clang` lets one eightbyte
-/// land on the stack as a plain `i64` and does not go through `byval`, so the
-/// pass does not change and only the type of its word does
+/// A struct is never split between registers and the stack, so a struct
+/// that does not find a register for each of its words goes through memory
+/// whole and takes no register at all. One exception: where no integer
+/// register is left and the struct is one word, `clang` lets it land on the
+/// stack as a plain integer of its size and does not go through `byval`, so
+/// the pass does not change and only the type of its word does
 /// ([`Crossing::on_stack`]). The arguments after either still take what is
 /// free.
 fn count_registers(passes: &mut [Pass], params: &mut [Crossing], result: Option<Pass>) {
-    let mut free = INTEGER_REGISTERS;
+    let mut integers = INTEGER_REGISTERS;
+    let mut vectors = VECTOR_REGISTERS;
     if matches!(result, Some(Pass::Memory { .. })) {
         // The address the result is written to is the first argument.
-        free = free.saturating_sub(1);
+        integers = integers.saturating_sub(1);
     }
     for (pass, found) in passes.iter_mut().zip(params) {
         match *pass {
-            Pass::Direct => free = free.saturating_sub(1),
-            Pass::Words(count) => {
-                if free >= count {
-                    free -= count;
-                } else if count <= 1 {
+            Pass::Direct if found.vector => vectors = vectors.saturating_sub(1),
+            Pass::Direct => integers = integers.saturating_sub(1),
+            Pass::Words(_) => {
+                let wanted = found.words.iter().filter(|word| word.is_vector()).count();
+                let wanted = u8::try_from(wanted).unwrap_or(u8::MAX);
+                let others = u8::try_from(found.words.len())
+                    .unwrap_or(u8::MAX)
+                    .saturating_sub(wanted);
+                if integers >= others && vectors >= wanted {
+                    integers -= others;
+                    vectors -= wanted;
+                } else if integers == 0 && found.size <= 8 {
                     found.on_stack = true;
                 } else {
                     *pass = Pass::Memory { size: found.size };
@@ -307,8 +363,12 @@ pub fn crossing(program: &Program, layouts: &Layouts, ctype: CType) -> Result<Cr
             aggregate(program, layouts, ctype, &def.name, (size, align), leaves)
         }
         // Every other leaf is one scalar, of the size the target gives it.
+        // A float goes in a vector register.
         CType::Leaf(ty) | CType::Signed(ty) => match layouts.of_ty(ty) {
-            Some(found) => Ok(direct(found.size)),
+            Some(found) => Ok(Crossing {
+                vector: ty.is_float(),
+                ..direct(found.size)
+            }),
             None => Err(AbiError::Broken(format!(
                 "the type {ty:?} has no size on the target"
             ))),
@@ -356,6 +416,8 @@ fn direct(size: u64) -> Crossing {
         align: size,
         words: Vec::new(),
         all_pointers: false,
+        homogeneous: false,
+        vector: false,
         on_stack: false,
         misaligned: false,
         leaves: Vec::new(),
@@ -377,21 +439,34 @@ fn aggregate(
         return Err(AbiError::EmptyStruct(name.to_string()));
     }
     let count = words_in(size);
-    if count > 2 {
+    // A homogeneous aggregate of arm64 is four doubles at most, so the
+    // floats are only looked for in a type of four words or less.
+    let arm64 = layouts.target() == Target::Arm64Apple;
+    let looked = if arm64 { MOST_MEMBERS } else { 2 };
+    if count > looked {
+        return Ok(through(size, align, leaves));
+    }
+    // The words are only read when the struct crosses in registers, so the
+    // walk over the scalars runs for those alone.
+    let parts = scalar_parts(program, layouts, ctype)?;
+    if arm64 && let Some(member) = homogeneous(&parts, size) {
+        let members = u8::try_from(size / member.size()).unwrap_or(1);
         return Ok(Crossing {
-            pass: Pass::Memory { size },
+            pass: Pass::Words(members),
             size,
             align,
-            words: Vec::new(),
+            words: vec![member; usize::from(members)],
             all_pointers: false,
+            homogeneous: true,
+            vector: false,
             on_stack: false,
             misaligned: false,
             leaves,
         });
     }
-    // The words are only read when the struct crosses in registers, so the
-    // walk over the scalars runs for those alone.
-    let parts = scalar_parts(program, layouts, ctype)?;
+    if count > 2 {
+        return Ok(through(size, align, leaves));
+    }
     let mut words = Vec::with_capacity(count as usize);
     for index in 0..count {
         words.push(word_at(&parts, index.saturating_mul(8), size));
@@ -408,6 +483,8 @@ fn aggregate(
         align,
         words,
         all_pointers,
+        homogeneous: false,
+        vector: false,
         // Only the register counting knows, and it runs over a whole symbol.
         on_stack: false,
         misaligned,
@@ -415,14 +492,69 @@ fn aggregate(
     })
 }
 
+/// A struct too large for registers, which crosses through memory.
+fn through(size: u64, align: u64, leaves: Vec<LeafPlace>) -> Crossing {
+    Crossing {
+        pass: Pass::Memory { size },
+        size,
+        align,
+        words: Vec::new(),
+        all_pointers: false,
+        homogeneous: false,
+        vector: false,
+        on_stack: false,
+        misaligned: false,
+        leaves,
+    }
+}
+
+/// The float a homogeneous aggregate of arm64 is made of, when the scalars
+/// are one: every scalar, of every member of a union, a float of one type,
+/// and the size that many of them, one to four. A tag is no float, so a
+/// variant with a tag is never one.
+fn homogeneous(parts: &[Piece], size: u64) -> Option<Word> {
+    let first = parts.first()?.float?;
+    if !parts.iter().all(|part| part.float == Some(first)) {
+        return None;
+    }
+    let member = match first {
+        Ty::F32 => Word::Float,
+        _ => Word::Double,
+    };
+    let members = size / member.size();
+    let whole = size.is_multiple_of(member.size());
+    (whole && (1..=MOST_MEMBERS).contains(&members)).then_some(member)
+}
+
 /// The LLVM type of the word of a struct that starts at the byte `at`, as
-/// `clang` writes it for x86-64: the scalar that starts there, when it is a
-/// word or an address, or a narrower integer with nothing after it in the
-/// word; and otherwise an integer of as many bytes as the struct has left,
-/// eight at most.
+/// `clang` writes it for x86-64.
+///
+/// A word where every scalar, of any member of a union, is a float is of the
+/// SSE class: `double`, or of a float that starts it `<2 x float>` where a
+/// second float follows it and `float` where none does. Any other word is of
+/// the INTEGER class: the scalar that starts there, when it is a word or an
+/// address, or a narrower integer with nothing after it in the word; and
+/// otherwise an integer of as many bytes as the struct has left, eight at
+/// most.
 fn word_at(parts: &[Piece], at: u64, size: u64) -> Word {
     let end = at.saturating_add(8);
+    let inside: Vec<&Piece> = parts
+        .iter()
+        .filter(|part| part.offset < end && part.offset.saturating_add(part.size) > at)
+        .collect();
     let starts = parts.iter().find(|part| part.kept && part.offset == at);
+    if !inside.is_empty() && inside.iter().all(|part| part.float.is_some()) {
+        let follows = |offset: u64| {
+            parts
+                .iter()
+                .any(|part| part.kept && part.offset == offset && part.float == Some(Ty::F32))
+        };
+        return match starts.and_then(|part| part.float) {
+            Some(Ty::F32) if follows(at.saturating_add(4)) => Word::Floats,
+            Some(Ty::F32) => Word::Float,
+            _ => Word::Double,
+        };
+    }
     match starts {
         Some(part) if part.pointer => Word::Pointer,
         Some(part) if part.size >= 8 => Word::Int,
@@ -616,6 +748,8 @@ struct Piece {
     size: u64,
     /// It is an address.
     pointer: bool,
+    /// The float type it is, when it is a float.
+    float: Option<Ty>,
     /// It is of the member C keeps a union as, or of no union at all: the
     /// type of a word is read off these. A scalar of another member of a
     /// union is data all the same.
@@ -645,12 +779,12 @@ enum Scalar {
 /// first of them when two are alike, and the scalars of that constructor are
 /// the ones the type of a word is read off.
 ///
-/// It runs for a type of two words or less alone, and that bounds the walk:
-/// a part of size 0 is left out, so a struct of sixteen bytes holds sixteen
-/// scalars at most outside a variant, and the tag is a word, so such a type
-/// holds at most one variant with a field and a tag, whose constructors hold
-/// eight bytes each. A constructor of a variant with no tag holds no more
-/// bytes than the type.
+/// It runs for a type of four words or less alone, and that bounds the
+/// walk: a part of size 0 is left out, so a struct of thirty-two bytes holds
+/// thirty-two scalars at most outside a variant, and the tag is a word, so
+/// such a type holds at most three variants with a field and a tag, whose
+/// constructors hold no more bytes than the type each. A constructor of a
+/// variant with no tag holds no more bytes than the type.
 fn scalar_parts(
     program: &Program,
     layouts: &Layouts,
@@ -669,6 +803,7 @@ fn scalar_parts(
                 offset,
                 size,
                 pointer: false,
+                float: None,
                 kept,
             }),
             Scalar::Leaf(Ty::Variant(id), offset, kept) => {
@@ -688,6 +823,7 @@ fn scalar_parts(
                     offset,
                     size,
                     pointer: matches!(ty, Ty::Ptr | Ty::Code),
+                    float: ty.is_float().then_some(ty),
                     kept,
                 });
             }
@@ -805,6 +941,7 @@ fn too_many() -> AbiError {
 /// otherwise, whatever the size of the struct.
 pub fn parameter_words(target: Target, found: &Crossing) -> Vec<Word> {
     match target {
+        Target::Arm64Apple if found.homogeneous => found.words.clone(),
         Target::Arm64Apple => {
             let kind = if found.all_pointers {
                 Word::Pointer
@@ -825,10 +962,21 @@ pub fn parameter_words(target: Target, found: &Crossing) -> Vec<Word> {
 /// bytes is an integer of exactly that many; this is what `clang` writes.
 pub fn result_words(target: Target, found: &Crossing) -> Vec<Word> {
     match target {
+        Target::Arm64Apple if found.homogeneous => found.words.clone(),
         Target::Arm64Apple if found.words.len() == 1 => vec![Word::of_bytes(found.size)],
         Target::Arm64Apple => vec![Word::Int; found.words.len()],
         Target::X8664Linux => found.words.clone(),
     }
+}
+
+/// The byte the word `index` of a struct sits at in its block: a machine
+/// word each, or one float after the other in a homogeneous aggregate.
+pub fn word_offset(found: &Crossing, index: usize) -> u64 {
+    let stride = match (found.homogeneous, found.words.first()) {
+        (true, Some(member)) => member.size(),
+        _ => 8,
+    };
+    u64::try_from(index).unwrap_or(0).saturating_mul(stride)
 }
 
 /// The LLVM type the words of a struct are handed over as where they stay one
@@ -841,6 +989,16 @@ pub fn words_type(words: &[Word]) -> String {
             many.len(),
             many.first().map_or(Word::Int, |word| *word).text()
         ),
+    }
+}
+
+/// The LLVM type a struct argument is handed over as where its words stay
+/// one value: [`words_type`], and of a homogeneous aggregate always the
+/// array of its floats, one float too, as `clang` writes it.
+pub fn whole_type(found: &Crossing, words: &[Word]) -> String {
+    match (found.homogeneous, words.first()) {
+        (true, Some(member)) => format!("[{} x {}]", words.len(), member.text()),
+        _ => words_type(words),
     }
 }
 
@@ -880,7 +1038,7 @@ pub fn struct_parameters(target: Target, pass: Pass, found: &Crossing) -> Vec<St
         Pass::Words(_) => {
             let words = parameter_words(target, found);
             if words_stay_whole(target) {
-                vec![format!("{} noundef", words_type(&words))]
+                vec![format!("{} noundef", whole_type(found, &words))]
             } else {
                 words
                     .iter()
@@ -903,6 +1061,9 @@ pub fn struct_parameters(target: Target, pass: Pass, found: &Crossing) -> Vec<St
 pub fn struct_result(target: Target, pass: Pass, found: &Crossing) -> Option<String> {
     match pass {
         Pass::Direct | Pass::Memory { .. } => None,
+        // A homogeneous aggregate comes back as the struct of its floats,
+        // which is what `clang` writes.
+        Pass::Words(_) if found.homogeneous => Some(literal(&found.words)),
         Pass::Words(_) => {
             let words = result_words(target, found);
             Some(if words_stay_whole(target) {

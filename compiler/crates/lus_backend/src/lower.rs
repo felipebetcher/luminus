@@ -216,6 +216,9 @@ pub enum VariadicWrong {
     /// A binder after `...` is a struct, which each target passes there in
     /// a way of its own.
     Struct(usize),
+    /// A binder after `...` is an `f32`, which C promotes to `double`
+    /// before such a call.
+    Single(usize),
     /// A binder before `...`, or the result, is a struct.
     FixedStruct,
 }
@@ -310,15 +313,6 @@ pub enum LowerError {
         declared: GlobalId,
         /// What is wrong.
         wrong: VariadicWrong,
-    },
-    /// LUS6012: an argument or the result of an `extern` symbol holds a
-    /// float. The C prototype of a float, in a register of its own or in a
-    /// struct, is not in the table of `lang.md` 5.
-    FloatToC {
-        /// The call.
-        origin: Origin,
-        /// The extern.
-        declared: GlobalId,
     },
     /// LUS6015: an argument or the result of an `extern` symbol holds a
     /// vector. C has no vector type of its own, and the C ABI of each target

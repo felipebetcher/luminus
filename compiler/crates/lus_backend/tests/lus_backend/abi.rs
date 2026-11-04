@@ -104,6 +104,27 @@ struct UBig { union { struct { uint64_t a; uint64_t b; uint64_t c; } x; uint8_t 
 struct p12 { u32u a; uint8_t b; u32u c; uint8_t d; u16u e; };
 struct p17 { uint8_t a; u64u b; u64u c; };
 struct al { uint8_t a; uint8_t pad[3]; u32u b; };
+struct f1 { float a; };
+struct f2 { float a; float b; };
+struct f3 { float a; float b; float c; };
+struct f4 { float a; float b; float c; float d; };
+struct f5 { float a[5]; };
+struct d1 { double a; };
+struct d2 { double a; double b; };
+struct d3 { double a; double b; double c; };
+struct d4 { double a[4]; };
+struct fd { float a; double b; };
+struct df { double a; float b; };
+struct fh { float a; uint32_t b; };
+struct hf { uint32_t a; float b; };
+struct dw { double a; uint64_t b; };
+struct wd { uint64_t a; double b; };
+struct ffw { float a; float b; uint64_t c; };
+struct fb { float a; uint8_t b; };
+struct fn3 { struct f2 in; float c; };
+struct OptD { uint8_t tag; union { double some; } payload; };
+struct UDW { union { double a; uint64_t b; } u; };
+struct UFF { union { float a; struct { float x; float y; } b; } u; };
 "#;
 
 /// The same types in the text form of the RIR. A variant crosses as the tag
@@ -179,6 +200,27 @@ layout pa = struct { unaligned i32, unaligned i32 }
 layout p12 = struct { unaligned i32, i8, unaligned i32, i8, unaligned i16 }
 layout p17 = struct { i8, unaligned i64, unaligned i64 }
 layout al = struct { i8, [i8; 3], unaligned i32 }
+layout f1 = struct { f32 }
+layout f2 = struct { f32, f32 }
+layout f3 = struct { f32, f32, f32 }
+layout f4 = struct { f32, f32, f32, f32 }
+layout f5 = struct { [f32; 5] }
+layout d1 = struct { f64 }
+layout d2 = struct { f64, f64 }
+layout d3 = struct { f64, f64, f64 }
+layout d4 = struct { [f64; 4] }
+layout fd = struct { f32, f64 }
+layout df = struct { f64, f32 }
+layout fh = struct { f32, i32 }
+layout hf = struct { i32, f32 }
+layout dw = struct { f64, i64 }
+layout wd = struct { i64, f64 }
+layout ffw = struct { f32, f32, i64 }
+layout fb = struct { f32, i8 }
+layout fn3 = struct { f2, f32 }
+variant OptD { some(f64); none; }
+variant untagged UDW { a(f64); b(i64); }
+variant untagged UFF { a(f32); b(f32, f32); }
 "#;
 
 /// One prototype the C compiler and this crate have to agree on.
@@ -1045,6 +1087,390 @@ const CASES: &[Case] = &[
         params: &["struct al"],
         symbol: "symbol g_al(al) -> al",
     },
+    // Floats: a vector register of their own, the SSE class of a word of
+    // x86-64, and a homogeneous aggregate of arm64.
+    Case {
+        name: "f_f1",
+        result: "void",
+        params: &["struct f1"],
+        symbol: "symbol f_f1(f1)",
+    },
+    Case {
+        name: "g_f1",
+        result: "struct f1",
+        params: &[],
+        symbol: "symbol g_f1() -> f1",
+    },
+    Case {
+        name: "f_f2",
+        result: "void",
+        params: &["struct f2"],
+        symbol: "symbol f_f2(f2)",
+    },
+    Case {
+        name: "g_f2",
+        result: "struct f2",
+        params: &[],
+        symbol: "symbol g_f2() -> f2",
+    },
+    Case {
+        name: "f_f3",
+        result: "void",
+        params: &["struct f3"],
+        symbol: "symbol f_f3(f3)",
+    },
+    Case {
+        name: "g_f3",
+        result: "struct f3",
+        params: &[],
+        symbol: "symbol g_f3() -> f3",
+    },
+    Case {
+        name: "f_f4",
+        result: "void",
+        params: &["struct f4"],
+        symbol: "symbol f_f4(f4)",
+    },
+    Case {
+        name: "g_f4",
+        result: "struct f4",
+        params: &[],
+        symbol: "symbol g_f4() -> f4",
+    },
+    Case {
+        name: "f_f5",
+        result: "void",
+        params: &["struct f5"],
+        symbol: "symbol f_f5(f5)",
+    },
+    Case {
+        name: "g_f5",
+        result: "struct f5",
+        params: &[],
+        symbol: "symbol g_f5() -> f5",
+    },
+    Case {
+        name: "f_d1",
+        result: "void",
+        params: &["struct d1"],
+        symbol: "symbol f_d1(d1)",
+    },
+    Case {
+        name: "g_d1",
+        result: "struct d1",
+        params: &[],
+        symbol: "symbol g_d1() -> d1",
+    },
+    Case {
+        name: "f_d2",
+        result: "void",
+        params: &["struct d2"],
+        symbol: "symbol f_d2(d2)",
+    },
+    Case {
+        name: "g_d2",
+        result: "struct d2",
+        params: &[],
+        symbol: "symbol g_d2() -> d2",
+    },
+    Case {
+        name: "f_d3",
+        result: "void",
+        params: &["struct d3"],
+        symbol: "symbol f_d3(d3)",
+    },
+    Case {
+        name: "g_d3",
+        result: "struct d3",
+        params: &[],
+        symbol: "symbol g_d3() -> d3",
+    },
+    Case {
+        name: "f_d4",
+        result: "void",
+        params: &["struct d4"],
+        symbol: "symbol f_d4(d4)",
+    },
+    Case {
+        name: "g_d4",
+        result: "struct d4",
+        params: &[],
+        symbol: "symbol g_d4() -> d4",
+    },
+    Case {
+        name: "f_fd",
+        result: "void",
+        params: &["struct fd"],
+        symbol: "symbol f_fd(fd)",
+    },
+    Case {
+        name: "g_fd",
+        result: "struct fd",
+        params: &[],
+        symbol: "symbol g_fd() -> fd",
+    },
+    Case {
+        name: "f_df",
+        result: "void",
+        params: &["struct df"],
+        symbol: "symbol f_df(df)",
+    },
+    Case {
+        name: "g_df",
+        result: "struct df",
+        params: &[],
+        symbol: "symbol g_df() -> df",
+    },
+    Case {
+        name: "f_fh",
+        result: "void",
+        params: &["struct fh"],
+        symbol: "symbol f_fh(fh)",
+    },
+    Case {
+        name: "g_fh",
+        result: "struct fh",
+        params: &[],
+        symbol: "symbol g_fh() -> fh",
+    },
+    Case {
+        name: "f_hf",
+        result: "void",
+        params: &["struct hf"],
+        symbol: "symbol f_hf(hf)",
+    },
+    Case {
+        name: "g_hf",
+        result: "struct hf",
+        params: &[],
+        symbol: "symbol g_hf() -> hf",
+    },
+    Case {
+        name: "f_dw",
+        result: "void",
+        params: &["struct dw"],
+        symbol: "symbol f_dw(dw)",
+    },
+    Case {
+        name: "g_dw",
+        result: "struct dw",
+        params: &[],
+        symbol: "symbol g_dw() -> dw",
+    },
+    Case {
+        name: "f_wd",
+        result: "void",
+        params: &["struct wd"],
+        symbol: "symbol f_wd(wd)",
+    },
+    Case {
+        name: "g_wd",
+        result: "struct wd",
+        params: &[],
+        symbol: "symbol g_wd() -> wd",
+    },
+    Case {
+        name: "f_ffw",
+        result: "void",
+        params: &["struct ffw"],
+        symbol: "symbol f_ffw(ffw)",
+    },
+    Case {
+        name: "g_ffw",
+        result: "struct ffw",
+        params: &[],
+        symbol: "symbol g_ffw() -> ffw",
+    },
+    Case {
+        name: "f_fb",
+        result: "void",
+        params: &["struct fb"],
+        symbol: "symbol f_fb(fb)",
+    },
+    Case {
+        name: "g_fb",
+        result: "struct fb",
+        params: &[],
+        symbol: "symbol g_fb() -> fb",
+    },
+    Case {
+        name: "f_fn3",
+        result: "void",
+        params: &["struct fn3"],
+        symbol: "symbol f_fn3(fn3)",
+    },
+    Case {
+        name: "g_fn3",
+        result: "struct fn3",
+        params: &[],
+        symbol: "symbol g_fn3() -> fn3",
+    },
+    Case {
+        name: "f_OptD",
+        result: "void",
+        params: &["struct OptD"],
+        symbol: "symbol f_OptD(OptD)",
+    },
+    Case {
+        name: "g_OptD",
+        result: "struct OptD",
+        params: &[],
+        symbol: "symbol g_OptD() -> OptD",
+    },
+    Case {
+        name: "f_UDW",
+        result: "void",
+        params: &["struct UDW"],
+        symbol: "symbol f_UDW(UDW)",
+    },
+    Case {
+        name: "g_UDW",
+        result: "struct UDW",
+        params: &[],
+        symbol: "symbol g_UDW() -> UDW",
+    },
+    Case {
+        name: "f_UFF",
+        result: "void",
+        params: &["struct UFF"],
+        symbol: "symbol f_UFF(UFF)",
+    },
+    Case {
+        name: "g_UFF",
+        result: "struct UFF",
+        params: &[],
+        symbol: "symbol g_UFF() -> UFF",
+    },
+    Case {
+        name: "h_fd",
+        result: "float",
+        params: &["float", "double"],
+        symbol: "symbol h_fd(f32, f64) -> f32",
+    },
+    Case {
+        name: "h_d",
+        result: "double",
+        params: &[],
+        symbol: "symbol h_d() -> f64",
+    },
+    // No vector register is left, and integer ones are: through memory on x86-64.
+    Case {
+        name: "many_d1",
+        result: "void",
+        params: &[
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "struct d1",
+        ],
+        symbol: "symbol many_d1(f64, f64, f64, f64, f64, f64, f64, f64, d1)",
+    },
+    // One vector register is left, and the struct wants two.
+    Case {
+        name: "many_d2",
+        result: "void",
+        params: &[
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "struct d2",
+        ],
+        symbol: "symbol many_d2(f64, f64, f64, f64, f64, f64, f64, d2)",
+    },
+    // The struct wants one of each, and no vector register is left.
+    Case {
+        name: "many_dw",
+        result: "void",
+        params: &[
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "struct dw",
+        ],
+        symbol: "symbol many_dw(f64, f64, f64, f64, f64, f64, f64, f64, dw)",
+    },
+    // No register of either kind is left: one word lands on the stack.
+    Case {
+        name: "ints_d1",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "struct d1",
+        ],
+        symbol: "symbol ints_d1(i64, i64, i64, i64, i64, i64, f64, f64, f64, f64, f64, f64, f64, f64, d1)",
+    },
+    // No integer register is left, and the struct wants none.
+    Case {
+        name: "ints_fd",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct fd",
+        ],
+        symbol: "symbol ints_fd(i64, i64, i64, i64, i64, i64, fd)",
+    },
+    // No integer register is left, and the struct wants one.
+    Case {
+        name: "ints_dw",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct dw",
+        ],
+        symbol: "symbol ints_dw(i64, i64, i64, i64, i64, i64, dw)",
+    },
+    // A homogeneous aggregate of three doubles after six.
+    Case {
+        name: "many_d3",
+        result: "void",
+        params: &[
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "double",
+            "struct d3",
+        ],
+        symbol: "symbol many_d3(f64, f64, f64, f64, f64, f64, d3)",
+    },
     // A niche is a pointer that may be null.
     Case {
         name: "f_niche",
@@ -1347,11 +1773,51 @@ fn words_for_pointers(text: &str) -> String {
     out
 }
 
+/// The scalars a result type holds, in order, with every named struct, literal
+/// struct and array taken apart: one scalar alone, and a list of more in
+/// braces. On arm64 `clang` gives a homogeneous aggregate back as its named
+/// struct, and the emitter as the literal struct of its floats, and a
+/// struct of one float is that float: each is one list of scalars in the
+/// registers of the convention.
+fn flattened(text: &str, named: &BTreeMap<String, String>) -> String {
+    fn walk(text: &str, named: &BTreeMap<String, String>, out: &mut Vec<String>, depth: usize) {
+        let text = text.trim();
+        if depth > 16 {
+            panic!("the LLVM type `{text}` is nested deeper than this test goes");
+        }
+        if let Some(body) = text.strip_prefix('{').and_then(|it| it.strip_suffix('}')) {
+            for member in split_top(body) {
+                walk(&member, named, out, depth + 1);
+            }
+        } else if let Some(body) = text.strip_prefix('[').and_then(|it| it.strip_suffix(']')) {
+            let Some((count, inner)) = body.split_once(" x ") else {
+                panic!("the array type `{text}` makes no sense");
+            };
+            let Ok(count) = count.trim().parse::<usize>() else {
+                panic!("the array type `{text}` has no count");
+            };
+            for _ in 0..count {
+                walk(inner, named, out, depth + 1);
+            }
+        } else if let Some(body) = text.starts_with('%').then(|| named.get(text)).flatten() {
+            walk(&body.clone(), named, out, depth + 1);
+        } else {
+            out.push(text.to_string());
+        }
+    }
+    let mut out = Vec::new();
+    walk(text, named, &mut out, 0);
+    match out.as_slice() {
+        [only] => only.clone(),
+        many => format!("{{ {} }}", many.join(", ")),
+    }
+}
+
 /// A whole signature with the same taken away, so that two sides can be
 /// compared word for word.
 fn compared(signature: &Signature, named: &BTreeMap<String, String>) -> Signature {
     Signature {
-        result: normalise(&signature.result, named),
+        result: flattened(&normalise(&signature.result, named), named),
         params: signature
             .params
             .iter()
@@ -1471,7 +1937,49 @@ fn every_prototype_is_written_once_and_is_called() {
     names.sort_unstable();
     names.dedup();
     assert_eq!(before, names.len(), "a prototype is listed twice");
-    assert!(names.len() >= 90, "only {} prototypes", names.len());
+    assert!(names.len() >= 140, "only {} prototypes", names.len());
+}
+
+#[test]
+fn a_float_crosses_in_the_registers_of_its_class() {
+    let program = rir_program();
+    let linux = layouts(&program, Target::X8664Linux);
+    let apple = layouts(&program, Target::Arm64Apple);
+    let ours = |found: &Layouts, name: &str| our_declaration(&program, found, name);
+    // A word of floats is of the SSE class on x86-64, and a struct of one
+    // to four floats of one type a homogeneous aggregate on arm64.
+    assert_eq!(
+        ours(&linux, "f_f3"),
+        "declare void @f_f3(<2 x float> noundef, float noundef)"
+    );
+    assert_eq!(
+        ours(&apple, "f_f3"),
+        "declare void @f_f3([3 x float] noundef)"
+    );
+    assert_eq!(
+        ours(&apple, "g_d4"),
+        "declare { double, double, double, double } @g_d4()"
+    );
+    assert_eq!(
+        ours(&apple, "f_d1"),
+        "declare void @f_d1([1 x double] noundef)"
+    );
+    // A float beside an integer in one word makes the word an integer.
+    assert_eq!(ours(&linux, "g_fh"), "declare i64 @g_fh()");
+    assert_eq!(ours(&linux, "g_dw"), "declare { double, i64 } @g_dw()");
+    assert_eq!(
+        ours(&apple, "f_dw"),
+        "declare void @f_dw([2 x i64] noundef)"
+    );
+    // The two register files are counted apart.
+    assert!(ours(&linux, "many_d1").contains("byval"));
+    assert!(!ours(&linux, "ints_fd").contains("byval"));
+    assert!(ours(&linux, "ints_dw").contains("byval"));
+    assert!(ours(&linux, "ints_d1").ends_with(", i64 noundef)"));
+    assert_eq!(
+        ours(&linux, "h_fd"),
+        "declare float @h_fd(float noundef, double noundef)"
+    );
 }
 
 // What the register counting does, read off the passes themselves.
@@ -1539,8 +2047,8 @@ fn snapshots() -> PathBuf {
 }
 
 /// The LLVM IR of a program of that folder, for one target.
-fn program_ir(name: &str, target: Target) -> String {
-    let program = rir_lib::read(name, &lus_testkit::rir::text_of(name));
+fn program_ir(name: &str, text: &str, target: Target) -> String {
+    let program = rir_lib::read(name, text);
     match emit(&program, target, EmitOptions { facts: true }) {
         Ok(found) => found,
         Err(error) => panic!("{name} has no LLVM IR for {}: {error}", target.triple()),
@@ -1549,9 +2057,14 @@ fn program_ir(name: &str, target: Target) -> String {
 
 /// Snapshots the IR of one program for both triples and hands each to `clang`.
 fn both_triples(name: &str) {
+    both_triples_of(name, &lus_testkit::rir::text_of(name));
+}
+
+/// The same, of a program read from `text`.
+fn both_triples_of(name: &str, text: &str) {
     let folder = temporary("abi_ir");
     for target in [Target::Arm64Apple, Target::X8664Linux] {
-        let found = program_ir(name, target);
+        let found = program_ir(name, text, target);
         let file = format!("{name}.{}.ll", target.triple());
         lus_testkit::snapshot(&snapshots().join(&file), &found);
         let path = folder.join(&file);
@@ -1585,6 +2098,19 @@ fn compiles(path: &Path, target: Target, object: &Path) {
         target.triple(),
         String::from_utf8_lossy(&found.stderr)
     );
+}
+
+#[test]
+fn floats_across_c_have_their_ir() {
+    // The program of `compiler/tests/build/floats_across_c`, which runs on
+    // the machine of the build: here its IR for both triples is written and
+    // compiled, so arm64 reads it too.
+    let path = lus_testkit::repo_root().join("compiler/tests/build/floats_across_c.rir");
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) => panic!("cannot read {}: {error}", path.display()),
+    };
+    both_triples_of("floats_across_c", &text);
 }
 
 #[test]

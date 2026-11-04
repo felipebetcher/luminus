@@ -772,9 +772,8 @@ What the lowering refuses is one code each:
 | LUS6008 | A generic body that reads or matches on a binder its instance erases, where an argument of the instance is of class `0`. Where none is, the checker should have refused it, and it is LUS9003 |
 | LUS6010 | An array passed to C by value |
 | LUS6011 | A code address passed to C, on its own or in a field: C would call it with its own convention |
-| LUS6012 | A float passed to C, on its own or in a field: the C ABI of a float is not in the backend yet |
 | LUS6015 | A vector passed to C, on its own or in a field: C has no vector type of its own, and each target passes those of its compilers its own way |
-| LUS6013 | A C function written with `...` given, after it, an integer under 32 bits, a byte, a variant, a struct, a token or nothing to pass; or nothing that crosses before it; or a struct before it or as its result |
+| LUS6013 | A C function written with `...` given, after it, an integer under 32 bits, a byte, a variant, an `f32`, a struct, a token or nothing to pass; or nothing that crosses before it; or a struct before it or as its result |
 | LUS6014 | A declared C function named as a function value |
 | LUS9002 | Types nested more than 256 deep by value, or a term deeper than 10,000 |
 | LUS9003 | The lowering found its own data wrong |
@@ -794,7 +793,7 @@ backend lays it out, by `lus_core::layout::declared`.
 | `lower/body/constant` | The value of a constant in read-only static data, and a cell of static memory (`memory.static`) in writable data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/elide` | The copies of a held block that are the same memory: a slot filled once from a block that does not change while it is read is that block, and so is one field of a record cell filled so, where no other address of the slot reaches it; a slot filled by the last use of another is the other; the slot of the result is the one the function made it in; and a copy of a block onto itself goes. What a function does with each address parameter, read across the whole program, says which call may write a block |
 | `lower/forward` | A lambda whose one block calls a function of no cycle with the block's parameters, in order, and returns what the call gives: every use of it takes the callee, and the functions after it move down. A lambda around a C symbol or a function of a cycle stays, since those are called another way |
-| `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010, LUS6011, LUS6012, LUS6015), under the symbol its declaration names after `=`; one written with `...` as a symbol of the C types before it, the binders after it what each call passes there (LUS6013); the entries of threads |
+| `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010, LUS6011, LUS6015), under the symbol its declaration names after `=`; one written with `...` as a symbol of the C types before it, the binders after it what each call passes there (LUS6013); the entries of threads |
 | `lower/facts` | The facts of a function: that it returns, what each address it takes or gives is, and which words it takes are powers of two. A `Ref` is never null by its type; `noalias`, `readonly` and `dereferenceable` are what `lus_core::check::alias` reads in the body. Whether it returns and the size behind an address are settled once the program is whole |
 | `lower/names` | An injective rewriting of a name into one the text form accepts |
 
@@ -842,7 +841,9 @@ several on x86-64 without AVX2. A vector crosses to C in no way (LUS6015).
 **The layout** (`layout`) gives size, alignment and field offsets for each
 target, from one table of scalars and one struct rule: a struct is laid out
 as the C compiler of the target does. `abi` says how a struct crosses to C
-on each target. Before a build goes on, `lus_cli::layouts` holds the layout
+on each target: in integer and vector registers by the class of each word
+on x86-64, a homogeneous aggregate of floats in vector registers on arm64,
+or through memory. Before a build goes on, `lus_cli::layouts` holds the layout
 of each type the backend compiles against `layout(T)` as the kernel
 computes it (section 4.3).
 

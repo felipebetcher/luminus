@@ -188,7 +188,7 @@ use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
 use super::{LowerError, NoLayout, VariadicWrong, no_layout};
 use crate::layout::Target;
 use crate::rir::build::{Body, BuildError, Builder, is_name};
-use crate::rir::verify::{crosses, holds_code, holds_float, holds_vector};
+use crate::rir::verify::{crosses, holds_code, holds_vector};
 use crate::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Export, FloatArith, FloatCompare,
     FloatTest, FuncId, IntOp, Lay, LayoutId, Op, Order, Program, ReduceOp, Rmw, SignOp, SymbolId,
@@ -1678,8 +1678,8 @@ impl Externs {
     /// The plan of an extern that is not in the table: a C symbol named as
     /// the extern is declared, taking one C type for each argument that
     /// holds a leaf and giving back the C type of the result (`lang.md` 5).
-    /// One that holds a code address is LUS6011, and one that holds a float
-    /// LUS6012.
+    /// One that holds a code address is LUS6011, and one that holds a
+    /// vector LUS6015.
     /// An erased argument and a token cross as nothing. A struct that holds
     /// a value held in memory crosses as its bytes in a block, and comes
     /// back into a new slot of the frame.
@@ -1742,6 +1742,7 @@ impl Externs {
             if tail && !passes_unpromoted(ctype) {
                 return Err(wrong(match ctype {
                     CType::Struct(_) => VariadicWrong::Struct(index),
+                    CType::Leaf(Ty::F32) => VariadicWrong::Single(index),
                     _ => VariadicWrong::Promoted(index),
                 }));
             }
@@ -1783,16 +1784,6 @@ impl Externs {
             .any(|ctype| holds_code(program, *ctype))
         {
             return Err(LowerError::CodeToC {
-                origin: ask.call.origin,
-                declared: ask.call.extern_id,
-            });
-        }
-        if ctypes
-            .iter()
-            .chain(result.iter())
-            .any(|ctype| holds_float(program, *ctype))
-        {
-            return Err(LowerError::FloatToC {
                 origin: ask.call.origin,
                 declared: ask.call.extern_id,
             });
@@ -2818,11 +2809,7 @@ impl<'r> Ask<'_, '_, 'r> {
         // A struct that crosses through a block is never taken apart into
         // its leaves, so it may have more than a struct lists.
         let fits = match held {
-            Some(_) => {
-                !holds_code(program, ctype)
-                    && !holds_float(program, ctype)
-                    && !holds_vector(program, ctype)
-            }
+            Some(_) => !holds_code(program, ctype) && !holds_vector(program, ctype),
             None => crosses(program, ctype),
         };
         Ok(fits.then_some(Some((ctype, held))))

@@ -308,16 +308,6 @@ pub(crate) fn diagnostic(
             ),
         )
         .with_data("declared", Data::str(global_name(*declared))),
-        LowerError::FloatToC { origin, declared } => Diagnostic::new(
-            code,
-            at(*origin),
-            format!(
-                "`{}` takes or gives a float, and no float crosses to C yet: pass its bits, \
-                 `to_bits` of it, or the address of a cell that holds it",
-                global_name(*declared)
-            ),
-        )
-        .with_data("declared", Data::str(global_name(*declared))),
         LowerError::VectorToC { origin, declared } => Diagnostic::new(
             code,
             at(*origin),
@@ -408,6 +398,11 @@ fn variadic_message(
              way of its own: pass its address",
             binder(index)
         ),
+        VariadicWrong::Single(index) => format!(
+            "`{}` after `...` of `{declared}` is an `f32`, and C promotes it to `double` before \
+             the call: write an `f64`",
+            binder(index)
+        ),
         VariadicWrong::FixedStruct => format!(
             "`{declared}` has `...`, and takes or gives a struct by value before it: pass its \
              address"
@@ -447,7 +442,6 @@ pub(crate) fn code_of(error: &LowerError) -> Code {
         LowerError::CodeToC { .. } => codes::CODE_TO_C,
         LowerError::Variadic { .. } => codes::VARIADIC_TAKES_WHAT_C_DOES_NOT_PASS,
         LowerError::DeclaredAsValue { .. } => codes::C_FUNCTION_AS_A_VALUE,
-        LowerError::FloatToC { .. } => codes::FLOAT_TO_C,
         LowerError::VectorToC { .. } => codes::VECTOR_TO_C,
         LowerError::TooDeep { .. } => codes::TERM_TOO_DEEP,
         // A generic body that reads a binder no argument of class `0` erases
@@ -951,13 +945,6 @@ pub flip = function (b: Bit) -> Bit {
                     declared: GlobalId::new(0),
                 },
                 codes::C_FUNCTION_AS_A_VALUE,
-            ),
-            (
-                LowerError::FloatToC {
-                    origin: at,
-                    declared: GlobalId::new(0),
-                },
-                codes::FLOAT_TO_C,
             ),
             (
                 LowerError::VectorToC {

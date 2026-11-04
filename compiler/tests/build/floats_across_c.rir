@@ -1,0 +1,214 @@
+variant Dec { Yes; No; }
+layout tuple = struct { f32, f32 }
+layout tuple_1 = struct { f64, f64, f64 }
+layout tuple_2 = struct { f64, i64 }
+layout tuple_3 = struct { f32, i32 }
+symbol printf(ptr, ...) -> i32
+symbol scale(f32, f32) -> f32
+symbol puts(const ptr) -> int
+symbol mix(f64, i64, f32, f64) -> f64
+symbol swap(tuple) -> tuple
+symbol shift(tuple_1, f64) -> tuple_1
+symbol twice(tuple_2) -> tuple_2
+symbol next(tuple_3) -> tuple_3
+symbol after_eight(f64, f64, f64, f64, f64, f64, f64, f64, tuple_2) -> f64
+string s0 = "%.2f and %.3f, through printf\n"
+string s1 = "C takes and gives an f32"
+string s2 = "the f32 C gave is wrong"
+string s3 = "and f64 beside an integer"
+string s4 = "the f64 C gave is wrong"
+string s5 = "C takes and gives a struct of two f32"
+string s6 = "the pair C gave is wrong"
+string s7 = "and of three f64"
+string s8 = "the triple C gave is wrong"
+string s9 = "and an f64 beside an integer"
+string s10 = "the f64 of the mixed struct is wrong"
+string s11 = "and the integer beside it"
+string s12 = "the integer of the mixed struct is wrong"
+string s13 = "and an f32 in a word with an integer"
+string s14 = "the f32 of the counted struct is wrong"
+string s15 = "and a struct after every vector register"
+string s16 = "the struct after eight doubles is wrong"
+
+function main_dmain() -> () {
+b0():
+    call main_dalone()
+    call main_dstructs()
+    v0 = string s0
+    v1 = const 4609434218613702656
+    v2 = bitcast i64 to f64 v1
+    v3 = const 4593671619917905920
+    v4 = bitcast i64 to f64 v3
+    v5 = callsymbol printf(v0, v2, v4)
+    return
+}
+
+function main_dalone() -> () {
+b0():
+    v0 = const i32 1069547520
+    v1 = bitcast i32 to f32 v0
+    v2 = const i32 1082130432
+    v3 = bitcast i32 to f32 v2
+    v4 = callsymbol scale(v1, v3)
+    v5 = const i32 1086324736
+    v6 = bitcast i32 to f32 v5
+    v7 = fcompare oeq f32 v4, v6 : Dec
+    switch v7 { Yes => b1, No => b2 }
+b1():
+    v8 = string s1
+    v9 = callsymbol puts(v8)
+    jump b3()
+b2():
+    v10 = string s2
+    v11 = callsymbol puts(v10)
+    jump b3()
+b3():
+    v12 = const 4602678819172646912
+    v13 = bitcast i64 to f64 v12
+    v14 = const 2
+    v15 = const i32 1048576000
+    v16 = bitcast i32 to f32 v15
+    v17 = const 4608308318706860032
+    v18 = bitcast i64 to f64 v17
+    v19 = callsymbol mix(v13, v14, v16, v18)
+    v20 = const 4616189618054758400
+    v21 = bitcast i64 to f64 v20
+    v22 = fcompare oeq f64 v19, v21 : Dec
+    switch v22 { Yes => b4, No => b5 }
+b4():
+    v23 = string s3
+    v24 = callsymbol puts(v23)
+    jump b6()
+b5():
+    v25 = string s4
+    v26 = callsymbol puts(v25)
+    jump b6()
+b6():
+    return
+}
+
+function main_dstructs() -> () {
+b0():
+    v0 = const i32 1065353216
+    v1 = bitcast i32 to f32 v0
+    v2 = const i32 1073741824
+    v3 = bitcast i32 to f32 v2
+    v4, v5 = callsymbol swap(tuple{v1, v3})
+    v6 = const i32 1073741824
+    v7 = bitcast i32 to f32 v6
+    v8 = fcompare oeq f32 v4, v7 : Dec
+    switch v8 { Yes => b1, No => b2 }
+b1():
+    v9 = string s5
+    v10 = callsymbol puts(v9)
+    jump b3()
+b2():
+    v11 = string s6
+    v12 = callsymbol puts(v11)
+    jump b3()
+b3():
+    v13 = const 4607182418800017408
+    v14 = bitcast i64 to f64 v13
+    v15 = const 4611686018427387904
+    v16 = bitcast i64 to f64 v15
+    v17 = const 4613937818241073152
+    v18 = bitcast i64 to f64 v17
+    v19 = const 4602678819172646912
+    v20 = bitcast i64 to f64 v19
+    v21, v22, v23 = callsymbol shift(tuple_1{v14, v16, v18}, v20)
+    v24 = const 4615063718147915776
+    v25 = bitcast i64 to f64 v24
+    v26 = fcompare oeq f64 v23, v25 : Dec
+    switch v26 { Yes => b4, No => b5 }
+b4():
+    v27 = string s7
+    v28 = callsymbol puts(v27)
+    jump b6()
+b5():
+    v29 = string s8
+    v30 = callsymbol puts(v29)
+    jump b6()
+b6():
+    v31 = const 4608308318706860032
+    v32 = bitcast i64 to f64 v31
+    v33 = const 3
+    v34, v35 = callsymbol twice(tuple_2{v32, v33})
+    v36 = const 4612811918334230528
+    v37 = bitcast i64 to f64 v36
+    v38 = fcompare oeq f64 v34, v37 : Dec
+    switch v38 { Yes => b7, No => b8 }
+b7():
+    v39 = string s9
+    v40 = callsymbol puts(v39)
+    jump b9()
+b8():
+    v41 = string s10
+    v42 = callsymbol puts(v41)
+    jump b9()
+b9():
+    v43 = const 6
+    v44 = compare eq i64 v35, v43 : Dec
+    switch v44 { Yes => b10, No => b11 }
+b10():
+    v45 = string s11
+    v46 = callsymbol puts(v45)
+    jump b12()
+b11():
+    v47 = string s12
+    v48 = callsymbol puts(v47)
+    jump b12()
+b12():
+    v49 = const i32 1056964608
+    v50 = bitcast i32 to f32 v49
+    v51 = const i32 7
+    v52, v53 = callsymbol next(tuple_3{v50, v51})
+    v54 = const i32 1069547520
+    v55 = bitcast i32 to f32 v54
+    v56 = fcompare oeq f32 v52, v55 : Dec
+    switch v56 { Yes => b13, No => b14 }
+b13():
+    v57 = string s13
+    v58 = callsymbol puts(v57)
+    jump b15()
+b14():
+    v59 = string s14
+    v60 = callsymbol puts(v59)
+    jump b15()
+b15():
+    v61 = const 4607182418800017408
+    v62 = bitcast i64 to f64 v61
+    v63 = const 4611686018427387904
+    v64 = bitcast i64 to f64 v63
+    v65 = const 4613937818241073152
+    v66 = bitcast i64 to f64 v65
+    v67 = const 4616189618054758400
+    v68 = bitcast i64 to f64 v67
+    v69 = const 4617315517961601024
+    v70 = bitcast i64 to f64 v69
+    v71 = const 4618441417868443648
+    v72 = bitcast i64 to f64 v71
+    v73 = const 4619567317775286272
+    v74 = bitcast i64 to f64 v73
+    v75 = const 4620693217682128896
+    v76 = bitcast i64 to f64 v75
+    v77 = const 4602678819172646912
+    v78 = bitcast i64 to f64 v77
+    v79 = const 4
+    v80 = callsymbol after_eight(v62, v64, v66, v68, v70, v72, v74, v76, tuple_2{v78, v79})
+    v81 = const 4630896685587890176
+    v82 = bitcast i64 to f64 v81
+    v83 = fcompare oeq f64 v80, v82 : Dec
+    switch v83 { Yes => b16, No => b17 }
+b16():
+    v84 = string s15
+    v85 = callsymbol puts(v84)
+    jump b18()
+b17():
+    v86 = string s16
+    v87 = callsymbol puts(v86)
+    jump b18()
+b18():
+    return
+}
+
+main = main_dmain
