@@ -4163,7 +4163,9 @@ it, and the value rounded towards zero of any other. `rounded` is the bits of
 the float nearest the integer, a tie to the one whose last digit is even:
 every integer type converts with no overflow. `to_integer` takes the sign and
 the width of the integer it gives as keys after the precision, and
-`from_integer` the precision after the sign and the width of `n`.
+`from_integer` the precision after the sign and the width of `n`. On
+literals each test and each comparison computes, to `.Yes` or `.No` with its
+proof (section 2.15).
 
 **The value of a float.** A finite float, `Finite(p, b)`, an exponent below
 all ones, is the rational `m * 2^e`: its significand with its sign, over or
@@ -6050,8 +6052,14 @@ section with no variable of the program in scope, and section 2.2 states them.
   it gives is the float literal of its bits: `negate` of 1.0 is
   `from_bits(bits = 13830554455654793216, precision = .Double).x`.
   `bits_of` of a float literal is its bits. `from_bits` of an integer
-  literal is a float literal and stays as it is written, and a test or a
-  comparison of floats does not reduce. Equality changes with them: the `nat` of a sum of two
+  literal is a float literal and stays as it is written. A test or a
+  comparison of floats on float literals reduces to `.Yes` or `.No`, as `3 <
+  4` does: a test that holds gives `.Yes(.Refl)`, its claim being an
+  equation of `class_of` or of `sign_bit` that computes, and every other
+  answer holds the proof the checker decided from the bits, by `class_of`,
+  `sign_bit` and `order_key`, which the kernel decides again. So `less(a =
+  0.3, b = 0.1 + 0.2)` is `.Yes`, `equal` of -0.0 and +0.0 is `.Yes`, and a
+  comparison with a NaN literal is `.No`. Equality changes with them: the `nat` of a sum of two
   literals and the literal of the sum are equal by computation, not by the
   equation of the call.
 - The allocators, the functions of a read and a write, `move_array`, `index`,

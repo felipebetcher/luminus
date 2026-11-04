@@ -3356,7 +3356,10 @@ fn machine_call<'r>(
 /// or the integer it gives with `.Refl` for its equation. A float it gives
 /// is the literal of its bits, `from_bits(p, n).x`. `from_bits` has no rule:
 /// its call on a literal is what a float literal is. A test and a
-/// comparison have none either, and stay stuck.
+/// comparison are `.Yes` or `.No`, as `lt` and `eq` of integers are: a test
+/// claims an equation of the class or of the sign, which `.Refl` proves
+/// where it holds, and every other answer holds the decided hole of
+/// `Builtins.equations` for it, applied to the arguments.
 ///
 /// # Mirrors
 ///
@@ -3450,6 +3453,31 @@ fn float_call<'r>(
                 return Ok(None);
             };
             pair_with_refl(cx, &result()?, float, depth)
+        }
+        FloatOp::IsNegative
+        | FloatOp::IsNan
+        | FloatOp::IsInfinite
+        | FloatOp::IsZero
+        | FloatOp::IsSubnormal
+        | FloatOp::Less
+        | FloatOp::LessEqual
+        | FloatOp::Equal => {
+            let Some((precision, bits)) = floats(cx)? else {
+                return Ok(None);
+            };
+            let Some(holds) = crate::float::decide(op, precision, &bits) else {
+                return Ok(None);
+            };
+            let equations = cx.signature.builtins().equations;
+            let no = op
+                .decided()
+                .and_then(|at| equations.float_no.get(at).copied().flatten());
+            let proof = match (holds, op.comparison()) {
+                (true, Some(at)) => Proof::Held(equations.float_yes.get(at).copied().flatten()),
+                (true, None) => Proof::Same,
+                (false, _) => Proof::Refuted(no),
+            };
+            decision(cx, id, args, proof, depth)
         }
         FloatOp::FromInteger => {
             let (Some(key), Some(n)) = (args.get(2), args.get(3)) else {

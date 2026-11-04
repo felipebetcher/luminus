@@ -3335,8 +3335,8 @@ fn machine_of(builtins: &lus_core::signature::Builtins, id: GlobalId) -> Option<
         let at = builtins.globals(Known::NAMED).iter().position(named)?;
         Named::ALL.get(at).copied().map(Machine::Named)
     };
-    // `from_bits` of a literal is a float literal, and a test or a
-    // comparison gives a `Dec`: none of them has an equation.
+    // `from_bits` of a literal is a float literal: it has no equation. A
+    // test or a comparison gives a `Dec`, as `lt` does.
     let float = || {
         let at = builtins
             .globals(Known::FLOATS)
@@ -3345,23 +3345,7 @@ fn machine_of(builtins: &lus_core::signature::Builtins, id: GlobalId) -> Option<
         FloatOp::ALL
             .get(at)
             .copied()
-            .filter(|op| {
-                matches!(
-                    op,
-                    FloatOp::ToBits
-                        | FloatOp::Negate
-                        | FloatOp::Abs
-                        | FloatOp::Copysign
-                        | FloatOp::ToInteger
-                        | FloatOp::FromInteger
-                        | FloatOp::Sum
-                        | FloatOp::Difference
-                        | FloatOp::Product
-                        | FloatOp::Quotient
-                        | FloatOp::SquareRoot
-                        | FloatOp::FusedMultiplyAdd
-                )
-            })
+            .filter(|op| *op != FloatOp::FromBits)
             .map(Machine::Float)
     };
     operation
@@ -3443,6 +3427,12 @@ pub enum Hole {
     /// The checked form of that operation is `.Error` of it when the two
     /// literals break what the operator owes (`lang.md` 2.11).
     Misses(Operation),
+    /// That comparison of `floats.lus` is `.Yes` of it when its claim holds
+    /// of two float literals.
+    FloatYes(FloatOp),
+    /// That test or comparison of `floats.lus` is `.No` of it when its claim
+    /// does not hold of float literals.
+    FloatNo(FloatOp),
 }
 
 /// Which proof of an equation the decided hole `id` is, when it is one.
@@ -3466,11 +3456,27 @@ pub fn equation_hole<S: Terms>(kernel: &Kernel<'_, S>, id: DecidedId) -> Option<
         let at = equations.misses.iter().position(|hole| *hole == Some(id))?;
         CHECKED.get(at).copied().map(Hole::Misses)
     };
+    let float_yes = || {
+        let at = equations
+            .float_yes
+            .iter()
+            .position(|hole| *hole == Some(id))?;
+        FloatOp::COMPARISONS.get(at).copied().map(Hole::FloatYes)
+    };
+    let float_no = || {
+        let at = equations
+            .float_no
+            .iter()
+            .position(|hole| *hole == Some(id))?;
+        FloatOp::DECIDED.get(at).copied().map(Hole::FloatNo)
+    };
     known
         .iter()
         .find(|(hole, _)| *hole == Some(id))
         .map(|&(_, which)| which)
         .or_else(misses)
+        .or_else(float_yes)
+        .or_else(float_no)
 }
 
 /// The proof the `.Error` of the checked form of `operation` holds: the
@@ -3508,8 +3514,14 @@ pub fn hole_extern<S: Terms>(kernel: &Kernel<'_, S>, hole: Hole, count: usize) -
             .find(|(one, _)| *one == operation)
             .and_then(|(_, global)| global)
     };
-    if count != 4 {
-        return None;
+    let float = |op: FloatOp| match count == op.keys() + op.operands() {
+        true => builtins.global(op.known()),
+        false => None,
+    };
+    match hole {
+        Hole::FloatYes(op) | Hole::FloatNo(op) => return float(op),
+        _ if count != 4 => return None,
+        _ => {}
     }
     match hole {
         Hole::LtYes | Hole::LtNo => of(Operation::Lt),
@@ -3518,6 +3530,24 @@ pub fn hole_extern<S: Terms>(kernel: &Kernel<'_, S>, hole: Hole, count: usize) -
             let at = CHECKED.iter().position(|each| *each == operation)?;
             builtins.globals(Known::CHECKED).get(at).copied().flatten()
         }
+        Hole::FloatYes(_) | Hole::FloatNo(_) => None,
+    }
+}
+
+/// The operands of `args` an equation of `hole` reads: the last two, or of
+/// a hole of `floats.lus` the ones after the keys of its extern.
+///
+/// # Cost
+///
+/// Constant time.
+///
+/// # Called by
+///
+/// `crate::typing::equation_proof_type`.
+pub fn hole_operands(hole: Hole, count: usize) -> usize {
+    match hole {
+        Hole::FloatYes(op) | Hole::FloatNo(op) => op.keys().min(count),
+        _ => count.saturating_sub(2),
     }
 }
 
@@ -3547,14 +3577,26 @@ pub fn hole_type<S: Terms>(
     let Some(id) = hole_extern(kernel, hole, args.len()) else {
         return Ok(None);
     };
-    let Some((ty, a, b)) = integers::operands(kernel, args)? else {
-        return Ok(None);
-    };
     let holds = match hole {
-        Hole::LtYes => a < b,
-        Hole::LtNo => a >= b,
-        Hole::EqNo => a != b,
-        Hole::Misses(operation) => integers::misses(operation, ty, a, b),
+        Hole::FloatYes(op) | Hole::FloatNo(op) => {
+            let operands = args.get(op.keys()..).unwrap_or_default();
+            match crate::floats::decided(kernel, op, operands)? {
+                Some(holds) => holds == matches!(hole, Hole::FloatYes(_)),
+                None => return Ok(None),
+            }
+        }
+        _ => {
+            let Some((ty, a, b)) = integers::operands(kernel, args)? else {
+                return Ok(None);
+            };
+            match hole {
+                Hole::LtYes => a < b,
+                Hole::LtNo => a >= b,
+                Hole::EqNo => a != b,
+                Hole::Misses(operation) => integers::misses(operation, ty, a, b),
+                Hole::FloatYes(_) | Hole::FloatNo(_) => false,
+            }
+        }
     };
     if !holds {
         return Ok(None);
@@ -3569,8 +3611,8 @@ pub fn hole_type<S: Terms>(
         None => Ok(None),
     };
     match hole {
-        Hole::LtYes => decided(kernel, true),
-        Hole::LtNo | Hole::EqNo => decided(kernel, false),
+        Hole::LtYes | Hole::FloatYes(_) => decided(kernel, true),
+        Hole::LtNo | Hole::EqNo | Hole::FloatNo(_) => decided(kernel, false),
         Hole::Misses(_) => Ok(sum_or_not(kernel, &result)?.map(|(_, _, (_, error))| error)),
     }
 }

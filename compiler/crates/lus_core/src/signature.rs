@@ -435,6 +435,30 @@ pub struct Equations {
     /// not hold of the two literals, in the order of `Builtins::checked`
     /// (`lang.md` 2.11).
     pub misses: [Option<DecidedId>; 7],
+    /// `less`, `less_equal` and `equal` of `floats.lus` are `.Yes` of
+    /// these, in that order, when the claim holds of two float literals.
+    pub float_yes: [Option<DecidedId>; 3],
+    /// A test or a comparison of `floats.lus` is `.No` of its own, in the
+    /// order of `FloatOp::DECIDED`, when the claim does not hold of float
+    /// literals.
+    pub float_no: [Option<DecidedId>; 8],
+}
+
+impl Equations {
+    /// Every slot of a proof, in a fixed order.
+    pub fn slots_mut(&mut self) -> impl Iterator<Item = &mut Option<DecidedId>> {
+        [&mut self.lt_yes, &mut self.lt_no, &mut self.eq_no]
+            .into_iter()
+            .chain(self.misses.iter_mut())
+            .chain(self.float_yes.iter_mut())
+            .chain(self.float_no.iter_mut())
+    }
+
+    /// Every proof held, in the order of [`Equations::slots_mut`].
+    pub fn holes(&self) -> Vec<DecidedId> {
+        let mut copy = *self;
+        copy.slots_mut().filter_map(|slot| *slot).collect()
+    }
 }
 
 /// What an entry older than the newest mark was before a change, which a
@@ -1477,15 +1501,7 @@ impl Signature {
             decl.fields = tail.telescope(store, decl.fields)?;
             decl.result_indices = tail.list(store, decl.result_indices, 0)?;
         }
-        let equations = &mut self.builtins.equations;
-        for decided in [
-            &mut equations.lt_yes,
-            &mut equations.lt_no,
-            &mut equations.eq_no,
-        ]
-        .into_iter()
-        .chain(equations.misses.iter_mut())
-        {
+        for decided in self.builtins.equations.slots_mut() {
             if let Some(id) = *decided {
                 *decided = Some(tail.decided(store, id)?);
             }
@@ -1713,15 +1729,10 @@ fn set_since<T: PartialEq + Copy>(now: Option<T>, was: Option<T>, new: impl Fn(T
 
 /// True when every proof `earlier` held is held here as it was.
 fn equations_extend(now: &Equations, earlier: &Equations) -> bool {
-    let kept = |now: Option<DecidedId>, was: Option<DecidedId>| was.is_none() || now == was;
-    kept(now.lt_yes, earlier.lt_yes)
-        && kept(now.lt_no, earlier.lt_no)
-        && kept(now.eq_no, earlier.eq_no)
-        && now
-            .misses
-            .iter()
-            .zip(earlier.misses.iter())
-            .all(|(now, was)| kept(*now, *was))
+    let (mut now, mut earlier) = (*now, *earlier);
+    now.slots_mut()
+        .zip(earlier.slots_mut())
+        .all(|(now, was)| was.is_none() || now == was)
 }
 
 /// True when the two sets hold the same of the ids `old` says are old.

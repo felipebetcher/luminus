@@ -1903,10 +1903,12 @@ pub fn note_known<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, found: Found) -> bool
 /// The decided holes the equations of `lang.md` 2.15 give their proofs by:
 /// for `lt` the proposition of the `Dec` and its negation, for `eq` the
 /// negation, and for each checked form the refutation its `.Error` carries.
-/// Each goal is the extern's own parameters over that part of its result
-/// type, so it is read off the declaration and never written twice.
+/// Of `floats.lus`, a comparison has both, and a test, whose claim is an
+/// equation that `.Refl` proves, the negation. Each goal is the extern's own
+/// parameters over that part of its result type, so it is read off the
+/// declaration and never written twice.
 fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab<'r, ()> {
-    if known.module() != "machine" {
+    if known.module() != "machine" && known.module() != "floats" {
         return Ok(());
     }
     use lus_core::term::{DecidedData, Range, Term};
@@ -1941,7 +1943,39 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
             .store_mut()
             .add(Term::Pi(telescope, body, PiClass::Computed), origin)
     };
+    let decided_float = lus_core::float::FloatOp::DECIDED
+        .into_iter()
+        .find(|op| op.known() == known);
     match (known, parts.as_slice()) {
+        (_, [proposition]) if decided_float.is_some() => {
+            let Some(op) = decided_float else {
+                return Ok(());
+            };
+            let yes = match op.comparison() {
+                Some(_) => {
+                    let held = pi(ctx, *proposition);
+                    Some(decided(ctx, held))
+                }
+                None => None,
+            };
+            let no = match negated(ctx, *proposition) {
+                Some(body) => {
+                    let refuted = pi(ctx, body);
+                    Some(decided(ctx, refuted))
+                }
+                None => None,
+            };
+            let equations = &mut ctx.cx_mut().signature_mut().builtins_mut().equations;
+            if let Some(slot) = op
+                .comparison()
+                .and_then(|at| equations.float_yes.get_mut(at))
+            {
+                *slot = yes;
+            }
+            if let Some(slot) = op.decided().and_then(|at| equations.float_no.get_mut(at)) {
+                *slot = no;
+            }
+        }
         (Known::MachineLt, [proposition]) => {
             let held = pi(ctx, *proposition);
             let yes = decided(ctx, held);

@@ -2810,9 +2810,14 @@ fn equation_proof_type<S: Terms>(
         check(kernel, &erased, arg, &wanted)?;
         values.push(eval(kernel, cx.env(), arg)?);
     }
-    let keys = values.len().saturating_sub(2);
+    let keys = eval::hole_operands(hole, values.len());
+    let float = matches!(hole, eval::Hole::FloatYes(_) | eval::Hole::FloatNo(_));
     for (value, &arg) in values.iter().zip(args).skip(keys) {
-        if integers::literal(kernel, value)?.is_none() {
+        let literal = match float {
+            true => crate::floats::float_literal(kernel, value)?.is_some(),
+            false => integers::literal(kernel, value)?.is_some(),
+        };
+        if !literal {
             return Err(kernel.refuse_at(arg, Why::Evidence));
         }
     }

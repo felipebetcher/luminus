@@ -9,12 +9,13 @@
 //   mean        + /                f64  the operators, and a literal
 // `negate`, the tests, `less_equal`, `equal`, `to_integer`, `from_integer`,
 // the arithmetic and its operators are used in `wrong`, on bits no checker
-// knows, and several of them on literals in `main`: on literals each that
-// gives a float or an integer computes, and its equation with it.
+// knows, and several of them on literals in `main`: on literals each
+// computes, a float or an integer with its equation, a test or a comparison
+// to `.Yes` or `.No` with its proof.
 
 (Host, puts) = std.effects;
 (
-    f32, f64, bits_of, bits_inj, to_bits, from_bits, sign_bit, class_of, Before, negate, abs,
+    f32, f64, bits_of, bits_inj, to_bits, from_bits, sign_bit, class_of, Before, NotAfter, Same, negate, abs,
     copysign, is_negative, is_nan, is_infinite, is_zero, is_subnormal, less, less_equal, equal,
     to_integer, from_integer, sum, difference, product, quotient, square_root, fused_multiply_add, Gives, difference_outcome,
 ) = std.floats;
@@ -56,6 +57,11 @@ no_number = function (x: f64, infinite: Eq(bits_of(x), 9218868437227405312))
             eq = infinite,
         ),
     )
+};
+
+// 1 for `.Yes` and 0 for `.No`, so that a type states which one a `Dec` is.
+answer = function (P: 0 Type, decided: Dec(P)) -> u64 {
+    match decided { .Yes { 1 } .No { 0 } }
 };
 
 // The mean of two floats, as C writes it.
@@ -141,6 +147,22 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     rounded_third: Eq(bits_of(third), 4599676419421066581) = _;
     infinity: f64 = const { 1.0 / 0.0 };
     infinite: Eq(bits_of(infinity), 9218868437227405312) = _;
+    // A test and a comparison on literals compute too, to `.Yes` or `.No`
+    // with its proof: 0.3 is before 0.1 + 0.2, -0.0 is the same as +0.0, a
+    // NaN is after nothing, and 1.0 / 0.0 is an infinity and no NaN.
+    before: Dec(Before(three_tenths, sum_of_tenths)) = const less(a = three_tenths, b = sum_of_tenths);
+    is_before: Eq(nat(answer(decided = before)), 1) = _;
+    minus_zero: f64 = -0.0;
+    zero: f64 = 0.0;
+    zeros: Dec(Same(minus_zero, zero)) = const equal(a = minus_zero, b = zero);
+    are_same: Eq(nat(answer(decided = zeros)), 1) = _;
+    nan: f64 = from_bits(bits = 9221120237041090561, precision = .Double).x;
+    unordered: Dec(NotAfter(nan, three_tenths)) = const less_equal(a = nan, b = three_tenths);
+    not_before: Eq(nat(answer(decided = unordered)), 0) = _;
+    infinite_class: Dec(Eq(class_of(.Double, bits_of(infinity)), .Infinite)) = const is_infinite(x = infinity);
+    is_infinity: Eq(nat(answer(decided = infinite_class)), 1) = _;
+    nan_class: Dec(Eq(class_of(.Double, bits_of(infinity)), .Nan)) = const is_nan(x = infinity);
+    no_nan: Eq(nat(answer(decided = nan_class)), 0) = _;
 
     words: Array(u64, 2) = [4607182418800017408, 9221120237041090561];
     singles: Array(u32, 1) = [1];

@@ -256,6 +256,104 @@ fn bias(precision: Precision) -> u128 {
     (1u128 << (exponent_bits(precision) - 1)) - 1
 }
 
+/// The class of the bits `b`, as `class_of` of `floats.lus` reads the
+/// exponent field and the fraction field.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ClassOf {
+    Nan,
+    Infinite,
+    Zero,
+    Subnormal,
+    Normal,
+}
+
+/// `class_of(precision, b)`: an exponent of zero is a zero with a fraction
+/// of zero and a subnormal number with any other; one of all ones an
+/// infinity with a fraction of zero and a NaN with any other.
+fn class_of(precision: Precision, b: u128) -> ClassOf {
+    let unsigned = b % sign_place(precision);
+    let exponent = unsigned / (1u128 << fraction_bits(precision));
+    let fraction = b % (1u128 << fraction_bits(precision));
+    let top = (1u128 << exponent_bits(precision)) - 1;
+    match (exponent, fraction) {
+        (0, 0) => ClassOf::Zero,
+        (0, _) => ClassOf::Subnormal,
+        (e, 0) if e == top => ClassOf::Infinite,
+        (e, _) if e == top => ClassOf::Nan,
+        _ => ClassOf::Normal,
+    }
+}
+
+/// `order_key(precision, b)`: `sign_place` and the bits below the sign
+/// where the sign is clear, and `sign_place` less them where it is set.
+fn order_key(precision: Precision, b: u128) -> u128 {
+    let place = sign_place(precision);
+    match b / place {
+        0 => place + b,
+        _ => place - b % place,
+    }
+}
+
+/// Whether the claim of a test or a comparison holds of the bits, as
+/// `floats.lus` states it: a test is an equation of `class_of` or of
+/// `sign_bit`, and `Before`, `NotAfter` and `Same` are `Ordered`, neither a
+/// NaN, and `Lt`, `Le` or `Eq` of the two keys.
+fn claim(op: FloatOp, precision: Precision, operands: &[u128]) -> Option<bool> {
+    let ordered = |a: u128, b: u128| {
+        class_of(precision, a) != ClassOf::Nan && class_of(precision, b) != ClassOf::Nan
+    };
+    let key = |b: u128| order_key(precision, b);
+    Some(match (op, operands) {
+        (FloatOp::IsNegative, [x]) => *x / sign_place(precision) == 1,
+        (FloatOp::IsNan, [x]) => class_of(precision, *x) == ClassOf::Nan,
+        (FloatOp::IsInfinite, [x]) => class_of(precision, *x) == ClassOf::Infinite,
+        (FloatOp::IsZero, [x]) => class_of(precision, *x) == ClassOf::Zero,
+        (FloatOp::IsSubnormal, [x]) => class_of(precision, *x) == ClassOf::Subnormal,
+        (FloatOp::Less, [a, b]) => ordered(*a, *b) && key(*a) < key(*b),
+        (FloatOp::LessEqual, [a, b]) => ordered(*a, *b) && key(*a) <= key(*b),
+        (FloatOp::Equal, [a, b]) => ordered(*a, *b) && key(*a) == key(*b),
+        _ => return None,
+    })
+}
+
+/// Whether the claim of the test or the comparison `op` holds of
+/// `operands`, its operands after its keys, when each is a float literal of
+/// one precision (`lang.md` 2.11).
+///
+/// # Cost
+///
+/// One [`float_literal`] of each operand, one or two, then constant time.
+///
+/// # Mirrors
+///
+/// [`lus_core::float::decide`], which asks the floats of Rust.
+///
+/// # Called by
+///
+/// [`float`], [`crate::eval::hole_type`].
+pub fn decided<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    op: FloatOp,
+    operands: &[Value],
+) -> Result<Option<bool>, Refusal> {
+    if operands.len() != op.operands() {
+        return Ok(None);
+    }
+    let mut found: Option<Precision> = None;
+    let mut values = Vec::with_capacity(operands.len());
+    for operand in operands {
+        let Some((precision, bits)) = float_literal(kernel, operand)? else {
+            return Ok(None);
+        };
+        if found.is_some_and(|other| other != precision) {
+            return Ok(None);
+        }
+        found = Some(precision);
+        values.push(u128::from(bits));
+    }
+    Ok(found.and_then(|precision| claim(op, precision, &values)))
+}
+
 /// What a sign operation gives, as its statement in `floats.lus` writes it
 /// over the bits `a` and `b` of its operands.
 fn sign_result(op: FloatOp, precision: Precision, a: u128, b: u128) -> Option<u128> {
@@ -663,7 +761,11 @@ mod arithmetic {
 /// The operation `op`, the extern `id`, on `args`: on float literals, and
 /// on an integer literal for `from_integer`, the float or the integer it
 /// gives with `.Refl`. A float it gives is `from_bits(p, n).x` of its bits.
-/// The tests, the comparisons and `from_bits` have no equation.
+/// A test or a comparison is `.Yes` or `.No` of its `Dec`: a test that holds
+/// with `.Refl`, built only when the two sides of its equation convert, and
+/// any other answer with the decided hole of `Builtins.equations` for it,
+/// applied to the keys and the operands, which typing accepts on literals
+/// that satisfy it only. `from_bits` has no equation.
 ///
 /// # Cost
 ///
@@ -701,6 +803,29 @@ pub fn float<S: Terms>(
     let Some(operands) = operands else {
         return Ok(None);
     };
+    if let Some(at) = op.decided() {
+        let Some(holds) = decided(kernel, op, &operands)? else {
+            return Ok(None);
+        };
+        let Some(result) = eval::result_type(kernel, id, args)? else {
+            return Ok(None);
+        };
+        let equations = kernel.signature.builtins().equations;
+        let hole = match (holds, op.comparison()) {
+            (true, None) => return eval::decide_same(kernel, &result),
+            (true, Some(at)) => equations.float_yes.get(at).copied().flatten(),
+            (false, _) => equations.float_no.get(at).copied().flatten(),
+        };
+        let applied = args.get(..op.keys() + op.operands()).map(<[Value]>::to_vec);
+        let proof = match (hole, applied) {
+            (Some(hole), Some(applied)) => Some(Value::new(ValueKind::Decided(
+                hole,
+                few![Elim::App(applied.into())],
+            ))),
+            _ => None,
+        };
+        return eval::decide(kernel, &result, holds, proof);
+    }
     let first = match op {
         FloatOp::ToBits | FloatOp::Negate | FloatOp::Abs | FloatOp::Copysign => {
             let mut found: Option<Precision> = None;
@@ -928,6 +1053,47 @@ mod tests {
 
     fn ty(sign: Sign, width: Width) -> IntegerType {
         IntegerType { sign, width }
+    }
+
+    #[test]
+    fn a_claim_over_the_bits_is_the_answer_of_the_host() {
+        let values = [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            0.5,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            -f64::from_bits(1),
+            f64::MAX,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+            -f64::NAN,
+        ];
+        for a in values {
+            let bits = u128::from(a.to_bits());
+            let test = |op| claim(op, Precision::Double, &[bits]);
+            assert_eq!(test(FloatOp::IsNegative), Some(a.is_sign_negative()), "{a}");
+            assert_eq!(test(FloatOp::IsNan), Some(a.is_nan()), "{a}");
+            assert_eq!(test(FloatOp::IsInfinite), Some(a.is_infinite()), "{a}");
+            assert_eq!(test(FloatOp::IsZero), Some(a == 0.0), "{a}");
+            assert_eq!(test(FloatOp::IsSubnormal), Some(a.is_subnormal()), "{a}");
+            for b in values {
+                let pair = [bits, u128::from(b.to_bits())];
+                let compare = |op| claim(op, Precision::Double, &pair);
+                assert_eq!(compare(FloatOp::Less), Some(a < b), "{a} < {b}");
+                assert_eq!(compare(FloatOp::LessEqual), Some(a <= b), "{a} <= {b}");
+                assert_eq!(compare(FloatOp::Equal), Some(a == b), "{a} == {b}");
+            }
+        }
+        let single = u128::from(f32::from_bits(1).to_bits());
+        assert_eq!(
+            claim(FloatOp::IsSubnormal, Precision::Single, &[single]),
+            Some(true)
+        );
+        assert_eq!(claim(FloatOp::Sum, Precision::Double, &[0, 0]), None);
     }
 
     #[test]
