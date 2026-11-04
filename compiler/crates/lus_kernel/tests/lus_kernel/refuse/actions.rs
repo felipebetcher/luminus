@@ -471,13 +471,31 @@ fn a_call_of_an_action_in_an_erased_function_is_refused() {
 
 // ---- a call that is no term gives a new value --------------------------------------
 
-/// `f = function () -> Heap { a: Heap = fresh(); b: Heap = fresh(); same:
-/// Eq(Heap, a, b) = Refl; join(a, b) }`: two calls of one action with the same
-/// arguments are two calls, and what they give are two values.
+/// `extern start: function () -> Thread`, which gives a new resource, and
+/// `extern merge: function (left: Thread, right: Thread) -> Thread`, both
+/// actions by their types. Two values of `Thread` may differ, where two
+/// tokens of a type that is all there is of them are one (`lang.md` 1.5).
+fn threads(tk: &mut Tk) -> (GlobalId, GlobalId) {
+    let thread_ty = tk.t.thread_ty;
+    let start_ty = tk.t.b.pi(&[], thread_ty);
+    let start = tk.t.b.declare("start", start_ty);
+    let left = tk.plain("left", thread_ty);
+    let right = tk.plain("right", thread_ty);
+    let merge_ty = tk.t.b.pi(&[left, right], thread_ty);
+    let merge = tk.t.b.declare("merge", merge_ty);
+    tk.action(start);
+    tk.action(merge);
+    (start, merge)
+}
+
+/// `f = function () -> Thread { a: Thread = start(); b: Thread = start();
+/// same: Eq(Thread, a, b) = Refl; merge(a, b) }`: two calls of one action
+/// with the same arguments are two calls, and what they give are two values.
 #[test]
 fn two_bindings_of_one_action_are_not_one_value() {
     let mut tk = Tk::new();
-    let heap_ty = tk.t.heap_ty;
+    let heap_ty = tk.t.thread_ty;
+    let (fresh, join) = threads(&mut tk);
     // Under [a, b].
     let (left, right) = (tk.var(1), tk.var(0));
     let proof_ty = tk.eq_of(heap_ty, left, right);
@@ -486,11 +504,11 @@ fn two_bindings_of_one_action_are_not_one_value() {
     let proof = tk.here(proof);
     // Under [a, b, same].
     let (a, b) = (tk.var(2), tk.var(1));
-    let rest = tk.call(tk.t.join, &[a, b]);
+    let rest = tk.call(join, &[a, b]);
     let body = tk.binding(Written::None, "same", proof_ty, proof, rest);
-    let second = tk.call(tk.fresh, &[]);
+    let second = tk.call(fresh, &[]);
     let body = tk.binding(Written::None, "b", heap_ty, second, body);
-    let first = tk.call(tk.fresh, &[]);
+    let first = tk.call(fresh, &[]);
     let body = tk.binding(Written::None, "a", heap_ty, first, body);
     let f = tk.function("f", &[], heap_ty, body, Kind::Runs);
     tk.action(f);
@@ -726,12 +744,13 @@ fn a_loop_over_plain_numbers_unfolds() {
     tk.accepted();
 }
 
-/// A loop that takes a token is an action by its type, so it never unfolds:
-/// what it gives is a new value, and nothing says it is the token it took.
+/// A loop that takes a value used once is an action by its type, so it
+/// never unfolds: what it gives is a new value, and nothing says it is the
+/// one it took. A `Thread` is such a value whose values may differ.
 #[test]
-fn a_loop_over_a_token_never_unfolds() {
-    let heap = Tk::new().t.heap_ty;
-    let (mut tk, f) = loop_that_gives_its_state(heap);
+fn a_loop_over_a_value_used_once_never_unfolds() {
+    let thread = Tk::new().t.thread_ty;
+    let (mut tk, f) = loop_that_gives_its_state(thread);
     tk.action(f);
     tk.refused(f, Why::Mismatch);
 }
@@ -1165,11 +1184,16 @@ fn a_loop_that_runs_an_action_loop_in_a_binding_written_zero_is_refused() {
 /// `f = function (x: <ty>) -> <result> { got: <ty> = loop () { x }; same:
 /// Eq(<ty>, got, x) = Refl; <use got> }`. A loop with no state is called
 /// where it is written. Over a number it unfolds to the value it captured;
-/// one that gives a token is an action by its type, and what it gives is a
-/// new value (rule 6 of `lang.md` 1.3, 2.14).
+/// one that gives a `Thread`, a value used once, is an action by its type,
+/// and what it gives is a new value (rule 6 of `lang.md` 1.3, 2.14).
 fn stateless_loop(token: bool) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
-    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let (heap_ty, u64) = (tk.t.thread_ty, tk.t.u64_ty);
+    // `extern finish: function (thread: Thread) -> u64`, which takes it.
+    let thread = tk.plain("thread", heap_ty);
+    let finish_ty = tk.t.b.pi(&[thread], u64);
+    let finish = tk.t.b.declare("finish", finish_ty);
+    tk.action(finish);
     let ty = if token { heap_ty } else { u64 };
     let x = tk.plain("x", ty);
     // The body stands under [x, once].
@@ -1190,11 +1214,7 @@ fn stateless_loop(token: bool) -> (Tk, GlobalId) {
     let proof = tk.here(proof);
     // Under [x, got, same].
     let got = tk.var(1);
-    let rest = if token {
-        tk.call(tk.t.spend, &[got])
-    } else {
-        got
-    };
+    let rest = if token { tk.call(finish, &[got]) } else { got };
     let body = tk.binding(Written::None, "same", proof_ty, proof, rest);
     let body = tk.binding(Written::None, "got", ty, once, body);
     let f = tk.function("f", &[x], u64, body, Kind::Runs);
@@ -1210,7 +1230,7 @@ fn a_loop_with_no_state_over_a_number_unfolds() {
 }
 
 #[test]
-fn a_loop_with_no_state_that_gives_a_token_never_unfolds() {
+fn a_loop_with_no_state_that_gives_a_value_used_once_never_unfolds() {
     let (tk, f) = stateless_loop(true);
     tk.refused(f, Why::Mismatch);
 }
