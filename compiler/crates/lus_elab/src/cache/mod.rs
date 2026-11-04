@@ -809,6 +809,14 @@ fn closed_reads(reads: &Reads) -> Vec<(u32, Hash)> {
 /// statements, and the bytes of the entry of each, read at once.
 struct Taking {
     record: ModuleRecord,
+    /// Each name of the record by its place in [`ModuleRecord::names`], and
+    /// the place among the statements the run went through of the statement
+    /// each name keys, once found: a record names the same statements again
+    /// and again. The names are those of the source, so the table keeps the
+    /// standard hasher, and it is never iterated.
+    #[allow(clippy::disallowed_types)]
+    name_at: std::collections::HashMap<String, u32>,
+    stmt_of_name: Vec<Option<u32>>,
     at: usize,
     rows: Vec<Option<Vec<u8>>>,
     /// Whether every statement so far was made from the record, and how
@@ -1111,8 +1119,17 @@ fn module_begins(ctx: &mut Ctx<'_, '_>, module: ModuleId) {
         .collect();
     cache.store.used(&used);
     if let Some(state) = ctx.cache_mut() {
+        let name_at = record
+            .names
+            .iter()
+            .enumerate()
+            .map(|(at, name)| (name.clone(), count_of(at)))
+            .collect();
+        let stmt_of_name = vec![None; record.names.len()];
         state.taking = Some(Taking {
             record,
+            name_at,
+            stmt_of_name,
             at: 0,
             rows,
             holds: true,
@@ -1297,20 +1314,27 @@ fn recorded(
     let equations = equations(ctx);
     let state = ctx.cache_mut()?;
     let current = state.current()?;
-    let (key, span) = (current.hash, current.span);
+    let (key, span, name) = (current.hash, current.span, current.name.clone());
     let taking = state.taking.as_mut().filter(|taking| taking.holds)?;
     let stmt = taking.record.stmts.get(taking.at).cloned();
     let bytes = taking.rows.get_mut(taking.at).and_then(Option::take);
     taking.at += 1;
     let names = std::mem::take(&mut taking.record.names);
+    let mut stmt_of_name = std::mem::take(&mut taking.stmt_of_name);
+    let current_at = taking.name_at.get(&name).copied();
     let state = ctx.cache()?;
     let found = stmt
         .filter(|stmt| stmt.key == key && stmt.span == span)
         .zip(bytes)
         .and_then(|(stmt, bytes)| {
             let entry = open_entry(&bytes).filter(|entry| entry.whole.is_some())?;
+            let mut found = Naming {
+                names: &names,
+                stmts: &mut stmt_of_name,
+                current: current_at,
+            };
             let bound = slots::Binding::of_anchor_words(&stmt.binding.0, &mut |anchor| {
-                state.find_anchor(anchor, &names, counts, &equations)
+                state.find_anchor(anchor, &mut found, counts, &equations)
             })?;
             let mut run = Run {
                 ctx,
@@ -1349,11 +1373,21 @@ fn recorded(
     let state = ctx.cache_mut()?;
     let taking = state.taking.as_mut()?;
     taking.record.names = names;
+    taking.stmt_of_name = stmt_of_name;
     // A record that misses one statement holds for none after it.
     if found.is_none() {
         taking.holds = false;
     }
     found
+}
+
+/// How a record names the statements its anchors are of: by its names, the
+/// statement each keys as found so far, and the place among the names of
+/// the statement begun.
+struct Naming<'a> {
+    names: &'a [String],
+    stmts: &'a mut Vec<Option<u32>>,
+    current: Option<u32>,
 }
 
 /// Whether every slot the terms of an entry name is bound.
@@ -1771,7 +1805,11 @@ pub(crate) struct State {
     /// The cache the run was given.
     cache: Rc<Cache>,
     stmts: Vec<Stmt>,
-    by_key: BTreeMap<String, usize>,
+    /// Each statement the run went through by its key, which names it by
+    /// the names of the source, so the table keeps the standard hasher; it
+    /// is never iterated.
+    #[allow(clippy::disallowed_types)]
+    by_key: std::collections::HashMap<String, usize>,
     owners: [Vec<(u32, u32)>; 4],
     keys: Vec<String>,
     stmt: Option<Statement>,
@@ -2056,15 +2094,16 @@ impl State {
     }
 
     /// The thing of this run an anchor of a record finds, the record naming
-    /// statements and modules by `names`; `counts` is what the run has made
-    /// of each kind.
+    /// statements and modules as `found` says; `counts` is what the run has
+    /// made of each kind.
     fn find_anchor(
         &self,
         anchor: slots::Anchor,
-        names: &[String],
+        found: &mut Naming<'_>,
         counts: [u32; 4],
         equations: &[(String, Option<lus_core::ids::DecidedId>)],
     ) -> Option<Entity> {
+        let names = found.names;
         let module = |at: u32| self.module_ids.get(names.get(at as usize)?).copied();
         Some(match anchor {
             slots::Anchor::Module(at) => Entity::Module(module(at)?),
@@ -2085,12 +2124,38 @@ impl State {
                     slots::EntityKind::Level => Kind::Level,
                     _ => return None,
                 };
-                let key = match stmt {
-                    Some(at) => names.get(at as usize)?.as_str(),
-                    None => "",
+                let at = made as usize;
+                let (start, end) = match stmt {
+                    // The statement begun, which is not one the run went
+                    // through yet.
+                    Some(name) if Some(name) == found.current => {
+                        (self.current()?.starts[at], counts[at])
+                    }
+                    Some(name) => {
+                        let place = match found.stmts.get(name as usize).copied().flatten() {
+                            Some(place) => place,
+                            None => {
+                                let place = count_of(*self.by_key.get(names.get(name as usize)?)?);
+                                if let Some(slot) = found.stmts.get_mut(name as usize) {
+                                    *slot = Some(place);
+                                }
+                                place
+                            }
+                        };
+                        let made = self.stmts.get(place as usize)?;
+                        (made.starts[at], made.ends[at])
+                    }
+                    // What the run made outside every statement, before the
+                    // first.
+                    None => (
+                        0,
+                        self.stmts
+                            .first()
+                            .map_or(counts[at], |first| first.starts[at]),
+                    ),
                 };
-                let index = self.resolve(made, key, local, counts[made as usize])?;
-                Entity::of_index(kind, index)?
+                let index = start.checked_add(local)?;
+                Entity::of_index(kind, (index < end).then_some(index)?)?
             }
         })
     }
