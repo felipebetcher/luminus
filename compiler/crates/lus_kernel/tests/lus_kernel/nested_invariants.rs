@@ -12,7 +12,7 @@ use lus_kernel::Why;
 const NAMES: &str = "\
 atomic = std.atomic;
 invariant = std.invariant;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Ref, Part) = std.memory;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (SeqCell, Seen, View, In) = std.atomic;

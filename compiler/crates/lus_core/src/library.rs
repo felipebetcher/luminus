@@ -1242,8 +1242,8 @@ table! {
     /// (`lang.md` 4.8).
     ProphecyResolve: "prophecy" "resolve" Global;
     ProphecyProphecy: "prophecy" "Prophecy" Global;
-    // `ghost_state.lus`
-    GhostOwn: "ghost_state" "Own" Global;
+    // `logical.lus`
+    GhostOwn: "logical" "Own" Global;
     // `driver.lus`
     ///
     /// `Future` of `driver.lus`, what a call of an async function gives: an

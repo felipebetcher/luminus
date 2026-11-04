@@ -79,11 +79,11 @@
       (name Algebra)))
   (path
     (name std)
-    ghost_state))
-(def ghost_state
+    logical))
+(def logical
   (path
     (name std)
-    ghost_state))
+    logical))
 (let
   (tuple
     (field_pat
@@ -1624,7 +1624,7 @@
                 (name theirs)))
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 start)
               (arg law
                 (call
@@ -1643,7 +1643,7 @@
                 (name ours)))
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 start)
               (arg law
                 (call
@@ -1957,7 +1957,7 @@
                 (name joined)))
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 join)
               (arg left
                 (name one))
@@ -1969,7 +1969,7 @@
                 (name fits)))
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 valid)
               (arg own
                 (name joined))))
@@ -2150,7 +2150,7 @@
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name given))))
@@ -2387,7 +2387,7 @@
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name taken))))
@@ -30025,14 +30025,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30075,14 +30075,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30125,14 +30125,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30175,14 +30175,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30225,14 +30225,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30275,14 +30275,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30325,14 +30325,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30375,14 +30375,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30425,14 +30425,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30475,14 +30475,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30525,14 +30525,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30575,14 +30575,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30625,14 +30625,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -30675,14 +30675,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name spent))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name ticket))))
@@ -32623,7 +32623,7 @@
                       (name waking)))
                   (call
                     (path
-                      (name ghost_state)
+                      (name logical)
                       start)
                     (arg law
                       (call
@@ -32642,7 +32642,7 @@
                       (name filling)))
                   (call
                     (path
-                      (name ghost_state)
+                      (name logical)
                       start)
                     (arg law
                       (call
@@ -63239,7 +63239,7 @@
                       (name waking)))
                   (call
                     (path
-                      (name ghost_state)
+                      (name logical)
                       start)
                     (arg law
                       (call
@@ -63258,7 +63258,7 @@
                       (name filling)))
                   (call
                     (path
-                      (name ghost_state)
+                      (name logical)
                       start)
                     (arg law
                       (call
@@ -76170,7 +76170,7 @@
               (name held)))
           (call
             (path
-              (name ghost_state)
+              (name logical)
               make)
             (arg algebra
               (name names))
@@ -76179,7 +76179,7 @@
         (expr
           (call
             (path
-              (name ghost_state)
+              (name logical)
               forget)
             (arg own
               (name held))))

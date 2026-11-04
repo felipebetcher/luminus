@@ -4,7 +4,7 @@
 // the left of an arrow, which no fact or token makes positive. The marker is
 // on the field.
 
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Invariant) = std.invariant;
 
 Bad = type {

@@ -1,4 +1,4 @@
-// ghost_state.lus
+// logical.lus
 // Ghost state: tokens that stand for no memory. prelude.lus is in scope.
 //
 // A count of handles, the state of a protocol, a promise: each is a token whose

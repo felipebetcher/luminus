@@ -1571,7 +1571,7 @@ fn a_lambda_captures_a_value_of_a_class_not_known_where_a_fact_says_it_is_object
     // `lang.md` 2.5: `x: T` with `T: tracked Type` may be an `In` at a call,
     // so a lambda that mentions it needs `Objective(T)` in scope: as a
     // variable, or as a field of a variable in scope, as `law.plain` of
-    // `ghost_state.lus`. With neither, the checker refuses it first (LUS4028).
+    // `logical.lus`. With neither, the checker refuses it first (LUS4028).
     let text = "\
 Keeps = ghost type (T: tracked Type) { pub Keeps(plain: Objective(T)) };
 known = function (T: tracked Type, x: ghost T, plain: Objective(T))

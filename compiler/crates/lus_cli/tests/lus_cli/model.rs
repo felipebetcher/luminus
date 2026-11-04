@@ -6,7 +6,7 @@
 //! by meaning:
 //!
 //! - every `extern` of `std/` is in the first column of a row of a table
-//!   whose first column is `Extern` (a qualified name such as `ghost_state.make`
+//!   whose first column is `Extern` (a qualified name such as `logical.make`
 //!   stands for `make`), or in the paragraph of the names of its file, one
 //!   that opens with `Names`, says `Names of ...:` or `The names:`, or names
 //!   the externs of the checker with `The checker:`;

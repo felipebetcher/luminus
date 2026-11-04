@@ -13,7 +13,7 @@
 
 atomic = std.atomic;
 invariant = std.invariant;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Ref, Access) = std.memory;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (Phase, Write, View, Cell, Seen, Acquires, At) = std.atomic;

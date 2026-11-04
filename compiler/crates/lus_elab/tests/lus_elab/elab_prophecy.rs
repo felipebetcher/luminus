@@ -19,7 +19,7 @@ const NAMES: &str = "\
 prophecy = std.prophecy;
 invariant = std.invariant;
 (Prophecy) = std.prophecy;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Ref, Access) = std.memory;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 ";

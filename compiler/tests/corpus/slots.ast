@@ -1,7 +1,7 @@
-(def ghost_state
+(def logical
   (path
     (name std)
-    ghost_state))
+    logical))
 (let
   (tuple
     (field_pat
@@ -22,7 +22,7 @@
       (name VariableMap)))
   (path
     (name std)
-    ghost_state))
+    logical))
 (let
   (tuple
     (field_pat
@@ -51,7 +51,7 @@
         (name u64))))
   (call
     (path
-      (name ghost_state)
+      (name logical)
       integer_key)))
 (def owned
   (type
@@ -64,7 +64,7 @@
             (name u64))))))
   (call
     (path
-      (name ghost_state)
+      (name logical)
       variable_joins)))
 (def same
   (mark ghost
@@ -131,7 +131,7 @@
             (arg
               (call
                 (path
-                  (name ghost_state)
+                  (name logical)
                   map_join)
                 (arg
                   (name owned))
@@ -146,7 +146,7 @@
             (arg
               (call
                 (path
-                  (name ghost_state)
+                  (name logical)
                   agreed_join)
                 (arg
                   (name same))
@@ -202,7 +202,7 @@
           (name owners_same)
           (call
             (path
-              (name ghost_state)
+              (name logical)
               map_assoc)
             (arg
               (name owned))
@@ -222,7 +222,7 @@
           (name setting_same)
           (call
             (path
-              (name ghost_state)
+              (name logical)
               agreed_assoc)
             (arg
               (name same))
@@ -271,7 +271,7 @@
           (name owners_same)
           (call
             (path
-              (name ghost_state)
+              (name logical)
               map_comm)
             (arg
               (name owned))
@@ -287,7 +287,7 @@
           (name setting_same)
           (call
             (path
-              (name ghost_state)
+              (name logical)
               agreed_comm)
             (arg
               (name same))
@@ -356,7 +356,7 @@
             (arg
               (call
                 (path
-                  (name ghost_state)
+                  (name logical)
                   map_singleton)
                 (arg
                   (name keys))
@@ -515,7 +515,7 @@
                     (arg
                       (call
                         (path
-                          (name ghost_state)
+                          (name logical)
                           map_lookup)
                         (arg
                           (name keys))
@@ -602,14 +602,14 @@
         (tail
           (call
             (path
-              (name ghost_state)
+              (name logical)
               map_join)
             (arg
               (name owned))
             (arg
               (call
                 (path
-                  (name ghost_state)
+                  (name logical)
                   map_singleton)
                 (arg
                   (name keys))
@@ -644,7 +644,7 @@
         (arg
           (call
             (path
-              (name ghost_state)
+              (name logical)
               map_lookup)
             (arg
               (name keys))
@@ -662,7 +662,7 @@
         (arg
           (call
             (path
-              (name ghost_state)
+              (name logical)
               option_join)
             (arg
               (name owned))
@@ -674,7 +674,7 @@
             (arg
               (call
                 (path
-                  (name ghost_state)
+                  (name logical)
                   map_lookup)
                 (arg
                   (name keys))
@@ -688,7 +688,7 @@
           (name joined)
           (call
             (path
-              (name ghost_state)
+              (name logical)
               map_lookup_join)
             (arg
               (name owned))
@@ -697,7 +697,7 @@
             (arg
               (call
                 (path
-                  (name ghost_state)
+                  (name logical)
                   map_singleton)
                 (arg
                   (name keys))
@@ -713,7 +713,7 @@
           (name alone)
           (call
             (path
-              (name ghost_state)
+              (name logical)
               map_lookup_singleton)
             (arg
               (name keys))
@@ -725,7 +725,7 @@
           (name entry)
           (call
             (path
-              (name ghost_state)
+              (name logical)
               map_lookup)
             (arg
               (name keys))
@@ -750,7 +750,7 @@
                         (tail
                           (call
                             (path
-                              (name ghost_state)
+                              (name logical)
                               option_join)
                             (arg
                               (name owned))
@@ -799,7 +799,7 @@
         (arg
           (call
             (path
-              (name ghost_state)
+              (name logical)
               map_lookup)
             (arg
               (name keys))
@@ -817,7 +817,7 @@
         (arg
           (call
             (path
-              (name ghost_state)
+              (name logical)
               map_lookup)
             (arg
               (name keys))
@@ -831,7 +831,7 @@
           (name alone)
           (call
             (path
-              (name ghost_state)
+              (name logical)
               map_singleton)
             (arg
               (name keys))
@@ -843,7 +843,7 @@
           (name joined)
           (call
             (path
-              (name ghost_state)
+              (name logical)
               map_lookup_join)
             (arg
               (name owned))
@@ -859,7 +859,7 @@
           (name none)
           (call
             (path
-              (name ghost_state)
+              (name logical)
               map_lookup_other)
             (arg
               (name keys))
@@ -875,7 +875,7 @@
           (name entry)
           (call
             (path
-              (name ghost_state)
+              (name logical)
               map_lookup)
             (arg
               (name keys))
@@ -900,7 +900,7 @@
                         (tail
                           (call
                             (path
-                              (name ghost_state)
+                              (name logical)
                               option_join)
                             (arg
                               (name owned))
@@ -941,7 +941,7 @@
           (arg
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 option_join)
               (arg
                 (name owned))
@@ -1038,7 +1038,7 @@
           (arg
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 option_join)
               (arg
                 (name owned))
@@ -1062,7 +1062,7 @@
         (arg
           (call
             (path
-              (name ghost_state)
+              (name logical)
               option_join)
             (arg
               (name owned))
@@ -1151,7 +1151,7 @@
           (arg
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 map_lookup)
               (arg
                 (name keys))
@@ -1179,7 +1179,7 @@
         (arg
           (call
             (path
-              (name ghost_state)
+              (name logical)
               map_lookup)
             (arg
               (name keys))
@@ -1223,7 +1223,7 @@
                           (name entry)
                           (call
                             (path
-                              (name ghost_state)
+                              (name logical)
                               map_lookup)
                             (arg
                               (name keys))
@@ -1517,7 +1517,7 @@
     (result
       (call
         (path
-          (name ghost_state)
+          (name logical)
           Law)
         (arg
           (name Table))))
@@ -1651,7 +1651,7 @@
                   (name entry)
                   (call
                     (path
-                      (name ghost_state)
+                      (name logical)
                       map_lookup)
                     (arg
                       (name keys))
@@ -1803,7 +1803,7 @@
                           (name clash)
                           (call
                             (path
-                              (name ghost_state)
+                              (name logical)
                               agreed_clash)
                             (arg
                               (name same))
@@ -1836,7 +1836,7 @@
                                         (arg
                                           (call
                                             (path
-                                              (name ghost_state)
+                                              (name logical)
                                               agreed_join)
                                             (arg
                                               (name same))
@@ -1881,7 +1881,7 @@
           (name known)
           (call
             (path
-              (name ghost_state)
+              (name logical)
               agreed_twice)
             (arg
               (name same))
@@ -1902,7 +1902,7 @@
         (name u64))))
   (call
     (path
-      (name ghost_state)
+      (name logical)
       map_singleton)
     (arg
       (name keys))
@@ -1920,7 +1920,7 @@
       (arg
         (call
           (path
-            (name ghost_state)
+            (name logical)
             map_lookup)
           (arg
             (name keys))
@@ -1944,7 +1944,7 @@
       (arg
         (call
           (path
-            (name ghost_state)
+            (name logical)
             map_lookup)
           (arg
             (name keys))
@@ -1965,7 +1965,7 @@
         (name u64))))
   (call
     (path
-      (name ghost_state)
+      (name logical)
       map_singleton)
     (arg
       (name keys))
@@ -1991,7 +1991,7 @@
         (arg
           (call
             (path
-              (name ghost_state)
+              (name logical)
               map_lookup)
             (arg
               (name keys))
@@ -2048,7 +2048,7 @@
                   (name alone)
                   (call
                     (path
-                      (name ghost_state)
+                      (name logical)
                       map_lookup_singleton)
                     (arg
                       (name keys))
@@ -2103,7 +2103,7 @@
                                 (arg
                                   (call
                                     (path
-                                      (name ghost_state)
+                                      (name logical)
                                       map_lookup)
                                     (arg
                                       (name keys))
@@ -2126,7 +2126,7 @@
                   (name none)
                   (call
                     (path
-                      (name ghost_state)
+                      (name logical)
                       map_lookup_other)
                     (arg
                       (name keys))
@@ -2263,7 +2263,7 @@
               (name admitted)))
           (call
             (path
-              (name ghost_state)
+              (name logical)
               valid)
             (arg own
               (name token))))
@@ -2324,7 +2324,7 @@
               (name whole)))
           (call
             (path
-              (name ghost_state)
+              (name logical)
               start)
             (arg law
               (call
@@ -2356,12 +2356,12 @@
               (name shared)))
           (call
             (path
-              (name ghost_state)
+              (name logical)
               cut)
             (arg algebra
               (call
                 (path
-                  (name ghost_state)
+                  (name logical)
                   algebra)
                 (arg
                   (call
@@ -2390,7 +2390,7 @@
               (name given)))
           (call
             (path
-              (name ghost_state)
+              (name logical)
               duplicate)
             (arg law
               (call
@@ -2430,7 +2430,7 @@
               (name written)))
           (call
             (path
-              (name ghost_state)
+              (name logical)
               step)
             (arg law
               (call
@@ -2451,21 +2451,21 @@
         (expr
           (call
             (path
-              (name ghost_state)
+              (name logical)
               forget)
             (arg own
               (name written))))
         (expr
           (call
             (path
-              (name ghost_state)
+              (name logical)
               forget)
             (arg own
               (name kept))))
         (expr
           (call
             (path
-              (name ghost_state)
+              (name logical)
               forget)
             (arg own
               (name given))))

@@ -153,7 +153,7 @@ fn first_under(
 const INVARIANT: &str = "\
 atomic = std.atomic;
 invariant = std.invariant;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Ref) = std.memory;
 (ThreadId, Bound, Below, Mask, Kind, Invariant, Stake, Runs, Owed) = std.invariant;
 (Phase, Write, Cell, Seen) = std.atomic;

@@ -12,7 +12,7 @@
       (name Name)))
   (path
     (name std)
-    ghost_state))
+    logical))
 (let
   (tuple
     (field_pat
@@ -22,10 +22,10 @@
   (path
     (name std)
     memory))
-(def ghost_state
+(def logical
   (path
     (name std)
-    ghost_state))
+    logical))
 (let
   (tuple
     (field_pat
@@ -392,12 +392,12 @@
               (name other)))
           (call
             (path
-              (name ghost_state)
+              (name logical)
               cut)
             (arg algebra
               (call
                 (path
-                  (name ghost_state)
+                  (name logical)
                   algebra)
                 (arg
                   (call
@@ -482,7 +482,7 @@
               (name all)))
           (call
             (path
-              (name ghost_state)
+              (name logical)
               join)
             (arg left
               (name one_back))

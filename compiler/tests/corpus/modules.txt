@@ -311,8 +311,8 @@ module std.machine
   item pub convert extern after 82
   item pub convert_checked extern after 83
   item pub convert_wrap extern after 84
-module std.ghost_state
-  path std/ghost_state.lus
+module std.logical
+  path std/logical.lus
   state ok
   reaches std.prelude silent
   reaches std.machine silent
@@ -464,8 +464,8 @@ module std.memory
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  reaches std.ghost_state
-  bound Name = ghost_state.Name
+  reaches std.logical
+  bound Name = logical.Name
   item pub Ref extern after 1
   item pub size def after 2
   item pub align def after 3
@@ -955,18 +955,18 @@ module examples.slots
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  reaches std.ghost_state
+  reaches std.logical
   reaches std.memory
   reaches std.effects
-  bound ghost_state = std.ghost_state
-  bound Name = ghost_state.Name
-  bound Variable = ghost_state.Variable
-  bound Agreed = ghost_state.Agreed
-  bound Admits = ghost_state.Admits
-  bound Key = ghost_state.Key
-  bound Joins = ghost_state.Joins
-  bound Token = ghost_state.Token
-  bound VariableMap = ghost_state.VariableMap
+  bound logical = std.logical
+  bound Name = logical.Name
+  bound Variable = logical.Variable
+  bound Agreed = logical.Agreed
+  bound Admits = logical.Admits
+  bound Key = logical.Key
+  bound Joins = logical.Joins
+  bound Token = logical.Token
+  bound VariableMap = logical.VariableMap
   bound Ref = memory.Ref
   bound Access = memory.Access
   bound Host = effects.Host
@@ -1066,9 +1066,9 @@ module std.invariant
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  reaches std.ghost_state
+  reaches std.logical
   reaches std.memory
-  bound Name = ghost_state.Name
+  bound Name = logical.Name
   bound Ref = memory.Ref
   bound Part = memory.Part
   bound part_sum = memory.part_sum
@@ -1097,10 +1097,10 @@ module std.atomic
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  reaches std.ghost_state
+  reaches std.logical
   reaches std.memory
   reaches std.invariant
-  bound Name = ghost_state.Name
+  bound Name = logical.Name
   bound Ref = memory.Ref
   bound Part = memory.Part
   bound part_sum = memory.part_sum
@@ -1212,7 +1212,7 @@ module examples.seq_cell
   reaches std.machine silent
   reaches std.effects
   reaches std.memory
-  reaches std.ghost_state
+  reaches std.logical
   reaches std.invariant
   reaches std.atomic
   bound Host = effects.Host
@@ -1221,7 +1221,7 @@ module examples.seq_cell
   bound Exited = effects.Exited
   bound Ref = memory.Ref
   bound Part = memory.Part
-  bound Name = ghost_state.Name
+  bound Name = logical.Name
   bound ThreadId = invariant.ThreadId
   bound Bound = invariant.Bound
   bound Mask = invariant.Mask
@@ -1235,14 +1235,14 @@ module std.arc
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  reaches std.ghost_state
+  reaches std.logical
   reaches std.memory
   reaches std.invariant
   reaches std.atomic
-  bound ghost_state = std.ghost_state
-  bound Name = ghost_state.Name
-  bound Variable = ghost_state.Variable
-  bound Admits = ghost_state.Admits
+  bound logical = std.logical
+  bound Name = logical.Name
+  bound Variable = logical.Variable
+  bound Admits = logical.Admits
   bound memory = std.memory
   bound Ref = memory.Ref
   bound Part = memory.Part
@@ -1334,13 +1334,13 @@ module std.mutex
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  reaches std.ghost_state
+  reaches std.logical
   reaches std.memory
   reaches std.effects
   reaches std.invariant
   reaches std.atomic
-  bound ghost_state = std.ghost_state
-  bound Name = ghost_state.Name
+  bound logical = std.logical
+  bound Name = logical.Name
   bound Ref = memory.Ref
   bound Access = memory.Access
   bound Blocking = effects.Blocking
@@ -1419,9 +1419,9 @@ module std.prophecy
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  reaches std.ghost_state
+  reaches std.logical
   reaches std.bytes
-  bound Name = ghost_state.Name
+  bound Name = logical.Name
   bound Valid = bytes.Valid
   bound to_bytes = bytes.to_bytes
   item pub Prophecy extern after 2
@@ -2560,13 +2560,13 @@ module examples.flag
   reaches std.atomic
   reaches std.threads
   reaches std.invariant
-  reaches std.ghost_state
+  reaches std.logical
   reaches std.memory
   reaches std.effects
   bound atomic = std.atomic
   bound threads = std.threads
   bound invariant = std.invariant
-  bound Name = ghost_state.Name
+  bound Name = logical.Name
   bound Ref = memory.Ref
   bound Access = memory.Access
   bound Event = effects.Event
@@ -2626,17 +2626,17 @@ module examples.mutex_counter
   reaches std.machine silent
   reaches std.mutex
   reaches std.threads
-  reaches std.ghost_state
+  reaches std.logical
   reaches std.memory
   reaches std.effects
   reaches std.invariant
   reaches std.atomic
   bound mutex = std.mutex
   bound threads = std.threads
-  bound Name = ghost_state.Name
+  bound Name = logical.Name
   bound Ref = memory.Ref
   bound Access = memory.Access
-  bound ghost_state = std.ghost_state
+  bound logical = std.logical
   bound Event = effects.Event
   bound Host = effects.Host
   bound Blocking = effects.Blocking
@@ -2660,7 +2660,7 @@ module std.driver
   reaches std.memory
   reaches std.effects
   reaches std.invariant
-  reaches std.ghost_state
+  reaches std.logical
   reaches std.atomic
   reaches std.mutex
   reaches std.threads
@@ -2694,9 +2694,9 @@ module std.driver
   bound Permanent = invariant.Permanent
   bound Kind = invariant.Kind
   bound invariant = std.invariant
-  bound Name = ghost_state.Name
-  bound Algebra = ghost_state.Algebra
-  bound ghost_state = std.ghost_state
+  bound Name = logical.Name
+  bound Algebra = logical.Algebra
+  bound logical = std.logical
   bound View = atomic.View
   bound In = atomic.In
   bound At = atomic.At
@@ -3192,7 +3192,7 @@ module std.channel
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  reaches std.ghost_state
+  reaches std.logical
   reaches std.memory
   reaches std.mutex
   reaches std.atomic
@@ -3200,12 +3200,12 @@ module std.channel
   reaches std.invariant
   reaches std.effects
   reaches std.target
-  bound ghost_state = std.ghost_state
+  bound logical = std.logical
   bound memory = std.memory
   bound mutex = std.mutex
   bound atomic = std.atomic
   bound driver = std.driver
-  bound Name = ghost_state.Name
+  bound Name = logical.Name
   bound Ref = memory.Ref
   bound Access = memory.Access
   bound at_cell = memory.at_cell
@@ -3370,7 +3370,7 @@ module std.evented
   reaches std.effects
   reaches std.invariant
   reaches std.mutex
-  reaches std.ghost_state
+  reaches std.logical
   reaches std.atomic
   reaches std.driver
   reaches std.system
@@ -3392,7 +3392,7 @@ module std.evented
   bound Stake = invariant.Stake
   bound Invariant = invariant.Invariant
   bound Tickets = mutex.Tickets
-  bound Name = ghost_state.Name
+  bound Name = logical.Name
   bound View = atomic.View
   bound Write = atomic.Write
   bound Cell = atomic.Cell
@@ -3606,7 +3606,7 @@ module std.inline
   reaches std.memory
   reaches std.effects
   reaches std.invariant
-  reaches std.ghost_state
+  reaches std.logical
   reaches std.driver
   bound Ref = memory.Ref
   bound Heap = memory.Heap
@@ -3616,7 +3616,7 @@ module std.inline
   bound Exited = effects.Exited
   bound ThreadId = invariant.ThreadId
   bound Mask = invariant.Mask
-  bound Name = ghost_state.Name
+  bound Name = logical.Name
   bound Driver = driver.Driver
   bound Machine = driver.Machine
   bound TaskCell = driver.TaskCell
@@ -3826,7 +3826,7 @@ module std.ring
   reaches std.effects
   reaches std.invariant
   reaches std.mutex
-  reaches std.ghost_state
+  reaches std.logical
   reaches std.atomic
   reaches std.driver
   reaches std.system
@@ -3850,7 +3850,7 @@ module std.ring
   bound Stake = invariant.Stake
   bound Invariant = invariant.Invariant
   bound Tickets = mutex.Tickets
-  bound Name = ghost_state.Name
+  bound Name = logical.Name
   bound View = atomic.View
   bound Write = atomic.Write
   bound Cell = atomic.Cell
@@ -4123,7 +4123,7 @@ module std.workers
   reaches std.memory
   reaches std.effects
   reaches std.invariant
-  reaches std.ghost_state
+  reaches std.logical
   reaches std.driver
   bound Ref = memory.Ref
   bound Heap = memory.Heap
@@ -4133,7 +4133,7 @@ module std.workers
   bound Exited = effects.Exited
   bound ThreadId = invariant.ThreadId
   bound Mask = invariant.Mask
-  bound Name = ghost_state.Name
+  bound Name = logical.Name
   bound Driver = driver.Driver
   bound Machine = driver.Machine
   bound TaskCell = driver.TaskCell

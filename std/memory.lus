@@ -48,7 +48,7 @@
 // move_array need the size of T. The backend fills it in after
 // monomorphization.
 
-(Name) = std.ghost_state;
+(Name) = std.logical;
 
 // ---- Addresses -------------------------------------------------------------
 // One word, the address of a cell of T. Its number is above zero, and the cell

@@ -19,7 +19,7 @@
 
 (Host, puts, exit, Exited) = std.effects;
 (Ref, Part) = std.memory;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (ThreadId, Bound, Mask) = std.invariant;
 (SeqCell, Seen) = std.atomic;
 atomic = std.atomic;

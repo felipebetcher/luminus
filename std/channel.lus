@@ -43,12 +43,12 @@
 // A message is of a type that holds no mask, as the content of an invariant
 // is (lang.md 4.8): a number, an address, a record of them, or an `Access`,
 // which the receiver holds once it took the message.
-ghost_state = std.ghost_state;
+logical = std.logical;
 memory = std.memory;
 mutex = std.mutex;
 atomic = std.atomic;
 driver = std.driver;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Ref, Access, at_cell, at_offset) = std.memory;
 invariant = std.invariant;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
@@ -931,14 +931,14 @@ Tickets = tracked type {
 };
 
 new_tickets = tracked function () -> (tickets: Tickets) {
-    (name = idle_tx, token = t_idle_tx) = ghost_state.start(law = mutex.issued(1), state = 1);
-    (name = lent_tx, token = t_lent_tx) = ghost_state.start(law = mutex.issued(1), state = 1);
-    (name = idle_rx, token = t_idle_rx) = ghost_state.start(law = mutex.issued(1), state = 1);
-    (name = lent_rx, token = t_lent_rx) = ghost_state.start(law = mutex.issued(1), state = 1);
-    (name = reading, token = t_reading) = ghost_state.start(law = mutex.issued(1), state = 1);
-    (name = closing, token = t_closing) = ghost_state.start(law = mutex.issued(1), state = 1);
-    (name = rmark, token = t_rmark) = ghost_state.start(law = mutex.issued(1), state = 1);
-    (name = alive, token = t_alive) = ghost_state.start(law = mutex.issued(1), state = 1);
+    (name = idle_tx, token = t_idle_tx) = logical.start(law = mutex.issued(1), state = 1);
+    (name = lent_tx, token = t_lent_tx) = logical.start(law = mutex.issued(1), state = 1);
+    (name = idle_rx, token = t_idle_rx) = logical.start(law = mutex.issued(1), state = 1);
+    (name = lent_rx, token = t_lent_rx) = logical.start(law = mutex.issued(1), state = 1);
+    (name = reading, token = t_reading) = logical.start(law = mutex.issued(1), state = 1);
+    (name = closing, token = t_closing) = logical.start(law = mutex.issued(1), state = 1);
+    (name = rmark, token = t_rmark) = logical.start(law = mutex.issued(1), state = 1);
+    (name = alive, token = t_alive) = logical.start(law = mutex.issued(1), state = 1);
     (tickets = .Tickets(idle_tx = idle_tx, lent_tx = lent_tx, idle_rx = idle_rx, lent_rx = lent_rx, reading = reading, closing = closing, rmark = rmark, alive = alive, t_idle_tx = t_idle_tx, t_lent_tx = t_lent_tx, t_idle_rx = t_idle_rx, t_lent_rx = t_lent_rx, t_reading = t_reading, t_closing = t_closing, t_rmark = t_rmark, t_alive = t_alive))
 };
 
@@ -1799,8 +1799,8 @@ look_got = function (
 
 // Two tickets of one name of one ticket cannot both be held.
 clash = tracked function (book: Name, left: Ticket(book), right: Ticket(book)) -> Empty {
-    (own = both) = ghost_state.join(left = left, right = right);
-    (fact = fits) = ghost_state.valid(own = both);
+    (own = both) = logical.join(left = left, right = right);
+    (fact = fits) = logical.valid(own = both);
     .Admits(rest, holds) = fits;
     match absurd(T = Empty) { }
 };
@@ -2383,7 +2383,7 @@ discover = tracked function (
     (cell = shut1, below = under) = atomic.rise_below(at = at.shut.ref, cell = shut, wrote = wrote_r);
     match stage {
         .Open(open = open) {
-            ghost_state.forget(own = reading);
+            logical.forget(own = reading);
             match absurd(T = Empty) { }
         }
         .Seen(turn = other) { match clash(left = reading, right = other) { } }
@@ -3265,8 +3265,8 @@ idle_recv = tracked function (ids: Ids, fr: Nat, gv: ghost u64, idle: Ticket(ids
     match recv {
         .Lent(ticket = other) { match clash(left = idle, right = other) { } }
         .Idle(at = at, ticket = lent) {
-            ghost_state.forget(own = idle);
-            ghost_state.forget(own = lent);
+            logical.forget(own = idle);
+            logical.forget(own = lent);
             (at)
         }
     }
@@ -3277,8 +3277,8 @@ idle_send = tracked function (ids: Ids, fv: Nat, sv: ghost u64, idle: Ticket(ids
     match send {
         .Lent(ticket = other) { match clash(left = idle, right = other) { } }
         .Idle(at = at, ticket = lent) {
-            ghost_state.forget(own = idle);
-            ghost_state.forget(own = lent);
+            logical.forget(own = idle);
+            logical.forget(own = lent);
             (at)
         }
     }
@@ -3436,9 +3436,9 @@ drained_stage = tracked function (
         .Shut(mark = other) { match clash(left = mark, right = other) { } }
         .Seen(mark = other) { match clash(left = mark, right = other) { } }
         .Drained(none = none, turn = turn, alive = alive) {
-            ghost_state.forget(own = mark);
-            ghost_state.forget(own = turn);
-            ghost_state.forget(own = alive);
+            logical.forget(own = mark);
+            logical.forget(own = turn);
+            logical.forget(own = alive);
             (none)
         }
     }
@@ -3563,7 +3563,7 @@ pub end = function (
     // The receiver drained the channel: the counts are equal, and no message
     // is left.
     (none = none) = drained_stage(at, ids = names.ids, mark = mark, stage = stage);
-    ghost_state.forget(own = t_closing);
+    logical.forget(own = t_closing);
     (at = from_got) = idle_recv(ids = names.ids, idle = r_idle, recv = recv);
     (held = held) = no_message(at, ids = names.ids, none = none, from_got = from_got, full = full);
     (seen = got_seen) = atomic.join_seen(at = at.got.ref, left = s_got, right = r_got);
@@ -3629,13 +3629,13 @@ open_left = tracked function (
         .Seen(shut = bad) { match bad { } }
         .Drained(shut = bad) { match bad { } }
         .Open(turn = closing, mark = mark) {
-            ghost_state.forget(own = mark);
-            ghost_state.forget(own = alive);
+            logical.forget(own = mark);
+            logical.forget(own = alive);
             match learnt {
                 .Closing(turn = other) { match clash(left = closing, right = other) { } }
                 .Reading(limit = limit, turn = reading) {
-                    ghost_state.forget(own = closing);
-                    ghost_state.forget(own = reading);
+                    logical.forget(own = closing);
+                    logical.forget(own = reading);
                     (limit)
                 }
             }
@@ -3670,8 +3670,8 @@ closed_left = tracked function (
         .Open(open = bad) { match bad { } }
         .Drained(alive = other) { match clash(left = alive, right = other) { } }
         .Shut(kept = kept, fresh = fresh, turn = closing, mark = mark) {
-            ghost_state.forget(own = mark);
-            ghost_state.forget(own = alive);
+            logical.forget(own = mark);
+            logical.forget(own = alive);
             (held = left) = atomic.at_elim(saw = saw, kept = kept);
             (held = right) = atomic.at_elim(saw = saw, kept = fresh);
             (access = whole) = memory.join_part(at = at.last.ref, left = left, right = right);
@@ -3679,15 +3679,15 @@ closed_left = tracked function (
             match learnt {
                 .Closing(turn = other) { match clash(left = closing, right = other) { } }
                 .Reading(limit = limit, turn = reading) {
-                    ghost_state.forget(own = closing);
-                    ghost_state.forget(own = reading);
+                    logical.forget(own = closing);
+                    logical.forget(own = reading);
                     (last = gone, limit = limit)
                 }
             }
         }
         .Seen(kept = kept, turn = reading, mark = mark) {
-            ghost_state.forget(own = mark);
-            ghost_state.forget(own = alive);
+            logical.forget(own = mark);
+            logical.forget(own = alive);
             (held = left) = atomic.at_elim(saw = saw, kept = kept);
             match learnt {
                 .Reading(turn = other) { match clash(left = reading, right = other) { } }
@@ -3698,8 +3698,8 @@ closed_left = tracked function (
                     (access = whole) = memory.join_part(at = at.last.ref, left = mine, right = theirs);
                     (access = gone) = memory.forget(at = at.last.ref, access = whole);
                     (access = cleared) = memory.forget(at = at.limit.ref, access = limit);
-                    ghost_state.forget(own = closing);
-                    ghost_state.forget(own = reading);
+                    logical.forget(own = closing);
+                    logical.forget(own = reading);
                     (last = gone, limit = cleared)
                 }
             }

@@ -17,8 +17,8 @@ memory = std.memory;
 (Event, Host, Blocking, Exited, exit, fork_host, join_host, Aside, set_aside, take_back, put_back) = std.effects;
 (ThreadId, Mask, Invariant, Stake, Permanent, Kind) = std.invariant;
 invariant = std.invariant;
-(Name, Algebra) = std.ghost_state;
-ghost_state = std.ghost_state;
+(Name, Algebra) = std.logical;
+logical = std.logical;
 (View, In, At, Phase, Write, Cell, Seen, SeqCell, view) = std.atomic;
 atomic = std.atomic;
 (Tickets) = std.mutex;
@@ -334,8 +334,8 @@ pub promise = tracked function (
     unmasked: function (id: Name, parent: Name, child: Name) -> NoMask(Promise(Done, word, id, parent, child)),
     root: Mask(thread, .Top),
 ) -> (ender: Ender(Done, word), waiter: Waiter(Done, word), root: Mask(thread, .Top)) {
-    (name = parent, token = theirs) = ghost_state.start(law = mutex.issued(1), state = 1);
-    (name = child, token = ours) = ghost_state.start(law = mutex.issued(1), state = 1);
+    (name = parent, token = theirs) = logical.start(law = mutex.issued(1), state = 1);
+    (name = child, token = ours) = logical.start(law = mutex.issued(1), state = 1);
     (id = id, w = first, cell = cell, seen = whole, published = shown) =
         atomic.share(at = word, rule = end_rule, P = Unit, publish = .Unit);
     atomic.at_objective(kept = shown);
@@ -368,8 +368,8 @@ pub promise = tracked function (
 
 // Two of the one ticket of a ghost state admit no state (mutex.lus).
 twice = tracked function (book: Name, one: Tickets(book, 1, 1), other: Tickets(book, 1, 1)) -> Empty {
-    (own = joined) = ghost_state.join(left = one, right = other);
-    (fact = fits) = ghost_state.valid(own = joined);
+    (own = joined) = logical.join(left = one, right = other);
+    (fact = fits) = logical.valid(own = joined);
     .Admits(rest, holds) = fits;
     match absurd(T = Empty) { }
 };
@@ -397,7 +397,7 @@ live = tracked function (
     match inside {
         .Live(state = s, w = last, cell = c, held = h) { (ticket = ticket, state = s, w = last, cell = c, held = h) }
         .Gone(theirs = given, ours = taken) {
-            ghost_state.forget(own = given);
+            logical.forget(own = given);
             match twice(one = taken, other = ticket) { }
         }
     }
@@ -438,7 +438,7 @@ live_waiting = tracked function (
     match inside {
         .Live(state = s, w = last, cell = c, held = h) { (ticket = ticket, state = s, w = last, cell = c, held = h) }
         .Gone(theirs = given, ours = taken) {
-            ghost_state.forget(own = taken);
+            logical.forget(own = taken);
             match twice(one = given, other = ticket) { }
         }
     }
@@ -4361,8 +4361,8 @@ filled = tracked function (
             match inside {
                 .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
                 .Read(reply = r, access = full, ticket = spent) {
-                    ghost_state.forget(own = spent);
-                    ghost_state.forget(own = ticket);
+                    logical.forget(own = spent);
+                    logical.forget(own = ticket);
                     (reply = r, access = full)
                 }
             }
@@ -4371,8 +4371,8 @@ filled = tracked function (
             match inside {
                 .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
                 .Write(reply = r, access = full, ticket = spent) {
-                    ghost_state.forget(own = spent);
-                    ghost_state.forget(own = ticket);
+                    logical.forget(own = spent);
+                    logical.forget(own = ticket);
                     (reply = r, access = full)
                 }
             }
@@ -4381,8 +4381,8 @@ filled = tracked function (
             match inside {
                 .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
                 .Accept(reply = r, access = full, ticket = spent) {
-                    ghost_state.forget(own = spent);
-                    ghost_state.forget(own = ticket);
+                    logical.forget(own = spent);
+                    logical.forget(own = ticket);
                     (reply = r, access = full)
                 }
             }
@@ -4391,8 +4391,8 @@ filled = tracked function (
             match inside {
                 .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
                 .Connect(reply = r, access = full, ticket = spent) {
-                    ghost_state.forget(own = spent);
-                    ghost_state.forget(own = ticket);
+                    logical.forget(own = spent);
+                    logical.forget(own = ticket);
                     (reply = r, access = full)
                 }
             }
@@ -4401,8 +4401,8 @@ filled = tracked function (
             match inside {
                 .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
                 .Ready(reply = r, access = full, ticket = spent) {
-                    ghost_state.forget(own = spent);
-                    ghost_state.forget(own = ticket);
+                    logical.forget(own = spent);
+                    logical.forget(own = ticket);
                     (reply = r, access = full)
                 }
             }
@@ -4411,8 +4411,8 @@ filled = tracked function (
             match inside {
                 .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
                 .Notify(reply = r, access = full, ticket = spent) {
-                    ghost_state.forget(own = spent);
-                    ghost_state.forget(own = ticket);
+                    logical.forget(own = spent);
+                    logical.forget(own = ticket);
                     (reply = r, access = full)
                 }
             }
@@ -4421,8 +4421,8 @@ filled = tracked function (
             match inside {
                 .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
                 .Sleep(reply = r, access = full, ticket = spent) {
-                    ghost_state.forget(own = spent);
-                    ghost_state.forget(own = ticket);
+                    logical.forget(own = spent);
+                    logical.forget(own = ticket);
                     (reply = r, access = full)
                 }
             }
@@ -4431,8 +4431,8 @@ filled = tracked function (
             match inside {
                 .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
                 .Yield(reply = r, access = full, ticket = spent) {
-                    ghost_state.forget(own = spent);
-                    ghost_state.forget(own = ticket);
+                    logical.forget(own = spent);
+                    logical.forget(own = ticket);
                     (reply = r, access = full)
                 }
             }
@@ -4441,8 +4441,8 @@ filled = tracked function (
             match inside {
                 .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
                 .Spawn(reply = r, access = full, ticket = spent) {
-                    ghost_state.forget(own = spent);
-                    ghost_state.forget(own = ticket);
+                    logical.forget(own = spent);
+                    logical.forget(own = ticket);
                     (reply = r, access = full)
                 }
             }
@@ -4451,8 +4451,8 @@ filled = tracked function (
             match inside {
                 .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
                 .Join(reply = r, access = full, ticket = spent) {
-                    ghost_state.forget(own = spent);
-                    ghost_state.forget(own = ticket);
+                    logical.forget(own = spent);
+                    logical.forget(own = ticket);
                     (reply = r, access = full)
                 }
             }
@@ -4461,8 +4461,8 @@ filled = tracked function (
             match inside {
                 .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
                 .Cancel(reply = r, access = full, ticket = spent) {
-                    ghost_state.forget(own = spent);
-                    ghost_state.forget(own = ticket);
+                    logical.forget(own = spent);
+                    logical.forget(own = ticket);
                     (reply = r, access = full)
                 }
             }
@@ -4471,8 +4471,8 @@ filled = tracked function (
             match inside {
                 .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
                 .JoinNext(reply = r, access = full, ticket = spent) {
-                    ghost_state.forget(own = spent);
-                    ghost_state.forget(own = ticket);
+                    logical.forget(own = spent);
+                    logical.forget(own = ticket);
                     (reply = r, access = full)
                 }
             }
@@ -4481,8 +4481,8 @@ filled = tracked function (
             match inside {
                 .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
                 .CancelAll(reply = r, access = full, ticket = spent) {
-                    ghost_state.forget(own = spent);
-                    ghost_state.forget(own = ticket);
+                    logical.forget(own = spent);
+                    logical.forget(own = ticket);
                     (reply = r, access = full)
                 }
             }
@@ -4491,8 +4491,8 @@ filled = tracked function (
             match inside {
                 .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
                 .Room(reply = r, access = full, ticket = spent) {
-                    ghost_state.forget(own = spent);
-                    ghost_state.forget(own = ticket);
+                    logical.forget(own = spent);
+                    logical.forget(own = ticket);
                     (reply = r, access = full)
                 }
             }
@@ -4702,8 +4702,8 @@ stepped_from = function (
         }
         .Wait(kind, box, op = op, bound = bound, access = asked) {
             (filled = f, result = r, slots = k, asks = told) = left;
-            (name = wake, token = waking) = ghost_state.start(law = mutex.issued(1), state = 1);
-            (name = fill, token = filling) = ghost_state.start(law = mutex.issued(1), state = 1);
+            (name = wake, token = waking) = logical.start(law = mutex.issued(1), state = 1);
+            (name = fill, token = filling) = logical.start(law = mutex.issued(1), state = 1);
             (name = s, handle = answer, left = whole) = invariant.create(
                 P = function (name) { Answer(waiting(.Asking(kind, op, bound, box)), wake, fill) },
                 Left = function (name) { Stake(name, 1) },
@@ -8294,8 +8294,8 @@ member_stepped_from = function (
         }
         .Wait(kind, box, op = op, bound = bound, access = asked) {
             (filled = f, result = r, slots = k, asks = told) = left;
-            (name = wake, token = waking) = ghost_state.start(law = mutex.issued(1), state = 1);
-            (name = fill, token = filling) = ghost_state.start(law = mutex.issued(1), state = 1);
+            (name = wake, token = waking) = logical.start(law = mutex.issued(1), state = 1);
+            (name = fill, token = filling) = logical.start(law = mutex.issued(1), state = 1);
             (name = s, handle = answer, left = whole) = invariant.create(
                 P = function (name) { Answer(waiting(.Asking(kind, op, bound, box)), wake, fill) },
                 Left = function (name) { Stake(name, 1) },
@@ -10054,8 +10054,8 @@ pub open = function (
     done: List(Event),
     host: Host(done),
 ) -> (root, may, heap, host: Host(append(_, done)), made: Option((inst: Name, rt: Loop(D, inst, thread)))) {
-    (name = inst, own = held) = ghost_state.make(algebra = names, value = .Unit);
-    ghost_state.forget(own = held);
+    (name = inst, own = held) = logical.make(algebra = names, value = .Unit);
+    logical.forget(own = held);
     .Some(value = state) = D.open(tasks, inst = inst).made else { .None { (made = .None) } };
     (made = .Some(value = (rt = .Loop(inner = state), inst = inst)))
 };

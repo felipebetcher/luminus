@@ -24,7 +24,7 @@
 atomic = std.atomic;
 threads = std.threads;
 invariant = std.invariant;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Ref, Access) = std.memory;
 (Event, Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;

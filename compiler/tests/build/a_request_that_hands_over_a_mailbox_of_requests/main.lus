@@ -7,7 +7,7 @@
 
 (Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access) = std.memory;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Invariant, Stake) = std.invariant;
 (View, In, At) = std.atomic;
 memory = std.memory;

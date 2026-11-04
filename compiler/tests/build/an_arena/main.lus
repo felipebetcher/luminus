@@ -20,15 +20,15 @@
 
 memory = std.memory;
 bytes = std.bytes;
-ghost_state = std.ghost_state;
+logical = std.logical;
 vec = std.vec;
 (Host, Exited, puts, open_heap, close_heap, exit) = std.effects;
 (Ref, Access, Alloc, Heap, Part, Allocator, Aligned, size, align, address, at_offset, part_sum, PartLe)
     = std.memory;
 (heap, heap_instance, address_offset, size_word, align_word) = std.memory;
 (bytes_of, value_at, bytes_of_address, value_at_bytes_of, aligned_bytes) = std.bytes;
-(Name, Law, Token, Variable, Agreed, Map, Joins, nat_key) = std.ghost_state;
-(map_lookup, map_singleton, map_join, agreed_joins, agreed_join) = std.ghost_state;
+(Name, Law, Token, Variable, Agreed, Map, Joins, nat_key) = std.logical;
+(map_lookup, map_singleton, map_join, agreed_joins, agreed_join) = std.logical;
 
 // ---- Chunks ----------------------------------------------------------------
 // The words of the block before the top are chunks, in the order they were
@@ -378,7 +378,7 @@ part_joins: Joins(Part) = .Joins(
 
 pieces_join = function (a: Pieces, b: Pieces) -> Pieces {
     .Pieces(
-        ghost_state.variable_join(a.book, b.book),
+        logical.variable_join(a.book, b.book),
         map_join(info_joins, a.infos, b.infos),
         map_join(part_joins, a.parts, b.parts),
     )
@@ -386,16 +386,16 @@ pieces_join = function (a: Pieces, b: Pieces) -> Pieces {
 
 pieces_assoc = function (a: Pieces, b: Pieces, c: Pieces)
     -> Eq(pieces_join(pieces_join(a, b), c), pieces_join(a, pieces_join(b, c))) {
-    books = ghost_state.variable_assoc(a.book, b.book, c.book);
-    known = ghost_state.map_assoc(info_joins, a.infos, b.infos, c.infos);
-    held = ghost_state.map_assoc(part_joins, a.parts, b.parts, c.parts);
+    books = logical.variable_assoc(a.book, b.book, c.book);
+    known = logical.map_assoc(info_joins, a.infos, b.infos, c.infos);
+    held = logical.map_assoc(part_joins, a.parts, b.parts, c.parts);
     _
 };
 
 pieces_comm = function (a: Pieces, b: Pieces) -> Eq(pieces_join(a, b), pieces_join(b, a)) {
-    books = ghost_state.variable_comm(a.book, b.book);
-    known = ghost_state.map_comm(info_joins, a.infos, b.infos);
-    held = ghost_state.map_comm(part_joins, a.parts, b.parts);
+    books = logical.variable_comm(a.book, b.book);
+    known = logical.map_comm(info_joins, a.infos, b.infos);
+    held = logical.map_comm(part_joins, a.parts, b.parts);
     _
 };
 
@@ -482,7 +482,7 @@ join_with_none = function (
     v: F,
     first: Eq(x, .Some(value = v)),
     none: Eq(y, .None),
-) -> Eq(ghost_state.option_join(joins, x, y), .Some(value = v)) {
+) -> Eq(logical.option_join(joins, x, y), .Some(value = v)) {
     match first {
         .Refl {
             match none {
@@ -493,7 +493,7 @@ join_with_none = function (
 };
 
 none_join = function (F: ghost Type, joins: Joins(F), x: Option(F), y: Option(F), none: Eq(x, .None))
-    -> Eq(ghost_state.option_join(joins, x, y), y) {
+    -> Eq(logical.option_join(joins, x, y), y) {
     match none {
         .Refl { .Refl }
     }
@@ -506,7 +506,7 @@ Filled = ghost type (A: Type, x: Option(A)) {
 
 // An entry joined to some entry is some entry.
 join_some = function (F: ghost Type, joins: Joins(F), x: Option(F), y: Option(F), v: F, second: Eq(y, .Some(value = v)))
-    -> Filled(ghost_state.option_join(joins, x, y)) {
+    -> Filled(logical.option_join(joins, x, y)) {
     match second {
         .Refl {
             match x {
@@ -519,7 +519,7 @@ join_some = function (F: ghost Type, joins: Joins(F), x: Option(F), y: Option(F)
 
 // Some entry joined to an entry is some entry.
 join_some_left = function (F: ghost Type, joins: Joins(F), y: Option(F), v: F, x: Option(F), first: Eq(x, .Some(value = v)))
-    -> Filled(ghost_state.option_join(joins, x, y)) {
+    -> Filled(logical.option_join(joins, x, y)) {
     match first {
         .Refl {
             match y {
@@ -540,7 +540,7 @@ join_both = function (
     v: F,
     first: Eq(x, .Some(value = u)),
     second: Eq(y, .Some(value = v)),
-) -> Eq(ghost_state.option_join(joins, x, y), .Some(value = joins.join(u, v))) {
+) -> Eq(logical.option_join(joins, x, y), .Some(value = joins.join(u, v))) {
     match first {
         .Refl {
             match second {
@@ -605,14 +605,14 @@ carve_keeps = function (
                     grown = length_append(chunks, .Cons(.Away(info), .Nil));
                     .Fine(
                         function (held, i = j, q = q) {
-                            joined = ghost_state.map_lookup_join(
+                            joined = logical.map_lookup_join(
                                 part_joins,
                                 nat_key,
                                 map_singleton(nat_key, length(chunks), 1),
                                 parts,
                                 j,
                             );
-                            known_joined = ghost_state.map_lookup_join(
+                            known_joined = logical.map_lookup_join(
                                 info_joins,
                                 nat_key,
                                 map_singleton(nat_key, length(chunks), .Known(info)),
@@ -623,8 +623,8 @@ carve_keeps = function (
                                 .Yes(proof = here) {
                                     match here {
                                         .Refl {
-                                            one = ghost_state.map_lookup_singleton(nat_key, length(chunks), F = Part, value = 1);
-                                            k1 = ghost_state.map_lookup_singleton(
+                                            one = logical.map_lookup_singleton(nat_key, length(chunks), F = Part, value = 1);
+                                            k1 = logical.map_lookup_singleton(
                                                 nat_key,
                                                 length(chunks),
                                                 F = Agreed(Info),
@@ -659,8 +659,8 @@ carve_keeps = function (
                                     }
                                 }
                                 .No(refutation = differ) {
-                                    other = ghost_state.map_lookup_other(nat_key, length(chunks), j, 1, differ, F = Part);
-                                    other_known = ghost_state.map_lookup_other(
+                                    other = logical.map_lookup_other(nat_key, length(chunks), j, 1, differ, F = Part);
+                                    other_known = logical.map_lookup_other(
                                         nat_key,
                                         length(chunks),
                                         j,
@@ -677,7 +677,7 @@ carve_keeps = function (
                             }
                         },
                         function (j, known, a = a) {
-                            known_joined = ghost_state.map_lookup_join(
+                            known_joined = logical.map_lookup_join(
                                 info_joins,
                                 nat_key,
                                 map_singleton(nat_key, length(chunks), .Known(info)),
@@ -687,7 +687,7 @@ carve_keeps = function (
                             match eq_nat(a = length(chunks), b = j) {
                                 .Yes(proof = here) { _ }
                                 .No(refutation = differ) {
-                                    other_known = ghost_state.map_lookup_other(
+                                    other_known = logical.map_lookup_other(
                                         nat_key,
                                         length(chunks),
                                         j,
@@ -712,7 +712,7 @@ carve_keeps = function (
 };
 
 // Two agreed places that do not clash are one.
-same_place = function (a: Info, x: Option(Agreed(Info)), b: Info, met: Eq(ghost_state.option_join(info_joins, .Some(value = .Known(a)), x), .Some(value = .Known(b))))
+same_place = function (a: Info, x: Option(Agreed(Info)), b: Info, met: Eq(logical.option_join(info_joins, .Some(value = .Known(a)), x), .Some(value = .Known(b))))
     -> Eq(a, b) {
     match x {
         .None { cong(function (o) { place_or(o, a) }, met) }
@@ -722,11 +722,11 @@ same_place = function (a: Info, x: Option(Agreed(Info)), b: Info, met: Eq(ghost_
                 .Known(c) {
                     match info_eq(a = a, b = c) {
                         .Yes(proof = same) {
-                            joined = ghost_state.agreed_same(info_eq, same);
+                            joined = logical.agreed_same(info_eq, same);
                             _
                         }
                         .No(refutation = differ) {
-                            clash = ghost_state.agreed_clash(info_eq, a, c, differ);
+                            clash = logical.agreed_clash(info_eq, a, c, differ);
                             absurd()
                         }
                     }
@@ -756,22 +756,22 @@ away_in = function (
                 .Clash { match holds { } }
                 .Free {
                     .Fine(before, _, _) = holds;
-                    joined = ghost_state.map_lookup_join(part_joins, nat_key, map_singleton(nat_key, i, 1), parts, i);
-                    one = ghost_state.map_lookup_singleton(nat_key, i, F = Part, value = 1);
+                    joined = logical.map_lookup_join(part_joins, nat_key, map_singleton(nat_key, i, 1), parts, i);
+                    one = logical.map_lookup_singleton(nat_key, i, F = Part, value = 1);
                     .Filled(some, value = q) = join_some_left(part_joins, map_lookup(nat_key, parts, i), one);
                     .Out(_, known, away, info = got) = before(trans(joined, some), i = i, q = q);
-                    known_joined = ghost_state.map_lookup_join(
+                    known_joined = logical.map_lookup_join(
                         info_joins,
                         nat_key,
                         map_singleton(nat_key, i, .Known(info)),
                         infos,
                         i,
                     );
-                    k1 = ghost_state.map_lookup_singleton(nat_key, i, F = Agreed(Info), value = .Known(info));
+                    k1 = logical.map_lookup_singleton(nat_key, i, F = Agreed(Info), value = .Known(info));
                     step = cong_with(
                         function (kept) { Option(Agreed(Info)) },
                         function (kept) { Option(Agreed(Info)) },
-                        function (kept, x) { ghost_state.option_join(info_joins, x, kept) },
+                        function (kept, x) { logical.option_join(info_joins, x, kept) },
                         map_lookup(nat_key, infos, i),
                         k1,
                     );
@@ -809,14 +809,14 @@ give_keeps = function (
                     .Fine(before, known_before, laid) = inv;
                     .Fine(
                         function (held, i = j, q = q) {
-                            joined = ghost_state.map_lookup_join(
+                            joined = logical.map_lookup_join(
                                 part_joins,
                                 nat_key,
                                 map_singleton(nat_key, i, 1),
                                 parts,
                                 j,
                             );
-                            known_joined = ghost_state.map_lookup_join(
+                            known_joined = logical.map_lookup_join(
                                 info_joins,
                                 nat_key,
                                 map_singleton(nat_key, i, .Known(info)),
@@ -827,7 +827,7 @@ give_keeps = function (
                                 .Yes(proof = here) {
                                     match here {
                                         .Refl {
-                                            one = ghost_state.map_lookup_singleton(nat_key, i, F = Part, value = 1);
+                                            one = logical.map_lookup_singleton(nat_key, i, F = Part, value = 1);
                                             more = trans(joined, join_both(part_joins, one, held));
                                             .Out(le, _, _) = before(more, i = i, q = part_sum(1, q));
                                             absurd()
@@ -835,8 +835,8 @@ give_keeps = function (
                                     }
                                 }
                                 .No(refutation = differ) {
-                                    other = ghost_state.map_lookup_other(nat_key, i, j, 1, differ, F = Part);
-                                    other_known = ghost_state.map_lookup_other(
+                                    other = logical.map_lookup_other(nat_key, i, j, 1, differ, F = Part);
+                                    other_known = logical.map_lookup_other(
                                         nat_key,
                                         i,
                                         j,
@@ -855,7 +855,7 @@ give_keeps = function (
                             }
                         },
                         function (j, known, a = a) {
-                            known_joined = ghost_state.map_lookup_join(
+                            known_joined = logical.map_lookup_join(
                                 info_joins,
                                 nat_key,
                                 map_singleton(nat_key, i, .Known(info)),
@@ -903,7 +903,7 @@ away_of = function (
     chunks: List(Chunk),
     i: Nat,
     info: Info,
-    admitted: ghost_state.Admits(
+    admitted: logical.Admits(
         book,
         .Pieces(.Held(chunks), map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, 1)),
     ),
@@ -959,22 +959,22 @@ out_in = function (
                 .Clash { match holds { } }
                 .Held(chunks) {
                     .Fine(before, _, _) = holds;
-                    joined = ghost_state.map_lookup_join(part_joins, nat_key, map_singleton(nat_key, i, p), parts, i);
-                    one = ghost_state.map_lookup_singleton(nat_key, i, F = Part, value = p);
+                    joined = logical.map_lookup_join(part_joins, nat_key, map_singleton(nat_key, i, p), parts, i);
+                    one = logical.map_lookup_singleton(nat_key, i, F = Part, value = p);
                     .Filled(some, value = q) = join_some_left(part_joins, map_lookup(nat_key, parts, i), one);
                     .Out(_, known, away, info = got) = before(trans(joined, some), i = i, q = q);
-                    known_joined = ghost_state.map_lookup_join(
+                    known_joined = logical.map_lookup_join(
                         info_joins,
                         nat_key,
                         map_singleton(nat_key, i, .Known(info)),
                         infos,
                         i,
                     );
-                    k1 = ghost_state.map_lookup_singleton(nat_key, i, F = Agreed(Info), value = .Known(info));
+                    k1 = logical.map_lookup_singleton(nat_key, i, F = Agreed(Info), value = .Known(info));
                     step = cong_with(
                         function (kept) { Option(Agreed(Info)) },
                         function (kept) { Option(Agreed(Info)) },
-                        function (kept, x) { ghost_state.option_join(info_joins, x, kept) },
+                        function (kept, x) { logical.option_join(info_joins, x, kept) },
                         map_lookup(nat_key, infos, i),
                         k1,
                     );
@@ -1549,11 +1549,11 @@ Owned = tracked type (inst: Id, T: Type, at: Ref(T), part: Part) {
 // No slot is out of an arena that carved nothing.
 nothing_out: Sound(.Pieces(.Held(.Nil), .Nothing, .Nothing)) = .Fine(
     function (held, i = j, q = q) {
-        empty = ghost_state.map_lookup_empty(nat_key, j, F = Part);
+        empty = logical.map_lookup_empty(nat_key, j, F = Part);
         absurd()
     },
     function (j, known, a = a) {
-        empty = ghost_state.map_lookup_empty(nat_key, j, F = Agreed(Info));
+        empty = logical.map_lookup_empty(nat_key, j, F = Agreed(Info));
         absurd()
     },
     .End,
@@ -1564,7 +1564,7 @@ open = function (count: usize, heap: Heap) -> (heap, made: Option((inst: Id, are
     .Some(value = (at = block, access = cells)) = memory.allocate_array(count, T = u64).made else {
         .None { (made = .None) }
     };
-    (name = name, token = token) = ghost_state.start(law = book, state = .Pieces(.Held(.Nil), .Nothing, .Nothing), holds = nothing_out);
+    (name = name, token = token) = logical.start(law = book, state = .Pieces(.Held(.Nil), .Nothing, .Nothing), holds = nothing_out);
     tail = cast(
         value = cells,
         Family = function (a: Ref(Array(u64, nat(count)))) -> tracked Type { Access(a, [.Uninit; nat(count)]) },
@@ -1633,7 +1633,7 @@ close = function (inst: Id, arena: State(inst), heap: Heap) -> (heap, left: Resu
                 Family = function (a: Ref(Array(u64, inst.words))) -> tracked Type { Alloc(a) },
                 eq = sym(at_block),
             );
-            ghost_state.forget(own = token);
+            logical.forget(own = token);
             memory.deallocate_array(at = base, access = cells, alloc = held);
             (left = .Ok(value = .Unit))
         }
@@ -1808,9 +1808,9 @@ carve_top = function (
                 slack = slack,
                 holds = holds,
             );
-            (token = stepped) = ghost_state.step(law = book, by = .Carve(info, sym(spans), wide, chunks = chunks), token = token);
-            (left = kept, right = mine) = ghost_state.cut(
-                algebra = ghost_state.algebra(book),
+            (token = stepped) = logical.step(law = book, by = .Carve(info, sym(spans), wide, chunks = chunks), token = token);
+            (left = kept, right = mine) = logical.cut(
+                algebra = logical.algebra(book),
                 a = .Pieces(.Held(snoc(chunks, .Away(info))), .Nothing, .Nothing),
                 b = .Pieces(
                     .Free,
@@ -1973,15 +1973,15 @@ arena_free = function (T: linear Type, inst: Id, state: State(inst), at: Ref(T),
         alloc = block_alloc,
         token = token,
     ) = state;
-    (own = joined) = ghost_state.join(
-        algebra = ghost_state.algebra(book),
+    (own = joined) = logical.join(
+        algebra = logical.algebra(book),
         a = .Pieces(.Held(chunks), .Nothing, .Nothing),
         b = .Pieces(.Free, map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, 1)),
         left = token,
         right = mine,
     );
-    (own = checked, fact = admitted) = ghost_state.valid(
-        algebra = ghost_state.algebra(book),
+    (own = checked, fact = admitted) = logical.valid(
+        algebra = logical.algebra(book),
         value = .Pieces(.Held(chunks), map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, 1)),
         own = joined,
     );
@@ -2002,7 +2002,7 @@ arena_free = function (T: linear Type, inst: Id, state: State(inst), at: Ref(T),
         eq = sym(sized_cell),
     );
     (holds = back) = give_back(lo = 0, chunks = chunks, i = i, info = info, away = away, front = front_cell, holds = holds);
-    (token = given) = ghost_state.step(law = book, by = .Give(i, info, chunks = chunks), token = checked);
+    (token = given) = logical.step(law = book, by = .Give(i, info, chunks = chunks), token = checked);
     .Given(fewer, same) = given_back(away);
     less = out - 1;
     (
@@ -2047,10 +2047,10 @@ pieces_of = function (i: Nat, info: Info, p: Part, q: Part)
     ) {
     itself: Eq(info, info) = .Refl;
     known = trans(
-        ghost_state.map_join_singletons(info_joins, nat_key, i, .Known(info), .Known(info), _, _),
-        cong(function (x) { map_singleton(nat_key, i, x) }, ghost_state.agreed_same(info_eq, itself)),
+        logical.map_join_singletons(info_joins, nat_key, i, .Known(info), .Known(info), _, _),
+        cong(function (x) { map_singleton(nat_key, i, x) }, logical.agreed_same(info_eq, itself)),
     );
-    parts = ghost_state.map_join_singletons(part_joins, nat_key, i, p, q, _, _);
+    parts = logical.map_join_singletons(part_joins, nat_key, i, p, q, _, _);
     trans(
         cong(
             function (x) { Pieces.Pieces(.Free, x, map_singleton(nat_key, i, part_sum(p, q))) },
@@ -2077,8 +2077,8 @@ arena_split = tracked function (inst: Id, T: Type, at: Ref(T), p: Part, q: Part,
         Family = function (x: Pieces) -> tracked Type { Token(book, inst.name, x) },
         eq = pieces_of(i, info, p, q),
     );
-    (left = one, right = two) = ghost_state.cut(
-        algebra = ghost_state.algebra(book),
+    (left = one, right = two) = logical.cut(
+        algebra = logical.algebra(book),
         a = .Pieces(.Free, map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, p)),
         b = .Pieces(.Free, map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, q)),
         own = both,
@@ -2104,9 +2104,9 @@ arena_join = tracked function (
     .Owned(i = j, info = other, here = there, inside = inside_other, fits = fits_other, piece = two) = right;
     first: Pieces = .Pieces(.Free, map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, p));
     second: Pieces = .Pieces(.Free, map_singleton(nat_key, j, .Known(other)), map_singleton(nat_key, j, q));
-    (own = both) = ghost_state.join(algebra = ghost_state.algebra(book), a = first, b = second, left = one, right = two);
-    (own = checked, fact = admitted) = ghost_state.valid(
-        algebra = ghost_state.algebra(book),
+    (own = both) = logical.join(algebra = logical.algebra(book), a = first, b = second, left = one, right = two);
+    (own = checked, fact = admitted) = logical.valid(
+        algebra = logical.algebra(book),
         value = pieces_join(first, second),
         own = both,
     );
@@ -2145,7 +2145,7 @@ arena_join = tracked function (
 
 arena_leak = tracked function (inst: Id, T: Type, at: Ref(T), part: Part, alloc: Owned(inst, at, part)) {
     .Owned(piece = mine) = alloc;
-    ghost_state.forget(own = mine);
+    logical.forget(own = mine);
 };
 
 // The block of the instance a type names where it names none: no words, at

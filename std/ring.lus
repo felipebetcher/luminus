@@ -29,7 +29,7 @@ bytes = std.bytes;
 (Event, Host, Blocking, Exited, exit, puts) = std.effects;
 (ThreadId, Mask, Stake, Invariant) = std.invariant;
 (Tickets) = std.mutex;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (View, Write, Cell, Seen, view) = std.atomic;
 atomic = std.atomic;
 (

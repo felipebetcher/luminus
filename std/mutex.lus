@@ -31,8 +31,8 @@
 // write carries what its thread has seen, and so the `P` that the thread gives
 // back. Nothing else runs: every other line moves tokens.
 
-ghost_state = std.ghost_state;
-(Name) = std.ghost_state;
+logical = std.logical;
+(Name) = std.logical;
 (Ref, Access) = std.memory;
 (Blocking) = std.effects;
 invariant = std.invariant;
@@ -46,15 +46,15 @@ atomic = std.atomic;
 // the Law keeps every state at or below it. A ticket moves and is never made,
 // so there is no step.
 
-pub issued = function (total: Nat) -> ghost_state.Law(Nat) {
+pub issued = function (total: Nat) -> logical.Law(Nat) {
     .Law(
         add,
         0,
         function (count) { Le(count, total) },
         function (from, to) { Empty },
         _,
-        ghost_state.counter_assoc,
-        ghost_state.counter_comm,
+        logical.counter_assoc,
+        logical.counter_comm,
         _,
         function (from, to, rest, step, inv) { match step { } },
     )
@@ -62,7 +62,7 @@ pub issued = function (total: Nat) -> ghost_state.Law(Nat) {
 
 // `count` of the `total` tickets of the ghost state `book`.
 pub Tickets = function (book: Name, total: Nat, count: Nat) -> tracked Type {
-    ghost_state.Token(issued(total), book, count)
+    logical.Token(issued(total), book, count)
 };
 
 // ---- The flag --------------------------------------------------------------
@@ -142,7 +142,7 @@ pub make = tracked function (
     mask,
 ) {
     // Every ticket is out, and the mutex holds none.
-    (name = issue, token = whole) = ghost_state.start(law = issued(tickets), state = tickets);
+    (name = issue, token = whole) = logical.start(law = issued(tickets), state = tickets);
     // The flag becomes atomic, and the `P` goes under the view of its first
     // write. A write of 0 leaves no Turn.
     (id = flag_id, w = first) = atomic.share(
@@ -492,11 +492,11 @@ only_free = tracked function (
 ) -> (zero: Eq(state, 0), inner: P) {
     match held {
         .Free {
-            ghost_state.forget(own = all);
+            logical.forget(own = all);
         }
         .Taken(ticket = one) {
-            (own = joined) = ghost_state.join(left = one, right = all);
-            (fact = fits) = ghost_state.valid(own = joined);
+            (own = joined) = logical.join(left = one, right = all);
+            (fact = fits) = logical.valid(own = joined);
             .Admits(rest, holds) = fits;
             match absurd(T = Empty) { }
         }

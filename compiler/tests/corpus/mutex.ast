@@ -1,14 +1,14 @@
-(def ghost_state
+(def logical
   (path
     (name std)
-    ghost_state))
+    logical))
 (let
   (tuple
     (field_pat
       (name Name)))
   (path
     (name std)
-    ghost_state))
+    logical))
 (let
   (tuple
     (field_pat
@@ -85,7 +85,7 @@
     (result
       (call
         (path
-          (name ghost_state)
+          (name logical)
           Law)
         (arg
           (name Nat))))
@@ -125,11 +125,11 @@
               (hole))
             (arg
               (path
-                (name ghost_state)
+                (name logical)
                 counter_assoc))
             (arg
               (path
-                (name ghost_state)
+                (name logical)
                 counter_comm))
             (arg
               (hole))
@@ -169,7 +169,7 @@
         (tail
           (call
             (path
-              (name ghost_state)
+              (name logical)
               Token)
             (arg
               (call
@@ -516,7 +516,7 @@
                 (name whole)))
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 start)
               (arg law
                 (call
@@ -1997,7 +1997,7 @@
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name all))))))
@@ -2013,7 +2013,7 @@
                         (name joined)))
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         join)
                       (arg left
                         (name one))
@@ -2025,7 +2025,7 @@
                         (name fits)))
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         valid)
                       (arg own
                         (name joined))))

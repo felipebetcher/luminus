@@ -6,7 +6,7 @@
 // not the type of a split.
 
 memory = std.memory;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Ref, Access, Alloc, Heap, Part, Allocator, heap, part_sum, heap_instance) = std.memory;
 
 State = function (inst: Name) -> tracked Type { Heap };

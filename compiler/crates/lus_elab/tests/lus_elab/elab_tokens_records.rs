@@ -468,7 +468,7 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_token_with_no_part_is_refused(
 fn a_cut_below_part_one_of_a_content_that_holds_a_stake_scales_the_stake() {
     let out = passes(
         "a_cut_below_part_one_of_a_content_that_holds_a_stake_scales_the_stake",
-        "(Name) = std.ghost_state;\n\
+        "(Name) = std.logical;\n\
          (Stake) = std.invariant;\n\
          pub Keeper = type (name: Name) { Keeper(count: u64, stake: Stake(name, 1/2)) };\n\
          pub get = function (name: Name, k: Ref(Keeper(name)), old: ghost Keeper(name),\n\
@@ -500,7 +500,7 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_device_or_a_seen_scales_it() {
     assert!(out.dump.contains("Device(u64, reg, 1/4)"), "{}", out.dump);
     let out = passes(
         "a_cut_below_part_one_of_a_content_that_holds_a_seen_scales_the_seen",
-        "(Name) = std.ghost_state;\n\
+        "(Name) = std.logical;\n\
          (Seen) = std.atomic;\n\
          pub Keeper = type (at: Ref(u64), id: Name) { Keeper(count: u64, seen: Seen(at, id, 1/2)) };\n\
          pub get = function (at: Ref(u64), id: Name, k: Ref(Keeper(at, id)), old: ghost Keeper(at, id),\n\

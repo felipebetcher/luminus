@@ -1,7 +1,7 @@
-(def ghost_state
+(def logical
   (path
     (name std)
-    ghost_state))
+    logical))
 (def memory
   (path
     (name std)
@@ -24,7 +24,7 @@
       (name Name)))
   (path
     (name std)
-    ghost_state))
+    logical))
 (let
   (tuple
     (field_pat
@@ -7296,7 +7296,7 @@
                 (name t_idle_tx)))
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 start)
               (arg law
                 (call
@@ -7315,7 +7315,7 @@
                 (name t_lent_tx)))
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 start)
               (arg law
                 (call
@@ -7334,7 +7334,7 @@
                 (name t_idle_rx)))
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 start)
               (arg law
                 (call
@@ -7353,7 +7353,7 @@
                 (name t_lent_rx)))
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 start)
               (arg law
                 (call
@@ -7372,7 +7372,7 @@
                 (name t_reading)))
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 start)
               (arg law
                 (call
@@ -7391,7 +7391,7 @@
                 (name t_closing)))
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 start)
               (arg law
                 (call
@@ -7410,7 +7410,7 @@
                 (name t_rmark)))
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 start)
               (arg law
                 (call
@@ -7429,7 +7429,7 @@
                 (name t_alive)))
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 start)
               (arg law
                 (call
@@ -13071,7 +13071,7 @@
                 (name both)))
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 join)
               (arg left
                 (name left))
@@ -13083,7 +13083,7 @@
                 (name fits)))
             (call
               (path
-                (name ghost_state)
+                (name logical)
                 valid)
               (arg own
                 (name both))))
@@ -18090,7 +18090,7 @@
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name reading))))
@@ -24094,14 +24094,14 @@
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name idle))))
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name lent))))
@@ -24183,14 +24183,14 @@
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name idle))))
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name lent))))
@@ -25459,21 +25459,21 @@
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name mark))))
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name turn))))
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name alive))))
@@ -26071,7 +26071,7 @@
         (expr
           (call
             (path
-              (name ghost_state)
+              (name logical)
               forget)
             (arg own
               (name t_closing))))
@@ -26684,14 +26684,14 @@
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name mark))))
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name alive))))
@@ -26723,14 +26723,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name closing))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name reading))))
@@ -26917,14 +26917,14 @@
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name mark))))
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name alive))))
@@ -27012,14 +27012,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name closing))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name reading))))
@@ -27042,14 +27042,14 @@
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name mark))))
                   (expr
                     (call
                       (path
-                        (name ghost_state)
+                        (name logical)
                         forget)
                       (arg own
                         (name alive))))
@@ -27175,14 +27175,14 @@
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name closing))))
                           (expr
                             (call
                               (path
-                                (name ghost_state)
+                                (name logical)
                                 forget)
                               (arg own
                                 (name reading))))

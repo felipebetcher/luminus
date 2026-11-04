@@ -5,7 +5,7 @@
 // the equation finds what `.Refl` proves (lang.md 3.2), and one over
 // `length` takes it by congruence.
 
-(Variable, variable_join) = std.ghost_state;
+(Variable, variable_join) = std.logical;
 
 Pieces = ghost type { Pieces(book: Variable(List(Nat)), count: Nat), };
 

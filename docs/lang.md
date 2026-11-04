@@ -1053,7 +1053,7 @@ whose result is `Empty` says that its binders never hold together, as `Not`
 does. It is how two tokens that exclude each other are stated:
 
 ```lus
-(Name) = std.ghost_state;
+(Name) = std.logical;
 
 extern Red: function (name: Name) -> tracked Type;
 extern Green: function (name: Name) -> tracked Type;
@@ -8745,7 +8745,7 @@ arguments that differ. `Count(id, handles, out)` and `Handle(id, part)` of
 `arc.lus` are both an `Own` of one algebra and one name (section 4.9), and
 differ in the value. A request that fixes that value is answered by one of
 them. A request that leaves it open is answered by both (LUS4020), and the call
-names the one it means: `ghost_state.join(left = count, right = handle)`.
+names the one it means: `logical.join(left = count, right = handle)`.
 
 **Where the search runs.** A request is answered where its statement stands,
 in the order of the statements, with the hypotheses in scope there. So a
@@ -9714,7 +9714,7 @@ pub extern Opened:    function (name: Name, kind: Kind, thread: ThreadId, bound:
 
 - `Invariant(name, P, kind, level)` is a fact: the invariant `name` holds a
   content of type `P`. A fact is copied, so any number of holders know the
-  invariant. `Name` is the type of the names of `ghost_state.lus` (section 4.9).
+  invariant. `Name` is the type of the names of `logical.lus` (section 4.9).
 - `P` is a `tracked Type`: the content is tokens and facts, and has no bytes
   (rule 2 of 1.3). It is at the lowest level of section 1.4: no field of it
   is a type.
@@ -10030,7 +10030,7 @@ ends one but `main` and the end of a thread.
 
 Ghost state is a token that stands for no memory: a count of handles, the
 state of a protocol, a promise. The library builds every kind of it from one
-former, in `ghost_state.lus`.
+former, in `logical.lus`.
 
 **An algebra.** `Algebra(M)` is a record of the library over a type `M` of
 specification data. An instance is a value of it, and its laws are fields,
@@ -10072,7 +10072,7 @@ pub extern Own: function (M: ghost Type, algebra: Algebra(M), name: Name, value:
 ghost state `name`, in that algebra. It is objective (section 3.8): ghost
 state does not depend on what a thread has seen. A `Name` is erased, and
 nobody builds one. An invariant and an atomic cell have a `Name` each
-(sections 4.8 and 4.10). Six tracked functions of `ghost_state.lus` are all that
+(sections 4.8 and 4.10). Six tracked functions of `logical.lus` are all that
 is assumed of ghost state:
 
 ```
@@ -10182,7 +10182,7 @@ pub Token = function (S: ghost Type, law: Law(S), name: Name, piece: S) -> track
   piece`.
 
 **The kinds of a field.** A field of the state is a field of `S`, and its
-kind is how `join` puts two pieces of it together. `ghost_state.lus` gives these
+kind is how `join` puts two pieces of it together. `logical.lus` gives these
 kinds, each with its join and its laws, proved:
 
 - `Variable(V)` is a field that one piece holds, with three constructors:
@@ -11153,7 +11153,7 @@ proves `fits` of an `rmw` at `.Add`.
 ```lus
 atomic = std.atomic;
 invariant = std.invariant;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Ref, Part) = std.memory;
 (ThreadId, Invariant, Stake, Bound, Below, Mask) = std.invariant;
 
@@ -11312,7 +11312,7 @@ kind `.Sequential(cells)` or `.Atomic` (section 4.8):
 ```lus
 atomic = std.atomic;
 invariant = std.invariant;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Ref, Part) = std.memory;
 (ThreadId, Invariant, Stake, Bound, Below, Mask) = std.invariant;
 
@@ -13235,7 +13235,7 @@ the compiler's.
 | `ring.lus` | the driver `ring`, which runs the tasks of one thread over io_uring, through `uring.lus`, Linux only (section 4.11) |
 | `uring.lus` | io_uring through `syscall` and `mmap`, Linux only, chosen by `match target`: `Ring`, `Mapped`, `Queue`, `pending`, `room`, `open_ring`, `close_ring`; `Entry`, `read_entry`, `write_entry`, `poll_entry` with `poll_in` and `poll_out`, `cancel_entry`, `submit`; `enter`; `Completion`, `reap`, `posted`, `error_of_result`; `landed`, what the kernel stored into the buffer of a read (section 4.11) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `Bound`, `Below`, `Mask`, `Opened`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
-| `ghost_state.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_known_same`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`, `map_insert`, `map_delete`, `map_find`, `map_lookup_insert`, `map_lookup_insert_other`, `map_lookup_delete`, `map_lookup_delete_other`, `map_ext`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
+| `logical.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_known_same`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`, `map_insert`, `map_delete`, `map_find`, `map_lookup_insert`, `map_lookup_insert_other`, `map_lookup_delete`, `map_lookup_delete_other`, `map_ext`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Sees`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves, among them `sees_intro`, `sees_elim`, `sees_forget` and `acquires_none`; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `Rmw`, `rmw_value`, `RmwFits`, `rmw`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_rmw`; `RiseCell`, `rise_share`, `rise_unshare`, `rise_whole_seen`, `rise_turn_last`, `rise_below`, `risen`, `rise_load`, `rise_store` (section 4.10) |

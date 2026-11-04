@@ -14,7 +14,7 @@
 
 (Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, Heap) = std.memory;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (ThreadId, Mask) = std.invariant;
 (Loop, TaskCell, Bound) = std.driver;
 (inline) = std.inline;

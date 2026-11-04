@@ -10,7 +10,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | File | What it holds |
 |---|---|
 | `ground.v` | One small lemma against each thing the model stands on. If it builds, the toolchain is whole. |
-| `pieces.v` | `Algebra(M)` of `ghost_state.lus`, and one camera that holds the pieces of every algebra over `M`. |
+| `pieces.v` | `Algebra(M)` of `logical.lus`, and one camera that holds the pieces of every algebra over `M`. |
 | `machine.v` | The machine: a cell, a run of cells, a load, a store, an allocation, a free, and the ghost state of a cell. |
 | `wide.v` | A load and a store of an integer and of an address over several cells of one byte, as programs over loads and stores of one byte. |
 | `layout.v` | A byte, `Layout`, and the definitions of `prelude.lus`, `bytes.lus` and `memory.lus` over it: the size, `Rep`, `Filled`, the bytes of a value, `Bounded`, `whole`, `Reads`, `Valid` and `laid_apart`, over `nat`, line against line. |
@@ -75,7 +75,7 @@ read again against its extern and the file is written again with
 | `memory.lus` | 60 | 8 | 1 | 51 | 51 | | |
 | `atomic.lus` | 56 | 11 | | 45 | 45 | | |
 | `invariant.lus` | 15 | 7 | | 8 | 8 | | |
-| `ghost_state.lus` | 8 | 2 | | 6 | 6 | | |
+| `logical.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
 | `threads.lus` | 3 | 1 | | 2 | 2 | | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
@@ -394,7 +394,7 @@ as `bound` and `Below` of `std/invariant.v`.
 | `cancel` | move | `cancel` | `std/moves.v` | same |
 | `make_permanent` | move | `make_permanent` | `std/moves.v` | same |
 
-### `ghost_state.lus`, `trade.lus`, `prophecy.lus`, `threads.lus`
+### `logical.lus`, `trade.lus`, `prophecy.lus`, `threads.lus`
 
 Names: `Name` (`gname`), `Own` (`Own A γ a`), `Trade` (the code `CTrade
 give get`, read as `Trade M give get`),
@@ -402,11 +402,11 @@ give get`, read as `Trade M give get`),
 
 | Extern | Kind | Lemma | File | Statement | Not used |
 |---|---|---|---|---|---|
-| `ghost_state.make` | move | `make` | `std/ghost.v` | same | |
-| `ghost_state.cut`, `ghost.join` | move | `cut`, `join` | `std/ghost.v` | same | |
-| `ghost_state.valid` | move | `valid` | `std/ghost.v` | same | `objective` |
-| `ghost_state.update` | move | `update` | `std/ghost.v` | same | |
-| `ghost_state.forget` | move | `forget` | `std/ghost.v` | same | |
+| `logical.make` | move | `make` | `std/ghost.v` | same | |
+| `logical.cut`, `logical.join` | move | `cut`, `join` | `std/ghost.v` | same | |
+| `logical.valid` | move | `valid` | `std/ghost.v` | same | `objective` |
+| `logical.update` | move | `update` | `std/ghost.v` | same | |
+| `logical.forget` | move | `forget` | `std/ghost.v` | same | |
 | `trade.make` | move | `make` | `std/trade.v` | same | `shallow` |
 | `trade.use` | move | `use` | `std/trade.v` | same | |
 | `prophecy.new` | move | `new_spec`, with `prophecy_erasure` | `atomics/prophecy.v`, `erasure.v` | same | |
@@ -2542,7 +2542,7 @@ The tokens of memory are codes in `tokens.v`: `TAccess T l c q` is
 `TAtomic` the whole of an atomic cell as the machine has it, `TSeen` and
 `TIn`. The tokens of `std/atomic.lus` are there too: `TCell`, `TShare`,
 `TTurn` and `TWrote` (section "Atomics"), and `TCount` and `THandle`, a
-count of handles. `TOwn L γ a` is an `Own` of `std/ghost_state.lus` of any
+count of handles. `TOwn L γ a` is an `Own` of `std/logical.lus` of any
 algebra over the erased values. `TCell`, `TWrote`, `TCount`, `THandle` and
 `TOwn` do not depend on what a thread has seen, and need no stamp, and
 neither does `TAlloc`.
@@ -2641,7 +2641,7 @@ Against the invariants of Iris:
   checker of the language sees it.
 - A type whose access is a content has to be a code. `tokens.v` has a
   code for each former of `types.v`, and one for an `Own` of any algebra
-  of `ghost_state.lus`, so this asks nothing that the types of the language do
+  of `logical.lus`, so this asks nothing that the types of the language do
   not have.
 
 What it does not give up: an invariant may hold the fact of an invariant of
@@ -2845,7 +2845,7 @@ by a free `tid`, and are what these stand on.
 | `std/invariant.v` | `bound`, `Below`, `Mask`, and soundness with the thread named. |
 | `std/moves.v` | `kind`, `Invariant`, `Stake`, `Permanent`, `Opened`, `shared_at`, `Lent`, and one lemma for each move of `std/invariant.lus`. |
 | `std/atomic.v` | `Pending`, `Released`, `Acquires`, `Releases`, the fences and the instructions on a cell, each with the `Mask`. |
-| `std/ghost.v` | `Algebra`, `Own`, and the moves of `std/ghost_state.lus`. |
+| `std/ghost.v` | `Algebra`, `Own`, and the moves of `std/logical.lus`. |
 | `std/trade.v` | The code of a `Trade`, `make` and `use`, and its depth. |
 | `std/bytes.v` | A byte and its number, the length of the bytes of a value, the address of the bytes of a cell, and `Unaligned`. |
 | `std/assumptions.v` | `Print Assumptions` on each lemma of this section. |

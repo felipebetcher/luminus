@@ -12,7 +12,7 @@
 // under the view of that write.
 
 atomic = std.atomic;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Ref, Part, Access) = std.memory;
 (ThreadId, Bound, Mask) = std.invariant;
 (Phase, Write, Cell, Seen, Turn, At, view) = std.atomic;

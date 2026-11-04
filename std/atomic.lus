@@ -29,7 +29,7 @@
 // call is the thread that runs it: a Pending or a Released of another thread
 // is not turned here.
 
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Ref, Part, part_sum, Access) = std.memory;
 (ThreadId, Bound, Mask) = std.invariant;
 

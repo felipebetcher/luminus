@@ -29,7 +29,7 @@
 (Ref, Heap) = std.memory;
 (Event, Host, Blocking, Exited) = std.effects;
 (ThreadId, Mask) = std.invariant;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Driver, Machine, TaskCell, Fresh, Ended) = std.driver;
 driver = std.driver;
 

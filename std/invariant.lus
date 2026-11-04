@@ -20,7 +20,7 @@
 // bound it had. A thread holds one Mask, at .Top while every invariant of the
 // thread is closed.
 
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Ref, Part, part_sum) = std.memory;
 
 // ---- Threads ---------------------------------------------------------------

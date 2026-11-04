@@ -23,7 +23,7 @@ const MEMORY: &str = include_str!("../../../../../std/memory.lus");
 const EFFECTS: &str = include_str!("../../../../../std/effects.lus");
 const DEVICE: &str = include_str!("../../../../../std/device.lus");
 const BYTES: &str = include_str!("../../../../../std/bytes.lus");
-const GHOST: &str = include_str!("../../../../../std/ghost_state.lus");
+const GHOST: &str = include_str!("../../../../../std/logical.lus");
 const INVARIANT: &str = include_str!("../../../../../std/invariant.lus");
 
 /// Two registers, a function that takes the `Device` of one and gives it
@@ -114,7 +114,7 @@ fn kernel_says_of(text: &str, change: Change) -> Vec<(String, Why)> {
         ("lib/effects.lus", EFFECTS),
         ("lib/bytes.lus", BYTES),
         ("lib/device.lus", DEVICE),
-        ("lib/ghost_state.lus", GHOST),
+        ("lib/logical.lus", GHOST),
         ("lib/invariant.lus", INVARIANT),
         ("main.lus", text),
     ]);

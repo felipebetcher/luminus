@@ -18,7 +18,7 @@
 // cut below part 1 (lang.md 3.7). It is objective: it goes into the content of
 // an invariant that any thread opens as it is (lang.md 3.8).
 
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Valid, to_bytes) = std.bytes;
 
 pub extern Prophecy: function (V: Type, name: Name, values: List(V)) -> tracked Type;

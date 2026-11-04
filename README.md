@@ -41,7 +41,7 @@ is reached by a path, `std.vec`.
 | `std/vec.lus` | a growable array |
 | `std/chain.lus` | a linked stack of `u64` |
 | `std/dlist.lus` | a doubly linked list of `u64` |
-| `std/ghost_state.lus` | ghost state: tokens that stand for no memory |
+| `std/logical.lus` | ghost state: tokens that stand for no memory |
 | `std/prophecy.lus` | a token for values the program has not computed yet |
 | `std/trade.lus` | a trade: whoever gives a `Give` gets a `Get`, once |
 | `std/invariant.lus` | a content that several holders share, each of whom opens it for a moment |

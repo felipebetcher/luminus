@@ -256,7 +256,7 @@ fn a_stake_a_device_and_a_seen_have_a_part_and_split() {
     let parted = "\
 (Event, Host) = std.effects;
 (Ref) = std.memory;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Stake) = std.invariant;
 (Device) = std.device;
 (Seen) = std.atomic;
@@ -392,7 +392,7 @@ fn masked(ty: &str) -> String {
         "\
 (ThreadId, Mask, Opened, Invariant) = std.invariant;
 (Trade) = std.trade;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Event, Host) = std.effects;
 probe = function (t: ThreadId, n: Name) -> Type {{ {ty} }};
 "

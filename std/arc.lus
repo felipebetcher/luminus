@@ -34,8 +34,8 @@
 // where the count would not fit a u64. `get` is two loads. `drop` is a
 // subtract at .Release, and on the last handle a fence at .Acquire and a free.
 
-ghost_state = std.ghost_state;
-(Name, Variable, Admits) = std.ghost_state;
+logical = std.logical;
+(Name, Variable, Admits) = std.logical;
 memory = std.memory;
 (Ref, Part, part_sum, part_half, Access, Alloc, Shell, Heap) = std.memory;
 invariant = std.invariant;
@@ -117,18 +117,18 @@ units_comm = function (a: Units, b: Units) -> Eq(units_join(a, b), units_join(b,
 
 // Two pieces together, field by field.
 pieces_join = function (a: Pieces, b: Pieces) -> Pieces {
-    .Pieces(ghost_state.variable_join(a.count, b.count), units_join(a.units, b.units))
+    .Pieces(logical.variable_join(a.count, b.count), units_join(a.units, b.units))
 };
 
 pieces_assoc = function (a: Pieces, b: Pieces, c: Pieces)
     -> Eq(pieces_join(pieces_join(a, b), c), pieces_join(a, pieces_join(b, c))) {
-    counts_same = ghost_state.variable_assoc(a.count, b.count, c.count);
+    counts_same = logical.variable_assoc(a.count, b.count, c.count);
     units_same = units_assoc(a.units, b.units, c.units);
     _
 };
 
 pieces_comm = function (a: Pieces, b: Pieces) -> Eq(pieces_join(a, b), pieces_join(b, a)) {
-    counts_same = ghost_state.variable_comm(a.count, b.count);
+    counts_same = logical.variable_comm(a.count, b.count);
     units_same = units_comm(a.units, b.units);
     _
 };
@@ -259,7 +259,7 @@ moves_keep = function (
     }
 };
 
-counts: ghost_state.Law(Pieces) = .Law(
+counts: logical.Law(Pieces) = .Law(
     pieces_join,
     .Pieces(.Free, .Nothing),
     Sound,
@@ -275,11 +275,11 @@ counts: ghost_state.Law(Pieces) = .Law(
 // their parts sum to `out`. With no handle out it is over. Handle(id, part) is
 // one unit of it.
 Count = function (id: Name, handles: Nat, out: Part) -> tracked Type {
-    ghost_state.Token(counts, id, .Pieces(.Held(.Total(handles, out)), .Nothing))
+    logical.Token(counts, id, .Pieces(.Held(.Total(handles, out)), .Nothing))
 };
 
 Handle = function (id: Name, part: Part) -> tracked Type {
-    ghost_state.Token(counts, id, .Pieces(.Free, .Units(0, part)))
+    logical.Token(counts, id, .Pieces(.Free, .Units(0, part)))
 };
 
 // What the count and one handle say together: the handle is the only one, or
@@ -344,23 +344,23 @@ weigh = tracked function (
     count: Count(id, handles, out),
     handle: Handle(id, q),
 ) -> (
-    both: ghost_state.Token(counts, id, .Pieces(.Held(.Total(handles, out)), .Units(0, q))),
+    both: logical.Token(counts, id, .Pieces(.Held(.Total(handles, out)), .Units(0, q))),
     told: With(handles, out, q),
 ) {
-    (own = joined) = ghost_state.join(left = count, right = handle);
-    (fact = fits) = ghost_state.valid(own = joined);
+    (own = joined) = logical.join(left = count, right = handle);
+    (fact = fits) = logical.valid(own = joined);
     (told = together(fits))
 };
 
 // A new count, of one handle.
 count_new = tracked function () -> (id: Name, count: Count(id, 1, 1), handle: Handle(id, 1)) {
-    (name = made) = ghost_state.start(
+    (name = made) = logical.start(
         law = counts,
         state = .Pieces(.Held(.Total(1, 1)), .Units(0, 1)),
         holds = .Both(.Refl, .Refl),
     );
-    ghost_state.cut(
-        algebra = ghost_state.algebra(counts),
+    logical.cut(
+        algebra = logical.algebra(counts),
         a = .Pieces(.Held(.Total(1, 1)), .Nothing),
         b = .Pieces(.Free, .Units(0, 1)),
     );
@@ -382,17 +382,17 @@ count_clone = tracked function (
     first: Handle(id, part_half(q)),
     second: Handle(id, part_half(q)),
 ) {
-    ghost_state.join(left = count, right = handle);
-    ghost_state.step(
+    logical.join(left = count, right = handle);
+    logical.step(
         law = counts,
         by = .Clone,
     );
-    (right = pair) = ghost_state.cut(
-        algebra = ghost_state.algebra(counts),
+    (right = pair) = logical.cut(
+        algebra = logical.algebra(counts),
         a = .Pieces(.Held(.Total(.Succ(handles), out)), .Nothing),
         b = .Pieces(.Free, .Units(1, q)),
     );
-    (left = one, right = other) = ghost_state.cut(
+    (left = one, right = other) = logical.cut(
         a = .Pieces(.Free, .Units(0, part_half(q))),
         b = .Pieces(.Free, .Units(0, part_half(q))),
         own = pair,
@@ -414,7 +414,7 @@ count_drop = tracked function (
     .Others(others, left, many, parts) = said else {
         .Only(one, all) { match absurd(T = Empty) { } }
     };
-    (token = fewer) = ghost_state.step(
+    (token = fewer) = logical.step(
         law = counts,
         from = .Pieces(.Held(.Total(.Succ(.Succ(others)), part_sum(q, left))), .Units(0, q)),
         by = .Drop(rest = left),
@@ -436,7 +436,7 @@ count_last = tracked function (
     .Only(one, all) = said else {
         .Others(others, left, many, parts) { match absurd(T = Empty) { } }
     };
-    ghost_state.step(law = counts, by = .Last);
+    logical.step(law = counts, by = .Last);
     (same = all)
 };
 
@@ -450,8 +450,8 @@ count_some = tracked function (
     handle: Handle(id, q),
 ) -> (count, handle, some: Lt(0, handles)) {
     (told = said) = weigh(count = count);
-    ghost_state.cut(
-        algebra = ghost_state.algebra(counts),
+    logical.cut(
+        algebra = logical.algebra(counts),
         a = .Pieces(.Held(.Total(handles, out)), .Nothing),
         b = .Pieces(.Free, .Units(0, q)),
     );
@@ -460,7 +460,7 @@ count_some = tracked function (
 
 // A count that is over is given up: `forget` ends its ghost state.
 count_end = tracked function (id: Name, out: Part, count: Count(id, 0, out)) {
-    ghost_state.forget(own = count);
+    logical.forget(own = count);
 };
 
 // ---- The block -------------------------------------------------------------

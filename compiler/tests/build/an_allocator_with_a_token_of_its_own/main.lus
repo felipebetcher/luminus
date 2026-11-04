@@ -8,7 +8,7 @@
 
 memory = std.memory;
 vec = std.vec;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Host, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, Alloc, Heap, Part, Allocator, part_sum, heap, heap_instance) = std.memory;
 

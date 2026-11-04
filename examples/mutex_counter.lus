@@ -15,9 +15,9 @@
 
 mutex = std.mutex;
 threads = std.threads;
-(Name) = std.ghost_state;
+(Name) = std.logical;
 (Ref, Access) = std.memory;
-ghost_state = std.ghost_state;
+logical = std.logical;
 (Event, Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Mask, Invariant, Stake) = std.invariant;
 (Seen) = std.atomic;
@@ -80,8 +80,8 @@ main = function (host: Host(.Nil)) -> Exited {
         level = 1,
         tickets = 2,
     );
-    (left = one, right = other) = ghost_state.cut(
-        algebra = ghost_state.algebra(mutex.issued(2)),
+    (left = one, right = other) = logical.cut(
+        algebra = logical.algebra(mutex.issued(2)),
         a = 1,
         b = 1,
         own = both,
@@ -99,7 +99,7 @@ main = function (host: Host(.Nil)) -> Exited {
     // The two halves and the two tickets are back. With every ticket no thread
     // holds the mutex: the flag is a plain cell again, and what the mutex
     // protected is main's.
-    (own = all) = ghost_state.join(left = one_back, right = other_back);
+    (own = all) = logical.join(left = one_back, right = other_back);
     mutex.cancel(flag = flag.ref, shared = fact, all = all);
     exit(status = counter)
 };

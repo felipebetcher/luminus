@@ -62,7 +62,7 @@
       (name Name)))
   (path
     (name std)
-    ghost_state))
+    logical))
 (let
   (tuple
     (field_pat
