@@ -13,7 +13,8 @@
 //! - a claim: `Unit`;
 //! - a function type `function (x: A) -> B`: `0 function (x: A) -> Eq(a(x),
 //!   b(x))`, over the binders of `T` as they are written;
-//! - `prop Type`: `(to: function (p: a) -> b, back: function (q: b) -> a)`;
+//! - `prop Type`, or any sort where both sides are claims: `(to: function
+//!   (p: a) -> b, back: function (q: b) -> a)`;
 //! - a tuple type: the tuple of the equalities of its fields, each field of
 //!   a side its component where the side is written as a tuple and its
 //!   projection otherwise;
@@ -21,7 +22,8 @@
 //!   `.Zero` or `.Succ`: `Empty` for two constructors, and for one the tuple
 //!   of the equalities of its fields; two closed numbers at once, `Unit`
 //!   where they are one and `Empty` where not;
-//! - `Type`, two sides of two different formers: `Empty`;
+//! - `Type`, two sides of two different formers neither of which is a
+//!   claim: `Empty`;
 //! - two literals of an integer type that differ: `Empty`.
 //!
 //! A tuple or a constructor one of whose fields has a type that mentions an
@@ -90,6 +92,20 @@ pub fn unfold_eq<'r>(
     let built = match ty {
         Value::Pi(..) => pointwise(cx, depth, eq, (&ty, left, right))?,
         Value::Sort(_, SortClass::Prop) => both_ways(cx, depth, (left, right), names)?,
+        // Sorts are compared by level alone, so two claims at any sort are
+        // equal when each implies the other, and a claim is no other former
+        // than a type is (`lang.md` 1.4).
+        Value::Sort(..)
+            if is_claim(cx, Locals::Lookup(depth, &none), left)?
+                || is_claim(cx, Locals::Lookup(depth, &none), right)? =>
+        {
+            let both = is_claim(cx, Locals::Lookup(depth, &none), left)?
+                && is_claim(cx, Locals::Lookup(depth, &none), right)?;
+            match both {
+                true => both_ways(cx, depth, (left, right), names)?,
+                false => None,
+            }
+        }
         Value::TupleTy(..) => {
             let quoted = quote(cx, depth, &ty, QuoteMode::Folded)?;
             let Some(Term::TupleTy(telescope, _)) = cx.store().term(quoted) else {

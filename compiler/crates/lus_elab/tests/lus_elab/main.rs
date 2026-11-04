@@ -16,6 +16,7 @@ mod elab_bound_in_front;
 mod elab_branch_hypotheses;
 mod elab_bytes;
 mod elab_checker_calls;
+mod elab_claims;
 mod elab_closed_numbers;
 mod elab_cons_same;
 mod elab_const;
