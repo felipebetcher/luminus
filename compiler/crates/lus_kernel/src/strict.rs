@@ -1077,6 +1077,12 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
             // A `const` is its value form, which typing checked against its
             // term (`lang.md` 2.15).
             Term::Const(_, form) => Control::Eval(form, env),
+            // A `cast` is its value where the program runs: nothing of it
+            // computes (`lang.md` 1.5).
+            Term::Cast(range) => match eval::cast_parts(store, range) {
+                Some(parts) => Control::Eval(parts.value, env),
+                None => return Err(self.malformed(at)),
+            },
             Term::List(elem, items) => {
                 let elem = self.lazy(&env, elem)?;
                 return self.next_item(elem, Vec::new(), items, env);

@@ -373,6 +373,14 @@ fn holds_action<S: Terms>(
                 todo.push((form, depth, under));
                 continue;
             }
+            // A `cast` runs its value: its types and its proof are erased,
+            // and a mention there runs nothing (`lang.md` 1.5).
+            Term::Cast(range) => {
+                if let Some(parts) = crate::eval::cast_parts(store, range) {
+                    todo.push((parts.value, depth, under));
+                    continue;
+                }
+            }
             // A type is an erased position, where a mention runs nothing:
             // the type of a binder of a function holds no action, though it
             // names a machine whose step is one (rule 6 of `lang.md` 1.3).

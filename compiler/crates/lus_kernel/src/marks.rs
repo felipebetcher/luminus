@@ -1209,7 +1209,13 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             // The checker runs the term of a `const` as code, and its tokens
             // move and are counted there (`lang.md` 2.15). It is closed, so
             // it uses nothing of the scope, and what runs is the value form.
-            Term::Cast(_) | Term::Ap(_) => Err(self.refuse(at, Why::Malformed)),
+            // A `cast` compiles to its value: its two types and its proof
+            // are erased, and use nothing (`lang.md` 1.5).
+            Term::Cast(range) => match crate::eval::cast_parts(self.kernel.store, range) {
+                Some(parts) => self.count(scope, parts.value, scale),
+                None => Err(self.refuse(at, Why::Malformed)),
+            },
+            Term::Ap(_) => Err(self.refuse(at, Why::Malformed)),
             Term::Const(written, form) => {
                 if scale != Class::Zero {
                     self.count(scope, written, Class::One)?;

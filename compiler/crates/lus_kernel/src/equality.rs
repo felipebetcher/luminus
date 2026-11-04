@@ -67,8 +67,20 @@ pub(crate) fn unfolded<S: Terms>(
         ValueKind::Pi(telescope, closure, _) => {
             pointwise(kernel, *id, telescope, closure, left, right)
         }
-        ValueKind::Sort(_, sort) if crate::claims::claims(*sort) => {
-            both_ways(kernel, *id, left, right)
+        // Sorts are one by their level alone, so an equality of two types
+        // computes alike at every sort: two claims are equal when each
+        // implies the other, a claim and a type that is none stay as they
+        // are, and two types of two formers are not equal.
+        ValueKind::Sort(..) => {
+            let one = crate::claims::is_claim(kernel, cx, left)?;
+            let other = crate::claims::is_claim(kernel, cx, right)?;
+            match (one, other) {
+                (true, true) => both_ways(kernel, *id, left, right),
+                (false, false) => Ok(formers(kernel, left, right)?
+                    .then(|| empty(kernel))
+                    .flatten()),
+                _ => Ok(None),
+            }
         }
         ValueKind::TupleTy(telescope, _) => {
             let count = crate::eval::binder_count(kernel, telescope, Origin::CHECKER)?;
@@ -76,10 +88,14 @@ pub(crate) fn unfolded<S: Terms>(
             let right = components(kernel, right, count)?;
             fieldwise(kernel, *id, telescope, &left, &right)
         }
-        ValueKind::TypeCon(..) => constructors(kernel, *id, &of, left, right),
-        ValueKind::Sort(..) => Ok(formers(kernel, left, right)?
-            .then(|| empty(kernel))
-            .flatten()),
+        ValueKind::TypeCon(..) => match numbers(kernel, left, right)? {
+            Some(same) => Ok(if same {
+                former(kernel, Known::PreludeUnit)
+            } else {
+                empty(kernel)
+            }),
+            None => constructors(kernel, *id, &of, left, right),
+        },
         _ => literals(kernel, left, right),
     }
 }
@@ -269,6 +285,23 @@ fn fieldwise<S: Terms>(
         }),
         None,
     ))))
+}
+
+/// Whether two closed numbers are one, where both sides are closed
+/// numbers: their equality is then `Unit` or `Empty` at once, and is not
+/// taken apart one `.Succ` at a time. `None` where a side is no closed
+/// number.
+fn numbers<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    left: &Value,
+    right: &Value,
+) -> Result<Option<bool>, Refusal> {
+    let left = whnf(kernel, left)?;
+    let right = whnf(kernel, right)?;
+    Ok(match (left.kind(), right.kind()) {
+        (ValueKind::Nat(one), ValueKind::Nat(other)) => Some(one == other),
+        _ => None,
+    })
 }
 
 /// The constructor `value` is written with, and its fields, a closed `Nat`

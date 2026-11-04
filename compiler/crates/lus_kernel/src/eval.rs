@@ -584,7 +584,19 @@ fn eval_term<S: Terms>(
         // A `const` is its value form: typing checked that the term computes
         // to it, and the term itself never runs (`lang.md` 2.15).
         Term::Const(_, form) => eval(kernel, env, form)?,
-        Term::Cast(_) | Term::Ap(_) => return Err(kernel.refuse(at, Why::Malformed)),
+        // A `cast` waits, with what is applied to it, until Cast-Refl drops
+        // it (`lang.md` 1.5). Its proof is read by no rule, so it is not
+        // evaluated.
+        Term::Cast(range) => {
+            let Some(parts) = cast_parts(store, range) else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            let from = eval(kernel, env, parts.from)?;
+            let to = eval(kernel, env, parts.to)?;
+            let value = eval(kernel, env, parts.value)?;
+            Value::new(ValueKind::Cast(from, to, value, Few::new()))
+        }
+        Term::Ap(_) => return Err(kernel.refuse(at, Why::Malformed)),
         Term::Var(ix) => match env.get(ix) {
             Some(value) => value.clone(),
             None => return Err(kernel.refuse(at, Why::Malformed)),
@@ -1231,11 +1243,27 @@ pub fn take_apart<S: Terms>(
             .iter()
             .find(|branch| branch.ctor.is_none())
             .map(|branch| (branch.body, branch.hypotheses, fields.clone())),
+        // A proof that is no constructor is taken as the one constructor of
+        // its claim, where its indices convert with that constructor's
+        // (`lang.md` 1.5, 2.6): which proof stands is never read.
         _ => {
-            return match push_elim(scrutinee, Elim::Match(id, env.clone())) {
-                Some(value) => Ok(value),
-                None => Err(kernel.refuse(at, Why::Malformed)),
+            let taken = match data.of {
+                Some(of) => {
+                    let of = eval(kernel, env, of)?;
+                    proof_taken(kernel, scrutinee, &of, at)?
+                }
+                None => None,
             };
+            let Some((ctor, fields)) = taken else {
+                return match push_elim(scrutinee, Elim::Match(id, env.clone())) {
+                    Some(value) => Ok(value),
+                    None => Err(kernel.refuse(at, Why::Malformed)),
+                };
+            };
+            branches
+                .iter()
+                .find(|branch| branch.ctor == Some(ctor))
+                .map(|branch| (branch.body, branch.hypotheses, fields))
         }
     };
     match (taken, data.default) {
@@ -1252,6 +1280,82 @@ pub fn take_apart<S: Terms>(
             eval(kernel, env, default)
         }
         (None, None) => Err(kernel.refuse_at(data.scrutinee, Why::NoBranch)),
+    }
+}
+
+/// The constructor and the fields a `match` takes a proof as, where the
+/// proof is no constructor (`lang.md` 1.5, 2.6): with `of`, the type of the
+/// scrutinee, an application of a claim of one constructor, that
+/// constructor, with the projections of the scrutinee as its fields, where
+/// the indices of `of` convert with those the constructor gives at them.
+/// Which proof stands is never read: two proofs of one claim are one.
+/// `None` where an index does not convert, and the `match` waits.
+///
+/// # Cost
+///
+/// One `whnf` of `of`, one projection of the scrutinee for each field, one
+/// evaluation of each result index of the constructor, and one
+/// [`crate::conv::conv`] for each index.
+pub(crate) fn proof_taken<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    scrutinee: &Value,
+    of: &Value,
+    at: Origin,
+) -> Result<Option<(CtorId, Few<Value>)>, Refusal> {
+    let of = whnf(kernel, of)?;
+    let ValueKind::TypeCon(id, args) = of.kind() else {
+        return Ok(None);
+    };
+    let Some(decl) = kernel.signature.type_con(*id) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let [ctor] = decl.ctors.as_slice() else {
+        return Ok(None);
+    };
+    let ctor = *ctor;
+    let Some((params, count)) = ctor_shape(kernel, ctor) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let (Some(params), Some(indices)) = (args.get(..params), args.get(params..)) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let mut fields = Few::with_capacity(count);
+    for number in 0..count {
+        let number = u32::try_from(number).map_err(|_| kernel.refuse(at, Why::Limit))?;
+        fields.push(project(kernel, scrutinee, number, at)?);
+    }
+    let fixed = crate::matching::result_indices(kernel, ctor, params, &fields)?;
+    if fixed.len() != indices.len() {
+        return Err(kernel.refuse(at, Why::Malformed));
+    }
+    for (index, given) in indices.iter().zip(&fixed) {
+        let depth = index.reach().join_end(given.reach());
+        if !crate::conv::conv(kernel, depth, index, given)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some((ctor, fields)))
+}
+
+/// The four parts of a `cast`, by the run of terms that holds them: the
+/// type it is from, the type it is to, the proof and the value. `None`
+/// where the run holds another number of terms.
+///
+/// # Cost
+///
+/// Constant time: one slice of the store.
+pub(crate) fn cast_parts<S: Terms>(
+    store: &S,
+    range: lus_core::term::Range<TermId>,
+) -> Option<lus_core::term::CastData> {
+    match *store.terms(range) {
+        [from, to, eq, value] => Some(lus_core::term::CastData {
+            from,
+            to,
+            eq,
+            value,
+        }),
+        _ => None,
     }
 }
 

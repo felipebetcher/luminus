@@ -479,7 +479,12 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             // The term of a `const` never runs; its value form does
             // (`lang.md` 2.15).
             Term::Const(_, form) => self.walk(cx, form, scale, state),
-            Term::Cast(_) | Term::Ap(_) => Err(self.refuse(at, Why::Malformed)),
+            // A `cast` runs its value, and nothing else (`lang.md` 1.5).
+            Term::Cast(range) => match crate::eval::cast_parts(self.kernel.store, range) {
+                Some(parts) => self.walk(cx, parts.value, scale, state),
+                None => Err(self.refuse(at, Why::Malformed)),
+            },
+            Term::Ap(_) => Err(self.refuse(at, Why::Malformed)),
             Term::Proj(base, _, _) => self.walk(cx, base, scale, state),
             Term::Meta(_) | Term::MetaIn(..) => Err(self.refuse(at, Why::Meta)),
             // A name, a literal, a type and a proof run nothing.

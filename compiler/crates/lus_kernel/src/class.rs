@@ -252,6 +252,8 @@ pub fn fits(class: Class4, sort: SortClass) -> bool {
     match sort {
         SortClass::Any => true,
         SortClass::Tracked => matches!(class, Class4::Tracked | Class4::Zero | Class4::Absent),
+        // A claim is of class `0`; which types of that class are claims is
+        // asked of the type itself, where its class is (`lang.md` 1.4).
         SortClass::Zero | SortClass::Prop => class == Class4::Zero,
         SortClass::One => matches!(
             class,

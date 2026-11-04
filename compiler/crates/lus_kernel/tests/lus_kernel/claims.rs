@@ -5,13 +5,62 @@
 //! records. Each rule has a program the kernel accepts by it, and one
 //! beside it that the rule does not reach.
 
-use lus_core::ids::{CtorId, GlobalId, TermId};
+use lus_core::ids::{Class, CtorId, GlobalId, Origin, TermId, TypeConId};
 use lus_core::library::{Found, Known};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{SortClass, Term};
+use lus_core::signature::{GlobalKind, TypeConDecl};
+use lus_core::term::{Binder, MatchData, SortClass, Term};
 use lus_kernel::{Kernel, Why};
 
 use crate::fixture::Fx;
+
+/// A `prop type` of that name, with no parameter or index: a claim
+/// (`lang.md` 1.3, rule 4), declared with the constructors `ctors`, each
+/// with its fields.
+fn claim(fx: &mut Fx, name: &str, ctors: &[(&str, Vec<Binder>)]) -> (TypeConId, Vec<CtorId>) {
+    let name = fx.b.name(name);
+    let params = fx.b.telescope(&[]);
+    let indices = fx.b.telescope(&[]);
+    let level = fx.b.level();
+    let id = fx.b.signature.add_type_con(TypeConDecl {
+        name,
+        params,
+        indices,
+        level,
+        class: Some(Class::Zero),
+        claim: true,
+        ctors: Vec::new(),
+        tagged: None,
+    });
+    let made = ctors
+        .iter()
+        .map(|(ctor, fields)| fx.b.declare_ctor(id, ctor, fields, &[]))
+        .collect();
+    (id, made)
+}
+
+/// `Either = prop type { Left, Right }`: a claim of two constructors, so
+/// two of its proofs are one by the claim alone, not by a single value.
+fn either(fx: &mut Fx) -> (TypeConId, Vec<CtorId>) {
+    claim(fx, "Either", &[("Left", Vec::new()), ("Right", Vec::new())])
+}
+
+/// `matched` with `of` written: the type of its scrutinee, a claim, where a
+/// `match` on a proof reads it (`lang.md` 1.5), and the hypothesis each
+/// branch owes (2.6).
+fn on_a_proof(fx: &mut Fx, matched: TermId, of: TermId) -> TermId {
+    let Some(Term::Match(id)) = fx.b.store.term(matched) else {
+        panic!("a match");
+    };
+    let Some(data) = fx.b.store.match_data(id) else {
+        panic!("the store holds the match");
+    };
+    let made = fx.b.store.add_match(MatchData {
+        of: Some(of),
+        ..data
+    });
+    let term = fx.b.add_at(Term::Match(made), Origin::CHECKER);
+    crate::fixture::with_eq(&mut fx.b, term, of)
+}
 
 /// `refl` of the fixture's `Eq`.
 fn refl(fx: &Fx) -> CtorId {
@@ -88,11 +137,18 @@ fn shift_one(fx: &mut Fx, ty: TermId) -> TermId {
 
 #[test]
 fn two_proofs_given_to_a_binder_of_a_claim_are_one() {
-    // `Eq(Nat, n, n)` is a claim.
+    // `Either` is a claim: `p` and `q` are one whichever proved it.
+    let either_ty = std::cell::Cell::new(None);
     let (fx, g) = argument_of(|fx| {
-        let (n, again) = (fx.var(0), fx.var(0));
-        let nat = fx.nat_ty();
-        fx.eq_of(nat, n, again)
+        let id = match either_ty.get() {
+            Some(id) => id,
+            None => {
+                let (id, _) = either(fx);
+                either_ty.set(Some(id));
+                id
+            }
+        };
+        fx.b.type_con(id)
     });
     says(fx, g, true, Why::Mismatch);
 }
@@ -167,15 +223,12 @@ fn two_values_of_a_declared_former_of_data_are_two() {
 #[test]
 fn a_function_whose_type_ends_in_a_claim_is_a_lemma() {
     let mut fx = Fx::new();
-    // `same = function (n: Nat) -> Eq(Nat, n, n) { Refl(Nat, n) }`.
+    // `same = function (n: Nat) -> Either { .Left }`.
+    let (either, ctors) = either(&mut fx);
     let nat = fx.nat_ty();
     let n = fx.erased("n", nat);
-    let (n_at, again) = (fx.var(0), fx.var(0));
-    let nat = fx.nat_ty();
-    let result = fx.eq_of(nat, n_at, again);
-    let n_at = fx.var(0);
-    let nat = fx.nat_ty();
-    let body = refl_of(&mut fx, nat, n_at);
+    let result = fx.b.type_con(either);
+    let body = fx.ctor(ctors[0]);
     let ty = fx.b.pi(&[n], result);
     let body = fx.b.lam(&[n], body);
     let same = fx.define("same", ty, body, true);
@@ -337,4 +390,200 @@ fn two_values_of_a_type_of_one_constructor_with_no_field_are_one() {
         (vec![a, b], result, body)
     });
     says(fx, g, true, Why::Mismatch);
+}
+
+/// `f = function (h: <claim>) -> <field type> { h.0 }`, with `<claim>` a
+/// `prop type` of one constructor whose one field is `<field>`.
+fn projected(field: impl Fn(&mut Fx) -> TermId) -> (Fx, GlobalId) {
+    let mut fx = Fx::new();
+    let ty = field(&mut fx);
+    let only = fx.erased("only", ty);
+    let (has, _) = claim(&mut fx, "Has", &[("Mk", vec![only])]);
+    let has_ty = fx.b.type_con(has);
+    let h = fx.erased("h", has_ty);
+    let at = fx.var(0);
+    let name = fx.b.name("only");
+    let read = fx.b.add(Term::Proj(at, 0, name));
+    let body = fx.here(read);
+    let ty = fx.b.pi(&[h], ty);
+    let body = fx.b.lam(&[h], body);
+    let f = fx.define("f", ty, body, true);
+    (fx, f)
+}
+
+#[test]
+fn a_field_of_data_read_off_a_proof_is_refused() {
+    // Two proofs of `Has` are one, so `h.only` would be every number.
+    let (fx, f) = projected(|fx| fx.nat_ty());
+    says(fx, f, false, Why::Claim);
+}
+
+#[test]
+fn a_field_that_is_a_proof_is_read_off_a_proof() {
+    let (fx, f) = projected(|fx| {
+        let (either, _) = either(fx);
+        fx.b.type_con(either)
+    });
+    says(fx, f, true, Why::Claim);
+}
+
+/// `f = function (t: Either) -> <motive> { match t { .Left { <left> }
+/// .Right { <right> } } }`.
+fn matched_on_either(
+    build: impl Fn(&mut Fx, TypeConId) -> (TermId, TermId, TermId),
+) -> (Fx, GlobalId) {
+    let mut fx = Fx::new();
+    let (either, ctors) = either(&mut fx);
+    let either_ty = fx.b.type_con(either);
+    let t = fx.erased("t", either_ty);
+    let (motive, left, right) = build(&mut fx, either);
+    // The motive stands under the scrutinee, and each branch under its
+    // hypothesis after `with_eq`.
+    let scrutinee = fx.var(0);
+    let matched = fx.b.match_on(
+        scrutinee,
+        either,
+        motive,
+        &[(ctors[0], left), (ctors[1], right)],
+    );
+    let of = fx.b.type_con(either);
+    let body = on_a_proof(&mut fx, matched, of);
+    let body = fx.here(body);
+    let ty = fx.b.pi(&[t], motive);
+    let body = fx.b.lam(&[t], body);
+    let f = fx.define("f", ty, body, true);
+    (fx, f)
+}
+
+#[test]
+fn which_constructor_proved_a_claim_is_no_data() {
+    // `match t { .Left { 0 } .Right { 1 } }` would tell two proofs apart.
+    let (fx, f) = matched_on_either(|fx, _| {
+        let nat = fx.nat_ty();
+        let (zero, one) = (fx.lit(0), fx.lit(1));
+        (nat, zero, one)
+    });
+    says(fx, f, false, Why::Claim);
+}
+
+#[test]
+fn a_match_on_a_proof_gives_a_claim() {
+    let (fx, f) = matched_on_either(|fx, either| {
+        let ty = fx.b.type_con(either);
+        let (Some(left), Some(right)) = (
+            fx.b.signature
+                .type_con(either)
+                .and_then(|decl| decl.ctors.first().copied()),
+            fx.b.signature
+                .type_con(either)
+                .and_then(|decl| decl.ctors.get(1).copied()),
+        ) else {
+            panic!("Either has two constructors");
+        };
+        let (left, right) = (fx.ctor(right), fx.ctor(left));
+        (ty, left, right)
+    });
+    says(fx, f, true, Why::Claim);
+}
+
+/// `Fake: prop Type = <ty>`: a definition whose type is the sort of
+/// claims holds a claim (`lang.md` 1.4).
+fn of_the_sort_of_claims(ty: impl Fn(&mut Fx) -> TermId) -> (Fx, GlobalId) {
+    let mut fx = Fx::new();
+    let level = fx.b.level();
+    let sort = fx.b.add(Term::Sort(level, SortClass::Prop));
+    let value = ty(&mut fx);
+    let value = fx.here(value);
+    let fake = fx.define("Fake", sort, value, true);
+    (fx, fake)
+}
+
+#[test]
+fn a_type_of_data_is_no_member_of_the_sort_of_claims() {
+    let (fx, fake) = of_the_sort_of_claims(|fx| fx.nat_ty());
+    says(fx, fake, false, Why::Class);
+}
+
+#[test]
+fn a_claim_is_a_member_of_the_sort_of_claims() {
+    let (fx, fake) = of_the_sort_of_claims(|fx| {
+        let (either, _) = either(fx);
+        fx.b.type_con(either)
+    });
+    says(fx, fake, true, Why::Class);
+}
+
+/// `Same = prop type (n: Nat) [m: Nat] { Mk: Self(n, n) }`, then `f =
+/// function (n: Nat, k: Nat, p: Same(n, <k or n>)) -> Eq(Nat, match p {
+/// .Mk { 5 } }, 5) { Refl(Nat, 5) }`. A `match` on a proof takes the branch
+/// of its one constructor where the indices of its type convert with the
+/// ones the constructor fixes, whatever the proof is (`lang.md` 1.5): the
+/// variable `p` computes so at `Same(n, n)`, and waits at `Same(n, k)`.
+fn on_a_proof_variable(same_index: bool) -> (Fx, GlobalId) {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let n = fx.erased("n", nat);
+    let nat = fx.nat_ty();
+    let m = fx.erased("m", nat);
+    let name = fx.b.name("Same");
+    let params = fx.b.telescope(&[n]);
+    let indices = fx.b.telescope(&[m]);
+    let level = fx.b.level();
+    let same = fx.b.signature.add_type_con(TypeConDecl {
+        name,
+        params,
+        indices,
+        level,
+        class: Some(Class::Zero),
+        claim: true,
+        ctors: Vec::new(),
+        tagged: None,
+    });
+    // The result index stands under [n].
+    let n_at = fx.var(0);
+    let mk = fx.b.declare_ctor(same, "Mk", &[], &[n_at]);
+    // The binders of `f`: `k` under [n], `p` under [n, k].
+    let nat = fx.nat_ty();
+    let n = fx.erased("n", nat);
+    let nat = fx.nat_ty();
+    let k = fx.erased("k", nat);
+    let (n_at, index) = match same_index {
+        true => (fx.var(1), fx.var(1)),
+        false => (fx.var(1), fx.var(0)),
+    };
+    let p_ty = fx.type_app(same, &[n_at, index]);
+    let p = fx.erased("p", p_ty);
+    // Under [n, k, p]: the match, its motive under one more binder.
+    let scrutinee = fx.var(0);
+    let five = fx.lit(5);
+    let nat = fx.nat_ty();
+    let matched = fx.b.match_on(scrutinee, same, nat, &[(mk, five)]);
+    let (n_at, index) = match same_index {
+        true => (fx.var(2), fx.var(2)),
+        false => (fx.var(2), fx.var(1)),
+    };
+    let of = fx.type_app(same, &[n_at, index]);
+    let matched = on_a_proof(&mut fx, matched, of);
+    let five = fx.lit(5);
+    let nat = fx.nat_ty();
+    let result = fx.eq_of(nat, matched, five);
+    let five = fx.lit(5);
+    let nat = fx.nat_ty();
+    let body = refl_of(&mut fx, nat, five);
+    let ty = fx.b.pi(&[n, k, p], result);
+    let body = fx.b.lam(&[n, k, p], body);
+    let f = fx.define("f", ty, body, true);
+    (fx, f)
+}
+
+#[test]
+fn a_match_on_a_proof_computes_where_its_indices_convert() {
+    let (fx, f) = on_a_proof_variable(true);
+    says(fx, f, true, Why::Mismatch);
+}
+
+#[test]
+fn a_match_on_a_proof_waits_where_its_indices_do_not_convert() {
+    let (fx, f) = on_a_proof_variable(false);
+    says(fx, f, false, Why::Mismatch);
 }

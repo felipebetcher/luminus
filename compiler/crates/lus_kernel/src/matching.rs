@@ -266,12 +266,42 @@ pub fn type_of_match<S: Terms>(
     };
     let scrutinee = eval(kernel, cx.env(), data.scrutinee)?;
     let ty = whnf(kernel, scrutinee_ty)?;
+    claimed(kernel, cx, &data, &ty, at)?;
     let asked = kernel.sorts_asked.get(&id).copied();
     match data.type_con {
         None => tuple_match(kernel, cx, &data, &scrutinee, &ty, asked, at)?,
         Some(_) => ctor_match(kernel, cx, &data, &scrutinee, &ty, asked, at)?,
     }
     eval(kernel, &cx.env().push(scrutinee), data.motive)
+}
+
+/// Checks the type of the scrutinee a `match` writes where that type is a
+/// claim: a `match` on a proof reads from it the indices it takes apart,
+/// since the proof says nothing by its value (`lang.md` 1.5, 2.6). It is a
+/// type, in the scope of the `match`, that converts with `ty`, the type of
+/// the scrutinee in weak head normal form. On a value that is no proof it
+/// is malformed. A `match` on a proof that writes none takes apart a
+/// constructor only, and waits on any other proof.
+fn claimed<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    data: &MatchData,
+    ty: &Value,
+    at: Origin,
+) -> Result<(), Refusal> {
+    let claim = crate::claims::is_claim(kernel, cx, ty)?;
+    match (data.of, claim) {
+        (None, _) => Ok(()),
+        (Some(of), true) => {
+            typing::is_type(kernel, &cx.erased(), of)?;
+            let written = eval(kernel, cx.env(), of)?;
+            if !crate::conv::conv_in(kernel, cx, &written, ty)? {
+                return Err(kernel.refuse_at(of, Why::Mismatch));
+            }
+            Ok(())
+        }
+        _ => Err(kernel.refuse(at, Why::Malformed)),
+    }
 }
 
 // ---- the branches ---------------------------------------------------------------

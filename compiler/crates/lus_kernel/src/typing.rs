@@ -1010,7 +1010,8 @@ fn type_of_term<S: Terms>(
         }
         Term::Repeat(elem, item, count) => cells::repeat_type(kernel, cx, elem, item, count, at),
         Term::Const(written, form) => const_type(kernel, cx, written, form, at),
-        Term::Cast(_) | Term::Ap(_) => Err(kernel.refuse(at, Why::Malformed)),
+        Term::Cast(range) => cast_type(kernel, cx, range, at),
+        Term::Ap(_) => Err(kernel.refuse(at, Why::Malformed)),
         Term::Var(ix) => match cx.at_index(ix) {
             Some(local) => Ok(local.ty.clone()),
             None => Err(kernel.refuse(at, Why::Malformed)),
@@ -1380,6 +1381,11 @@ fn class_fits_step<S: Terms>(
             if !class::fits(class, *sort) {
                 return Err(kernel.refuse(at, Why::Class));
             }
+            // `prop Type` holds the claims, and no other type of class `0`
+            // (`lang.md` 1.3 rule 4, 1.4).
+            if *sort == SortClass::Prop && !crate::claims::is_claim(kernel, cx, &given)? {
+                return Err(kernel.refuse(at, Why::Class));
+            }
             Ok(())
         }
         ValueKind::Pi(_, closure, _) => {
@@ -1543,6 +1549,36 @@ fn fits<S: Terms>(
     }
     kernel.cache.place = at;
     crate::conv::conv_in(kernel, cx, &found, &expected)
+}
+
+/// The type of `cast(A, B, e, x)` (`lang.md` 1.5): `A` and `B` are types,
+/// `e` proves `Eq(A, B)` at the sort of `A`, and `x` is a value of `A`; the
+/// cast is a value of `B`. The types and the proof stand erased.
+fn cast_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    range: lus_core::term::Range<TermId>,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    let Some(parts) = eval::cast_parts(kernel.store, range) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let Some(eq) = kernel.signature.builtins().type_con(Known::PreludeEq) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let erased = cx.erased();
+    let level = is_type(kernel, &erased, parts.from)?;
+    is_type(kernel, &erased, parts.to)?;
+    let from = eval(kernel, cx.env(), parts.from)?;
+    let to = eval(kernel, cx.env(), parts.to)?;
+    let sort = Value::new(ValueKind::Sort(level, SortClass::Any));
+    let owed = Value::new(ValueKind::TypeCon(
+        eq,
+        [sort, from.clone(), to.clone()].into_iter().collect(),
+    ));
+    check(kernel, &erased, parts.eq, &owed)?;
+    check(kernel, cx, parts.value, &from)?;
+    Ok(to)
 }
 
 /// The level of `term` as a type: its type is a `Sort` (`Why::Mismatch`

@@ -708,10 +708,10 @@ fn structural<S: Terms>(
         // constructor that refines no index is that constructor applied to
         // its fields. So a value that waits is compared field by field
         // through its projections.
-        (V::Tuple(fields), _) if waits_on_head(right) => {
+        (V::Tuple(fields), _) if !fields.is_empty() && waits_on_head(right) => {
             eta_fields(kernel, depth, fields, right, mode, None)
         }
-        (_, V::Tuple(fields)) if waits_on_head(left) => {
+        (_, V::Tuple(fields)) if !fields.is_empty() && waits_on_head(left) => {
             eta_fields(kernel, depth, fields, left, mode, None)
         }
         (V::Ctor(id, args), _) if waits_on_head(right) => match record_fields(kernel, *id, args) {
@@ -774,16 +774,15 @@ fn structural<S: Terms>(
             }
             Ok(Answer::Equal)
         }
+        // Two `Eq`s are compared by their arguments, as two applications of
+        // one former are: what both stand for would take two values of data
+        // apart as deep as they go.
         (V::TypeCon(one, a), V::TypeCon(other, b)) if one == other => {
             let declared = former_telescope(kernel, *one);
-            let found = values_declared(kernel, depth, a, b, mode, &mut |_| Ok(declared.clone()))?;
-            if found == Answer::Equal || !crate::equality::is_eq(kernel, *one) {
-                return Ok(found);
-            }
-            equalities(kernel, depth, left, right, mode, found)
+            values_declared(kernel, depth, a, b, mode, &mut |_| Ok(declared.clone()))
         }
-        // An `Eq` stands for the claim its type computes, where the two do
-        // not tell as they stand (`lang.md` 1.5).
+        // An `Eq` against any other form stands for the claim its type
+        // computes (`lang.md` 1.5).
         (V::TypeCon(id, _), _) | (_, V::TypeCon(id, _)) if crate::equality::is_eq(kernel, *id) => {
             equalities(kernel, depth, left, right, mode, Answer::Different)
         }
@@ -954,8 +953,12 @@ fn casts<S: Terms>(
             }
             spines(kernel, depth, None, s, t, mode)
         }
-        (V::Tuple(fields), _) => eta_fields(kernel, depth, fields, right, mode, None),
-        (_, V::Tuple(fields)) => eta_fields(kernel, depth, fields, left, mode, None),
+        (V::Tuple(fields), _) if !fields.is_empty() => {
+            eta_fields(kernel, depth, fields, right, mode, None)
+        }
+        (_, V::Tuple(fields)) if !fields.is_empty() => {
+            eta_fields(kernel, depth, fields, left, mode, None)
+        }
         (V::Ctor(id, args), _) | (_, V::Ctor(id, args)) => {
             let other = if matches!(left.kind(), V::Ctor(..)) {
                 right
@@ -1005,10 +1008,12 @@ fn waits_on_head(value: &Value) -> bool {
 }
 
 /// The fields of `args`, a constructor applied to its parameters and its
-/// fields, when its type has that constructor alone and no index: a record,
-/// which eta takes apart (`lang.md` 1.5). With them, the binders of the
-/// fields at those parameters. `None` for any other constructor, and for
-/// one not applied to all it takes.
+/// fields, when its type has that constructor alone, no index and at least
+/// one field: a record, which eta takes apart (`lang.md` 1.5). With them,
+/// the binders of the fields at those parameters. `None` for any other
+/// constructor, and for one not applied to all it takes. A type of no field
+/// is one value where its declared type is read, by the rule of tokens: a
+/// value that waits against its one constructor here could be of any type.
 fn record_fields<'v, S: Terms>(
     kernel: &Kernel<'_, S>,
     id: CtorId,
@@ -1020,7 +1025,7 @@ fn record_fields<'v, S: Terms>(
         return None;
     }
     let (params, fields) = eval::ctor_shape(kernel, id)?;
-    if args.len() != params + fields {
+    if fields == 0 || args.len() != params + fields {
         return None;
     }
     let declared = Telescope::of_term(Env::new().extend(args.get(..params)?), decl.fields);
