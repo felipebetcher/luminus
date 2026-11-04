@@ -205,3 +205,62 @@ fn a_match_on_a_constructor_under_a_cast_takes_its_branch() {
     ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
+
+/// A record whose second field's type names its first, and the family of
+/// that type.
+const SIZED: &str = "Sized = type { Sized(n: Nat, xs: Array(u64, n)) };\n\
+                     Items = function (k: Nat) -> Type { Array(u64, k) };\n";
+
+/// Two records of one constructor whose later field's type names an
+/// earlier field are equal by the equality of the earlier field and, under
+/// it, the equality of the later field of the left cast along it with the
+/// one of the right; where the earlier fields are one, the cast is gone.
+#[test]
+fn an_equality_of_dependent_fields_computes() {
+    let out = run(&format!(
+        "{SIZED}equal = function (n: Nat, m: Nat, xs: Array(u64, n), ys: Array(u64, m), e: Eq(n, m),\n\
+         \x20   f: Eq(cast(value = xs, Family = Items, eq = e), ys)) -> Eq(Sized.Sized(xs, n = n), Sized.Sized(xs = ys, n = m)) {{\n\
+         \x20   (e, f)\n\
+         }};\n\
+         same = function (xs: Array(u64, 1), ys: Array(u64, 1),\n\
+         \x20   h: Eq(Sized.Sized(xs, n = 1), Sized.Sized(xs = ys, n = 1))) -> Eq(xs, ys) {{ h.xs }};\n"
+    ));
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+}
+
+/// The same of a tuple type, its sides read by their projections.
+#[test]
+fn an_equality_of_dependent_tuple_fields_computes() {
+    let out = run(&format!(
+        "{SIZED}equal = function (a: (k: Nat, items: Array(u64, k)), b: (k: Nat, items: Array(u64, k)),\n\
+         \x20   e: Eq(a.k, b.k), f: Eq(cast(value = a.items, Family = Items, eq = e), b.items)) -> Eq(a, b) {{\n\
+         \x20   (e, f)\n\
+         }};\n"
+    ));
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+}
+
+/// The fields of a proof of such an equality are the two equalities, the
+/// later one cast along the earlier.
+#[test]
+fn the_fields_of_a_dependent_equality_are_read() {
+    let out = run(&format!(
+        "{SIZED}first = function (n: Nat, m: Nat, xs: Array(u64, n), ys: Array(u64, m),\n\
+         \x20   h: Eq(Sized.Sized(xs, n = n), Sized.Sized(xs = ys, n = m))) -> Eq(n, m) {{ h.n }};\n\
+         second = function (n: Nat, m: Nat, xs: Array(u64, n), ys: Array(u64, m),\n\
+         \x20   h: Eq(Sized.Sized(xs, n = n), Sized.Sized(xs = ys, n = m))) -> Eq(cast(value = xs, Family = Items, eq = h.n), ys) {{\n\
+         \x20   h.xs\n\
+         }};\n"
+    ));
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+}
+
+/// Equal earlier fields do not make the later ones equal.
+#[test]
+fn a_dependent_field_is_still_compared() {
+    let out = run(&format!(
+        "{SIZED}equal = function (n: Nat, m: Nat, xs: Array(u64, n), ys: Array(u64, m), e: Eq(n, m))\n\
+         \x20   -> Eq(Sized.Sized(xs, n = n), Sized.Sized(xs = ys, n = m)) {{ (e, .Refl) }};\n"
+    ));
+    assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
+}

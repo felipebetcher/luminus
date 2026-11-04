@@ -244,7 +244,8 @@ pub(crate) fn parts_into<S: Terms>(
         | Term::List(..)
         | Term::Repeat(..)
         | Term::Const(..)
-        | Term::Cast(_) => {
+        | Term::Cast(_)
+        | Term::Ap(_) => {
             out.extend(
                 store
                     .flat_parts(term)?

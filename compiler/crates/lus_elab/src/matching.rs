@@ -1486,9 +1486,9 @@ fn inductive<'r>(
 }
 
 /// The primitive cast a `match` on a proof of `Eq(T, a, b)` is, where its
-/// one branch refined `b` to `a`, or `a` to `b`: `cast(F(a), F(b), cong(T,
-/// sort, F, a, b, e), body)`, with `F` the motive read as a function of the
-/// refined side, and the other way with `sym` (`lang.md` 1.5). `None` where
+/// one branch refined `b` to `a`, or `a` to `b`: `cast(F(a), F(b), ap(F,
+/// a, b, e), body)`, with `F` the motive read as a function of the refined
+/// side, and the other way with `sym` (`lang.md` 1.5). `None` where
 /// the motive is a claim, the branch keeps a hypothesis, the side refined
 /// is no variable, or the body or the motive names it or the proof.
 fn as_cast<'r>(
@@ -1499,9 +1499,8 @@ fn as_cast<'r>(
     at: Origin,
 ) -> Elab<'r, Option<TermId>> {
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(eq), Some(cong), Some(sym)) = (
+    let (Some(eq), Some(sym)) = (
         builtins.type_con(Known::PreludeEq),
-        builtins.global(Known::PreludeCong),
         builtins.global(Known::PreludeSym),
     ) else {
         return Ok(None);
@@ -1594,7 +1593,7 @@ fn as_cast<'r>(
         false,
     )]);
     let family = ctx.add(Term::Lam(telescope, body), at);
-    // The sort the motive is at, which `cong` takes as its `B`.
+    // The motive is a type, so the family gives a sort.
     let mut locals = ctx.scope_locals();
     let whole_term = ctx.quote(&whole)?;
     let sort = {
@@ -1604,45 +1603,25 @@ fn as_cast<'r>(
     let Ok(sort) = sort else {
         return Ok(None);
     };
-    let Value::Sort(level, _) = ctx.force(&sort)? else {
+    if !matches!(ctx.force(&sort)?, Value::Sort(..)) {
         return Ok(None);
-    };
-    // `B` of `cong` is a binder of a sort a level up.
-    let cong_ty = crate::expr::global_type(ctx, cong)?;
-    let Value::Pi(closure, _) = ctx.force(&cong_ty)? else {
-        return Ok(None);
-    };
-    let binders = ctx.cx().store().telescope(closure.telescope).map(<[Binder]>::to_vec);
-    let Some(binders) = binders else {
-        return Ok(None);
-    };
-    let Some(second) = binders.get(1) else {
-        return Ok(None);
-    };
-    let first = ctx.eval_in(&closure.env, binders[0].ty)?;
-    let env = closure.env.push(ctx.cx().region(), ty);
-    let _ = first;
-    let Value::Sort(above, _) = ctx.force(&ctx.eval_in(&env, second.ty)?)? else {
-        return Ok(None);
-    };
-    ctx.level_lt(level, above, at)?;
-    let sort_term = ctx.add(Term::Sort(level, lus_core::term::SortClass::Any), at);
+    }
     let left_term = ctx.quote(&left)?;
     let right_term = ctx.quote(&right)?;
     let proof = shape.scrutinee;
     let (from_side, to_side, along) = if forward {
         (left_term, right_term, proof)
     } else {
-        let args = ctx.cx_mut().store_mut().add_terms(&[ty_term, left_term, right_term, proof]);
+        let args = ctx
+            .cx_mut()
+            .store_mut()
+            .add_terms(&[ty_term, left_term, right_term, proof]);
         let head = ctx.add(Term::Global(sym), at);
         (right_term, left_term, ctx.add(Term::App(head, args), at))
     };
-    let equal = crate::bundled::cong_call(
-        ctx,
-        cong,
-        [ty_term, sort_term, family, from_side, to_side, along],
-        at,
-    )?;
+    // The proof the cast is along has no level of its own: `cong` at a
+    // sort would put every motive below one level (`lang.md` 1.4).
+    let equal = crate::bundled::ap_call(ctx, [ty_term, family, from_side, to_side, along], at)?;
     // The motive at each side, as a binding of the side: no lambda is
     // written in the types, since one would capture what the motive names
     // of the scope (`lang.md` 2.5).
@@ -3252,7 +3231,7 @@ impl<'r> Inline<'_, 'r> {
             }
             // A cast binds nothing, so each part stands at the depth of the
             // term (`lang.md` 1.5).
-            Term::Cast(parts) => {
+            Term::Cast(parts) | Term::Ap(parts) => {
                 let mut made = Vec::with_capacity(4);
                 for part in ctx.cx().store().terms(parts).to_vec() {
                     let Some(part) = self.term(ctx, part, depth, mode, next)? else {
@@ -3260,7 +3239,11 @@ impl<'r> Inline<'_, 'r> {
                     };
                     made.push(part);
                 }
-                Term::Cast(ctx.cx_mut().store_mut().add_terms(&made))
+                let run = ctx.cx_mut().store_mut().add_terms(&made);
+                match node {
+                    Term::Ap(_) => Term::Ap(run),
+                    _ => Term::Cast(run),
+                }
             }
             // The array type and the two array literals of `lang.md` 2.10
             // bind nothing, so each part stands at the depth of the term.

@@ -231,7 +231,9 @@ pub(crate) fn mentions<S: Terms>(
             // The checker runs the term of a `const`: the body holds its
             // value form only (2.15).
             Term::Const(_, form) => todo.push((form, scope)),
-            Term::Cast(_) => return Err(kernel.refuse(Origin::CHECKER, Why::Malformed)),
+            Term::Cast(_) | Term::Ap(_) => {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+            }
             Term::List(_, items) => {
                 for &item in store.terms(items) {
                     todo.push((item, scope.clone()));

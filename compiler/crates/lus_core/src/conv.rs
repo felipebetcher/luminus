@@ -377,7 +377,33 @@ pub fn convert<'r>(
     right: &Value<'r>,
     flex: &mut dyn FlexHandler<'r>,
 ) -> Result<Conv<'r>, CoreError> {
-    convert_at(cx, levels, at, left, right, flex, 0)
+    cx.with_scope_types(None, at.depth, |cx| {
+        convert_at(cx, levels, at, left, right, flex, 0)
+    })
+}
+
+/// [`convert`], where `types` gives the type of each variable around the
+/// two values, by level: a variable whose type is a claim is any proof of
+/// it, and one whose type has one value is that value (`lang.md` 1.5).
+///
+/// # Cost
+///
+/// That of [`convert`].
+///
+/// # Called by
+///
+/// `lus_elab::unify::Unifier::unify`, `lus_elab::unify::Unifier::round`.
+pub fn convert_in<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    at: ConvAt,
+    types: Option<std::rc::Rc<Vec<Value<'r>>>>,
+    (left, right): (&Value<'r>, &Value<'r>),
+    flex: &mut dyn FlexHandler<'r>,
+) -> Result<Conv<'r>, CoreError> {
+    cx.with_scope_types(types, at.depth, |cx| {
+        convert_at(cx, levels, at, left, right, flex, 0)
+    })
 }
 
 /// The same, counting from a depth a caller already reached.
@@ -706,7 +732,11 @@ impl<'r> Conversion<'_, 'r> {
                 });
             }
             (Value::Rigid(..), other) | (other, Value::Rigid(..)) if fieldless(other)? => {
-                let stuck = if matches!(left, Value::Rigid(..)) { &left } else { &right };
+                let stuck = if matches!(left, Value::Rigid(..)) {
+                    &left
+                } else {
+                    &right
+                };
                 return Ok(match one_of(stuck)? {
                     Some(one) if same_one(&one, other) => Some(Conv::Equal),
                     _ => None,
@@ -2225,6 +2255,20 @@ impl<'r> Conversion<'_, 'r> {
             (Head::Cast(left_cast), Head::Cast(right_cast)) => {
                 let mine = [left_cast.from, left_cast.to, left_cast.value];
                 let theirs = [right_cast.from, right_cast.to, right_cast.value];
+                let (bare_left, bare_right) = (bare(left), bare(right));
+                self.list(
+                    at,
+                    (&bare_left, &bare_right),
+                    (&mine, &theirs),
+                    Step::Argument,
+                )
+            }
+            // Two `ap`s are proofs of one claim where their families and
+            // their arguments are one; the proofs they are made of are not
+            // compared (`lang.md` 1.5).
+            (Head::Ap(left_ap), Head::Ap(right_ap)) => {
+                let mine = [left_ap.family, left_ap.left, left_ap.right];
+                let theirs = [right_ap.family, right_ap.left, right_ap.right];
                 let (bare_left, bare_right) = (bare(left), bare(right));
                 self.list(
                     at,

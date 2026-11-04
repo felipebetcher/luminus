@@ -159,6 +159,7 @@ impl Value<'_> {
                     Head::Bound(id, env) => (4, id.index() as usize, env.address()),
                     Head::Form(form) => (5, std::ptr::from_ref(*form).addr(), 0),
                     Head::Cast(cast) => (21, std::ptr::from_ref(*cast).addr(), 0),
+                    Head::Ap(ap) => (22, std::ptr::from_ref(*ap).addr(), 0),
                 };
                 (tag, a, b, 0, Some(spine))
             }
@@ -223,6 +224,21 @@ pub enum Head<'r> {
     /// (`lang.md` 1.5). Conversion takes it away by Cast-Refl where its two
     /// types convert.
     Cast(&'r CastValue<'r>),
+    /// An `ap`: a proof, which nothing computes (`lang.md` 1.5).
+    Ap(&'r ApValue<'r>),
+}
+
+/// The parts of an `ap`, evaluated.
+#[derive(Clone, Copy, Debug)]
+pub struct ApValue<'r> {
+    /// The function of one binder whose result is a sort.
+    pub family: Value<'r>,
+    /// The argument on the left.
+    pub left: Value<'r>,
+    /// The argument on the right.
+    pub right: Value<'r>,
+    /// The proof that the two arguments are equal. No rule reads it.
+    pub eq: Value<'r>,
 }
 
 /// The parts of a cast that does not compute, evaluated.

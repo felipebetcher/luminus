@@ -775,8 +775,11 @@ impl<'a> Printer<'a> {
                 self.out.push(']');
             }
             // The primitive of `lang.md` 1.5, with its four parts.
-            Term::Cast(parts) => {
-                self.out.push_str("cast(");
+            Term::Cast(parts) | Term::Ap(parts) => {
+                self.out.push_str(match term {
+                    Term::Ap(_) => "ap(",
+                    _ => "cast(",
+                });
                 for (at, part) in self.store.terms(parts).to_vec().into_iter().enumerate() {
                     if at > 0 {
                         self.out.push_str(", ");

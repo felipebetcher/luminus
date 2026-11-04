@@ -201,6 +201,7 @@ impl Tail {
             ),
             Term::Form(id) => Term::Form(self.form(store, id, next)?),
             Term::Cast(parts) => Term::Cast(self.list(store, parts, next)?),
+            Term::Ap(parts) => Term::Ap(self.list(store, parts, next)?),
         };
         let moved = store.add(made, origin);
         self.moved_terms.insert(term.index(), moved);

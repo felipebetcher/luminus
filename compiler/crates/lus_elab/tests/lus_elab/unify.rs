@@ -133,8 +133,14 @@ impl<'r> Run<'r> {
         right: &Value<'r>,
     ) -> Result<(), UnifyError<'r>> {
         let at = self.at(names);
-        self.unifier
-            .unify(&mut self.cx, &mut self.levels, at, left, right)
+        self.unifier.unify(
+            &mut self.cx,
+            &mut self.levels,
+            at,
+            Default::default(),
+            left,
+            right,
+        )
     }
 
     /// One equation with a place of its own, so that an error says which of
@@ -150,8 +156,14 @@ impl<'r> Run<'r> {
             origin,
             ..self.at(names)
         };
-        self.unifier
-            .unify(&mut self.cx, &mut self.levels, at, left, right)
+        self.unifier.unify(
+            &mut self.cx,
+            &mut self.levels,
+            at,
+            Default::default(),
+            left,
+            right,
+        )
     }
 
     /// One equation with a place of its own that has to hold or to wait.

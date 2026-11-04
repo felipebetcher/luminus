@@ -523,7 +523,7 @@ pub fn misfit<'r>(
 ///
 /// # Mirrors
 ///
-/// `lus_kernel` asks the same of a type from `lang.md` alone.
+/// [`lus_kernel`] asks the same of a type from `lang.md` alone.
 pub fn is_claim<'r>(
     cx: &Cx<'r>,
     locals: Locals<'_, 'r>,
@@ -683,6 +683,10 @@ pub fn type_of_stuck<'r>(
 /// field it names: a `type` of one constructor with no field and no index,
 /// or a tuple type of no field. Eta makes any value of it that value
 /// (`lang.md` 1.5).
+///
+/// # Cost
+///
+/// One force of the type, and for a `type` a look at its declaration.
 pub fn one_value<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
     Ok(match force_at(cx, *ty, 0)? {
         Value::TypeCon(id, args) => {
@@ -692,11 +696,16 @@ pub fn one_value<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Value<'r>>, C
             };
             let ctor = *ctor;
             let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
-            if cx.store().telescope_len(decl.indices) != 0 || cx.store().telescope_len(fields) != 0 {
+            if cx.store().telescope_len(decl.indices) != 0 || cx.store().telescope_len(fields) != 0
+            {
                 return Ok(None);
             }
             let params = cx.store().telescope_len(decl.params) as usize;
-            Some(Value::Ctor(ctor, cx.region().run(args.iter().take(params).cloned().collect::<Vec<_>>())))
+            Some(Value::Ctor(
+                ctor,
+                cx.region()
+                    .run(args.iter().take(params).cloned().collect::<Vec<_>>()),
+            ))
         }
         Value::TupleTy(closure, _) if cx.store().telescope_len(closure.telescope) == 0 => {
             Some(Value::Tuple(
@@ -2113,6 +2122,8 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             // A cast of a type is the type it casts (`lang.md` 1.5).
             Head::Cast(cast) if spine.is_empty() => self.class(cast.value, rec),
             Head::Cast(_) => Ok(self.taken(Class4::One)),
+            // A proof is no type.
+            Head::Ap(_) => Ok(self.taken(Class4::One)),
             // The frame mark of a cell is a token: it is counted, and it is
             // not in the program (`lang.md` 2.10). No other form is a type.
             Head::Form(form) => match form {
@@ -2485,8 +2496,15 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         for (at, elim) in spine.iter().enumerate() {
             ty = match elim {
                 Elim::Scope(_) | Elim::Match(..) => return Ok(None),
+                // A call of other than every binder, as the decision of
+                // `lang.md` 3.2 curries one, has no type read here.
                 Elim::App(args) => match force_at(self.cx, ty, rec)? {
-                    Value::Pi(closure, _) => close_body(self.cx, &closure, args, rec)?,
+                    Value::Pi(closure, _)
+                        if self.cx.store().telescope_len(closure.telescope) as usize
+                            == args.len() =>
+                    {
+                        close_body(self.cx, &closure, args, rec)?
+                    }
                     _ => return Ok(None),
                 },
                 Elim::Proj(field, _) => {

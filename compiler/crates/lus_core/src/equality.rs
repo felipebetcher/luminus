@@ -26,14 +26,15 @@
 //!   claim: `Empty`;
 //! - two literals of an integer type that differ: `Empty`.
 //!
-//! A tuple or a constructor one of whose fields has a type that mentions an
-//! earlier field does not compute: comparing such a field needs a cast
-//! along the equalities of several earlier fields at once. Anything else
-//! does not compute either, and is compared by its arguments.
+//! A field whose type mentions earlier fields is compared as a dependent
+//! pair is: the field of the left side cast to the type at the fields of
+//! the right side, along `ap` of that type over the tuple of the earlier
+//! fields, whose equality the earlier fields of the row prove. Anything else
+//! does not compute, and is compared by its arguments.
 
 use crate::class::{Locals, is_claim};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, eval_at, force_at, project};
+use crate::eval::{Cx, cast_of, eval_at, force_at, project};
 use crate::ids::{GlobalId, Ix, Lvl, Name, Origin, TermId, TypeConId};
 use crate::library::Known;
 use crate::nat;
@@ -61,7 +62,7 @@ pub type EqNames = [Name; 4];
 ///
 /// # Mirrors
 ///
-/// `lus_kernel` computes the same rows from `lang.md` 1.5.
+/// [`lus_kernel`] computes the same rows from `lang.md` 1.5.
 ///
 /// # Called by
 ///
@@ -122,7 +123,16 @@ pub fn unfold_eq<'r>(
             };
             let count = cx.store().telescope_len(telescope) as usize;
             let (mine, theirs) = (fields(cx, &left, count)?, fields(cx, &right, count)?);
-            field_equalities(cx, depth, eq, telescope, (&mine, &theirs))?
+            let binders = cx
+                .store()
+                .telescope(telescope)
+                .ok_or(CoreError::BadId)?
+                .to_vec();
+            let fields = Fields {
+                outer: identity(cx, depth),
+                binders: &binders,
+            };
+            fields.equalities(cx, depth, eq, (&mine, &theirs))?
         }
         Value::TypeCon(..) => {
             // Two closed numbers are compared as numbers, not one `.Succ` at
@@ -137,7 +147,25 @@ pub fn unfold_eq<'r>(
             let right = written(cx, *right, rec)?;
             match (left, right) {
                 (Some((one, mine)), Some((two, theirs))) if one == two => {
-                    constructor_equalities(cx, depth, eq, &ty, one, (&mine, &theirs))?
+                    let Value::TypeCon(id, args) = ty else {
+                        return Ok(None);
+                    };
+                    let decl = cx.signature().ctor(one).ok_or(CoreError::BadId)?;
+                    let owner = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+                    let params = cx.store().telescope_len(owner.params) as usize;
+                    let binders = cx
+                        .store()
+                        .telescope(decl.fields)
+                        .ok_or(CoreError::BadId)?
+                        .to_vec();
+                    if mine.len() != binders.len() || theirs.len() != binders.len() {
+                        return Ok(None);
+                    }
+                    let fields = Fields {
+                        outer: Env::empty().extend(cx.region(), args.iter().take(params).cloned()),
+                        binders: &binders,
+                    };
+                    fields.equalities(cx, depth, eq, (&mine, &theirs))?
                 }
                 (Some(_), Some(_)) => Some(term_of_former(cx, empty)),
                 _ => None,
@@ -179,22 +207,26 @@ pub fn unfold_eq<'r>(
     eval_at(cx, &env, term, rec).map(Some)
 }
 
-/// The type of the field `field` of a proof of `Eq(ty, left, right)`, where
-/// the equality computes to a tuple: the equality of that field of the two
-/// sides, read without writing a term. `None` where it computes to no tuple,
-/// or where the field's type mentions an earlier field.
+/// The type of the field `field` of `proof`, a proof of `Eq(ty, left,
+/// right)`, where the equality computes to a tuple: the equality of that
+/// field of the two sides, read without writing a term. `None` where it
+/// computes to no tuple. Where the field's type mentions an earlier field,
+/// the field of the left side is cast along `proof` itself: what a proof is
+/// is never read, and the typing pass reads the row as [`unfold_eq`] writes
+/// it.
 ///
 /// # Cost
 ///
-/// Forces the type and the two sides, evaluates the type of the field, and
-/// walks the term of each earlier field type once to see that it mentions no
-/// earlier field.
+/// Forces the type and the two sides, evaluates the type of the field at
+/// each side, and walks its term once to see whether it mentions an earlier
+/// field.
 ///
 /// # Called by
 ///
 /// `crate::check::typing::field_type_at`.
 pub fn field_of_eq<'r>(
     cx: &Cx<'r>,
+    proof: &Value<'r>,
     (ty, left, right): (&Value<'r>, &Value<'r>, &Value<'r>),
     field: u32,
     rec: u32,
@@ -203,33 +235,23 @@ pub fn field_of_eq<'r>(
         return Ok(None);
     };
     let place = field as usize;
-    let equation = |cx: &Cx<'r>, parts: Vec<Value<'r>>| Value::TypeCon(eq, cx.region().run(parts));
-    match force_at(cx, *ty, rec)? {
+    let (outer, binders, mine, theirs) = match force_at(cx, *ty, rec)? {
         Value::TupleTy(closure, _) => {
             let binders = cx
                 .store()
                 .telescope(closure.telescope)
-                .ok_or(CoreError::BadId)?;
-            let Some(binder) = binders.get(place).copied() else {
-                return Ok(None);
-            };
-            if mentions_below(cx, binder.ty, field, 0, 0)? {
-                return Ok(None);
-            }
-            let side = |side: &Value<'r>| -> Result<Value<'r>, CoreError> {
+                .ok_or(CoreError::BadId)?
+                .to_vec();
+            let side = |side: &Value<'r>| -> Result<Vec<Value<'r>>, CoreError> {
                 match force_at(cx, *side, rec)? {
-                    Value::Tuple(_, fields) => {
-                        fields.get(place).copied().ok_or(CoreError::Malformed)
-                    }
-                    other => project(cx, other, field, binder.name),
+                    Value::Tuple(_, fields) => Ok(fields.to_vec()),
+                    other => (0..binders.len())
+                        .map(|at| project(cx, other, crate::count(at), binders[at].name))
+                        .collect(),
                 }
             };
-            let (one, other) = (side(left)?, side(right)?);
-            let env = closure
-                .env
-                .extend(cx.region(), (0..place).map(|_| Value::var(Lvl(0))));
-            let field_ty = eval_at(cx, &env, binder.ty, rec)?;
-            Ok(Some(equation(cx, vec![field_ty, one, other])))
+            let (mine, theirs) = (side(left)?, side(right)?);
+            (closure.env, binders, mine, theirs)
         }
         Value::TypeCon(id, args) => {
             let (Some((one, mine)), Some((two, theirs))) =
@@ -243,24 +265,35 @@ pub fn field_of_eq<'r>(
             let decl = cx.signature().ctor(one).ok_or(CoreError::BadId)?;
             let owner = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
             let params = cx.store().telescope_len(owner.params) as usize;
-            let binders = cx.store().telescope(decl.fields).ok_or(CoreError::BadId)?;
-            let Some(binder) = binders.get(place).copied() else {
-                return Ok(None);
-            };
-            if mentions_below(cx, binder.ty, field, 0, 0)? {
-                return Ok(None);
-            }
-            let env = Env::empty()
-                .extend(cx.region(), args.iter().take(params).cloned())
-                .extend(cx.region(), mine.iter().take(place).cloned());
-            let field_ty = eval_at(cx, &env, binder.ty, rec)?;
-            let (Some(a), Some(b)) = (mine.get(place), theirs.get(place)) else {
-                return Ok(None);
-            };
-            Ok(Some(equation(cx, vec![field_ty, *a, *b])))
+            let binders = cx
+                .store()
+                .telescope(decl.fields)
+                .ok_or(CoreError::BadId)?
+                .to_vec();
+            let outer = Env::empty().extend(cx.region(), args.iter().take(params).cloned());
+            (outer, binders, mine, theirs)
         }
-        _ => Ok(None),
-    }
+        _ => return Ok(None),
+    };
+    let (Some(binder), Some(one), Some(other)) =
+        (binders.get(place), mine.get(place), theirs.get(place))
+    else {
+        return Ok(None);
+    };
+    let right_env = outer.extend(cx.region(), theirs.iter().take(place).cloned());
+    let there = eval_at(cx, &right_env, binder.ty, rec)?;
+    let one = match mentions_below(cx, binder.ty, field, 0, 0)? {
+        false => *one,
+        true => {
+            let left_env = outer.extend(cx.region(), mine.iter().take(place).cloned());
+            let here = eval_at(cx, &left_env, binder.ty, rec)?;
+            cast_of(cx, (here, there), *proof, *one, rec)?
+        }
+    };
+    Ok(Some(Value::TypeCon(
+        eq,
+        cx.region().run(vec![there, one, *other]),
+    )))
 }
 
 /// The rows of `Eq` between two function types and between two tuple
@@ -296,18 +329,15 @@ impl Rows {
         scope: &[Lvl],
         depth: Lvl,
     ) -> Result<TermId, CoreError> {
-        let len = crate::count(scope.len());
-        crate::weaken::rename(cx, term, Lvl(len), &mut |Ix(ix)| {
-            let place = len.checked_sub(ix.saturating_add(1)).ok_or(CoreError::BadId)?;
-            let level = scope.get(place as usize).ok_or(CoreError::BadId)?;
-            let index = depth.0.checked_sub(level.0.saturating_add(1)).ok_or(CoreError::BadId)?;
-            Ok(Ix(index))
-        })
+        place_term(cx, term, scope, depth)
     }
 
     /// The variable at `level`, read at `depth`.
     fn var(cx: &mut Cx<'_>, level: Lvl, depth: Lvl) -> Result<TermId, CoreError> {
-        let index = depth.0.checked_sub(level.0.saturating_add(1)).ok_or(CoreError::BadId)?;
+        let index = depth
+            .0
+            .checked_sub(level.0.saturating_add(1))
+            .ok_or(CoreError::BadId)?;
         Ok(cx.store_mut().add(Term::Var(Ix(index)), Origin::CHECKER))
     }
 
@@ -358,8 +388,16 @@ impl Rows {
         else {
             return Ok(None);
         };
-        let source = cx.store().telescope(source).ok_or(CoreError::BadId)?.to_vec();
-        let target = cx.store().telescope(target).ok_or(CoreError::BadId)?.to_vec();
+        let source = cx
+            .store()
+            .telescope(source)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let target = cx
+            .store()
+            .telescope(target)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
         if source.len() != target.len() {
             return Ok(Some(empty));
         }
@@ -415,7 +453,11 @@ impl Rows {
                 back.extend_from_slice(&xs[..place]);
                 let from = self.place(cx, target[place].ty, &there, at_let)?;
                 let to = self.place(cx, source[place].ty, &back, at_let)?;
-                let field = Self::var(cx, Lvl(self.depth.0.saturating_add(crate::count(place))), at_let)?;
+                let field = Self::var(
+                    cx,
+                    Lvl(self.depth.0.saturating_add(crate::count(place))),
+                    at_let,
+                )?;
                 let earlier: Vec<TermId> = ys[..place]
                     .iter()
                     .map(|y| Self::var(cx, *y, at_let))
@@ -425,7 +467,7 @@ impl Rows {
                 let cast = cx.store_mut().add_cast(
                     crate::term::CastData {
                         from,
-                        to: to,
+                        to,
                         eq: proof,
                         value,
                     },
@@ -478,8 +520,16 @@ impl Rows {
         else {
             return Ok(None);
         };
-        let source = cx.store().telescope(source).ok_or(CoreError::BadId)?.to_vec();
-        let target = cx.store().telescope(target).ok_or(CoreError::BadId)?.to_vec();
+        let source = cx
+            .store()
+            .telescope(source)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let target = cx
+            .store()
+            .telescope(target)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
         if source.len() != target.len()
             || crate::check::tokens::is_some_type(cx, &source)
                 != crate::check::tokens::is_some_type(cx, &target)
@@ -521,7 +571,11 @@ impl Rows {
                 theirs.extend_from_slice(&forth[..place]);
                 let from = self.place(cx, source[place].ty, &mine, at_let)?;
                 let to = self.place(cx, target[place].ty, &theirs, at_let)?;
-                let field = Self::var(cx, Lvl(self.depth.0.saturating_add(crate::count(place))), at_let)?;
+                let field = Self::var(
+                    cx,
+                    Lvl(self.depth.0.saturating_add(crate::count(place))),
+                    at_let,
+                )?;
                 let earlier: Vec<TermId> = xs[..place]
                     .iter()
                     .map(|x| Self::var(cx, *x, at_let))
@@ -562,6 +616,28 @@ impl Rows {
                 .add(Term::TupleTy(telescope, None), Origin::CHECKER),
         ))
     }
+}
+
+/// `term`, written under the scope `scope` (one level for each of its
+/// variables, the outermost first), placed at `depth`.
+fn place_term(
+    cx: &mut Cx<'_>,
+    term: TermId,
+    scope: &[Lvl],
+    depth: Lvl,
+) -> Result<TermId, CoreError> {
+    let len = crate::count(scope.len());
+    crate::weaken::rename(cx, term, Lvl(len), &mut |Ix(ix)| {
+        let place = len
+            .checked_sub(ix.saturating_add(1))
+            .ok_or(CoreError::BadId)?;
+        let level = scope.get(place as usize).ok_or(CoreError::BadId)?;
+        let index = depth
+            .0
+            .checked_sub(level.0.saturating_add(1))
+            .ok_or(CoreError::BadId)?;
+        Ok(Ix(index))
+    })
 }
 
 /// The environment in which a term written at `depth` reads each variable
@@ -648,89 +724,168 @@ fn both_ways<'r>(
     ))
 }
 
-/// The tuple of the equalities of the fields of a telescope, field by
-/// field, each between the field of one side and the same of the other; or
-/// `None` where a field's type mentions an earlier field.
-fn field_equalities<'r>(
-    cx: &mut Cx<'r>,
-    depth: Lvl,
-    eq: TypeConId,
-    telescope: crate::ids::TelescopeId,
-    (mine, theirs): (&[Value<'r>], &[Value<'r>]),
-) -> Result<Option<TermId>, CoreError> {
-    let binders = cx
-        .store()
-        .telescope(telescope)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
-    if mine.len() != binders.len() || theirs.len() != binders.len() {
-        return Ok(None);
-    }
-    let mut made = Vec::with_capacity(binders.len());
-    for (place, binder) in binders.iter().enumerate() {
-        let earlier = crate::count(place);
-        if mentions_below(cx, binder.ty, earlier, 0, 0)? {
-            return Ok(None);
-        }
-        let at = Lvl(depth.0.saturating_add(earlier));
-        let one = quote(cx, at, &mine[place], QuoteMode::Folded)?;
-        let other = quote(cx, at, &theirs[place], QuoteMode::Folded)?;
-        let ty = equation(cx, eq, [binder.ty, one, other]);
-        made.push(Binder::new(binder.name, ty, Written::None, false));
-    }
-    let telescope = cx.store_mut().add_telescope(&made);
-    Ok(Some(
-        cx.store_mut()
-            .add(Term::TupleTy(telescope, None), Origin::CHECKER),
-    ))
+/// The fields of a tuple type or of one constructor, with what their types
+/// stand under.
+struct Fields<'a, 'r> {
+    /// What the type of each field stands under before the fields: the
+    /// scope of the tuple type, or the parameters of the `type`.
+    outer: Env<'r>,
+    /// The fields, each type under `outer` and the fields before it.
+    binders: &'a [Binder],
 }
 
-/// The row of a `type` on two values of one constructor: the tuple of the
-/// equalities of its fields, each at its type at the parameters of `ty`.
-fn constructor_equalities<'r>(
-    cx: &mut Cx<'r>,
-    depth: Lvl,
-    eq: TypeConId,
-    ty: &Value<'r>,
-    ctor: crate::ids::CtorId,
-    (mine, theirs): (&[Value<'r>], &[Value<'r>]),
-) -> Result<Option<TermId>, CoreError> {
-    let Value::TypeCon(id, args) = ty else {
-        return Ok(None);
-    };
-    let decl = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-    let owner = cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
-    let params = cx.store().telescope_len(owner.params) as usize;
-    let binders = cx
-        .store()
-        .telescope(decl.fields)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
-    if mine.len() != binders.len() || theirs.len() != binders.len() {
-        return Ok(None);
-    }
-    let at_params = Env::empty().extend(cx.region(), args.iter().take(params).cloned());
-    let mut made = Vec::with_capacity(binders.len());
-    for (place, binder) in binders.iter().enumerate() {
-        let earlier = crate::count(place);
-        if mentions_below(cx, binder.ty, earlier, 0, 0)? {
+impl<'r> Fields<'_, 'r> {
+    /// The tuple of the equalities of the fields of two sides, field by
+    /// field. A field whose type mentions no earlier field is the equality
+    /// of the two fields at that type. Any other is the equality, at its type
+    /// at the fields of the right side, of the field of the left side cast
+    /// there and the field of the right side; the cast is along
+    /// `ap(function (p: Prefix) { T(p) }, (a..), (b..), (e..))`, where
+    /// `Prefix` is the tuple type of the earlier fields and `(e..)` the
+    /// earlier fields of this tuple, which prove the equality of the two
+    /// tuples of earlier fields by this same row.
+    ///
+    /// # Cost
+    ///
+    /// For each field, its type evaluated at each side and quoted; for a
+    /// field whose type mentions an earlier field, the earlier fields
+    /// quoted and the equalities before it written again under it: quadratic
+    /// in the number of fields.
+    fn equalities(
+        &self,
+        cx: &mut Cx<'r>,
+        depth: Lvl,
+        eq: TypeConId,
+        (mine, theirs): (&[Value<'r>], &[Value<'r>]),
+    ) -> Result<Option<TermId>, CoreError> {
+        let binders = self.binders;
+        if mine.len() != binders.len() || theirs.len() != binders.len() {
             return Ok(None);
         }
-        // The type mentions no earlier field, so any value stands for them.
-        let env = at_params.extend(cx.region(), mine.iter().take(place).cloned());
-        let field_ty = eval_at(cx, &env, binder.ty, 0)?;
-        let at = Lvl(depth.0.saturating_add(earlier));
-        let field_ty = quote(cx, at, &field_ty, QuoteMode::Folded)?;
-        let one = quote(cx, at, &mine[place], QuoteMode::Folded)?;
-        let other = quote(cx, at, &theirs[place], QuoteMode::Folded)?;
-        let ty = equation(cx, eq, [field_ty, one, other]);
-        made.push(Binder::new(binder.name, ty, Written::None, false));
+        let mut made: Vec<Binder> = Vec::with_capacity(binders.len());
+        for (place, binder) in binders.iter().enumerate() {
+            let earlier = crate::count(place);
+            let at = Lvl(depth.0.saturating_add(earlier));
+            let left_env = self
+                .outer
+                .extend(cx.region(), mine[..place].iter().cloned());
+            let right_env = self
+                .outer
+                .extend(cx.region(), theirs[..place].iter().cloned());
+            let there = eval_at(cx, &right_env, binder.ty, 0)?;
+            let to = quote(cx, at, &there, QuoteMode::Folded)?;
+            let one = quote(cx, at, &mine[place], QuoteMode::Folded)?;
+            let other = quote(cx, at, &theirs[place], QuoteMode::Folded)?;
+            if !mentions_below(cx, binder.ty, earlier, 0, 0)? {
+                let ty = equation(cx, eq, [to, one, other]);
+                made.push(Binder::new(binder.name, ty, Written::None, false));
+                continue;
+            }
+            let here = eval_at(cx, &left_env, binder.ty, 0)?;
+            let from = quote(cx, at, &here, QuoteMode::Folded)?;
+            let proof = self.along(cx, (depth, place), (mine, theirs), &made)?;
+            let cast = cx.store_mut().add_cast(
+                crate::term::CastData {
+                    from,
+                    to,
+                    eq: proof,
+                    value: one,
+                },
+                Origin::CHECKER,
+            );
+            let ty = equation(cx, eq, [to, cast, other]);
+            made.push(Binder::new(binder.name, ty, Written::None, false));
+        }
+        let telescope = cx.store_mut().add_telescope(&made);
+        Ok(Some(
+            cx.store_mut()
+                .add(Term::TupleTy(telescope, None), Origin::CHECKER),
+        ))
     }
-    let telescope = cx.store_mut().add_telescope(&made);
-    Ok(Some(
-        cx.store_mut()
-            .add(Term::TupleTy(telescope, None), Origin::CHECKER),
-    ))
+
+    /// The proof that the type of the field at `place` is one at the earlier
+    /// fields of the two sides, written where that field of the row stands:
+    /// `ap` of the type over the tuple of the earlier fields, along the
+    /// tuple of the earlier fields of the row, `made`.
+    fn along(
+        &self,
+        cx: &mut Cx<'r>,
+        (depth, place): (Lvl, usize),
+        (mine, theirs): (&[Value<'r>], &[Value<'r>]),
+        made: &[Binder],
+    ) -> Result<TermId, CoreError> {
+        let binders = self.binders;
+        let earlier = crate::count(place);
+        let at = Lvl(depth.0.saturating_add(earlier));
+        let prefix = cx.store_mut().add_telescope(&binders[..place]);
+        let prefix = cx
+            .store_mut()
+            .add(Term::TupleTy(prefix, None), Origin::CHECKER);
+        let prefix = eval_at(cx, &self.outer, prefix, 0)?;
+        let prefix = quote(cx, at, &prefix, QuoteMode::Folded)?;
+        // The type as a function of the tuple of the earlier fields.
+        let whole = Value::var(at);
+        let mut env = self.outer;
+        for (field, binder) in binders[..place].iter().enumerate() {
+            let value = project(cx, whole, crate::count(field), binder.name)?;
+            env = env.push(cx.region(), value);
+        }
+        let body = eval_at(cx, &env, binders[place].ty, 0)?;
+        let body = quote(cx, Lvl(at.0.saturating_add(1)), &body, QuoteMode::Folded)?;
+        let parameter =
+            cx.store_mut()
+                .add_telescope(&[Binder::new(Name(0), prefix, Written::None, false)]);
+        let family = cx
+            .store_mut()
+            .add(Term::Lam(parameter, body), Origin::CHECKER);
+        let tuple = |cx: &mut Cx<'r>, ty: TermId, fields: &[TermId]| {
+            let fields = cx.store_mut().add_terms(fields);
+            cx.store_mut().add(Term::Tuple(ty, fields), Origin::CHECKER)
+        };
+        let quoted = |cx: &mut Cx<'r>, side: &[Value<'r>]| -> Result<Vec<TermId>, CoreError> {
+            side[..place]
+                .iter()
+                .map(|field| quote(cx, at, field, QuoteMode::Folded))
+                .collect()
+        };
+        let left = quoted(cx, mine)?;
+        let left = tuple(cx, prefix, &left);
+        let right = quoted(cx, theirs)?;
+        let right = tuple(cx, prefix, &right);
+        // The earlier fields of the row, as a tuple of the row of the
+        // earlier fields: each type moved from where the row writes it to
+        // where the tuple type does.
+        let outer: Vec<Lvl> = (0..depth.0).map(Lvl).collect();
+        let mut row = Vec::with_capacity(place);
+        for (field, binder) in made.iter().enumerate() {
+            let mut scope = outer.clone();
+            scope.extend((0..field).map(|before| Lvl(at.0.saturating_add(crate::count(before)))));
+            let ty = place_term(
+                cx,
+                binder.ty,
+                &scope,
+                Lvl(at.0.saturating_add(crate::count(field))),
+            )?;
+            row.push(Binder::new(binder.name, ty, Written::None, false));
+        }
+        let row = cx.store_mut().add_telescope(&row);
+        let row = cx
+            .store_mut()
+            .add(Term::TupleTy(row, None), Origin::CHECKER);
+        let proofs: Vec<TermId> = (0..earlier)
+            .map(|field| Rows::var(cx, Lvl(depth.0.saturating_add(field)), at))
+            .collect::<Result<_, _>>()?;
+        let proofs = tuple(cx, row, &proofs);
+        Ok(cx.store_mut().add_ap(
+            crate::term::ApData {
+                family,
+                left,
+                right,
+                eq: proofs,
+            },
+            Origin::CHECKER,
+        ))
+    }
 }
 
 /// A value written with a constructor, as that constructor and its fields:

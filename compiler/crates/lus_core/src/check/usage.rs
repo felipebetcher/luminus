@@ -878,6 +878,13 @@ impl<'a, 'r> Walk<'a, 'r> {
                 self.erased_position(data.eq, next)?;
                 self.count(data.value, scale, next)
             }
+            // A proof: each part is erased (`lang.md` 1.5).
+            Term::Ap(parts) => {
+                for part in self.cx.store().terms(parts).to_vec() {
+                    self.erased_position(part, next)?;
+                }
+                Ok(Flow::Normal)
+            }
             Term::Lam(telescope, body) => {
                 self.lam(term, (telescope, body), origin, scale, expected, next)?;
                 Ok(Flow::Normal)

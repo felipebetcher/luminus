@@ -1209,7 +1209,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             // The checker runs the term of a `const` as code, and its tokens
             // move and are counted there (`lang.md` 2.15). It is closed, so
             // it uses nothing of the scope, and what runs is the value form.
-            Term::Cast(_) => Err(self.refuse(at, Why::Malformed)),
+            Term::Cast(_) | Term::Ap(_) => Err(self.refuse(at, Why::Malformed)),
             Term::Const(written, form) => {
                 if scale != Class::Zero {
                     self.count(scope, written, Class::One)?;

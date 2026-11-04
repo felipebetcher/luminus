@@ -278,7 +278,7 @@ impl TermStore {
                         out.add(of(ty), 0);
                     }
                 }
-                Term::Cast(parts) => list(&mut out, parts),
+                Term::Cast(parts) | Term::Ap(parts) => list(&mut out, parts),
                 Term::Fix(id) => {
                     let data = self.fix_data(id)?;
                     let count = telescope(&mut out, data.telescope, 0)?;

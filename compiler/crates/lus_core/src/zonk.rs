@@ -668,6 +668,9 @@ fn unsolved_in_value<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Option<Met
                 Head::Cast(cast) => {
                     unsolved_in_values(cx, &[cast.from, cast.to, cast.eq, cast.value], next)
                 }
+                Head::Ap(ap) => {
+                    unsolved_in_values(cx, &[ap.family, ap.left, ap.right, ap.eq], next)
+                }
             };
             inside.or_else(|| unsolved_in_spine(cx, spine, next))
         }

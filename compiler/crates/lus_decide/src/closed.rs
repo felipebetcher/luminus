@@ -211,6 +211,130 @@ pub fn cong<'r>(
     cong_in(&mut run, cong, chained, origin)
 }
 
+/// `ap(family, left, right, eq)` of `lang.md` 1.5, closed where the family
+/// names a value the rule keeps out (section 2.5): then it is the `ap` of
+/// a family over the pair of those values and its binder, between the pairs
+/// of the values with each side, along the pair of `.Refl` and `eq`, which
+/// the equality of two pairs computes to. A proof among the arguments has
+/// the calls of its chain closed too.
+///
+/// # Cost
+///
+/// That of [`cong`]: one closing of the family, and a few terms written.
+pub fn ap<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    scope: &Scope<'r>,
+    args: [TermId; 5],
+    origin: Origin,
+) -> Result<TermId, CoreError> {
+    let mut run = Run { cx, levels, scope };
+    let mut chained = args;
+    for arg in &mut chained {
+        let written = scopes_written(&mut run, *arg)?;
+        *arg = chain(&mut run, written)?;
+    }
+    let [ty, family, left, right, eq] = chained;
+    let builtins = *run.cx.signature().builtins();
+    if let (Some(refl), Some(equal)) = (
+        builtins.ctor(Known::PreludeEqCtorRefl),
+        builtins.type_con(Known::PreludeEq),
+    ) && let Some(closed) = close(&mut run, family, &[ty], origin)?
+        && let [index] = closed.types.as_slice()
+        && still_typed(&mut run, family, closed.function)?
+    {
+        let index = *index;
+        return ap_closed(
+            &mut run,
+            &closed,
+            index,
+            (refl, equal),
+            [left, right, eq],
+            origin,
+        );
+    }
+    let data = lus_core::term::ApData {
+        family,
+        left,
+        right,
+        eq,
+    };
+    Ok(run.cx.store_mut().add_ap(data, origin))
+}
+
+/// The `ap` of [`ap`] over the pair of the values `closed` holds and the
+/// binder of the family: `index` is the type of that binder as a function
+/// of the values.
+fn ap_closed<'r>(
+    run: &mut Run<'_, 'r>,
+    closed: &Closed,
+    index: TermId,
+    (refl, equal): (lus_core::ids::CtorId, lus_core::ids::TypeConId),
+    [left, right, eq]: [TermId; 3],
+    origin: Origin,
+) -> Core<TermId> {
+    let depth = Lvl(run.scope.depth.0);
+    let (held_name, blank) = (run.scope.held, run.scope.blank);
+    let apply = |run: &mut Run<'_, 'r>, head: TermId, args: &[TermId]| {
+        let range = run.cx.store_mut().add_terms(args);
+        run.add(Term::App(head, range), origin)
+    };
+    let up = |run: &mut Run<'_, 'r>, term: TermId| lus_core::weaken::weaken(run.cx, term, depth, 1);
+    // `(held: H, x: index(held))`.
+    let index_up = up(run, index)?;
+    let first = run.add(Term::Var(Ix(0)), origin);
+    let x_ty = apply(run, index_up, &[first]);
+    let pair = run.cx.store_mut().add_telescope(&[
+        Binder::new(held_name, closed.held_ty, Written::None, false),
+        Binder::new(blank, x_ty, Written::None, false),
+    ]);
+    let pair = run.add(Term::TupleTy(pair, None), origin);
+    // `function (p: pair) { function(p.held, p.x) }`.
+    let function = up(run, closed.function)?;
+    let whole = run.add(Term::Var(Ix(0)), origin);
+    let held = run.add(Term::Proj(whole, 0, held_name), origin);
+    let x = run.add(Term::Proj(whole, 1, blank), origin);
+    let body = apply(run, function, &[held, x]);
+    let parameter =
+        run.cx
+            .store_mut()
+            .add_telescope(&[Binder::new(blank, pair, Written::None, false)]);
+    let family = run.add(Term::Lam(parameter, body), origin);
+    let tuple = |run: &mut Run<'_, 'r>, ty: TermId, fields: &[TermId]| {
+        let fields = run.cx.store_mut().add_terms(fields);
+        run.add(Term::Tuple(ty, fields), origin)
+    };
+    let one = tuple(run, pair, &[closed.held, left]);
+    let other = tuple(run, pair, &[closed.held, right]);
+    // `(.Refl, eq)`, typed as the equality of the two pairs computes.
+    let former = run.add(Term::TypeCon(equal), origin);
+    let first_ty = apply(run, former, &[closed.held_ty, closed.held, closed.held]);
+    let parts = [index, closed.held, left, right];
+    let mut moved = [index; 4];
+    for (at, part) in parts.iter().enumerate() {
+        moved[at] = up(run, *part)?;
+    }
+    let [index_up, held_up, left_up, right_up] = moved;
+    let x_there = apply(run, index_up, &[held_up]);
+    let former_up = run.add(Term::TypeCon(equal), origin);
+    let second_ty = apply(run, former_up, &[x_there, left_up, right_up]);
+    let row = run.cx.store_mut().add_telescope(&[
+        Binder::new(held_name, first_ty, Written::None, false),
+        Binder::new(blank, second_ty, Written::None, false),
+    ]);
+    let row = run.add(Term::TupleTy(row, None), origin);
+    let reflexive = run.add(Term::Ctor(refl), origin);
+    let reflexive = apply(run, reflexive, &[closed.held_ty, closed.held]);
+    let proof = tuple(run, row, &[reflexive, eq]);
+    let data = lus_core::term::ApData {
+        family,
+        left: one,
+        right: other,
+        eq: proof,
+    };
+    Ok(run.cx.store_mut().add_ap(data, origin))
+}
+
 /// A proof that stands in `scope`, with each `cong` and each `cast` of its
 /// chain closed where its function names a value the rule keeps out. What
 /// stands under a binder of the proof is left as it is.

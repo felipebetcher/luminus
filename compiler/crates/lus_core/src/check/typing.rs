@@ -427,7 +427,14 @@ pub fn type_of_at<'r>(
             // is needed and not only its type.
             let env = *locals.env();
             let value = eval_at(cx, &env, base, next)?;
-            let (_, ty) = field_type_at(cx, &value, &base_type, field, next)?;
+            // A proof of an `Eq` that computes to a tuple has the fields of
+            // the tuple the table writes (`lang.md` 1.5).
+            let types = Some(locals.scope_types());
+            let row = cx.with_scope_types(types, locals.depth(), |cx| {
+                equality_row(cx, locals.depth(), &base_type, next)
+            })?;
+            let (_, ty) =
+                field_type_at(cx, &value, row.as_ref().unwrap_or(&base_type), field, next)?;
             // A field of a proof is read only where its type is a claim: which
             // proof shows a claim is no data (rule 4 of `lang.md` 1.3).
             let depth = locals.depth();
@@ -527,6 +534,54 @@ pub fn type_of_at<'r>(
             of_type(cx, levels, locals, data.eq, &Value::TypeCon(eq, args), next)?;
             of_type(cx, levels, locals, data.value, &from, next)?;
             Ok(to)
+        }
+        // `ap(F, a, b, e)`: `F` a function of one binder `x: T` whose result
+        // is a sort `S`, `a` and `b` of `T`, `e` a proof of `Eq(T, a, b)`;
+        // the `ap` proves `Eq(S, F(a), F(b))`, at no level of its own
+        // (`lang.md` 1.5).
+        Term::Ap(parts) => {
+            let data = cx.store().ap(parts).ok_or(CoreError::BadId)?;
+            let family_type = type_of_at(cx, levels, locals, data.family, next)?;
+            let Value::Pi(closure, _) = force_at(cx, family_type, next)? else {
+                return Err(CoreError::Malformed);
+            };
+            let binders = cx
+                .store()
+                .telescope(closure.telescope)
+                .ok_or(CoreError::BadId)?;
+            let [binder] = binders else {
+                return Err(CoreError::Malformed);
+            };
+            let index = eval_at(cx, &closure.env, binder.ty, next)?;
+            let fresh = Value::var(locals.depth());
+            let sort = close_body(cx, &closure, &[fresh], next)?;
+            let sort = force_at(cx, sort, next)?;
+            if !matches!(sort, Value::Sort(..)) {
+                return Err(CoreError::Malformed);
+            }
+            of_type(cx, levels, locals, data.left, &index, next)?;
+            of_type(cx, levels, locals, data.right, &index, next)?;
+            let env = *locals.env();
+            let family = eval_at(cx, &env, data.family, next)?;
+            let left = eval_at(cx, &env, data.left, next)?;
+            let right = eval_at(cx, &env, data.right, next)?;
+            let eq = cx
+                .signature()
+                .builtins()
+                .type_con(Known::PreludeEq)
+                .ok_or(CoreError::BadId)?;
+            let between = cx.region().run(vec![index, left, right]);
+            of_type(
+                cx,
+                levels,
+                locals,
+                data.eq,
+                &Value::TypeCon(eq, between),
+                next,
+            )?;
+            let one = apply(cx, family, cx.region().run([left]))?;
+            let other = apply(cx, family, cx.region().run([right]))?;
+            Ok(Value::TypeCon(eq, cx.region().run(vec![sort, one, other])))
         }
         // A built-in form of memory that is refused where it stands has no
         // type: the pass that counts says why (`check::usage`).
@@ -964,11 +1019,13 @@ pub(crate) fn of_type<'r>(
     }
     let found = type_of_at(cx, levels, locals, term, rec)?;
     let depth = locals.depth();
-    cx.set_scope_types(Some(locals.scope_types()));
-    if same(cx, levels, depth, &found, expected, rec)?
-        || is_content_of_array(cx, levels, locals, term, &found, expected, rec)?
-        || is_array_as_content(cx, levels, depth, &found, expected, rec)?
-    {
+    // Conversion reads the types of these locals.
+    let types = Some(locals.scope_types());
+    let fits = cx.with_scope_types(types, depth, |cx| {
+        same(cx, levels, depth, &found, expected, rec)
+    })? || is_content_of_array(cx, levels, locals, term, &found, expected, rec)?
+        || is_array_as_content(cx, levels, depth, &found, expected, rec)?;
+    if fits {
         Ok(())
     } else {
         Err(CoreError::Malformed)
@@ -1782,6 +1839,36 @@ fn is_erased<'r>(
 ///
 /// # Cost
 ///
+/// What `ty` computes to where it is an `Eq` whose row is a tuple
+/// (`lang.md` 1.5); `None` for any other type.
+///
+/// # Cost
+///
+/// One force, and for an `Eq` one [`crate::equality::unfold_eq`].
+fn equality_row<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    ty: &Value<'r>,
+    rec: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let Value::TypeCon(id, args) = force_at(cx, *ty, rec)? else {
+        return Ok(None);
+    };
+    if cx.signature().builtins().type_con(Known::PreludeEq) != Some(id) {
+        return Ok(None);
+    }
+    let [ty, left, right] = args.as_slice() else {
+        return Ok(None);
+    };
+    let (ty, left, right) = (*ty, *left, *right);
+    let names = [crate::ids::Name(0); 4];
+    let row = crate::equality::unfold_eq(cx, depth, (&ty, &left, &right), names, rec)?;
+    Ok(match row {
+        Some(row) if matches!(force_at(cx, row, rec)?, Value::TupleTy(..)) => Some(row),
+        _ => None,
+    })
+}
+
 /// One [`field_type_at`] at depth 0.
 pub fn field_type<'r>(
     cx: &Cx<'r>,
@@ -1826,7 +1913,7 @@ pub fn field_type_at<'r>(
         && cx.signature().builtins().type_con(Known::PreludeEq) == Some(*id)
         && let [ty, left, right] = args.as_slice()
     {
-        return match crate::equality::field_of_eq(cx, (ty, left, right), field, next)? {
+        return match crate::equality::field_of_eq(cx, base, (ty, left, right), field, next)? {
             Some(found) => Ok((Written::None, found)),
             None => Err(CoreError::Malformed),
         };

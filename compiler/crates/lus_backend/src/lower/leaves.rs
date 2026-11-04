@@ -2250,7 +2250,8 @@ fn stuck<'r>(
         | Head::Decided(_)
         | Head::Bound(..)
         | Head::Form(_)
-        | Head::Cast(_) => true,
+        | Head::Cast(_)
+        | Head::Ap(_) => true,
         Head::Global(id) => {
             let decl = ask.cx.signature().global(*id).ok_or(CoreError::BadId)?;
             waits || decl.kind == GlobalKind::Def

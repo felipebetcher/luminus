@@ -788,7 +788,9 @@ impl<'r> Walk<'_, 'r> {
             | Term::Nat(_)
             | Term::Integer(..)
             | Term::Str(_)
-            | Term::Decided(_) => Ok(Info::leaf(true)),
+            | Term::Decided(_)
+            // A proof: nothing of it runs.
+            | Term::Ap(_) => Ok(Info::leaf(true)),
             Term::Lam(telescope, body) => {
                 let inner = self.function(telescope, None, body, next)?;
                 Ok(Info {

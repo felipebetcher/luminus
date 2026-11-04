@@ -452,7 +452,7 @@ fn free_in<'r>(
             free_in(cx, written, bound, found, next)?;
             free_in(cx, value, bound, found, next)
         }
-        Term::Cast(parts) => terms(parts, found),
+        Term::Cast(parts) | Term::Ap(parts) => terms(parts, found),
         Term::Var(ix) => {
             if let Some(outer) = ix.0.checked_sub(bound) {
                 found.push(outer);
@@ -586,7 +586,7 @@ pub(crate) fn children(
         }
         Term::Repeat(elem, item, count) => todo.extend([elem, item, count]),
         Term::Const(written, value) => todo.extend([written, value]),
-        Term::Cast(parts) => terms(parts, todo),
+        Term::Cast(parts) | Term::Ap(parts) => terms(parts, todo),
         Term::Var(_)
         | Term::Global(_)
         | Term::TypeCon(_)

@@ -258,6 +258,15 @@ impl<'r> Rename<'r> {
                 let base = add(cx, Term::Cast(run));
                 self.spine(cx, depth, base, spine, next)
             }
+            Value::Rigid(Head::Ap(ap), spine) => {
+                let mut parts = Vec::with_capacity(4);
+                for part in [ap.family, ap.left, ap.right, ap.eq] {
+                    parts.push(self.value(cx, depth, &part, next)?);
+                }
+                let run = cx.store_mut().add_terms(&parts);
+                let base = add(cx, Term::Ap(run));
+                self.spine(cx, depth, base, spine, next)
+            }
             // An array type is renamed part by part (`lang.md` 2.10).
             Value::Array(parts) => {
                 let elem = self.value(cx, depth, &parts.0, next)?;

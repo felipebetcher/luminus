@@ -577,6 +577,11 @@ pub(crate) fn occurs<'r>(
             let held = in_values(cx, level, depth, &parts, false, next)?;
             Ok(held.and(in_spine(cx, level, depth, &spine, next)?))
         }
+        Value::Rigid(Head::Ap(ap), spine) => {
+            let parts = [ap.family, ap.left, ap.right];
+            let held = in_values(cx, level, depth, &parts, false, next)?;
+            Ok(held.and(in_spine(cx, level, depth, &spine, next)?))
+        }
         // A built-in form of memory holds its parts, and nothing reads them
         // back out of it.
         Value::Rigid(Head::Form(form), spine) => {

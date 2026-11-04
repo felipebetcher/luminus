@@ -22,7 +22,7 @@ mod rename;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert};
+use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert_in};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, SavedDefs, Unfolding, force, force_at_with};
 use lus_core::ids::{GlobalId, Lvl, MetaId, Name, Origin, TelescopeId, TermId};
@@ -201,6 +201,9 @@ struct Postponed<'r> {
     at: UnifyAt,
     left: Value<'r>,
     right: Value<'r>,
+    /// The type of each variable of the scope it stands in, which
+    /// conversion reads (`lang.md` 1.5).
+    types: Rc<Vec<Value<'r>>>,
     defs: SavedDefs<'r>,
     /// The unsolved metas the two sides mention, oldest first. It is what
     /// [`Unifier::waiting_on`] answers with, and it is filled once, at the end
@@ -433,6 +436,7 @@ impl<'r> Unifier<'r> {
         cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
         at: UnifyAt,
+        types: Rc<Vec<Value<'r>>>,
         left: &Value<'r>,
         right: &Value<'r>,
     ) -> Result<(), UnifyError<'r>> {
@@ -442,6 +446,7 @@ impl<'r> Unifier<'r> {
             at,
             left: *left,
             right: *right,
+            types,
             defs: cx.save_defs(),
             metas: Vec::new(),
             read: None,
@@ -450,7 +455,14 @@ impl<'r> Unifier<'r> {
         self.made = None;
         let mut solver = Solver::new(&self.runtime);
         Read::begin(cx);
-        let answer = convert(cx, levels, equation.conv_at(), left, right, &mut solver);
+        let answer = convert_in(
+            cx,
+            levels,
+            equation.conv_at(),
+            Some(Rc::clone(&equation.types)),
+            (left, right),
+            &mut solver,
+        );
         let answer = answer.inspect_err(|_| {
             let _ = Read::end(cx, levels);
         })?;
@@ -893,12 +905,12 @@ impl<'r> Unifier<'r> {
                 let mut solver = Solver::new(&self.runtime);
                 let saved = cx.swap_defs(equation.defs.clone());
                 Read::begin(cx);
-                let answer = convert(
+                let answer = convert_in(
                     cx,
                     levels,
                     equation.conv_at(),
-                    &equation.left,
-                    &equation.right,
+                    Some(Rc::clone(&equation.types)),
+                    (&equation.left, &equation.right),
                     &mut solver,
                 );
                 solved |= solver.solved;
@@ -992,6 +1004,7 @@ impl<'r> Unifier<'r> {
                     at: equation.at.clone(),
                     left,
                     right,
+                    types: Rc::clone(&equation.types),
                     defs: equation.defs.clone(),
                     metas: Vec::new(),
                     read: None,

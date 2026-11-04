@@ -178,6 +178,25 @@ pub enum Term {
     /// run holds the four parts in that order, read by
     /// [`crate::store::TermStore::cast`]. It compiles to `x`: nothing runs.
     Cast(Range<TermId>),
+    /// `ap(F, a, b, e)`: the proof that `F(a)` and `F(b)` are equal at the
+    /// sort `F` gives, from a proof `e` of `Eq(a, b)` (`lang.md` 1.5). It
+    /// is the proof a cast that the checker writes is along. It has no level
+    /// of its own: its type is read off `F`. The run holds the four parts in
+    /// that order, read by [`crate::store::TermStore::ap`]. It is erased.
+    Ap(Range<TermId>),
+}
+
+/// The four parts of a [`Term::Ap`], in the order its run holds them.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ApData {
+    /// `F`, a function of one binder whose result is a sort.
+    pub family: TermId,
+    /// `a`, of the type of the binder of `F`.
+    pub left: TermId,
+    /// `b`, of the same type.
+    pub right: TermId,
+    /// A proof of `Eq(a, b)`. No rule reads it.
+    pub eq: TermId,
 }
 
 /// The four parts of a [`Term::Cast`], in the order its run holds them.

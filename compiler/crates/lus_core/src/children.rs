@@ -291,7 +291,7 @@ pub fn each_child<S: Terms + ?Sized>(
                 out(Child::here(part));
             }
         }
-        Term::Cast(parts) => terms(out, parts),
+        Term::Cast(parts) | Term::Ap(parts) => terms(out, parts),
     }
     Ok(())
 }
@@ -455,6 +455,7 @@ fn with_children(
         }
         Term::Repeat(..) => Term::Repeat(next()?, next()?, next()?),
         Term::Cast(parts) => Term::Cast(terms_with(store, parts.len(), &mut next)?),
+        Term::Ap(parts) => Term::Ap(terms_with(store, parts.len(), &mut next)?),
         Term::Form(id) => {
             let form = store.form(id).ok_or(CoreError::BadId)?;
             let count = store.form_parts(form).len();
@@ -542,6 +543,7 @@ pub fn running_parts<S: Terms + ?Sized>(
         | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_)
+        | Term::Ap(_)
         | Term::Pi(..)
         | Term::TupleTy(..)
         | Term::Array(..) => Vec::new(),

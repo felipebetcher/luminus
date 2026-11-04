@@ -48,3 +48,12 @@ pub fn cong_call<'r>(
     let (cx, levels) = ctx.core_mut();
     Ok(closed::cong(cx, levels, &scope, cong, args, origin)?)
 }
+
+/// `ap(family, left, right, eq)` of `lang.md` 1.5, at the type `ty` of its
+/// sides, closed over the pair of what the family names that the rule keeps
+/// out.
+pub fn ap_call<'r>(ctx: &mut Ctx<'_, 'r>, args: [TermId; 5], origin: Origin) -> Elab<'r, TermId> {
+    let scope = scope_here(ctx);
+    let (cx, levels) = ctx.core_mut();
+    Ok(closed::ap(cx, levels, &scope, args, origin)?)
+}

@@ -694,6 +694,14 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
                     let run = sink.terms(cx, &parts);
                     sink.term(cx, Term::Cast(run))
                 }
+                Head::Ap(ap) => {
+                    let mut parts = [TermId::new(0); 4];
+                    for (at, part) in [ap.family, ap.left, ap.right, ap.eq].iter().enumerate() {
+                        parts[at] = quote_in(cx, sink, vars, depth, part, mode, next)?;
+                    }
+                    let run = sink.terms(cx, &parts);
+                    sink.term(cx, Term::Ap(run))
+                }
             };
             quote_spine(cx, sink, vars, depth, base, spine, mode, next)
         }

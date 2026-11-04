@@ -957,7 +957,7 @@ impl<'r> Run<'_, 'r> {
                 .map(|(_, hit)| *hit)),
             Head::Global(id) => Ok(self.may_hold(*id)?.then_some(Hit::Global(*id))),
             Head::Form(_) => Ok(None),
-            Head::Fix(..) | Head::Decided(_) | Head::Bound(..) | Head::Cast(_) => {
+            Head::Fix(..) | Head::Decided(_) | Head::Bound(..) | Head::Cast(_) | Head::Ap(_) => {
                 Ok(Some(Hit::Hidden))
             }
         }

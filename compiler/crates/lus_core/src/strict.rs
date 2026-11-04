@@ -1200,6 +1200,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 | Term::Integer(..)
                 | Term::Str(_)
                 | Term::Decided(_)
+                | Term::Ap(_)
                 // An array type and a built-in form of memory evaluate as
                 // erased evaluation has them. A `const` is its value form.
                 | Term::Array(..)

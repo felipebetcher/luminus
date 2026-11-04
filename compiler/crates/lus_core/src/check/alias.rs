@@ -591,7 +591,8 @@ impl Walk<'_> {
             | Term::Nat(_)
             | Term::Integer(..)
             | Term::Str(_)
-            | Term::Decided(_) => Abs::Clean,
+            | Term::Decided(_)
+            | Term::Ap(_) => Abs::Clean,
             Term::Const(_, value) => self.abs(value, next),
             // A cast is its value (`lang.md` 1.5).
             Term::Cast(parts) => match self.store.terms(parts).get(3) {

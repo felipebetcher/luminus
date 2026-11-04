@@ -1820,10 +1820,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
 
     /// The same, to add to them.
     pub fn cx_mut(&mut self) -> &mut Cx<'r> {
-        // Conversion reads the type of a variable of this scope (`lang.md`
-        // 1.5).
-        let types = self.types_in_scope();
-        self.cx.set_scope_types(Some(types));
         &mut self.cx
     }
 
@@ -1857,8 +1853,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// The core and the levels at once, for what needs both: conversion and
     /// index unification take the two.
     pub fn core_mut(&mut self) -> (&mut Cx<'r>, &mut LevelGraph) {
-        let types = self.types_in_scope();
-        self.cx.set_scope_types(Some(types));
         (&mut self.cx, &mut self.levels)
     }
 
@@ -2464,13 +2458,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
             self.made_name("q"),
         ];
         let depth = self.depth();
-        Ok(lus_core::equality::unfold_eq(
-            &mut self.cx,
-            depth,
-            (&ty, &left, &right),
-            names,
-            0,
-        )?)
+        let types = Some(self.types_in_scope());
+        Ok(self.cx.with_scope_types(types, depth, |cx| {
+            lus_core::equality::unfold_eq(cx, depth, (&ty, &left, &right), names, 0)
+        })?)
     }
 
     /// What a `match` the checker writes holds of its scrutinee: the type of
@@ -6235,13 +6226,16 @@ impl<'s, 'r> Ctx<'s, 'r> {
         expected: &Value<'r>,
     ) -> Elab<'r, ()> {
         let at = self.unify_at(origin);
+        // Conversion reads the type of a variable of this scope (`lang.md`
+        // 1.5).
+        let types = self.types_in_scope();
         let Ctx {
             cx,
             levels,
             unifier,
             ..
         } = self;
-        match unifier.unify(cx, levels, at, found, expected) {
+        match unifier.unify(cx, levels, at, types, found, expected) {
             Ok(()) => Ok(()),
             Err(UnifyError::Mismatch(mismatch)) => Err(ElabError::Mismatch(mismatch)),
             Err(UnifyError::Core(error)) => Err(ElabError::Core(error)),

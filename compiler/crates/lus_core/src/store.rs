@@ -626,6 +626,34 @@ impl TermStore {
         }
     }
 
+    /// The parts of a [`Term::Ap`] by its run, or `None` where the run does
+    /// not hold four terms.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one slice of the term lists.
+    pub fn ap(&self, range: Range<TermId>) -> Option<crate::term::ApData> {
+        match *self.terms(range) {
+            [family, left, right, eq] => Some(crate::term::ApData {
+                family,
+                left,
+                right,
+                eq,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Adds `ap(family, left, right, eq)` (`lang.md` 1.5).
+    ///
+    /// # Cost
+    ///
+    /// Two pushes: the run of the four parts and the node.
+    pub fn add_ap(&mut self, data: crate::term::ApData, origin: Origin) -> TermId {
+        let parts = self.add_terms(&[data.family, data.left, data.right, data.eq]);
+        self.add(Term::Ap(parts), origin)
+    }
+
     /// Adds `cast(from, to, eq, value)` (`lang.md` 1.5).
     ///
     /// # Cost
@@ -1232,6 +1260,10 @@ impl TermStore {
                 Term::Cast(list) => {
                     let held = self.reach_list(list, false, reached, delta, &mut todo);
                     copied = Term::Cast(held.unwrap_or(list));
+                }
+                Term::Ap(list) => {
+                    let held = self.reach_list(list, false, reached, delta, &mut todo);
+                    copied = Term::Ap(held.unwrap_or(list));
                 }
                 Term::App(head, list) | Term::Tuple(head, list) | Term::List(head, list) => {
                     todo.push(head);
@@ -1850,7 +1882,7 @@ pub trait Terms {
             }
             Term::Repeat(elem, item, count) => vec![elem, item, count],
             Term::Form(id) => self.form_parts(self.form(id)?),
-            Term::Cast(parts) => self.terms(parts).to_vec(),
+            Term::Cast(parts) | Term::Ap(parts) => self.terms(parts).to_vec(),
             _ => return None,
         })
     }
@@ -2108,6 +2140,7 @@ fn node_hash(term: Term, origin: Origin) -> u64 {
         Term::Form(id) => (23, id.index().into(), 0),
         Term::MetaIn(id, args) => (24, id.index().into(), range(args)),
         Term::Cast(parts) => (25, 0, range(parts)),
+        Term::Ap(parts) => (26, 0, range(parts)),
     };
     let mixed = fold(
         first ^ 0x243f_6a88_85a3_08d3,

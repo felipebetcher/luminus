@@ -29,7 +29,7 @@ use crate::signature::{Builtins, Computed, Signature};
 use crate::store::TermStore;
 use crate::term::{FixKind, Form, MatchData, Range, Role, Term};
 use crate::term::{Unfold, Written};
-use crate::value::{Args, CastValue, Closure, Elim, Env, FormValue, Head, Lazy, Spine};
+use crate::value::{ApValue, Args, CastValue, Closure, Elim, Env, FormValue, Head, Lazy, Spine};
 use crate::value::{UnfoldHead, Value, Work};
 
 /// A variable that a `match` gave a definition.
@@ -416,10 +416,10 @@ struct Knowns {
 pub struct Cx<'r> {
     /// Where the values are made.
     region: &'r Region,
-    /// The type of each variable of the scope a caller compares in, by
-    /// level, where the caller knows them: conversion reads a variable's type
-    /// to skip a proof and to take a value of a type of no field as its one
-    /// value (`lang.md` 1.5).
+    /// The type of each variable of the scope a comparison runs in, by
+    /// level, while one that knows them runs: conversion reads a variable's
+    /// type to skip a proof and to take a value of a type of no field as its
+    /// one value (`lang.md` 1.5). `None` outside [`Cx::with_scope_types`].
     scope_types: Option<Rc<Vec<Value<'r>>>>,
     store: TermStore,
     signature: Signature,
@@ -550,17 +550,29 @@ impl<'r> Cx<'r> {
         self.region
     }
 
-    /// Says the type of each variable of the scope the next comparisons
-    /// stand in, by level, or that none is known (`lang.md` 1.5).
+    /// Runs `run` with the type of each of the `depth` variables around it
+    /// known, by level, where `types` gives them, and puts back what was
+    /// known before (`lang.md` 1.5). Types of more variables than stand
+    /// around were written for another scope, and are not read.
     ///
     /// # Cost
     ///
-    /// Constant: the list is shared.
-    pub fn set_scope_types(&mut self, types: Option<Rc<Vec<Value<'r>>>>) {
-        self.scope_types = types;
+    /// Constant around `run`: the list is shared.
+    pub fn with_scope_types<T>(
+        &mut self,
+        types: Option<Rc<Vec<Value<'r>>>>,
+        depth: Lvl,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let types = types.filter(|types| types.len() <= depth.0 as usize);
+        let was = std::mem::replace(&mut self.scope_types, types);
+        let answer = run(self);
+        self.scope_types = was;
+        answer
     }
 
-    /// The type of the variable at `level` of the scope, where it is known.
+    /// The type of the variable at `level` of the scope, where the
+    /// comparison that runs knows it.
     ///
     /// # Cost
     ///
@@ -1690,6 +1702,17 @@ pub fn eval_at<'r>(
             let value = eval_at(cx, env, data.value, next)?;
             cast_of(cx, (from, to), eq, value, next)
         }
+        // A proof, which nothing computes (`lang.md` 1.5).
+        Term::Ap(parts) => {
+            let data = cx.store.ap(parts).ok_or(CoreError::BadId)?;
+            let parts = cx.region().alloc(ApValue {
+                family: eval_at(cx, env, data.family, next)?,
+                left: eval_at(cx, env, data.left, next)?,
+                right: eval_at(cx, env, data.right, next)?,
+                eq: eval_at(cx, env, data.eq, next)?,
+            });
+            Ok(Value::Rigid(Head::Ap(parts), Spine::new()))
+        }
     }
 }
 
@@ -1761,15 +1784,35 @@ fn cast_fields<'r>(
     fields: &[Value<'r>],
     depth: u32,
 ) -> Result<Option<Args<'r>>, CoreError> {
-    let source = cx.store.telescope(mine.telescope).ok_or(CoreError::BadId)?.to_vec();
-    let target = cx.store.telescope(theirs.telescope).ok_or(CoreError::BadId)?.to_vec();
+    let source = cx
+        .store
+        .telescope(mine.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let target = cx
+        .store
+        .telescope(theirs.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
     if source.len() != target.len() || source.len() != fields.len() {
         return Ok(None);
     }
     let mut cast = Vec::with_capacity(fields.len());
     for (place, field) in fields.iter().enumerate() {
-        let from = eval_at(cx, &mine.env.extend(cx.region(), fields[..place].iter().cloned()), source[place].ty, depth)?;
-        let to = eval_at(cx, &theirs.env.extend(cx.region(), cast.iter().cloned()), target[place].ty, depth)?;
+        let from = eval_at(
+            cx,
+            &mine
+                .env
+                .extend(cx.region(), fields[..place].iter().cloned()),
+            source[place].ty,
+            depth,
+        )?;
+        let to = eval_at(
+            cx,
+            &theirs.env.extend(cx.region(), cast.iter().cloned()),
+            target[place].ty,
+            depth,
+        )?;
         let proof = project_at(cx, eq, count(place), source[place].name, depth)?;
         let proof = match place {
             0 => proof,
@@ -1785,6 +1828,12 @@ fn cast_fields<'r>(
 /// the field of `eq` its constructor gives (`lang.md` 1.5), and whether the
 /// indices it then fixes are plainly the target's. `None` where the two are
 /// no applications of the constructor's `type`.
+///
+/// # Cost
+///
+/// For each field, its type evaluated at the source and at the target and
+/// one cast of it; for each index, its value at the cast fields and one
+/// [`plainly_same`] against the target's.
 pub(crate) fn cast_constructor<'r>(
     cx: &Cx<'r>,
     (from, to): (&Value<'r>, &Value<'r>),
@@ -1801,7 +1850,11 @@ pub(crate) fn cast_constructor<'r>(
     }
     let owner = cx.signature.type_con(*id).ok_or(CoreError::BadId)?;
     let params = cx.store.telescope_len(owner.params) as usize;
-    let binders = cx.store.telescope(decl.fields).ok_or(CoreError::BadId)?.to_vec();
+    let binders = cx
+        .store
+        .telescope(decl.fields)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
     if args.len() != params.saturating_add(binders.len())
         || mine.len() < params
         || theirs.len() < params
@@ -1815,8 +1868,18 @@ pub(crate) fn cast_constructor<'r>(
     let target = Env::empty().extend(cx.region(), theirs[..params].iter().cloned());
     let mut cast = Vec::with_capacity(binders.len());
     for (place, field) in fields.iter().enumerate() {
-        let from = eval_at(cx, &source.extend(cx.region(), fields[..place].iter().cloned()), binders[place].ty, depth)?;
-        let to = eval_at(cx, &target.extend(cx.region(), cast.iter().cloned()), binders[place].ty, depth)?;
+        let from = eval_at(
+            cx,
+            &source.extend(cx.region(), fields[..place].iter().cloned()),
+            binders[place].ty,
+            depth,
+        )?;
+        let to = eval_at(
+            cx,
+            &target.extend(cx.region(), cast.iter().cloned()),
+            binders[place].ty,
+            depth,
+        )?;
         let proof = project_at(cx, of_ctor, count(place), binders[place].name, depth)?;
         let proof = match place {
             0 => proof,
@@ -1856,20 +1919,41 @@ fn cast_applied<'r>(
     args: &Args<'r>,
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let (Value::Pi(mine, one), Value::Pi(theirs, other)) =
-        (force_at(cx, cast.from, depth)?, force_at(cx, cast.to, depth)?)
-    else {
+    let (Value::Pi(mine, one), Value::Pi(theirs, other)) = (
+        force_at(cx, cast.from, depth)?,
+        force_at(cx, cast.to, depth)?,
+    ) else {
         return Ok(None);
     };
-    let source = cx.store.telescope(mine.telescope).ok_or(CoreError::BadId)?.to_vec();
-    let target = cx.store.telescope(theirs.telescope).ok_or(CoreError::BadId)?.to_vec();
+    let source = cx
+        .store
+        .telescope(mine.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let target = cx
+        .store
+        .telescope(theirs.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
     if one != other || source.len() != target.len() || args.len() != source.len() {
         return Ok(None);
     }
     let mut back = Vec::with_capacity(args.len());
     for (place, arg) in args.iter().enumerate() {
-        let from = eval_at(cx, &theirs.env.extend(cx.region(), args[..place].iter().cloned()), target[place].ty, depth)?;
-        let to = eval_at(cx, &mine.env.extend(cx.region(), back.iter().cloned()), source[place].ty, depth)?;
+        let from = eval_at(
+            cx,
+            &theirs
+                .env
+                .extend(cx.region(), args[..place].iter().cloned()),
+            target[place].ty,
+            depth,
+        )?;
+        let to = eval_at(
+            cx,
+            &mine.env.extend(cx.region(), back.iter().cloned()),
+            source[place].ty,
+            depth,
+        )?;
         let proof = project_at(cx, cast.eq, count(place), target[place].name, depth)?;
         let proof = match place {
             0 => proof,
@@ -4843,6 +4927,10 @@ pub(crate) fn proof_branch<'r>(
 /// The one constructor of the claim a `match` on a proof takes apart, with
 /// the projections of the proof as its fields, where `same` finds each index
 /// the scrutinee is at equal to the one the constructor gives there.
+///
+/// # Cost
+///
+/// One [`proof_indices`], and one `same` for each index.
 pub(crate) fn proof_fields<'r>(
     cx: &Cx<'r>,
     data: &MatchData,
@@ -4881,6 +4969,11 @@ pub(crate) struct ProofIndices<'r> {
 /// The parts of a `match` on a proof that the indices are compared by:
 /// `None` where the claim is not one of one constructor, or the type the
 /// `match` holds is no application of it.
+///
+/// # Cost
+///
+/// The type the `match` holds forced, one projection of the proof for each
+/// field, and each index the constructor gives evaluated at them.
 pub(crate) fn proof_indices<'r>(
     cx: &Cx<'r>,
     (of, type_con): (TermId, TypeConId),

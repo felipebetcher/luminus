@@ -1008,7 +1008,7 @@ fn type_of_term<S: Terms>(
         }
         Term::Repeat(elem, item, count) => cells::repeat_type(kernel, cx, elem, item, count, at),
         Term::Const(written, form) => const_type(kernel, cx, written, form, at),
-        Term::Cast(_) => Err(kernel.refuse(at, Why::Malformed)),
+        Term::Cast(_) | Term::Ap(_) => Err(kernel.refuse(at, Why::Malformed)),
         Term::Var(ix) => match cx.at_index(ix) {
             Some(local) => Ok(local.ty.clone()),
             None => Err(kernel.refuse(at, Why::Malformed)),
