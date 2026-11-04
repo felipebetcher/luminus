@@ -543,7 +543,7 @@ fn eval_term<S: Terms>(
             let Some(form) = store.form(id) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
-            eval_form(kernel, env, form, at)?
+            eval_form(kernel, env, (term, form), at)?
         }
         Term::Array(elem, len) => {
             let elem = eval(kernel, env, elem)?;
@@ -753,12 +753,15 @@ fn holds_a_lambda(value: &Value) -> bool {
 fn eval_form<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     env: &Env,
-    form: Form,
+    (term, form): (TermId, Form),
     at: Origin,
 ) -> Result<Value, Refusal> {
     Ok(match form {
+        // A form that makes or takes a token gives a new value, as a call
+        // that is no term does, and the same form read again under values
+        // that convert gives that value again (rule 6 of `lang.md` 1.3).
         Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..) | Form::Empty(..) => {
-            new_value(kernel, at)?
+            new_value_for(kernel, at, term, env)?
         }
         Form::Frame(cell) => Value::new(ValueKind::Frame(eval(kernel, env, cell)?)),
         Form::Field(record, field, _) => {
