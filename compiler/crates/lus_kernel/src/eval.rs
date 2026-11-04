@@ -427,13 +427,15 @@ pub fn eval<S: Terms>(
     }
     let shared = match kernel.terms.get(&term) {
         Some(TermFacts {
-            value: Some(value),
-            value_reads,
-            ..
-        }) if !kernel.cache.exhausted && lus_core::read_set::replay(value_reads) => {
+            value: Some(value), ..
+        }) if !kernel.cache.exhausted
+            && lus_core::read_set::replay(&term_read(kernel, term, VALUE_READ)) =>
+        {
             return Ok(value.clone());
         }
-        Some(known) if lus_core::read_set::replay(&known.reads) => known.shared(),
+        Some(known) if lus_core::read_set::replay(&term_read(kernel, term, FACTS_READ)) => {
+            known.shared()
+        }
         _ => facts(kernel, term)?.shared(),
     };
     let made = kernel.cache.placeholders;
@@ -457,9 +459,29 @@ pub fn eval<S: Terms>(
         // a later question of it is a read.
         value.reach();
         known.value = Some(value.clone());
-        known.value_reads = reads;
+        if lus_core::read_set::on() {
+            kernel.term_reads.entry(term).or_default()[VALUE_READ] = reads;
+        }
     }
     value
+}
+
+/// Which of the reads kept of a term is what finding its facts read.
+const FACTS_READ: usize = 0;
+/// Which is what finding its value read.
+const VALUE_READ: usize = 1;
+
+/// What finding the facts or the value of `term` read, as `which` says;
+/// nothing known where reads were not noted.
+fn term_read<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    term: TermId,
+    which: usize,
+) -> lus_core::read_set::Kept {
+    kernel
+        .term_reads
+        .get(&term)
+        .and_then(|reads| reads.get(which).copied().flatten())
 }
 
 /// How many values of calls [`eval_kept`] keeps at most.
@@ -522,10 +544,6 @@ pub(crate) struct TermFacts {
     /// The value of a term that is `shared`, once it was evaluated to one
     /// that is the same at every evaluation.
     value: Option<Value>,
-    /// What finding `loose` and `closes` read.
-    reads: lus_core::read_set::Kept,
-    /// What evaluating the term to `value` read.
-    value_reads: lus_core::read_set::Kept,
 }
 
 impl TermFacts {
@@ -1465,20 +1483,17 @@ pub fn binder_type<S: Terms>(
 /// closure, read off the term once for the run.
 fn facts<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<TermFacts, Refusal> {
     if let Some(known) = kernel.terms.get(&term)
-        && lus_core::read_set::replay(&known.reads)
+        && lus_core::read_set::replay(&term_read(kernel, term, FACTS_READ))
     {
         return Ok(known.clone());
     }
     let (known, reads) = lus_core::read_set::capture(|| facts_of(kernel, term));
-    let mut known = known?;
-    known.reads = reads;
-    match kernel.terms.get_mut(&term) {
-        // The value found stays: what the term names does not change.
-        Some(kept) => kept.reads = known.reads,
-        None => {
-            kernel.terms.insert(term, known.clone());
-        }
+    let known = known?;
+    if lus_core::read_set::on() {
+        kernel.term_reads.entry(term).or_default()[FACTS_READ] = reads;
     }
+    // The value found stays: what the term names does not change.
+    kernel.terms.entry(term).or_insert_with(|| known.clone());
     Ok(known)
 }
 
@@ -1495,8 +1510,6 @@ fn facts_of<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<TermFa
             Term::Pi(..) | Term::Lam(..) | Term::TupleTy(..) | Term::Fix(_) | Term::Match(_)
         ),
         value: None,
-        reads: None,
-        value_reads: None,
     };
     match node {
         Term::Var(ix) => known.loose = ix.0.saturating_add(1),

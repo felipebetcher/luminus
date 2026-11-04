@@ -488,6 +488,10 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// whose value is the same under any environment. Terms never change,
     /// so it holds for the whole run.
     pub(crate) terms: fx::FxMap<TermId, eval::TermFacts>,
+    /// What finding the facts of each term read, and what finding its value
+    /// read, kept only while reads are noted: a check that notes none pays
+    /// no room for them.
+    pub(crate) term_reads: fx::FxMap<TermId, [lus_core::read_set::Kept; 2]>,
     /// The globals whose calls with keys a walk of the orders read where
     /// an earlier check had typed them, since [`verdict::traced`] last
     /// emptied it: what that check left is part of this one.
@@ -544,6 +548,7 @@ struct Kept {
     )>,
     closed_classes: fx::FxMap<usize, (value::Value, class::Class4, lus_core::read_set::Kept)>,
     terms: fx::FxMap<TermId, eval::TermFacts>,
+    term_reads: fx::FxMap<TermId, [lus_core::read_set::Kept; 2]>,
 }
 
 impl Kept {
@@ -576,6 +581,7 @@ impl Kept {
             last_classes: Vec::new(),
             closed_classes: fx::FxMap::default(),
             terms: fx::FxMap::default(),
+            term_reads: fx::FxMap::default(),
         }
     }
 }
@@ -638,6 +644,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
             last_classes: kept.last_classes,
             closed_classes: kept.closed_classes,
             terms: kept.terms,
+            term_reads: kept.term_reads,
             depends: BTreeSet::new(),
             typed_here: BTreeSet::new(),
         }
@@ -692,6 +699,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
             last_classes: self.last_classes,
             closed_classes: self.closed_classes,
             terms: self.terms,
+            term_reads: self.term_reads,
         }
     }
 
