@@ -43,7 +43,7 @@ use crate::top::Elaboration;
 
 /// The version of the bytes of what the cache keeps. It is part of the
 /// identity of the compiler, which names the store, so no row repeats it.
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
 
 /// Whether two verdicts of the kernel, each in its bytes with the map that
 /// moves its ids into one run, say the same of that run.
@@ -163,7 +163,7 @@ struct Would {
 /// Every reference an entry holds, to change.
 fn entry_refs(entry: &mut Entry) -> Vec<&mut Ref> {
     let mut refs: Vec<&mut Ref> = entry.outside.iter_mut().collect();
-    for (from, to, _) in &mut entry.edges {
+    for (from, to, _, _) in &mut entry.edges {
         refs.push(from);
         refs.push(to);
     }
@@ -366,6 +366,11 @@ fn open_entry(bytes: &[u8]) -> Option<Entry> {
     read_row(bytes)
 }
 
+/// A constraint between two levels as an entry keeps it: the lower level,
+/// the higher, whether it is strict, and the place of the statement it came
+/// from, if any.
+type KeptEdge = (Ref, Ref, bool, Option<(u32, u32)>);
+
 /// What an entry holds: the terms of a body or of a statement, in slots,
 /// and what the statement made.
 #[derive(Clone, Debug)]
@@ -377,7 +382,7 @@ pub(crate) struct Entry {
     body: u32,
     ty: Option<u32>,
     levels: u32,
-    edges: Vec<(Ref, Ref, bool)>,
+    edges: Vec<KeptEdge>,
     passes: Option<Passes>,
     types: Vec<TypeOut>,
     ctors: Vec<CtorOut>,
@@ -455,15 +460,23 @@ fn place_origins(
 ) -> Option<Vec<Origin>> {
     places
         .iter()
-        .map(|place| {
-            let (from, to) = tokens.span(*place)?;
-            let span = lus_diag::span::Span {
-                start: start.checked_add(from)?,
-                end: start.checked_add(to)?,
-            };
-            Some(ctx.origin_of_span(span))
-        })
+        .map(|place| place_origin(ctx, *place, tokens, start))
         .collect()
+}
+
+/// The origin of one place of a statement, as [`place_origins`] gives it.
+fn place_origin(
+    ctx: &mut Ctx<'_, '_>,
+    place: (u32, u32),
+    tokens: &Tokens,
+    start: u32,
+) -> Option<Origin> {
+    let (from, to) = tokens.span(place)?;
+    let span = lus_diag::span::Span {
+        start: start.checked_add(from)?,
+        end: start.checked_add(to)?,
+    };
+    Some(ctx.origin_of_span(span))
 }
 
 /// What the record of a piece keeps of one verdict: the globals it is of,
@@ -1567,7 +1580,7 @@ struct Pending {
     global: GlobalId,
     own_made: bool,
     levels: (u32, u32),
-    edges: Vec<(LevelId, LevelId, bool)>,
+    edges: Vec<(LevelId, LevelId, bool, Origin)>,
     /// What the statement left besides, when it is kept whole.
     whole: Option<WholeHeld>,
     /// The counts the statement ended with, set as it ends.
@@ -2315,8 +2328,13 @@ pub(crate) fn end_statement(
 /// Takes the statement begun whole from an entry whose reads hold: what it
 /// made is made again from the entry and nothing of it is elaborated. When
 /// none holds, the reads and the writes of the whole statement are noted
-/// from here, for an entry of it, and the answer is false.
-pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
+/// from here, for an entry of it, and the answer is false. A statement that
+/// is a `definition` is made within it, as elaborating it would be: each
+/// place it makes again is then one of that definition.
+pub(crate) fn take_whole(
+    run: &mut Elaboration<'_, '_>,
+    definition: Option<crate::ctx::Definition>,
+) -> bool {
     let (ctx, closed) = run.ctx_and_closed();
     let Some(cache) = ctx.cache().map(|state| state.cache.clone()) else {
         return false;
@@ -2409,8 +2427,12 @@ pub(crate) fn take_whole(run: &mut Elaboration<'_, '_>) -> bool {
         let clock = std::time::Instant::now();
         let mark = run.ctx().cx().signature().global_count();
         let start = run.ctx_mut().checkpoint();
+        if let Some(definition) = definition {
+            run.ctx_mut().begin_definition(definition);
+        }
         match apply_whole(run.ctx_mut(), entry, taken.sum, &binding, &fuels) {
             Some(made) => {
+                run.ctx_mut().end_definition();
                 made.apply(run);
                 if let Some(state) = run.ctx_mut().cache_mut() {
                     if by_record && let Some(taking) = &mut state.taking {
@@ -2539,11 +2561,12 @@ fn apply_whole(
         outside.push(resolved(binding, starts, limits, reference)?);
     }
     let mut edges = Vec::with_capacity(entry.edges.len());
-    for (from, to, strict) in &entry.edges {
+    for (from, to, strict, place) in &entry.edges {
         edges.push((
             resolved(binding, starts, limits, from)?,
             resolved(binding, starts, limits, to)?,
             *strict,
+            *place,
         ));
     }
     let mut type_levels = Vec::with_capacity(entry.types.len());
@@ -2571,12 +2594,16 @@ fn apply_whole(
     for _ in 0..entry.levels {
         ctx.fresh_level();
     }
-    for (from, to, strict) in edges {
+    for (from, to, strict, place) in edges {
         let (from, to) = (LevelId::new(from), LevelId::new(to));
+        let origin = match place {
+            Some(place) => place_origin(ctx, place, &tokens, start)?,
+            None => Origin::CHECKER,
+        };
         let added = if strict {
-            ctx.levels_mut().add_lt(from, to, Origin::CHECKER)
+            ctx.levels_mut().add_lt(from, to, origin)
         } else {
-            ctx.levels_mut().add_le(from, to, Origin::CHECKER)
+            ctx.levels_mut().add_le(from, to, origin)
         };
         added.ok()?;
     }
@@ -2908,13 +2935,13 @@ fn record_whole(
     let mut recorder = Recorder::new(&mut answers, &[here], &own);
     record_reads(&mut recorder, reads, &[]);
     let parts = recorder.into_parts();
-    let edges: Vec<(LevelId, LevelId, bool)> = ctx
+    let edges: Vec<(LevelId, LevelId, bool, Origin)> = ctx
         .levels()
         .edges()
         .get(edges_at as usize..)
         .unwrap_or(&[])
         .iter()
-        .map(|edge| (edge.from, edge.to, edge.strict))
+        .map(|edge| (edge.from, edge.to, edge.strict, edge.origin))
         .collect();
     Some(Pending {
         item,
@@ -3299,11 +3326,12 @@ fn load(
         outside.push(resolved(binding, starts, limits, reference)?);
     }
     let mut edges = Vec::with_capacity(entry.edges.len());
-    for (from, to, strict) in &entry.edges {
+    for (from, to, strict, place) in &entry.edges {
         edges.push((
             resolved(binding, starts, limits, from)?,
             resolved(binding, starts, limits, to)?,
             *strict,
+            *place,
         ));
     }
     let mut type_levels = Vec::with_capacity(entry.types.len());
@@ -3319,12 +3347,16 @@ fn load(
     for _ in 0..entry.levels {
         ctx.fresh_level();
     }
-    for (from, to, strict) in edges {
+    for (from, to, strict, place) in edges {
         let (from, to) = (LevelId::new(from), LevelId::new(to));
+        let origin = match place {
+            Some(place) => place_origin(ctx, place, &tokens, start)?,
+            None => Origin::CHECKER,
+        };
         let added = if strict {
-            ctx.levels_mut().add_lt(from, to, Origin::CHECKER)
+            ctx.levels_mut().add_lt(from, to, origin)
         } else {
-            ctx.levels_mut().add_le(from, to, Origin::CHECKER)
+            ctx.levels_mut().add_le(from, to, origin)
         };
         added.ok()?;
     }
@@ -3679,13 +3711,13 @@ pub(crate) fn after_body(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: Glob
         .as_ref()
         .map(|(hash, named)| (*hash, recorder.outs(named)));
     let parts = recorder.into_parts();
-    let edges: Vec<(LevelId, LevelId, bool)> = ctx
+    let edges: Vec<(LevelId, LevelId, bool, Origin)> = ctx
         .levels()
         .edges()
         .get(recording.edges as usize..)
         .unwrap_or(&[])
         .iter()
-        .map(|edge| (edge.from, edge.to, edge.strict))
+        .map(|edge| (edge.from, edge.to, edge.strict, edge.origin))
         .collect();
     let pending = Pending {
         item,
@@ -4048,6 +4080,11 @@ fn entry_of(
         }
         tokens.place(loc.span.start - start, loc.span.end - start)
     };
+    let edge_places: Vec<Option<(u32, u32)>> = pending
+        .edges
+        .iter()
+        .map(|(_, _, _, origin)| place(*origin))
+        .collect();
     let mut export = Export::new(ctx.cx().store(), &text, &known)
         .with_places(&place)
         .without_hashes();
@@ -4245,11 +4282,12 @@ fn entry_of(
         outside.push(reference(&mut recorder, ctx, starts, ends, *found)?);
     }
     let mut edges = Vec::with_capacity(pending.edges.len());
-    for (from, to, strict) in &pending.edges {
+    for ((from, to, strict, _), place) in pending.edges.iter().zip(edge_places) {
         edges.push((
             reference(&mut recorder, ctx, starts, ends, Outside::Level(*from))?,
             reference(&mut recorder, ctx, starts, ends, Outside::Level(*to))?,
             *strict,
+            place,
         ));
     }
     for (made, level) in types.iter_mut().zip(type_levels) {

@@ -489,7 +489,10 @@ makes, where an address is a symbol and not a number, and where `read` and
 `write` of `memory.lus` have their equations.
 
 **Universe levels** are checked once, after the last module
-(`lus_core::level`).
+(`lus_core::level`). The levels of the types the checker wrote in a body
+join the graph at the end of the statement that set it
+(`lus_core::check::written`), so they are part of what the statement made
+and an entry of it keeps them, each at its place.
 
 ### 3.4 The core and its passes
 

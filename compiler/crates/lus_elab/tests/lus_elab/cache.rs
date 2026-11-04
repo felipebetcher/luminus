@@ -7,6 +7,8 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use lus_diag::codes;
+use lus_diag::diagnostic::Diagnostic;
 use lus_elab::kept::{Cache, identity};
 use lus_elab::{dump, passes, top};
 
@@ -38,11 +40,11 @@ fn cache(dir: &Path, mode: lus_cache::Mode) -> Option<Rc<Cache>> {
     })
 }
 
-/// What one run over the library and `main.lus` left: the codes of its
-/// errors and the dump of the core of `main.lus`.
+/// What one run over the library and `main.lus` left: its errors, each
+/// with its places, and the dump of the core of `main.lus`.
 #[derive(Debug, PartialEq, Eq)]
 struct Made {
-    codes: Vec<String>,
+    diagnostics: Vec<Diagnostic>,
     dump: String,
 }
 
@@ -67,13 +69,7 @@ fn run(main: &str, dir: Option<(PathBuf, lus_cache::Mode)>) -> (Made, Vec<String
         };
         let mut diagnostics = run.diagnostics().to_vec();
         diagnostics.extend(passes::run(&mut run));
-        let made = Made {
-            codes: diagnostics
-                .iter()
-                .map(|diag| diag.code.to_string())
-                .collect(),
-            dump,
-        };
+        let made = Made { diagnostics, dump };
         let differences = cache
             .as_ref()
             .map(|cache| cache.take_differences())
@@ -90,7 +86,7 @@ fn a_run_again_with_the_cache_makes_what_a_run_with_none_makes() {
     let dir = store_dir("again");
     let main = main_text();
     let (none, _, _) = run(&main, None);
-    assert_eq!(none.codes, Vec::<String>::new(), "{}", none.dump);
+    assert_eq!(none.diagnostics, Vec::new(), "{}", none.dump);
     let (first, _, kept) = run(&main, Some((dir.clone(), lus_cache::Mode::On)));
     assert!(kept, "the first run kept nothing");
     assert_eq!(first, none);
@@ -111,13 +107,39 @@ fn a_program_with_an_error_is_refused_again_with_the_cache() {
     let wrong = main.replacen("count = 9,", "count = true,", 1);
     assert_ne!(wrong, main);
     let (none, _, _) = run(&wrong, None);
-    assert!(!none.codes.is_empty(), "the program is accepted");
+    assert!(!none.diagnostics.is_empty(), "the program is accepted");
     let _ = run(&main, Some((dir.clone(), lus_cache::Mode::On)));
     let (first, _, _) = run(&wrong, Some((dir.clone(), lus_cache::Mode::On)));
     assert_eq!(first, none);
     let (again, _, _) = run(&wrong, Some((dir.clone(), lus_cache::Mode::On)));
     assert_eq!(again, none);
     let (verified, differences, _) = run(&wrong, Some((dir.clone(), lus_cache::Mode::Verify)));
+    assert_eq!(verified, none);
+    assert_eq!(differences, Vec::<String>::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_universe_cycle_is_shown_again_where_it_closes() {
+    let dir = store_dir("cycle");
+    // `Big` is `Type` itself, and `same`, of type `Big`, is `Big`: a level
+    // one above itself (`lang.md` 1.4). The cycle is found once every
+    // statement is made, and a run that takes the statement shows it at
+    // the places a run that elaborates it does.
+    let main = "bad = { Big = Type; same: Big = Big; same };\n";
+    let (none, _, _) = run(main, None);
+    assert!(
+        none.diagnostics
+            .iter()
+            .any(|diag| diag.code == codes::UNIVERSE_CYCLE),
+        "{:?}",
+        none.diagnostics
+    );
+    let (first, _, _) = run(main, Some((dir.clone(), lus_cache::Mode::On)));
+    assert_eq!(first, none);
+    let (again, _, _) = run(main, Some((dir.clone(), lus_cache::Mode::On)));
+    assert_eq!(again, none);
+    let (verified, differences, _) = run(main, Some((dir.clone(), lus_cache::Mode::Verify)));
     assert_eq!(verified, none);
     assert_eq!(differences, Vec::<String>::new());
     let _ = std::fs::remove_dir_all(&dir);
