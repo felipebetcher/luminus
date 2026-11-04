@@ -1379,6 +1379,9 @@ pub(crate) struct State {
     /// over the pieces before, to write as the run ends.
     passing: Option<Passing>,
     passes_records: Vec<(Hash, Vec<u8>)>,
+    /// For each statement finished this run whose entry was written, in
+    /// the order they finished, what the record of its module keeps of it.
+    made: Vec<Option<ModuleStmt>>,
     /// What the names of the table of builtins hold, by the version of the
     /// table: each version is valued once in a run.
     names_values: RefCell<Vec<Option<slots::Value>>>,
@@ -1429,6 +1432,7 @@ impl State {
             passing: Default::default(),
             passes_records: Default::default(),
             names_values: Default::default(),
+            made: Default::default(),
             ended: Default::default(),
             would_offers: Default::default(),
             would_decide: Default::default(),
@@ -1795,7 +1799,9 @@ pub(crate) fn end_statement(
         (Some(taken), _, _) => Some(Making::Taken(taken)),
         (None, Some(_), Some(_)) => Some(Making::Kept {
             key: current.hash,
-            at: state.finished.len(),
+            // Its place among every statement the run finished: those
+            // written already and those waiting.
+            at: state.made.len() + state.finished.len(),
             span: current.span,
             tokens: current.tokens.words(),
         }),
@@ -3250,23 +3256,70 @@ pub(crate) fn after_body(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: Glob
 
 /// Writes the entries of the bodies the run elaborated, as the run leaves
 /// them.
-pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInfo) {
+/// Writes the entries of the statements finished so far whose globals and
+/// type formers all lie below `upto`, which the passes went over, and lets
+/// go of what the run held of them: the run's memory holds the statements
+/// of one piece at a time, not of the whole run.
+///
+/// # Cost
+///
+/// One export of each statement's terms and one write to the store for
+/// them all.
+pub(crate) fn keep_passed(
+    ctx: &mut Ctx<'_, '_>,
+    info: &lus_core::check::CheckInfo,
+    upto: (u32, u32),
+) {
     let clock = std::time::Instant::now();
     let Some(state) = ctx.cache_mut() else {
         return;
     };
-    module_done(state);
-    let finished = std::mem::take(&mut state.finished);
-    let decisions = std::mem::take(&mut state.decisions);
-    let records = std::mem::take(&mut state.records);
-    let passes = std::mem::take(&mut state.passes_records);
-    state.ended = true;
+    let passed = state
+        .finished
+        .iter()
+        .take_while(|(_, pending)| {
+            pending.ends.is_some_and(|ends| {
+                ends[Kind::Global as usize] <= upto.0 && ends[Kind::TypeCon as usize] <= upto.1
+            })
+        })
+        .count();
+    if passed == 0 {
+        return;
+    }
+    let batch: Vec<(Hash, Pending)> = state.finished.drain(..passed).collect();
+    let (rows, held_rows) = entries_of_finished(ctx, info, batch);
+    let Some(cache) = ctx.cache().map(|state| state.cache.clone()) else {
+        return;
+    };
+    let mut write = cache.store.write();
+    for (hash, bytes) in &rows {
+        write.row(lus_cache::Table::Statement, hash, bytes);
+    }
+    for (hash, bytes) in &held_rows {
+        write.row(lus_cache::Table::Entry, hash, bytes);
+    }
+    let written = if write.commit() { rows.len() } else { 0 };
+    if let Some(state) = ctx.cache_mut() {
+        state.written += count_of(written);
+        state.timing.written += clock.elapsed();
+    }
+}
+
+/// The rows of the entries of `batch`, of the statement and of what it
+/// made, and what the record of each statement's module keeps of it, in
+/// [`State::made`].
+#[allow(clippy::type_complexity)]
+fn entries_of_finished(
+    ctx: &mut Ctx<'_, '_>,
+    info: &lus_core::check::CheckInfo,
+    batch: Vec<(Hash, Pending)>,
+) -> (Vec<(Hash, Vec<u8>)>, Vec<(Hash, Vec<u8>)>) {
     let mut rows = Vec::new();
-    // What each entry finished is kept as, for the records of modules.
-    let mut made: Vec<Option<ModuleStmt>> = Vec::with_capacity(finished.len());
     let mut held_rows = Vec::new();
-    let cache = state.cache.clone();
-    for (hash, mut pending) in finished {
+    let Some(cache) = ctx.cache().map(|state| state.cache.clone()) else {
+        return (rows, held_rows);
+    };
+    for (hash, mut pending) in batch {
         let would = pending.would.take();
         let found = entry_of(ctx, info, pending);
         if let Some(would) = &would {
@@ -3281,32 +3334,47 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInf
                 ));
             }
         }
-        let Some((kept, held, bound)) = found else {
-            made.push(None);
-            continue;
-        };
-        match row_bytes(&kept) {
-            Some(bytes) => {
+        let made = match found
+            .and_then(|(kept, held, bound)| Some((row_bytes(&kept)?, kept, held, bound)))
+        {
+            Some((bytes, kept, held, bound)) => {
                 let bound: Vec<Option<Entity>> = bound.into_iter().map(Some).collect();
-                made.push(Some(ModuleStmt {
+                rows.push((hash, bytes));
+                held_rows.push((hash, held));
+                Some(ModuleStmt {
                     key: hash,
                     sum: kept.entry,
-                    fuels: kept.fuels.clone(),
+                    fuels: kept.fuels,
                     binding: lus_image::Words(slots::Binding::words(&bound)),
                     span: (0, 0),
                     tokens: lus_image::Words(Vec::new()),
-                }));
-                rows.push((hash, bytes));
-                held_rows.push((hash, held));
+                })
             }
-            None => {
-                made.push(None);
-                if let Some(state) = ctx.cache_mut() {
-                    state.refuse("unwritable");
-                }
-            }
+            None => None,
+        };
+        if let Some(state) = ctx.cache_mut() {
+            state.made.push(made);
         }
     }
+    (rows, held_rows)
+}
+
+pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInfo) {
+    let clock = std::time::Instant::now();
+    let Some(state) = ctx.cache_mut() else {
+        return;
+    };
+    module_done(state);
+    let finished = std::mem::take(&mut state.finished);
+    let decisions = std::mem::take(&mut state.decisions);
+    let records = std::mem::take(&mut state.records);
+    let passes = std::mem::take(&mut state.passes_records);
+    state.ended = true;
+    let (rows, held_rows) = entries_of_finished(ctx, info, finished);
+    let made = ctx
+        .cache_mut()
+        .map(|state| std::mem::take(&mut state.made))
+        .unwrap_or_default();
     // A module every statement of which is taken or kept whole keeps its
     // record.
     let mut modules = Vec::new();

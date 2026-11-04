@@ -249,6 +249,12 @@ impl<'s, 'r> Elaboration<'s, 'r> {
         self.failed.contains(&item)
     }
 
+    /// Writes the entries of the statements whose globals and type formers
+    /// all lie below `upto`, which the passes went over.
+    pub(crate) fn keep_passed(&mut self, upto: (u32, u32)) {
+        crate::cache::keep_passed(&mut self.ctx, &self.check, upto);
+    }
+
     /// What the passes over the core inferred. It is empty until they run.
     pub fn check_info(&self) -> &CheckInfo {
         &self.check

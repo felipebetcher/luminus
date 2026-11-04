@@ -267,6 +267,9 @@ fn globals_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut 
         one_group(run, group, found);
     }
     crate::cache::passes_piece_done(run.ctx_mut());
+    // The passes went over every global and type former of the piece, so
+    // the entries of the statements that made them hold all they keep.
+    run.keep_passed((module.globals.1, module.type_cons.1));
 }
 
 /// The passes of one group, in the order they need each other: what a
