@@ -625,9 +625,12 @@ conversion.
 **Eta.** A function value `f` is convertible with `function (x) { f(x) }`.
 A value `e` of a tuple type is convertible with the tuple of its fields,
 `(a = e.a, b = e.b)`, and a value of a `type` of one constructor and no
-index with that constructor applied to its fields, `.C(a = e.a, b = e.b)`.
-So two values of a type of one constructor with no field are convertible:
-two values of `Unit` are one.
+index with that constructor applied to its fields, `.C(a = e.a, b = e.b)`,
+where the tuple or the constructor has a field. A type of one constructor
+with no field, or a tuple type of no field, is all there is of its values:
+two of them are one where conversion reads the type they are declared at,
+as two tokens are (below), so two values of `Unit` given for one binder are
+one.
 
 **Claims.** Two proofs of one claim are convertible. Conversion takes two
 applications apart argument by argument, and skips two arguments whose
