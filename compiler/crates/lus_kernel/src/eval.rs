@@ -602,7 +602,9 @@ fn eval_term<S: Terms>(
             let value = eval(kernel, env, parts.value)?;
             Value::new(ValueKind::Cast(from, to, value, Few::new()))
         }
-        Term::Ap(_) => return Err(kernel.refuse(at, Why::Malformed)),
+        // A proof `ap` made is a proof that nothing reduces: no rule reads
+        // a proof (`lang.md` 1.5).
+        Term::Ap(_) => Value::new(ValueKind::Proof(term, env.clone(), Few::new())),
         Term::Var(ix) => match env.get(ix) {
             Some(value) => value.clone(),
             None => return Err(kernel.refuse(at, Why::Malformed)),

@@ -373,6 +373,8 @@ fn holds_action<S: Terms>(
                 todo.push((form, depth, under));
                 continue;
             }
+            // A proof runs nothing: every part of `ap` is erased.
+            Term::Ap(_) => continue,
             // A `cast` runs its value: its types and its proof are erased,
             // and a mention there runs nothing (`lang.md` 1.5).
             Term::Cast(range) => {

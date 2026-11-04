@@ -1011,7 +1011,7 @@ fn type_of_term<S: Terms>(
         Term::Repeat(elem, item, count) => cells::repeat_type(kernel, cx, elem, item, count, at),
         Term::Const(written, form) => const_type(kernel, cx, written, form, at),
         Term::Cast(range) => cast_type(kernel, cx, range, at),
-        Term::Ap(_) => Err(kernel.refuse(at, Why::Malformed)),
+        Term::Ap(range) => ap_type(kernel, cx, range, at),
         Term::Var(ix) => match cx.at_index(ix) {
             Some(local) => Ok(local.ty.clone()),
             None => Err(kernel.refuse(at, Why::Malformed)),
@@ -1549,6 +1549,68 @@ fn fits<S: Terms>(
     }
     kernel.cache.place = at;
     crate::conv::conv_in(kernel, cx, &found, &expected)
+}
+
+/// The type of `ap(family, left, right, eq)`, the proof that a family of
+/// types gives equal types at equal values (`lang.md` 1.5): `family` is a
+/// function of one binder `x: T` to a sort `S`, `left` and `right` are
+/// values of `T`, and `eq` proves `Eq(T, left, right)`; `ap` proves
+/// `Eq(S, family(left), family(right))`. The equality at `S` is the
+/// primitive one at every level, so it asks no level of its own. Every part
+/// stands erased.
+///
+/// # Cost
+///
+/// The typing of the four parts, one `whnf` of the type of `family`, one
+/// opening of its result under a fresh variable, and one application of it
+/// to each side.
+fn ap_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    range: lus_core::term::Range<TermId>,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    let &[family, left, right, eq] = kernel.store.terms(range) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let Some(eq_former) = kernel.signature.builtins().type_con(Known::PreludeEq) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let erased = cx.erased();
+    let family_ty = type_of(kernel, &erased, family)?;
+    let family_ty = whnf(kernel, &family_ty)?;
+    let ValueKind::Pi(telescope, closure, _) = family_ty.kind() else {
+        return Err(kernel.refuse_at(family, Why::Mismatch));
+    };
+    let list = binders(kernel, telescope, at)?;
+    let [binder] = list.as_slice() else {
+        return Err(kernel.refuse_at(family, Why::Mismatch));
+    };
+    let of = binder_type(kernel, telescope, binder, &[])?;
+    let var = eval::fresh(cx.depth(), 1);
+    let sort = open(kernel, closure, &var, at)?;
+    let sort = whnf(kernel, &sort)?;
+    if !matches!(sort.kind(), ValueKind::Sort(..)) {
+        return Err(kernel.refuse_at(family, Why::Mismatch));
+    }
+    check(kernel, &erased, left, &of)?;
+    check(kernel, &erased, right, &of)?;
+    let (left, right) = (
+        eval(kernel, cx.env(), left)?,
+        eval(kernel, cx.env(), right)?,
+    );
+    let owed = Value::new(ValueKind::TypeCon(
+        eq_former,
+        [of, left.clone(), right.clone()].into_iter().collect(),
+    ));
+    check(kernel, &erased, eq, &owed)?;
+    let family = eval(kernel, cx.env(), family)?;
+    let at_left = eval::apply(kernel, &family, vec![left], at)?;
+    let at_right = eval::apply(kernel, &family, vec![right], at)?;
+    Ok(Value::new(ValueKind::TypeCon(
+        eq_former,
+        [sort, at_left, at_right].into_iter().collect(),
+    )))
 }
 
 /// The type of `cast(A, B, e, x)` (`lang.md` 1.5): `A` and `B` are types,

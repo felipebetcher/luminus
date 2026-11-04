@@ -484,7 +484,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 Some(parts) => self.walk(cx, parts.value, scale, state),
                 None => Err(self.refuse(at, Why::Malformed)),
             },
-            Term::Ap(_) => Err(self.refuse(at, Why::Malformed)),
+            // A proof runs nothing.
+            Term::Ap(_) => Ok(()),
             Term::Proj(base, _, _) => self.walk(cx, base, scale, state),
             Term::Meta(_) | Term::MetaIn(..) => Err(self.refuse(at, Why::Meta)),
             // A name, a literal, a type and a proof run nothing.

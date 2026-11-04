@@ -237,7 +237,8 @@ pub(crate) fn mentions<S: Terms>(
                 Some(parts) => todo.push((parts.value, scope)),
                 None => return Err(kernel.refuse(Origin::CHECKER, Why::Malformed)),
             },
-            Term::Ap(_) => return Err(kernel.refuse(Origin::CHECKER, Why::Malformed)),
+            // A proof runs nothing: every part of it is erased.
+            Term::Ap(_) => {}
             Term::List(_, items) => {
                 for &item in store.terms(items) {
                     todo.push((item, scope.clone()));

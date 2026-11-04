@@ -1215,7 +1215,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 Some(parts) => self.count(scope, parts.value, scale),
                 None => Err(self.refuse(at, Why::Malformed)),
             },
-            Term::Ap(_) => Err(self.refuse(at, Why::Malformed)),
+            // A proof is erased, and so is every part of it.
+            Term::Ap(_) => Ok(Flow::empty()),
             Term::Const(written, form) => {
                 if scale != Class::Zero {
                     self.count(scope, written, Class::One)?;

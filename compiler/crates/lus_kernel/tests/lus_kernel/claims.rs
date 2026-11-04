@@ -806,3 +806,129 @@ fn a_field_of_a_cast_that_waits_waits_with_it() {
     });
     says(fx, g, true, Why::Mismatch);
 }
+
+/// `function (n: Nat, m: Nat, e: Eq(Nat, n, <right>)) -> Eq(Type, Le(0, n),
+/// Le(0, m)) { ap(function (x: Nat) { Le(0, x) }, n, m, e) }`, with
+/// `<right>` `m`, or `n` where `e` proves the wrong equality.
+fn ap_over(right_is_m: bool) -> (Fx, GlobalId) {
+    proves(|fx| {
+        let nat = fx.nat_ty();
+        let n = fx.erased("n", nat);
+        let nat = fx.nat_ty();
+        let m = fx.erased("m", nat);
+        // Under [n, m].
+        let nat = fx.nat_ty();
+        let n_at = fx.var(1);
+        let right = fx.var(if right_is_m { 0 } else { 1 });
+        let ty = fx.eq_of(nat, n_at, right);
+        let e = fx.erased("e", ty);
+        // Under [n, m, e].
+        let le_at = |fx: &mut Fx, at: u32| {
+            let (zero, index) = (fx.lit(0), fx.var(at));
+            fx.le_of(zero, index)
+        };
+        let sort = fx.sort();
+        let (left, right) = (le_at(fx, 2), le_at(fx, 1));
+        let result = fx.eq_of(sort, left, right);
+        let nat = fx.nat_ty();
+        let x = fx.erased("x", nat);
+        let body = le_at(fx, 0);
+        let family = fx.b.lam(&[x], body);
+        let (left, right, eq) = (fx.var(2), fx.var(1), fx.var(0));
+        let ap = fx.b.store.add_ap(
+            lus_core::term::ApData {
+                family,
+                left,
+                right,
+                eq,
+            },
+            Origin::CHECKER,
+        );
+        let body = fx.here(ap);
+        (vec![n, m, e], result, body)
+    })
+}
+
+#[test]
+fn ap_proves_a_family_gives_equal_types_at_equal_values() {
+    let (fx, g) = ap_over(true);
+    says(fx, g, true, Why::Mismatch);
+}
+
+#[test]
+fn ap_along_the_wrong_equality_is_refused() {
+    let (fx, g) = ap_over(false);
+    says(fx, g, false, Why::Mismatch);
+}
+
+/// `function (u: <T>, P: function (f: function (x: Nat) -> <T>) -> prop
+/// Type, p: P(function (x: Nat) { u })) -> P(function (x: Nat) { <value> })
+/// { p }`: the two functions are compared at a point, `u` against `<value>`,
+/// and only the scope says what `u` is.
+fn at_a_point(ty: impl Fn(&mut Fx) -> TermId, value: impl Fn(&mut Fx) -> TermId) -> (Fx, GlobalId) {
+    proves(|fx| {
+        let u_ty = ty(fx);
+        let u = fx.many("u", u_ty);
+        // Under [u].
+        let nat = fx.nat_ty();
+        let x = fx.erased("x", nat);
+        let point_ty = ty(fx);
+        let f_ty = fx.b.pi(&[x], point_ty);
+        let f = fx.erased("f", f_ty);
+        let sort = fx.b.sort_of(SortClass::Prop);
+        let family_ty = fx.b.pi(&[f], sort);
+        let family = fx.erased("P", family_ty);
+        // `P(function (x: Nat) { <body> })`, with `P` at `at`.
+        let called = |fx: &mut Fx, at: u32, body: TermId| {
+            let nat = fx.nat_ty();
+            let x = fx.erased("x", nat);
+            let point = fx.b.lam(&[x], body);
+            let p_at = fx.var(at);
+            fx.b.app(p_at, &[point])
+        };
+        // Under [u, P], and [u, P, x] in the function.
+        let u_at = fx.var(2);
+        let p_ty = called(fx, 0, u_at);
+        let p = fx.erased("p", p_ty);
+        // Under [u, P, p].
+        let other = value(fx);
+        let result = called(fx, 1, other);
+        let p_at = fx.var(0);
+        let body = fx.here(p_at);
+        (vec![u, family, p], result, body)
+    })
+}
+
+/// `Unit` of the prelude.
+fn unit_ty(fx: &mut Fx) -> TermId {
+    let Some(unit) = fx.b.signature.builtins().type_con(Known::PreludeUnit) else {
+        panic!("the fixture has Unit");
+    };
+    fx.b.type_con(unit)
+}
+
+#[test]
+fn a_variable_of_a_type_of_one_value_is_that_value() {
+    // `u: Unit` is convertible with `Unit.Unit` (`lang.md` 1.5).
+    let (fx, g) = at_a_point(unit_ty, |fx| {
+        let unit = fx.unit;
+        fx.ctor(unit)
+    });
+    says(fx, g, true, Why::Mismatch);
+}
+
+#[test]
+fn a_variable_of_a_type_of_two_values_is_neither() {
+    // `u: Bool` against `yes`: `Bool` has two values.
+    let (fx, g) = at_a_point(
+        |fx| {
+            let boolean = fx.boolean;
+            fx.b.type_con(boolean)
+        },
+        |fx| {
+            let yes = fx.yes;
+            fx.ctor(yes)
+        },
+    );
+    says(fx, g, false, Why::Mismatch);
+}
