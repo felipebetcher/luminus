@@ -59,8 +59,16 @@ const IDLE: Duration = Duration::from_secs(3600);
 const WAL_LIMIT: u64 = 64 << 20;
 
 /// The bytes of the file SQLite reads through a map of memory in place of
-/// a read call.
-const MMAP_SIZE: u64 = 256 << 20;
+/// a read call: the most it maps, `SQLITE_MAX_MMAP_SIZE`. A run that takes
+/// its statements reads most of the file, and a page past the map costs a
+/// read call for each page of a long row. The map holds no memory of its
+/// own: a page of it is the page of the file in the system's cache.
+const MMAP_SIZE: u64 = 0x7fff_0000;
+
+/// The size of a page of a new file. Most rows are longer than a page of
+/// the default 4 KiB, and a long row is a chain of pages read one by one;
+/// 16 KiB is also the page of memory of the machines that map it most.
+const PAGE_SIZE: u32 = 16 << 10;
 
 /// How many prepared statements a connection keeps: one for each store
 /// asked, kind of query and size of a run of keys, and the writes.
@@ -77,10 +85,12 @@ const MAX_ATTACHED: usize = 9;
 
 /// The pragmas of every connection. WAL lets readers go on while one
 /// writer writes. `synchronous=NORMAL` may lose the last commits on a power
-/// loss, never break the file. `auto_vacuum` only takes on a new file.
+/// loss, never break the file. `page_size` and `auto_vacuum` only take on
+/// a new file.
 fn pragmas() -> String {
     format!(
-        "PRAGMA auto_vacuum = INCREMENTAL;
+        "PRAGMA page_size = {PAGE_SIZE};
+         PRAGMA auto_vacuum = INCREMENTAL;
          PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA journal_size_limit = {WAL_LIMIT};
