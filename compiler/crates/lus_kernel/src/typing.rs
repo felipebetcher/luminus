@@ -3662,6 +3662,12 @@ fn proj_field_type<S: Terms>(
     field: u32,
     at: Origin,
 ) -> Result<Value, Refusal> {
+    // A proof of an equality of two applications of one former reads, for
+    // each constructor, the equality of the types of its fields (`lang.md`
+    // 1.5).
+    if let Some(ty) = crate::equality::former_field(kernel, base_ty, field)? {
+        return Ok(ty);
+    }
     let base_value = eval(kernel, cx.env(), base)?;
     let earlier = |kernel: &mut Kernel<'_, S>| -> Result<Vec<Value>, Refusal> {
         (0..field)

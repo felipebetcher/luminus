@@ -587,3 +587,100 @@ fn a_match_on_a_proof_waits_where_its_indices_do_not_convert() {
     let (fx, f) = on_a_proof_variable(false);
     says(fx, f, false, Why::Mismatch);
 }
+
+/// `function (x: Nat) -> <result>`.
+fn from_nat(fx: &mut Fx, result: TermId) -> TermId {
+    let nat = fx.nat_ty();
+    let x = fx.erased("x", nat);
+    fx.b.pi(&[x], result)
+}
+
+#[test]
+fn an_equality_of_two_function_types_is_one_of_their_binders_and_results() {
+    // `function (e: Eq(Type, Nat -> Nat, Nat -> Unit)) -> (Eq(Type, Nat,
+    // Nat), function (y: Nat) -> Eq(Type, Nat, Unit)) { e }`.
+    let (fx, g) = proves(|fx| {
+        let Some(unit) = fx.b.signature.builtins().type_con(Known::PreludeUnit) else {
+            panic!("the fixture has Unit");
+        };
+        let sort = fx.sort();
+        let nat = fx.nat_ty();
+        let one = from_nat(fx, nat);
+        let unit_ty = fx.b.type_con(unit);
+        let other = from_nat(fx, unit_ty);
+        let ty = fx.eq_of(sort, one, other);
+        let e = fx.erased("e", ty);
+        let sort = fx.sort();
+        let (nat, again) = (fx.nat_ty(), fx.nat_ty());
+        let binder = fx.eq_of(sort, nat, again);
+        let sort = fx.sort();
+        let (nat, unit_ty) = (fx.nat_ty(), fx.b.type_con(unit));
+        let point = fx.eq_of(sort, nat, unit_ty);
+        let nat = fx.nat_ty();
+        let y = fx.many("y", nat);
+        let result = fx.b.pi(&[y], point);
+        let first = fx.many("x", binder);
+        let second = fx.many("result", result);
+        let both = fx.b.tuple_ty(&[first, second]);
+        let at = fx.var(0);
+        let body = fx.here(at);
+        (vec![e], both, body)
+    });
+    says(fx, g, true, Why::Mismatch);
+}
+
+#[test]
+fn two_tuple_types_of_two_lengths_are_not_equal() {
+    // `function (e: Eq(Type, (a: Nat), (a: Nat, b: Nat))) -> Empty { e }`.
+    let (fx, g) = proves(|fx| {
+        let sort = fx.sort();
+        let nat = fx.nat_ty();
+        let a = fx.erased("a", nat);
+        let short = fx.b.tuple_ty(&[a]);
+        let (nat, again) = (fx.nat_ty(), fx.nat_ty());
+        let (a, b) = (fx.erased("a", nat), fx.erased("b", again));
+        let long = fx.b.tuple_ty(&[a, b]);
+        let ty = fx.eq_of(sort, short, long);
+        let e = fx.erased("e", ty);
+        let empty = fx.empty;
+        let result = fx.b.type_con(empty);
+        let at = fx.var(0);
+        let body = fx.here(at);
+        (vec![e], result, body)
+    });
+    says(fx, g, true, Why::Mismatch);
+}
+
+#[test]
+fn an_equality_of_one_former_gives_the_equality_of_the_fields_of_each_constructor() {
+    // `function (e: Eq(Type, Le(0, 1), Le(2, 3))) -> Eq(Type, (k: Nat, rest:
+    // Le(0, k)), (k: Nat, rest: Le(2, k))) { e.1 }`: the field of
+    // `le_step`, at the parameters of each side.
+    let (fx, g) = proves(|fx| {
+        let le = fx.le;
+        let sort = fx.sort();
+        let (zero, one) = (fx.lit(0), fx.lit(1));
+        let left = fx.type_app(le, &[zero, one]);
+        let (two, three) = (fx.lit(2), fx.lit(3));
+        let right = fx.type_app(le, &[two, three]);
+        let ty = fx.eq_of(sort, left, right);
+        let e = fx.erased("e", ty);
+        let fields = |fx: &mut Fx, m: u64| {
+            let nat = fx.nat_ty();
+            let k = fx.erased("k", nat);
+            let (m, k_at) = (fx.lit(m), fx.var(0));
+            let rest_ty = fx.type_app(le, &[m, k_at]);
+            let rest = fx.erased("rest", rest_ty);
+            fx.b.tuple_ty(&[k, rest])
+        };
+        let sort = fx.sort();
+        let (mine, theirs) = (fields(fx, 0), fields(fx, 2));
+        let result = fx.eq_of(sort, mine, theirs);
+        let at = fx.var(0);
+        let name = fx.b.name("le_step");
+        let read = fx.b.add(Term::Proj(at, 1, name));
+        let body = fx.here(read);
+        (vec![e], result, body)
+    });
+    says(fx, g, true, Why::Mismatch);
+}

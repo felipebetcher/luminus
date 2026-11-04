@@ -1246,13 +1246,23 @@ pub fn take_apart<S: Terms>(
         // A proof that is no constructor is taken as the one constructor of
         // its claim, where its indices convert with that constructor's
         // (`lang.md` 1.5, 2.6): which proof stands is never read.
+        // A constructor under a cast is taken apart as that constructor of
+        // the type it is cast to, its fields cast there, whatever the
+        // indices: the branch is the value of the `match` (`lang.md` 1.5).
         _ => {
-            let taken = match data.of {
-                Some(of) => {
+            let under_cast = match scrutinee.kind() {
+                ValueKind::Cast(from, to, value, spine) if spine.is_empty() => {
+                    cast_fields(kernel, from, to, value)?
+                }
+                _ => None,
+            };
+            let taken = match (under_cast, data.of) {
+                (Some((ctor, fields)), _) => Some((ctor, fields.into())),
+                (None, Some(of)) => {
                     let of = eval(kernel, env, of)?;
                     proof_taken(kernel, scrutinee, &of, at)?
                 }
-                None => None,
+                (None, None) => None,
             };
             let Some((ctor, fields)) = taken else {
                 return match push_elim(scrutinee, Elim::Match(id, env.clone())) {
@@ -1361,9 +1371,13 @@ fn cast_step<S: Terms>(
 ) -> Result<Option<Value>, Refusal> {
     let at = Origin::CHECKER;
     match (from.kind(), to.kind()) {
-        (ValueKind::Pi(one, result, kind), ValueKind::Pi(other, other_result, other_kind))
-            if kind == other_kind =>
-        {
+        (ValueKind::Pi(one, result, kind), ValueKind::Pi(other, other_result, other_kind)) => {
+            let depth = from.reach().join_end(to.reach());
+            if kind != other_kind
+                && !crate::conv::one_kind(kernel, depth, (from, *kind), (to, *other_kind))
+            {
+                return Ok(None);
+            }
             let count = binder_count(kernel, other, at)?;
             if binder_count(kernel, one, at)? != count {
                 return Ok(None);
@@ -1463,8 +1477,101 @@ fn cast_step<S: Terms>(
             all.extend(cast_fields);
             make_ctor(kernel, *ctor, all, at).map(Some)
         }
+        // A tuple between two tuple types of one length is the tuple of its
+        // fields, each cast to its type there.
+        (ValueKind::TupleTy(one, _), ValueKind::TupleTy(other, _)) => {
+            if crate::forms::is_some_type(kernel, one)?
+                != crate::forms::is_some_type(kernel, other)?
+            {
+                return Ok(None);
+            }
+            let (list, other_list) = (binders(kernel, one, at)?, binders(kernel, other, at)?);
+            if list.len() != other_list.len() {
+                return Ok(None);
+            }
+            let value = whnf(kernel, value)?;
+            let fields: Vec<Value> = match value.kind() {
+                ValueKind::Tuple(fields) if fields.len() == list.len() => fields.to_vec(),
+                _ => return Ok(None),
+            };
+            Ok(Some(Value::new(ValueKind::Tuple(
+                cast_each(kernel, (one, &list), (other, &other_list), &fields)?.into(),
+            ))))
+        }
         _ => Ok(None),
     }
+}
+
+/// Each of `fields`, of the binders `from`, cast to the binder of `to` at
+/// the same place: from its type at the fields before it to its type at
+/// the cast fields before it (`lang.md` 1.5).
+fn cast_each<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    (from, list): (&Telescope, &[Binder]),
+    (to, other_list): (&Telescope, &[Binder]),
+    fields: &[Value],
+) -> Result<Vec<Value>, Refusal> {
+    let mut cast_fields: Vec<Value> = Vec::with_capacity(fields.len());
+    for (place, (binder, other_binder)) in list.iter().zip(other_list).enumerate() {
+        let field_ty = binder_type(kernel, from, binder, fields.get(..place).unwrap_or(&[]))?;
+        let other_ty = binder_type(kernel, to, other_binder, &cast_fields)?;
+        let Some(field) = fields.get(place) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        cast_fields.push(Value::new(ValueKind::Cast(
+            field_ty,
+            other_ty,
+            field.clone(),
+            Few::new(),
+        )));
+    }
+    Ok(cast_fields)
+}
+
+/// The fields a constructor under a cast has as a value of the type it is
+/// cast to: `value` at the parameters of `to`, each field cast to its type
+/// there, whatever the indices (`lang.md` 1.5). `None` where `value` is no
+/// constructor or the two types are not applications of its type.
+pub(crate) fn cast_fields<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    from: &Value,
+    to: &Value,
+    value: &Value,
+) -> Result<Option<(CtorId, Vec<Value>)>, Refusal> {
+    let from = whnf(kernel, from)?;
+    let to = whnf(kernel, to)?;
+    let value = whnf(kernel, value)?;
+    let (
+        ValueKind::TypeCon(id, args),
+        ValueKind::TypeCon(other_id, other_args),
+        ValueKind::Ctor(ctor, ctor_args),
+    ) = (from.kind(), to.kind(), value.kind())
+    else {
+        return Ok(None);
+    };
+    let (Some(decl), Some(owner)) = (kernel.signature.ctor(*ctor), kernel.signature.type_con(*id))
+    else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    if id != other_id || decl.type_con != *id {
+        return Ok(None);
+    }
+    let params = kernel.store.telescope_len(owner.params) as usize;
+    let (Some(mine), Some(theirs), Some(fields)) = (
+        args.get(..params),
+        other_args.get(..params),
+        ctor_args.get(params..),
+    ) else {
+        return Ok(None);
+    };
+    let source = Telescope::of_term(Env::new().extend(mine), decl.fields);
+    let target = Telescope::of_term(Env::new().extend(theirs), decl.fields);
+    let list = binders(kernel, &source, Origin::CHECKER)?;
+    if list.len() != fields.len() {
+        return Ok(None);
+    }
+    let cast = cast_each(kernel, (&source, &list), (&target, &list), fields)?;
+    Ok(Some((*ctor, cast)))
 }
 
 /// The four parts of a `cast`, by the run of terms that holds them: the

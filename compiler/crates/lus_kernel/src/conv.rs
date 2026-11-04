@@ -685,6 +685,71 @@ fn structural<S: Terms>(
     right: &Value,
     mode: Mode,
 ) -> Result<Answer, Refusal> {
+    let found = shapes(kernel, depth, left, right, mode)?;
+    if found != Answer::Different || mode != Mode::Unfold {
+        return Ok(found);
+    }
+    // Two values of a type that is all there is of its values are one
+    // wherever their type is known: a value that waits has the type its
+    // head gives through what waits on it (`lang.md` 1.5).
+    for value in [left, right] {
+        if let Some(ty) = type_of_waiting(kernel, depth, value)?
+            && skipped(kernel, depth, &ty)?
+        {
+            return Ok(Answer::Equal);
+        }
+    }
+    Ok(found)
+}
+
+/// The type of `value`, a value that waits on a variable, a global, a local
+/// function or a cast, read through the eliminations that wait on it: what
+/// its head's type gives them. `None` for any other value, and where the
+/// type of the head is not known.
+fn type_of_waiting<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    value: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let (head, ty, spine) = match value.kind() {
+        ValueKind::Var(lvl, spine) => match scope_at(kernel, depth).at_level(*lvl) {
+            Some(local) => (Value::var(*lvl), local.ty.clone(), spine),
+            None => return Ok(None),
+        },
+        ValueKind::Global(id, spine) => {
+            let ty = eval::declared_type(kernel, *id, Origin::CHECKER)?;
+            (Value::new(ValueKind::Global(*id, Few::new())), ty, spine)
+        }
+        ValueKind::Fix(id, env, spine) => {
+            let Some(data) = kernel.store.fix_data(*id) else {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+            };
+            let ty =
+                crate::typing::self_name_type(env, data.telescope, data.result, PiClass::Computed);
+            (
+                Value::new(ValueKind::Fix(*id, env.clone(), Few::new())),
+                ty,
+                spine,
+            )
+        }
+        ValueKind::Cast(from, to, cast, spine) => {
+            let head = ValueKind::Cast(from.clone(), to.clone(), cast.clone(), Few::new());
+            (Value::new(head), to.clone(), spine)
+        }
+        _ => return Ok(None),
+    };
+    crate::class::type_after(kernel, &head, &ty, spine)
+}
+
+/// The comparison of two values by their forms, as [`structural`] makes it
+/// before it reads their types.
+fn shapes<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     use ValueKind as V;
     match (left.kind(), right.kind()) {
         (V::Lam(one, c), V::Lam(other, d)) => {
@@ -1521,7 +1586,7 @@ fn join(out: &mut BTreeMap<u32, Taken>, read: &BTreeMap<u32, Taken>, binders: u3
 /// # Called by
 ///
 /// `structural`.
-fn one_kind<S: Terms>(
+pub(crate) fn one_kind<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     left: (&Value, lus_core::term::PiClass),

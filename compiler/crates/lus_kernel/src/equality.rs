@@ -76,9 +76,7 @@ pub(crate) fn unfolded<S: Terms>(
             let other = crate::claims::is_claim(kernel, cx, right)?;
             match (one, other) {
                 (true, true) => both_ways(kernel, *id, left, right),
-                (false, false) => Ok(formers(kernel, left, right)?
-                    .then(|| empty(kernel))
-                    .flatten()),
+                (false, false) => types(kernel, *id, &of, left, right),
                 _ => Ok(None),
             }
         }
@@ -98,6 +96,213 @@ pub(crate) fn unfolded<S: Terms>(
         },
         _ => literals(kernel, left, right),
     }
+}
+
+/// Two types of no claim, of the sort `of`: two function types are equal
+/// when their binders are, the target's against the source's, and their
+/// results under them; two tuple types when their fields are, each under
+/// the ones before it; and two types of two formers are not equal
+/// (`lang.md` 1.5). Two applications of one former and two sorts stay as
+/// they are.
+fn types<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+    of: &Value,
+    left: &Value,
+    right: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let left = whnf(kernel, left)?;
+    let right = whnf(kernel, right)?;
+    match (left.kind(), right.kind()) {
+        (ValueKind::Pi(one, result, kind), ValueKind::Pi(other, other_result, other_kind)) => {
+            let depth = left.reach().join_end(right.reach());
+            let count = crate::eval::binder_count(kernel, one, Origin::CHECKER)?;
+            if count != crate::eval::binder_count(kernel, other, Origin::CHECKER)?
+                || (kind != other_kind
+                    && !crate::conv::one_kind(kernel, depth, (&left, *kind), (&right, *other_kind)))
+            {
+                return Ok(empty(kernel));
+            }
+            functions(kernel, id, of, (one, result), (other, other_result)).map(Some)
+        }
+        (ValueKind::TupleTy(one, _), ValueKind::TupleTy(other, _)) => {
+            let (list, other_list) = (
+                binders(kernel, one, Origin::CHECKER)?,
+                binders(kernel, other, Origin::CHECKER)?,
+            );
+            if list.len() != other_list.len() {
+                return Ok(empty(kernel));
+            }
+            if crate::forms::is_some_type(kernel, one)?
+                != crate::forms::is_some_type(kernel, other)?
+            {
+                return Ok(None);
+            }
+            tuples(kernel, id, of, (one, &list), (other, &other_list)).map(Some)
+        }
+        _ => Ok(formers(kernel, &left, &right)?
+            .then(|| empty(kernel))
+            .flatten()),
+    }
+}
+
+/// `function (y_1: T_1, .., y_n: T_n) -> body`, erased, over `count` new
+/// variables: `build` gives the type of each binder and the body from them.
+fn erased_pi<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    names: &[Name],
+    count: usize,
+    build: impl FnOnce(&mut Kernel<'_, S>, &[Value]) -> Result<(Vec<Value>, Value), Refusal>,
+) -> Result<Value, Refusal> {
+    let number = u32::try_from(count).map_err(|_| kernel.refuse(Origin::CHECKER, Why::Limit))?;
+    let first = placeholders(kernel, number, Origin::CHECKER)?;
+    let vars = crate::eval::fresh(first, count);
+    let (types, body) = build(kernel, &vars)?;
+    let binders = (0..count)
+        .map(|at| made_binder(names.get(at).copied().unwrap_or(Name(0))))
+        .collect();
+    let telescope = Telescope::of_made(Made {
+        binders,
+        first,
+        types,
+        some: false,
+    });
+    let body = Closure::Value {
+        first,
+        count: number,
+        value: body,
+    };
+    Ok(Value::new(ValueKind::Pi(telescope, body, PiClass::Zero)))
+}
+
+/// The values of the source's binders that stand for `targets`, values of
+/// the target's: each cast back from its type in `to` to its type in
+/// `from`, in order.
+fn cast_back<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    (from, list): (&Telescope, &[Binder]),
+    (to, other_list): (&Telescope, &[Binder]),
+    targets: &[Value],
+) -> Result<(Vec<Value>, Vec<Value>), Refusal> {
+    let mut sources = Vec::with_capacity(targets.len());
+    let mut target_types = Vec::with_capacity(targets.len());
+    for (at, target) in targets.iter().enumerate() {
+        let (Some(binder), Some(other_binder)) = (list.get(at), other_list.get(at)) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let theirs = binder_type(kernel, to, other_binder, targets.get(..at).unwrap_or(&[]))?;
+        let mine = binder_type(kernel, from, binder, &sources)?;
+        target_types.push(theirs.clone());
+        sources.push(Value::new(ValueKind::Cast(
+            theirs,
+            mine,
+            target.clone(),
+            Few::new(),
+        )));
+    }
+    Ok((sources, target_types))
+}
+
+/// Two function types of `count` binders, equal: the tuple of `d_1` to
+/// `d_n`, each the equality of a binder of the target with the one of the
+/// source under the target's binders before it, and of the result, the
+/// equality of the two results under all of them.
+fn functions<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+    of: &Value,
+    (one, result): (&Telescope, &Closure),
+    (other, other_result): (&Telescope, &Closure),
+) -> Result<Value, Refusal> {
+    let at = Origin::CHECKER;
+    let (list, other_list) = (binders(kernel, one, at)?, binders(kernel, other, at)?);
+    let names: Vec<Name> = other_list.iter().map(|binder| binder.name).collect();
+    let mut fields = Vec::with_capacity(list.len() + 1);
+    for place in 0..list.len() {
+        let (Some(binder), Some(other_binder)) = (list.get(place), other_list.get(place)) else {
+            return Err(kernel.refuse(at, Why::Malformed));
+        };
+        let field = erased_pi(kernel, &names, place, |kernel, ys| {
+            let (xs, mut types) = cast_back(kernel, (one, &list), (other, &other_list), ys)?;
+            let theirs = binder_type(kernel, other, other_binder, ys)?;
+            let mine = binder_type(kernel, one, binder, &xs)?;
+            types.truncate(place);
+            Ok((types, eq(id, of.clone(), theirs, mine)))
+        })?;
+        // The first binder stands under none: its equality is no function.
+        let field = match (place, field.kind()) {
+            (0, ValueKind::Pi(_, Closure::Value { value, .. }, _)) => value.clone(),
+            _ => field,
+        };
+        fields.push(field);
+    }
+    let count = list.len();
+    let results = erased_pi(kernel, &names, count, |kernel, ys| {
+        let (xs, types) = cast_back(kernel, (one, &list), (other, &other_list), ys)?;
+        let source = crate::eval::open(kernel, result, &xs, at)?;
+        let target = crate::eval::open(kernel, other_result, ys, at)?;
+        Ok((types, eq(id, of.clone(), source, target)))
+    })?;
+    fields.push(results);
+    let mut field_names = names;
+    field_names.push(field_names.last().copied().unwrap_or(Name(0)));
+    made_tuple(kernel, &field_names, fields)
+}
+
+/// Two tuple types of `n` fields, equal: the tuple of `f_1` to `f_n`, each
+/// the equality of a field of the source with the one of the target under
+/// the source's fields before it, the target's read at them cast.
+fn tuples<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+    of: &Value,
+    (one, list): (&Telescope, &[Binder]),
+    (other, other_list): (&Telescope, &[Binder]),
+) -> Result<Value, Refusal> {
+    let names: Vec<Name> = list.iter().map(|binder| binder.name).collect();
+    let mut fields = Vec::with_capacity(list.len());
+    for place in 0..list.len() {
+        let (Some(binder), Some(other_binder)) = (list.get(place), other_list.get(place)) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let field = erased_pi(kernel, &names, place, |kernel, xs| {
+            // The target's fields before this one, the source's cast.
+            let (targets, mut types) = cast_back(kernel, (other, other_list), (one, list), xs)?;
+            let mine = binder_type(kernel, one, binder, xs)?;
+            let theirs = binder_type(kernel, other, other_binder, &targets)?;
+            types.truncate(place);
+            Ok((types, eq(id, of.clone(), mine, theirs)))
+        })?;
+        let field = match (place, field.kind()) {
+            (0, ValueKind::Pi(_, Closure::Value { value, .. }, _)) => value.clone(),
+            _ => field,
+        };
+        fields.push(field);
+    }
+    made_tuple(kernel, &names, fields)
+}
+
+/// The tuple type of `types`, none of which names another, each named so.
+fn made_tuple<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    names: &[Name],
+    types: Vec<Value>,
+) -> Result<Value, Refusal> {
+    let count =
+        u32::try_from(types.len()).map_err(|_| kernel.refuse(Origin::CHECKER, Why::Limit))?;
+    let first = placeholders(kernel, count, Origin::CHECKER)?;
+    let binders = (0..types.len())
+        .map(|at| made_binder(names.get(at).copied().unwrap_or(Name(0))))
+        .collect();
+    Ok(Value::new(ValueKind::TupleTy(
+        Telescope::of_made(Made {
+            binders,
+            first,
+            types,
+            some: false,
+        }),
+        None,
+    )))
 }
 
 /// The former `known` of the prelude, applied to nothing.
@@ -430,6 +635,59 @@ fn literals<S: Terms>(
         (ValueKind::Integer(_, one), ValueKind::Integer(_, other)) if one != other => empty(kernel),
         _ => None,
     })
+}
+
+/// The type of the field `field` of a proof of `ty`, where `ty` is an
+/// equality of two applications of one `type` at `Type`, which does not
+/// compute (`lang.md` 1.5): the equality of the types of the fields of its
+/// constructor of that number, the tuple type of them at the parameters of
+/// the left side against the same at the right side. The fields only, and
+/// nothing more: the types of the fields of two equal applications are
+/// equal. `None` for any other type.
+pub(crate) fn former_field<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+    field: u32,
+) -> Result<Option<Value>, Refusal> {
+    let ValueKind::TypeCon(id, args) = ty.kind() else {
+        return Ok(None);
+    };
+    let [of, left, right] = args.as_slice() else {
+        return Ok(None);
+    };
+    if !is_eq(kernel, *id) || !matches!(whnf(kernel, of)?.kind(), ValueKind::Sort(..)) {
+        return Ok(None);
+    }
+    let (left, right) = (whnf(kernel, left)?, whnf(kernel, right)?);
+    let (ValueKind::TypeCon(one, mine), ValueKind::TypeCon(other, theirs)) =
+        (left.kind(), right.kind())
+    else {
+        return Ok(None);
+    };
+    let Some(decl) = kernel.signature.type_con(*one) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let Some(&ctor) = decl.ctors.get(field as usize) else {
+        return Ok(None);
+    };
+    if one != other {
+        return Ok(None);
+    }
+    let params = kernel.store.telescope_len(decl.params) as usize;
+    let (Some(mine), Some(theirs), Some(fields)) = (
+        mine.get(..params),
+        theirs.get(..params),
+        kernel.signature.ctor(ctor).map(|ctor| ctor.fields),
+    ) else {
+        return Ok(None);
+    };
+    let tuple = |at: &[Value]| {
+        Value::new(ValueKind::TupleTy(
+            Telescope::of_term(crate::value::Env::new().extend(at), fields),
+            None,
+        ))
+    };
+    Ok(Some(eq(*id, of.clone(), tuple(mine), tuple(theirs))))
 }
 
 /// `ty` in weak head normal form, and what it stands for when it is an `Eq`
