@@ -931,6 +931,20 @@ fn abstract_match<'r>(
         }
         None => None,
     };
+    // The arguments of the scrutinee's type stand where it does.
+    let invert = match data.invert {
+        Some(invert) => {
+            let written: Vec<TermId> = ctx.cx().store().terms(invert).to_vec();
+            let mut made = Vec::with_capacity(written.len());
+            for term in written {
+                let (term, one) = abstract_in(ctx, term, sought, under, rec)?;
+                changed |= one;
+                made.push(term);
+            }
+            Some(ctx.cx_mut().store_mut().add_terms(&made))
+        }
+        None => None,
+    };
     if !changed {
         return Ok(None);
     }
@@ -940,6 +954,7 @@ fn abstract_match<'r>(
         motive,
         branches,
         default,
+        invert,
         ..data
     })))
 }
@@ -1427,6 +1442,27 @@ fn inductive<'r>(
         }
         None => None,
     };
+    // The arguments of the scrutinee's type, kept where the type has one
+    // constructor and it has no field: the `match` is then that
+    // constructor's branch once these indices are the constructor's
+    // (`lang.md` 2.3).
+    let fieldless = match ctors.as_slice() {
+        [only] => {
+            let decl = ctx.cx().signature().ctor(*only).copied();
+            let decl = decl.ok_or(ElabError::Core(CoreError::BadId))?;
+            ctx.cx().store().telescope_len(decl.fields) == 0
+        }
+        _ => false,
+    };
+    let invert = if fieldless {
+        let mut args = Vec::with_capacity(applied.len());
+        for value in applied {
+            args.push(ctx.quote(value)?);
+        }
+        Some(ctx.cx_mut().store_mut().add_terms(&args))
+    } else {
+        None
+    };
     let id = ctx.cx_mut().store_mut().add_match(MatchData {
         scrutinee: shape.scrutinee,
         type_con: Some(type_con),
@@ -1436,6 +1472,7 @@ fn inductive<'r>(
         default: default_body,
         on_a_binding: shape.named.is_some(),
         place,
+        invert,
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -2144,6 +2181,7 @@ pub(crate) fn open_token<'r>(
         default: None,
         on_a_binding: false,
         place: None,
+        invert: None,
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -3315,12 +3353,28 @@ impl<'r> Inline<'_, 'r> {
             },
             None => None,
         };
+        // The arguments of the scrutinee's type stand where it does.
+        let invert = match data.invert {
+            Some(invert) => {
+                let written: Vec<TermId> = ctx.cx().store().terms(invert).to_vec();
+                let mut made = Vec::with_capacity(written.len());
+                for term in written {
+                    match self.term(ctx, term, depth, mode, rec)? {
+                        Some(term) => made.push(term),
+                        None => return Ok(None),
+                    }
+                }
+                Some(ctx.cx_mut().store_mut().add_terms(&made))
+            }
+            None => None,
+        };
         let range = ctx.cx_mut().store_mut().add_branches(&branches);
         Ok(Some(ctx.cx_mut().store_mut().add_match(MatchData {
             scrutinee,
             motive,
             branches: range,
             default,
+            invert,
             ..data
         })))
     }
@@ -3663,6 +3717,7 @@ fn tuple<'r>(
         default,
         on_a_binding: shape.named.is_some(),
         place: None,
+        invert: None,
     });
     Ok(ctx.add(Term::Match(id), at))
 }

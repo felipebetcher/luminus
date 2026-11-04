@@ -1,0 +1,9 @@
+// A cast along a proof of `Eq(a, b)`, with `a` and `b` not the same, waits
+// on the proof (lang.md 2.3): it is not its value.
+
+Family = function (x: Nat) -> Type { Nat };
+
+apart = function (a: Nat, b: Nat, p: Eq(a, b), v: Nat)
+    -> Eq(cast(value = v, Family = Family, eq = p), v) {
+    .Refl   //~ ERROR LUS2001
+};

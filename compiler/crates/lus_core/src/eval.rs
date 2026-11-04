@@ -4746,7 +4746,16 @@ pub fn match_value<'r>(
 /// The branch of this constructor, or the catch-all when it has none. The body
 /// stands under the fields of the constructor, not under the parameters of its
 /// type.
-fn take_branch<'r>(
+///
+/// # Cost
+///
+/// One look along the branches for the constructor's, then the proofs of its
+/// hypotheses ([`branch_proofs`]) and one [`eval_at`] of its body.
+///
+/// # Called by
+///
+/// [`match_value`], `crate::conv::Conversion::branch_by_its_indices`.
+pub(crate) fn take_branch<'r>(
     cx: &Cx<'r>,
     data: &MatchData,
     ctor: Option<CtorId>,

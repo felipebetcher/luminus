@@ -274,6 +274,11 @@ impl TermStore {
                         out.add(of(place.at), 0);
                         out.add(of(place.access), 0);
                     }
+                    if let Some(invert) = data.invert {
+                        for &arg in self.terms(invert) {
+                            out.add(of(arg), 0);
+                        }
+                    }
                 }
                 Term::Fix(id) => {
                     let data = self.fix_data(id)?;

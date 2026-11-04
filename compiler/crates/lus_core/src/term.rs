@@ -566,6 +566,12 @@ pub struct MatchData {
     /// 2.6): the scrutinee is the value in that cell, erased, and the tag
     /// is read from the cell. `None` for a `match` on a value.
     pub place: Option<InPlace>,
+    /// The arguments of the type the scrutinee was checked at, its
+    /// parameters and then its indices, where the scrutinee stands: kept
+    /// for a type of one constructor with no field, whose `match` is that
+    /// constructor's branch once these indices are the constructor's
+    /// (`lang.md` 2.3). `None` takes nothing from the rule.
+    pub invert: Option<Range<TermId>>,
 }
 
 /// The cell a `match` on an address reads its tag from (`lang.md` 2.6).
@@ -686,7 +692,8 @@ lus_image::image_struct!(MatchData {
     branches,
     default,
     place,
-    on_a_binding
+    on_a_binding,
+    invert
 });
 lus_image::image_struct!(InPlace { at, access });
 

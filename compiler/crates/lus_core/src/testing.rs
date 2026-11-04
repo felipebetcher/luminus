@@ -536,8 +536,25 @@ impl Builder {
             default,
             on_a_binding: false,
             place: None,
+            invert: None,
         });
         self.add(Term::Match(id))
+    }
+
+    /// The same `match` keeping `args` as the arguments of the type its
+    /// scrutinee was checked at, as the elaborator keeps them for a type of
+    /// one constructor with no field (`lang.md` 2.3). A term that is not a
+    /// `match` comes back as it was.
+    pub fn with_invert(&mut self, term: TermId, args: &[TermId]) -> TermId {
+        let Some(Term::Match(id)) = self.store.term(term) else {
+            return term;
+        };
+        let Some(data) = self.store.match_data(id) else {
+            return term;
+        };
+        let invert = Some(self.store.add_terms(args));
+        let made = self.store.add_match(MatchData { invert, ..data });
+        self.add(Term::Match(made))
     }
 
     /// The same `match` with one branch given hypotheses: erased binders in

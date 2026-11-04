@@ -136,6 +136,7 @@ fn match_on(
         default: None,
         on_a_binding: false,
         place: None,
+        invert: None,
     });
     b.add(Term::Match(id))
 }

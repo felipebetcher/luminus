@@ -375,12 +375,17 @@ impl Tail {
             }),
             None => None,
         };
+        let invert = match data.invert {
+            Some(invert) => Some(self.list(store, invert, rec)?),
+            None => None,
+        };
         let made = MatchData {
             scrutinee: self.term_at(store, data.scrutinee, rec)?,
             motive: self.term_at(store, data.motive, rec)?,
             branches: store.add_branches(&branches),
             default,
             place,
+            invert,
             ..data
         };
         Ok(store.add_match(made))

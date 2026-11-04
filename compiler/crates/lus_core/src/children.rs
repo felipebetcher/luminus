@@ -275,6 +275,9 @@ pub fn each_child<S: Terms + ?Sized>(
                 out(Child::here(place.at));
                 out(Child::here(place.access));
             }
+            if let Some(invert) = data.invert {
+                terms(out, invert);
+            }
         }
         Term::Fix(id) => {
             let data = store.fix_data(id).ok_or(CoreError::BadId)?;
@@ -417,6 +420,10 @@ fn with_children(
                 }),
                 None => None,
             };
+            let invert = match data.invert {
+                Some(invert) => Some(terms_with(store, invert.len, &mut next)?),
+                None => None,
+            };
             let branches = store.add_branches(&branches);
             Term::Match(store.add_match(MatchData {
                 scrutinee,
@@ -424,6 +431,7 @@ fn with_children(
                 branches,
                 default,
                 place,
+                invert,
                 ..data
             }))
         }

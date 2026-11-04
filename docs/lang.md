@@ -1388,6 +1388,17 @@ compared. With `held_of(state: Pieces)` a `match` on `state.book`,
 are the same while `rest.book` is unknown: the branches read `state.book`
 only, and it is `rest.book` in both.
 
+A `match` on a value of a type with one constructor and no field, `Eq` and
+`Unit` among them, is the same as that constructor's branch once the
+indices of the value's type are the same as the constructor's: the
+constructor is then the one value the type can hold, so nothing is read of
+the value. With `p: Eq(a, a)`, `match p { .Refl { v } }` is `v`, and so
+`cast(v, p)` is `v`, whatever proof `p` is. With `p: Eq(a, b)` and `a` and
+`b` not the same, the `match` waits on `p` as any other does. The indices
+are those of the type the `match` was checked at, and comparing them solves
+no unknown: indices that hold one wait. A type whose one constructor has a
+field is not covered, `Acc` among them.
+
 **Constructors.** A constructor is written `.name` and takes its type from
 where it stands: the expected type in an expression, the matched type in a
 pattern. The type is the former exactly, with no look-through: `.None`

@@ -1,0 +1,17 @@
+// A `match` on a proof of `Eq(a, a)` is its branch whatever the proof is
+// (lang.md 2.3), so a cast along one is its value: along a variable, and
+// along `sym` of one, which waits on the variable. The hole of each finds
+// it by conversion (lang.md 3.2): a list is no number, so no arithmetic
+// hole of 3.1 reads it.
+
+Family = function (x: Nat) -> Type { List(Nat) };
+
+along_a_variable = function (a: Nat, p: Eq(a, a), v: List(Nat))
+    -> Eq(cast(value = v, Family = Family, eq = p), v) {
+    _
+};
+
+along_sym = function (a: Nat, p: Eq(a, a), v: List(Nat))
+    -> Eq(cast(value = v, Family = Family, eq = sym(p)), v) {
+    _
+};

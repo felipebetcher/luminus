@@ -296,6 +296,21 @@ fn ctor_match<S: Terms>(
     if *found != type_con {
         return Err(kernel.refuse_at(data.scrutinee, Why::Mismatch));
     }
+    // The arguments a `match` keeps of its scrutinee's type are the ones
+    // the scrutinee has: conversion reads the indices off them (`lang.md`
+    // 2.3), so what it keeps is checked against the type itself.
+    if let Some(invert) = data.invert {
+        let written: Vec<TermId> = kernel.store.terms(invert).to_vec();
+        if written.len() != args.len() {
+            return Err(kernel.refuse_at(data.scrutinee, Why::Mismatch));
+        }
+        for (term, arg) in written.iter().zip(args.iter()) {
+            let kept = eval(kernel, cx.env(), *term)?;
+            if !crate::conv::conv(kernel, cx.depth(), &kept, arg)? {
+                return Err(kernel.refuse_at(data.scrutinee, Why::Mismatch));
+            }
+        }
+    }
     let Some(ctors) = kernel
         .signature
         .type_con(type_con)

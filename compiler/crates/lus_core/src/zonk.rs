@@ -752,6 +752,14 @@ fn unsolved_in_spine<'r>(cx: &Cx<'r>, spine: &Spine<'r>, rec: u32) -> Option<Met
                             .or_else(|| unsolved_in_term(cx, place.access, rec))
                     })
                 })
+                .or_else(|| {
+                    data.invert.and_then(|invert| {
+                        cx.store()
+                            .terms(invert)
+                            .iter()
+                            .find_map(|arg| unsolved_in_term(cx, *arg, rec))
+                    })
+                })
                 .or_else(|| unsolved_in_env(cx, env, rec))
         }
     })
