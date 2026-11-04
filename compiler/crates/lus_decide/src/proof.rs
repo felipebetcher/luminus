@@ -1965,6 +1965,7 @@ fn carried<'r>(
             depth,
             (&tuple_value, &one_value, &other_value),
             [Name(0); 4],
+            None,
             0,
         )
     })?;

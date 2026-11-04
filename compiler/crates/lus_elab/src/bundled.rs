@@ -4,13 +4,14 @@
 //! the locals in scope.
 
 use lus_core::ids::{GlobalId, Origin, TermId};
+use lus_core::level::LevelGraph;
 use lus_decide::closed::{self, Scope};
 
 use crate::ctx::Ctx;
 use crate::error::Elab;
 
 /// The scope of the locals where the checker stands.
-fn scope_here<'r>(ctx: &mut Ctx<'_, 'r>) -> Scope<'r> {
+pub fn scope_here<'r>(ctx: &mut Ctx<'_, 'r>) -> Scope<'r> {
     Scope {
         depth: ctx.depth(),
         types: std::rc::Rc::from(ctx.types_in_scope().as_slice()),
@@ -56,4 +57,30 @@ pub fn ap_call<'r>(ctx: &mut Ctx<'_, 'r>, args: [TermId; 5], origin: Origin) -> 
     let scope = scope_here(ctx);
     let (cx, levels) = ctx.core_mut();
     Ok(closed::ap(cx, levels, &scope, args, origin)?)
+}
+
+/// What closes the family of an `ap` that the table of `Eq` writes where
+/// the checker stands, as `cong` and `cast` are closed (`lang.md` 2.5).
+pub struct Closer<'a, 'r> {
+    /// The levels the closing reads.
+    pub levels: &'a mut LevelGraph,
+    /// The scope of the locals where the checker stands.
+    pub scope: Scope<'r>,
+}
+
+impl<'r> lus_core::equality::FamilyCloser<'r> for Closer<'_, 'r> {
+    fn close(
+        &mut self,
+        cx: &mut lus_core::eval::Cx<'r>,
+        family: TermId,
+        index: TermId,
+    ) -> Result<Option<lus_core::equality::ClosedFamily>, lus_core::error::CoreError> {
+        closed::close_family(
+            cx,
+            self.levels,
+            &self.scope,
+            (family, index),
+            Origin::CHECKER,
+        )
+    }
 }

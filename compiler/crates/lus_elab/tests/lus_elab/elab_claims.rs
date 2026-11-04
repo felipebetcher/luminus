@@ -293,3 +293,19 @@ fn congruence_needs_the_equation_of_the_arguments() {
     ));
     assert_ne!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
+
+/// The family of the cast in the equality of a dependent field is closed
+/// over a value a lambda may not capture, as the casts the checker writes
+/// are: `v` is of a type variable, and the field's type names it. The type
+/// of `h.items` holds that cast, and `k` is bound at it.
+#[test]
+fn the_family_of_a_dependent_field_is_closed() {
+    let out = run("Spot = type (T: Type, v: T, n: Nat) { Spot };\n\
+         Tagged = type (T: Type, v: T) { Tagged(n: Nat, items: Spot(v, n)) };\n\
+         get = function (T: Type, v: T, a: Nat, b: Nat, x: Spot(v, a), y: Spot(v, b),\n\
+         \x20   h: Eq(Tagged.Tagged(x), Tagged.Tagged(y))) -> Eq(a, b) {\n\
+         \x20   k = h.items;\n\
+         \x20   h.n\n\
+         };\n");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+}

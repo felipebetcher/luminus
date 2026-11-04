@@ -1862,7 +1862,7 @@ fn equality_row<'r>(
     };
     let (ty, left, right) = (*ty, *left, *right);
     let names = [crate::ids::Name(0); 4];
-    let row = crate::equality::unfold_eq(cx, depth, (&ty, &left, &right), names, rec)?;
+    let row = crate::equality::unfold_eq(cx, depth, (&ty, &left, &right), names, None, rec)?;
     Ok(match row {
         Some(row) if matches!(force_at(cx, row, rec)?, Value::TupleTy(..)) => Some(row),
         _ => None,

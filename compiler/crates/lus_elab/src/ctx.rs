@@ -2459,8 +2459,20 @@ impl<'s, 'r> Ctx<'s, 'r> {
         ];
         let depth = self.depth();
         let types = Some(self.types_in_scope());
-        Ok(self.cx.with_scope_types(types, depth, |cx| {
-            lus_core::equality::unfold_eq(cx, depth, (&ty, &left, &right), names, 0)
+        // The row is written into the program, so a family it builds is
+        // closed against the capture rule (`lang.md` 2.5).
+        let scope = crate::bundled::scope_here(self);
+        let (cx, levels) = self.core_mut();
+        let mut closer = crate::bundled::Closer { levels, scope };
+        Ok(cx.with_scope_types(types, depth, |cx| {
+            lus_core::equality::unfold_eq(
+                cx,
+                depth,
+                (&ty, &left, &right),
+                names,
+                Some(&mut closer),
+                0,
+            )
         })?)
     }
 

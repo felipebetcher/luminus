@@ -72,11 +72,17 @@ pub fn unfold_eq<'r>(
     depth: Lvl,
     (ty, left, right): (&Value<'r>, &Value<'r>, &Value<'r>),
     names: EqNames,
+    closer: Option<&mut dyn FamilyCloser<'r>>,
     rec: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
+    let mut none = NoClosing;
+    let closer: &mut dyn FamilyCloser<'r> = match closer {
+        Some(closer) => closer,
+        None => &mut none,
+    };
     let builtins = *cx.signature().builtins();
     let (Some(eq), Some(unit), Some(empty)) = (
         builtins.type_con(Known::PreludeEq),
@@ -132,7 +138,7 @@ pub fn unfold_eq<'r>(
                 outer: identity(cx, depth),
                 binders: &binders,
             };
-            fields.equalities(cx, depth, eq, (&mine, &theirs))?
+            fields.equalities(cx, depth, eq, (&mine, &theirs), &mut *closer)?
         }
         Value::TypeCon(..) => {
             // Two closed numbers are compared as numbers, not one `.Succ` at
@@ -165,7 +171,7 @@ pub fn unfold_eq<'r>(
                         outer: Env::empty().extend(cx.region(), args.iter().take(params).cloned()),
                         binders: &binders,
                     };
-                    fields.equalities(cx, depth, eq, (&mine, &theirs))?
+                    fields.equalities(cx, depth, eq, (&mine, &theirs), &mut *closer)?
                 }
                 (Some(_), Some(_)) => Some(term_of_former(cx, empty)),
                 _ => None,
@@ -757,6 +763,7 @@ impl<'r> Fields<'_, 'r> {
         depth: Lvl,
         eq: TypeConId,
         (mine, theirs): (&[Value<'r>], &[Value<'r>]),
+        closer: &mut dyn FamilyCloser<'r>,
     ) -> Result<Option<TermId>, CoreError> {
         let binders = self.binders;
         if mine.len() != binders.len() || theirs.len() != binders.len() {
@@ -783,7 +790,7 @@ impl<'r> Fields<'_, 'r> {
             }
             let here = eval_at(cx, &left_env, binder.ty, 0)?;
             let from = quote(cx, at, &here, QuoteMode::Folded)?;
-            let proof = self.along(cx, (depth, place), (mine, theirs), &made)?;
+            let proof = self.along(cx, (depth, place), (mine, theirs), &made, &mut *closer)?;
             let cast = cx.store_mut().add_cast(
                 crate::term::CastData {
                     from,
@@ -813,25 +820,28 @@ impl<'r> Fields<'_, 'r> {
         (depth, place): (Lvl, usize),
         (mine, theirs): (&[Value<'r>], &[Value<'r>]),
         made: &[Binder],
+        closer: &mut dyn FamilyCloser<'r>,
     ) -> Result<TermId, CoreError> {
         let binders = self.binders;
         let earlier = crate::count(place);
         let at = Lvl(depth.0.saturating_add(earlier));
+        // The family and the two tuples name none of the earlier fields of
+        // the row, so they are written where the equality stands.
         let prefix = cx.store_mut().add_telescope(&binders[..place]);
         let prefix = cx
             .store_mut()
             .add(Term::TupleTy(prefix, None), Origin::CHECKER);
         let prefix = eval_at(cx, &self.outer, prefix, 0)?;
-        let prefix = quote(cx, at, &prefix, QuoteMode::Folded)?;
+        let prefix = quote(cx, depth, &prefix, QuoteMode::Folded)?;
         // The type as a function of the tuple of the earlier fields.
-        let whole = Value::var(at);
+        let whole = Value::var(depth);
         let mut env = self.outer;
         for (field, binder) in binders[..place].iter().enumerate() {
             let value = project(cx, whole, crate::count(field), binder.name)?;
             env = env.push(cx.region(), value);
         }
         let body = eval_at(cx, &env, binders[place].ty, 0)?;
-        let body = quote(cx, Lvl(at.0.saturating_add(1)), &body, QuoteMode::Folded)?;
+        let body = quote(cx, Lvl(depth.0.saturating_add(1)), &body, QuoteMode::Folded)?;
         let parameter =
             cx.store_mut()
                 .add_telescope(&[Binder::new(Name(0), prefix, Written::None, false)]);
@@ -842,16 +852,22 @@ impl<'r> Fields<'_, 'r> {
             let fields = cx.store_mut().add_terms(fields);
             cx.store_mut().add(Term::Tuple(ty, fields), Origin::CHECKER)
         };
-        let quoted = |cx: &mut Cx<'r>, side: &[Value<'r>]| -> Result<Vec<TermId>, CoreError> {
-            side[..place]
-                .iter()
-                .map(|field| quote(cx, at, field, QuoteMode::Folded))
-                .collect()
-        };
-        let left = quoted(cx, mine)?;
+        let quoted =
+            |cx: &mut Cx<'r>, side: &[Value<'r>], at: Lvl| -> Result<Vec<TermId>, CoreError> {
+                side[..place]
+                    .iter()
+                    .map(|field| quote(cx, at, field, QuoteMode::Folded))
+                    .collect()
+            };
+        let left = quoted(cx, mine, depth)?;
         let left = tuple(cx, prefix, &left);
-        let right = quoted(cx, theirs)?;
+        let right = quoted(cx, theirs, depth)?;
         let right = tuple(cx, prefix, &right);
+        // Where the family names a value the capture rule keeps out of a
+        // lambda, it is closed over it (`lang.md` 2.5).
+        let closed = closer.close(cx, family, prefix)?;
+        let up = |cx: &mut Cx<'r>, term: TermId| crate::weaken::weaken(cx, term, depth, earlier);
+        let (family, left, right) = (up(cx, family)?, up(cx, left)?, up(cx, right)?);
         // The earlier fields of the row, as a tuple of the row of the
         // earlier fields: each type moved from where the row writes it to
         // where the tuple type does.
@@ -876,16 +892,170 @@ impl<'r> Fields<'_, 'r> {
             .map(|field| Rows::var(cx, Lvl(depth.0.saturating_add(field)), at))
             .collect::<Result<_, _>>()?;
         let proofs = tuple(cx, row, &proofs);
-        Ok(cx.store_mut().add_ap(
-            crate::term::ApData {
-                family,
-                left,
-                right,
-                eq: proofs,
-            },
-            Origin::CHECKER,
-        ))
+        match closed {
+            Some(closed) => {
+                let closed = closed.weakened(cx, depth, earlier)?;
+                closed_ap(
+                    cx,
+                    &closed,
+                    [left, right, proofs],
+                    (at, [Name(0), Name(0)]),
+                    Origin::CHECKER,
+                )
+            }
+            None => Ok(cx.store_mut().add_ap(
+                crate::term::ApData {
+                    family,
+                    left,
+                    right,
+                    eq: proofs,
+                },
+                Origin::CHECKER,
+            )),
+        }
     }
+}
+
+/// A family closed over the values of the scope it named that the capture
+/// rule keeps out of a lambda (`lang.md` 2.5), as terms where the family
+/// stands.
+#[derive(Clone, Copy, Debug)]
+pub struct ClosedFamily {
+    /// The tuple type of the values, each field typed by the ones before.
+    pub held_ty: TermId,
+    /// The tuple of the values, as they stand in the scope.
+    pub held: TermId,
+    /// `function (held, x) { .. }`, which names none of them.
+    pub function: TermId,
+    /// The type of the family's binder, as `function (held) { .. }`.
+    pub index: TermId,
+}
+
+impl ClosedFamily {
+    /// The same, written `by` binders further in than `depth`.
+    ///
+    /// # Cost
+    ///
+    /// One [`crate::weaken::weaken`] of each of the four terms.
+    pub fn weakened(&self, cx: &mut Cx<'_>, depth: Lvl, by: u32) -> Result<Self, CoreError> {
+        Ok(ClosedFamily {
+            held_ty: crate::weaken::weaken(cx, self.held_ty, depth, by)?,
+            held: crate::weaken::weaken(cx, self.held, depth, by)?,
+            function: crate::weaken::weaken(cx, self.function, depth, by)?,
+            index: crate::weaken::weaken(cx, self.index, depth, by)?,
+        })
+    }
+}
+
+/// What closes the family of an `ap` the table writes, where the caller
+/// knows the scope the rule reads (`lang.md` 2.5).
+pub trait FamilyCloser<'r> {
+    /// `family`, a function of one binder of type `index`, closed over what
+    /// it names that the rule keeps out, or `None` where it names nothing
+    /// of that kind.
+    fn close(
+        &mut self,
+        cx: &mut Cx<'r>,
+        family: TermId,
+        index: TermId,
+    ) -> Result<Option<ClosedFamily>, CoreError>;
+}
+
+/// The closer of a caller that writes nothing into the program: a family
+/// stays as it is.
+struct NoClosing;
+
+impl<'r> FamilyCloser<'r> for NoClosing {
+    fn close(
+        &mut self,
+        _: &mut Cx<'r>,
+        _: TermId,
+        _: TermId,
+    ) -> Result<Option<ClosedFamily>, CoreError> {
+        Ok(None)
+    }
+}
+
+/// `ap(family, left, right, eq)` with the family closed: the `ap` of a
+/// family over the pair of the values `closed` holds and its binder,
+/// between the pairs of the values with each side, along the pair of
+/// `.Refl` and `eq`, which the equality of two pairs computes to (`lang.md`
+/// 1.5). Every term stands at `depth`; `names` names the two fields of the
+/// pair.
+///
+/// # Cost
+///
+/// A few terms written, and two [`crate::weaken::weaken`] walks of each of
+/// `closed`'s terms and of the sides.
+pub fn closed_ap(
+    cx: &mut Cx<'_>,
+    closed: &ClosedFamily,
+    [left, right, eq]: [TermId; 3],
+    (depth, [held_name, blank]): (Lvl, [Name; 2]),
+    origin: Origin,
+) -> Result<TermId, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let (Some(refl), Some(equal)) = (
+        builtins.ctor(Known::PreludeEqCtorRefl),
+        builtins.type_con(Known::PreludeEq),
+    ) else {
+        return Err(CoreError::Malformed);
+    };
+    let apply = |cx: &mut Cx<'_>, head: TermId, args: &[TermId]| {
+        let range = cx.store_mut().add_terms(args);
+        cx.store_mut().add(Term::App(head, range), origin)
+    };
+    let up = |cx: &mut Cx<'_>, term: TermId| crate::weaken::weaken(cx, term, depth, 1);
+    // `(held: H, x: index(held))`.
+    let index_up = up(cx, closed.index)?;
+    let first = cx.store_mut().add(Term::Var(Ix(0)), origin);
+    let x_ty = apply(cx, index_up, &[first]);
+    let pair = cx.store_mut().add_telescope(&[
+        Binder::new(held_name, closed.held_ty, Written::None, false),
+        Binder::new(blank, x_ty, Written::None, false),
+    ]);
+    let pair = cx.store_mut().add(Term::TupleTy(pair, None), origin);
+    // `function (p: pair) { function(p.held, p.x) }`.
+    let function = up(cx, closed.function)?;
+    let whole = cx.store_mut().add(Term::Var(Ix(0)), origin);
+    let held = cx.store_mut().add(Term::Proj(whole, 0, held_name), origin);
+    let x = cx.store_mut().add(Term::Proj(whole, 1, blank), origin);
+    let body = apply(cx, function, &[held, x]);
+    let parameter = cx
+        .store_mut()
+        .add_telescope(&[Binder::new(blank, pair, Written::None, false)]);
+    let family = cx.store_mut().add(Term::Lam(parameter, body), origin);
+    let tuple = |cx: &mut Cx<'_>, ty: TermId, fields: &[TermId]| {
+        let fields = cx.store_mut().add_terms(fields);
+        cx.store_mut().add(Term::Tuple(ty, fields), origin)
+    };
+    let one = tuple(cx, pair, &[closed.held, left]);
+    let other = tuple(cx, pair, &[closed.held, right]);
+    // `(.Refl, eq)`, typed as the equality of the two pairs computes.
+    let former = cx.store_mut().add(Term::TypeCon(equal), origin);
+    let first_ty = apply(cx, former, &[closed.held_ty, closed.held, closed.held]);
+    let index_up = up(cx, closed.index)?;
+    let held_up = up(cx, closed.held)?;
+    let left_up = up(cx, left)?;
+    let right_up = up(cx, right)?;
+    let x_there = apply(cx, index_up, &[held_up]);
+    let former_up = cx.store_mut().add(Term::TypeCon(equal), origin);
+    let second_ty = apply(cx, former_up, &[x_there, left_up, right_up]);
+    let row = cx.store_mut().add_telescope(&[
+        Binder::new(held_name, first_ty, Written::None, false),
+        Binder::new(blank, second_ty, Written::None, false),
+    ]);
+    let row = cx.store_mut().add(Term::TupleTy(row, None), origin);
+    let reflexive = cx.store_mut().add(Term::Ctor(refl), origin);
+    let reflexive = apply(cx, reflexive, &[closed.held_ty, closed.held]);
+    let proof = tuple(cx, row, &[reflexive, eq]);
+    let data = crate::term::ApData {
+        family,
+        left: one,
+        right: other,
+        eq: proof,
+    };
+    Ok(cx.store_mut().add_ap(data, origin))
 }
 
 /// A value written with a constructor, as that constructor and its fields:

@@ -1053,9 +1053,14 @@ impl<'r> Conversion<'_, 'r> {
         }
         let names = [Name(0); 4];
         let computed = |run: &mut Self, parts: Option<[Value<'r>; 3]>| match parts {
-            Some([ty, one, other]) => {
-                crate::equality::unfold_eq(run.cx, at.depth, (&ty, &one, &other), names, at.rec)
-            }
+            Some([ty, one, other]) => crate::equality::unfold_eq(
+                run.cx,
+                at.depth,
+                (&ty, &one, &other),
+                names,
+                None,
+                at.rec,
+            ),
             None => Ok(None),
         };
         let left_now = computed(self, mine)?;
