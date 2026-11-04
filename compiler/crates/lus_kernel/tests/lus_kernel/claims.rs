@@ -932,3 +932,97 @@ fn a_variable_of_a_type_of_two_values_is_neither() {
     );
     says(fx, g, false, Why::Mismatch);
 }
+
+/// `Small = prop type (n: Nat) { Small }`: a claim with a parameter.
+fn small(fx: &mut Fx) -> TypeConId {
+    let name = fx.b.name("Small");
+    let nat = fx.nat_ty();
+    let n = fx.erased("n", nat);
+    let params = fx.b.telescope(&[n]);
+    let indices = fx.b.telescope(&[]);
+    let level = fx.b.level();
+    let id = fx.b.signature.add_type_con(TypeConDecl {
+        name,
+        params,
+        indices,
+        level,
+        class: Some(Class::Zero),
+        claim: true,
+        ctors: Vec::new(),
+        tagged: None,
+    });
+    fx.b.declare_ctor(id, "Small", &[], &[]);
+    id
+}
+
+/// `function (i: Nat, j: Nat, p: Small(i), q: Small(j), e: Eq(Nat, i,
+/// <right>)) -> Eq((n: Nat, proof: Small(n)), (i, p), (j, q)) { (e,
+/// Unit.Unit) }`, the tuple written at `(n: Eq(Nat, i, <right>), proof:
+/// Unit)`: the equality of the second fields is at a claim, so it is `Unit`
+/// (`lang.md` 1.5), and the constructor of `Unit` proves it.
+fn pairs_with_a_proof(right_is_j: bool) -> (Fx, GlobalId) {
+    proves(|fx| {
+        let small = small(fx);
+        let nat = fx.nat_ty();
+        let i = fx.erased("i", nat);
+        let nat = fx.nat_ty();
+        let j = fx.erased("j", nat);
+        // Under [i, j].
+        let i_at = fx.var(1);
+        let ty = fx.type_app(small, &[i_at]);
+        let p = fx.erased("p", ty);
+        // Under [i, j, p].
+        let j_at = fx.var(1);
+        let ty = fx.type_app(small, &[j_at]);
+        let q = fx.erased("q", ty);
+        // Under [i, j, p, q].
+        let row = |fx: &mut Fx, under: u32| {
+            let nat = fx.nat_ty();
+            let i_at = fx.var(3 + under);
+            let right = fx.var(if right_is_j { 2 + under } else { 3 + under });
+            fx.eq_of(nat, i_at, right)
+        };
+        let ty = row(fx, 0);
+        let e = fx.erased("e", ty);
+        // Under [i, j, p, q, e].
+        let pair_ty = |fx: &mut Fx| {
+            let nat = fx.nat_ty();
+            let n = fx.erased("n", nat);
+            let n_at = fx.var(0);
+            let ty = fx.type_app(small, &[n_at]);
+            let proof = fx.erased("proof", ty);
+            fx.b.tuple_ty(&[n, proof])
+        };
+        let ty = pair_ty(fx);
+        let (i_at, p_at) = (fx.var(4), fx.var(2));
+        let left = fx.b.tuple(ty, &[i_at, p_at]);
+        let ty = pair_ty(fx);
+        let (j_at, q_at) = (fx.var(3), fx.var(1));
+        let right = fx.b.tuple(ty, &[j_at, q_at]);
+        let ty = pair_ty(fx);
+        let result = fx.eq_of(ty, left, right);
+        let ty = row(fx, 1);
+        let n = fx.many("n", ty);
+        let ty = unit_ty(fx);
+        let proof = fx.many("proof", ty);
+        let written = fx.b.tuple_ty(&[n, proof]);
+        let e_at = fx.var(0);
+        let unit = fx.unit;
+        let unit = fx.ctor(unit);
+        let made = fx.b.tuple(written, &[e_at, unit]);
+        let body = fx.here(made);
+        (vec![i, j, p, q, e], result, body)
+    })
+}
+
+#[test]
+fn the_equality_of_a_proof_field_is_proved_by_the_value_of_unit() {
+    let (fx, g) = pairs_with_a_proof(true);
+    says(fx, g, true, Why::Mismatch);
+}
+
+#[test]
+fn the_equality_of_the_other_fields_is_still_owed() {
+    let (fx, g) = pairs_with_a_proof(false);
+    says(fx, g, false, Why::Mismatch);
+}
