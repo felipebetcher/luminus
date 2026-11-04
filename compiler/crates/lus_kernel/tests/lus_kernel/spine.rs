@@ -575,6 +575,83 @@ fn a_cast_between_types_that_convert_is_its_value() {
     ));
 }
 
+/// A cast between two function types that do not convert is the function
+/// that casts its argument back and its result forward; a cast of a
+/// constructor between two applications of its type is that constructor
+/// with its fields cast (`lang.md` 1.5).
+#[test]
+fn a_cast_computes_on_the_structure_of_its_types() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    // Under [A, B]: `function (x: Nat) -> A` and `function (x: Nat) -> B`.
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let a = f.b().var(2);
+    let from = f.b().pi(&[x], a);
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let b = f.b().var(1);
+    let to = f.b().pi(&[x], b);
+    // `Pair(Nat, A)` and `Pair(Nat, B)`, and `pair(Nat, A, 1, a)` with `a`
+    // the third variable.
+    let (pair, pair_of) = (f.p.pair, f.p.pair_of);
+    let head = f.b().type_con(pair);
+    let a = f.b().var(2);
+    let pair_from = f.b().app(head, &[nat, a]);
+    let head = f.b().type_con(pair);
+    let b = f.b().var(1);
+    let pair_to = f.b().app(head, &[nat, b]);
+    let head = f.b().ctor(pair_of);
+    let (a, one, value) = (f.b().var(2), f.b().nat_lit(1), f.b().var(0));
+    let made = f.b().app(head, &[nat, a, one, value]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let env = Env::new()
+        .push(Value::var(Lvl(0)))
+        .push(Value::var(Lvl(1)))
+        .push(Value::var(Lvl(2)));
+    let mut read = |term| match eval(&mut k, &env, term) {
+        Ok(value) => value,
+        Err(refusal) => panic!("the term evaluates: {refusal:?}"),
+    };
+    let (from, to, pair_from, pair_to, made) = (
+        read(from),
+        read(to),
+        read(pair_from),
+        read(pair_to),
+        read(made),
+    );
+    let function = Value::var(Lvl(2));
+    let cast = |from: &Value, to: &Value, value: &Value| {
+        Value::new(ValueKind::Cast(
+            from.clone(),
+            to.clone(),
+            value.clone(),
+            Default::default(),
+        ))
+    };
+    let cast_function = cast(&from, &to, &function);
+    assert!(matches!(
+        whnf(&mut k, &cast_function).map(|value| matches!(value.kind(), ValueKind::Lam(..))),
+        Ok(true)
+    ));
+    let cast_pair = cast(&pair_from, &pair_to, &made);
+    let Ok(normal) = whnf(&mut k, &cast_pair) else {
+        panic!("the cast computes");
+    };
+    let ValueKind::Ctor(ctor, args) = normal.kind() else {
+        panic!("a cast of a constructor is that constructor");
+    };
+    assert_eq!(*ctor, f.p.pair_of);
+    assert_eq!(args.len(), 4);
+    // The second parameter is now `B`, and the first field, cast from `Nat`
+    // to `Nat`, is the number it was.
+    assert_eq!(
+        conv(&mut k, Lvl(3), &args[1], &Value::var(Lvl(1))),
+        Ok(true)
+    );
+    let one = Value::new(ValueKind::Nat(BigUint::from(1u32)));
+    assert_eq!(conv(&mut k, Lvl(3), &args[2], &one), Ok(true));
+}
+
 #[test]
 fn a_literal_converts_with_its_succ_chain() {
     let mut f = Fixture::new();

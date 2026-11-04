@@ -1337,6 +1337,136 @@ pub(crate) fn proof_taken<S: Terms>(
     Ok(Some((ctor, fields)))
 }
 
+/// What `cast(from, to, _, value)` computes to on the structure of its two
+/// types, in weak head normal form, where they do not convert (`lang.md`
+/// 1.5). Between two function types of one kind and as many binders, it is
+/// the function that casts each argument back and the result forward.
+/// Between two applications of one `type`, on a constructor, it is that
+/// constructor at the other parameters with each field cast to its type
+/// there, where the indices it then fixes convert with the other ones.
+/// `None` for any other cast, which waits. No proof is built: no rule reads
+/// one.
+///
+/// # Cost
+///
+/// For two function types, one evaluation of each binder type and of the two
+/// results under fresh variables. For a constructor, one `whnf` of the value,
+/// one evaluation of each field type at the two parameters, and one
+/// [`crate::conv::conv`] for each index.
+fn cast_step<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    from: &Value,
+    to: &Value,
+    value: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let at = Origin::CHECKER;
+    match (from.kind(), to.kind()) {
+        (ValueKind::Pi(one, result, kind), ValueKind::Pi(other, other_result, other_kind))
+            if kind == other_kind =>
+        {
+            let count = binder_count(kernel, other, at)?;
+            if binder_count(kernel, one, at)? != count {
+                return Ok(None);
+            }
+            let number = u32::try_from(count).map_err(|_| kernel.refuse(at, Why::Limit))?;
+            let first = placeholders(kernel, number, at)?;
+            let given = fresh(first, count);
+            let (list, other_list) = (binders(kernel, one, at)?, binders(kernel, other, at)?);
+            let mut back: Vec<Value> = Vec::with_capacity(count);
+            for (place, (binder, other_binder)) in list.iter().zip(&other_list).enumerate() {
+                let theirs = binder_type(
+                    kernel,
+                    other,
+                    other_binder,
+                    given.get(..place).unwrap_or(&[]),
+                )?;
+                let mine = binder_type(kernel, one, binder, &back)?;
+                let Some(arg) = given.get(place) else {
+                    return Err(kernel.refuse(at, Why::Malformed));
+                };
+                back.push(Value::new(ValueKind::Cast(
+                    theirs,
+                    mine,
+                    arg.clone(),
+                    Few::new(),
+                )));
+            }
+            let source = open(kernel, result, &back, at)?;
+            let target = open(kernel, other_result, &given, at)?;
+            let called = apply(kernel, value, back, at)?;
+            let body = Value::new(ValueKind::Cast(source, target, called, Few::new()));
+            Ok(Some(Value::new(ValueKind::Lam(
+                other.clone(),
+                Closure::Value {
+                    first,
+                    count: number,
+                    value: body,
+                },
+            ))))
+        }
+        (ValueKind::TypeCon(id, args), ValueKind::TypeCon(other_id, other_args))
+            if id == other_id =>
+        {
+            let value = whnf(kernel, value)?;
+            let ValueKind::Ctor(ctor, ctor_args) = value.kind() else {
+                return Ok(None);
+            };
+            let (Some(decl), Some(owner)) =
+                (kernel.signature.ctor(*ctor), kernel.signature.type_con(*id))
+            else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            let (fields_of, params) = (
+                decl.fields,
+                kernel.store.telescope_len(owner.params) as usize,
+            );
+            let (Some(mine), Some(theirs), Some(fields)) = (
+                args.get(..params),
+                other_args.get(..params),
+                ctor_args.get(params..),
+            ) else {
+                return Ok(None);
+            };
+            let source = Telescope::of_term(Env::new().extend(mine), fields_of);
+            let target = Telescope::of_term(Env::new().extend(theirs), fields_of);
+            let list = binders(kernel, &source, at)?;
+            if list.len() != fields.len() {
+                return Ok(None);
+            }
+            let mut cast_fields: Vec<Value> = Vec::with_capacity(fields.len());
+            for (place, binder) in list.iter().enumerate() {
+                let field_ty =
+                    binder_type(kernel, &source, binder, fields.get(..place).unwrap_or(&[]))?;
+                let other_ty = binder_type(kernel, &target, binder, &cast_fields)?;
+                let Some(field) = fields.get(place) else {
+                    return Err(kernel.refuse(at, Why::Malformed));
+                };
+                cast_fields.push(Value::new(ValueKind::Cast(
+                    field_ty,
+                    other_ty,
+                    field.clone(),
+                    Few::new(),
+                )));
+            }
+            let fixed = crate::matching::result_indices(kernel, *ctor, theirs, &cast_fields)?;
+            let wanted = other_args.get(params..).unwrap_or(&[]);
+            if fixed.len() != wanted.len() {
+                return Ok(None);
+            }
+            for (index, given) in fixed.iter().zip(wanted) {
+                let depth = index.reach().join_end(given.reach());
+                if !crate::conv::conv(kernel, depth, index, given)? {
+                    return Ok(None);
+                }
+            }
+            let mut all: Few<Value> = theirs.iter().cloned().collect();
+            all.extend(cast_fields);
+            make_ctor(kernel, *ctor, all, at).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
 /// The four parts of a `cast`, by the run of terms that holds them: the
 /// type it is from, the type it is to, the proof and the value. `None`
 /// where the run holds another number of terms.
@@ -2413,14 +2543,21 @@ fn step_at_head<S: Terms>(
         // Cast-Refl (`lang.md` 1.5): a `cast` between two types that convert
         // is its value, whatever its proof. It is asked of the two types as
         // they are, once neither computes further.
+        // Otherwise a cast between two function types, and one of a
+        // constructor between two applications of its type, compute on the
+        // structure of the two types (`lang.md` 1.5).
         ValueKind::Cast(from, to, cast, spine) => {
             let depth = from.reach().join_end(to.reach());
             let from = whnf(kernel, from)?;
             let to = whnf(kernel, to)?;
-            if !crate::conv::conv(kernel, depth, &from, &to)? {
+            let reduced = match crate::conv::conv(kernel, depth, &from, &to)? {
+                true => Some(cast.clone()),
+                false => cast_step(kernel, &from, &to, cast)?,
+            };
+            let Some(reduced) = reduced else {
                 return Ok(None);
-            }
-            replay(kernel, cast.clone(), spine, Origin::CHECKER)?
+            };
+            replay(kernel, reduced, spine, Origin::CHECKER)?
         }
         _ => return Ok(None),
     };
