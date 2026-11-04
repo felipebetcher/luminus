@@ -482,6 +482,11 @@ fn widened(precision: Precision, bits: u64) -> f64 {
 ///
 /// Constant time: one test or one comparison of the floats of Rust.
 ///
+/// # Mirrors
+///
+/// `lus_kernel::floats::decided` checks this again: which claim of a test or
+/// a comparison holds of two float literals (`lang.md` 2.11).
+///
 /// # Called by
 ///
 /// `crate::eval::float_call`.

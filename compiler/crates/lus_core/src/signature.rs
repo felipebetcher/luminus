@@ -446,6 +446,10 @@ pub struct Equations {
 
 impl Equations {
     /// Every slot of a proof, in a fixed order.
+    ///
+    /// # Cost
+    ///
+    /// Constant time to make: the iterator walks the twenty-one slots.
     pub fn slots_mut(&mut self) -> impl Iterator<Item = &mut Option<DecidedId>> {
         [&mut self.lt_yes, &mut self.lt_no, &mut self.eq_no]
             .into_iter()
