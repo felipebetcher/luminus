@@ -611,7 +611,9 @@ each of its branches does.
 `prop Type` has levels as `Type` has, inferred the same way. A function type
 whose result is a claim is a claim at the greatest level of its parameter
 types and of its result, so a claim that quantifies over `prop Type` lives
-one level above it. No sort is impredicative.
+one level above it. No sort is impredicative. The equality a `cast` is
+along, and the `ap` that proves it, add no constraint between levels: they
+are at every level, as the equality of CIC^obs is (section 1.5).
 
 ### 1.5 Conversion and equality
 
@@ -627,16 +629,18 @@ A value `e` of a tuple type is convertible with the tuple of its fields,
 `(a = e.a, b = e.b)`, and a value of a `type` of one constructor and no
 index with that constructor applied to its fields, `.C(a = e.a, b = e.b)`,
 where the tuple or the constructor has a field. A type of one constructor
-with no field, or a tuple type of no field, is all there is of its values:
-two of them are one where conversion reads the type they are declared at,
-as two tokens are (below), so two values of `Unit` given for one binder are
-one.
+with no field and no index, or a tuple type of no field, has one value, that
+constructor or that tuple: a value of it is that value wherever conversion
+reads its type, the type it is declared at or the type of the variable it
+is. So `u: Unit` is convertible with `Unit.Unit`.
 
 **Claims.** Two proofs of one claim are convertible. Conversion takes two
 applications apart argument by argument, and skips two arguments whose
 binder is declared of a claim, two fields whose type is a claim and two
-items of a list of claims: it reads the declared type, and never asks which
-terms are proofs.
+items of a list of claims: it reads the declared type, of a former, a
+constructor, a global or a variable of the scope, and never asks which terms
+are proofs. A comparison knows the type of each variable of the scope it is
+made in, and of none other.
 
 **Lemmas.** A function whose result type is a claim is a **lemma**. A call
 of a lemma is never unfolded: its value is a proof, and no rule reads a
@@ -659,21 +663,28 @@ the checker computes from `T` once the head of `T` is known:
 | a function type `function (x: A) -> B` | `function (x: A) -> Eq(a(x), b(x))` |
 | `prop Type`, or any sort where `a` and `b` are claims | `(to: function (p: a) -> b, back: function (q: b) -> a)` |
 | a claim | `Unit` |
-| a tuple type | the tuple of the equalities of the fields |
-| a `type`, `a` and `b` written with one constructor | the tuple of the equalities of its fields |
+| a tuple type | the tuple of the equalities of the fields, each under the earlier ones |
+| a `type`, `a` and `b` written with one constructor | the tuple of the equalities of its fields, each under the earlier ones |
 | a `type`, `a` and `b` written with two constructors | `Empty` |
 | `Quotient(U, r)`, `a` and `b` written `.Class(u)` and `.Class(v)` | `r(u, v)` |
-| `Type`: two function types | the equality of the parameter types, and under it the equality of the result types |
+| `Type`: two function types of one kind | the equality of the parameter types, and under it the equality of the result types; `Empty` where they have different counts of parameters |
+| `Type`: two tuple types | the equality of each field type, under the earlier fields cast from one to the other; `Empty` where they have different lengths |
 | `Type`: two different formers, or a former and a function type, neither a claim | `Empty` |
 | `Type`: two applications of one former | a claim whose projections give, for each constructor, the equality of the types of its fields, and nothing more |
 
 The rows are tried in this order, so a claim gives `Unit` whatever its
 form. A field of a side is its component where the side is written with the
-tuple or the constructor, and its projection otherwise. Where the type of a
-field mentions an earlier field, the tuple and the `type` rows do not
-compute: the equality stays as it is written, and its proofs are `.Refl` and
-the hypotheses that say it. Where `a` or `b` is stuck, `Eq(a, b)` is stuck
-with it. An integer, a float,
+tuple or the constructor, and its projection otherwise. A field whose type
+mentions earlier fields is compared as CIC^obs compares a dependent pair:
+the field of `a` is cast to that type at the fields of `b`, along `ap` of
+the type over the tuple of the earlier fields (below), and is equal there to
+the field of `b`. The earlier equalities of the tuple prove the earlier
+fields equal for that `ap`. With `Sized = type { Sized(n: Nat, xs:
+Array(u64, n)) }`, `Eq(Sized.Sized(xs, n = n), Sized.Sized(xs = ys, n = m))`
+is the tuple of `Eq(n, m)` and of the equality of `xs` cast along it with
+`ys`, so `(e, f)` proves it from `e: Eq(n, m)` and `f: Eq(cast(value = xs,
+Family = function (k: Nat) -> Type { Array(u64, k) }, eq = e), ys)`. Where
+`a` or `b` is stuck, `Eq(a, b)` is stuck with it. An integer, a float,
 an address and an array are compared as the types they stand for (sections
 2.10 and 2.11). `.Refl` proves `Eq(a, a)` at every `T`. Two proofs of one
 equality are one value, as two proofs of any claim are, and the K rule of
@@ -687,13 +698,31 @@ same: Eq(f, g) = function (x) { add_zero(x) };    // f(x) = add(x, 0) and g(x) =
 **Cast.** `cast(A, B, e, x)`, with `e: Eq(A, B)` at `Type` and `x: A`, is a
 value of `B`. It is a primitive, and computes on the two types and the
 value. Between two function types it is a lambda that casts its argument
-back and its result forward. Between two applications of one `type`, on a
-value written with a constructor, it is that constructor with each field
-cast. On a quotient it is the class of the cast value. Between two claims it
-is the value, as any proof is. A `cast` compiles to its value: nothing runs
-(section 5). The `cast` of the prelude keeps its signature, `cast(Family,
-value, eq)`, and is a definition: a `match` on `eq` whose branch is
-`value`, which is that branch cast along `eq` (below).
+back and its result forward. Between two tuple types it is the tuple of its
+fields, each cast along the equality of its types. Between two applications
+of one `type`, on a value written with a constructor, it is that constructor
+with each field cast. On a quotient it is the class of the cast value.
+Between two claims it is the value, as any proof is. A `cast` compiles to
+its value: nothing runs (section 5).
+
+A `match` on a proof `e` of `Eq(a, b)` whose motive is a type and no claim,
+and whose one branch refines a variable `b` to `a`, is a cast where the
+branch, the motive and the types of the other variables of the scope do not
+name `b`: `cast(F(a), F(b), ap(F, a, b, e), branch)`, with `F` the motive
+as a function of `b`. It is the same the other way, with `sym(e)`, where `a`
+is the variable refined. The `cast` of the prelude keeps its signature,
+`cast(Family, value, eq)`, and is such a `match`, so it is the primitive:
+it computes along a lemma that never unfolds.
+
+**Ap.** `ap(F, a, b, e)`, with `F` a function of one binder `x: T` whose
+result is a sort `S`, `a` and `b` of `T`, and `e: Eq(a, b)`, is a proof of
+`Eq(F(a), F(b))` at `S`. It is a primitive with no level of its own: its
+type is read off `F`, and the `Eq` at `S` it proves, as the one a `cast` is
+along, adds no constraint between levels (section 1.4). Only the checker
+writes it, as the proof of each cast it writes. Where `F` would capture a
+value that section 2.5 keeps out of a lambda, it is written over the pair of
+those values and its binder, between the pairs of the values with `a` and
+with `b`, along the pair of `.Refl` and `e`.
 
 **Cast-Refl.** Where `A` and `B` are convertible, `cast(A, B, e, x)` is
 convertible with `x`, whatever `e` is. The rule applies once the two types
@@ -712,8 +741,9 @@ functions equal at every point are, and the cast holds the equality. A
 `match` unifies the indices as section 2.6 says, and its branch is the value
 cast along those equalities. So a `match` takes the branch of a constructor
 where the indices of the value convert with the ones the constructor fixes:
-on the constructor itself, and on a cast of it once Cast-Refl takes the cast
-away.
+on the constructor itself, and on a cast of it whatever indices the cast
+gives it. A value of the type at those indices is built by that constructor
+alone, and the branch reads its fields cast along the cast's equality.
 
 A `match` on a proof reads no constructor: a proof says nothing by its
 value. Where the claim has one constructor, the `match` takes its branch
