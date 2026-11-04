@@ -512,6 +512,9 @@ impl<S: Terms> Walker<'_, '_, S> {
             ValueKind::Cast(.., spine) => {
                 Ok(self.occurs_values(&value.memory_parts())? || self.occurs_spine(spine)?)
             }
+            ValueKind::Proof(_, env, spine) => {
+                Ok(self.occurs_values(&env.values())? || self.occurs_spine(spine)?)
+            }
         }
     }
 

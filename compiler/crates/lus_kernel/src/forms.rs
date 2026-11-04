@@ -864,6 +864,12 @@ fn occurring_in<S: Terms>(
             }
             spine_of = spine;
         }
+        ValueKind::Proof(_, env, spine) => {
+            for held in env.values() {
+                occurring(kernel, &held, range, depth, found)?;
+            }
+            spine_of = spine;
+        }
     }
     for elim in spine_of {
         match elim {

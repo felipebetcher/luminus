@@ -403,6 +403,10 @@ fn children_of(value: &Value, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) 
             out.extend(value.memory_parts());
             spine(elims, envs, out);
         }
+        ValueKind::Proof(_, env, elims) => {
+            env_values(env, envs, out);
+            spine(elims, envs, out);
+        }
     }
 }
 

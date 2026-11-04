@@ -1314,6 +1314,7 @@ impl<S: Terms> Walk<'_, '_, S> {
             // A `cast` standing as a type is one between two sorts that do
             // not convert: what it is is not known, and counts as `1`.
             ValueKind::Cast(..) => Ok(Class4::Unknown),
+            ValueKind::Proof(..) => Err(self.refuse(Why::Malformed)),
             ValueKind::Lam(..)
             | ValueKind::Tuple(_)
             | ValueKind::Ctor(..)

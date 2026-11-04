@@ -272,6 +272,10 @@ fn kind_parts<'v>(kind: &'v ValueKind, visit: &mut dyn FnMut(Part<'v>)) -> Optio
             visit(Part::Value(value));
             spine_parts(spine, visit);
         }
+        ValueKind::Proof(_, env, spine) => {
+            visit(Part::Env(env));
+            spine_parts(spine, visit);
+        }
     }
     None
 }
@@ -564,6 +568,10 @@ pub enum ValueKind {
     /// to and the value it casts, with the eliminations waiting on it
     /// (`lang.md` 1.5). Its proof is not kept: no rule reads a proof.
     Cast(Value, Value, Value, Spine),
+    /// A proof that a former of proofs made, `ap`, which nothing reduces:
+    /// the term, the environment it was written in, and what waits on it.
+    /// No rule reads a proof (`lang.md` 1.5).
+    Proof(TermId, Env, Spine),
 }
 
 /// A list of values or eliminations, most often of one or two. Up to two
@@ -1424,6 +1432,10 @@ impl Dismantle {
                 self.value(value);
                 self.spine(spine);
             }
+            ValueKind::Proof(_, env, spine) => {
+                self.env(env);
+                self.spine(spine);
+            }
         }
     }
 
@@ -1489,6 +1501,7 @@ fn holds_parts(kind: &ValueKind) -> bool {
         | ValueKind::TupleTy(..)
         | ValueKind::Fix(..)
         | ValueKind::Cast(..)
+        | ValueKind::Proof(..)
         | ValueKind::Array(..)
         | ValueKind::Frame(_)
         | ValueKind::FieldAt(..)

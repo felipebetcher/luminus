@@ -883,6 +883,7 @@ fn push_all<S: Terms>(kernel: &Kernel<'_, S>, value: &Value, rest: &[Elim]) -> O
         ValueKind::Cast(from, to, value, spine) => {
             ValueKind::Cast(from.clone(), to.clone(), value.clone(), grow(spine))
         }
+        ValueKind::Proof(id, env, spine) => ValueKind::Proof(*id, env.clone(), grow(spine)),
         _ => return None,
     };
     Some(Value::new(kind))
@@ -895,7 +896,8 @@ fn spine_len(value: &Value) -> usize {
         | ValueKind::Global(_, spine)
         | ValueKind::Fix(_, _, spine)
         | ValueKind::Decided(_, spine)
-        | ValueKind::Cast(.., spine) => spine.len(),
+        | ValueKind::Cast(.., spine)
+        | ValueKind::Proof(_, _, spine) => spine.len(),
         _ => 0,
     }
 }
@@ -2198,6 +2200,14 @@ fn subst_kind<S: Terms>(
                 return Ok(value.clone());
             }
             ValueKind::Decided(*id, made)
+        }
+        ValueKind::Proof(id, env, spine) => {
+            let under = subst_env(kernel, work, env)?;
+            let made = subst_spine(kernel, work, spine)?;
+            if under.same(env) && same_spine(&made, spine) {
+                return Ok(value.clone());
+            }
+            ValueKind::Proof(*id, under, made)
         }
         ValueKind::Cast(from, to, cast, spine) => {
             let made_from = subst_value(kernel, work, from)?;

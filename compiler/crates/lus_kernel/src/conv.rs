@@ -937,6 +937,16 @@ fn shapes<S: Terms>(
         (V::Decided(one, s), V::Decided(other, t)) => {
             decided(kernel, depth, (*one, s), (*other, t), mode)
         }
+        // Two proofs of one former, written once, in environments that
+        // convert, with what waits on them: no rule reads a proof, so they
+        // are told apart by nothing else (`lang.md` 1.5).
+        (V::Proof(one, e, s), V::Proof(other, f, t)) if one == other => {
+            let found = envs(kernel, depth, e, f, mode)?;
+            if found != Answer::Equal {
+                return Ok(found);
+            }
+            spines(kernel, depth, None, s, t, mode)
+        }
         (V::Array(one, n), V::Array(other, m)) => {
             let elems = compare(kernel, depth, one, other, mode)?;
             if elems != Answer::Equal {
@@ -1100,7 +1110,11 @@ fn refl<S: Terms>(
 fn waits_on_head(value: &Value) -> bool {
     matches!(
         value.kind(),
-        ValueKind::Var(..) | ValueKind::Global(..) | ValueKind::Fix(..) | ValueKind::Decided(..)
+        ValueKind::Var(..)
+            | ValueKind::Global(..)
+            | ValueKind::Fix(..)
+            | ValueKind::Decided(..)
+            | ValueKind::Proof(..)
     )
 }
 
@@ -1238,9 +1252,11 @@ fn eta<S: Terms>(
 /// or a constructor or a type former that waits for arguments.
 fn callable<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
     match value.kind() {
-        ValueKind::Var(..) | ValueKind::Global(..) | ValueKind::Fix(..) | ValueKind::Cast(..) => {
-            true
-        }
+        ValueKind::Var(..)
+        | ValueKind::Global(..)
+        | ValueKind::Fix(..)
+        | ValueKind::Cast(..)
+        | ValueKind::Proof(..) => true,
         ValueKind::Decided(..) => true,
         ValueKind::Ctor(id, args) => {
             eval::ctor_shape(kernel, *id).is_some_and(|(p, f)| args.len() < p + f)

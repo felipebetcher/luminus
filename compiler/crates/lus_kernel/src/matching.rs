@@ -2082,6 +2082,10 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                         stack.extend(value.memory_parts().into_iter().map(Item::Value));
                         push_spine(&mut stack, spine);
                     }
+                    ValueKind::Proof(_, env, spine) => {
+                        stack.push(Item::Env(env.clone()));
+                        push_spine(&mut stack, spine);
+                    }
                 }
             }
         }
