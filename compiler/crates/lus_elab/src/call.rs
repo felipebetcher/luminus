@@ -1313,7 +1313,10 @@ fn build_units<'r>(
         let Some(meta) = metas.get(at) else {
             continue;
         };
-        if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+        // An unknown seen through to a value that is no call is solved, as
+        // forcing it says, and nothing it was solved to is run.
+        let seen = force_at_with(ctx.cx(), *meta, 0, Unfolding::No)?;
+        if !matches!(seen, Value::Flex(..) | Value::Unfold(..)) {
             continue;
         }
         let ty = binder_type(ctx, binders, metas, at, *binder)?;
@@ -1321,10 +1324,20 @@ fn build_units<'r>(
             ctx.force(&ty)?,
             Value::TypeCon(id, ref args) if id == unit && args.is_empty()
         );
+        // A binder of a type known and other than `Unit` is left as it is
+        // whatever its unknown holds, so a call its unknown was solved to,
+        // as one of a lemma, is not run: the call reads nothing of the
+        // lemma's proof.
+        if !is_unit && crate::equal_types::is_known(ctx, &ty)? {
+            continue;
+        }
+        if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+            continue;
+        }
         if is_unit {
             let value = Value::Ctor(ctor, ctx.cx().region().run(Vec::new()));
             ctx.unify(origin, &value, meta)?;
-        } else if !crate::equal_types::is_known(ctx, &ty)? {
+        } else {
             // The type waits for an unknown, as the sign of an operation
             // on literals does: it may be `Unit` once the definition fixed
             // it.
@@ -1427,8 +1440,8 @@ pub fn put_in_defaults<'r>(ctx: &mut Ctx<'_, 'r>, from: usize) -> Elab<'r, ()> {
 ///
 /// # Cost
 ///
-/// One force of the unknown and one of its type for each binder that waited,
-/// and a unification for each that is `Unit` now.
+/// One force of the type of each binder that waited, one of its unknown for
+/// each that is `Unit` now, and a unification for each of those that waits.
 ///
 /// # Called by
 ///
@@ -1446,11 +1459,13 @@ pub fn settle_units<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
         return Ok(());
     };
     for (meta, ty, origin) in ctx.take_pending_units() {
-        if !matches!(ctx.force(&meta)?, Value::Flex(..)) {
+        // The type first: an unknown of another type is left as it is, and
+        // nothing it was solved to is run.
+        if !matches!(ctx.force(&ty)?, Value::TypeCon(id, ref args) if id == unit && args.is_empty())
+        {
             continue;
         }
-        if matches!(ctx.force(&ty)?, Value::TypeCon(id, ref args) if id == unit && args.is_empty())
-        {
+        if matches!(ctx.force(&meta)?, Value::Flex(..)) {
             let value = Value::Ctor(ctor, ctx.cx().region().run(Vec::new()));
             ctx.unify(origin, &value, &meta)?;
         }
@@ -2703,18 +2718,27 @@ fn array_parts<'r>(
     fun: TermId,
     matched: &Matched<'r>,
 ) -> Option<(TermId, TermId)> {
+    let [elem, len] = matched.terms.as_slice() else {
+        return None;
+    };
     let array = ctx
         .cx()
         .signature()
         .builtins()
         .global(Known::PreludeArray)?;
+    // A global whose body is a function is no name of the former, and the
+    // call reads no more of that body than this: a call of a lemma does not
+    // rest on its proof.
+    if let Some(Term::Global(id)) = ctx.cx().store().term(fun)
+        && ctx.cx().signature().body_is_function(ctx.cx().store(), id) == Some(true)
+    {
+        return None;
+    }
     let head = ctx.eval(fun).and_then(|head| ctx.force(&head)).ok()?;
     match head {
-        Value::Rigid(Head::Global(id), ref spine) if id == array && spine.is_empty() => {}
-        _ => return None,
-    }
-    match matched.terms.as_slice() {
-        [elem, len] => Some((*elem, *len)),
+        Value::Rigid(Head::Global(id), ref spine) if id == array && spine.is_empty() => {
+            Some((*elem, *len))
+        }
         _ => None,
     }
 }

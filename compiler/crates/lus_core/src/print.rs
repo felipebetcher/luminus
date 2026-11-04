@@ -1816,7 +1816,14 @@ impl<'a> Printer<'a> {
         // A chain of renamings is as long as the modules it crosses, and no
         // run holds a chain this long; the bound only keeps the walk total.
         for _ in 0..MAX_RENAMINGS {
-            let Some(body) = self.signature.global(at).and_then(|decl| decl.body()) else {
+            // A function is no renaming, and is read no further than that.
+            let Some(decl) = self.signature.global(at) else {
+                break;
+            };
+            if decl.body_is_function(self.store) != Some(false) {
+                break;
+            }
+            let Some(body) = decl.body() else {
                 break;
             };
             match self.store.term(body) {
