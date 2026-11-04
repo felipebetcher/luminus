@@ -740,6 +740,11 @@ impl<'a> Recorder<'a> {
         self.parts.slots.get(&entity).copied()
     }
 
+    /// The things given a slot so far, in the order of their slots.
+    pub(crate) fn slotted(&self) -> &[Entity] {
+        &self.parts.order
+    }
+
     /// The slot of a thing named by what a read found: a new slot the read
     /// binds, or the slot it has.
     fn named(&mut self, entity: Entity) -> u32 {

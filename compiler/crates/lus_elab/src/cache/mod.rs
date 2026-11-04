@@ -3091,23 +3091,55 @@ fn record_reads(recorder: &mut Recorder<'_>, reads: Vec<Read>, own: &[GlobalId])
         recorder.builtin(at);
     }
     // A value whose thing a read before it names goes first, so that fewer
-    // things are found by anchors.
-    let mut left = values;
-    while !left.is_empty() {
-        let before = left.len();
-        let mut later = Vec::new();
-        for (of, entity) in left {
-            if recorder.bound(entity).is_some() {
+    // things are found by anchors: each thing read waits until a value
+    // recorded names it, and only when none waits so does the first left
+    // take an anchor. Each value is recorded once, in an order the reads
+    // alone decide.
+    let mut waiting: BTreeMap<Entity, Vec<Of>> = BTreeMap::new();
+    let mut first_met = Vec::new();
+    for (of, entity) in values {
+        waiting
+            .entry(entity)
+            .or_insert_with(|| {
+                first_met.push(entity);
+                Vec::new()
+            })
+            .push(of);
+    }
+    let mut ready: std::collections::VecDeque<Entity> = first_met
+        .iter()
+        .copied()
+        .filter(|entity| recorder.bound(*entity).is_some())
+        .collect();
+    let mut slotted = recorder.slotted().len();
+    let mut next_anchor = 0;
+    loop {
+        while let Some(entity) = ready.pop_front() {
+            let Some(ofs) = waiting.remove(&entity) else {
+                continue;
+            };
+            for of in ofs {
                 recorder.value(of, entity);
-            } else {
-                later.push((of, entity));
             }
+            let now = recorder.slotted();
+            ready.extend(
+                now.get(slotted..)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|entity| waiting.contains_key(entity)),
+            );
+            slotted = now.len();
         }
-        if later.len() == before {
-            let (of, entity) = later.remove(0);
-            recorder.value(of, entity);
+        while first_met
+            .get(next_anchor)
+            .is_some_and(|entity| !waiting.contains_key(entity))
+        {
+            next_anchor += 1;
         }
-        left = later;
+        let Some(&entity) = first_met.get(next_anchor) else {
+            break;
+        };
+        ready.push_back(entity);
     }
 }
 
