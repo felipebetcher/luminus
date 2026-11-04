@@ -264,3 +264,32 @@ fn a_dependent_field_is_still_compared() {
     ));
     assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
 }
+
+/// A claim indexed by a number, and a function that takes a proof of it at
+/// its argument and does not compute on a variable.
+const SMALL: &str = "Small = prop type (n: Nat) { Small };\n\
+                     pick = function (n: Nat, proof: Small(n)) -> List(Nat) {\n\
+                     \x20   match n { .Zero { .Nil } .Succ(m) { .Cons(m, .Nil) } }\n\
+                     };\n";
+
+/// Congruence is taken at an argument a later claim depends on: the proofs
+/// are carried along, and two calls are equal where the arguments are.
+#[test]
+fn congruence_carries_the_proofs_of_a_claim() {
+    let out = run(&format!(
+        "{SMALL}same = function (i: Nat, j: Nat, p: Small(i), q: Small(j), e: Eq(i, j))\n\
+         \x20   -> Eq(pick(p), pick(q)) {{ _ }};\n\
+         also = function (i: Nat, p: Small(i), q: Small(i)) -> Eq(pick(p), pick(q)) {{ .Refl }};\n"
+    ));
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+}
+
+/// Without the equation of the arguments the two calls are not equal.
+#[test]
+fn congruence_needs_the_equation_of_the_arguments() {
+    let out = run(&format!(
+        "{SMALL}same = function (i: Nat, j: Nat, p: Small(i), q: Small(j))\n\
+         \x20   -> Eq(pick(p), pick(q)) {{ _ }};\n"
+    ));
+    assert_ne!(out.codes, Vec::<String>::new(), "{}", out.text);
+}

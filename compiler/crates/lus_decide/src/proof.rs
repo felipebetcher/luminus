@@ -91,6 +91,9 @@ struct Leaf<'r> {
     value: Option<Value<'r>>,
     /// Position by position, whether nothing depends on that argument.
     congruent: Vec<bool>,
+    /// Position by position, whether its binder is a claim the result does
+    /// not mention: its argument is any proof, so it is one node.
+    claims: Vec<bool>,
     /// The field this head reads of its one argument, by its number and its
     /// name, when the head is a field.
     field: Option<(u32, Name)>,
@@ -223,6 +226,9 @@ pub struct Terms<'r> {
     /// The type of a variable is the same throughout the scope of the table,
     /// so the answer is read once.
     free_fields: BTreeMap<(Lvl, Vec<u32>), bool>,
+    /// The head of the one node every proof of a claim stands for, once one
+    /// was met.
+    proof: Option<u32>,
 }
 
 impl<'r> Terms<'r> {
@@ -295,6 +301,45 @@ impl<'r> Terms<'r> {
         }
     }
 
+    /// Whether argument `at` of the head numbered `leaf` is a proof of a
+    /// claim the result does not mention (`lang.md` 3.2).
+    fn claim(&self, leaf: u32, at: usize) -> bool {
+        self.leaves
+            .get(leaf as usize)
+            .and_then(|head| head.claims.get(at).copied())
+            .unwrap_or(false)
+    }
+
+    /// Whether some argument of the head numbered `leaf` is a claim.
+    fn has_claims(&self, leaf: u32) -> bool {
+        self.leaves
+            .get(leaf as usize)
+            .is_some_and(|head| head.claims.contains(&true))
+    }
+
+    /// The one node every proof given for a claim stands for: two proofs of
+    /// one claim are one value (`lang.md` 1.5), and the head says which
+    /// claim.
+    fn proof_node(&mut self, closure: &mut Closure) -> Node {
+        let leaf = match self.proof {
+            Some(leaf) => leaf,
+            None => {
+                let leaf = u32::try_from(self.leaves.len()).unwrap_or(u32::MAX);
+                self.leaves.push(Leaf {
+                    value: None,
+                    congruent: Vec::new(),
+                    claims: Vec::new(),
+                    field: None,
+                    kind: HeadKind::Opaque,
+                    key: HeadKey::Other,
+                });
+                self.proof = Some(leaf);
+                leaf
+            }
+        };
+        closure.node(Shape::Const(leaf))
+    }
+
     /// The value of the head numbered `leaf`.
     fn head_value(&self, leaf: u32) -> Option<&Value<'r>> {
         self.leaves
@@ -329,6 +374,7 @@ impl<'r> Terms<'r> {
         self.leaves.push(Leaf {
             value: None,
             congruent: vec![true],
+            claims: Vec::new(),
             field: Some((number, name)),
             kind: HeadKind::Opaque,
             key: HeadKey::Other,
@@ -393,10 +439,11 @@ impl<'r> Terms<'r> {
             }
         }
         let number = u32::try_from(self.leaves.len()).map_err(|_| CoreError::BadId)?;
-        let congruent = congruent_positions(cx, kind)?;
+        let (congruent, claims) = congruent_positions(cx, kind)?;
         self.leaves.push(Leaf {
             value: Some(*value),
             congruent,
+            claims,
             field: None,
             kind,
             key,
@@ -613,7 +660,10 @@ impl<'r> Currying<'_, 'r> {
             if node == Node::NONE {
                 return Ok(node);
             }
-            let arg = self.node(closure, terms, argument, next)?;
+            let arg = match term && terms.claim(leaf, at) {
+                true => terms.proof_node(closure),
+                false => self.node(closure, terms, argument, next)?,
+            };
             node = closure.node(Shape::Apply {
                 fun: node,
                 arg,
@@ -941,20 +991,32 @@ fn split<'r>(region: &'r Region, forced: &Value<'r>) -> (Value<'r>, HeadKind, Ve
 
 // ---- which positions congruence may be taken at ------------------------------
 
-/// The argument positions of a head that nothing depends on (`lang.md` 3.2):
-/// no later binder's type and not the result type mentions that argument.
-/// `cong` of the prelude proves exactly these steps.
-fn congruent_positions<'r>(cx: &Cx<'r>, kind: HeadKind) -> Result<Vec<bool>, CoreError> {
+/// The argument positions of a head that nothing depends on but claims
+/// (`lang.md` 3.2): no later binder's type that is no claim, and not the
+/// result type, mentions that argument; and the positions whose binder is a
+/// claim the result does not mention, whose argument is any proof. `cong`
+/// of the prelude proves a step at a position of the first kind alone, and
+/// over the tuple of the changed arguments and the proofs where the head
+/// has claims.
+fn congruent_positions<'r>(
+    cx: &Cx<'r>,
+    kind: HeadKind,
+) -> Result<(Vec<bool>, Vec<bool>), CoreError> {
     let Some(declared) = declared(cx, kind)? else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
-    let mut flags = positions(cx, &declared.types, &declared.result)?;
+    let (mut flags, mut claims) = positions(cx, &declared.types, &declared.result)?;
     // The result of a constructor is its type applied to every parameter, so
     // a parameter is a position the result depends on.
-    for flag in flags.iter_mut().take(declared.params) {
+    for (flag, claim) in flags
+        .iter_mut()
+        .zip(claims.iter_mut())
+        .take(declared.params)
+    {
         *flag = false;
+        *claim = false;
     }
-    Ok(flags)
+    Ok((flags, claims))
 }
 
 /// What a head declares of its arguments: the type of each position, under
@@ -1024,13 +1086,67 @@ fn telescope_types<'r>(cx: &Cx<'r>, telescope: TelescopeId) -> Result<Vec<TermId
 }
 
 /// Position by position: whether no later binder's type and no part of the
-/// result mentions that binder.
-fn positions<'r>(cx: &Cx<'r>, types: &[TermId], result: &[TermId]) -> Result<Vec<bool>, CoreError> {
+/// result mentions that binder but a claim carried along, and whether the
+/// binder is such a claim. A claim is carried where no part of the result
+/// mentions it and its type mentions a position congruence is taken at: its
+/// argument is any proof, so the two calls need not give one.
+fn positions<'r>(
+    cx: &Cx<'r>,
+    types: &[TermId],
+    result: &[TermId],
+) -> Result<(Vec<bool>, Vec<bool>), CoreError> {
+    let count = types.len();
+    let mut claims = claim_binders(cx, types)?;
+    for (at, claim) in claims.iter_mut().enumerate() {
+        for part in result {
+            if *claim && mentions(cx, *part, index_of(count, at), 0)? {
+                *claim = false;
+            }
+        }
+    }
+    // A claim is carried only where it depends on a position that is
+    // congruent once it is carried; fewer carried claims make fewer such
+    // positions, so this is read again until it settles.
+    let mut carried = claims.clone();
+    loop {
+        let flags = congruent_flags(cx, types, result, &carried)?;
+        let mut next = Vec::with_capacity(count);
+        for (at, ty) in types.iter().enumerate() {
+            let mut depends = false;
+            if carried.get(at).copied().unwrap_or(false) {
+                for (before, congruent) in flags.iter().enumerate().take(at) {
+                    if *congruent && mentions(cx, *ty, index_of(at, before), 0)? {
+                        depends = true;
+                        break;
+                    }
+                }
+            }
+            next.push(depends);
+        }
+        if next == carried {
+            return Ok((flags, carried));
+        }
+        carried = next;
+    }
+}
+
+/// Position by position: whether no later binder's type, but that of a
+/// claim carried along, and no part of the result mentions that binder. A
+/// carried claim is no position congruence is taken at.
+fn congruent_flags<'r>(
+    cx: &Cx<'r>,
+    types: &[TermId],
+    result: &[TermId],
+    carried: &[bool],
+) -> Result<Vec<bool>, CoreError> {
     let count = types.len();
     let mut flags = Vec::with_capacity(count);
     for at in 0..count {
-        let mut free = true;
+        let mut free = !carried.get(at).copied().unwrap_or(false);
         for (later, ty) in types.iter().enumerate().skip(at.saturating_add(1)) {
+            if !free || carried.get(later).copied().unwrap_or(false) {
+                continue;
+            }
             // In the type of binder `later`, binder `at` is that many binders
             // away.
             let ix = index_of(later, at);
@@ -1050,6 +1166,33 @@ fn positions<'r>(cx: &Cx<'r>, types: &[TermId], result: &[TermId]) -> Result<Vec
         flags.push(free);
     }
     Ok(flags)
+}
+
+/// Binder by binder, whether its type is a claim, read under the binders
+/// before it. A type that cannot be read is no claim, and neither is any
+/// binder after it: fewer claims carried is a hole not closed, never a wrong
+/// proof.
+fn claim_binders<'r>(cx: &Cx<'r>, types: &[TermId]) -> Result<Vec<bool>, CoreError> {
+    let mut opened: Vec<Value<'r>> = Vec::with_capacity(types.len());
+    let mut claims = vec![false; types.len()];
+    for (at, ty) in types.iter().enumerate() {
+        let env = Env::empty().extend(
+            cx.region(),
+            (0..at).map(|level| Value::var(Lvl(u32::try_from(level).unwrap_or(u32::MAX)))),
+        );
+        let Ok(value) = eval_at(cx, &env, *ty, 0) else {
+            break;
+        };
+        let locals = lus_core::class::Locals::Types(&opened);
+        let Ok(claim) = lus_core::class::is_claim(cx, locals, &value) else {
+            break;
+        };
+        if let Some(slot) = claims.get_mut(at) {
+            *slot = claim;
+        }
+        opened.push(value);
+    }
+    Ok(claims)
 }
 
 /// The de Bruijn index of binder `at` seen from under `under` binders.
@@ -1592,6 +1735,16 @@ fn congruence<'r>(
         let family = wrap(run, body, base_ty)?;
         return Ok(Some(run.cong((base_ty, ty), family, (a, b), made)));
     }
+    // A head with claims takes every changed argument at once, with the
+    // proofs carried along (`lang.md` 3.2).
+    if let Some(Shape::Const(leaf)) = closure.shape(other_head)
+        && run.terms.has_claims(leaf)
+    {
+        if head != other_head {
+            return Ok(None);
+        }
+        return carried(run, read, (from, to), (&left, &right), leaf);
+    }
     let (Some(start), Some(end), Some(ty)) = (run.term(from)?, run.term(to)?, run.ty(from)?) else {
         return Ok(None);
     };
@@ -1690,6 +1843,214 @@ fn congruence<'r>(
         so_far = next;
     }
     Ok(held)
+}
+
+/// The congruence of two calls of one head with claims: `cong` of the head
+/// over the tuple of the arguments that differ and of the proofs, between
+/// the tuples of the two calls, along the tuple of their equalities. The
+/// equality of the two tuples computes field by field (`lang.md` 1.5): a
+/// proof's is `Unit`, since its type is a claim, and an argument that
+/// differs is congruent, so its type mentions no other that differs. What
+/// the two calls share stands in the function as it is.
+fn carried<'r>(
+    run: &mut Proofs<'_, 'r>,
+    read: &Read,
+    (from, to): (Node, Node),
+    (left, right): (Arguments<'_>, Arguments<'_>),
+    leaf: u32,
+) -> Result<Option<TermId>, CoreError> {
+    let kind = run.terms.kind_of(leaf);
+    let (Some(start), Some(end), Some(ty)) = (run.term(from)?, run.term(to)?, run.ty(from)?) else {
+        return Ok(None);
+    };
+    let (Some(Term::App(fun, mine)), Some(Term::App(_, theirs))) =
+        (run.cx.store().term(start), run.cx.store().term(end))
+    else {
+        return Ok(None);
+    };
+    let mine = run.cx.store().terms(mine).to_vec();
+    let theirs = run.cx.store().terms(theirs).to_vec();
+    let Some(binders) = head_binders(run.cx, kind)? else {
+        return Ok(None);
+    };
+    let count = binders.len();
+    if mine.len() != count || theirs.len() != count || left.len() != count || right.len() != count {
+        return Ok(None);
+    }
+    let mut taken = Vec::with_capacity(count);
+    for (at, (&(one, congruent), &(other, _))) in left.iter().zip(right).enumerate() {
+        let claim = run.terms.claim(leaf, at);
+        if !claim && one != other && !congruent {
+            return Ok(None);
+        }
+        taken.push(claim || one != other);
+    }
+    let depth = run.depth;
+    let env = *run.locals.env();
+    let mut values = Vec::with_capacity(count);
+    for term in &mine {
+        values.push(eval_at(run.cx, &env, *term, 0)?);
+    }
+    // The tuple type of what is taken, each type at what is shared.
+    let mut fields = Vec::new();
+    let mut before: Vec<Value<'r>> = Vec::with_capacity(count);
+    for (at, binder) in binders.iter().enumerate() {
+        let place = Lvl(depth
+            .0
+            .saturating_add(u32::try_from(fields.len()).unwrap_or(u32::MAX)));
+        if taken.get(at).copied().unwrap_or(false) {
+            let opened = Env::empty().extend(run.cx.region(), before.iter().copied());
+            let ty = eval_at(run.cx, &opened, binder.ty, 0)?;
+            let ty = quote_at(run.cx, place, &ty, QuoteMode::Folded, 0)?;
+            fields.push(Binder::new(binder.name, ty, Written::None, false));
+            before.push(Value::var(place));
+        } else {
+            let Some(value) = values.get(at) else {
+                return Ok(None);
+            };
+            before.push(*value);
+        }
+    }
+    let telescope = run.cx.store_mut().add_telescope(&fields);
+    let tuple_ty = run.add(Term::TupleTy(telescope, None));
+    let pick = |terms: &[TermId]| -> Vec<TermId> {
+        terms
+            .iter()
+            .zip(&taken)
+            .filter(|(_, taken)| **taken)
+            .map(|(term, _)| *term)
+            .collect()
+    };
+    let (one, other) = (pick(&mine), pick(&theirs));
+    let one = tuple_of(run, tuple_ty, &one);
+    let other = tuple_of(run, tuple_ty, &other);
+    // `function (t: tuple) { head(.., t.i, ..) }`.
+    let whole = run.add(Term::Var(Ix(0)));
+    let mut args = Vec::with_capacity(count);
+    let mut field = 0u32;
+    for (at, term) in mine.iter().enumerate() {
+        if taken.get(at).copied().unwrap_or(false) {
+            let name = binders.get(at).map_or(Name(0), |binder| binder.name);
+            args.push(run.add(Term::Proj(whole, field, name)));
+            field = field.saturating_add(1);
+        } else {
+            args.push(lus_core::weaken::weaken(run.cx, *term, depth, 1)?);
+        }
+    }
+    let body = app(
+        run.cx,
+        run.cx.store().term(fun).ok_or(CoreError::BadId)?,
+        &args,
+    );
+    let parameter =
+        run.cx
+            .store_mut()
+            .add_telescope(&[Binder::new(Name(0), tuple_ty, Written::None, false)]);
+    let family = run.add(Term::Lam(parameter, body));
+    // The equalities, typed as the equality of the two tuples computes.
+    let Some(unit) = run
+        .cx
+        .signature()
+        .builtins()
+        .ctor(library::Known::PreludeUnitCtorUnit)
+    else {
+        return Ok(None);
+    };
+    let sides = [tuple_ty, one, other].map(|term| eval_at(run.cx, &env, term, 0));
+    let [tuple_value, one_value, other_value] = sides;
+    let (tuple_value, one_value, other_value) = (tuple_value?, one_value?, other_value?);
+    let row = run.cx.with_scope_types(None, depth, |cx| {
+        lus_core::equality::unfold_eq(
+            cx,
+            depth,
+            (&tuple_value, &one_value, &other_value),
+            [Name(0); 4],
+            0,
+        )
+    })?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let row = quote_at(run.cx, depth, &row, QuoteMode::Folded, 0)?;
+    let mut replaced = Vec::with_capacity(count);
+    for term in &theirs {
+        replaced.push(eval_at(run.cx, &env, *term, 0)?);
+    }
+    let mut proofs = Vec::new();
+    for (at, (&(one, _), &(other, _))) in left.iter().zip(right).enumerate() {
+        if !taken.get(at).copied().unwrap_or(false) {
+            continue;
+        }
+        if run.terms.claim(leaf, at) {
+            proofs.push(run.add(Term::Ctor(unit)));
+            continue;
+        }
+        let (Some(a), Some(b), Some(node_ty), Some(made)) = (
+            run.term(one)?,
+            run.term(other)?,
+            run.ty(one)?,
+            read.between(run, one, other)?,
+        ) else {
+            return Ok(None);
+        };
+        let Some(declared) = argument_type(run, kind, &replaced, at)? else {
+            return Ok(None);
+        };
+        let Some((_, made)) = at_declared(run, (a, b), (node_ty, declared), made)? else {
+            return Ok(None);
+        };
+        proofs.push(made);
+    }
+    let proofs = tuple_of(run, row, &proofs);
+    Ok(Some(run.cong((tuple_ty, ty), family, (one, other), proofs)))
+}
+
+/// The arguments of a call, each node with whether congruence is taken
+/// there.
+type Arguments<'a> = &'a [(Node, bool)];
+
+/// A tuple of a type.
+fn tuple_of(run: &mut Proofs<'_, '_>, ty: TermId, fields: &[TermId]) -> TermId {
+    let fields = run.cx.store_mut().add_terms(fields);
+    run.add(Term::Tuple(ty, fields))
+}
+
+/// The binders a head takes, in order: the parameters of a global's type,
+/// the parameters and the indices of a former, the parameters of a
+/// constructor's type and its fields. `None` for a head that declares none.
+fn head_binders<'r>(cx: &Cx<'r>, kind: HeadKind) -> Result<Option<Vec<Binder>>, CoreError> {
+    let telescope = |id| {
+        cx.store()
+            .telescope(id)
+            .map(<[Binder]>::to_vec)
+            .ok_or(CoreError::BadId)
+    };
+    Ok(match kind {
+        HeadKind::Global(id) => {
+            let ty = cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
+            match cx.store().term(ty) {
+                Some(Term::Pi(binders, _, _)) => Some(telescope(binders)?),
+                _ => None,
+            }
+        }
+        HeadKind::TypeCon(id) => {
+            let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+            let mut binders = telescope(decl.params)?;
+            binders.extend(telescope(decl.indices)?);
+            Some(binders)
+        }
+        HeadKind::Ctor(id) => {
+            let decl = *cx.signature().ctor(id).ok_or(CoreError::BadId)?;
+            let owner = cx
+                .signature()
+                .type_con(decl.type_con)
+                .ok_or(CoreError::BadId)?;
+            let mut binders = telescope(owner.params)?;
+            binders.extend(telescope(decl.fields)?);
+            Some(binders)
+        }
+        HeadKind::Opaque => None,
+    })
 }
 
 /// Which position of a call one step of congruence stands at.
