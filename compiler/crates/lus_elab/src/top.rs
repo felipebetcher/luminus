@@ -281,6 +281,13 @@ impl<'s, 'r> Elaboration<'s, 'r> {
     pub(crate) fn ctx_and_closed(&mut self) -> (&mut Ctx<'s, 'r>, &mut Table) {
         (&mut self.ctx, &mut self.closed)
     }
+
+    /// The context, the table of what may not end and never reduces, and
+    /// what the passes inferred: what the passes over the type formers of a
+    /// piece check what they keep against.
+    pub(crate) fn passing(&mut self) -> (&mut Ctx<'s, 'r>, &mut Table, &mut CheckInfo) {
+        (&mut self.ctx, &mut self.closed, &mut self.check)
+    }
 }
 
 /// What [`elaborate_each`] hands the run to: the run, the module so far, and

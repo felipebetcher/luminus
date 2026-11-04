@@ -253,6 +253,20 @@ fn difference(would: &Would, kept: &Kept, held: &[u8], bound: &[Entity]) -> Opti
                 (one, other) => one.is_none() && other.is_none(),
             },
         ),
+        // What the passes found of each type former, and not what they read.
+        (
+            "passes of types",
+            was.type_passes.len() == made.type_passes.len()
+                && was
+                    .type_passes
+                    .iter()
+                    .zip(&made.type_passes)
+                    .all(|(one, other)| {
+                        one.per_part == other.per_part
+                            && one.positive == other.positive
+                            && one.code_only == other.code_only
+                    }),
+        ),
         (
             "types",
             same(&was.types, &made.types) && same(&was.ctors, &made.ctors),
@@ -369,6 +383,9 @@ pub(crate) struct Entry {
     ctors: Vec<CtorOut>,
     /// What the statement left besides, when it is taken whole.
     whole: Option<Whole>,
+    /// What the passes over the type formers found of each it made, in
+    /// order, when they found it of each one alone; else empty.
+    type_passes: Vec<TypePasses>,
 }
 
 lus_image::image_struct!(Entry {
@@ -381,8 +398,48 @@ lus_image::image_struct!(Entry {
     passes,
     types,
     ctors,
-    whole
+    whole,
+    type_passes
 });
+
+/// What the passes over a type former found of it, and what they read to
+/// find it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TypePasses {
+    /// As [`Passes::per_part`].
+    per_part: bool,
+    /// The image of what they read, with the type former's module and the
+    /// type former itself as the first two slots.
+    reads: lus_image::Bytes,
+    /// What the tables of the passes said, as they read them, of each type
+    /// former and constructor they read that is not this one: its positive
+    /// parameters, or the fields of it only code that runs calls. By slot.
+    formers: Vec<(u32, Vec<bool>)>,
+    ctors: Vec<(u32, Vec<bool>)>,
+    /// Which of its parameters it uses only positively.
+    positive: Vec<bool>,
+    /// For each of its constructors, in order, the fields only code that
+    /// runs calls.
+    code_only: Vec<Vec<bool>>,
+}
+
+lus_image::image_struct!(TypePasses {
+    per_part,
+    reads,
+    formers,
+    ctors,
+    positive,
+    code_only
+});
+
+/// What the passes over a type former read, while its statement waits to
+/// keep its entry.
+struct TypePassed {
+    per_part: bool,
+    reads: Reads,
+    formers: Vec<(u32, Vec<bool>)>,
+    ctors: Vec<(u32, Vec<bool>)>,
+}
 
 /// The origin of each place of a piece, where the statement that starts
 /// at `start` stands now, made in the order the piece names the places.
@@ -1381,6 +1438,12 @@ pub(crate) struct State {
     /// place of passing it.
     taken_passes: BTreeMap<GlobalId, Taken>,
     passes_skipped: u32,
+    /// What the passes read of each type former whose statement waits to
+    /// keep its entry, when they passed it alone.
+    type_passed: BTreeMap<TypeConId, TypePassed>,
+    /// What the passes found of each type former taken from an entry that
+    /// holds it, to write in place of passing it.
+    taken_type_passes: BTreeMap<TypeConId, TypePasses>,
     /// Statements kept whole, and taken whole.
     kept_whole: u32,
     taken_whole: u32,
@@ -1447,6 +1510,8 @@ impl State {
             passed: Default::default(),
             taken_passes: Default::default(),
             passes_skipped: Default::default(),
+            type_passed: Default::default(),
+            taken_type_passes: Default::default(),
             kept_whole: Default::default(),
             taken_whole: Default::default(),
             by_record: Default::default(),
@@ -2244,6 +2309,7 @@ fn apply_whole(
     {
         return None;
     }
+    take_type_passes(ctx, &entry, type_cons);
     let mut item_global = None;
     for (at, made) in whole.globals.iter().enumerate() {
         let name = ctx.made_name(&made.name);
@@ -2991,6 +3057,7 @@ fn load(
     {
         return None;
     }
+    take_type_passes(ctx, &entry, type_cons);
     let global = match (expected, entry.ty) {
         (Some(global), None) => global,
         // The piece named the global by the id it was to have.
@@ -3944,6 +4011,37 @@ fn entry_of(
         }
         return None;
     };
+    // What the passes found of each type former the statement made, when
+    // they passed each alone with what they read noted; else none.
+    let type_passes = {
+        let state = ctx.cache()?;
+        let signature = ctx.cx().signature();
+        let made: Option<Vec<TypePasses>> = (pending.type_cons.0..pending.type_cons.1)
+            .map(|at| {
+                let id = TypeConId::new(at);
+                let passed = state.type_passed.get(&id)?;
+                let decl = signature.type_con(id)?;
+                Some(TypePasses {
+                    per_part: passed.per_part,
+                    reads: lus_image::Bytes(reads_image(&passed.reads)),
+                    formers: passed.formers.clone(),
+                    ctors: passed.ctors.clone(),
+                    positive: info.positive_params.get(at as usize)?.clone(),
+                    code_only: decl
+                        .ctors
+                        .iter()
+                        .map(|ctor| {
+                            info.code_only
+                                .get(ctor.index() as usize)
+                                .cloned()
+                                .unwrap_or_default()
+                        })
+                        .collect(),
+                })
+            })
+            .collect();
+        made.unwrap_or_default()
+    };
     let mut image = Writer::new();
     piece.put(&mut image);
     let entry = Entry {
@@ -3957,6 +4055,7 @@ fn entry_of(
         types,
         ctors,
         whole: whole_out,
+        type_passes,
     };
     let mut writer = Writer::new();
     entry.put(&mut writer);
@@ -4086,6 +4185,217 @@ pub(crate) fn passes_hold(
         sent: None,
     };
     reader.left() == 0 && slots::check(&reads, &seeds, &mut run).is_some()
+}
+
+/// What the passes found of each type former an entry taken made, the first
+/// of them at `first`, to write in place of passing them.
+fn take_type_passes(ctx: &mut Ctx<'_, '_>, entry: &Entry, first: u32) {
+    let Some(state) = ctx.cache_mut() else {
+        return;
+    };
+    for (at, passes) in entry.type_passes.iter().enumerate() {
+        let id = TypeConId::new(first.saturating_add(count_of(at)));
+        state.taken_type_passes.insert(id, passes.clone());
+    }
+}
+
+/// The first slots of what the passes over a type former read: its module,
+/// then the type former.
+fn type_passes_seeds(ctx: &Ctx<'_, '_>, id: TypeConId) -> Vec<Entity> {
+    vec![Entity::Module(ctx.module()), Entity::TypeCon(id)]
+}
+
+/// The reads of the passes over the type former `id`, passed alone, noted
+/// from here, when its statement keeps an entry; then [`type_passes_end`]
+/// takes them.
+pub(crate) fn type_passes_begin(ctx: &Ctx<'_, '_>, id: TypeConId) -> Option<PassesReads> {
+    let state = ctx.cache()?;
+    let kept = state
+        .finished
+        .iter()
+        .any(|(_, pending)| (pending.type_cons.0..pending.type_cons.1).contains(&id.index()));
+    kept.then(|| PassesReads(ReadRun::start()))
+}
+
+/// Ends the passes over the type former `id`, begun with its reads noted:
+/// what they read, and what the tables of the passes said of each other
+/// type former and constructor they read, is kept for the entry of its
+/// statement when they found nothing wrong.
+pub(crate) fn type_passes_end(
+    ctx: &mut Ctx<'_, '_>,
+    closed: &mut Table,
+    info: &lus_core::check::CheckInfo,
+    id: TypeConId,
+    noted: PassesReads,
+    clean: bool,
+) {
+    let reads = noted.0.finish();
+    if !clean {
+        return;
+    }
+    let Some(state) = ctx.cache() else {
+        return;
+    };
+    let own = |entity: Entity| entity == Entity::TypeCon(id);
+    let seeds = type_passes_seeds(ctx, id);
+    let mut run = Run {
+        ctx,
+        closed: Some(closed),
+        state,
+        info: None,
+        sent: None,
+    };
+    let mut recorder = Recorder::new(&mut run, &seeds, &own);
+    let read_formers: Vec<TypeConId> = reads
+        .iter()
+        .filter_map(|read| match read {
+            Read::TypeCon(other) if *other != id => Some(*other),
+            _ => None,
+        })
+        .collect();
+    // Its own constructors are what the passes fill, as the type former's
+    // own positive parameters are.
+    let own_ctors: Vec<CtorId> = ctx
+        .cx()
+        .signature()
+        .type_con(id)
+        .map(|decl| decl.ctors.clone())
+        .unwrap_or_default();
+    let read_ctors: Vec<CtorId> = reads
+        .iter()
+        .filter_map(|read| match read {
+            Read::Ctor(ctor) if !own_ctors.contains(ctor) => Some(*ctor),
+            _ => None,
+        })
+        .collect();
+    record_reads(&mut recorder, reads, &[]);
+    let Some((reads, bound)) = recorder.finish_bound() else {
+        return;
+    };
+    let slot_of = |entity: Entity| {
+        bound
+            .iter()
+            .position(|bound| *bound == entity)
+            .map(count_of)
+    };
+    let mut formers = Vec::with_capacity(read_formers.len());
+    for other in read_formers {
+        let Some(slot) = slot_of(Entity::TypeCon(other)) else {
+            return;
+        };
+        let flags = info
+            .positive_params
+            .get(other.index() as usize)
+            .cloned()
+            .unwrap_or_default();
+        formers.push((slot, flags));
+    }
+    let mut ctors = Vec::with_capacity(read_ctors.len());
+    for ctor in read_ctors {
+        let Some(slot) = slot_of(Entity::Ctor(ctor)) else {
+            return;
+        };
+        let fields = info
+            .code_only
+            .get(ctor.index() as usize)
+            .cloned()
+            .unwrap_or_default();
+        ctors.push((slot, fields));
+    }
+    if let Some(state) = ctx.cache_mut() {
+        let per_part = state.per_part;
+        state.type_passed.insert(
+            id,
+            TypePassed {
+                per_part,
+                reads,
+                formers,
+                ctors,
+            },
+        );
+    }
+}
+
+/// What the passes found of the type former `id`, taken from an entry, when
+/// what they read reads the same now and the tables of the passes say now
+/// of every other type former and constructor they read what they said
+/// then: it is written into `info` in place of passing it again. What was
+/// kept of it stays until it is taken, so a later try may take it once the
+/// tables say what they said.
+pub(crate) fn take_passed_type(
+    ctx: &mut Ctx<'_, '_>,
+    closed: &mut Table,
+    info: &mut lus_core::check::CheckInfo,
+    id: TypeConId,
+) -> bool {
+    let Some(taken) = ctx
+        .cache()
+        .and_then(|state| state.taken_type_passes.get(&id))
+        .cloned()
+    else {
+        return false;
+    };
+    let Some(state) = ctx.cache() else {
+        return false;
+    };
+    if taken.per_part != state.per_part {
+        return false;
+    }
+    let mut reader = Reader::new(&taken.reads.0);
+    let Ok(reads) = Reads::get(&mut reader) else {
+        return false;
+    };
+    if reader.left() != 0 {
+        return false;
+    }
+    let seeds = type_passes_seeds(ctx, id);
+    let mut run = Run {
+        ctx,
+        closed: Some(closed),
+        state,
+        info: None,
+        sent: None,
+    };
+    let Some(binding) = slots::check(&reads, &seeds, &mut run) else {
+        return false;
+    };
+    let formers_hold = taken.formers.iter().all(|(slot, flags)| {
+        matches!(binding.get(*slot), Some(Entity::TypeCon(other))
+            if info.positive_params.get(other.index() as usize).map_or(flags.is_empty(), |now| now == flags))
+    });
+    let ctors_hold = taken.ctors.iter().all(|(slot, fields)| {
+        matches!(binding.get(*slot), Some(Entity::Ctor(ctor))
+            if info.code_only.get(ctor.index() as usize).map_or(fields.is_empty(), |now| now == fields))
+    });
+    let Some(decl) = ctx.cx().signature().type_con(id) else {
+        return false;
+    };
+    if !formers_hold || !ctors_hold || decl.ctors.len() != taken.code_only.len() {
+        return false;
+    }
+    let ctors = decl.ctors.clone();
+    let place = id.index() as usize;
+    if info.positive_params.len() <= place {
+        info.positive_params
+            .resize(place.saturating_add(1), Vec::new());
+    }
+    if let Some(slot) = info.positive_params.get_mut(place) {
+        *slot = taken.positive;
+    }
+    for (ctor, fields) in ctors.iter().zip(taken.code_only) {
+        let at = ctor.index() as usize;
+        if info.code_only.len() <= at {
+            info.code_only.resize(at.saturating_add(1), Vec::new());
+        }
+        if let Some(slot) = info.code_only.get_mut(at) {
+            *slot = fields;
+        }
+    }
+    if let Some(state) = ctx.cache_mut() {
+        state.taken_type_passes.remove(&id);
+        state.passes_skipped += 1;
+    }
+    true
 }
 
 /// The image of `reads`, as [`Reads::get`] reads it back.

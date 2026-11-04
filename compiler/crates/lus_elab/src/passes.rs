@@ -205,14 +205,40 @@ fn types_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut Ve
     if ids.is_empty() {
         return;
     }
+    // A type former taken from an entry, whose passes read what they read
+    // then, gets what they found then: the passes go over the others only.
+    // One may read what the passes found of one declared after it, so each
+    // round tries again what the one before could not take.
+    let mut left: BTreeSet<TypeConId> = ids.iter().copied().collect();
+    loop {
+        let before = left.len();
+        left.retain(|id| {
+            let (ctx, closed, info) = run.passing();
+            !crate::cache::take_passed_type(ctx, closed, info, *id)
+        });
+        if left.is_empty() {
+            return;
+        }
+        if left.len() == before {
+            break;
+        }
+    }
     let edges = type_edges(run.ctx(), &ids, module.globals);
     for group in components(ids.len(), &edges) {
         let group: Vec<TypeConId> = group
             .iter()
             .filter_map(|at| ids.get(*at).copied())
             .collect();
+        if !group.iter().any(|id| left.contains(id)) {
+            continue;
+        }
         let at = type_loc(run.ctx(), group.first().copied());
         run.ctx().limit_work();
+        // What a type former passed alone reads is kept for its entry.
+        let noted = match group.as_slice() {
+            [one] => crate::cache::type_passes_begin(run.ctx(), *one),
+            _ => None,
+        };
         // Then which fields of each constructor only code that runs calls: a
         // record that holds what may not end there stands in an erased
         // position (`lang.md` 2.8).
@@ -221,6 +247,11 @@ fn types_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut Ve
             positivity::check(ctx.cx(), &group, info)
                 .and_then(|errors| fill_code_only(ctx.cx(), &group, info).map(|()| errors))
         };
+        if let (Some(noted), [one]) = (noted, group.as_slice()) {
+            let clean = matches!(&outcome, Ok(errors) if errors.is_empty());
+            let (ctx, closed, info) = run.passing();
+            crate::cache::type_passes_end(ctx, closed, info, *one, noted, clean);
+        }
         match outcome {
             Ok(errors) => push(run, errors, None, at, found),
             Err(error) => found.push(Found {
