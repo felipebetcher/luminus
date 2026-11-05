@@ -660,6 +660,17 @@ impl<'r> Cx<'r> {
     /// # Called by
     ///
     /// [`builtin_call`], [`force_borrowed`].
+    /// Whether the rule of a global runs when its call is forced, and not
+    /// when it is made: the orders of `Natural`, whose call is the proposition
+    /// that every reader reads by its head (`lang.md` 3.1).
+    ///
+    /// # Cost
+    ///
+    /// One look in the table of rules.
+    fn rules_when_forced(&self, id: GlobalId) -> bool {
+        matches!(self.rule_of(id), Some(Rule::AtMost | Rule::Below))
+    }
+
     fn rule_of(&self, id: GlobalId) -> Option<Rule> {
         self.knowns()
             .ruled
@@ -2734,6 +2745,7 @@ pub fn apply_at<'r>(
             }
             if spine.is_empty()
                 && let UnfoldHead::Global(id) = &head
+                && !cx.rules_when_forced(*id)
                 && let Some(value) = builtin_call(cx, *id, &args, next)?
             {
                 return Ok(value);
@@ -2755,7 +2767,15 @@ pub fn apply_at<'r>(
                 spine.push(cx.region(), Elim::App(args));
                 return Ok(Value::Unfold(head, spine, glued));
             }
-            let glued = Lazy::new(cx.region(), Work::Apply(work, args));
+            // An order of two numbers keeps its head until it is forced, so
+            // every reader of a proposition sees the order: the rule that
+            // computes it in binary runs when the call is unfolded.
+            let glued = match &head {
+                UnfoldHead::Global(id) if spine.is_empty() && cx.rules_when_forced(*id) => {
+                    Lazy::new(cx.region(), Work::Rule(*id, work, args))
+                }
+                _ => Lazy::new(cx.region(), Work::Apply(work, args)),
+            };
             spine.push(cx.region(), Elim::App(args));
             Ok(Value::Unfold(head, spine, glued))
         }
@@ -3401,6 +3421,37 @@ impl Rule {
             },
         })
     }
+}
+
+/// A call of a global whose rule runs when the call is forced: what the
+/// rule gives, or the global's value applied to the arguments where no rule
+/// fires, as any glued call unfolds.
+///
+/// # Cost
+///
+/// One [`builtin_call`], and where it gives nothing one [`apply_at`] of the
+/// global's value.
+///
+/// # Mirrors
+///
+/// `lus_kernel` computes the orders of two closed numbers when it reduces
+/// their call, and keeps the call otherwise (`lang.md` 2.11).
+///
+/// # Called by
+///
+/// `crate::value::Lazy::get`.
+pub(crate) fn forced_call<'r>(
+    cx: &Cx<'r>,
+    id: GlobalId,
+    work: &Lazy<'r>,
+    args: Args<'r>,
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
+    if let Some(value) = builtin_call(cx, id, &args, depth)? {
+        return Ok(value);
+    }
+    let value = work.get(cx, depth)?;
+    apply_at(cx, value, args, depth)
 }
 
 /// `NaturalLessOrEqual` or `NaturalLess` of two numbers that each carry a

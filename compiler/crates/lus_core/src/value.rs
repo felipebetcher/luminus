@@ -1198,6 +1198,10 @@ pub enum Work<'r> {
     Fix(FixId, Env<'r>, Args<'r>),
     /// The value of another cell, applied to those arguments.
     Apply(Lazy<'r>, Args<'r>),
+    /// A call of a global whose rule the checker takes when the call is
+    /// forced: what the rule gives, or the global's value in the cell
+    /// applied to those arguments where no rule fires.
+    Rule(GlobalId, Lazy<'r>, Args<'r>),
     /// One field of the value of another cell.
     Project(Lazy<'r>, u32, Name),
     /// A `match` on the value of another cell, with its environment.
@@ -1333,6 +1337,7 @@ impl<'r> Lazy<'r> {
                 let value = work.get(cx, depth)?;
                 eval::apply_at(cx, value, *args, depth)
             }
+            Work::Rule(id, work, args) => eval::forced_call(cx, *id, work, *args, depth),
             Work::Project(work, field, name) => {
                 let value = work.get(cx, depth)?;
                 eval::project_at(cx, value, *field, *name, depth)
