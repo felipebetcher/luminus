@@ -31,6 +31,7 @@ pub mod formation;
 pub mod forms;
 pub mod fx;
 pub mod held;
+pub mod instance;
 pub mod integers;
 pub mod level;
 mod linear;
@@ -112,6 +113,9 @@ pub enum Why {
     Reading(reading::Differs),
     /// The universe levels form a cycle through a strict step (`lang.md` 1.4).
     Universe,
+    /// A definition at levels of its own is not the definition it is a copy
+    /// of with other levels (`lang.md` 1.4).
+    Copy,
     /// A type former is mentioned where it is not strictly positive, or a
     /// parameter is used against its entry in the table of positive
     /// parameters (`lang.md` 2.4). It names the constructor and its field.
@@ -286,6 +290,7 @@ impl fmt::Display for Why {
                  found for"
             }
             Why::Universe => "the universe levels form a cycle",
+            Why::Copy => "a copy at other levels is not the definition it copies",
             Why::Positivity { .. } => "a type is mentioned where it is not strictly positive",
             Why::Recursion => "a recursive call or a loop call breaks the rules of recursion",
             Why::Ending(_) => "the table of what may not end is wrong for this definition",
@@ -884,6 +889,10 @@ impl Checking {
         // it.
         for &id in globals {
             if refused(refusals, id) {
+                continue;
+            }
+            if let Err(refusal) = instance::check(&kernel, id) {
+                refusals.push(refusal);
                 continue;
             }
             if let Err(refusal) = check_types(&mut kernel, id) {

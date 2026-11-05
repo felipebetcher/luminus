@@ -68,3 +68,46 @@ fn a_cycle_of_levels_through_two_definitions_is_refused() {
 fn two_definitions_whose_levels_only_go_up_pass() {
     two_definitions(false).accepted();
 }
+
+/// `T: Type@k = Type@l;` and a copy of it at `k2` and `l2`, used as a value
+/// of `T`: `U: T = Copy;`. Against the copy whose body is another level, the
+/// broken one gives the body `Type@k2`, its own type: the copy is checked as
+/// a definition at its own levels, and is also `T` but for levels (`lang.md`
+/// 1.4), so a body that is no copy of `T`'s is refused before its levels are
+/// read.
+fn a_copy(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let k = fx.b.level();
+    let l = fx.b.level();
+    let ty = fx.sort_at(k);
+    let body = fx.sort_at(l);
+    let t = fx.define("T", ty, body, true);
+    let k2 = fx.b.level();
+    let l2 = fx.b.level();
+    let copy_ty = fx.sort_at(k2);
+    let copy_body = match broken {
+        true => fx.var(0),
+        false => fx.sort_at(l2),
+    };
+    let copy_body = fx.here(copy_body);
+    let copy = fx.define("T", copy_ty, copy_body, true);
+    fx.b.signature.set_instance(
+        copy,
+        lus_core::instance::Instance {
+            base: t,
+            levels: vec![(k, k2), (l, l2)],
+        },
+    );
+    let info = fx.info();
+    fx.case(info, copy)
+}
+
+#[test]
+fn a_copy_that_is_its_definition_but_for_levels_passes() {
+    a_copy(false).accepted();
+}
+
+#[test]
+fn a_copy_with_another_body_is_refused() {
+    a_copy(true).refused(Why::Copy);
+}
