@@ -1540,6 +1540,15 @@ fn read_proposition<S: Terms>(
         && let [Elim::App(args)] = spine.as_slice()
         && let [inner] = args.as_slice()
     {
+        // `Not(Not(P))`, both written as calls, is `P`: a proposition of
+        // the fragment is decidable, so the two say the same (`lang.md` 3.1).
+        if is_not(kernel, inner)
+            && let ValueKind::Global(_, spine) = inner.kind()
+            && let [Elim::App(args)] = spine.as_slice()
+            && let [claim] = args.as_slice()
+        {
+            return proposition(kernel, claim);
+        }
         return Ok(match proposition(kernel, inner)? {
             Some(Prop::Not(_)) | None => None,
             Some(prop) => Some(Prop::Not(Box::new(prop))),

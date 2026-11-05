@@ -1778,6 +1778,25 @@ fn the_premise_of_a_not_is_a_hypothesis_read_after_the_others() {
 }
 
 #[test]
+fn a_hypothesis_that_is_a_not_of_a_not_is_the_claim() {
+    // With `h: Not(Not(Le(a, 3)))`, `Not(Lt(3, a))`: `h` is read as
+    // `Le(a, 3)`, fact 0, `3 - a >= 0`, as each claim of the fragment is
+    // decidable (`lang.md` 3.1). The premise is fact 1, `a - 4 >= 0`.
+    let twice = not_under(
+        &|ints, a| {
+            let inner = at_most_three(ints, a);
+            let once = ints.not(inner);
+            ints.not(once)
+        },
+        &|ints, a| {
+            let three = ints.lit(3);
+            ints.lt(three, a)
+        },
+    );
+    holds(&twice, below_zero(&[p(0), p(1)]));
+}
+
+#[test]
 fn a_premise_that_is_a_not_is_read_as_the_hypothesis_it_is() {
     // With `h: Le(a, 3)`, `Not(Not(Le(a, 3)))`: the premise is the
     // hypothesis `Not(Le(a, 3))`, `a - 4 >= 0`, and what the function type

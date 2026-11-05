@@ -609,6 +609,28 @@ fn not_eq_at_nat_as_a_hypothesis_is_a_difference() {
     assert_eq!(out.facts, vec![None, None, None]);
 }
 
+/// `Not(Not(Eq(a, b)))`, what the `.No` branch of `!=` gives, is read as
+/// the equation: a claim of the fragment is decidable (`lang.md` 3.1).
+#[test]
+fn a_double_negation_as_a_hypothesis_is_the_claim() {
+    let region = Region::new();
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let inner = f.eq_nat(a, b);
+    let once = f.not(inner);
+    let hypothesis = f.not(once);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx(&region);
+    let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
+    assert!(out.problem.differ.is_empty());
+    assert_eq!(
+        out.problem.facts.get(..2),
+        Some(&[lin(0, &[(0, 1), (1, -1)]), lin(0, &[(0, -1), (1, 1)])][..])
+    );
+    assert_eq!(out.facts.get(..2), Some(&[Some(0), Some(0)][..]));
+}
+
 #[test]
 fn le_as_a_goal_is_negated() {
     let region = Region::new();
@@ -1394,8 +1416,10 @@ fn a_differ_from_the_goal_and_one_from_a_hypothesis_stand_together() {
     assert_eq!(out.problem.facts, vec![bound(0), bound(1), bound(2)]);
 }
 
+/// A goal `Not(Not(Le(a, b)))` is the claim `Le(a, b)`: its problem holds
+/// the negation of the order (`lang.md` 3.1).
 #[test]
-fn a_not_of_a_not_is_out_of_the_fragment_and_reads_as_a_sentence() {
+fn a_not_of_a_not_as_a_goal_is_the_claim() {
     let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
@@ -1404,15 +1428,10 @@ fn a_not_of_a_not_is_out_of_the_fragment_and_reads_as_a_sentence() {
     let inner = f.not(inner);
     let goal = f.not(inner);
     let (mut cx, mut levels) = f.take_cx(&region);
-    let answer = try_run(&mut cx, &mut levels, 2, goal, &[]);
-    let reason = match answer {
-        Err(NotInFragment::Goal(reason)) => reason,
-        other => panic!("the goal was read as a proposition: {other:?}"),
-    };
+    let out = run(&mut cx, &mut levels, 2, goal, &[]);
     assert_eq!(
-        reason,
-        "`Not` of a proposition that is not `Le`, `Lt`, `IntLe`, `IntLt`, `PartLe`, \
-         `PartLt`, an `Eq` over `Nat`, `Int` or `Part`, or `Not` of one of those"
+        out.problem.facts,
+        vec![lin(-1, &[(0, 1), (1, -1)]), bound(0), bound(1)]
     );
 }
 

@@ -563,6 +563,17 @@ table! {
     /// sign and the width before them, and a signed type cites it.
     MachineIntInj: "machine" "int_inj" Global;
     ///
+    /// `nat_not_differ` of `machine.lus`, a lemma that reads `Not(Not(Eq(a,
+    /// b)))` of two values of an unsigned type as the equality of their
+    /// numbers: what the `.No` branch of `!=` means to decided arithmetic
+    /// (`lang.md` 3.1).
+    MachineNatNotDiffer: "machine" "nat_not_differ" Global;
+    ///
+    /// `int_not_differ` of `machine.lus`, the same of either sign, as the
+    /// equality of their values as `Int`. It takes the sign and the width
+    /// before them, and a signed type cites it.
+    MachineIntNotDiffer: "machine" "int_not_differ" Global;
+    ///
     /// `int` of `machine.lus`, the value of an integer of either sign as an
     /// `Int` (`lang.md` 2.11).
     MachineInt: "machine" "int" Global;

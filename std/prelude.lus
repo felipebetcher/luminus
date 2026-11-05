@@ -928,6 +928,36 @@ pub magnitude = function (x: Int) -> Nat {
     }
 };
 
+// Whether two integers are equal: of one constructor, and of equal numbers in
+// it. Each refutation left to a hole is decided from the equations of its
+// branch (lang.md 3.1).
+pub eq_int = ghost function (x: Int, y: Int) -> Dec(x == y) {
+    match x {
+        .NonNeg(a) {
+            match y {
+                .NonNeg(b) {
+                    match eq_nat(a = a, b = b) {
+                        .Yes(proof = same) { .Yes(proof = cong(function (n) { Int.NonNeg(n) }, same)) }
+                        .No(refutation = differ) { .No(refutation = function (same) { differ(_) }) }
+                    }
+                }
+                .Neg(q) { .No(refutation = function (same) { absurd() }) }
+            }
+        }
+        .Neg(p) {
+            match y {
+                .NonNeg(b) { .No(refutation = function (same) { absurd() }) }
+                .Neg(q) {
+                    match eq_nat(a = p, b = q) {
+                        .Yes(proof = same) { .Yes(proof = cong(function (n) { Int.Neg(n) }, same)) }
+                        .No(refutation = differ) { .No(refutation = function (same) { differ(_) }) }
+                    }
+                }
+            }
+        }
+    }
+};
+
 pub int_add = function (x: Int, y: Int) -> Int {
     match x {
         .NonNeg(a) {

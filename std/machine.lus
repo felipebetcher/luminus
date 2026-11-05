@@ -163,6 +163,40 @@ pub nat_inj = function (
     int_inj(trans(trans(int_nat(a), cong(function (n) { Int.NonNeg(n) }, same)), sym(int_nat(b))))
 };
 
+// Two values that do not differ are of one number, since whether two numbers
+// are equal is decided. With it the `.No` branch of `!=` is a fact about
+// numbers: a hole reads Not(Not(Eq(a, b))) as "the numbers are equal"
+// (lang.md 3.1). Neither has a hole: a hole would read the lemma's own
+// premise by the lemma.
+pub nat_not_differ = function (
+    width: Width,
+    a: Integer(.Unsigned, width),
+    b: Integer(.Unsigned, width),
+    same: Not(a != b),
+) -> nat(a) == nat(b) {
+    match eq_nat(a = a, b = b) {
+        .Yes(proof = equal) { equal }
+        .No(refutation = differ) {
+            absurd(e = same(function (p) { differ(cong(function (x) { nat(x) }, p)) }))
+        }
+    }
+};
+
+pub int_not_differ = function (
+    sign: Sign,
+    width: Width,
+    a: Integer(sign, width),
+    b: Integer(sign, width),
+    same: Not(a != b),
+) -> int(a) == int(b) {
+    match eq_int(x = a, y = b) {
+        .Yes(proof = equal) { equal }
+        .No(refutation = differ) {
+            absurd(e = same(function (p) { differ(cong(function (x) { int(x) }, p)) }))
+        }
+    }
+};
+
 // An Int at least zero is one Nat: two that are equal are of equal numbers.
 pub nonneg_inj = function (x: Nat, y: Nat, same: Int.NonNeg(x) == Int.NonNeg(y)) -> x == y {
     cong(function (v) { magnitude(v) }, same)

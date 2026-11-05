@@ -983,14 +983,22 @@ impl<'a, 'r> Translation<'a, 'r> {
         cx: &mut Cx<'r>,
         ty: &Value<'r>,
     ) -> Result<Option<Read<'r>>, CoreError> {
-        let folded = force_at_with(cx, *ty, 0, Unfolding::No)?;
         let mut negated = false;
         let mut inner = *ty;
-        if let Some((id, args)) = global_call(cx.region(), &folded)
-            && self.builtins.global(Known::PreludeNot) == Some(id)
-            && let [only] = args.as_ref()
-        {
-            negated = true;
+        // `Not(Not(P))` is read as `P`: every proposition read here is
+        // decidable, so the two say the same (`lang.md` 3.1).
+        for _ in 0..MAX_DEPTH {
+            let folded = force_at_with(cx, inner, 0, Unfolding::No)?;
+            let Some((id, args)) = global_call(cx.region(), &folded) else {
+                break;
+            };
+            let [only] = args.as_ref() else {
+                break;
+            };
+            if self.builtins.global(Known::PreludeNot) != Some(id) {
+                break;
+            }
+            negated = !negated;
             inner = *only;
         }
         // The orders of `Int` are definitions by cases on their arguments,

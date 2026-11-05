@@ -4470,13 +4470,15 @@ impl<'r> Decide<'_, 'r> {
     }
 
     /// The first group of the hypotheses 3.1 makes of the scope (`lang.md`
-    /// 3.1): the values that differ, then the values that are literals.
+    /// 3.1): the values that differ, the values that do not differ, then the
+    /// values that are literals.
     fn numbers_of_the_scope(
         &self,
         cx: &mut Cx<'r>,
         scope: &Scope<'r>,
     ) -> Result<Facts<'r>, CoreError> {
         let mut found = self.numbers_that_differ(cx, scope)?;
+        found.extend(self.numbers_that_do_not_differ(cx, scope)?);
         found.extend(self.numbers_of_literals(cx, scope)?);
         Ok(found)
     }
@@ -4679,6 +4681,74 @@ impl<'r> Decide<'_, 'r> {
             let term = cx
                 .store_mut()
                 .add(Term::Lam(telescope, body), Origin::CHECKER);
+            let ty = eval_at(cx, &fresh_env(cx, depth), goal, 0)?;
+            found.push((term, ty));
+        }
+        Ok(found)
+    }
+
+    /// What every hypothesis `Not(Not(Eq(u64, a, b)))` in scope says about
+    /// numbers: `nat(a)` and `nat(b)` are equal (`lang.md` 3.1). It is the
+    /// `.No` branch of `!=`. Between two values of a signed type it is
+    /// `int(a)` and `int(b)` that are equal.
+    ///
+    /// Each fact carries the term `nat_not_differ(a, b, proof)` of
+    /// `machine.lus`, which decides the two numbers equal, or
+    /// `int_not_differ` with the sign and the width before them.
+    fn numbers_that_do_not_differ(
+        &self,
+        cx: &mut Cx<'r>,
+        scope: &Scope<'r>,
+    ) -> Result<Vec<(TermId, Value<'r>)>, CoreError> {
+        let builtins = *cx.signature().builtins();
+        let (Some(nat_lemma), Some(int_lemma), Some(nat_of), Some(nat), Some(eq)) = (
+            builtins.global(Known::MachineNatNotDiffer),
+            builtins.global(Known::MachineIntNotDiffer),
+            builtins.global(Known::MachineNat),
+            builtins.type_con(Known::PreludeNat),
+            builtins.type_con(Known::PreludeEq),
+        ) else {
+            return Ok(Vec::new());
+        };
+        // As the facts of the numbers that differ, each stands under the
+        // names in scope at the hole.
+        let depth = scope.arity;
+        let mut found = Vec::new();
+        for at in 0..scope.held {
+            let Some(fact) = scope.facts.get(at) else {
+                continue;
+            };
+            let (known, proof) = (fact.ty, fact.value);
+            let Some(inner) = negated_claim(cx, &known)? else {
+                continue;
+            };
+            let Some((of, left, right)) = not_of_an_equation(cx, &inner)? else {
+                continue;
+            };
+            // What gives the value of an integer of this type, with the
+            // keys it takes, and the lemma of this sign, with the keys it
+            // takes.
+            let (names, keys, lemma, lemma_keys) = match unsigned(cx, &of)? {
+                Some(keys) => ((nat_of, nat, eq), keys.clone(), nat_lemma, keys),
+                None => match signed(cx, &of)? {
+                    Some(found) => (
+                        (found.int_of, found.int, eq),
+                        vec![found.sign, found.width],
+                        int_lemma,
+                        vec![found.sign, found.width],
+                    ),
+                    None => continue,
+                },
+            };
+            let goal = numbers_equal(cx, names, &keys, depth, (&left, &right))?;
+            let a = quote(cx, depth, &left, QuoteMode::Folded)?;
+            let b = quote(cx, depth, &right, QuoteMode::Folded)?;
+            let proof = quote(cx, depth, &proof, QuoteMode::Folded)?;
+            let mut given = key_terms(cx, &lemma_keys);
+            given.extend([a, b, proof]);
+            let args = cx.store_mut().add_terms(&given);
+            let head = cx.store_mut().add(Term::Global(lemma), Origin::CHECKER);
+            let term = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
             let ty = eval_at(cx, &fresh_env(cx, depth), goal, 0)?;
             found.push((term, ty));
         }
@@ -6704,6 +6774,14 @@ fn not_of_an_equation<'r>(
     cx: &mut Cx<'r>,
     ty: &Value<'r>,
 ) -> Result<Option<(Value<'r>, Value<'r>, Value<'r>)>, CoreError> {
+    let Some(inner) = negated_claim(cx, ty)? else {
+        return Ok(None);
+    };
+    sides_of_equation(cx, &inner)
+}
+
+/// The `P` of a type written `Not(P)`, a call of `Not`.
+fn negated_claim<'r>(cx: &mut Cx<'r>, ty: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
     let not = cx.signature().builtins().global(Known::PreludeNot);
     let folded = force_at_with(cx, *ty, 0, Unfolding::No)?;
     let Some((id, args)) = global_call(&folded) else {
@@ -6712,10 +6790,7 @@ fn not_of_an_equation<'r>(
     if not != Some(id) {
         return Ok(None);
     }
-    let Some(inner) = args.first().cloned() else {
-        return Ok(None);
-    };
-    sides_of_equation(cx, &inner)
+    Ok(args.first().cloned())
 }
 
 /// `Eq(Nat, nat(a), nat(b))` as a term of a scope of `depth` binders. `keys`
@@ -6779,6 +6854,7 @@ fn key_terms<'r>(cx: &mut Cx<'r>, keys: &[CtorId]) -> Vec<TermId> {
 /// # Called by
 ///
 /// [`Decide::numbers_that_differ`],
+/// [`Decide::numbers_that_do_not_differ`],
 /// [`Decide::numbers_of_literals`],
 /// `crate::memory::index_nat`, `crate::measure_search::states`,
 /// `crate::measure_search::width`.
