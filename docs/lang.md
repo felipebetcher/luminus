@@ -1410,54 +1410,49 @@ memory.leak(at = table);                                         // a tracked fu
 .Yes(proof = in_range)
 ```
 
-**An erased callee.** A binder that nothing fixes and that has no default
-is **positional**: written by its value, in the order of the declaration.
-A binder that the type of a later binder or the result type fixes, where
-unification can find it, is **implicit**, and so is a binder with a
-default: each is left out, or written by name after the positional
-entries. A binder with a default is never positional, so leaving one out
-never shifts a position. An occurrence counts when it is
-bare, or an argument of a constructor, of a `type`, of a declared former, of
-a function type, of a tuple type or of `constant`, through any depth of those.
-It never counts under a defined function, under a declared function that is
-no former, as in `natural(x)` and `at_cell(at, i)`, under a projection or under
-an applied variable: nothing is found through one. Nor does the head of an
-application count, `f` in `f(a)` and `algebra` in `algebra.Valid(value)`:
-nothing is found from what a name is applied to. Whether a name so occurs
-is read off the text of the signature, never off what the checker inferred.
+**An erased callee.** Every binder is **positional**: written by its
+value, in the order of the declaration. A binder with a default, `= e` or
+`= _`, is **implicit**: it is left out, or written by name after the
+positional entries. What is implicit is read off the declaration alone,
+never off where a binder occurs: a binder that a later type fixes, as `T`
+in `items: List(T)`, is implicit because its declaration writes `T: Type =
+_`, and positional where it writes `T: Type`.
 
 - A positional binder is written by its value, in the order of the
   declaration. `_` in its place asks the checker, for this one call.
-- An implicit binder is left out and found, or written `name = e` after the
-  positional entries.
-- A binder with a default is left out, or written by name:
-  `Allocation(at, by = libc)`, `Access(at, value, part = 1/2)`,
-  `ArrayList(items, A = mine)`.
-- A `type` and a function whose result is a type are erased callees under
-  the same rule.
+- An implicit binder is left out, or written `name = e` after the
+  positional entries. Left out, `= e` puts `e` in (**Defaults**, below),
+  and `= _` has the checker find it at that call, as `_` in its place
+  would: by unification with the other entries and the expected type, by a
+  decision of section 3, from the table of instances (section 4.7), or by
+  the search (section 4.6).
+- A `type`, a function whose result is a type, and a constructor of a type
+  of class `ghost` are erased callees under the same rule. A field of such a
+  constructor that its result or a later field fixes is written `= _`, as
+  `k` of `Step` is (section 2.4).
 
 ```
-public natural_less_or_equal_is_transitive = function (a: Natural, b: Natural, c: Natural, ab: a <= b, bc: b <= c) -> a <= c { ... };
-public nth = ghost function (T: Type, items: List(T), index: Natural, in_bounds: index < length(items)) -> T { ... };
+public natural_less_or_equal_is_transitive = function (a: Natural = _, b: Natural = _, c: Natural = _, ab: a <= b, bc: b <= c) -> a <= c { ... };
+public nth = ghost function (T: Type = _, items: List(T), index: Natural, in_bounds: index < length(items)) -> T { ... };
 
-natural_less_or_equal_is_transitive(successor_keeps_less_or_equal(h), k)            // a, b and c occur later: implicit
+natural_less_or_equal_is_transitive(successor_keeps_less_or_equal(h), k)            // a, b and c are `= _`: found from the proofs
 natural_less_or_equal_is_transitive(successor_keeps_less_or_equal(h), k, c = m)     // when nothing determines c
-nth(items, index, in_bounds)            // T occurs bare in items; items and index only under length and NaturalLess
+nth(items, index, in_bounds)            // T is `= _`; items, index and in_bounds are positional
 nth(items, index, _)                    // the checker decides in_bounds, this once
-every_natural_is_accessible()                                // n occurs in the result: from the expected type
-power_of_two(64)                                // w occurs nowhere: positional
-.Step(rest)                                      // Reach is a proposition; k occurs in the type of rest
+every_natural_is_accessible()                                // n is `= _`: from the expected type
+power_of_two(64)                                // w has no default: positional
+.Step(rest)                                      // k is `= _`, found from the type of rest
 .Step(rest, k = k)
-.Prepend(x, rest)                          // List is a `ghost type`
-ArrayList(items)                              // T from items, A and instance the defaults
+.Prepend(x, rest)                          // List is a `ghost type`; T is `= _`
+ArrayList(items)                              // T is `= _`, A and instance the defaults
 ArrayList(items, A = mine)                    // A by name, instance the default: mine's home
 ArrayList(items, T = u64)
-at_offset(at, from, count = k)          // count occurs in the result: by name, or from the expected type
-Access(at, value)                       // T from at, part the default
+at_offset(at, from, count = k)          // count is `= _`: by name, or from the expected type
+Access(at, value)                       // T is `= _`, part the default
 Access(at, value, part = 1/2)           // part by name: it has a default
 Allocation(at, by = libc)                    // by by name: it has a default
-Equal(a, b)                                // T from a
-Option(u64), List(T), NaturalLess(a, b)          // nothing occurs later
+Equal(a, b)                                // T is `= _`
+Option(u64), List(T), NaturalLess(a, b)          // no default: every binder positional
 ```
 
 **Order.** The named entries of a counted callee, or the positional ones of
