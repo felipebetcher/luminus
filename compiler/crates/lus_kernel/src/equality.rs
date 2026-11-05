@@ -653,8 +653,29 @@ fn constructors<S: Terms>(
     let ValueKind::TypeCon(type_con, args) = of.kind() else {
         return Ok(None);
     };
-    let (Some((one, a)), Some((other, b))) = (written(kernel, left)?, written(kernel, right)?)
-    else {
+    let (mut mine, mut theirs) = (written(kernel, left)?, written(kernel, right)?);
+    // A value of a type of one constructor is that constructor of its
+    // projections, by eta (`lang.md` 1.5 and 2.10).
+    if mine.is_none() || theirs.is_none() {
+        let only = match kernel.signature.type_con(*type_con) {
+            Some(owner) => match owner.ctors.as_slice() {
+                [only] => Some(*only),
+                _ => None,
+            },
+            None => None,
+        };
+        if let Some(only) = only
+            && let Some((_, count)) = ctor_shape(kernel, only)
+        {
+            if mine.is_none() {
+                mine = Some((only, components(kernel, left, count)?));
+            }
+            if theirs.is_none() {
+                theirs = Some((only, components(kernel, right, count)?));
+            }
+        }
+    }
+    let (Some((one, a)), Some((other, b))) = (mine, theirs) else {
         return Ok(None);
     };
     if one != other {

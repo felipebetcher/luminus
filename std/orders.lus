@@ -1,0 +1,118 @@
+// orders.lus
+// Orders built from orders, with their laws proved once (lang.md 4.7).
+//
+// Each builder takes the orders it is made of and gives an Order whose laws
+// follow from theirs, so a type ordered by these pieces proves nothing by
+// hand. The builders of orders that run are in decidable_orders.lus.
+
+// The opposite order: a descending sort, a heap of the largest.
+pub reversed = function (T: Type, order: Order(T)) -> Order(T) {
+    .Order(
+        function (a, b) { order.Less(b, a) },
+        function (a, b) { order.LessOrEqual(b, a) },
+        function (a, less) { order.irreflexive(a, less) },
+        function (a, b, c, ab, bc) { order.transitive(c, b, a, bc, ab) },
+        function (a = a, b = b) {
+            match order.trichotomy(a = a, b = b) {
+                .Less(proof = less) { .Greater(proof = less) }
+                .Equal(proof = same) { .Equal(proof = same) }
+                .Greater(proof = greater) { .Less(proof = greater) }
+            }
+        },
+        function (a, b, no_less) { order.to_less_or_equal(b, a, no_less) },
+        function (a, b, at_most) { order.from_less_or_equal(b, a, at_most) },
+    )
+};
+
+// The order of a key computed from each value, where the key tells any two
+// values apart: two values whose keys are equal are one.
+pub by_key = function (
+    T: Type,
+    K: Type,
+    key: function (value: T) -> K,
+    key_order: Order(K),
+    injective: function (a: T, b: T, same: key(value = a) == key(value = b)) -> a == b,
+) -> Order(T) {
+    .Order(
+        function (a, b) { key_order.Less(key(value = a), key(value = b)) },
+        function (a, b) { key_order.LessOrEqual(key(value = a), key(value = b)) },
+        function (a, less) { key_order.irreflexive(key(value = a), less) },
+        function (a, b, c, ab, bc) { key_order.transitive(key(value = a), key(value = b), key(value = c), ab, bc) },
+        function (a = a, b = b) {
+            match key_order.trichotomy(a = key(value = a), b = key(value = b)) {
+                .Less(proof = less) { .Less(proof = less) }
+                .Equal(proof = same) { .Equal(proof = injective(same)) }
+                .Greater(proof = greater) { .Greater(proof = greater) }
+            }
+        },
+        function (a, b, no_less) { key_order.to_less_or_equal(key(value = a), key(value = b), no_less) },
+        function (a, b, at_most) { key_order.from_less_or_equal(key(value = a), key(value = b), at_most) },
+    )
+};
+
+// The order of pairs: the first values decide, and on a tie the second.
+pub pair = function (
+    A: Type,
+    B: Type,
+    first: Order(A),
+    second: Order(B),
+    first_objective: Objective(A),
+    second_objective: Objective(B),
+) -> Order((first: A, second: B)) {
+    .Order(
+        function (a, b) {
+            Or(first.Less(a.first, b.first), (same: a.first == b.first, less: second.Less(a.second, b.second)))
+        },
+        function (a, b) {
+            Not(Or(first.Less(b.first, a.first), (same: b.first == a.first, less: second.Less(b.second, a.second))))
+        },
+        function (a, less) {
+            match less {
+                .Left(smaller) { first.irreflexive(a.first, smaller) }
+                .Right(tie) { second.irreflexive(a.second, tie.less) }
+            }
+        },
+        function (a, b, c, ab, bc) {
+            match ab {
+                .Left(one) {
+                    match bc {
+                        .Left(two) { .Left(first.transitive(a.first, b.first, c.first, one, two)) }
+                        .Right(tie) {
+                            .Left(cast(value = one, Family = function (x) { first.Less(a.first, x) }, eq = tie.same))
+                        }
+                    }
+                }
+                .Right(tie) {
+                    match bc {
+                        .Left(two) {
+                            .Left(cast(value = two, Family = function (x) { first.Less(x, c.first) }, eq = symmetry(tie.same)))
+                        }
+                        .Right(other) {
+                            .Right((
+                                transitivity(tie.same, other.same),
+                                second.transitive(a.second, b.second, c.second, tie.less, other.less),
+                            ))
+                        }
+                    }
+                }
+            }
+        },
+        function (a = a, b = b) {
+            match first.trichotomy(a = a.first, b = b.first) {
+                .Less(proof = smaller) { .Less(proof = .Left(smaller)) }
+                .Greater(proof = larger) { .Greater(proof = .Left(larger)) }
+                .Equal(proof = tie) {
+                    match second.trichotomy(a = a.second, b = b.second) {
+                        .Less(proof = smaller) { .Less(proof = .Right((tie, smaller))) }
+                        .Equal(proof = same) { .Equal(proof = (tie, same)) }
+                        .Greater(proof = larger) {
+                            .Greater(proof = .Right((symmetry(tie), larger)))
+                        }
+                    }
+                }
+            }
+        },
+        function (a, b, no_less) { no_less },
+        function (a, b, at_most) { at_most },
+    )
+};

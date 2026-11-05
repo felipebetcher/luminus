@@ -1447,7 +1447,7 @@ pub Comparison = free type (Smaller: ghost Type, Same: ghost Type, Larger: ghost
 };
 
 // One of two claims.
-pub Or = prop type (A: ghost Type, B: ghost Type) {
+pub Or = ghost type (A: ghost Type, B: ghost Type) {
     pub Left(proof: A),
     pub Right(proof: B),
 };
@@ -1459,7 +1459,7 @@ pub Order = ghost type (T: Type) {
     pub Order(
         Less: function (a: T, b: T) -> ghost Type,
         LessOrEqual: function (a: T, b: T) -> ghost Type,
-        irreflexive: function (a: T) -> Not(Less(a, a)),
+        irreflexive: function (a: T, less: Less(a, a)) -> Empty,
         transitive: function (a: T, b: T, c: T, ab: Less(a, b), bc: Less(b, c)) -> Less(a, c),
         trichotomy: ghost function (a: T, b: T) -> Comparison(Less(a, b), a == b, Less(b, a)),
         to_less_or_equal: function (a: T, b: T, no_less: Not(Less(b, a))) -> LessOrEqual(a, b),
@@ -1600,6 +1600,23 @@ int_remainder: Remainder(Int) = .Remainder(
 pub Less = function (T: Type, order: const Order(T), a: T, b: T) -> ghost Type { order.Less(a, b) };
 pub LessOrEqual = function (T: Type, order: const Order(T), a: T, b: T) -> ghost Type {
     order.LessOrEqual(a, b)
+};
+
+// The least and the greatest of two values of an order that runs, written
+// once for every type that has one.
+pub minimum = function (T: free Type, decidable_order: const DecidableOrder(T), a: T, b: T) -> T {
+    match decidable_order.decide(a, b) {
+        .Less { a }
+        .Equal { a }
+        .Greater { b }
+    }
+};
+pub maximum = function (T: free Type, decidable_order: const DecidableOrder(T), a: T, b: T) -> T {
+    match decidable_order.decide(a, b) {
+        .Less { b }
+        .Equal { b }
+        .Greater { a }
+    }
 };
 
 pub sum = function (T: Type, addition: const Addition(T), a: T, b: T, owes: addition.Owes(a, b)) -> T {

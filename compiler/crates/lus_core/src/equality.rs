@@ -152,8 +152,24 @@ pub fn unfold_eq<'r>(
                 let former = if one == other { unit } else { empty };
                 return Ok(Some(Value::TypeCon(former, cx.region().run(Vec::new()))));
             }
-            let left = written(cx, *left, rec)?;
-            let right = written(cx, *right, rec)?;
+            let mut left_now = written(cx, *left, rec)?;
+            let mut right_now = written(cx, *right, rec)?;
+            // A side of a type of one constructor is that constructor of its
+            // fields, by eta (`lang.md` 1.5 and 2.10): where the other side
+            // is written with it, or neither is, the side is read through
+            // its projections.
+            if let Value::TypeCon(id, _) = ty
+                && (left_now.is_none() || right_now.is_none())
+                && let Some(only) = only_constructor(cx, id)?
+            {
+                if left_now.is_none() {
+                    left_now = Some(by_eta(cx, only, left)?);
+                }
+                if right_now.is_none() {
+                    right_now = Some(by_eta(cx, only, right)?);
+                }
+            }
+            let (left, right) = (left_now, right_now);
             match (left, right) {
                 (Some((one, mine)), Some((two, theirs))) if one == two => {
                     let Value::TypeCon(id, args) = ty else {
@@ -1186,6 +1202,31 @@ fn written<'r>(
         }
         _ => None,
     })
+}
+
+/// The constructor of a `type` that has exactly one, with no index to
+/// refine: what eta reads a value of it as.
+fn only_constructor(cx: &Cx<'_>, id: TypeConId) -> Result<Option<crate::ids::CtorId>, CoreError> {
+    let owner = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+    Ok(match owner.ctors.as_slice() {
+        [only] => Some(*only),
+        _ => None,
+    })
+}
+
+/// A value of a type of one constructor, `only`, as that constructor of its
+/// projections.
+fn by_eta<'r>(
+    cx: &Cx<'r>,
+    only: crate::ids::CtorId,
+    side: &Value<'r>,
+) -> Result<(crate::ids::CtorId, Vec<Value<'r>>), CoreError> {
+    let decl = cx.signature().ctor(only).ok_or(CoreError::BadId)?;
+    let count = cx.store().telescope_len(decl.fields) as usize;
+    let fields = (0..count)
+        .map(|place| project(cx, *side, crate::count(place), Name(0)))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((only, fields))
 }
 
 /// The former a type is written with, where its head is one: a `type`, a
