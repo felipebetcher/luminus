@@ -197,8 +197,20 @@ fn settle_in_scope<'r>(
         stands_as_written(ctx, &cast)?;
         return Ok(Settled::Done);
     }
-    let found = ctx.force(&cast.found)?;
-    let expected = ctx.force(&cast.expected)?;
+    // The two types are read again with what their unknowns were solved to,
+    // and with no definition run: a call of a defined former is still that
+    // former at its arguments, as it was where the cast was put off
+    // (`lang.md` 3.4). Forcing would run a former that computes, as a
+    // proposition by recursion does, into the `match` it is stuck on, which
+    // is no former at all.
+    let found = {
+        let term = ctx.quote(&cast.found)?;
+        ctx.eval(term)?
+    };
+    let expected = {
+        let term = ctx.quote(&cast.expected)?;
+        ctx.eval(term)?
+    };
     // The two types have to be fully known before 3.4 looks at them
     // (`lang.md` 3.4).
     if !is_known(ctx, &found)? || !is_known(ctx, &expected)? {

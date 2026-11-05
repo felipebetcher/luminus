@@ -1,0 +1,10 @@
+hole compiler/tests/holes/ok/a_bound_cast_along_an_equation_once_its_unknown_is_found/main.lus:19:26
+  goal words == group(n)
+  hypothesis whole: words == group(n)
+  hypothesis within: natural(first) < natural(words)
+  decided
+hole compiler/tests/holes/ok/a_bound_cast_along_an_equation_once_its_unknown_is_found/main.lus:19:5
+  goal length(cells) == n
+  hypothesis whole: words == group(n)
+  hypothesis within: natural(first) < natural(words)
+  decided

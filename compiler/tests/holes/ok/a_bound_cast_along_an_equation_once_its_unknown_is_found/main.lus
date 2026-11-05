@@ -1,0 +1,20 @@
+// `within` bounds `first` by `words`, and `step` asks for the bound by
+// `group(n)`. `n` is found from `cells`, an entry after `within`, so the cast
+// along `whole` waits for it (lang.md 3.4). Once `n` is known the two types
+// are still `<` at arguments that differ, though `<` on naturals computes by
+// recursion and is stuck on a `match` on each side.
+
+group = function (n: Natural) -> Natural { natural_total_quotient(n + 63, 64) };
+
+external step: function (n: Natural, first: u64, within: first < group(n), cells: ghost Array(u64, n)) -> u64;
+
+caller = function (
+    n: Natural,
+    words: u64,
+    whole: words == group(n),
+    first: u64,
+    within: natural(first) < natural(words),
+    cells: ghost Array(u64, n),
+) -> u64 {
+    step(first, within = within, cells = cells)
+};
