@@ -3336,6 +3336,10 @@ enum Rule {
     Rem,
     /// The integer two closed numbers' difference spells.
     IntDiff,
+    /// The order of two closed numbers, `NaturalLessOrEqual` and `NaturalLess`:
+    /// `Unit` where it holds and `Empty` where it does not, in binary.
+    AtMost,
+    Below,
     Half,
     Pow2,
     /// The length and the contents of an array.
@@ -3378,6 +3382,8 @@ impl Rule {
             Known::PreludeDiv => Rule::Div,
             Known::PreludeRem => Rule::Rem,
             Known::PreludeIntDiff => Rule::IntDiff,
+            Known::PreludeLe => Rule::AtMost,
+            Known::PreludeLt => Rule::Below,
             Known::PreludeHalf => Rule::Half,
             Known::PreludePow2 => Rule::Pow2,
             Known::PreludeLength => Rule::Length,
@@ -3486,6 +3492,26 @@ fn builtin_call<'r>(
         }
         Rule::Rem => {
             Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::rem(&left, &right)))))
+        }
+        // `NaturalLessOrEqual` recurses on `.Successor` of both numbers, and
+        // `NaturalLess` is it of the successor: at two closed numbers each is
+        // `Unit` or `Empty`, compared in binary (`lang.md` 3.1), so a bound
+        // such as `n < 4096` costs no step for each unit of it.
+        Rule::AtMost | Rule::Below => {
+            let Some((left, right)) = two(cx)? else {
+                return Ok(None);
+            };
+            let holds = match rule {
+                Rule::AtMost => left <= right,
+                _ => left < right,
+            };
+            let known = match holds {
+                true => Known::PreludeUnit,
+                false => Known::PreludeEmpty,
+            };
+            Ok(builtins
+                .type_con(known)
+                .map(|id| Value::TypeCon(id, crate::region::Thin::empty())))
         }
         // `signed_difference` of two closed numbers is the integer it spells, in binary
         // too (`lang.md` 2.11): its body peels one unit of each at a time.
