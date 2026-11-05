@@ -4352,32 +4352,42 @@ A type of several constructors asks three questions of its parameters, and
 it is laid out where each has the same answer whatever the variables they
 name:
 
-- whether two of its constructors need a tag (section 3.3). Their result
-  types are unified as 3.3 asks, with the fields of both as the only
-  unknowns: a variable of the parameters stands as it is. The answer is
+- whether it needs a tag (section 3.3). The result types of each pair of
+  its constructors are unified as 3.3 asks, with the fields of both as the
+  only unknowns: a variable of the parameters stands as it is. A pair is
   decided where the unification clashes, where it ends with no equation
   left open, and where the equation it stops at, with what it solved put
   in, names no variable but the fields. An equation that names a variable
   of the parameters and that no rule decides, as `n` against `0`, leaves the
-  type stuck: a value of the variable may decide it either way;
+  pair waiting: a value of the variable may decide it either way. The type
+  needs a tag where one pair is decided to unify, whatever the pairs that
+  wait, and needs none where every pair is decided to clash. Where no pair
+  unifies and one waits, the type is stuck;
 - the layout of every field of every constructor, as for a record;
-- whether each constructor is built (section 5). It is decided where the type
-  of each of its fields, held at `ghost` or not, has a former at its head, a
+- which constructor it is laid out as alone, if one (section 5). A
+  constructor is not built where one of its fields is of a `type` of no
+  constructor, whatever its other fields. It is built where the type of
+  each of its fields, held at `ghost` or not, has a former at its head, a
   `type`, a declared type, an array, a function type, a tuple type or a
   sort, whose constructors no variable changes, or names no variable but the
   fields before it. A frame mark type is not among them. A field whose type
   is a type variable, an application of one, or a call stuck on a variable
-  leaves the type stuck: a value of the variable may be a type of no
-  constructor.
+  leaves the constructor waiting: a value of the variable may be a type of
+  no constructor. Where two constructors are built, none is alone, whatever
+  the constructors that wait. Where fewer are built and one waits, the type
+  is stuck.
 
 In the first and the third question a value names a variable in every part
 of it, the indices of a `type` among them: a value of the variable may make
 two indices equal, and the unification go on past them. A function, a
 function type and a tuple type name what they were made under.
 
-Each pair of constructors and each field is asked. One whose answer waits
-on a variable leaves the type stuck, even where another pair already needs
-a tag.
+Each question is answered for the whole type. A pair or a constructor
+whose answer waits on a variable leaves the type stuck only where the
+answer of the type waits on it: `type (n: Natural, k: Natural) { A(x: u64):
+Self(n, n), B(y: u64): Self(n, n), C(z: u64): Self(n, 0) }` needs a tag
+whatever `n` is, since `A` and `B` unify, and `type (T: Type) { A(x: ghost
+T, never: Empty), B(n: u64) }` is `B` alone whatever `T` is.
 
 `Option(Pointer(T))` is one word for every `T`, and `Result(Pointer(T), E)` of an
 `E` that is laid out is laid out for every `T`: the result types of their
