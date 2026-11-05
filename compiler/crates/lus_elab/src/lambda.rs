@@ -281,8 +281,8 @@ fn eta<'r>(
 ) -> Elab<'r, (TelescopeId, TermId)> {
     let mut values: Vec<Value> = Vec::with_capacity(list.len());
     let mut made: Vec<Binder> = Vec::with_capacity(list.len());
-    let mut given: Vec<(String, TermId, Value<'r>)> = Vec::with_capacity(list.len());
-    for (binder, to) in list.iter().zip(written) {
+    let mut places: Vec<(usize, Value<'r>)> = Vec::with_capacity(list.len());
+    for binder in list {
         let env = closure
             .env
             .extend(ctx.cx().region(), values.iter().cloned());
@@ -298,7 +298,13 @@ fn eta<'r>(
         let level = ctx.push_bound(None, binder.name, ty, Some(binder.mark_shim()));
         values.push(Value::var(level));
         made.push(binder.with_ty(quoted).with_default(default));
-        let place = ctx.locals_len().saturating_sub(1);
+        places.push((ctx.locals_len().saturating_sub(1), ty));
+    }
+    // Each binder is used once all of them are in scope: a use is an index
+    // from where it is made, and one made before the next binder came would
+    // name that binder instead.
+    let mut given: Vec<(String, TermId, Value<'r>)> = Vec::with_capacity(list.len());
+    for ((place, ty), to) in places.into_iter().zip(written) {
         let (term, _) = ctx.local_use(place, origin)?;
         given.push((ctx.text_of(to.name), term, ty));
     }
