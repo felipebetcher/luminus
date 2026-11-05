@@ -663,6 +663,64 @@ public equal_cross_products_give_equal_parts = function (
     )
 };
 
+// Two parts whose cross products are equal are one part: each is the part of
+// its top and its bottom.
+parts_of_equal_cross_products_are_equal = function (a: Part, b: Part, cross: part_top(a) * part_bottom(b) == part_top(b) * part_bottom(a))
+    -> a == b {
+    same = equal_cross_products_give_equal_parts(
+        part_top(a),
+        part_bottom(a),
+        part_top(b),
+        part_bottom(b),
+        part_bottom_is_positive(a),
+        part_bottom_is_positive(b),
+        cross,
+    );
+    transitivity(symmetry(part_fraction_rebuilds_part(p = a)), transitivity(same, part_fraction_rebuilds_part(p = b)))
+};
+
+// The entries of `decide` at two parts (lang.md 2.12): each decides the
+// claim on the cross products, which is the claim on the parts.
+decide_part_equal = ghost function (a: Part, b: Part) -> Decision(a == b) {
+    match part_top(a) * part_bottom(b) == part_top(b) * part_bottom(a) {
+        .Yes(proof = cross) { .Yes(proof = parts_of_equal_cross_products_are_equal(cross, a = a, b = b)) }
+        .No(refutation = differ) {
+            .No(refutation = function (same) {
+                match same {
+                    .Reflexivity { differ(.Reflexivity) }
+                }
+            })
+        }
+    }
+};
+
+decide_part_less = ghost function (a: Part, b: Part) -> Decision(a < b) {
+    part_top(a) * part_bottom(b) < part_top(b) * part_bottom(a)
+};
+
+decide_part_less_or_equal = ghost function (a: Part, b: Part) -> Decision(a <= b) {
+    part_top(a) * part_bottom(b) <= part_top(b) * part_bottom(a)
+};
+
+// Which of two parts is below the other, by their cross products. A hole
+// reads a claim on parts as one on rationals (lang.md 3.1), so the case that
+// is neither below nor equal is stated on the cross products, as the other
+// two are.
+decide_order_of_part = ghost function (a: Part, b: Part) -> Comparison(a < b, a == b, b < a) {
+    match part_top(a) * part_bottom(b) < part_top(b) * part_bottom(a) {
+        .Yes(proof = less) { .Less(proof = less) }
+        .No(refutation = not_less) {
+            match part_top(a) * part_bottom(b) == part_top(b) * part_bottom(a) {
+                .Yes(proof = cross) { .Equal(proof = parts_of_equal_cross_products_are_equal(cross, a = a, b = b)) }
+                .No(refutation = differ) {
+                    greater: part_top(b) * part_bottom(a) < part_top(a) * part_bottom(b) = _;
+                    .Greater(proof = greater)
+                }
+            }
+        }
+    }
+};
+
 // ---- The access to a cell --------------------------------------------------
 // Access(at, content, part) is a token: it is used once, and it has no bytes.
 // `content` is what the cell holds, .Uninitialized or a value, and for an array the
@@ -1825,5 +1883,6 @@ public external placed: tracked function (
 // The laws of the order are holes: a hole reads a claim on parts as one on
 // rationals (lang.md 3.1).
 
-addition_of_part: Addition(Part) = .Addition(sum = function (p, q) { part_sum(p, q) });
-multiplication_of_part: Multiplication(Part) = .Multiplication(product = function (p, q) { part_product(p, q) });
+public order_of_part: Order(Part) = .Order(PartLess, PartLessOrEqual, _, _, decide_order_of_part, _, _);
+public addition_of_part: Addition(Part) = .Addition(sum = function (p, q) { p + q });
+public multiplication_of_part: Multiplication(Part) = .Multiplication(product = function (p, q) { p * q });

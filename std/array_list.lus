@@ -46,6 +46,7 @@ memory = std.memory;
 trade = std.trade;
 (Pointer, Part, Access, Shell, Allocator, at_cell, at_offset) = std.memory;
 (Trade) = std.trade;
+orders = std.orders;
 
 // ---- The type --------------------------------------------------------------
 // The type is exported, the constructor is not: outside this file a ArrayList is only
@@ -155,6 +156,245 @@ public get = function (
     // under the bound the checker decided for it. Two proofs of the bound are
     // one value, so that element is `nth` under `in_bounds` (lang.md 1.1).
     (got = vector.buffer[index])
+};
+
+// ---- decide_order ----------------------------------------------------------
+// The order of two array lists is that of their items, `orders.list(item)`:
+// the first two items that differ decide, and a list that ends first comes
+// first. An array list is used once, so no `DecidableOrder` has it as its
+// carrier; this compares two in place, through their addresses, with a read
+// access to each, and gives the accesses back. It is an `InPlaceDecider` of
+// `decidable_orders.lus`, whose view of an array list is its items:
+// `InPlaceDecider(function (held) { held.items }, Held = ArrayList(T = T, A = A, instance = instance), order = orders.list(item = item.order))`.
+// The two may be one array list, read through two parts of its access.
+
+// The items from `index` on: none where the list ends there, and the item at
+// `index` before the rest where it goes on.
+items_from_end_are_none = function (T: Type, items: List(T), index: Natural, at_end: length(items) <= index)
+    -> drop(index, items) == List.Nil {
+    match items {
+        .Nil {
+            match index {
+                .Zero { .Reflexivity }
+                .Successor(i1) { .Reflexivity }
+            }
+        }
+        .Prepend(head, tail) {
+            match index {
+                .Zero { match at_end { } }
+                .Successor(i1) { self(tail, i1, at_end) }
+            }
+        }
+    }
+};
+
+items_from_inside_start_with_item = function (T: Type, items: List(T), index: Natural, inside: index < length(items))
+    -> drop(index, items) == List.Prepend(nth(items, index, inside), drop(.Successor(index), items)) {
+    match items {
+        .Nil { match inside { } }
+        .Prepend(head, tail) {
+            match index {
+                .Zero { .Reflexivity }
+                .Successor(i1) { self(tail, i1, inside) }
+            }
+        }
+    }
+};
+
+// A claim of an order of lists holds of two lists equal to the two it holds of.
+less_of_equal_lists = function (
+    T: Type,
+    order: Order(List(T)),
+    a: List(T),
+    b: List(T),
+    c: List(T),
+    d: List(T),
+    less: order.Less(a, b),
+    ac: a == c,
+    bd: b == d,
+) -> order.Less(c, d) {
+    match ac {
+        .Reflexivity {
+            match bd {
+                .Reflexivity { less }
+            }
+        }
+    }
+};
+
+// Two lists are equal where their heads and their tails are.
+congruence_of_prepend = function (T: Type, a: T, b: T, rest_a: List(T), rest_b: List(T), heads: a == b, tails: rest_a == rest_b)
+    -> List.Prepend(a, rest_a) == List.Prepend(b, rest_b) {
+    match heads {
+        .Reflexivity {
+            match tails {
+                .Reflexivity { .Reflexivity }
+            }
+        }
+    }
+};
+
+// The comparison of the items of two array lists from `index` on, where the
+// items before `index` are equal. Each step reads one item of each, one load
+// each, and compares the two by `item`: where they differ they decide, and
+// where they are equal the next step goes on. Where a list ends its items
+// from there are none. The fuel goes down with what is left of the left list.
+decide_order_from = function (
+    T: free Type,
+    A: ghost Allocator,
+    instance: A.Instance,
+    item: constant DecidableOrder(T),
+    left: Pointer(ArrayList(T = T, A = A, instance = instance)),
+    right: Pointer(ArrayList(T = T, A = A, instance = instance)),
+    left_held: ghost ArrayList(T = T, A = A, instance = instance),
+    right_held: ghost ArrayList(T = T, A = A, instance = instance),
+    left_read: Access(left, left_held, part = _),
+    right_read: Access(right, right_held, part = _),
+    left_count: u64,
+    right_count: u64,
+    left_counted: left_count == length(left_held.items),
+    right_counted: right_count == length(right_held.items),
+    index: u64,
+    left_inside: index <= left_count,
+    right_inside: index <= right_count,
+    solid: Solid(T),
+    fuel: Accessible(Less, truncated_difference(left_count, index)) = every_natural_is_accessible(),
+) -> (
+    comparison: Comparison(
+        orders.list(item = item.order).Less(drop(index, left_held.items), drop(index, right_held.items)),
+        drop(index, left_held.items) == drop(index, right_held.items),
+        orders.list(item = item.order).Less(drop(index, right_held.items), drop(index, left_held.items)),
+    ),
+    left_read,
+    right_read,
+) {
+    L = left_held.items;
+    R = right_held.items;
+    match index < left_count {
+        .No {
+            left_ends = items_from_end_are_none(L, index, _);
+            match index < right_count {
+                .No {
+                    right_ends = items_from_end_are_none(R, index, _);
+                    (comparison = .Equal(proof = transitivity(left_ends, symmetry(right_ends))))
+                }
+                .Yes {
+                    right_goes_on = items_from_inside_start_with_item(R, index, _);
+                    first: orders.list(item = item.order).Less(List.Nil, List.Prepend(nth(R, index, _), drop(.Successor(index), R))) = .Unit;
+                    (comparison = .Less(proof = less_of_equal_lists(first, symmetry(left_ends), symmetry(right_goes_on), order = orders.list(item = item.order))))
+                }
+            }
+        }
+        .Yes {
+            left_goes_on = items_from_inside_start_with_item(L, index, _);
+            match index < right_count {
+                .No {
+                    right_ends = items_from_end_are_none(R, index, _);
+                    first: orders.list(item = item.order).Less(List.Nil, List.Prepend(nth(L, index, _), drop(.Successor(index), L))) = .Unit;
+                    (comparison = .Greater(proof = less_of_equal_lists(first, symmetry(right_ends), symmetry(left_goes_on), order = orders.list(item = item.order))))
+                }
+                .Yes {
+                    right_goes_on = items_from_inside_start_with_item(R, index, _);
+                    (got = a, same = at_left) = get(vector = left, index);
+                    (got = b, same = at_right) = get(vector = right, index);
+                    match item.decide(a, b) {
+                        .Less(proof = smaller) {
+                            here: orders.list(item = item.order).Less(
+                                List.Prepend(nth(L, index, _), drop(.Successor(index), L)),
+                                List.Prepend(nth(R, index, _), drop(.Successor(index), R)),
+                            ) = .Left(cast(
+                                value = cast(value = smaller, Family = function (x: T) { item.order.Less(x, b) }, equal = at_left),
+                                Family = function (y: T) { item.order.Less(nth(L, index, _), y) },
+                                equal = at_right,
+                            ));
+                            (comparison = .Less(proof = less_of_equal_lists(here, symmetry(left_goes_on), symmetry(right_goes_on), order = orders.list(item = item.order))))
+                        }
+                        .Greater(proof = larger) {
+                            here: orders.list(item = item.order).Less(
+                                List.Prepend(nth(R, index, _), drop(.Successor(index), R)),
+                                List.Prepend(nth(L, index, _), drop(.Successor(index), L)),
+                            ) = .Left(cast(
+                                value = cast(value = larger, Family = function (y: T) { item.order.Less(y, a) }, equal = at_right),
+                                Family = function (x: T) { item.order.Less(nth(R, index, _), x) },
+                                equal = at_left,
+                            ));
+                            (comparison = .Greater(proof = less_of_equal_lists(here, symmetry(right_goes_on), symmetry(left_goes_on), order = orders.list(item = item.order))))
+                        }
+                        .Equal(proof = tie) {
+                            same_item: nth(L, index, _) == nth(R, index, _) = transitivity(symmetry(at_left), transitivity(tie, at_right));
+                            next = index + 1;
+                            stepped: next == .Successor(index) = _;
+                            left_next = congruence(function (n: Natural) -> List(T) { drop(n, L) }, stepped);
+                            right_next = congruence(function (n: Natural) -> List(T) { drop(n, R) }, stepped);
+                            (comparison = rest) = self(
+                                left,
+                                right,
+                                left_count,
+                                right_count,
+                                index = next,
+                                item = item,
+                                fuel = fuel.below(_),
+                            );
+                            match rest {
+                                .Less(proof = smaller) {
+                                    tail = less_of_equal_lists(smaller, left_next, right_next, order = orders.list(item = item.order));
+                                    here: orders.list(item = item.order).Less(
+                                        List.Prepend(nth(L, index, _), drop(.Successor(index), L)),
+                                        List.Prepend(nth(R, index, _), drop(.Successor(index), R)),
+                                    ) = .Right((same_item, tail));
+                                    (comparison = .Less(proof = less_of_equal_lists(here, symmetry(left_goes_on), symmetry(right_goes_on), order = orders.list(item = item.order))))
+                                }
+                                .Equal(proof = same) {
+                                    tail: drop(.Successor(index), L) == drop(.Successor(index), R) =
+                                        transitivity(symmetry(left_next), transitivity(same, right_next));
+                                    whole = congruence_of_prepend(same_item, tail);
+                                    (comparison = .Equal(proof = transitivity(left_goes_on, transitivity(whole, symmetry(right_goes_on)))))
+                                }
+                                .Greater(proof = larger) {
+                                    tail = less_of_equal_lists(larger, right_next, left_next, order = orders.list(item = item.order));
+                                    here: orders.list(item = item.order).Less(
+                                        List.Prepend(nth(R, index, _), drop(.Successor(index), R)),
+                                        List.Prepend(nth(L, index, _), drop(.Successor(index), L)),
+                                    ) = .Right((symmetry(same_item), tail));
+                                    (comparison = .Greater(proof = less_of_equal_lists(here, symmetry(right_goes_on), symmetry(left_goes_on), order = orders.list(item = item.order))))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// The comparison of the items of two array lists, by the order `item` of
+// their items. Reading the two counts is a load each; each step reads one
+// item of each and compares the two.
+public decide_order = function (
+    T: free Type,
+    A: ghost Allocator,
+    instance: A.Instance,
+    item: constant DecidableOrder(T),
+    left: Pointer(ArrayList(T = T, A = A, instance = instance)),
+    right: Pointer(ArrayList(T = T, A = A, instance = instance)),
+    left_held: ghost ArrayList(T = T, A = A, instance = instance),
+    right_held: ghost ArrayList(T = T, A = A, instance = instance),
+    left_read: Access(left, left_held, part = _),
+    right_read: Access(right, right_held, part = _),
+    solid: Solid(T),
+) -> (
+    comparison: Comparison(
+        orders.list(item = item.order).Less(left_held.items, right_held.items),
+        left_held.items == right_held.items,
+        orders.list(item = item.order).Less(right_held.items, left_held.items),
+    ),
+    left_read,
+    right_read,
+) {
+    (count = left_count, same = left_counted) = size(vector = left);
+    (count = right_count, same = right_counted) = size(vector = right);
+    (comparison = found) = decide_order_from(left, right, left_count, right_count, index = 0, item = item);
+    (comparison = found)
 };
 
 // One store, after the load of the address of the block. The new content of the

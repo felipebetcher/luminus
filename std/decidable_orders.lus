@@ -8,6 +8,7 @@
 // writes one.
 
 orders = std.orders;
+(Pointer, Part, Access) = std.memory;
 
 // Each `decide` of a builder is a function of its own, which the lambda of
 // the instance calls with the keys it closes over: a `match` written inside
@@ -111,10 +112,11 @@ public pair = function (
 };
 
 // An order written by hand: its claim, its comparison and two laws. The
-// trichotomy is the comparison, and `LessOrEqual` is `Not(Less(b, a))`.
+// trichotomy is the comparison, and `LessOrEqual` is the default of `Order`,
+// `Not(Less(b, a))`.
 public from = function (
     T: free Type,
-    Less: function (a: T, b: T) -> ghost Type,
+    Less: function (a: T, b: T) -> proposition Type,
     decide: constant function (a: T, b: T) -> Comparison(Less(a, b), a == b, Less(b, a)),
     irreflexive: function (a: T, less: Less(a, a)) -> Empty,
     transitive: function (a: T, b: T, c: T, ab: Less(a, b), bc: Less(b, c)) -> Less(a, c),
@@ -123,12 +125,63 @@ public from = function (
         decide,
         order = .Order(
             Less,
-            function (a, b) { Not(Less(b, a)) },
-            irreflexive,
-            transitive,
-            function (a = a, b = b) { decide(a, b) },
-            function (a, b, no_less) { no_less },
-            function (a, b, at_most) { at_most },
+            irreflexive = irreflexive,
+            transitive = transitive,
+            trichotomy = function (a = a, b = b) { decide(a, b) },
+            to_less_or_equal = function (a, b, no_less) { no_less },
+            from_less_or_equal = function (a, b, at_most) { at_most },
         ),
+    )
+};
+
+// Whether two values are equal, read off the `.Equal` case of the order: in
+// the other two cases a value below the other is not it.
+equality_decide = function (T: free Type, decidable_order: constant DecidableOrder(T), a: T, b: T) -> Decision(a == b) {
+    match decidable_order.decide(a, b) {
+        .Less(proof = less) {
+            .No(refutation = function (same) {
+                decidable_order.order.irreflexive(b, cast(value = less, Family = function (x) { decidable_order.order.Less(x, b) }, equal = same))
+            })
+        }
+        .Equal(proof = same) { .Yes(proof = same) }
+        .Greater(proof = greater) {
+            .No(refutation = function (same) {
+                decidable_order.order.irreflexive(b, cast(value = greater, Family = function (x) { decidable_order.order.Less(b, x) }, equal = same))
+            })
+        }
+    }
+};
+
+// The equality an order decides, for a function that asks only whether two
+// values are one.
+public equality = function (T: free Type, decidable_order: constant DecidableOrder(T)) -> DecidableEquality(T) {
+    .DecidableEquality(decide = function (a, b) { equality_decide(a, b, decidable_order = decidable_order) })
+};
+
+// The comparison of two values held in memory, as a container keyed by data
+// in memory takes it. It reads each value through its address with a read
+// access, at any part, and gives the two accesses back with the `Comparison`
+// of what `view` reads of the two values, by `order`: `array_list.decide_order`
+// compares the items of two array lists. The two addresses may be one, read
+// through two parts of its access. It takes tokens, so it is an action, and a
+// call of it runs in code only (lang.md 4.5).
+public InPlaceDecider = function (Held: Type, T: Type, view: function (held: Held) -> T, order: Order(T)) -> Type {
+    function (
+        left: Pointer(Held),
+        right: Pointer(Held),
+        left_held: ghost Held,
+        right_held: ghost Held,
+        left_part: Part,
+        right_part: Part,
+        left_read: Access(left, left_held, left_part),
+        right_read: Access(right, right_held, right_part),
+    ) -> (
+        comparison: Comparison(
+            order.Less(view(held = left_held), view(held = right_held)),
+            view(held = left_held) == view(held = right_held),
+            order.Less(view(held = right_held), view(held = left_held)),
+        ),
+        left_read,
+        right_read,
     )
 };

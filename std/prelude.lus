@@ -1431,16 +1431,33 @@ public Or = proposition type (A: proposition Type, B: proposition Type) {
 
 // A total order. Its laws are in goal form, so 3.1 decides them where `Less`
 // is arithmetic, and `trichotomy` computes, so a proof splits on two values
-// with no classical axiom.
+// with no classical axiom. `LessOrEqual` is `Not(Less(b, a))` unless the
+// instance gives its own, as a number gives the claim its `<=` is.
 public Order = ghost type (T: Type) {
     public Order(
-        Less: function (a: T, b: T) -> ghost Type,
-        LessOrEqual: function (a: T, b: T) -> ghost Type,
+        Less: function (a: T, b: T) -> proposition Type,
+        LessOrEqual: function (a: T, b: T) -> proposition Type = function (a, b) { Not(Less(b, a)) },
         irreflexive: function (a: T, less: Less(a, a)) -> Empty,
         transitive: function (a: T, b: T, c: T, ab: Less(a, b), bc: Less(b, c)) -> Less(a, c),
         trichotomy: ghost function (a: T, b: T) -> Comparison(Less(a, b), a == b, Less(b, a)),
         to_less_or_equal: function (a: T, b: T, no_less: Not(Less(b, a))) -> LessOrEqual(a, b),
         from_less_or_equal: function (a: T, b: T, at_most: LessOrEqual(a, b)) -> Not(Less(b, a)),
+    ),
+};
+
+// An order that is not total, as sets by inclusion. `LessOrEqual` is
+// `Less` or `Equal` unless the instance gives its own, and the two laws that
+// tie it to them are in goal form. `orders.partial` gives the partial order of
+// an `Order`. A partial order that runs is decided by a function by name: no
+// generic algorithm takes one.
+public PartialOrder = ghost type (T: Type) {
+    public PartialOrder(
+        Less: function (a: T, b: T) -> proposition Type,
+        LessOrEqual: function (a: T, b: T) -> proposition Type = function (a, b) { Or(Less(a, b), a == b) },
+        irreflexive: function (a: T, less: Less(a, a)) -> Empty,
+        transitive: function (a: T, b: T, c: T, ab: Less(a, b), bc: Less(b, c)) -> Less(a, c),
+        to_less_or_equal: function (a: T, b: T, either: Or(Less(a, b), a == b)) -> LessOrEqual(a, b),
+        from_less_or_equal: function (a: T, b: T, at_most: LessOrEqual(a, b)) -> Or(Less(a, b), a == b),
     ),
 };
 
