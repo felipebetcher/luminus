@@ -6779,8 +6779,9 @@ position. Proofs come from five places:
   erased refutation. In the program `Decision` is one tag;
 - a `match`: the refinement and the hypothesis of each branch (section 2.6);
 - a declaration whose type is a proposition: an assumption about the machine,
-  such as the bound of an integer type. These, and the facts the declared
-  functions give, are the only unproved statements in a program;
+  such as the bound of an integer type. These, the facts the declared
+  functions give, and `choice` of the classical module where a program
+  imports it (section 3.9), are the only unproved statements in a program;
 - a hole `_`, for what the checker decides: linear arithmetic over the integers
   and over parts, `Empty` from the hypotheses and `Full` (section 3.1),
   equalities (3.2), `NoSize` (3.3), `Valid` (3.5), the depth of a type (3.6),
@@ -8543,6 +8544,65 @@ not decide, a fact `Capturable` in scope answers, and so does a fact
 not decide (section 2.5), so a generic declaration whose lambdas capture a
 value of a type it does not know takes it. What crosses to another thread
 asks `Objective`.
+
+### 3.9 The classical module
+
+A proof of the core decides by cases on values it has: a `Decision` is a
+test that runs, and `trichotomy` tells which of three claims holds (section
+4.7). `classical.lus` of `std/` adds choice, and excluded middle proved from
+it. No file of `std/` imports it, so a proof that does not import it,
+directly or through a module it imports, rests on no classical assumption.
+
+```
+public Nonempty = proposition type (T: Type, objective: Objective(T) = _) {
+    public Nonempty(value: T),
+};
+
+public external choice: ghost function (T: Type = _, objective: Objective(T) = _, nonempty: Nonempty(T)) -> T;
+
+public excluded_middle = function (P: proposition Type) -> Or(P, Not(P)) { ... };
+```
+
+- `Nonempty(T)` is the proposition that `T` has a value. It holds a value of
+  `T`, so it asks that `T` be objective (rule 4 of 1.3), decided at the `T`
+  of each use. No fact of one thread is objective (section 3.8), so `choice`
+  never gives a thread a fact of a view it has not seen.
+- `choice` is the one `external` of the module: a value of every type that
+  has one. Its `nonempty` is a proof, so two calls at one `T` are one value,
+  whatever proofs they are given (section 1.5).
+- `choice` is an erased function, so what it gives stands in erased
+  positions only (section 1.2), and a `match` on it in code that runs is
+  LUS4003 (rule 5 of 1.3). It has no equation: a `constant` that reaches it
+  is stuck there (LUS2029), and so is a key (section 2.15). So it gives no
+  value to the program, costs nothing when the program runs, and no layout
+  depends on it.
+- `excluded_middle` is proved from `choice` with no other assumption, by
+  Diaconescu's argument over the quotient of `Bool` by "`a == b`, or `P`".
+  A member chosen in the class of `.Yes` and one in the class of `.No` are
+  as their classes, or `P` holds. Where they are as their classes, `P` would
+  make the two classes one, and so the two members one, and `.Yes == .No`
+  is `Empty`. The equality of two classes is `Equivalent` of the relation,
+  computed (section 1.5).
+- `excluded_middle` gives a proof: a `match` on the `Or` gives a proof (rule
+  4 of 1.3). It decides no data, and a `Decision` still comes from a test
+  that runs.
+
+```lus
+classical = std.classical;
+
+// A claim that is not refuted holds.
+not_refuted_holds = function (P: proposition Type, not_refuted: Not(Not(P))) -> P {
+    match classical.excluded_middle(P) {
+        .Left(proof) { proof }
+        .Right(refutation) { match not_refuted(refutation) { } }
+    }
+};
+
+pick = function (nonempty: classical.Nonempty(u64)) -> u64 {
+    chosen: ghost u64 = classical.choice(nonempty);
+    chosen     // error: an erased value where code runs (LUS4001)
+};
+```
 
 ## 4. Resources
 
@@ -14174,6 +14234,7 @@ the compiler's.
 | `io.lus` | async functions over the requests of `driver.lus`: `read_exact`, `write_all` and `read_line`, which return their progress, and `Short`, why a loop ended before its count (below) |
 | `orders.lus` | the builders of `Order`: `list`, `pair`, `by_key`, `reversed`, and `partial`, the `PartialOrder` of an `Order` (section 4.7) |
 | `decidable_orders.lus` | the builders of `DecidableOrder`: `pair`, `by_key`, `reversed`, `from`, and `equality`, the `DecidableEquality` of a `DecidableOrder` (section 4.7) |
+| `classical.lus` | `Nonempty`; `choice`, its one `external`; `excluded_middle`, proved from it. No file of `std/` imports it (section 3.9) |
 | `stream.lus` | the trait `Stream`, with `Open`, `read`, `write` and `flush` (section 4.7); `of_file`, `of_socket`; `Span`, `Memory`, `Held`, `hold`, `release`, `of_memory`; `write_all`, `Failure`, `copy` (below) |
 | `array_list.lus` | `ArrayList`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `deallocate`, `lend`; `capacity` and `length_field_counts_items`, which say what a caller outside the file may prove of the capacity and the length; `reserve`, room for many pushes at once, which `push` keeps since it keeps the capacity; `decide_order`, the `Comparison` of the items of two vectors read in place, in the order `orders.list` of their items (section 4.7) |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Pointer(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(instance, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
@@ -14492,6 +14553,8 @@ Theory the core follows:
 - Krishnaswami, Pradic and Benton, *Integrating Linear and Dependent Types*,
   POPL 2015. A type mentions specification terms only, which is what rule 6
   of section 1.3 keeps.
+- Diaconescu, *Axiom of Choice and Complementation*, Proceedings of the
+  AMS, 1975. Excluded middle from choice, as section 3.9 proves it.
 
 - Nelson and Oppen, *Fast Decision Procedures Based on Congruence Closure*,
   JACM 1980. Section 3.2.

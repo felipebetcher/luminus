@@ -1,0 +1,19 @@
+// `choice` of `std.classical` is erased (lang.md 3.9), so what it gives
+// stands in erased positions only. Bound `ghost`, its value is not used where
+// code runs (LUS4001). A `Bool` it chose is erased, and a `match` on it in
+// code that runs has no tag to look at (LUS4003).
+
+classical = std.classical;
+
+pick = function (nonempty: classical.Nonempty(u64)) -> u64 {
+    chosen: ghost u64 = classical.choice(nonempty);
+    chosen   //~ ERROR LUS4001
+};
+
+side = function (nonempty: classical.Nonempty(Bool)) -> u64 {
+    chosen = classical.choice(nonempty);
+    match chosen {   //~ ERROR LUS4003
+        .Yes { 1 }
+        .No { 0 }
+    }
+};

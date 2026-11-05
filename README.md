@@ -38,6 +38,7 @@ is reached by a path, `std.array_list`.
 | `std/system.lus` | the operating system: errors, files, time, the environment and TCP sockets, over its C functions |
 | `std/orders.lus` | orders built from orders: reversed, by a key, of pairs, of lists, and the partial order of an order |
 | `std/decidable_orders.lus` | orders that run, built from orders that run, and the equality an order decides |
+| `std/classical.lus` | choice, and excluded middle proved from it: what a proof imports to be classical, and no file of `std/` does |
 | `std/stream.lus` | a stream of bytes, as a trait, over a file, a TCP socket or an array in memory, and a copy between any two |
 | `std/array_list.lus` | a growable array |
 | `std/chain.lus` | a linked stack of `u64` |
