@@ -98,14 +98,53 @@ fn head_of(store: &TermStore, term: TermId) -> Option<GlobalId> {
 }
 
 thread_local! {
-    /// The rules of the signature last read, by the head of their left side,
-    /// with what says which signature and how much of it: its address and
-    /// its count of globals.
-    static TABLE: RefCell<(usize, u32, HashMap<GlobalId, Vec<Rule>>)> =
-        RefCell::new((0, 0, HashMap::new()));
+    /// The rules of the signature last read, by the head of their left side.
+    static TABLE: RefCell<Table> = RefCell::new(Table::default());
     /// The rule whose pairs are being checked: it holds there, at the
     /// smaller instances its pairs compute to, and nowhere else.
     static CANDIDATE: RefCell<Option<Rule>> = const { RefCell::new(None) };
+}
+
+/// The rules of one signature, read as it grows: the globals below
+/// `scanned` were read, and those of `waiting` state a rule and had no body
+/// yet when they were.
+#[derive(Default)]
+struct Table {
+    address: usize,
+    scanned: u32,
+    rules: HashMap<GlobalId, Vec<Rule>>,
+    waiting: Vec<GlobalId>,
+}
+
+impl Table {
+    /// Reads what the signature gained since the last reading: the globals
+    /// added, and the bodies of those that waited for one.
+    fn update(&mut self, signature: &Signature, store: &TermStore) {
+        let address = signature as *const Signature as usize;
+        let count = signature.global_count();
+        if self.address != address || count < self.scanned {
+            *self = Table {
+                address,
+                ..Table::default()
+            };
+        }
+        for index in self.scanned..count {
+            let id = GlobalId::new(index);
+            if stated(signature, store, id).is_some() {
+                self.waiting.push(id);
+            }
+        }
+        self.scanned = count;
+        let rules = &mut self.rules;
+        self.waiting
+            .retain(|id| match rule_of(signature, store, *id) {
+                Some(rule) => {
+                    rules.entry(rule.head).or_default().push(rule);
+                    false
+                }
+                None => true,
+            });
+    }
 }
 
 /// Runs `work` with `rule` read as a rule, as the check of its own pairs
@@ -128,30 +167,20 @@ pub fn while_checking<T>(rule: Rule, work: impl FnOnce() -> T) -> T {
 ///
 /// # Cost
 ///
-/// One look in a table kept for the signature; a scan of every global where
-/// the signature grew since the table was made.
+/// One look in a table kept for the signature; a read of each global added
+/// since the last call, and of each that stated a rule and waited for its
+/// body.
 pub fn rules_for(
     signature: &Signature,
     store: &TermStore,
     head: GlobalId,
     before: Option<GlobalId>,
 ) -> Vec<Rule> {
-    let address = signature as *const Signature as usize;
-    let count = signature.global_count();
     TABLE.with(|table| {
         let mut table = table.borrow_mut();
-        if table.0 != address || table.1 != count {
-            let mut rules: HashMap<GlobalId, Vec<Rule>> = HashMap::new();
-            for index in 0..count {
-                let id = GlobalId::new(index);
-                if let Some(rule) = rule_of(signature, store, id) {
-                    rules.entry(rule.head).or_default().push(rule);
-                }
-            }
-            *table = (address, count, rules);
-        }
+        table.update(signature, store);
         let mut found: Vec<Rule> = table
-            .2
+            .rules
             .get(&head)
             .map(|rules| {
                 rules
@@ -178,7 +207,13 @@ pub fn rules_for(
 ///
 /// That of [`rules_for`].
 pub fn has_rules(signature: &Signature, store: &TermStore, head: GlobalId) -> bool {
-    !rules_for(signature, store, head, None).is_empty()
+    let candidate = CANDIDATE.with(|slot| slot.borrow().is_some_and(|rule| rule.head == head));
+    candidate
+        || TABLE.with(|table| {
+            let mut table = table.borrow_mut();
+            table.update(signature, store);
+            table.rules.contains_key(&head)
+        })
 }
 
 /// Why a lemma whose result is `Computes` is no rule.

@@ -34,7 +34,8 @@ struct Rule {
 
 thread_local! {
     /// The rules of the signature last read, by the head of their left
-    /// side, with the address and the count of globals of that signature.
+    /// side, with the address of that signature and how many of its globals
+    /// were read.
     static RULES: RefCell<(usize, u32, HashMap<GlobalId, Vec<Rule>>)> =
         RefCell::new((0, 0, HashMap::new()));
 }
@@ -83,16 +84,18 @@ fn rules_at<S: Terms>(kernel: &Kernel<'_, S>, head: GlobalId) -> Vec<Rule> {
     let count = kernel.signature.global_count();
     RULES.with(|table| {
         let mut table = table.borrow_mut();
-        if table.0 != address || table.1 != count {
-            let mut rules: HashMap<GlobalId, Vec<Rule>> = HashMap::new();
-            for index in 0..count {
-                if let Some((at, rule)) = rule_of(kernel, GlobalId::new(index)) {
-                    rules.entry(at).or_default().push(rule);
-                }
-            }
-            *table = (address, count, rules);
+        // Every global below the one checked now was checked before it, with
+        // its body, so a global read once is read for good.
+        let now = kernel.global.index().min(count);
+        if table.0 != address || count < table.1 {
+            *table = (address, 0, HashMap::new());
         }
-        let now = kernel.global.index();
+        for index in table.1..now {
+            if let Some((at, rule)) = rule_of(kernel, GlobalId::new(index)) {
+                table.2.entry(at).or_default().push(rule);
+            }
+        }
+        table.1 = table.1.max(now);
         table
             .2
             .get(&head)
