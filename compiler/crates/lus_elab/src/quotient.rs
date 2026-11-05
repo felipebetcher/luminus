@@ -39,7 +39,7 @@ pub(crate) fn respects<'r>(
     if !is_quotient(ctx.cx().signature(), type_con) {
         return Ok(None);
     }
-    let ([branch], None, [carrier, related]) = (branches, default, params) else {
+    let ([branch], None, [carrier, related, objective]) = (branches, default, params) else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let hypotheses = ctx.cx().store().telescope_len(branch.hypotheses);
@@ -54,7 +54,7 @@ pub(crate) fn respects<'r>(
         ctx.cx_mut(),
         depth,
         &env,
-        (carrier, related),
+        (carrier, related, objective),
         (motive, branch.body, hypotheses),
         names,
     )?;

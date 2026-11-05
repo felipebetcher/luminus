@@ -1,10 +1,13 @@
 //! Quotients (`lang.md` 1.5 and 2.6): `Quotient(T, Related)` of the prelude
-//! is the values of `T`, where two related values are one value.
+//! is the values of `T`, where two related values are one value. Its third
+//! parameter, `objective: Objective(T) = _`, is the fact that the values of
+//! `T` are objective, which `Equivalent` needs of the values it holds.
 //!
 //! Its one constructor `.Class` is no record: eta does not read a quotient
 //! as `.Class` of its field, no path reads the field, and two classes that
 //! are equal say nothing of their values but that they are `Equivalent`.
-//! So `Equal` of two classes computes to `Equivalent(T, Related, u, v)`, the
+//! So `Equal` of two classes computes to
+//! `Equivalent(T, Related, objective, u, v)`, the
 //! least equivalence that holds `Related`, and index unification does not
 //! take two classes apart. A `match` on a quotient holds a proof that its
 //! branch gives one value for two related values, [`obligation`].
@@ -35,13 +38,14 @@ pub fn is_class(signature: &Signature, id: CtorId) -> bool {
     signature.builtins().ctor(Known::PreludeQuotientClass) == Some(id)
 }
 
-/// The row of `Equal` at `Quotient(T, Related)` between `.Class(u)` and
-/// `.Class(v)`: the term `Equivalent(T, Related, u, v)`, its parts quoted at
-/// `depth`. `None` where the prelude has no `Equivalent`.
+/// The row of `Equal` at `Quotient(T, Related, objective)` between
+/// `.Class(u)` and `.Class(v)`: the term
+/// `Equivalent(T, Related, objective, u, v)`, its parts quoted at `depth`.
+/// `None` where the prelude has no `Equivalent`.
 ///
 /// # Cost
 ///
-/// Four quotes, and one application written.
+/// Five quotes, and one application written.
 ///
 /// # Called by
 ///
@@ -49,7 +53,7 @@ pub fn is_class(signature: &Signature, id: CtorId) -> bool {
 pub(crate) fn equality<'r>(
     cx: &mut Cx<'r>,
     depth: Lvl,
-    (carrier, related): (&Value<'r>, &Value<'r>),
+    (carrier, related, objective): (&Value<'r>, &Value<'r>, &Value<'r>),
     (one, other): (&Value<'r>, &Value<'r>),
 ) -> Result<Option<TermId>, CoreError> {
     let Some(equivalent) = cx.signature().builtins().type_con(Known::PreludeEquivalent) else {
@@ -59,6 +63,7 @@ pub(crate) fn equality<'r>(
     let parts = [
         crate::quote::quote(cx, depth, carrier, mode)?,
         crate::quote::quote(cx, depth, related, mode)?,
+        crate::quote::quote(cx, depth, objective, mode)?,
         crate::quote::quote(cx, depth, one, mode)?,
         crate::quote::quote(cx, depth, other, mode)?,
     ];
@@ -72,7 +77,8 @@ pub(crate) fn equality<'r>(
     ))
 }
 
-/// What a `match` on `Quotient(T, Related)` owes, at `depth`, the scope of
+/// What a `match` on `Quotient(T, Related, objective)` owes, at `depth`, the
+/// scope of
 /// the `match`: `function (a: T, b: T, related: Related(a, b)) ->
 /// Equal(motive, branch(a), branch(b))`, with `branch` the body of its one
 /// branch, which stands under its field and then its `hypotheses`, and
@@ -102,7 +108,7 @@ pub fn obligation<'r>(
     cx: &mut Cx<'r>,
     depth: Lvl,
     env: &Env<'r>,
-    (carrier, related): (&Value<'r>, &Value<'r>),
+    (carrier, related, objective): (&Value<'r>, &Value<'r>, &Value<'r>),
     (motive, branch, hypotheses): (TermId, TermId, u32),
     names: [Name; 3],
 ) -> Result<Obligation<'r>, CoreError> {
@@ -117,8 +123,12 @@ pub fn obligation<'r>(
     let a = Value::var(depth);
     let b = Value::var(Lvl(depth.0.saturating_add(1)));
     let inner = Lvl(depth.0.saturating_add(3));
-    let class_of =
-        |value: Value<'r>| Value::Ctor(class, region.run(vec![*carrier, *related, value]));
+    let class_of = |value: Value<'r>| {
+        Value::Ctor(
+            class,
+            region.run(vec![*carrier, *related, *objective, value]),
+        )
+    };
     let at_a = eval_at(cx, &env.push(region, class_of(a)), motive, 0)?;
     let at_b = eval_at(cx, &env.push(region, class_of(b)), motive, 0)?;
     let shared: &Cx<'r> = cx;

@@ -152,11 +152,14 @@ pub fn unfold_eq<'r>(
                 written(cx, *right, rec)?,
                 args.as_slice(),
             ) {
-                (Some((_, mine)), Some((_, theirs)), [carrier, related, ..]) => {
+                (Some((_, mine)), Some((_, theirs)), [carrier, related, objective, ..]) => {
                     match (mine.last(), theirs.last()) {
-                        (Some(one), Some(other)) => {
-                            crate::quotient::equality(cx, depth, (carrier, related), (one, other))?
-                        }
+                        (Some(one), Some(other)) => crate::quotient::equality(
+                            cx,
+                            depth,
+                            (carrier, related, objective),
+                            (one, other),
+                        )?,
                         _ => None,
                     }
                 }

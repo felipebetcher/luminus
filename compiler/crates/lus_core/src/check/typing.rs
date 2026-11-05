@@ -684,7 +684,7 @@ fn respects_type<'r>(
     let Value::TypeCon(_, args) = force_at(cx, *scrutinee_ty, rec)? else {
         return Err(CoreError::Malformed);
     };
-    let [carrier, related] = args.as_slice() else {
+    let [carrier, related, objective] = args.as_slice() else {
         return Err(CoreError::Malformed);
     };
     let branches = cx.store().branches(data.branches).to_vec();
@@ -700,7 +700,7 @@ fn respects_type<'r>(
         cx,
         locals.depth(),
         &env,
-        (carrier, related),
+        (carrier, related, objective),
         (data.motive, branch.body, hypotheses),
         [crate::ids::Name(0); 3],
     )?;
