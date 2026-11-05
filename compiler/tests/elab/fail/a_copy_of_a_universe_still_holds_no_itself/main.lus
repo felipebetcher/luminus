@@ -1,0 +1,7 @@
+// `Universe` is `Type`, and each mention of it is a copy at levels of its own
+// (lang.md 1.4). `Big` is a local, one value, so `same: Big = Big` asks `Big`
+// to be a value of itself: one level below itself, which no copy changes.
+
+public Universe = Type;
+
+bad = { Big = Universe; same: Big = Big; same };   //~ ERROR LUS2006

@@ -50,15 +50,45 @@ fn the_levels_of_a_type_and_of_its_own_type_are_apart() {
 }
 
 #[test]
-fn levels_that_need_each_other_around_a_cycle_are_an_error() {
+fn a_definition_is_at_two_levels_in_one_statement() {
     // `Y` asks for the type of `X`, which is `Type` one level above the one
-    // `X` stands for, and the value is `X` itself.
+    // `X` stands for, and the value is `X` itself. Each mention is a copy of
+    // `X` at levels of its own (`lang.md` 1.4), so the two levels are two.
     let out = files(&[
         ("lib/prelude.lus", ""),
         ("main.lus", "public X = Type;\npublic Y: X = X;\n"),
     ]);
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+#[test]
+fn a_definition_made_of_copies_is_copied_with_them() {
+    // `Z` is `Type` at one level as a value of `Type` at the level above, and
+    // `W` gives `Z` as a value of `Z`: a copy of `Z` copies the copies of `X`
+    // it holds, so the two mentions are again two levels.
+    let out = files(&[
+        ("lib/prelude.lus", ""),
+        (
+            "main.lus",
+            "public X = Type;\npublic Z: X = X;\npublic W: Z = Z;\n",
+        ),
+    ]);
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+#[test]
+fn levels_that_need_each_other_around_a_cycle_are_an_error() {
+    // `Big` is one local, so a value of `Big` that is `Big` asks a level to
+    // be below itself, whatever copies of `X` stand around it.
+    let out = files(&[
+        ("lib/prelude.lus", ""),
+        (
+            "main.lus",
+            "public X = Type;\npublic Y = { Big = X; same: Big = Big; same };\n",
+        ),
+    ]);
     assert_eq!(out.codes(), vec!["LUS2006"]);
-    assert_eq!(out.field("definitions"), vec!["X", "Y"]);
+    assert_eq!(out.field("definitions"), vec!["Y"]);
     assert!(!out.only().notes.is_empty());
 }
 
