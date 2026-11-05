@@ -698,6 +698,15 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
             if inside && self.same(&one, &outer, rec)? {
                 continue;
             }
+            // A definition by recursion on two values takes both apart, as
+            // `NaturalLessOrEqual` of the prelude calls itself on the predecessors
+            // of both its numbers: the other one is a variable a branch
+            // inside the walk of `held` bound too, of a value that does not
+            // reduce, and no fact in scope can name it. The induction on what
+            // is taken apart holds for it as for the first.
+            if inside && self.stuck(&one, rec)? {
+                continue;
+            }
             if self.answered > 0 || !self.stuck(&one, rec)? || !self.stuck(&other, rec)? {
                 return Ok(false);
             }
