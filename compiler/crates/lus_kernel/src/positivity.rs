@@ -28,11 +28,11 @@ use lus_core::signature::Signature;
 use lus_core::term::{Binder, Term};
 
 use crate::ending::{Edge, FormerTerm, Place, branch_fields, former_terms, parts, parts_into};
-use crate::eval::{Depth, binders, eval, open, whnf};
+use crate::eval::{Depth, binders, eval, open, unfold_once};
 use crate::fx::FxSet;
 use crate::level::strong_components;
-use crate::value::Few;
 use crate::value::{Closure, Elim, Env, Value, ValueKind};
+use crate::value::{Few, few};
 use crate::{Kernel, Refusal, Why};
 
 /// Checks the type former `id` and its entry in the table of positive
@@ -78,6 +78,7 @@ pub fn check_positivity<S: Terms>(
     let marked: Vec<u32> = (0..params)
         .filter(|param| positive_param(kernel.info, id, *param))
         .collect();
+    let mut tables = Tables::default();
     for ctor in &decl.ctors {
         let fields = signature.ctor(*ctor).ok_or(malformed)?.fields;
         let binders = store.telescope(fields).ok_or(malformed)?;
@@ -111,9 +112,13 @@ pub fn check_positivity<S: Terms>(
                     scope: scope.clone(),
                     walking: Vec::new(),
                     strict: None,
+                    inside: Vec::new(),
+                    tables: std::mem::take(&mut tables),
                 };
                 let env = fresh_env(bound);
-                if !walker.positive(Item::Term(env, binder.ty))? {
+                let answer = walker.positive(Item::Term(env, binder.ty));
+                tables = std::mem::take(&mut walker.tables);
+                if !answer? {
                     return Err(refused);
                 }
             }
@@ -296,6 +301,29 @@ struct Walker<'k, 'a, S: Terms> {
     /// walk asks about. A constructor of a self, and a global whose type or
     /// body reaches one, occur there too.
     strict: Option<BTreeSet<u32>>,
+    /// The globals whose bodies the walk stands in, each unfolded at a call
+    /// it read. A call of one of them is read by the parameters the global
+    /// uses positively, and not unfolded again (`lang.md` 2.4).
+    inside: Vec<GlobalId>,
+    /// What the walk found of the globals that call themselves, shared by
+    /// the walks of one type former.
+    tables: Tables,
+}
+
+/// What the walks of one type former found of each global that calls itself
+/// (`lang.md` 2.4).
+#[derive(Default)]
+struct Tables {
+    /// Which parameters each global uses positively, once found.
+    done: BTreeMap<GlobalId, Vec<bool>>,
+    /// The table of each global being found, as it stands.
+    assumed: BTreeMap<GlobalId, Vec<bool>>,
+    /// Whether the body of each global, read with its parameters as
+    /// variables, holds a self only where it may stand.
+    bodies: BTreeMap<GlobalId, bool>,
+    /// How many tables and bodies are being found: what is found while one
+    /// is rests on what it assumes, and is kept only when none is.
+    busy: u32,
 }
 
 impl<S: Terms> Walker<'_, '_, S> {
@@ -778,19 +806,214 @@ impl<S: Terms> Walker<'_, '_, S> {
     }
 
     fn positive_value(&mut self, value: Value) -> Result<bool, Refusal> {
+        let (value, opened) = self.unfolded(value)?;
+        // A call of a global whose body the walk stands in is read by what
+        // the global uses positively (`lang.md` 2.4).
+        if let ValueKind::Global(id, spine) = value.kind()
+            && (opened.contains(id) || self.inside.contains(id))
+        {
+            return self.through_itself(*id, spine);
+        }
+        let before = self.inside.len();
+        self.inside.extend(opened);
+        let answer = self.positive_head(value);
+        self.inside.truncate(before);
+        answer
+    }
+
+    /// The head of a value computed as `whnf` computes it, with the globals
+    /// whose calls it unfolded, in order. A call of a global the walk stands
+    /// in already, or one unfolded on the way, is not unfolded: it is given
+    /// back as it stands. Only a call of a global with a body or of a `Fix`
+    /// is computed at all, as the rules read every other head as it is.
+    fn unfolded(&mut self, value: Value) -> Result<(Value, Vec<GlobalId>), Refusal> {
         let signature = self.kernel.signature;
-        let unfolds = match value.kind() {
-            ValueKind::Global(id, _) => signature
+        let has_body = |id: &GlobalId| {
+            signature
                 .global(*id)
-                .is_some_and(|decl| decl.body.is_some()),
+                .is_some_and(|decl| decl.body.is_some())
+        };
+        let unfolds = match value.kind() {
+            ValueKind::Global(id, _) => has_body(id),
             ValueKind::Fix(..) => true,
             _ => false,
         };
-        let value = if unfolds {
-            whnf(self.kernel, &value)?
-        } else {
-            value
+        let mut opened = Vec::new();
+        if !unfolds {
+            return Ok((value, opened));
+        }
+        let mut value = value;
+        loop {
+            if let ValueKind::Global(id, _) = value.kind()
+                && has_body(id)
+            {
+                if opened.contains(id) || self.inside.contains(id) {
+                    return Ok((value, opened));
+                }
+                opened.push(*id);
+            }
+            self.enter(None)?;
+            let step = unfold_once(self.kernel, &value);
+            self.leave();
+            match step? {
+                Some(next) => value = next,
+                None => return Ok((value, opened)),
+            }
+        }
+    }
+
+    /// A call of a global whose body the walk stands in, as `Tuple(m, T)` in
+    /// the body of `Tuple`: an argument for a parameter the global uses
+    /// positively is positive, and every other one holds no self, read as a
+    /// scrutinee is. A global whose body reaches a self has that body read
+    /// once more with its parameters as variables, so that every branch a
+    /// call may take is read (`lang.md` 2.4).
+    fn through_itself(&mut self, id: GlobalId, spine: &[Elim]) -> Result<bool, Refusal> {
+        let arity = self.arity_of(id)?;
+        let args = match applied(spine) {
+            Some(args) if Some(args.len()) == arity => args,
+            // A call applied to fewer or more arguments than the global
+            // takes: the walk cannot see where an occurrence stands.
+            _ => return Ok(!self.occurs_spine(spine)?),
         };
+        let table = self.polarity_of(id)?;
+        for (place, arg) in args.into_iter().enumerate() {
+            let fine = if table.get(place).copied().unwrap_or(false) {
+                self.positive(arg)?
+            } else {
+                let tainted = self.tainted()?;
+                !self.strictly(tainted, |walker| walker.occurs(&arg))?
+            };
+            if !fine {
+                return Ok(false);
+            }
+        }
+        if let Target::Selves(_) = self.target
+            && self.reaches(id)?
+        {
+            return self.body_of(id);
+        }
+        Ok(true)
+    }
+
+    /// The number of parameters of a global whose type is a function type,
+    /// `None` for any other.
+    fn arity_of(&self, id: GlobalId) -> Result<Option<usize>, Refusal> {
+        let store = self.kernel.store;
+        let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
+        let ty = self.kernel.signature.global(id).ok_or(malformed)?.ty;
+        Ok(match store.term(ty).ok_or(malformed)? {
+            Term::Pi(binders, _, _) => Some(store.telescope_len(binders) as usize),
+            _ => None,
+        })
+    }
+
+    /// Which parameters a global that calls itself uses positively: the
+    /// greatest table such that its body, read with each parameter a
+    /// variable, holds each parameter the table marks only where a type may
+    /// stand, every call of itself read by the table. It starts from every
+    /// parameter and takes away those that fail, round after round, until a
+    /// round takes none (`lang.md` 2.4).
+    fn polarity_of(&mut self, id: GlobalId) -> Result<Vec<bool>, Refusal> {
+        if let Some(found) = self
+            .tables
+            .done
+            .get(&id)
+            .or_else(|| self.tables.assumed.get(&id))
+        {
+            return Ok(found.clone());
+        }
+        let arity = self.arity_of(id)?.unwrap_or(0);
+        let mut table = vec![true; arity];
+        self.tables.assumed.insert(id, table.clone());
+        self.tables.busy = self.tables.busy.saturating_add(1);
+        loop {
+            let mut changed = false;
+            for place in 0..arity {
+                if !table.get(place).copied().unwrap_or(false) {
+                    continue;
+                }
+                let level = Lvl(u32::try_from(place).unwrap_or(u32::MAX));
+                if !self.probe(id, Target::Param(level))? {
+                    if let Some(flag) = table.get_mut(place) {
+                        *flag = false;
+                    }
+                    self.tables.assumed.insert(id, table.clone());
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        self.tables.assumed.remove(&id);
+        self.tables.busy = self.tables.busy.saturating_sub(1);
+        if self.tables.busy == 0 {
+            self.tables.done.insert(id, table.clone());
+        }
+        Ok(table)
+    }
+
+    /// Whether the body of a global that calls itself, read with its
+    /// parameters as variables, holds a self only where one may stand. While
+    /// it is read, a call of itself in it is taken to be.
+    fn body_of(&mut self, id: GlobalId) -> Result<bool, Refusal> {
+        if let Some(found) = self.tables.bodies.get(&id) {
+            return Ok(*found);
+        }
+        self.tables.bodies.insert(id, true);
+        self.tables.busy = self.tables.busy.saturating_add(1);
+        let found = self.probe(id, self.target)?;
+        self.tables.busy = self.tables.busy.saturating_sub(1);
+        if self.tables.busy == 0 || !found {
+            self.tables.bodies.insert(id, found);
+        } else {
+            self.tables.bodies.remove(&id);
+        }
+        Ok(found)
+    }
+
+    /// The walk of a call of `id` on a variable for each parameter, each in
+    /// scope with the type of its binder, asking `target`. The walk has a
+    /// scope, a stack and a depth of its own, and the tables of this one.
+    fn probe(&mut self, id: GlobalId, target: Target<'_>) -> Result<bool, Refusal> {
+        let store = self.kernel.store;
+        let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
+        let ty = self.kernel.signature.global(id).ok_or(malformed)?.ty;
+        let binders = match store.term(ty).ok_or(malformed)? {
+            Term::Pi(binders, _, _) => store.telescope(binders).ok_or(malformed)?,
+            _ => return Ok(false),
+        };
+        let mut scope = BTreeMap::new();
+        let mut args = Vec::with_capacity(binders.len());
+        for (level, binder) in (0u32..).zip(binders) {
+            scope.insert(level, InScope::Typed(fresh_env(level), binder.ty));
+            args.push(Value::new(ValueKind::Var(Lvl(level), Few::new())));
+        }
+        let arity = u32::try_from(args.len()).unwrap_or(u32::MAX);
+        let call = Value::new(ValueKind::Global(id, few![Elim::App(args.into())]));
+        let mut walker = Walker {
+            kernel: &mut *self.kernel,
+            target,
+            reach: BTreeMap::new(),
+            reach_typed: BTreeMap::new(),
+            next: arity,
+            depth: Depth::default(),
+            skip_params: false,
+            scope,
+            walking: Vec::new(),
+            strict: None,
+            inside: Vec::new(),
+            tables: std::mem::take(&mut self.tables),
+        };
+        let answer = walker.positive(Item::Value(call));
+        self.tables = std::mem::take(&mut walker.tables);
+        answer
+    }
+
+    /// [`Walker::positive_value`] of a value whose head is computed.
+    fn positive_head(&mut self, value: Value) -> Result<bool, Refusal> {
+        let signature = self.kernel.signature;
         if !self.occurs_value(&value)? {
             return Ok(true);
         }

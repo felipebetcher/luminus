@@ -591,9 +591,13 @@ fn a_type_in_a_hypothesis_of_a_branch_is_refused() {
 }
 
 #[test]
-fn a_stuck_match_that_its_own_branch_reaches_again_is_refused() {
+fn a_call_of_a_definition_inside_its_own_body_is_read_by_its_parameters() {
     // Below = function (n: Natural) -> Type { match n { zero => Node; succ(m) => Below(m) } };
     // Node { node(n: Natural, box: Below(n)) }
+    // `Below(m)` in the body of `Below` is not opened again: `Below` reads
+    // `n` as a scrutinee, and `m` holds no `Node`. Its body, read with `n` a
+    // variable, holds `Node` where a field may stand, so `Below(n)` is `Node`
+    // at every `n`, and the field is positive.
     let mut types = Types::new();
     let node = types.b.declare_type("Node", &[], &[]);
     let ctors = types
@@ -642,10 +646,7 @@ fn a_stuck_match_that_its_own_branch_reaches_again_is_refused() {
     let argument = types.b.var(0);
     let box_ty = types.b.app(head, &[argument]);
     let field = types.b.binder(Mark::Many, "box", box_ty);
-    let ctor = types.b.declare_ctor(node, "node", &[n, field], &[]);
-    assert_eq!(
-        why(types.check(node, &[])),
-        Some(Why::Positivity { ctor, field: 1 })
-    );
-    assert!(types.core_refuses(node));
+    let _ = types.b.declare_ctor(node, "node", &[n, field], &[]);
+    assert_eq!(types.check(node, &[]), Ok(()));
+    assert!(!types.core_refuses(node));
 }

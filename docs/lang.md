@@ -2049,9 +2049,10 @@ which. `Self` may stand in its branches when all of these hold:
 - None occurs in the type of the `match`, nor in the hypotheses of its
   branches.
 - Each branch, and the catch-all, is strictly positive by the rules of this
-  section, a `match` in it by this one. A `match` that one of its own
-  branches reaches again, through a definition that calls itself, is
-  refused.
+  section, a `match` in it by this one. A call of a definition at the top
+  level met inside its own body is read as below. A `match` that one of
+  its own branches reaches again, through a local function that calls
+  itself, is refused.
 
 ```lus
 (Pointer) = std.memory;
@@ -2069,6 +2070,41 @@ branch where a field may stand, so `Node` is accepted. A branch
 does not reduce and holds an occurrence is refused, since nothing says where
 the occurrence stands: a variable applied, `F(Self(F))` with `F` a parameter,
 and an opaque definition applied.
+
+**Through a definition that calls itself.** A call of a definition at the
+top level is opened, and its body read by these rules. A call of it met
+inside that body, `Tuple(m, T)` in the body of `Tuple`, is not opened
+again: it is read by the parameters the definition uses positively, as a
+call of a `type` is. An argument for a parameter it uses positively is
+checked by the rules of this section; every other argument holds nothing
+being defined, read as the scrutinee of a stuck `match` is (above). The
+definition uses a parameter positively where its body, read with each
+parameter a variable of the type of its binder, holds that variable only
+where these rules let `Self` stand, each call of itself in it read by the
+parameters it uses positively. Which those are is found as for a `type`:
+every parameter to start with, and each that fails taken away, until none
+fails. Where the body names a type being defined, as `Below` below does,
+that body is read once more with each parameter a variable, so that every
+branch a call may take is read and not only the ones the opening took.
+
+```lus
+Tuple = function (n: Natural, T: Type) -> Type {
+    match n { .Zero { Unit } .Successor(m) { (head: T, tail: self(m, T)) } }
+};
+Rose = type { Rose(count: Natural, children: Tuple(count, Self)) };
+
+Node: Type;
+Below = function (n: Natural) -> Type { match n { .Zero { Node } .Successor(m) { self(m) } } };
+Node = type { Node(n: Natural, below: Below(n)) };
+```
+
+`Tuple` reads `n` as a scrutinee and uses `T` positively, so `Rose` is
+accepted, and so is `Node`: `Below(n)` is `Node` at every `n`. With
+`negation(n, T, U)`, a `match` on `n` whose branches are `function (x: U) ->
+Natural` and `negation(m, T, T)`, `U` stands to the left of an arrow and `T`
+is passed where `U` stands, so `negation` uses neither positively, and
+`Bad(f: negation(k, Self(k), Natural))` is refused: `negation(1, Bad(1),
+Natural)` is `function (x: Bad(1)) -> Natural`.
 
 ### 2.5 Functions
 
@@ -14816,7 +14852,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS5001 | recursion is not structural | The call. The message says to write a `fuel`, or to write a `loop`. |
 | LUS5002 | a call to a loop is not in tail position | The call, and what runs after it. Inside a lambda, `self` is the loop: a label on the enclosing `function` reaches it. |
 | LUS5003 | something that may not end is in an erased position | The `unbounded` loop it comes from. A tracked function that may not end is the same error: a tracked function ends (section 2.8). |
-| LUS5004 | a type mentions itself where it is not strictly positive | The field, the occurrence, and the function type or the former that puts it there. |
+| LUS5004 | a type mentions itself where it is not strictly positive | The field, the occurrence, and the function type or the former that puts it there; for a call of a definition inside its own body, the definition and the parameter it does not use positively (section 2.4). |
 | LUS5005 | cannot prove that it ends | What was tried: the parameters for structural recursion, then each measure of section 2.14 with the counterexample of the best one. And the two ways out: write a `fuel`, or `unbounded` on a loop. |
 | LUS6001 | a `ghost function` written to run handles a value with a size | The parameter or result, and why its type has a size. |
 | LUS6002 | a runtime binder has no layout | The binder in the program, or the step that lays the type out, and the erased value its type is stuck on, the length that runs, or that the type takes `2^64` bytes or more: "`Array(u64, natural(count))` has no layout here: `count` runs; allocate it". |

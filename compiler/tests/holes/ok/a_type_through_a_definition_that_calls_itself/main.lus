@@ -1,0 +1,32 @@
+// A call of a definition met inside its own body is not opened again: it is
+// read by the parameters the definition uses positively, as a call of a
+// `type` is (lang.md 2.4).
+
+// `Tuple` reads `n` as a scrutinee and uses `T` positively, so `Self` may
+// stand in its `T`: a rose tree holds a tuple of `count` trees.
+Tuple = function (n: Natural, T: Type) -> Type {
+    match n {
+        .Zero { Unit }
+        .Successor(m) { (head: T, tail: self(m, T)) }
+    }
+};
+
+Rose = type { Rose(count: Natural, children: Tuple(count, Self)) };
+
+// A tuple of no tree is `Unit`, and one of one tree is that tree beside it.
+none: Tuple(0, Rose) == Unit = _;
+one: Tuple(1, Rose) == (head: Rose, tail: Unit) = _;
+
+// `Below(n)` names `Node` itself. Its body, read with `n` a variable, holds
+// `Node` where a field may stand in every branch, so `Below(n)` is `Node`
+// whatever `n` is, and `Node` holds itself in a strictly positive place.
+Node: Type;
+
+Below = function (n: Natural) -> Type {
+    match n {
+        .Zero { Node }
+        .Successor(m) { self(m) }
+    }
+};
+
+Node = type { Node(n: Natural, below: Below(n)) };
