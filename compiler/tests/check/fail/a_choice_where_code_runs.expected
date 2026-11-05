@@ -1,0 +1,17 @@
+error[LUS4001]: usage of `name` does not match its type: `chosen` is used once, and its binder says `ghost`
+  --> compiler/tests/check/fail/a_choice_where_code_runs/main.lus:10:5
+   |
+10 |     chosen   //~ ERROR LUS4001
+   |     ^^^^^^
+   = path: chosen
+   = mark: ghost
+   = count: once
+
+error[LUS4003]: a runtime match on an erased value
+  --> compiler/tests/check/fail/a_choice_where_code_runs/main.lus:15:5
+   |
+15 |     match chosen {   //~ ERROR LUS4003
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = value: chosen
+   = type: Bool
+2 errors

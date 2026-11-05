@@ -1,0 +1,81 @@
+variant Decision { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "the power at 3 is 8"
+string s1 = "the power at 3 is something else"
+string s2 = "out of the table"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 3
+    v1 = slot [i64; 1]
+    v2 = const 0
+    v3 = elemaddr inbounds v1, i64, v2
+    store v3, v0
+    v4 = const 0
+    v5 = elemaddr inbounds v1, i64, v4
+    v6 = load v5 : i64
+    v7 = const 8
+    v8 = compare ult i64 v6, v7 : Decision
+    switch v8 { Yes => b1, No => b2 }
+b1():
+    v9 = call main_dpower(v6)
+    v10 = const 8
+    v11 = compare eq i64 v9, v10 : Decision
+    switch v11 { Yes => b3, No => b4 }
+b2():
+    v16 = string s2
+    v17 = callsymbol puts(v16)
+    return
+b3():
+    v12 = string s0
+    v13 = callsymbol puts(v12)
+    jump b5()
+b4():
+    v14 = string s1
+    v15 = callsymbol puts(v14)
+    jump b5()
+b5():
+    return
+}
+
+function main_dpower(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = const 1
+    v2 = const 2
+    v3 = const 4
+    v4 = const 8
+    v5 = const 16
+    v6 = const 32
+    v7 = const 64
+    v8 = const 128
+    v9 = slot [i64; 8]
+    v10 = const 0
+    v11 = elemaddr inbounds v9, i64, v10
+    store v11, v1
+    v12 = const 1
+    v13 = elemaddr inbounds v9, i64, v12
+    store v13, v2
+    v14 = const 2
+    v15 = elemaddr inbounds v9, i64, v14
+    store v15, v3
+    v16 = const 3
+    v17 = elemaddr inbounds v9, i64, v16
+    store v17, v4
+    v18 = const 4
+    v19 = elemaddr inbounds v9, i64, v18
+    store v19, v5
+    v20 = const 5
+    v21 = elemaddr inbounds v9, i64, v20
+    store v21, v6
+    v22 = const 6
+    v23 = elemaddr inbounds v9, i64, v22
+    store v23, v7
+    v24 = const 7
+    v25 = elemaddr inbounds v9, i64, v24
+    store v25, v8
+    v26 = elemaddr inbounds v9, i64, v0
+    v27 = load v26 : i64
+    return v27
+}
+
+main = main_dmain

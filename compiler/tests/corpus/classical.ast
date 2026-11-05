@@ -1,0 +1,606 @@
+(def (pub) Nonempty
+  (mark proposition
+    (type_def
+      (params
+        (binder T
+          (type
+            (type)))
+        (binder objective
+          (type
+            (call
+              (name Objective)
+              (arg
+                (name T))))
+          (default
+            (hole))))
+      (ctor_decl (pub) Nonempty
+        (fields
+          (binder value
+            (type
+              (name T))))))))
+(external (pub) choice
+  (type
+    (mark ghost
+      (function
+        (binder T
+          (type
+            (type))
+          (default
+            (hole)))
+        (binder objective
+          (type
+            (call
+              (name Objective)
+              (arg
+                (name T))))
+          (default
+            (hole)))
+        (binder nonempty
+          (type
+            (call
+              (name Nonempty)
+              (arg
+                (name T)))))
+        (result
+          (name T))))))
+(def Joined
+  (function
+    (binder P
+      (type
+        (mark proposition
+          (type))))
+    (binder a
+      (type
+        (name Bool)))
+    (binder b
+      (type
+        (name Bool)))
+    (result
+      (mark proposition
+        (type)))
+    (body
+      (block
+        (tail
+          (call
+            (name Or)
+            (arg
+              (binary ==
+                (name a)
+                (name b)))
+            (arg
+              (name P))))))))
+(def Classes
+  (function
+    (binder P
+      (type
+        (mark proposition
+          (type))))
+    (result
+      (type))
+    (body
+      (block
+        (tail
+          (call
+            (name Quotient)
+            (arg
+              (function
+                (binder x
+                  (type
+                    (name Bool)))
+                (binder y
+                  (type
+                    (name Bool)))
+                (result
+                  (mark proposition
+                    (type)))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name Joined)
+                        (arg
+                          (name P))
+                        (arg
+                          (name x))
+                        (arg
+                          (name y))))))))))))))
+(def Member
+  (function
+    (binder P
+      (type
+        (mark proposition
+          (type))))
+    (binder class
+      (type
+        (call
+          (name Classes)
+          (arg
+            (name P)))))
+    (result
+      (type))
+    (body
+      (block
+        (tail
+          (tuple_type
+            (binder value
+              (type
+                (name Bool)))
+            (binder same
+              (type
+                (binary ==
+                  (call
+                    (ctor Class)
+                    (arg
+                      (name value)))
+                  (name class))))))))))
+(def equivalent_gives_equal_or_proof
+  (function
+    (binder P
+      (type
+        (mark proposition
+          (type))))
+    (binder a
+      (type
+        (name Bool))
+      (default
+        (hole)))
+    (binder b
+      (type
+        (name Bool))
+      (default
+        (hole)))
+    (binder equivalent
+      (type
+        (call
+          (name Equivalent)
+          (arg
+            (function
+              (binder x
+                (type
+                  (name Bool)))
+              (binder y
+                (type
+                  (name Bool)))
+              (result
+                (mark proposition
+                  (type)))
+              (body
+                (block
+                  (tail
+                    (call
+                      (name Joined)
+                      (arg
+                        (name P))
+                      (arg
+                        (name x))
+                      (arg
+                        (name y))))))))
+          (arg
+            (name a))
+          (arg
+            (name b)))))
+    (result
+      (call
+        (name Or)
+        (arg
+          (binary ==
+            (name a)
+            (name b)))
+        (arg
+          (name P))))
+    (body
+      (block
+        (tail
+          (match
+            (name equivalent)
+            (branch
+              (ctor Step
+                (fields
+                  (field_pat
+                    (name related))))
+              (block
+                (tail
+                  (name related))))
+            (branch
+              (ctor Same)
+              (block
+                (tail
+                  (call
+                    (ctor Left)
+                    (arg
+                      (ctor Reflexivity))))))
+            (branch
+              (ctor Back
+                (fields
+                  (field_pat
+                    (name forth))))
+              (block
+                (tail
+                  (match
+                    (call
+                      (self_fn)
+                      (arg
+                        (name P))
+                      (arg
+                        (name forth)))
+                    (branch
+                      (ctor Left
+                        (fields
+                          (field_pat
+                            (name same))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Left)
+                            (arg
+                              (call
+                                (name symmetry)
+                                (arg
+                                  (name same))))))))
+                    (branch
+                      (ctor Right
+                        (fields
+                          (field_pat
+                            (name proof))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Right)
+                            (arg
+                              (name proof))))))))))
+            (branch
+              (ctor Through
+                (fields
+                  (field_pat
+                    (name first))
+                  (field_pat
+                    (name then))))
+              (block
+                (tail
+                  (match
+                    (call
+                      (self_fn)
+                      (arg
+                        (name P))
+                      (arg
+                        (name first)))
+                    (branch
+                      (ctor Left
+                        (fields
+                          (field_pat
+                            (name one))))
+                      (block
+                        (tail
+                          (match
+                            (call
+                              (self_fn)
+                              (arg
+                                (name P))
+                              (arg
+                                (name then)))
+                            (branch
+                              (ctor Left
+                                (fields
+                                  (field_pat
+                                    (name two))))
+                              (block
+                                (tail
+                                  (call
+                                    (ctor Left)
+                                    (arg
+                                      (call
+                                        (name transitivity)
+                                        (arg
+                                          (name one))
+                                        (arg
+                                          (name two))))))))
+                            (branch
+                              (ctor Right
+                                (fields
+                                  (field_pat
+                                    (name proof))))
+                              (block
+                                (tail
+                                  (call
+                                    (ctor Right)
+                                    (arg
+                                      (name proof))))))))))
+                    (branch
+                      (ctor Right
+                        (fields
+                          (field_pat
+                            (name proof))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Right)
+                            (arg
+                              (name proof))))))))))))))))
+(def equal_classes_give_equal_choices
+  (function
+    (binder P
+      (type
+        (mark proposition
+          (type))))
+    (binder left
+      (type
+        (call
+          (name Classes)
+          (arg
+            (name P)))))
+    (binder right
+      (type
+        (call
+          (name Classes)
+          (arg
+            (name P)))))
+    (binder same
+      (type
+        (binary ==
+          (name left)
+          (name right))))
+    (binder from
+      (type
+        (call
+          (name Nonempty)
+          (arg
+            (call
+              (name Member)
+              (arg
+                (name P))
+              (arg
+                (name left)))))))
+    (binder to
+      (type
+        (call
+          (name Nonempty)
+          (arg
+            (call
+              (name Member)
+              (arg
+                (name P))
+              (arg
+                (name right)))))))
+    (result
+      (binary ==
+        (path
+          (call
+            (name choice)
+            (arg
+              (name from)))
+          value)
+        (path
+          (call
+            (name choice)
+            (arg
+              (name to)))
+          value)))
+    (body
+      (block
+        (tail
+          (match
+            (name same)
+            (branch
+              (ctor Reflexivity)
+              (block
+                (tail
+                  (ctor Reflexivity))))))))))
+(def (pub) excluded_middle
+  (function
+    (binder P
+      (type
+        (mark proposition
+          (type))))
+    (result
+      (call
+        (name Or)
+        (arg
+          (name P))
+        (arg
+          (call
+            (name Not)
+            (arg
+              (name P))))))
+    (body
+      (block
+        (let
+          (name yes)
+          (type
+            (call
+              (name Nonempty)
+              (arg
+                (call
+                  (name Member)
+                  (arg
+                    (name P))
+                  (arg
+                    (call
+                      (ctor Class)
+                      (arg value
+                        (ctor Yes))))))))
+          (call
+            (ctor Nonempty)
+            (arg
+              (tuple
+                (arg
+                  (ctor Yes))
+                (arg
+                  (ctor Reflexivity))))))
+        (let
+          (name no)
+          (type
+            (call
+              (name Nonempty)
+              (arg
+                (call
+                  (name Member)
+                  (arg
+                    (name P))
+                  (arg
+                    (call
+                      (ctor Class)
+                      (arg value
+                        (ctor No))))))))
+          (call
+            (ctor Nonempty)
+            (arg
+              (tuple
+                (arg
+                  (ctor No))
+                (arg
+                  (ctor Reflexivity))))))
+        (tail
+          (match
+            (call
+              (name equivalent_gives_equal_or_proof)
+              (arg
+                (name P))
+              (arg
+                (path
+                  (call
+                    (name choice)
+                    (arg
+                      (name yes)))
+                  same)))
+            (branch
+              (ctor Right
+                (fields
+                  (field_pat
+                    (name proof))))
+              (block
+                (tail
+                  (call
+                    (ctor Left)
+                    (arg
+                      (name proof))))))
+            (branch
+              (ctor Left
+                (fields
+                  (field_pat
+                    (name is_yes))))
+              (block
+                (tail
+                  (match
+                    (call
+                      (name equivalent_gives_equal_or_proof)
+                      (arg
+                        (name P))
+                      (arg
+                        (path
+                          (call
+                            (name choice)
+                            (arg
+                              (name no)))
+                          same)))
+                    (branch
+                      (ctor Right
+                        (fields
+                          (field_pat
+                            (name proof))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Left)
+                            (arg
+                              (name proof))))))
+                    (branch
+                      (ctor Left
+                        (fields
+                          (field_pat
+                            (name is_no))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Right)
+                            (arg
+                              (lambda
+                                (field_pat
+                                  (name proof))
+                                (body
+                                  (block
+                                    (let
+                                      (name joined)
+                                      (type
+                                        (call
+                                          (name Equivalent)
+                                          (arg
+                                            (function
+                                              (binder x
+                                                (type
+                                                  (name Bool)))
+                                              (binder y
+                                                (type
+                                                  (name Bool)))
+                                              (result
+                                                (mark proposition
+                                                  (type)))
+                                              (body
+                                                (block
+                                                  (tail
+                                                    (call
+                                                      (name Joined)
+                                                      (arg
+                                                        (name P))
+                                                      (arg
+                                                        (name x))
+                                                      (arg
+                                                        (name y))))))))
+                                          (arg
+                                            (ctor Yes))
+                                          (arg
+                                            (ctor No))))
+                                      (call
+                                        (ctor Step)
+                                        (arg
+                                          (call
+                                            (ctor Right)
+                                            (arg
+                                              (name proof))))))
+                                    (let
+                                      (name same)
+                                      (call
+                                        (name equal_classes_give_equal_choices)
+                                        (arg
+                                          (name P))
+                                        (arg
+                                          (call
+                                            (ctor Class)
+                                            (arg value
+                                              (ctor Yes))))
+                                        (arg
+                                          (call
+                                            (ctor Class)
+                                            (arg value
+                                              (ctor No))))
+                                        (arg
+                                          (name joined))
+                                        (arg
+                                          (name yes))
+                                        (arg
+                                          (name no))))
+                                    (let
+                                      (name apart)
+                                      (type
+                                        (binary ==
+                                          (path
+                                            (name Bool)
+                                            Yes)
+                                          (path
+                                            (name Bool)
+                                            No)))
+                                      (call
+                                        (name transitivity)
+                                        (arg
+                                          (call
+                                            (name symmetry)
+                                            (arg
+                                              (name is_yes))))
+                                        (arg
+                                          (call
+                                            (name transitivity)
+                                            (arg
+                                              (name same))
+                                            (arg
+                                              (name is_no))))))
+                                    (tail
+                                      (name apart))))))))))))))))))))

@@ -1,0 +1,108 @@
+// classical.lus
+// Choice, and excluded middle proved from it (lang.md 3.9). prelude.lus is in
+// scope. No file of std/ imports this one.
+//
+// `choice` is the one `external` of the file. It is erased: it never runs, a
+// `constant` that reaches it is stuck there (lang.md 2.15), and what it gives
+// stands in erased positions only (lang.md 1.2). Excluded middle needs no
+// other assumption: it is Diaconescu's argument, over the quotient of `Bool`
+// by "equal, or `P` holds", whose equality of two classes computes to the
+// equivalence that relation closes to (lang.md 1.5).
+
+// A type that has a value. Which value is no data, so a `match` on a proof of
+// it gives a proof (lang.md 1.3, rule 4). A proposition is objective by its
+// sort, so the type is objective (lang.md 3.8): through `choice`, a fact of
+// one thread inside it would reach every thread.
+public Nonempty = proposition type (T: Type, objective: Objective(T) = _) {
+    public Nonempty(value: T),
+};
+
+// A value of every type that has one. Two proofs that `T` has a value are one
+// value (lang.md 1.5), so what it gives depends on `T` alone.
+public external choice: ghost function (T: Type = _, objective: Objective(T) = _, nonempty: Nonempty(T)) -> T;
+
+// Two `Bool` are joined when they are equal or when `P` holds.
+Joined = function (P: proposition Type, a: Bool, b: Bool) -> proposition Type { Or(a == b, P) };
+
+// The classes of `Bool` that `Joined(P)` makes.
+Classes = function (P: proposition Type) -> Type {
+    Quotient(function (x: Bool, y: Bool) -> proposition Type { Joined(P, x, y) })
+};
+
+// A `Bool` of the class `class`, with the proof that it is of it.
+Member = function (P: proposition Type, class: Classes(P)) -> Type {
+    (value: Bool, same: .Class(value) == class)
+};
+
+// `Joined` is an equivalence already, so what `Equivalent` closes it to
+// is no more than it.
+equivalent_gives_equal_or_proof = function (P: proposition Type, a: Bool = _, b: Bool = _, equivalent: Equivalent(function (x: Bool, y: Bool) -> proposition Type { Joined(P, x, y) }, a, b))
+    -> Or(a == b, P) {
+    match equivalent {
+        .Step(related) { related }
+        .Same { .Left(.Reflexivity) }
+        .Back(forth) {
+            match self(P, forth) {
+                .Left(same) { .Left(symmetry(same)) }
+                .Right(proof) { .Right(proof) }
+            }
+        }
+        .Through(first, then) {
+            match self(P, first) {
+                .Left(one) {
+                    match self(P, then) {
+                        .Left(two) { .Left(transitivity(one, two)) }
+                        .Right(proof) { .Right(proof) }
+                    }
+                }
+                .Right(proof) { .Right(proof) }
+            }
+        }
+    }
+};
+
+// Equal classes give equal choices. The `match` makes `right` into `left` in
+// every type of the scope (lang.md 2.6), so the two `Nonempty` are one
+// proposition, their proofs are one value, and the two choices are one.
+equal_classes_give_equal_choices = function (
+    P: proposition Type,
+    left: Classes(P),
+    right: Classes(P),
+    same: left == right,
+    from: Nonempty(Member(P, left)),
+    to: Nonempty(Member(P, right)),
+) -> choice(from).value == choice(to).value {
+    match same {
+        .Reflexivity { .Reflexivity }
+    }
+};
+
+// Excluded middle, by Diaconescu's argument: a choice of a member of each
+// class splits the map of `Bool` onto its classes. The member chosen for the
+// class of `.Yes` is `.Yes` or `P` holds, and the one for the class of `.No`
+// is `.No` or `P` holds. Where both are as their classes, `P` would join the
+// two classes, so the two members would be one, and `.Yes` is not `.No`. The
+// choice is among `Bool` and not among propositions, as it is in Lean: a type
+// of propositions is a level above `Unit`, and `Nonempty` and `Objective` have
+// one level each (lang.md 1.4).
+public excluded_middle = function (P: proposition Type) -> Or(P, Not(P)) {
+    yes: Nonempty(Member(P, .Class(value = .Yes))) = .Nonempty((.Yes, .Reflexivity));
+    no: Nonempty(Member(P, .Class(value = .No))) = .Nonempty((.No, .Reflexivity));
+    match equivalent_gives_equal_or_proof(P, choice(yes).same) {
+        .Right(proof) { .Left(proof) }
+        .Left(is_yes) {
+            match equivalent_gives_equal_or_proof(P, choice(no).same) {
+                .Right(proof) { .Left(proof) }
+                .Left(is_no) {
+                    .Right(function (proof) {
+                        joined: Equivalent(function (x: Bool, y: Bool) -> proposition Type { Joined(P, x, y) }, .Yes, .No) = .Step(.Right(proof));
+                        same = equal_classes_give_equal_choices(P, .Class(value = .Yes), .Class(value = .No), joined, yes, no);
+                        // Two constructors are equal nowhere: this is `Empty` (lang.md 1.5).
+                        apart: Bool.Yes == Bool.No = transitivity(symmetry(is_yes), transitivity(same, is_no));
+                        apart
+                    })
+                }
+            }
+        }
+    }
+};

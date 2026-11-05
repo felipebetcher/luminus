@@ -1,0 +1,32 @@
+// A proof by excluded middle (lang.md 3.9). `power` owes that its index is
+// below 8, and is given only that this is not refuted: excluded middle gives
+// the claim or its refutation, and the second contradicts what is given.
+// The proof and the choice it rests on are erased, so `power` is the read of
+// the table alone.
+
+(Host, puts) = std.effects;
+classical = std.classical;
+
+// A claim that is not refuted holds.
+not_refuted_holds = function (P: proposition Type, not_refuted: Not(Not(P))) -> P {
+    match classical.excluded_middle(P) {
+        .Left(proof) { proof }
+        .Right(refutation) { match not_refuted(refutation) { } }
+    }
+};
+
+power = function (index: u64, not_refuted: Not(Not(index < 8))) -> u64 {
+    inside = not_refuted_holds(index < 8, not_refuted);
+    powers: Array(u64, 8) = [1, 2, 4, 8, 16, 32, 64, 128];
+    powers[index]
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    indices: Array(u64, 1) = [3];
+    index = indices[0];
+    .Yes = index < 8 else { .No { puts(text = "out of the table"); } };
+    match power(index) == 8 {
+        .Yes { puts(text = "the power at 3 is 8"); }
+        .No { puts(text = "the power at 3 is something else"); }
+    };
+};
