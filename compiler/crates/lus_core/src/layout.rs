@@ -984,9 +984,9 @@ const FIELDS: u32 = 1 << 30;
 
 /// Whether a `type` of several constructors at `arguments` has the same answer
 /// to two questions whatever the variables its parameters name (`lang.md`
-/// 2.10): whether each pair of its constructors needs a tag, and whether
-/// each constructor is built. The third question, the layout of every
-/// field, is the one a record asks, and the walk asks it itself.
+/// 2.10): whether it needs a tag, and which constructor it is laid out as
+/// alone, if one. The third question, the layout of every field, is the one
+/// a record asks, and the walk asks it itself.
 ///
 /// The fields of every constructor stand as variables from a level at or
 /// above `level`, the next one the caller opens, and above every variable
@@ -994,11 +994,18 @@ const FIELDS: u32 = 1 << 30;
 /// name. A pair is decided where the unification of its result indices,
 /// with only the fields solved, clashes, ends with no equation open, or
 /// stops at an equation that, with what it solved put in, names no variable
-/// below the first field. A constructor is decided where the type of each
-/// of its fields, held at `ghost` or not, has a former at its head, or names no
-/// variable below the first field: whether a type has no constructor is
-/// read off its head (`lang.md` section 5), and only a variable can make a
-/// head that is none a type of no constructor.
+/// below the first field. The tag is decided where one pair is decided to
+/// meet, whatever the others: a tag is needed at every value. Otherwise every
+/// pair has to be decided.
+///
+/// A constructor is not built, whatever its other fields, where the type of
+/// one of its fields is a `type` of no constructor. It is built where the
+/// type of each field, held at `ghost` or not, has a former at its head, or
+/// names no variable below the first field: whether a type has no
+/// constructor is read off its head (`lang.md` section 5), and only a
+/// variable can make a head that is none a type of no constructor. Which
+/// constructor is alone is decided where two are built, since then none is,
+/// or where each constructor is decided.
 ///
 /// # Cost
 ///
@@ -1036,20 +1043,39 @@ pub(crate) fn decided<'r>(
         first = first.max(highest(arg, rec)?);
     }
     let none = BTreeMap::new();
+    let (mut built, mut waiting) = (0usize, false);
     for &ctor in &ctors {
         let binders = ctor_fields(cx, ctor)?;
         let mut env = Env::empty().extend(cx.region(), given.iter().cloned());
+        let (mut empty, mut stuck) = (false, false);
         for (at, binder) in binders.iter().enumerate() {
             let ty = eval_at(cx, &env, binder.ty, rec)?;
             let ty = force_at(cx, ty, rec)?;
+            if let Value::TypeCon(of, _) = ty
+                && cx
+                    .signature()
+                    .type_con(of)
+                    .is_some_and(|decl| decl.ctors.is_empty())
+            {
+                empty = true;
+                break;
+            }
             if !former_at_head(cx, &ty)? && names_below(cx, &ty, first, &none, rec)? {
-                return Ok(false);
+                stuck = true;
             }
             env = env.push(
                 cx.region(),
                 Value::var(Lvl(first.saturating_add(count(at)))),
             );
         }
+        match (empty, stuck) {
+            (true, _) => {}
+            (false, true) => waiting = true,
+            (false, false) => built += 1,
+        }
+    }
+    if waiting && built < 2 {
+        return Ok(false);
     }
     let mut next = first;
     let mut results: Vec<Vec<Value>> = Vec::with_capacity(ctors.len());
@@ -1066,21 +1092,25 @@ pub(crate) fn decided<'r>(
         }
         results.push(found);
     }
+    let mut open = false;
     for (at, one) in results.iter().enumerate() {
         for other in results.get(..at).unwrap_or(&[]) {
             match unify_fields(cx, other, one, Lvl(first), Lvl(next))? {
-                Unified::Clash | Unified::Done => {}
+                Unified::Clash => {}
+                Unified::Done => return Ok(true),
                 Unified::Stopped(left, right, made) => {
                     if names_below(cx, &left, first, &made, rec)?
                         || names_below(cx, &right, first, &made, rec)?
                     {
-                        return Ok(false);
+                        open = true;
+                    } else {
+                        return Ok(true);
                     }
                 }
             }
         }
     }
-    Ok(true)
+    Ok(!open)
 }
 
 /// Whether a forced type has a former at its head whose constructors no

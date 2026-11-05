@@ -1428,17 +1428,23 @@ fn holds_nothing<S: Terms>(kernel: &mut Kernel<'_, S>, types: &[Value]) -> Resul
 struct Decided {
     /// Whether two of its constructors need a tag (`lang.md` 3.3).
     needs_tag: bool,
-    /// Whether each constructor, in the order they are declared, is built
+    /// The place of the one constructor that is built, where only one is
     /// (`lang.md` section 5).
-    built: Vec<bool>,
+    alone: Option<usize>,
 }
 
 /// Whether a type of several constructors at the parameters `params` needs a
-/// tag, and which of its constructors are built, where each answer is the
-/// same whatever the variables the parameters name (`lang.md` 2.10): `None`
-/// where one is not. The third question of 2.10, the layout of each field, is
-/// asked by [`record_layout`]. Where the parameters name no variable, each
-/// answer is decided.
+/// tag, and which of its constructors is built alone, where each answer is
+/// the same whatever the variables the parameters name (`lang.md` 2.10):
+/// `None` where one is not. The third question of 2.10, the layout of each
+/// field, is asked by [`record_layout`]. Where the parameters name no
+/// variable, each answer is decided.
+///
+/// Each answer is one for the whole type. A tag is needed whatever the
+/// variables where two constructors meet whatever they are, so a pair a
+/// variable decides beside them changes nothing. No constructor is alone
+/// where two are built whatever the variables, so a constructor a variable
+/// decides beside them changes nothing either.
 ///
 /// # Cost
 ///
@@ -1462,29 +1468,38 @@ fn decided<S: Terms>(
     params: &[Value],
     ctors: &[CtorId],
 ) -> Result<Option<Decided>, Refusal> {
-    // Every pair is asked: a pair whose answer a variable changes leaves the
-    // type stuck even where another pair needs a tag.
-    let mut needs_tag = false;
+    let (mut needs_tag, mut stuck) = (false, false);
     for (at, &first) in ctors.iter().enumerate() {
         for &second in ctors.iter().skip(at + 1) {
             match meeting(kernel, depth, params, first, second)? {
                 Meeting::Apart => {}
                 Meeting::Meet => needs_tag = true,
-                Meeting::Stuck => return Ok(None),
+                Meeting::Stuck => stuck = true,
             }
         }
     }
-    let mut answers = Vec::with_capacity(ctors.len());
-    for &ctor in ctors {
-        let Some(is_built) = built(kernel, params, ctor)? else {
-            return Ok(None);
-        };
-        answers.push(is_built);
+    // A pair that meets whatever the variables asks a tag whatever the
+    // others say.
+    if stuck && !needs_tag {
+        return Ok(None);
     }
-    Ok(Some(Decided {
-        needs_tag,
-        built: answers,
-    }))
+    let (mut made, mut waiting) = (Vec::new(), false);
+    for (place, &ctor) in ctors.iter().enumerate() {
+        match built(kernel, params, ctor)? {
+            Some(true) => made.push(place),
+            Some(false) => {}
+            None => waiting = true,
+        }
+    }
+    // Two constructors built whatever the variables leave none alone,
+    // whatever a third one is.
+    let alone = match made.as_slice() {
+        [_, _, ..] => None,
+        _ if waiting => return Ok(None),
+        [only] => Some(*only),
+        _ => None,
+    };
+    Ok(Some(Decided { needs_tag, alone }))
 }
 
 /// What the unification of the result types of two constructors says,
@@ -1539,17 +1554,18 @@ fn meeting<S: Terms>(
 
 /// Whether the constructor `ctor` at the parameters `params` is built,
 /// where that is the same whatever the variables they name (`lang.md` 2.10,
-/// section 5): `None` where it is not. It is decided where the type of each
-/// of its fields, held at `ghost` or not, has a former at its head, or names no
-/// variable but the fields before it. A type variable, an application of
-/// one, or a call stuck on a variable may be a type of no constructor once
-/// the variable has a value.
+/// section 5): `None` where it is not. It is not built where one of its
+/// fields is of a `type` of no constructor, whatever the others are. It is
+/// built where the type of each of its fields, held at `ghost` or not, has a
+/// former at its head, or names no variable but the fields before it. A type
+/// variable, an application of one, or a call stuck on a variable may be a
+/// type of no constructor once the variable has a value.
 ///
 /// # Cost
 ///
 /// One [`ctor_fields`] and one [`crate::eval::eval`] of the type of each field,
-/// one [`whnf`] of each and, where no former is at its head, one
-/// [`names_only`]; then one [`holds_nothing`].
+/// one [`holds_nothing`], then one [`whnf`] of each and, where no former is
+/// at its head, one [`names_only`].
 ///
 /// # Invariants
 ///
@@ -1569,13 +1585,16 @@ fn built<S: Terms>(
     let start = eval::placeholders(kernel, count, Origin::CHECKER)?;
     let end = Lvl(start.0.saturating_add(count));
     let types = types_at(kernel, params, &list, start)?;
+    if holds_nothing(kernel, &types)? {
+        return Ok(Some(false));
+    }
     for ty in &types {
         let ty = whnf(kernel, ty)?;
         if !former_at_head(kernel, &ty) && !names_only(kernel, &ty, start, end)? {
             return Ok(None);
         }
     }
-    Ok(Some(!holds_nothing(kernel, &types)?))
+    Ok(Some(true))
 }
 
 /// Whether a type in weak head normal form has a former at its head whose
@@ -1712,24 +1731,20 @@ fn several<S: Terms>(
     for param in params {
         above = above.max(param.reach().context_end());
     }
-    let Some(Decided { needs_tag, built }) = decided(kernel, above, params, ctors)? else {
+    let Some(Decided { needs_tag, alone }) = decided(kernel, above, params, ctors)? else {
         return Ok(None);
     };
     let mut records = Vec::with_capacity(ctors.len());
-    let mut alone = Vec::with_capacity(ctors.len());
-    for (&ctor, &is_built) in ctors.iter().zip(&built) {
+    for &ctor in ctors {
         let (list, types) = ctor_types(kernel, cx, params, ctor)?;
         let Some(record) = record_layout(kernel, cx, &list, &types, true, depth, left)? else {
             return Ok(None);
         };
-        if is_built {
-            alone.push(record.clone());
-        }
         records.push(record);
     }
     // Where one constructor only is built, the type is laid out as it
     // alone, a record with no tag.
-    if let [only] = alone.as_slice() {
+    if let Some(only) = alone.and_then(|place| records.get(place)) {
         return Ok(Some(only.clone()));
     }
     let mut among = BigUint::from(1u32);

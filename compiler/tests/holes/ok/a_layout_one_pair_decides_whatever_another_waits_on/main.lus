@@ -1,0 +1,36 @@
+// A type of several constructors is laid out where each of its three
+// answers is the same whatever its variables, and each answer is one for the
+// whole type (lang.md 2.10). So each layout below computes at a variable,
+// and the hole of its size is decided by computation (lang.md 3.2).
+
+(size) = std.memory;
+
+// `A` and `B` both give `Self(n, n)`: they unify at every `n`, so the type
+// needs a tag whatever `C` against them waits on. A tag of one byte, and a
+// `u64` at 8.
+public Three = type (n: Natural, k: Natural) {
+    A(x: u64): Self(n, n),
+    B(y: u64): Self(n, n),
+    C(z: u64): Self(n, 0),
+};
+
+public three = function (n: Natural, k: Natural) -> size(Three(n, k)) == 16 {
+    _
+};
+
+// `A` holds an `Empty`, so it is never built, whatever its field of type
+// `T` waits on: the type is `B` alone, one `u64`.
+public Lone = type (T: Type) { A(x: ghost T, never: Empty), B(n: u64) };
+
+public lone = function (T: Type) -> size(Lone(T)) == 8 {
+    _
+};
+
+// `A` and `B` are built at every `T`, so no constructor is alone, whatever
+// `C` waits on. The three need a tag, since their results unify: a tag of
+// one byte, and a `u64` at 8.
+public Two = type (T: Type) { A(x: u64), B(y: u64), C(x: ghost T) };
+
+public two = function (T: Type) -> size(Two(T)) == 16 {
+    _
+};
