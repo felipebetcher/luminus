@@ -45,7 +45,11 @@ fn a_read_and_a_write_at_an_index_leave_the_content_updated() {
     ] {
         assert!(out.dump.contains(call), "{call} in\n{}", out.dump);
     }
-    assert!(out.dump.contains("update_writes_its_index("), "{}", out.dump);
+    assert!(
+        out.dump.contains("update_writes_its_index("),
+        "{}",
+        out.dump
+    );
 }
 
 /// A read at an index of an array that holds the items of a list is the
@@ -64,7 +68,11 @@ fn a_read_at_an_index_is_the_item_of_the_list_at_that_index() {
          };\n",
         &[],
     );
-    assert!(out.dump.contains("contents_hold_initialized_elements("), "{}", out.dump);
+    assert!(
+        out.dump.contains("contents_hold_initialized_elements("),
+        "{}",
+        out.dump
+    );
 }
 
 /// The value read converts with the item where the proof of the bound is
@@ -85,7 +93,11 @@ fn a_read_through_the_items_is_the_item_under_a_bound_left_out() {
          };\n",
         &[],
     );
-    assert!(out.dump.contains("contents_hold_initialized_elements("), "{}", out.dump);
+    assert!(
+        out.dump.contains("contents_hold_initialized_elements("),
+        "{}",
+        out.dump
+    );
 }
 
 /// A read below the length of the items, of an array that holds them and
@@ -105,8 +117,16 @@ fn a_read_on_the_left_of_an_append_is_the_item_of_the_list() {
          };\n",
         &[],
     );
-    assert!(out.dump.contains("append_keeps_left_contents("), "{}", out.dump);
-    assert!(out.dump.contains("contents_hold_initialized_elements("), "{}", out.dump);
+    assert!(
+        out.dump.contains("append_keeps_left_contents("),
+        "{}",
+        out.dump
+    );
+    assert!(
+        out.dump.contains("contents_hold_initialized_elements("),
+        "{}",
+        out.dump
+    );
 }
 
 /// A read at an index that nothing puts below the length of the items is
@@ -261,8 +281,17 @@ fn the_address_of_an_element_cuts_the_array_around_one_cell() {
     );
     assert_eq!(out.dump.matches("= cut(u64,").count(), 2, "{}", out.dump);
     assert!(out.dump.contains("= as_cell(u64,"), "{}", out.dump);
-    assert!(out.dump.contains("cell_of_offset_range_is_shifted_cell(u64,"), "{}", out.dump);
-    assert!(out.dump.contains("equal_contents_give_equal_arrays(u64,"), "{}", out.dump);
+    assert!(
+        out.dump
+            .contains("cell_of_offset_range_is_shifted_cell(u64,"),
+        "{}",
+        out.dump
+    );
+    assert!(
+        out.dump.contains("equal_contents_give_equal_arrays(u64,"),
+        "{}",
+        out.dump
+    );
 }
 
 /// A function that writes 7 in a cell.
@@ -288,7 +317,11 @@ fn a_cell_written_by_a_call_is_mended_into_the_array_updated() {
     );
     assert!(out.dump.contains("= as_array(u64,"), "{}", out.dump);
     assert_eq!(out.dump.matches("= mend(u64,").count(), 2, "{}", out.dump);
-    assert!(out.dump.contains("pieces_around_new_value_are_update("), "{}", out.dump);
+    assert!(
+        out.dump.contains("pieces_around_new_value_are_update("),
+        "{}",
+        out.dump
+    );
 }
 
 /// A cell at the first or the last index, or of an array of one cell, is
@@ -339,7 +372,11 @@ fn two_cells_written_one_by_one_are_mended_into_the_whole() {
         ),
         &[],
     );
-    assert!(out.dump.contains("update_after_cell_moves_into_pieces("), "{}", out.dump);
+    assert!(
+        out.dump.contains("update_after_cell_moves_into_pieces("),
+        "{}",
+        out.dump
+    );
 }
 
 /// The same, with a read at that index after the call (`lang.md` 2.10):
@@ -360,8 +397,16 @@ fn a_cell_written_by_a_call_is_read_at_its_index() {
         ),
         &[],
     );
-    assert!(out.dump.contains("pieces_around_new_value_are_update("), "{}", out.dump);
-    assert!(out.dump.contains("update_writes_its_index("), "{}", out.dump);
+    assert!(
+        out.dump.contains("pieces_around_new_value_are_update("),
+        "{}",
+        out.dump
+    );
+    assert!(
+        out.dump.contains("update_writes_its_index("),
+        "{}",
+        out.dump
+    );
 }
 
 /// A function that fills a range of an array with zeros.
@@ -397,7 +442,11 @@ fn two_halves_given_to_two_calls_are_mended_as_they_were_cut() {
     );
     assert_eq!(out.dump.matches("= cut(u64,").count(), 1, "{}", out.dump);
     assert_eq!(out.dump.matches("= mend(u64,").count(), 1, "{}", out.dump);
-    assert!(out.dump.contains("take_then_drop_rebuild_list("), "{}", out.dump);
+    assert!(
+        out.dump.contains("take_then_drop_rebuild_list("),
+        "{}",
+        out.dump
+    );
 }
 
 /// The same where each call changes its half (`lang.md` 2.10): the array
@@ -445,8 +494,16 @@ fn a_range_in_the_middle_given_to_a_call_is_mended_as_it_was_cut() {
     assert_eq!(out.dump.matches("= cut(u64,").count(), 2, "{}", out.dump);
     assert_eq!(out.dump.matches("= mend(u64,").count(), 2, "{}", out.dump);
     assert!(out.dump.contains("offset_of_offset(u64,"), "{}", out.dump);
-    assert!(out.dump.contains("drop_twice_is_drop_of_sum("), "{}", out.dump);
-    assert!(out.dump.contains("three_pieces_rebuild_list("), "{}", out.dump);
+    assert!(
+        out.dump.contains("drop_twice_is_drop_of_sum("),
+        "{}",
+        out.dump
+    );
+    assert!(
+        out.dump.contains("three_pieces_rebuild_list("),
+        "{}",
+        out.dump
+    );
 }
 
 /// The same where the call changes the range (`lang.md` 2.10): the array
@@ -467,8 +524,16 @@ fn a_range_in_the_middle_written_by_a_call_is_mended_around_what_it_left() {
         &[],
     );
     assert_eq!(out.dump.matches("= mend(u64,").count(), 2, "{}", out.dump);
-    assert!(out.dump.contains("drop_twice_is_drop_of_sum("), "{}", out.dump);
-    assert!(!out.dump.contains("three_pieces_rebuild_list("), "{}", out.dump);
+    assert!(
+        out.dump.contains("drop_twice_is_drop_of_sum("),
+        "{}",
+        out.dump
+    );
+    assert!(
+        !out.dump.contains("three_pieces_rebuild_list("),
+        "{}",
+        out.dump
+    );
 }
 
 // ---- what is refused ------------------------------------------------------------
@@ -600,7 +665,10 @@ fn writes_then_a_read(count: usize) -> String {
 fn a_read_over_eight_writes_at_undecided_indices_is_split_eight_times() {
     let out = std_lib::run(&writes_then_a_read(8));
     assert!(out.codes.is_empty(), "{}", out.text);
-    assert!(out.dump.contains("decide_natural_equal("), "the read is not split");
+    assert!(
+        out.dump.contains("decide_natural_equal("),
+        "the read is not split"
+    );
     assert!(out.kernel.is_empty(), "{:?}", out.kernel);
 }
 
@@ -615,7 +683,11 @@ fn a_read_that_needs_a_ninth_split_is_a_limit_of_the_compiler() {
         &writes_then_a_read(9),
     );
     assert!(out.text.contains("more than 8 splits"), "{}", out.text);
-    assert!(out.text.contains("natural(i0) = natural(j)"), "{}", out.text);
+    assert!(
+        out.text.contains("natural(i0) = natural(j)"),
+        "{}",
+        out.text
+    );
 }
 
 /// A read over a write at an index that 3.1 decides neither equal to the
@@ -726,7 +798,11 @@ fn a_read_at_an_index_equal_to_the_one_written_reads_what_was_written() {
          };\n",
         &[],
     );
-    assert!(out.dump.contains("update_writes_its_index("), "{}", out.dump);
+    assert!(
+        out.dump.contains("update_writes_its_index("),
+        "{}",
+        out.dump
+    );
 }
 
 /// The same where the index read is a field of a record, equal to the
@@ -746,7 +822,11 @@ fn a_read_at_a_field_equal_to_the_index_written_reads_what_was_written() {
          };\n",
         &[],
     );
-    assert!(out.dump.contains("update_writes_its_index("), "{}", out.dump);
+    assert!(
+        out.dump.contains("update_writes_its_index("),
+        "{}",
+        out.dump
+    );
 }
 
 /// The address of a cell of an array that is a field of a record is one
@@ -897,13 +977,15 @@ fn the_address_of_a_cell_of_an_array_of_arrays_in_a_record_is_read() {
 /// reading of 3.1, as 2.11 keeps them, and are never their cells.
 #[test]
 fn a_record_of_long_repeats_is_read_after_a_call_takes_it() {
-    let out = run("public Pair = (a: Array(u64, 3000), b: Array(u64, 3000));\n\
+    let out = run(
+        "public Pair = (a: Array(u64, 3000), b: Array(u64, 3000));\n\
          public external pair_sum: function (pair: Pair) -> u64;\n\
          public f = function (n: u64) -> u64 {\n\
          \x20   pair: Pair = (a = [3; 3000], b = [4; 3000]);\n\
          \x20   s = pair_sum(pair);\n\
          \x20   xor(a = s, b = pair.a[2999]).result\n\
-         };\n");
+         };\n",
+    );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }

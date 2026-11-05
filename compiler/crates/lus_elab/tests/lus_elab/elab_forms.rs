@@ -63,7 +63,8 @@ fn a_tuple_type_is_a_telescope() {
 fn a_later_field_names_an_earlier_one_bare() {
     // `lang.md` 2.13: a later field mentions an earlier one as a parameter
     // mentions an earlier parameter.
-    let out = written("external sized: ghost (count: Natural, items: ArrayList(Natural, count));\n");
+    let out =
+        written("external sized: ghost (count: Natural, items: ArrayList(Natural, count));\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
@@ -95,7 +96,10 @@ fn the_level_of_a_tuple_type_is_at_least_the_level_of_every_field() {
     // nothing here closes a cycle.
     let out = written("external holder: ghost (what: Type, value: Natural);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.dump, "external holder : ghost (what: Type, value: Natural)\n");
+    assert_eq!(
+        out.dump,
+        "external holder : ghost (what: Type, value: Natural)\n"
+    );
 }
 
 #[test]
@@ -172,7 +176,8 @@ fn a_tuple_type_where_a_value_is_expected_is_an_error() {
 fn a_tuple_value_where_a_type_is_expected_is_an_error() {
     // A tuple type names its fields, so `(u64, u64)` where a type is asked
     // is a tuple value (`lang.md` 2.13).
-    let out = written("public f = function (x: u64) -> u64 { p: (u64, u64) = (a = x, b = x); x };\n");
+    let out =
+        written("public f = function (x: u64) -> u64 { p: (u64, u64) = (a = x, b = x); x };\n");
     assert_eq!(out.codes(), vec!["LUS2036"]);
     assert_eq!(
         out.field("reason"),
@@ -249,7 +254,10 @@ fn a_binding_of_a_call_with_no_value_is_an_error() {
 #[test]
 fn a_block_with_no_value_where_the_prelude_has_no_unit_names_it() {
     let out = as_written(&[
-        ("lib/prelude.lus", "public Natural = type { public Zero };\n"),
+        (
+            "lib/prelude.lus",
+            "public Natural = type { public Zero };\n",
+        ),
         ("main.lus", "public f = function (x: u64) { };\n"),
     ]);
     assert_eq!(out.codes(), vec!["LUS1004"]);
@@ -258,7 +266,8 @@ fn a_block_with_no_value_where_the_prelude_has_no_unit_names_it() {
 
 #[test]
 fn a_tuple_value_may_stand_where_a_dependent_field_needs_it() {
-    let out = written("public sized: (got: u64, same: got == one) = (got = one, same = .Reflexivity);\n");
+    let out =
+        written("public sized: (got: u64, same: got == one) = (got = one, same = .Reflexivity);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
@@ -284,7 +293,8 @@ fn a_value_in_braces_is_no_tuple_of_one() {
 
 #[test]
 fn a_tuple_value_with_too_many_fields_is_an_error() {
-    let out = written("public bad: ghost (first: Natural, second: Natural) = (.Zero, .Zero, .Zero);\n");
+    let out =
+        written("public bad: ghost (first: Natural, second: Natural) = (.Zero, .Zero, .Zero);\n");
     assert_eq!(out.codes(), vec!["LUS2008"]);
     assert_eq!(out.field("parameters"), vec!["first", "second"]);
     assert_eq!(out.field("found"), vec!["3"]);
@@ -292,8 +302,9 @@ fn a_tuple_value_with_too_many_fields_is_an_error() {
 
 #[test]
 fn a_tuple_value_with_a_name_that_is_no_field_is_an_error() {
-    let out =
-        written("public bad: (first: u64, second: u64) = (first = one, second = one, third = one);\n");
+    let out = written(
+        "public bad: (first: u64, second: u64) = (first = one, second = one, third = one);\n",
+    );
     assert_eq!(out.codes(), vec!["LUS2009"]);
     assert_eq!(out.field("name"), vec!["third"]);
 }
@@ -480,8 +491,9 @@ fn a_lambda_against_a_dependent_function_type_checks_its_body_under_the_binders(
 
 #[test]
 fn a_lambda_binds_an_implicit_parameter_by_name() {
-    let out =
-        forms("public f: function (T: free Type, x: T) -> T = function (y, T = U) { z: U = y; z };\n");
+    let out = forms(
+        "public f: function (T: free Type, x: T) -> T = function (y, T = U) { z: U = y; z };\n",
+    );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
@@ -541,7 +553,8 @@ fn a_lambda_with_too_few_parameters_is_an_error() {
 
 #[test]
 fn a_lambda_that_names_something_that_is_no_implicit_parameter_is_an_error() {
-    let out = forms("public bad: function (T: free Type, x: T) -> T = function (x, U = V) { x };\n");
+    let out =
+        forms("public bad: function (T: free Type, x: T) -> T = function (x, U = V) { x };\n");
     assert_eq!(out.codes(), vec!["LUS2009"]);
     assert_eq!(out.field("name"), vec!["U"]);
     assert_eq!(out.field("binders"), vec!["T"]);
@@ -553,8 +566,9 @@ fn a_lambda_that_names_something_that_is_no_implicit_parameter_is_an_error() {
 
 #[test]
 fn a_lambda_that_names_one_implicit_parameter_twice_is_an_error() {
-    let out =
-        forms("public bad: function (T: free Type, x: T) -> T = function (x, T = U, T = W) { x };\n");
+    let out = forms(
+        "public bad: function (T: free Type, x: T) -> T = function (x, T = U, T = W) { x };\n",
+    );
     assert_eq!(out.codes(), vec!["LUS2020"]);
     assert_eq!(out.field("entry"), vec!["T"]);
 }
@@ -995,7 +1009,8 @@ fn a_key_is_left_out_by_a_runtime_callee() {
 
 #[test]
 fn a_function_type_written_as_a_parameter_has_roles_of_its_own() {
-    let text = "external fold: function (f: function (accessible: u64, n: Natural) -> u64) -> u64;\n";
+    let text =
+        "external fold: function (f: function (accessible: u64, n: Natural) -> u64) -> u64;\n";
     let out = classes(text);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(out.roles, "fold(f named)\n");
@@ -1362,7 +1377,9 @@ fn a_runtime_callee_takes_its_named_binders_by_name_or_as_puns() {
 
 #[test]
 fn a_named_binder_left_out_is_missing() {
-    let (code, message) = one_error(&called("public g = function (x: u64) -> u64 { f(a = x) };\n"));
+    let (code, message) = one_error(&called(
+        "public g = function (x: u64) -> u64 { f(a = x) };\n",
+    ));
     assert_eq!(code, "LUS2020");
     assert!(message.contains("missing `b = ...`"), "{message}");
 }

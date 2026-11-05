@@ -137,7 +137,13 @@ pub(crate) fn select<'r>(
         Selector::Deref(span) => {
             let forced = ctx.force(base_ty)?;
             let names = field_names(ctx, &forced);
-            Err(no_such_field_named(ctx, "dereference", span, base_ty, &names))
+            Err(no_such_field_named(
+                ctx,
+                "dereference",
+                span,
+                base_ty,
+                &names,
+            ))
         }
     }
 }

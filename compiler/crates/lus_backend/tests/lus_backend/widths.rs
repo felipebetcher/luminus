@@ -120,7 +120,8 @@ impl Lib {
         let unsigned = b.declare_ctor(sign, "Unsigned", &[], &[]);
         let signed = b.declare_ctor(sign, "Signed", &[], &[]);
         let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-        let widths = ["Bits8", "Bits16", "Bits32", "Bits64"].map(|name| b.declare_ctor(width, name, &[], &[]));
+        let widths = ["Bits8", "Bits16", "Bits32", "Bits64"]
+            .map(|name| b.declare_ctor(width, name, &[], &[]));
         let (sign_ty, width_ty) = (b.type_con(sign), b.type_con(width));
         // extern Integer: function (sign: Sign, width: Width) -> free Type;
         let params = [
@@ -168,7 +169,12 @@ impl Lib {
             id
         };
         let add = operation(&mut b, "machine_integer_sum", &["fits", "under"], None);
-        let div = operation(&mut b, "machine_integer_quotient", &["not_zero", "divides"], None);
+        let div = operation(
+            &mut b,
+            "machine_integer_quotient",
+            &["not_zero", "divides"],
+            None,
+        );
         let lt = operation(&mut b, "lt", &[], Some(dec_ty));
 
         // extern Host: function (done: List(Event)) -> tracked Type; and exit:

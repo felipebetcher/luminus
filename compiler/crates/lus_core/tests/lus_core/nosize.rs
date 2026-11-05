@@ -184,7 +184,8 @@ fn le(p: &mut Prelude) -> (TypeConId, CtorId, CtorId) {
     let id = p.b.declare_type("NaturalLessOrEqual", &[param], &[index]);
     // `view_less_or_equal_is_reflexive: NaturalLessOrEqual(m, m)`: under the parameter alone, `m` is index 0.
     let same = p.b.var(0);
-    let le_refl = p.b.declare_ctor(id, "view_less_or_equal_is_reflexive", &[], &[same]);
+    let le_refl =
+        p.b.declare_ctor(id, "view_less_or_equal_is_reflexive", &[], &[same]);
     // `le_step(k: Natural, rest: NaturalLessOrEqual(m, k)): NaturalLessOrEqual(m, successor(k))`.
     let k = p.b.written(Written::Ghost, "k", nat);
     let former = p.b.type_con(id);

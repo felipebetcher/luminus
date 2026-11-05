@@ -2702,10 +2702,7 @@ impl<'r> Ask<'_, '_, 'r> {
                 .ctor(ctor)
                 .map(|decl| (self.names)(decl.name))
                 .ok_or_else(|| self.internal("a key names a constructor the signature lacks"))?;
-            let Some(op) = Rmw::ALL
-                .into_iter()
-                .find(|op| name == op.constructor())
-            else {
+            let Some(op) = Rmw::ALL.into_iter().find(|op| name == op.constructor()) else {
                 continue;
             };
             if !fields.is_empty() {

@@ -287,7 +287,10 @@ fn a_constructor_of_a_type_with_indices_writes_its_result() {
 fn a_type_with_no_constructor_keeps_every_parameter() {
     let out = run(&[
         ("lib/prelude.lus", ""),
-        ("main.lus", "public Nothing = type (T: Type, U: Type) { };\n"),
+        (
+            "main.lus",
+            "public Nothing = type (T: Type, U: Type) { };\n",
+        ),
     ]);
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.type_of("Nothing"), Some((2, 0)));
@@ -350,7 +353,9 @@ fn a_constructor_with_no_field_is_written_bare() {
 fn the_parameters_of_a_constructor_come_from_the_expected_type() {
     // `.None` takes the parameter of `Option` from where it stands
     // (lang.md 2.3).
-    let out = main("public x: Option(Natural) = .None;\npublic y: Option(Natural) = .Some(value = .Zero);\n");
+    let out = main(
+        "public x: Option(Natural) = .None;\npublic y: Option(Natural) = .Some(value = .Zero);\n",
+    );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
@@ -362,7 +367,10 @@ fn the_parameters_of_a_constructor_come_from_the_expected_type() {
 fn a_constructor_of_a_type_with_an_index_unifies_the_index() {
     let out = main("public x: ArrayList(Natural, .Zero) = .VNil;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.dump, "x : ArrayList(Natural, Zero)\nx = VNil(Natural)\n");
+    assert_eq!(
+        out.dump,
+        "x : ArrayList(Natural, Zero)\nx = VNil(Natural)\n"
+    );
 }
 
 #[test]
@@ -398,7 +406,9 @@ fn too_many_fields_for_a_constructor_is_an_error() {
 fn an_implicit_field_is_left_out_and_inferred() {
     // `k` of `LessOrEqualStep` is erased and its name is in the type of `rest`, so it
     // is implicit (lang.md 2.3), and the index of the expected type fixes it.
-    let out = main("public x: NaturalLessOrEqual(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive);\n");
+    let out = main(
+        "public x: NaturalLessOrEqual(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive);\n",
+    );
     assert_eq!(out.codes(), Vec::<String>::new());
     // The implicit field and the parameter of the type come from the expected
     // type as values, so they are written as numbers.
@@ -410,7 +420,9 @@ fn an_implicit_field_is_left_out_and_inferred() {
 
 #[test]
 fn an_implicit_field_given_by_name_is_taken() {
-    let out = main("public x: NaturalLessOrEqual(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive, k = .Zero);\n");
+    let out = main(
+        "public x: NaturalLessOrEqual(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive, k = .Zero);\n",
+    );
     assert_eq!(out.codes(), Vec::<String>::new());
     // The field that is written by name keeps the term the source wrote.
     assert_eq!(
@@ -421,7 +433,9 @@ fn an_implicit_field_given_by_name_is_taken() {
 
 #[test]
 fn a_name_that_is_no_implicit_field_is_an_error() {
-    let out = main("public bad: NaturalLessOrEqual(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive, j = .Zero);\n");
+    let out = main(
+        "public bad: NaturalLessOrEqual(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive, j = .Zero);\n",
+    );
     assert_eq!(out.codes(), vec!["LUS2009"]);
     assert_eq!(out.field("name"), vec!["j"]);
 }
@@ -430,7 +444,9 @@ fn a_name_that_is_no_implicit_field_is_an_error() {
 
 #[test]
 fn refl_makes_the_two_sides_of_an_equality_equal() {
-    let out = main("public p: Equal(.Successor(.Zero), .Successor(.Zero), T = Natural) = .Reflexivity;\n");
+    let out = main(
+        "public p: Equal(.Successor(.Zero), .Successor(.Zero), T = Natural) = .Reflexivity;\n",
+    );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
@@ -477,7 +493,9 @@ fn a_literal_against_a_nat_of_another_module_is_no_builtin() {
 
 #[test]
 fn the_constructors_of_nat_make_closed_numbers() {
-    let out = main("public n: Natural = .Successor(.Successor(.Successor(.Zero)));\npublic p: n == 3 = .Reflexivity;\n");
+    let out = main(
+        "public n: Natural = .Successor(.Successor(.Successor(.Zero)));\npublic p: n == 3 = .Reflexivity;\n",
+    );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
@@ -545,7 +563,10 @@ fn a_type_with_no_parameters_that_is_called_is_no_function() {
 #[test]
 fn a_constructor_that_is_not_pub_is_not_seen_from_another_module() {
     let files = &[
-        ("lib/prelude.lus", "public Color = type { public Red, Green };\n"),
+        (
+            "lib/prelude.lus",
+            "public Color = type { public Red, Green };\n",
+        ),
         ("main.lus", "public x: Color = .Red;\n"),
     ];
     let out = run(files);
@@ -553,7 +574,10 @@ fn a_constructor_that_is_not_pub_is_not_seen_from_another_module() {
     assert_eq!(out.dump, "x : Color\nx = Red\n");
 
     let hidden = run(&[
-        ("lib/prelude.lus", "public Color = type { public Red, Green };\n"),
+        (
+            "lib/prelude.lus",
+            "public Color = type { public Red, Green };\n",
+        ),
         ("main.lus", "public bad: Color = .Green;\n"),
     ]);
     // A constructor the module of its type does not export is LUS1005, which
@@ -808,8 +832,9 @@ fn with_classes(text: &str) -> (Vec<String>, String) {
 
 #[test]
 fn a_type_is_an_erased_callee_and_a_parameter_a_later_one_names_is_implicit() {
-    let (codes, roles) =
-        with_classes("Equal = type (T: Type, left: T, right: T) { Reflexivity: Self(left, left) };\n");
+    let (codes, roles) = with_classes(
+        "Equal = type (T: Type, left: T, right: T) { Reflexivity: Self(left, left) };\n",
+    );
     assert!(codes.is_empty(), "{codes:?}");
     assert_eq!(
         roles,
@@ -824,7 +849,10 @@ fn the_constructors_of_a_type_of_class_zero_are_positional() {
          NaturalLessOrEqual = type (m: Natural, n: Natural) {\n    LessOrEqualReflexive: Self(m, m),\n    LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),\n};\n",
     );
     assert!(codes.is_empty(), "{codes:?}");
-    assert!(roles.contains("Natural.Successor(predecessor positional)\n"), "{roles}");
+    assert!(
+        roles.contains("Natural.Successor(predecessor positional)\n"),
+        "{roles}"
+    );
     assert!(
         roles.contains("NaturalLessOrEqual.LessOrEqualStep(k implicit, rest positional)\n"),
         "{roles}"
@@ -920,7 +948,10 @@ fn the_builtin_types_and_constructors_are_read_by_the_names_of_the_prelude() {
             "uninit",
             known.ctor(Known::PreludeContentCtorUninit).is_some(),
         ),
-        ("before_last", known.ctor(Known::PreludeContentCtorInit).is_some()),
+        (
+            "before_last",
+            known.ctor(Known::PreludeContentCtorInit).is_some(),
+        ),
         ("unit", known.type_con(Known::PreludeUnit).is_some()),
     ] {
         assert!(set, "{name}");

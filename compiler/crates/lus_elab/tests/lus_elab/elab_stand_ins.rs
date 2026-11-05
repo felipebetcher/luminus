@@ -24,7 +24,10 @@ fn one(code: &str, by: &str) -> Vec<(String, String)> {
 fn a_constant_type_away_from_the_head_of_a_binder_is_a_prefix_out_of_place() {
     // `constant T` stands at the head of a binder's type or of a result
     // (`lang.md` 2.15).
-    assert_eq!(owed("public Fixed = constant Natural;\n"), one("LUS2018", ""));
+    assert_eq!(
+        owed("public Fixed = constant Natural;\n"),
+        one("LUS2018", "")
+    );
 }
 
 #[test]
@@ -80,7 +83,10 @@ fn a_path_whose_head_is_a_root_reaches_a_name_of_that_module() {
 fn a_module_bound_in_a_block_is_for_the_names_only() {
     // A binding of a module makes no term (`lang.md` 2.9).
     let out = elab_lib::files(&[
-        ("main.lus", "public n: Natural = { m = std.extra; m.one };\n"),
+        (
+            "main.lus",
+            "public n: Natural = { m = std.extra; m.one };\n",
+        ),
         ("lib/extra.lus", "public one: Natural = .zero;\n"),
     ]);
     assert!(out.diagnostics.is_empty(), "{:?}", out.messages());
@@ -267,7 +273,12 @@ fn an_extern_is_read_by_its_type() {
     assert_eq!(
         heads,
         vec![
-            "external a", "external b", "external c", "external e", "external f", "external g"
+            "external a",
+            "external b",
+            "external c",
+            "external e",
+            "external f",
+            "external g"
         ]
     );
 }

@@ -208,7 +208,10 @@ public probe = function (a: Natural, b: Natural, s: Span(a + b, b)) -> u64 {
     // The family of `lang.md` 3.4 replaces the one argument that differs and
     // keeps the ones after it.
     let body = out.body("probe");
-    assert!(body.contains("cast(Natural, natural_sum(a, b), natural_sum(b, a)"), "{body}");
+    assert!(
+        body.contains("cast(Natural, natural_sum(a, b), natural_sum(b, a)"),
+        "{body}"
+    );
     assert!(
         body.contains("function (from: Natural) { Span(from, b); }"),
         "{body}"
@@ -230,7 +233,10 @@ public probe = function (a: Natural, b: Natural, at: Pointer(Array(u64, a + b)))
     out.owes(&["a + b == b + a"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     let body = out.body("probe");
-    assert!(body.contains("cast(Natural, natural_sum(a, b), natural_sum(b, a)"), "{body}");
+    assert!(
+        body.contains("cast(Natural, natural_sum(a, b), natural_sum(b, a)"),
+        "{body}"
+    );
     assert!(body.contains("{ Pointer(Array(u64, "), "{body}");
 }
 
@@ -254,7 +260,11 @@ fn a_length_under_an_address_is_cast_as_the_kernel_reads_it() {
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
-    assert!(out.dump.contains("{ Pointer(Array(T, n)); }"), "{}", out.dump);
+    assert!(
+        out.dump.contains("{ Pointer(Array(T, n)); }"),
+        "{}",
+        out.dump
+    );
 }
 
 #[test]
@@ -389,7 +399,8 @@ public probe = function (a: Natural, s: Span(a, a)) -> u64 {
     assert_eq!(out.only().code.to_string(), "LUS2001", "{:?}", out.shown());
     // The data of LUS2001 stay what they are.
     assert!(
-        out.field("expected").contains("Span(") && out.field("expected").contains("Successor(a), a)"),
+        out.field("expected").contains("Span(")
+            && out.field("expected").contains("Successor(a), a)"),
         "{}",
         out.field("expected")
     );
@@ -432,7 +443,10 @@ public use_it = function (a: Natural, r: Room(a), t: Tag(a)) -> u64 {
     out.owes(&["a == a + 0"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     let body = out.body("use_it");
-    assert!(body.contains("cast(Natural, a, natural_sum(a, 0)"), "{body}");
+    assert!(
+        body.contains("cast(Natural, a, natural_sum(a, 0)"),
+        "{body}"
+    );
 }
 
 // ---- what a cast costs at runtime --------------------------------------------
@@ -477,7 +491,8 @@ public probe = function (a: Natural, b: Natural, w: u64) -> u64 {
     out.owes(&["a + b == b + a"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     assert!(
-        out.body("probe").contains("cast(Natural, natural_sum(a, b), natural_sum(b, a)"),
+        out.body("probe")
+            .contains("cast(Natural, natural_sum(a, b), natural_sum(b, a)"),
         "{}",
         out.body("probe")
     );
@@ -633,7 +648,10 @@ public probe = function (item: Natural, a: Natural, b: Natural, t: Tag(item, a +
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = out.body("probe");
-    assert!(body.contains("cast(Natural, natural_sum(a, b), natural_sum(b, a)"), "{body}");
+    assert!(
+        body.contains("cast(Natural, natural_sum(a, b), natural_sum(b, a)"),
+        "{body}"
+    );
     assert!(!body.contains("cast_with("), "{body}");
 }
 

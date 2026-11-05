@@ -453,7 +453,10 @@ fn the_same_goal_one_statement_earlier_is_refuted_with_its_counterexample() {
     let error = out.refuted_at(3);
     assert_eq!(error.code, "LUS3001");
     assert_eq!(error.field("goal"), "i < n + 1");
-    assert_eq!(error.field("counterexample"), "natural(i) = 1, natural(n) = 0");
+    assert_eq!(
+        error.field("counterexample"),
+        "natural(i) = 1, natural(n) = 0"
+    );
     // The hole written there fails at the end as it failed in place.
     assert_eq!(
         out.errors(),
@@ -509,7 +512,10 @@ public probe = function (i: u64) -> u64 {
     assert_eq!(out.errors(), Vec::<String>::new());
     assert_eq!(out.in_place, Vec::<u32>::new());
     let filled = out.filled_at(6).decided.as_deref().expect("a decided term");
-    assert!(filled.contains("goal: NaturalLessOrEqual(1, 3)"), "{filled}");
+    assert!(
+        filled.contains("goal: NaturalLessOrEqual(1, 3)"),
+        "{filled}"
+    );
 }
 
 // ---- a goal of 3.2 at a point ------------------------------------------------
@@ -571,7 +577,10 @@ public probe = function (i: u64) -> u64 {
     }
     // At the end the unknown is `3`, and the hole is decided.
     let filled = out.filled_at(6).decided.as_deref().expect("a decided term");
-    assert!(filled.contains("goal: NaturalLessOrEqual(1, 3)"), "{filled}");
+    assert!(
+        filled.contains("goal: NaturalLessOrEqual(1, 3)"),
+        "{filled}"
+    );
 }
 
 #[test]
@@ -611,7 +620,9 @@ public probe = function (i: u64) -> u64 {
     // under the type its binding declares (`lang.md` section 3).
     let filled = out.filled_at(5).decided.as_deref().expect("a decided term");
     assert!(
-        filled.contains("hypotheses: { _: NaturalLess(natural(Bits64, #0), 12) = small(#0, 12); _; }"),
+        filled.contains(
+            "hypotheses: { _: NaturalLess(natural(Bits64, #0), 12) = small(#0, 12); _; }"
+        ),
         "{filled}"
     );
     snapshot(&snapshot_path("set_aside.txt"), &out.answers());

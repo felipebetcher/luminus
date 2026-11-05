@@ -229,7 +229,10 @@ public stall = function (limit: u64) -> u64 {
 #[test]
 fn a_test_after_a_rebind_of_its_name_is_no_candidate() {
     let out = run(A_TEST_ON_A_REBOUND_STATE);
-    assert_eq!(out.tried(), vec!["sub(natural(10), natural(i))", "natural(i)"]);
+    assert_eq!(
+        out.tried(),
+        vec!["sub(natural(10), natural(i))", "natural(i)"]
+    );
 }
 
 /// A `match a < b` counts as the binding with exits does: its `.No` branch
@@ -250,10 +253,15 @@ fn a_test_in_a_match_gives_the_width() {
     let out = run(A_TEST_IN_A_MATCH);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let body = body_of(&out, "walk");
-    assert!(body.contains("wf_nat(sub(natural(Bits64, limit), "), "{body}");
     assert!(
-        out.goals()
-            .contains(&"NaturalLess(sub(natural(limit), natural(sum)), sub(natural(limit), natural(i)))".to_string()),
+        body.contains("wf_nat(sub(natural(Bits64, limit), "),
+        "{body}"
+    );
+    assert!(
+        out.goals().contains(
+            &"NaturalLess(sub(natural(limit), natural(sum)), sub(natural(limit), natural(i)))"
+                .to_string()
+        ),
         "{:?}",
         out.goals()
     );
@@ -384,11 +392,17 @@ fn two_loops_have_a_search_each() {
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let goals = out.goals();
     assert!(
-        goals.contains(&"NaturalLess(sub(natural(cols), natural(sum)), sub(natural(cols), natural(col)))".to_string()),
+        goals.contains(
+            &"NaturalLess(sub(natural(cols), natural(sum)), sub(natural(cols), natural(col)))"
+                .to_string()
+        ),
         "{goals:?}"
     );
     assert!(
-        goals.contains(&"NaturalLess(sub(natural(rows), natural(sum)), sub(natural(rows), natural(row)))".to_string()),
+        goals.contains(
+            &"NaturalLess(sub(natural(rows), natural(sum)), sub(natural(rows), natural(row)))"
+                .to_string()
+        ),
         "{goals:?}"
     );
 }
@@ -409,8 +423,10 @@ fn a_function_asks_for_its_measure_as_a_loop_does() {
     let out = run(A_FUNCTION);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     assert!(
-        out.goals()
-            .contains(&"NaturalLess(sub(natural(limit), natural(sum)), sub(natural(limit), natural(n)))".to_string()),
+        out.goals().contains(
+            &"NaturalLess(sub(natural(limit), natural(sum)), sub(natural(limit), natural(n)))"
+                .to_string()
+        ),
         "{:?}",
         out.goals()
     );
@@ -449,7 +465,8 @@ fn a_jump_from_an_inner_loop_is_judged_before_the_inner_measure_is_known() {
     assert!(
         !goals
             .iter()
-            .any(|goal| goal == "NaturalLess(sub(natural(n), natural(i)), sub(natural(n), natural(i)))"),
+            .any(|goal| goal
+                == "NaturalLess(sub(natural(n), natural(i)), sub(natural(n), natural(i)))"),
         "{goals:?}"
     );
 }

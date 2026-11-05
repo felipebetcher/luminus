@@ -1560,8 +1560,16 @@ pub(crate) fn operation_call<'r>(
         return crate::call::apply_named(ctx, global, &entries, origin, known.name());
     }
     let (found, name, module) = match (address, operation) {
-        (true, Operation::Ne) => (builtins.global(Known::MemoryNeRef), "decide_address_not_equal", "memory"),
-        (true, _) => (builtins.global(Known::MemoryEqRef), "decide_address_equal", "memory"),
+        (true, Operation::Ne) => (
+            builtins.global(Known::MemoryNeRef),
+            "decide_address_not_equal",
+            "memory",
+        ),
+        (true, _) => (
+            builtins.global(Known::MemoryEqRef),
+            "decide_address_equal",
+            "memory",
+        ),
         (false, _) => (
             builtins.global(operation.known()),
             operation.known().name(),

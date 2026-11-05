@@ -175,7 +175,10 @@ fn the_prefixes_come_in_their_order() {
         "a = tracked constant x;",
         "(def a (mark tracked (constant (name x))))",
     );
-    same("a = free constant T;", "(def a (mark free (constant (name T))))");
+    same(
+        "a = free constant T;",
+        "(def a (mark free (constant (name T))))",
+    );
 }
 
 #[test]
@@ -576,7 +579,10 @@ fn a_function_needs_its_parenthesis() {
 
 #[test]
 fn a_block_takes_no_statement_of_the_top_level() {
-    not_allowed(&in_block("public x = 1;"), "`public` is not allowed in a block");
+    not_allowed(
+        &in_block("public x = 1;"),
+        "`public` is not allowed in a block",
+    );
     not_allowed(
         &in_block("public x: T = 1;"),
         "`public` is not allowed in a block",
@@ -946,10 +952,19 @@ fn a_word_goes_before_const_and_before_a_list() {
         "a = ghost constant x;",
         "(def a (mark ghost (constant (name x))))",
     );
-    same("a = free constant x;", "(def a (mark free (constant (name x))))");
+    same(
+        "a = free constant x;",
+        "(def a (mark free (constant (name x))))",
+    );
     // `pointer` and `mutable` start no operand, and a list is an operand.
-    syntax("a = linear pointer x;", "found `pointer`, expected an expression");
-    syntax("a = linear mutable x;", "found `mutable`, expected an expression");
+    syntax(
+        "a = linear pointer x;",
+        "found `pointer`, expected an expression",
+    );
+    syntax(
+        "a = linear mutable x;",
+        "found `mutable`, expected an expression",
+    );
     same("a = ghost [x];", "(def a (mark ghost (list (name x))))");
 }
 
@@ -965,7 +980,10 @@ fn deref_is_a_step_after_an_operand() {
         "a = f(x).dereference;",
         "(def a (dereference (call (name f) (arg (name x)))))",
     );
-    same("a = p.dereference.dereference;", "(def a (dereference (dereference (name p))))");
+    same(
+        "a = p.dereference.dereference;",
+        "(def a (dereference (dereference (name p))))",
+    );
     // `.val` is an ordinary field again.
     same("a = p.val;", "(def a (path (name p) val))");
     // No postfix after a primary that ends in `}`, `.dereference` included.
@@ -1018,7 +1036,10 @@ fn a_write_goes_to_a_path_and_to_a_block() {
         &in_block("mutable x.f = ;"),
         "found `;`, expected an expression",
     );
-    not_allowed("mutable x.f = 1;", "a write is not allowed at the top level");
+    not_allowed(
+        "mutable x.f = 1;",
+        "a write is not allowed at the top level",
+    );
 }
 
 #[test]
@@ -1184,7 +1205,10 @@ fn each_word_is_reserved() {
         );
     }
     // The near words are names.
-    same("freeing_appends_cell_to_free_chain = ghosts;", "(def freeing_appends_cell_to_free_chain (name ghosts))");
+    same(
+        "freeing_appends_cell_to_free_chain = ghosts;",
+        "(def freeing_appends_cell_to_free_chain (name ghosts))",
+    );
     same("linearly = Free;", "(def linearly (name Free))");
 }
 
@@ -1201,8 +1225,14 @@ fn ref_is_a_postfix_after_an_operand() {
         "a = buffer[i].pointer;",
         "(def a (address_of (index (name buffer) (name i))))",
     );
-    same("a = p.dereference.pointer;", "(def a (address_of (dereference (name p))))");
-    same("a = x.pointer.dereference;", "(def a (dereference (address_of (name x))))");
+    same(
+        "a = p.dereference.pointer;",
+        "(def a (address_of (dereference (name p))))",
+    );
+    same(
+        "a = x.pointer.dereference;",
+        "(def a (dereference (address_of (name x))))",
+    );
     same(
         "a = f(x).pointer;",
         "(def a (address_of (call (name f) (arg (name x)))))",
@@ -1247,7 +1277,10 @@ fn ref_is_no_step_of_a_pattern() {
 #[test]
 fn the_name_ref_and_the_step_ref_stand_side_by_side() {
     // `Pointer` is the name of the library, applied like any name.
-    same("a = Pointer(T);", "(def a (call (name Pointer) (arg (name T))))");
+    same(
+        "a = Pointer(T);",
+        "(def a (call (name Pointer) (arg (name T))))",
+    );
     // `.pointer` after an operand is the step, and `pointer` stands after a dot
     // only.
     same("a = p.pointer;", "(def a (address_of (name p)))");
@@ -1260,7 +1293,10 @@ fn the_name_ref_and_the_step_ref_stand_side_by_side() {
 
 #[test]
 fn ref_is_a_name_and_a_step_after_a_dot() {
-    same("a = Pointer(T);", "(def a (call (name Pointer) (arg (name T))))");
+    same(
+        "a = Pointer(T);",
+        "(def a (call (name Pointer) (arg (name T))))",
+    );
     same(
         "public external Pointer: function (T: Type) -> free Type;",
         "(external (public) Pointer (type (function (binder T (type (type))) (result (mark free (type))))))",
@@ -1274,7 +1310,10 @@ fn ref_is_a_name_and_a_step_after_a_dot() {
         "(let (tuple (field_pat (name Access)) (field_pat (name Pointer))) (path (name std) memory))",
     );
     same("Pointer = 1;", "(def Pointer (number 1))");
-    same("a = memory.Pointer;", "(def a (path (name memory) Pointer))");
+    same(
+        "a = memory.Pointer;",
+        "(def a (path (name memory) Pointer))",
+    );
     same(
         "a = memory.Pointer(T);",
         "(def a (call (path (name memory) Pointer) (arg (name T))))",

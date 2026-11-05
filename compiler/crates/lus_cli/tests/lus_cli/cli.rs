@@ -335,8 +335,14 @@ fn check_of_a_file_with_no_root_checks_the_file() {
 fn dump_modules_prints_the_roots_by_name_and_the_deepest_names_a_file() {
     let dir = scratch("dump_roots");
     write_lib(&dir.join("lib"));
-    write(&dir.join("app/deep/array_list.lus"), b"public new = Type;\n");
-    write(&dir.join("app/main.lus"), b"array_list = app.deep.array_list;\n");
+    write(
+        &dir.join("app/deep/array_list.lus"),
+        b"public new = Type;\n",
+    );
+    write(
+        &dir.join("app/main.lus"),
+        b"array_list = app.deep.array_list;\n",
+    );
     let std = format!("std={}", dir.join("lib").display());
     let app = format!("app={}", dir.join("app").display());
     let deep = format!("deep={}", dir.join("app/deep").display());
@@ -368,7 +374,10 @@ fn dump_modules_prints_the_roots_by_name_and_the_deepest_names_a_file() {
     // names it, whatever path reached it.
     assert!(out.contains("module deep.array_list\n"), "{out}");
     assert!(out.contains("  reaches app.deep.array_list\n"), "{out}");
-    assert!(out.contains("  bound array_list = deep.array_list\n"), "{out}{err}");
+    assert!(
+        out.contains("  bound array_list = deep.array_list\n"),
+        "{out}{err}"
+    );
 }
 
 #[test]

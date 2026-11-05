@@ -19,7 +19,9 @@ fn lemma(with: &str) -> String {
 
 #[test]
 fn a_cong_that_captures_the_head_is_refused() {
-    let out = run(&lemma("cong(function (rest) { .Prepend(head, rest) }, same)"));
+    let out = run(&lemma(
+        "cong(function (rest) { .Prepend(head, rest) }, same)",
+    ));
     assert_eq!(out.codes, vec!["LUS4028".to_string()], "{}", out.text);
     assert!(out.text.contains("variable: head"), "{}", out.text);
 }

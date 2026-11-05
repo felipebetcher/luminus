@@ -6136,7 +6136,9 @@ pub fn in_the_way<'r>(
         }
         Trouble::CannotDie(ty) => {
             let what = match request.callee.as_deref() {
-                Some(callee) if callee.contains("deallocate") => "freeing_appends_cell_to_free_chain",
+                Some(callee) if callee.contains("deallocate") => {
+                    "freeing_appends_cell_to_free_chain"
+                }
                 _ => "emptied",
             };
             ElabError::of(

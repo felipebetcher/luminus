@@ -138,7 +138,10 @@ fn a_free_of_a_constant_is_refused() {
     );
     assert_eq!(status, 1);
     assert!(err.contains("error[LUS4018]"), "{err}");
-    assert!(err.contains("memory.Access(limit.pointer, Uninitialized)"), "{err}");
+    assert!(
+        err.contains("memory.Access(limit.pointer, Uninitialized)"),
+        "{err}"
+    );
 }
 
 /// A top-level function is no constant in static data: its `.pointer` is

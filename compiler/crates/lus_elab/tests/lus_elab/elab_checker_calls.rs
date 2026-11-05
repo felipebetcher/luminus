@@ -171,14 +171,16 @@ mixed = refill();
 
 #[test]
 fn a_function_the_checker_runs_calls_another() {
-    let (errors, computed) = own("half = function (n: constant u64) -> constant u64 { n / 2 };
+    let (errors, computed) = own(
+        "half = function (n: constant u64) -> constant u64 { n / 2 };
 quarter = function (n: constant u64) -> constant u64 {
     once = half(n);
     half(n = once)
 };
 
 three = quarter(n = 12);
-");
+",
+    );
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "quarter(n = 12)"), "3");
     // The calls inside the body are part of what is run: nothing is
@@ -200,7 +202,8 @@ fn a_binder_in_the_program_of_a_function_the_checker_runs_is_a_const() {
 
 #[test]
 fn a_call_the_checker_runs_in_a_loop_that_runs_is_refused() {
-    let errors = own("half = function (n: constant u64) -> constant u64 { n / 2 };
+    let errors = own(
+        "half = function (n: constant u64) -> constant u64 { n / 2 };
 public run = function (count: u64) -> u64 {
     loop (i: u64 = 0, total: u64 = 0) {
         .Yes = i < count else {
@@ -210,7 +213,8 @@ public run = function (count: u64) -> u64 {
         self(i = i + 1, total = xor(a = total, b = step).result)
     }
 };
-")
+",
+    )
     .0;
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(
@@ -654,10 +658,12 @@ fn a_parameter_whose_function_type_has_a_const_result_is_refused() {
 
 #[test]
 fn a_function_a_definition_gives_back_with_a_const_result_is_refused() {
-    let errors = own("public make = function () -> function (n: u64) -> constant u64 {
+    let errors = own(
+        "public make = function () -> function (n: u64) -> constant u64 {
     function (n: u64) -> constant u64 { n }
 };
-")
+",
+    )
     .0;
     assert_eq!(errors, vec![CONST_RESULT.to_string()]);
 }

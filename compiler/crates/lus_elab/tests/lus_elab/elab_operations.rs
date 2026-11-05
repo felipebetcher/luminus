@@ -147,7 +147,10 @@ fn two_literals_give_no_sign_and_no_width() {
 fn two_operands_of_two_types_are_a_type_error() {
     let width = run("public f = function (a: u8, b: u16) -> u8 { a + b };\n");
     assert_eq!(width.codes(), vec!["LUS2001"]);
-    assert_eq!(width.field("expected"), vec!["MachineInteger(Unsigned, Bits8)"]);
+    assert_eq!(
+        width.field("expected"),
+        vec!["MachineInteger(Unsigned, Bits8)"]
+    );
     assert_eq!(width.field("found"), vec!["u16"]);
     let sign = run("public f = function (a: i32, b: u32) -> i32 { a - b };\n");
     assert_eq!(sign.codes(), vec!["LUS2001"]);
@@ -218,7 +221,10 @@ fn a_product_of_an_unsigned_type_owes_that_it_fits() {
 #[test]
 fn a_division_of_an_unsigned_type_owes_that_the_divisor_is_not_zero() {
     for (name, width, _) in unsigned() {
-        for (op, operation) in [("/", "machine_integer_quotient"), ("%", "machine_integer_remainder")] {
+        for (op, operation) in [
+            ("/", "machine_integer_quotient"),
+            ("%", "machine_integer_remainder"),
+        ] {
             // By a literal it is decided.
             let out = run(&format!(
                 "public f = function (a: {name}) -> {name} {{ a {op} 3 }};\n"
@@ -255,7 +261,10 @@ fn a_division_by_a_variable_shows_the_goal_it_owes() {
             let message = out.messages().concat();
             assert!(message.contains("`NotZero(b)`"), "{message}");
             assert!(message.contains("break it"), "{message}");
-            assert_eq!(out.field("counterexample"), vec!["natural(b)=0".to_string()]);
+            assert_eq!(
+                out.field("counterexample"),
+                vec!["natural(b)=0".to_string()]
+            );
         }
     }
 }
@@ -287,7 +296,10 @@ fn a_shift_of_an_unsigned_type_owes_that_the_count_is_below_the_width() {
 #[test]
 fn arithmetic_of_a_signed_type_owes_its_two_bounds_over_int() {
     for (name, width) in signed() {
-        for (op, former, operation) in [("+", "Add", "machine_integer_sum"), ("-", "Sub", "machine_integer_difference")] {
+        for (op, former, operation) in [
+            ("+", "Add", "machine_integer_sum"),
+            ("-", "Sub", "machine_integer_difference"),
+        ] {
             // With nothing in scope the lower bound, the first of the two,
             // is what fails.
             let bare = run(&format!(
@@ -377,7 +389,8 @@ fn a_division_of_a_signed_type_by_a_literal_is_decided_and_rounds_towards_zero()
          };\n");
     assert_eq!(codes(&out), none());
     assert!(
-        out.dump.contains("machine_integer_quotient(Signed, Bits16, a, 2, "),
+        out.dump
+            .contains("machine_integer_quotient(Signed, Bits16, a, 2, "),
         "{}",
         out.dump
     );
@@ -464,12 +477,14 @@ fn an_int_of_a_signed_type_is_within_the_range_of_the_type() {
 
 #[test]
 fn an_int_of_an_unsigned_type_is_its_nat() {
-    let out = run("public f = function (a: u8, small: natural(a) < 10) -> u8 {\n\
+    let out = run(
+        "public f = function (a: u8, small: natural(a) < 10) -> u8 {\n\
          \x20   low: 0 <= integer(a) = _;\n\
          \x20   high: integer(a) < 256 = _;\n\
          \x20   same: integer(a) < 10 = _;\n\
          \x20   a\n\
-         };\n");
+         };\n",
+    );
     assert_eq!(codes(&out), none());
 }
 
@@ -668,7 +683,11 @@ fn two_addresses_are_compared_by_their_numbers() {
         ),
     ]);
     assert_eq!(codes(&out), none());
-    assert!(out.dump.contains("decide_address_equal(u8, a, b)"), "{}", out.dump);
+    assert!(
+        out.dump.contains("decide_address_equal(u8, a, b)"),
+        "{}",
+        out.dump
+    );
     // No other operator takes an address.
     let less = as_written(&[
         ("lib/prelude.lus", PRELUDE),
@@ -695,10 +714,42 @@ fn an_operation_on_two_literals_is_the_value_its_equation_names() {
     // a signed type is a fact of `Integer`, so the signed cases are the
     // operations that owe nothing.
     let cases = [
-        ("machine_integer_sum", "4", "3", "Unsigned", "Bits8", "sum", "7"),
-        ("machine_integer_difference", "7", "4", "Unsigned", "Bits64", "diff", "3"),
-        ("machine_integer_quotient", "7", "2", "Unsigned", "Bits16", "quotient", "3"),
-        ("machine_integer_remainder", "7", "2", "Unsigned", "Bits64", "remainder", "1"),
+        (
+            "machine_integer_sum",
+            "4",
+            "3",
+            "Unsigned",
+            "Bits8",
+            "sum",
+            "7",
+        ),
+        (
+            "machine_integer_difference",
+            "7",
+            "4",
+            "Unsigned",
+            "Bits64",
+            "diff",
+            "3",
+        ),
+        (
+            "machine_integer_quotient",
+            "7",
+            "2",
+            "Unsigned",
+            "Bits16",
+            "quotient",
+            "3",
+        ),
+        (
+            "machine_integer_remainder",
+            "7",
+            "2",
+            "Unsigned",
+            "Bits64",
+            "remainder",
+            "1",
+        ),
         ("and", "12", "10", "Unsigned", "Bits8", "result", "8"),
         ("or", "12", "10", "Unsigned", "Bits64", "result", "14"),
         ("and", "-4", "7", "Signed", "Bits16", "result", "4"),
@@ -706,9 +757,33 @@ fn an_operation_on_two_literals_is_the_value_its_equation_names() {
         ("xor", "-1", "1", "Signed", "Bits8", "result", "-2"),
         ("xor", "-1", "1", "Signed", "Bits32", "result", "-2"),
         // The bits pushed past the width are lost.
-        ("shift_left", "200", "1", "Unsigned", "Bits8", "result", "144"),
-        ("shift_left", "200", "1", "Unsigned", "Bits16", "result", "400"),
-        ("shift_right", "200", "3", "Unsigned", "Bits8", "result", "25"),
+        (
+            "shift_left",
+            "200",
+            "1",
+            "Unsigned",
+            "Bits8",
+            "result",
+            "144",
+        ),
+        (
+            "shift_left",
+            "200",
+            "1",
+            "Unsigned",
+            "Bits16",
+            "result",
+            "400",
+        ),
+        (
+            "shift_right",
+            "200",
+            "3",
+            "Unsigned",
+            "Bits8",
+            "result",
+            "25",
+        ),
     ];
     for (operation, a, b, sign, width, field, value) in cases {
         let call =
@@ -737,7 +812,10 @@ fn an_operation_whose_result_does_not_fit_has_no_value() {
 #[test]
 fn an_operator_whose_operation_the_library_lacks_names_it() {
     // The library declares `MachineInteger` and no `machine_integer_product`.
-    let machine = MACHINE.replace("public external machine_integer_product:", "public external mul_other:");
+    let machine = MACHINE.replace(
+        "public external machine_integer_product:",
+        "public external mul_other:",
+    );
     let out = as_written(&[
         ("lib/prelude.lus", PRELUDE),
         ("lib/machine.lus", &machine),

@@ -70,7 +70,8 @@ fn elaborated<T: Send>(
     ask: impl FnOnce(&Elaboration, &[GlobalId], Find, NameOf) -> T + Send,
 ) -> T {
     let repo = lus_testkit::repo_root();
-    let dir = std::env::temp_dir().join(format!("lus-constant-steps-{name}-{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("lus-constant-steps-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     if let Err(error) = std::fs::create_dir_all(&dir) {
         panic!("cannot make {}: {error}", dir.display());

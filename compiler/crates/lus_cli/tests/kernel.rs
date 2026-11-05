@@ -550,7 +550,10 @@ fn the_kernel_admits_what_stands_while_an_atomic_invariant_is_open() {
         ),
         (
             "machine.lus",
-            concat!(machine!(), "public external work: function (a: u64) -> u64;\n"),
+            concat!(
+                machine!(),
+                "public external work: function (a: u64) -> u64;\n"
+            ),
         ),
         (
             "invariant.lus",
@@ -1193,7 +1196,10 @@ fn the_core_of_an_alloca_is_a_cell_and_its_end() {
     });
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(status, 0, "{core}");
-    assert!(core.contains("= cell(Array(u64, natural(Bits64, n)));"), "{core}");
+    assert!(
+        core.contains("= cell(Array(u64, natural(Bits64, n)));"),
+        "{core}"
+    );
     assert!(
         core.contains("= end(alloca(count = n, T = u64).frame,"),
         "{core}"

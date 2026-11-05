@@ -134,7 +134,11 @@ fn an_add_on_a_counter_is_accepted() {
          \x20   (old, new = after)\n\
          };\n",
     );
-    assert!(out.dump.contains("count_rule_is_never_held"), "{}", out.dump);
+    assert!(
+        out.dump.contains("count_rule_is_never_held"),
+        "{}",
+        out.dump
+    );
 }
 
 /// An add on the flag of a mutex, at 0, which is `.Open`. The call proves

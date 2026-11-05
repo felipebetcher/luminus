@@ -82,7 +82,8 @@ impl Fx {
         let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let signs = ["Unsigned", "Signed"].map(|name| b.declare_ctor(sign, name, &[], &[]));
         let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-        let widths = ["Bits8", "Bits16", "Bits32", "Bits64"].map(|name| b.declare_ctor(width, name, &[], &[]));
+        let widths = ["Bits8", "Bits16", "Bits32", "Bits64"]
+            .map(|name| b.declare_ctor(width, name, &[], &[]));
         // extern Integer: function (sign: Sign, width: Width) -> free Type;
         let sign_ty = b.type_con(sign);
         let sign_key = b.erased("sign", sign_ty);
@@ -1815,7 +1816,10 @@ public pick = function (x: u64) -> u64 {
     std.ord.machine_integer_maximum(a = x, b = 4, ord = std.ord.of_u64)
 };
 ";
-    assert_eq!(through_the_checker("ord-machine_integer_maximum", text), Ok(()));
+    assert_eq!(
+        through_the_checker("ord-machine_integer_maximum", text),
+        Ok(())
+    );
 }
 
 // ---- the checker's heap ---------------------------------------------------------

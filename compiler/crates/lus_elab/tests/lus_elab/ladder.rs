@@ -31,12 +31,18 @@ const LADDER: &[(&str, &str)] = &[
         "Option, Result, Decision, Maybe, Bool, NoSize, Splits, Objective",
     ),
     ("step4_nat", "Natural and its functions, up to bitwise"),
-    ("step5_le", "NaturalLessOrEqual, NaturalLess, their lemmas and decide_natural_equal"),
+    (
+        "step5_le",
+        "NaturalLessOrEqual, NaturalLess, their lemmas and decide_natural_equal",
+    ),
     (
         "step6_acc",
         "the laws of natural_product, div and rem, Integer and the laws of integer_product, depth, Acc, every_natural_below_is_accessible, wf_nat",
     ),
-    ("step7_lex", "Lexicographic, lexicographic_accessible, lexicographic_pairs_are_accessible"),
+    (
+        "step7_lex",
+        "Lexicographic, lexicographic_accessible, lexicographic_pairs_are_accessible",
+    ),
     (
         "step8_list",
         "List and its lemmas, the layouts, the contents and the arrays",

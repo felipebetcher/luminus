@@ -286,7 +286,8 @@ fn two_locals_are_swapped_through_their_addresses() {
          };\n",
     );
     assert!(
-        out.dump.contains("swap(one'1.pointer, two'1.pointer, 1, 2,"),
+        out.dump
+            .contains("swap(one'1.pointer, two'1.pointer, 1, 2,"),
         "{}",
         out.dump
     );
@@ -311,7 +312,8 @@ fn a_cell_is_allocated_written_read_and_freed() {
          };\n",
     );
     assert!(
-        out.dump.contains("= forget(u64, cell, Initialized(u64, 7),"),
+        out.dump
+            .contains("= forget(u64, cell, Initialized(u64, 7),"),
         "{}",
         out.dump
     );
@@ -331,7 +333,11 @@ fn a_value_read_is_the_content_by_conversion() {
          \x20   (got = value, same = .Reflexivity)\n\
          };\n",
     );
-    assert!(out.dump.contains("(value, Reflexivity(u64, 7))"), "{}", out.dump);
+    assert!(
+        out.dump.contains("(value, Reflexivity(u64, 7))"),
+        "{}",
+        out.dump
+    );
 }
 
 /// A write over a content of class `free` is a call of `forget` then of
@@ -351,12 +357,14 @@ fn a_copyable_content_is_written_over_and_forgotten() {
          };\n",
     );
     assert!(
-        out.dump.contains("= forget(u64, cell, Initialized(u64, 7),"),
+        out.dump
+            .contains("= forget(u64, cell, Initialized(u64, 7),"),
         "{}",
         out.dump
     );
     assert!(
-        out.dump.contains("= forget(u64, cell, Initialized(u64, 8),"),
+        out.dump
+            .contains("= forget(u64, cell, Initialized(u64, 8),"),
         "{}",
         out.dump
     );
@@ -374,7 +382,8 @@ fn a_function_returns_the_address_of_its_local() {
          };\n",
     );
     assert!(
-        out.dump.contains("end(x'1.frame, x'2.access); (x'1.pointer)"),
+        out.dump
+            .contains("end(x'1.frame, x'2.access); (x'1.pointer)"),
         "{}",
         out.dump
     );
@@ -389,7 +398,8 @@ fn a_part_literal_stands_in_a_signature() {
         "public half = function (at: Pointer(u64), x: ghost u64, read: Access(at, x, 1/2)) -> (read) { };\n",
     );
     assert!(
-        out.dump.contains("Access(u64, at, Initialized(u64, x), 1/2)"),
+        out.dump
+            .contains("Access(u64, at, Initialized(u64, x), 1/2)"),
         "{}",
         out.dump
     );
@@ -427,8 +437,16 @@ fn an_access_is_found_at_an_address_proved_the_same() {
          \x20   (got = value)\n\
          };\n",
     );
-    assert!(out.dump.contains("cast(Pointer(u64), p, q,"), "{}", out.dump);
-    assert!(out.dump.contains("cast(Pointer(u64), q, p,"), "{}", out.dump);
+    assert!(
+        out.dump.contains("cast(Pointer(u64), p, q,"),
+        "{}",
+        out.dump
+    );
+    assert!(
+        out.dump.contains("cast(Pointer(u64), q, p,"),
+        "{}",
+        out.dump
+    );
 }
 
 // ---- what is refused ------------------------------------------------------------
@@ -472,7 +490,11 @@ fn a_read_of_an_empty_cell_is_refused() {
          \x20   (got = seven)\n\
          };\n",
     );
-    assert!(out.text.contains("`cell.dereference` is uninit"), "{}", out.text);
+    assert!(
+        out.text.contains("`cell.dereference` is uninit"),
+        "{}",
+        out.text
+    );
 }
 
 /// After `deallocate` there is no access to the cell: a read is LUS4018, and the

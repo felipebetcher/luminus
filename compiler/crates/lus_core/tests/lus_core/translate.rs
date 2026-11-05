@@ -1031,7 +1031,10 @@ fn a_goal_that_is_no_goal_form_is_out_of_the_fragment() {
         Err(NotInFragment::Goal(reason)) => reason,
         other => panic!("the goal was read as a proposition: {other:?}"),
     };
-    assert!(reason.contains("not `NaturalLessOrEqual`"), "the reason was {reason}");
+    assert!(
+        reason.contains("not `NaturalLessOrEqual`"),
+        "the reason was {reason}"
+    );
 }
 
 #[test]

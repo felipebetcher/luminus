@@ -2067,6 +2067,8 @@ pub(crate) fn spelled_lambda<'r>(
     }
     Ok(())
 }
+/// The sign and the width of a machine integer, each `None` where it is not known.
+type Keys = (Option<Sign>, Option<lus_core::integer::Width>);
 
 /// The number two or more arguments meet in where they go to binders of one
 /// type that is still an unknown, by the rule of mixed operands (`lang.md`
@@ -2091,10 +2093,7 @@ pub(crate) fn meeting_number<'r>(
     exprs: &[ExprId],
 ) -> Elab<'r, Option<Value<'r>>> {
     let mut strong: Vec<Number> = Vec::new();
-    let mut words: Vec<(
-        Number,
-        Option<(Option<Sign>, Option<lus_core::integer::Width>)>,
-    )> = Vec::new();
+    let mut words: Vec<(Number, Option<Keys>)> = Vec::new();
     for expr in exprs {
         if !typed_alone(ctx, *expr) {
             continue;

@@ -261,7 +261,11 @@ fn an_address_an_equation_ties_to_a_match_on_a_call_is_answered_under_each_case(
          };\n",
         &[],
     );
-    assert!(out.dump.contains("cast(Pointer(MachineInteger("), "{}", out.dump);
+    assert!(
+        out.dump.contains("cast(Pointer(MachineInteger("),
+        "{}",
+        out.dump
+    );
     assert!(
         out.dump.contains("cast(Decision(MachineIntegerLess("),
         "{}",

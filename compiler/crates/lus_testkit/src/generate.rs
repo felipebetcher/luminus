@@ -1274,7 +1274,10 @@ impl Writer {
             "{name} = function (x0: {ty_name}, x1: {ty_name}) -> {ty_name} {{"
         );
         let _ = writeln!(text, "    loop (i: u64 = 0, accessible: {ty_name} = x0) {{");
-        let _ = writeln!(text, "        .Yes = i < {turns} else {{ .No {{ accessible }} }};");
+        let _ = writeln!(
+            text,
+            "        .Yes = i < {turns} else {{ .No {{ accessible }} }};"
+        );
         text.push_str(&body);
         if early {
             let _ = writeln!(
@@ -1749,7 +1752,10 @@ impl Writer {
         let start = U64.value(&mut self.rng);
         let first = self.inputs(U64, &[start]);
         let _ = writeln!(self.main, "    {cell}: u64 = {};", first[0]);
-        let _ = writeln!(self.main, "    atomic.sequential_share(at = {cell}.pointer);");
+        let _ = writeln!(
+            self.main,
+            "    atomic.sequential_share(at = {cell}.pointer);"
+        );
         // What the cell holds, and whether the checker knows it as a number,
         // which an add and a subtract owe a proof of.
         let mut value = start;
@@ -1845,7 +1851,10 @@ impl Writer {
                 "    atomic.at_elimination(saw = {here}, kept = {lent});"
             );
         }
-        let _ = writeln!(self.main, "    atomic.sequential_unshare(at = {cell}.pointer);");
+        let _ = writeln!(
+            self.main,
+            "    atomic.sequential_unshare(at = {cell}.pointer);"
+        );
         self.compare(&cell, U64, value);
         (
             "root: Mask(first, .Top)".to_string(),
@@ -1861,7 +1870,10 @@ impl Writer {
         let given = self.inputs(U64, &[value]);
         let (word, raw, numbers) = (self.fresh("word"), self.fresh("raw"), self.fresh("numbers"));
         let _ = writeln!(self.main, "    {word}: u64 = {};", given[0]);
-        let _ = writeln!(self.main, "    {raw} = bytes.bytes_of(at = {word}.pointer);");
+        let _ = writeln!(
+            self.main,
+            "    {raw} = bytes.bytes_of(at = {word}.pointer);"
+        );
         let _ = writeln!(
             self.main,
             "    (values = {numbers}) = bytes.freeze_bytes(count = 8, at = {raw});"

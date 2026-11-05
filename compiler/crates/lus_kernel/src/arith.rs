@@ -694,7 +694,10 @@ pub(crate) fn natural_at_most_call<S: Terms>(
     b: Value,
 ) -> Option<Value> {
     let le = kernel.signature.builtins().global(Known::PreludeLe)?;
-    Some(Value::new(ValueKind::Global(le, few![Elim::App(few![a, b])])))
+    Some(Value::new(ValueKind::Global(
+        le,
+        few![Elim::App(few![a, b])],
+    )))
 }
 
 /// True when `value` is a call of `Not` of the prelude.

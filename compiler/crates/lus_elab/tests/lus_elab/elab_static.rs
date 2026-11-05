@@ -55,7 +55,8 @@ fn a_static_cell_is_read_and_written_through_its_access_in_main() {
         out.dump
     );
     assert!(
-        out.dump.contains("Access(u64, counter, Initialized(u64, 5), 1)"),
+        out.dump
+            .contains("Access(u64, counter, Initialized(u64, 5), 1)"),
         "{}",
         out.dump
     );
@@ -118,7 +119,8 @@ fn two_cells_are_two_addresses() {
          };\n",
     );
     assert!(
-        out.dump.contains("Access(u64, left, Initialized(u64, 1), 1)"),
+        out.dump
+            .contains("Access(u64, left, Initialized(u64, 1), 1)"),
         "{}",
         out.dump
     );
@@ -223,7 +225,8 @@ fn the_value_is_computed_by_the_checker() {
          };\n",
     );
     assert!(
-        out.dump.contains("steps = static(u64, constant second(1, 2))"),
+        out.dump
+            .contains("steps = static(u64, constant second(1, 2))"),
         "{}",
         out.dump
     );
@@ -301,7 +304,11 @@ fn a_field_of_a_constant_is_read_through_its_address() {
          }};\n"
     );
     let out = passes("a_field_of_a_constant_is_read_through_its_address", &text);
-    assert!(out.dump.contains("pair.pointer.right.pointer"), "{}", out.dump);
+    assert!(
+        out.dump.contains("pair.pointer.right.pointer"),
+        "{}",
+        out.dump
+    );
     assert!(out.dump.contains("thaw("), "{}", out.dump);
 }
 

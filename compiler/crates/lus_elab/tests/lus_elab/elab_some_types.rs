@@ -502,7 +502,8 @@ fn a_state_of_a_key_answers_no_request_for_an_access() {
          };\n",
     );
     assert!(
-        out.dump.contains("= read(u64, at, Initialized(u64, old), 1,"),
+        out.dump
+            .contains("= read(u64, at, Initialized(u64, old), 1,"),
         "{}",
         out.dump
     );
@@ -743,12 +744,14 @@ fn a_tuple_with_an_erased_field_written_by_hand_is_a_record() {
          };\n",
     );
     assert!(
-        out.dump.contains("p.v.pointer: Pointer(Point) = p.v.pointer;"),
+        out.dump
+            .contains("p.v.pointer: Pointer(Point) = p.v.pointer;"),
         "{}",
         out.dump
     );
     assert!(
-        out.dump.contains("p.v.y.pointer: Pointer(u64) = p.v.pointer.y.pointer;"),
+        out.dump
+            .contains("p.v.y.pointer: Pointer(u64) = p.v.pointer.y.pointer;"),
         "{}",
         out.dump
     );
@@ -812,7 +815,11 @@ fn a_parameter_of_a_lambda_is_a_local_with_an_address() {
          };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert!(out.dump.contains("= cell(u64);"), "{}", out.dump);
-    assert!(out.dump.contains("at: Pointer(u64) = y'1.pointer;"), "{}", out.dump);
+    assert!(
+        out.dump.contains("at: Pointer(u64) = y'1.pointer;"),
+        "{}",
+        out.dump
+    );
     assert!(out.dump.contains("= end(y'1.frame, "), "{}", out.dump);
 }
 

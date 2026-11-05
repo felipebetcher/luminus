@@ -196,11 +196,19 @@ length_field_counts_items = function (v: View) -> Type { (n: u64, seen: In(v)) }
 owned = function (v: View) -> Type { (t: Tok, x: In(v)) };
 ";
     assert_eq!(
-        judged(text, &["length_field_counts_items", "owned"], objective::objective),
+        judged(
+            text,
+            &["length_field_counts_items", "owned"],
+            objective::objective
+        ),
         vec![false, false]
     );
     assert_eq!(
-        judged(text, &["length_field_counts_items", "owned"], objective::captured),
+        judged(
+            text,
+            &["length_field_counts_items", "owned"],
+            objective::captured
+        ),
         vec![false, false]
     );
 }

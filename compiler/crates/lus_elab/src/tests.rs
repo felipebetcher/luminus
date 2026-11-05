@@ -260,7 +260,10 @@ fn a_module_in_a_folder_is_reached_by_its_path() {
     let session = src(
         &[
             ("src/std/array_list.lus", ""),
-            ("src/main.lus", "array_list = src.std.array_list;\nx = src.std.array_list.new;\n"),
+            (
+                "src/main.lus",
+                "array_list = src.std.array_list;\nx = src.std.array_list.new;\n",
+            ),
         ],
         &["src/main.lus"],
     );
@@ -350,7 +353,10 @@ fn a_path_that_leaves_the_folders_early_says_where_they_stop() {
 #[test]
 fn a_path_that_ends_in_a_folder_reaches_no_file() {
     let session = src(
-        &[("src/std/array_list.lus", ""), ("src/main.lus", "x = src.std;\n")],
+        &[
+            ("src/std/array_list.lus", ""),
+            ("src/main.lus", "x = src.std;\n"),
+        ],
         &["src/main.lus"],
     );
     let diag = only(&session);
@@ -757,7 +763,10 @@ fn a_path_from_a_root_that_a_parameter_hides_is_no_edge() {
 #[test]
 fn a_path_from_a_root_name_that_reaches_a_file_is_an_edge() {
     let session = src(
-        &[("src/main.lus", "x = std.array_list.push;\n"), ("lib/array_list.lus", "")],
+        &[
+            ("src/main.lus", "x = std.array_list.push;\n"),
+            ("lib/array_list.lus", ""),
+        ],
         &["src/main.lus"],
     );
     assert!(codes(&session).is_empty(), "{:?}", codes(&session));

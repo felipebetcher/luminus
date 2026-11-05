@@ -395,7 +395,10 @@ public pick = function (a: u64, b: u64, c: u64) -> u64 {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "pick");
     // The binding stands inside the branch and not in front of the `match`.
-    assert!(at(&body, "Yes(") < at(&body, "machine_integer_sum"), "{body}");
+    assert!(
+        at(&body, "Yes(") < at(&body, "machine_integer_sum"),
+        "{body}"
+    );
 }
 
 #[test]
@@ -434,7 +437,10 @@ public walk = function (a: u64, b: u64) -> u64 {
         made.contains("machine_integer_sum(Unsigned, Bits64, a, b, _, Unit)"),
         "{made}"
     );
-    assert!(at(&made, "machine_integer_sum") < at(&made, "loop _"), "{made}");
+    assert!(
+        at(&made, "machine_integer_sum") < at(&made, "loop _"),
+        "{made}"
+    );
     assert!(made.contains("upper: u64 = sum;"), "{made}");
     assert!(made.contains(")(upper)"), "{made}");
 }
@@ -454,7 +460,11 @@ public grow = function (a: u64, b: u64) -> u64 {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "grow");
     assert!(
-        at(&body, "c: u64 = b") < at(&body, "machine_integer_sum(Unsigned, Bits64, a, c, _, Unit)"),
+        at(&body, "c: u64 = b")
+            < at(
+                &body,
+                "machine_integer_sum(Unsigned, Bits64, a, c, _, Unit)"
+            ),
         "{body}"
     );
 }
@@ -474,7 +484,10 @@ public use_it = function (a: u64, b: u64) -> u64 {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "use_it");
     assert!(
-        at(&body, "machine_integer_sum(Unsigned, Bits64, a, b, _, Unit)") < at(&body, "total: u64 ="),
+        at(
+            &body,
+            "machine_integer_sum(Unsigned, Bits64, a, b, _, Unit)"
+        ) < at(&body, "total: u64 ="),
         "{body}"
     );
     assert!(body.contains("twice(sum)"), "{body}");
@@ -496,7 +509,11 @@ public use_it = function (a: u64, b: u64) -> u64 {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "use_it");
     assert!(
-        at(&body, "c: u64 = b") < at(&body, "machine_integer_sum(Unsigned, Bits64, a, c, _, Unit)"),
+        at(&body, "c: u64 = b")
+            < at(
+                &body,
+                "machine_integer_sum(Unsigned, Bits64, a, c, _, Unit)"
+            ),
         "{body}"
     );
 }

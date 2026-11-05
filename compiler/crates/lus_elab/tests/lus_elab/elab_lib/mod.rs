@@ -29,7 +29,8 @@ use lus_testkit::memory_files::{self, MemoryFiles as Map};
 pub const SOLVES: bool = true;
 
 /// The `prelude` a test gets when it asks for none.
-pub const PRELUDE: &str = "public external Natural: ghost Type;\npublic external Unit: free Type;\n";
+pub const PRELUDE: &str =
+    "public external Natural: ghost Type;\npublic external Unit: free Type;\n";
 
 /// A `machine` of a test: the integer types as `std/machine.lus` declares
 /// them, `MachineInteger` over its two keys and `u64` its definition (`lang.md`

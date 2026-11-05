@@ -461,7 +461,10 @@ fn the_same_meta_twice_against_two_values_is_a_mismatch() {
     );
     let answer = run.unify(&["a", "b"], &left, &right);
     assert!(matches!(answer, Err(UnifyError::Mismatch(_))));
-    assert_eq!(run.solution(meta), "function (p: Natural, q: Natural) { p; }");
+    assert_eq!(
+        run.solution(meta),
+        "function (p: Natural, q: Natural) { p; }"
+    );
 }
 
 // ---- local definitions ------------------------------------------------------
@@ -480,7 +483,10 @@ fn a_spine_variable_that_a_match_defined_is_still_a_variable() {
     // which the meta could not even mention.
     let successor = Value::Ctor(run.p.succ, region.run([Value::var(Lvl(0))]));
     run.assert_unify(&["n", "k"], &left, &successor);
-    assert_eq!(run.solution(meta), "function (a: Natural) { successor(a); }");
+    assert_eq!(
+        run.solution(meta),
+        "function (a: Natural) { successor(a); }"
+    );
 }
 
 #[test]
@@ -493,7 +499,10 @@ fn a_value_that_mentions_a_defined_variable_is_read_through_its_definition() {
     let meta = run.meta(&["a"], MetaMode::Runtime);
     let left = run.applied(meta, &[1]);
     run.assert_unify(&["n", "k"], &left, &Value::var(Lvl(0)));
-    assert_eq!(run.solution(meta), "function (a: Natural) { successor(a); }");
+    assert_eq!(
+        run.solution(meta),
+        "function (a: Natural) { successor(a); }"
+    );
 }
 
 #[test]
@@ -519,7 +528,10 @@ fn an_equation_that_waited_is_tried_again_under_the_definitions_it_was_made_with
     let left = run.applied(meta, &[1]);
     let successor = Value::Ctor(run.p.succ, region.run([Value::var(Lvl(1))]));
     run.assert_unify(&["n", "k"], &left, &successor);
-    assert_eq!(run.solution(meta), "function (a: Natural) { successor(a); }");
+    assert_eq!(
+        run.solution(meta),
+        "function (a: Natural) { successor(a); }"
+    );
     assert_eq!(run.unifier.postponed(), 0);
     assert!(run.end().is_ok());
 }
@@ -551,7 +563,10 @@ fn the_other_meta_is_solved_when_the_scope_check_refuses_the_first() {
     let right = run.applied(newer, &[0]);
     run.assert_unify(&["x", "y"], &left, &right);
     assert!(!run.solved(newer));
-    assert_eq!(run.solution(older), "function (p: Natural, q: Natural) { ?1(p); }");
+    assert_eq!(
+        run.solution(older),
+        "function (p: Natural, q: Natural) { ?1(p); }"
+    );
 }
 
 // ---- the speculative attempt ------------------------------------------------
@@ -625,8 +640,14 @@ fn the_pinned_step_splits_two_calls_of_one_global_with_an_erased_meta() {
     assert_eq!(run.unifier.postponed(), 1);
     assert!(!run.solved(left_meta));
     assert!(run.end().is_ok());
-    assert_eq!(run.solution(left_meta), "function (p: Natural, q: Natural) { p; }");
-    assert_eq!(run.solution(right_meta), "function (p: Natural, q: Natural) { q; }");
+    assert_eq!(
+        run.solution(left_meta),
+        "function (p: Natural, q: Natural) { p; }"
+    );
+    assert_eq!(
+        run.solution(right_meta),
+        "function (p: Natural, q: Natural) { q; }"
+    );
 }
 
 /// Where each equation of the two tests below stands, so that the error says
@@ -830,7 +851,10 @@ fn a_runtime_meta_made_inside_a_branch_is_solved_in_it_and_after_it() {
     let left = run.applied(meta, &[0, 1]);
     let successor = Value::Ctor(run.p.succ, region.run([Value::var(Lvl(0))]));
     run.assert_unify(&["a", "b"], &left, &successor);
-    assert_eq!(run.solution(meta), "function (p: Natural, q: Natural) { successor(p); }");
+    assert_eq!(
+        run.solution(meta),
+        "function (p: Natural, q: Natural) { successor(p); }"
+    );
 
     // Made inside and solved after the branch was left: leaving is fine.
     let region = Region::new();
@@ -841,7 +865,10 @@ fn a_runtime_meta_made_inside_a_branch_is_solved_in_it_and_after_it() {
     let left = run.applied(meta, &[0, 1]);
     let successor = Value::Ctor(run.p.succ, region.run([Value::var(Lvl(0))]));
     run.assert_unify(&["a", "b"], &left, &successor);
-    assert_eq!(run.solution(meta), "function (p: Natural, q: Natural) { successor(p); }");
+    assert_eq!(
+        run.solution(meta),
+        "function (p: Natural, q: Natural) { successor(p); }"
+    );
 }
 
 #[test]
@@ -865,7 +892,10 @@ fn an_erased_meta_is_solved_wherever_the_equation_stands() {
         let left = run.applied(meta, &[0, 1]);
         let successor = Value::Ctor(run.p.succ, region.run([Value::var(Lvl(0))]));
         run.assert_unify(&["a", "b"], &left, &successor);
-        assert_eq!(run.solution(meta), "function (p: Natural, q: Natural) { successor(p); }");
+        assert_eq!(
+            run.solution(meta),
+            "function (p: Natural, q: Natural) { successor(p); }"
+        );
     }
 }
 

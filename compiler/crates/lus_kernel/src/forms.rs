@@ -3099,7 +3099,8 @@ mod shells {
         let t = b.erased("T", sort);
         let many = b.sort_of(SortClass::Many);
         let ty = b.pi(&[t], many);
-        let reference = b.declare_global("Pointer", ty, None, Unfold::Transparent, GlobalKind::Extern);
+        let reference =
+            b.declare_global("Pointer", ty, None, Unfold::Transparent, GlobalKind::Extern);
         b.signature
             .builtins_mut()
             .set(Known::MemoryRef, Found::Global(reference));

@@ -169,7 +169,8 @@ fn ints() -> Ints {
     let sign = fx.b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
     let signs = ["Unsigned", "Signed"].map(|name| fx.b.declare_ctor(sign, name, &[], &[]));
     let width = fx.b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-    let widths = ["Bits8", "Bits16", "Bits32", "Bits64"].map(|name| fx.b.declare_ctor(width, name, &[], &[]));
+    let widths = ["Bits8", "Bits16", "Bits32", "Bits64"]
+        .map(|name| fx.b.declare_ctor(width, name, &[], &[]));
     let sign_ty = fx.b.type_con(sign);
     let sign_key = fx.erased("sign", sign_ty);
     let width_ty = fx.b.type_con(width);

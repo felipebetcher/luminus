@@ -71,7 +71,10 @@ fn a_call_that_is_no_term_at_the_top_level_is_refused() {
                            public external open: function (x: u64) -> Handle;\n\
                            public external close: function (h: Handle) -> u64;\n";
     for value in ["close(h = open(x = 1))", "{ h = open(x = 1); close(h) }"] {
-        let text = refused(&["LUS4021"], &format!("{HANDLES}public top: u64 = {value};\n"));
+        let text = refused(
+            &["LUS4021"],
+            &format!("{HANDLES}public top: u64 = {value};\n"),
+        );
         assert!(
             text.contains("= where: the value of a top-level definition"),
             "{text}"

@@ -621,14 +621,19 @@ public use_it = function (a: Natural, b: Natural) -> u64 {{
     ));
     assert_eq!(out.shown().len(), 1, "{:#?}", out.shown());
     assert_eq!(out.only().code.to_string(), "LUS3001");
-    assert!(out.only().message.contains("Lexicographic"), "{}", out.only().message);
+    assert!(
+        out.only().message.contains("Lexicographic"),
+        "{}",
+        out.only().message
+    );
     assert_eq!(out.notes().len(), 2, "{:?}", out.notes());
 }
 
 // ---- what a hole reads out of the scope (lang.md 3.1) ------------------------
 
 /// A lemma that wants `a <= b`.
-const LE: &str = "public external lemma: function (a: Natural, b: Natural, proof: a <= b) -> u64;\n";
+const LE: &str =
+    "public external lemma: function (a: Natural, b: Natural, proof: a <= b) -> u64;\n";
 
 #[test]
 fn an_erased_local_of_a_goal_form_is_a_hypothesis() {
@@ -1115,7 +1120,9 @@ public use_it = function (m: Natural, n: Natural, one: m <= n, two: n <= m) -> u
     assert!(body_of(&out, "use_it").contains("cong("), "{}", out.dump);
     assert_eq!(
         out.decided,
-        vec!["function (m: Natural, n: Natural, one: NaturalLessOrEqual(m, n), two: NaturalLessOrEqual(n, m)) -> Equal(m, n)"]
+        vec![
+            "function (m: Natural, n: Natural, one: NaturalLessOrEqual(m, n), two: NaturalLessOrEqual(n, m)) -> Equal(m, n)"
+        ]
     );
 }
 
@@ -1490,7 +1497,10 @@ public f = function (a: Natural, b: Natural, t: Tag(a + b), x: Pair(t, n = a + b
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(
         out.hypotheses(0),
-        vec!["the hypothesis of the branch `.Mk(m = m)` at line 9: a + b == Successor(m)".to_string()]
+        vec![
+            "the hypothesis of the branch `.Mk(m = m)` at line 9: a + b == Successor(m)"
+                .to_string()
+        ]
     );
 }
 
@@ -1516,7 +1526,8 @@ public f = function (a: Natural, b: Natural, c: Natural, x: Two(a + b, c)) -> Na
     assert_eq!(
         out.hypotheses(0),
         vec![
-            "the hypothesis of the branch `.Mk(k = k)` at line 6: a + b == Successor(k)".to_string(),
+            "the hypothesis of the branch `.Mk(k = k)` at line 6: a + b == Successor(k)"
+                .to_string(),
             "the hypothesis of the branch `.Mk(k = k)` at line 6: c == 0".to_string(),
         ]
     );
@@ -1567,7 +1578,10 @@ public grow = function (n: Natural, v: Vect(n)) -> Natural {
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(out.decided.len(), 1, "{:?}", out.decided);
     let goal = &out.decided[0];
-    assert!(goal.ends_with("-> NaturalLess(0, natural_sum(Successor(v.k), 1))"), "{goal}");
+    assert!(
+        goal.ends_with("-> NaturalLess(0, natural_sum(Successor(v.k), 1))"),
+        "{goal}"
+    );
     assert!(
         !goal.contains("n: Natural") && !goal.contains("v: Vect"),
         "{goal}"
@@ -1612,6 +1626,8 @@ public kept = function (n: Natural, m: Natural, small: m < n) -> Natural {
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert_eq!(
         out.decided,
-        vec!["function (n: Natural, m: Natural, small: NaturalLess(m, n)) -> NaturalLessOrEqual(m, n)"]
+        vec![
+            "function (n: Natural, m: Natural, small: NaturalLess(m, n)) -> NaturalLessOrEqual(m, n)"
+        ]
     );
 }

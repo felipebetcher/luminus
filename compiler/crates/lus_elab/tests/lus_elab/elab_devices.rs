@@ -350,7 +350,11 @@ fn the_address_of_a_register_of_a_block_is_a_value_form() {
          \x20   BLOCK.data.pointer\n\
          };\n",
     );
-    assert!(out.dump.contains("status_at : Pointer(u64)"), "{}", out.dump);
+    assert!(
+        out.dump.contains("status_at : Pointer(u64)"),
+        "{}",
+        out.dump
+    );
     assert!(out.dump.contains("BLOCK.data.pointer"), "{}", out.dump);
 }
 
@@ -425,7 +429,11 @@ fn a_block_inside_a_block_is_cut_and_mended() {
          }};\n"
     );
     let out = passes("a_block_inside_a_block_is_cut_and_mended", &text);
-    assert!(out.dump.contains("mend(OUTER.inner.pointer, "), "{}", out.dump);
+    assert!(
+        out.dump.contains("mend(OUTER.inner.pointer, "),
+        "{}",
+        out.dump
+    );
     assert!(out.dump.contains("mend(OUTER, "), "{}", out.dump);
 }
 
@@ -805,7 +813,11 @@ fn an_array_is_plain_by_the_proof_at_its_element() {
          \x20   got = device.read(at = REGS).got;\n\
          };\n",
     );
-    assert!(out.dump.contains("array_of_plain_is_plain(u64, 4, "), "{}", out.dump);
+    assert!(
+        out.dump.contains("array_of_plain_is_plain(u64, 4, "),
+        "{}",
+        out.dump
+    );
     assert_eq!(
         out.dump.matches("numbers_at_read_as_integer(").count(),
         1,
@@ -821,7 +833,11 @@ fn an_array_of_many_cells_is_plain() {
     let out = read_whole("", "Array(u64, 5000)");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
-    assert!(out.dump.contains("array_of_plain_is_plain(u64, 5000, "), "{}", out.dump);
+    assert!(
+        out.dump.contains("array_of_plain_is_plain(u64, 5000, "),
+        "{}",
+        out.dump
+    );
     assert_eq!(
         out.dump.matches("numbers_at_read_as_integer(").count(),
         1,
@@ -837,11 +853,16 @@ fn an_array_of_arrays_is_plain_by_the_proof_at_the_inner_element() {
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
     assert!(
-        out.dump.contains("array_of_plain_is_plain(Array(u8, 3), 1000, "),
+        out.dump
+            .contains("array_of_plain_is_plain(Array(u8, 3), 1000, "),
         "{}",
         out.dump
     );
-    assert!(out.dump.contains("array_of_plain_is_plain(u8, 3, "), "{}", out.dump);
+    assert!(
+        out.dump.contains("array_of_plain_is_plain(u8, 3, "),
+        "{}",
+        out.dump
+    );
     assert_eq!(
         out.dump.matches("numbers_at_read_as_integer(").count(),
         1,
@@ -924,7 +945,11 @@ fn a_register_of_an_array_is_written_at_its_index() {
         out.dump
     );
     // A `Device` has no content: nothing is spelled.
-    assert!(!out.dump.contains("one_cell_at_index_is_its_content("), "{}", out.dump);
+    assert!(
+        !out.dump.contains("one_cell_at_index_is_its_content("),
+        "{}",
+        out.dump
+    );
     assert!(!out.dump.contains("array_length("), "{}", out.dump);
 }
 

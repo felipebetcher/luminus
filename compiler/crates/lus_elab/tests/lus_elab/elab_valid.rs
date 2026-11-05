@@ -156,7 +156,11 @@ fn numbers_are_an_array_by_the_proof_at_its_element() {
     ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
-    assert!(out.dump.contains("array_of_plain_is_plain(u16, 3, "), "{}", out.dump);
+    assert!(
+        out.dump.contains("array_of_plain_is_plain(u16, 3, "),
+        "{}",
+        out.dump
+    );
     assert_eq!(
         out.dump.matches("numbers_at_read_as_integer(").count(),
         1,
@@ -323,7 +327,11 @@ fn an_empty_byte_is_no_byte() {
 
 #[test]
 fn bytes_are_read_at_the_type_under_unaligned() {
-    accepted("a: u8", "Unaligned(u32)", "[.Initialized(bytes.number(n = a)); 4]");
+    accepted(
+        "a: u8",
+        "Unaligned(u32)",
+        "[.Initialized(bytes.number(n = a)); 4]",
+    );
 }
 
 #[test]
@@ -350,7 +358,11 @@ fn an_unaligned_field_has_no_padding_before_it() {
 
 #[test]
 fn the_bytes_of_each_element_are_read_at_its_type() {
-    accepted("a: u8", "Array(u16, 2)", "[.Initialized(bytes.number(n = a)); 4]");
+    accepted(
+        "a: u8",
+        "Array(u16, 2)",
+        "[.Initialized(bytes.number(n = a)); 4]",
+    );
 }
 
 #[test]
@@ -440,7 +452,10 @@ fn an_empty_byte_in_a_field_is_no_value_of_the_type() {
         "a: u8",
         "Pair",
         "append([.Initialized(bytes.number(n = a))], [.Uninitialized; 7])",
-        &["byte 4 is `.Uninitialized`, in the field `high`", "field: high"],
+        &[
+            "byte 4 is `.Uninitialized`, in the field `high`",
+            "field: high",
+        ],
     );
 }
 
@@ -520,7 +535,11 @@ fn tag(number: u8) -> String {
 /// names the constructor whose fields are read.
 #[test]
 fn the_tag_of_each_constructor_chooses_its_fields() {
-    accepted("", "Shape", &format!("append({}, [.Uninitialized; 8])", tag(0)));
+    accepted(
+        "",
+        "Shape",
+        &format!("append({}, [.Uninitialized; 8])", tag(0)),
+    );
     accepted(
         "a: u8",
         "Shape",
@@ -637,7 +656,10 @@ fn the_tag_is_read_from_closed_numbers() {
     refused(
         "at: Pointer(u64), a: u8",
         "Shape",
-        &format!("append({}, [.Initialized(bytes.number(n = a)); 4])", pieces(0, 1)),
+        &format!(
+            "append({}, [.Initialized(bytes.number(n = a)); 4])",
+            pieces(0, 1)
+        ),
         &["byte 0 is a piece of an address"],
     );
     refused(
@@ -750,7 +772,11 @@ fn a_type_of_the_niche_of_an_address_is_the_pieces_of_one_address() {
 #[test]
 fn the_constructor_the_niche_of_an_address_takes_is_eight_zeros() {
     accepted("", "Link", "[.Initialized(bytes.number(n = 0)); 8]");
-    accepted("", "Option(Pointer(u8))", "[.Initialized(bytes.number(n = 0)); 8]");
+    accepted(
+        "",
+        "Option(Pointer(u8))",
+        "[.Initialized(bytes.number(n = 0)); 8]",
+    );
     refused(
         "",
         "Link",
@@ -830,7 +856,10 @@ fn pieces_out_of_order_are_no_address() {
 
 #[test]
 fn pieces_of_two_addresses_are_no_address() {
-    let list = pieces(0, 1).replace(".Initialized(bytes.piece(at, 5))", ".Initialized(bytes.piece(other, 5))");
+    let list = pieces(0, 1).replace(
+        ".Initialized(bytes.piece(at, 5))",
+        ".Initialized(bytes.piece(other, 5))",
+    );
     refused(
         "at: Pointer(u64), other: Pointer(u64)",
         "Pointer(u64)",
@@ -903,7 +932,10 @@ fn an_address_read_at_a_larger_type_owes_its_bound() {
         &pieces(0, 1),
         &["a cell of `u64` ends below `2^64`"],
     );
-    let list = format!("append([.Initialized(bytes.number(n = a)); 8], {})", pieces(0, 1));
+    let list = format!(
+        "append([.Initialized(bytes.number(n = a)); 8], {})",
+        pieces(0, 1)
+    );
     refused(
         "a: u8, at: Pointer(u8)",
         "(count: u64, next: Pointer(u64))",
@@ -1069,8 +1101,15 @@ fn an_address_held_in_a_field_is_read_at_no_larger_type() {
 
 #[test]
 fn an_address_in_a_field_is_read_at_its_offset() {
-    let list = format!("append([.Initialized(bytes.number(n = a)); 8], {})", pieces(0, 1));
-    held("a: u8, at: Pointer(u64)", "(count: u64, next: Pointer(u64))", &list);
+    let list = format!(
+        "append([.Initialized(bytes.number(n = a)); 8], {})",
+        pieces(0, 1)
+    );
+    held(
+        "a: u8, at: Pointer(u64)",
+        "(count: u64, next: Pointer(u64))",
+        &list,
+    );
     refused(
         "a: u8",
         "(count: u64, next: Pointer(u64))",
@@ -1333,7 +1372,11 @@ fn the_bytes_of_a_value_that_is_no_constructor_are_not_read() {
 /// computes to neither constructor, they are read at its own type only.
 #[test]
 fn the_bytes_of_a_value_of_one_word_are_its_address_or_zero() {
-    held("at: Pointer(u64)", "Pointer(u64)", "bytes.to_bytes(Link.At(at))");
+    held(
+        "at: Pointer(u64)",
+        "Pointer(u64)",
+        "bytes.to_bytes(Link.At(at))",
+    );
     accepted("", "u64", "bytes.to_bytes(Link.Null)");
     accepted("", "Option(Pointer(u8))", "bytes.to_bytes(Link.Null)");
     held("item: Link", "Link", "bytes.to_bytes(item)");

@@ -524,7 +524,9 @@ fn no_layout_message(
         NoLayout::SizeRuns(_) => format!(
             "`{ty}` has no size here: `{on}` runs; multiply the size of an element by `{on}`"
         ),
-        NoLayout::BareStr => "`Text` has no size of its own: hold it behind a `Pointer`".to_string(),
+        NoLayout::BareStr => {
+            "`Text` has no size of its own: hold it behind a `Pointer`".to_string()
+        }
         NoLayout::TooLarge => {
             "the type takes `2^64` bytes or more, so no cell of it ends below `2^64`".to_string()
         }
@@ -648,7 +650,8 @@ public flip = function (b: Bit) -> Bit {
 
         // With no error, every global of the run goes to the kernel, which
         // accepts them.
-        let text = format!("{BIT}public twice = function (b: Bit) -> Bit {{ flip(b = flip(b)) }};\n");
+        let text =
+            format!("{BIT}public twice = function (b: Bit) -> Bit {{ flip(b = flip(b)) }};\n");
         let dir = written("kernel-clean", &text);
         let session = session_in(&dir);
         let mut run = lus_elab::elaborate(&session);
@@ -797,7 +800,11 @@ public flip = function (b: Bit) -> Bit {
         };
         let made = diagnostic(&run, main, &names, &bare);
         assert_eq!(made.code, codes::RUNTIME_BINDER_HAS_NO_LAYOUT);
-        assert!(made.message.contains("behind a `Pointer`"), "{}", made.message);
+        assert!(
+            made.message.contains("behind a `Pointer`"),
+            "{}",
+            made.message
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

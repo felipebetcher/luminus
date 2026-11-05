@@ -1325,7 +1325,10 @@ fn a_length_is_read_by_an_equation_only_where_the_library_states_it() {
          \x20   at: Pointer(Array(T, n + m)), access: Access(at, append(cells, more))) -> (access)",
     );
     accepted(&text);
-    let unnamed = PRELUDE.replace("public length_of_append_is_sum_of_lengths =", "public append_long =");
+    let unnamed = PRELUDE.replace(
+        "public length_of_append_is_sum_of_lengths =",
+        "public append_long =",
+    );
     assert_ne!(unnamed, PRELUDE);
     wrong_length_over(&unnamed, &text);
 }

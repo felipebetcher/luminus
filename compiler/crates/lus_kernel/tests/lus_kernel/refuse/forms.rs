@@ -1208,8 +1208,16 @@ pub fn local(how: Local) -> (Fm, GlobalId) {
                 &[u.clone(), at.clone(), full.clone(), of("r", 2)],
             );
             bindings.push(("two_halves_sum_to_whole", halves, split));
-            bindings.push(("kept", fm.unit(), sink(half(), of("two_halves_sum_to_whole", 1))));
-            bindings.push(("done", fm.unit(), end(of("x", 2), here(of("two_halves_sum_to_whole", 0)))));
+            bindings.push((
+                "kept",
+                fm.unit(),
+                sink(half(), of("two_halves_sum_to_whole", 1)),
+            ));
+            bindings.push((
+                "done",
+                fm.unit(),
+                end(of("x", 2), here(of("two_halves_sum_to_whole", 0))),
+            ));
         }
         Local::MarkOutsideAnEnd => {
             bindings.push(("mark", frame(at.clone()), here(of("x", 2))));

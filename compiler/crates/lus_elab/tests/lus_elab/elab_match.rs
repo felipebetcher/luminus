@@ -1203,8 +1203,9 @@ fn as_names_the_whole_value_the_pattern_takes_apart() {
     let out = on_nat(".Zero { .Zero }\n.Successor(p) as whole { whole }");
     assert!(out.codes().is_empty(), "{:?}", out.errors);
     assert!(
-        out.dump
-            .contains("Successor(p) with (_: ghost Equal(Natural, n, Successor(p))) => Successor(p)"),
+        out.dump.contains(
+            "Successor(p) with (_: ghost Equal(Natural, n, Successor(p))) => Successor(p)"
+        ),
         "{}",
         out.dump
     );
@@ -1290,7 +1291,8 @@ fn a_scrutinee_that_is_not_a_path_is_abstracted_in_the_expected_type() {
 fn an_index_no_rule_settles_leaves_the_branch_required() {
     // `natural_sum(a, b)` against `.Zero` and `.Successor(k)` is open: both branches are
     // needed.
-    let text = "f = ghost function (a: Natural, b: Natural, i: Is(a + b)) -> Natural {\n    match i {\n";
+    let text =
+        "f = ghost function (a: Natural, b: Natural, i: Is(a + b)) -> Natural {\n    match i {\n";
     let out = typed(&format!(
         "{text}        .IsZero {{ .Zero }}\n        .IsSucc(k = j) {{ j }}\n    }}\n}};\n"
     ));

@@ -52,7 +52,11 @@ fn a_goal_of_arithmetic_reads_the_length_of_a_content_by_the_steps() {
          };\n",
         &[],
     );
-    assert!(out.dump.contains("take_past_end_is_whole_list("), "{}", out.dump);
+    assert!(
+        out.dump.contains("take_past_end_is_whole_list("),
+        "{}",
+        out.dump
+    );
 }
 
 /// The same goal where nothing bounds `capacity`: the steps are taken, and the
@@ -94,7 +98,11 @@ fn a_store_past_the_items_finds_the_cell_empty_by_the_steps() {
         "{}",
         out.dump
     );
-    assert!(out.dump.contains("every_content_of_replicate_is_value("), "{}", out.dump);
+    assert!(
+        out.dump.contains("every_content_of_replicate_is_value("),
+        "{}",
+        out.dump
+    );
 }
 
 /// A store at an index that nothing puts past the items: neither step of
@@ -112,7 +120,11 @@ fn a_store_at_an_index_not_known_past_the_items_is_refused() {
          \x20   mutable buffer[i] = item;\n\
          };\n",
     );
-    assert!(out.text.contains("equal to `Uninitialized`"), "{}", out.text);
+    assert!(
+        out.text.contains("equal to `Uninitialized`"),
+        "{}",
+        out.text
+    );
 }
 
 /// The block of a record with no items is `.Nil` followed by `capacity - count`
@@ -137,7 +149,11 @@ fn the_block_of_an_empty_record_is_as_many_empty_cells_as_it_has() {
         &text,
         &[],
     );
-    assert!(out.dump.contains("equal_contents_give_equal_arrays("), "{}", out.dump);
+    assert!(
+        out.dump.contains("equal_contents_give_equal_arrays("),
+        "{}",
+        out.dump
+    );
     assert!(!out.dump.contains("function (x: List("), "{}", out.dump);
 }
 
@@ -156,9 +172,14 @@ fn an_access_written_as_an_argument_is_cast_over_the_array() {
          };\n",
         &[],
     );
-    assert!(out.dump.contains("equal_contents_give_equal_arrays("), "{}", out.dump);
     assert!(
-        out.dump.contains("function (_'1: Array(T, natural(Bits64, capacity)))"),
+        out.dump.contains("equal_contents_give_equal_arrays("),
+        "{}",
+        out.dump
+    );
+    assert!(
+        out.dump
+            .contains("function (_'1: Array(T, natural(Bits64, capacity)))"),
         "{}",
         out.dump
     );
@@ -199,9 +220,15 @@ fn two_contents_of_an_array_equal_cell_by_cell_are_equal_at_the_array() {
          };\n",
         &[],
     );
-    assert!(out.dump.contains("equal_contents_give_equal_arrays(u64, 2,"), "{}", out.dump);
     assert!(
-        out.dump.contains("function (x: Array(u64, 2)) { Initialized("),
+        out.dump
+            .contains("equal_contents_give_equal_arrays(u64, 2,"),
+        "{}",
+        out.dump
+    );
+    assert!(
+        out.dump
+            .contains("function (x: Array(u64, 2)) { Initialized("),
         "{}",
         out.dump
     );

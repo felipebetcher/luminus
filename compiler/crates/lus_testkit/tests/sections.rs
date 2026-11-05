@@ -605,8 +605,7 @@ fn a_name_in_called_by_is_a_link() {
 
 #[test]
 fn a_mirror_in_another_crate_names_this_one_back() {
-    let core =
-        "/// Decides.\n///\n/// # Mirrors\n///\n/// `lus_kernel::conv::conv`.\npublic fn conv() {}\n";
+    let core = "/// Decides.\n///\n/// # Mirrors\n///\n/// `lus_kernel::conv::conv`.\npublic fn conv() {}\n";
     let kernel = "/// Checks.\npublic fn conv() {}\n";
     let mut found = items("lus_core/src/conv.rs", core);
     found.extend(items("lus_kernel/src/conv.rs", kernel));

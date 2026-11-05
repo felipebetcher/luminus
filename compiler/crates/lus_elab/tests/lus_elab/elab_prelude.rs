@@ -124,9 +124,15 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
         let builtins = *run.ctx().cx().signature().builtins();
         let set = [
             ("Acc", builtins.type_con(Known::PreludeAcc).is_some()),
-            ("accessible", builtins.ctor(Known::PreludeAccCtorAcc).is_some()),
+            (
+                "accessible",
+                builtins.ctor(Known::PreludeAccCtorAcc).is_some(),
+            ),
             ("wf_nat", builtins.global(Known::PreludeWfNat).is_some()),
-            ("Lexicographic", builtins.type_con(Known::PreludeLex).is_some()),
+            (
+                "Lexicographic",
+                builtins.type_con(Known::PreludeLex).is_some(),
+            ),
             ("NaturalLess", builtins.global(Known::PreludeLt).is_some()),
             ("Text", builtins.global(Known::EffectsStr).is_some()),
             ("Host", builtins.global(Known::EffectsHost).is_some()),
@@ -134,7 +140,10 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
             ("trans", builtins.global(Known::PreludeTrans).is_some()),
             ("cong", builtins.global(Known::PreludeCong).is_some()),
             ("cast", builtins.global(Known::PreludeCast).is_some()),
-            ("equal_naturals_give_equal_unsigned", builtins.global(Known::MachineNatInj).is_some()),
+            (
+                "equal_naturals_give_equal_unsigned",
+                builtins.global(Known::MachineNatInj).is_some(),
+            ),
             (
                 "Content",
                 builtins.type_con(Known::PreludeContent).is_some(),
@@ -259,7 +268,8 @@ fn a_runtime_constructor_with_only_implicit_fields_takes_no_hole() {
     // `Decision` is a `free type`: `proof` is implicit, found or given by name, and
     // `_` in its place is "leave it out", even though no field is named
     // (`lang.md` 2.3).
-    let given = "public f = function (x: u64) -> Decision(x == x) { .Yes(proof = .Reflexivity) };\n";
+    let given =
+        "public f = function (x: u64) -> Decision(x == x) { .Yes(proof = .Reflexivity) };\n";
     assert_eq!(codes_of_source(given), Vec::<String>::new());
     let hole = "public f = function (x: u64) -> Decision(x == x) { .Yes(proof = _) };\n";
     assert_eq!(codes_of_source(hole), vec!["LUS2020"]);
@@ -277,8 +287,7 @@ fn a_label_that_nothing_mentions_is_an_error() {
     assert_eq!(codes_of_source(former), vec!["LUS1012"]);
     let inner = "public f = function (x: u64) -> u64 {\n    loop outer(x) unbounded { x }\n};\n";
     assert_eq!(codes_of_source(inner), vec!["LUS1012"]);
-    let used =
-        "public f = function f(x: u64) -> u64 {\n    loop (y: u64 = x) unbounded { f(x = y) }\n};\n";
+    let used = "public f = function f(x: u64) -> u64 {\n    loop (y: u64 = x) unbounded { f(x = y) }\n};\n";
     assert!(!codes_of_source(used).contains(&"LUS1012".to_string()));
 }
 

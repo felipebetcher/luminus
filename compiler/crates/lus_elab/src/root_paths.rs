@@ -275,8 +275,14 @@ mod tests {
     #[test]
     fn a_path_from_a_root_is_kept_whole_and_once_for_each_place() {
         assert_eq!(
-            kept("array_list = std.array_list;\nx = std.array_list.push;\ny = app.lib.array_list.push;\n"),
-            vec!["std.array_list", "std.array_list.push", "app.lib.array_list.push"]
+            kept(
+                "array_list = std.array_list;\nx = std.array_list.push;\ny = app.lib.array_list.push;\n"
+            ),
+            vec![
+                "std.array_list",
+                "std.array_list.push",
+                "app.lib.array_list.push"
+            ]
         );
     }
 

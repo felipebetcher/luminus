@@ -617,12 +617,15 @@ public f = function (x: u64) -> u64 {
 
 #[test]
 fn a_write_to_what_no_write_reaches_has_its_code() {
-    let errors =
-        own_errors("public f = function (items: List(u64), a: u64) -> u64 { mutable items[0] = a; a };\n");
+    let errors = own_errors(
+        "public f = function (items: List(u64), a: u64) -> u64 { mutable items[0] = a; a };\n",
+    );
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].starts_with("LUS2011"), "{errors:?}");
     assert_eq!(
-        own_errors("limit: u64 = 4;\npublic f = function (a: u64) -> u64 { mutable limit = a; a };\n"),
+        own_errors(
+            "limit: u64 = 4;\npublic f = function (a: u64) -> u64 { mutable limit = a; a };\n"
+        ),
         vec![
             "LUS2040: `limit` is a top-level definition, and nothing writes it: bind a local, \
              `limit_now = limit;`"

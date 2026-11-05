@@ -140,7 +140,9 @@ fn a_form_with_no_type_of_its_own_against_a_type_of_another_kind_is_a_mismatch()
     // The type is written, so "cannot infer" would send the writer to add a
     // type that is there: it is a mismatch, with what was found as a word.
     for (form, found, _) in FORMS_WITH_NO_TYPE {
-        let out = main(&format!("public external one: Natural;\npublic bad: Unit = {form};\n"));
+        let out = main(&format!(
+            "public external one: Natural;\npublic bad: Unit = {form};\n"
+        ));
         assert_eq!(out.codes(), vec!["LUS2001"], "for {form}");
         assert_eq!(out.field("expected"), vec!["Unit"], "for {form}");
         assert_eq!(out.field("found"), vec![found], "for {form}");
@@ -152,10 +154,14 @@ fn a_form_with_no_type_of_its_own_and_no_type_to_go_by_cannot_be_inferred() {
     // The expected type is an unknown, or there is none at all: the type is
     // not known yet, which is what LUS2002 says.
     for (form, _, reason) in FORMS_WITH_NO_TYPE {
-        let hole = main(&format!("public external one: Natural;\npublic bad: _ = {form};\n"));
+        let hole = main(&format!(
+            "public external one: Natural;\npublic bad: _ = {form};\n"
+        ));
         assert_eq!(hole.codes(), vec!["LUS2002"], "for {form}");
         assert_eq!(hole.field("reason"), vec![reason], "for {form}");
-        let none = main(&format!("public external one: Natural;\npublic bad = {form};\n"));
+        let none = main(&format!(
+            "public external one: Natural;\npublic bad = {form};\n"
+        ));
         assert_eq!(none.codes(), vec!["LUS2002"], "for {form}");
         assert_eq!(none.field("reason"), vec![reason], "for {form}");
     }
@@ -450,7 +456,8 @@ fn a_call_and_a_lambda_raise_the_same_two_errors() {
         vec!["this call takes 2 arguments and got 1"]
     );
     assert_eq!(count.field("parameters"), vec!["a", "b"]);
-    let lambda = with_calls("public f: function (a: Natural) -> Natural = function (a, b) { a };\n");
+    let lambda =
+        with_calls("public f: function (a: Natural) -> Natural = function (a, b) { a };\n");
     assert_eq!(
         lambda.messages(),
         vec!["this lambda takes 1 parameter and got 2"]
@@ -461,7 +468,8 @@ fn a_call_and_a_lambda_raise_the_same_two_errors() {
     let named = with_calls("public n: Natural = id(x = one, U = Natural);\n");
     assert_eq!(named.messages(), vec!["`U` is not a binder of `id`"]);
     assert_eq!(named.field("binders"), vec!["T", "x"]);
-    let bound = with_calls("public f: function (T: Type, a: T) -> T = function (a, U = u) { a };\n");
+    let bound =
+        with_calls("public f: function (T: Type, a: T) -> T = function (a, U = u) { a };\n");
     assert_eq!(
         bound.messages(),
         vec!["`U` is not a binder this lambda may bind by name"]
@@ -553,7 +561,8 @@ fn an_argument_by_name_is_known_when_a_positional_one_is_compared() {
 
 #[test]
 fn an_argument_by_name_that_is_wrong_for_its_binder_is_a_mismatch() {
-    let (codes, messages, _) = with_order("public external n: Natural;\npublic bad: Natural = id(x = n, T = n);\n");
+    let (codes, messages, _) =
+        with_order("public external n: Natural;\npublic bad: Natural = id(x = n, T = n);\n");
     assert_eq!(codes, vec!["LUS2001"]);
     assert_eq!(messages, vec!["expected `Type`, found `Natural`"]);
 }
@@ -780,7 +789,10 @@ public external one: Natural;
 fn a_block_binds_a_name_and_gives_its_last_statement() {
     let out = with_calls("public n: Natural = { x = one; twice(x, x) };\n");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.dump, "n : Natural\nn = { x: Natural = one; twice(x, x); }\n");
+    assert_eq!(
+        out.dump,
+        "n : Natural\nn = { x: Natural = one; twice(x, x); }\n"
+    );
 }
 
 #[test]
@@ -792,7 +804,8 @@ fn a_binding_with_a_declared_type_checks_its_value_against_it() {
 
 #[test]
 fn a_binding_whose_value_is_no_such_type_is_a_mismatch() {
-    let out = with_calls("public external T: ghost Type;\npublic n: Natural = { x: T = one; one };\n");
+    let out =
+        with_calls("public external T: ghost Type;\npublic n: Natural = { x: T = one; one };\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);
 }
 
@@ -1152,7 +1165,11 @@ fn a_hole_in_a_declared_type_is_solved_by_the_body_and_written_back() {
          public v: ArrayList(_, one) = mk(one);\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert!(out.dump.contains("v : ArrayList(Natural, one)"), "{}", out.dump);
+    assert!(
+        out.dump.contains("v : ArrayList(Natural, one)"),
+        "{}",
+        out.dump
+    );
     assert!(out.types_are_clean, "a stored type holds a metavariable");
 }
 
@@ -1252,14 +1269,18 @@ fn an_equation_on_a_call_of_an_axiom_waits_until_its_argument_is_known() {
     // `natural` is an `external`, so nothing unfolds `natural(?n)`: what it is turns on
     // its argument alone. The equation waits, the next argument says the
     // count is 1, and `natural(1)` is `1` (`lang.md` 2.11).
-    let out = with_nat_of_u64(&format!("{A_COUNT}public held: Natural = cell(.Reflexivity, one);\n"));
+    let out = with_nat_of_u64(&format!(
+        "{A_COUNT}public held: Natural = cell(.Reflexivity, one);\n"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
 }
 
 #[test]
 fn such_an_equation_is_a_mismatch_once_its_argument_is_known() {
     // The wait hides nothing: with the count known the call is what it is.
-    let out = with_nat_of_u64(&format!("{A_COUNT}public held: Natural = cell(.Reflexivity, two);\n"));
+    let out = with_nat_of_u64(&format!(
+        "{A_COUNT}public held: Natural = cell(.Reflexivity, two);\n"
+    ));
     assert_eq!(out.codes(), vec!["LUS2001"], "{:?}", out.messages());
     assert_eq!(out.field("expected"), vec!["1"]);
     assert_eq!(out.field("found"), vec!["2"]);

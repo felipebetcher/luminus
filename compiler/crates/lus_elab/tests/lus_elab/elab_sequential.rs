@@ -271,7 +271,10 @@ both = tracked function (
 ",
         "LUS4019",
     );
-    assert!(shown.contains("the content holds a `SequentialCell`"), "{shown}");
+    assert!(
+        shown.contains("the content holds a `SequentialCell`"),
+        "{shown}"
+    );
 }
 
 /// Two `.Sequential` invariants, each over one sequential cell: the outer

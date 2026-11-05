@@ -46,7 +46,8 @@ public external PartLess: function (p: Part, q: Part) -> ghost Type;
 ";
 
 /// What `main.lus` takes from `memory`.
-const NAMES: &str = "(Part, part_sum, part_half, part_product, PartLessOrEqual, PartLess) = std.memory;\n";
+const NAMES: &str =
+    "(Part, part_sum, part_half, part_product, PartLessOrEqual, PartLess) = std.memory;\n";
 
 /// What one run left: the errors, and every hole the checker looked at.
 struct Out {

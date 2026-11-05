@@ -162,8 +162,9 @@ fn a_write_with_a_half_is_refused() {
          };\n",
     );
     assert!(
-        out.text
-            .contains("`p.dereference` needs part 1: 1/2 is here, 1/2 went to `keep_half` at line 12"),
+        out.text.contains(
+            "`p.dereference` needs part 1: 1/2 is here, 1/2 went to `keep_half` at line 12"
+        ),
         "{}",
         out.text
     );

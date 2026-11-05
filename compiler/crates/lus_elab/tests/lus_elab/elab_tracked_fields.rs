@@ -10,7 +10,9 @@ use std_lib::{Out, run};
 
 /// A pair of a number and a token: in the program it is of class `linear`.
 fn pair(n: &str, text: &str) -> String {
-    format!("public external Tok: tracked Type;\npublic Pair = type {{ Pair(n: {n}, t: Tok) }};\n{text}")
+    format!(
+        "public external Tok: tracked Type;\npublic Pair = type {{ Pair(n: {n}, t: Tok) }};\n{text}"
+    )
 }
 
 fn accepted(text: &str) -> Out {

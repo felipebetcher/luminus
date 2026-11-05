@@ -1670,8 +1670,8 @@ fn with_arithmetic() -> (Machine, [GlobalId; 3]) {
     let a = m.fx.erased("a", nat);
     let b = m.fx.erased("b", nat);
     let nat_nat = m.fx.b.pi(&[a, b], nat);
-    let [add, rem] =
-        ["natural_sum", "rem"].map(|name| m.fx.declare(name, nat_nat, None, GlobalKind::Extern, true));
+    let [add, rem] = ["natural_sum", "rem"]
+        .map(|name| m.fx.declare(name, nat_nat, None, GlobalKind::Extern, true));
     let builtins = m.fx.b.signature.builtins_mut();
     builtins.set(Known::PreludeAdd, Found::Global(add));
     builtins.set(Known::PreludeRem, Found::Global(rem));

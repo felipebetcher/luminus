@@ -116,14 +116,21 @@ fn a_register_and_the_whole_block_are_read_in_turn() {
 
 #[test]
 fn a_cell_that_holds_a_value_used_once_cannot_be_freed() {
-    let out = run("public Rec = linear type { public Rec(item: u64, t: Heap) };\n\
+    let out = run(
+        "public Rec = linear type { public Rec(item: u64, t: Heap) };\n\
          public f = function (cell: Pointer(Rec), access: Access(cell, .Uninitialized), allocation: Allocation(cell), heap: Heap, t: Heap)\n\
          \x20   -> (heap: Heap) {\n\
          \x20   mutable cell.dereference = .Rec(item = 1, t = t);\n\
          \x20   memory.deallocate(at = cell);\n\
-         };\n");
+         };\n",
+    );
     assert_eq!(out.codes, vec!["LUS4006".to_string()], "{}", out.text);
-    assert!(out.text.contains("it cannot be freeing_appends_cell_to_free_chain"), "{}", out.text);
+    assert!(
+        out.text
+            .contains("it cannot be freeing_appends_cell_to_free_chain"),
+        "{}",
+        out.text
+    );
 }
 
 #[test]

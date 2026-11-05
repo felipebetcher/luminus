@@ -235,7 +235,10 @@ impl<'r> Fx<'_, 'r> {
         G(self.names.length, vec![t, list])
     }
     fn add(&self, a: E, b: E) -> E {
-        G(set(self.b.global(Known::PreludeAdd), "natural_sum"), vec![a, b])
+        G(
+            set(self.b.global(Known::PreludeAdd), "natural_sum"),
+            vec![a, b],
+        )
     }
     /// The content of a `ArrayList` after `set(index, x)`.
     fn vec_after_set(&self) -> E {

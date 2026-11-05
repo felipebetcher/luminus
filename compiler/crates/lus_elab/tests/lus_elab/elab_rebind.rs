@@ -188,7 +188,10 @@ fn two_fields_that_depend_on_each_other_are_replaced_one_after_the_other() {
 
 #[test]
 fn one_field_of_a_pair_that_depends_on_the_other_does_not_fit() {
-    let out = over_vec("ArrayList(Natural, 3)", "    mutable v.count = four;\n    v");
+    let out = over_vec(
+        "ArrayList(Natural, 3)",
+        "    mutable v.count = four;\n    v",
+    );
     assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
     assert_eq!(out.field("path"), vec!["v.ok".to_string()]);
 }
@@ -197,7 +200,10 @@ fn one_field_of_a_pair_that_depends_on_the_other_does_not_fit() {
 fn a_whole_read_with_nothing_rebound_is_the_variable() {
     let out = over_vec("ArrayList(Natural, 3)", "    v");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.body(), "go = function (v: ArrayList(Natural, 3)) { v; }");
+    assert_eq!(
+        out.body(),
+        "go = function (v: ArrayList(Natural, 3)) { v; }"
+    );
 }
 
 // ---- a tuple ----------------------------------------------------------------
@@ -249,7 +255,10 @@ fn a_write_inside_a_branch_reaches_the_block_after_the_match() {
 
 #[test]
 fn a_nested_rebind_is_read_at_each_depth() {
-    let out = over_box("Natural", "    mutable b.inner.count = four;\n    b.inner.count");
+    let out = over_box(
+        "Natural",
+        "    mutable b.inner.count = four;\n    b.inner.count",
+    );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body(),
@@ -259,7 +268,10 @@ fn a_nested_rebind_is_read_at_each_depth() {
 
 #[test]
 fn a_field_beside_a_nested_rebind_is_the_projection_of_the_projection() {
-    let out = over_box("Bag(Natural)", "    mutable b.inner.count = four;\n    b.inner.items");
+    let out = over_box(
+        "Bag(Natural)",
+        "    mutable b.inner.count = four;\n    b.inner.items",
+    );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body(),
@@ -290,8 +302,9 @@ fn the_record_around_a_nested_rebind_is_put_together_again_too() {
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
-        out.body()
-            .contains("Box(Natural, four, ArrayList(Natural, four, _, b.inner.items, _'1), b.tag);"),
+        out.body().contains(
+            "Box(Natural, four, ArrayList(Natural, four, _, b.inner.items, _'1), b.tag);"
+        ),
         "{}",
         out.body()
     );
@@ -312,7 +325,8 @@ fn a_field_that_does_not_exist_is_no_field() {
 
 #[test]
 fn a_local_that_is_no_record_has_no_field_to_rebind() {
-    let out = main("go = function (n: Natural) -> Natural {\n    mutable n.count = four;\n    n\n};\n");
+    let out =
+        main("go = function (n: Natural) -> Natural {\n    mutable n.count = four;\n    n\n};\n");
     assert_eq!(out.codes(), vec!["LUS2011".to_string()]);
     assert_eq!(out.field("type"), vec!["Natural".to_string()]);
     assert_eq!(out.field("fields"), Vec::<String>::new());

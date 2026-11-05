@@ -90,7 +90,8 @@ impl Prelude {
         let n_index = builder.erased("n", nat_ty);
         let le = builder.declare_type("NaturalLessOrEqual", &[m_param], &[n_index]);
         let m_in_result = builder.var(0);
-        let le_refl = builder.declare_ctor(le, "view_less_or_equal_is_reflexive", &[], &[m_in_result]);
+        let le_refl =
+            builder.declare_ctor(le, "view_less_or_equal_is_reflexive", &[], &[m_in_result]);
         // The fields are under the parameter `m`, so `m` is index 1 under `k`.
         // `k` is mentioned by `rest`, so it is implicit: `le_step(rest, k: k)`.
         let k_field = builder.implicit(Mark::Erased, "k", nat_ty);
@@ -305,7 +306,10 @@ fn functions_print() {
 
     // add, as `prelude.lus` writes it.
     let term = add_of_the_prelude(b, prelude.nat, prelude.zero, prelude.succ, nat_ty);
-    cases.add("natural_sum, a local function that calls itself", &b.print(term));
+    cases.add(
+        "natural_sum, a local function that calls itself",
+        &b.print(term),
+    );
 
     // A loop, which is the same node with another kind.
     // The body stands under the binder and then the loop itself, so the loop
@@ -1171,7 +1175,10 @@ fn a_key_binder_is_written_with_const_before_its_type() {
     let n = Binder { key: true, ..n };
     let x = b.binder(Mark::Many, "x", nat_ty);
     let ty = b.pi(&[n, x], nat_ty);
-    assert_eq!(b.print(ty), "function (n: constant Natural, x: Natural) -> Natural");
+    assert_eq!(
+        b.print(ty),
+        "function (n: constant Natural, x: Natural) -> Natural"
+    );
 }
 
 #[test]
@@ -1250,7 +1257,10 @@ fn a_definition_of_another_module_is_written_behind_its_module() {
     // A name of the file itself is written bare.
     assert_eq!(print(add_term), "natural_sum");
     // With no hook every name is bare, which is what a dump writes.
-    assert_eq!(print_under(b, &["items"], renamed), "ArrayList(Natural, items)");
+    assert_eq!(
+        print_under(b, &["items"], renamed),
+        "ArrayList(Natural, items)"
+    );
 }
 
 #[test]

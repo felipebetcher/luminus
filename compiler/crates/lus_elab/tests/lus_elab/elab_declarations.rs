@@ -104,5 +104,8 @@ fn const_at_the_head_of_a_result_stands_on_a_type_of_class_zero() {
 /// checker's by its class (`lang.md` 2.15).
 #[test]
 fn const_on_a_term_of_class_zero_says_nothing() {
-    fails("LUS2018", "pick = function (n: Natural) -> Natural { constant n };\n");
+    fails(
+        "LUS2018",
+        "pick = function (n: Natural) -> Natural { constant n };\n",
+    );
 }

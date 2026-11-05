@@ -613,8 +613,8 @@ impl Builder {
         let [unsigned, signed] =
             ["Unsigned", "Signed"].map(|name| self.declare_ctor(sign, name, &[], &[]));
         let width = self.declare_type_of("Width", &[], &[], Some(Class::Zero));
-        let widths =
-            ["Bits8", "Bits16", "Bits32", "Bits64"].map(|name| self.declare_ctor(width, name, &[], &[]));
+        let widths = ["Bits8", "Bits16", "Bits32", "Bits64"]
+            .map(|name| self.declare_ctor(width, name, &[], &[]));
         // extern Integer: function (sign: Sign, width: Width) -> free Type;
         let sign_ty = self.type_con(sign);
         let sign_of = self.written(Written::None, "sign", sign_ty);
@@ -992,7 +992,13 @@ fn define_add(
         nat_ty,
         &[(zero, zero_body), (succ, succ_body)],
     );
-    let value = b.fix("natural_sum", &[a, second], nat_ty, body, Unfold::Transparent);
+    let value = b.fix(
+        "natural_sum",
+        &[a, second],
+        nat_ty,
+        body,
+        Unfold::Transparent,
+    );
     b.define("natural_sum", ty, value)
 }
 
@@ -1052,7 +1058,8 @@ impl Memory {
         let heap_id = b.declare("Heap", one);
         let heap_ty = b.global(heap_id);
         let many = b.sort_of(SortClass::Many);
-        let str_type = b.declare_global("Text", many, None, Unfold::Transparent, GlobalKind::Extern);
+        let str_type =
+            b.declare_global("Text", many, None, Unfold::Transparent, GlobalKind::Extern);
 
         // List = ghost type (T: Type) { Nil; Prepend(head: T, tail: List(T)); };
         let sort = b.sort();

@@ -265,7 +265,9 @@ fn a_definition_elaborated_twice_from_one_checkpoint_gives_the_same_core() {
     assert_eq!(first, second);
     assert_eq!(trace(ctx), after_first);
     assert!(
-        first.text.contains("id(Natural, successor(id(Natural, successor(n))))"),
+        first
+            .text
+            .contains("id(Natural, successor(id(Natural, successor(n))))"),
         "{}",
         first.text
     );

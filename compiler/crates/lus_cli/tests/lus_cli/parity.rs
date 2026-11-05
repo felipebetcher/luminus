@@ -920,7 +920,9 @@ fn a_load_is_a_move_from_memory_and_a_store_is_not() {
     assert!(loads(&compare));
     assert!(loads(&read_instruction("ldr\tx11, [x2, x1, lsl #3]")));
     assert!(!loads(&read_instruction("str\tx11, [x2]")));
-    assert!(!loads(&read_instruction("natural_sum\tx1, x9, x11, lsr #1")));
+    assert!(!loads(&read_instruction(
+        "natural_sum\tx1, x9, x11, lsr #1"
+    )));
 }
 
 #[test]

@@ -213,7 +213,13 @@ fn define_add(
         nat_ty,
         &[(zero, zero_body), (succ, succ_body)],
     );
-    let value = b.fix("natural_sum", &[a, second], nat_ty, body, Unfold::Transparent);
+    let value = b.fix(
+        "natural_sum",
+        &[a, second],
+        nat_ty,
+        body,
+        Unfold::Transparent,
+    );
     b.define("natural_sum", ty, value)
 }
 
@@ -765,7 +771,10 @@ fn force_sees_a_local_definition_until_it_is_popped() {
     // Entering the branch for `successor(k)` teaches that `n` is `successor(k)`.
     cx.push_def(Lvl(0), definition);
     let inside = ok(force(&cx, n));
-    assert_eq!(p.show(&mut cx, &inside, QuoteMode::Folded), "successor(zero)");
+    assert_eq!(
+        p.show(&mut cx, &inside, QuoteMode::Folded),
+        "successor(zero)"
+    );
 
     // Leaving it forgets that again, and the value made before still forces.
     assert!(cx.pop_def());
@@ -1240,7 +1249,10 @@ fn a_builtin_that_is_not_set_fires_no_rule() {
     // The call is glued, and nothing computed it: `natural_sum` is an ordinary
     // definition here.
     assert!(matches!(value, Value::Unfold(..)), "{value:?}");
-    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "natural_sum(3, 4)");
+    assert_eq!(
+        p.show(&mut cx, &value, QuoteMode::Folded),
+        "natural_sum(3, 4)"
+    );
 
     // With the same term and the builtin set, the rule answers at once.
     let mut p = Prelude::new(true);

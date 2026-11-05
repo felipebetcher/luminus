@@ -4258,7 +4258,13 @@ fn one_content<'r>(
         ("i", Entry::Term(ctx.quote(index)?, nat_ty)),
     ];
     let floor = ctx.request_floor();
-    let lemma = crate::call::apply_named(ctx, take_one, &entries, origin, "one_cell_at_index_is_its_content")?;
+    let lemma = crate::call::apply_named(
+        ctx,
+        take_one,
+        &entries,
+        origin,
+        "one_cell_at_index_is_its_content",
+    )?;
     crate::tokens::settle_statement(ctx, floor)?;
     let Some(cast) = cast_cells(ctx, origin, single_term, &range, &alone, lemma.term)? else {
         return Err(made.error());
@@ -5350,7 +5356,11 @@ fn around_cell<'r>(
             ("i", Entry::Term(ctx.quote(k)?, nat_ty)),
         ];
         let (global, name, to) = match unchanged {
-            true => (builtins.global(Known::PreludeMendCell), "pieces_around_cell_rebuild_list", *cells),
+            true => (
+                builtins.global(Known::PreludeMendCell),
+                "pieces_around_cell_rebuild_list",
+                *cells,
+            ),
             false => {
                 entries.push(("value", Entry::Term(ctx.quote(value)?, held)));
                 let written = applied(ctx, update, vec![*elem, *cells, *k, *value])?;
@@ -5416,7 +5426,13 @@ fn around_cell<'r>(
         ("later", Entry::Term(ctx.quote(later)?, held)),
     ];
     let floor = ctx.request_floor();
-    let outer = crate::call::apply_named(ctx, after, &entries, origin, "update_after_cell_moves_into_pieces")?;
+    let outer = crate::call::apply_named(
+        ctx,
+        after,
+        &entries,
+        origin,
+        "update_after_cell_moves_into_pieces",
+    )?;
     crate::tokens::settle_statement(ctx, floor)?;
     let index = applied(ctx, add, vec![next, *m])?;
     let front = applied(ctx, take, vec![held, *k, *cells])?;
@@ -5989,8 +6005,13 @@ fn as_bytes<'r>(
                 ("aligned", Entry::Term(aligned_term, aligned_ty)),
             ];
             let floor = ctx.request_floor();
-            let fact =
-                crate::call::apply_named(ctx, aligned_bytes, &entries, origin, "bytes_keep_alignment")?;
+            let fact = crate::call::apply_named(
+                ctx,
+                aligned_bytes,
+                &entries,
+                origin,
+                "bytes_keep_alignment",
+            )?;
             crate::tokens::settle_statement(ctx, floor)?;
             with_fact(ctx, (fact.term, fact.result), origin, &mut |ctx| {
                 let (held_term, held_ty) = match held {

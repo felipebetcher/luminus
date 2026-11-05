@@ -75,7 +75,10 @@ pub(crate) fn goal_on_depth<S: Terms>(
 ///
 /// `crate::arith::prove_depth`.
 pub(crate) fn below<S: Terms>(kernel: &Kernel<'_, S>, bound: Value, level: Value) -> Option<Value> {
-    let succ = kernel.signature.builtins().ctor(Known::PreludeNatCtorSucc)?;
+    let succ = kernel
+        .signature
+        .builtins()
+        .ctor(Known::PreludeNatCtorSucc)?;
     let above = Value::new(ValueKind::Ctor(succ, few![bound]));
     crate::arith::natural_at_most_call(kernel, above, level)
 }

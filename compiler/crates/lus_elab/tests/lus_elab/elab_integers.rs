@@ -204,12 +204,16 @@ fn a_literal_in_the_range_of_each_type_is_a_literal_of_that_type() {
 
 #[test]
 fn two_literals_of_one_type_are_the_same_when_their_numbers_are() {
-    let same = run("public Same = type (x: i8, y: i8) { public Reflexivity: Self(x, x) };\n\
+    let same = run(
+        "public Same = type (x: i8, y: i8) { public Reflexivity: Self(x, x) };\n\
          public below: Same(-1, -1) = .Reflexivity;\n\
-         public above: Same(127, 127) = .Reflexivity;\n");
+         public above: Same(127, 127) = .Reflexivity;\n",
+    );
     assert_eq!(codes(&same), none());
-    let apart = run("public Same = type (x: i8, y: i8) { public Reflexivity: Self(x, x) };\n\
-         public apart: Same(-1, 1) = .Reflexivity;\n");
+    let apart = run(
+        "public Same = type (x: i8, y: i8) { public Reflexivity: Self(x, x) };\n\
+         public apart: Same(-1, 1) = .Reflexivity;\n",
+    );
     assert_eq!(apart.codes(), vec!["LUS2001"]);
 }
 
@@ -305,9 +309,12 @@ fn a_literal_operand_takes_the_keys_the_other_operand_gives() {
 
 #[test]
 fn a_literal_at_keys_that_are_not_closed_is_an_error() {
-    let out = run("public f = function (sign: Sign, width: Width) -> MachineInteger(sign, width) { 5 };\n");
+    let out = run(
+        "public f = function (sign: Sign, width: Width) -> MachineInteger(sign, width) { 5 };\n",
+    );
     assert_eq!(out.codes(), vec!["LUS2002"]);
-    let half = run("public f = function (width: Width) -> MachineInteger(.Signed, width) { -1 };\n");
+    let half =
+        run("public f = function (width: Width) -> MachineInteger(.Signed, width) { -1 };\n");
     assert_eq!(half.codes(), vec!["LUS2002"]);
 }
 
@@ -334,10 +341,14 @@ fn a_field_of_an_integer_type_gives_its_tuple_a_size() {
 
 #[test]
 fn an_integer_type_at_a_width_that_is_not_closed_counts_as_having_a_size() {
-    let out = run("public flat = function (width: Width) -> NoSize(MachineInteger(.Signed, width)) { _ };\n");
+    let out = run(
+        "public flat = function (width: Width) -> NoSize(MachineInteger(.Signed, width)) { _ };\n",
+    );
     assert_eq!(codes(&out), vec!["LUS3003"]);
     // The sign says nothing of the size: a closed width is enough.
-    let sign = run("public flat = function (sign: Sign) -> NoSize(MachineInteger(sign, .Bits16)) { _ };\n");
+    let sign = run(
+        "public flat = function (sign: Sign) -> NoSize(MachineInteger(sign, .Bits16)) { _ };\n",
+    );
     assert_eq!(codes(&sign), vec!["LUS3003"]);
     assert_eq!(
         sign.field("reason"),

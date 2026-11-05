@@ -364,7 +364,11 @@ fn a_field_whose_content_needs_an_equation_in_scope_is_cast_along_it() {
     assert!(out.dump.contains("cast("), "{}", out.dump);
     // The content of the block is an erased array: the equation the cast
     // goes along is the one between the two arrays (`lang.md` 2.10).
-    assert!(out.dump.contains("equal_contents_give_equal_arrays("), "{}", out.dump);
+    assert!(
+        out.dump.contains("equal_contents_give_equal_arrays("),
+        "{}",
+        out.dump
+    );
     assert!(!out.dump.contains("function (x: List("), "{}", out.dump);
 }
 
@@ -794,8 +798,16 @@ fn a_lambda_with_an_empty_body_mends_a_block_from_its_pieces_and_then_the_record
         &[],
     );
     assert!(out.dump.contains("as_array("), "{}", out.dump);
-    assert!(out.dump.contains("pieces_around_new_value_are_update("), "{}", out.dump);
-    assert!(out.dump.contains("cell_of_offset_range_is_shifted_cell("), "{}", out.dump);
+    assert!(
+        out.dump.contains("pieces_around_new_value_are_update("),
+        "{}",
+        out.dump
+    );
+    assert!(
+        out.dump.contains("cell_of_offset_range_is_shifted_cell("),
+        "{}",
+        out.dump
+    );
     assert!(out.dump.contains("offset_of_offset("), "{}", out.dump);
 }
 

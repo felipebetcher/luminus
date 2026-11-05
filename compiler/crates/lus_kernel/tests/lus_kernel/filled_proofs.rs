@@ -162,7 +162,10 @@ fn the_proofs_the_checker_wrote_are_accepted_and_others_are_refused() {
         let equal = store.add(equal, Origin::CHECKER);
         let wrong = call(&mut store, Term::Global(no_array), &[of, value, equal]);
         store.overwrite_shared(proof, wrong, Origin::CHECKER);
-        assert!(!program.check(&store), "`value_without_array_is_filled` at an array");
+        assert!(
+            !program.check(&store),
+            "`value_without_array_is_filled` at an array"
+        );
         // `held(T, value)`: the value is written by the program, and no
         // value in hand.
         let mut store = program.store.clone();

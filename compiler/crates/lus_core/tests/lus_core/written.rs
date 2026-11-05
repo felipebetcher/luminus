@@ -328,7 +328,10 @@ fn a_call_an_operator_stands_for_prints_as_the_operator_in_a_message() {
     };
     assert_eq!(print(&p, first, true), "x + y + z");
     assert_eq!(print(&p, second, true), "x + { y + z }");
-    assert_eq!(print(&p, second, false), "natural_sum(x, natural_sum(y, z))");
+    assert_eq!(
+        print(&p, second, false),
+        "natural_sum(x, natural_sum(y, z))"
+    );
 }
 
 #[test]
@@ -351,7 +354,10 @@ fn a_match_in_an_error_prints_as_the_source_writes_it() {
         term,
         surface,
     );
-    assert_eq!(text, "match n { .zero { 0 } .successor(predecessor) { predecessor } }");
+    assert_eq!(
+        text,
+        "match n { .zero { 0 } .successor(predecessor) { predecessor } }"
+    );
 
     // A catch-all, and a branch that gives its positional field a name.
     let scrutinee = p.b.var(0);
@@ -448,7 +454,10 @@ fn zonking_reaches_a_meta_in_a_hypothesis_and_in_a_default() {
         "match n { zero => 0, successor(predecessor) with (h: ghost Natural) => predecessor, }"
     );
     let zonked = ok(zonk(&mut cx, Lvl(0), ty));
-    assert_eq!(p.b.print_in(&cx, zonked), "function (x: Natural = Natural) -> Natural");
+    assert_eq!(
+        p.b.print_in(&cx, zonked),
+        "function (x: Natural = Natural) -> Natural"
+    );
 }
 
 // ---- evaluation ------------------------------------------------------------------

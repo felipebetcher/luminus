@@ -8201,7 +8201,13 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     fn op_ctors(&self, node: ExprId) -> Elab<'r, Vec<(String, Vec<Symbol>)>> {
         let cx = self.ctx.cx();
         let signature = cx.signature();
-        let missing = || never(self.ctx, node, "an `await` with no `Operation` of `std.driver`");
+        let missing = || {
+            never(
+                self.ctx,
+                node,
+                "an `await` with no `Operation` of `std.driver`",
+            )
+        };
         let op = signature
             .builtins()
             .type_con(lus_core::library::Known::DriverOp)
@@ -11129,7 +11135,15 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         list.splice(3..3, self.key_entries());
         let head = self.tree.name_of(names.step);
         let call = self.tree.call(head, &list);
-        let named = ["arguments", "state", "own", "thread", "done", "host", "root"];
+        let named = [
+            "arguments",
+            "state",
+            "own",
+            "thread",
+            "done",
+            "host",
+            "root",
+        ];
         self.keyed_lambda(&["at", "out", "got"], &named, call)
     }
 

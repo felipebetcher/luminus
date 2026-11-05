@@ -1352,7 +1352,10 @@ fn a_mend_with_a_field_at_another_part_than_the_shell_is_refused() {
     w.bind(&mut body, "two_halves_sum_to_whole", halves);
     let (p, old, half) = (w.v(&body, "p"), w.v(&body, "old"), w.c.b.part(1, 2));
     let (at, x) = (w.c.b.field_ref(p, 0, "x"), w.c.b.proj(old, 0, "x"));
-    let (held, right) = (w.c.init_of(u64_ty, x), w.field(&body, "two_halves_sum_to_whole", 1));
+    let (held, right) = (
+        w.c.init_of(u64_ty, x),
+        w.field(&body, "two_halves_sum_to_whole", 1),
+    );
     let spare = w.c.call(w.discard, &[u64_ty, at, held, half, right]);
     w.bind(&mut body, "spare", spare);
     let old = w.v(&body, "old");
@@ -1421,7 +1424,10 @@ fn a_slab_grown(w: &mut World, body: &mut Body, told: fn(&mut World, &Body) -> T
     w.has_type(body, piece, expected);
     // mut s.cap = wide;
     let (s, old) = (w.v(body, "s"), w.v(body, "old"));
-    let (at, cap) = (w.c.b.field_ref(s, 0, "capacity"), w.c.b.proj(old, 0, "capacity"));
+    let (at, cap) = (
+        w.c.b.field_ref(s, 0, "capacity"),
+        w.c.b.proj(old, 0, "capacity"),
+    );
     let (held, piece) = (w.c.init_of(u64_ty, cap), w.field(body, "pieces", 0));
     // Over a content of class `free` a write is `forget` then `write`
     // (`lang.md` 2.10).

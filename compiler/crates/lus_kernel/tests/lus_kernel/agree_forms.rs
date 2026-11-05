@@ -1291,7 +1291,11 @@ fn field_address(how: Address) -> (Fm, GlobalId) {
         Address::DataLeftOut | Address::DataAtThree => {
             let left_out = E::TupleTy(vec![
                 entry("#capacity", Written::Ghost, u.clone()),
-                entry("self", Written::None, call(E::Global(rows), &[v("#capacity")])),
+                entry(
+                    "self",
+                    Written::None,
+                    call(E::Global(rows), &[v("#capacity")]),
+                ),
             ]);
             let declared = match how {
                 Address::DataLeftOut => left_out,

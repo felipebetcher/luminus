@@ -120,7 +120,12 @@ fn a_constant_is_read_through_the_frozen_of_its_address() {
          };\n",
         &[],
     );
-    assert_eq!(count(&out.dump, "= Frozen(limit.pointer)"), 1, "{}", out.dump);
+    assert_eq!(
+        count(&out.dump, "= Frozen(limit.pointer)"),
+        1,
+        "{}",
+        out.dump
+    );
     assert_eq!(count(&out.dump, "thaw("), 1, "{}", out.dump);
     assert_eq!(count(&out.dump, "freeze("), 1, "{}", out.dump);
 }
@@ -145,7 +150,12 @@ fn a_table_is_read_at_an_index_from_two_functions() {
          };\n",
         &[],
     );
-    assert_eq!(count(&out.dump, "= Frozen(table.pointer)"), 2, "{}", out.dump);
+    assert_eq!(
+        count(&out.dump, "= Frozen(table.pointer)"),
+        2,
+        "{}",
+        out.dump
+    );
     assert_eq!(count(&out.dump, "read_at("), 2, "{}", out.dump);
 }
 
@@ -168,7 +178,12 @@ fn the_reads_of_a_top_level_constant_name_it_and_not_its_list() {
          };\n",
         &[],
     );
-    assert_eq!(count(&out.dump, "= Frozen(table.pointer)"), 1, "{}", out.dump);
+    assert_eq!(
+        count(&out.dump, "= Frozen(table.pointer)"),
+        1,
+        "{}",
+        out.dump
+    );
     assert_eq!(count(&out.dump, "read_at("), 4, "{}", out.dump);
     assert_eq!(count(&out.dump, "contents("), 0, "{}", out.dump);
     assert!(
@@ -213,7 +228,8 @@ fn the_fact_of_the_address_of_a_local_constant_holds_its_value() {
         &[],
     );
     assert!(
-        out.dump.contains("Initialized(Array(u64, 4), contents(u64, "),
+        out.dump
+            .contains("Initialized(Array(u64, 4), contents(u64, "),
         "{}",
         out.dump
     );

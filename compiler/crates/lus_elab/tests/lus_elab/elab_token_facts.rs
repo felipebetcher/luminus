@@ -612,7 +612,11 @@ fn two_addresses_are_not_apart_without_two_parts_above_one() {
 /// A goal that names neither address states no pair.
 #[test]
 fn a_goal_that_names_no_address_states_no_pair() {
-    let out = run(&two_cells("Access(p, x)", "Access(q, y)", "NaturalLessOrEqual(0, 1)"));
+    let out = run(&two_cells(
+        "Access(p, x)",
+        "Access(q, y)",
+        "NaturalLessOrEqual(0, 1)",
+    ));
     assert_eq!(out.errors, Vec::new(), "{}", out.dump);
     assert!(!out.dump.contains("= apart("), "{}", out.dump);
 }
@@ -844,5 +848,9 @@ fn two_ranges_of_one_array_do_not_meet() {
     );
     let bare = run(&two_ranges(&format!("ghost Access({second}, y)"), ""));
     assert_eq!(codes(&bare), ["LUS3001"], "{:?}", bare.errors);
-    assert!(!bare.dump.contains("= held_ranges_do_not_overlap("), "{}", bare.dump);
+    assert!(
+        !bare.dump.contains("= held_ranges_do_not_overlap("),
+        "{}",
+        bare.dump
+    );
 }

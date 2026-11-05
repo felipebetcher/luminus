@@ -21,15 +21,17 @@ fn a_list_literal_needs_the_list_of_the_prelude() {
 
 #[test]
 fn the_step_ref_needs_the_ref_of_memory() {
-    let out = main("public f = function (x: Natural) -> Natural {\n    p = x.pointer;\n    x\n};\n");
+    let out =
+        main("public f = function (x: Natural) -> Natural {\n    p = x.pointer;\n    x\n};\n");
     lacks(&out, "Pointer", "memory");
 }
 
 /// The library has `Array` and no `Pointer`.
 #[test]
 fn a_write_through_an_index_needs_the_ref_of_memory() {
-    let prelude =
-        format!("{PRELUDE}public external Array: function (T: linear Type, n: Natural) -> linear Type;\n");
+    let prelude = format!(
+        "{PRELUDE}public external Array: function (T: linear Type, n: Natural) -> linear Type;\n"
+    );
     let out = files(&[
         ("lib/prelude.lus", &prelude),
         (

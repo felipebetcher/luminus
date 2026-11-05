@@ -55,7 +55,8 @@ impl Fixture {
         let lt_ty = b.pi(&[a, second], proof);
         let lt = b.declare("NaturalLess", lt_ty);
         let many = b.sort_of(SortClass::Many);
-        let str_type = b.declare_global("Text", many, None, Unfold::Transparent, GlobalKind::Extern);
+        let str_type =
+            b.declare_global("Text", many, None, Unfold::Transparent, GlobalKind::Extern);
         let builtins = b.signature.builtins_mut();
         builtins.set(Known::EffectsStr, Found::Global(str_type));
         Fixture {

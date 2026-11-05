@@ -605,7 +605,10 @@ fn a_local_function_is_the_function_type_of_its_telescope() {
     let two = p.b.nat_lit(2);
     let call = p.b.app(fix, &[one, two]);
     let mut run = Run::of(p, &region);
-    assert_eq!(run.type_text(fix), "function (a: Natural, b: Natural) -> Natural");
+    assert_eq!(
+        run.type_text(fix),
+        "function (a: Natural, b: Natural) -> Natural"
+    );
     assert_eq!(run.type_text(call), "Natural");
 
     // The self name inside the body has the type of the function itself: the
@@ -615,7 +618,10 @@ fn a_local_function_is_the_function_type_of_its_telescope() {
     run.bind("y", nat_ty);
     let itself = run.bind_value("again", pi);
     let term = run.at(itself);
-    assert_eq!(run.type_text(term), "function (a: Natural, b: Natural) -> Natural");
+    assert_eq!(
+        run.type_text(term),
+        "function (a: Natural, b: Natural) -> Natural"
+    );
 }
 
 #[test]
@@ -657,8 +663,13 @@ fn a_literal_has_the_type_it_carries_or_the_checker_knows() {
     let pointee = p.b.erased("T", sort);
     let sort = p.b.sort();
     let ref_ty = p.b.pi(&[pointee], sort);
-    let ref_type =
-        p.b.declare_global("Pointer", ref_ty, None, Unfold::Transparent, GlobalKind::Extern);
+    let ref_type = p.b.declare_global(
+        "Pointer",
+        ref_ty,
+        None,
+        Unfold::Transparent,
+        GlobalKind::Extern,
+    );
     p.b.signature
         .builtins_mut()
         .set(Known::EffectsStr, Found::Global(str_type));
