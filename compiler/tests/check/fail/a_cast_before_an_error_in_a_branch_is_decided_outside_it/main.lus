@@ -9,7 +9,7 @@ public Span = type (from: Natural, to: Natural) { Span(width: u64) };
 
 width_of = function (c: Natural, d: Natural, s: Span(c, d)) -> u64 { s.width };
 
-public Pick = type (n: Natural) { Here: Self(.Zero), There(k: Natural): Self(.Successor(k)) };
+public Pick = type (n: Natural) { Here: Self(.Zero), There(k: Natural = _): Self(.Successor(k)) };
 
 public IsP = type (n: Natural = _, q: Pick(n)) { Mk };
 

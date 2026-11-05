@@ -449,7 +449,7 @@ public rotation = function (w: Natural, s: Natural, n: Natural) -> Natural {
 // NaturalLessOrEqual(m, n): m <= n. `m` is a parameter (same in every constructor), `n` an index.
 public NaturalLessOrEqual = type (m: Natural, n: Natural) {
     public LessOrEqualReflexive: Self(m, m),
-    public LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),
+    public LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),
 };
 
 // NaturalLess(m, n): m < n, defined as m + 1 <= n.
@@ -1451,7 +1451,7 @@ public external depth: function (P: Type) -> Natural;
 // nothing of it reaches the binary.
 
 public Accessible = ghost type (T: Type = _, less: function (small: T, big: T) -> ghost Type, x: T) {
-    public Accessible(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),
+    public Accessible(below: function (y: T = _, smaller: less(y, x)) -> Self(less, y)),
 };
 
 // Everything below n is accessible. Recursion is on n, at n1, the

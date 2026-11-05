@@ -9,5 +9,5 @@
 
 Bad = type {
     Leaf,
-    Node(n: Name, fact: Invariant(n, (k: ghost function (x: Self) -> u64), .Atomic, 1)),   //~ ERROR LUS5004
+    Node(n: Name = _, fact: Invariant(n, (k: ghost function (x: Self) -> u64), .Atomic, 1)),   //~ ERROR LUS5004
 };

@@ -693,7 +693,7 @@ public at_least_joins: Joins(AtLeast) = .Joins(
 );
 
 // The decision of equality of Unit, for a set of values agreed on.
-public equal_unit = ghost function (a: Unit = _, b: Unit = _) -> Decision(a == b) {
+public equal_unit = ghost function (a: Unit, b: Unit) -> Decision(a == b) {
     match a { .Unit { match b { .Unit { .Yes(proof = .Reflexivity) } } } }
 };
 

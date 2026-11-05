@@ -449,7 +449,7 @@ public rotation = function (w: Natural, s: Natural, n: Natural) -> Natural {
 // NaturalLessOrEqual(m, n): m <= n. `m` is a parameter (same in every constructor), `n` an index.
 public NaturalLessOrEqual = type (m: Natural, n: Natural) {
     public LessOrEqualReflexive: Self(m, m),
-    public LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),
+    public LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),
 };
 
 // NaturalLess(m, n): m < n, defined as m + 1 <= n.

@@ -4,7 +4,7 @@
 // with `k` as `x`, and the hole reads it (lang.md 3.1).
 
 Step = type (low: Natural, high: Natural) {
-    Up(k: Natural): Self(k, .Successor(k)),
+    Up(k: Natural = _): Self(k, .Successor(k)),
 };
 
 below = function (x: Natural = _, a: Natural, b: Natural, step: Step(x, a + b)) -> Natural {

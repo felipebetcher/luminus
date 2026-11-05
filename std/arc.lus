@@ -167,15 +167,15 @@ Sound = function (state: Pieces) -> ghost Type {
 //           parts
 //   Last    the only handle goes
 Moves = ghost type (from: Pieces, to: Pieces) {
-    Clone(handles: Natural, out: Part, q: Part): Self(
+    Clone(handles: Natural = _, out: Part = _, q: Part = _): Self(
         .Pieces(.Held(.Total(handles, out)), .Units(0, q)),
         .Pieces(.Held(.Total(.Successor(handles), out)), .Units(1, q)),
     ),
-    Drop(others: Natural, rest: Part, q: Part): Self(
+    Drop(others: Natural = _, rest: Part = _, q: Part = _): Self(
         .Pieces(.Held(.Total(.Successor(.Successor(others)), q + rest)), .Units(0, q)),
         .Pieces(.Held(.Total(.Successor(others), rest)), .Nothing),
     ),
-    Last(out: Part, q: Part): Self(
+    Last(out: Part = _, q: Part = _): Self(
         .Pieces(.Held(.Total(1, out)), .Units(0, q)),
         .Pieces(.Held(.Total(0, out)), .Nothing),
     ),

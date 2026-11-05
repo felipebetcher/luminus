@@ -317,7 +317,7 @@ public Waiter = tracked type (Done: function (m: Name, w: View) -> ghost Type, w
 // and that the thread has seen it. A join gives it, and `ended` takes the
 // cell with it.
 public Over = ghost type (word: Pointer(u64), id: Name) {
-    public Over(r: Write, wrote: atomic.Wrote(id, r, 1), saw: In(view(r))),
+    public Over(r: Write = _, wrote: atomic.Wrote(id, r, 1), saw: In(view(r))),
 };
 
 // Makes the promise of a task's end from the whole access to its word, which
@@ -680,7 +680,7 @@ meet_settle = tracked function (
 ) -> (
     got: match ok {
         .Yes { Unit }
-        .No { (r: Write, wrote: atomic.Wrote(id, r, found), saw: In(view(r))) }
+        .No { (r: Write = _, wrote: atomic.Wrote(id, r, found), saw: In(view(r))) }
     },
     state: ghost u64,
     w: Write,
@@ -3921,23 +3921,23 @@ public asked_yield = function (operation: ghost YieldOperation, bound: ghost Bou
 // mail is the read `asked` so: the reply is to `asked`, and it is built from
 // the tokens of `now`. It is erased.
 public Laid = ghost type (asked: ReadOperation, now: ReadOperation) {
-    public Asked(operation: ReadOperation): Self(operation, operation),
+    public Asked(operation: ReadOperation = _): Self(operation, operation),
     public Read(
-        file: Descriptor,
-        waits: Waits,
-        given: Open(file, waits),
-        nonblocking: Free(waits),
-        n: Natural,
-        buffer: Pointer(Array(u8, n)),
-        before: Array(u8, n),
-        lent: Access(buffer, before),
-        size: u64,
-        whole: size == n,
-        full: Filled(before),
-        open: Open(file, waits),
-        after: Array(u8, n),
-        access: Access(buffer, after),
-        still: Filled(after),
+        file: Descriptor = _,
+        waits: Waits = _,
+        given: Open(file, waits) = _,
+        nonblocking: Free(waits) = _,
+        n: Natural = _,
+        buffer: Pointer(Array(u8, n)) = _,
+        before: Array(u8, n) = _,
+        lent: Access(buffer, before) = _,
+        size: u64 = _,
+        whole: size == n = _,
+        full: Filled(before) = _,
+        open: Open(file, waits) = _,
+        after: Array(u8, n) = _,
+        access: Access(buffer, after) = _,
+        still: Filled(after) = _,
     ): Self(
         .Read(file, buffer, size, waits = waits, open = given, nonblocking = nonblocking, n = n, before = before, access = lent, whole = whole, full = full),
         .Read(file, buffer, size, waits = waits, open = open, nonblocking = nonblocking, n = n, before = after, access = access, whole = whole, full = still),
@@ -3961,10 +3961,10 @@ public laid_read_is_read_asked = tracked function (
     full: Filled(before),
     laid: Laid(asked, .Read(file, buffer, size, waits = waits, open = open, nonblocking = nonblocking, n = n, before = before, access = access, whole = whole, full = full)),
 ) -> (
-    first: ghost Array(u8, n),
-    given: ghost Open(file, waits),
-    lent: ghost Access(buffer, first),
-    filled: Filled(first),
+    first: ghost Array(u8, n) = _,
+    given: ghost Open(file, waits) = _,
+    lent: ghost Access(buffer, first) = _,
+    filled: Filled(first) = _,
     was: asked == .Read(file, buffer, size, waits = waits, open = given, nonblocking = nonblocking, n = n, before = first, access = lent, whole = whole, full = filled),
 ) {
     match laid {
@@ -3979,15 +3979,15 @@ public laid_read_is_read_asked = tracked function (
 // join `now` in the mail is the join `asked` but for that token: the reply
 // is to `asked`. It is erased.
 public JoinLaid = ghost type (asked: JoinOperation, now: JoinOperation) {
-    public Asked(operation: JoinOperation): Self(operation, operation),
+    public Asked(operation: JoinOperation = _): Self(operation, operation),
     public Join(
-        Done: function (m: Name, w: View) -> ghost Type,
-        head: Pointer(Header),
-        place: Pointer(Header),
-        here: Equal(place, head),
-        key: u64,
-        given: Promised(Done, head),
-        held: Promised(Done, head),
+        Done: function (m: Name, w: View) -> ghost Type = _,
+        head: Pointer(Header) = _,
+        place: Pointer(Header) = _,
+        here: Equal(place, head) = _,
+        key: u64 = _,
+        given: Promised(Done, head) = _,
+        held: Promised(Done, head) = _,
     ): Self(
         .Join(place, key, Done = Done, head = head, here = here, held = given),
         .Join(place, key, Done = Done, head = head, here = here, held = held),
@@ -4005,7 +4005,7 @@ public laid_join_is_join_asked = function (
     key: ghost u64 = _,
     held: ghost Promised(Done, head) = _,
     laid: JoinLaid(asked, .Join(place, key, Done = Done, head = head, here = here, held = held)),
-) -> (given: ghost Promised(Done, head), was: asked == .Join(place, key, Done = Done, head = head, here = here, held = given)) {
+) -> (given: ghost Promised(Done, head) = _, was: asked == .Join(place, key, Done = Done, head = head, here = here, held = given)) {
     match laid {
         .Asked { (.Reflexivity, given = held) }
         .Join(given = g) { (.Reflexivity, given = g) }
@@ -4033,14 +4033,14 @@ public join_lies_again_with_promise_back = function (
 // The same of a wait for the next member of a group, whose loan the look at
 // the group's `waiter` takes and gives back.
 public JoinNextLaid = ghost type (asked: JoinNextOperation, now: JoinNextOperation) {
-    public Asked(operation: JoinNextOperation): Self(operation, operation),
+    public Asked(operation: JoinNextOperation = _): Self(operation, operation),
     public JoinNext(
-        group: Pointer(GroupHead),
-        wg: Name,
-        wid: Name,
-        part: Part,
-        given: WaiterLoan(group, wg, wid, part),
-        loan: WaiterLoan(group, wg, wid, part),
+        group: Pointer(GroupHead) = _,
+        wg: Name = _,
+        wid: Name = _,
+        part: Part = _,
+        given: WaiterLoan(group, wg, wid, part) = _,
+        loan: WaiterLoan(group, wg, wid, part) = _,
     ): Self(
         .JoinNext(group, wg = wg, wid = wid, part = part, loan = given),
         .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan),
@@ -4055,7 +4055,7 @@ public laid_wait_is_wait_asked = function (
     part: Part = _,
     loan: ghost WaiterLoan(group, wg, wid, part) = _,
     laid: JoinNextLaid(asked, .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan)),
-) -> (given: ghost WaiterLoan(group, wg, wid, part), was: asked == .JoinNext(group, wg = wg, wid = wid, part = part, loan = given)) {
+) -> (given: ghost WaiterLoan(group, wg, wid, part) = _, was: asked == .JoinNext(group, wg = wg, wid = wid, part = part, loan = given)) {
     match laid {
         .Asked { (.Reflexivity, given = loan) }
         .JoinNext(given = g) { (.Reflexivity, given = g) }
@@ -6060,15 +6060,15 @@ free_prefix_moves_to_equal_count = function (A: Type = _, l: List(Option(A)), a:
 
 // What a word of the array `live` holds: the mask of the seats of word `j`.
 public LiveWord = ghost type (A: Type = _, c: Content(u64), l: List(Option(A)), j: Natural) {
-    public LiveWord(m: u64, at: c == .Initialized(m), worth: m == taken_mask(chunk(l, j))),
+    public LiveWord(m: u64 = _, at: c == .Initialized(m), worth: m == taken_mask(chunk(l, j))),
 };
 
 // The words of `live` from word `j` on, each the mask of its seats. The
 // index of the words after the first is a field, so a reading of the type
 // meets the family again where it met it (lang.md 3.6).
 public Masked = ghost type (A: Type = _, l: List(Option(A)), cells: List(Content(u64)), j: Natural) {
-    public NoWord(i: Natural): Self(l, .Nil, i),
-    public Word(c: Content(u64), rest: List(Content(u64)), i: Natural, k: Natural, next: k == .Successor(i), word: LiveWord(c, l, i), more: Self(l, rest, k)): Self(l, .Prepend(c, rest), i),
+    public NoWord(i: Natural = _): Self(l, .Nil, i),
+    public Word(c: Content(u64) = _, rest: List(Content(u64)) = _, i: Natural = _, k: Natural = _, next: k == .Successor(i), word: LiveWord(c, l, i), more: Self(l, rest, k)): Self(l, .Prepend(c, rest), i),
 };
 
 live_word_moves_to_equal_index = function (A: Type = _, c: Content(u64) = _, l: List(Option(A)) = _, a: Natural = _, b: Natural = _, same: a == b, word: LiveWord(c, l, a)) -> LiveWord(c, l, b) {

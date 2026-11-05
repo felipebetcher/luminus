@@ -197,13 +197,13 @@ length_set_back = function (chunks: List(Chunk), i: Natural, k: Natural)
 // are one slot.
 
 Laid = ghost type (chunks: List(Chunk), lo: Natural) {
-    End(at: Natural): Self(.Nil, at),
-    Back(at: Natural, k: Natural, after: List(Chunk), wide: 0 < k, more: Self(after, at + k))
+    End(at: Natural = _): Self(.Nil, at),
+    Back(at: Natural = _, k: Natural = _, after: List(Chunk) = _, wide: 0 < k, more: Self(after, at + k))
         : Self(.Prepend(.Back(k), after), at),
     Away(
-        at: Natural,
-        info: Info,
-        after: List(Chunk),
+        at: Natural = _,
+        info: Info = _,
+        after: List(Chunk) = _,
         placed: info.lo == at,
         wide: 0 < info.k,
         more: Self(after, at + info.k),
@@ -409,7 +409,7 @@ empty_pieces_are_unit_of_join = function (a: Pieces = _) -> pieces_join(.Pieces(
 // the parts held of it are 1 at most.
 Out = ghost type (chunks: List(Chunk), infos: Map(Natural, Agreed(Info)), i: Natural, q: Part) {
     Out(
-        info: Info,
+        info: Info = _,
         less_or_equal: q <= 1,
         known: map_lookup(natural_key, infos, i) == .Some(value = .Known(info)),
         away: chunk_at(chunks, i) == .Some(value = .Away(info)),
@@ -441,7 +441,7 @@ Sound = function (state: Pieces) -> ghost Type {
 // and gives its fragment at part 1. `Give` takes a fragment at part 1 back,
 // and the chunk is back.
 Moves = ghost type (from: Pieces, to: Pieces) {
-    Carve(chunks: List(Chunk), info: Info, placed: info.lo == span(chunks), wide: 0 < info.k): Self(
+    Carve(chunks: List(Chunk) = _, info: Info, placed: info.lo == span(chunks), wide: 0 < info.k): Self(
         .Pieces(.Held(chunks), .Nothing, .Nothing),
         .Pieces(
             .Held(with_last(chunks, .Away(info))),
@@ -449,7 +449,7 @@ Moves = ghost type (from: Pieces, to: Pieces) {
             map_singleton(natural_key, length(chunks), 1),
         ),
     ),
-    Give(chunks: List(Chunk), i: Natural, info: Info): Self(
+    Give(chunks: List(Chunk) = _, i: Natural, info: Info): Self(
         .Pieces(
             .Held(chunks),
             map_singleton(natural_key, i, .Known(info)),
@@ -463,7 +463,7 @@ Moves = ghost type (from: Pieces, to: Pieces) {
 // has to name the equation after.
 Case = ghost type (A: Type = _, x: Option(A)) {
     Empty(none: x == .None),
-    Full(value: A, some: x == .Some(value)),
+    Full(value: A = _, some: x == .Some(value)),
 };
 
 case_of = function (A: Type = _, x: Option(A) = _) -> Case(x) {
@@ -501,7 +501,7 @@ none_join = function (F: ghost Type = _, joins: Joins(F), x: Option(F) = _, y: O
 
 // Some entry, with the equation that says it.
 Filled = ghost type (A: Type = _, x: Option(A)) {
-    Filled(value: A, some: x == .Some(value)),
+    Filled(value: A = _, some: x == .Some(value)),
 };
 
 // An entry joined to some entry is some entry.
@@ -1472,7 +1472,7 @@ given_back = function (chunks: List(Chunk) = _, i: Natural = _, info: Info = _, 
 
 // An instance: the name of its ghost state, and its block of `words` words.
 Id = ghost type {
-    Id(name: Name, words: Natural, block: Pointer(Array(u64, words))),
+    Id(name: Name, words: Natural = _, block: Pointer(Array(u64, words))),
 };
 
 // The state of an instance, what a program holds to reach it: the address of

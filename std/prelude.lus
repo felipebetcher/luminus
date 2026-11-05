@@ -1541,7 +1541,7 @@ public Remainder = type (T: Type) {
 };
 
 // Which of two numbers is below the other, by recursion on both.
-decide_order_of_natural = ghost function (a: Natural = _, b: Natural = _) -> Comparison(a < b, a == b, b < a) {
+decide_order_of_natural = ghost function (a: Natural, b: Natural) -> Comparison(a < b, a == b, b < a) {
     match a {
         .Zero {
             match b {
@@ -1553,7 +1553,7 @@ decide_order_of_natural = ghost function (a: Natural = _, b: Natural = _) -> Com
             match b {
                 .Zero { .Greater }
                 .Successor(b1) {
-                    match self(a = a1, b = b1) {
+                    match self(a1, b1) {
                         .Less { .Less }
                         .Equal(proof = same) { .Equal(proof = congruence(function (x) { Natural.Successor(x) }, same)) }
                         .Greater { .Greater }
@@ -1565,7 +1565,7 @@ decide_order_of_natural = ghost function (a: Natural = _, b: Natural = _) -> Com
 };
 
 // Which of two integers is below the other.
-decide_order_of_integer = ghost function (x: Integer = _, y: Integer = _) -> Comparison(x < y, x == y, y < x) {
+decide_order_of_integer = ghost function (x: Integer, y: Integer) -> Comparison(x < y, x == y, y < x) {
     match x == y {
         .Yes(proof = same) { .Equal(proof = same) }
         .No(refutation = differ) {
@@ -1691,7 +1691,7 @@ public external depth: function (P: Type) -> Natural;
 // nothing of it reaches the binary.
 
 public Accessible = ghost type (T: Type = _, less: function (small: T, big: T) -> ghost Type, x: T) {
-    public Accessible(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),
+    public Accessible(below: function (y: T = _, smaller: less(y, x)) -> Self(less, y)),
 };
 
 // Everything below n is accessible. Recursion is on n, at n1, the
@@ -1700,7 +1700,7 @@ public Accessible = ghost type (T: Type = _, less: function (small: T, big: T) -
 // a closed number computes at every step: a recursion that the checker gives
 // a fuel computes at closed arguments (lang.md 2.14), and one whose measure
 // is not closed stops where the fuel is taken apart.
-public every_natural_below_is_accessible = function (n: Natural, m: Natural, smaller: m < n) -> Accessible(Less, m) {
+public every_natural_below_is_accessible = function (n: Natural, m: Natural = _, smaller: m < n) -> Accessible(Less, m) {
     match n {
         .Zero { match smaller { } }
         .Successor(n1) { .Accessible(function (lower) { self(n1, _) }) }
@@ -1710,7 +1710,7 @@ public every_natural_below_is_accessible = function (n: Natural, m: Natural, sma
 // Every Natural is accessible. A fuel parameter starts here: `fuel: Accessible(Less, m) =
 // every_natural_is_accessible()`, and a call from outside leaves it out. `Less` stands
 // unapplied: its instance is the order of Natural, from the table (lang.md 4.7).
-public every_natural_is_accessible = function (n: Natural) -> Accessible(Less, n) {
+public every_natural_is_accessible = function (n: Natural = _) -> Accessible(Less, n) {
     .Accessible(function (smaller) { every_natural_below_is_accessible(n, smaller) })
 };
 
@@ -1743,7 +1743,7 @@ public lexicographic_accessible = function lexicographic_accessible(
     B: Type = _,
     less_a: function (small: A, big: A) -> ghost Type = _,
     less_b: function (small: B, big: B) -> ghost Type = _,
-    all_b: function (b: B) -> Accessible(less_b, b),
+    all_b: function (b: B = _) -> Accessible(less_b, b),
     a: A = _,
     fuel_a: Accessible(less_a, a),
     b: B = _,
@@ -1755,7 +1755,7 @@ public lexicographic_accessible = function lexicographic_accessible(
     (first = a, second = b),
     T = (first: A, second: B),
 ) {
-    inner = function (b: B, fuel_b: Accessible(less_b, b)) -> Accessible(
+    inner = function (b: B = _, fuel_b: Accessible(less_b, b)) -> Accessible(
         function (small, big) { Lexicographic(less_a, less_b, small, big) },
         (first = a, second = b),
         T = (first: A, second: B),
@@ -1785,8 +1785,8 @@ public lexicographic_pairs_are_accessible = function (
     B: Type = _,
     less_a: function (small: A, big: A) -> ghost Type = _,
     less_b: function (small: B, big: B) -> ghost Type = _,
-    all_a: function (a: A) -> Accessible(less_a, a),
-    all_b: function (b: B) -> Accessible(less_b, b),
+    all_a: function (a: A = _) -> Accessible(less_a, a),
+    all_b: function (b: B = _) -> Accessible(less_b, b),
     objective_a: Objective(A),
     objective_b: Objective(B),
     pair: (first: A, second: B) = _,
@@ -2416,7 +2416,7 @@ public Solid = function (T: Type) -> ghost Type {
 };
 
 public Full = ghost type (T: Type = _, content: Content(T)) {
-    public Full(value: T, filled: Filled(value)): Self(.Initialized(value)),
+    public Full(value: T = _, filled: Filled(value)): Self(.Initialized(value)),
 };
 
 // A full content taken apart: the value it holds, that the value is filled,
@@ -2424,7 +2424,7 @@ public Full = ghost type (T: Type = _, content: Content(T)) {
 // cell with it where a step inside the cell asks `.Initialized` of a value
 // (lang.md 4.6).
 public full_content_is_initialized_filled_value = function (T: Type = _, content: Content(T) = _, full: Full(content))
-    -> (value: ghost T, filled: Filled(value), same: content == .Initialized(value)) {
+    -> (value: ghost T = _, filled: Filled(value), same: content == .Initialized(value)) {
     match full {
         .Full(filled, value = value) { (filled, .Reflexivity, value = value) }
     }

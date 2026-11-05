@@ -533,7 +533,7 @@ public waiting_after = function (spins: u64) -> Waiting {
 // A content that holds a value. `Full` says that too, and that the value is
 // filled, which a read owes and takes from `Solid` where it reads.
 public Held = ghost type (T: Type = _, content: Content(T)) {
-    Held(value: T): Self(.Initialized(value)),
+    Held(value: T = _): Self(.Initialized(value)),
 };
 
 // A content that holds a value is full where every value of its type is.

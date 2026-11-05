@@ -9,7 +9,7 @@
 
 (Natural, Equal, NaturalLessOrEqual, List, length, append, Unit) = std.prelude;
 
-taken = function (p: (items: List(u64), same: items == [1, 2, 3, 4])) -> Unit {
+taken = function (p: (items: List(u64) = _, same: items == [1, 2, 3, 4])) -> Unit {
     match p.same {
         .Reflexivity {
             long: length(p.items) == 4 = _;

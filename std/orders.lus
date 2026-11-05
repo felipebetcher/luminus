@@ -31,7 +31,7 @@ public by_key = function (
     K: Type = _,
     key: function (value: T) -> K,
     key_order: Order(K) = _,
-    injective: function (a: T, b: T, same: key(value = a) == key(value = b)) -> a == b,
+    injective: function (a: T = _, b: T = _, same: key(value = a) == key(value = b)) -> a == b,
 ) -> Order(T) {
     .Order(
         function (a, b) { key_order.Less(key(value = a), key(value = b)) },

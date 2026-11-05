@@ -70,14 +70,14 @@ Chained = ghost type (
     after: Option(Pointer(Node)),
     items: List(u64),
 ) {
-    Done(from: Option(Pointer(Node)), to: Option(Pointer(Node))): Self(.Nil, from, to, .Nil, A = A, instance = instance),
+    Done(from: Option(Pointer(Node)) = _, to: Option(Pointer(Node)) = _): Self(.Nil, from, to, .Nil, A = A, instance = instance),
     Link(
-        entry: ghost Entry(A, instance),
-        rest: ghost List(Entry(A, instance)),
-        from: Option(Pointer(Node)),
-        to: Option(Pointer(Node)),
-        item: u64,
-        tail: List(u64),
+        entry: ghost Entry(A, instance) = _,
+        rest: ghost List(Entry(A, instance)) = _,
+        from: Option(Pointer(Node)) = _,
+        to: Option(Pointer(Node)) = _,
+        item: u64 = _,
+        tail: List(u64) = _,
         holds: entry.value == .Node(item, previous = from, next = first_or(rest, to)),
         more: Self(rest, .Some(value = entry.at), to, tail),
     ): Self(.Prepend(entry, rest), from, to, .Prepend(item, tail)),
@@ -171,8 +171,8 @@ Ended = ghost type (
     items: List(u64),
 ) {
     Ended(
-        front: List(u64),
-        item: u64,
+        front: List(u64) = _,
+        item: u64 = _,
         same: items == with_last(front, item),
         chained: Chained(before_last, before, .Some(value = last.at), front),
         holds: last.value == .Node(item, previous = last_or(before, before_last), next = after),

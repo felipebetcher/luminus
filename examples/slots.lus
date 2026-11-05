@@ -33,7 +33,7 @@ keys: Key(u64) = logical.machine_integer_key();
 owned: Joins(Variable(u64)) = logical.variable_joins();
 
 // Whether two settings are one: the comparison of two u64.
-same = ghost function (a: u64 = _, b: u64 = _) -> Decision(a == b) {
+same = ghost function (a: u64, b: u64) -> Decision(a == b) {
     a == b
 };
 
@@ -193,7 +193,7 @@ moved = function (
     at: u64,
     before: Fine(capacity, at, logical.map_lookup(keys, with_slot(slot, .Held(old), rest), at)),
 ) -> Fine(capacity, at, logical.map_lookup(keys, with_slot(slot, .Held(new), rest), at)) {
-    match same(a = at, b = slot) {
+    match same(at, slot) {
         .Yes(proof = one) {
             match one {
                 .Reflexivity {
@@ -303,7 +303,7 @@ agreed = function (
     match rest {
         .Table(_, value) {
             .Sound(_, settled) = holds;
-            match same(a = x, b = y) {
+            match same(x, y) {
                 .Yes(proof = one) { one }
                 .No(refutation = differ) {
                     clash = logical.agreed_join_of_different_is_clash(same, x, y, differ);
@@ -342,7 +342,7 @@ start_owners: VariableMap(u64, u64) = logical.map_singleton(keys, 2, .Held(30));
 
 fresh = function (slot: u64) -> Fine(4, slot, logical.map_lookup(keys, start_owners, slot)) {
     held: Variable(u64) = .Held(30);
-    match same(a = slot, b = 2) {
+    match same(slot, 2) {
         .Yes(proof = one) {
             two: u64 = 2;
             inside: natural(two) < 4 = _;

@@ -5,5 +5,5 @@
 
 NaturalLessOrEqual = type NaturalLessOrEqual (m: Natural, n: Natural) {
     public LessOrEqualReflexive: Self(m, m),
-    LessOrEqualStep(k: Natural, rest: NaturalLessOrEqual(m, k)): NaturalLessOrEqual(m, .Successor(k)),
+    LessOrEqualStep(k: Natural = _, rest: NaturalLessOrEqual(m, k)): NaturalLessOrEqual(m, .Successor(k)),
 };

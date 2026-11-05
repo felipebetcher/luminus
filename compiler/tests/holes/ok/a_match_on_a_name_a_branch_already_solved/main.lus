@@ -10,7 +10,7 @@
 
 Vect = type (n: Natural) {
     VNil: Self(.Zero),
-    VCons(k: Natural, head: Natural, tail: Self(k)): Self(.Successor(k)),
+    VCons(k: Natural = _, head: Natural, tail: Self(k)): Self(.Successor(k)),
 };
 
 Two = type (a: Natural, b: Natural) {

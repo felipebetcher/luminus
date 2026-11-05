@@ -11,7 +11,7 @@ Rd = type {
 };
 
 Laid = ghost type (was: Rd, now: Rd) {
-    Laid(size: u64, n: Natural, whole: Natural, other: Natural, buffer: Pointer(Array(u8, n)), before: Array(u8, n), access: ghost Access(buffer, before), after: Array(u8, n), got: ghost Access(buffer, after)):
+    Laid(size: u64 = _, n: Natural = _, whole: Natural = _, other: Natural = _, buffer: Pointer(Array(u8, n)) = _, before: Array(u8, n) = _, access: ghost Access(buffer, before) = _, after: Array(u8, n) = _, got: ghost Access(buffer, after) = _):
         Self(
             .Rd(size, buffer, n = n, whole = whole, before = before, access = access),
             .Rd(size, buffer, n = n, whole = other, before = after, access = got),

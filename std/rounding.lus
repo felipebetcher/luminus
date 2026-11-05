@@ -1051,7 +1051,7 @@ public increment_reads_only_ratio = function (
     cross: r1 * D2 == r2 * D1,
 ) -> round_increment(mode, negative, q, r1, D1) == round_increment(mode, negative, q, r2, D2) {
     // r1 = 0 exactly where r2 = 0.
-    zeros = function (r1: Natural, r2: Natural, D1: Natural, D2: Natural, pos1: 0 < D1, cross: r1 * D2 == r2 * D1, none: r1 == 0)
+    zeros = function (r1: Natural = _, r2: Natural = _, D1: Natural, D2: Natural, pos1: 0 < D1, cross: r1 * D2 == r2 * D1, none: r1 == 0)
         -> r2 == 0 {
         match r2 {
             .Zero { .Reflexivity }

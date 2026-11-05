@@ -4,11 +4,11 @@
 // hypothesis, and the hole reads it (lang.md 3.1).
 
 Tag = type (n: Natural) {
-    T(k: Natural): Self(.Successor(k)),
+    T(k: Natural = _): Self(.Successor(k)),
 };
 
 Pair = type (n: Natural = _, t: Tag(n)) {
-    Mk(m: Natural): Self(.T(k = m), n = .Successor(m)),
+    Mk(m: Natural = _): Self(.T(k = m), n = .Successor(m)),
 };
 
 f = function (a: Natural, b: Natural, t: Tag(a + b) = _, x: Pair(t, n = a + b)) -> Natural {
