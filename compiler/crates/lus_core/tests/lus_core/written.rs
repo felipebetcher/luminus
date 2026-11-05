@@ -299,6 +299,38 @@ fn a_branch_prints_its_hypotheses_after_its_pattern() {
     );
 }
 
+/// A message writes a call an operator stands for as the operator, grouped
+/// where it would bind otherwise (`lang.md` 2.12); a dump writes the name.
+#[test]
+fn a_call_an_operator_stands_for_prints_as_the_operator_in_a_message() {
+    let mut p = Prelude::new(true);
+    let (x, y, z) = (p.b.var(2), p.b.var(1), p.b.var(0));
+    let add = p.b.global(p.add);
+    let left = p.b.app(add, &[x, y]);
+    let first = p.b.app(add, &[left, z]);
+    let (x, y, z) = (p.b.var(2), p.b.var(1), p.b.var(0));
+    let right = p.b.app(add, &[y, z]);
+    let second = p.b.app(add, &[x, right]);
+    let names = [p.b.name("x"), p.b.name("y"), p.b.name("z")];
+    let print = |p: &Prelude, term, operators| {
+        let options = lus_core::print::PrintOptions {
+            operators,
+            ..lus_core::print::PrintOptions::default()
+        };
+        lus_core::print::print_open_term(
+            &p.b.store,
+            &p.b.signature,
+            &|name| p.b.text(name),
+            &names,
+            term,
+            options,
+        )
+    };
+    assert_eq!(print(&p, first, true), "x + y + z");
+    assert_eq!(print(&p, second, true), "x + { y + z }");
+    assert_eq!(print(&p, second, false), "add(x, add(y, z))");
+}
+
 #[test]
 fn a_match_in_an_error_prints_as_the_source_writes_it() {
     // In an error a `match` is in the grammar of `lang.md` 2.1: a branch is a

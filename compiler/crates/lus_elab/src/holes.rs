@@ -3754,7 +3754,13 @@ impl<'r> Decide<'_, 'r> {
             true => String::new(),
             false => format!(", in the field `{field}`"),
         };
-        let owed = format!("Lt(add(nat(address({of})), {size}), pow2(64))");
+        // As the program writes it (`lang.md` 2.12): `<` reads the address by
+        // `nat`, and a size that holds a `+` or a `-` is grouped.
+        let size = match size.contains(" + ") || size.contains(" - ") {
+            true => format!("{{ {size} }}"),
+            false => size,
+        };
+        let owed = format!("address({of}) + {size} < pow2(64)");
         let message = format!(
             "these bytes are not known to be a value of `{shown}`: byte {} is the first \
              piece of `{of}`, the address of a `{from}`{stands}, and a `Ref({to})` there \
@@ -5970,6 +5976,7 @@ impl<'r> Decide<'_, 'r> {
         let options = PrintOptions {
             meta_base: Some(self.base),
             surface: true,
+            operators: true,
             ..PrintOptions::default()
         };
         let by_origin = self.by_origin.borrow();

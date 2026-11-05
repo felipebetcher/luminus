@@ -32,7 +32,6 @@ use lus_core::error::CoreError;
 use lus_core::eval::Cx;
 use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::print::PrintOptions;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{BranchData, Term};
 use lus_core::value::Value;
@@ -890,7 +889,7 @@ fn is_written_name<'r>(ctx: &Ctx<'_, 'r>, name: Name) -> bool {
 /// wrote and not `#0`.
 fn shown<'r>(ctx: &mut Ctx<'_, 'r>, datum: &Datum, names: &[Name]) -> String {
     match datum {
-        Datum::Term(term) => ctx.print_with(*term, names, PrintOptions::default()),
+        Datum::Term(term) => ctx.print_with(*term, names, Ctx::message()),
         other => shown_plainly(ctx, other),
     }
 }

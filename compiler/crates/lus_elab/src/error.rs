@@ -399,7 +399,7 @@ impl<'r> Ctx<'_, 'r> {
     /// `under` names those binders, outermost first, and they come after the
     /// names of the context.
     pub fn show_under(&mut self, value: &Value<'r>, names: &[Name], under: &[Name]) -> String {
-        self.show_under_with(value, names, under, PrintOptions::default())
+        self.show_under_with(value, names, under, Self::message())
     }
 
     /// The same, showing as much of the value as `options` ask for.
@@ -454,7 +454,7 @@ impl<'r> Ctx<'_, 'r> {
         };
         let options = PrintOptions {
             meta_base: Some(self.meta_base()),
-            ..PrintOptions::default()
+            ..Self::message()
         };
         let texts = self.name_texts();
         let text = |name: Name| {
@@ -479,9 +479,19 @@ impl<'r> Ctx<'_, 'r> {
         )
     }
 
-    /// A term as an error or a dump writes it, under the names of a context.
+    /// A term as an error writes it, under the names of a context.
     pub fn print(&self, term: TermId, names: &[Name]) -> String {
-        self.print_with(term, names, PrintOptions::default())
+        self.print_with(term, names, Self::message())
+    }
+
+    /// What a message shows of a term: the operators as the program writes
+    /// them, `a < b` and not `Lt(a, b)` (`lang.md` 2.12), so that a reader
+    /// who writes what it shows writes the one spelling.
+    pub fn message() -> PrintOptions {
+        PrintOptions {
+            operators: true,
+            ..PrintOptions::default()
+        }
     }
 
     /// The same, showing as much as the options ask for. A definition of

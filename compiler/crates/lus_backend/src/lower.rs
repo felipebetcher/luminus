@@ -436,7 +436,10 @@ pub(crate) fn no_layout<'r>(
             names,
             scope,
             term,
-            PrintOptions::default(),
+            PrintOptions {
+                operators: true,
+                ..PrintOptions::default()
+            },
         )
     };
     let why_text = match &why {

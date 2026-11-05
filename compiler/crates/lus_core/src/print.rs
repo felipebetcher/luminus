@@ -61,6 +61,12 @@ pub struct PrintOptions {
     /// leaves out written by name. Off by default, where a branch shows its
     /// hypotheses as `with (h: T, ...)`, which `lus dump core` wants.
     pub surface: bool,
+    /// Write a call of a function or a claim that an operator stands for as
+    /// that operator, `a + b`, `i < n`, `a == b`, as the program writes it
+    /// (`lang.md` 2.12), and `nat(x)` as `x` where its place reads `x` so.
+    /// Off by default, where a call is written by its name, as the core holds
+    /// it, which `lus dump core` wants.
+    pub operators: bool,
 }
 
 impl PrintOptions {
@@ -478,7 +484,124 @@ enum Place {
     /// In front of a call or of a `.field`, where a compound form would read
     /// as something else.
     Head,
+    /// An operand of an operator, or an argument whose binder is of `Nat` or
+    /// `Int`, written so when the options ask for operators.
+    Operand(Around),
 }
+
+/// How a term stands as an operand (`lang.md` 2.12).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Around {
+    /// The operator it is an operand of; none for an argument whose binder
+    /// is of `Nat` or `Int`.
+    outer: Option<Operator>,
+    /// Whether it stands on the right of that operator.
+    right: bool,
+    /// Whether a number is given to it from outside: an operator of
+    /// arithmetic there is that number's.
+    given: bool,
+    /// Whether `nat(x)` or `int(x)` there is written `x`, which its place
+    /// reads by `nat` or `int` anyway.
+    bare: bool,
+}
+
+/// The place of an argument whose binder is of `Nat` or `Int`.
+const A_NUMBER: Around = Around {
+    outer: None,
+    right: false,
+    given: true,
+    bare: true,
+};
+
+/// An operator a call is written as (`lang.md` 2.12). `>` and `>=` are
+/// `<` and `<=` with their operands swapped, and are written so.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Operator {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Less,
+    AtMost,
+    Equal,
+    Unequal,
+}
+
+impl Operator {
+    fn text(self) -> &'static str {
+        match self {
+            Operator::Add => "+",
+            Operator::Sub => "-",
+            Operator::Mul => "*",
+            Operator::Div => "/",
+            Operator::Rem => "%",
+            Operator::Less => "<",
+            Operator::AtMost => "<=",
+            Operator::Equal => "==",
+            Operator::Unequal => "!=",
+        }
+    }
+
+    /// How tightly it binds, the levels of `lang.md` 2.1.
+    fn level(self) -> u8 {
+        match self {
+            Operator::Mul | Operator::Div | Operator::Rem => 3,
+            Operator::Add | Operator::Sub => 2,
+            _ => 1,
+        }
+    }
+
+    fn compares(self) -> bool {
+        self.level() == 1
+    }
+
+    /// Whether an operator `self` written as an operand of `outer`, on its
+    /// right or not, is grouped in `{ }`: it binds less tightly, or as
+    /// tightly on the right, and comparisons do not chain.
+    fn grouped_under(self, outer: Operator, right: bool) -> bool {
+        let (inner, level) = (self.level(), outer.level());
+        inner < level || (inner == level && (right || self.compares()))
+    }
+}
+
+/// A call written as an operator: the operator, its two operands, and
+/// whether it computes on `Nat` or `Int`, where `nat(x)` and `int(x)` may
+/// be written `x`.
+#[derive(Clone, Copy)]
+struct OperatorCall {
+    op: Operator,
+    operands: [TermId; 2],
+    numbers: bool,
+}
+
+/// The functions and the claims an operator stands for: the operator,
+/// whether they are of `Nat` or `Int`, and whether the two operands are the
+/// first arguments, where a proof the operator owes follows them, or the
+/// last ones, after the type or the keys.
+const OPERATORS: [(Known, Operator, bool, bool); 21] = [
+    (Known::PreludeAdd, Operator::Add, true, false),
+    (Known::PreludeIntAdd, Operator::Add, true, false),
+    (Known::PreludeExactSub, Operator::Sub, true, true),
+    (Known::PreludeIntSub, Operator::Sub, true, false),
+    (Known::PreludeMul, Operator::Mul, true, false),
+    (Known::PreludeIntMul, Operator::Mul, true, false),
+    (Known::PreludeExactDiv, Operator::Div, true, true),
+    (Known::PreludeIntExactDiv, Operator::Div, true, true),
+    (Known::PreludeExactRem, Operator::Rem, true, true),
+    (Known::PreludeIntExactRem, Operator::Rem, true, true),
+    (Known::PreludeLt, Operator::Less, true, false),
+    (Known::PreludeIntLt, Operator::Less, true, false),
+    (Known::PreludeLe, Operator::AtMost, true, false),
+    (Known::PreludeIntLe, Operator::AtMost, true, false),
+    (Known::MachineLess, Operator::Less, false, false),
+    (Known::MachineLessEqual, Operator::AtMost, false, false),
+    (Known::FloatsBefore, Operator::Less, false, false),
+    (Known::FloatsNotAfter, Operator::AtMost, false, false),
+    (Known::MemoryPartLt, Operator::Less, false, false),
+    (Known::MemoryPartLe, Operator::AtMost, false, false),
+    (Known::FloatsSame, Operator::Equal, false, false),
+];
 
 /// How many renamings the printer follows from one name to what it renames.
 const MAX_RENAMINGS: u32 = 64;
@@ -517,6 +640,9 @@ struct Slot {
     /// True for a parameter that is a type: a some-type writes it, where it
     /// leaves any other implicit one to be found (`lang.md` 2.3).
     is_type: bool,
+    /// True for a parameter of `Nat` or `Int`, which reads a value of an
+    /// integer type by `nat` or `int` (`lang.md` 2.12).
+    number: bool,
 }
 
 impl Slot {
@@ -534,6 +660,7 @@ impl Slot {
             name: binder.name,
             default: binder.default,
             is_type: false,
+            number: false,
         }
     }
 
@@ -544,6 +671,7 @@ impl Slot {
             name: binder.name,
             default: None,
             is_type: false,
+            number: false,
         }
     }
 }
@@ -638,8 +766,13 @@ impl<'a> Printer<'a> {
     /// `id` written on its own under the current scope, without touching
     /// what is written so far.
     fn text_of(&mut self, id: TermId, depth: u32) -> String {
+        self.text_at(id, Place::Top, depth)
+    }
+
+    /// The same, standing at `place`.
+    fn text_at(&mut self, id: TermId, place: Place, depth: u32) -> String {
         let around = std::mem::take(&mut self.out);
-        self.term(id, Place::Top, depth);
+        self.term(id, place, depth);
         std::mem::replace(&mut self.out, around)
     }
 
@@ -663,17 +796,23 @@ impl<'a> Printer<'a> {
                 | Term::Match(..)
                 | Term::Fix(..)
         );
-        let wrap = compound && place == Place::Head;
+        // In front of a call a compound form is written in parentheses; as an
+        // operand, in the `{ }` a program groups with (`lang.md` 2.1).
+        let (open, close) = match place {
+            Place::Operand(_) => ("{ ", " }"),
+            _ => ("(", ")"),
+        };
+        let wrap = compound && place != Place::Top;
         if wrap {
-            self.out.push('(');
+            self.out.push_str(open);
         }
-        self.node(id, term, depth);
+        self.node(id, term, place, depth);
         if wrap {
-            self.out.push(')');
+            self.out.push_str(close);
         }
     }
 
-    fn node(&mut self, id: TermId, term: Term, depth: u32) {
+    fn node(&mut self, id: TermId, term: Term, place: Place, depth: u32) {
         let next = depth.saturating_add(1);
         match term {
             Term::Var(ix) => self.variable(ix),
@@ -711,7 +850,7 @@ impl<'a> Printer<'a> {
                 self.out.push_str("; }");
                 self.unbind(bound);
             }
-            Term::App(fun, args) => self.call(id, fun, args, next),
+            Term::App(fun, args) => self.call(id, fun, args, place, next),
             Term::Let(id) => self.binding(id, next),
             Term::TupleTy(telescope, class) => self.tuple_ty(telescope, class, next),
             Term::Tuple(ty, fields) => self.tuple(ty, fields, next),
@@ -754,7 +893,11 @@ impl<'a> Printer<'a> {
                 self.out.push_str("Array(");
                 self.term(elem, Place::Top, next);
                 self.out.push_str(", ");
-                self.term(len, Place::Top, next);
+                let place = match self.options.operators {
+                    true => Place::Operand(A_NUMBER),
+                    false => Place::Top,
+                };
+                self.term(len, place, next);
                 self.out.push(')');
             }
             Term::List(_, items) => {
@@ -927,8 +1070,290 @@ impl<'a> Printer<'a> {
 
     /// A call, written as its source writes it (`lang.md` 2.3), or with every
     /// argument in its place when the options ask for the implicit ones.
-    fn call(&mut self, id: TermId, fun: TermId, args: Range<TermId>, depth: u32) {
+    fn call(&mut self, id: TermId, fun: TermId, args: Range<TermId>, place: Place, depth: u32) {
+        if self.operator_form(id, fun, args, place, depth) {
+            return;
+        }
         self.call_leaving_out(id, fun, args, depth, 0);
+    }
+
+    // ---- operators -----------------------------------------------------------
+
+    /// Whether the options write a call as the operator it stands for: an
+    /// error does, and a call whose hidden argument is revealed does not.
+    fn writes_operators(&self, id: TermId) -> bool {
+        self.options.operators
+            && !self.options.implicits
+            && !self.reveal.iter().any(|(call, _)| *call == id)
+    }
+
+    /// Writes the call `id` as the program writes it where it is an
+    /// operator: `x` for `nat(x)` where its place reads `x` so, and `a op b`
+    /// for a function or a claim an operator stands for, in `{ }` where what
+    /// stands around it would bind otherwise (`lang.md` 2.12). False, and
+    /// nothing written, for any other call.
+    fn operator_form(
+        &mut self,
+        id: TermId,
+        fun: TermId,
+        args: Range<TermId>,
+        place: Place,
+        depth: u32,
+    ) -> bool {
+        if !self.writes_operators(id) {
+            return false;
+        }
+        let args = self.store.terms(args).to_vec();
+        // A literal of `Int` is written as the number it is.
+        if let Some(text) = self.int_literal(fun, &args) {
+            self.out.push_str(&text);
+            return true;
+        }
+        if let Place::Operand(around) = place
+            && around.bare
+            && let Some(read) = self.reading(fun, &args)
+        {
+            let inside = Around {
+                given: false,
+                bare: false,
+                ..around
+            };
+            self.term(read, Place::Operand(inside), depth);
+            return true;
+        }
+        let Some(call) = self.operator_call(fun, &args) else {
+            return false;
+        };
+        let grouped = match place {
+            Place::Head => true,
+            Place::Operand(Around {
+                outer: Some(outer),
+                right,
+                ..
+            }) => call.op.grouped_under(outer, right),
+            _ => false,
+        };
+        let given = match place {
+            Place::Operand(around) => around.given && !call.op.compares(),
+            _ => false,
+        };
+        if grouped {
+            self.out.push_str("{ ");
+        }
+        let [lhs, rhs] = call.operands;
+        for (right, (operand, other)) in [(false, (lhs, rhs)), (true, (rhs, lhs))] {
+            if right {
+                let _ = write!(self.out, " {} ", call.op.text());
+            }
+            let around = match call.numbers {
+                true => self.number_operand(call.op, given, right, other),
+                false => Around {
+                    outer: Some(call.op),
+                    right,
+                    given: false,
+                    bare: false,
+                },
+            };
+            self.term(operand, Place::Operand(around), depth);
+        }
+        if grouped {
+            self.out.push_str(" }");
+        }
+        true
+    }
+
+    /// How an operand of an operator on numbers stands, given the other
+    /// operand, as the checker reads it (`lang.md` 2.12): `nat(x)` is
+    /// written `x` where the number is given, or where the other operand is
+    /// a number of itself, which an operator of arithmetic is in a claim; an
+    /// operator of arithmetic is given its number where the operator's is
+    /// given, where the other operand has a type, or on the right of another
+    /// operator of arithmetic, which gives the number first.
+    fn number_operand(&self, op: Operator, given: bool, right: bool, other: TermId) -> Around {
+        let untyped = self.untyped(other);
+        let read = match self.store.term(other) {
+            Some(Term::App(fun, args)) => {
+                let args = self.store.terms(args).to_vec();
+                self.reading(fun, &args).is_some()
+            }
+            _ => false,
+        };
+        let arithmetic = self.arithmetic(other);
+        Around {
+            outer: Some(op),
+            right,
+            given: given || (!untyped && !arithmetic) || (arithmetic && right),
+            bare: given || (!untyped && !read && (!arithmetic || op.compares())),
+        }
+    }
+
+    /// What a call is as an operator, when it is one.
+    fn operator_call(&self, fun: TermId, args: &[TermId]) -> Option<OperatorCall> {
+        let builtins = self.signature.builtins();
+        let (global, former) = match self.store.term(fun)? {
+            Term::Global(id) => (Some(id), self.former_of(id)),
+            Term::TypeCon(id) => (None, Some(id)),
+            _ => return None,
+        };
+        let is = |known: Known| match former {
+            Some(id) => builtins.type_con(known) == Some(id),
+            None => global.is_some() && builtins.global(known) == global,
+        };
+        // `Not(Eq(a, b))` is `a != b`.
+        if is(Known::PreludeNot) {
+            let [claim] = args else {
+                return None;
+            };
+            let Some(Term::App(inner, inner_args)) = self.store.term(*claim) else {
+                return None;
+            };
+            let inner_args = self.store.terms(inner_args).to_vec();
+            let equal = self.operator_call(inner, &inner_args)?;
+            return (equal.op == Operator::Equal).then_some(OperatorCall {
+                op: Operator::Unequal,
+                ..equal
+            });
+        }
+        let two = |first: bool| -> Option<[TermId; 2]> {
+            let at = match first {
+                true => 0,
+                false => args.len().checked_sub(2)?,
+            };
+            Some([*args.get(at)?, *args.get(at.checked_add(1)?)?])
+        };
+        // `Eq(T, a, b)` is of numbers where `T` is one; `==` of two
+        // addresses is the equation of their numbers.
+        if is(Known::PreludeEq) {
+            let operands = two(false)?;
+            let numbers = args.first().is_some_and(|ty| self.is_number_type(*ty));
+            let addresses = operands.map(|operand| self.address_of(operand));
+            let operands = match addresses {
+                [Some(a), Some(b)] => [a, b],
+                _ => operands,
+            };
+            return Some(OperatorCall {
+                op: Operator::Equal,
+                operands,
+                numbers: numbers && addresses.iter().all(Option::is_none),
+            });
+        }
+        let (_, op, numbers, first) = OPERATORS.into_iter().find(|(known, ..)| is(*known))?;
+        Some(OperatorCall {
+            op,
+            operands: two(first)?,
+            numbers,
+        })
+    }
+
+    /// Whether a term is an operator of arithmetic on numbers.
+    fn arithmetic(&self, term: TermId) -> bool {
+        let Some(Term::App(fun, args)) = self.store.term(term) else {
+            return false;
+        };
+        let args = self.store.terms(args).to_vec();
+        self.operator_call(fun, &args)
+            .is_some_and(|call| call.numbers && !call.op.compares())
+    }
+
+    /// The value `x` of a call `nat(x)` or `int(x)`.
+    fn reading(&self, fun: TermId, args: &[TermId]) -> Option<TermId> {
+        let builtins = self.signature.builtins();
+        let Some(Term::Global(id)) = self.store.term(fun) else {
+            return None;
+        };
+        let reads = builtins.global(Known::MachineNat) == Some(id)
+            || builtins.global(Known::MachineInt) == Some(id);
+        match reads {
+            true => args.last().copied(),
+            false => None,
+        }
+    }
+
+    /// The text of `.NonNeg(n)` or `.Neg(n)` of a literal `n`, which the
+    /// program writes `n` and `-(n + 1)` (`lang.md` 2.11).
+    fn int_literal(&self, fun: TermId, args: &[TermId]) -> Option<String> {
+        let builtins = self.signature.builtins();
+        let Some(Term::Ctor(id)) = self.store.term(fun) else {
+            return None;
+        };
+        let [value] = args else {
+            return None;
+        };
+        let Some(Term::Nat(literal)) = self.store.term(*value) else {
+            return None;
+        };
+        let value = self.store.nat(literal)?;
+        if builtins.ctor(Known::PreludeIntCtorNonNeg) == Some(id) {
+            return Some(value.to_string());
+        }
+        if builtins.ctor(Known::PreludeIntCtorNeg) == Some(id) {
+            return Some(format!("-{}", value + 1u32));
+        }
+        None
+    }
+
+    /// The address `at` of a call `address(at)`.
+    fn address_of(&self, term: TermId) -> Option<TermId> {
+        let Some(Term::App(fun, args)) = self.store.term(term) else {
+            return None;
+        };
+        let Some(Term::Global(id)) = self.store.term(fun) else {
+            return None;
+        };
+        if self.signature.builtins().global(Known::MemoryAddress) != Some(id) {
+            return None;
+        }
+        self.store.terms(args).last().copied()
+    }
+
+    /// Whether a term takes its type from its place, as an operand does
+    /// that has none of its own: a literal, a constructor, an unknown, or a
+    /// decided hole.
+    fn untyped(&self, term: TermId) -> bool {
+        match self.store.term(term) {
+            Some(
+                Term::Nat(_)
+                | Term::Integer(..)
+                | Term::Ctor(_)
+                | Term::Meta(_)
+                | Term::MetaIn(..)
+                | Term::Decided(_),
+            ) => true,
+            Some(Term::App(fun, _)) => matches!(
+                self.store.term(fun),
+                Some(Term::Ctor(_) | Term::Decided(_) | Term::Meta(_) | Term::MetaIn(..))
+            ),
+            _ => false,
+        }
+    }
+
+    /// Whether a type is `Nat` or `Int`, by its former.
+    fn is_number_type(&self, ty: TermId) -> bool {
+        let builtins = self.signature.builtins();
+        let former = match self.store.term(ty) {
+            Some(Term::TypeCon(id)) => Some(id),
+            Some(Term::Global(id)) => self.former_of(id),
+            _ => None,
+        };
+        former.is_some()
+            && (former == builtins.type_con(Known::PreludeNat)
+                || former == builtins.type_con(Known::PreludeInt))
+    }
+
+    /// The former a global of a declared type stands for: its body is the
+    /// former, applied to the parameters under a lambda where it has some.
+    fn former_of(&self, id: GlobalId) -> Option<TypeConId> {
+        let mut body = self.signature.global(id)?.body?;
+        if let Some(Term::Lam(_, inner)) = self.store.term(body) {
+            body = inner;
+        }
+        if let Some(Term::App(head, _)) = self.store.term(body) {
+            body = head;
+        }
+        match self.store.term(body) {
+            Some(Term::TypeCon(former)) => Some(former),
+            _ => None,
+        }
     }
 
     /// A call whose arguments that are one of the `left` innermost variables
@@ -967,7 +1392,19 @@ impl<'a> Printer<'a> {
         }
         self.term(fun, Place::Head, depth);
         let args = self.store.terms(args).to_vec();
-        let texts: Vec<String> = args.iter().map(|arg| self.text_of(*arg, depth)).collect();
+        // An argument whose binder is of `Nat` or `Int` is a number there.
+        let numbers: Vec<bool> = match self.options.operators && !self.options.implicits {
+            true => self.slots(fun).iter().map(|slot| slot.number).collect(),
+            false => Vec::new(),
+        };
+        let texts: Vec<String> = args
+            .iter()
+            .enumerate()
+            .map(|(at, arg)| match numbers.get(at) {
+                Some(true) => self.text_at(*arg, Place::Operand(A_NUMBER), depth),
+                _ => self.text_of(*arg, depth),
+            })
+            .collect();
         let mut shown = self.shown(id, fun, &texts);
         if left > 0 {
             self.leave_out(fun, &args, left, &mut shown);
@@ -1145,6 +1582,7 @@ impl<'a> Printer<'a> {
                 .iter()
                 .map(|binder| Slot {
                     is_type: matches!(self.store.term(binder.ty), Some(Term::Sort(..))),
+                    number: self.options.operators && self.is_number_type(binder.ty),
                     ..Slot::of(binder)
                 })
                 .collect()
