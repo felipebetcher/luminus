@@ -2401,6 +2401,14 @@ fn binding_of_no_value<'r>(ctx: &mut Ctx<'_, 'r>, value: ExprId, ty: &Value<'r>)
     if matches!(ctx.expr(head), Expr::Ctor(_)) || !is_unit(ctx, ty)? {
         return Ok(());
     }
+    // A function with no `->` is declared with the result `Unit` as it is
+    // written: a lemma whose proposition computes to `Unit`, an order of two
+    // closed numbers, has a value all the same (`lang.md` 2.5, 3.1).
+    if let Some(global) = crate::names::global_named(ctx, head)
+        && !declared_unit(ctx, global)
+    {
+        return Ok(());
+    }
     let loc = ctx.expr_loc(value);
     let fix = "write the call as a statement, `f(...);`";
     Err(ElabError::of(
@@ -2411,6 +2419,20 @@ fn binding_of_no_value<'r>(ctx: &mut Ctx<'_, 'r>, value: ExprId, ty: &Value<'r>)
         )
         .with_data("fix", Data::str(fix)),
     ))
+}
+
+/// Whether a global's declared type is a function whose result is written
+/// `Unit` as it stands, with nothing to compute: a function with no `->`.
+fn declared_unit<'r>(ctx: &Ctx<'_, 'r>, global: lus_core::ids::GlobalId) -> bool {
+    let store = ctx.cx().store();
+    let Some(ty) = ctx.cx().signature().global(global).map(|decl| decl.ty) else {
+        return true;
+    };
+    let Some(Term::Pi(_, result, _)) = store.term(ty) else {
+        return true;
+    };
+    let unit = ctx.cx().signature().builtins().type_con(Known::PreludeUnit);
+    matches!(store.term(result), Some(Term::TypeCon(id)) if Some(id) == unit)
 }
 
 /// Whether the operator that is the whole value of a binding was bound in

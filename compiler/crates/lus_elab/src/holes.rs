@@ -693,6 +693,14 @@ impl<'r> HoleSolver<'r> for Decide<'_, 'r> {
         // The type of a meta is closed, so it is quoted under no binder. This
         // is the goal itself, and reading it back gives the binders.
         let closed = quote(cx, Lvl(0), &ty, QuoteMode::Folded)?;
+        // A goal that computes to `Unit` holds, and its proof is `.Unit`, as
+        // a binder of type `Unit` is (`lang.md` 2.3): an order of two closed
+        // numbers computes so (`lang.md` 3.1).
+        if let Some(proof) = unit_proof(cx, closed, arity)? {
+            let value = lus_core::meta::opened(cx, meta, proof)?;
+            lus_core::meta::solve_with_value(cx, meta, value)?;
+            return Ok(true);
+        }
         let Some(parts) = parts_of_goal(cx, closed, arity)? else {
             return Ok(false);
         };
@@ -8882,6 +8890,53 @@ fn parts_of_goal<'r>(cx: &Cx<'r>, goal: TermId, locals: u32) -> Result<Option<Pa
         telescope,
         kind,
     }))
+}
+
+/// The proof of a goal that computes to `Unit` under the binders of its
+/// scope: `.Unit`, under a lambda over those binders where it has some.
+/// `None` for any other goal.
+///
+/// # Cost
+///
+/// One evaluation of the goal under fresh variables and one force of it.
+///
+/// # Called by
+///
+/// `Decide::solve`.
+fn unit_proof<'r>(
+    cx: &mut Cx<'r>,
+    goal: TermId,
+    locals: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let builtins = cx.signature().builtins();
+    let (Some(unit), Some(made)) = (
+        builtins.type_con(Known::PreludeUnit),
+        builtins.ctor(Known::PreludeUnitCtorUnit),
+    ) else {
+        return Ok(None);
+    };
+    let (telescope, result) = match locals {
+        0 => (None, goal),
+        _ => match cx.store().term(goal) {
+            Some(Term::Pi(id, body, _)) => (Some(id), body),
+            _ => return Ok(None),
+        },
+    };
+    let count = match telescope {
+        Some(id) => cx.store().telescope_len(id),
+        None => 0,
+    };
+    let value = eval_at(cx, &fresh_env(cx, Lvl(count)), result, 0)?;
+    let forced = force_at_with(cx, value, 0, Unfolding::Yes)?;
+    if !matches!(forced, Value::TypeCon(id, _) if id == unit) {
+        return Ok(None);
+    }
+    let proof = cx.store_mut().add(Term::Ctor(made), Origin::CHECKER);
+    let proof = match telescope {
+        Some(id) => cx.store_mut().add(Term::Lam(id, proof), Origin::CHECKER),
+        None => proof,
+    };
+    Ok(Some(eval_at(cx, &Env::empty(), proof, 0)?))
 }
 
 /// How deep a stack of `Not` a goal form may be. Nothing real writes two.
