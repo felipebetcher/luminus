@@ -1445,6 +1445,10 @@ enum Kind {
     /// above zero. Of a `natural_total_quotient` it is the one unknown `q`. Of the two others
     /// it is the `u` of `q`, and the unknown after it is the `v`.
     Quotient(Rounding, Value, BigInt),
+    /// `natural_maximum(a, b)`, with true, or `natural_minimum(a, b)`: an
+    /// unknown that two guarded facts say is `a` on one side of the order
+    /// and `b` on the other, with its two arguments, compared by conversion.
+    Extreme(bool, Value, Value),
 }
 
 /// How a quotient by a literal rounds, which is the kind it is of: a
@@ -1573,7 +1577,8 @@ fn translate<S: Terms>(
             | Kind::Larger
             | Kind::Int(_)
             | Kind::Minus
-            | Kind::Quotient(..) => {}
+            | Kind::Quotient(..)
+            | Kind::Extreme(..) => {}
         }
     }
     work.problem.unknowns = u32::try_from(work.kinds.len()).unwrap_or(u32::MAX);
@@ -2011,7 +2016,7 @@ impl Translation {
     }
 
     /// A value of type `Natural` as a linear term: literals, `zero`, `successor`,
-    /// `natural_sum`, `truncated_difference`, `half`, `natural` of a literal, and `natural_product`, `natural_total_quotient`, `natural_total_remainder`
+    /// `natural_sum`, `truncated_difference`, `half`, `natural_minimum`, `natural_maximum`, `natural` of a literal, and `natural_product`, `natural_total_quotient`, `natural_total_remainder`
     /// and `modulo` by a literal are read, and `power_of_two` at a closed `w` is a
     /// number. Anything else is read through its definition where
     /// conversion reduces it, and is an atom where it is stuck
@@ -2099,6 +2104,12 @@ impl Translation {
                         }
                         [of] if id == builtins.global(Known::PreludeHalf) => {
                             return self.half(kernel, of);
+                        }
+                        [a, b] if id == builtins.global(Known::PreludeNaturalMinimum) => {
+                            return self.extreme(kernel, a, b, false);
+                        }
+                        [a, b] if id == builtins.global(Known::PreludeNaturalMaximum) => {
+                            return self.extreme(kernel, a, b, true);
                         }
                         [a, b] if id == builtins.global(Known::PreludeMul) => {
                             return self.times(kernel, value, a, b);
@@ -2919,6 +2930,53 @@ impl Translation {
         Ok(Lin::unknown(unknown))
     }
 
+    /// `natural_minimum(a, b)`, or `natural_maximum(a, b)` with `larger`: an
+    /// unknown `m` read where its call stands, since each is a definition by
+    /// cases (`lang.md` 3.1). `a` is read, then `b`, then `m` is named, with
+    /// two guarded facts: for the smaller, `m` is `a` where `b - a >= 0` and
+    /// `b` where `a - b - 1 >= 0`; for the larger, `m` is `a` where `a - b >=
+    /// 0` and `b` where `b - a - 1 >= 0`. A call of the same kind whose two
+    /// arguments convert with those of an earlier one is that one's unknown.
+    ///
+    /// # Cost
+    ///
+    /// The two arguments read, then two conversions for each earlier
+    /// unknown of the same kind.
+    fn extreme<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        a: &Value,
+        b: &Value,
+        larger: bool,
+    ) -> Result<Lin, Refusal> {
+        let left = self.term(kernel, a)?;
+        let right = self.term(kernel, b)?;
+        for (number, kind) in self.kinds.iter().enumerate() {
+            if let Kind::Extreme(was, earlier_a, earlier_b) = kind
+                && *was == larger
+                && crate::conv::conv(kernel, self.depth, earlier_a, a)?
+                && crate::conv::conv(kernel, self.depth, earlier_b, b)?
+            {
+                return Ok(Lin::unknown(unknown_number(number)));
+            }
+        }
+        let unknown = self.fresh(Kind::Extreme(larger, a.clone(), b.clone()));
+        let named = Lin::unknown(unknown);
+        let (to_left, to_right) = match larger {
+            true => (left.minus(&right), right.minus(&left).shifted(-1)),
+            false => (right.minus(&left), left.minus(&right).shifted(-1)),
+        };
+        self.problem.guarded.push(Guarded {
+            guard: to_left,
+            then: vec![named.minus(&left), left.minus(&named)],
+        });
+        self.problem.guarded.push(Guarded {
+            guard: to_right,
+            then: vec![named.minus(&right), right.minus(&named)],
+        });
+        Ok(named)
+    }
+
     fn fresh(&mut self, kind: Kind) -> u32 {
         let number = unknown_number(self.kinds.len());
         self.kinds.push(kind);
@@ -3362,7 +3420,7 @@ fn floor_div(value: &BigInt, by: &BigInt) -> BigInt {
 /// by its rule whatever body the function has. Where no rule fits it, it is
 /// read through its body where that reduces, and is one atom where it is
 /// stuck.
-fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 12] {
+fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 14] {
     [
         builtins.global(Known::PreludeAdd),
         builtins.global(Known::PreludeSub),
@@ -3382,6 +3440,10 @@ fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 12
         // 3.1): its body counts down a closed width and would be read as a
         // sum of bits, so the call is kept where it stands.
         builtins.global(Known::PreludeBitwise),
+        // The smaller and the larger of two numbers are definitions by cases,
+        // read where their call stands.
+        builtins.global(Known::PreludeNaturalMinimum),
+        builtins.global(Known::PreludeNaturalMaximum),
     ]
 }
 

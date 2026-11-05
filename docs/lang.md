@@ -5194,8 +5194,9 @@ atom of 3.1, and a program reasons about it by a lemma of the prelude:
 `ones_are_at_most_width` gives `NaturalLessOrEqual(ones(w, n), w)`, `leading_zeros_are_below_width` that a number
 that is not zero has fewer than `w + 1` leading zeros in `w + 1` bits, and
 `trailing_zeros_are_below_width` the same of trailing zeros of a number below
-`power_of_two(w + 1)`. `natural_minimum`, `natural_maximum` and `rotation` take nothing apart, so 3.1
-reads each through its body: a rotation by a closed count is sums of
+`power_of_two(w + 1)`. `natural_minimum` and `natural_maximum` are read by 3.1 where their call
+stands, as one unknown each (section 3.1). `rotation` takes nothing apart, so 3.1
+reads it through its body: a rotation by a closed count is sums of
 quotients by literals.
 
 **`Integer`.** `Integer` is the integers of specification, in the prelude beside `Natural`:
@@ -5552,9 +5553,12 @@ LUS2046 too:
 - `Less`, `LessOrEqual`, `sum`, `difference`, `product`, `quotient` or
   `remainder` of the prelude called with its operands, where an operator
   makes the same term: with `a` and `b` of `u64`, `Less(a, b)` is `a < b`,
-  `sum(a, b)` is `a + b`. In a generic body the instance is a
-  binder, no operator takes a `T` (section 4.7), and the call is the one
-  spelling: `Less(a, b)` there stays;
+  `sum(a, b)` is `a + b`. The table fills at a number whose keys are open
+  too, so at `MachineInteger(sign, width)` `Less(a, b)` is `a < b`. In a body
+  generic over `T` the table fills nothing and nothing searches, so `Less(a,
+  b)` there is no second spelling, but its instance is not found, LUS2002:
+  the body reads the instance it holds by its field, `order.Less(a, b)`
+  (below);
 - `decide(P)` where `P` is the proposition of an operator: `decide(Less(a,
   b))` and `decide(a < b)` are `a < b`. A proposition no operator writes is
   decided by the form: `decide(Not(a < b))` stays;
@@ -5583,7 +5587,8 @@ An argument has a type of its own where it is no literal, constructor,
 list, hole or lambda, and no local whose type is still to be found, as the
 parameter of a lambda with none written. The check is on the source, as
 written, before anything is filled: a generic body that passes its own
-instance on writes none, whatever `T` becomes. The definition is checked as
+binder on, `minimum(a = x, b = y, decidable_order = decidable_order)`,
+writes no instance of the table, whatever `T` becomes. The definition is checked as
 the name says, which is what the operator makes, so one run reports every
 such call. A definition of the library does not name the operator that
 stands for itself: the body of `MachineIntegerLess` writes `natural(a) <
@@ -6970,7 +6975,13 @@ statements, and each component is decided alone. The goal holds when the
 component of the negated goal has no solution, or when another component
 has none, since hypotheses that contradict each other prove anything.
 `half(n)` costs one unknown `h` with `2h <= n
-<= 2h + 1`, and no case. A fact with no name is a hypothesis like the others,
+<= 2h + 1`, and no case. `natural_minimum(a, b)` and `natural_maximum(a, b)`
+are each read where their call stands, as one unknown `m`: `a` is read, then
+`b`, then `m` is named, with two guarded facts. For the smaller, `m` is `a`
+where `b - a >= 0` and `b` where `a - b - 1 >= 0`; for the larger, `m` is `a`
+where `a - b >= 0` and `b` where `b - a - 1 >= 0`. A call whose two arguments
+convert with those of an earlier call of the same function is that call's
+unknown. Each is two cases where a guard is not decided, as a `truncated_difference` is. A fact with no name is a hypothesis like the others,
 so it is never free: a `Not(Equal)` or a truncated `truncated_difference` in it is a case split in
 whichever group it lands. The repair for a slow goal is a lemma. The language
 sets no limit on the work. The compiler has a budget of work, and a hole that
