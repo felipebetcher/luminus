@@ -1149,7 +1149,9 @@ pub fn is_stateless_loop<S: Terms>(kernel: &Kernel<'_, S>, id: FixId) -> bool {
 }
 
 /// The field `field` of `value`: of a tuple, of a constructor applied to its
-/// fields. On a stuck head the projection waits in its spine.
+/// fields. On a stuck head the projection waits in its spine, a cast's
+/// included: `whnf` takes a projection of a constructor under a cast that
+/// does not compute (`lang.md` 1.5, 2.10).
 ///
 /// # Cost
 ///
@@ -2694,6 +2696,9 @@ fn step_at_head<S: Terms>(
         // Otherwise a cast between two function types, and one of a
         // constructor between two applications of its type, compute on the
         // structure of the two types (`lang.md` 1.5).
+        // Where neither applies, a projection of a constructor under the cast
+        // is its field cast along it, whatever the indices the cast gives it
+        // (`lang.md` 1.5, 2.10).
         ValueKind::Cast(from, to, cast, spine) => {
             let depth = from.reach().join_end(to.reach());
             let from = whnf(kernel, from)?;
@@ -2702,10 +2707,20 @@ fn step_at_head<S: Terms>(
                 true => Some(cast.clone()),
                 false => cast_step(kernel, &from, &to, cast)?,
             };
-            let Some(reduced) = reduced else {
-                return Ok(None);
-            };
-            replay(kernel, reduced, spine, Origin::CHECKER)?
+            match (reduced, spine.split_first()) {
+                (Some(reduced), _) => replay(kernel, reduced, spine, Origin::CHECKER)?,
+                (None, Some((Elim::Proj(field), rest))) => {
+                    let Some((_, fields)) = cast_fields(kernel, &from, &to, cast)? else {
+                        return Ok(None);
+                    };
+                    let Some(picked) = fields.get(*field as usize).cloned() else {
+                        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+                    };
+                    step(kernel, Origin::CHECKER)?;
+                    replay(kernel, picked, rest, Origin::CHECKER)?
+                }
+                (None, _) => return Ok(None),
+            }
         }
         _ => return Ok(None),
     };

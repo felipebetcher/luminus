@@ -1863,8 +1863,8 @@ impl<S: Terms> Walk<'_, '_, S> {
 
     /// The type of the field `field` of `value`, whose type in weak head
     /// normal form is `ty`: a field of a tuple type, or of a record, a type
-    /// of one constructor that refines no index, with the earlier fields
-    /// read off `value`. `None` for any other type.
+    /// of one constructor, with the earlier fields read off `value`. `None`
+    /// for any other type.
     fn field_type(
         &mut self,
         ty: &Value,
@@ -1899,8 +1899,10 @@ impl<S: Terms> Walk<'_, '_, S> {
         )?))
     }
 
-    /// The fields of the former `id` at the parameters `arguments`, as a telescope
-    /// over them, when it is a record: one constructor that refines no index.
+    /// The fields of the former `id` at the arguments `args`, as a telescope
+    /// over its parameters, when it is a record: one constructor, which may
+    /// refine an index. The type of a field names the parameters and the
+    /// fields before it and never an index (`lang.md` 2.10).
     fn record(
         &mut self,
         id: TypeConId,
@@ -1918,14 +1920,15 @@ impl<S: Terms> Walk<'_, '_, S> {
             return Err(self.refuse(Why::Malformed));
         };
         let params = store.telescope_len(decl.params) as usize;
-        if !ctor.result_indices.is_empty() || args.len() != params {
+        let indices = store.telescope_len(decl.indices) as usize;
+        if args.len() != params.saturating_add(indices) {
             return Ok(None);
         }
-        let Some(list) = store.telescope(ctor.fields) else {
+        let (Some(list), Some(given)) = (store.telescope(ctor.fields), args.get(..params)) else {
             return Err(self.refuse(Why::Malformed));
         };
         let telescope = Telescope {
-            env: Env::new().extend(args),
+            env: Env::new().extend(given),
             id: ctor.fields,
             rest: None,
             implicit_first: false,

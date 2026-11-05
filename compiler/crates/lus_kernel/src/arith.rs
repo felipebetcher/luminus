@@ -411,11 +411,11 @@ const FIELD_FACTS: usize = 4096;
 
 /// The types of the fields of the record `value`, of type `ty`, each at the
 /// fields before it, and of the records among those fields, down to
-/// `depth` paths: the erased fields of a record in scope are hypotheses
-/// (`lang.md` 3.1). A record is a tuple, or a value of a type with one
-/// constructor and no index, and its field is the projection of it
-/// (`lang.md` 2.10). A field whose type is no goal form states nothing, as a
-/// local of that type does.
+/// `depth` paths: the erased fields of a record in scope whose constructor
+/// refines no index are hypotheses (`lang.md` 3.1). Such a record is a
+/// tuple, or a value of a type with one constructor and no index, and its
+/// field is the projection of it (`lang.md` 2.10). A field whose type is no
+/// goal form states nothing, as a local of that type does.
 fn field_facts<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
