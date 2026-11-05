@@ -5203,7 +5203,10 @@ tower; its second argument is no offset, since `natural_sum(x, 3)` with `x`
 open does not unfold. So `k + x <= j + y` is `x <= (j - k) + y` where `j >= k`,
 and `(k - j) + x <= y` otherwise. The rest of a side is `natural_sum(r, x)`,
 `x` alone where `r` is zero, and `r` alone where the side has no `x`. A side
-with no offset leaves the call to its recursion. `ones`, `leading_zeros`, `trailing_zeros` and `reverse_digits` take `n`
+with no offset leaves the call to its recursion. Both are rules of reduction, not of
+construction: a call of the order stays the call until it is computed, so
+what reads it by its head, 3.1 and the bounds of a `depth`, reads
+`NaturalLess(0, level)` as that order and not as the `Unit` it computes to. `ones`, `leading_zeros`, `trailing_zeros` and `reverse_digits` take `n`
 apart before anything else, so where `n` is not closed each is stuck, an
 atom of 3.1, and a program reasons about it by a lemma of the prelude:
 `ones_are_at_most_width` gives `NaturalLessOrEqual(ones(w, n), w)`, `leading_zeros_are_below_width` that a number
