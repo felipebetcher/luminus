@@ -1,11 +1,11 @@
 //! The type of some value of a type former (`lang.md` 2.3 and 2.13).
 //!
-//! A `type` written with no positional argument, where it has positional
-//! binders, leaves each of them out: `ArrayList(T = u64)` is a `ArrayList` of `u64`,
-//! whatever its `items`. A bare former where a type is expected is the same.
-//! Only an erased value parameter is left out: a parameter that is a type is
-//! written, one with a default takes it, and an implicit one is found as in
-//! any call.
+//! A `type` written with fewer positional entries than it has positional
+//! binders leaves the ones after them out: `ArrayList(u64)` is a `ArrayList`
+//! of `u64`, whatever its `items`. A bare former where a type is expected is
+//! the same. Only an erased value parameter is left out: a parameter that is
+//! a type is written, one with a default takes it, and an implicit one is
+//! found as in any call.
 //!
 //! It is a tuple type: the parameters left out, each written `ghost`, in the
 //! order of the declaration, and then the value, in a field named by a word
@@ -151,11 +151,12 @@ fn is_a_type<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, bool> {
     })
 }
 
-/// Whether a callee written with no positional argument leaves parameters
-/// out: it is a `type`, and of its positional binders that `written` does
-/// not give by name there is one at least, and each is an erased value
-/// parameter. A parameter that is a type is written, by name here:
-/// `Guarded(P = Q)` leaves `state` out (`lang.md` 2.3).
+/// Whether a call of a former leaves parameters out: it is a `type`, the
+/// positional entries fill its first positional binders in order, and of
+/// the positional binders after them that `written` does not give by name
+/// there is one at least, and each is an erased value parameter. A
+/// parameter that is a type is written, in its place or by name:
+/// `ArrayList(u64)` and `Guarded(P = Q)` leave the rest out (`lang.md` 2.3).
 pub fn leaves_out<'r>(
     ctx: &mut Ctx<'_, 'r>,
     fun: TermId,
@@ -175,17 +176,21 @@ pub fn leaves_out<'r>(
         .iter()
         .filter_map(|arg| arg.name.map(|name| ctx.name(name.sym)))
         .collect();
-    let mut positional = binders
+    let by_position = written.iter().filter(|arg| arg.name.is_none()).count();
+    let mut left = binders
         .iter()
-        .filter(|binder| binder.role == Role::Positional && !named.contains(&binder.name))
+        .filter(|binder| binder.role == Role::Positional)
+        .skip(by_position)
+        .filter(|binder| !named.contains(&binder.name))
         .peekable();
-    Ok(positional.peek().is_some() && positional.all(|binder| is_left_out(ctx, binder)))
+    Ok(left.peek().is_some() && left.all(|binder| is_left_out(ctx, binder)))
 }
 
-/// A former written with no positional argument: the entries are matched as
-/// those of any call are, with each positional binder a variable in scope
-/// from its place on, and the variables are closed into the tuple type of
-/// some value of the former. `closure` is the function type of `fun`.
+/// A former that leaves parameters out: the entries are matched as those of
+/// any call are, the positional ones in the first positional places, with
+/// each positional binder no entry gives a variable in scope from its place
+/// on, and the variables are closed into the tuple type of some value of the
+/// former. `closure` is the function type of `fun`.
 pub fn former<'r>(
     ctx: &mut Ctx<'_, 'r>,
     origin: Origin,

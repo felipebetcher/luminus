@@ -294,10 +294,10 @@ fn call<'r>(
         callee_kind = Callee::Runtime;
         binders.telescope = crate::roles::runtime_roles(ctx, &closure.env, closure.telescope)?;
     }
-    // A type former written with no positional argument, where it has
-    // some, is the type of some value of it (`lang.md` 2.3).
+    // A type former written with fewer positional arguments than it has
+    // positional binders, where each one left is an erased value parameter,
+    // is the type of some value of it (`lang.md` 2.3).
     if callee_kind == Callee::Erased
-        && written.iter().all(|arg| arg.name.is_some())
         && crate::some::leaves_out(ctx, fun, binders.telescope, &written)?
     {
         let name = callee_name(ctx, callee);
@@ -838,10 +838,10 @@ pub fn match_entries<'r>(
     match_with(ctx, binders, args, origin, what, call, between, false)
 }
 
-/// The same for a type former written with no positional argument
-/// (`lang.md` 2.3): each positional binder is left out, and is a variable
-/// that comes into scope at its place and stays there, which the caller
-/// closes into the tuple type of some value of the former.
+/// The same for a type former that leaves parameters out (`lang.md` 2.3):
+/// each positional binder no entry gives is left out, and is a variable that
+/// comes into scope at its place and stays there, which the caller closes
+/// into the tuple type of some value of the former.
 ///
 /// # Cost
 ///
@@ -2188,9 +2188,9 @@ fn read_entries<'r>(
                 // The one entry of a tuple value names its field on a tuple
                 // of class `ghost` too (`lang.md` 2.13).
                 (Callee::Erased, Role::Positional) if call.one_entry != OneEntry::No => {}
-                // A former written with no positional argument writes a
-                // parameter that is a type by name, and leaves the value
-                // parameters out: `Guarded(P = Q)` (`lang.md` 2.3).
+                // A former that leaves parameters out may write a parameter
+                // that is a type by name, and leave the value parameters
+                // out: `Guarded(P = Q)` (`lang.md` 2.3).
                 (Callee::Erased, Role::Positional) if leaving_out => {}
                 (Callee::Erased, Role::Positional) if after_default => {}
                 (Callee::Erased, Role::Positional) => {
@@ -2375,8 +2375,8 @@ fn read_entries<'r>(
             // The other fields of a tuple value of one entry are found
             // (`lang.md` 2.13).
             Role::Positional if call.one_entry != OneEntry::No => {}
-            // A former written with no positional argument leaves each out
-            // (`lang.md` 2.3).
+            // A former that leaves parameters out leaves out each one no
+            // entry gives (`lang.md` 2.3).
             Role::Positional if leaving_out => {}
             Role::Positional => {
                 let found = args.iter().filter(|arg| arg.name.is_none()).count();

@@ -644,7 +644,7 @@ fn constructor<'r>(
     let telescope = ctx.cx_mut().store_mut().add_telescope(&fields);
     let args = result(ctx, ctor, params, declared, global)?;
     if claim {
-        let made = proposition_fields(ctx, ctor, (&written, &field_types), &args);
+        let made = proposition_fields(ctx, (ctor, global), (&written, &field_types), &args);
         if let Err(error) = made {
             ctx.truncate_locals(outer);
             return Err(error);
@@ -680,14 +680,17 @@ fn constructor<'r>(
 /// [`lus_core::objective::objective`] with the facts in scope read once.
 fn proposition_fields<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    ctor: &AstCtor,
+    (ctor, global): (&AstCtor, Option<GlobalId>),
     (written, types): (&[AstBinder], &[Value<'r>]),
     args: &[TermId],
 ) -> Elab<'r, ()> {
     let count = u32::try_from(types.len()).unwrap_or(u32::MAX);
     let mut known: Option<Vec<Value<'r>>> = None;
     for (at, (binder, ty)) in (0u32..).zip(written.iter().zip(types)) {
-        if ctx.is_claim(ty) {
+        // `Self(..)` is the proposition being declared: it has no body yet,
+        // so nothing reads it as a claim, and it is one by its declaration
+        // (`lang.md` 2.4).
+        if ctx.is_claim(ty) || is_self(ctx, ty, global)? {
             continue;
         }
         let ix = count.saturating_sub(at).saturating_sub(1);
@@ -742,6 +745,17 @@ fn proposition_fields<'r>(
         ));
     }
     Ok(())
+}
+
+/// Whether a type is the `type` being declared, applied: its `Self`, which
+/// stands for the global that has no body yet.
+fn is_self<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>, global: Option<GlobalId>) -> Elab<'r, bool> {
+    let head = match ctx.force(ty)? {
+        Value::Rigid(lus_core::value::Head::Global(head), _)
+        | Value::Unfold(lus_core::value::UnfoldHead::Global(head), _, _) => Some(head),
+        _ => None,
+    };
+    Ok(head.is_some() && head == global)
 }
 
 /// Whether an argument of a constructor's result fixes the field at index
