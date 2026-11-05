@@ -52,7 +52,7 @@ use lus_core::arith::problem::Problem;
 use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{
     self, Kind, NotInFragment, Reading, Translated, int_order, is_int, is_part, nat_order,
-    translate_terms,
+    part_order, translate_terms,
 };
 use lus_core::check::nosize::is_fact_of;
 use lus_core::check::nosize::{NoSize, SizeReason, covered_by, is_hypothesis, no_size};
@@ -9061,7 +9061,13 @@ pub(crate) fn goal_kind<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Option<Goa
     // `NaturalLessOrEqual` is a definition by recursion and the orders of
     // `Integer` definitions by cases, so a forced one names none of them
     // (`lang.md` 3.1).
-    if matches!(nat_order(cx, ty), Ok(Some(_))) || matches!(int_order(cx, ty), Ok(Some(_))) {
+    // The order of parts is read by its own head too, before it unfolds to
+    // the order of its cross products: a claim on parts is one on rationals
+    // (`lang.md` 3.1).
+    if matches!(nat_order(cx, ty), Ok(Some(_)))
+        || matches!(int_order(cx, ty), Ok(Some(_)))
+        || matches!(part_order(cx, ty), Ok(Some(_)))
+    {
         return Some(GoalKind::Arithmetic);
     }
     match force_at_with(cx, *ty, 0, Unfolding::Yes).ok()? {
@@ -9283,7 +9289,8 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
             return Ok(Some(Shape::Arithmetic));
         }
     }
-    if nat_order(cx, ty)?.is_some() || int_order(cx, ty)?.is_some() {
+    if nat_order(cx, ty)?.is_some() || int_order(cx, ty)?.is_some() || part_order(cx, ty)?.is_some()
+    {
         return Ok(Some(Shape::Arithmetic));
     }
     let forced = force_at_with(cx, *ty, 0, Unfolding::Yes)?;
