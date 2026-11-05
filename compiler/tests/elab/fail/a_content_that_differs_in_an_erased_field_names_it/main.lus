@@ -1,16 +1,17 @@
-// The mend of `op` keeps `sized`, the proof its shell holds (lang.md 2.10),
-// and `Laid` asks the cell to hold `again` there. A message writes no
+// The mend of `op` keeps `sized`, the erased count its shell holds (lang.md
+// 2.10), and `Laid` asks the cell to hold `again` there. A message writes no
 // erased field, so the two contents are written the same, and the error
-// names the field they differ in.
+// names the field they differ in. The field is data: two proofs of one
+// claim would be one value (lang.md 1.5).
 
 (Ref, Access) = std.memory;
 
 Rd = type {
-    Rd(size: u64, n: Nat, whole: Eq(nat(size), n), buffer: Ref(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before)),
+    Rd(size: u64, n: Nat, whole: Nat, buffer: Ref(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before)),
 };
 
 Laid = ghost type (was: Rd, now: Rd) {
-    Laid(size: u64, n: Nat, whole: Eq(nat(size), n), other: Eq(nat(size), n), buffer: Ref(Array(u8, n)), before: Array(u8, n), access: ghost Access(buffer, before), after: Array(u8, n), got: ghost Access(buffer, after)):
+    Laid(size: u64, n: Nat, whole: Nat, other: Nat, buffer: Ref(Array(u8, n)), before: Array(u8, n), access: ghost Access(buffer, before), after: Array(u8, n), got: ghost Access(buffer, after)):
         Self(
             .Rd(size, buffer, n = n, whole = whole, before = before, access = access),
             .Rd(size, buffer, n = n, whole = other, before = after, access = got),
@@ -26,7 +27,7 @@ lend = tracked function (n: Nat, buffer: Ref(Array(u8, n)), before: ghost Array(
     (after = before)
 };
 
-read_in = function (op: Ref(Rd), asked: ghost Rd, access: Access(op, .Init(asked)), again: Eq(nat(asked.size), asked.n)) -> (out: Lent(op, asked)) {
+read_in = function (op: Ref(Rd), asked: ghost Rd, access: Access(op, .Init(asked)), again: Nat) -> (out: Lent(op, asked)) {
     match op {
         .Rd(size, n = n, whole = sized, before = before) {
             buffer = op.buffer;
