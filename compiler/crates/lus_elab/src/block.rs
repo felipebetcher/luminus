@@ -2460,13 +2460,35 @@ fn operator_binding<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> Option<(ExprId, Iden
         }
         _ => return None,
     };
-    let Expr::Binary { op, .. } = ctx.expr(value) else {
+    // `m = minimum(a, b);` of an integer type is bound as an operator is, and
+    // its binding is `(m, e) = machine_integer_minimum(a, b);` (`lang.md` 2.12).
+    let whole = match ctx.expr(value) {
+        Expr::Binary { op, .. } => !op.compares(),
+        Expr::Call { .. } => crate::extremes::operands(ctx, value).is_some(),
+        _ => false,
+    };
+    whole.then_some((value, name))
+}
+
+/// The whole value of a binding that a tuple pattern takes apart, where it
+/// is an operator of arithmetic or a call of `minimum` or `maximum`:
+/// `(sum = s, same = e) = a + b;` binds the value and the equation of the
+/// extern, as `(result = high) = shift_right(a = y, b = 56);` does, and
+/// nothing of the operator is bound in front (`lang.md` 2.12).
+fn tuple_of_call<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> Option<ExprId> {
+    let Stmt::Let {
+        pat,
+        ty: None,
+        value,
+        ..
+    } = ctx.stmt(stmt)
+    else {
         return None;
     };
-    match op.compares() {
-        true => None,
-        false => Some((value, name)),
+    if !matches!(ctx.pat(pat), Pat::Tuple(_)) {
+        return None;
     }
+    hoist::taken_whole(ctx, value).map(|_| value)
 }
 
 /// The value a statement binds itself: the whole value of `x = e;`, of
@@ -2535,6 +2557,14 @@ pub(crate) fn bring<'r>(
 /// of a binding is not one of them: it stands in an erased position, where an
 /// operator is LUS2016.
 fn roots_of<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> Vec<ExprId> {
+    // A tuple pattern names the equation of the operator that is the whole
+    // value, which is its extern called in place: only its operands are
+    // bound in front.
+    if let Some(operands) =
+        tuple_of_call(ctx, stmt).and_then(|value| hoist::taken_whole(ctx, value))
+    {
+        return operands.to_vec();
+    }
     match ctx.stmt(stmt) {
         // The value of a constant is computed by the checker, and is a point
         // of its own, as a `constant` is (`lang.md` 2.15).
@@ -2601,7 +2631,13 @@ fn one_statement<'r>(
                 Pat::Name(name) => Some(name.sym),
                 _ => None,
             };
-            let (scrutinee, scrutinee_ty, written) = binding(ctx, named, ty, value)?;
+            let (scrutinee, scrutinee_ty, written) = match tuple_of_call(ctx, stmt) {
+                Some(call) => {
+                    let (term, made) = hoist::whole_call(ctx, call)?;
+                    (term, made, Written::None)
+                }
+                None => binding(ctx, named, ty, value)?,
+            };
             binding_of_no_value(ctx, value, &scrutinee_ty)?;
             if let Pat::Wildcard = ctx.pat(pat)
                 && exits.is_none()

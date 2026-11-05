@@ -15,7 +15,7 @@
 //! width.
 
 use lus_core::error::CoreError;
-use lus_core::ids::TermId;
+use lus_core::ids::{Lvl, TermId};
 use lus_core::library::Known;
 use lus_core::term::Term;
 use lus_core::value::Value;
@@ -91,6 +91,21 @@ pub fn binary<'r>(
         // where it stands.
         return crate::numbers::unbound(ctx, expr, expected);
     };
+    bound_use(ctx, expr, level)
+}
+
+/// The use of the local a hoist point bound in front of the statement for
+/// an operator, or for a call of `minimum` or `maximum` of an integer type,
+/// with its type (`lang.md` 2.12).
+///
+/// # Called by
+///
+/// [`binary`], `crate::extremes::call`.
+pub(crate) fn bound_use<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    level: Lvl,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let at = ctx
         .locals()
         .iter()

@@ -191,6 +191,11 @@ fn call<'r>(
     args: Range<Arg>,
     expected: Option<&Value<'r>>,
 ) -> Elab<'r, (TermId, Value<'r>)> {
+    // `minimum` and `maximum` of an integer type are the extern of the
+    // machine, bound in front as an operator is (`lang.md` 2.12).
+    if let Some(made) = crate::extremes::call(ctx, expr, expected)? {
+        return Ok(made);
+    }
     // 1. `.Name(arguments)`: a constructor of the type the place asks for, and
     // nothing else (`lang.md` 2.3).
     if let Expr::Ctor(name) = ctx.expr(callee) {

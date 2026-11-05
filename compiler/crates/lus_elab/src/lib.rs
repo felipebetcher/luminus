@@ -61,6 +61,7 @@ pub mod dump;
 pub mod equal_types;
 pub mod error;
 pub mod expr;
+mod extremes;
 pub mod facts;
 pub mod files;
 pub mod fix;

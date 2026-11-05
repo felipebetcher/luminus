@@ -21,7 +21,15 @@
 //! and an equation, so its binding is a `Match` on that tuple: the equation has to be a binder of the
 //! term, because the holes after it are functions of what is in scope and
 //! `lang.md` 2.12 says the equations are hypotheses for every later hole.
-//! `<` and `==` give one value, so theirs is a `Let`.
+//! `<` and `==` give one value, so theirs is a `Let`. A call of `minimum` or
+//! `maximum` of an integer type is the extern of the machine, which gives
+//! a value and its equation too, and is bound as an operator of arithmetic
+//! is (`extremes.rs`).
+//!
+//! Where a tuple pattern takes the whole value of a binding apart, an
+//! operator or such a call there is the call of its extern itself, and the
+//! pattern names its value and its equation: only its operands are bound in
+//! front (`taken_whole`).
 //!
 //! A call that is no term is bound the same way (`lang.md` 2.7 and rule 6 of
 //! 1.3): it stands in code only, and what it gives is a new value. Its
@@ -248,8 +256,14 @@ fn once<'r>(
     };
     let mut found = bound_by(ctx, ast, roots, numbers);
     // The call the statement binds itself is in code where it stands, but
-    // for `alloca`, whose cell is bound in front of it (`lang.md` 4.2).
-    let own = own.filter(|own| is_a_call(ast, *own) && !crate::memory::binds(ctx, *own));
+    // for `alloca`, whose cell is bound in front of it (`lang.md` 4.2), and
+    // for `minimum` and `maximum` of an integer type, bound as an operator
+    // is (`lang.md` 2.12).
+    let own = own.filter(|own| {
+        is_a_call(ast, *own)
+            && !crate::memory::binds(ctx, *own)
+            && !crate::extremes::binds_in_front(ctx, *own)
+    });
     // The value of a top-level definition is the checker's and nothing of it
     // runs (`lang.md` 2.2), so a call that is no term has no code to stand
     // in there. A `constant` says what is stuck in it itself (`lang.md` 2.15).
@@ -299,7 +313,9 @@ fn once<'r>(
     ctx.cx_mut().truncate_defs(defs);
     ctx.swap_in_front(outer);
     for expr in found.iter().chain(own.iter()) {
-        if !matches!(ast.expr(*expr), Expr::Binary { .. }) {
+        let operator = matches!(ast.expr(*expr), Expr::Binary { .. })
+            || crate::extremes::binds_in_front(ctx, *expr);
+        if !operator {
             ctx.set_in_front(*expr, None);
             ctx.leave_code(*expr);
         }
@@ -588,6 +604,17 @@ fn operators<'r>(
             operators(ctx, ast, rhs, actions, found);
             found.push(expr);
         }
+        // `minimum(a, b)` or `maximum(a, b)` that leaves the order to the
+        // table may be the extern of the machine, which leaves an equation as
+        // an operator does: it is listed as one, after its operands, and is
+        // read as the prelude's function where its operands turn out to be
+        // of no integer type (`lang.md` 2.12).
+        Expr::Call { .. } if crate::extremes::binds_in_front(ctx, expr) => {
+            for operand in crate::extremes::operands(ctx, expr).into_iter().flatten() {
+                operators(ctx, ast, operand, actions, found);
+            }
+            found.push(expr);
+        }
         // A name read where the statement runs, which a construct after it
         // may change.
         Expr::Name(_) if actions == Walk::Actions && runs_here(ctx, ast, expr) => {
@@ -706,6 +733,11 @@ fn is_read<'r>(ctx: &mut Ctx<'_, 'r>, ast: &Ast, expr: ExprId) -> bool {
     if crate::memory::binds(ctx, expr) {
         return false;
     }
+    // `minimum` or `maximum` of an integer type leaves an equation, and is
+    // bound as an operator is (`lang.md` 2.12).
+    if crate::extremes::binds_in_front(ctx, expr) {
+        return false;
+    }
     match *ast.expr(expr) {
         Expr::Name(_) => true,
         Expr::Call { .. } => !ctx.binds_first(expr) && !calls_an_action(ctx, ast, expr),
@@ -794,14 +826,19 @@ fn bindings<'r>(
         });
     }
     let bound = names.filter(|(expr, _)| *expr == first).map(|(_, it)| it);
-    let binding = match ctx.expr(first) {
-        Expr::Binary { .. } => {
-            let asked = (at.0, at.1, root);
-            match one_operator(ctx, first, bound, expected, asked) {
+    let operator = matches!(ctx.expr(first), Expr::Binary { .. });
+    let binding = match operator || crate::extremes::binds_in_front(ctx, first) {
+        true => {
+            let made = match operator {
+                true => one_operator(ctx, first, bound, expected, (at.0, at.1, root)),
+                false => one_extreme(ctx, first, bound, expected),
+            };
+            match made {
                 Ok(binding) => binding,
                 // The machine's reading failed: the operator may stand where
                 // a number is expected, which an argument of a former the
-                // walk cannot read says. It is read again where it stands,
+                // walk cannot read says, and `minimum` may be of a type the
+                // reading did not see. It is read again where it stands,
                 // and the error is the one where it is the machine's.
                 Err(
                     error @ (ElabError::Move(_) | ElabError::Bind(_) | ElabError::NotChecked(_)),
@@ -824,7 +861,7 @@ fn bindings<'r>(
                 }
             }
         }
-        _ => one_call(ctx, first)?,
+        false => one_call(ctx, first)?,
     };
     // The binding in front is a statement of its own, and the tokens its
     // call asks are found where it ends (`lang.md` 2.7 and 4.6).
@@ -1144,6 +1181,77 @@ fn one_operator<'r>(
         ty,
         how,
     })
+}
+
+/// `minimum(a, b)` or `maximum(a, b)` of an integer type: the extern of the
+/// machine is called on the operands, and its value and its equation are
+/// bound as those of an operator of arithmetic are (`lang.md` 2.12). Where
+/// the operands are of no integer type, the call is read again where it
+/// stands, as the prelude's function.
+fn one_extreme<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    bound: Option<Ident>,
+    expected: Option<&Value<'r>>,
+) -> Elab<'r, Binding> {
+    let origin = ctx.origin_of_expr(expr);
+    let Some(applied) = crate::extremes::machine_call(ctx, expr)? else {
+        return Err(operator::read_again(ctx, expr));
+    };
+    let ty = ctx.quote(&applied.result)?;
+    let (result, call) = (&applied.result, applied.term);
+    let how = tuple_of_value_and_equation(ctx, (expr, call), bound, result, origin, expected)?;
+    Ok(Binding {
+        origin,
+        name: ctx.no_name(),
+        value: applied.term,
+        ty,
+        how,
+    })
+}
+
+/// The operands of the whole value of a binding that a tuple pattern takes
+/// apart, where that value is an operator of arithmetic or a call of
+/// `minimum` or `maximum` that leaves the order to the table: the pattern
+/// names the value and the equation of its extern, so the value is the call
+/// itself and only its operands are bound in front (`lang.md` 2.12).
+///
+/// # Called by
+///
+/// `crate::block::roots_of`, `crate::block::one_statement`.
+pub(crate) fn taken_whole<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<[ExprId; 2]> {
+    match ctx.expr(expr) {
+        Expr::Binary { op, lhs, rhs } if !op.compares() => Some([lhs, rhs]),
+        Expr::Call { .. } => crate::extremes::operands(ctx, expr),
+        _ => None,
+    }
+}
+
+/// The value of a binding that [`taken_whole`] found: the call of the
+/// extern, whose type is the tuple of the value and its equation, as the
+/// call of `shift_right` is (`lang.md` 2.12). An operator of `Natural` or of
+/// `Integer` is the function of that number, which gives one value, and a
+/// call of `minimum` at a type that is no integer type is the prelude's
+/// function: the pattern says what it does not fit.
+///
+/// # Called by
+///
+/// `crate::block::one_statement`.
+pub(crate) fn whole_call<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, (TermId, Value<'r>)> {
+    if let Expr::Binary { lhs, rhs, .. } = ctx.expr(expr) {
+        let read = match crate::numbers::bound_operator(ctx, expr)? {
+            crate::numbers::Bound::Number(term, result) => return Ok((term, result)),
+            crate::numbers::Bound::Machine(read) => read,
+        };
+        let applied = operation_call(ctx, expr, (lhs, rhs), None, read)?;
+        return Ok((applied.term, applied.result));
+    }
+    let checkpoint = ctx.checkpoint();
+    if let Some(applied) = crate::extremes::machine_call(ctx, expr)? {
+        return Ok((applied.term, applied.result));
+    }
+    ctx.rewind(checkpoint);
+    crate::expr::infer(ctx, expr)
 }
 
 /// True when the operator is the value of one of the roots, or an operand of
@@ -1521,7 +1629,7 @@ fn float_entries<'r>(
 /// The sign and the width of an integer type, each as the value form it
 /// computes to, as the two entries a call of an operation gives its keys by. A type that is no `MachineInteger(sign, width)`
 /// gives none, and the call says what it expected of the operand.
-fn key_entries<'r>(
+pub(crate) fn key_entries<'r>(
     ctx: &mut Ctx<'_, 'r>,
     ty: &Value<'r>,
     entries: &mut Vec<(&str, Entry<'r>)>,
@@ -1632,7 +1740,7 @@ fn is_literal<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
 /// Whether an operand has no type of its own (`lang.md` 2.12): a literal,
 /// or a block or a `match` whose value is one in some branch, where nothing
 /// gives the value a type.
-fn no_type_of_its_own<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
+pub(crate) fn no_type_of_its_own<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
     match ctx.expr(expr) {
         Expr::Number(_) | Expr::Negative(_) => true,
         Expr::Block {
@@ -1709,6 +1817,21 @@ fn in_place<'r>(
         other => other,
     };
     let applied = operation_call(ctx, expr, (lhs, rhs), asked, read)?;
+    first_field(ctx, &applied, origin)
+}
+
+/// The first field of the call of an extern that gives a value and its
+/// equation, where the call stands: its equation is no hypothesis of the
+/// holes after it (`lang.md` 2.12).
+///
+/// # Called by
+///
+/// [`in_place`], `crate::extremes::call`.
+pub(crate) fn first_field<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    applied: &Applied<'r>,
+    origin: Origin,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let Value::TupleTy(fields, _) = ctx.force(&applied.result)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
