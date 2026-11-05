@@ -151,7 +151,7 @@ fn with_the_access(ty: &str, goal: &str) -> String {
 /// is no token in scope, and gives no fact.
 fn with_no_token(ty: &str, goal: &str) -> String {
     format!(
-        "public probe = function ({ty}at: Pointer(T), x: ghost T, access: ghost Access(at, x, part = _))\n\
+        "public probe = function ({ty}at: Pointer(T) = _, x: ghost T = _, access: ghost Access(at, x, part = _))\n\
          \x20   -> (fact: {goal}) {{\n\
          \x20   fact: {goal} = _;\n\
          \x20   (fact)\n\
@@ -309,7 +309,7 @@ fn the_part_of_an_access_is_at_most_one() {
     assert_eq!(held.errors, Vec::new(), "{}", held.dump);
     assert_eq!(held.dump.matches("= bounded(").count(), 1, "{}", held.dump);
     let bare = run(&stating(
-        &format!("{binders}, access: ghost Access(at, x, part = p)"),
+        "at: Pointer(u64) = _, x: ghost u64 = _, p: memory.Part = _, access: ghost Access(at, x, part = p)",
         goal,
     ));
     assert_eq!(codes(&bare), ["LUS3001"], "{:?}", bare.errors);

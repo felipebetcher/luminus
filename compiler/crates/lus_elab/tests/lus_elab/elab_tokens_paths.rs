@@ -24,7 +24,7 @@ const PRELUDE: &str = "public Natural = type { public Zero, public Successor(pre
      public Bool = free type { public False, public True };\n\
      public Empty = type { };\n\
      public Content = ghost type (T: Type) { public Uninitialized, public Initialized(value: T) };\n\
-     public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };\n";
+     public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };\n";
 
 /// The machine: `u64` and one value of it, a number that runs, which a
 /// loop counts down, and a type with three constructors.

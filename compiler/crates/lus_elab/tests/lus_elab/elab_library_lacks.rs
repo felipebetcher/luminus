@@ -51,7 +51,7 @@ fn a_token_found_by_a_proof_of_its_argument_needs_the_cast_of_the_prelude() {
         (
             "lib/prelude.lus",
             "public Unit = ghost type { public Unit };\n\
-             public Equal = type (T: Type, left: T, right: T) {\n\
+             public Equal = type (T: Type = _, left: T, right: T) {\n\
              \x20   public Reflexivity: Self(left, left),\n\
              };\n\
              public Natural = type {\n\

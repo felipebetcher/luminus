@@ -450,7 +450,7 @@ fn an_index_that_is_a_stuck_call_keeps_its_branch() {
 #[test]
 fn a_vector_of_succ_needs_no_nil_branch() {
     let out = main(
-        "f = function (T: Type, n: Natural, v: ArrayList(T, up(n))) -> Natural {\n\
+        "f = function (T: Type = _, n: Natural, v: ArrayList(T, up(n))) -> Natural {\n\
          \x20   match v {\n\
          \x20       .Prepend(head, tail) { n }\n\
          \x20   }\n\
@@ -461,7 +461,7 @@ fn a_vector_of_succ_needs_no_nil_branch() {
 
 #[test]
 fn a_nil_branch_on_a_vector_of_succ_is_unreachable() {
-    let source = "f = function (T: Type, n: Natural, v: ArrayList(T, up(n))) -> Natural {\n\
+    let source = "f = function (T: Type = _, n: Natural, v: ArrayList(T, up(n))) -> Natural {\n\
                   \x20   match v {\n\
                   \x20       .Nil { n }\n\
                   \x20       .Prepend(head, tail) { n }\n\
@@ -508,7 +508,7 @@ fn matching_refl_rewrites_the_goal() {
     // The body has type `Equal(a, a)`, which only fits `Equal(a, b)` once the
     // branch has taught the checker that `b` is `a`.
     let out = main(
-        "f = function (a: Natural, b: Natural, e: a == b) -> a == b {\n\
+        "f = function (a: Natural = _, b: Natural = _, e: a == b) -> a == b {\n\
          \x20   match e {\n\
          \x20       .Reflexivity { same(x = a) }\n\
          \x20   }\n\
@@ -522,7 +522,7 @@ fn without_the_refinement_the_same_body_does_not_fit() {
     // `same(x = a): Equal(a, a)` where `Equal(a, b)` is asked for and no branch
     // taught anything.
     let out = main(
-        "f = function (a: Natural, b: Natural) -> a == b {\n\
+        "f = function (a: Natural = _, b: Natural = _) -> a == b {\n\
          \x20   same(x = a)\n\
          };\n",
     );
@@ -552,7 +552,7 @@ fn a_match_with_no_type_to_go_by_takes_one_from_its_branches() {
 #[test]
 fn an_implicit_field_is_left_out_of_a_pattern_and_may_be_bound_by_name() {
     let out = main(
-        "f = function (m: Natural, n: Natural, p: m <= n) -> Natural {\n\
+        "f = function (m: Natural = _, n: Natural = _, p: m <= n) -> Natural {\n\
          \x20   match p {\n\
          \x20       .LessOrEqualReflexive { m }\n\
          \x20       .LessOrEqualStep(rest, k = j) { j }\n\
@@ -572,7 +572,7 @@ fn an_implicit_field_is_left_out_of_a_pattern_and_may_be_bound_by_name() {
 #[test]
 fn an_implicit_field_left_out_is_still_bound() {
     let out = main(
-        "f = function (m: Natural, n: Natural, p: m <= n) -> Natural {\n\
+        "f = function (m: Natural = _, n: Natural = _, p: m <= n) -> Natural {\n\
          \x20   match p {\n\
          \x20       .LessOrEqualReflexive { m }\n\
          \x20       .LessOrEqualStep(rest) { m }\n\
@@ -592,7 +592,7 @@ fn an_implicit_field_left_out_is_still_bound() {
 #[test]
 fn a_field_by_a_name_that_is_no_field_is_an_error() {
     let out = main(
-        "f = function (m: Natural, n: Natural, p: m <= n) -> Natural {\n\
+        "f = function (m: Natural = _, n: Natural = _, p: m <= n) -> Natural {\n\
          \x20   match p {\n\
          \x20       .LessOrEqualReflexive { m }\n\
          \x20       .LessOrEqualStep(rest, j = j) { m }\n\
@@ -608,7 +608,7 @@ fn a_nested_pattern_is_a_match_around_the_branch_body() {
     // `Equal` has one constructor and it fits, so the nested binding is the only
     // case and needs no `else`.
     let out = main(
-        "f = function (a: Natural, b: Natural, o: Option(a == b)) -> Natural {\n\
+        "f = function (a: Natural = _, b: Natural = _, o: Option(a == b)) -> Natural {\n\
          \x20   match o {\n\
          \x20       .None { a }\n\
          \x20       .Some(value = .Reflexivity) { a }\n\
@@ -650,7 +650,7 @@ fn a_nested_pattern_that_leaves_a_case_open_names_it() {
 #[test]
 fn a_binding_that_is_the_only_case_takes_the_value_apart() {
     let out = main(
-        "f = function (a: Natural, b: Natural, e: a == b) -> a == b {\n\
+        "f = function (a: Natural = _, b: Natural = _, e: a == b) -> a == b {\n\
          \x20   .Reflexivity = e;\n\
          \x20   same(x = a)\n\
          };\n",
@@ -713,7 +713,7 @@ fn a_metavariable_made_outside_a_branch_is_solved_inside_it() {
     // The type of the match is an unknown made before any branch, and the
     // first branch settles it under the definitions that branch made.
     let out = main(
-        "f = function (T: Type, n: Natural, v: ArrayList(T, n)) -> Natural {\n\
+        "f = function (T: Type = _, n: Natural = _, v: ArrayList(T, n)) -> Natural {\n\
          \x20   m = match v {\n\
          \x20       .Nil { n }\n\
          \x20       .Prepend(head, tail) { n }\n\
@@ -955,7 +955,7 @@ fn an_index_the_checker_has_not_worked_out_is_cannot_infer() {
     // so index unification meets an unknown. What cannot be decided is the
     // unknown, not the constructor (lang.md 2.6). In the type of a parameter
     // `_` would be a binder with no name, and no unknown (lang.md 2.3).
-    let source = "external some: function (T: Type, n: Natural) -> ArrayList(T, n);\n\
+    let source = "external some: function (T: Type = _, n: Natural = _) -> ArrayList(T, n);\n\
                   f = function (T: Type) -> Natural {\n\
                   \x20   v: ArrayList(T, _) = some();\n\
                   \x20   match v {\n\
@@ -1036,9 +1036,9 @@ const TYPES: &str = "\
 public Natural = type { public Zero, public Successor(predecessor: Self) };
 public NaturalLessOrEqual = type (m: Natural, n: Natural) {
     public LessOrEqualReflexive: Self(m, m),
-    public LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),
+    public LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),
 };
-public Is = type (n: Natural) { public IsZero: Self(.Zero), public IsSucc(k: Natural): Self(.Successor(k)) };
+public Is = type (n: Natural) { public IsZero: Self(.Zero), public IsSucc(k: Natural = _): Self(.Successor(k)) };
 public Option = type (T: Type) { public None, public Some(value: T) };
 public Color = free type { public Red, public Green, public Blue };
 public Fruit = free type { public Red, public Pear };
@@ -1051,14 +1051,14 @@ public natural_sum = function (a: Natural, b: Natural) -> Natural {
     }
 };
 public Empty = type { };
-public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };
+public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };
 public ArrayList = type (T: Type, count: Natural) {
     public Nil: Self(T, .Zero),
     public Prepend(k: Natural, head: T, tail: Self(T, k)): Self(T, .Successor(k)),
 };
 public up = function (n: Natural) -> Natural { .Successor(n) };
-public same = function (T: Type, x: T) -> x == x { .Reflexivity };
-public external node_of_views_is_map: function (T: Type, k: Natural, head: T, tail: ArrayList(T, k)) -> ArrayList(T, up(k));
+public same = function (T: Type = _, x: T = _) -> x == x { .Reflexivity };
+public external node_of_views_is_map: function (T: Type = _, k: Natural = _, head: T, tail: ArrayList(T, k)) -> ArrayList(T, up(k));
 public external told: function (l: Natural, r: Natural, e: l + r == l + r) -> Natural;
 public external Copy: function (T: Type) -> ghost Type;
 ";
@@ -1118,7 +1118,7 @@ fn on_option(branches: &str) -> Typed {
 /// The same on a proof of `NaturalLessOrEqual(m, n)`, in an erased function.
 fn on_le(branches: &str) -> Typed {
     typed(&format!(
-        "f = ghost function (m: Natural, n: Natural, less_or_equal: m <= n) -> Natural {{\n    match less_or_equal {{\n{branches}\n    }}\n}};\n"
+        "f = ghost function (m: Natural = _, n: Natural = _, less_or_equal: m <= n) -> Natural {{\n    match less_or_equal {{\n{branches}\n    }}\n}};\n"
     ))
 }
 
@@ -1435,7 +1435,7 @@ fn a_mismatch_where_the_expected_type_keeps_the_scrutinee_says_so() {
     // `Equal(i, i)` with `i: Is(natural_sum(a, b))` does not check with `natural_sum(a, b)` read
     // as a constructor, so it keeps the scrutinee.
     let out = checked(
-        "f = ghost function (a: Natural, b: Natural, i: Is(a + b)) -> i == i {\n\
+        "f = ghost function (a: Natural, b: Natural, i: Is(a + b) = _) -> i == i {\n\
          \x20   match a + b {\n\
          \x20       .Zero { a }\n\
          \x20       .Successor(k) { .Reflexivity }\n\
@@ -1689,7 +1689,7 @@ fn a_pattern_follows_the_class_of_the_type_it_takes_apart() {
     let maybe = "Maybe = free type (P: ghost Type) { Yes(proof: P), No };\n";
     let branches = |yes: &str| {
         format!(
-            "{maybe}f = function (P: ghost Type, m: Maybe(P)) -> Natural {{\n\
+            "{maybe}f = function (P: ghost Type = _, m: Maybe(P)) -> Natural {{\n\
              \x20   match m {{\n\
              \x20       {yes} {{ .Zero }}\n\
              \x20       .No {{ .Zero }}\n\

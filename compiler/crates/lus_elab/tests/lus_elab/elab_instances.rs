@@ -237,19 +237,18 @@ fn the_expected_type_fixes_a_binder_of_an_erased_callee_before_its_default() {
     ));
 }
 
-/// A binder of an erased callee that a later binder's type names is
-/// implicit, with a default or without (`lang.md` 2.3): a call leaves it
-/// out, and the argument written in the place of the next binder fixes it
-/// before its default is looked at.
+/// A binder of an erased callee with a default is implicit (`lang.md` 2.3):
+/// a call leaves it out, and the argument written in the place of the next
+/// binder fixes it before its default is looked at.
 #[test]
 fn an_implicit_binder_with_a_default_is_left_out_and_found() {
     passes(
         "Key = type (k: Natural) { Key };\n\
          Tag = type (k: Natural = .Zero, key: Key(k)) { Tag };\n\
-         one = function (mine: Key(.Successor(.Zero)), t: Tag(mine)) -> Tag(mine) {\n\
+         one = function (mine: Key(.Successor(.Zero)) = _, t: Tag(mine)) -> Tag(mine) {\n\
          \x20   t\n\
          };\n\
-         given = function (mine: Key(.Successor(.Zero)), t: Tag(mine, k = .Successor(.Zero))) -> Tag(mine) {\n\
+         given = function (mine: Key(.Successor(.Zero)) = _, t: Tag(mine, k = .Successor(.Zero))) -> Tag(mine) {\n\
          \x20   t\n\
          };\n",
     );
@@ -267,32 +266,37 @@ fn an_implicit_binder_with_a_default_of_an_erased_function_is_found() {
     );
 }
 
-/// A binder with a default that a later binder names under a defined
-/// function, `n` in `Held(n)`, is positional (`lang.md` 2.3). Once a call
-/// leaves it out, every later binder is written by name, and the defaulted
-/// entries that are written come after the positional ones.
+/// A binder of an erased callee with a default is never positional, even
+/// where a later binder names it only under a defined function, `n` in
+/// `Held(n)` (`lang.md` 2.3). A call leaves it out or writes it by name after
+/// the positional entries, so leaving it out shifts no position.
 #[test]
-fn a_positional_binder_after_a_default_left_out_is_written_by_name() {
+fn a_binder_with_a_default_is_never_positional() {
     let pick = "Box = ghost type (n: Natural) { Box };\n\
                 Held = function (n: Natural) -> Type { Box(n) };\n\
                 pick = function (n: Natural = .Zero, m: Natural, ok: Held(n)) -> Natural { m };\n";
     passes(&format!(
-        "{pick}left_out = function (h: Box(.Zero)) -> Natural {{ pick(m = .Zero, ok = h) }};\n\
-         in_place = function (h: Box(.Successor(.Zero))) -> Natural {{ pick(.Successor(.Zero), .Zero, h) }};\n\
+        "{pick}left_out = function (h: Box(.Zero)) -> Natural {{ pick(.Zero, h) }};\n\
          by_name = function (h: Box(.Successor(.Zero))) -> Natural {{\n\
-         \x20   pick(m = .Zero, ok = h, n = .Successor(.Zero))\n\
+         \x20   pick(.Zero, h, n = .Successor(.Zero))\n\
          }};\n"
     ));
     fails(
         "LUS2020",
         &format!(
-            "{pick}early = function (h: Box(.Zero)) -> Natural {{ pick(n = .Zero, m = .Zero, ok = h) }};\n"
+            "{pick}early = function (h: Box(.Zero)) -> Natural {{ pick(n = .Zero, .Zero, h) }};\n"
         ),
     );
     fails(
         "LUS2020",
         &format!(
-            "{pick}kept = function (h: Box(.Zero)) -> Natural {{ pick(.Zero, m = .Zero, ok = h) }};\n"
+            "{pick}named = function (h: Box(.Zero)) -> Natural {{ pick(m = .Zero, ok = h) }};\n"
+        ),
+    );
+    fails(
+        "LUS2008",
+        &format!(
+            "{pick}in_place = function (h: Box(.Successor(.Zero))) -> Natural {{ pick(.Successor(.Zero), .Zero, h) }};\n"
         ),
     );
 }

@@ -202,7 +202,7 @@ first = ghost function (values: List(u64)) -> u64 {
     }
 };
 
-kept = function (values: List(u64), got: u64, rest: List(u64), told: values == .Prepend(got, rest))
+kept = function (values: List(u64) = _, got: u64 = _, rest: List(u64) = _, told: values == .Prepend(got, rest))
     -> first(values) == got {
     .Reflexivity = told;
     .Reflexivity

@@ -192,7 +192,7 @@ fn the_prelude_and_the_machine_module_elaborate_with_no_error() {
 /// so the answer is `Stuck`, the equation waits, and the argument `equal` solves
 /// `?m`.
 const STUCK_ON_A_VARIABLE: &str = "\
-diverges = function (T: Type, left: List(T), a: Natural, b: Natural, equal: a == b)
+diverges = function (T: Type = _, left: List(T), a: Natural = _, b: Natural = _, equal: a == b)
     -> append(left, take(a, left)) == append(left, take(b, left)) {
     cong(function (n) { append(left, take(n, left)) }, equal)
 };

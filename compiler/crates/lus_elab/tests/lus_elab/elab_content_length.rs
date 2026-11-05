@@ -23,8 +23,8 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn a_take_is_the_content_of_a_piece_under_its_bound() {
     passes(
         "a_take_is_the_content_of_a_piece_under_its_bound",
-        "public Left = function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), cells: ghost Array(T, n),\n\
-         \x20                    k: Natural, fits: k <= n) -> tracked Type {\n\
+        "public Left = function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), cells: ghost Array(T, n),\n\
+         \x20                    k: Natural = _, fits: k <= n) -> tracked Type {\n\
          \x20   (left: Access(at_offset(at, 0, count = k), take(k, cells)))\n\
          };\n",
         &[],
@@ -39,7 +39,7 @@ fn a_take_with_no_bound_owes_its_length() {
     let out = fails(
         "a_take_with_no_bound_owes_its_length",
         "LUS3001",
-        "public Left = function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), cells: ghost Array(T, n),\n\
+        "public Left = function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), cells: ghost Array(T, n),\n\
          \x20                    k: Natural) -> tracked Type {\n\
          \x20   (left: Access(at_offset(at, 0, count = k), take(k, cells)))\n\
          };\n",
@@ -59,7 +59,7 @@ fn a_take_with_no_bound_owes_its_length() {
 fn a_drop_is_the_content_of_a_piece_under_its_bound() {
     passes(
         "a_drop_is_the_content_of_a_piece_under_its_bound",
-        "public Right = function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), cells: ghost Array(T, n),\n\
+        "public Right = function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), cells: ghost Array(T, n),\n\
          \x20                     k: Natural, m: Natural, whole: k + m == n) -> tracked Type {\n\
          \x20   (right: Access(at_offset(at, k, count = m), drop(k, cells)))\n\
          };\n",
@@ -74,7 +74,7 @@ fn a_drop_with_no_bound_owes_its_length() {
     let out = fails(
         "a_drop_with_no_bound_owes_its_length",
         "LUS3001",
-        "public Right = function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), cells: ghost Array(T, n),\n\
+        "public Right = function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), cells: ghost Array(T, n),\n\
          \x20                     k: Natural, m: Natural) -> tracked Type {\n\
          \x20   (right: Access(at_offset(at, k, count = m), drop(k, cells)))\n\
          };\n",
@@ -136,7 +136,7 @@ fn an_erased_array_in_a_tuple_type_owes_nothing() {
 /// What a list of contents is built from, and the law of its length.
 const CELLS_OF: &str = "\
 public external cells_of: function (n: Natural, item: u64) -> List(Content(u64));\n\
-public external cells_len: function (n: Natural, item: u64) -> length(cells_of(n, item)) == n;\n";
+public external cells_len: function (n: Natural = _, item: u64) -> length(cells_of(n, item)) == n;\n";
 
 /// The body of an erased function is an erased position (`lang.md` 1.1), so
 /// an `Array(T, n)` it gives is the list of its contents. The value of a
@@ -149,7 +149,7 @@ fn a_list_at_the_end_of_a_branch_owes_its_length_there() {
         "a_list_at_the_end_of_a_branch_owes_its_length_there",
         &format!(
             "{CELLS_OF}\
-             public held = ghost function (n: Natural, content: Content(u64)) -> Array(u64, n) {{\n\
+             public held = ghost function (n: Natural = _, content: Content(u64)) -> Array(u64, n) {{\n\
              \x20   match content {{\n\
              \x20       .Uninitialized {{ [.Uninitialized; n] }}\n\
              \x20       .Initialized(item) {{\n\
@@ -171,7 +171,7 @@ fn a_list_at_the_end_of_a_branch_with_no_fact_owes_its_length() {
         "LUS3001",
         &format!(
             "{CELLS_OF}\
-             public held = ghost function (n: Natural, content: Content(u64)) -> Array(u64, n) {{\n\
+             public held = ghost function (n: Natural = _, content: Content(u64)) -> Array(u64, n) {{\n\
              \x20   match content {{\n\
              \x20       .Uninitialized {{ [.Uninitialized; n] }}\n\
              \x20       .Initialized(item) {{ cells_of(n, item) }}\n\

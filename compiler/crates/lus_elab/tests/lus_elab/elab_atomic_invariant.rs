@@ -11,7 +11,7 @@ use lus_elab::{passes, top};
 /// The prelude: the numbers, equality, and a type with a tag.
 const PRELUDE: &str = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
      public Unit = ghost type { public Unit };\n\
-     public Equal = type (T: Type, left: T, right: T) {\n\
+     public Equal = type (T: Type = _, left: T, right: T) {\n\
      \x20   public Reflexivity: Self(left, left),\n\
      };\n\
      public Flag = free type { public Yes, public No };\n\
@@ -701,10 +701,10 @@ const STD_MACHINE: &str = include_str!("../../../../../std/machine.lus");
 const ADDRESSES: &str = "public external Pointer: function (T: Type) -> free Type;\n\
      public Above = ghost type { Last(n: Natural), More(n: Natural, rest: Self) };\n\
      public Part = ghost type { Whole(n: Natural), Fraction(whole: Natural, rest: Above) };\n\
-     public external Access: function (T: Type, at: Pointer(T), content: Content(T), part: Part = 1)\n\
+     public external Access: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1)\n\
      \x20   -> tracked Type;\n\
-     public external Gave: function (T: tracked Type, token: ghost T, rest: Type) -> ghost Type;\n\
-     public external Shell: function (T: Type, at: Pointer(T), content: Content(T), part: Part = 1, taken: Type = Unit)\n\
+     public external Gave: function (T: tracked Type = _, token: ghost T, rest: Type) -> ghost Type;\n\
+     public external Shell: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1, taken: Type = Unit)\n\
      \x20   -> tracked Type;\n\
      public external write: function (T: linear Type, at: Pointer(T), access: Access(at, .Uninitialized), value: T)\n\
      \x20   -> (access: Access(at, value));\n\

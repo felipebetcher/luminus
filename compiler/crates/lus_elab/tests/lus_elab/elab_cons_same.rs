@@ -10,7 +10,7 @@ use std_lib::run;
 /// Two equal lists stay equal under the same head, by `with`.
 fn lemma(with: &str) -> String {
     format!(
-        "again = function (T: Type, head: T, a: List(T), b: List(T), same: a == b)\n\
+        "again = function (T: Type = _, head: T = _, a: List(T) = _, b: List(T) = _, same: a == b)\n\
          \x20   -> List.Prepend(head, a) == List.Prepend(head, b) {{\n\
          \x20   {with}\n\
          }};\n"
@@ -37,8 +37,8 @@ fn cons_same_takes_the_head_as_a_binder() {
 fn a_cong_over_a_head_whose_type_is_objective_is_accepted() {
     let out = run(
         &lemma("cong(function (rest) { .Prepend(head, rest) }, same)").replace(
-            "T: Type, head: T,",
-            "T: Type, objective: Objective(T), head: T,",
+            "T: Type = _, head: T = _,",
+            "T: Type = _, objective: Objective(T) = _, head: T = _,",
         ),
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);

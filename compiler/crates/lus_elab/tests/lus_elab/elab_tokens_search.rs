@@ -24,14 +24,14 @@ use lus_testkit::{repo_root, snapshot};
 const PRELUDE: &str = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
      public Unit = free type { public Unit };\n\
      public Bool = free type { public False, public True };\n\
-     public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };\n\
-     public sym = function (T: Type, a: T, b: T, equal: a == b) -> b == a {\n\
+     public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };\n\
+     public sym = function (T: Type = _, a: T = _, b: T = _, equal: a == b) -> b == a {\n\
      \x20   match equal { .Reflexivity { .Reflexivity } }\n\
      };\n\
-     public trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {\n\
+     public trans = function (T: Type = _, a: T = _, b: T = _, c: T = _, ab: a == b, bc: b == c) -> a == c {\n\
      \x20   match bc { .Reflexivity { ab } }\n\
      };\n\
-     public cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, equal: a == b)\n\
+     public cong = function (A: Type = _, B: Type = _, f: ghost function (x: A) -> B, a: A = _, b: A = _, equal: a == b)\n\
      \x20   -> f(a) == f(b) {\n\
      \x20   match equal { .Reflexivity { .Reflexivity } }\n\
      };\n";

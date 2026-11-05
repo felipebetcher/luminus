@@ -26,25 +26,25 @@ public Empty = type { };
 public Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
-public Equal = type (T: Type, left: T, right: T) {
+public Equal = type (T: Type = _, left: T, right: T) {
     public Reflexivity: Self(left, left),
 };
-public sym = function (T: Type, a: T, b: T, equal: a == b) -> b == a {
+public sym = function (T: Type = _, a: T = _, b: T = _, equal: a == b) -> b == a {
     match equal {
         .Reflexivity { .Reflexivity }
     }
 };
-public trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
+public trans = function (T: Type = _, a: T = _, b: T = _, c: T = _, ab: a == b, bc: b == c) -> a == c {
     match bc {
         .Reflexivity { ab }
     }
 };
 public cong = function (
-    A: Type,
-    B: Type,
+    A: Type = _,
+    B: Type = _,
     f: ghost function (x: A) -> B,
-    a: A,
-    b: A,
+    a: A = _,
+    b: A = _,
     equal: a == b,
 ) -> f(a) == f(b) {
     match equal {
@@ -76,16 +76,16 @@ public Content = ghost type (T: Type) {
     public Initialized(value: T),
 };
 public Trivial = ghost type { public Trivial };
-public Filled = function (T: Type, value: T) -> ghost Type { Trivial };
-public Full = ghost type (T: Type, content: Content(T)) {
-    public Full(value: T, filled: Filled(value)): Self(.Initialized(value)),
+public Filled = function (T: Type = _, value: T) -> ghost Type { Trivial };
+public Full = ghost type (T: Type = _, content: Content(T)) {
+    public Full(value: T = _, filled: Filled(value)): Self(.Initialized(value)),
 };
 ";
 
 /// The machine: `u64`, and a resource of one word.
 const MACHINE: &str = crate::machine!(
     "\
-public external natural: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural;
+public external natural: function (width: Width = _, x: MachineInteger(.Unsigned, width)) -> Natural;
 "
 );
 
@@ -94,11 +94,11 @@ const MEMORY: &str = "\
 public external Pointer: function (T: Type) -> free Type;
 public Above = ghost type { Last(n: Natural), More(n: Natural, rest: Self) };
 public Part = ghost type { Whole(n: Natural), Fraction(whole: Natural, rest: Above) };
-public external Access: function (T: Type, at: Pointer(T), content: Content(T), part: Part = 1)
+public external Access: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1)
     -> tracked Type;
-public external Frozen: function (T: Type, at: Pointer(T), content: Content(T)) -> ghost Type;
-public external Gave: function (T: tracked Type, token: ghost T, rest: Type) -> ghost Type;
-public external Shell: function (T: Type, at: Pointer(T), content: Content(T), part: Part = 1, taken: Type = Unit)
+public external Frozen: function (T: Type = _, at: Pointer(T), content: Content(T)) -> ghost Type;
+public external Gave: function (T: tracked Type = _, token: ghost T, rest: Type) -> ghost Type;
+public external Shell: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1, taken: Type = Unit)
     -> tracked Type;
 public external read: function (
     T: free Type,
@@ -120,7 +120,7 @@ public external write: function (T: linear Type, at: Pointer(T), access: Access(
 public external Region: ghost Type;
 public external heap: Region;
 public external Heap: tracked Type;
-public external Allocation: function (T: Type, at: Pointer(T), by: Region = heap, part: Part = 1)
+public external Allocation: function (T: Type = _, at: Pointer(T), by: Region = heap, part: Part = 1)
     -> tracked Type;
 public external allocate: function (T: linear Type, state: Heap)
     -> (state, made: Option((at: Pointer(T), access: Access(at, .Uninitialized), allocation: Allocation(at))));

@@ -13,7 +13,7 @@ const PRELUDE: &str = "public Natural = type { public Zero, public Successor(pre
      public Unit = ghost type { public Unit };\n\
      public NaturalLessOrEqual = type (m: Natural, n: Natural) {\n\
      \x20   public LessOrEqualReflexive: Self(m, m),\n\
-     \x20   public LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),\n\
+     \x20   public LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),\n\
      };\n\
      public NaturalLess = function (m: Natural, n: Natural) -> Type { .Successor(m) <= n };\n\
      public external depth: function (P: Type) -> Natural;\n";
@@ -345,9 +345,9 @@ fn depth_is_computed_in_any_goal_of_arithmetic() {
          none = function () -> depth(Token) <= 0 { _ };\n\
          most = function (t: ThreadId) -> depth((a: Mask(t, .At(2)), b: Mask(t, .At(5)))) <= 5 { _ };\n\
          least = function (t: ThreadId) -> 5 <= depth((a: Mask(t, .At(2)), b: Mask(t, .At(5)))) { _ };\n\
-         either = function (t: ThreadId, k: Natural, m: Natural)\n\
+         either = function (t: ThreadId, k: Natural = _, m: Natural)\n\
          \x20   -> k <= depth((a: Mask(t, .At(k)), b: Mask(t, .At(m)))) { _ };\n\
-         below = function (t: ThreadId, k: Natural, m: Natural, small: k <= 4, smaller: m <= 4)\n\
+         below = function (t: ThreadId, k: Natural = _, m: Natural = _, small: k <= 4, smaller: m <= 4)\n\
          \x20   -> depth((a: Mask(t, .At(k)), b: Mask(t, .At(m)))) <= 4 { _ };\n",
     );
 }
@@ -359,7 +359,7 @@ fn depth_is_computed_in_any_goal_of_arithmetic() {
 fn the_depth_of_two_bounds_is_their_larger() {
     fails(
         "LUS3001",
-        "open = function (t: ThreadId, k: Natural, m: Natural, small: k <= 4)\n\
+        "open = function (t: ThreadId, k: Natural = _, m: Natural, small: k <= 4)\n\
          \x20   -> depth((a: Mask(t, .At(k)), b: Mask(t, .At(m)))) <= 4 { _ };\n",
     );
 }

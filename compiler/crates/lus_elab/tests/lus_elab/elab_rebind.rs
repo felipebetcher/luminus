@@ -17,7 +17,7 @@ use lus_elab::{dump, top};
 const PRELUDE: &str = "\
 public Natural = free type { public Zero, public Successor(predecessor: Self) };
 
-public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };
+public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };
 
 public Option = type (T: free Type) { public None, public Some(value: T) };
 

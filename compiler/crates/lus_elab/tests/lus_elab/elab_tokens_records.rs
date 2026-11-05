@@ -110,7 +110,7 @@ fn a_function_takes_the_address_of_one_field_and_writes_it() {
 fn a_field_of_a_content_of_a_some_type_is_written_and_mended() {
     passes(
         "a_field_of_a_content_of_a_some_type_is_written_and_mended",
-        "public Rows = type (T: linear Type, items: List(T)) { public Rows(count: u64, more: u64) };\n\
+        "public Rows = type (T: linear Type = _, items: List(T)) { public Rows(count: u64, more: u64) };\n\
          public seven = function (at: Pointer(u64), old: ghost u64, access: Access(at, old)) -> (access: Access(at, 7)) {\n\
          \x20   mutable at.dereference = 7;\n\
          };\n\

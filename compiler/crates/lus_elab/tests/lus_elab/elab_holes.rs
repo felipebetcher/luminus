@@ -499,7 +499,7 @@ fn a_goal_the_computed_reading_cannot_decide_is_read_again_folded() {
     // joins `other` with that call, and `.Prepend(1, _)` of both is congruence:
     // the folded reading decides it, with `big` in the proof.
     let out = run("\
-public deep = function (other: List(Natural), big: other == replicate(16384, 0))
+public deep = function (other: List(Natural) = _, big: other == replicate(16384, 0))
     -> Equal(.Prepend(1, other), .Prepend(1, replicate(16384, 0)), T = List(Natural)) {
     _
 };
@@ -933,7 +933,7 @@ fn an_equality_hole_that_fails_lists_a_fact_with_no_name_by_its_origin() {
     // LUS3002 lists the facts in scope the same way (`lang.md` 3.1).
     let out = run(&format!(
         "{A_FACT}
-public same = function (a: Natural, items: List(u64)) -> append(items, .Nil) == items {{
+public same = function (a: Natural, items: List(u64) = _) -> append(items, .Nil) == items {{
     grows(a = a);
     _
 }};
@@ -1027,7 +1027,7 @@ fn an_equality_hole_that_fails_shows_the_two_forms_and_the_difference() {
     // No rule about `List` is built in, so `append(items, .Nil)` and `items`
     // differ at their heads (`lang.md` 3.2).
     let out = run("\
-public same = function (items: List(u64)) -> append(items, .Nil) == items {
+public same = function (items: List(u64) = _) -> append(items, .Nil) == items {
     _
 };
 ");
@@ -1045,8 +1045,8 @@ fn an_equality_hole_at_a_dependent_position_says_so_and_gives_the_lemma() {
     let out = run("\
 public read_twice = function (
     items: List(u64),
-    i: Natural,
-    j: Natural,
+    i: Natural = _,
+    j: Natural = _,
     same: i == j,
     fi: i < length(items),
     fj: j < length(items),
@@ -1132,7 +1132,7 @@ fn a_no_size_decided_from_a_hypothesis_stores_that_hypothesis() {
     // scope is what decides the goal (`lang.md` 3.3): it is the proof, and
     // the decision stores no hypothesis beside it.
     let out = run("\
-public use_it = function (T: Type, known: NoSize(T)) -> Natural {
+public use_it = function (T: Type = _, known: NoSize(T)) -> Natural {
     flat: NoSize(T) = _;
     0
 };
@@ -1403,7 +1403,7 @@ fn a_lex_hole_is_its_constructor_and_each_field_stores_what_it_reads() {
     // A decided `Lexicographic` is `.LexicographicSecond` of a decided hole for each field
     // (`lang.md` 2.8 and 3.1): the equation reads `same`, the order `less`.
     let out = run("\
-public use_it = function (a: Natural, b: Natural, c: Natural, d: Natural, same: a == c, less: b < d) -> Natural {
+public use_it = function (a: Natural = _, b: Natural, c: Natural = _, d: Natural, same: a == c, less: b < d) -> Natural {
     goes_down: Lexicographic(NaturalLess, NaturalLess, (first = a, second = b), (first = c, second = d)) = _;
     a
 };
@@ -1427,7 +1427,7 @@ fn the_fields_of_a_lex_hole_read_different_facts() {
     // to be one, which the closure finds from `same` (`lang.md` 3.2); the
     // field that says the second goes down needs `less` alone.
     let out = run("\
-public use_it = function (x: u64, y: u64, a: Natural, b: Natural, same: x == y, less: a < b) -> Natural {
+public use_it = function (x: u64 = _, y: u64 = _, a: Natural, b: Natural, same: x == y, less: a < b) -> Natural {
     goes_down: Lexicographic(NaturalLess, NaturalLess, (first = y, second = a), (first = x, second = b)) = _;
     a
 };
@@ -1456,7 +1456,7 @@ U = free type (i: Natural, j: Natural) {
     D1(a: Natural): Self(f(a), .Zero),
     D2(c: Natural): Self(.Successor(c), 1),
 };
-claim = function (x: Natural, y: Natural) -> NoSize(U(x, y)) {
+claim = function (x: Natural = _, y: Natural = _) -> NoSize(U(x, y)) {
     _
 };
 ");
@@ -1479,12 +1479,12 @@ fn a_later_index_whose_sides_have_two_types_is_no_hypothesis() {
     // dropped, and the branch has the first equation alone (`lang.md` 2.6).
     let out = run("\
 public Tag = type (n: Natural) {
-    T(k: Natural): Self(.Successor(k)),
+    T(k: Natural = _): Self(.Successor(k)),
 };
-public Pair = type (n: Natural, t: Tag(n)) {
-    Mk(m: Natural): Self(.T(k = m), n = .Successor(m)),
+public Pair = type (n: Natural = _, t: Tag(n)) {
+    Mk(m: Natural = _): Self(.T(k = m), n = .Successor(m)),
 };
-public f = function (a: Natural, b: Natural, t: Tag(a + b), x: Pair(t, n = a + b)) -> Natural {
+public f = function (a: Natural, b: Natural, t: Tag(a + b) = _, x: Pair(t, n = a + b)) -> Natural {
     match x {
         .Mk(m = m) {
             fact: m < a + b = _;
@@ -1510,9 +1510,9 @@ fn a_later_index_of_one_type_after_a_stuck_one_is_a_hypothesis_too() {
     // are two `Natural`: it is kept, in order (`lang.md` 2.6).
     let out = run("\
 public Two = type (i: Natural, j: Natural) {
-    Mk(k: Natural): Self(.Successor(k), .Zero),
+    Mk(k: Natural = _): Self(.Successor(k), .Zero),
 };
-public f = function (a: Natural, b: Natural, c: Natural, x: Two(a + b, c)) -> Natural {
+public f = function (a: Natural, b: Natural, c: Natural = _, x: Two(a + b, c)) -> Natural {
     match x {
         .Mk(k = k) {
             fact: c < a + b = _;
@@ -1562,9 +1562,9 @@ fn a_hole_in_a_branch_that_defined_a_name_is_closed_over_what_it_reads() {
     let out = run("\
 public Vect = type (n: Natural) {
     VNil: Self(.Zero),
-    VCons(k: Natural, head: Natural, tail: Self(k)): Self(.Successor(k)),
+    VCons(k: Natural = _, head: Natural, tail: Self(k)): Self(.Successor(k)),
 };
-public grow = function (n: Natural, v: Vect(n)) -> Natural {
+public grow = function (n: Natural = _, v: Vect(n)) -> Natural {
     match v {
         .VNil { 0 }
         .VCons(x, t) {
@@ -1596,9 +1596,9 @@ fn the_locals_of_a_closed_goal_stand_where_each_type_reads_only_earlier_ones() {
     let out = run("\
 public Vect = type (n: Natural) {
     VNil: Self(.Zero),
-    VCons(k: Natural, head: Natural, tail: Self(k)): Self(.Successor(k)),
+    VCons(k: Natural = _, head: Natural, tail: Self(k)): Self(.Successor(k)),
 };
-public same = function (n: Natural, v: Vect(n), zero: n == .Zero) -> Vect(n) {
+public same = function (n: Natural = _, v: Vect(n), zero: n == .Zero) -> Vect(n) {
     match v {
         .VNil { .VNil }
         .VCons(x, t) { absurd() }

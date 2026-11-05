@@ -342,12 +342,12 @@ fn a_field_of_an_integer_type_gives_its_tuple_a_size() {
 #[test]
 fn an_integer_type_at_a_width_that_is_not_closed_counts_as_having_a_size() {
     let out = run(
-        "public flat = function (width: Width) -> NoSize(MachineInteger(.Signed, width)) { _ };\n",
+        "public flat = function (width: Width = _) -> NoSize(MachineInteger(.Signed, width)) { _ };\n",
     );
     assert_eq!(codes(&out), vec!["LUS3003"]);
     // The sign says nothing of the size: a closed width is enough.
     let sign = run(
-        "public flat = function (sign: Sign) -> NoSize(MachineInteger(sign, .Bits16)) { _ };\n",
+        "public flat = function (sign: Sign = _) -> NoSize(MachineInteger(sign, .Bits16)) { _ };\n",
     );
     assert_eq!(codes(&sign), vec!["LUS3003"]);
     assert_eq!(

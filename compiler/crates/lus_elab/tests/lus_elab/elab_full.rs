@@ -188,7 +188,7 @@ fn a_hole_of_filled_is_decided_by_the_type_and_the_value() {
         "public one = function (v: ghost u64) -> Filled(v) { _ };\n\
          public two = function (a: ghost u8) -> Filled([.Initialized(a), .Initialized(a)], T = Array(u8, 2)) { _ };\n\
          public three = function () -> Solid(Plain) { _ };\n\
-         public four = function (T: Type, solid: Solid(T), v: ghost T) -> Filled(v) { _ };\n\
+         public four = function (T: Type = _, solid: Solid(T), v: ghost T) -> Filled(v) { _ };\n\
          public five = function (v: ghost Array(u8, 2), filled: Filled(v)) -> Filled(v) { _ };\n",
     );
     refused(
@@ -200,7 +200,7 @@ fn a_hole_of_filled_is_decided_by_the_type_and_the_value() {
         &["a `Rec` holds an array"],
     );
     refused(
-        "public three = function (T: Type, v: ghost T) -> Filled(v) { _ };\n",
+        "public three = function (T: Type = _, v: ghost T) -> Filled(v) { _ };\n",
         &["the layout of `T` is not known"],
     );
 }
@@ -210,7 +210,7 @@ fn a_hole_of_filled_is_decided_by_the_type_and_the_value() {
 #[test]
 fn contents_is_filled_where_a_fact_says_it_of_every_value() {
     accepted(
-        "public six = function (T: Type, solid: Solid(T), items: ghost List(T),\n\
+        "public six = function (T: Type = _, solid: Solid(T), items: ghost List(T),\n\
          \x20   long: length(items) == 2)\n\
          \x20   -> Filled(contents(items), T = Array(T, 2)) { _ };\n",
     );

@@ -20,7 +20,7 @@ use lus_testkit::{repo_root, snapshot};
 /// The prelude, as the library writes it.
 const PRELUDE: &str = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
      public Unit = free type { public Unit };\n\
-     public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };\n";
+     public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };\n";
 
 /// The machine: `u64` and one value of it.
 const MACHINE: &str = crate::machine!("public one: u64 = 1;\n");
@@ -233,7 +233,7 @@ fn a_proposition_over_tokens_with_its_fields_erased_is_a_fact() {
         "a_proposition_over_tokens_with_its_fields_erased_is_a_fact",
         "All = ghost type (tokens: List(Token)) {\n\
          \x20   Done: Self(.Nil),\n\
-         \x20   More(head: ghost Token, rest: ghost List(Token), more: Self(rest)): Self(.Prepend(head, rest)),\n\
+         \x20   More(head: ghost Token = _, rest: ghost List(Token) = _, more: Self(rest)): Self(.Prepend(head, rest)),\n\
          };\n\
          keep = tracked function (tokens: tracked List(Token), all: All(tokens))\n\
          \x20   -> (rest: tracked List(Token), one: All(rest), two: All(rest)) {\n\
@@ -250,7 +250,7 @@ fn a_proposition_over_tokens_with_its_fields_erased_is_a_fact() {
 fn a_proposition_over_tokens_with_a_field_not_erased_is_counted() {
     let out = run("All = ghost type (tokens: List(Token)) {\n\
          \x20   Done: Self(.Nil),\n\
-         \x20   More(head: ghost Token, rest: List(Token), more: Self(rest)): Self(.Prepend(head, rest)),\n\
+         \x20   More(head: ghost Token = _, rest: List(Token) = _, more: Self(rest)): Self(.Prepend(head, rest)),\n\
          };\n\
          keep = tracked function (tokens: tracked List(Token), all: All(tokens))\n\
          \x20   -> (rest: tracked List(Token), one: All(rest)) {\n\
@@ -404,8 +404,8 @@ fn a_pattern_of_one_bare_entry_binds_the_field_of_that_name() {
         "Is = type (x: u64) { Is };\n\
          pair = function (x: u64) -> (got: u64, same: got == x) { (got = x, same = .Reflexivity) };\n\
          first = function (x: u64) -> u64 { (got) = pair(x); got };\n\
-         facts = function (x: u64) -> ghost (a: Is(x), b: Is(x)) { (.Is, .Is) };\n\
-         second = function (x: u64) -> Is(x) { (b) = facts(x = x); b };\n\
+         facts = function (x: u64 = _) -> ghost (a: Is(x), b: Is(x)) { (.Is, .Is) };\n\
+         second = function (x: u64 = _) -> Is(x) { (b) = facts(x = x); b };\n\
          named = function (x: u64) -> u64 { (got, same = held) as both = pair(x); got };\n\
          local = function (token: Token) -> (token) { (take) = std.tokens; (token) };\n",
     );
@@ -560,7 +560,7 @@ fn a_type_former_with_a_parameter_used_once_is_an_erased_callee() {
         "a_type_former_with_a_parameter_used_once_is_an_erased_callee",
         "external Handle: linear Type;\n\
          Kept = ghost type (h: Handle, n: u64) { Kept(same: n == n) };\n\
-         keep = function (h: ghost Handle, n: u64, kept: Kept(h, n)) -> Kept(h, n) { kept };\n",
+         keep = function (h: ghost Handle = _, n: u64 = _, kept: Kept(h, n)) -> Kept(h, n) { kept };\n",
     );
     assert!(
         out.dump
@@ -952,7 +952,7 @@ fn a_result_with_a_token_beside_a_field_of_a_class_not_known_makes_an_action() {
     let text = fails(
         "LUS4021",
         "external both: function (T: Type, a: T) -> (a: T, token: Token);\n\
-         Is = type (T: Type, x: T) { Is };\n\
+         Is = type (T: Type = _, x: T) { Is };\n\
          typed = function (y: u64) -> u64 {\n\
          \x20   proof: Is(both(a = y)) = .Is;\n\
          \x20   y\n\
@@ -967,7 +967,7 @@ fn a_result_with_a_token_beside_a_field_of_a_class_not_known_makes_an_action() {
 fn a_result_of_a_class_not_known_makes_no_action() {
     passes(
         "external same: function (T: Type, a: T) -> T;\n\
-         Is = type (T: Type, x: T) { Is };\n\
+         Is = type (T: Type = _, x: T) { Is };\n\
          typed = function (y: u64) -> u64 {\n\
          \x20   proof: Is(same(a = y)) = .Is;\n\
          \x20   y\n\

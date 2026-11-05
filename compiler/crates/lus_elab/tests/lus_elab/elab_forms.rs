@@ -32,7 +32,7 @@ fn forms(text: &str) -> Out {
 /// for the tests of tuples and blocks.
 const WRITTEN: &str = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
      public Unit = free type { public Unit };\n\
-     public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };\n\
+     public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };\n\
      public external ArrayList: function (T: ghost Type, n: Natural) -> ghost Type;\n\
      public external Heap: linear Type;\n";
 
@@ -64,7 +64,7 @@ fn a_later_field_names_an_earlier_one_bare() {
     // `lang.md` 2.13: a later field mentions an earlier one as a parameter
     // mentions an earlier parameter.
     let out =
-        written("external sized: ghost (count: Natural, items: ArrayList(Natural, count));\n");
+        written("external sized: ghost (count: Natural = _, items: ArrayList(Natural, count));\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
@@ -78,7 +78,7 @@ fn a_field_hides_an_outer_name_to_the_end_of_the_tuple() {
     // of type `Natural` fits there.
     let out = written(
         "count: u64 = one;\n\
-         external sized: ghost (count: Natural, items: ArrayList(Natural, count));\n",
+         external sized: ghost (count: Natural = _, items: ArrayList(Natural, count));\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
 }
@@ -371,7 +371,7 @@ fn the_type_of_a_later_field_stands_on_the_fields_before_it() {
     // `sized.items` is a `ArrayList(Natural, sized.count)`, which follows the rule for
     // the type of a field under the projections before it (`lang.md` 2.10).
     let out = written(
-        "public external sized: ghost (count: Natural, items: ArrayList(Natural, count));\n\
+        "public external sized: ghost (count: Natural = _, items: ArrayList(Natural, count));\n\
          public v: ArrayList(Natural, sized.count) = sized.items;\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -791,7 +791,7 @@ fn a_path_on_a_record_whose_constructor_is_not_visible_is_no_field() {
 
 #[test]
 fn the_same_input_gives_the_same_text() {
-    let text = "public external sized: ghost (count: Natural, items: ArrayList(Natural, count));\n\
+    let text = "public external sized: ghost (count: Natural = _, items: ArrayList(Natural, count));\n\
                 public v: ArrayList(Natural, sized.count) = sized.items;\n\
                 public f: function (a: u64) -> u64 = function (a) { a };\n\
                 public g = function (a: u64) -> u64 { h = function h(a: u64) -> u64 { h(a) }; h(a) };\n\
@@ -806,13 +806,13 @@ fn the_same_input_gives_the_same_text() {
 // ---- the fields of a tuple that a later field names -------------------------
 
 #[test]
-fn a_field_a_later_field_names_is_implicit() {
-    // `count` is erased and a later field names it, so it is inferred from the
-    // field that mentions it (`lang.md` 2.13).
+fn a_field_with_a_default_is_left_out() {
+    // `count` is declared `= _`, so the tuple leaves it out and the checker
+    // finds it from the field that mentions it (`lang.md` 2.3 and 2.13).
     let out = written(
         "external k: Natural;\n\
          external empty: ArrayList(Natural, k);\n\
-         public sized: ghost (count: Natural, items: ArrayList(Natural, count), more: Natural) = (empty, k);\n",
+         public sized: ghost (count: Natural = _, items: ArrayList(Natural, count), more: Natural) = (empty, k);\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     // And it is written by name after the positional fields when nothing
@@ -820,7 +820,7 @@ fn a_field_a_later_field_names_is_implicit() {
     let named = written(
         "external k: Natural;\n\
          external empty: ArrayList(Natural, k);\n\
-         public sized: ghost (count: Natural, items: ArrayList(Natural, count), more: Natural) = (empty, k, count = k);\n",
+         public sized: ghost (count: Natural = _, items: ArrayList(Natural, count), more: Natural) = (empty, k, count = k);\n",
     );
     assert_eq!(named.codes(), Vec::<String>::new());
 }
@@ -848,7 +848,7 @@ const RECORDS: &str = "public external Fam: function (n: u64) -> ghost Type;\n\
      public Sized = type { public Made(count: u64, proof: Fam(count)) };\n\
      public Same = type (n: Natural) { public Only(got: u64): Self(.Zero) };\n\
      public Shut = type { Hidden(inside: u64) };\n\
-     public external fam: function (n: u64) -> Fam(n);\n\
+     public external fam: function (n: u64 = _) -> Fam(n);\n\
      public holder: Holder = .Held(content = one, count = one);\n\
      public sized: Sized = .Made(count = one, proof = fam());\n\
      public same: Same(.Zero) = .Only(got = one);\n\
@@ -870,7 +870,7 @@ fn records(text: &str) -> Out {
 /// A prelude in the grammar of classes on types: `Natural` and `Equal` are of class
 /// `ghost`, `Box` has the class of what it holds, `Heap` is a token.
 const CLASSES: &str = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
-     public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };\n\
+     public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };\n\
      public Box = type (T: Type) { public Box(value: T) };\n\
      public external Heap: linear Type;\n\
      public external Region: ghost Type;\n";
@@ -970,17 +970,19 @@ fn a_runtime_function_names_its_runtime_binders_and_leaves_out_the_erased_ones()
 }
 
 #[test]
-fn an_erased_function_takes_its_binders_by_position_but_the_ones_found_later() {
-    let out = classes("external sym: function (a: Natural, b: Natural, e: a == b) -> b == a;\n");
+fn an_erased_function_takes_its_binders_by_position_but_the_ones_with_a_default() {
+    let out = classes(
+        "external sym: function (a: Natural = _, b: Natural = _, e: a == b) -> b == a;\n",
+    );
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(out.roles, "sym(a implicit, b implicit, e positional)\n");
 }
 
 #[test]
-fn an_occurrence_under_a_defined_function_is_not_found() {
+fn a_binder_under_a_defined_function_is_positional() {
     let out = classes(
         "Id = function (n: Natural) -> Natural { n };\n\
-         external g: function (m: Natural, n: Natural, p: Id(n) == m) -> m == m;\n",
+         external g: function (m: Natural = _, n: Natural, p: Id(n) == m) -> m == m;\n",
     );
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert!(
@@ -1022,12 +1024,14 @@ fn a_function_type_written_as_a_parameter_has_roles_of_its_own() {
 
 #[test]
 fn a_default_on_a_binder_a_call_leaves_out_is_kept() {
+    // Of an erased callee a binder with a default is implicit: `g` returns a
+    // `ghost` type (`lang.md` 2.3).
     let out = classes(
         "external f: function (n: Natural = .Zero, x: u64) -> u64;\n\
          external g: function (n: Natural = .Zero) -> Natural;\n",
     );
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    assert_eq!(out.roles, "f(n defaulted, x named)\ng(n defaulted)\n");
+    assert_eq!(out.roles, "f(n defaulted, x named)\ng(n implicit)\n");
     assert!(out.dump.contains("n: Natural = Zero"), "{}", out.dump);
 }
 
@@ -1039,11 +1043,11 @@ fn a_default_is_inferred_and_not_checked_against_the_binder() {
         "external heap: Region;\n\
          external Pool: function (id: Region) -> ghost Type;\n\
          external malloc: Pool(heap);\n\
-         external f: function (id: Region, p: Pool(id) = malloc) -> Natural;\n",
+         external f: function (id: Region = _, p: Pool(id) = malloc) -> Natural;\n",
     );
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert!(
-        out.roles.ends_with("f(id implicit, p defaulted)\n"),
+        out.roles.ends_with("f(id implicit, p implicit)\n"),
         "{}",
         out.roles
     );
@@ -1147,10 +1151,10 @@ fn a_class_argument_is_checked_at_the_call() {
 }
 
 #[test]
-fn a_declared_function_that_gives_a_value_is_no_former() {
-    // `natural(x)` is a call of a function: unification does not see through
-    // it, so `x` and `y` are written (`lang.md` 2.3). So for a function
-    // declared ahead of its body and for a `ghost function`.
+fn a_binder_under_a_declared_function_is_positional() {
+    // `x` and `y` have no default, so a call writes them by position
+    // (`lang.md` 2.3), under `natural(x)`, under a function declared ahead
+    // of its body and under a `ghost function` alike.
     let out = classes(
         "external natural: function (x: u64) -> Natural;\n\
          g: function (n: Natural) -> Natural;\n\
@@ -1171,10 +1175,10 @@ fn a_declared_function_that_gives_a_value_is_no_former() {
 }
 
 #[test]
-fn a_declared_former_is_seen_through() {
+fn a_binder_a_declared_former_takes_is_implicit_by_its_default() {
     let out = classes(
         "external F: function (n: Natural) -> ghost Type;\n\
-         external f: function (a: Natural, e: F(a)) -> Natural;\n",
+         external f: function (a: Natural = _, e: F(a)) -> Natural;\n",
     );
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert!(
@@ -1237,8 +1241,8 @@ fn a_function_type_in_a_field_reads_the_class_of_its_own_type() {
     );
     assert_eq!(
         field_roles(
-            "Acc = ghost type (T: Type, less: function (small: T, big: T) -> ghost Type, x: T) {\n\
-             \x20   Acc(below: function (y: T, smaller: less(y, x)) -> Self(less, y))\n\
+            "Acc = ghost type (T: Type = _, less: function (small: T, big: T) -> ghost Type, x: T) {\n\
+             \x20   Acc(below: function (y: T = _, smaller: less(y, x)) -> Self(less, y))\n\
              };\n"
         ),
         vec![vec![Role::Implicit, Role::Positional]]
@@ -1356,7 +1360,7 @@ fn a_type_declared_ahead_names_itself() {
 const CALLEES: &str = "public f = function (a: u64, b: u64) -> u64 { a };\n\
      public h = function (T: Type, a: T) -> T { a };\n\
      public k = function (T: Type, n: u64) -> u64 { n };\n\
-     public e = function (a: Natural, b: Natural) -> a == a { .Reflexivity };\n";
+     public e = function (a: Natural = _, b: Natural) -> a == a { .Reflexivity };\n";
 
 /// A run of [`CALLEES`] and one more definition, which writes the call.
 fn called(text: &str) -> Out {

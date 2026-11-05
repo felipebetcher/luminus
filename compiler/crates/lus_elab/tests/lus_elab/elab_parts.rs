@@ -23,7 +23,7 @@ public Empty = type { };
 public Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
-public Equal = type (T: Type, left: T, right: T) {
+public Equal = type (T: Type = _, left: T, right: T) {
     public Reflexivity: Self(left, left),
 };
 ";

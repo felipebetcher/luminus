@@ -97,7 +97,7 @@ fn bytes_that_are_numbers_are_an_integer() {
 #[test]
 fn a_piece_of_an_address_is_no_byte_of_an_integer() {
     refused(
-        "a: u8, b: Byte",
+        "a: u8, b: Byte = _",
         "u16",
         "[.Initialized(bytes.number(n = a)), .Initialized(b)]",
         &["byte 1 is not known to be a number"],
@@ -276,7 +276,7 @@ fn an_empty_byte_is_no_byte_of_an_integer() {
 #[test]
 fn bytes_that_nothing_says_are_full_are_no_integer() {
     refused(
-        "cells: List(Content(Byte)), long: length(cells) == 2",
+        "cells: List(Content(Byte)) = _, long: length(cells) == 2",
         "u16",
         "cells",
         &["`cells` is not known to be full"],
@@ -388,7 +388,7 @@ fn the_padding_of_an_element_is_free() {
 #[test]
 fn an_array_of_a_length_that_is_no_number_is_not_decided() {
     refused(
-        "n: Natural, a: u8",
+        "n: Natural = _, a: u8",
         "Array(u8, n)",
         "[.Initialized(bytes.number(n = a))]",
         &["the layout of `Array(u8, n)` is not known"],
@@ -502,7 +502,7 @@ fn the_bytes_of_a_value_with_an_erased_field_are_not_valid() {
 #[test]
 fn a_type_with_a_tracked_field_is_no_type_of_bytes() {
     refused(
-        "at: Pointer(u64), values: List(u8)",
+        "at: Pointer(u64) = _, values: List(u8)",
         "Held(at)",
         "contents(bytes.numbers(values))",
         &["the field `access` is tracked", "field: access"],
@@ -947,7 +947,7 @@ fn an_address_read_at_a_larger_type_owes_its_bound() {
         ],
     );
     refused(
-        "T: Type, at: Pointer(u8)",
+        "T: Type = _, at: Pointer(u8)",
         "Pointer(T)",
         &pieces(0, 1),
         &["a cell of `T` ends below `2^64`"],
@@ -1142,7 +1142,7 @@ fn no_bytes_are_a_function() {
 #[test]
 fn a_type_variable_is_not_decided() {
     refused(
-        "T: Type, a: u8",
+        "T: Type = _, a: u8",
         "T",
         "[.Initialized(bytes.number(n = a))]",
         &[
@@ -1166,7 +1166,7 @@ fn the_bytes_of_a_value_are_valid_at_its_type() {
         "bytes.to_bytes(item)",
     );
     refused(
-        "T: Type, item: T",
+        "T: Type = _, item: T",
         "T",
         "bytes.to_bytes(item)",
         &["nothing proves `bytes.whole(layout(T)) == Yes`"],
@@ -1261,7 +1261,7 @@ fn the_bytes_of_a_number_are_no_address() {
 #[test]
 fn a_fact_in_scope_is_the_proof() {
     let out = run(
-        "public proof = function (T: Type, cells: List(Content(Byte)), known: Valid(T, cells))\n\
+        "public proof = function (T: Type = _, cells: List(Content(Byte)) = _, known: Valid(T, cells))\n\
          \x20   -> Valid(T, cells) { _ };\n",
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
@@ -1401,7 +1401,7 @@ fn the_bytes_of_a_value_of_one_word_are_its_address_or_zero() {
 fn an_erased_field_of_a_value_has_no_bytes() {
     accepted("item: Proved", "u64", "bytes.to_bytes(item)");
     accepted(
-        "at: Pointer(u64), item: ghost Held(at)",
+        "at: Pointer(u64) = _, item: ghost Held(at)",
         "Array(u16, 4)",
         "bytes.to_bytes(item)",
     );
@@ -1421,11 +1421,11 @@ fn an_erased_field_of_a_value_has_no_bytes() {
 /// be a piece of an address, and is not.
 #[test]
 fn a_number_not_known_is_kept_below_part_one() {
-    let out = run("public proof = function (p: memory.Part, n: u8)\n\
+    let out = run("public proof = function (p: memory.Part = _, n: u8)\n\
          \x20   -> bytes.Kept(u8, [.Initialized(bytes.number(n))], p) { _ };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
-    let out = run("public proof = function (p: memory.Part, b: Byte)\n\
+    let out = run("public proof = function (p: memory.Part = _, b: Byte = _)\n\
          \x20   -> bytes.Kept(u8, [.Initialized(b)], p) { _ };\n");
     assert_eq!(out.codes, vec!["LUS3005".to_string()], "{}", out.text);
 }
@@ -1485,18 +1485,18 @@ fn the_pieces_of_an_address_make_no_integer_cell_at_part_one() {
 fn the_bytes_of_a_value_are_kept_as_it_where_it_is_filled() {
     for part in ["p", "1"] {
         let out = run(&format!(
-            "public proof = function (p: memory.Part)\n\
+            "public proof = function (p: memory.Part = _)\n\
              \x20   -> bytes.Kept(Array(Array(u8, 1), 1),\n\
              \x20                 bytes.to_bytes([.Initialized([.Uninitialized])], T = Array(Array(u8, 1), 1)), {part})\n\
              \x20   {{ _ }};\n"
         ));
         assert_eq!(out.codes, vec!["LUS3005".to_string()], "{}", out.text);
     }
-    let out = run("public proof = function (p: memory.Part, a: u8)\n\
+    let out = run("public proof = function (p: memory.Part = _, a: u8)\n\
          \x20   -> bytes.Kept(Array(Array(u8, 1), 1),\n\
          \x20                 bytes.to_bytes([.Initialized([.Initialized(a)])], T = Array(Array(u8, 1), 1)), p)\n\
          \x20   { _ };\n\
-         public said = function (p: memory.Part, rows: Array(Array(u8, 1), 1), filled: Filled(rows))\n\
+         public said = function (p: memory.Part = _, rows: Array(Array(u8, 1), 1), filled: Filled(rows))\n\
          \x20   -> bytes.Kept(Array(Array(u8, 1), 1), bytes.to_bytes(rows), p) { _ };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);

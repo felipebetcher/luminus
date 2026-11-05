@@ -337,7 +337,7 @@ fn a_lambda_of_main_does_not_leave_a_mask() {
 #[test]
 fn a_hole_of_no_mask_over_a_mask_is_refused() {
     let shown = stored(
-        "wrong = function (t: ThreadId) -> NoMask(Mask(t, .At(.Successor(.Zero)))) {\n\
+        "wrong = function (t: ThreadId = _) -> NoMask(Mask(t, .At(.Successor(.Zero)))) {\n\
          \x20   _\n\
          };\n",
     );
@@ -347,7 +347,7 @@ fn a_hole_of_no_mask_over_a_mask_is_refused() {
 #[test]
 fn a_hole_of_no_mask_over_a_tuple_that_holds_an_opened_is_refused_with_its_path() {
     let shown = stored(
-        "wrong = function (t: ThreadId, n: Name) -> NoMask((a: u64, m: Opened(n, .Atomic, t, .Top))) {\n\
+        "wrong = function (t: ThreadId = _, n: Name = _) -> NoMask((a: u64, m: Opened(n, .Atomic, t, .Top))) {\n\
          \x20   _\n\
          };\n",
     );
@@ -359,7 +359,7 @@ fn a_hole_of_no_mask_over_a_tuple_that_holds_an_opened_is_refused_with_its_path(
 fn a_hole_of_no_mask_over_a_function_type_is_decided() {
     // The binders and the result of a function are where a mask stands.
     accepted(
-        "fine = function (t: ThreadId)\n\
+        "fine = function (t: ThreadId = _)\n\
          \x20   -> NoMask(tracked function (m: Mask(t, .At(.Successor(.Zero)))) -> (m)) {\n\
          \x20   _\n\
          };\n",
@@ -370,7 +370,7 @@ fn a_hole_of_no_mask_over_a_function_type_is_decided() {
 fn a_hole_of_no_mask_over_a_trade_is_decided() {
     // `Give` and `Get` are the binder and the result of the step.
     accepted(
-        "fine = function (t: ThreadId) -> NoMask(trade.Trade(Mask(t, .At(.Successor(.Zero))), Unit)) {\n\
+        "fine = function (t: ThreadId = _) -> NoMask(trade.Trade(Mask(t, .At(.Successor(.Zero))), Unit)) {\n\
          \x20   _\n\
          };\n",
     );
@@ -379,7 +379,7 @@ fn a_hole_of_no_mask_over_a_trade_is_decided() {
 #[test]
 fn a_hole_of_no_mask_over_a_type_variable_reads_the_fact_in_scope() {
     accepted(
-        "fine = function (S: Type, plain: NoMask(S)) -> NoMask((a: u64, s: S)) {\n\
+        "fine = function (S: Type = _, plain: NoMask(S)) -> NoMask((a: u64, s: S)) {\n\
          \x20   _\n\
          };\n",
     );
@@ -388,7 +388,7 @@ fn a_hole_of_no_mask_over_a_type_variable_reads_the_fact_in_scope() {
 #[test]
 fn a_hole_of_no_mask_over_a_type_variable_with_no_fact_is_refused() {
     let shown = stored(
-        "wrong = function (S: Type) -> NoMask(S) {\n\
+        "wrong = function (S: Type = _) -> NoMask(S) {\n\
          \x20   _\n\
          };\n",
     );

@@ -119,8 +119,8 @@ external needs: function (a: Natural, b: Natural, fits: Fits(a, b), x: u64) -> u
 external count: function (n: Natural, x: u64) -> u64;
 external witness: function (a: Natural, b: Natural, fits: Fits(a, b), x: u64)
     -> (got: u64, kept: fits == fits);
-Holds = ghost type (a: Natural) { Holds(b: Natural, fits: Fits(a, b)) };
-weaken = function (a: Natural, holds: Holds(a)) -> Holds(a) { holds };
+Holds = ghost type (a: Natural) { Holds(b: Natural = _, fits: Fits(a, b)) };
+weaken = function (a: Natural = _, holds: Holds(a)) -> Holds(a) { holds };
 ";
 
 /// Checks one body under the declarations.

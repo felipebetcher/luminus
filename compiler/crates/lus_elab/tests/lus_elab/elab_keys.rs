@@ -69,7 +69,7 @@ fn a_literal_at_a_key_fits_every_type_the_key_gives() {
 #[test]
 fn a_literal_at_a_sign_that_is_no_key_cannot_be_typed() {
     let out = run_main(
-        "public zero = function (sign: Sign) -> (x: ghost MachineInteger(sign, .Bits32)) {\n\
+        "public zero = function (sign: Sign = _) -> (x: ghost MachineInteger(sign, .Bits32)) {\n\
          \x20   (x = 0)\n\
          };\n",
     );

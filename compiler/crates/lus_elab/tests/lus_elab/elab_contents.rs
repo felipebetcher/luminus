@@ -26,10 +26,10 @@ use lus_elab::{collect, load, top};
 /// them: `in_bounds`, `fits` and `in_left`.
 const PROBE: &str = "\
 probe = function (
-    T: Type,
+    T: Type = _,
     items: List(T),
     spare: Natural,
-    index: Natural,
+    index: Natural = _,
     x: T,
     in_bounds: index < length(items),
     j: Natural,

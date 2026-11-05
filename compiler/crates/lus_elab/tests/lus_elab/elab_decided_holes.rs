@@ -293,7 +293,7 @@ public through = function (x: u64, y: ghost u64, was: x == y, n: Natural, taken:
         .No { x }
     }
 };
-public signed = function (x: i32, same: x == -3) -> integer(x) < 0 { _ };
+public signed = function (x: i32 = _, same: x == -3) -> integer(x) < 0 { _ };
 ");
     assert_eq!(left.errors, Vec::<(String, String)>::new());
     assert_eq!(left.with_unknowns, Vec::<String>::new());

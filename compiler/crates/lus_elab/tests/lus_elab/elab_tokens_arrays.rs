@@ -82,7 +82,7 @@ fn a_read_at_an_index_is_the_item_of_the_list_at_that_index() {
 fn a_read_through_the_items_is_the_item_under_a_bound_left_out() {
     let out = passes(
         "a_read_through_the_items_is_the_item_under_a_bound_left_out",
-        "public Holds = type (T: Type, items: List(T), key: T, index: u64) {\n\
+        "public Holds = type (T: Type = _, items: List(T), key: T, index: u64) {\n\
          \x20   public Holds(in_bounds: index < length(items), same: nth(items, index, in_bounds) == key),\n\
          };\n\
          public get = function (T: free Type, solid: Solid(T), items: List(T), values: Pointer(Array(T, length(items))),\n\
@@ -607,11 +607,11 @@ fn a_read_of_a_cell_stuck_on_its_array_names_the_array_and_no_case() {
 fn two_ranges_that_start_at_numbers_decided_equal_are_one_address() {
     let out = passes(
         "two_ranges_that_start_at_numbers_decided_equal_are_one_address",
-        "public same = function (n: Natural, a: Pointer(Array(u64, n)), k: Natural, c: Natural)\n\
+        "public same = function (n: Natural = _, a: Pointer(Array(u64, n)), k: Natural, c: Natural)\n\
          \x20   -> Equal(at_offset(a, k + 1, count = c), at_offset(a, .Successor(k), count = c)) {\n\
          \x20   _\n\
          };\n\
-         public inner = function (n: Natural, a: Pointer(Array(u64, n)), k: Natural, c: Natural)\n\
+         public inner = function (n: Natural = _, a: Pointer(Array(u64, n)), k: Natural, c: Natural)\n\
          \x20   -> Equal(at_offset(at_offset(a, k, count = sub(n, k)), 1, count = c), at_offset(a, .Successor(k), count = c)) {\n\
          \x20   law = memory.offset_of_offset(a, k, sub(n, k), 1, c);\n\
          \x20   _\n\
@@ -628,7 +628,7 @@ fn two_ranges_that_start_at_numbers_nothing_relates_are_not_one_address() {
     let out = fails(
         "two_ranges_that_start_at_numbers_nothing_relates_are_not_one_address",
         "LUS3002",
-        "public same = function (n: Natural, a: Pointer(Array(u64, n)), k: Natural, j: Natural, c: Natural)\n\
+        "public same = function (n: Natural = _, a: Pointer(Array(u64, n)), k: Natural, j: Natural, c: Natural)\n\
          \x20   -> Equal(at_offset(a, j, count = c), at_offset(a, k, count = c)) {\n\
          \x20   _\n\
          };\n",

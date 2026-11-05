@@ -22,7 +22,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 /// A record that holds a block as `ArrayList` of `array_list.lus` does: the items, full,
 /// then `capacity - count` empty cells.
 const STACK: &str = "\
-public Stack = type (T: linear Type, items: List(T)) {
+public Stack = type (T: linear Type = _, items: List(T)) {
     Stack(
         count: u64,
         capacity: u64,
@@ -44,7 +44,7 @@ public Stack = type (T: linear Type, items: List(T)) {
 fn a_goal_of_arithmetic_reads_the_length_of_a_content_by_the_steps() {
     let out = passes(
         "a_goal_of_arithmetic_reads_the_length_of_a_content_by_the_steps",
-        "public fits = function (T: Type, items: List(T), count: u64, capacity: u64, bigger: u64,\n\
+        "public fits = function (T: Type = _, items: List(T), count: u64 = _, capacity: u64, bigger: u64,\n\
          \x20                    length_ok: count == length(items), capacity_ok: natural(count) <= natural(capacity),\n\
          \x20                    more: natural(capacity) < natural(bigger))\n\
          \x20   -> (kept: take(bigger, append(contents(items), [.Uninitialized; sub(capacity, count)])) == append(contents(items), [.Uninitialized; sub(capacity, count)])) {\n\
@@ -66,7 +66,7 @@ fn a_length_of_a_content_that_the_facts_do_not_bound_is_refused() {
     let out = fails(
         "a_length_of_a_content_that_the_facts_do_not_bound_is_refused",
         "LUS3001",
-        "public fits = function (T: Type, items: List(T), count: u64, capacity: u64, bigger: u64,\n\
+        "public fits = function (T: Type = _, items: List(T), count: u64 = _, capacity: u64, bigger: u64,\n\
          \x20                    length_ok: count == length(items), capacity_ok: natural(count) <= natural(capacity),\n\
          \x20                    more: natural(count) < natural(bigger))\n\
          \x20   -> (kept: take(bigger, append(contents(items), [.Uninitialized; sub(capacity, count)])) == append(contents(items), [.Uninitialized; sub(capacity, count)])) {\n\
@@ -214,7 +214,7 @@ fn the_block_of_a_record_with_items_is_not_empty_cells() {
 fn two_contents_of_an_array_equal_cell_by_cell_are_equal_at_the_array() {
     let out = passes(
         "two_contents_of_an_array_equal_cell_by_cell_are_equal_at_the_array",
-        "same = function (a: u64, b: u64, c: u64, h: b == c)\n\
+        "same = function (a: u64, b: u64 = _, c: u64 = _, h: b == c)\n\
          \x20   -> Equal([a, b], [a, c], T = Content(Array(u64, 2))) {\n\
          \x20   _\n\
          };\n",

@@ -64,7 +64,7 @@ atomic = std.atomic;
 
 public counter = function (value: u64) -> Phase { .Open };
 
-public flag_of = function (value: u64, zero: Decision(value == 0)) -> Phase {
+public flag_of = function (value: u64 = _, zero: Decision(value == 0)) -> Phase {
     match zero {
         .Yes { .Open }
         .No { .Held }
@@ -75,7 +75,7 @@ public flag = function (value: u64) -> Phase {
     flag_of(equal(a = value, b = 0))
 };
 
-flag_open = function (value: u64, zero: Decision(value == 0), clear: value == 0)
+flag_open = function (value: u64 = _, zero: Decision(value == 0), clear: value == 0)
     -> flag_of(zero) == .Open {
     match zero {
         .Yes { .Reflexivity }
@@ -174,7 +174,7 @@ fn no_lemma_says_that_the_flag_of_a_mutex_is_never_held() {
     fails(
         "no_lemma_says_that_the_flag_of_a_mutex_is_never_held",
         "LUS2014",
-        "not_held = function (value: u64, zero: Decision(value == 0), held: flag_of(zero) == .Held)\n\
+        "not_held = function (value: u64 = _, zero: Decision(value == 0), held: flag_of(zero) == .Held)\n\
          \x20   -> Empty {\n\
          \x20   match zero {\n\
          \x20       .Yes { match held { } }\n\

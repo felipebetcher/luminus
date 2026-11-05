@@ -11,7 +11,7 @@ use lus_elab::{passes, top};
 /// The prelude, with `Objective` as the library declares it.
 const PRELUDE: &str = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
      public Unit = ghost type { public Unit };\n\
-     public Equal = type (T: Type, left: T, right: T) {\n\
+     public Equal = type (T: Type = _, left: T, right: T) {\n\
      \x20   public Reflexivity: Self(left, left),\n\
      };\n\
      public external Objective: function (P: Type) -> ghost Type;\n";
@@ -556,7 +556,7 @@ fn a_capture_of_a_variable_of_a_sort_in_the_program_needs_the_fact_in_scope() {
 fn a_lambda_in_an_erased_function_captures_no_fact_of_its_thread() {
     let text = fails(
         "LUS4028",
-        "leak = function (v: View, seen: In(v)) -> (f: function (n: Natural) -> In(v)) {\n\
+        "leak = function (v: View = _, seen: In(v)) -> (f: function (n: Natural) -> In(v)) {\n\
          \x20   (f = function (n) { seen })\n\
          };\n",
     );
@@ -570,7 +570,7 @@ fn a_lambda_in_an_erased_function_captures_no_field_of_a_class_not_known() {
     let text = fails(
         "LUS4028",
         "Box = ghost type (T: Type) { public Box(item: T) };\n\
-         inside = function (T: Type, b: Box(T)) -> b == b {\n\
+         inside = function (T: Type = _, b: Box(T) = _) -> b == b {\n\
          \x20   match b {\n\
          \x20       .Box(item) {\n\
          \x20           f = function (n: Natural) -> item == item { .Reflexivity };\n\
@@ -582,7 +582,7 @@ fn a_lambda_in_an_erased_function_captures_no_field_of_a_class_not_known() {
     assert!(text.contains("variable: item"), "{text}");
     passes(
         "Box = ghost type (T: Type) { public Box(item: T) };\n\
-         inside = function (T: Type, objective: Objective(T), b: Box(T)) -> b == b {\n\
+         inside = function (T: Type = _, objective: Objective(T), b: Box(T) = _) -> b == b {\n\
          \x20   match b {\n\
          \x20       .Box(item) {\n\
          \x20           f = function (n: Natural) -> item == item { .Reflexivity };\n\
@@ -601,7 +601,7 @@ fn a_lambda_in_an_erased_function_captures_no_field_of_a_class_not_known() {
 fn a_lambda_whose_binder_type_mentions_a_fact_of_its_thread_captures_it() {
     let text = fails(
         "LUS4028",
-        "binder = function (v: View, seen: In(v)) -> (f: function (p: seen == seen) -> Unit) {\n\
+        "binder = function (v: View = _, seen: In(v) = _) -> (f: function (p: seen == seen) -> Unit) {\n\
          \x20   (f = function (p: seen == seen) { .Unit })\n\
          };\n",
     );
@@ -627,13 +627,13 @@ fn a_local_function_whose_binder_type_mentions_a_fact_of_its_thread_captures_it(
 fn a_binder_type_over_a_type_variable_needs_the_fact_in_scope() {
     let text = fails(
         "LUS4028",
-        "open = function (T: Type, x: T) -> (f: function (p: x == x) -> Unit) {\n\
+        "open = function (T: Type = _, x: T = _) -> (f: function (p: x == x) -> Unit) {\n\
          \x20   (f = function (p: x == x) { .Unit })\n\
          };\n",
     );
     assert!(text.contains("variable: x"), "{text}");
     passes(
-        "closed = function (T: Type, objective: Objective(T), x: T)\n\
+        "closed = function (T: Type = _, objective: Objective(T), x: T = _)\n\
          \x20   -> (f: function (p: x == x) -> Unit) {\n\
          \x20   (f = function (p: x == x) { .Unit })\n\
          };\n",
@@ -671,14 +671,14 @@ fn a_tuple_type_over_a_type_variable_is_the_tuple_type_of_its_instance() {
 fn a_captured_token_is_held_at_zero_and_a_captured_fact_is_not_objective() {
     passes(
         "Holder = tracked type { public Holder(n: u64, token: Token) };\n\
-         token = function (h: ghost Holder) -> (f: function (p: h == h) -> Unit) {\n\
+         token = function (h: ghost Holder = _) -> (f: function (p: h == h) -> Unit) {\n\
          \x20   (f = function (p: h == h) { .Unit })\n\
          };\n",
     );
     let text = fails(
         "LUS4028",
         "Mixed = tracked type (v: View) { public Mixed(token: Token, seen: In(v)) };\n\
-         fact = function (v: View, m: ghost Mixed(v)) -> (f: function (p: m == m) -> Unit) {\n\
+         fact = function (v: View = _, m: ghost Mixed(v) = _) -> (f: function (p: m == m) -> Unit) {\n\
          \x20   (f = function (p: m == m) { .Unit })\n\
          };\n",
     );

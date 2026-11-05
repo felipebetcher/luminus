@@ -16,7 +16,7 @@ use lus_core::region::Region;
 use lus_core::value::Value;
 use lus_elab::ctx::Ctx;
 use lus_syntax::ast::{Ast, Binder, Expr, ExprId, Stmt};
-use lus_syntax::intern::{Interner, Symbol};
+use lus_syntax::intern::Interner;
 
 // ---- `Type` and the levels --------------------------------------------------
 
@@ -221,30 +221,7 @@ fn a_type_that_is_no_type_is_a_mismatch() {
     assert_eq!(out.field("found"), vec!["Natural"]);
 }
 
-// ---- which binders are implicit ---------------------------------------------
-
-/// One binder list and one result, parsed from the text of a signature.
-fn flags(text: &str) -> Vec<bool> {
-    let (ast, binders, result) = signature(text);
-    lus_elab::function::implicit_binders(&ast, &binders, Some(result))
-}
-
-/// The same for the fields of a tuple type, which a later field mentions
-/// bare (`lang.md` 2.13).
-fn tuple_flags(text: &str) -> Vec<bool> {
-    let (ast, binders, _) = tuple_signature(text);
-    lus_elab::function::implicit_binders(&ast, &binders, None)
-}
-
-/// Parses `tuple ...` and gives its fields and its self name.
-fn tuple_signature(text: &str) -> (Ast, Vec<Binder>, Option<Symbol>) {
-    let (ast, value) = one_definition(&format!("f = {text};\n"));
-    let Expr::TupleType(binders) = *ast.expr(value) else {
-        panic!("not a tuple type");
-    };
-    let binders = ast.binders(binders).to_vec();
-    (ast, binders, None)
-}
+// ---- the text of a signature ------------------------------------------------
 
 /// Builds `function (binders) -> result` by hand: the tree of one signature.
 fn signature(text: &str) -> (Ast, Vec<Binder>, ExprId) {
@@ -273,62 +250,6 @@ fn one_definition(source: &str) -> (Ast, ExprId) {
     (ast, value)
 }
 
-#[test]
-fn an_erased_binder_a_later_type_mentions_is_implicit() {
-    assert_eq!(flags("(T: Type, x: T) -> T"), vec![true, false]);
-}
-
-#[test]
-fn an_erased_binder_that_nothing_mentions_stays_explicit() {
-    assert_eq!(flags("(T: Type, p: T) -> Natural"), vec![true, false]);
-    assert_eq!(flags("(p: Natural) -> Natural"), vec![false]);
-}
-
-#[test]
-fn a_binder_that_is_not_erased_is_never_implicit() {
-    assert_eq!(flags("(n: u64, x: Fam(n)) -> Natural"), vec![false, false]);
-}
-
-#[test]
-fn a_binder_of_the_same_name_hides_the_one_above_it() {
-    assert_eq!(
-        flags("(T: Type, T: Type, x: T) -> Natural"),
-        vec![false, true, false]
-    );
-}
-
-#[test]
-fn a_binder_the_result_mentions_is_implicit() {
-    assert_eq!(flags("(T: Type, x: Natural) -> T"), vec![true, false]);
-}
-
-#[test]
-fn an_inner_binder_of_a_lambda_hides_the_name() {
-    assert_eq!(
-        flags("(T: Type, f: function (T) { T }) -> Natural"),
-        vec![false, false]
-    );
-}
-
-#[test]
-fn a_field_of_a_tuple_type_a_later_field_mentions_bare_is_implicit() {
-    // `lang.md` 2.13: a later field mentions an earlier one bare, as a
-    // parameter mentions an earlier parameter, and an erased field so
-    // mentioned is implicit.
-    assert_eq!(
-        tuple_flags("(count: ghost u64, items: ArrayList(Natural, count))"),
-        vec![true, false]
-    );
-}
-
-#[test]
-fn a_field_that_is_not_erased_is_never_implicit() {
-    assert_eq!(
-        tuple_flags("(count: u64, items: ArrayList(Natural, count))"),
-        vec![false, false]
-    );
-}
-
 // ---- calls ------------------------------------------------------------------
 
 /// A prelude with a few things to call.
@@ -337,7 +258,7 @@ const CALLS: &str = "public external Natural: ghost Type;\n\
      public external ArrayList: function (T: Type, n: Natural) -> ghost Type;\n\
      public external one: Natural;\n\
      public external id: function (T: Type, x: T) -> T;\n\
-     public external idz: ghost function (T: Type, x: T) -> T;\n\
+     public external idz: ghost function (T: Type = _, x: T) -> T;\n\
      public external twice: function (a: Natural, b: Natural) -> Natural;\n";
 
 fn with_calls(text: &str) -> Out {
@@ -448,11 +369,11 @@ fn a_call_and_a_lambda_raise_the_same_two_errors() {
 /// over it puts nothing in the context first.
 const ORDER: &str = "\
 public Natural = type { public Zero, public Successor(predecessor: Self) };
-public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };
+public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };
 public List = ghost type (T: Type) { public Nil, public Prepend(head: T, tail: Self(T)) };
 public Boxed = free type (n: Natural) { public Boxed };
-public external cong: function (T: Type, U: Type, f: function (x: T) -> U,
-    a: T, b: T, e: a == b) -> f(x = a) == f(x = b);
+public external cong: function (T: Type = _, U: Type = _, f: function (x: T) -> U,
+    a: T = _, b: T = _, e: a == b) -> f(x = a) == f(x = b);
 public external cast: function (Family: function (n: Natural) -> free Type, from: Natural, to: Natural,
     e: from == to, x: Family(from)) -> Family(to);
 public external id: function (T: Type, x: T) -> T;
@@ -541,11 +462,11 @@ const GUESS: &str = "\
 public Natural = type { public Zero, public Successor(predecessor: Self) };
 public Colour = free type { public Red, public Blue };
 public Flag = free type { public Red, public Green };
-public Held = type (T: Type, it: T) { public Holding };
+public Held = type (T: Type = _, it: T) { public Holding };
 public Copyable = type (T: Type) { public Copyable };
-public external keep: function (T: Type, item: T, count: Natural) -> Held(item);
-public external keep_as: function (T: Type, item: T, how: Copyable(T)) -> Held(item);
-public external of_two: function (T: Type, value: T, how: Copyable(T)) -> Natural;
+public external keep: function (T: Type = _, item: T = _, count: Natural) -> Held(item);
+public external keep_as: function (T: Type = _, item: T = _, how: Copyable(T)) -> Held(item);
+public external of_two: function (T: Type = _, value: T, how: Copyable(T)) -> Natural;
 public external nat_copy: Copyable(Natural);
 public external step_copy: Copyable(function (x: Natural) -> Natural);
 ";
@@ -615,7 +536,7 @@ fn a_name_that_is_no_constructor_never_waits() {
 const SHOW: &str = "\
 public Natural = type { public Zero, public Successor(predecessor: Self) };
 public List = ghost type (T: Type) { public Nil, public Prepend(head: T, tail: Self(T)) };
-public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };
+public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };
 public Colour = free type { public Red, public Blue };
 public Flag = free type { public Red, public Green };
 public natural_sum = function (a: Natural, b: Natural) -> Natural {
@@ -624,13 +545,13 @@ public natural_sum = function (a: Natural, b: Natural) -> Natural {
         .Successor(a1) { .Successor(self(a1, b)) }
     }
 };
-public length = function (T: Type, items: List(T)) -> Natural {
+public length = function (T: Type = _, items: List(T)) -> Natural {
     match items {
         .Nil { .Zero }
         .Prepend(_, tail) { .Successor(self(tail)) }
     }
 };
-public append = function (T: Type, left: List(T), right: List(T)) -> List(T) {
+public append = function (T: Type = _, left: List(T), right: List(T)) -> List(T) {
     match left {
         .Nil { right }
         .Prepend(head, tail) { .Prepend(head, self(tail, right)) }
@@ -696,7 +617,7 @@ fn a_mismatch_shows_the_two_types_as_they_stood() {
     // A stuck call is its own normal form. Before, forcing took one step of
     // delta and the error showed the `match` of the callee.
     let found = errors_of_show(
-        "public bad = function (T: Type, x: List(T), y: List(T))\n\
+        "public bad = function (T: Type = _, x: List(T), y: List(T))\n\
          \x20   -> length(append(x, y)) == length(y) + length(x) {\n\
          \x20   .Reflexivity\n\
          };\n",
@@ -1059,7 +980,7 @@ fn an_implicit_is_fixed_by_a_later_positional_argument() {
     // to the metavariable that stood for it, so the first argument is settled
     // before `T` is known and the call still comes out whole.
     let out = with_calls(
-        "public external later: function (T: Type, n: Natural, x: T) -> Natural;\n\
+        "public external later: function (T: Type = _, n: Natural, x: T) -> Natural;\n\
          public n: Natural = later(one, one);\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -1082,11 +1003,11 @@ fn an_equation_that_only_waits_is_cannot_infer_with_that_equation() {
     // LUS2002 for the unknown, with the equations that wait on it
     // (`lang.md` 2.3). A call of `congruence` writes `f`.
     let out = with_calls(
-        "public Equal = ghost type (T: Type, a: T, b: T) { };\n\
+        "public Equal = ghost type (T: Type = _, a: T, b: T) { };\n\
          public external h: function (x: Natural) -> Natural;\n\
-         public external same: function (y: Natural) -> Equal(y, y);\n\
-         public external cong: function (T: Type, U: Type, f: function (z: T) -> U,\n\
-         \x20   a: T, b: T, e: Equal(a, b)) -> Equal(f(z = a), f(z = b));\n\
+         public external same: function (y: Natural = _) -> Equal(y, y);\n\
+         public external cong: function (T: Type = _, U: Type = _, f: function (z: T) -> U,\n\
+         \x20   a: T = _, b: T = _, e: Equal(a, b)) -> Equal(f(z = a), f(z = b));\n\
          public g = function (x: Natural) -> Equal(h(x), h(x)) {\n\
          \x20   cong(_, same(y = x))\n\
          };\n",
@@ -1110,9 +1031,9 @@ fn a_runtime_hole_under_no_definition_is_still_solved() {
     // then solves it under the definitions that were in force here. There is
     // none, so the hole is solved as any other.
     let out = with_calls(
-        "public external Equal: function (T: Type, a: T, b: T) -> ghost Type;\n\
+        "public external Equal: function (T: Type = _, a: T, b: T) -> ghost Type;\n\
          public same_nat = function (n: Natural) -> Natural { n };\n\
-         public external same: function (y: Natural) -> Equal(y, y);\n\
+         public external same: function (y: Natural = _) -> Equal(y, y);\n\
          public external uses: function (a: Natural, e: Equal(same_nat(a), one)) -> Natural;\n\
          public n: Natural = uses(_, same(y = one));\n",
     );
@@ -1126,7 +1047,7 @@ fn a_hole_in_a_declared_type_is_solved_by_the_body_and_written_back() {
     // The declared type is zonked when the definition ends, so no
     // stored type holds a metavariable.
     let out = with_calls(
-        "public external mk: function (T: Type, x: T) -> ArrayList(T, one);\n\
+        "public external mk: function (T: Type = _, x: T) -> ArrayList(T, one);\n\
          public v: ArrayList(_, one) = mk(one);\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -1168,11 +1089,11 @@ fn an_implicit_argument_that_nothing_fixes_is_cannot_infer() {
     if !SOLVES {
         return;
     }
-    // `T` is implicit because `p` mentions it, and neither the hole nor the
-    // result type says what it is.
+    // `T` is declared `= _`, and neither the hole nor the result type says
+    // what it is.
     let out = with_calls(
         "public external Fam: function (T: Type) -> ghost Type;\n\
-         public external weird: function (T: Type, p: Fam(T), n: Natural) -> Natural;\n\
+         public external weird: function (T: Type = _, p: Fam(T), n: Natural) -> Natural;\n\
          public n: Natural = weird(_, one);\n",
     );
     assert_eq!(out.codes(), vec!["LUS2002"]);
@@ -1200,13 +1121,13 @@ fn the_signature_of_a_test_is_read_from_the_parser() {
 const WITH_NAT: &str = "\
 public external Natural: ghost Type;
 public external Unit: free Type;
-public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };
+public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };
 ";
 
 /// The machine module of those runs.
 const MACHINE_NAT: &str = crate::machine!(
     "\
-public external natural: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural;
+public external natural: function (width: Width = _, x: MachineInteger(.Unsigned, width)) -> Natural;
 "
 );
 
@@ -1217,7 +1138,7 @@ const A_COUNT: &str = "\
 public external Holder: function (n: u64) -> ghost Type;
 public external one: Holder(1);
 public external two: Holder(2);
-public external cell: function (n: u64, ok: natural(n) == 1, h: Holder(n)) -> Natural;
+public external cell: function (n: u64 = _, ok: natural(n) == 1, h: Holder(n)) -> Natural;
 ";
 
 /// One file over that prelude and that machine.
@@ -1260,7 +1181,7 @@ fn a_mismatch_never_shows_one_text_twice() {
     // reader nothing, so both are written out with everything they hold.
     let found = errors_of_show(
         "\
-public external tag: function (n: Natural, ok: n == n) -> Natural;
+public external tag: function (n: Natural = _, ok: n == n) -> Natural;
 public external Holds: function (m: Natural) -> ghost Type;
 public external at_zero: Holds(tag(.Reflexivity, n = .Zero));
 public at_one: Holds(tag(.Reflexivity, n = .Successor(.Zero))) = at_zero;
@@ -1301,7 +1222,7 @@ public half = function (n: Natural) -> Natural {
         }
     }
 };
-public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };
+public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };
 ";
 
 /// One file over that prelude, with `natural` of the module `machine`.
@@ -1321,7 +1242,7 @@ fn a_rule_of_the_language_fires_under_the_match_that_waited_on_it() {
     // runs on the number the rule gives.
     let out = with_arithmetic(
         "\
-public want = function (n: u64, p: half(n) == 1, m: n == 2) -> Natural { 0 };
+public want = function (n: u64 = _, p: half(n) == 1, m: n == 2) -> Natural { 0 };
 public ok = function () -> Natural { want(.Reflexivity, .Reflexivity) };
 ",
     );
@@ -1334,7 +1255,7 @@ fn the_same_holds_for_a_call_that_stands_under_the_match() {
     // branch is a call of `natural_sum` again: the whole chain runs once `?n` is `linear`.
     let out = with_arithmetic(
         "\
-public want = function (n: u64, p: natural(n) + 1 == 2, m: n == 1) -> Natural { 0 };
+public want = function (n: u64 = _, p: natural(n) + 1 == 2, m: n == 1) -> Natural { 0 };
 public ok = function () -> Natural { want(.Reflexivity, .Reflexivity) };
 ",
     );

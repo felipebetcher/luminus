@@ -29,7 +29,7 @@ public Empty = type { };
 public Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
-public Equal = type (T: Type, left: T, right: T) {
+public Equal = type (T: Type = _, left: T, right: T) {
     public Reflexivity: Self(left, left),
 };
 public Option = type (T: Type) {
@@ -48,7 +48,7 @@ public List = ghost type (T: Type) {
     public Nil,
     public Prepend(head: T, tail: Self(T)),
 };
-public length = function (T: Type, items: List(T)) -> Natural {
+public length = function (T: Type = _, items: List(T)) -> Natural {
     match items {
         .Nil { .Zero }
         .Prepend(_, tail) { .Successor(self(tail)) }
@@ -59,16 +59,16 @@ public Content = ghost type (T: Type) {
     public Initialized(value: T),
 };
 public Trivial = ghost type { public Trivial };
-public Filled = function (T: Type, value: T) -> ghost Type { Trivial };
-public Full = ghost type (T: Type, content: Content(T)) {
-    public Full(value: T, filled: Filled(value)): Self(.Initialized(value)),
+public Filled = function (T: Type = _, value: T) -> ghost Type { Trivial };
+public Full = ghost type (T: Type = _, content: Content(T)) {
+    public Full(value: T = _, filled: Filled(value)): Self(.Initialized(value)),
 };
 ";
 
 /// The machine: `u64`, its number, and the comparison a `match` runs.
 const MACHINE: &str = crate::machine!(
     "\
-public external natural: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural;
+public external natural: function (width: Width = _, x: MachineInteger(.Unsigned, width)) -> Natural;
 public external equal: function (a: u64, b: u64) -> Decision(a == b);
 "
 );
@@ -79,10 +79,10 @@ const MEMORY: &str = "\
 public external Pointer: function (T: Type) -> free Type;
 public Above = ghost type { Last(n: Natural), More(n: Natural, rest: Self) };
 public Part = ghost type { Whole(n: Natural), Fraction(whole: Natural, rest: Above) };
-public external Access: function (T: Type, at: Pointer(T), content: Content(T), part: Part = 1)
+public external Access: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1)
     -> tracked Type;
-public external Gave: function (T: tracked Type, token: ghost T, rest: Type) -> ghost Type;
-public external Shell: function (T: Type, at: Pointer(T), content: Content(T), part: Part = 1, taken: Type = Unit)
+public external Gave: function (T: tracked Type = _, token: ghost T, rest: Type) -> ghost Type;
+public external Shell: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1, taken: Type = Unit)
     -> tracked Type;
 public external read: function (
     T: free Type,
@@ -109,7 +109,7 @@ public external forget: tracked function (
 ) -> (access: Access(at, .Uninitialized));
 public external Region: ghost Type;
 public external heap: Region;
-public external at_cell: ghost function (T: linear Type, at: Pointer(T), i: Natural) -> Pointer(T);
+public external at_cell: ghost function (T: linear Type = _, at: Pointer(T), i: Natural) -> Pointer(T);
 ";
 
 /// A module of types with parameters to leave out.
@@ -124,7 +124,7 @@ public external at_cell: ghost function (T: linear Type, at: Pointer(T), i: Natu
 /// marked sort, so `K.State` is a token type where `K` is a key.
 const SHELF: &str = "\
 (Region, heap) = std.memory;
-public Shelf = type (T: free Type, items: List(T), id: Region = heap) {
+public Shelf = type (T: free Type = _, items: List(T), id: Region = heap) {
     public Shelf(count: u64, length_ok: count == length(items)),
 };
 public Keeper = free type (id: Region) {
@@ -137,11 +137,11 @@ public external other: Region;
 public external Odd: tracked Type;
 public external odd_touch: function (state: Odd, x: u64) -> (state, got: u64);
 public odd: Keeper(other) = .Keeper(touch = odd_touch);
-public Rack = type (T: free Type, items: List(T), id: Region, K: Keeper(id) = plain) {
+public Rack = type (T: free Type = _, items: List(T), id: Region = _, K: Keeper(id) = plain) {
     public Rack(count: u64),
 };
-public Seen = ghost type (T: Type, items: List(T)) { public Seen };
-public Tagged = type (T: free Type, items: List(T)) {
+public Seen = ghost type (T: Type = _, items: List(T)) { public Seen };
+public Tagged = type (T: free Type = _, items: List(T)) {
     public Tagged(first: u64, seen: Seen(items)),
 };
 public Pool = type (id: Region = heap) { public Pool(size: u64) };
@@ -241,10 +241,10 @@ fn refused(name: &str, code: &str, text: &str) -> Out {
 fn a_value_of_the_full_type_is_packed_where_the_some_type_is_expected() {
     let out = accepted(
         "a_value_of_the_full_type_is_packed_where_the_some_type_is_expected",
-        "public count = function (T: free Type, held: ghost Shelf(T = T)) -> Natural {\n\
+        "public count = function (T: free Type = _, held: ghost Shelf(T = T)) -> Natural {\n\
          \x20   length(held.items)\n\
          };\n\
-         public demo = function (items: List(u64), shelf: ghost Shelf(items)) -> Natural {\n\
+         public demo = function (items: List(u64) = _, shelf: ghost Shelf(items)) -> Natural {\n\
          \x20   count(shelf)\n\
          };\n",
     );
@@ -267,7 +267,7 @@ fn a_value_of_the_full_type_is_packed_where_the_some_type_is_expected() {
 fn a_parameter_left_out_is_reached_by_its_name() {
     let out = accepted(
         "a_parameter_left_out_is_reached_by_its_name",
-        "public same = function (T: free Type, held: ghost Shelf(T = T))\n\
+        "public same = function (T: free Type = _, held: ghost Shelf(T = T))\n\
          \x20   -> held.count == length(held.items) {\n\
          \x20   held.length_ok\n\
          };\n",
@@ -329,7 +329,7 @@ fn a_parameter_with_a_default_takes_it() {
         "public at_home = function (held: ghost Shelf(T = u64)) -> Natural {\n\
          \x20   length(held.items)\n\
          };\n\
-         public away = function (r: Region, held: ghost Shelf(T = u64, id = r)) -> Natural {\n\
+         public away = function (r: Region = _, held: ghost Shelf(T = u64, id = r)) -> Natural {\n\
          \x20   length(held.items)\n\
          };\n",
     );

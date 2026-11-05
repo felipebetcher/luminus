@@ -375,7 +375,7 @@ fn an_empty_match_on_an_erased_value_is_a_refutation() {
     let out = main_file(
         "NaturalLessOrEqual = type (m: Natural, n: Natural) {\n\
          \x20   LessOrEqualReflexive: Self(m, m),\n\
-         \x20   LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .successor(k)),\n\
+         \x20   LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .successor(k)),\n\
          };\n\
          refute = function (n: Natural, impossible: NaturalLessOrEqual(.successor(n), .zero), x: u64) -> u64 {\n\
          \x20   match impossible { }\n\

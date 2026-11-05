@@ -371,7 +371,7 @@ fn a_local_split_by_a_call_at_a_field_and_at_the_whole_ends_whole() {
 /// A record whose content holds the access to its block, as `ArrayList` of
 /// `array_list.lus` does.
 const BLOCK: &str = "\
-public Row = type (T: linear Type, items: List(T)) {
+public Row = type (T: linear Type = _, items: List(T)) {
     Row(
         count: u64,
         capacity: u64,

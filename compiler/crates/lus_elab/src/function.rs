@@ -1,10 +1,8 @@
-//! Function types and functions, and which binders are implicit
+//! Function types and functions, and the roles of their binders
 //! (`lang.md` 2.3).
 //!
-//! The implicit test reads the text of the signature and never what
+//! The roles are read off the declaration alone, never off what
 //! unification found, so a call is written the same way wherever it stands.
-//! Constructors and tuple types ask the same question, so [`implicit_binders`]
-//! is where it is answered once.
 
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
@@ -77,58 +75,6 @@ pub struct FunctionSignature<'r> {
     /// Whether the function is tracked: it holds a binder declared `linear` as a
     /// token (`lang.md` 1.2).
     pub tracked: bool,
-}
-
-/// Which binders of a signature are implicit: the erased ones that a later
-/// binder's type or the result mentions, not hidden by another binder of that
-/// name (`lang.md` 2.3 and 2.13).
-///
-/// A caller that knows its result elaborates to a `Sort` clears every flag: a
-/// type former has no implicit parameters.
-pub fn implicit_binders(ast: &Ast, binders: &[AstBinder], result: Option<ExprId>) -> Vec<bool> {
-    let mut flags = vec![false; binders.len()];
-    for (at, binder) in binders.iter().enumerate() {
-        if !erased_head(ast, binder.ty) {
-            continue;
-        }
-        let sym = binder.name.sym;
-        let mut hidden = false;
-        let mut used = false;
-        for later in binders.iter().skip(at.saturating_add(1)) {
-            // The type of a binder stands before that binder's own name, so a
-            // binder of the same name hides the one above it only afterwards.
-            if mentions(ast, later.ty, sym) {
-                used = true;
-                break;
-            }
-            if later.name.sym == binder.name.sym {
-                hidden = true;
-                break;
-            }
-        }
-        if !used
-            && !hidden
-            && let Some(result) = result
-        {
-            used = mentions(ast, result, sym);
-        }
-        if let Some(flag) = flags.get_mut(at) {
-            *flag = used;
-        }
-    }
-    flags
-}
-
-/// Whether the head of a binder's type makes it erased as the text reads:
-/// `ghost T`, or a sort. Only [`implicit_binders`] reads the text this way.
-fn erased_head(ast: &Ast, ty: ExprId) -> bool {
-    match *ast.expr(ty) {
-        Expr::Type => true,
-        Expr::Marked { mark, inner } => {
-            mark == AstMark::Zero || matches!(ast.expr(inner), Expr::Type)
-        }
-        _ => false,
-    }
 }
 
 /// A function type, or a function with a body.
@@ -1417,26 +1363,3 @@ fn self_global<'r>(ctx: &mut Ctx<'_, 'r>, pi: TermId) -> Elab<'r, GlobalId> {
     Ok(global)
 }
 
-// ---- the text of a signature ------------------------------------------------
-
-/// Whether the bare name occurs in the text of an expression, with every
-/// binding form of the language hiding it inside its own scope (`lang.md`
-/// 2.3 and 2.13).
-fn mentions(ast: &Ast, expr: ExprId, sym: Symbol) -> bool {
-    let mut todo = vec![NodeId::Expr(expr)];
-    while let Some(node) = todo.pop() {
-        if let NodeId::Expr(at) = node
-            && let Expr::Name(name) = *ast.expr(at)
-            && name.sym == sym
-        {
-            return true;
-        }
-        let scope = ast.scope(node);
-        let seen = scope.children.iter().filter(|child| {
-            let names = scope.names_over(child);
-            !names.iter().any(|name| name.sym == sym)
-        });
-        todo.extend(seen.map(|child| child.node));
-    }
-    false
-}

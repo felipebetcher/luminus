@@ -283,7 +283,7 @@ fn a_constant_given_what_the_checker_cannot_compute_says_why() {
 #[test]
 fn the_length_of_a_list_a_proof_writes_out_is_decided() {
     clean(
-        "public four = function (items: List(u64), a: u64, is: items == [a, a, a, a]) -> length(items) == 4 {\n\
+        "public four = function (items: List(u64) = _, a: u64 = _, is: items == [a, a, a, a]) -> length(items) == 4 {\n\
          \x20   .Reflexivity = is;\n\
          \x20   _\n\
          };\n",

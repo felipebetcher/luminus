@@ -147,7 +147,7 @@ fn a_private_token_is_not_built_in_its_own_module() {
 /// A `Host` is not.
 #[test]
 fn a_device_is_objective() {
-    const NEED: &str = "public need = function (P: tracked Type, objective: Objective(P)) -> Unit {\n\
+    const NEED: &str = "public need = function (P: tracked Type = _, objective: Objective(P)) -> Unit {\n\
          \x20   .Unit\n\
          };\n";
     passes(

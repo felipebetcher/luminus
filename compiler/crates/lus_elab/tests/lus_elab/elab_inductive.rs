@@ -30,13 +30,13 @@ public Natural = type {
     public Successor(predecessor: Self),
 };
 
-public Equal = type (T: Type, left: T, right: T) {
+public Equal = type (T: Type = _, left: T, right: T) {
     public Reflexivity: Self(left, left),
 };
 
 public NaturalLessOrEqual = type (m: Natural, n: Natural) {
     public LessOrEqualReflexive: Self(m, m),
-    public LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),
+    public LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),
 };
 
 public Option = type (T: Type) {
@@ -404,8 +404,8 @@ fn too_many_fields_for_a_constructor_is_an_error() {
 
 #[test]
 fn an_implicit_field_is_left_out_and_inferred() {
-    // `k` of `LessOrEqualStep` is erased and its name is in the type of `rest`, so it
-    // is implicit (lang.md 2.3), and the index of the expected type fixes it.
+    // `k` of `LessOrEqualStep` is declared `= _`, so a call leaves it out
+    // (lang.md 2.3), and the index of the expected type fixes it.
     let out = main(
         "public x: NaturalLessOrEqual(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive);\n",
     );
@@ -778,8 +778,8 @@ fn a_constructor_field_that_is_a_function_into_the_type_elaborates() {
     // whose result is the type itself at another index. Its result gives every
     // parameter back, so the type has no index of its own.
     let out = main(
-        "public Acc = ghost type (T: Type, less: function (small: T, big: T) -> ghost Type, x: T) {\n\
-         \x20   public Acc(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),\n\
+        "public Acc = ghost type (T: Type = _, less: function (small: T, big: T) -> ghost Type, x: T) {\n\
+         \x20   public Acc(below: function (y: T = _, smaller: less(y, x)) -> Self(less, y)),\n\
          };\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -831,9 +831,9 @@ fn with_classes(text: &str) -> (Vec<String>, String) {
 }
 
 #[test]
-fn a_type_is_an_erased_callee_and_a_parameter_a_later_one_names_is_implicit() {
+fn a_type_is_an_erased_callee_and_a_parameter_with_a_default_is_implicit() {
     let (codes, roles) = with_classes(
-        "Equal = type (T: Type, left: T, right: T) { Reflexivity: Self(left, left) };\n",
+        "Equal = type (T: Type = _, left: T, right: T) { Reflexivity: Self(left, left) };\n",
     );
     assert!(codes.is_empty(), "{codes:?}");
     assert_eq!(
@@ -846,7 +846,7 @@ fn a_type_is_an_erased_callee_and_a_parameter_a_later_one_names_is_implicit() {
 fn the_constructors_of_a_type_of_class_zero_are_positional() {
     let (codes, roles) = with_classes(
         "Natural = type { Zero, Successor(predecessor: Self) };\n\
-         NaturalLessOrEqual = type (m: Natural, n: Natural) {\n    LessOrEqualReflexive: Self(m, m),\n    LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),\n};\n",
+         NaturalLessOrEqual = type (m: Natural, n: Natural) {\n    LessOrEqualReflexive: Self(m, m),\n    LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),\n};\n",
     );
     assert!(codes.is_empty(), "{codes:?}");
     assert!(
@@ -929,8 +929,8 @@ fn the_builtin_types_and_constructors_are_read_by_the_names_of_the_prelude() {
     let prelude = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
                    public Unit = free type { public Unit };\n\
                    public Content = ghost type (T: Type) { public Uninitialized, public Initialized(value: T) };\n\
-                   public Acc = ghost type (T: Type, less: function (small: T, big: T) -> ghost Type, x: T) {\n\
-                   \x20   public Acc(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),\n\
+                   public Acc = ghost type (T: Type = _, less: function (small: T, big: T) -> ghost Type, x: T) {\n\
+                   \x20   public Acc(below: function (y: T = _, smaller: less(y, x)) -> Self(less, y)),\n\
                    };\n";
     let session = elab_lib::session(&[
         ("lib/prelude.lus", prelude),

@@ -253,7 +253,7 @@ fn a_length_under_an_address_is_cast_as_the_kernel_reads_it() {
          \x20   buffer: Pointer(Array(T, capacity)) = joined;\n\
          \x20   buffer\n\
          };\n\
-         public erased = ghost function (T: Type, a: Natural, b: Natural, items: Array(T, a + b))\n\
+         public erased = ghost function (T: Type = _, a: Natural, b: Natural, items: Array(T, a + b))\n\
          \x20   -> Array(T, b + a) {\n\
          \x20   items\n\
          };\n",
@@ -326,7 +326,7 @@ fn a_position_a_later_argument_depends_on_takes_no_cast() {
     // of `ok` mentions the position (`lang.md` 3.4), so the checker tries
     // nothing else and the program writes the `cast` itself.
     let out = run("\
-public external Room: function (n: Natural, ok: n <= n) -> free Type;
+public external Room: function (n: Natural = _, ok: n <= n) -> free Type;
 public external room_of: function (n: Natural, ok: n <= n, r: Room(ok)) -> u64;
 
 public probe = function (
@@ -521,7 +521,7 @@ fn a_constructor_call_is_cast() {
     // `.Reflexivity` gives `Equal(a, a)` where `Equal(a, b)` is asked for, and the
     // hypothesis makes the two indices equal (`lang.md` 3.2 and 3.4).
     let out = run("\
-public probe = function (a: Natural, b: Natural, same: a == b) -> a == b {
+public probe = function (a: Natural = _, b: Natural = _, same: a == b) -> a == b {
     .Reflexivity
 };
 ");
@@ -611,7 +611,7 @@ public probe = function (a: Natural, b: Box(.Successor(a), Natural)) -> u64 {
 /// A type that names a value of any type, and a call that wants it at an
 /// index that differs by arithmetic.
 const TAG: &str = "\
-public Tag = type (T: Type, item: T, n: Natural) { Tag(width: u64) };
+public Tag = type (T: Type = _, item: T, n: Natural) { Tag(width: u64) };
 
 public width_of_tag = function (T: Type, item: ghost T, n: Natural, t: Tag(item, n)) -> u64 {
     t.width
@@ -697,7 +697,7 @@ public probe = function (T: Type, item: ghost T, a: Natural, b: Natural, t: Tag(
 #[test]
 fn a_proof_of_a_hole_closes_its_cong_over_what_it_would_capture() {
     let out = std_lib::run_main(
-        "public probe = function (T: Type, item: ghost T, a: List(T), b: List(T), same: a == b)\n\
+        "public probe = function (T: Type = _, item: ghost T = _, a: List(T) = _, b: List(T) = _, same: a == b)\n\
          \x20   -> List.Prepend(item, a) == List.Prepend(item, b) {\n\
          \x20   _\n\
          };\n",

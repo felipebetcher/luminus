@@ -27,7 +27,7 @@ public external number: function (at: Pointer(u64)) -> u64;
 public external moved: function (at: Pointer(u64), a: u64, not_null: natural(a) != 0)
     -> (to: Pointer(u64), same: number(at = to) == a);
 public external moved_back: function (
-    at: Pointer(u64),
+    at: Pointer(u64) = _,
     a: u64,
     not_null: natural(a) != 0,
     same: natural(a) == natural(number(at)),
@@ -146,7 +146,7 @@ fn an_equation_under_a_field_of_a_call_answers_the_request() {
     let out = passes(
         "an_equation_under_a_field_of_a_call_answers_the_request",
         "public external moved_twice: function (\n\
-         \x20   at: Pointer(u64),\n\
+         \x20   at: Pointer(u64) = _,\n\
          \x20   a: u64,\n\
          \x20   b: u64,\n\
          \x20   first: natural(a) != 0,\n\
