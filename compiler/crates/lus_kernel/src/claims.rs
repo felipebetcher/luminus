@@ -67,20 +67,35 @@ pub fn all_one<S: Terms>(
 
 /// A context of `depth` variables whose types are not known: what a walk
 /// is asked in where only the depth is, so that the binders it opens stand
-/// past the variables of the type. A variable of it is no claim.
+/// past the variables of the type. A variable of it is no claim. Such a
+/// context is the same for every global, so the kernel keeps each one it
+/// builds for the whole check.
 ///
 /// # Cost
 ///
-/// One push for each variable.
-pub(crate) fn unknowns(depth: Lvl) -> Context {
-    let mut cx = Context::new();
-    while cx.depth().0 < depth.0 {
-        cx = cx.push(Local {
+/// A clone of a kept context, and one push for each variable past the
+/// deepest kept.
+///
+/// # Called by
+///
+/// `crate::conv::scope_at`, `crate::eval::cast_step`,
+/// `crate::matching::unify_typed`.
+pub(crate) fn unknowns<S: Terms>(kernel: &mut Kernel<'_, S>, depth: Lvl) -> Context {
+    let kept = &mut kernel.cache.unknowns;
+    if kept.is_empty() {
+        kept.push(Context::new());
+    }
+    while kept.len() <= depth.0 as usize {
+        let Some(last) = kept.last() else {
+            break;
+        };
+        let next = last.push(Local {
             ty: Value::new(ValueKind::Nat(num_bigint::BigUint::ZERO)),
             definition: None,
         });
+        kept.push(next);
     }
-    cx
+    kept.get(depth.0 as usize).cloned().unwrap_or_default()
 }
 
 /// [`walk_type`], one step deeper: a type nested past the kernel's depth is

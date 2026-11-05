@@ -147,6 +147,7 @@ fn converts<S: Terms>(
         base: base.cloned(),
         from: depth.0,
         types: Vec::new(),
+        built: Vec::new(),
     };
     let outer = std::mem::replace(&mut kernel.cache.scope, scope);
     let answer = converts_here(kernel, depth, left, right);
@@ -197,12 +198,15 @@ fn converts_here<S: Terms>(
 /// `types[i]` is the type of the variable at level `from + i` on the path
 /// the comparison is on: each step that goes under binders writes their
 /// types at their levels before it compares what stands under them, so an
-/// entry past the depth of a comparison is never read by it.
+/// entry past the depth of a comparison is never read by it. `built[i]`,
+/// where it is, is the context of depth `from + i` on that path: the start,
+/// then `types[..i]`. A write at a level drops every context past it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Scope {
     base: Option<Context>,
     from: u32,
     types: Vec<Value>,
+    built: Vec<Context>,
 }
 
 /// The type of a variable whose type a conversion does not know: no type at
@@ -221,6 +225,7 @@ fn bind<S: Terms>(kernel: &mut Kernel<'_, S>, depth: Lvl, types: impl IntoIterat
     scope.types.truncate(at as usize);
     scope.types.resize(at as usize, unknown());
     scope.types.extend(types);
+    scope.built.truncate(at as usize + 1);
 }
 
 /// The context of a comparison at `depth`: the caller's, or one of
@@ -228,36 +233,64 @@ fn bind<S: Terms>(kernel: &mut Kernel<'_, S>, depth: Lvl, types: impl IntoIterat
 ///
 /// # Cost
 ///
-/// One push for each variable the conversion bound, and one for each
-/// variable below the start when the caller gave no context.
-fn scope_at<S: Terms>(kernel: &Kernel<'_, S>, depth: Lvl) -> Context {
-    let scope = &kernel.cache.scope;
-    let none = || Local {
-        ty: unknown(),
-        definition: None,
+/// A clone of a context already built on the path of the comparison, and
+/// one push for each variable it has not built a context to yet.
+fn scope_at<S: Terms>(kernel: &mut Kernel<'_, S>, depth: Lvl) -> Context {
+    let from = kernel.cache.scope.from;
+    let Some(want) = depth.0.checked_sub(from) else {
+        return below_start(kernel, depth);
     };
-    let mut cx = match &scope.base {
-        Some(cx) => cx.clone(),
-        None => {
-            let mut cx = Context::new();
-            while cx.depth().0 < scope.from.min(depth.0) {
-                cx = cx.push(none());
-            }
-            cx
-        }
-    };
-    while cx.depth().0 < depth.0 {
-        let at = cx.depth().0.saturating_sub(scope.from) as usize;
-        let ty = match scope.types.get(at) {
-            Some(ty) => ty.clone(),
-            None => unknown(),
+    if kernel.cache.scope.built.is_empty() {
+        let start = below_start(kernel, Lvl(from));
+        kernel.cache.scope.built.push(start);
+    }
+    let scope = &mut kernel.cache.scope;
+    let want = want as usize;
+    while scope.built.len() <= want {
+        let at = scope.built.len() - 1;
+        let ty = scope.types.get(at).cloned().unwrap_or_else(unknown);
+        let Some(last) = scope.built.last() else {
+            break;
         };
-        cx = cx.push(Local {
+        let next = last.push(Local {
             ty,
             definition: None,
         });
+        scope.built.push(next);
     }
-    cx
+    scope.built.get(want).cloned().unwrap_or_default()
+}
+
+/// The context of a comparison at `depth`, at most the depth it started
+/// at: the caller's, or one of variables of unknown types.
+fn below_start<S: Terms>(kernel: &mut Kernel<'_, S>, depth: Lvl) -> Context {
+    match &kernel.cache.scope.base {
+        Some(cx) => cx.clone(),
+        None => crate::claims::unknowns(kernel, depth),
+    }
+}
+
+/// The type of the variable at `lvl` in the scope of a comparison at
+/// `depth`, as [`scope_at`] would hold it, with no context built; `None`
+/// past `depth`.
+fn scope_type<S: Terms>(kernel: &Kernel<'_, S>, depth: Lvl, lvl: Lvl) -> Option<Value> {
+    let scope = &kernel.cache.scope;
+    let Some(at) = lvl.0.checked_sub(scope.from) else {
+        return match &scope.base {
+            Some(cx) => cx.at_level(lvl).map(|local| local.ty.clone()),
+            None => (lvl.0 < depth.0).then(unknown),
+        };
+    };
+    if lvl.0 >= depth.0 {
+        return None;
+    }
+    Some(
+        scope
+            .types
+            .get(at as usize)
+            .cloned()
+            .unwrap_or_else(unknown),
+    )
 }
 
 /// True when two values whose declared type is `ty`, at `depth`, are one
@@ -716,10 +749,11 @@ fn structural<S: Terms>(
         return Ok(found);
     }
     // Two values of a type that is all there is of its values are one
-    // wherever their type is known: a value that waits has the type its
-    // head gives through what waits on it (`lang.md` 1.5).
+    // where conversion reads that type: the type a variable, a global, a
+    // local function or a cast is declared at (`lang.md` 1.5). Conversion
+    // asks no other value its type.
     for value in [left, right] {
-        if let Some(ty) = type_of_waiting(kernel, depth, value)?
+        if let Some(ty) = declared_at(kernel, depth, value)?
             && skipped(kernel, depth, &ty)?
         {
             return Ok(Answer::Equal);
@@ -728,43 +762,33 @@ fn structural<S: Terms>(
     Ok(found)
 }
 
-/// The type of `value`, a value that waits on a variable, a global, a local
-/// function or a cast, read through the eliminations that wait on it: what
-/// its head's type gives them. `None` for any other value, and where the
-/// type of the head is not known.
-fn type_of_waiting<S: Terms>(
+/// The type `value` is declared at, where it is a variable of the scope, a
+/// global, a local function or a cast with nothing waiting on it. `None`
+/// for any other value, and where the type of the variable is not known.
+fn declared_at<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     value: &Value,
 ) -> Result<Option<Value>, Refusal> {
-    let (head, ty, spine) = match value.kind() {
-        ValueKind::Var(lvl, spine) => match scope_at(kernel, depth).at_level(*lvl) {
-            Some(local) => (Value::var(*lvl), local.ty.clone(), spine),
-            None => return Ok(None),
-        },
-        ValueKind::Global(id, spine) => {
-            let ty = eval::declared_type(kernel, *id, Origin::CHECKER)?;
-            (Value::new(ValueKind::Global(*id, Few::new())), ty, spine)
+    Ok(match value.kind() {
+        ValueKind::Var(lvl, spine) if spine.is_empty() => scope_type(kernel, depth, *lvl),
+        ValueKind::Global(id, spine) if spine.is_empty() => {
+            Some(eval::declared_type(kernel, *id, Origin::CHECKER)?)
         }
-        ValueKind::Fix(id, env, spine) => {
+        ValueKind::Fix(id, env, spine) if spine.is_empty() => {
             let Some(data) = kernel.store.fix_data(*id) else {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
             };
-            let ty =
-                crate::typing::self_name_type(env, data.telescope, data.result, PiClass::Computed);
-            (
-                Value::new(ValueKind::Fix(*id, env.clone(), Few::new())),
-                ty,
-                spine,
-            )
+            Some(crate::typing::self_name_type(
+                env,
+                data.telescope,
+                data.result,
+                PiClass::Computed,
+            ))
         }
-        ValueKind::Cast(from, to, cast, spine) => {
-            let head = ValueKind::Cast(from.clone(), to.clone(), cast.clone(), Few::new());
-            (Value::new(head), to.clone(), spine)
-        }
-        _ => return Ok(None),
-    };
-    crate::class::type_after(kernel, &head, &ty, spine)
+        ValueKind::Cast(_, to, _, spine) if spine.is_empty() => Some(to.clone()),
+        _ => None,
+    })
 }
 
 /// The comparison of two values by their forms, as [`structural`] makes it
@@ -1340,8 +1364,8 @@ fn declared_after<S: Terms>(
     before: &[Elim],
 ) -> Result<Option<Telescope>, Refusal> {
     let ty = match head.kind() {
-        ValueKind::Var(lvl, _) => match scope_at(kernel, depth).at_level(*lvl) {
-            Some(local) => local.ty.clone(),
+        ValueKind::Var(lvl, _) => match scope_type(kernel, depth, *lvl) {
+            Some(ty) => ty,
             None => return Ok(None),
         },
         ValueKind::Global(id, _) => eval::declared_type(kernel, *id, Origin::CHECKER)?,

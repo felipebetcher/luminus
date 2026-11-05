@@ -177,6 +177,10 @@ pub struct Cache {
     /// written. Cast-Refl asks so (`lang.md` 1.5): it checks that two
     /// types are one, and makes no two levels one.
     pub(crate) levels_fixed: u32,
+    /// The context of `i` variables whose types are not known, at `i`
+    /// (`crate::claims::unknowns`). It names no global, so it is kept
+    /// across globals.
+    pub(crate) unknowns: Vec<crate::typing::Context>,
 }
 
 impl Cache {
@@ -1392,7 +1396,7 @@ fn cast_step<S: Terms>(
             // Evaluation knows no types of the variables: their classes say
             // nothing, and a kind read without them holds at every instance.
             let depth = from.reach().join_end(to.reach());
-            let cx = crate::claims::unknowns(depth);
+            let cx = crate::claims::unknowns(kernel, depth);
             if kind != other_kind
                 && !crate::conv::one_kind(kernel, &cx, (from, *kind), (to, *other_kind))
             {
