@@ -1,0 +1,21 @@
+// Where a type is expected, `Equal` of two words or of two numbers called by
+// position is `==`, and `Not` of it is `!=`: each is LUS2046 (lang.md 2.12).
+// `Equal` of two floats stays, since their `==` is `Same`, another
+// proposition (holes/ok/equal_of_two_floats_stays_by_name). The markers are
+// on each call.
+
+words = function (x: u64, y: u64, same: Equal(x, y)) -> u64 {   //~ ERROR LUS2046
+    x
+};
+
+apart = function (x: u64, y: u64, differ: Not(Equal(x, y))) -> u64 {   //~ ERROR LUS2046
+    x
+};
+
+signed = function (x: i32, y: i32, same: Equal(x, y)) -> i32 {   //~ ERROR LUS2046
+    x
+};
+
+numbers = function (m: Natural, n: Natural, same: Equal(m, n)) -> Natural {   //~ ERROR LUS2046
+    m
+};

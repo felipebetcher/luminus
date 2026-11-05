@@ -1,0 +1,25 @@
+// Where the table fills the instance, `Less` and `LessOrEqual` of the
+// prelude called with their operands make the term the operator makes, so
+// each is LUS2046, which names the operator (lang.md 2.12, 4.7). The
+// twin, a generic body over `T`, reads its instance by its field
+// (holes/ok/an_order_held_by_a_generic_body_is_read_by_its_field). The markers are on each call.
+
+below = function (a: u64, b: u64, less: Less(a, b)) -> u64 {   //~ ERROR LUS2046
+    a
+};
+
+at_most = function (m: Natural, n: Natural, fact: LessOrEqual(m, n)) -> Natural {   //~ ERROR LUS2046
+    m
+};
+
+signed = function (x: i32, y: i32, less: Less(x, y)) -> i32 {   //~ ERROR LUS2046
+    x
+};
+
+// At a number whose keys are open the table fills the instance too, with
+// `order_of_machine_integer(sign, width)`, so the operator is the spelling.
+open_keys = function (sign: constant Sign, width: constant Width,
+                      a: MachineInteger(sign, width), b: MachineInteger(sign, width),
+                      less: Less(a, b)) -> MachineInteger(sign, width) {   //~ ERROR LUS2046
+    a
+};

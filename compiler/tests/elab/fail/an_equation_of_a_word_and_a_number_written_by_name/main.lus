@@ -1,0 +1,14 @@
+// `Equal(len, length(items))` with `len: u64` is `len == length(items)`: the
+// two meet in `Natural`, `len` read by `natural`, as an open binder meets them
+// (lang.md 2.12). Written by name it is LUS2046, in either order. A
+// definition of the program whose binder is open, `Same`, makes the same
+// proposition and stays (holes/ok/an_open_binder_meets_a_word_and_a_number_as_numbers).
+// The markers are on each call.
+
+counted = function (items: List(u64), len: u64, same: Equal(len, length(items))) -> u64 {   //~ ERROR LUS2046
+    len
+};
+
+counted_the_other_way = function (items: List(u64), len: u64, same: Equal(length(items), len)) -> u64 {   //~ ERROR LUS2046
+    len
+};

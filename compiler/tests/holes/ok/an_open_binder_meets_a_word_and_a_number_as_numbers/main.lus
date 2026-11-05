@@ -1,0 +1,19 @@
+// Two arguments that meet in one binder whose type is still open meet as two
+// operands do, whichever comes first (lang.md 2.12, "The open binder"): with
+// `len: u64`, both `Same(len, length(items))` and `Same(length(items), len)`
+// take `T = Natural` and read `len` by `natural`. So each is the equation that
+// `len == length(items)` writes, and the hole that turns one into the other
+// is decided. The twins: `Equal(len, length(items))` is LUS2046
+// (elab/fail/an_equation_of_a_word_and_a_number_written_by_name), and in code
+// that runs two types given to one binder stay LUS2001
+// (elab/fail/an_open_binder_in_code_that_runs_takes_one_type).
+
+Same = function (T: Type, a: T, b: T) -> proposition Type {
+    a == b
+};
+
+both_ways = function (items: List(u64), len: u64, same: Same(len, length(items))) -> Same(length(items), len) {
+    known: len == length(items) = same;
+    flipped: length(items) == len = _;
+    flipped
+};

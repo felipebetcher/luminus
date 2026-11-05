@@ -1,0 +1,4 @@
+[7] is below [7, 9]
+[7, 9] is above [7]
+[7, 9] is itself
+exit 0

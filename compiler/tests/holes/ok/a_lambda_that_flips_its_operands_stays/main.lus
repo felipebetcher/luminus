@@ -1,0 +1,25 @@
+// `function (a, b) { b < a }` applies the operator to its binders out of
+// their order, so no function of the prelude is it, and it stays (lang.md
+// 2.12). The two first items of a list sorted by it are in the order of
+// words, the larger first, and the hole reads that order. The twin,
+// `function (a, b) { a < b }`, is LUS2046
+// (elab/fail/a_lambda_that_is_an_operation_of_the_prelude).
+
+// Each two neighbours of `items` are in `less`.
+Sorted = function (T: Type, less: function (a: T, b: T) -> proposition Type, items: List(T)) -> proposition Type {
+    match items {
+        .Nil { Unit }
+        .Prepend(head, tail) {
+            match tail {
+                .Nil { Unit }
+                .Prepend(next, rest) { (ordered: less(head, next), after: self(less, tail)) }
+            }
+        }
+    }
+};
+
+largest_first = function (first: u64, second: u64, rest: List(u64),
+                          sorted: Sorted(function (a, b) { b < a }, .Prepend(first, .Prepend(second, rest)))) -> second <= first {
+    below: second < first = sorted.ordered;
+    _
+};

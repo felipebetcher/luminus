@@ -1,0 +1,15 @@
+// A name standing unapplied is the lambda over the binders of the expected
+// type, a call with every argument; a proposition among its binders that
+// nothing fills is refused (lang.md 2.12). `sum` at `u64` owes `Fits` and
+// `Under`, so it is no function of two `u64`: LUS2001, which says what it
+// owes. At `f64` the sum owes nothing, and `sum` stands there
+// (holes/ok/a_name_standing_unapplied_is_its_lambda). The marker is on the
+// name.
+
+combine = function (f: function (a: u64, b: u64) -> u64, x: u64, y: u64) -> u64 {
+    f(a = x, b = y)
+};
+
+total = function (x: u64, y: u64) -> u64 {
+    combine(f = sum, x = x, y = y)   //~ ERROR LUS2001
+};

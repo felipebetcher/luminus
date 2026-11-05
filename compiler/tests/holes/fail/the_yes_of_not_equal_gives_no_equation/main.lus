@@ -1,0 +1,15 @@
+// The `.Yes` of `x != y` gives `Not(Equal(x, y))`, and no equation: the bound
+// of `x` says nothing of `y` there, so the hole fails with a counterexample
+// (lang.md 2.12, "The `.No` of a comparison"). The `.No` of the same test
+// gives the equation (holes/ok/the_no_of_not_equal_gives_the_equation). The
+// marker is on the hole.
+
+words = function (x: u64, y: u64, small: x < 10) -> u64 {
+    match x != y {
+        .Yes(proof = differ) {
+            fits: y < 10 = _;   //~ ERROR LUS3001
+            y
+        }
+        .No { x }
+    }
+};

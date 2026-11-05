@@ -1,0 +1,12 @@
+// Conversion skips an argument whose binder is declared of a proposition, and
+// no other (lang.md 1.5): `Tagged(m, n, p)` and `Tagged(m, n, q)` are one type
+// (holes/ok/two_proofs_of_one_order_of_numbers_are_one), and `Tagged(m, n,
+// p)` and `Tagged(m, 1 + n, q)` are two, since `n` and `1 + n` differ. The
+// marker is on the binding.
+
+Tagged = ghost type (m: Natural, n: Natural, proof: m <= n) { Tagged };
+
+moved = function (m: Natural, n: Natural, given: m <= n, wider: m <= 1 + n, tag: Tagged(m, n, given)) -> Natural {
+    again: Tagged(m, 1 + n, wider) = tag;   //~ ERROR LUS2001
+    m
+};

@@ -1,0 +1,114 @@
+// Where a value is expected a comparison decides its proposition (lang.md
+// 2.12, "Deciding a proposition"). At `Natural`, `Integer` and `Part` the entry
+// is a ghost function by recursion, since nothing of those runs: a `match` in
+// a ghost function takes its branches, and each branch keeps the proof, which
+// the hole in it reads. On closed numbers the decision computes, so a type
+// chosen by it, `Holds`, is the type its answer gives.
+
+(Part) = std.memory;
+
+Holds = function (P: proposition Type, decision: Decision(P)) -> proposition Type {
+    match decision {
+        .Yes { Unit }
+        .No { Empty }
+    }
+};
+
+naturals = ghost function (m: Natural, n: Natural) -> Natural {
+    three: Natural = 3;
+    known: Holds(2 < three) = .Unit;
+    match m < n {
+        .Yes(proof = less) {
+            fact: m + 1 <= n = _;
+            1
+        }
+        .No(refutation = not_less) {
+            match m <= n {
+                .Yes(proof = at_most) {
+                    fact: m == n = _;
+                    2
+                }
+                .No(refutation = above) {
+                    fact: n < m = _;
+                    3
+                }
+            }
+        }
+    }
+};
+
+natural_equal = ghost function (m: Natural, n: Natural) -> Natural {
+    match m == n {
+        .Yes(proof = same) {
+            fact: n <= m = _;
+            1
+        }
+        .No(refutation = differ) { 0 }
+    }
+};
+
+integers = ghost function (x: Integer, y: Integer) -> Natural {
+    minus_one: Integer = -1;
+    known: Holds(minus_one < 2) = .Unit;
+    match x < y {
+        .Yes(proof = less) {
+            fact: x + 1 <= y = _;
+            1
+        }
+        .No(refutation = not_less) {
+            match x <= y {
+                .Yes(proof = at_most) {
+                    fact: x == y = _;
+                    2
+                }
+                .No(refutation = above) {
+                    fact: y < x = _;
+                    3
+                }
+            }
+        }
+    }
+};
+
+integer_equal = ghost function (x: Integer, y: Integer) -> Natural {
+    match x == y {
+        .Yes(proof = same) {
+            fact: y <= x = _;
+            1
+        }
+        .No(refutation = differ) { 0 }
+    }
+};
+
+parts = ghost function (p: Part, q: Part) -> Natural {
+    half: Part = 1/2;
+    known: Holds(half < 1) = .Unit;
+    match p < q {
+        .Yes(proof = less) {
+            fact: p <= q = _;
+            1
+        }
+        .No(refutation = not_less) {
+            match p <= q {
+                .Yes(proof = at_most) {
+                    fact: p == q = _;
+                    2
+                }
+                .No(refutation = above) {
+                    fact: q < p = _;
+                    3
+                }
+            }
+        }
+    }
+};
+
+part_equal = ghost function (p: Part, q: Part) -> Natural {
+    match p == q {
+        .Yes(proof = same) {
+            fact: q <= p = _;
+            1
+        }
+        .No(refutation = differ) { 0 }
+    }
+};

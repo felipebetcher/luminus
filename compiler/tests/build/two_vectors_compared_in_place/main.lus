@@ -1,0 +1,82 @@
+// `array_list.decide_order` reads two vectors through their addresses, with a
+// read access to each, and gives the `Comparison` of their items in the order
+// of lists, item by item (lang.md 4.7, "Data in memory"); the table fills the
+// order of `u64`. A vector that ends first, a prefix of the other, is below
+// it. One vector may stand on both sides: each read takes a part of its
+// access, so the access is split between them, and the answer is `.Equal`.
+// Each push is after a `grow`, whose `.No` is the case where there is no
+// memory, and the vectors are cleared and freed before the heap is closed.
+
+(Host, puts, open_heap, close_heap) = std.effects;
+array_list = std.array_list;
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    open_heap();
+    .Some(value = short) = array_list.new(capacity = 2, T = u64).made else {
+        .None {
+            puts(text = "out of memory");
+            close_heap();
+        }
+    };
+    .Some(value = long) = array_list.new(capacity = 2, T = u64).made else {
+        .None {
+            puts(text = "out of memory");
+            array_list.deallocate(vector = short);
+            close_heap();
+        }
+    };
+    .Yes = array_list.grow(vector = short.pointer).room else {
+        .No {
+            puts(text = "out of memory");
+            array_list.deallocate(vector = short);
+            array_list.deallocate(vector = long);
+            close_heap();
+        }
+    };
+    array_list.push(vector = short.pointer, item = 7);
+    .Yes = array_list.grow(vector = long.pointer).room else {
+        .No {
+            puts(text = "out of memory");
+            array_list.clear(vector = short.pointer);
+            array_list.deallocate(vector = short);
+            array_list.deallocate(vector = long);
+            close_heap();
+        }
+    };
+    array_list.push(vector = long.pointer, item = 7);
+    .Yes = array_list.grow(vector = long.pointer).room else {
+        .No {
+            puts(text = "out of memory");
+            array_list.clear(vector = short.pointer);
+            array_list.deallocate(vector = short);
+            array_list.clear(vector = long.pointer);
+            array_list.deallocate(vector = long);
+            close_heap();
+        }
+    };
+    array_list.push(vector = long.pointer, item = 9);
+    // short holds [7], and long holds [7, 9].
+    (comparison = prefix) = array_list.decide_order(left = short.pointer, right = long.pointer);
+    match prefix {
+        .Less { puts(text = "[7] is below [7, 9]"); }
+        .Equal { puts(text = "[7] is [7, 9]"); }
+        .Greater { puts(text = "[7] is above [7, 9]"); }
+    };
+    (comparison = longer) = array_list.decide_order(left = long.pointer, right = short.pointer);
+    match longer {
+        .Less { puts(text = "[7, 9] is below [7]"); }
+        .Equal { puts(text = "[7, 9] is [7]"); }
+        .Greater { puts(text = "[7, 9] is above [7]"); }
+    };
+    (comparison = itself) = array_list.decide_order(left = long.pointer, right = long.pointer);
+    match itself {
+        .Less { puts(text = "[7, 9] is below itself"); }
+        .Equal { puts(text = "[7, 9] is itself"); }
+        .Greater { puts(text = "[7, 9] is above itself"); }
+    };
+    array_list.clear(vector = short.pointer);
+    array_list.deallocate(vector = short);
+    array_list.clear(vector = long.pointer);
+    array_list.deallocate(vector = long);
+    close_heap();
+};

@@ -1,0 +1,16 @@
+// `decide(P)` reads the head of `P` before each step of computing it and
+// calls the entry of its table that it reaches; a proposition that reaches
+// none is LUS2001 (lang.md 2.12): no entry decides the equality of two
+// functions. `Same` unfolds to that equality, so the form is written with
+// no operator inside it, and no second spelling stands beside the error.
+
+Same = function (f: function (x: u64) -> u64, g: function (x: u64) -> u64) -> proposition Type {
+    f == g
+};
+
+same_function = function (f: function (x: u64) -> u64, g: function (x: u64) -> u64) -> u64 {
+    match decide(Same(f, g)) {   //~ ERROR LUS2001
+        .Yes { 1 }
+        .No { 0 }
+    }
+};

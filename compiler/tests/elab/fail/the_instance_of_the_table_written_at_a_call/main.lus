@@ -1,0 +1,14 @@
+// A program never writes the instance the table gives at a number (lang.md
+// 2.12, 4.7). At `Less` it is the operator, `a < b`; at `minimum` it is the
+// call without it. Both are LUS2046. Any other instance at a number is legal:
+// `decidable_orders.reversed()` at `u64`
+// (build/the_minimum_under_the_reversed_order_is_the_larger). The markers are
+// on each instance written.
+
+below = function (a: Natural, b: Natural, less: Less(a, b, order = order_of_natural)) -> Natural {   //~ ERROR LUS2046
+    a
+};
+
+smaller = function (x: u64, y: u64) -> u64 {
+    minimum(a = x, b = y, decidable_order = decidable_order_of_machine_integer(.Unsigned, .Bits64))   //~ ERROR LUS2046
+};

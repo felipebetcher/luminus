@@ -1,0 +1,45 @@
+// Where a function is expected, a name of a function stands without its
+// arguments: its implicit binders are found from the expected type and the
+// table fills its instance, so it is the lambda over the binders of that
+// type, a call with every argument (lang.md 2.12). `Sorted(Less, items)` at
+// `u64`, `Accessible(Less, m)` at `Natural`, and `sum` at `f64`, which owes
+// nothing, check. The fuel of `count_down` goes down by `Less`, and the hole
+// of each step owes `k < m` in the branch where `m` is `.Successor(k)`. The
+// twin, `sum` at `u64`, which owes that the sum fits, is LUS2001
+// (elab/fail/a_name_standing_unapplied_that_owes_a_proof).
+
+(f64) = std.floats;
+
+// Each two neighbours of `items` are in `less`.
+Sorted = function (T: Type, less: function (a: T, b: T) -> proposition Type, items: List(T)) -> proposition Type {
+    match items {
+        .Nil { Unit }
+        .Prepend(head, tail) {
+            match tail {
+                .Nil { Unit }
+                .Prepend(next, rest) { (ordered: less(head, next), after: self(less, tail)) }
+            }
+        }
+    }
+};
+
+smallest_first = function (first: u64, second: u64, rest: List(u64),
+                           sorted: Sorted(Less, .Prepend(first, .Prepend(second, rest)))) -> first <= second {
+    below: first < second = sorted.ordered;
+    _
+};
+
+count_down = ghost function (m: Natural, fuel: Accessible(Less, m)) -> Natural {
+    match m {
+        .Zero { 0 }
+        .Successor(k) { self(k, fuel.below(k, _)) }
+    }
+};
+
+combine = function (f: function (a: f64, b: f64) -> f64, x: f64, y: f64) -> f64 {
+    f(a = x, b = y)
+};
+
+total = function (x: f64, y: f64) -> f64 {
+    combine(f = sum, x = x, y = y)
+};

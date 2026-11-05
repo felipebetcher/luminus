@@ -1,0 +1,15 @@
+Not(5 < 3) holds
+Not(3 < 5) does not
+Not(Not(3 < 5)) holds
+Not(5 <= -3) of i32 holds
+Not(-3 <= -3) of i32 does not
+Not(2.5 < 1.5) of f64 holds
+the .No of decide(Not(3 < 5)) keeps 3 < 5
+3 is below 5 as u64
+3 is 3 as u64
+5 is above -3 as i32
+1.5 is below 2.5 as f64
+2.5 is 2.5 as f64
+an address is its own
+two cells have two addresses
+exit 0

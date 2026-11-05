@@ -1,0 +1,29 @@
+// The `.No` of `a != b` gives `Not(Not(Equal(a, b)))`, and the checker reads
+// it as `Equal(a, b)`, since the proposition is decidable (lang.md 2.12, "The
+// `.No` of a comparison"). On words 3.1 reads it, so the bound of `x` is the
+// bound of `y`. On floats the hole is decided by
+// `decided_is_double_negation` with the call that decides `x == y`. The twin,
+// the `.Yes` of `!=`, gives no equation
+// (holes/fail/the_yes_of_not_equal_gives_no_equation).
+
+(f64) = std.floats;
+
+words = function (x: u64, y: u64, small: x < 10) -> u64 {
+    match x != y {
+        .Yes { x }
+        .No(refutation = twice) {
+            fits: y < 10 = _;
+            y
+        }
+    }
+};
+
+floats = function (x: f64, y: f64) -> f64 {
+    match x != y {
+        .Yes { x }
+        .No(refutation = twice) {
+            same: x == y = _;
+            y
+        }
+    }
+};

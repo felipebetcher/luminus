@@ -1,0 +1,12 @@
+// Where nothing runs, a word and a number that meet in an open binder meet as
+// numbers (lang.md 2.12, "The open binder"). In code that runs two types stay
+// a type error, since an instruction takes one width: a `u64` and a `u32`
+// given to one `T` are LUS2001. The marker is on the call.
+
+pick = function (T: free Type, a: T, b: T) -> T {
+    a
+};
+
+mixed = function (x: u64, y: u32) -> u64 {
+    pick(a = x, b = y)   //~ ERROR LUS2001
+};

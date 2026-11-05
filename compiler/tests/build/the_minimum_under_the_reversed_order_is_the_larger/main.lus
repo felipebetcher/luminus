@@ -1,0 +1,30 @@
+// An instance at a number that is not the table's is legal: `minimum` under
+// `decidable_orders.reversed()` at `u64` gives the larger of two words, and
+// `maximum` under it the smaller (lang.md 2.12, 4.7). The table fills the
+// order that `reversed` reverses. Without an instance, `minimum` is the `min`
+// instruction of `u64`. The twin, the table's instance written at a call, is
+// LUS2046 (elab/fail/the_instance_of_the_table_written_at_a_call). Every
+// input is read from an array in the frame, so no call is a closed
+// computation.
+
+decidable_orders = std.decidable_orders;
+(Host, puts) = std.effects;
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    words: Array(u64, 2) = [3, 5];
+    smaller = minimum(a = words[0], b = words[1]);
+    larger = minimum(a = words[0], b = words[1], decidable_order = decidable_orders.reversed());
+    least = maximum(a = words[0], b = words[1], decidable_order = decidable_orders.reversed());
+    match smaller == 3 {
+        .Yes { puts(text = "the minimum of 3 and 5 is 3"); }
+        .No { puts(text = "the minimum is wrong"); }
+    };
+    match larger == 5 {
+        .Yes { puts(text = "the minimum of 3 and 5 under the reversed order is 5"); }
+        .No { puts(text = "the minimum under the reversed order is wrong"); }
+    };
+    match least == 3 {
+        .Yes { puts(text = "the maximum of 3 and 5 under the reversed order is 3"); }
+        .No { puts(text = "the maximum under the reversed order is wrong"); }
+    };
+};

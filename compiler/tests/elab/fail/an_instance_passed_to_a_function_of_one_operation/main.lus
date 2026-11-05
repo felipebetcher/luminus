@@ -1,0 +1,18 @@
+// An instance the program passes is read by its field: `Less(a, b, order =
+// order)` is `order.Less(a, b)`, LUS2046 (lang.md 2.12, 4.7). The field says
+// which order a reader is looking at. In a body generic over `T` the table
+// fills nothing and there is no search, so `Less(a, b)` with its instance left
+// out cannot infer it, LUS2002 (lang.md 4.7). The lines without a marker
+// write the field, and stay.
+
+irreflexive = function (T: Type, order: constant Order(T), a: T, b: T,
+                        less: Less(a, b, order = order),   //~ ERROR LUS2046
+                        back: order.Less(b, a)) -> Empty {
+    order.irreflexive(a, order.transitive(a, b, a, less, back))
+};
+
+left_out = function (T: Type, order: constant Order(T), a: T, b: T,
+                     less: Less(a, b),   //~ ERROR LUS2002
+                     back: order.Less(b, a)) -> T {
+    a
+};

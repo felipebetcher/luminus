@@ -1,0 +1,28 @@
+// `decide(P)`, where `P` is the proposition of an operator, is the value that
+// operator gives in code, so it is LUS2046 (lang.md 2.12): `decide(a < b)`
+// and `decide(Less(a, b))` are `a < b`, and `decide(Not(a == b))` is
+// `a != b`. A proposition that no operator writes is decided by the form,
+// `decide(Not(a < b))`, which the build case
+// decide_where_no_operator_writes_the_proposition runs. The markers are on
+// each form.
+
+less = function (a: u64, b: u64) -> u64 {
+    match decide(a < b) {   //~ ERROR LUS2046
+        .Yes { 1 }
+        .No { 0 }
+    }
+};
+
+less_by_name = function (a: u64, b: u64) -> u64 {
+    match decide(Less(a, b)) {   //~ ERROR LUS2046
+        .Yes { 1 }
+        .No { 0 }
+    }
+};
+
+apart = function (a: u64, b: u64) -> u64 {
+    match decide(Not(a == b)) {   //~ ERROR LUS2046
+        .Yes { 1 }
+        .No { 0 }
+    }
+};

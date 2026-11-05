@@ -1,0 +1,16 @@
+// `minimum(a, b)` of two words, where the table fills the instance, is one
+// `min` instruction, and its tuple pattern names the result and its equation,
+// `(minimum, same)` (lang.md 2.12, "The equation of an operator", and 4.7).
+// `maximum` names `(maximum, same)`. On unsigned words 3.1 reads the value as
+// `natural_minimum` or `natural_maximum` of the numbers, through their bodies,
+// so the two holes of each result are decided from `e`.
+
+smaller = function (x: u64, y: u64) -> (least: u64, below: least <= x, under: least <= y) {
+    (minimum = m, same = e) = minimum(a = x, b = y);
+    (least = m, below = _, under = _)
+};
+
+larger = function (x: u32, y: u32) -> (most: u32, above: x <= most, over: y <= most) {
+    (maximum = m, same = e) = maximum(a = x, b = y);
+    (most = m, above = _, over = _)
+};

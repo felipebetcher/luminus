@@ -1,0 +1,16 @@
+// In a body generic over `T` the table fills nothing, so the instance the
+// body holds is read by its field, `order.Less(a, b)`, the one spelling there
+// (lang.md 2.12, 4.7). At a call at `Natural` the table fills `order`, and the
+// hole owes `n < n + 1`, which 3.1 decides. The twins: `Less(a, b)` at a
+// number is LUS2046 (elab/fail/less_written_by_name_at_a_number), and
+// `Less(a, b, order = order)` is LUS2046 while `Less(a, b)` with nothing to
+// fill its instance is LUS2002
+// (elab/fail/an_instance_passed_to_a_function_of_one_operation).
+
+not_both = function (T: Type, order: constant Order(T), a: T, b: T, less: order.Less(a, b)) -> Not(order.Less(b, a)) {
+    function (back) { order.irreflexive(a, order.transitive(a, b, a, less, back)) }
+};
+
+never_back = function (n: Natural) -> Not(n + 1 < n) {
+    not_both(a = n, b = n + 1, less = _)
+};

@@ -1,0 +1,35 @@
+// A type of the program is ordered by an instance it builds and passes
+// (lang.md 4.7, "Building an order"): `Point` by `x`, and on a tie by `y`, its
+// key the pair of the two, the order of the pair built from the orders of
+// `u64` that the table fills. `injective` is `same` as it is: `Equal` of two
+// points and of their keys are both the equalities of `x` and of `y`
+// (lang.md 1.5). `minimum` and `maximum` take it as their instance.
+
+decidable_orders = std.decidable_orders;
+(Host, puts) = std.effects;
+
+Point = type { Point(x: u64, y: u64) };
+
+point_order: DecidableOrder(Point) = constant {
+    decidable_orders.by_key(
+        key = function (p) { (first = p.x, second = p.y) },
+        key_order = decidable_orders.pair(),
+        injective = function (a, b, same) { same },
+    )
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    coordinates: Array(u64, 4) = [3, 9, 3, 4];
+    p: Point = .Point(x = coordinates[0], y = coordinates[1]);
+    q: Point = .Point(x = coordinates[2], y = coordinates[3]);
+    nearest = minimum(a = p, b = q, decidable_order = point_order);
+    farthest = maximum(a = p, b = q, decidable_order = point_order);
+    match nearest.y == 4 {
+        .Yes { puts(text = "on a tie of x the smaller y comes first"); }
+        .No { puts(text = "the minimum of two points is wrong"); }
+    };
+    match farthest.y == 9 {
+        .Yes { puts(text = "and the larger y comes last"); }
+        .No { puts(text = "the maximum of two points is wrong"); }
+    };
+};

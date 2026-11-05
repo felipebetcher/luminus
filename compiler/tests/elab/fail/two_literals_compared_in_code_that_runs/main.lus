@@ -1,0 +1,20 @@
+// In code that runs a comparison gives a `Decision`, which says nothing of its
+// operands, so two literals there have no type: LUS2002, since the width
+// matters where it runs (lang.md 2.11, 2.12). `m/n` with nothing expected is
+// `/` of two literals there. Where nothing runs the same literals are numbers
+// (holes/ok/literals_where_nothing_runs_wait_for_their_number). The markers
+// are on each comparison.
+
+ordered = function (x: u64) -> u64 {
+    match 1 < 2 {   //~ ERROR LUS2002
+        .Yes { x }
+        .No { 0 }
+    }
+};
+
+halved = function (x: u64) -> u64 {
+    match 1/2 < 1 {   //~ ERROR LUS2002
+        .Yes { x }
+        .No { 0 }
+    }
+};

@@ -1,0 +1,38 @@
+// A lambda that applies an operator to its binders in their order, where a
+// function of the prelude has the type it is checked against, is that
+// function: `function (a, b) { a < b }` is `Less`, `function (a, b) { a <= b
+// }` is `LessOrEqual`, and `function (a, b) { a + b }` at `f64` is `sum`.
+// Each is LUS2046 (lang.md 2.12). `function (a, b) { b < a }` names nothing
+// and stays (holes/ok/a_lambda_that_flips_its_operands_stays). The markers
+// are on each lambda.
+
+(f64) = std.floats;
+
+// Each two neighbours of `items` are in `less`.
+Sorted = function (T: Type, less: function (a: T, b: T) -> proposition Type, items: List(T)) -> proposition Type {
+    match items {
+        .Nil { Unit }
+        .Prepend(head, tail) {
+            match tail {
+                .Nil { Unit }
+                .Prepend(next, rest) { (ordered: less(head, next), after: self(less, tail)) }
+            }
+        }
+    }
+};
+
+ascending = function (items: List(u64), sorted: Sorted(function (a, b) { a < b }, items)) -> List(u64) {   //~ ERROR LUS2046
+    items
+};
+
+rising = function (items: List(u64), sorted: Sorted(function (a, b) { a <= b }, items)) -> List(u64) {   //~ ERROR LUS2046
+    items
+};
+
+combine = function (f: function (a: f64, b: f64) -> f64, x: f64, y: f64) -> f64 {
+    f(a = x, b = y)
+};
+
+total = function (x: f64, y: f64) -> f64 {
+    combine(f = function (a, b) { a + b }, x = x, y = y)   //~ ERROR LUS2046
+};
