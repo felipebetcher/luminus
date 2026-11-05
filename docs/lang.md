@@ -108,7 +108,7 @@ A mark on a binder holds it at another class (section 1.2). So the types of
 a signature say what exists when the program runs:
 
 ```
-function (T: free Type, vector: Pointer(ArrayList(T = T)), held: ghost ArrayList(T = T),
+function (T: free Type, vector: Pointer(ArrayList(T)), held: ghost ArrayList(T),
           read: Access(vector, held, part = _), index: u64)
 ```
 
@@ -285,7 +285,7 @@ as the class of its type says, so `proposition` on a binder is LUS2018.
 | `linear`, `free` | `function` | error: a function that runs writes no mark, and no function is used once |
 
 **Three kinds of function.** A binder is **declared** of the class its type
-and its mark give: `at: Pointer(T)` is declared `free`, and `held: ghost ArrayList(T = T)` is
+and its mark give: `at: Pointer(T)` is declared `free`, and `held: ghost ArrayList(T)` is
 declared `ghost`. A function is erased, is tracked, or runs:
 
 - It **is erased** when it is written `ghost function`, when its result is a
@@ -329,7 +329,7 @@ position that runs or is tracked is reported at the mention (LUS4002).
 
 1. **Types only see the erased fragment.** Every occurrence inside a type
    counts 0. A value used once may appear in a type without being used; that
-   occurrence is its "erased shadow": `ArrayList(with_last(items, item))` mentions the
+   occurrence is its "erased shadow": `ArrayList(T, with_last(items, item))` mentions the
    `item` that was moved into the vector. In such a position a mark on a
    variable's type is not looked at: `ghost u64` and `u64` are not told apart,
    `Equal(item, x)` with `item: ghost u64` and `x: u64` is well typed, and a hole
@@ -1393,8 +1393,8 @@ public get = function (
     T: free Type,
     A: ghost Allocator,
     instance: A.Instance,
-    vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
-    held: ghost ArrayList(T = T, A = A, instance = instance),
+    vector: Pointer(ArrayList(T, A = A, instance = instance)),
+    held: ghost ArrayList(T, A = A, instance = instance),
     read: Access(vector, held, part = _),
     index: u64,
     in_bounds: index < length(held.items),
@@ -1453,10 +1453,10 @@ power_of_two(64)                                // w has no default: positional
 .Step(rest)                                      // k is `= _`, found from the type of rest
 .Step(rest, k = k)
 .Prepend(x, rest)                          // List is a `ghost type`; T is `= _`
-ArrayList(items)                              // T is `= _`, A and instance the defaults
-ArrayList(items, A = mine)                    // A by name, instance the default: mine's home
-ArrayList(items, T = u64)
-at_offset(at, from, count = k)          // count is `= _`: by name, or from the expected type
+ArrayList(T, items)                           // T and items positional, A and instance the defaults
+ArrayList(T, items, A = mine)                 // A by name, instance the default: mine's home
+ArrayList(u64, items)
+at_offset(at, from, k)                  // T and n are `= _`, found from at; count positional
 Access(at, value)                       // T is `= _`, part the default
 Access(at, value, part = 1/2)           // part by name: it has a default
 Allocation(at, by = libc)                    // by by name: it has a default
@@ -1566,10 +1566,10 @@ binder and its value (LUS2022).
 
 `ArrayList` declares `A: Allocator = memory.malloc, instance: A.Instance =
 A.home(.Unit)` (section 4.7): the default of `inst` mentions `A`, and is put
-in at the `A` the call has. So `ArrayList(items)` takes `malloc` and its one
+in at the `A` the call has. So `ArrayList(T, items)` takes `malloc` and its one
 instance, `heap_instance`, a `ArrayList` of another allocator writes it by
-name, `ArrayList(items, A = mine)`, at its home, and a `ArrayList` on another
-instance of it writes that too, `ArrayList(items, A = mine, instance =
+name, `ArrayList(T, items, A = mine)`, at its home, and a `ArrayList` on another
+instance of it writes that too, `ArrayList(T, items, A = mine, instance =
 place)`. The same holds for constructor fields,
 tuple fields, lambda binders and loop states.
 
@@ -1657,32 +1657,30 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
 };
 ```
 
-**Some value of a type.** A `type` written with no positional argument,
-where it has positional binders, is the type of some value of it, a
-**some-type**: `ArrayList(T = u64)` is a `ArrayList` of `u64`, whatever its `items`. A
+**Some value of a type.** A `type` written with its value parameters left
+out is the type of some value of it, a **some-type**: `ArrayList(u64)` is a
+`ArrayList` of `u64`, whatever its `items`. A
 bare former where a type is expected is the same: `Stack` is a `Stack` of
 any `items`. Only a `type` leaves parameters out: a declared former keeps
 its arguments, `Pointer(Array(u64, 4))`. Only value parameters are left out.
 Every value parameter of a type former is erased there, whatever the class
 of its type: a former is an erased callee, and a type only mentions a value
-(rule 1 of 1.3). So each may be left out: with `Arc = type (T: free Type = _,
-value: T) { ... }`, `Arc(T = T)` is an `Arc` of some `value`. A parameter
-that is a type is written, so a former with a positional parameter that is a
-type has no some-type by its bare name: the bare name is the former. It
-has one with that parameter written by name and the others left out:
-`Guarded(P = Q)` of `mutex.lus` is a `Guarded` over `Q`, of some tickets
-and in some `state`. A
-former with every positional parameter written by name leaves none out, and
-is written by position (LUS2020). A
-parameter with a default takes it, and an implicit parameter that those fix
-is found as in any call, and is not left out: in `ArrayList(T = u64)`, `A` is
-`memory.malloc` and `instance` is its home, `heap_instance`. A `ArrayList` of any
-`items` on an instance `place` of another allocator is `ArrayList(T = u64, A =
-mine, inst = place)`.
+(rule 1 of 1.3). So each may be left out: with `Arc = type (T: free Type,
+value: T) { ... }`, `Arc(T)` is an `Arc` of some `value`. A parameter
+that is a type is written, by position where it is positional and by name
+where it is implicit, so a former with a parameter that is a type has no
+some-type by its bare name: the bare name is the former. `Guarded(P = Q)`
+of `mutex.lus` is a `Guarded` over `Q`, of some tickets and in some
+`state`. A former with every positional parameter written leaves none out.
+A parameter with a default takes it, and an implicit parameter that those
+fix is found as in any call, and is not left out: in `ArrayList(u64)`, `A`
+is `memory.malloc` and `instance` is its home, `heap_instance`. A `ArrayList` of
+any `items` on an instance `place` of another allocator is `ArrayList(u64, A
+= mine, instance = place)`.
 
 A some-type is a tuple type (section 2.13): the parameters left out, each an
 erased field, in the order of the declaration, then the value, in a field
-named `self`. `ArrayList(T = u64)` is `ArrayList(items, T = u64)` in the field `self`,
+named `self`. `ArrayList(u64)` is `ArrayList(u64, items)` in the field `self`,
 with its `items` before it. `self` is a reserved word, so no field of the
 source has that name: a tuple type is a some-type exactly when its last
 field is named `self`. A tuple type that the source writes with erased
@@ -1694,9 +1692,9 @@ Allocator = memory.malloc) { ... }`, `Pool` is `Pool(memory.malloc)`.
 - A value of the full type where the some-type is expected is packed: the
   parameters left out are read off its type.
 - A path, a pattern or a constructor on a some-type goes through to the
-  value: with `held: ghost ArrayList(T = T)`, `held.count` is the `count` of the `ArrayList`,
+  value: with `held: ghost ArrayList(T)`, `held.count` is the `count` of the `ArrayList`,
   `.ArrayList(count, capacity, buffer) = held;` takes it apart, and `.ArrayList(count = 0, capacity,
-  buf)` where a `ArrayList(T = T)` is expected builds the `ArrayList` and packs it.
+  buf)` where a `ArrayList(T)` is expected builds the `ArrayList` and packs it.
 - The cut of an access to a cell of a some-type goes through to the fields
   of its value: the parameters left out are erased and are no cell (section
   2.10). Where the access states the content, a field whose type names them
@@ -1705,7 +1703,7 @@ Allocator = memory.malloc) { ... }`, `Pool` is `Pool(memory.malloc)`.
   whose parameter and field share a name is an error at its declaration,
   and an index is a parameter there (LUS2037, section 2.4).
 
-A `Pointer` is written over a some-type, `Pointer(ArrayList(T = u64))`: the parameters
+A `Pointer` is written over a some-type, `Pointer(ArrayList(u64))`: the parameters
 left out are erased and are no part of what the address points to (section
 2.10). Where an access to the cell, or the shell of its cut, states that it
 holds `.Initialized(value)`, the address is also a `Pointer` of the full type at the
@@ -1742,7 +1740,7 @@ only, and it is `rest.book` in both.
 **Constructors.** A constructor is written `.name` and takes its type from
 where it stands: the expected type in an expression, the matched type in a
 pattern. The type is the former exactly, with no look-through: `.None`
-where `Option(ArrayList(items))` is expected is `Option.None`, and where a tuple
+where `Option(ArrayList(T, items))` is expected is `Option.None`, and where a tuple
 type is expected it is an error (LUS2024). A some-type is the one tuple type
 a constructor goes through (above). The parameters of its `type` are never
 written; they come from the expected type: `.Nil`, never `.Nil(u64)`.
@@ -1763,7 +1761,7 @@ where a function is wanted, the program writes the lambda
 stands, a constructor `.name`, a number, a lambda, a tuple, a `match` or a
 `loop`, is checked after the other arguments when its type is still
 unknown. Implicit arguments written by name are checked before the other
-arguments, so in `cast(value = content, Family = function (x) { ArrayList(x) },
+arguments, so in `cast(value = content, Family = function (x) { ArrayList(T, x) },
 eq = same)` the family is known when the type of `content` is compared with
 `Family(from)`. A lambda for a tracked function type whose type still holds
 an unknown after the other arguments is checked after the tokens of its call
@@ -1816,7 +1814,7 @@ be written `_`. A hole whose type is `Unit` is `.Unit`. `_` in a pattern
 ignores a field (section 2.6).
 
 **Messages.** A message prints a type as it is written, implicit arguments
-left out: `ArrayList(items)`. When the two sides of a mismatch would print the
+left out: `ArrayList(T, items)`. When the two sides of a mismatch would print the
 same, the checker finds the first argument that differs and prints that one
 by name on both sides, and nothing else (LUS2001).
 
@@ -1974,7 +1972,7 @@ type` and a `ghost type`. A pattern follows the same class (section 2.6).
 
 **A default on a parameter.** A `type` is an erased callee, so any of its
 parameters may have a default (section 2.3): with `A: Allocator =
-memory.malloc` in the parameters of `ArrayList`, `ArrayList(items)` is `ArrayList(items, A =
+memory.malloc` in the parameters of `ArrayList`, `ArrayList(T, items)` is `ArrayList(T, items, A =
 memory.malloc)` (section 4.7).
 
 **Parameters left out.** A former written with no positional argument is the
@@ -2223,7 +2221,7 @@ of 3.8, with one difference: what a lambda captures is held at `ghost` there,
 and a part whose type is a declared type of class `tracked`, a token, held
 at `ghost` is no resource and gives no fact, so it counts as objective. A lambda
 that runs and captures a token is refused already (LUS4004), and a lambda
-for a tracked function type uses no token from outside. So `held: ghost ArrayList(T = T)` is captured where
+for a tracked function type uses no token from outside. So `held: ghost ArrayList(T)` is captured where
 `Capturable(T)` is in scope, though the `Access` it holds is not objective,
 and `(access: Access(at, value), seen: In(v))` is not: its `In` is a fact.
 A type built of fields is read through them whatever its class, and a type
@@ -2887,7 +2885,7 @@ loop in an erased position are bound in front of their statement there, as
 anywhere.
 
 **Bindings.** A binding may declare its type, `name: T = e;`. A mark at the
-head of `T` is the mark of the binder (section 1.2): `kept: ghost ArrayList(T = u64) =
+head of `T` is the mark of the binder (section 1.2): `kept: ghost ArrayList(u64) =
 numbers;` only mentions `numbers`, and `nodes: tracked List(Entry) = .Nil;`
 holds a list of tokens.
 
@@ -3325,7 +3323,7 @@ public external Pointer: function (T: Type) -> free Type;
 above zero, and the cell ends below `2^64`: the number plus `size(T)` is below
 `2^64` (below). So it is never null, and `Option(Pointer(T))` is one word too,
 `.None` the zero (section 5). `T` is what the address points to. A `type` with erased value parameters is written
-there with them left out, `Pointer(ArrayList(T = u64))`: they are no part of what the
+there with them left out, `Pointer(ArrayList(u64))`: they are no part of what the
 cell holds (section 2.3). A declared former keeps its arguments:
 `Pointer(Array(u64, 4))`.
 
@@ -3364,7 +3362,7 @@ a `Pointer` in it points to the type it pointed to. `Unaligned(T)` has the size 
 it gives the pieces of each address in the value, and each piece names the
 type its address points to.
 
-`at_cell(at, i)` and `at_offset(at, from, count = k)` ask nothing of `i` and
+`at_cell(at, i)` and `at_offset(at, from, k)` ask nothing of `i` and
 `from`, and name an address at any number. Both are erased (below), so what
 they name is no word of the program: a call of an erased function stands in a
 type and in a proof only (section 1.3), and never where a `Pointer` that runs is
@@ -3465,7 +3463,7 @@ seven = cell.dereference;                // seven is 7, and the cell still holds
 memory.deallocate(at = cell);            // the content is forgotten, as free asks
 x = cell.dereference;                    // error: there is no access to `cell` here (LUS4018)
 
-.Some(value = (at = slot)) = memory.allocate(T = ArrayList(T = u64)).made else {
+.Some(value = (at = slot)) = memory.allocate(T = ArrayList(u64)).made else {
     .None { ... }
 };
 mutable slot.dereference = numbers;          // numbers moves in
@@ -3475,7 +3473,7 @@ memory.deallocate(at = slot);
 
 A cell has one type, the `T` of its `Pointer(T)`, and a write gives it a value of
 that type. A cell of a some-type takes any value of it (section 2.3): a cell of
-`ArrayList(T = u64)` takes a `ArrayList` of any `items`, since the type of the cell leaves
+`ArrayList(u64)` takes a `ArrayList` of any `items`, since the type of the cell leaves
 them out, and the access says which `ArrayList` it holds. So the type of a cell stays
 what it is, and what a write changes is the content of the access.
 
@@ -4165,10 +4163,10 @@ a hole of 3.1, in a lemma of its own: a hole is read at its site (section 3),
 and a call of `at_cell` is unfolded at many sites:
 
 ```
-public external at_offset: ghost function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), from: Natural, count: Natural = _)
+public external at_offset: ghost function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), from: Natural, count: Natural)
     -> Pointer(Array(T, count));
 public at_cell = ghost function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), i: Natural) -> Pointer(T) {
-    retype(at = at_offset(at, i, count = 1), U = T, fits = element_fits_in_array_of_one(T))
+    retype(at = at_offset(at, i, 1), U = T, fits = element_fits_in_array_of_one(T))
 };
 
 public external index: function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), i: u64, inside: i < n)
@@ -4179,17 +4177,16 @@ public external slice: function (T: linear Type, n: Natural, at: Pointer(Array(T
     -> (piece: Pointer(Array(T, count)), same: Equal(piece, at_offset(at, from, count)));
 ```
 
-`count` of `at_offset` is `count: Natural = _`, so it is implicit (section
-2.3): a call writes it by name, `at_offset(at, from, count = k)`, or leaves it
-to the expected type. Three laws of addresses are in `memory.lus`, each an
+`count` of `at_offset` is positional (section 2.3): a call writes it,
+`at_offset(at, from, k)`, and `T` and `n`, which `at` fixes, are `= _`. Three laws of addresses are in `memory.lus`, each an
 erased function whose result is an equation. `offset_of_offset` and
 `offset_whole` are declared, and `cell_of_offset_range_is_shifted_cell` is proved from the first:
 
 | | |
 |---|---|
-| `offset_of_offset` | `at_offset(at_offset(at, i, count = m), j, count = k)` is `at_offset(at, natural_sum(i, j), count = k)` |
-| `cell_of_offset_range_is_shifted_cell` | `at_cell(at_offset(at, i, count = m), j)` is `at_cell(at, natural_sum(i, j))` |
-| `offset_whole` | `at_offset(at, 0, count = n)` is `at`, with `at: Pointer(Array(T, n))` |
+| `offset_of_offset` | `at_offset(at_offset(at, i, m), j, k)` is `at_offset(at, natural_sum(i, j), k)` |
+| `cell_of_offset_range_is_shifted_cell` | `at_cell(at_offset(at, i, m), j)` is `at_cell(at, natural_sum(i, j))` |
+| `offset_whole` | `at_offset(at, 0, n)` is `at`, with `at: Pointer(Array(T, n))` |
 
 None of the three has a condition: the laws ask nothing of the numbers `i`,
 `j`, `m` and `k`. What keeps an address inside its array is what `index` and
@@ -4210,7 +4207,7 @@ public external address_offset: function (
     i: Natural,
     k: Natural,
     within: i + k <= n,
-) -> address(at = at_offset(at, i, count = k)) == address(at) + i * size(T);
+) -> address(at = at_offset(at, i, k)) == address(at) + i * size(T);
 ```
 
 Only the number is said, since the two addresses are of two types. `within`
@@ -6808,8 +6805,8 @@ what it reads and nothing else of the scope.
   parameters as the unknowns, and it holds there when that instance
   converts to the part. Every part of the type is asked, the type itself
   first: a fact that holds at a part decides that part before the rules
-  look at it. So `kept: Objective(ArrayList(T = u64))` decides
-  `Objective(ArrayList(T = u64))`, and that type where it stands inside another,
+  look at it. So `kept: Objective(ArrayList(u64))` decides
+  `Objective(ArrayList(u64))`, and that type where it stands inside another,
   without reading the fields of `ArrayList`.
 - **The evidence** is a certificate of 3.1, one of the readings of a type
   named above, or a term: a proof written with the lemmas of the library
@@ -8175,7 +8172,7 @@ takes it. So a `Pointer` read from a cell of bytes, a `Pointer` field read throu
 union, and a `Pointer` in a record copied by its bytes owe the bound here.
 
 The pieces may be those of an erased address that no bound holds of:
-`at_cell(at, i)` and `at_offset(at, from, count = k)` name an address at any
+`at_cell(at, i)` and `at_offset(at, from, k)` name an address at any
 `i` and `from` (section 2.10). Such an address is in no hand, and the bound
 is asked of it. A `Pointer` in the program is read from a cell, through an access
 whose content is those bytes, and the content of an access holds the pieces of
@@ -9029,15 +9026,15 @@ public join_device = tracked function (T: Type, at: Pointer(T), p: Part, q: Part
 
 public cut_device = tracked function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), part: Part,
     k: Natural, within: k <= n, device: Device(at, part))
-    -> (left: Device(at_offset(at, 0, count = k), part),
-        right: Device(at_offset(at, k, count = truncated_difference(n, k)), part)) {
+    -> (left: Device(at_offset(at, 0, k), part),
+        right: Device(at_offset(at, k, truncated_difference(n, k)), part)) {
     .Device = device;
     (left = .Device, right = .Device)
 };
 public mend_device = tracked function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), k: Natural,
     within: k <= n, part: Part,
-    left: Device(at_offset(at, 0, count = k), part),
-    right: Device(at_offset(at, k, count = truncated_difference(n, k)), part)) -> (device: Device(at, part)) {
+    left: Device(at_offset(at, 0, k), part),
+    right: Device(at_offset(at, k, truncated_difference(n, k)), part)) -> (device: Device(at, part)) {
     .Device = left;
     .Device = right;
     (device = .Device)
@@ -9535,7 +9532,7 @@ needs it, and nothing is written:
 - **By range and by cell.** An access to an array is cut at an index into
   the accesses to two ranges, and the access to one cell of it is taken as
   an access to a cell (section 2.10). The address of a range is
-  `at_offset(at, from, count = k)` and that of a cell is `at_cell(at, i)`,
+  `at_offset(at, from, k)` and that of a cell is `at_cell(at, i)`,
   so 3.1 decides which piece a request falls in: the range that holds the
   cell asked, or the ranges that together are the range asked. Where it
   cuts, the checker states the laws of addresses (section 2.10), so a piece
@@ -9806,7 +9803,7 @@ public external apart: tracked function (T: Type, a: Pointer(T), b: Pointer(T), 
 ```
 
 `apart` is of two cells of one type. `held_ranges_do_not_overlap` is of two ranges of one
-array: two accesses at `at_offset(at, i, count = m)` and `at_offset(at, j,
+array: two accesses at `at_offset(at, i, m)` and `at_offset(at, j,
 count = k)`, with `m` and `k` not zero, of a `T` that has a size, and with
 parts that sum above 1. Its fact is that the ranges do not meet: from
 `NaturalLess(j, natural_sum(i, m))` follows `NaturalLessOrEqual(natural_sum(j, k), i)`. 3.1 reads it as a guarded
@@ -10505,7 +10502,7 @@ with a default, and the instance is then in the type, for good, and costs
 nothing:
 
 ```
-public ArrayList = type (T: linear Type = _, items: List(T), A: Allocator = memory.malloc, instance: A.Instance = A.home(.Unit)) {
+public ArrayList = type (T: linear Type, items: List(T), A: Allocator = memory.malloc, instance: A.Instance = A.home(.Unit)) {
     ArrayList(
         count: u64,
         capacity: u64,
@@ -10522,11 +10519,11 @@ public ArrayList = type (T: linear Type = _, items: List(T), A: Allocator = memo
 given for an array of `natural(capacity)` cells, and the two facts are what decide its
 length (section 2.10).
 
-`ArrayList(items)` is a `ArrayList` of `malloc`, and `ArrayList(items, A = mine, instance =
+`ArrayList(T, items)` is a `ArrayList` of `malloc`, and `ArrayList(T, items, A = mine, instance =
 place)` one on an instance of another allocator, which is another type by
 its token and by its instance. A function that mentions `A` only in types
 takes it erased, `A: ghost Allocator`, with `instance: A.Instance`, and writes both
-in the type of its vector, `Pointer(ArrayList(T = T, A = A, instance = instance))`: `size`,
+in the type of its vector, `Pointer(ArrayList(T, A = A, instance = instance))`: `size`,
 `get`, `set`, `push`, `clear`, `lend`, `capacity`, `length_field_counts_items`. A function
 that calls through `A` takes it as a key, `A: constant Allocator`, and its
 state: `new`, `grow`, `reserve`, `deallocate`. A call through a field of the key, `A.allocate(T = Node)`, takes the
@@ -10543,7 +10540,7 @@ public new = function (
     state: A.State(instance),
     capacity: u64,
     fits: A.Fits(T),
-) -> (state, made: Option(ArrayList(.Nil, T = T, A = A, instance = instance))) { ... };
+) -> (state, made: Option(ArrayList(T, .Nil, A = A, instance = instance))) { ... };
 
 .Some(value = numbers) = array_list.new(capacity = 16, T = u64).made else {
     .None { ... }
@@ -11364,8 +11361,8 @@ public lend = function (
     T: linear Type,
     A: ghost Allocator,
     instance: A.Instance,
-    vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
-    held: ghost ArrayList(T = T, A = A, instance = instance),
+    vector: Pointer(ArrayList(T, A = A, instance = instance)),
+    held: ghost ArrayList(T, A = A, instance = instance),
     access: Access(vector, held),
     index: u64,
     in_bounds: index < length(held.items),
@@ -13572,7 +13569,7 @@ definition and every tracked function. After that:
   program is held whole, as its bytes (below);
 - a some-type is a tuple type in the core, which has no form of its own for
   it: it is told by its last field, `self` (section 2.13). The parameters
-  left out are erased, so a value of `ArrayList(T = u64)` has the layout of a
+  left out are erased, so a value of `ArrayList(u64)` has the layout of a
   `ArrayList`;
 - every `Type` binder is monomorphized, and so is every key (section 2.15)
   and every binder whose type is a function type to `Type`, a family such as
@@ -14603,7 +14600,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS1013 | a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder | The `--root` arguments, or the path. |
 | LUS1014 | an unknown attribute | The name, and the attributes there are: `inline`, `noinline`, `cold`, `tagged` (section 2.2). |
 | LUS1015 | an attribute that does not fit where it stands | The attribute, and why: it stands before what is not a definition of a `function` that runs, it takes no arguments, it is written twice, `inline` stands beside `noinline`, or the list `#[]` is empty; `tagged` stands before what is not the definition of a `type` that needs a tag, has no argument, has one that is not `u8`, `u16`, `u32` or `u64`, or has a width that does not hold the number of the last constructor. |
-| LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `ArrayList(items, T = u64)`, found `ArrayList(items, T = Text)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. A pattern of a shape no value of the type takes, an operand of an operator that is no integer, and a constructor whose written result is not the type it belongs to are the same error: what was found. A function whose trace its body finds, given where its events are asked (section 2.3): "write the trace in its signature". |
+| LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `ArrayList(u64, items)`, found `ArrayList(Text, items)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. A pattern of a shape no value of the type takes, an operand of an operator that is no integer, and a constructor whose written result is not the type it belongs to are the same error: what was found. A function whose trace its body finds, given where its events are asked (section 2.3): "write the trace in its signature". |
 | LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). A tuple whose fields give no type: "`one` and `two` hold the same value, which the type of `access` names", or "`bytes` holds an expression that a later field's type names", with the tuple type the fields would make, to declare (section 2.13). A loop whose every exit names a value bound inside it: "the loop's type is the type of an exit that names nothing bound inside the loop", with the type the first exit makes, to declare where the loop is bound (section 2.13). |
 | LUS2003 | unreachable branch | The earlier branch that covers it. When no branch covers it and the indices rule the constructor out, the two indices that cannot be equal. When no constructor of the type fits there at all, that the `match` takes no branch. |
 | LUS2004 | retired | Was "ambiguous constructor". A constructor is `.name` in the type the place expects, or `Type.name` (section 2.3). |
