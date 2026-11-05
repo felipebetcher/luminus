@@ -562,6 +562,11 @@ table! {
     /// `Width` of `machine.lus`, the type of the second key of `MachineInteger`.
     MachineWidth: "machine" "Width" Type;
     ///
+    /// `bits` of `machine.lus`, the number of bits of a `Width`: at a width
+    /// that is not closed, `power_of_two(bits(width))` bounds `natural(x)`
+    /// (`lang.md` 3.1).
+    MachineBits: "machine" "bits" Global;
+    ///
     /// `natural` of `machine.lus`, the value of an integer of an unsigned type
     /// as a `Natural`. Where the library declares the integer types by their
     /// keys it takes the width first (`lang.md` 2.11).
