@@ -1389,9 +1389,12 @@ fn cast_step<S: Terms>(
     let at = Origin::CHECKER;
     match (from.kind(), to.kind()) {
         (ValueKind::Pi(one, result, kind), ValueKind::Pi(other, other_result, other_kind)) => {
+            // Evaluation knows no types of the variables: their classes say
+            // nothing, and a kind read without them holds at every instance.
             let depth = from.reach().join_end(to.reach());
+            let cx = crate::claims::unknowns(depth);
             if kind != other_kind
-                && !crate::conv::one_kind(kernel, depth, (from, *kind), (to, *other_kind))
+                && !crate::conv::one_kind(kernel, &cx, (from, *kind), (to, *other_kind))
             {
                 return Ok(None);
             }

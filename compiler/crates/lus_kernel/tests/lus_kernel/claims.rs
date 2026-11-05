@@ -8,7 +8,7 @@
 use lus_core::ids::{Class, CtorId, GlobalId, Origin, TermId, TypeConId};
 use lus_core::library::{Found, Known};
 use lus_core::signature::{GlobalKind, TypeConDecl};
-use lus_core::term::{Binder, MatchData, SortClass, Term};
+use lus_core::term::{Binder, MatchData, PiClass, SortClass, Term};
 use lus_kernel::{Kernel, Why};
 
 use crate::fixture::Fx;
@@ -1024,5 +1024,48 @@ fn the_equality_of_a_proof_field_is_proved_by_the_value_of_unit() {
 #[test]
 fn the_equality_of_the_other_fields_is_still_owed() {
     let (fx, g) = pairs_with_a_proof(false);
+    says(fx, g, false, Why::Mismatch);
+}
+
+/// `function (e: Eq(Type, ghost function (x: Nat) -> <R>, function (x: Nat)
+/// -> <R>)) -> Empty { e }`, with `T: Type` before `e` where `variable`
+/// holds: `<R>` is given under the binders and `x`, so `T` is at 1 there.
+fn of_two_kinds(variable: bool, result: impl Fn(&mut Fx) -> TermId) -> (Fx, GlobalId) {
+    proves(|fx| {
+        let mut binders = Vec::new();
+        if variable {
+            let sort = fx.sort();
+            binders.push(fx.erased("T", sort));
+        }
+        let function = |fx: &mut Fx, class: PiClass| {
+            let nat = fx.nat_ty();
+            let x = fx.many("x", nat);
+            let ty = result(fx);
+            fx.b.pi_of(&[x], ty, class)
+        };
+        let sort = fx.sort();
+        let (one, other) = (function(fx, PiClass::Zero), function(fx, PiClass::Computed));
+        let ty = fx.eq_of(sort, one, other);
+        binders.push(fx.erased("e", ty));
+        let empty = fx.empty;
+        let empty_ty = fx.b.type_con(empty);
+        let at = fx.var(0);
+        let body = fx.here(at);
+        (binders, empty_ty, body)
+    })
+}
+
+#[test]
+fn two_function_types_of_two_kinds_are_not_equal() {
+    // `function (x: Nat) -> u64` runs: it is no `ghost function`.
+    let (fx, g) = of_two_kinds(false, Fx::u64_ty);
+    says(fx, g, true, Why::Mismatch);
+}
+
+#[test]
+fn two_function_types_of_kinds_not_known_yet_stay_as_written() {
+    // `function (x: Nat) -> T` is erased where `T` is a type of class
+    // `ghost`, so its equality with the `ghost function` is not refuted.
+    let (fx, g) = of_two_kinds(true, |fx| fx.var(1));
     says(fx, g, false, Why::Mismatch);
 }

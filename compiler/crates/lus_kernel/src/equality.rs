@@ -76,7 +76,7 @@ pub(crate) fn unfolded<S: Terms>(
             let other = crate::claims::is_claim(kernel, cx, right)?;
             match (one, other) {
                 (true, true) => both_ways(kernel, *id, left, right),
-                (false, false) => types(kernel, *id, &of, left, right),
+                (false, false) => types(kernel, cx, *id, &of, left, right),
                 _ => Ok(None),
             }
         }
@@ -98,14 +98,16 @@ pub(crate) fn unfolded<S: Terms>(
     }
 }
 
-/// Two types of no claim, of the sort `of`: two function types are equal
-/// when their binders are, the target's against the source's, and their
-/// results under them; two tuple types when their fields are, each under
-/// the ones before it; and two types of two formers are not equal
-/// (`lang.md` 1.5). Two applications of one former and two sorts stay as
-/// they are.
+/// Two types of no claim, of the sort `of`, in `cx`: two function types of
+/// one kind are equal when their binders are, the target's against the
+/// source's, and their results under them, and two of two kinds are not;
+/// two tuple types are equal when their fields are, each under the ones
+/// before it; and two types of two formers are not equal (`lang.md` 1.5).
+/// Two applications of one former, two sorts, and two function types whose
+/// kinds are not known yet stay as they are.
 fn types<S: Terms>(
     kernel: &mut Kernel<'_, S>,
+    cx: &Context,
     id: TypeConId,
     of: &Value,
     left: &Value,
@@ -115,15 +117,22 @@ fn types<S: Terms>(
     let right = whnf(kernel, right)?;
     match (left.kind(), right.kind()) {
         (ValueKind::Pi(one, result, kind), ValueKind::Pi(other, other_result, other_kind)) => {
-            let depth = left.reach().join_end(right.reach());
             let count = crate::eval::binder_count(kernel, one, Origin::CHECKER)?;
-            if count != crate::eval::binder_count(kernel, other, Origin::CHECKER)?
-                || (kind != other_kind
-                    && !crate::conv::one_kind(kernel, depth, (&left, *kind), (&right, *other_kind)))
-            {
+            if count != crate::eval::binder_count(kernel, other, Origin::CHECKER)? {
                 return Ok(empty(kernel));
             }
-            functions(kernel, id, of, (one, result), (other, other_result)).map(Some)
+            // Two kinds are never equal. A kind not known yet may be made
+            // one by an instance, so the equality then stays as it is
+            // written (`lang.md` 1.5).
+            let apart = crate::conv::kinds_apart(kernel, cx, (&left, *kind), (&right, *other_kind));
+            // A class that cannot be read is no class known.
+            match apart.unwrap_or(None) {
+                Some(true) => Ok(empty(kernel)),
+                Some(false) => {
+                    functions(kernel, id, of, (one, result), (other, other_result)).map(Some)
+                }
+                None => Ok(None),
+            }
         }
         (ValueKind::TupleTy(one, _), ValueKind::TupleTy(other, _)) => {
             let (list, other_list) = (

@@ -818,8 +818,10 @@ fn shapes<S: Terms>(
         // class is computed is erased where its result and binders say so
         // (`lang.md` 2.5).
         (V::Pi(_, _, one_class), V::Pi(_, _, other_class))
-            if one_class != other_class
-                && !one_kind(kernel, depth, (left, *one_class), (right, *other_class)) =>
+            if one_class != other_class && {
+                let cx = scope_at(kernel, depth);
+                !one_kind(kernel, &cx, (left, *one_class), (right, *other_class))
+            } =>
         {
             Ok(Answer::Different)
         }
@@ -1613,18 +1615,13 @@ fn join(out: &mut BTreeMap<u32, Taken>, read: &BTreeMap<u32, Taken>, binders: u3
 }
 
 /// Whether two function types written with two classes are of one kind
-/// (`lang.md` 2.5): one is written `ghost` and the other, with its class
-/// computed, is erased. Conversion knows no context, so the kind is read
-/// under `depth` locals whose types say nothing: a type variable counts as `linear`
-/// there and leaves the function running, so an answer of one kind holds
-/// whatever the variables stand for. A refusal while reading it is an answer
-/// of two.
+/// (`lang.md` 1.5, 2.5): one is written `ghost` and the other, with its
+/// class computed in `cx`, is erased. A refusal while reading it is an
+/// answer of two.
 ///
 /// # Cost
 ///
-/// A context of `depth` locals, linear in `depth`, and one
-/// [`crate::class::kind_of_function`] of the function type whose class is
-/// computed.
+/// One [`kinds_apart`].
 ///
 /// # Mirrors
 ///
@@ -1633,30 +1630,54 @@ fn join(out: &mut BTreeMap<u32, Taken>, read: &BTreeMap<u32, Taken>, binders: u3
 ///
 /// # Called by
 ///
-/// [`structural`], `crate::eval::cast_step`, `crate::equality::types`.
+/// [`structural`], `crate::eval::cast_step`.
 pub(crate) fn one_kind<S: Terms>(
     kernel: &mut Kernel<'_, S>,
-    depth: Lvl,
+    cx: &Context,
     left: (&Value, lus_core::term::PiClass),
     right: (&Value, lus_core::term::PiClass),
 ) -> bool {
+    matches!(kinds_apart(kernel, cx, left, right), Ok(Some(false)))
+}
+
+/// Whether two function types, written with the classes beside them, are of
+/// two kinds in `cx` (`lang.md` 1.5, 2.5): `Some(false)` where they are of
+/// one kind, one class written twice or a written `ghost` against a class
+/// computed `ghost`; `Some(true)` where they certainly are not; `None` where
+/// the computed class reads a class not known yet, which an instance of the
+/// variables of `cx` may make `ghost`. A computed class is `ghost` or
+/// `free`, never `tracked`.
+///
+/// # Cost
+///
+/// For a written `ghost` against a computed class, one
+/// [`crate::class::known_kind_of_function`] of the function type whose class
+/// is computed; constant otherwise.
+///
+/// # Called by
+///
+/// [`one_kind`], `crate::equality::types`.
+pub(crate) fn kinds_apart<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    left: (&Value, lus_core::term::PiClass),
+    right: (&Value, lus_core::term::PiClass),
+) -> Result<Option<bool>, Refusal> {
     use lus_core::term::PiClass;
+    if left.1 == right.1 {
+        return Ok(Some(false));
+    }
     let computed = match (left.1, right.1) {
         (PiClass::Zero, PiClass::Computed) => right.0,
         (PiClass::Computed, PiClass::Zero) => left.0,
-        _ => return false,
+        _ => return Ok(Some(true)),
     };
-    let unknown = Value::new(ValueKind::Nat(BigUint::ZERO));
-    let mut cx = crate::typing::Context::new();
-    while cx.depth().0 < depth.0 {
-        cx = cx.push(crate::typing::Local {
-            ty: unknown.clone(),
-            definition: None,
-        });
-    }
-    matches!(
-        crate::class::kind_of_function(kernel, &cx, computed),
-        Ok(Some(lus_core::check::Kind::Erased))
+    Ok(
+        match crate::class::known_kind_of_function(kernel, cx, computed)? {
+            Some(lus_core::check::Kind::Erased) => Some(false),
+            Some(_) => Some(true),
+            None => None,
+        },
     )
 }
 

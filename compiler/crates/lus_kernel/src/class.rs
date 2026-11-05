@@ -767,6 +767,31 @@ pub fn kind_of_function<S: Terms>(
         .map(Some)
 }
 
+/// The kind of the function type `ty`, whose variables are the locals of
+/// `cx`, as [`kind_of_function`] finds it; `None` where the class of what it
+/// gives is not known yet, so an instance of the variables may change the
+/// kind, and where `ty` is no function type.
+///
+/// # Cost
+///
+/// As [`kind_of_function`], down the chain of function types the result
+/// gives while their classes are computed.
+///
+/// # Called by
+///
+/// [`crate::conv::kinds_apart`].
+pub(crate) fn known_kind_of_function<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+) -> Result<Option<Kind>, Refusal> {
+    let normal = whnf(kernel, ty)?;
+    let ValueKind::Pi(telescope, closure, class) = normal.kind() else {
+        return Ok(None);
+    };
+    Walk::new(kernel, false).pi_kind_known(cx, telescope, closure, *class)
+}
+
 /// The kind of the type of the global `id`, as [`kind_of_function`] finds
 /// it. The type is closed, so the kind is found once, in the empty context.
 ///
@@ -1407,23 +1432,49 @@ impl<S: Terms> Walk<'_, '_, S> {
         closure: &Closure,
         class: PiClass,
     ) -> Result<Kind, Refusal> {
+        Ok(self
+            .pi_kind_known(cx, telescope, closure, class)?
+            .unwrap_or(Kind::Runs))
+    }
+
+    /// The kind of one function type as [`Walk::pi_kind`] reads it, and
+    /// `None` where it reads a result of a class not known yet: an instance
+    /// of its variables may make the function erased, or make it run.
+    fn pi_kind_known(
+        &mut self,
+        cx: &Context,
+        telescope: &Telescope,
+        closure: &Closure,
+        class: PiClass,
+    ) -> Result<Option<Kind>, Refusal> {
         match class {
-            PiClass::Zero => Ok(Kind::Erased),
-            PiClass::Tracked => Ok(Kind::Tracked),
+            PiClass::Zero => Ok(Some(Kind::Erased)),
+            PiClass::Tracked => Ok(Some(Kind::Tracked)),
             PiClass::Computed => {
                 let (inner, vars) = open_binders(self.kernel, cx, telescope)?;
                 let result = open(self.kernel, closure, &vars, Origin::CHECKER)?;
+                let result = whnf(self.kernel, &result)?;
                 // A function whose result is a type is a type former: it
                 // is erased whatever its binders are (`lang.md` 1.2, 2.5).
-                if is_sort(self.kernel, &result)? {
-                    return Ok(Kind::Erased);
+                if matches!(result.kind(), ValueKind::Sort(..)) {
+                    return Ok(Some(Kind::Erased));
                 }
                 if self.takes_once(cx, telescope)? {
-                    return Ok(Kind::Runs);
+                    return Ok(Some(Kind::Runs));
+                }
+                // A function that gives a function is erased where what it
+                // gives is: of class `ghost` (`lang.md` 2.5).
+                if let ValueKind::Pi(telescope, closure, class) = result.kind() {
+                    let given = self.pi_kind_known(&inner, telescope, closure, *class)?;
+                    return Ok(given.map(|kind| match kind {
+                        Kind::Runs => Kind::Runs,
+                        Kind::Erased | Kind::Tracked => Kind::Erased,
+                    }));
                 }
                 Ok(match self.class_of(&inner, &result)? {
-                    Class4::Zero => Kind::Erased,
-                    _ => Kind::Runs,
+                    Class4::Zero => Some(Kind::Erased),
+                    Class4::Unknown | Class4::Absent => None,
+                    Class4::One | Class4::Many | Class4::Tracked | Class4::Once => Some(Kind::Runs),
                 })
             }
         }
