@@ -6981,7 +6981,9 @@ are each read where their call stands, as one unknown `m`: `a` is read, then
 where `b - a >= 0` and `b` where `a - b - 1 >= 0`; for the larger, `m` is `a`
 where `a - b >= 0` and `b` where `b - a - 1 >= 0`. A call whose two arguments
 convert with those of an earlier call of the same function is that call's
-unknown. Each is two cases where a guard is not decided, as a `truncated_difference` is. A fact with no name is a hypothesis like the others,
+unknown, and `natural_maximum(a, b)` is the unknown of the larger of the
+first two bounds of a `depth` that are `a` and `b` (section 3.6). Each is two
+cases where a guard is not decided, as a `truncated_difference` is. A fact with no name is a hypothesis like the others,
 so it is never free: a `Not(Equal)` or a truncated `truncated_difference` in it is a case split in
 whichever group it lands. The repair for a slow goal is a lemma. The language
 sets no limit on the work. The compiler has a budget of work, and a hole that
@@ -8177,8 +8179,11 @@ inside the type, the field `k` of `m: Mask(t, .At(k))`, is never below a
 level.
 Wherever else `depth(P)` stands in a goal of 3.1, it is computed: it is `ghost`
 when `P` reaches no bound, that bound when it reaches one, and the larger of
-the bounds when it reaches several, an unknown that two guarded facts tie to
-each pair, as the truncated `truncated_difference` is read. A part of `P` that nothing
+the bounds when it reaches several. The larger of the first `k` bounds is one
+unknown, named by those bounds, which two guarded facts tie to the larger of
+the first `k - 1` and to the `k`-th, as `natural_maximum` is read (section
+3.1): two calls of `depth` that reach the same bounds, and a `natural_maximum`
+of the same two, are one unknown. A part of `P` that nothing
 computes is one more bound, `depth` of that part, an atom, as in the goal
 form: with `at: Pointer(T)`, `depth(Allocation(at, heap, part))` is `depth(T)`. A
 bound that is a binder inside `P` leaves `depth(P)` an atom.

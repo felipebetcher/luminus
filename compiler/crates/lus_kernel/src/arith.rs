@@ -1419,11 +1419,15 @@ enum Kind {
     Sub(Value, Value),
     /// `half(t)`.
     Half(Value),
-    /// `depth(P)` of a `P` that reaches several bounds: the larger of them,
-    /// the last of the unknowns its bounds are folded into.
-    Depth(Value),
-    /// The larger of two bounds of a `depth`, folded into the next one.
-    Larger,
+    /// The larger of the terms of its arguments, which two guarded facts tie
+    /// to the larger of all but the last and to the last: the larger of the
+    /// first bounds of a `depth`, and `natural_maximum(a, b)`. A call of
+    /// either is named by its arguments, compared by conversion, so the two
+    /// share an unknown where their arguments convert (`lang.md` 3.1, 3.6).
+    Max(Vec<Value>),
+    /// `natural_minimum(a, b)`: the smaller of `a` and `b`, with its two
+    /// arguments, compared by conversion.
+    Min(Vec<Value>),
     /// A value of type `Part` the fragment does not interpret, compared by
     /// conversion.
     Part(Value),
@@ -1445,10 +1449,6 @@ enum Kind {
     /// above zero. Of a `natural_total_quotient` it is the one unknown `q`. Of the two others
     /// it is the `u` of `q`, and the unknown after it is the `v`.
     Quotient(Rounding, Value, BigInt),
-    /// `natural_maximum(a, b)`, with true, or `natural_minimum(a, b)`: an
-    /// unknown that two guarded facts say is `a` on one side of the order
-    /// and `b` on the other, with its two arguments, compared by conversion.
-    Extreme(bool, Value, Value),
 }
 
 /// How a quotient by a literal rounds, which is the kind it is of: a
@@ -1573,12 +1573,11 @@ fn translate<S: Terms>(
             }
             Kind::Sub(..)
             | Kind::Half(_)
-            | Kind::Depth(_)
-            | Kind::Larger
+            | Kind::Max(_)
+            | Kind::Min(_)
             | Kind::Int(_)
             | Kind::Minus
-            | Kind::Quotient(..)
-            | Kind::Extreme(..) => {}
+            | Kind::Quotient(..) => {}
         }
     }
     work.problem.unknowns = u32::try_from(work.kinds.len()).unwrap_or(u32::MAX);
@@ -2879,36 +2878,78 @@ impl Translation {
         let Some(mut larger) = terms.next() else {
             return Ok(Lin::default());
         };
-        let rest: Vec<Lin> = terms.collect();
-        if rest.is_empty() {
-            return Ok(larger);
-        }
-        for (number, kind) in self.kinds.iter().enumerate() {
-            if let Kind::Depth(earlier) = kind
-                && crate::conv::conv(kernel, self.depth, earlier, of)?
-            {
-                return Ok(Lin::unknown(unknown_number(number)));
-            }
-        }
-        let last = rest.len() - 1;
-        for (at, next) in rest.into_iter().enumerate() {
-            let kind = if at == last {
-                Kind::Depth(of.clone())
-            } else {
-                Kind::Larger
+        // The larger of the first `k` bounds is one unknown, named by those
+        // bounds, so that two calls of `depth` that reach the same bounds,
+        // and a `natural_maximum` of the same two, read as one.
+        for (k, next) in (2..).zip(terms) {
+            let Some(args) = bounds.get(..k) else {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
             };
-            let m = Lin::unknown(self.fresh(kind));
-            self.problem.guarded.push(Guarded {
-                guard: larger.minus(&next),
-                then: vec![m.minus(&larger), larger.minus(&m)],
-            });
-            self.problem.guarded.push(Guarded {
-                guard: next.minus(&larger).shifted(-1),
-                then: vec![m.minus(&next), next.minus(&m)],
-            });
+            let (unknown, fresh) = self.named_by(kernel, true, args)?;
+            let m = Lin::unknown(unknown);
+            if fresh {
+                self.larger(&m, &larger, &next);
+            }
             larger = m;
         }
         Ok(larger)
+    }
+
+    /// That `m` is the larger of `a` and `b`: `a` where `a - b >= 0`, and `b`
+    /// where `b - a - 1 >= 0`, two guarded facts.
+    ///
+    /// # Cost
+    ///
+    /// Two guarded facts built.
+    fn larger(&mut self, m: &Lin, a: &Lin, b: &Lin) {
+        self.problem.guarded.push(Guarded {
+            guard: a.minus(b),
+            then: vec![m.minus(a), a.minus(m)],
+        });
+        self.problem.guarded.push(Guarded {
+            guard: b.minus(a).shifted(-1),
+            then: vec![m.minus(b), b.minus(m)],
+        });
+    }
+
+    /// The unknown of the larger, with `larger`, or of the smaller of
+    /// `args`: an earlier one of that kind whose arguments convert one by one
+    /// with `args`, with false, or a new one, with true.
+    ///
+    /// # Cost
+    ///
+    /// A conversion for each argument of each earlier unknown of the kind,
+    /// until one differs.
+    fn named_by<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        larger: bool,
+        args: &[Value],
+    ) -> Result<(u32, bool), Refusal> {
+        for (number, kind) in self.kinds.iter().enumerate() {
+            let earlier = match (kind, larger) {
+                (Kind::Max(earlier), true) | (Kind::Min(earlier), false) => earlier,
+                _ => continue,
+            };
+            if earlier.len() != args.len() {
+                continue;
+            }
+            let mut same = true;
+            for (one, other) in earlier.iter().zip(args) {
+                if !crate::conv::conv(kernel, self.depth, one, other)? {
+                    same = false;
+                    break;
+                }
+            }
+            if same {
+                return Ok((unknown_number(number), false));
+            }
+        }
+        let kind = match larger {
+            true => Kind::Max(args.to_vec()),
+            false => Kind::Min(args.to_vec()),
+        };
+        Ok((self.fresh(kind), true))
     }
 
     /// `half(t)`: an unknown `h` with `t - 2h >= 0` and `2h + 1 - t >= 0`. A
@@ -2935,13 +2976,14 @@ impl Translation {
     /// cases (`lang.md` 3.1). `a` is read, then `b`, then `m` is named, with
     /// two guarded facts: for the smaller, `m` is `a` where `b - a >= 0` and
     /// `b` where `a - b - 1 >= 0`; for the larger, `m` is `a` where `a - b >=
-    /// 0` and `b` where `b - a - 1 >= 0`. A call of the same kind whose two
-    /// arguments convert with those of an earlier one is that one's unknown.
+    /// 0` and `b` where `b - a - 1 >= 0`. A call whose two arguments convert
+    /// with those of an earlier one of the same kind is that one's unknown,
+    /// and the larger of the first two bounds of a `depth` is of the kind of
+    /// `natural_maximum` ([`Translation::named_by`]).
     ///
     /// # Cost
     ///
-    /// The two arguments read, then two conversions for each earlier
-    /// unknown of the same kind.
+    /// The two arguments read, then as [`Translation::named_by`].
     fn extreme<S: Terms>(
         &mut self,
         kernel: &mut Kernel<'_, S>,
@@ -2951,29 +2993,24 @@ impl Translation {
     ) -> Result<Lin, Refusal> {
         let left = self.term(kernel, a)?;
         let right = self.term(kernel, b)?;
-        for (number, kind) in self.kinds.iter().enumerate() {
-            if let Kind::Extreme(was, earlier_a, earlier_b) = kind
-                && *was == larger
-                && crate::conv::conv(kernel, self.depth, earlier_a, a)?
-                && crate::conv::conv(kernel, self.depth, earlier_b, b)?
-            {
-                return Ok(Lin::unknown(unknown_number(number)));
+        let (unknown, fresh) = self.named_by(kernel, larger, &[a.clone(), b.clone()])?;
+        let named = Lin::unknown(unknown);
+        if !fresh {
+            return Ok(named);
+        }
+        match larger {
+            true => self.larger(&named, &left, &right),
+            false => {
+                self.problem.guarded.push(Guarded {
+                    guard: right.minus(&left),
+                    then: vec![named.minus(&left), left.minus(&named)],
+                });
+                self.problem.guarded.push(Guarded {
+                    guard: left.minus(&right).shifted(-1),
+                    then: vec![named.minus(&right), right.minus(&named)],
+                });
             }
         }
-        let unknown = self.fresh(Kind::Extreme(larger, a.clone(), b.clone()));
-        let named = Lin::unknown(unknown);
-        let (to_left, to_right) = match larger {
-            true => (left.minus(&right), right.minus(&left).shifted(-1)),
-            false => (right.minus(&left), left.minus(&right).shifted(-1)),
-        };
-        self.problem.guarded.push(Guarded {
-            guard: to_left,
-            then: vec![named.minus(&left), left.minus(&named)],
-        });
-        self.problem.guarded.push(Guarded {
-            guard: to_right,
-            then: vec![named.minus(&right), right.minus(&named)],
-        });
         Ok(named)
     }
 
