@@ -1,0 +1,55 @@
+// A path reads a field of a value whose type has one constructor that
+// refines an index, in code and in a type (lang.md 2.10). The type of a
+// field names the fields before it and never the index, so the path gives
+// no equation of the index: a rebinding gives the constructor at the index
+// it fixes at the fields as they are then.
+
+public Reply = type (asked: Natural) {
+    public Reply(k: Natural, count: u64, small: natural(count) < 10): Self(.Successor(k)),
+};
+
+public Ticket = linear type { public Ticket(serial: u64) };
+
+public Pass = type (gate: Natural) {
+    public Pass(k: Natural, ticket: Ticket, seat: u64): Self(.Successor(k)),
+};
+
+// A field read where the program runs, and its fact given on.
+public count_of = function (asked: Natural, reply: Reply(asked)) -> (count: u64, small: natural(count) < 10) {
+    (count = reply.count, small = reply.small)
+};
+
+// A path in a type: the result names a field of the parameter.
+public bounded = function (asked: Natural, reply: Reply(asked)) -> natural(reply.count) < 10 {
+    reply.small
+};
+
+// Each path of a value used once is a use of that path: the ticket is taken
+// apart and the seat is read, so `pass` is used once in all (lang.md 2.10).
+public enter = function (gate: Natural, pass: Pass(gate)) -> (serial: u64, seat: u64) {
+    .Ticket(serial) = pass.ticket;
+    (serial, seat = pass.seat)
+};
+
+// After the rebindings `pass` is the constructor at `.Successor(n)`: the
+// index it fixes at `k` once `k` is `n`.
+public reseated = function (n: Natural, pass: Pass(.Successor(n)), seat: u64) -> Pass(.Successor(n)) {
+    mutable pass.k = n;
+    mutable pass.seat = seat;
+    pass
+};
+
+// The fields of `Full` of the prelude, whose one constructor fixes the
+// content: `full.filled` says `full.value` is filled (lang.md 2.10).
+public filled_of = function (T: Type = _, content: Content(T) = _, full: Full(content)) -> Filled(full.value) {
+    full.filled
+};
+
+// A value at an index that is equal to the one its constructor fixes and
+// not convertible with it is the constructor under a cast (lang.md 1.5),
+// and a path reads its field there too.
+public cast_count = function (k: Natural, b: Natural, count: u64, small: natural(count) < 10, same: .Successor(k) == b)
+    -> u64 {
+    reply: Reply(b) = cast(value = .Reply(count, k = k), Family = function (x: Natural) -> Type { Reply(x) }, equal = same);
+    reply.count
+};
