@@ -3526,26 +3526,28 @@ fn compute<S: Terms>(
         // `NaturalLess` is it of the successor: at two closed numbers each is
         // `Unit` or `Empty`, compared in binary (`lang.md` 3.1), so a bound
         // such as `n < 4096` costs one step and not one for each unit.
+        // Where a side is not closed, a closed offset that both sides carry
+        // is taken off them in one step, which the recursion would take one
+        // unit at a time.
         (Builtin::AtMost | Builtin::Below, [a, b]) => {
-            let Some(a) = closed_number(kernel, a)? else {
-                return Ok(None);
-            };
-            let Some(b) = closed_number(kernel, b)? else {
-                return Ok(None);
-            };
-            let holds = match which {
-                Builtin::AtMost => a <= b,
-                _ => a < b,
-            };
-            let known = match holds {
-                true => Known::PreludeUnit,
-                false => Known::PreludeEmpty,
-            };
-            kernel
-                .signature
-                .builtins()
-                .type_con(known)
-                .map(|id| Value::new(ValueKind::TypeCon(id, Few::new())))
+            match (closed_number(kernel, a)?, closed_number(kernel, b)?) {
+                (Some(a), Some(b)) => {
+                    let holds = match which {
+                        Builtin::AtMost => a <= b,
+                        _ => a < b,
+                    };
+                    let known = match holds {
+                        true => Known::PreludeUnit,
+                        false => Known::PreludeEmpty,
+                    };
+                    kernel
+                        .signature
+                        .builtins()
+                        .type_con(known)
+                        .map(|id| Value::new(ValueKind::TypeCon(id, Few::new())))
+                }
+                _ => common_offset(kernel, which, a, b)?,
+            }
         }
         (Builtin::Bitwise, [op, width, a, b]) => {
             let Some(op) = integers::bitwise_op(kernel, op)? else {
@@ -3579,6 +3581,108 @@ fn compute<S: Terms>(
         step(kernel, Origin::CHECKER)?;
     }
     Ok(computed)
+}
+
+/// `NaturalLessOrEqual(a, b)`, with `which` `AtMost`, or `NaturalLess(a, b)`,
+/// where both sides carry a closed offset, with the common part taken off
+/// both in one step (`lang.md` 2.11): `x + k <= y + j` is `x <= y + (j - k)`
+/// where `j >= k`, and `x + (k - j) <= y` otherwise. An offset is a closed
+/// argument of `natural_sum` or a tower of `.Successor`. `None` where a side
+/// carries none: the call unfolds as any other.
+///
+/// # Cost
+///
+/// One walk down each side through its offsets, with a [`whnf_to`] and at
+/// most two [`closed_number`] at each, and one value built for each side.
+fn common_offset<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    which: Builtin,
+    a: &Value,
+    b: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let (left_base, left_offset) = offset_of(kernel, a)?;
+    let (right_base, right_offset) = offset_of(kernel, b)?;
+    let common = std::cmp::min(&left_offset, &right_offset).clone();
+    if common == BigUint::ZERO {
+        return Ok(None);
+    }
+    let builtins = kernel.signature.builtins();
+    let order = match which {
+        Builtin::AtMost => builtins.global(Known::PreludeLe),
+        _ => builtins.global(Known::PreludeLt),
+    };
+    let (Some(order), Some(add)) = (order, builtins.global(Known::PreludeAdd)) else {
+        return Ok(None);
+    };
+    let left = with_offset(add, left_base, left_offset - &common);
+    let right = with_offset(add, right_base, right_offset - &common);
+    Ok(Some(Value::new(ValueKind::Global(order, few![Elim::App(few![left, right])]))))
+}
+
+/// What a number is past its closed offset, and the offset: `x` and `k` for
+/// `natural_sum(x, k)` or `natural_sum(k, x)` with `k` closed, for a tower of
+/// `.Successor` over `x`, and for a mix of the two; no base for a closed number.
+///
+/// # Cost
+///
+/// A [`whnf_to`] that stops at a sum for each offset peeled, and at most two
+/// [`closed_number`] for each sum.
+fn offset_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<(Option<Value>, BigUint), Refusal> {
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let add = builtins.global(Known::PreludeAdd);
+    let zero = builtins.ctor(Known::PreludeNatCtorZero);
+    let succ = builtins.ctor(Known::PreludeNatCtorSucc);
+    let mut offset = BigUint::ZERO;
+    let mut current = value.clone();
+    loop {
+        let forced = whnf_to(kernel, &current, &[add])?;
+        match forced.kind() {
+            ValueKind::Nat(number) => return Ok((None, offset + number)),
+            ValueKind::Ctor(id, args) if Some(*id) == zero && args.is_empty() => {
+                return Ok((None, offset));
+            }
+            ValueKind::Ctor(id, args) if Some(*id) == succ => match args.as_slice() {
+                [only] => {
+                    offset += 1u32;
+                    current = only.clone();
+                }
+                _ => return Ok((Some(current), offset)),
+            },
+            ValueKind::Global(id, spine) if Some(*id) == add => {
+                let [Elim::App(args)] = spine.as_slice() else {
+                    return Ok((Some(current), offset));
+                };
+                let [one, other] = args.as_slice() else {
+                    return Ok((Some(current), offset));
+                };
+                if let Some(number) = closed_number(kernel, other)? {
+                    offset += number;
+                    current = one.clone();
+                } else if let Some(number) = closed_number(kernel, one)? {
+                    offset += number;
+                    current = other.clone();
+                } else {
+                    return Ok((Some(current), offset));
+                }
+            }
+            _ => return Ok((Some(current), offset)),
+        }
+    }
+}
+
+/// A number with a closed offset put back: `natural_sum(base, offset)`, the
+/// base alone where the offset is zero, and the offset alone where there is
+/// no base.
+fn with_offset(add: GlobalId, base: Option<Value>, offset: BigUint) -> Value {
+    let number = Value::new(ValueKind::Nat(offset));
+    match base {
+        None => number,
+        Some(base) if matches!(number.kind(), ValueKind::Nat(n) if *n == BigUint::ZERO) => base,
+        Some(base) => Value::new(ValueKind::Global(add, few![Elim::App(few![base, number])])),
+    }
 }
 
 /// The number `value` stands for when it reads as a closed number: a `Natural`

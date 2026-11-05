@@ -5194,7 +5194,13 @@ On closed values they compute in binary as well, so `power_of_two(64)` is the li
 them. `NaturalLessOrEqual(m, n)` and `NaturalLess(m, n)` of two closed numbers
 compare them in binary too, to `Unit` where the order holds and `Empty` where
 it does not, so `NaturalLess(4095, 4096)` is one step and not four thousand
-of its recursion. `ones`, `leading_zeros`, `trailing_zeros` and `reverse_digits` take `n`
+of its recursion. Where a side is not closed and both carry a closed offset, a
+closed argument of `natural_sum` or a tower of `.Successor`, the common part is
+taken off both in one step: `x + k <= y + j` is `x <= y + (j - k)` where `j >= k`,
+and `x + (k - j) <= y` otherwise, the same order of what is left, which
+computes on in turn. The rest of a side is `natural_sum(x, r)`, `x` alone where
+`r` is zero, and `r` alone where the side has no `x`. A side with no offset
+leaves the call to its recursion. `ones`, `leading_zeros`, `trailing_zeros` and `reverse_digits` take `n`
 apart before anything else, so where `n` is not closed each is stuck, an
 atom of 3.1, and a program reasons about it by a lemma of the prelude:
 `ones_are_at_most_width` gives `NaturalLessOrEqual(ones(w, n), w)`, `leading_zeros_are_below_width` that a number
