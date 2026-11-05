@@ -479,6 +479,35 @@ position that runs or is tracked is reported at the mention (LUS4002).
    successors are in order where their predecessors are, is conversion. 3.1
    reads its call before it unfolds (section 3.1). A call of a lemma about it
    names its numbers, since a proof of `Unit` says nothing of them.
+
+   **What a proposition holds.** A proposition is objective by its sort
+   (section 3.8), so what it holds has to be. Each field of every
+   constructor of a `proposition type` is one of these:
+
+   - a proposition;
+   - a value that the indices of the constructor's result fix: the field
+     stands in them as a variable, or under constructors only, as `k`
+     stands in `Self(from, .Successor(k))` of `Reach` (section 2.4);
+   - a value of an objective type (section 3.8), judged under the
+     parameters and the fields before it.
+
+   A field whose type is a type parameter that the indices do not fix,
+   `value: T`, makes the former ask `Objective(T)` at each use, a hole
+   decided at the `T` of the use: `Sorted(Less, items)` over any `T` holds
+   only propositions and checks, and an existential `Exists(T, P)` with a
+   witness of `T` asks `Objective(T)` where it is written. Any other field
+   is an error at the declaration (LUS2047), which says what to write: a
+   `ghost type`, whose values are not objective by their sort, or the fact
+   stated about the view value, with its `In(v)` held beside it and not in
+   the proposition. So `Squash(Access(at, value))` is refused: taken apart
+   twice, it would give the token twice.
+
+   No fact of a thread is a proposition: `In`, `Acquires` and `Releases`
+   are `ghost`, and `Seen`, `Turn` and `Access` are `tracked` (section
+   4.10). Reduction never changes a type of `proposition Type` into one of
+   another sort, and no former makes a proposition of what is not
+   objective. An `external` declared `-> proposition Type` promises that its
+   propositions are objective, at the trust boundary.
 5. **Matching with nothing to look at.** In an erased position, and in a
    tracked function, any `match` is allowed. In a function that runs, a
    `match` on a value that is not in the program, erased or held `tracked`,
@@ -2077,7 +2106,9 @@ tracked is of class `ghost`, so the lambda is an argument for a binder held at
 all the same: each token it binds reaches exactly 1 (section 1.1).
 
 **What no lambda captures.** A lambda captures no variable whose type
-`Objective` refutes or does not decide (section 3.8), whatever its class: an
+`Objective` refutes or does not decide (section 3.8), whatever its class,
+but an erased lambda whose result is objective (**Capture by the result**,
+below): an
 `In`, an `Acquires`, a `Releases`, or a type that holds one in a field,
 `(n: u64, seen: In(v))` as much as `In(v)`. What a lambda captures is a
 path, as a use is (section 2.10): one that names `pair.n` captures that
@@ -2112,6 +2143,22 @@ fact `Capturable(P)` in scope. So what
 stands behind a function value is true at every view, and a function value
 is objective: it goes to another thread in a field, in the state of `spawn`
 or in a content, as it is.
+
+**Capture by the result.** A lambda of a `ghost function` type whose
+result type is objective, decided under its binders with the facts in
+scope, may mention any variable of its scope, a fact of the thread
+included. A fact of a thread holds at every view above the one it was had
+at (section 4.10), and a value of an objective type is the same at every
+view. So such a function, made at one view, holds at every view: used at
+a view `w`, its argument holds at the join of `w` and the view it was made
+at, as every type holds at the views above its own, its captures hold
+there too, and what it gives there holds at every view, `w` among them. The refutation `function (back) {
+order.irreflexive(a, order.transitive(a, b, a, less, back)) }`, whose
+result is `Empty`, captures `less: order.Less(a, b)` and anything else
+of the scope. A lambda that runs, a tracked one, a local function, and an
+erased lambda whose result is not objective or not decided capture by the
+rules above: a lambda that gives `In(v)` and captures an `In(v)` is
+LUS4028.
 
 A hole that the checker decides inside a lambda mentions what its goal
 mentions and what the hypotheses it holds mention (section 3.1), and nothing
@@ -8285,8 +8332,15 @@ It is what `create` and `close` owe of the content of an invariant that any
 thread opens (section 4.8), and what moves a token between two threads with no
 memory order (section 4.10). A hole of that type is decided by looking at `P`,
 as `depth(P)` is computed. No class is objective by itself: `Decision(In(v))` is of
-class `free`, and its `.Yes` holds a fact of one thread.
+class `free`, and its `.Yes` holds a fact of one thread. A sort is: the
+first rule below.
 
+- a type whose sort is `proposition` is objective, held as it is or at
+  `ghost`, with no look inside it and no fact: a variable of `proposition
+  Type`, a relation of an instance applied, `order.Less(a, b)`, a call that
+  does not reduce of a definition declared `-> proposition Type`, and a
+  `proposition type`. What a proposition holds was asked of it where it was
+  declared (rule 4 of 1.3), and no fact of a thread is one (section 4.10);
 - an `At(Q, v)` is objective, whatever `Q` is;
 - an `Invariant`, a `Permanent`, a `Stake`, an `Own`, an `Allocation`, a `Cell`, a
   `SequentialCell`, a `Wrote` and a `Prophecy` are objective. A `Prophecy` says what
@@ -11456,6 +11510,17 @@ public released_unpair = tracked function (P: tracked Type, Q: tracked Type, thr
   holds an `In` may not. It is not objective: it crosses to another thread
   only under a stamp, as an `Access` does.
 
+**Facts grow with the view.** Every fact of a thread holds at every view
+above one it holds at: as the thread runs its views only grow, and what it
+had stays had. `In(v)` says that `v` is below the thread's view, and
+`Acquires(v, thread)` and `Releases(v, thread)` that `v` is below the view
+it acquires to and the view it has released; each of the three views only
+grows, so each fact is monotone. A fact of a thread the library adds has to
+be monotone too, as a rule of its declaration. A lambda whose result is
+objective may capture such facts for this reason (section 2.5). None of
+them is a proposition: each is a `ghost Type`, so no proposition holds one
+(rule 4 of 1.3).
+
 **The thread that runs.** Every instruction, and `releases_in`, takes the
 `Mask` of its thread at any bound, `mask: Mask(thread, bound)`, and gives it
 back. A thread holds one `Mask` (section 4.8), so the `thread` in the types
@@ -14454,6 +14519,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2044 | what lives across an `await` cannot be kept | One text for each cause, naming the value, the field and the line of the `await`, once, then why and the fix: a token in a field that nothing after the `await` names, "`held` cannot live across this `await`: its field `held.listen` is a token that nothing after it names", fix "name `held` after the `await`, which keeps it whole, or take it apart before it"; a value whose type names what the driver gives, "`same` cannot live across this `await`: its type names `done`, which the driver gives again at each step", fix "use `same` before the `await`, or make it again after it from what the driver gives there"; a request that names it, "this request names `host`, which the driver gives the step again where it resumes"; code after a loop that awaits that names what the loop binds, "the code after the loop at line 6 names `count`, which the loop binds", fix "give the `count` of the loop another name"; a request that names a fact a pattern left out, "this request names the `proof` that `.Yes` leaves out at line 18, which has no name", fix "name it where it is bound, `.Yes(proof = below) = i < n`, and leave the argument that reads it out" (section 2.5). |
 | LUS2045 | data taken out of a proof | The proposition, and what was taken out of it: "this `match` on a proof of `Reach(a, b)` gives a `Natural`: which constructor proved a proposition is no data, so it gives a proposition or refutes", and "this reads data out of a proof of `Holds(xs)`: only a field that is a proposition is read". The fix is a `ghost type` for the data (rule 4 of 1.3). |
 | LUS2046 | a second spelling of what an operator, a name or the table writes | What to write and why: "write `a + b`: `+` is the spelling of `natural_sum(a, b)`", "write `a < b`: `<` is the spelling of `Less(a, b)` at `u64`", "write `a < b`: `decide(Less(a, b))` is what `<` decides", "write `i`: `<` reads `i` by `natural`", "write `capacity`: where a `Natural` is expected, `capacity` is read by `natural`", "leave `decidable_order` out: the table gives `u64` that instance", "write `order.Less(a, b)`: the instance is passed, and its field is the relation", "write `Less`: this lambda is `Less` at `u64`", the text that replaces the call, the argument or the lambda, grouped in `{ }` where what stands around it would bind otherwise (sections 2.12, 4.7). The definition is checked as the name says, so every one is reported. |
+| LUS2047 | a field of a proposition is not objective | The constructor, the field and its type, and the part of the type that is not objective, with what to write: declare the type a `ghost type`, or state the fact about the view value and hold the `In(v)` beside it, out of the proposition (section 1.3, rule 4). A field whose type is a type parameter is no error: the former asks `Objective` of that parameter at each use. |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lexicographic` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |
@@ -14487,7 +14553,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, a binding with a pattern that one constructor fits, a list literal, `x.pointer` of a local and the address of a field are not refused. A machine operation in an argument of the instruction is a call that runs (section 4.8). |
 | LUS4025 | a mask, an open invariant or a `Blocking` is stored | The type of a field of a `type` that mentions a `Mask`, an `Opened` or a `Blocking`. A hole of `NoMask(S)` that fails, as the one `spawn` owes of its state, `invariant.create` of its content and `trade.make` of its kept part: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
 | LUS4026 | an order that its instruction does not admit | The instruction, the order the call gives, and the orders the instruction admits (section 4.10): a load or the `failure` of a compare and exchange at `.Release` or `.AcquireRelease`, a store at `.Acquire` or `.AcquireRelease`, a fence at `.Relaxed`. An order that is a key of the function the call stands in is judged where that function is called. |
-| LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A captured variable whose type `Objective` refutes or does not decide, of any class, is an `In`, an `Acquires`, a `Releases`, or a type that holds one in a field: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of any sort, an application of a variable or a call that does not reduce, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). |
+| LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A captured variable whose type `Objective` refutes or does not decide, of any class, is an `In`, an `Acquires`, a `Releases`, or a type that holds one in a field: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of any sort, an application of a variable or a call that does not reduce, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). A lambda of a `ghost function` type whose result is objective captures any of them, and is never this error (section 2.5). |
 | LUS4029 | an instruction that a sequential invariant does not admit | The instruction, and where the `Opened` of the `.Sequential(cells)` invariant that is held there was given. The instruction is one that takes an order, "an instruction over a `Cell`", a `fence`, or an instruction over a sequential cell whose address is not one of `cells`: "`other` is not one of the cells of the invariant". Under such an `Opened` the one instruction is `sequential_load`, `sequential_store`, `sequential_compare_exchange` or `sequential_read_modify_write` at an address that `cells` lists (section 4.8). |
 | LUS4030 | a write in an erased position to a local bound outside it | The write and the local: "`x` is bound outside this erased position, where nothing runs: write the change as a statement, `mutable x = ...;`" (section 2.7). |
 | LUS5001 | recursion is not structural | The call. The message says to write a `fuel`, or to write a `loop`. |
