@@ -41,19 +41,19 @@ scramble = function (
 // the children (lang.md 2.14).
 sift = function (
     count: u64,
-    small: Lt(nat(count), pow2(62)),
+    small: count < pow2(62),
     values: Ref(Array(u64, nat(count))),
     given: ghost Array(u64, nat(count)),
     given_filled: Filled(given),
     whole: Access(values, given),
     start: u64,
     end: u64,
-    end_ok: Le(nat(end), nat(count)),
-    start_ok: Lt(nat(start), nat(end)),
+    end_ok: nat(end) <= nat(count),
+    start_ok: nat(start) < nat(end),
 ) -> (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         root: u64 = start,
-        root_ok: Lt(nat(root), nat(end)),
+        root_ok: nat(root) < nat(end),
         fuel = wf_nat(n = sub(nat(end), nat(root))),
         cells: ghost Array(u64, nat(count)),
         filled: Filled(cells),
@@ -61,7 +61,7 @@ sift = function (
     ) {
         child = 2 * root + 1;
         .Yes = child < end else { .No { (cells) } };
-        larger: (index: u64, inside: Lt(nat(index), nat(end)), below: Lt(nat(root), nat(index))) =
+        larger: (index: u64, inside: nat(index) < nat(end), below: nat(root) < nat(index)) =
             match child + 1 < end {
                 .Yes {
                     match values[child] < values[child + 1] {
@@ -86,7 +86,7 @@ sift = function (
 
 heap_sort = function (
     count: u64,
-    small: Lt(nat(count), pow2(62)),
+    small: count < pow2(62),
     values: Ref(Array(u64, nat(count))),
     given: ghost Array(u64, nat(count)),
     given_filled: Filled(given),
@@ -95,7 +95,7 @@ heap_sort = function (
     // The heap: each cell from the last parent to the first goes down.
     heap: (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) = loop (
         k: u64 = count / 2,
-        k_ok: Le(nat(k), div(nat(count), 2)),
+        k_ok: k <= div(nat(count), 2),
         cells: ghost Array(u64, nat(count)),
         filled: Filled(cells),
         access: Access(values, cells),
@@ -109,7 +109,7 @@ heap_sort = function (
     // The top of the heap goes behind it, and what was last goes down.
     loop (
         end: u64 = count,
-        end_ok: Le(nat(end), nat(count)),
+        end_ok: nat(end) <= nat(count),
         cells: ghost Array(u64, nat(count)) = built,
         filled: Filled(cells) = built_filled,
         access: Access(values, cells),

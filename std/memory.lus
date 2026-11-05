@@ -31,7 +31,7 @@
 //   a load         read, move_out, read_at, move_out_at
 //   a store        write, write_at
 //   an addition    index, slice
-//   a comparison   eq_ref
+//   a comparison   eq_ref, ne_ref
 //   nothing        retype gives the word it is given
 //   a number       address (ptrtoaddr), with_address (a byte offset), expose
 //                  (ptrtoint), from_exposed (inttoptr)
@@ -71,8 +71,8 @@ pub align = function (T: Type) -> Nat { align_of(layout(T)) };
 // backend writes each as a constant from the table of layouts, which is
 // trusted already (lang.md 5): Rust's `size_of`, C's `sizeof`. A generic
 // function that lays out memory by hand computes with them, as an arena does.
-pub extern size_word: function (T: Type) -> (n: usize, same: Eq(nat(n), size(T)));
-pub extern align_word: function (T: Type) -> (n: usize, same: Eq(nat(n), align(T)));
+pub extern size_word: function (T: Type) -> (n: usize, same: n == size(T));
+pub extern align_word: function (T: Type) -> (n: usize, same: n == align(T));
 
 // The same address at another type: one word, whatever it points to. It takes
 // no token, so it is a function of its argument, and it gives the word it was
@@ -83,9 +83,9 @@ pub extern align_word: function (T: Type) -> (n: usize, same: Eq(nat(n), align(T
 // below `address`). Nothing else is known of it: the address of a field and the
 // address of its record are two addresses, at any type, even where their
 // numbers are one.
-pub extern retype: function (T: Type, U: Type, at: Ref(T), fits: Le(size(U), size(T))) -> Ref(U);
+pub extern retype: function (T: Type, U: Type, at: Ref(T), fits: size(U) <= size(T)) -> Ref(U);
 
-pub extern retype_same: function (T: Type, at: Ref(T), fits: Le(size(T), size(T)))
+pub extern retype_same: function (T: Type, at: Ref(T), fits: size(T) <= size(T))
     -> Eq(retype(at, U = T, fits = fits), at);
 
 pub extern retype_retype: function (
@@ -93,9 +93,9 @@ pub extern retype_retype: function (
     U: Type,
     V: Type,
     at: Ref(T),
-    first: Le(size(U), size(T)),
-    second: Le(size(V), size(U)),
-    both: Le(size(V), size(T)),
+    first: size(U) <= size(T),
+    second: size(V) <= size(U),
+    both: size(V) <= size(T),
 ) -> Eq(
     retype(at = retype(at, U = U, fits = first), U = V, fits = second),
     retype(at, U = V, fits = both),
@@ -128,10 +128,10 @@ pub Part = ghost type {
 // A rational above 1 as a fraction in lowest terms.
 above_fraction = function (a: Above) -> (top: Nat, bottom: Nat) {
     match a {
-        .Last(n) { (add(n, 2), 1) }
+        .Last(n) { (n + 2, 1) }
         .More(n, rest) {
             inner = self(rest);
-            (add(mul(.Succ(n), inner.top), inner.bottom), inner.top)
+            (.Succ(n) * inner.top + inner.bottom, inner.top)
         }
     }
 };
@@ -142,7 +142,7 @@ pub part_top = function (p: Part) -> Nat {
         .Whole(n) { .Succ(n) }
         .Frac(whole, rest) {
             inner = above_fraction(rest);
-            add(mul(whole, inner.top), inner.bottom)
+            whole * inner.top + inner.bottom
         }
     }
 };
@@ -185,29 +185,29 @@ pub part_fraction = function (top: Nat, bottom: Nat) -> Part {
 // `inner` of a token held inside a content whose access has part `outer`.
 pub part_sum = function (p: Part, q: Part) -> Part {
     part_fraction(
-        add(mul(part_top(p), part_bottom(q)), mul(part_top(q), part_bottom(p))),
-        mul(part_bottom(p), part_bottom(q)),
+        part_top(p) * part_bottom(q) + part_top(q) * part_bottom(p),
+        part_bottom(p) * part_bottom(q),
     )
 };
 
 pub part_half = function (p: Part) -> Part {
-    part_fraction(part_top(p), mul(2, part_bottom(p)))
+    part_fraction(part_top(p), 2 * part_bottom(p))
 };
 
 pub part_of = function (outer: Part, inner: Part) -> Part {
     part_fraction(
-        mul(part_top(outer), part_top(inner)),
-        mul(part_bottom(outer), part_bottom(inner)),
+        part_top(outer) * part_top(inner),
+        part_bottom(outer) * part_bottom(inner),
     )
 };
 
 // The orders, by cross products.
 pub PartLe = function (p: Part, q: Part) -> ghost Type {
-    Le(mul(part_top(p), part_bottom(q)), mul(part_top(q), part_bottom(p)))
+    part_top(p) * part_bottom(q) <= part_top(q) * part_bottom(p)
 };
 
 pub PartLt = function (p: Part, q: Part) -> ghost Type {
-    Lt(mul(part_top(p), part_bottom(q)), mul(part_top(q), part_bottom(p)))
+    part_top(p) * part_bottom(q) < part_top(q) * part_bottom(p)
 };
 
 // ---- The laws of parts -----------------------------------------------------
@@ -219,8 +219,8 @@ pub PartLt = function (p: Part, q: Part) -> ghost Type {
 
 // A rational above 1 has its top above its bottom, and its bottom above zero.
 above_fraction_pos = function (a: Above) -> (
-    bottom: Lt(0, above_fraction(a).bottom),
-    top: Lt(above_fraction(a).bottom, above_fraction(a).top),
+    bottom: 0 < above_fraction(a).bottom,
+    top: above_fraction(a).bottom < above_fraction(a).top,
 ) {
     match a {
         .Last(n) { (_, _) }
@@ -231,7 +231,7 @@ above_fraction_pos = function (a: Above) -> (
     }
 };
 
-pub part_top_pos = function (p: Part) -> Lt(0, part_top(p)) {
+pub part_top_pos = function (p: Part) -> 0 < part_top(p) {
     match p {
         .Whole(n) { _ }
         .Frac(whole, rest) {
@@ -241,7 +241,7 @@ pub part_top_pos = function (p: Part) -> Lt(0, part_top(p)) {
     }
 };
 
-pub part_bottom_pos = function (p: Part) -> Lt(0, part_bottom(p)) {
+pub part_bottom_pos = function (p: Part) -> 0 < part_bottom(p) {
     match p {
         .Whole(n) { _ }
         .Frac(whole, rest) {
@@ -253,8 +253,8 @@ pub part_bottom_pos = function (p: Part) -> Lt(0, part_bottom(p)) {
 
 // One step of `above_of` and of `part_fraction`, where the remainder is zero
 // and where it is not.
-above_of_last = function (less: Nat, top: Nat, bottom: Nat, none: Eq(rem(top, bottom), 0))
-    -> Eq(above_of(.Succ(less), top, bottom), Above.Last(sub(div(top, bottom), 2))) {
+above_of_last = function (less: Nat, top: Nat, bottom: Nat, none: rem(top, bottom) == 0)
+    -> above_of(.Succ(less), top, bottom) == Above.Last(sub(div(top, bottom), 2)) {
     cong(
         function (left: Nat) -> Above {
             match left {
@@ -266,8 +266,8 @@ above_of_last = function (less: Nat, top: Nat, bottom: Nat, none: Eq(rem(top, bo
     )
 };
 
-above_of_more = function (less: Nat, top: Nat, bottom: Nat, r: Nat, some: Eq(rem(top, bottom), .Succ(r)))
-    -> Eq(above_of(.Succ(less), top, bottom), Above.More(sub(div(top, bottom), 1), above_of(less, bottom, .Succ(r)))) {
+above_of_more = function (less: Nat, top: Nat, bottom: Nat, r: Nat, some: rem(top, bottom) == .Succ(r))
+    -> above_of(.Succ(less), top, bottom) == Above.More(sub(div(top, bottom), 1), above_of(less, bottom, .Succ(r))) {
     cong(
         function (left: Nat) -> Above {
             match left {
@@ -279,8 +279,8 @@ above_of_more = function (less: Nat, top: Nat, bottom: Nat, r: Nat, some: Eq(rem
     )
 };
 
-fraction_whole = function (top: Nat, bottom: Nat, none: Eq(rem(top, bottom), 0))
-    -> Eq(part_fraction(top, bottom), Part.Whole(sub(div(top, bottom), 1))) {
+fraction_whole = function (top: Nat, bottom: Nat, none: rem(top, bottom) == 0)
+    -> part_fraction(top, bottom) == Part.Whole(sub(div(top, bottom), 1)) {
     cong(
         function (left: Nat) -> Part {
             match left {
@@ -292,8 +292,8 @@ fraction_whole = function (top: Nat, bottom: Nat, none: Eq(rem(top, bottom), 0))
     )
 };
 
-fraction_frac = function (top: Nat, bottom: Nat, r: Nat, some: Eq(rem(top, bottom), .Succ(r)))
-    -> Eq(part_fraction(top, bottom), Part.Frac(div(top, bottom), above_of(bottom, bottom, .Succ(r)))) {
+fraction_frac = function (top: Nat, bottom: Nat, r: Nat, some: rem(top, bottom) == .Succ(r))
+    -> part_fraction(top, bottom) == Part.Frac(div(top, bottom), above_of(bottom, bottom, .Succ(r))) {
     cong(
         function (left: Nat) -> Part {
             match left {
@@ -308,8 +308,8 @@ fraction_frac = function (top: Nat, bottom: Nat, r: Nat, some: Eq(rem(top, botto
 // What `above_of` gives is top / bottom: the cross products are equal. Each
 // step takes the remainder below `bottom` as the next bottom, so a fuel at
 // least `bottom` never runs out.
-above_of_cross = function (fuel: Nat, t: Nat, b: Nat, pos: Lt(0, b), above: Lt(b, t), enough: Le(b, fuel))
-    -> Eq(mul(above_fraction(above_of(fuel, t, b)).top, b), mul(t, above_fraction(above_of(fuel, t, b)).bottom)) {
+above_of_cross = function (fuel: Nat, t: Nat, b: Nat, pos: 0 < b, above: b < t, enough: b <= fuel)
+    -> above_fraction(above_of(fuel, t, b)).top * b == t * above_fraction(above_of(fuel, t, b)).bottom {
     match fuel {
         .Zero { absurd() }
         .Succ(less) {
@@ -319,17 +319,17 @@ above_of_cross = function (fuel: Nat, t: Nat, b: Nat, pos: Lt(0, b), above: Lt(b
                     step = above_of_last(less, t, b, _);
                     match sub(2, div(t, b)) {
                         .Zero {
-                            back: Eq(add(sub(div(t, b), 2), 2), div(t, b)) = _;
-                            product = cong(function (n) { mul(n, b) }, back);
-                            there: Eq(mul(add(sub(div(t, b), 2), 2), b), mul(t, 1)) = _;
+                            back: sub(div(t, b), 2) + 2 == div(t, b) = _;
+                            product = cong(function (n) { n * b }, back);
+                            there: { sub(div(t, b), 2) + 2 } * b == t * 1 = _;
                             cast(
                                 value = there,
-                                Family = function (a) { Eq(mul(above_fraction(a).top, b), mul(t, above_fraction(a).bottom)) },
+                                Family = function (a) { above_fraction(a).top * b == t * above_fraction(a).bottom },
                                 eq = sym(step),
                             )
                         }
                         .Succ(k) {
-                            small: Le(div(t, b), 1) = _;
+                            small: div(t, b) <= 1 = _;
                             bound = mul_le_left(b, small);
                             absurd()
                         }
@@ -346,24 +346,24 @@ above_of_cross = function (fuel: Nat, t: Nat, b: Nat, pos: Lt(0, b), above: Lt(b
                         .Succ(w) {
                             // (w + 1) T + B times b is t T, with t = (w + 1) b + r + 1 and
                             // T (r + 1) = b B.
-                            spread = mul_add_left(mul(.Succ(w), T), B, b);
+                            spread = mul_add_left(.Succ(w) * T, B, b);
                             one = mul_assoc(.Succ(w), T, b);
                             two = mul_comm(T, b);
                             three = cong(function (n) { mul(.Succ(w), n) }, two);
                             four = mul_assoc(.Succ(w), b, T);
-                            five = mul_add_left(mul(.Succ(w), b), .Succ(r), T);
+                            five = mul_add_left(.Succ(w) * b, .Succ(r), T);
                             six = mul_comm(B, b);
                             seven = mul_comm(.Succ(r), T);
-                            quotient: Eq(div(t, b), .Succ(w)) = _;
-                            times = cong(function (n) { mul(n, b) }, quotient);
-                            split: Eq(add(mul(.Succ(w), b), .Succ(r)), t) = _;
-                            whole = cong(function (n) { mul(n, T) }, split);
-                            there: Eq(mul(add(mul(.Succ(w), T), B), b), mul(t, T)) = _;
-                            less_one: Eq(sub(div(t, b), 1), w) = _;
+                            quotient: div(t, b) == .Succ(w) = _;
+                            times = cong(function (n) { n * b }, quotient);
+                            split: .Succ(w) * b + .Succ(r) == t = _;
+                            whole = cong(function (n) { n * T }, split);
+                            there: { .Succ(w) * T + B } * b == t * T = _;
+                            less_one: sub(div(t, b), 1) == w = _;
                             named = trans(step, cong(function (n) { Above.More(n, rest) }, less_one));
                             cast(
                                 value = there,
-                                Family = function (a) { Eq(mul(above_fraction(a).top, b), mul(t, above_fraction(a).bottom)) },
+                                Family = function (a) { above_fraction(a).top * b == t * above_fraction(a).bottom },
                                 eq = sym(named),
                             )
                         }
@@ -374,27 +374,27 @@ above_of_cross = function (fuel: Nat, t: Nat, b: Nat, pos: Lt(0, b), above: Lt(b
     }
 };
 
-pub part_fraction_cross = function (t: Nat, b: Nat, above: Lt(0, t), pos: Lt(0, b))
-    -> Eq(mul(part_top(part_fraction(t, b)), b), mul(t, part_bottom(part_fraction(t, b)))) {
+pub part_fraction_cross = function (t: Nat, b: Nat, above: 0 < t, pos: 0 < b)
+    -> part_top(part_fraction(t, b)) * b == t * part_bottom(part_fraction(t, b)) {
     known = div_rem(b, pos, a = t);
     match rem(t, b) {
         .Zero {
             step = fraction_whole(t, b, _);
             match div(t, b) {
                 .Zero {
-                    quotient: Eq(div(t, b), 0) = _;
-                    times = cong(function (n) { mul(n, b) }, quotient);
+                    quotient: div(t, b) == 0 = _;
+                    times = cong(function (n) { n * b }, quotient);
                     absurd()
                 }
                 .Succ(w) {
-                    quotient: Eq(div(t, b), .Succ(w)) = _;
-                    times = cong(function (n) { mul(n, b) }, quotient);
-                    less_one: Eq(sub(div(t, b), 1), w) = _;
+                    quotient: div(t, b) == .Succ(w) = _;
+                    times = cong(function (n) { n * b }, quotient);
+                    less_one: sub(div(t, b), 1) == w = _;
                     named = trans(step, cong(function (n) { Part.Whole(n) }, less_one));
-                    there: Eq(mul(.Succ(w), b), mul(t, 1)) = _;
+                    there: .Succ(w) * b == t * 1 = _;
                     cast(
                         value = there,
-                        Family = function (p) { Eq(mul(part_top(p), b), mul(t, part_bottom(p))) },
+                        Family = function (p) { part_top(p) * b == t * part_bottom(p) },
                         eq = sym(named),
                     )
                 }
@@ -407,20 +407,20 @@ pub part_fraction_cross = function (t: Nat, b: Nat, above: Lt(0, t), pos: Lt(0, 
             B = above_fraction(rest).bottom;
             inner = above_of_cross(b, _, known.below, _, fuel = b, b = .Succ(r));
             q = div(t, b);
-            spread = mul_add_left(mul(q, T), B, b);
+            spread = mul_add_left(q * T, B, b);
             one = mul_assoc(q, T, b);
             two = mul_comm(T, b);
-            three = cong(function (n) { mul(q, n) }, two);
+            three = cong(function (n) { q * n }, two);
             four = mul_assoc(q, b, T);
-            split: Eq(add(mul(q, b), .Succ(r)), t) = _;
-            whole = cong(function (n) { mul(n, T) }, split);
-            five = mul_add_left(mul(q, b), .Succ(r), T);
+            split: q * b + .Succ(r) == t = _;
+            whole = cong(function (n) { n * T }, split);
+            five = mul_add_left(q * b, .Succ(r), T);
             six = mul_comm(B, b);
             seven = mul_comm(.Succ(r), T);
-            there: Eq(mul(add(mul(q, T), B), b), mul(t, T)) = _;
+            there: { q * T + B } * b == t * T = _;
             cast(
                 value = there,
-                Family = function (p) { Eq(mul(part_top(p), b), mul(t, part_bottom(p))) },
+                Family = function (p) { part_top(p) * b == t * part_bottom(p) },
                 eq = sym(step),
             )
         }
@@ -428,8 +428,8 @@ pub part_fraction_cross = function (t: Nat, b: Nat, above: Lt(0, t), pos: Lt(0, 
 };
 
 // Past `bottom`, more fuel changes nothing.
-above_of_fuel = function (f: Nat, g: Nat, t: Nat, b: Nat, pos: Lt(0, b), on_f: Le(b, f), on_g: Le(b, g))
-    -> Eq(above_of(f, t, b), above_of(g, t, b)) {
+above_of_fuel = function (f: Nat, g: Nat, t: Nat, b: Nat, pos: 0 < b, on_f: b <= f, on_g: b <= g)
+    -> above_of(f, t, b) == above_of(g, t, b) {
     match f {
         .Zero { absurd() }
         .Succ(f1) {
@@ -458,14 +458,14 @@ above_of_fuel = function (f: Nat, g: Nat, t: Nat, b: Nat, pos: Lt(0, b), on_f: L
 
 // Where k times the remainder of t by b is above zero, it is the successor
 // of a number, as `above_of` and `part_fraction` take it apart.
-scaled_left = function (k: Nat, t: Nat, b: Nat, r: Nat, factor: Lt(0, k), some: Eq(rem(t, b), .Succ(r)))
-    -> Lt(0, mul(k, .Succ(r))) {
+scaled_left = function (k: Nat, t: Nat, b: Nat, r: Nat, factor: 0 < k, some: rem(t, b) == .Succ(r))
+    -> 0 < k * .Succ(r) {
     mul_pos(k, .Succ(r), factor, _)
 };
 
 // `above_of` reads only the ratio of its two numbers.
-above_of_scale = function (f: Nat, k: Nat, t: Nat, b: Nat, factor: Lt(0, k), pos: Lt(0, b))
-    -> Eq(above_of(f, mul(k, t), mul(k, b)), above_of(f, t, b)) {
+above_of_scale = function (f: Nat, k: Nat, t: Nat, b: Nat, factor: 0 < k, pos: 0 < b)
+    -> above_of(f, k * t, k * b) == above_of(f, t, b) {
     match f {
         .Zero { .Refl }
         .Succ(f1) {
@@ -473,10 +473,10 @@ above_of_scale = function (f: Nat, k: Nat, t: Nat, b: Nat, factor: Lt(0, k), pos
             known = div_rem(b, pos, a = t);
             match rem(t, b) {
                 .Zero {
-                    none: Eq(rem(t, b), 0) = _;
-                    times = cong(function (n) { mul(k, n) }, none);
+                    none: rem(t, b) == 0 = _;
+                    times = cong(function (n) { k * n }, none);
                     trans(
-                        above_of_last(f1, mul(k, t), mul(k, b), _),
+                        above_of_last(f1, k * t, k * b, _),
                         trans(
                             cong(function (n) { Above.Last(sub(n, 2)) }, scaled.quotient),
                             sym(above_of_last(f1, t, b, _)),
@@ -484,19 +484,19 @@ above_of_scale = function (f: Nat, k: Nat, t: Nat, b: Nat, factor: Lt(0, k), pos
                     )
                 }
                 .Succ(r) {
-                    some: Eq(rem(t, b), .Succ(r)) = _;
-                    times = cong(function (n) { mul(k, n) }, some);
+                    some: rem(t, b) == .Succ(r) = _;
+                    times = cong(function (n) { k * n }, some);
                     big = scaled_left(k, t, b, factor, some);
-                    match mul(k, .Succ(r)) {
+                    match k * .Succ(r) {
                         .Zero { absurd() }
                         .Succ(m) {
-                            named: Eq(Nat.Succ(m), mul(k, .Succ(r))) = _;
+                            named: Nat.Succ(m) == k * .Succ(r) = _;
                             inner = self(f1, k, b, .Succ(r), factor, _);
                             trans(
-                                above_of_more(f1, mul(k, t), mul(k, b), _, r = m),
+                                above_of_more(f1, k * t, k * b, _, r = m),
                                 trans(
-                                    cong(function (a) { Above.More(sub(div(mul(k, t), mul(k, b)), 1), a) }, trans(
-                                        cong(function (n) { above_of(f1, mul(k, b), n) }, named),
+                                    cong(function (a) { Above.More(sub(div(k * t, k * b), 1), a) }, trans(
+                                        cong(function (n) { above_of(f1, k * b, n) }, named),
                                         inner,
                                     )),
                                     trans(
@@ -514,40 +514,40 @@ above_of_scale = function (f: Nat, k: Nat, t: Nat, b: Nat, factor: Lt(0, k), pos
 };
 
 // A part reads only the ratio of its top and its bottom.
-pub part_fraction_scale = function (k: Nat, t: Nat, b: Nat, factor: Lt(0, k), pos: Lt(0, b))
-    -> Eq(part_fraction(mul(k, t), mul(k, b)), part_fraction(t, b)) {
+pub part_fraction_scale = function (k: Nat, t: Nat, b: Nat, factor: 0 < k, pos: 0 < b)
+    -> part_fraction(k * t, k * b) == part_fraction(t, b) {
     scaled = div_scale(k, t, b, factor, pos);
     known = div_rem(b, pos, a = t);
     match rem(t, b) {
         .Zero {
-            none: Eq(rem(t, b), 0) = _;
-            times = cong(function (n) { mul(k, n) }, none);
+            none: rem(t, b) == 0 = _;
+            times = cong(function (n) { k * n }, none);
             trans(
-                fraction_whole(mul(k, t), mul(k, b), _),
+                fraction_whole(k * t, k * b, _),
                 trans(cong(function (n) { Part.Whole(sub(n, 1)) }, scaled.quotient), sym(fraction_whole(t, b, _))),
             )
         }
         .Succ(r) {
-            some: Eq(rem(t, b), .Succ(r)) = _;
-            times = cong(function (n) { mul(k, n) }, some);
+            some: rem(t, b) == .Succ(r) = _;
+            times = cong(function (n) { k * n }, some);
             big = scaled_left(k, t, b, factor, some);
-            one_le: Le(1, k) = _;
+            one_le: 1 <= k = _;
             at_least = mul_le_left(b, one_le);
-            match mul(k, .Succ(r)) {
+            match k * .Succ(r) {
                 .Zero { absurd() }
                 .Succ(m) {
-                    named: Eq(Nat.Succ(m), mul(k, .Succ(r))) = _;
+                    named: Nat.Succ(m) == k * .Succ(r) = _;
                     rest = trans(
-                        cong(function (n) { above_of(mul(k, b), mul(k, b), n) }, named),
+                        cong(function (n) { above_of(k * b, k * b, n) }, named),
                         trans(
-                            above_of_scale(mul(k, b), k, b, .Succ(r), factor, _),
-                            above_of_fuel(b, _, _, _, f = mul(k, b), g = b, b = .Succ(r)),
+                            above_of_scale(k * b, k, b, .Succ(r), factor, _),
+                            above_of_fuel(b, _, _, _, f = k * b, g = b, b = .Succ(r)),
                         ),
                     );
                     trans(
-                        fraction_frac(mul(k, t), mul(k, b), _, r = m),
+                        fraction_frac(k * t, k * b, _, r = m),
                         trans(
-                            cong(function (a) { Part.Frac(div(mul(k, t), mul(k, b)), a) }, rest),
+                            cong(function (a) { Part.Frac(div(k * t, k * b), a) }, rest),
                             trans(
                                 cong(function (n) { Part.Frac(n, above_of(b, b, .Succ(r))) }, scaled.quotient),
                                 sym(fraction_frac(t, b, _, r = r)),
@@ -562,30 +562,30 @@ pub part_fraction_scale = function (k: Nat, t: Nat, b: Nat, factor: Lt(0, k), po
 
 // `above_of` gives back the rational above 1 whose fraction it is given:
 // each step finds the term it was built from.
-above_of_above_fraction = function (a: Above, f: Nat, enough: Le(above_fraction(a).bottom, f))
-    -> Eq(above_of(f, above_fraction(a).top, above_fraction(a).bottom), a) {
+above_of_above_fraction = function (a: Above, f: Nat, enough: above_fraction(a).bottom <= f)
+    -> above_of(f, above_fraction(a).top, above_fraction(a).bottom) == a {
     match f {
         .Zero { inner = above_fraction_pos(a); absurd() }
         .Succ(f1) {
             match a {
                 .Last(n) {
-                    whole: Eq(sub(div(add(n, 2), 1), 2), n) = _;
-                    trans(above_of_last(f1, add(n, 2), 1, _), cong(function (m) { Above.Last(m) }, whole))
+                    whole: sub(div(n + 2, 1), 2) == n = _;
+                    trans(above_of_last(f1, n + 2, 1, _), cong(function (m) { Above.Last(m) }, whole))
                 }
                 .More(n, rest) {
                     inner = above_fraction_pos(rest);
                     T = above_fraction(rest).top;
                     B = above_fraction(rest).bottom;
-                    found = div_unique(T, inner.top, .Refl, a = add(mul(.Succ(n), T), B), q = .Succ(n), r = B);
+                    found = div_unique(T, inner.top, .Refl, a = .Succ(n) * T + B, q = .Succ(n), r = B);
                     match B {
                         .Zero { absurd() }
                         .Succ(b1) {
-                            named: Eq(B, .Succ(b1)) = _;
-                            left: Eq(rem(add(mul(.Succ(n), T), B), T), .Succ(b1)) = _;
-                            whole: Eq(sub(div(add(mul(.Succ(n), T), B), T), 1), n) = _;
+                            named: B == .Succ(b1) = _;
+                            left: rem(.Succ(n) * T + B, T) == .Succ(b1) = _;
+                            whole: sub(div(.Succ(n) * T + B, T), 1) == n = _;
                             back = self(_, a = rest, f = f1);
                             trans(
-                                above_of_more(f1, add(mul(.Succ(n), T), B), T, left, r = b1),
+                                above_of_more(f1, .Succ(n) * T + B, T, left, r = b1),
                                 trans(
                                     cong(function (m) { Above.More(m, above_of(f1, T, .Succ(b1))) }, whole),
                                     cong(function (c) { Above.More(n, c) }, trans(
@@ -603,25 +603,25 @@ above_of_above_fraction = function (a: Above, f: Nat, enough: Le(above_fraction(
 };
 
 // The top and the bottom of a part give it back.
-pub part_fraction_top_bottom = function (p: Part) -> Eq(part_fraction(part_top(p), part_bottom(p)), p) {
+pub part_fraction_top_bottom = function (p: Part) -> part_fraction(part_top(p), part_bottom(p)) == p {
     match p {
         .Whole(n) {
-            whole: Eq(sub(div(.Succ(n), 1), 1), n) = _;
+            whole: sub(div(.Succ(n), 1), 1) == n = _;
             trans(fraction_whole(.Succ(n), 1, _), cong(function (m) { Part.Whole(m) }, whole))
         }
         .Frac(w, rest) {
             inner = above_fraction_pos(rest);
             T = above_fraction(rest).top;
             B = above_fraction(rest).bottom;
-            found = div_unique(T, inner.top, .Refl, a = add(mul(w, T), B), q = w, r = B);
+            found = div_unique(T, inner.top, .Refl, a = w * T + B, q = w, r = B);
             match B {
                 .Zero { absurd() }
                 .Succ(b1) {
-                    named: Eq(B, .Succ(b1)) = _;
-                    left: Eq(rem(add(mul(w, T), B), T), .Succ(b1)) = _;
+                    named: B == .Succ(b1) = _;
+                    left: rem(w * T + B, T) == .Succ(b1) = _;
                     back = above_of_above_fraction(_, a = rest, f = T);
                     trans(
-                        fraction_frac(add(mul(w, T), B), T, left, r = b1),
+                        fraction_frac(w * T + B, T, left, r = b1),
                         trans(
                             cong(function (m) { Part.Frac(m, above_of(T, T, .Succ(b1))) }, found.quotient),
                             cong(function (c) { Part.Frac(w, c) }, trans(
@@ -642,21 +642,21 @@ pub part_fraction_eq = function (
     b1: Nat,
     t2: Nat,
     b2: Nat,
-    pos1: Lt(0, b1),
-    pos2: Lt(0, b2),
-    cross: Eq(mul(t1, b2), mul(t2, b1)),
-) -> Eq(part_fraction(t1, b1), part_fraction(t2, b2)) {
+    pos1: 0 < b1,
+    pos2: 0 < b2,
+    cross: t1 * b2 == t2 * b1,
+) -> part_fraction(t1, b1) == part_fraction(t2, b2) {
     first = part_fraction_scale(b2, t1, b1, pos2, pos1);
     second = part_fraction_scale(b1, t2, b2, pos1, pos2);
     one = mul_comm(b2, t1);
     two = mul_comm(b1, t2);
-    tops: Eq(mul(b2, t1), mul(b1, t2)) = _;
+    tops: b2 * t1 == b1 * t2 = _;
     bottoms = mul_comm(b2, b1);
     trans(
         sym(first),
         trans(
-            cong(function (n) { part_fraction(n, mul(b2, b1)) }, tops),
-            trans(cong(function (m) { part_fraction(mul(b1, t2), m) }, bottoms), second),
+            cong(function (n) { part_fraction(n, b2 * b1) }, tops),
+            trans(cong(function (m) { part_fraction(b1 * t2, m) }, bottoms), second),
         ),
     )
 };
@@ -722,7 +722,7 @@ pub extern read: function (
     part: Part,
     full: Full(content),
     access: Access(at, content, part),
-) -> (got: T, same: Eq(.Init(got), content), access);
+) -> (got: T, same: .Init(got) == content, access);
 
 // A read at any other type. The value moves out, so it asks the whole access
 // and leaves the cell .Uninit.
@@ -732,7 +732,7 @@ pub extern move_out: function (
     content: Content(T),
     full: Full(content),
     access: Access(at, content),
-) -> (got: T, same: Eq(.Init(got), content), access: Access(at, .Uninit));
+) -> (got: T, same: .Init(got) == content, access: Access(at, .Uninit));
 
 // A write over .Uninit. Nothing is dropped: there was nothing in the cell.
 pub extern write: function (T: linear Type, at: Ref(T), access: Access(at, .Uninit), value: T)
@@ -751,10 +751,10 @@ pub extern read_at: function (
     cells: ghost Array(T, n),
     part: Part,
     i: usize,
-    inside: Lt(nat(i), n),
+    inside: i < n,
     full: Full(content_at(cells, nat(i))),
     access: Access(at, cells, part),
-) -> (got: T, same: Eq(.Init(got), content_at(cells, nat(i))), access);
+) -> (got: T, same: .Init(got) == content_at(cells, nat(i)), access);
 
 pub extern move_out_at: function (
     T: linear Type,
@@ -762,12 +762,12 @@ pub extern move_out_at: function (
     at: Ref(Array(T, n)),
     cells: ghost Array(T, n),
     i: usize,
-    inside: Lt(nat(i), n),
+    inside: i < n,
     full: Full(content_at(cells, nat(i))),
     access: Access(at, cells),
 ) -> (
     got: T,
-    same: Eq(.Init(got), content_at(cells, nat(i))),
+    same: .Init(got) == content_at(cells, nat(i)),
     access: Access(at, update(cells, nat(i), .Uninit)),
 );
 
@@ -779,8 +779,8 @@ pub extern write_at: function (
     at: Ref(Array(T, n)),
     cells: ghost Array(T, n),
     i: usize,
-    inside: Lt(nat(i), n),
-    empty: Eq(content_at(cells, nat(i)), .Uninit),
+    inside: i < n,
+    empty: content_at(cells, nat(i)) == .Uninit,
     access: Access(at, cells),
     value: T,
 ) -> (access: Access(at, update(cells, nat(i), value)));
@@ -809,7 +809,7 @@ pub extern at_offset: ghost function (T: linear Type, n: Nat, at: Ref(Array(T, n
 // than the range (lang.md 3.1). The proof is a lemma of its own and no hole in
 // the body: a hole is read at its site, and a call of at_cell is unfolded at
 // many.
-cell_fits = function (T: linear Type) -> Le(size(T), size(Array(T, 1))) {
+cell_fits = function (T: linear Type) -> size(T) <= size(Array(T, 1)) {
     _
 };
 
@@ -817,7 +817,7 @@ pub at_cell = ghost function (T: linear Type, n: Nat, at: Ref(Array(T, n)), i: N
     retype(at = at_offset(at, i, count = 1), U = T, fits = cell_fits(T))
 };
 
-pub extern index: function (T: linear Type, n: Nat, at: Ref(Array(T, n)), i: usize, inside: Lt(nat(i), n))
+pub extern index: function (T: linear Type, n: Nat, at: Ref(Array(T, n)), i: usize, inside: i < n)
     -> (cell: Ref(T), same: Eq(cell, at_cell(at, nat(i))));
 
 pub extern slice: function (
@@ -826,7 +826,7 @@ pub extern slice: function (
     at: Ref(Array(T, n)),
     from: usize,
     count: usize,
-    fits: Le(add(nat(from), nat(count)), n),
+    fits: from + count <= n,
 ) -> (
     piece: Ref(Array(T, nat(count))),
     same: Eq(piece, at_offset(at, nat(from), count = nat(count))),
@@ -848,7 +848,7 @@ pub extern offset_of_offset: function (
     m: Nat,
     j: Nat,
     k: Nat,
-) -> Eq(at_offset(at_offset(at, i, count = m), j, count = k), at_offset(at, add(i, j), count = k));
+) -> Eq(at_offset(at_offset(at, i, count = m), j, count = k), at_offset(at, i + j, count = k));
 
 pub cell_of_offset = function (
     T: linear Type,
@@ -857,7 +857,7 @@ pub cell_of_offset = function (
     i: Nat,
     m: Nat,
     j: Nat,
-) -> Eq(at_cell(at_offset(at, i, count = m), j), at_cell(at, add(i, j))) {
+) -> Eq(at_cell(at_offset(at, i, count = m), j), at_cell(at, i + j)) {
     cong(function (range) { retype(at = range, U = T, fits = cell_fits(T)) }, offset_of_offset(at, i, m, j, 1))
 };
 
@@ -873,8 +873,8 @@ pub extern offset_whole: function (T: linear Type, n: Nat, at: Ref(Array(T, n)))
 pub extern address: function (T: Type, at: Ref(T)) -> u64;
 
 // The same address at another type has the same number.
-pub extern address_retype: function (T: Type, U: Type, at: Ref(T), fits: Le(size(U), size(T)))
-    -> Eq(address(at = retype(at, U = U, fits = fits)), address(at));
+pub extern address_retype: function (T: Type, U: Type, at: Ref(T), fits: size(U) <= size(T))
+    -> address(at = retype(at, U = U, fits = fits)) == address(at);
 
 // A range of an array starts `i` cells after the array: its number is the
 // array's and `i` times the size of a cell, whatever its count. It is the
@@ -889,14 +889,18 @@ pub extern address_offset: function (
     at: Ref(Array(T, n)),
     i: Nat,
     k: Nat,
-    within: Le(add(i, k), n),
-) -> Eq(nat(address(at = at_offset(at, i, count = k))), add(nat(address(at)), mul(i, size(T))));
+    within: i + k <= n,
+) -> address(at = at_offset(at, i, count = k)) == address(at) + i * size(T);
 
 // `a == b` on two addresses: one comparison of their numbers. Two addresses of
 // two allocations are never equal, whatever their numbers, so it decides
 // nothing of the addresses themselves (lang.md 2.12).
 pub extern eq_ref: function (T: Type, a: Ref(T), b: Ref(T))
-    -> Dec(Eq(address(at = a), address(at = b)));
+    -> Dec(address(at = a) == address(at = b));
+
+// `a != b` on two addresses, the same comparison the other way.
+pub extern ne_ref: function (T: Type, a: Ref(T), b: Ref(T))
+    -> Dec(address(at = a) != address(at = b));
 
 // The address of the same allocation at another number: a byte offset by the
 // difference. It is how a tag is kept in the low bits of an address and taken
@@ -910,17 +914,17 @@ pub extern with_address: function (
     T: Type,
     at: Ref(T),
     a: u64,
-    not_null: Not(Eq(nat(a), 0)),
-    fits: Lt(add(nat(a), size(T)), pow2(64)),
-) -> (to: Ref(T), same: Eq(address(at = to), a));
+    not_null: nat(a) != 0,
+    fits: a + size(T) < pow2(64),
+) -> (to: Ref(T), same: address(at = to) == a);
 
 // The laws that bring an address back. An address at its own number is that
 // address, and two steps are the second one alone.
 pub extern with_address_same: function (
     T: Type,
     at: Ref(T),
-    not_null: Not(Eq(nat(address(at)), 0)),
-    fits: Lt(add(nat(address(at)), size(T)), pow2(64)),
+    not_null: nat(address(at)) != 0,
+    fits: address(at) + size(T) < pow2(64),
 ) -> Eq(with_address(at, a = address(at), not_null = not_null, fits = fits).to, at);
 
 pub extern with_address_twice: function (
@@ -928,10 +932,10 @@ pub extern with_address_twice: function (
     at: Ref(T),
     a: u64,
     b: u64,
-    first: Not(Eq(nat(a), 0)),
-    first_fits: Lt(add(nat(a), size(T)), pow2(64)),
-    second: Not(Eq(nat(b), 0)),
-    second_fits: Lt(add(nat(b), size(T)), pow2(64)),
+    first: nat(a) != 0,
+    first_fits: a + size(T) < pow2(64),
+    second: nat(b) != 0,
+    second_fits: b + size(T) < pow2(64),
 ) -> Eq(
     with_address(
         at = with_address(at, a, not_null = first, fits = first_fits).to,
@@ -949,11 +953,11 @@ pub with_address_back = function (
     at: Ref(T),
     a: u64,
     b: u64,
-    first: Not(Eq(nat(a), 0)),
-    first_fits: Lt(add(nat(a), size(T)), pow2(64)),
-    second: Not(Eq(nat(b), 0)),
-    second_fits: Lt(add(nat(b), size(T)), pow2(64)),
-    same: Eq(nat(b), nat(address(at))),
+    first: nat(a) != 0,
+    first_fits: a + size(T) < pow2(64),
+    second: nat(b) != 0,
+    second_fits: b + size(T) < pow2(64),
+    same: nat(b) == nat(address(at)),
 ) -> Eq(
     with_address(
         at = with_address(at, a, not_null = first, fits = first_fits).to,
@@ -985,9 +989,9 @@ pub extern expose: function (
     at: Ref(T),
     content: Content(T),
     part: Part,
-    sized: Lt(0, size(T)),
+    sized: 0 < size(T),
     access: Access(at, content, part),
-) -> (number: u64, same: Eq(number, address(at)), exposed: Exposed(at), access);
+) -> (number: u64, same: number == address(at), exposed: Exposed(at), access);
 
 // The only way from a number to an address: the number of an address that was
 // exposed gives that address back. `at` is erased, and the call names it.
@@ -1003,7 +1007,7 @@ pub extern from_exposed: function (
     content: Content(T),
     part: Part,
     exposed: Exposed(at),
-    same: Eq(nat(a), nat(address(at))),
+    same: nat(a) == nat(address(at)),
     access: Access(at, content, part),
 ) -> (back: Ref(T), is: Eq(back, at), access);
 
@@ -1116,7 +1120,7 @@ pub extern resize_array: function (
     at: Ref(Array(T, n)),
     cells: ghost Array(T, n),
     count: usize,
-    spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
+    spare: drop(nat(count), cells) == [.Uninit; sub(n, nat(count))],
     access: Access(at, cells),
     alloc: Alloc(at),
     fits: Unit,
@@ -1175,7 +1179,7 @@ pub extern move_array: function (
     T: linear Type,
     n: Nat,
     count: usize,
-    same: Eq(nat(count), n),
+    same: count == n,
     cells: ghost Array(T, n),
     source: Ref(Array(T, n)),
     target: Ref(Array(T, n)),
@@ -1233,7 +1237,7 @@ pub Allocator = free type {
             at: Ref(Array(T, n)),
             cells: ghost Array(T, n),
             count: usize,
-            spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
+            spare: drop(nat(count), cells) == [.Uninit; sub(n, nat(count))],
             access: Access(at, cells),
             alloc: Owned(inst, at, 1),
             fits: Fits(T),
@@ -1290,7 +1294,7 @@ pub Allocator = free type {
             -> NoMask(Owned(inst, at, part)),
         objective: function (inst: Instance, T: Type, at: Ref(T), part: Part) -> Objective(Owned(inst, at, part)),
         shallow: function (inst: Instance, T: Type, at: Ref(T), part: Part)
-            -> Lt(depth(Owned(inst, at, part)), .Succ(depth(T))),
+            -> depth(Owned(inst, at, part)) < .Succ(depth(T)),
         objective_instance: Objective(Instance),
         home: function (here: Unit) -> Instance,
     ),
@@ -1460,7 +1464,7 @@ pub extern cut: tracked function (
     cells: ghost Array(T, n),
     part: Part,
     k: Nat,
-    within: Le(k, n),
+    within: k <= n,
     access: Access(at, cells, part),
 ) -> (
     left: Access(at_offset(at, 0, count = k), take(k, cells), part),
@@ -1472,7 +1476,7 @@ pub extern mend: tracked function (
     n: Nat,
     at: Ref(Array(T, n)),
     k: Nat,
-    within: Le(k, n),
+    within: k <= n,
     front: ghost Array(T, k),
     back: ghost Array(T, sub(n, k)),
     part: Part,
@@ -1506,7 +1510,7 @@ pub forget_at = tracked function (
     at: Ref(Array(T, n)),
     cells: ghost Array(T, n),
     i: Nat,
-    inside: Lt(i, n),
+    inside: i < n,
     access: Access(at, cells),
 ) -> (access: Access(at, update(cells, i, .Uninit))) {
     forget(at = at_cell(at, i));
@@ -1553,7 +1557,7 @@ pub extern bounded: tracked function (
     at: Ref(T),
     content: Content(T),
     part: Part,
-    sized: Lt(0, size(T)),
+    sized: 0 < size(T),
     access: Access(at, content, part),
 ) -> (access, fact: PartLe(part, 1));
 
@@ -1567,13 +1571,13 @@ pub extern apart: tracked function (
     p: Part,
     q: Part,
     above: PartLt(1, part_sum(p, q)),
-    sized: Lt(0, size(T)),
+    sized: 0 < size(T),
     left: Access(a, x, p),
     right: Access(b, y, q),
 ) -> (left, right, fact: Not(Eq(a, b)));
 
 // Whether `a` is at most `b`. Recursion is on `a`.
-le_nat = ghost function (a: Nat, b: Nat) -> Dec(Le(a, b)) {
+le_nat = ghost function (a: Nat, b: Nat) -> Dec(a <= b) {
     match a {
         .Zero { .Yes(proof = le_zero(n = b)) }
         .Succ(a1) {
@@ -1602,7 +1606,7 @@ meet_address = function (
     m: Nat,
     j: Nat,
     k: Nat,
-    starts: Le(i, j),
+    starts: i <= j,
 ) -> Eq(
     at_offset(
         at_offset(at_offset(at, i, count = m), sub(j, i), count = sub(m, sub(j, i))),
@@ -1612,7 +1616,7 @@ meet_address = function (
     at_offset(at_offset(at, j, count = k), 0, count = 1),
 ) {
     inner = offset_of_offset(at_offset(at, i, count = m), sub(j, i), sub(m, sub(j, i)), 0, 1);
-    outer = offset_of_offset(at, i, m, add(sub(j, i), 0), 1);
+    outer = offset_of_offset(at, i, m, sub(j, i) + 0, 1);
     there = offset_of_offset(at, j, k, 0, 1);
     trans(
         trans(inner, outer),
@@ -1633,9 +1637,9 @@ apart_first = tracked function (
     p: Part,
     q: Part,
     above: PartLt(1, part_sum(p, q)),
-    sized: Lt(0, size(T)),
-    first: Lt(0, m),
-    second: Lt(0, k),
+    sized: 0 < size(T),
+    first: 0 < m,
+    second: 0 < k,
     left: Access(a, x, p),
     right: Access(b, y, q),
 ) -> (left, right, fact: Not(Eq(at_offset(a, 0, count = 1), at_offset(b, 0, count = 1)))) {
@@ -1668,10 +1672,10 @@ meet_apart = tracked function (
     p: Part,
     q: Part,
     above: PartLt(1, part_sum(p, q)),
-    sized: Lt(0, size(T)),
-    second: Lt(0, k),
-    starts: Le(i, j),
-    meet: Lt(j, add(i, m)),
+    sized: 0 < size(T),
+    second: 0 < k,
+    starts: i <= j,
+    meet: j < i + m,
     left: Access(at_offset(at, i, count = m), x, p),
     right: Access(at_offset(at, j, count = k), y, q),
 ) -> (left, right, never: Empty) {
@@ -1715,16 +1719,16 @@ pub apart_ranges = tracked function (
     p: Part,
     q: Part,
     above: PartLt(1, part_sum(p, q)),
-    sized: Lt(0, size(T)),
-    first: Lt(0, m),
-    second: Lt(0, k),
+    sized: 0 < size(T),
+    first: 0 < m,
+    second: 0 < k,
     left: Access(at_offset(at, i, count = m), x, p),
     right: Access(at_offset(at, j, count = k), y, q),
-) -> (left, right, fact: function (meet: Lt(j, add(i, m))) -> Le(add(j, k), i)) {
-    match le_nat(a = add(j, k), b = i) {
+) -> (left, right, fact: function (meet: j < i + m) -> j + k <= i) {
+    match le_nat(a = j + k, b = i) {
         .Yes(proof = before) { (fact = function (meet) { before }) }
         .No(refutation = after) {
-            match le_nat(a = add(i, m), b = j) {
+            match le_nat(a = i + m, b = j) {
                 .Yes(proof = past) { (fact = function (meet) { absurd() }) }
                 .No(refutation = met) {
                     match le_nat(a = i, b = j) {
@@ -1789,10 +1793,10 @@ pub extern agree: tracked function (
     y: Content(T),
     p: Part,
     q: Part,
-    sized: Lt(0, size(T)),
+    sized: 0 < size(T),
     left: Access(at, x, p),
     right: Access(at, y, q),
-) -> (left, right, fact: Eq(x, y));
+) -> (left, right, fact: x == y);
 
 // Where a cell is frozen, every access to it is below 1 and holds what the
 // Frozen says.
@@ -1802,10 +1806,10 @@ pub extern below_frozen: tracked function (
     x: Content(T),
     y: Content(T),
     part: Part,
-    sized: Lt(0, size(T)),
+    sized: 0 < size(T),
     access: Access(at, x, part),
     frozen: Frozen(at, y),
-) -> (access, fact: PartLt(part, 1), same: Eq(x, y));
+) -> (access, fact: PartLt(part, 1), same: x == y);
 
 // Aligned(T, at) says that the address `at` is aligned for T: the alignment of
 // T divides its number. It is an equation of numbers, so the arithmetic of the
@@ -1813,7 +1817,7 @@ pub extern below_frozen: tracked function (
 // address are zero (lang.md 2.10). `at` is an address of any type: the bytes of
 // a cell are at the address of the cell (bytes.lus).
 pub Aligned = function (T: Type, U: Type, at: Ref(U)) -> ghost Type {
-    Eq(rem(nat(address(at)), align(T)), 0)
+    rem(nat(address(at)), align(T)) == 0
 };
 
 // The address of an access is aligned for its type, is not null, and is inside
@@ -1830,6 +1834,6 @@ pub extern placed: tracked function (
 ) -> (
     access,
     aligned: Aligned(T, at),
-    not_null: Not(Eq(nat(address(at)), 0)),
-    inside: Lt(add(nat(address(at)), size(T)), pow2(64)),
+    not_null: nat(address(at)) != 0,
+    inside: address(at) + size(T) < pow2(64),
 );

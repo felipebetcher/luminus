@@ -384,14 +384,14 @@ extern read: function (
     before: ghost Array(u8, n),
     access: Access(at, before),
     size: usize,
-    whole: Eq(nat(size), n),
+    whole: size == n,
 ) -> (
     got: i64,
     fresh: List(u8),
     host: Host(.Cons(.Read(descriptor, fresh), done)),
-    within: Le(length(fresh), n),
+    within: length(fresh) <= n,
     access: Access(at, append(contents(fresh), drop(length(fresh), before))),
-    told: function (taken: u64, same: Eq(int(taken), int(got))) -> Eq(length(fresh), nat(taken)),
+    told: function (taken: u64, same: int(taken) == int(got)) -> length(fresh) == taken,
 );
 
 extern write: function (
@@ -404,34 +404,34 @@ extern write: function (
     part: Part,
     access: Access(at, cells, part),
     count: usize,
-    within: Le(nat(count), n),
+    within: count <= n,
     full: Filled(cells),
 ) -> (
     host: Host(append(_, done)),
     access,
     got: i64,
-    told: function (taken: u64, same: Eq(int(taken), int(got))) -> Le(nat(taken), nat(count)),
+    told: function (taken: u64, same: int(taken) == int(got)) -> nat(taken) <= nat(count),
 );
 
 // What a read gives where it does not fail: how many bytes came, the length
 // of `fresh`.
 pub Came = type (fresh: List(u8)) {
-    pub Came(count: usize, long: Eq(length(fresh), nat(count))),
+    pub Came(count: usize, long: length(fresh) == count),
 };
 
 // What a write gives where it does not fail: how many of the `count` bytes
 // went.
 pub Wrote = type (count: usize) {
-    pub Wrote(written: usize, below: Le(nat(written), nat(count))),
+    pub Wrote(written: usize, below: nat(written) <= nat(count)),
 };
 
 // The cells a read wrote are the first ones.
 came_first = function (fresh: List(u8), rest: List(Content(u8)))
-    -> Eq(take(length(fresh), append(contents(fresh), rest)), contents(fresh)) {
+    -> take(length(fresh), append(contents(fresh), rest)) == contents(fresh) {
     cast(
         value = take_append(rest, left = contents(fresh)),
         Family = function (k: Nat) -> ghost Type {
-            Eq(take(k, append(contents(fresh), rest)), contents(fresh))
+            take(k, append(contents(fresh), rest)) == contents(fresh)
         },
         eq = length_contents(fresh),
     )
@@ -451,18 +451,18 @@ pub read_bytes = function (
     before: ghost Array(u8, n),
     access: Access(buffer, before),
     size: usize,
-    whole: Eq(nat(size), n),
+    whole: size == n,
     full: Filled(before),
 ) -> (
     host: Host(append(_, done)),
     open,
     may,
     fresh: List(u8),
-    within: Le(length(fresh), n),
+    within: length(fresh) <= n,
     after: ghost Array(u8, n),
     access: Access(buffer, after),
     still: Filled(after),
-    prefix: Eq(take(length(fresh), after), contents(fresh)),
+    prefix: take(length(fresh), after) == contents(fresh),
     result: Result(Came(fresh), Error),
 ) {
     (got, fresh = fresh, told = told) = read(descriptor = file.number, at = buffer, size);
@@ -494,7 +494,7 @@ pub write_bytes = function (
     part: Part,
     access: Access(buffer, cells, part),
     count: usize,
-    within: Le(nat(count), n),
+    within: count <= n,
     full: Filled(cells),
 ) -> (host: Host(append(_, done)), open, may, access, result: Result(Wrote(count), Error)) {
     (got, told = told) = write(descriptor = file.number, at = buffer, count, full = full);
@@ -591,7 +591,7 @@ extern fstat: function (
     status: i32,
     after: ghost Array(Status, 1),
     access: Access(at, after),
-    full: function (zero: Eq(status, 0)) -> Filled(after),
+    full: function (zero: status == 0) -> Filled(after),
 );
 
 // What a file is, by the bits of `S_IFMT` in its mode, alike on both machines.
@@ -683,7 +683,7 @@ extern clock_gettime: function (
     status: i32,
     after: ghost Array(Time, 1),
     access: Access(at, after),
-    full: function (zero: Eq(status, 0)) -> Filled(after),
+    full: function (zero: status == 0) -> Filled(after),
 );
 
 // `EOVERFLOW`: a time the clock gives that no Instant holds.
@@ -769,7 +769,7 @@ extern clock_nanosleep: function (
     host: Host(done),
     clock: i32,
     flags: i32,
-    abstime: Eq(flags, absolute),
+    abstime: flags == absolute,
     asked: Ref(Time),
     asked_value: ghost Time,
     part: Part,
@@ -987,7 +987,7 @@ extern accept: function (
     descriptor: i32,
     after: ghost Array(InternetAddress, 1),
     address_access: Access(address, after),
-    full: function (taken: Not(Less(descriptor, 0))) -> Filled(after),
+    full: function (taken: Not(descriptor < 0)) -> Filled(after),
     length_after: ghost u32,
     length_access: Access(length, length_after),
 );
@@ -1006,7 +1006,7 @@ extern getsockname: function (
     status: i32,
     after: ghost Array(InternetAddress, 1),
     address_access: Access(address, after),
-    full: function (zero: Eq(status, 0)) -> Filled(after),
+    full: function (zero: status == 0) -> Filled(after),
     length_after: ghost u32,
     length_access: Access(length, length_after),
 );
@@ -1027,7 +1027,7 @@ extern getpeername: function (
     status: i32,
     after: ghost Array(InternetAddress, 1),
     address_access: Access(address, after),
-    full: function (zero: Eq(status, 0)) -> Filled(after),
+    full: function (zero: status == 0) -> Filled(after),
     length_after: ghost u32,
     length_access: Access(length, length_after),
 );
@@ -1042,15 +1042,15 @@ extern recv: function (
     before: ghost Array(u8, n),
     access: Access(at, before),
     size: usize,
-    whole: Eq(nat(size), n),
+    whole: size == n,
     flags: i32,
 ) -> (
     got: i64,
     fresh: List(u8),
     host: Host(.Cons(.Read(descriptor, fresh), done)),
-    within: Le(length(fresh), n),
+    within: length(fresh) <= n,
     access: Access(at, append(contents(fresh), drop(length(fresh), before))),
-    told: function (taken: u64, same: Eq(int(taken), int(got))) -> Eq(length(fresh), nat(taken)),
+    told: function (taken: u64, same: int(taken) == int(got)) -> length(fresh) == taken,
 );
 
 extern send: function (
@@ -1063,14 +1063,14 @@ extern send: function (
     part: Part,
     access: Access(at, cells, part),
     count: usize,
-    within: Le(nat(count), n),
+    within: count <= n,
     full: Filled(cells),
     flags: i32,
 ) -> (
     host: Host(append(_, done)),
     access,
     got: i64,
-    told: function (taken: u64, same: Eq(int(taken), int(got))) -> Le(nat(taken), nat(count)),
+    told: function (taken: u64, same: int(taken) == int(got)) -> nat(taken) <= nat(count),
 );
 
 // Sets an option of the socket to 1.
@@ -1368,7 +1368,7 @@ extern accept4: function (
     descriptor: i32,
     after: ghost Array(InternetAddress, 1),
     address_access: Access(address, after),
-    full: function (taken: Not(Less(descriptor, 0))) -> Filled(after),
+    full: function (taken: Not(descriptor < 0)) -> Filled(after),
     length_after: ghost u32,
     length_access: Access(length, length_after),
 );
@@ -1391,7 +1391,7 @@ take_connection = function (
     descriptor: i32,
     after: ghost Array(InternetAddress, 1),
     address_access: Access(address, after),
-    full: function (taken: Not(Less(descriptor, 0))) -> Filled(after),
+    full: function (taken: Not(descriptor < 0)) -> Filled(after),
     length_after: ghost u32,
     length_access: Access(length, length_after),
 ) {
@@ -1467,18 +1467,18 @@ pub receive_bytes = function (
     before: ghost Array(u8, n),
     access: Access(buffer, before),
     size: usize,
-    whole: Eq(nat(size), n),
+    whole: size == n,
     full: Filled(before),
 ) -> (
     host: Host(append(_, done)),
     open,
     may,
     fresh: List(u8),
-    within: Le(length(fresh), n),
+    within: length(fresh) <= n,
     after: ghost Array(u8, n),
     access: Access(buffer, after),
     still: Filled(after),
-    prefix: Eq(take(length(fresh), after), contents(fresh)),
+    prefix: take(length(fresh), after) == contents(fresh),
     result: Result(Came(fresh), Error),
 ) {
     (got, fresh = fresh, told = told) =
@@ -1510,7 +1510,7 @@ pub send_bytes = function (
     part: Part,
     access: Access(buffer, cells, part),
     count: usize,
-    within: Le(nat(count), n),
+    within: count <= n,
     full: Filled(cells),
 ) -> (host: Host(append(_, done)), open, may, access, result: Result(Wrote(count), Error)) {
     (got, told = told) =

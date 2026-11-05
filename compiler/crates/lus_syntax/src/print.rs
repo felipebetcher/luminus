@@ -615,15 +615,7 @@ fn mark(mark: Mark) -> &'static str {
 
 /// How an operator is written.
 fn operator(op: BinOp) -> &'static str {
-    match op {
-        BinOp::Add => "+",
-        BinOp::Sub => "-",
-        BinOp::Mul => "*",
-        BinOp::Div => "/",
-        BinOp::Rem => "%",
-        BinOp::Lt => "<",
-        BinOp::EqEq => "==",
-    }
+    op.written()
 }
 
 #[cfg(test)]

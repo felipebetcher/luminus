@@ -36,7 +36,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     at = cell.ref;
     number = memory.address(at);
     // The bit that the tag takes is free.
-    untagged: Eq(rem(nat(number), 2), 0) = _;
+    untagged: rem(nat(number), 2) == 0 = _;
     tagged_number = number + 1;
     (to = tagged) = memory.with_address(at, a = tagged_number);
 
@@ -46,7 +46,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     // the checker reads.
     seen = memory.address(at = tagged);
     tag = seen % 2;
-    set: Eq(nat(tag), 1) = _;
+    set: nat(tag) == 1 = _;
     puts(text = "the tag is set");
     plain_number = seen - tag;
     (to = back) = memory.with_address(at = tagged, a = plain_number);

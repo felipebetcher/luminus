@@ -50,7 +50,7 @@ pub extern make: tracked function (
     Get: tracked Type,
     bound: Nat = 0,
     Kept: tracked Type,
-    shallow: Lt(depth(Kept), .Succ(bound)),
+    shallow: depth(Kept) < .Succ(bound),
     plain: NoMask(Kept),
     kept: Kept,
     step: tracked function (kept: Kept, give: Give) -> (get: Get),

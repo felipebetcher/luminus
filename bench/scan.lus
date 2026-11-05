@@ -19,8 +19,8 @@ count_of = function (
     filled: Filled(cells),
     read: Access(values, cells),
     byte: u8,
-) -> (found: u64, found_ok: Le(nat(found), nat(count)), read) {
-    loop (i: u64 = 0, found: u64 = 0, found_ok: Le(nat(found), nat(i)), i_ok: Le(nat(i), nat(count))) {
+) -> (found: u64, found_ok: nat(found) <= nat(count), read) {
+    loop (i: u64 = 0, found: u64 = 0, found_ok: nat(found) <= nat(i), i_ok: nat(i) <= nat(count)) {
         .Yes = i < count else { .No { (found) } };
         match values[i] == byte {
             .Yes { self(i = i + 1, found = found + 1) }

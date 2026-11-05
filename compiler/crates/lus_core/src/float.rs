@@ -96,6 +96,8 @@ pub enum FloatOp {
     LessEqual,
     /// `equal(a, b)`: `a == b`, false where either is a NaN.
     Equal,
+    /// `not_equal(a, b)`: `a != b`, true where either is a NaN.
+    NotEqual,
     /// `to_integer(x)`: rounded towards zero, saturated, a NaN zero.
     ToInteger,
     /// `from_integer(n)`: the nearest float, a tie to the even one.
@@ -119,7 +121,7 @@ pub enum FloatOp {
 
 impl FloatOp {
     /// Every operation, in the order of [`Known::FLOATS`].
-    pub const ALL: [FloatOp; 22] = [
+    pub const ALL: [FloatOp; 23] = [
         FloatOp::ToBits,
         FloatOp::FromBits,
         FloatOp::Negate,
@@ -133,6 +135,7 @@ impl FloatOp {
         FloatOp::Less,
         FloatOp::LessEqual,
         FloatOp::Equal,
+        FloatOp::NotEqual,
         FloatOp::ToInteger,
         FloatOp::FromInteger,
         FloatOp::Sum,
@@ -147,7 +150,7 @@ impl FloatOp {
     /// The tests and the comparisons: each gives a `Dec`, which on literals
     /// is `.Yes` or `.No` with its proof (`lang.md` 2.15). The order is that
     /// of `Equations::float_no`.
-    pub const DECIDED: [FloatOp; 8] = [
+    pub const DECIDED: [FloatOp; 9] = [
         FloatOp::IsNegative,
         FloatOp::IsNan,
         FloatOp::IsInfinite,
@@ -156,12 +159,18 @@ impl FloatOp {
         FloatOp::Less,
         FloatOp::LessEqual,
         FloatOp::Equal,
+        FloatOp::NotEqual,
     ];
 
     /// The comparisons, in the order of `Equations::float_yes`. A test
     /// claims an equation, so its `.Yes` holds `.Refl` and no proof of its
     /// own.
-    pub const COMPARISONS: [FloatOp; 3] = [FloatOp::Less, FloatOp::LessEqual, FloatOp::Equal];
+    pub const COMPARISONS: [FloatOp; 4] = [
+        FloatOp::Less,
+        FloatOp::LessEqual,
+        FloatOp::Equal,
+        FloatOp::NotEqual,
+    ];
 
     /// Its place in [`FloatOp::DECIDED`], when it is a test or a comparison.
     ///
@@ -212,6 +221,7 @@ impl FloatOp {
             | FloatOp::Less
             | FloatOp::LessEqual
             | FloatOp::Equal
+            | FloatOp::NotEqual
             | FloatOp::Sum
             | FloatOp::Difference
             | FloatOp::Product
@@ -515,6 +525,7 @@ pub fn decide(op: FloatOp, precision: Precision, operands: &[u64]) -> Option<boo
         FloatOp::Less => at(0)? < at(1)?,
         FloatOp::LessEqual => at(0)? <= at(1)?,
         FloatOp::Equal => at(0)? == at(1)?,
+        FloatOp::NotEqual => at(0)? != at(1)?,
         _ => return None,
     })
 }
@@ -706,6 +717,11 @@ mod tests {
         assert_eq!(decide_single(FloatOp::IsSubnormal, &[1]), Some(true));
         assert_eq!(decide(FloatOp::Sum, &[bits(1.0), bits(1.0)]), None);
         assert_eq!(decide(FloatOp::Less, &[bits(1.0)]), None);
+        assert_eq!(decide(FloatOp::NotEqual, &[nan, nan]), Some(true));
+        assert_eq!(
+            decide(FloatOp::NotEqual, &[bits(-0.0), bits(0.0)]),
+            Some(false)
+        );
     }
 
     fn decide_single(op: FloatOp, operands: &[u64]) -> Option<bool> {

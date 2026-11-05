@@ -27,28 +27,28 @@ round_trip = function (x: f64) -> (y: f64, same: Eq(y, x)) {
     (y, same = bits_inj(trans(made, read)))
 };
 
-magnitude = function (x: f64) -> (y: f64, clear: Eq(sign_bit(.Double, bits_of(y)), 0)) {
+magnitude = function (x: f64) -> (y: f64, clear: sign_bit(.Double, bits_of(y)) == 0) {
     (result = y, same = same) = abs(x);
     (y)
 };
 
 signed = function (x: f32, y: f32)
-    -> (r: f32, sign: Eq(sign_bit(.Single, bits_of(r)), sign_bit(.Single, bits_of(y)))) {
+    -> (r: f32, sign: sign_bit(.Single, bits_of(r)) == sign_bit(.Single, bits_of(y))) {
     (result = r, same = same) = copysign(x, y);
     (r)
 };
 
 // `less` is false where either float is a NaN, so its proof says neither
 // is one.
-number = function (a: f64, b: f64, before: Before(a, b))
-    -> Not(Eq(class_of(.Double, bits_of(a)), .Nan)) {
+number = function (a: f64, b: f64, before: a < b)
+    -> class_of(.Double, bits_of(a)) != .Nan {
     before.ordered.left
 };
 
 // An infinity less itself is a NaN, whatever the target makes of it: the
 // outcome of the difference says so, and no bits more.
-no_number = function (x: f64, infinite: Eq(bits_of(x), 9218868437227405312))
-    -> (y: f64, nan: Eq(class_of(.Double, bits_of(y)), .Nan)) {
+no_number = function (x: f64, infinite: bits_of(x) == 9218868437227405312)
+    -> (y: f64, nan: class_of(.Double, bits_of(y)) == .Nan) {
     (result = y, same = same) = difference(a = x, b = x);
     (
         y,
@@ -115,7 +115,7 @@ wrong = function (one: u64, nan: u64, tiny: u32, count: i64) -> u64 {
     mut wrong = or(a = wrong, b = match less(a = minus, b = x) {
         .Yes(proof = proof) {
             // From the proof, `minus` is no NaN.
-            no_nan: Not(Eq(class_of(.Double, bits_of(minus)), .Nan)) = number(minus, x, proof);
+            no_nan: class_of(.Double, bits_of(minus)) != .Nan = number(minus, x, proof);
             0
         }
         .No { 1024 }
@@ -138,47 +138,47 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     // and the checker holds its value: 2^24 + 3 is a tie between two
     // floats of `f32`, and goes to the even one, 2^24 + 4.
     (x = tie) = const from_integer(n = 16777219, sign = .Signed, width = .W32, precision = .Single);
-    rounded_up: Eq(bits_of(tie), 1266679810) = _;
+    rounded_up: bits_of(tie) == 1266679810 = _;
     (n = cut) = const to_integer(
         x = negate(x = from_bits(bits = 4611686018427387904, precision = .Double).x).result,
         sign = .Unsigned,
         width = .W8,
     );
     // -2.0 is below zero, and an unsigned type saturates at its lowest value.
-    saturated_low: Eq(nat(cut), 0) = _;
+    saturated_low: nat(cut) == 0 = _;
     // A literal is the float nearest the decimal it writes, and the
     // arithmetic on literals computes: 0.1 + 0.2 is the float after 0.3.
     tenth: f64 = 0.1;
-    written: Eq(bits_of(tenth), 4591870180066957722) = _;
+    written: bits_of(tenth) == 4591870180066957722 = _;
     sum_of_tenths: f64 = const { 0.1 + 0.2 };
     three_tenths: f64 = 0.3;
-    after: Eq(bits_of(sum_of_tenths), add(bits_of(three_tenths), 1)) = _;
+    after: bits_of(sum_of_tenths) == bits_of(three_tenths) + 1 = _;
     third: f64 = const { 1.0 / 3.0 };
-    rounded_third: Eq(bits_of(third), 4599676419421066581) = _;
+    rounded_third: bits_of(third) == 4599676419421066581 = _;
     infinity: f64 = const { 1.0 / 0.0 };
-    infinite: Eq(bits_of(infinity), 9218868437227405312) = _;
+    infinite: bits_of(infinity) == 9218868437227405312 = _;
     // A test and a comparison on literals compute too, to `.Yes` or `.No`
     // with its proof: 0.3 is before 0.1 + 0.2, -0.0 is the same as +0.0, a
     // NaN is after nothing, and 1.0 / 0.0 is an infinity and no NaN.
-    before: Dec(Before(three_tenths, sum_of_tenths)) = const less(a = three_tenths, b = sum_of_tenths);
-    is_before: Eq(nat(answer(decided = before)), 1) = _;
+    before: Dec(three_tenths < sum_of_tenths) = const less(a = three_tenths, b = sum_of_tenths);
+    is_before: nat(answer(decided = before)) == 1 = _;
     minus_zero: f64 = -0.0;
     zero: f64 = 0.0;
-    zeros: Dec(Same(minus_zero, zero)) = const equal(a = minus_zero, b = zero);
-    are_same: Eq(nat(answer(decided = zeros)), 1) = _;
+    zeros: Dec(minus_zero == zero) = const equal(a = minus_zero, b = zero);
+    are_same: nat(answer(decided = zeros)) == 1 = _;
     nan: f64 = from_bits(bits = 9221120237041090561, precision = .Double).x;
-    unordered: Dec(NotAfter(nan, three_tenths)) = const less_equal(a = nan, b = three_tenths);
-    not_before: Eq(nat(answer(decided = unordered)), 0) = _;
-    infinite_class: Dec(Eq(class_of(.Double, bits_of(infinity)), .Infinite)) = const is_infinite(x = infinity);
-    is_infinity: Eq(nat(answer(decided = infinite_class)), 1) = _;
-    nan_class: Dec(Eq(class_of(.Double, bits_of(infinity)), .Nan)) = const is_nan(x = infinity);
-    no_nan: Eq(nat(answer(decided = nan_class)), 0) = _;
+    unordered: Dec(nan <= three_tenths) = const less_equal(a = nan, b = three_tenths);
+    not_before: nat(answer(decided = unordered)) == 0 = _;
+    infinite_class: Dec(class_of(.Double, bits_of(infinity)) == .Infinite) = const is_infinite(x = infinity);
+    is_infinity: nat(answer(decided = infinite_class)) == 1 = _;
+    nan_class: Dec(class_of(.Double, bits_of(infinity)) == .Nan) = const is_nan(x = infinity);
+    no_nan: nat(answer(decided = nan_class)) == 0 = _;
     // A conversion computes on literals too: 0.1 rounds to the f32 nearest
     // it, which widens with no rounding to an f64 that is not 0.1.
     narrowed: f32 = const to_precision(x = tenth, precision = .Single).result;
-    rounded_tenth: Eq(bits_of(narrowed), 1036831949) = _;
+    rounded_tenth: bits_of(narrowed) == 1036831949 = _;
     widened: f64 = const to_precision(x = narrowed, precision = .Double).result;
-    exact: Eq(bits_of(widened), 4591870180174331904) = _;
+    exact: bits_of(widened) == 4591870180174331904 = _;
 
     words: Array(u64, 2) = [4607182418800017408, 9221120237041090561];
     singles: Array(u32, 1) = [1];

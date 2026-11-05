@@ -57,9 +57,8 @@ use crate::rir::build::is_name;
 use crate::rir::int::{number, range};
 use crate::rir::verify::{Dominators, successors};
 use crate::rir::{
-    Block, BlockId, CArg, CType, CheckedOp, Compare, End, FloatArith, FloatCompare, FuncId,
-    Function, Inst, IntOp, Lay, Op, Order, Program, SignOp, Symbol, SymbolId, Ty, UnaryOp, ValueId,
-    VariantId, WideOp, Wrap,
+    Block, BlockId, CArg, CType, CheckedOp, End, FloatArith, FuncId, Function, Inst, IntOp, Lay,
+    Op, Order, Program, SignOp, Symbol, SymbolId, Ty, UnaryOp, ValueId, VariantId, WideOp, Wrap,
 };
 
 /// What the module gathers while its functions are written: everything that is
@@ -627,11 +626,7 @@ impl<'a> Func<'a> {
                 let (left, right) = (self.operand(*a)?, self.operand(*b)?);
                 // Constructor 0 is the one the comparison holds for and its
                 // value is 0, so the condition is turned around.
-                let condition = match op {
-                    crate::rir::Compare::LessUnsigned => "uge",
-                    crate::rir::Compare::LessSigned => "sge",
-                    crate::rir::Compare::Equal => "ne",
-                };
+                let condition = op.negated();
                 let _ = writeln!(
                     out,
                     "  %v{result} = icmp {condition} {kind} {left}, {right}"
@@ -683,7 +678,8 @@ impl<'a> Func<'a> {
                 *a,
                 *option,
             ),
-            Op::Equal { a, b, dec } => self.equal(out, inst, *a, *b, *dec),
+            Op::Equal { a, b, dec } => self.equal(out, inst, (*a, *b, *dec), "ne"),
+            Op::Unequal { a, b, dec } => self.equal(out, inst, (*a, *b, *dec), "eq"),
             Op::FieldAddr { base, of, field } => {
                 let result = self.one_result(inst)?;
                 self.wants(*base, Ty::Ptr, "fieldaddr")?;
@@ -1219,11 +1215,9 @@ impl<'a> Func<'a> {
                 self.wants(*a, *ty, "fcompare")?;
                 self.wants(*b, *ty, "fcompare")?;
                 let (left, right) = (self.operand(*a)?, self.operand(*b)?);
-                let condition = match op {
-                    FloatCompare::Less => "uge",
-                    FloatCompare::LessEqual => "ugt",
-                    FloatCompare::Equal => "une",
-                };
+                // Constructor 0 is the one the comparison holds for, as of
+                // the integers.
+                let condition = op.negated();
                 let _ = writeln!(
                     out,
                     "  %v{result} = fcmp {condition} {kind} {left}, {right}"
@@ -1446,11 +1440,7 @@ impl<'a> Func<'a> {
                 self.wants(*a, whole, "compare")?;
                 self.wants(*b, whole, "compare")?;
                 let (left, right) = (self.operand(*a)?, self.operand(*b)?);
-                let condition = match op {
-                    Compare::LessUnsigned => "ult",
-                    Compare::LessSigned => "slt",
-                    Compare::Equal => "eq",
-                };
+                let condition = op.text();
                 let holds = self.names.take();
                 let _ = writeln!(out, "  {holds} = icmp {condition} {kind} {left}, {right}");
                 let _ = writeln!(out, "  {into} = sext <{count} x i1> {holds} to {kind}");
@@ -1873,13 +1863,14 @@ impl<'a> Func<'a> {
 
     /// An `equal` of two addresses. Constructor 0 is the one the comparison
     /// holds for and its value is 0, so the condition is turned around.
+    /// `negated` is the predicate that holds where the comparison does not:
+    /// constructor 0 is the one it holds for, and its value is 0.
     fn equal(
         &mut self,
         out: &mut String,
         inst: &Inst,
-        a: ValueId,
-        b: ValueId,
-        dec: VariantId,
+        (a, b, dec): (ValueId, ValueId, VariantId),
+        negated: &str,
     ) -> Result<(), EmitError> {
         let result = self.one_result(inst)?;
         self.decision(dec)?;
@@ -1887,7 +1878,7 @@ impl<'a> Func<'a> {
         self.wants(b, Ty::Ptr, "equal")?;
         let left = self.operand(a)?;
         let right = self.operand(b)?;
-        let _ = writeln!(out, "  %v{result} = icmp ne ptr {left}, {right}");
+        let _ = writeln!(out, "  %v{result} = icmp {negated} ptr {left}, {right}");
         Ok(())
     }
 

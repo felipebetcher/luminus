@@ -60,8 +60,8 @@ pub Vec = type (T: linear Type, items: List(T), A: Allocator = memory.malloc, in
         len: usize,
         cap: usize,
         buf: Ref(Array(T, nat(cap))),
-        len_ok: Eq(nat(len), length(items)),
-        cap_ok: Le(nat(len), nat(cap)),
+        len_ok: len == length(items),
+        cap_ok: nat(len) <= nat(cap),
         buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
         alloc: A.Owned(inst, buf, 1),
     ),
@@ -101,7 +101,7 @@ pub size = function (
     vector: Ref(Vec(T = T, A = A, inst = inst)),
     held: ghost Vec(T = T, A = A, inst = inst),
     read: Access(vector, held),
-) -> (count: usize, same: Eq(nat(count), length(held.items)), read) {
+) -> (count: usize, same: count == length(held.items), read) {
     (count = vector.len)
 };
 
@@ -126,7 +126,7 @@ pub capacity = function (T: linear Type, A: ghost Allocator, inst: A.Instance, h
 // `len` counts the items: what `push`'s `room` reads of the length, in words
 // a caller can write.
 pub counted = function (T: linear Type, A: ghost Allocator, inst: A.Instance, held: ghost Vec(T = T, A = A, inst = inst))
-    -> Eq(nat(held.len), length(held.items)) {
+    -> held.len == length(held.items) {
     held.len_ok
 };
 
@@ -148,9 +148,9 @@ pub get = function (
     held: ghost Vec(T = T, A = A, inst = inst),
     read: Access(vector, held, part = _),
     index: usize,
-    in_bounds: Lt(nat(index), length(held.items)),
+    in_bounds: index < length(held.items),
     solid: Solid(T),
-) -> (got: T, same: Eq(got, nth(held.items, nat(index), in_bounds)), read) {
+) -> (got: T, same: got == nth(held.items, nat(index), in_bounds), read) {
     // The cell at `index` is inside the items, so it holds their element there,
     // under the bound the checker decided for it. nth does not depend on the
     // bound, and this says so for `in_bounds`.
@@ -171,7 +171,7 @@ pub set = function (
     access: Access(vector, held),
     index: usize,
     value: T,
-    in_bounds: Lt(nat(index), length(held.items)),
+    in_bounds: index < length(held.items),
 ) -> (
     after: ghost Vec(set_nth(held.items, nat(index), value), A = A, inst = inst),
     access: Access(vector, after),
@@ -202,13 +202,13 @@ resize_to = function (
     held: ghost Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
     bigger: usize,
-    more: Lt(nat(held.cap), nat(bigger)),
+    more: nat(held.cap) < nat(bigger),
     fits: A.Fits(T),
 ) -> (
     state,
     after: ghost Vec(held.items, A = A, inst = inst),
     access: Access(vector, after),
-    room: Maybe(Eq(nat(after.cap), nat(bigger))),
+    room: Maybe(nat(after.cap) == nat(bigger)),
 ) {
     len = vector.len;
     cap = vector.cap;
@@ -313,7 +313,7 @@ pub grow = function (
     state,
     after: ghost Vec(held.items, A = A, inst = inst),
     access: Access(vector, after),
-    room: Maybe(Lt(nat(after.len), nat(after.cap))),
+    room: Maybe(nat(after.len) < nat(after.cap)),
 ) {
     len = vector.len;
     cap = vector.cap;
@@ -343,11 +343,11 @@ pub push = function (
     held: ghost Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
     item: T,
-    room: Lt(nat(held.len), nat(held.cap)),
+    room: nat(held.len) < nat(held.cap),
 ) -> (
     after: ghost Vec(snoc(held.items, item), A = A, inst = inst),
     access: Access(vector, after),
-    kept: Eq(capacity(after), capacity(held)),
+    kept: capacity(after) == capacity(held),
 ) {
     len = vector.len;
     mut vector.buf[len] = item;
@@ -366,8 +366,8 @@ pub push = function (
 // How many cells `reserve` asks for: what is needed, or `2 * cap + 1` where
 // that is more, so that a caller who reserves a few at a time still grows the
 // block by doubling.
-wanted = function (cap: usize, needed: usize, above: Lt(nat(cap), nat(needed)))
-    -> (bigger: usize, more: Lt(nat(cap), nat(bigger)), enough: Le(nat(needed), nat(bigger))) {
+wanted = function (cap: usize, needed: usize, above: nat(cap) < nat(needed))
+    -> (bigger: usize, more: nat(cap) < nat(bigger), enough: nat(needed) <= nat(bigger)) {
     .Ok(value = (sum = double)) = add_checked(a = cap, b = cap) else { .Error { (bigger = needed) } };
     match needed < double + 1 {
         .Yes { (bigger = double + 1) }
@@ -393,7 +393,7 @@ pub reserve = function (
     state,
     after: ghost Vec(held.items, A = A, inst = inst),
     access: Access(vector, after),
-    room: Maybe(Le(add(length(held.items), nat(extra)), capacity(after))),
+    room: Maybe(length(held.items) + extra <= capacity(after)),
 ) {
     len = vector.len;
     cap = vector.cap;
@@ -472,7 +472,7 @@ Rest = function (
     vector: Ref(Vec(T = T, A = A, inst = inst)),
     held: ghost Vec(T = T, A = A, inst = inst),
     index: Nat,
-    in_bounds: Lt(index, length(held.items)),
+    in_bounds: index < length(held.items),
 ) -> tracked Type {
     (
         len_cell: Access(vector.len.ref, held.len),
@@ -512,7 +512,7 @@ pub lend = function (
     held: ghost Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
     index: usize,
-    in_bounds: Lt(nat(index), length(held.items)),
+    in_bounds: index < length(held.items),
     plain: NoMask(T),
     objective: Objective(T),
 ) -> (

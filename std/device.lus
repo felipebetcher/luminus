@@ -96,7 +96,7 @@ pub cut_device = tracked function (
     at: Ref(Array(T, n)),
     part: Part,
     k: Nat,
-    within: Le(k, n),
+    within: k <= n,
     device: Device(at, part),
 ) -> (
     left: Device(at_offset(at, 0, count = k), part),
@@ -111,7 +111,7 @@ pub mend_device = tracked function (
     n: Nat,
     at: Ref(Array(T, n)),
     k: Nat,
-    within: Le(k, n),
+    within: k <= n,
     part: Part,
     left: Device(at_offset(at, 0, count = k), part),
     right: Device(at_offset(at, k, count = sub(n, k)), part),

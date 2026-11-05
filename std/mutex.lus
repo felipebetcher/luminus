@@ -50,7 +50,7 @@ pub issued = function (total: Nat) -> logical.Law(Nat) {
     .Law(
         add,
         0,
-        function (count) { Le(count, total) },
+        function (count) { count <= total },
         function (from, to) { Empty },
         _,
         logical.counter_assoc,
@@ -83,8 +83,8 @@ pub rule = function (value: u64) -> Phase {
 // the two apart: a tracked function takes one apart, with the fact that says
 // which it is.
 pub Guarded = tracked type (P: tracked Type, book: Name, tickets: Nat, state: u64) {
-    Free(inner: P, zero: Eq(state, 0)),
-    Taken(ticket: Tickets(book, tickets, 1), busy: Eq(rule(state), .Held)),
+    Free(inner: P, zero: state == 0),
+    Taken(ticket: Tickets(book, tickets, 1), busy: rule(state) == .Held),
 };
 
 // The content of the invariant: the flag, with its state and its last write,
@@ -123,11 +123,11 @@ pub make = tracked function (
     level: Nat,
     thread: ThreadId,
     bound: Bound,
-    deep: Lt(depth(P), level),
+    deep: depth(P) < level,
     plain: NoMask(P),
     above: Below(level, bound),
     tickets: Nat,
-    some: Lt(0, tickets),
+    some: 0 < tickets,
     access: Access(flag, 0),
     inner: P,
     mask: Mask(thread, bound),
@@ -191,7 +191,7 @@ settle = tracked function (
     last: Write,
     here: View,
     found: ghost u64,
-    ok: Dec(Eq(found, 0)),
+    ok: Dec(found == 0),
     saw: In(here),
     held: At(Guarded(P, book, tickets, old), view(last)),
     ticket: Tickets(book, tickets, 1),
@@ -352,7 +352,7 @@ pub try_lock = function (
     mask: Mask(thread, bound),
 ) -> (
     found: ghost u64,
-    ok: Dec(Eq(found, 0)),
+    ok: Dec(found == 0),
     got: match ok {
         .Yes { (inner: P, guard: Guard(flag, id)) }
         .No { (ticket: Tickets(book, tickets, 1)) }
@@ -397,7 +397,7 @@ own_turn = tracked function (
     saw: In(view(r)),
     cell: Cell(flag, id, rule, old, last),
     turn: Turn(flag, id, r),
-) -> (cell, turn: Turn(flag, id, last), saw: In(view(last)), busy: Eq(rule(old), .Held)) {
+) -> (cell, turn: Turn(flag, id, last), saw: In(view(last)), busy: rule(old) == .Held) {
     (same = is_last, held = held_flag) = atomic.turn_last(at = flag);
     .Refl = is_last;
     (saw = saw, busy = held_flag)
@@ -410,7 +410,7 @@ was_held = tracked function (
     book: Name,
     tickets: Nat,
     old: ghost u64,
-    busy: Eq(rule(old), .Held),
+    busy: rule(old) == .Held,
     held: Guarded(P, book, tickets, old),
 ) -> (ticket: Tickets(book, tickets, 1)) {
     match held {
@@ -489,7 +489,7 @@ only_free = tracked function (
     state: ghost u64,
     all: Tickets(book, tickets, tickets),
     held: Guarded(P, book, tickets, state),
-) -> (zero: Eq(state, 0), inner: P) {
+) -> (zero: state == 0, inner: P) {
     match held {
         .Free {
             logical.forget(own = all);
@@ -524,7 +524,7 @@ pub cancel = tracked function (
     seen: Seen(flag, id, 1),
     all: Tickets(book, tickets, tickets),
     mask: Mask(thread, bound),
-) -> (state: ghost u64, access: Access(flag, state), zero: Eq(state, 0), inner: P, mask) {
+) -> (state: ghost u64, access: Access(flag, state), zero: state == 0, inner: P, mask) {
     (inside = (w = last)) = invariant.cancel(handle = shared, above = above);
     (saw = seen_last) = atomic.whole_seen(at = flag);
     (held = guarded) = atomic.at_elim();

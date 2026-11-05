@@ -48,7 +48,7 @@ pub extern resolve: function (
     filled: Filled(value),
     valid: Valid(V, to_bytes(value)),
     prophecy: Prophecy(name, values),
-) -> (rest: List(V), same: Eq(values, .Cons(value, rest)), prophecy: Prophecy(name, rest));
+) -> (rest: List(V), same: values == .Cons(value, rest), prophecy: Prophecy(name, rest));
 
 // Ends a prophecy: nothing resolves it again. What its list still holds is
 // never learned.

@@ -82,8 +82,8 @@ pub rat_abs = function (x: Rat) -> Rat {
 
 pub rat_add = function (x: Rat, y: Rat) -> Rat {
     rat_fraction(
-        int_add(int_mul(rat_top(x), .NonNeg(rat_bottom(y))), int_mul(rat_top(y), .NonNeg(rat_bottom(x)))),
-        mul(rat_bottom(x), rat_bottom(y)),
+        rat_top(x) * .NonNeg(rat_bottom(y)) + rat_top(y) * .NonNeg(rat_bottom(x)),
+        rat_bottom(x) * rat_bottom(y),
     )
 };
 
@@ -92,7 +92,7 @@ pub rat_sub = function (x: Rat, y: Rat) -> Rat {
 };
 
 pub rat_mul = function (x: Rat, y: Rat) -> Rat {
-    rat_fraction(int_mul(rat_top(x), rat_top(y)), mul(rat_bottom(x), rat_bottom(y)))
+    rat_fraction(rat_top(x) * rat_top(y), rat_bottom(x) * rat_bottom(y))
 };
 
 // 1 / x, and 0 at zero, as `div` of the prelude is 0 at a divisor of zero.
@@ -112,11 +112,11 @@ pub rat_div = function (x: Rat, y: Rat) -> Rat {
 // ---- The orders ------------------------------------------------------------
 
 pub RatLe = function (x: Rat, y: Rat) -> ghost Type {
-    IntLe(int_mul(rat_top(x), .NonNeg(rat_bottom(y))), int_mul(rat_top(y), .NonNeg(rat_bottom(x))))
+    rat_top(x) * .NonNeg(rat_bottom(y)) <= rat_top(y) * .NonNeg(rat_bottom(x))
 };
 
 pub RatLt = function (x: Rat, y: Rat) -> ghost Type {
-    IntLt(int_mul(rat_top(x), .NonNeg(rat_bottom(y))), int_mul(rat_top(y), .NonNeg(rat_bottom(x))))
+    rat_top(x) * .NonNeg(rat_bottom(y)) < rat_top(y) * .NonNeg(rat_bottom(x))
 };
 
 // ---- Fractions -------------------------------------------------------------
@@ -124,7 +124,7 @@ pub RatLt = function (x: Rat, y: Rat) -> ghost Type {
 // of its two numbers, and the numerator and denominator of a rational give it
 // back.
 
-pub rat_bottom_pos = function (x: Rat) -> Lt(0, rat_bottom(x)) {
+pub rat_bottom_pos = function (x: Rat) -> 0 < rat_bottom(x) {
     match x {
         .Zero { _ }
         .Pos(p) { part_bottom_pos(p) }
@@ -133,21 +133,21 @@ pub rat_bottom_pos = function (x: Rat) -> Lt(0, rat_bottom(x)) {
 };
 
 // The fraction of a numerator above zero, and of one below it.
-fraction_pos = function (n: Nat, d: Nat, above: Lt(0, n)) -> Eq(rat_fraction(.NonNeg(n), d), Rat.Pos(part_fraction(n, d))) {
+fraction_pos = function (n: Nat, d: Nat, above: 0 < n) -> rat_fraction(.NonNeg(n), d) == Rat.Pos(part_fraction(n, d)) {
     match n {
         .Zero { absurd() }
         .Succ(m) { .Refl }
     }
 };
 
-fraction_neg = function (n: Nat, d: Nat, above: Lt(0, n)) -> Eq(rat_fraction(int_diff(0, n), d), Rat.Neg(part_fraction(n, d))) {
+fraction_neg = function (n: Nat, d: Nat, above: 0 < n) -> rat_fraction(int_diff(0, n), d) == Rat.Neg(part_fraction(n, d)) {
     match n {
         .Zero { absurd() }
         .Succ(m) { .Refl }
     }
 };
 
-pub rat_fraction_top_bottom = function (x: Rat) -> Eq(rat_fraction(rat_top(x), rat_bottom(x)), x) {
+pub rat_fraction_top_bottom = function (x: Rat) -> rat_fraction(rat_top(x), rat_bottom(x)) == x {
     match x {
         .Zero { .Refl }
         .Pos(p) {
@@ -166,10 +166,7 @@ pub rat_fraction_top_bottom = function (x: Rat) -> Eq(rat_fraction(rat_top(x), r
 };
 
 // The numerator and the denominator of a fraction are in its ratio.
-pub rat_fraction_cross = function (n: Int, d: Nat, pos: Lt(0, d)) -> Eq(
-    int_mul(rat_top(rat_fraction(n, d)), .NonNeg(d)),
-    int_mul(n, .NonNeg(rat_bottom(rat_fraction(n, d)))),
-) {
+pub rat_fraction_cross = function (n: Int, d: Nat, pos: 0 < d) -> rat_top(rat_fraction(n, d)) * .NonNeg(d) == n * .NonNeg(rat_bottom(rat_fraction(n, d))) {
     match n {
         .NonNeg(a) {
             match a {
@@ -195,10 +192,10 @@ pub rat_fraction_eq = function (
     d1: Nat,
     n2: Int,
     d2: Nat,
-    pos1: Lt(0, d1),
-    pos2: Lt(0, d2),
-    cross: Eq(int_mul(n1, .NonNeg(d2)), int_mul(n2, .NonNeg(d1))),
-) -> Eq(rat_fraction(n1, d1), rat_fraction(n2, d2)) {
+    pos1: 0 < d1,
+    pos2: 0 < d2,
+    cross: n1 * .NonNeg(d2) == n2 * .NonNeg(d1),
+) -> rat_fraction(n1, d1) == rat_fraction(n2, d2) {
     match n1 {
         .NonNeg(a1) {
             match n2 {
@@ -214,7 +211,7 @@ pub rat_fraction_eq = function (
                             match a2 {
                                 .Zero { absurd() }
                                 .Succ(m2) {
-                                    same: Eq(mul(a1, d2), mul(a2, d1)) = _;
+                                    same: a1 * d2 == a2 * d1 = _;
                                     cong(function (q) { Rat.Pos(q) }, part_fraction_eq(a1, d1, a2, d2, pos1, pos2, same))
                                 }
                             }
@@ -228,7 +225,7 @@ pub rat_fraction_eq = function (
             match n2 {
                 .NonNeg(a2) { absurd() }
                 .Neg(p2) {
-                    same: Eq(mul(.Succ(p1), d2), mul(.Succ(p2), d1)) = _;
+                    same: .Succ(p1) * d2 == .Succ(p2) * d1 = _;
                     cong(function (q) { Rat.Neg(q) }, part_fraction_eq(.Succ(p1), d1, .Succ(p2), d2, pos1, pos2, same))
                 }
             }
@@ -243,44 +240,41 @@ pub rat_fraction_eq = function (
 cross_add = function (
     n1: Int, d1: Nat, m1: Int, e1: Nat,
     n2: Int, d2: Nat, m2: Int, e2: Nat,
-    first: Eq(int_mul(n1, .NonNeg(e1)), int_mul(m1, .NonNeg(d1))),
-    second: Eq(int_mul(n2, .NonNeg(e2)), int_mul(m2, .NonNeg(d2))),
-) -> Eq(
-    int_mul(int_add(int_mul(n1, .NonNeg(d2)), int_mul(n2, .NonNeg(d1))), .NonNeg(mul(e1, e2))),
-    int_mul(int_add(int_mul(m1, .NonNeg(e2)), int_mul(m2, .NonNeg(e1))), .NonNeg(mul(d1, d2))),
-) {
+    first: n1 * .NonNeg(e1) == m1 * .NonNeg(d1),
+    second: n2 * .NonNeg(e2) == m2 * .NonNeg(d2),
+) -> { n1 * .NonNeg(d2) + n2 * .NonNeg(d1) } * .NonNeg(e1 * e2) == { m1 * .NonNeg(e2) + m2 * .NonNeg(e1) } * .NonNeg(d1 * d2) {
     D1 = Int.NonNeg(d1);
     D2 = Int.NonNeg(d2);
     E1 = Int.NonNeg(e1);
     E2 = Int.NonNeg(e2);
-    left = int_mul_add_left(int_mul(n1, D2), int_mul(n2, D1), int_mul(E1, E2));
+    left = int_mul_add_left(n1 * D2, n2 * D1, E1 * E2);
     l1 = int_mul_swap(n1, D2, E1, E2);
-    l2 = cong(function (u) { int_mul(u, int_mul(D2, E2)) }, first);
-    l3 = cong(function (v) { int_mul(int_mul(n2, D1), v) }, int_mul_comm(E1, E2));
+    l2 = cong(function (u) { u * { D2 * E2 } }, first);
+    l3 = cong(function (v) { n2 * D1 * v }, int_mul_comm(E1, E2));
     l4 = int_mul_swap(n2, D1, E2, E1);
-    l5 = cong(function (u) { int_mul(u, int_mul(D1, E1)) }, second);
-    right = int_mul_add_left(int_mul(m1, E2), int_mul(m2, E1), int_mul(D1, D2));
+    l5 = cong(function (u) { u * { D1 * E1 } }, second);
+    right = int_mul_add_left(m1 * E2, m2 * E1, D1 * D2);
     r1 = int_mul_swap(m1, E2, D1, D2);
-    r2 = cong(function (v) { int_mul(int_mul(m1, D1), v) }, int_mul_comm(E2, D2));
-    r3 = cong(function (v) { int_mul(int_mul(m2, E1), v) }, int_mul_comm(D1, D2));
+    r2 = cong(function (v) { m1 * D1 * v }, int_mul_comm(E2, D2));
+    r3 = cong(function (v) { m2 * E1 * v }, int_mul_comm(D1, D2));
     r4 = int_mul_swap(m2, E1, D2, D1);
-    r5 = cong(function (v) { int_mul(int_mul(m2, D2), v) }, int_mul_comm(E1, D1));
+    r5 = cong(function (v) { m2 * D2 * v }, int_mul_comm(E1, D1));
     _
 };
 
 cross_mul = function (
     n1: Int, d1: Nat, m1: Int, e1: Nat,
     n2: Int, d2: Nat, m2: Int, e2: Nat,
-    first: Eq(int_mul(n1, .NonNeg(e1)), int_mul(m1, .NonNeg(d1))),
-    second: Eq(int_mul(n2, .NonNeg(e2)), int_mul(m2, .NonNeg(d2))),
-) -> Eq(int_mul(int_mul(n1, n2), .NonNeg(mul(e1, e2))), int_mul(int_mul(m1, m2), .NonNeg(mul(d1, d2)))) {
+    first: n1 * .NonNeg(e1) == m1 * .NonNeg(d1),
+    second: n2 * .NonNeg(e2) == m2 * .NonNeg(d2),
+) -> n1 * n2 * .NonNeg(e1 * e2) == m1 * m2 * .NonNeg(d1 * d2) {
     D1 = Int.NonNeg(d1);
     D2 = Int.NonNeg(d2);
     E1 = Int.NonNeg(e1);
     E2 = Int.NonNeg(e2);
     one = int_mul_swap(n1, n2, E1, E2);
-    two = cong(function (u) { int_mul(u, int_mul(n2, E2)) }, first);
-    three = cong(function (v) { int_mul(int_mul(m1, D1), v) }, second);
+    two = cong(function (u) { u * { n2 * E2 } }, first);
+    three = cong(function (v) { m1 * D1 * v }, second);
     four = int_mul_swap(m1, D1, m2, D2);
     _
 };
@@ -289,68 +283,65 @@ cross_mul = function (
 cross_le = function (
     n1: Int, d1: Nat, m1: Int, e1: Nat,
     n2: Int, d2: Nat, m2: Int, e2: Nat,
-    pos_d1: Lt(0, d1), pos_d2: Lt(0, d2), pos_e1: Lt(0, e1), pos_e2: Lt(0, e2),
-    first: Eq(int_mul(n1, .NonNeg(e1)), int_mul(m1, .NonNeg(d1))),
-    second: Eq(int_mul(n2, .NonNeg(e2)), int_mul(m2, .NonNeg(d2))),
-    le: IntLe(int_mul(n1, .NonNeg(d2)), int_mul(n2, .NonNeg(d1))),
-) -> IntLe(int_mul(m1, .NonNeg(e2)), int_mul(m2, .NonNeg(e1))) {
+    pos_d1: 0 < d1, pos_d2: 0 < d2, pos_e1: 0 < e1, pos_e2: 0 < e2,
+    first: n1 * .NonNeg(e1) == m1 * .NonNeg(d1),
+    second: n2 * .NonNeg(e2) == m2 * .NonNeg(d2),
+    le: n1 * .NonNeg(d2) <= n2 * .NonNeg(d1),
+) -> m1 * .NonNeg(e2) <= m2 * .NonNeg(e1) {
     D1 = Int.NonNeg(d1);
     D2 = Int.NonNeg(d2);
     E1 = Int.NonNeg(e1);
     E2 = Int.NonNeg(e2);
-    scaled = int_mul_le(int_mul(n1, D2), int_mul(n2, D1), mul(e1, e2), le);
+    scaled = int_mul_le(n1 * D2, n2 * D1, e1 * e2, le);
     l1 = int_mul_swap(n1, D2, E1, E2);
-    l2 = cong(function (u) { int_mul(u, int_mul(D2, E2)) }, first);
-    l3 = cong(function (v) { int_mul(int_mul(n2, D1), v) }, int_mul_comm(E1, E2));
+    l2 = cong(function (u) { u * { D2 * E2 } }, first);
+    l3 = cong(function (v) { n2 * D1 * v }, int_mul_comm(E1, E2));
     l4 = int_mul_swap(n2, D1, E2, E1);
-    l5 = cong(function (u) { int_mul(u, int_mul(D1, E1)) }, second);
+    l5 = cong(function (u) { u * { D1 * E1 } }, second);
     r1 = int_mul_swap(m1, E2, D1, D2);
-    r2 = cong(function (v) { int_mul(int_mul(m1, D1), v) }, int_mul_comm(E2, D2));
-    r3 = cong(function (v) { int_mul(int_mul(m2, E1), v) }, int_mul_comm(D1, D2));
+    r2 = cong(function (v) { m1 * D1 * v }, int_mul_comm(E2, D2));
+    r3 = cong(function (v) { m2 * E1 * v }, int_mul_comm(D1, D2));
     r4 = int_mul_swap(m2, E1, D2, D1);
-    r5 = cong(function (v) { int_mul(int_mul(m2, D2), v) }, int_mul_comm(E1, D1));
+    r5 = cong(function (v) { m2 * D2 * v }, int_mul_comm(E1, D1));
     bottom = mul_pos(d1, d2, pos_d1, pos_d2);
-    after: IntLe(int_mul(int_mul(m1, E2), .NonNeg(mul(d1, d2))), int_mul(int_mul(m2, E1), .NonNeg(mul(d1, d2)))) = _;
-    int_mul_le_cancel(int_mul(m1, E2), int_mul(m2, E1), mul(d1, d2), bottom, after)
+    after: m1 * E2 * .NonNeg(d1 * d2) <= m2 * E1 * .NonNeg(d1 * d2) = _;
+    int_mul_le_cancel(m1 * E2, m2 * E1, d1 * d2, bottom, after)
 };
 
 cross_lt = function (
     n1: Int, d1: Nat, m1: Int, e1: Nat,
     n2: Int, d2: Nat, m2: Int, e2: Nat,
-    pos_d1: Lt(0, d1), pos_d2: Lt(0, d2), pos_e1: Lt(0, e1), pos_e2: Lt(0, e2),
-    first: Eq(int_mul(n1, .NonNeg(e1)), int_mul(m1, .NonNeg(d1))),
-    second: Eq(int_mul(n2, .NonNeg(e2)), int_mul(m2, .NonNeg(d2))),
-    lt: IntLt(int_mul(n1, .NonNeg(d2)), int_mul(n2, .NonNeg(d1))),
-) -> IntLt(int_mul(m1, .NonNeg(e2)), int_mul(m2, .NonNeg(e1))) {
+    pos_d1: 0 < d1, pos_d2: 0 < d2, pos_e1: 0 < e1, pos_e2: 0 < e2,
+    first: n1 * .NonNeg(e1) == m1 * .NonNeg(d1),
+    second: n2 * .NonNeg(e2) == m2 * .NonNeg(d2),
+    lt: n1 * .NonNeg(d2) < n2 * .NonNeg(d1),
+) -> m1 * .NonNeg(e2) < m2 * .NonNeg(e1) {
     D1 = Int.NonNeg(d1);
     D2 = Int.NonNeg(d2);
     E1 = Int.NonNeg(e1);
     E2 = Int.NonNeg(e2);
     top = mul_pos(e1, e2, pos_e1, pos_e2);
-    scaled = int_mul_lt(int_mul(n1, D2), int_mul(n2, D1), mul(e1, e2), top, lt);
+    scaled = int_mul_lt(n1 * D2, n2 * D1, e1 * e2, top, lt);
     l1 = int_mul_swap(n1, D2, E1, E2);
-    l2 = cong(function (u) { int_mul(u, int_mul(D2, E2)) }, first);
-    l3 = cong(function (v) { int_mul(int_mul(n2, D1), v) }, int_mul_comm(E1, E2));
+    l2 = cong(function (u) { u * { D2 * E2 } }, first);
+    l3 = cong(function (v) { n2 * D1 * v }, int_mul_comm(E1, E2));
     l4 = int_mul_swap(n2, D1, E2, E1);
-    l5 = cong(function (u) { int_mul(u, int_mul(D1, E1)) }, second);
+    l5 = cong(function (u) { u * { D1 * E1 } }, second);
     r1 = int_mul_swap(m1, E2, D1, D2);
-    r2 = cong(function (v) { int_mul(int_mul(m1, D1), v) }, int_mul_comm(E2, D2));
-    r3 = cong(function (v) { int_mul(int_mul(m2, E1), v) }, int_mul_comm(D1, D2));
+    r2 = cong(function (v) { m1 * D1 * v }, int_mul_comm(E2, D2));
+    r3 = cong(function (v) { m2 * E1 * v }, int_mul_comm(D1, D2));
     r4 = int_mul_swap(m2, E1, D2, D1);
-    r5 = cong(function (v) { int_mul(int_mul(m2, D2), v) }, int_mul_comm(E1, D1));
+    r5 = cong(function (v) { m2 * D2 * v }, int_mul_comm(E1, D1));
     bottom = mul_pos(d1, d2, pos_d1, pos_d2);
-    after: IntLt(int_mul(int_mul(m1, E2), .NonNeg(mul(d1, d2))), int_mul(int_mul(m2, E1), .NonNeg(mul(d1, d2)))) = _;
-    int_mul_lt_cancel(int_mul(m1, E2), int_mul(m2, E1), mul(d1, d2), bottom, after)
+    after: m1 * E2 * .NonNeg(d1 * d2) < m2 * E1 * .NonNeg(d1 * d2) = _;
+    int_mul_lt_cancel(m1 * E2, m2 * E1, d1 * d2, bottom, after)
 };
 
 // ---- The functions on fractions --------------------------------------------
 // Each function and each order reads a fraction as the one in lowest terms
 // would be read, so a proof may compute over any fraction of a ratio.
 
-pub rat_add_fraction = function (n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: Lt(0, d1), pos2: Lt(0, d2)) -> Eq(
-    rat_add(rat_fraction(n1, d1), rat_fraction(n2, d2)),
-    rat_fraction(int_add(int_mul(n1, .NonNeg(d2)), int_mul(n2, .NonNeg(d1))), mul(d1, d2)),
-) {
+pub rat_add_fraction = function (n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: 0 < d1, pos2: 0 < d2) -> rat_add(rat_fraction(n1, d1), rat_fraction(n2, d2)) == rat_fraction(n1 * .NonNeg(d2) + n2 * .NonNeg(d1), d1 * d2) {
     a = rat_fraction(n1, d1);
     b = rat_fraction(n2, d2);
     same = cross_add(
@@ -358,18 +349,18 @@ pub rat_add_fraction = function (n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: Lt(0,
         rat_fraction_cross(n1, d1, pos1), rat_fraction_cross(n2, d2, pos2),
     );
     rat_fraction_eq(
-        int_add(int_mul(rat_top(a), .NonNeg(rat_bottom(b))), int_mul(rat_top(b), .NonNeg(rat_bottom(a)))),
-        mul(rat_bottom(a), rat_bottom(b)),
-        int_add(int_mul(n1, .NonNeg(d2)), int_mul(n2, .NonNeg(d1))),
-        mul(d1, d2),
+        rat_top(a) * .NonNeg(rat_bottom(b)) + rat_top(b) * .NonNeg(rat_bottom(a)),
+        rat_bottom(a) * rat_bottom(b),
+        n1 * .NonNeg(d2) + n2 * .NonNeg(d1),
+        d1 * d2,
         mul_pos(rat_bottom(a), rat_bottom(b), rat_bottom_pos(a), rat_bottom_pos(b)),
         mul_pos(d1, d2, pos1, pos2),
         same,
     )
 };
 
-pub rat_mul_fraction = function (n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: Lt(0, d1), pos2: Lt(0, d2))
-    -> Eq(rat_mul(rat_fraction(n1, d1), rat_fraction(n2, d2)), rat_fraction(int_mul(n1, n2), mul(d1, d2))) {
+pub rat_mul_fraction = function (n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: 0 < d1, pos2: 0 < d2)
+    -> rat_mul(rat_fraction(n1, d1), rat_fraction(n2, d2)) == rat_fraction(n1 * n2, d1 * d2) {
     a = rat_fraction(n1, d1);
     b = rat_fraction(n2, d2);
     same = cross_mul(
@@ -377,10 +368,10 @@ pub rat_mul_fraction = function (n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: Lt(0,
         rat_fraction_cross(n1, d1, pos1), rat_fraction_cross(n2, d2, pos2),
     );
     rat_fraction_eq(
-        int_mul(rat_top(a), rat_top(b)),
-        mul(rat_bottom(a), rat_bottom(b)),
-        int_mul(n1, n2),
-        mul(d1, d2),
+        rat_top(a) * rat_top(b),
+        rat_bottom(a) * rat_bottom(b),
+        n1 * n2,
+        d1 * d2,
         mul_pos(rat_bottom(a), rat_bottom(b), rat_bottom_pos(a), rat_bottom_pos(b)),
         mul_pos(d1, d2, pos1, pos2),
         same,
@@ -389,8 +380,8 @@ pub rat_mul_fraction = function (n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: Lt(0,
 
 // The orders of two fractions are those of their cross products, both ways.
 pub rat_le_fraction = function (
-    n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: Lt(0, d1), pos2: Lt(0, d2),
-    le: IntLe(int_mul(n1, .NonNeg(d2)), int_mul(n2, .NonNeg(d1))),
+    n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: 0 < d1, pos2: 0 < d2,
+    le: n1 * .NonNeg(d2) <= n2 * .NonNeg(d1),
 ) -> RatLe(rat_fraction(n1, d1), rat_fraction(n2, d2)) {
     a = rat_fraction(n1, d1);
     b = rat_fraction(n2, d2);
@@ -402,9 +393,9 @@ pub rat_le_fraction = function (
 };
 
 pub rat_fraction_le = function (
-    n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: Lt(0, d1), pos2: Lt(0, d2),
+    n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: 0 < d1, pos2: 0 < d2,
     le: RatLe(rat_fraction(n1, d1), rat_fraction(n2, d2)),
-) -> IntLe(int_mul(n1, .NonNeg(d2)), int_mul(n2, .NonNeg(d1))) {
+) -> n1 * .NonNeg(d2) <= n2 * .NonNeg(d1) {
     a = rat_fraction(n1, d1);
     b = rat_fraction(n2, d2);
     cross_le(
@@ -415,8 +406,8 @@ pub rat_fraction_le = function (
 };
 
 pub rat_lt_fraction = function (
-    n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: Lt(0, d1), pos2: Lt(0, d2),
-    lt: IntLt(int_mul(n1, .NonNeg(d2)), int_mul(n2, .NonNeg(d1))),
+    n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: 0 < d1, pos2: 0 < d2,
+    lt: n1 * .NonNeg(d2) < n2 * .NonNeg(d1),
 ) -> RatLt(rat_fraction(n1, d1), rat_fraction(n2, d2)) {
     a = rat_fraction(n1, d1);
     b = rat_fraction(n2, d2);
@@ -428,9 +419,9 @@ pub rat_lt_fraction = function (
 };
 
 pub rat_fraction_lt = function (
-    n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: Lt(0, d1), pos2: Lt(0, d2),
+    n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: 0 < d1, pos2: 0 < d2,
     lt: RatLt(rat_fraction(n1, d1), rat_fraction(n2, d2)),
-) -> IntLt(int_mul(n1, .NonNeg(d2)), int_mul(n2, .NonNeg(d1))) {
+) -> n1 * .NonNeg(d2) < n2 * .NonNeg(d1) {
     a = rat_fraction(n1, d1);
     b = rat_fraction(n2, d2);
     cross_lt(
@@ -441,56 +432,56 @@ pub rat_fraction_lt = function (
 };
 
 // A fraction reads only its ratio: a factor of both numbers changes nothing.
-pub rat_fraction_scale = function (n: Int, d: Nat, k: Nat, pos: Lt(0, d), factor: Lt(0, k))
-    -> Eq(rat_fraction(int_mul(n, .NonNeg(k)), mul(d, k)), rat_fraction(n, d)) {
+pub rat_fraction_scale = function (n: Int, d: Nat, k: Nat, pos: 0 < d, factor: 0 < k)
+    -> rat_fraction(n * .NonNeg(k), d * k) == rat_fraction(n, d) {
     one = int_mul_assoc(n, .NonNeg(k), .NonNeg(d));
-    two = cong(function (v) { int_mul(n, Int.NonNeg(v)) }, mul_comm(k, d));
-    cross: Eq(int_mul(int_mul(n, .NonNeg(k)), .NonNeg(d)), int_mul(n, .NonNeg(mul(d, k)))) = _;
-    rat_fraction_eq(int_mul(n, .NonNeg(k)), mul(d, k), n, d, mul_pos(d, k, pos, factor), pos, cross)
+    two = cong(function (v) { n * Int.NonNeg(v) }, mul_comm(k, d));
+    cross: n * .NonNeg(k) * .NonNeg(d) == n * .NonNeg(d * k) = _;
+    rat_fraction_eq(n * .NonNeg(k), d * k, n, d, mul_pos(d, k, pos, factor), pos, cross)
 };
 
 // ---- The laws of the arithmetic --------------------------------------------
 
-pub rat_add_comm = function (x: Rat, y: Rat) -> Eq(rat_add(x, y), rat_add(y, x)) {
-    A = int_mul(rat_top(x), .NonNeg(rat_bottom(y)));
-    B = int_mul(rat_top(y), .NonNeg(rat_bottom(x)));
-    tops: Eq(int_add(A, B), int_add(B, A)) = _;
+pub rat_add_comm = function (x: Rat, y: Rat) -> rat_add(x, y) == rat_add(y, x) {
+    A = rat_top(x) * .NonNeg(rat_bottom(y));
+    B = rat_top(y) * .NonNeg(rat_bottom(x));
+    tops: A + B == B + A = _;
     trans(
-        cong(function (n) { rat_fraction(n, mul(rat_bottom(x), rat_bottom(y))) }, tops),
-        cong(function (m) { rat_fraction(int_add(B, A), m) }, mul_comm(rat_bottom(x), rat_bottom(y))),
+        cong(function (n) { rat_fraction(n, rat_bottom(x) * rat_bottom(y)) }, tops),
+        cong(function (m) { rat_fraction(B + A, m) }, mul_comm(rat_bottom(x), rat_bottom(y))),
     )
 };
 
-pub rat_add_zero = function (x: Rat) -> Eq(rat_add(x, .Zero), x) {
-    tops: Eq(int_add(int_mul(rat_top(x), .NonNeg(1)), int_mul(0, .NonNeg(rat_bottom(x)))), rat_top(x)) = _;
-    bottoms: Eq(mul(rat_bottom(x), 1), rat_bottom(x)) = _;
+pub rat_add_zero = function (x: Rat) -> rat_add(x, .Zero) == x {
+    tops: rat_top(x) * .NonNeg(1) + int_mul(0, .NonNeg(rat_bottom(x))) == rat_top(x) = _;
+    bottoms: rat_bottom(x) * 1 == rat_bottom(x) = _;
     trans(
-        cong(function (n) { rat_fraction(n, mul(rat_bottom(x), 1)) }, tops),
+        cong(function (n) { rat_fraction(n, rat_bottom(x) * 1) }, tops),
         trans(cong(function (m) { rat_fraction(rat_top(x), m) }, bottoms), rat_fraction_top_bottom(x = x)),
     )
 };
 
-pub rat_add_neg = function (x: Rat) -> Eq(rat_add(x, rat_neg(x)), .Zero) {
+pub rat_add_neg = function (x: Rat) -> rat_add(x, rat_neg(x)) == .Zero {
     match x {
         .Zero { .Refl }
         .Pos(p) {
             T = part_top(p);
             B = part_bottom(p);
             split = int_mul_diff(0, T, B, 0);
-            zero: Eq(int_add(int_mul(.NonNeg(T), .NonNeg(B)), int_mul(int_diff(0, T), .NonNeg(B))), 0) = _;
-            cong(function (n) { rat_fraction(n, mul(B, B)) }, zero)
+            zero: int_mul(.NonNeg(T), .NonNeg(B)) + int_diff(0, T) * .NonNeg(B) == 0 = _;
+            cong(function (n) { rat_fraction(n, B * B) }, zero)
         }
         .Neg(p) {
             T = part_top(p);
             B = part_bottom(p);
             split = int_mul_diff(0, T, B, 0);
-            zero: Eq(int_add(int_mul(int_diff(0, T), .NonNeg(B)), int_mul(.NonNeg(T), .NonNeg(B))), 0) = _;
-            cong(function (n) { rat_fraction(n, mul(B, B)) }, zero)
+            zero: int_diff(0, T) * .NonNeg(B) + int_mul(.NonNeg(T), .NonNeg(B)) == 0 = _;
+            cong(function (n) { rat_fraction(n, B * B) }, zero)
         }
     }
 };
 
-pub rat_add_assoc = function (x: Rat, y: Rat, z: Rat) -> Eq(rat_add(rat_add(x, y), z), rat_add(x, rat_add(y, z))) {
+pub rat_add_assoc = function (x: Rat, y: Rat, z: Rat) -> rat_add(rat_add(x, y), z) == rat_add(x, rat_add(y, z)) {
     tx = rat_top(x);
     ty = rat_top(y);
     tz = rat_top(z);
@@ -500,60 +491,60 @@ pub rat_add_assoc = function (x: Rat, y: Rat, z: Rat) -> Eq(rat_add(rat_add(x, y
     Dx = Int.NonNeg(bx);
     Dy = Int.NonNeg(by);
     Dz = Int.NonNeg(bz);
-    xy = int_add(int_mul(tx, Dy), int_mul(ty, Dx));
-    yz = int_add(int_mul(ty, Dz), int_mul(tz, Dy));
+    xy = tx * Dy + ty * Dx;
+    yz = ty * Dz + tz * Dy;
     left = trans(
         cong(function (w) { rat_add(rat_add(x, y), w) }, sym(rat_fraction_top_bottom(x = z))),
-        rat_add_fraction(xy, mul(bx, by), tz, bz, mul_pos(bx, by, rat_bottom_pos(x), rat_bottom_pos(y)), rat_bottom_pos(z)),
+        rat_add_fraction(xy, bx * by, tz, bz, mul_pos(bx, by, rat_bottom_pos(x), rat_bottom_pos(y)), rat_bottom_pos(z)),
     );
     right = trans(
         cong(function (w) { rat_add(w, rat_add(y, z)) }, sym(rat_fraction_top_bottom(x = x))),
-        rat_add_fraction(tx, bx, yz, mul(by, bz), rat_bottom_pos(x), mul_pos(by, bz, rat_bottom_pos(y), rat_bottom_pos(z))),
+        rat_add_fraction(tx, bx, yz, by * bz, rat_bottom_pos(x), mul_pos(by, bz, rat_bottom_pos(y), rat_bottom_pos(z))),
     );
-    l1 = int_mul_add_left(int_mul(tx, Dy), int_mul(ty, Dx), Dz);
-    r1 = int_mul_add_left(int_mul(ty, Dz), int_mul(tz, Dy), Dx);
+    l1 = int_mul_add_left(tx * Dy, ty * Dx, Dz);
+    r1 = int_mul_add_left(ty * Dz, tz * Dy, Dx);
     a1 = int_mul_assoc(tx, Dy, Dz);
     a2 = int_mul_right_comm(ty, Dx, Dz);
     a3 = int_mul_assoc(tz, Dy, Dx);
-    a4 = cong(function (v) { int_mul(tz, v) }, int_mul_comm(Dx, Dy));
-    left_top = int_add(int_mul(xy, Dz), int_mul(tz, .NonNeg(mul(bx, by))));
-    right_top = int_add(int_mul(tx, .NonNeg(mul(by, bz))), int_mul(yz, Dx));
-    tops: Eq(left_top, right_top) = _;
+    a4 = cong(function (v) { tz * v }, int_mul_comm(Dx, Dy));
+    left_top = xy * Dz + tz * .NonNeg(bx * by);
+    right_top = tx * .NonNeg(by * bz) + yz * Dx;
+    tops: left_top == right_top = _;
     bottoms = mul_assoc(bx, by, bz);
     trans(
         left,
         trans(
-            cong(function (n) { rat_fraction(n, mul(mul(bx, by), bz)) }, tops),
+            cong(function (n) { rat_fraction(n, bx * by * bz) }, tops),
             trans(cong(function (m) { rat_fraction(right_top, m) }, bottoms), sym(right)),
         ),
     )
 };
 
-pub rat_mul_comm = function (x: Rat, y: Rat) -> Eq(rat_mul(x, y), rat_mul(y, x)) {
+pub rat_mul_comm = function (x: Rat, y: Rat) -> rat_mul(x, y) == rat_mul(y, x) {
     trans(
-        cong(function (n) { rat_fraction(n, mul(rat_bottom(x), rat_bottom(y))) }, int_mul_comm(rat_top(x), rat_top(y))),
+        cong(function (n) { rat_fraction(n, rat_bottom(x) * rat_bottom(y)) }, int_mul_comm(rat_top(x), rat_top(y))),
         cong(
-            function (m) { rat_fraction(int_mul(rat_top(y), rat_top(x)), m) },
+            function (m) { rat_fraction(rat_top(y) * rat_top(x), m) },
             mul_comm(rat_bottom(x), rat_bottom(y)),
         ),
     )
 };
 
-pub rat_mul_one = function (x: Rat) -> Eq(rat_mul(x, int_rat(1)), x) {
-    tops: Eq(int_mul(rat_top(x), .NonNeg(1)), rat_top(x)) = _;
-    bottoms: Eq(mul(rat_bottom(x), 1), rat_bottom(x)) = _;
+pub rat_mul_one = function (x: Rat) -> rat_mul(x, int_rat(1)) == x {
+    tops: rat_top(x) * .NonNeg(1) == rat_top(x) = _;
+    bottoms: rat_bottom(x) * 1 == rat_bottom(x) = _;
     trans(
-        cong(function (n) { rat_fraction(n, mul(rat_bottom(x), 1)) }, tops),
+        cong(function (n) { rat_fraction(n, rat_bottom(x) * 1) }, tops),
         trans(cong(function (m) { rat_fraction(rat_top(x), m) }, bottoms), rat_fraction_top_bottom(x = x)),
     )
 };
 
-pub rat_mul_zero = function (x: Rat) -> Eq(rat_mul(x, .Zero), .Zero) {
-    tops: Eq(int_mul(rat_top(x), 0), 0) = _;
-    cong(function (n) { rat_fraction(n, mul(rat_bottom(x), 1)) }, tops)
+pub rat_mul_zero = function (x: Rat) -> rat_mul(x, .Zero) == .Zero {
+    tops: rat_top(x) * 0 == 0 = _;
+    cong(function (n) { rat_fraction(n, rat_bottom(x) * 1) }, tops)
 };
 
-pub rat_mul_assoc = function (x: Rat, y: Rat, z: Rat) -> Eq(rat_mul(rat_mul(x, y), z), rat_mul(x, rat_mul(y, z))) {
+pub rat_mul_assoc = function (x: Rat, y: Rat, z: Rat) -> rat_mul(rat_mul(x, y), z) == rat_mul(x, rat_mul(y, z)) {
     tx = rat_top(x);
     ty = rat_top(y);
     tz = rat_top(z);
@@ -562,23 +553,23 @@ pub rat_mul_assoc = function (x: Rat, y: Rat, z: Rat) -> Eq(rat_mul(rat_mul(x, y
     bz = rat_bottom(z);
     left = trans(
         cong(function (w) { rat_mul(rat_mul(x, y), w) }, sym(rat_fraction_top_bottom(x = z))),
-        rat_mul_fraction(int_mul(tx, ty), mul(bx, by), tz, bz, mul_pos(bx, by, rat_bottom_pos(x), rat_bottom_pos(y)), rat_bottom_pos(z)),
+        rat_mul_fraction(tx * ty, bx * by, tz, bz, mul_pos(bx, by, rat_bottom_pos(x), rat_bottom_pos(y)), rat_bottom_pos(z)),
     );
     right = trans(
         cong(function (w) { rat_mul(w, rat_mul(y, z)) }, sym(rat_fraction_top_bottom(x = x))),
-        rat_mul_fraction(tx, bx, int_mul(ty, tz), mul(by, bz), rat_bottom_pos(x), mul_pos(by, bz, rat_bottom_pos(y), rat_bottom_pos(z))),
+        rat_mul_fraction(tx, bx, ty * tz, by * bz, rat_bottom_pos(x), mul_pos(by, bz, rat_bottom_pos(y), rat_bottom_pos(z))),
     );
     trans(
         left,
         trans(
-            cong(function (n) { rat_fraction(n, mul(mul(bx, by), bz)) }, int_mul_assoc(tx, ty, tz)),
-            trans(cong(function (m) { rat_fraction(int_mul(tx, int_mul(ty, tz)), m) }, mul_assoc(bx, by, bz)), sym(right)),
+            cong(function (n) { rat_fraction(n, bx * by * bz) }, int_mul_assoc(tx, ty, tz)),
+            trans(cong(function (m) { rat_fraction(tx * { ty * tz }, m) }, mul_assoc(bx, by, bz)), sym(right)),
         ),
     )
 };
 
 // x (y + z) = x y + x z.
-pub rat_mul_add = function (x: Rat, y: Rat, z: Rat) -> Eq(rat_mul(x, rat_add(y, z)), rat_add(rat_mul(x, y), rat_mul(x, z))) {
+pub rat_mul_add = function (x: Rat, y: Rat, z: Rat) -> rat_mul(x, rat_add(y, z)) == rat_add(rat_mul(x, y), rat_mul(x, z)) {
     tx = rat_top(x);
     ty = rat_top(y);
     tz = rat_top(z);
@@ -591,42 +582,42 @@ pub rat_mul_add = function (x: Rat, y: Rat, z: Rat) -> Eq(rat_mul(x, rat_add(y, 
     px = rat_bottom_pos(x);
     py = rat_bottom_pos(y);
     pz = rat_bottom_pos(z);
-    yz = int_add(int_mul(ty, Dz), int_mul(tz, Dy));
+    yz = ty * Dz + tz * Dy;
     left = trans(
         cong(function (w) { rat_mul(w, rat_add(y, z)) }, sym(rat_fraction_top_bottom(x = x))),
-        rat_mul_fraction(tx, bx, yz, mul(by, bz), px, mul_pos(by, bz, py, pz)),
+        rat_mul_fraction(tx, bx, yz, by * bz, px, mul_pos(by, bz, py, pz)),
     );
-    right = rat_add_fraction(int_mul(tx, ty), mul(bx, by), int_mul(tx, tz), mul(bx, bz), mul_pos(bx, by, px, py), mul_pos(bx, bz, px, pz));
-    d1 = int_mul_add(tx, int_mul(ty, Dz), int_mul(tz, Dy));
-    d2 = int_mul_add_left(int_mul(tx, int_mul(ty, Dz)), int_mul(tx, int_mul(tz, Dy)), Dx);
+    right = rat_add_fraction(tx * ty, bx * by, tx * tz, bx * bz, mul_pos(bx, by, px, py), mul_pos(bx, bz, px, pz));
+    d1 = int_mul_add(tx, ty * Dz, tz * Dy);
+    d2 = int_mul_add_left(tx * { ty * Dz }, tx * { tz * Dy }, Dx);
     e1 = int_mul_assoc(tx, ty, Dz);
-    e2 = cong(function (u) { int_mul(u, Dx) }, e1);
-    e3 = int_mul_assoc(int_mul(tx, ty), Dz, Dx);
-    e4 = cong(function (v) { int_mul(int_mul(tx, ty), v) }, int_mul_comm(Dz, Dx));
+    e2 = cong(function (u) { u * Dx }, e1);
+    e3 = int_mul_assoc(tx * ty, Dz, Dx);
+    e4 = cong(function (v) { tx * ty * v }, int_mul_comm(Dz, Dx));
     f1 = int_mul_assoc(tx, tz, Dy);
-    f2 = cong(function (u) { int_mul(u, Dx) }, f1);
-    f3 = int_mul_assoc(int_mul(tx, tz), Dy, Dx);
-    f4 = cong(function (v) { int_mul(int_mul(tx, tz), v) }, int_mul_comm(Dy, Dx));
-    sum = int_add(int_mul(int_mul(tx, ty), .NonNeg(mul(bx, bz))), int_mul(int_mul(tx, tz), .NonNeg(mul(bx, by))));
-    d3 = cong(function (u) { int_mul(u, Dx) }, d1);
-    tops: Eq(sum, int_mul(int_mul(tx, yz), Dx)) = _;
-    g1 = mul_assoc(bx, by, mul(bx, bz));
+    f2 = cong(function (u) { u * Dx }, f1);
+    f3 = int_mul_assoc(tx * tz, Dy, Dx);
+    f4 = cong(function (v) { tx * tz * v }, int_mul_comm(Dy, Dx));
+    sum = tx * ty * .NonNeg(bx * bz) + tx * tz * .NonNeg(bx * by);
+    d3 = cong(function (u) { u * Dx }, d1);
+    tops: sum == tx * yz * Dx = _;
+    g1 = mul_assoc(bx, by, bx * bz);
     g2 = mul_assoc(by, bx, bz);
     g3 = mul_comm(by, bx);
-    g4 = cong(function (u) { mul(u, bz) }, g3);
+    g4 = cong(function (u) { u * bz }, g3);
     g5 = mul_assoc(bx, by, bz);
-    g6 = mul_comm(mul(bx, mul(by, bz)), bx);
-    g7 = cong(function (v) { mul(bx, v) }, trans(sym(g2), trans(g4, g5)));
-    bottoms: Eq(mul(mul(bx, by), mul(bx, bz)), mul(mul(bx, mul(by, bz)), bx)) = _;
-    scaled = rat_fraction_scale(int_mul(tx, yz), mul(bx, mul(by, bz)), bx, mul_pos(bx, mul(by, bz), px, mul_pos(by, bz, py, pz)), px);
+    g6 = mul_comm(bx * { by * bz }, bx);
+    g7 = cong(function (v) { bx * v }, trans(sym(g2), trans(g4, g5)));
+    bottoms: bx * by * { bx * bz } == bx * { by * bz } * bx = _;
+    scaled = rat_fraction_scale(tx * yz, bx * { by * bz }, bx, mul_pos(bx, by * bz, px, mul_pos(by, bz, py, pz)), px);
     trans(
         left,
         sym(
             trans(
                 right,
                 trans(
-                    cong(function (n) { rat_fraction(n, mul(mul(bx, by), mul(bx, bz))) }, tops),
-                    trans(cong(function (m) { rat_fraction(int_mul(int_mul(tx, yz), Dx), m) }, bottoms), scaled),
+                    cong(function (n) { rat_fraction(n, bx * by * { bx * bz }) }, tops),
+                    trans(cong(function (m) { rat_fraction(tx * yz * Dx, m) }, bottoms), scaled),
                 ),
             ),
         ),
@@ -634,7 +625,7 @@ pub rat_mul_add = function (x: Rat, y: Rat, z: Rat) -> Eq(rat_mul(x, rat_add(y, 
 };
 
 // x / y times y is x, for y not zero.
-pub rat_mul_inverse = function (x: Rat, some: Not(Eq(x, .Zero))) -> Eq(rat_mul(x, rat_inverse(x)), int_rat(1)) {
+pub rat_mul_inverse = function (x: Rat, some: x != .Zero) -> rat_mul(x, rat_inverse(x)) == int_rat(1) {
     match x {
         .Zero { absurd(e = some(.Refl)) }
         .Pos(p) {
@@ -643,9 +634,9 @@ pub rat_mul_inverse = function (x: Rat, some: Not(Eq(x, .Zero))) -> Eq(rat_mul(x
             q = part_fraction(B, T);
             known = part_fraction_cross(B, T, part_bottom_pos(p), part_top_pos(p));
             turn = mul_comm(part_top(q), T);
-            cross: Eq(int_mul(.NonNeg(mul(T, part_top(q))), .NonNeg(1)), int_mul(.NonNeg(1), .NonNeg(mul(B, part_bottom(q))))) = _;
+            cross: int_mul(.NonNeg(T * part_top(q)), .NonNeg(1)) == int_mul(.NonNeg(1), .NonNeg(B * part_bottom(q))) = _;
             rat_fraction_eq(
-                .NonNeg(mul(T, part_top(q))), mul(B, part_bottom(q)), .NonNeg(1), 1,
+                .NonNeg(T * part_top(q)), B * part_bottom(q), .NonNeg(1), 1,
                 mul_pos(B, part_bottom(q), part_bottom_pos(p), part_bottom_pos(q)), _, cross,
             )
         }
@@ -656,12 +647,12 @@ pub rat_mul_inverse = function (x: Rat, some: Not(Eq(x, .Zero))) -> Eq(rat_mul(x
             known = part_fraction_cross(B, T, part_bottom_pos(p), part_top_pos(p));
             turn = mul_comm(part_top(q), T);
             split = int_mul_diff(0, T, 0, part_top(q));
-            product: Eq(int_mul(int_diff(0, T), int_diff(0, part_top(q))), .NonNeg(mul(T, part_top(q)))) = _;
-            cross: Eq(int_mul(.NonNeg(mul(T, part_top(q))), .NonNeg(1)), int_mul(.NonNeg(1), .NonNeg(mul(B, part_bottom(q))))) = _;
+            product: int_diff(0, T) * int_diff(0, part_top(q)) == .NonNeg(T * part_top(q)) = _;
+            cross: int_mul(.NonNeg(T * part_top(q)), .NonNeg(1)) == int_mul(.NonNeg(1), .NonNeg(B * part_bottom(q))) = _;
             trans(
-                cong(function (n) { rat_fraction(n, mul(B, part_bottom(q))) }, product),
+                cong(function (n) { rat_fraction(n, B * part_bottom(q)) }, product),
                 rat_fraction_eq(
-                    .NonNeg(mul(T, part_top(q))), mul(B, part_bottom(q)), .NonNeg(1), 1,
+                    .NonNeg(T * part_top(q)), B * part_bottom(q), .NonNeg(1), 1,
                     mul_pos(B, part_bottom(q), part_bottom_pos(p), part_bottom_pos(q)), _, cross,
                 ),
             )
@@ -669,7 +660,7 @@ pub rat_mul_inverse = function (x: Rat, some: Not(Eq(x, .Zero))) -> Eq(rat_mul(x
     }
 };
 
-pub rat_div_mul = function (x: Rat, y: Rat, some: Not(Eq(y, .Zero))) -> Eq(rat_mul(rat_div(x, y), y), x) {
+pub rat_div_mul = function (x: Rat, y: Rat, some: y != .Zero) -> rat_mul(rat_div(x, y), y) == x {
     trans(
         rat_mul_assoc(x, rat_inverse(y), y),
         trans(
@@ -696,13 +687,13 @@ pub rat_le_trans = function (x: Rat, y: Rat, z: Rat, xy: RatLe(x, y), yz: RatLe(
     Dx = Int.NonNeg(rat_bottom(x));
     Dy = Int.NonNeg(rat_bottom(y));
     Dz = Int.NonNeg(rat_bottom(z));
-    first = int_mul_le(int_mul(tx, Dy), int_mul(ty, Dx), rat_bottom(z), xy);
-    second = int_mul_le(int_mul(ty, Dz), int_mul(tz, Dy), rat_bottom(x), yz);
+    first = int_mul_le(tx * Dy, ty * Dx, rat_bottom(z), xy);
+    second = int_mul_le(ty * Dz, tz * Dy, rat_bottom(x), yz);
     one = int_mul_right_comm(tx, Dy, Dz);
     two = int_mul_right_comm(ty, Dx, Dz);
     three = int_mul_right_comm(tz, Dy, Dx);
-    after: IntLe(int_mul(int_mul(tx, Dz), Dy), int_mul(int_mul(tz, Dx), Dy)) = _;
-    int_mul_le_cancel(int_mul(tx, Dz), int_mul(tz, Dx), rat_bottom(y), rat_bottom_pos(y), after)
+    after: tx * Dz * Dy <= tz * Dx * Dy = _;
+    int_mul_le_cancel(tx * Dz, tz * Dx, rat_bottom(y), rat_bottom_pos(y), after)
 };
 
 pub rat_lt_trans = function (x: Rat, y: Rat, z: Rat, xy: RatLt(x, y), yz: RatLt(y, z)) -> RatLt(x, z) {
@@ -712,13 +703,13 @@ pub rat_lt_trans = function (x: Rat, y: Rat, z: Rat, xy: RatLt(x, y), yz: RatLt(
     Dx = Int.NonNeg(rat_bottom(x));
     Dy = Int.NonNeg(rat_bottom(y));
     Dz = Int.NonNeg(rat_bottom(z));
-    first = int_mul_lt(int_mul(tx, Dy), int_mul(ty, Dx), rat_bottom(z), rat_bottom_pos(z), xy);
-    second = int_mul_lt(int_mul(ty, Dz), int_mul(tz, Dy), rat_bottom(x), rat_bottom_pos(x), yz);
+    first = int_mul_lt(tx * Dy, ty * Dx, rat_bottom(z), rat_bottom_pos(z), xy);
+    second = int_mul_lt(ty * Dz, tz * Dy, rat_bottom(x), rat_bottom_pos(x), yz);
     one = int_mul_right_comm(tx, Dy, Dz);
     two = int_mul_right_comm(ty, Dx, Dz);
     three = int_mul_right_comm(tz, Dy, Dx);
-    after: IntLt(int_mul(int_mul(tx, Dz), Dy), int_mul(int_mul(tz, Dx), Dy)) = _;
-    int_mul_lt_cancel(int_mul(tx, Dz), int_mul(tz, Dx), rat_bottom(y), rat_bottom_pos(y), after)
+    after: tx * Dz * Dy < tz * Dx * Dy = _;
+    int_mul_lt_cancel(tx * Dz, tz * Dx, rat_bottom(y), rat_bottom_pos(y), after)
 };
 
 pub rat_le_lt_trans = function (x: Rat, y: Rat, z: Rat, xy: RatLe(x, y), yz: RatLt(y, z)) -> RatLt(x, z) {
@@ -728,13 +719,13 @@ pub rat_le_lt_trans = function (x: Rat, y: Rat, z: Rat, xy: RatLe(x, y), yz: Rat
     Dx = Int.NonNeg(rat_bottom(x));
     Dy = Int.NonNeg(rat_bottom(y));
     Dz = Int.NonNeg(rat_bottom(z));
-    first = int_mul_le(int_mul(tx, Dy), int_mul(ty, Dx), rat_bottom(z), xy);
-    second = int_mul_lt(int_mul(ty, Dz), int_mul(tz, Dy), rat_bottom(x), rat_bottom_pos(x), yz);
+    first = int_mul_le(tx * Dy, ty * Dx, rat_bottom(z), xy);
+    second = int_mul_lt(ty * Dz, tz * Dy, rat_bottom(x), rat_bottom_pos(x), yz);
     one = int_mul_right_comm(tx, Dy, Dz);
     two = int_mul_right_comm(ty, Dx, Dz);
     three = int_mul_right_comm(tz, Dy, Dx);
-    after: IntLt(int_mul(int_mul(tx, Dz), Dy), int_mul(int_mul(tz, Dx), Dy)) = _;
-    int_mul_lt_cancel(int_mul(tx, Dz), int_mul(tz, Dx), rat_bottom(y), rat_bottom_pos(y), after)
+    after: tx * Dz * Dy < tz * Dx * Dy = _;
+    int_mul_lt_cancel(tx * Dz, tz * Dx, rat_bottom(y), rat_bottom_pos(y), after)
 };
 
 pub rat_lt_le_trans = function (x: Rat, y: Rat, z: Rat, xy: RatLt(x, y), yz: RatLe(y, z)) -> RatLt(x, z) {
@@ -744,41 +735,41 @@ pub rat_lt_le_trans = function (x: Rat, y: Rat, z: Rat, xy: RatLt(x, y), yz: Rat
     Dx = Int.NonNeg(rat_bottom(x));
     Dy = Int.NonNeg(rat_bottom(y));
     Dz = Int.NonNeg(rat_bottom(z));
-    first = int_mul_lt(int_mul(tx, Dy), int_mul(ty, Dx), rat_bottom(z), rat_bottom_pos(z), xy);
-    second = int_mul_le(int_mul(ty, Dz), int_mul(tz, Dy), rat_bottom(x), yz);
+    first = int_mul_lt(tx * Dy, ty * Dx, rat_bottom(z), rat_bottom_pos(z), xy);
+    second = int_mul_le(ty * Dz, tz * Dy, rat_bottom(x), yz);
     one = int_mul_right_comm(tx, Dy, Dz);
     two = int_mul_right_comm(ty, Dx, Dz);
     three = int_mul_right_comm(tz, Dy, Dx);
-    after: IntLt(int_mul(int_mul(tx, Dz), Dy), int_mul(int_mul(tz, Dx), Dy)) = _;
-    int_mul_lt_cancel(int_mul(tx, Dz), int_mul(tz, Dx), rat_bottom(y), rat_bottom_pos(y), after)
+    after: tx * Dz * Dy < tz * Dx * Dy = _;
+    int_mul_lt_cancel(tx * Dz, tz * Dx, rat_bottom(y), rat_bottom_pos(y), after)
 };
 
-pub rat_le_antisym = function (x: Rat, y: Rat, xy: RatLe(x, y), yx: RatLe(y, x)) -> Eq(x, y) {
-    cross: Eq(int_mul(rat_top(x), .NonNeg(rat_bottom(y))), int_mul(rat_top(y), .NonNeg(rat_bottom(x)))) = _;
+pub rat_le_antisym = function (x: Rat, y: Rat, xy: RatLe(x, y), yx: RatLe(y, x)) -> x == y {
+    cross: rat_top(x) * .NonNeg(rat_bottom(y)) == rat_top(y) * .NonNeg(rat_bottom(x)) = _;
     same = rat_fraction_eq(rat_top(x), rat_bottom(x), rat_top(y), rat_bottom(y), rat_bottom_pos(x), rat_bottom_pos(y), cross);
     trans(sym(rat_fraction_top_bottom(x = x)), trans(same, rat_fraction_top_bottom(x = y)))
 };
 
 // The order is total: a decision of x <= y, and y < x where it fails.
 pub rat_le_dec = ghost function (x: Rat, y: Rat) -> Dec(RatLe(x, y)) {
-    int_le_dec(int_mul(rat_top(x), .NonNeg(rat_bottom(y))), int_mul(rat_top(y), .NonNeg(rat_bottom(x))))
+    int_le_dec(rat_top(x) * .NonNeg(rat_bottom(y)), rat_top(y) * .NonNeg(rat_bottom(x)))
 };
 
 pub rat_not_le = function (x: Rat, y: Rat, not: Not(RatLe(x, y))) -> RatLt(y, x) {
-    A = int_mul(rat_top(x), .NonNeg(rat_bottom(y)));
-    B = int_mul(rat_top(y), .NonNeg(rat_bottom(x)));
-    match int_sub(A, B) {
+    A = rat_top(x) * .NonNeg(rat_bottom(y));
+    B = rat_top(y) * .NonNeg(rat_bottom(x));
+    match A - B {
         .NonNeg(d) {
             match d {
                 .Zero {
-                    le: IntLe(A, B) = _;
+                    le: A <= B = _;
                     absurd(e = not(le))
                 }
                 .Succ(e) { _ }
             }
         }
         .Neg(d) {
-            le: IntLe(A, B) = _;
+            le: A <= B = _;
             absurd(e = not(le))
         }
     }
@@ -796,19 +787,19 @@ pub rat_le_add = function (x: Rat, y: Rat, z: Rat, le: RatLe(x, y)) -> RatLe(rat
     Dx = Int.NonNeg(bx);
     Dy = Int.NonNeg(by);
     Dz = Int.NonNeg(bz);
-    xz = int_add(int_mul(tx, Dz), int_mul(tz, Dx));
-    yz = int_add(int_mul(ty, Dz), int_mul(tz, Dy));
-    scaled = int_mul_le(int_mul(tx, Dy), int_mul(ty, Dx), mul(bz, bz), le);
-    l1 = int_mul_add_left(int_mul(tx, Dz), int_mul(tz, Dx), int_mul(Dy, Dz));
-    l2 = int_mul_add_left(int_mul(ty, Dz), int_mul(tz, Dy), int_mul(Dx, Dz));
+    xz = tx * Dz + tz * Dx;
+    yz = ty * Dz + tz * Dy;
+    scaled = int_mul_le(tx * Dy, ty * Dx, bz * bz, le);
+    l1 = int_mul_add_left(tx * Dz, tz * Dx, Dy * Dz);
+    l2 = int_mul_add_left(ty * Dz, tz * Dy, Dx * Dz);
     s1 = int_mul_swap(tx, Dz, Dy, Dz);
     s2 = int_mul_swap(ty, Dz, Dx, Dz);
     s3 = int_mul_swap(tz, Dx, Dy, Dz);
-    cross: IntLe(int_mul(xz, .NonNeg(mul(by, bz))), int_mul(yz, .NonNeg(mul(bx, bz)))) = _;
+    cross: xz * .NonNeg(by * bz) <= yz * .NonNeg(bx * bz) = _;
     px = rat_bottom_pos(x);
     py = rat_bottom_pos(y);
     pz = rat_bottom_pos(z);
-    rat_le_fraction(xz, mul(bx, bz), yz, mul(by, bz), mul_pos(bx, bz, px, pz), mul_pos(by, bz, py, pz), cross)
+    rat_le_fraction(xz, bx * bz, yz, by * bz, mul_pos(bx, bz, px, pz), mul_pos(by, bz, py, pz), cross)
 };
 
 pub rat_lt_add = function (x: Rat, y: Rat, z: Rat, lt: RatLt(x, y)) -> RatLt(rat_add(x, z), rat_add(y, z)) {
@@ -824,16 +815,16 @@ pub rat_lt_add = function (x: Rat, y: Rat, z: Rat, lt: RatLt(x, y)) -> RatLt(rat
     px = rat_bottom_pos(x);
     py = rat_bottom_pos(y);
     pz = rat_bottom_pos(z);
-    xz = int_add(int_mul(tx, Dz), int_mul(tz, Dx));
-    yz = int_add(int_mul(ty, Dz), int_mul(tz, Dy));
-    scaled = int_mul_lt(int_mul(tx, Dy), int_mul(ty, Dx), mul(bz, bz), mul_pos(bz, bz, pz, pz), lt);
-    l1 = int_mul_add_left(int_mul(tx, Dz), int_mul(tz, Dx), int_mul(Dy, Dz));
-    l2 = int_mul_add_left(int_mul(ty, Dz), int_mul(tz, Dy), int_mul(Dx, Dz));
+    xz = tx * Dz + tz * Dx;
+    yz = ty * Dz + tz * Dy;
+    scaled = int_mul_lt(tx * Dy, ty * Dx, bz * bz, mul_pos(bz, bz, pz, pz), lt);
+    l1 = int_mul_add_left(tx * Dz, tz * Dx, Dy * Dz);
+    l2 = int_mul_add_left(ty * Dz, tz * Dy, Dx * Dz);
     s1 = int_mul_swap(tx, Dz, Dy, Dz);
     s2 = int_mul_swap(ty, Dz, Dx, Dz);
     s3 = int_mul_swap(tz, Dx, Dy, Dz);
-    cross: IntLt(int_mul(xz, .NonNeg(mul(by, bz))), int_mul(yz, .NonNeg(mul(bx, bz)))) = _;
-    rat_lt_fraction(xz, mul(bx, bz), yz, mul(by, bz), mul_pos(bx, bz, px, pz), mul_pos(by, bz, py, pz), cross)
+    cross: xz * .NonNeg(by * bz) < yz * .NonNeg(bx * bz) = _;
+    rat_lt_fraction(xz, bx * bz, yz, by * bz, mul_pos(bx, bz, px, pz), mul_pos(by, bz, py, pz), cross)
 };
 
 pub rat_le_mul = function (x: Rat, y: Rat, z: Rat, le: RatLe(x, y), at_least: RatLe(.Zero, z))
@@ -850,22 +841,22 @@ pub rat_le_mul = function (x: Rat, y: Rat, z: Rat, le: RatLe(x, y), at_least: Ra
     px = rat_bottom_pos(x);
     py = rat_bottom_pos(y);
     pz = rat_bottom_pos(z);
-    above: IntLe(0, tz) = _;
+    above: 0 <= tz = _;
     whole = magnitude_same(above, x = tz);
-    K = mul(magnitude(tz), bz);
-    factor = cong(function (u) { int_mul(u, Dz) }, whole);
-    scaled = int_mul_le(int_mul(tx, Dy), int_mul(ty, Dx), K, le);
-    left = cong(function (v) { int_mul(int_mul(tx, Dy), v) }, factor);
-    right = cong(function (v) { int_mul(int_mul(ty, Dx), v) }, factor);
+    K = magnitude(tz) * bz;
+    factor = cong(function (u) { u * Dz }, whole);
+    scaled = int_mul_le(tx * Dy, ty * Dx, K, le);
+    left = cong(function (v) { tx * Dy * v }, factor);
+    right = cong(function (v) { ty * Dx * v }, factor);
     s1 = int_mul_swap(tx, tz, Dy, Dz);
     s2 = int_mul_swap(ty, tz, Dx, Dz);
-    cross: IntLe(int_mul(int_mul(tx, tz), .NonNeg(mul(by, bz))), int_mul(int_mul(ty, tz), .NonNeg(mul(bx, bz)))) = _;
-    rat_le_fraction(int_mul(tx, tz), mul(bx, bz), int_mul(ty, tz), mul(by, bz), mul_pos(bx, bz, px, pz), mul_pos(by, bz, py, pz), cross)
+    cross: tx * tz * .NonNeg(by * bz) <= ty * tz * .NonNeg(bx * bz) = _;
+    rat_le_fraction(tx * tz, bx * bz, ty * tz, by * bz, mul_pos(bx, bz, px, pz), mul_pos(by, bz, py, pz), cross)
 };
 
 // ---- The laws of the sign --------------------------------------------------
 
-pub rat_top_neg = function (x: Rat) -> Eq(rat_top(rat_neg(x)), int_neg(rat_top(x))) {
+pub rat_top_neg = function (x: Rat) -> rat_top(rat_neg(x)) == int_neg(rat_top(x)) {
     match x {
         .Zero { .Refl }
         .Pos(p) { .Refl }
@@ -873,7 +864,7 @@ pub rat_top_neg = function (x: Rat) -> Eq(rat_top(rat_neg(x)), int_neg(rat_top(x
     }
 };
 
-pub rat_bottom_neg = function (x: Rat) -> Eq(rat_bottom(rat_neg(x)), rat_bottom(x)) {
+pub rat_bottom_neg = function (x: Rat) -> rat_bottom(rat_neg(x)) == rat_bottom(x) {
     match x {
         .Zero { .Refl }
         .Pos(p) { .Refl }
@@ -881,7 +872,7 @@ pub rat_bottom_neg = function (x: Rat) -> Eq(rat_bottom(rat_neg(x)), rat_bottom(
     }
 };
 
-pub rat_neg_neg = function (x: Rat) -> Eq(rat_neg(rat_neg(x)), x) {
+pub rat_neg_neg = function (x: Rat) -> rat_neg(rat_neg(x)) == x {
     match x {
         .Zero { .Refl }
         .Pos(p) { .Refl }
@@ -889,7 +880,7 @@ pub rat_neg_neg = function (x: Rat) -> Eq(rat_neg(rat_neg(x)), x) {
     }
 };
 
-pub rat_fraction_neg = function (n: Int, d: Nat) -> Eq(rat_neg(rat_fraction(n, d)), rat_fraction(int_neg(n), d)) {
+pub rat_fraction_neg = function (n: Int, d: Nat) -> rat_neg(rat_fraction(n, d)) == rat_fraction(int_neg(n), d) {
     match n {
         .NonNeg(a) {
             match a {
@@ -901,7 +892,7 @@ pub rat_fraction_neg = function (n: Int, d: Nat) -> Eq(rat_neg(rat_fraction(n, d
     }
 };
 
-pub rat_abs_neg = function (x: Rat) -> Eq(rat_abs(rat_neg(x)), rat_abs(x)) {
+pub rat_abs_neg = function (x: Rat) -> rat_abs(rat_neg(x)) == rat_abs(x) {
     match x {
         .Zero { .Refl }
         .Pos(p) { .Refl }
@@ -910,28 +901,28 @@ pub rat_abs_neg = function (x: Rat) -> Eq(rat_abs(rat_neg(x)), rat_abs(x)) {
 };
 
 // (-x) y = -(x y).
-pub rat_mul_neg = function (x: Rat, y: Rat) -> Eq(rat_mul(rat_neg(x), y), rat_neg(rat_mul(x, y))) {
+pub rat_mul_neg = function (x: Rat, y: Rat) -> rat_mul(rat_neg(x), y) == rat_neg(rat_mul(x, y)) {
     tx = rat_top(x);
     ty = rat_top(y);
     bx = rat_bottom(x);
     by = rat_bottom(y);
-    zero: Eq(int_add(tx, int_neg(tx)), 0) = _;
+    zero: tx + int_neg(tx) == 0 = _;
     spread = int_mul_add_left(tx, int_neg(tx), ty);
-    gone = cong(function (u) { int_mul(u, ty) }, zero);
-    flip: Eq(int_mul(int_neg(tx), ty), int_neg(int_mul(tx, ty))) = _;
-    tops = cong(function (u) { int_mul(u, ty) }, rat_top_neg(x));
-    bottoms = cong(function (m) { mul(m, by) }, rat_bottom_neg(x));
+    gone = cong(function (u) { u * ty }, zero);
+    flip: int_neg(tx) * ty == int_neg(tx * ty) = _;
+    tops = cong(function (u) { u * ty }, rat_top_neg(x));
+    bottoms = cong(function (m) { m * by }, rat_bottom_neg(x));
     trans(
-        cong(function (n) { rat_fraction(n, mul(rat_bottom(rat_neg(x)), by)) }, trans(tops, flip)),
+        cong(function (n) { rat_fraction(n, rat_bottom(rat_neg(x)) * by) }, trans(tops, flip)),
         trans(
-            cong(function (m) { rat_fraction(int_neg(int_mul(tx, ty)), m) }, bottoms),
-            sym(rat_fraction_neg(int_mul(tx, ty), mul(bx, by))),
+            cong(function (m) { rat_fraction(int_neg(tx * ty), m) }, bottoms),
+            sym(rat_fraction_neg(tx * ty, bx * by)),
         ),
     )
 };
 
 // x times -1 is -x.
-pub rat_mul_minus_one = function (x: Rat) -> Eq(rat_mul(x, rat_neg(int_rat(1))), rat_neg(x)) {
+pub rat_mul_minus_one = function (x: Rat) -> rat_mul(x, rat_neg(int_rat(1))) == rat_neg(x) {
     trans(
         rat_mul_comm(x, rat_neg(int_rat(1))),
         trans(
@@ -942,7 +933,7 @@ pub rat_mul_minus_one = function (x: Rat) -> Eq(rat_mul(x, rat_neg(int_rat(1))),
 };
 
 // (x - y) w = x w - y w.
-pub rat_sub_mul = function (x: Rat, y: Rat, w: Rat) -> Eq(rat_mul(rat_sub(x, y), w), rat_sub(rat_mul(x, w), rat_mul(y, w))) {
+pub rat_sub_mul = function (x: Rat, y: Rat, w: Rat) -> rat_mul(rat_sub(x, y), w) == rat_sub(rat_mul(x, w), rat_mul(y, w)) {
     one = rat_mul_comm(rat_sub(x, y), w);
     two = rat_mul_add(w, x, rat_neg(y));
     three = cong(function (z) { rat_add(z, rat_mul(w, rat_neg(y))) }, rat_mul_comm(w, x));
@@ -951,7 +942,7 @@ pub rat_sub_mul = function (x: Rat, y: Rat, w: Rat) -> Eq(rat_mul(rat_sub(x, y),
 };
 
 // (-x) - (-y) = -(x - y).
-pub rat_sub_neg = function (x: Rat, y: Rat) -> Eq(rat_sub(rat_neg(x), rat_neg(y)), rat_neg(rat_sub(x, y))) {
+pub rat_sub_neg = function (x: Rat, y: Rat) -> rat_sub(rat_neg(x), rat_neg(y)) == rat_neg(rat_sub(x, y)) {
     m = rat_neg(int_rat(1));
     spread = rat_sub_mul(x, y, m);
     left = cong(function (z) { rat_sub(z, rat_mul(y, m)) }, rat_mul_minus_one(x));
@@ -961,7 +952,7 @@ pub rat_sub_neg = function (x: Rat, y: Rat) -> Eq(rat_sub(rat_neg(x), rat_neg(y)
 
 // A rational at or above zero is its magnitude, and one at or below zero
 // the negation of it.
-pub rat_abs_nonneg = function (x: Rat, at_least: RatLe(.Zero, x)) -> Eq(rat_abs(x), x) {
+pub rat_abs_nonneg = function (x: Rat, at_least: RatLe(.Zero, x)) -> rat_abs(x) == x {
     match x {
         .Zero { .Refl }
         .Pos(p) { .Refl }
@@ -972,7 +963,7 @@ pub rat_abs_nonneg = function (x: Rat, at_least: RatLe(.Zero, x)) -> Eq(rat_abs(
     }
 };
 
-pub rat_abs_nonpos = function (x: Rat, at_most: RatLe(x, .Zero)) -> Eq(rat_abs(x), rat_neg(x)) {
+pub rat_abs_nonpos = function (x: Rat, at_most: RatLe(x, .Zero)) -> rat_abs(x) == rat_neg(x) {
     match x {
         .Zero { .Refl }
         .Pos(p) {
@@ -992,12 +983,12 @@ pub rat_abs_le = function (x: Rat, e: Rat, up: RatLe(x, e), down: RatLe(rat_neg(
     }
 };
 
-pub rat_mul_zero_left = function (x: Rat) -> Eq(rat_mul(.Zero, x), .Zero) {
+pub rat_mul_zero_left = function (x: Rat) -> rat_mul(.Zero, x) == .Zero {
     trans(rat_mul_comm(.Zero, x), rat_mul_zero(x))
 };
 
 // |x w| = |x| w for w at or above zero.
-pub rat_abs_mul = function (x: Rat, w: Rat, at_least: RatLe(.Zero, w)) -> Eq(rat_abs(rat_mul(x, w)), rat_mul(rat_abs(x), w)) {
+pub rat_abs_mul = function (x: Rat, w: Rat, at_least: RatLe(.Zero, w)) -> rat_abs(rat_mul(x, w)) == rat_mul(rat_abs(x), w) {
     match x {
         .Zero {
             gone = rat_mul_zero_left(w);
@@ -1046,7 +1037,7 @@ pub rat_mul_nonneg = function (x: Rat, y: Rat, left: RatLe(.Zero, x), right: Rat
 
 // ---- The laws of the inverse -----------------------------------------------
 
-pub rat_inverse_neg = function (x: Rat) -> Eq(rat_inverse(rat_neg(x)), rat_neg(rat_inverse(x))) {
+pub rat_inverse_neg = function (x: Rat) -> rat_inverse(rat_neg(x)) == rat_neg(rat_inverse(x)) {
     match x {
         .Zero { .Refl }
         .Pos(p) { .Refl }
@@ -1055,8 +1046,8 @@ pub rat_inverse_neg = function (x: Rat) -> Eq(rat_inverse(rat_neg(x)), rat_neg(r
 };
 
 // The inverse of n / d, both above zero, is d / n.
-pub rat_inverse_fraction = function (n: Nat, d: Nat, pos_n: Lt(0, n), pos_d: Lt(0, d))
-    -> Eq(rat_inverse(rat_fraction(.NonNeg(n), d)), rat_fraction(.NonNeg(d), n)) {
+pub rat_inverse_fraction = function (n: Nat, d: Nat, pos_n: 0 < n, pos_d: 0 < d)
+    -> rat_inverse(rat_fraction(.NonNeg(n), d)) == rat_fraction(.NonNeg(d), n) {
     p = part_fraction(n, d);
     known = part_fraction_cross(n, d, pos_n, pos_d);
     turn = mul_comm(part_bottom(p), n);
@@ -1072,10 +1063,10 @@ pub rat_fraction_cross_eq = function (
     d1: Nat,
     n2: Int,
     d2: Nat,
-    pos1: Lt(0, d1),
-    pos2: Lt(0, d2),
-    same: Eq(rat_fraction(n1, d1), rat_fraction(n2, d2)),
-) -> Eq(int_mul(n1, .NonNeg(d2)), int_mul(n2, .NonNeg(d1))) {
+    pos1: 0 < d1,
+    pos2: 0 < d2,
+    same: rat_fraction(n1, d1) == rat_fraction(n2, d2),
+) -> n1 * .NonNeg(d2) == n2 * .NonNeg(d1) {
     x = rat_fraction(n1, d1);
     up: RatLe(x, rat_fraction(n2, d2)) = cast(value = rat_le_refl(x), Family = function (v) { RatLe(x, v) }, eq = same);
     down: RatLe(rat_fraction(n2, d2), x) = cast(value = rat_le_refl(x), Family = function (v) { RatLe(v, x) }, eq = same);
@@ -1087,16 +1078,16 @@ pub rat_fraction_cross_eq = function (
 // ---- Integers ----------------------------------------------------------------
 
 // The magnitude of a fraction is the fraction of the magnitude.
-pub rat_abs_fraction = function (n: Int, d: Nat, pos: Lt(0, d)) -> Eq(rat_abs(rat_fraction(n, d)), rat_fraction(.NonNeg(magnitude(n)), d)) {
+pub rat_abs_fraction = function (n: Int, d: Nat, pos: 0 < d) -> rat_abs(rat_fraction(n, d)) == rat_fraction(.NonNeg(magnitude(n)), d) {
     match n {
         .NonNeg(a) {
-            cross: IntLe(int_mul(0, .NonNeg(d)), int_mul(.NonNeg(a), .NonNeg(1))) = _;
+            cross: int_mul(0, .NonNeg(d)) <= int_mul(.NonNeg(a), .NonNeg(1)) = _;
             rat_abs_nonneg(rat_le_fraction(0, 1, .NonNeg(a), d, _, pos, cross))
         }
         .Neg(p) {
             X = rat_fraction(.NonNeg(.Succ(p)), d);
-            cross: IntLe(int_mul(0, .NonNeg(d)), int_mul(.NonNeg(.Succ(p)), .NonNeg(1))) = _;
-            turned: Eq(rat_fraction(.Neg(p), d), rat_neg(X)) = sym(rat_fraction_neg(.NonNeg(.Succ(p)), d));
+            cross: int_mul(0, .NonNeg(d)) <= int_mul(.NonNeg(.Succ(p)), .NonNeg(1)) = _;
+            turned: rat_fraction(.Neg(p), d) == rat_neg(X) = sym(rat_fraction_neg(.NonNeg(.Succ(p)), d));
             trans(cong(function (v) { rat_abs(v) }, turned), trans(rat_abs_neg(X), rat_abs_nonneg(rat_le_fraction(0, 1, .NonNeg(.Succ(p)), d, _, pos, cross))))
         }
     }
@@ -1104,27 +1095,27 @@ pub rat_abs_fraction = function (n: Int, d: Nat, pos: Lt(0, d)) -> Eq(rat_abs(ra
 
 // The sum, the difference and the product of integers as rationals are
 // those of the integers.
-pub rat_add_int = function (i: Int, j: Int) -> Eq(rat_add(int_rat(i), int_rat(j)), int_rat(int_add(i, j))) {
+pub rat_add_int = function (i: Int, j: Int) -> rat_add(int_rat(i), int_rat(j)) == int_rat(i + j) {
     sum = rat_add_fraction(i, 1, j, 1, _, _);
-    tops: Eq(int_add(int_mul(i, .NonNeg(1)), int_mul(j, .NonNeg(1))), int_add(i, j)) = _;
+    tops: i * .NonNeg(1) + j * .NonNeg(1) == i + j = _;
     trans(sum, cong(function (t) { rat_fraction(t, 1) }, tops))
 };
 
-pub rat_sub_int = function (i: Int, j: Int) -> Eq(rat_sub(int_rat(i), int_rat(j)), int_rat(int_sub(i, j))) {
+pub rat_sub_int = function (i: Int, j: Int) -> rat_sub(int_rat(i), int_rat(j)) == int_rat(i - j) {
     negated = cong(function (v) { rat_add(int_rat(i), v) }, rat_fraction_neg(j, 1));
     trans(negated, rat_add_int(i, int_neg(j)))
 };
 
-pub rat_mul_int = function (i: Int, j: Int) -> Eq(rat_mul(int_rat(i), int_rat(j)), int_rat(int_mul(i, j))) {
+pub rat_mul_int = function (i: Int, j: Int) -> rat_mul(int_rat(i), int_rat(j)) == int_rat(i * j) {
     rat_mul_fraction(i, 1, j, 1, _, _)
 };
 
 // ---- More laws of the order ----------------------------------------------------
 
-pub int_mul_neg_left = function (x: Int, y: Int) -> Eq(int_mul(int_neg(x), y), int_neg(int_mul(x, y))) {
-    zero: Eq(int_add(x, int_neg(x)), 0) = _;
+pub int_mul_neg_left = function (x: Int, y: Int) -> int_neg(x) * y == int_neg(x * y) {
+    zero: x + int_neg(x) == 0 = _;
     spread = int_mul_add_left(x, int_neg(x), y);
-    gone = cong(function (u) { int_mul(u, y) }, zero);
+    gone = cong(function (u) { u * y }, zero);
     _
 };
 
@@ -1132,11 +1123,11 @@ pub int_mul_neg_left = function (x: Int, y: Int) -> Eq(int_mul(int_neg(x), y), i
 pub rat_neg_le = function (x: Rat, y: Rat, le: RatLe(rat_neg(x), rat_neg(y))) -> RatLe(y, x) {
     Dx = Int.NonNeg(rat_bottom(x));
     Dy = Int.NonNeg(rat_bottom(y));
-    tops: IntLe(int_mul(rat_top(rat_neg(x)), .NonNeg(rat_bottom(rat_neg(y)))), int_mul(rat_top(rat_neg(y)), .NonNeg(rat_bottom(rat_neg(x))))) = le;
+    tops: rat_top(rat_neg(x)) * .NonNeg(rat_bottom(rat_neg(y))) <= rat_top(rat_neg(y)) * .NonNeg(rat_bottom(rat_neg(x))) = le;
     a = cong(function (t) { int_mul(t, .NonNeg(rat_bottom(rat_neg(y)))) }, rat_top_neg(x));
-    b = cong(function (m) { int_mul(int_neg(rat_top(x)), Int.NonNeg(m)) }, rat_bottom_neg(y));
+    b = cong(function (m) { int_neg(rat_top(x)) * Int.NonNeg(m) }, rat_bottom_neg(y));
     c = cong(function (t) { int_mul(t, .NonNeg(rat_bottom(rat_neg(x)))) }, rat_top_neg(y));
-    d = cong(function (m) { int_mul(int_neg(rat_top(y)), Int.NonNeg(m)) }, rat_bottom_neg(x));
+    d = cong(function (m) { int_neg(rat_top(y)) * Int.NonNeg(m) }, rat_bottom_neg(x));
     e = int_mul_neg_left(rat_top(x), Dy);
     f = int_mul_neg_left(rat_top(y), Dx);
     _
@@ -1148,18 +1139,18 @@ pub rat_half_le_double = function (y: Rat, le: RatLe(rat_mul(y, rat_fraction(1, 
     pos = rat_bottom_pos(y);
     match rat_top(y) {
         .NonNeg(a) {
-            top: Eq(rat_top(y), .NonNeg(a)) = _;
-            spelled: Eq(rat_fraction(.NonNeg(a), rat_bottom(y)), y) = trans(cong(function (t) { rat_fraction(t, rat_bottom(y)) }, sym(top)), whole);
-            cross: IntLe(int_mul(0, .NonNeg(rat_bottom(y))), int_mul(.NonNeg(a), .NonNeg(1))) = _;
+            top: rat_top(y) == .NonNeg(a) = _;
+            spelled: rat_fraction(.NonNeg(a), rat_bottom(y)) == y = trans(cong(function (t) { rat_fraction(t, rat_bottom(y)) }, sym(top)), whole);
+            cross: int_mul(0, .NonNeg(rat_bottom(y))) <= int_mul(.NonNeg(a), .NonNeg(1)) = _;
             cast(value = rat_le_fraction(0, 1, .NonNeg(a), rat_bottom(y), _, pos, cross), Family = function (v) { RatLe(.Zero, v) }, eq = spelled)
         }
         .Neg(p) {
-            top: Eq(rat_top(y), .Neg(p)) = _;
+            top: rat_top(y) == .Neg(p) = _;
             n = Nat.Succ(p);
             d = rat_bottom(y);
             z = rat_fraction(.NonNeg(n), d);
-            spelled: Eq(rat_fraction(.Neg(p), d), y) = trans(cong(function (t) { rat_fraction(t, d) }, sym(top)), whole);
-            turned: Eq(rat_neg(z), y) = trans(rat_fraction_neg(.NonNeg(n), d), spelled);
+            spelled: rat_fraction(.Neg(p), d) == y = trans(cong(function (t) { rat_fraction(t, d) }, sym(top)), whole);
+            turned: rat_neg(z) == y = trans(rat_fraction_neg(.NonNeg(n), d), spelled);
             half = rat_fraction(1, 2);
             two = int_rat(2);
             left = trans(cong(function (v) { rat_mul(v, half) }, sym(turned)), rat_mul_neg(z, half));
@@ -1172,17 +1163,17 @@ pub rat_half_le_double = function (y: Rat, le: RatLe(rat_mul(y, rat_fraction(1, 
             flipped = rat_neg_le(rat_mul(z, half), rat_mul(z, two), negated);
             m1 = rat_mul_fraction(.NonNeg(n), d, 1, 2, pos, _);
             m2 = rat_mul_fraction(.NonNeg(n), d, 2, 1, pos, _);
-            spelled_le: RatLe(rat_fraction(int_mul(.NonNeg(n), 2), mul(d, 1)), rat_fraction(int_mul(.NonNeg(n), 1), mul(d, 2))) = cast(
+            spelled_le: RatLe(rat_fraction(.NonNeg(n) * 2, d * 1), rat_fraction(.NonNeg(n) * 1, d * 2)) = cast(
                 value = cast(value = flipped, Family = function (v) { RatLe(v, rat_mul(z, half)) }, eq = m2),
-                Family = function (v) { RatLe(rat_fraction(int_mul(.NonNeg(n), 2), mul(d, 1)), v) },
+                Family = function (v) { RatLe(rat_fraction(.NonNeg(n) * 2, d * 1), v) },
                 eq = m1,
             );
-            cross = rat_fraction_le(int_mul(.NonNeg(n), 2), mul(d, 1), int_mul(.NonNeg(n), 1), mul(d, 2), _, _, spelled_le);
-            X = mul(n, d);
+            cross = rat_fraction_le(.NonNeg(n) * 2, d * 1, .NonNeg(n) * 1, d * 2, _, _, spelled_le);
+            X = n * d;
             one = mul_swap(n, 2, d, 2);
             two_ = mul_swap(n, 1, d, 1);
             some = mul_pos(n, d, _, pos);
-            flat: Le(mul(mul(n, 2), mul(d, 2)), mul(mul(n, 1), mul(d, 1))) = _;
+            flat: n * 2 * { d * 2 } <= n * 1 * { d * 1 } = _;
             absurd()
         }
     }

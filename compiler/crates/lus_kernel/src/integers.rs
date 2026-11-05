@@ -440,8 +440,12 @@ pub fn operation<S: Terms>(
     match operation {
         Operation::Lt if a < b => eval::decide(kernel, &result, true, held(equations.lt_yes)),
         Operation::Lt => eval::decide(kernel, &result, false, held(equations.lt_no)),
+        Operation::Le if a <= b => eval::decide(kernel, &result, true, held(equations.le_yes)),
+        Operation::Le => eval::decide(kernel, &result, false, held(equations.le_no)),
         Operation::Eq if a == b => eval::decide_same(kernel, &result),
         Operation::Eq => eval::decide(kernel, &result, false, held(equations.eq_no)),
+        Operation::Ne if a != b => eval::decide(kernel, &result, true, held(equations.ne_yes)),
+        Operation::Ne => eval::decide(kernel, &result, false, held(equations.ne_no)),
         _ => match computed(operation, ty, a, b) {
             Some(bits) => eval::refl_pair(kernel, &result, literal_value(ty, bits)),
             None => Ok(None),

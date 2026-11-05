@@ -63,7 +63,7 @@ pub extern spawn: function (
     host: Host(done),
     run: function (state: S, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
         -> (host: Host(append(_, done)), root, may, result: R(state)),
-) -> (host: Host(.Cons(.Spawned, done)), made: Result(Thread(R(state)), (back: S, same: Eq(back, state))));
+) -> (host: Host(.Cons(.Spawned, done)), made: Result(Thread(R(state)), (back: S, same: back == state)));
 
 // Waits for the thread to end, and gives its result. What the result holds is
 // then the joining thread's, as the thread that ended held it. The thread may

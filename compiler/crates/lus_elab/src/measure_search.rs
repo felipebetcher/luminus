@@ -629,7 +629,8 @@ impl<'r> Walk<'_, '_, 'r> {
         }
     }
 
-    /// The two sides of `a < b`, when the expression is one.
+    /// The two sides of `a < b`, the lower first, when the expression is
+    /// one: `b > a` is the same test.
     fn less(&self, expr: ExprId) -> Option<(ExprId, ExprId)> {
         match self.ctx.expr(expr) {
             Expr::Binary {
@@ -637,6 +638,11 @@ impl<'r> Walk<'_, '_, 'r> {
                 lhs,
                 rhs,
             } => Some((lhs, rhs)),
+            Expr::Binary {
+                op: BinOp::Gt,
+                lhs,
+                rhs,
+            } => Some((rhs, lhs)),
             _ => None,
         }
     }

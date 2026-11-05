@@ -730,6 +730,7 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
             let _ = write!(out, "sizeof {}", lay_text(program, lay));
         }
         Op::Equal { a, b, dec } => print_named("equal", *a, *b, *dec, program, out),
+        Op::Unequal { a, b, dec } => print_named("unequal", *a, *b, *dec, program, out),
         Op::Make {
             variant,
             ctor,

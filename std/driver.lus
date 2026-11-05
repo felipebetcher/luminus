@@ -185,7 +185,7 @@ pub start_rule = function (value: u64) -> Phase { .Open };
 // The phase of each value: 1 is final, every other value is open to a
 // compare and exchange. It is stated on the decision, so that a proof takes
 // its two cases (arc.lus).
-end_phase = function (value: u64, one: Dec(Eq(value, 1))) -> Phase {
+end_phase = function (value: u64, one: Dec(value == 1)) -> Phase {
     match one {
         .Yes { .Final }
         .No { .Open }
@@ -198,19 +198,19 @@ pub end_rule = function (value: u64) -> Phase {
 
 // A value other than 1 is open: what a compare and exchange that writes it
 // owes.
-open_at = function (value: u64, one: Dec(Eq(value, 1)), other: Not(Eq(value, 1))) -> Eq(end_phase(one), .Open) {
+open_at = function (value: u64, one: Dec(value == 1), other: value != 1) -> end_phase(one) == .Open {
     match one {
         .Yes(proof = is_one) { match other(is_one) { } }
         .No { .Refl }
     }
 };
 
-pub end_open = function (value: u64, other: Not(Eq(value, 1))) -> Eq(end_rule(value), .Open) {
+pub end_open = function (value: u64, other: value != 1) -> end_rule(value) == .Open {
     open_at(eq(a = value, b = 1), other)
 };
 
 // 1 is final, and no other value is.
-end_final = function (value: u64, one: Dec(Eq(value, 1)), final: Eq(end_phase(one), .Final)) -> Eq(value, 1) {
+end_final = function (value: u64, one: Dec(value == 1), final: end_phase(one) == .Final) -> value == 1 {
     match one {
         .Yes(proof = is_one) { is_one }
         .No { match final { } }
@@ -224,7 +224,7 @@ no_turn = tracked function (
     value: ghost u64,
     w: Write,
     v: View,
-    one: ghost Dec(Eq(value, 1)),
+    one: ghost Dec(value == 1),
     turn: At(match end_phase(one) { .Held { atomic.Turn(at, id, w) } .Open { Unit } .Final { Unit } }, v),
 ) {
     match one {
@@ -244,8 +244,8 @@ pub Ending = tracked type (
     child: Name,
     state: u64,
 ) {
-    pub Running(open: Eq(end_rule(state), .Open)),
-    pub Finished(task: Joinable(Done), seen: Seen(word, id, 1/2), ticket: Tickets(child, 1, 1), one: Eq(state, 1)),
+    pub Running(open: end_rule(state) == .Open),
+    pub Finished(task: Joinable(Done), seen: Seen(word, id, 1/2), ticket: Tickets(child, 1, 1), one: state == 1),
 };
 
 // The content of the invariant: the word with its state and its last write,
@@ -330,7 +330,7 @@ pub promise = tracked function (
     word: Ref(u64),
     thread: ThreadId,
     access: Access(word, 0),
-    reach: function (id: Name, parent: Name, child: Name) -> Lt(depth(Promise(Done, word, id, parent, child)), end_level),
+    reach: function (id: Name, parent: Name, child: Name) -> depth(Promise(Done, word, id, parent, child)) < end_level,
     unmasked: function (id: Name, parent: Name, child: Name) -> NoMask(Promise(Done, word, id, parent, child)),
     root: Mask(thread, .Top),
 ) -> (ender: Ender(Done, word), waiter: Waiter(Done, word), root: Mask(thread, .Top)) {
@@ -383,7 +383,7 @@ live = tracked function (
     parent: Name,
     child: Name,
     book: Name,
-    mine: Eq(book, child),
+    mine: book == child,
     ticket: Tickets(book, 1, 1),
     inside: Promise(Done, word, id, parent, child),
 ) -> (
@@ -410,7 +410,7 @@ running = tracked function (
     id: Name,
     child: Name,
     state: ghost u64,
-    other: Not(Eq(state, 1)),
+    other: state != 1,
     held: Ending(Done, word, id, child, state),
 ) {
     match held {
@@ -459,13 +459,13 @@ end_settle = tracked function (
     child: Name,
     thread: ThreadId,
     expected: ghost u64,
-    other: Not(Eq(expected, 1)),
+    other: expected != 1,
     old: ghost u64,
     last: Write,
     v: View,
     here: View,
     found: ghost u64,
-    ok: Dec(Eq(found, expected)),
+    ok: Dec(found == expected),
     saw: In(here),
     after: atomic.ViewLe(v, here),
     held: At(Ending(Done, word, id, child, old), view(last)),
@@ -492,7 +492,7 @@ end_settle = tracked function (
     held: At(Ending(Done, word, id, child, state), view(w)),
     got: match ok {
         .Yes { Unit }
-        .No { (task: Joinable(Done), ticket: Tickets(child, 1, 1), seen: Seen(word, id, 1/2), fresh: Not(Eq(found, 1))) }
+        .No { (task: Joinable(Done), ticket: Tickets(child, 1, 1), seen: Seen(word, id, 1/2), fresh: found != 1) }
     },
 ) {
     match ok {
@@ -545,8 +545,8 @@ end_settle = tracked function (
 };
 
 // 2 is not 1: the value a join writes on a driver that blocks.
-pub two_open = function (value: u64, two: Eq(value, 2)) -> Not(Eq(value, 1)) {
-    function (e: Eq(value, 1)) -> Empty {
+pub two_open = function (value: u64, two: value == 2) -> value != 1 {
+    function (e: value == 1) -> Empty {
         at_two = cong(function (x: u64) -> Nat { nat(x) }, two);
         at_one = cong(function (x: u64) -> Nat { nat(x) }, e);
         absurd()
@@ -554,8 +554,8 @@ pub two_open = function (value: u64, two: Eq(value, 2)) -> Not(Eq(value, 1)) {
 };
 
 // 0 is not 1: no one waits on a task that runs.
-pub zero_open = function (value: u64, zero: Eq(value, 0)) -> Not(Eq(value, 1)) {
-    function (e: Eq(value, 1)) -> Empty {
+pub zero_open = function (value: u64, zero: value == 0) -> value != 1 {
+    function (e: value == 1) -> Empty {
         at_zero = cong(function (x: u64) -> Nat { nat(x) }, zero);
         at_one = cong(function (x: u64) -> Nat { nat(x) }, e);
         absurd()
@@ -578,7 +578,7 @@ pub finish = function (
     .Ender(id = id, parent = parent, child = child, ticket = mine, seen = whole, fact = fact, lasts = lasts) = ender;
     loop (
         expected: u64 = 0,
-        other: Not(Eq(expected, 1)) = zero_open(.Refl),
+        other: expected != 1 = zero_open(.Refl),
         task: Joinable(Done) = task,
         ticket: Tickets(child, 1, 1) = mine,
         seen: Seen(word, id, 1/2) = whole,
@@ -654,13 +654,13 @@ meet_settle = tracked function (
     thread: ThreadId,
     expected: ghost u64,
     desired: ghost u64,
-    was_open: Not(Eq(expected, 1)),
-    open: Not(Eq(desired, 1)),
+    was_open: expected != 1,
+    open: desired != 1,
     old: ghost u64,
     last: Write,
     here: View,
     found: ghost u64,
-    ok: Dec(Eq(found, expected)),
+    ok: Dec(found == expected),
     saw: In(here),
     held: At(Ending(Done, word, id, child, old), view(last)),
     outcome: tracked atomic.Exchanged(
@@ -721,8 +721,8 @@ pub meet = function (
     waiter: Waiter(Done, word),
     expected: u64,
     desired: u64,
-    was_open: Not(Eq(expected, 1)),
-    open: Not(Eq(desired, 1)),
+    was_open: expected != 1,
+    open: desired != 1,
     thread: ThreadId,
     root: Mask(thread, .Top),
 ) -> (waiter: Waiter(Done, word), root: Mask(thread, .Top), met: Met(word, waiter.id)) {
@@ -899,7 +899,7 @@ pub halt = function (
     loop (
         waiter: Waiter(Done, word) = waiter,
         expected: u64 = 0,
-        was_open: Not(Eq(expected, 1)) = zero_open(.Refl),
+        was_open: expected != 1 = zero_open(.Refl),
         root: Mask(thread, .Top),
     ) unbounded {
         .Yes = expected < stop_bit else { .No { (waiter) } };
@@ -910,7 +910,7 @@ pub halt = function (
             desired,
             waiter = waiter,
             was_open = was_open,
-            open = function (e: Eq(desired, 1)) -> Empty {
+            open = function (e: desired == 1) -> Empty {
                 at_one = cong(function (x: u64) -> Nat { nat(x) }, e);
                 absurd()
             },
@@ -987,7 +987,7 @@ pub Lane = Option(Thread(Exits));
 
 // The note of a plain task: a join leaves nothing at the end word, so the
 // note at each value is a fact that holds of it.
-pub Plain = function (value: u64) -> ghost Type { Eq(value, value) };
+pub Plain = function (value: u64) -> ghost Type { value == value };
 
 // What a parent holds of a task it spawned, apart from the run-time words:
 // the header's `link` word laid as a `Lane`, as the driver left it, and the
@@ -1021,7 +1021,7 @@ pub Words = tracked type (head: Ref(Header)) {
 // What a join that ended gives: the word was met at 1, and no thread is left
 // to join, so the cell is whole again once the parent takes it (`ended`).
 pub Joined = ghost type (head: Ref(Header), id: Name, lane: Lane) {
-    pub Joined(over: Over(head.waiter.ref, id), alone: Eq(lane, .None)),
+    pub Joined(over: Over(head.waiter.ref, id), alone: lane == .None),
 };
 
 // Whether a join can give up at its bound: where neither a deadline nor a
@@ -1031,7 +1031,7 @@ pub Joined = ghost type (head: Ref(Header), id: Name, lane: Lane) {
 // takes its cases (arc.lus).
 pub StoppableOf = function (shielded: Shielded, until: Instant) -> ghost Type {
     match shielded {
-        .Yes { Not(Eq(until, never)) }
+        .Yes { until != never }
         .No { Unit }
     }
 };
@@ -1182,7 +1182,7 @@ pub ReadOp = type {
         before: ghost Array(u8, n),
         access: Access(buffer, before),
         size: usize,
-        whole: Eq(nat(size), n),
+        whole: size == n,
         full: Filled(before),
     ),
 };
@@ -1198,7 +1198,7 @@ pub WriteOp = type {
         cells: ghost Array(u8, n),
         access: Access(buffer, cells),
         count: usize,
-        within: Le(nat(count), n),
+        within: count <= n,
         full: Filled(cells),
     ),
 };
@@ -1261,17 +1261,17 @@ pub ReadReply = type (asked: ReadOp, by: Bound) {
         before: ghost Array(u8, n),
         lent: ghost Access(buffer, before),
         size: ghost usize,
-        whole: Eq(nat(size), n),
+        whole: size == n,
         full: Filled(before),
         bound: ghost Bound,
         fresh: List(u8),
         result: Result(Came(fresh), system.Error),
         open: Open(file, waits),
-        within: Le(length(fresh), n),
+        within: length(fresh) <= n,
         after: ghost Array(u8, n),
         access: Access(buffer, after),
         still: Filled(after),
-        prefix: Eq(take(length(fresh), after), contents(fresh)),
+        prefix: take(length(fresh), after) == contents(fresh),
     ): Self(
         .Read(file, buffer, size, waits = waits, open = given, nonblocking = nonblocking, n = n, before = before, access = lent, whole = whole, full = full),
         bound,
@@ -1286,7 +1286,7 @@ pub ReadReply = type (asked: ReadOp, by: Bound) {
         before: ghost Array(u8, n),
         lent: ghost Access(buffer, before),
         size: ghost usize,
-        whole: Eq(nat(size), n),
+        whole: size == n,
         full: Filled(before),
         bound: ghost Bound,
         why: Stopped,
@@ -1311,7 +1311,7 @@ pub WriteReply = type (asked: WriteOp, by: Bound) {
         cells: ghost Array(u8, n),
         lent: ghost Access(buffer, cells),
         count: ghost usize,
-        within: Le(nat(count), n),
+        within: count <= n,
         full: Filled(cells),
         bound: ghost Bound,
         result: Result(Wrote(count), Stopped),
@@ -1786,7 +1786,7 @@ pub Op = type {
         before: ghost Array(u8, n),
         access: Access(buffer, before),
         size: usize,
-        whole: Eq(nat(size), n),
+        whole: size == n,
         full: Filled(before),
     ),
     pub Write(
@@ -1799,7 +1799,7 @@ pub Op = type {
         cells: ghost Array(u8, n),
         access: Access(buffer, cells),
         count: usize,
-        within: Le(nat(count), n),
+        within: count <= n,
         full: Filled(cells),
     ),
     pub Accept(file: Descriptor, open: Open(file, .NonBlocking)),
@@ -2035,13 +2035,13 @@ pub ReplyKinded = function (asked: Kinded) -> Type { ReplyOf(asked.kind, asked.o
 // stop awaited, where the equation of the two kinded requests holds. The
 // address is the same and is one word at every kind, so the step reads the
 // reply at the type of the request, and each instance lays it out there.
-pub reply_ref = function (from: ghost Kinded, to: ghost Kinded, same: Eq(from, to), at: Ref(ReplyKinded(from)))
+pub reply_ref = function (from: ghost Kinded, to: ghost Kinded, same: from == to, at: Ref(ReplyKinded(from)))
     -> Ref(ReplyKinded(to)) {
     .Refl = same;
     at
 };
 
-pub reply_cast = ghost function (from: Kinded, to: Kinded, same: Eq(from, to), reply: ReplyKinded(from))
+pub reply_cast = ghost function (from: Kinded, to: Kinded, same: from == to, reply: ReplyKinded(from))
     -> ReplyKinded(to) {
     .Refl = same;
     reply
@@ -2050,7 +2050,7 @@ pub reply_cast = ghost function (from: Kinded, to: Kinded, same: Eq(from, to), r
 pub reply_access = tracked function (
     from: Kinded,
     to: Kinded,
-    same: Eq(from, to),
+    same: from == to,
     at: Ref(ReplyKinded(from)),
     reply: ghost ReplyKinded(from),
     access: Access(at, .Init(reply)),
@@ -2065,7 +2065,7 @@ pub reply_access = tracked function (
 pub reply_emptied = tracked function (
     from: Kinded,
     to: Kinded,
-    same: Eq(from, to),
+    same: from == to,
     at: Ref(ReplyKinded(from)),
     access: Access(reply_ref(at, from = from, to = to, same = same), .Uninit),
 ) -> (access: Access(at, .Uninit)) {
@@ -2076,7 +2076,7 @@ pub reply_emptied = tracked function (
 // equation of its parts to its kind: a branch on the operation makes that the
 // kind of the branch, whatever names the request (lang.md 2.5).
 pub split_request = function (want: Request)
-    -> (op: Op, bound: Bound, same: Eq(kinded(.Request(op, bound)), kinded(want))) {
+    -> (op: Op, bound: Bound, same: kinded(.Request(op, bound)) == kinded(want)) {
     .Request(op, bound) = want;
     (op, bound, same = .Refl)
 };
@@ -2147,7 +2147,7 @@ pub ask = function (want: Request, box: Ref(MailOf(kind_of(want))), empty: Acces
 };
 
 // The operation of a request as the record of the kind `K` it is of.
-pub op_at = ghost function (K: OpKind, want: ghost Request, is: Eq(kind_of(want), K)) -> OpOf(K) {
+pub op_at = ghost function (K: OpKind, want: ghost Request, is: kind_of(want) == K) -> OpOf(K) {
     .Refl = is;
     op_of(want)
 };
@@ -2157,8 +2157,8 @@ pub op_at = ghost function (K: OpKind, want: ghost Request, is: Eq(kind_of(want)
 // constructor of the state writes the state whole, with this in the field of
 // the mail (lang.md 2.5). `K` is a key, so each instance builds the mail of
 // one kind, and its layout is known there (lang.md 5).
-pub asked = function (K: const OpKind, want: Request, is: Eq(kind_of(want), K))
-    -> (mail: MailOf(K), same: Eq(AskedOf(K, op_at(want, is, K = K), want.bound), .Init(mail))) {
+pub asked = function (K: const OpKind, want: Request, is: kind_of(want) == K)
+    -> (mail: MailOf(K), same: AskedOf(K, op_at(want, is, K = K), want.bound) == .Init(mail)) {
     .Request(op, bound) = want;
     const match K {
         .Read {
@@ -2472,7 +2472,7 @@ pub stated = tracked function (T: Type, at: Ref(T), content: Content(T), access:
 // request and the equation to the request it is, which `await` reads, so
 // that the reply names what was asked (lang.md 2.6).
 pub sleep_until = function (until: Instant)
-    -> (want: Request, same: Eq(want, .Request(op = .Sleep, bound = .Bound(until, shielded = .No)))) {
+    -> (want: Request, same: want == .Request(op = .Sleep, bound = .Bound(until, shielded = .No))) {
     (want = .Request(op = .Sleep, bound = .Bound(until, shielded = .No)), same = .Refl)
 };
 
@@ -2480,32 +2480,32 @@ pub sleep_until = function (until: Instant)
 // asks next finds one at once, `.Full` where it would wait for a task of the
 // loop to end (lang.md 4.11). A program that must not wait asks it before it
 // prepares the task, and keeps its future where the loop is full.
-pub room = function () -> (want: Request, same: Eq(want, .Request(op = .Room, bound = no_bound))) {
+pub room = function () -> (want: Request, same: want == .Request(op = .Room, bound = no_bound)) {
     (want = .Request(op = .Room, bound = no_bound), same = .Refl)
 };
 
-pub yield_now = function () -> (want: Request, same: Eq(want, .Request(op = .Yield, bound = no_bound))) {
+pub yield_now = function () -> (want: Request, same: want == .Request(op = .Yield, bound = no_bound)) {
     (want = .Request(op = .Yield, bound = no_bound), same = .Refl)
 };
 
 // The wait on a bell, until another rings it: `.Ok` with the fact that it
 // rang, and the Listen back.
 pub notify = function (ev: Ref(Bell), listen: Listen(ev), bound: Bound)
-    -> (want: Request, same: Eq(want, .Request(op = .Notify(ev, listen = listen), bound))) {
+    -> (want: Request, same: want == .Request(op = .Notify(ev, listen = listen), bound)) {
     (want = .Request(op = .Notify(ev, listen = listen), bound), same = .Refl)
 };
 
 // A connection on the listening socket `file`, at `.NonBlocking`, so that it
 // is the descriptor of the next request.
 pub accept = function (file: Descriptor, open: Open(file, .NonBlocking), bound: Bound)
-    -> (want: Request, same: Eq(want, .Request(op = .Accept(file, open = open), bound))) {
+    -> (want: Request, same: want == .Request(op = .Accept(file, open = open), bound)) {
     (want = .Request(op = .Accept(file, open = open), bound), same = .Refl)
 };
 
 // A connection of the socket `file` to `to`: `.Ok` once the peer answered.
 // The socket is one of `system.socket_tcp` at `.NonBlocking`.
 pub connect = function (file: Descriptor, open: Open(file, .NonBlocking), to: Endpoint, bound: Bound)
-    -> (want: Request, same: Eq(want, .Request(op = .Connect(file, to, open = open), bound))) {
+    -> (want: Request, same: want == .Request(op = .Connect(file, to, open = open), bound)) {
     (want = .Request(op = .Connect(file, to, open = open), bound), same = .Refl)
 };
 
@@ -2513,7 +2513,7 @@ pub connect = function (file: Descriptor, open: Open(file, .NonBlocking), to: En
 // program makes the call, and it says what happened, since a descriptor
 // whose peer closed or that failed is ready too (lang.md 4.11).
 pub ready = function (file: Descriptor, waits: Waits, open: Open(file, waits), nonblocking: Free(waits), interest: Interest, bound: Bound)
-    -> (want: Request, same: Eq(want, .Request(op = .Ready(file, interest, waits = waits, open = open, nonblocking = nonblocking), bound))) {
+    -> (want: Request, same: want == .Request(op = .Ready(file, interest, waits = waits, open = open, nonblocking = nonblocking), bound)) {
     (want = .Request(op = .Ready(file, interest, waits = waits, open = open, nonblocking = nonblocking), bound), same = .Refl)
 };
 
@@ -2532,11 +2532,11 @@ pub Step = type {
 // reads off its state what it asked and where, so the equation of each
 // constructor refutes every other reply. At run time it is a tag.
 pub Wake = type (asked: Option(Asking)) {
-    pub Start(none: Eq(asked, .None)),
+    pub Start(none: asked == .None),
     pub Replied(
         want: Asking,
         reply: ghost ReplyOf(want.kind, want.op, want.bound),
-        same: Eq(asked, .Some(value = want)),
+        same: asked == .Some(value = want),
         access: Access(want.box, RepliedOf(want.kind, want.op, want.bound, reply)),
     ),
 };
@@ -2544,7 +2544,7 @@ pub Wake = type (asked: Option(Asking)) {
 // What woke a parent, as the child it awaits in place is woken: the parent
 // waits on what the child waits on, which the parent's state keeps (lang.md
 // 2.5).
-pub woken_as = function (asked: Option(Asking), want: Option(Asking), same: Eq(asked, want), got: Wake(want)) -> (got: Wake(asked)) {
+pub woken_as = function (asked: Option(Asking), want: Option(Asking), same: asked == want, got: Wake(want)) -> (got: Wake(asked)) {
     .Refl = same;
     (got)
 };
@@ -2605,7 +2605,7 @@ pub AfterOf = function (
                 filled: Filled(after),
                 result: Access(out, .Uninit),
                 slots: SlotAccess(args, at, after),
-                asks: Eq(Awaiting(args, at, after), .Some(value = .Asking(kind, op, bound, box))),
+                asks: Awaiting(args, at, after) == .Some(value = .Asking(kind, op, bound, box)),
             )
         }
         .Done {
@@ -2649,7 +2649,7 @@ pub Machine = free type {
             -> (
                 state: ghost State(args),
                 filled: Filled(state),
-                fresh: Eq(Awaiting(args, at, state), .None),
+                fresh: Awaiting(args, at, state) == .None,
                 slots: SlotAccess(args, at, state),
             ),
         step: function (
@@ -2705,7 +2705,7 @@ pub start_machine = function (
 ) -> (
     state: ghost F.State(args),
     filled: Filled(state),
-    fresh: Eq(F.Awaiting(args, at, state), .None),
+    fresh: F.Awaiting(args, at, state) == .None,
     slots: F.SlotAccess(args, at, state),
 ) {
     F.start(args, at, cell = cell, empty = empty)
@@ -2718,13 +2718,13 @@ pub start_at = function (
     args: ghost F.Args,
     values: F.Args,
     at: Ref(Frame(F.State(args), F.Slots(args))),
-    same: Eq(values, args),
+    same: values == args,
     cell: Access(at.state.ref, .Uninit),
     empty: Access(at.slots.ref, .Uninit),
 ) -> (
     state: ghost F.State(args),
     filled: Filled(state),
-    fresh: Eq(F.Awaiting(args, at, state), .None),
+    fresh: F.Awaiting(args, at, state) == .None,
     slots: F.SlotAccess(args, at, state),
 ) {
     .Refl = same;
@@ -2781,7 +2781,7 @@ pub emptied = tracked function (T: Type, at: Ref(T), access: Access(at, .Uninit)
 // once (LUS4001): await it or spawn it. On an error path it is taken apart as
 // any record is, `.Future(args = a) = fut;`, which leaves what `a` holds.
 pub Future = linear type (F: Machine, first: ghost F.Args) {
-    pub Future(args: F.Args, same: Eq(args, first)),
+    pub Future(args: F.Args, same: args == first),
 };
 
 // ---- Spawned tasks ---------------------------------------------------------
@@ -2797,7 +2797,7 @@ pub TaskCell = type (F: Machine, args: ghost F.Args) {
 // The level of the invariants that carry a task's tokens: above what its
 // state, its result and its slots reach (lang.md 3.6).
 pub level_of = function (F: Machine, args: ghost F.Args) -> Nat {
-    .Succ(add(add(depth(F.State(args)), depth(F.Output(args))), depth(F.Slots(args))))
+    .Succ(depth(F.State(args)) + depth(F.Output(args)) + depth(F.Slots(args)))
 };
 
 // What the root task of `block_on` holds before its first step: the cell cut
@@ -2810,7 +2810,7 @@ pub Fresh = tracked type (F: Machine, args: ghost F.Args, at: Ref(TaskCell(F, ar
         frame: Shell(at.frame.ref, .Uninit),
         state: ghost F.State(args),
         own: Own(F, args, at.frame.ref, at.result.ref, state),
-        fresh: Eq(F.Awaiting(args, at.frame.ref, state), .None),
+        fresh: F.Awaiting(args, at.frame.ref, state) == .None,
         host: Host(.Nil),
     ),
 };
@@ -2847,7 +2847,7 @@ pub Started = tracked type (F: Machine, args: ghost F.Args, at: Ref(TaskCell(F, 
         frame: Shell(at.frame.ref, .Uninit),
         state: ghost F.State(args),
         own: Own(F, args, at.frame.ref, at.result.ref, state),
-        fresh: Eq(F.Awaiting(args, at.frame.ref, state), .None),
+        fresh: F.Awaiting(args, at.frame.ref, state) == .None,
         host: Host(.Nil),
     ),
 };
@@ -2885,7 +2885,7 @@ pub Asleep = tracked type (F: Machine, args: ghost F.Args, at: Ref(TaskCell(F, a
         state: ghost F.State(args),
         own: Own(F, args, at.frame.ref, at.result.ref, state),
         want: ghost Asking,
-        asks: Eq(F.Awaiting(args, at.frame.ref, state), .Some(value = want)),
+        asks: F.Awaiting(args, at.frame.ref, state) == .Some(value = want),
         fill: Name,
         answer: Invariant(s, Answer(waiting(want), wake, fill), .Local(thread), answer_level),
         half: Stake(s, 1/2),
@@ -3009,7 +3009,7 @@ failed = function (T: linear Type, got: Result(T, system.Error)) -> Result(T, St
 };
 
 // Two contents that are one value hold one value.
-pub inited = function (T: linear Type, a: ghost T, b: ghost T, same: Eq(Content.Init(a), Content.Init(b))) -> Eq(b, a) {
+pub inited = function (T: linear Type, a: ghost T, b: ghost T, same: Content.Init(a) == Content.Init(b)) -> b == a {
     .Refl = same;
     .Refl
 };
@@ -3295,7 +3295,7 @@ extern futex_wait: function (
     second: u64,
     third: u64,
     span: ghost Ref(Span),
-    at_span: Eq(span_at, memory.address(at = span)),
+    at_span: span_at == memory.address(at = span),
     held: ghost Span,
     part: Part,
     span_read: Access(span, held, part),
@@ -3620,7 +3620,7 @@ pub perform = function (
 // performs it by value: the mail is empty after, and the reply is written
 // over it (`reply_in`, `answer`).
 pub take_request = function (kind: const OpKind, op: ghost OpOf(kind), bound: ghost Bound, box: Ref(MailOf(kind)), access: Access(box, AskedOf(kind, op, bound)))
-    -> (taken: OpOf(kind), within: Bound, same: Eq(taken, op), also: Eq(within, bound), empty: Access(box, .Uninit)) {
+    -> (taken: OpOf(kind), within: Bound, same: taken == op, also: within == bound, empty: Access(box, .Uninit)) {
     match kind {
         .Read {
             (got = asked, same = was, access = empty) = memory.move_out(at = box, access = access);
@@ -3713,7 +3713,7 @@ pub take_request = function (kind: const OpKind, op: ghost OpOf(kind), bound: gh
 // in place. A yield holds no token, so nothing of it is copied but its bound
 // (lang.md 2.10).
 pub asked_yield = function (op: ghost YieldOp, bound: ghost Bound, box: Ref(YieldMail), access: Access(box, .Init(.Asked(op, bound))))
-    -> (until: Bound, same: Eq(until, bound), empty: Access(box, .Uninit)) {
+    -> (until: Bound, same: until == bound, empty: Access(box, .Uninit)) {
     until = box.bound;
     memory.forget(at = box.bound.ref);
     memory.forget(at = box.op.ref);
@@ -3740,7 +3740,7 @@ pub Laid = ghost type (asked: ReadOp, now: ReadOp) {
         before: Array(u8, n),
         lent: Access(buffer, before),
         size: usize,
-        whole: Eq(nat(size), n),
+        whole: size == n,
         full: Filled(before),
         open: Open(file, waits),
         after: Array(u8, n),
@@ -3765,7 +3765,7 @@ pub laid_read = tracked function (
     before: ghost Array(u8, n),
     access: ghost Access(buffer, before),
     size: ghost usize,
-    whole: Eq(nat(size), n),
+    whole: size == n,
     full: Filled(before),
     laid: Laid(asked, .Read(file, buffer, size, waits = waits, open = open, nonblocking = nonblocking, n = n, before = before, access = access, whole = whole, full = full)),
 ) -> (
@@ -3773,7 +3773,7 @@ pub laid_read = tracked function (
     given: ghost Open(file, waits),
     lent: ghost Access(buffer, first),
     filled: Filled(first),
-    was: Eq(asked, .Read(file, buffer, size, waits = waits, open = given, nonblocking = nonblocking, n = n, before = first, access = lent, whole = whole, full = filled)),
+    was: asked == .Read(file, buffer, size, waits = waits, open = given, nonblocking = nonblocking, n = n, before = first, access = lent, whole = whole, full = filled),
 ) {
     match laid {
         .Asked { (.Refl, first = before, given = open, lent = access, filled = full) }
@@ -3813,7 +3813,7 @@ pub laid_join = function (
     key: ghost u64,
     held: ghost Promised(Done, head),
     laid: JoinLaid(asked, .Join(place, key, Done = Done, head = head, here = here, held = held)),
-) -> (given: ghost Promised(Done, head), was: Eq(asked, .Join(place, key, Done = Done, head = head, here = here, held = given))) {
+) -> (given: ghost Promised(Done, head), was: asked == .Join(place, key, Done = Done, head = head, here = here, held = given)) {
     match laid {
         .Asked { (.Refl, given = held) }
         .Join(given = g) { (.Refl, given = g) }
@@ -3863,7 +3863,7 @@ pub laid_join_next = function (
     part: Part,
     loan: ghost WaiterLoan(group, wg, wid, part),
     laid: JoinNextLaid(asked, .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan)),
-) -> (given: ghost WaiterLoan(group, wg, wid, part), was: Eq(asked, .JoinNext(group, wg = wg, wid = wid, part = part, loan = given))) {
+) -> (given: ghost WaiterLoan(group, wg, wid, part), was: asked == .JoinNext(group, wg = wg, wid = wid, part = part, loan = given)) {
     match laid {
         .Asked { (.Refl, given = loan) }
         .JoinNext(given = g) { (.Refl, given = g) }
@@ -4159,7 +4159,7 @@ pub drive = function (
     out: Ref(F.Output(args)),
     state: ghost F.State(args),
     own: Own(F, args, at, out, state),
-    fresh: Eq(F.Awaiting(args, at, state), .None),
+    fresh: F.Awaiting(args, at, state) == .None,
     spawning: Spawning,
     spent: List(Event),
     aside: Aside(spent),
@@ -4674,7 +4674,7 @@ stepped_from = function (
     slots: NoMask(F.Slots(args)),
     holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: ghost F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
-    asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(Asleep(at, s, wake, t)), level_of(F, args)),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> depth(Asleep(at, s, wake, t)) < level_of(F, args),
 ) -> Result((root: Mask(thread, .Top), stepped: Stepped(done_of(at, capturable), parked_of(at, capturable), thread)), Exited) {
     .Ok(value = (next, host = ran, after = later, own = left)) =
         step_machine(at = cell.frame.ref, out = cell.result.ref, got = woke, F = F, args = args, state = state, own = own) else {
@@ -4765,7 +4765,7 @@ step_task = function (
     slots: NoMask(F.Slots(args)),
     holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: ghost F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
-    asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(Asleep(at, s, wake, t)), level_of(F, args)),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> depth(Asleep(at, s, wake, t)) < level_of(F, args),
     woken: Woken(n, v, parked_of(at, capturable), thread),
 ) -> Result((root: Mask(thread, .Top), stepped: Stepped(done_of(at, capturable), parked_of(at, capturable), thread)), Exited) {
     cell = memory.retype(at = word, U = TaskCell(F, args));
@@ -4835,7 +4835,7 @@ pub make_step = function (
     slots: NoMask(F.Slots(args)),
     holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: ghost F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
-    asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(Asleep(at, s, wake, t)), level_of(F, args)),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> depth(Asleep(at, s, wake, t)) < level_of(F, args),
 ) -> StepOf(memory.retype(at, U = Array(u8, size(TaskCell(F, args)))), n, v, done_of(at, capturable), parked_of(at, capturable)) {
     function (word, how, same = here, thread = t, root = mask) {
         step_task(word, woken = how, at = at, fact = fact, same = here, asleep = asleep)
@@ -4843,7 +4843,7 @@ pub make_step = function (
 };
 
 // A stamp reaches what its content reaches (lang.md 3.6).
-at_depth = function (P: tracked Type, v: View, level: Nat, deep: Lt(depth(P), level)) -> Lt(depth(At(P, v)), level) { _ };
+at_depth = function (P: tracked Type, v: View, level: Nat, deep: depth(P) < level) -> depth(At(P, v)) < level { _ };
 
 // Puts a prepared task's tokens in an invariant at a new name.
 seal = function (
@@ -4857,7 +4857,7 @@ seal = function (
     slots: NoMask(F.Slots(args)),
     holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: ghost F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
-    deep: Lt(depth(Started(at)), level_of(F, args)),
+    deep: depth(Started(at)) < level_of(F, args),
     thread: ThreadId,
     root: Mask(thread, .Top),
 ) -> (root: Mask(thread, .Top), n: Name, stake: Stake(n, 1), fact: Invariant(n, At(Started(at), v), .Atomic, level_of(F, args))) {
@@ -4892,8 +4892,8 @@ pub prepare = function (
     slots: NoMask(F.Slots(args)),
     holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: ghost F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
-    deep: Lt(depth(Started(at)), level_of(F, args)),
-    asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(Asleep(at, s, wake, t)), level_of(F, args)),
+    deep: depth(Started(at)) < level_of(F, args),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> depth(Asleep(at, s, wake, t)) < level_of(F, args),
     thread: ThreadId,
     root: Mask(thread, .Top),
     done: List(Event),
@@ -4959,7 +4959,7 @@ pub spawn = function (
     waiter: Waiter(done_of(at, capturable), at.header.waiter.ref),
 ) -> (
     want: Request,
-    same: Eq(want, .Request(
+    same: want == .Request(
         op = .Spawn(
             cell = memory.retype(at, U = Array(u8, size(TaskCell(F, args)))),
             run,
@@ -4979,7 +4979,7 @@ pub spawn = function (
             waiter = waiter,
         ),
         bound = no_bound,
-    )),
+    ),
 ) {
     (
         want = .Request(
@@ -5029,7 +5029,7 @@ pub spawned = function (
 // at the `Done` of the reply that gave it, so what a state keeps of the task
 // is the request's as it is.
 pub join = function (Done: function (m: Name, w: View) -> ghost Type, head: ghost Ref(Header), task: Child(Done, head), bound: Bound)
-    -> (want: Request, same: Eq(want, .Request(op = .Join(place = task.place, key = task.key, Done = Done, head = head, here = task.here, held = task.held), bound))) {
+    -> (want: Request, same: want == .Request(op = .Join(place = task.place, key = task.key, Done = Done, head = head, here = task.here, held = task.held), bound)) {
     .Child(place, key, here = here, held = held) = task;
     (want = .Request(op = .Join(place, key, Done = Done, head = head, here = here, held = held), bound), same = .Refl)
 };
@@ -5038,7 +5038,7 @@ pub join = function (Done: function (m: Name, w: View) -> ghost Type, head: ghos
 // task's request in flight, or its next one, ends `.Cancelled` unless it is
 // shielded; the task unwinds by its own code and ends, and is joined.
 pub cancel = function (Done: function (m: Name, w: View) -> ghost Type, head: ghost Ref(Header), task: Child(Done, head))
-    -> (want: Request, same: Eq(want, .Request(op = .Cancel(place = task.place, key = task.key, Done = Done, head = head, here = task.here, held = task.held), bound = no_bound))) {
+    -> (want: Request, same: want == .Request(op = .Cancel(place = task.place, key = task.key, Done = Done, head = head, here = task.here, held = task.held), bound = no_bound)) {
     .Child(place, key, here = here, held = held) = task;
     (want = .Request(op = .Cancel(place, key, Done = Done, head = head, here = here, held = held), bound = no_bound), same = .Refl)
 };
@@ -5111,14 +5111,14 @@ bit_at = function (x: Nat, s: Nat) -> Nat {
     }
 };
 
-bit_zero = function (s: Nat) -> Eq(bit_at(0, s), 0) {
+bit_zero = function (s: Nat) -> bit_at(0, s) == 0 {
     match s {
         .Zero { .Refl }
         .Succ(t) { self(t) }
     }
 };
 
-bit_below = function (x: Nat, s: Nat) -> Lt(bit_at(x, s), 2) {
+bit_below = function (x: Nat, s: Nat) -> bit_at(x, s) < 2 {
     match s {
         .Zero { _ }
         .Succ(t) { self(half(x), t) }
@@ -5135,24 +5135,24 @@ tz_step = function (w1: Nat, n: Nat, r: Nat) -> Nat {
 };
 
 // The lowest one of the low `w` bits, where there is one, is a one.
-ctz_bit = function (w: Nat, n: Nat, below: Lt(trailing_zeros(w, n), w)) -> Eq(bit_at(n, trailing_zeros(w, n)), 1) {
+ctz_bit = function (w: Nat, n: Nat, below: trailing_zeros(w, n) < w) -> bit_at(n, trailing_zeros(w, n)) == 1 {
     match n {
         .Zero { absurd() }
         .Succ(_) {
             match w {
                 .Zero { absurd() }
                 .Succ(w1) {
-                    unfold: Eq(trailing_zeros(w, n), tz_step(w1, n, rem(n, 2))) = .Refl;
+                    unfold: trailing_zeros(w, n) == tz_step(w1, n, rem(n, 2)) = .Refl;
                     match rem(n, 2) {
                         .Zero {
-                            low: Eq(rem(n, 2), 0) = _;
-                            step: Eq(trailing_zeros(w, n), .Succ(trailing_zeros(w1, half(n)))) =
+                            low: rem(n, 2) == 0 = _;
+                            step: trailing_zeros(w, n) == .Succ(trailing_zeros(w1, half(n))) =
                                 trans(unfold, cong(function (r) { tz_step(w1, n, r) }, low));
                             trans(cong(function (k) { bit_at(n, k) }, step), self(w1, half(n), _))
                         }
                         .Succ(_) {
-                            low: Eq(rem(n, 2), 1) = _;
-                            step: Eq(trailing_zeros(w, n), 0) =
+                            low: rem(n, 2) == 1 = _;
+                            step: trailing_zeros(w, n) == 0 =
                                 trans(unfold, cong(function (r) { tz_step(w1, n, r) }, low));
                             trans(cong(function (k) { bit_at(n, k) }, step), low)
                         }
@@ -5171,28 +5171,25 @@ both = function (x: Nat, y: Nat) -> Nat {
     }
 };
 
-and_step = function (w1: Nat, a: Nat, b: Nat) -> Eq(
-    bitwise(.And, .Succ(w1), a, b),
-    add(both(rem(a, 2), rem(b, 2)), add(bitwise(.And, w1, half(a), half(b)), bitwise(.And, w1, half(a), half(b)))),
-) {
+and_step = function (w1: Nat, a: Nat, b: Nat) -> bitwise(.And, .Succ(w1), a, b) == both(rem(a, 2), rem(b, 2)) + { bitwise(.And, w1, half(a), half(b)) + bitwise(.And, w1, half(a), half(b)) } {
     .Refl
 };
 
 // A bit of an and is the and of the two bits.
-and_bit = function (w: Nat, a: Nat, b: Nat, s: Nat, inside: Lt(s, w))
-    -> Eq(bit_at(bitwise(.And, w, a, b), s), both(bit_at(a, s), bit_at(b, s))) {
+and_bit = function (w: Nat, a: Nat, b: Nat, s: Nat, inside: s < w)
+    -> bit_at(bitwise(.And, w, a, b), s) == both(bit_at(a, s), bit_at(b, s)) {
     match w {
         .Zero { absurd() }
         .Succ(w1) {
             unfold = and_step(w1, a, b);
-            small: Lt(both(rem(a, 2), rem(b, 2)), 2) = match rem(a, 2) {
+            small: both(rem(a, 2), rem(b, 2)) < 2 = match rem(a, 2) {
                 .Zero { _ }
                 .Succ(_) { _ }
             };
             match s {
                 .Zero { _ }
                 .Succ(t) {
-                    down: Eq(half(bitwise(.And, w, a, b)), bitwise(.And, w1, half(a), half(b))) = _;
+                    down: half(bitwise(.And, w, a, b)) == bitwise(.And, w1, half(a), half(b)) = _;
                     trans(cong(function (x) { bit_at(x, t) }, down), self(w1, half(a), half(b), t, _))
                 }
             }
@@ -5201,26 +5198,26 @@ and_bit = function (w: Nat, a: Nat, b: Nat, s: Nat, inside: Lt(s, w))
 };
 
 // A one in an and is a one in each side.
-and_one = function (w: Nat, a: Nat, b: Nat, s: Nat, inside: Lt(s, w), one: Eq(bit_at(bitwise(.And, w, a, b), s), 1))
-    -> (left: Eq(bit_at(a, s), 1), right: Eq(bit_at(b, s), 1)) {
+and_one = function (w: Nat, a: Nat, b: Nat, s: Nat, inside: s < w, one: bit_at(bitwise(.And, w, a, b), s) == 1)
+    -> (left: bit_at(a, s) == 1, right: bit_at(b, s) == 1) {
     split = and_bit(w, a, b, s, inside);
     bit_below(a, s);
     bit_below(b, s);
     match bit_at(a, s) {
         .Zero {
-            zero: Eq(bit_at(a, s), 0) = _;
-            none: Eq(both(bit_at(a, s), bit_at(b, s)), 0) = cong(function (x) { both(x, bit_at(b, s)) }, zero);
+            zero: bit_at(a, s) == 0 = _;
+            none: both(bit_at(a, s), bit_at(b, s)) == 0 = cong(function (x) { both(x, bit_at(b, s)) }, zero);
             absurd()
         }
         .Succ(_) {
-            single: Eq(bit_at(a, s), 1) = _;
-            other: Eq(both(bit_at(a, s), bit_at(b, s)), bit_at(b, s)) = cong(function (x) { both(x, bit_at(b, s)) }, single);
+            single: bit_at(a, s) == 1 = _;
+            other: both(bit_at(a, s), bit_at(b, s)) == bit_at(b, s) = cong(function (x) { both(x, bit_at(b, s)) }, single);
             (single, _)
         }
     }
 };
 
-pow2_pos = function (s: Nat) -> Lt(0, pow2(s)) {
+pow2_pos = function (s: Nat) -> 0 < pow2(s) {
     match s {
         .Zero { _ }
         .Succ(t) {
@@ -5231,7 +5228,7 @@ pow2_pos = function (s: Nat) -> Lt(0, pow2(s)) {
 };
 
 // pow2 grows.
-pow2_lt = function (s: Nat, n: Nat, less: Lt(s, n)) -> Lt(pow2(s), pow2(n)) {
+pow2_lt = function (s: Nat, n: Nat, less: s < n) -> pow2(s) < pow2(n) {
     match n {
         .Zero { absurd() }
         .Succ(m) {
@@ -5249,7 +5246,7 @@ pow2_lt = function (s: Nat, n: Nat, less: Lt(s, n)) -> Lt(pow2(s), pow2(n)) {
     }
 };
 
-pow2_le = function (s: Nat, n: Nat, less: Le(s, n)) -> Le(pow2(s), pow2(n)) {
+pow2_le = function (s: Nat, n: Nat, less: s <= n) -> pow2(s) <= pow2(n) {
     match n {
         .Zero {
             match s {
@@ -5264,7 +5261,7 @@ pow2_le = function (s: Nat, n: Nat, less: Le(s, n)) -> Le(pow2(s), pow2(n)) {
                     _
                 }
                 .Succ(t) {
-                    step: Le(t, m) = _;
+                    step: t <= m = _;
                     self(step);
                     _
                 }
@@ -5274,8 +5271,8 @@ pow2_le = function (s: Nat, n: Nat, less: Le(s, n)) -> Le(pow2(s), pow2(n)) {
 };
 
 // A bit of the complement of `a`, below pow2(w), is the other bit.
-not_bit = function (w: Nat, a: Nat, s: Nat, inside: Lt(s, w), fits: Lt(a, pow2(w)))
-    -> Eq(bit_at(sub(sub(pow2(w), 1), a), s), sub(1, bit_at(a, s))) {
+not_bit = function (w: Nat, a: Nat, s: Nat, inside: s < w, fits: a < pow2(w))
+    -> bit_at(sub(sub(pow2(w), 1), a), s) == sub(1, bit_at(a, s)) {
     match w {
         .Zero { absurd() }
         .Succ(w1) {
@@ -5284,7 +5281,7 @@ not_bit = function (w: Nat, a: Nat, s: Nat, inside: Lt(s, w), fits: Lt(a, pow2(w
             match s {
                 .Zero { _ }
                 .Succ(t) {
-                    down: Eq(half(sub(sub(pow2(w), 1), a)), sub(sub(pow2(w1), 1), half(a))) = _;
+                    down: half(sub(sub(pow2(w), 1), a)) == sub(sub(pow2(w1), 1), half(a)) = _;
                     trans(cong(function (x) { bit_at(x, t) }, down), self(w1, half(a), t, _, _))
                 }
             }
@@ -5332,8 +5329,8 @@ pub empty_seats = function (A: Type, n: Nat) -> List(Option(A)) {
 };
 
 // The seat that was updated holds what it was given.
-pub seat_at_reseat = function (A: Type, l: List(Option(A)), s: Nat, x: Option(A), inside: Lt(s, length(l)))
-    -> Eq(seat_at(reseat(l, s, x), s), x) {
+pub seat_at_reseat = function (A: Type, l: List(Option(A)), s: Nat, x: Option(A), inside: s < length(l))
+    -> seat_at(reseat(l, s, x), s) == x {
     match l {
         .Nil { absurd() }
         .Cons(m, r) {
@@ -5346,8 +5343,8 @@ pub seat_at_reseat = function (A: Type, l: List(Option(A)), s: Nat, x: Option(A)
 };
 
 // Every other seat holds what it held.
-pub seat_at_other = function (A: Type, l: List(Option(A)), s: Nat, i: Nat, x: Option(A), apart: Not(Eq(i, s)))
-    -> Eq(seat_at(reseat(l, s, x), i), seat_at(l, i)) {
+pub seat_at_other = function (A: Type, l: List(Option(A)), s: Nat, i: Nat, x: Option(A), apart: i != s)
+    -> seat_at(reseat(l, s, x), i) == seat_at(l, i) {
     match l {
         .Nil { .Refl }
         .Cons(m, r) {
@@ -5369,7 +5366,7 @@ pub seat_at_other = function (A: Type, l: List(Option(A)), s: Nat, i: Nat, x: Op
     }
 };
 
-length_reseat = function (A: Type, l: List(Option(A)), s: Nat, x: Option(A)) -> Eq(length(reseat(l, s, x)), length(l)) {
+length_reseat = function (A: Type, l: List(Option(A)), s: Nat, x: Option(A)) -> length(reseat(l, s, x)) == length(l) {
     match l {
         .Nil { .Refl }
         .Cons(m, r) {
@@ -5381,7 +5378,7 @@ length_reseat = function (A: Type, l: List(Option(A)), s: Nat, x: Option(A)) -> 
     }
 };
 
-length_empty = function (A: Type, n: Nat) -> Eq(length(empty_seats(n, A = A)), n) {
+length_empty = function (A: Type, n: Nat) -> length(empty_seats(n, A = A)) == n {
     match n {
         .Zero { .Refl }
         .Succ(m) { cong(function (k) { Nat.Succ(k) }, self(A, n = m)) }
@@ -5400,7 +5397,7 @@ taken = function (A: Type, m: Option(A)) -> Nat {
 pub lmask = function (A: Type, l: List(Option(A))) -> Nat {
     match l {
         .Nil { 0 }
-        .Cons(m, r) { add(taken(m), add(self(r), self(r))) }
+        .Cons(m, r) { taken(m) + { self(r) + self(r) } }
     }
 };
 
@@ -5416,7 +5413,7 @@ taken_at = function (A: Type, l: List(Option(A)), s: Nat) -> Nat {
     }
 };
 
-lmask_bit = function (A: Type, l: List(Option(A)), s: Nat) -> Eq(bit_at(lmask(l), s), taken_at(l, s)) {
+lmask_bit = function (A: Type, l: List(Option(A)), s: Nat) -> bit_at(lmask(l), s) == taken_at(l, s) {
     match l {
         .Nil { bit_zero(s) }
         .Cons(m, r) {
@@ -5428,7 +5425,7 @@ lmask_bit = function (A: Type, l: List(Option(A)), s: Nat) -> Eq(bit_at(lmask(l)
                     }
                 }
                 .Succ(t) {
-                    down: Eq(half(add(taken(m), add(lmask(r), lmask(r)))), lmask(r)) = match m {
+                    down: half(taken(m) + { lmask(r) + lmask(r) }) == lmask(r) = match m {
                         .None { _ }
                         .Some { _ }
                     };
@@ -5439,12 +5436,12 @@ lmask_bit = function (A: Type, l: List(Option(A)), s: Nat) -> Eq(bit_at(lmask(l)
     }
 };
 
-lmask_below = function (A: Type, l: List(Option(A))) -> Lt(lmask(l), pow2(length(l))) {
+lmask_below = function (A: Type, l: List(Option(A))) -> lmask(l) < pow2(length(l)) {
     match l {
         .Nil { _ }
         .Cons(m, r) {
             rest = self(r);
-            small: Le(taken(m), 1) = match m {
+            small: taken(m) <= 1 = match m {
                 .None { _ }
                 .Some { _ }
             };
@@ -5453,7 +5450,7 @@ lmask_below = function (A: Type, l: List(Option(A))) -> Lt(lmask(l), pow2(length
     }
 };
 
-lmask_empty = function (A: Type, n: Nat) -> Eq(lmask(empty_seats(n, A = A)), 0) {
+lmask_empty = function (A: Type, n: Nat) -> lmask(empty_seats(n, A = A)) == 0 {
     match n {
         .Zero { .Refl }
         .Succ(m) {
@@ -5464,7 +5461,7 @@ lmask_empty = function (A: Type, n: Nat) -> Eq(lmask(empty_seats(n, A = A)), 0) 
 };
 
 // Among the seats, a seat is live where it holds a task.
-taken_at_seat = function (A: Type, l: List(Option(A)), s: Nat, inside: Lt(s, length(l))) -> Eq(taken_at(l, s), taken(seat_at(l, s))) {
+taken_at_seat = function (A: Type, l: List(Option(A)), s: Nat, inside: s < length(l)) -> taken_at(l, s) == taken(seat_at(l, s)) {
     match l {
         .Nil { absurd() }
         .Cons(m, r) {
@@ -5477,8 +5474,8 @@ taken_at_seat = function (A: Type, l: List(Option(A)), s: Nat, inside: Lt(s, len
 };
 
 // A live seat is a seat, and holds a task.
-taken_inside = function (A: Type, l: List(Option(A)), s: Nat, one: Eq(taken_at(l, s), 1))
-    -> (inside: Lt(s, length(l)), held: Eq(taken(seat_at(l, s)), 1)) {
+taken_inside = function (A: Type, l: List(Option(A)), s: Nat, one: taken_at(l, s) == 1)
+    -> (inside: s < length(l), held: taken(seat_at(l, s)) == 1) {
     match l {
         .Nil { absurd() }
         .Cons(m, r) {
@@ -5494,8 +5491,8 @@ taken_inside = function (A: Type, l: List(Option(A)), s: Nat, one: Eq(taken_at(l
 };
 
 // A seat that is not live, among the seats, is empty.
-dead_empty = function (A: Type, l: List(Option(A)), s: Nat, inside: Lt(s, length(l)), zero: Eq(taken_at(l, s), 0))
-    -> Eq(seat_at(l, s), .None) {
+dead_empty = function (A: Type, l: List(Option(A)), s: Nat, inside: s < length(l), zero: taken_at(l, s) == 0)
+    -> seat_at(l, s) == .None {
     match l {
         .Nil { absurd() }
         .Cons(m, r) {
@@ -5513,8 +5510,8 @@ dead_empty = function (A: Type, l: List(Option(A)), s: Nat, inside: Lt(s, length
 };
 
 // A task in an empty seat sets its bit.
-lmask_take = function (A: Type, l: List(Option(A)), s: Nat, x: A, inside: Lt(s, length(l)), zero: Eq(taken_at(l, s), 0))
-    -> Eq(lmask(reseat(l, s, .Some(value = x))), add(lmask(l), pow2(s))) {
+lmask_take = function (A: Type, l: List(Option(A)), s: Nat, x: A, inside: s < length(l), zero: taken_at(l, s) == 0)
+    -> lmask(reseat(l, s, .Some(value = x))) == lmask(l) + pow2(s) {
     match l {
         .Nil { absurd() }
         .Cons(m, r) {
@@ -5535,8 +5532,8 @@ lmask_take = function (A: Type, l: List(Option(A)), s: Nat, x: A, inside: Lt(s, 
 };
 
 // A seat freed clears its bit.
-lmask_give = function (A: Type, l: List(Option(A)), s: Nat, one: Eq(taken_at(l, s), 1))
-    -> Eq(add(lmask(reseat(l, s, .None)), pow2(s)), lmask(l)) {
+lmask_give = function (A: Type, l: List(Option(A)), s: Nat, one: taken_at(l, s) == 1)
+    -> lmask(reseat(l, s, .None)) + pow2(s) == lmask(l) {
     match l {
         .Nil { absurd() }
         .Cons(m, r) {
@@ -5560,11 +5557,11 @@ lmask_give = function (A: Type, l: List(Option(A)), s: Nat, one: Eq(taken_at(l, 
 pub AllFree = function (A: Type, l: List(Option(A))) -> ghost Type {
     match l {
         .Nil { Unit }
-        .Cons(m, r) { (head: Eq(m, .None), rest: self(r)) }
+        .Cons(m, r) { (head: m == .None, rest: self(r)) }
     }
 };
 
-none_live = function (A: Type, l: List(Option(A)), zero: Eq(lmask(l), 0)) -> AllFree(l) {
+none_live = function (A: Type, l: List(Option(A)), zero: lmask(l) == 0) -> AllFree(l) {
     match l {
         .Nil { .Unit }
         .Cons(m, r) {
@@ -5594,7 +5591,7 @@ pub no_bits: u64 = 0;
 
 // The number of words of a mask of `n` seats.
 pub group_words = function (n: Nat) -> Nat {
-    div(add(n, 63), 64)
+    div(n + 63, 64)
 };
 
 // The number of words of the marks above `w` words: a level of a word for
@@ -5606,7 +5603,7 @@ pub mark_levels = function (w: Nat, k: Nat) -> Nat {
         .Succ(k1) {
             match sub(w, 64) {
                 .Zero { 1 }
-                .Succ(_) { add(group_words(w), self(group_words(w), k1)) }
+                .Succ(_) { group_words(w) + self(group_words(w), k1) }
             }
         }
     }
@@ -5615,19 +5612,19 @@ pub mark_levels = function (w: Nat, k: Nat) -> Nat {
 // The words of `ended` of a group of `n` seats: a word for each 64 seats,
 // then their marks.
 pub end_words = function (n: Nat) -> Nat {
-    add(group_words(n), mark_levels(group_words(n), group_words(n)))
+    group_words(n) + mark_levels(group_words(n), group_words(n))
 };
 
 // The seats of word `j`.
 pub chunk = function (A: Type, l: List(Option(A)), j: Nat) -> List(Option(A)) {
-    take(64, drop(mul(j, 64), l))
+    take(64, drop(j * 64, l))
 };
 
 // Which of two numbers is the smaller, or that they are the same.
 Order3 = ghost type (a: Nat, b: Nat) {
-    Less(lt: Lt(a, b)),
-    Same(eq: Eq(a, b)),
-    More(gt: Lt(b, a)),
+    Less(lt: a < b),
+    Same(eq: a == b),
+    More(gt: b < a),
 };
 
 compare3 = function (a: Nat, b: Nat) -> Order3(a, b) {
@@ -5654,7 +5651,7 @@ compare3 = function (a: Nat, b: Nat) -> Order3(a, b) {
 };
 
 // Seat `k + t` is seat `t` past the first `k`.
-taken_at_drop = function (A: Type, l: List(Option(A)), k: Nat, t: Nat) -> Eq(taken_at(l, add(k, t)), taken_at(drop(k, l), t)) {
+taken_at_drop = function (A: Type, l: List(Option(A)), k: Nat, t: Nat) -> taken_at(l, k + t) == taken_at(drop(k, l), t) {
     match k {
         .Zero { .Refl }
         .Succ(k1) {
@@ -5667,7 +5664,7 @@ taken_at_drop = function (A: Type, l: List(Option(A)), k: Nat, t: Nat) -> Eq(tak
 };
 
 // Below the count taken, a seat of the first `m` is the seat.
-taken_at_take = function (A: Type, l: List(Option(A)), m: Nat, t: Nat, inside: Lt(t, m)) -> Eq(taken_at(take(m, l), t), taken_at(l, t)) {
+taken_at_take = function (A: Type, l: List(Option(A)), m: Nat, t: Nat, inside: t < m) -> taken_at(take(m, l), t) == taken_at(l, t) {
     match m {
         .Zero { absurd() }
         .Succ(m1) {
@@ -5685,12 +5682,12 @@ taken_at_take = function (A: Type, l: List(Option(A)), m: Nat, t: Nat, inside: L
 };
 
 // Bit `b` of word `j` says whether seat 64 j + b holds a task.
-word_bit = function (A: Type, l: List(Option(A)), j: Nat, b: Nat, inside: Lt(b, 64))
-    -> Eq(bit_at(lmask(chunk(l, j)), b), taken_at(l, add(mul(j, 64), b))) {
-    trans(lmask_bit(chunk(l, j), b), trans(taken_at_take(drop(mul(j, 64), l), 64, b, inside), sym(taken_at_drop(l, mul(j, 64), b))))
+word_bit = function (A: Type, l: List(Option(A)), j: Nat, b: Nat, inside: b < 64)
+    -> bit_at(lmask(chunk(l, j)), b) == taken_at(l, j * 64 + b) {
+    trans(lmask_bit(chunk(l, j), b), trans(taken_at_take(drop(j * 64, l), 64, b, inside), sym(taken_at_drop(l, j * 64, b))))
 };
 
-length_take_le = function (T: Type, l: List(T), m: Nat) -> Le(length(take(m, l)), m) {
+length_take_le = function (T: Type, l: List(T), m: Nat) -> length(take(m, l)) <= m {
     match m {
         .Zero { _ }
         .Succ(m1) {
@@ -5706,28 +5703,28 @@ length_take_le = function (T: Type, l: List(T), m: Nat) -> Le(length(take(m, l))
 };
 
 // A word of a mask is a word.
-word_below = function (A: Type, l: List(Option(A)), j: Nat) -> Lt(lmask(chunk(l, j)), pow2(64)) {
+word_below = function (A: Type, l: List(Option(A)), j: Nat) -> lmask(chunk(l, j)) < pow2(64) {
     small = lmask_below(chunk(l, j));
-    cap = pow2_le(length_take_le(drop(mul(j, 64), l), m = 64));
+    cap = pow2_le(length_take_le(drop(j * 64, l), m = 64));
     _
 };
 
-drop_reseat = function (A: Type, l: List(Option(A)), k: Nat, s: Nat, t: Nat, x: Option(A), split: Eq(s, add(k, t)))
-    -> Eq(drop(k, reseat(l, s, x)), reseat(drop(k, l), t, x)) {
+drop_reseat = function (A: Type, l: List(Option(A)), k: Nat, s: Nat, t: Nat, x: Option(A), split: s == k + t)
+    -> drop(k, reseat(l, s, x)) == reseat(drop(k, l), t, x) {
     .Refl = split;
     match k {
         .Zero { .Refl }
         .Succ(k1) {
             match l {
                 .Nil { .Refl }
-                .Cons(m, r) { self(r, k1, t, x, .Refl, s = add(k1, t)) }
+                .Cons(m, r) { self(r, k1, t, x, .Refl, s = k1 + t) }
             }
         }
     }
 };
 
-drop_reseat_before = function (A: Type, l: List(Option(A)), k: Nat, s: Nat, x: Option(A), before: Lt(s, k))
-    -> Eq(drop(k, reseat(l, s, x)), drop(k, l)) {
+drop_reseat_before = function (A: Type, l: List(Option(A)), k: Nat, s: Nat, x: Option(A), before: s < k)
+    -> drop(k, reseat(l, s, x)) == drop(k, l) {
     match k {
         .Zero { absurd() }
         .Succ(k1) {
@@ -5745,7 +5742,7 @@ drop_reseat_before = function (A: Type, l: List(Option(A)), k: Nat, s: Nat, x: O
 };
 
 take_reseat = function (A: Type, l: List(Option(A)), m: Nat, b: Nat, x: Option(A))
-    -> Eq(take(m, reseat(l, b, x)), reseat(take(m, l), b, x)) {
+    -> take(m, reseat(l, b, x)) == reseat(take(m, l), b, x) {
     match m {
         .Zero { .Refl }
         .Succ(m1) {
@@ -5762,8 +5759,8 @@ take_reseat = function (A: Type, l: List(Option(A)), m: Nat, b: Nat, x: Option(A
     }
 };
 
-take_reseat_past = function (A: Type, l: List(Option(A)), m: Nat, b: Nat, x: Option(A), past: Le(m, b))
-    -> Eq(take(m, reseat(l, b, x)), take(m, l)) {
+take_reseat_past = function (A: Type, l: List(Option(A)), m: Nat, b: Nat, x: Option(A), past: m <= b)
+    -> take(m, reseat(l, b, x)) == take(m, l) {
     match m {
         .Zero { .Refl }
         .Succ(m1) {
@@ -5781,41 +5778,41 @@ take_reseat_past = function (A: Type, l: List(Option(A)), m: Nat, b: Nat, x: Opt
 };
 
 // The word of the seat that changed is its seats with that seat changed.
-chunk_here = function (A: Type, l: List(Option(A)), k: Nat, s: Nat, b: Nat, x: Option(A), split: Eq(s, add(mul(k, 64), b)))
-    -> Eq(chunk(reseat(l, s, x), k), reseat(chunk(l, k), b, x)) {
+chunk_here = function (A: Type, l: List(Option(A)), k: Nat, s: Nat, b: Nat, x: Option(A), split: s == k * 64 + b)
+    -> chunk(reseat(l, s, x), k) == reseat(chunk(l, k), b, x) {
     .Refl = split;
-    trans(cong(function (c) { take(64, c) }, drop_reseat(l, mul(k, 64), b, x, .Refl, s = add(mul(k, 64), b))), take_reseat(drop(mul(k, 64), l), 64, b, x))
+    trans(cong(function (c) { take(64, c) }, drop_reseat(l, k * 64, b, x, .Refl, s = k * 64 + b)), take_reseat(drop(k * 64, l), 64, b, x))
 };
 
 // Seat `b` of word `k` is seat 64 k + b.
-chunk_taken = function (A: Type, l: List(Option(A)), k: Nat, b: Nat, s: Nat, split: Eq(s, add(mul(k, 64), b)), small: Lt(b, 64))
-    -> Eq(taken_at(chunk(l, k), b), taken_at(l, s)) {
+chunk_taken = function (A: Type, l: List(Option(A)), k: Nat, b: Nat, s: Nat, split: s == k * 64 + b, small: b < 64)
+    -> taken_at(chunk(l, k), b) == taken_at(l, s) {
     .Refl = split;
-    trans(taken_at_take(drop(mul(k, 64), l), 64, b, small), sym(taken_at_drop(l, mul(k, 64), b)))
+    trans(taken_at_take(drop(k * 64, l), 64, b, small), sym(taken_at_drop(l, k * 64, b)))
 };
 
 // And it is one of the word's seats where it is one of the seats.
-chunk_inside = function (A: Type, l: List(Option(A)), k: Nat, b: Nat, s: Nat, split: Eq(s, add(mul(k, 64), b)), small: Lt(b, 64), inside: Lt(s, length(l)))
-    -> Lt(b, length(chunk(l, k))) {
+chunk_inside = function (A: Type, l: List(Option(A)), k: Nat, b: Nat, s: Nat, split: s == k * 64 + b, small: b < 64, inside: s < length(l))
+    -> b < length(chunk(l, k)) {
     .Refl = split;
-    taken_len = length_take_any(drop(mul(k, 64), l), 64);
-    dropped_len = length_drop(l, mul(k, 64));
-    step: Lt(b, length(take(64, drop(mul(k, 64), l)))) = _;
+    taken_len = length_take_any(drop(k * 64, l), 64);
+    dropped_len = length_drop(l, k * 64);
+    step: b < length(take(64, drop(k * 64, l))) = _;
     step
 };
 
 // A word after the seat that changed is as it was.
-chunk_after = function (A: Type, l: List(Option(A)), k: Nat, s: Nat, x: Option(A), before: Lt(s, mul(k, 64)))
-    -> Eq(chunk(reseat(l, s, x), k), chunk(l, k)) {
-    cong(function (c) { take(64, c) }, drop_reseat_before(l, mul(k, 64), s, x, before))
+chunk_after = function (A: Type, l: List(Option(A)), k: Nat, s: Nat, x: Option(A), before: s < k * 64)
+    -> chunk(reseat(l, s, x), k) == chunk(l, k) {
+    cong(function (c) { take(64, c) }, drop_reseat_before(l, k * 64, s, x, before))
 };
 
 // A word before it is as it was.
-chunk_before = function (A: Type, l: List(Option(A)), k: Nat, s: Nat, x: Option(A), past: Le(mul(add(k, 1), 64), s))
-    -> Eq(chunk(reseat(l, s, x), k), chunk(l, k)) {
-    t = sub(s, mul(k, 64));
-    far: Le(64, t) = _;
-    trans(cong(function (c) { take(64, c) }, drop_reseat(l, mul(k, 64), t, x, _, s = s)), take_reseat_past(drop(mul(k, 64), l), x, far, m = 64, b = t))
+chunk_before = function (A: Type, l: List(Option(A)), k: Nat, s: Nat, x: Option(A), past: { k + 1 } * 64 <= s)
+    -> chunk(reseat(l, s, x), k) == chunk(l, k) {
+    t = sub(s, k * 64);
+    far: 64 <= t = _;
+    trans(cong(function (c) { take(64, c) }, drop_reseat(l, k * 64, t, x, _, s = s)), take_reseat_past(drop(k * 64, l), x, far, m = 64, b = t))
 };
 
 free_take = function (A: Type, l: List(Option(A)), m: Nat, empty: AllFree(l)) -> AllFree(take(m, l)) {
@@ -5848,7 +5845,7 @@ free_drop = function (A: Type, l: List(Option(A)), k: Nat, empty: AllFree(l)) ->
     }
 };
 
-lmask_free = function (A: Type, l: List(Option(A)), empty: AllFree(l)) -> Eq(lmask(l), 0) {
+lmask_free = function (A: Type, l: List(Option(A)), empty: AllFree(l)) -> lmask(l) == 0 {
     match l {
         .Nil { .Refl }
         .Cons(m, r) {
@@ -5863,7 +5860,7 @@ lmask_free = function (A: Type, l: List(Option(A)), empty: AllFree(l)) -> Eq(lma
 // No seat of the first `k + 64` holds a task where none of the first `k`
 // and none of the 64 after them does.
 free_extend = function (A: Type, l: List(Option(A)), k: Nat, empty: AllFree(take(k, l)), after: AllFree(take(64, drop(k, l))))
-    -> AllFree(take(add(k, 64), l)) {
+    -> AllFree(take(k + 64, l)) {
     match k {
         .Zero { after }
         .Succ(k1) {
@@ -5879,7 +5876,7 @@ free_extend = function (A: Type, l: List(Option(A)), k: Nat, empty: AllFree(take
 };
 
 // And none holds one where the first `k` are all the seats.
-free_all = function (A: Type, l: List(Option(A)), k: Nat, empty: AllFree(take(k, l)), long: Le(length(l), k)) -> AllFree(l) {
+free_all = function (A: Type, l: List(Option(A)), k: Nat, empty: AllFree(take(k, l)), long: length(l) <= k) -> AllFree(l) {
     match l {
         .Nil { .Unit }
         .Cons(m, r) {
@@ -5894,14 +5891,14 @@ free_all = function (A: Type, l: List(Option(A)), k: Nat, empty: AllFree(take(k,
     }
 };
 
-free_at = function (A: Type, l: List(Option(A)), a: Nat, b: Nat, same: Eq(a, b), empty: AllFree(take(a, l))) -> AllFree(take(b, l)) {
+free_at = function (A: Type, l: List(Option(A)), a: Nat, b: Nat, same: a == b, empty: AllFree(take(a, l))) -> AllFree(take(b, l)) {
     .Refl = same;
     empty
 };
 
 // What a word of the array `live` holds: the mask of the seats of word `j`.
 pub LiveWord = ghost type (A: Type, c: Content(u64), l: List(Option(A)), j: Nat) {
-    pub LiveWord(m: u64, at: Eq(c, .Init(m)), worth: Eq(nat(m), lmask(chunk(l, j)))),
+    pub LiveWord(m: u64, at: c == .Init(m), worth: m == lmask(chunk(l, j))),
 };
 
 // The words of `live` from word `j` on, each the mask of its seats. The
@@ -5909,30 +5906,30 @@ pub LiveWord = ghost type (A: Type, c: Content(u64), l: List(Option(A)), j: Nat)
 // meets the family again where it met it (lang.md 3.6).
 pub Masked = ghost type (A: Type, l: List(Option(A)), cells: List(Content(u64)), j: Nat) {
     pub NoWord(i: Nat): Self(l, .Nil, i),
-    pub Word(c: Content(u64), rest: List(Content(u64)), i: Nat, k: Nat, next: Eq(k, .Succ(i)), word: LiveWord(c, l, i), more: Self(l, rest, k)): Self(l, .Cons(c, rest), i),
+    pub Word(c: Content(u64), rest: List(Content(u64)), i: Nat, k: Nat, next: k == .Succ(i), word: LiveWord(c, l, i), more: Self(l, rest, k)): Self(l, .Cons(c, rest), i),
 };
 
-live_word_at = function (A: Type, c: Content(u64), l: List(Option(A)), a: Nat, b: Nat, same: Eq(a, b), word: LiveWord(c, l, a)) -> LiveWord(c, l, b) {
+live_word_at = function (A: Type, c: Content(u64), l: List(Option(A)), a: Nat, b: Nat, same: a == b, word: LiveWord(c, l, a)) -> LiveWord(c, l, b) {
     .Refl = same;
     word
 };
 
-worth_at = function (A: Type, v: u64, l: List(Option(A)), a: Nat, b: Nat, same: Eq(a, b), worth: Eq(nat(v), lmask(chunk(l, a))))
-    -> Eq(nat(v), lmask(chunk(l, b))) {
+worth_at = function (A: Type, v: u64, l: List(Option(A)), a: Nat, b: Nat, same: a == b, worth: v == lmask(chunk(l, a)))
+    -> v == lmask(chunk(l, b)) {
     .Refl = same;
     worth
 };
 
 // Word `i` past word `j`.
-word_at = function (A: Type, cells: List(Content(u64)), l: List(Option(A)), j: Nat, i: Nat, masked: Masked(l, cells, j), inside: Lt(i, length(cells)))
-    -> LiveWord(content_at(cells, i), l, add(i, j)) {
+word_at = function (A: Type, cells: List(Content(u64)), l: List(Option(A)), j: Nat, i: Nat, masked: Masked(l, cells, j), inside: i < length(cells))
+    -> LiveWord(content_at(cells, i), l, i + j) {
     match masked {
         .NoWord { absurd() }
         .Word(next, word, more, rest = rest, k = k) {
             .Refl = next;
             match i {
                 .Zero { word }
-                .Succ(i1) { live_word_at(_, self(i1, more, _), a = add(i1, .Succ(j)), b = add(i, j)) }
+                .Succ(i1) { live_word_at(_, self(i1, more, _), a = i1 + .Succ(j), b = i + j) }
             }
         }
     }
@@ -5945,7 +5942,7 @@ masked_empty = function (A: Type, w: Nat, l: List(Option(A)), j: Nat, empty: All
         .Succ(w1) {
             word: LiveWord(.Init(no_bits), l, j) = .LiveWord(
                 .Refl,
-                sym(lmask_free(chunk(l, j), free_take(drop(mul(j, 64), l), 64, free_drop(l, mul(j, 64), empty)))),
+                sym(lmask_free(chunk(l, j), free_take(drop(j * 64, l), 64, free_drop(l, j * 64, empty)))),
                 m = no_bits,
             );
             .Word(.Refl, word, self(w1, empty, l = l, j = .Succ(j)), k = .Succ(j))
@@ -5954,7 +5951,7 @@ masked_empty = function (A: Type, w: Nat, l: List(Option(A)), j: Nat, empty: All
 };
 
 // Words after a seat that changed are as they were.
-masked_after = function (A: Type, cells: List(Content(u64)), l: List(Option(A)), j: Nat, s: Nat, x: Option(A), masked: Masked(l, cells, j), before: Lt(s, mul(j, 64)))
+masked_after = function (A: Type, cells: List(Content(u64)), l: List(Option(A)), j: Nat, s: Nat, x: Option(A), masked: Masked(l, cells, j), before: s < j * 64)
     -> Masked(reseat(l, s, x), cells, j) {
     match masked {
         .NoWord { .NoWord }
@@ -5975,13 +5972,13 @@ masked_set = function (
     j: Nat,
     i: Nat,
     masked: Masked(l, cells, j),
-    inside: Lt(i, length(cells)),
+    inside: i < length(cells),
     s: Nat,
-    from: Le(mul(add(i, j), 64), s),
-    to: Lt(s, mul(add(add(i, j), 1), 64)),
+    from: { i + j } * 64 <= s,
+    to: s < { i + j + 1 } * 64,
     x: Option(A),
     v: u64,
-    worth: Eq(nat(v), lmask(chunk(reseat(l, s, x), add(i, j)))),
+    worth: v == lmask(chunk(reseat(l, s, x), i + j)),
 ) -> Masked(reseat(l, s, x), update(cells, i, .Init(v)), j) {
     match masked {
         .NoWord { absurd() }
@@ -5991,8 +5988,8 @@ masked_set = function (
             match i {
                 .Zero { .Word(.Refl, .LiveWord(.Refl, worth, m = v), masked_after(s, x, more, _), k = .Succ(j)) }
                 .Succ(i1) {
-                    kept: Eq(nat(m), lmask(chunk(reseat(l, s, x), j))) = trans(old, sym(cong(function (y) { lmask(y) }, chunk_before(l, j, x, _, s = s))));
-                    moved = worth_at(v, reseat(l, s, x), _, worth, a = add(i, j), b = add(i1, .Succ(j)));
+                    kept: m == lmask(chunk(reseat(l, s, x), j)) = trans(old, sym(cong(function (y) { lmask(y) }, chunk_before(l, j, x, _, s = s))));
+                    moved = worth_at(v, reseat(l, s, x), _, worth, a = i + j, b = i1 + .Succ(j));
                     .Word(.Refl, .LiveWord(at, kept, m = m), self(i1, more, _, _, _, x, v, moved, s = s), k = .Succ(j))
                 }
             }
@@ -6026,7 +6023,7 @@ pub GroupIds = ghost type { pub GroupIds(g: Name, eids: List(Name), wg: Name, wi
 pub Member = ghost type (A: Type) { pub Member(args: A, part: Part, capturable: Capturable(A)) };
 
 // A list whose tail is equal is equal.
-cons_eq = function (A: Type, head: A, a: List(A), b: List(A), same: Eq(a, b)) -> Eq(.Cons(head, a), .Cons(head, b), T = List(A)) {
+cons_eq = function (A: Type, head: A, a: List(A), b: List(A), same: a == b) -> Eq(.Cons(head, a), .Cons(head, b), T = List(A)) {
     .Refl = same;
     .Refl
 };
@@ -6047,7 +6044,7 @@ pub args_of = function (A: Type, l: List(Option(Member(A)))) -> List(Option(A)) 
 };
 
 args_reseat = function (A: Type, l: List(Option(Member(A))), s: Nat, x: Option(Member(A)))
-    -> Eq(args_of(reseat(l, s, x)), reseat(args_of(l), s, opt_args(x))) {
+    -> args_of(reseat(l, s, x)) == reseat(args_of(l), s, opt_args(x)) {
     match l {
         .Nil { .Refl }
         .Cons(m, r) {
@@ -6059,7 +6056,7 @@ args_reseat = function (A: Type, l: List(Option(Member(A))), s: Nat, x: Option(M
     }
 };
 
-args_seat = function (A: Type, l: List(Option(Member(A))), s: Nat) -> Eq(seat_at(args_of(l), s), opt_args(seat_at(l, s))) {
+args_seat = function (A: Type, l: List(Option(Member(A))), s: Nat) -> seat_at(args_of(l), s) == opt_args(seat_at(l, s)) {
     match l {
         .Nil { .Refl }
         .Cons(m, r) {
@@ -6071,7 +6068,7 @@ args_seat = function (A: Type, l: List(Option(Member(A))), s: Nat) -> Eq(seat_at
     }
 };
 
-args_empty = function (A: Type, n: Nat) -> Eq(args_of(empty_seats(n, A = Member(A))), empty_seats(n, A = A)) {
+args_empty = function (A: Type, n: Nat) -> args_of(empty_seats(n, A = Member(A))) == empty_seats(n, A = A) {
     match n {
         .Zero { .Refl }
         .Succ(m) { cons_eq(self(A, m), head = .None) }
@@ -6104,16 +6101,16 @@ total = function (A: Type, kept: Part, l: List(Option(Member(A)))) -> Part {
     }
 };
 
-swap_parts = function (a: Part, b: Part, c: Part) -> Eq(part_sum(a, part_sum(b, c)), part_sum(b, part_sum(a, c))) {
+swap_parts = function (a: Part, b: Part, c: Part) -> part_sum(a, part_sum(b, c)) == part_sum(b, part_sum(a, c)) {
     _
 };
 
-halves = function (k: Part) -> Eq(part_sum(part_half(k), part_half(k)), k) {
+halves = function (k: Part) -> part_sum(part_half(k), part_half(k)) == k {
     _
 };
 
 total_shift = function (A: Type, p: Part, k: Part, l: List(Option(Member(A))))
-    -> Eq(total(part_sum(p, k), l), part_sum(p, total(k, l))) {
+    -> total(part_sum(p, k), l) == part_sum(p, total(k, l)) {
     match l {
         .Nil { .Refl }
         .Cons(m, r) {
@@ -6126,8 +6123,8 @@ total_shift = function (A: Type, p: Part, k: Part, l: List(Option(Member(A))))
     }
 };
 
-total_insert = function (A: Type, k: Part, l: List(Option(Member(A))), s: Nat, held: Member(A), inside: Lt(s, length(l)), empty: Eq(seat_at(l, s), .None))
-    -> Eq(total(k, reseat(l, s, .Some(value = held))), part_sum(held.part, total(k, l))) {
+total_insert = function (A: Type, k: Part, l: List(Option(Member(A))), s: Nat, held: Member(A), inside: s < length(l), empty: seat_at(l, s) == .None)
+    -> total(k, reseat(l, s, .Some(value = held))) == part_sum(held.part, total(k, l)) {
     match l {
         .Nil { absurd() }
         .Cons(m, r) {
@@ -6150,8 +6147,8 @@ total_insert = function (A: Type, k: Part, l: List(Option(Member(A))), s: Nat, h
     }
 };
 
-total_remove = function (A: Type, k: Part, l: List(Option(Member(A))), s: Nat, held: Member(A), there: Eq(seat_at(l, s), .Some(value = held)))
-    -> Eq(total(k, l), part_sum(held.part, total(k, reseat(l, s, .None)))) {
+total_remove = function (A: Type, k: Part, l: List(Option(Member(A))), s: Nat, held: Member(A), there: seat_at(l, s) == .Some(value = held))
+    -> total(k, l) == part_sum(held.part, total(k, reseat(l, s, .None))) {
     match l {
         .Nil { absurd() }
         .Cons(m, r) {
@@ -6177,7 +6174,7 @@ total_remove = function (A: Type, k: Part, l: List(Option(Member(A))), s: Nat, h
     }
 };
 
-total_free = function (A: Type, k: Part, l: List(Option(Member(A))), empty: AllFree(l)) -> Eq(total(k, l), k) {
+total_free = function (A: Type, k: Part, l: List(Option(Member(A))), empty: AllFree(l)) -> total(k, l) == k {
     match l {
         .Nil { .Refl }
         .Cons(m, r) {
@@ -6224,7 +6221,7 @@ pub EndWords = tracked type (w: Nat, base: Ref(Array(u64, w)), eids: List(Name))
     pub LastEnd(at: ghost Ref(Array(u64, 1)), id: Name, v: ghost u64, cell: SeqCell(memory.at_cell(at, 0), id, v)): Self(at, .Cons(id, .Nil), w = 1),
     pub MoreEnd(
         k: Nat,
-        two: Le(2, k),
+        two: 2 <= k,
         at: ghost Ref(Array(u64, k)),
         id: Name,
         ids: List(Name),
@@ -6239,7 +6236,7 @@ pub EndsOut = tracked type (w: Nat, base: Ref(Array(u64, w)), eids: List(Name), 
     pub OutLast(at: ghost Ref(Array(u64, 1)), id: Name): Self(at, .Cons(id, .Nil), 0, w = 1),
     pub OutHere(
         k: Nat,
-        two: Le(2, k),
+        two: 2 <= k,
         at: ghost Ref(Array(u64, k)),
         id: Name,
         ids: List(Name),
@@ -6247,7 +6244,7 @@ pub EndsOut = tracked type (w: Nat, base: Ref(Array(u64, w)), eids: List(Name), 
     ): Self(at, .Cons(id, ids), 0, w = k),
     pub OutLater(
         k: Nat,
-        two: Le(2, k),
+        two: 2 <= k,
         at: ghost Ref(Array(u64, k)),
         id: Name,
         ids: List(Name),
@@ -6263,7 +6260,7 @@ pub EndSeen = tracked type (part: Part, w: Nat, base: Ref(Array(u64, w)), eids: 
     pub LastSeen(at: ghost Ref(Array(u64, 1)), id: Name, seen: Seen(memory.at_cell(at, 0), id, part)): Self(part, at, .Cons(id, .Nil), w = 1),
     pub MoreSeen(
         k: Nat,
-        two: Le(2, k),
+        two: 2 <= k,
         at: ghost Ref(Array(u64, k)),
         id: Name,
         ids: List(Name),
@@ -6277,7 +6274,7 @@ pub SeenOut = tracked type (part: Part, w: Nat, base: Ref(Array(u64, w)), eids: 
     pub SeenLast(at: ghost Ref(Array(u64, 1)), id: Name): Self(part, at, .Cons(id, .Nil), 0, w = 1),
     pub SeenHere(
         k: Nat,
-        two: Le(2, k),
+        two: 2 <= k,
         at: ghost Ref(Array(u64, k)),
         id: Name,
         ids: List(Name),
@@ -6285,7 +6282,7 @@ pub SeenOut = tracked type (part: Part, w: Nat, base: Ref(Array(u64, w)), eids: 
     ): Self(part, at, .Cons(id, ids), 0, w = k),
     pub SeenLater(
         k: Nat,
-        two: Le(2, k),
+        two: 2 <= k,
         at: ghost Ref(Array(u64, k)),
         id: Name,
         ids: List(Name),
@@ -6322,7 +6319,7 @@ take_end = tracked function (
     base: ghost Ref(Array(u64, k)),
     eids: List(Name),
     j: Nat,
-    inside: Lt(j, k),
+    inside: j < k,
     ends: EndWords(base, eids, w = k),
 ) -> (v: ghost u64, cell: SeqCell(memory.at_cell(base, j), name_at(eids, j), v), rest: EndsOut(base, eids, j, w = k)) {
     match ends {
@@ -6377,7 +6374,7 @@ take_seen = tracked function (
     eids: List(Name),
     part: Part,
     j: Nat,
-    inside: Lt(j, k),
+    inside: j < k,
     seens: EndSeen(part, base, eids, w = k),
 ) -> (seen: Seen(memory.at_cell(base, j), name_at(eids, j), part), rest: SeenOut(part, base, eids, j, w = k)) {
     match seens {
@@ -6475,7 +6472,7 @@ join_seens = tracked function (k: Nat, base: ghost Ref(Array(u64, k)), eids: Lis
 };
 
 // Makes each of `k` words, all 0, a sequential cell of a new name.
-share_ends = tracked function (k: Nat, base: ghost Ref(Array(u64, k)), some: Lt(0, k), access: Access(base, replicate(k, Content.Init(no_bits))))
+share_ends = tracked function (k: Nat, base: ghost Ref(Array(u64, k)), some: 0 < k, access: Access(base, replicate(k, Content.Init(no_bits))))
     -> (eids: List(Name), ends: EndWords(base, eids, w = k), seens: EndSeen(1, base, eids, w = k)) {
     match k {
         .Zero {
@@ -6604,7 +6601,7 @@ pub MemberStarted = tracked type (F: Machine, cap: Nat, args: ghost F.Args, cell
         frame: Shell(cell.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
         state: ghost F.State(args),
         own: Own(F, args, cell.frame.ref, cell.result.ref, state),
-        fresh: Eq(F.Awaiting(args, cell.frame.ref, state), .None),
+        fresh: F.Awaiting(args, cell.frame.ref, state) == .None,
         host: Host(.Nil),
         words: WordsFact(front, ids),
         right: Right(front, ids, part),
@@ -6666,7 +6663,7 @@ pub MemberAsleep = tracked type (
         state: ghost F.State(args),
         own: Own(F, args, cell.frame.ref, cell.result.ref, state),
         want: ghost Asking,
-        asks: Eq(F.Awaiting(args, cell.frame.ref, state), .Some(value = want)),
+        asks: F.Awaiting(args, cell.frame.ref, state) == .Some(value = want),
         fill: Name,
         answer: Invariant(s, Answer(waiting(want), wake, fill), .Local(thread), answer_level),
         half: Stake(s, 1/2),
@@ -6780,7 +6777,7 @@ seat_moved = tracked function (
 next_cell = function (F: Machine, n: Nat, base: Ref(Array(TaskCell(F = F), n)), t: Nat)
     -> Eq(memory.at_cell(memory.at_offset(base, 1, count = sub(n, 1)), t), memory.at_cell(base, .Succ(t))) {
     step = memory.cell_of_offset(base, 1, sub(n, 1), t);
-    one: Eq(add(1, t), Nat.Succ(t)) = _;
+    one: 1 + t == Nat.Succ(t) = _;
     trans(step, cong(function (k) { memory.at_cell(base, k) }, one))
 };
 
@@ -6799,7 +6796,7 @@ take_seat = tracked function (
     base: ghost Ref(Array(TaskCell(F = F), len)),
     l: List(Option(Member(F.Args))),
     s: Nat,
-    inside: Lt(s, length(l)),
+    inside: s < length(l),
     seats: Seats(front, ids, base, l, F = F, len = len),
 ) -> (seat: SeatOf(front, ids, memory.at_cell(base, s), seat_at(l, s), F = F), rest: Without(front, ids, base, l, s, F = F, len = len)) {
     match seats {
@@ -6837,7 +6834,7 @@ put_seat = tracked function (
     l: List(Option(Member(F.Args))),
     s: Nat,
     x: Option(Member(F.Args)),
-    inside: Lt(s, length(l)),
+    inside: s < length(l),
     rest: Without(front, ids, base, l, s, F = F, len = len),
     seat: SeatOf(front, ids, memory.at_cell(base, s), x, F = F),
 ) -> (seats: Seats(front, ids, base, reseat(l, s, x), F = F, len = len)) {
@@ -6905,7 +6902,7 @@ gather_seats = tracked function (
     len: Nat,
     base: ghost Ref(Array(TaskCell(F = F), len)),
     l: List(Option(Member(F.Args))),
-    long: Eq(length(l), len),
+    long: length(l) == len,
     empty: AllFree(l),
     seats: Seats(front, ids, base, l, F = F, len = len),
 ) -> (empty: Access(base, .Uninit)) {
@@ -6947,8 +6944,8 @@ pub Front = tracked type (F: Machine, n: Nat, at: Ref(GroupCell(F, n)), slots: L
         start: Access(at.front.head.start.ref, .Init(first)),
         c: ghost u32,
         count: Access(at.front.head.count.ref, .Init(c)),
-        counted: Eq(nat(c), n),
-        some: Lt(0, n),
+        counted: c == n,
+        some: 0 < n,
         hv: ghost u32,
         tally: Access(at.front.head.held.ref, .Init(hv)),
         lw: ghost u32,
@@ -6967,9 +6964,9 @@ pub Group = tracked type (F: Machine, n: Nat, at: Ref(GroupCell(F, n)), members:
         words: WordsFact(at.front.ref, ids),
         kept: Part,
         right: Right(at.front.ref, ids, kept),
-        named: Eq(args_of(slots), members),
-        long: Eq(length(slots), n),
-        sum: Eq(total(kept, slots), 1),
+        named: args_of(slots) == members,
+        long: length(slots) == n,
+        sum: total(kept, slots) == 1,
         seats: Seats(at.front.ref, ids, at.seats.ref, slots, F = F, len = n),
     ),
 };
@@ -6989,19 +6986,19 @@ pub group_at = tracked function (
 };
 
 // The number of words of `ended`, with its marks.
-ends_of = function (n: const Nat) -> (ends: u64, ends_whole: Eq(nat(ends), end_words(n))) {
+ends_of = function (n: const Nat) -> (ends: u64, ends_whole: ends == end_words(n)) {
     (n = bytes) = memory.size_word(T = Array(u64, end_words(n)));
     ends = bytes / 8;
     (ends)
 };
 
 // `count` words of an array, each 0.
-fill_words = function (w: Nat, place: Ref(Array(u64, w)), count: u64, whole: Eq(nat(count), w), access: Access(place, [.Uninit; w]))
+fill_words = function (w: Nat, place: Ref(Array(u64, w)), count: u64, whole: count == w, access: Access(place, [.Uninit; w]))
     -> (access: Access(place, replicate(w, Content.Init(no_bits)))) {
     .Refl = whole;
     loop (
         i: u64 = 0,
-        i_ok: Le(nat(i), nat(count)),
+        i_ok: nat(i) <= nat(count),
         access: Access(place, append([Content.Init(no_bits); nat(i)], [.Uninit; sub(nat(count), nat(i))])),
     ) {
         .Yes = i < count else {
@@ -7027,8 +7024,8 @@ pub open_group = function (
     at: Ref(GroupCell(F, n)),
     cell: Access(at, .Uninit),
     count: u32,
-    counted: Eq(nat(count), n),
-    some: Lt(0, n),
+    counted: count == n,
+    some: 0 < n,
     thread: ThreadId,
     root: Mask(thread, .Top),
 ) -> (root: Mask(thread, .Top), group: Group(at, empty_seats(n, A = F.Args))) {
@@ -7105,7 +7102,7 @@ pub close_group = function (
     .Front(live = live) = front;
     .Refl = named;
     vacant = args_free(slots, empty);
-    back: Eq(kept, 1) = trans(sym(total_free(slots, vacant, k = kept)), sum);
+    back: kept == 1 = trans(sym(total_free(slots, vacant, k = kept)), sum);
     .Refl = back;
     (inside = content) = invariant.cancel(handle = shared.ends, stake = whole);
     (ended = ends) = content;
@@ -7129,15 +7126,15 @@ pub close_group = function (
 // has one word (lang.md 4.11).
 
 // Word `i` of `live`, as `word_at` gives it.
-live_word = function (A: Type, cells: List(Content(u64)), l: List(Option(A)), masked: Masked(l, cells, 0), i: Nat, inside: Lt(i, length(cells)))
+live_word = function (A: Type, cells: List(Content(u64)), l: List(Option(A)), masked: Masked(l, cells, 0), i: Nat, inside: i < length(cells))
     -> LiveWord(content_at(cells, i), l, i) {
-    live_word_at(_, word_at(i, masked, inside), a = add(i, 0), b = i)
+    live_word_at(_, word_at(i, masked, inside), a = i + 0, b = i)
 };
 
 // The number of words of the masks of a group of `n` seats. `n` is a key,
 // so it is a constant of the program, and a look over the words of a group
 // of 64 seats or fewer is one word, with no loop.
-words_of = function (n: const Nat, small: Lt(n, pow2(32))) -> (words: u64, whole: Eq(nat(words), group_words(n)), few: Lt(nat(words), pow2(32))) {
+words_of = function (n: const Nat, small: n < pow2(32)) -> (words: u64, whole: words == group_words(n), few: words < pow2(32)) {
     (n = bytes) = memory.size_word(T = Array(u64, group_words(n)));
     words = bytes / 8;
     (words)
@@ -7150,7 +7147,7 @@ load_ended = function (
     ids: GroupIds,
     part: Part,
     j: u64,
-    inside: Lt(nat(j), end_words(n)),
+    inside: j < end_words(n),
     words: WordsFact(front, ids),
     right: Right(front, ids, part),
     thread: ThreadId,
@@ -7182,7 +7179,7 @@ update_ended = function (
     ids: GroupIds,
     part: Part,
     j: u64,
-    inside: Lt(nat(j), end_words(n)),
+    inside: j < end_words(n),
     by: u64,
     op: const atomic.Rmw,
     fits: function (v: Nat) -> atomic.RmwFits(op, v, nat(by)),
@@ -7216,33 +7213,33 @@ Found = type (A: Type, l: List(Option(A)), w: Nat, taken: Nat) {
         j: u64,
         b: u64,
         s: u64,
-        split: Eq(nat(s), add(mul(nat(j), 64), nat(b))),
-        small: Lt(nat(b), 64),
-        within: Lt(nat(j), w),
-        inside: Lt(nat(s), length(l)),
-        bit: Eq(taken_at(l, nat(s)), taken),
+        split: s == j * 64 + b,
+        small: nat(b) < 64,
+        within: j < w,
+        inside: s < length(l),
+        bit: taken_at(l, nat(s)) == taken,
     ),
     Nowhere,
 };
 
 // Bit `b` of a word read from `live` is whether seat 64 j + b holds a task.
-live_bit = function (A: Type, l: List(Option(A)), j: Nat, b: Nat, s: Nat, split: Eq(s, add(mul(j, 64), b)), small: Lt(b, 64), word: u64, worth: Eq(nat(word), lmask(chunk(l, j))))
-    -> Eq(bit_at(nat(word), b), taken_at(l, s)) {
+live_bit = function (A: Type, l: List(Option(A)), j: Nat, b: Nat, s: Nat, split: s == j * 64 + b, small: b < 64, word: u64, worth: word == lmask(chunk(l, j)))
+    -> bit_at(nat(word), b) == taken_at(l, s) {
     .Refl = split;
-    moved: Eq(bit_at(nat(word), b), bit_at(lmask(chunk(l, j)), b)) = cong(function (x) { bit_at(x, b) }, worth);
+    moved: bit_at(nat(word), b) == bit_at(lmask(chunk(l, j)), b) = cong(function (x) { bit_at(x, b) }, worth);
     trans(moved, word_bit(l, j, b, small))
 };
 
 // The value read from a word that holds `m`.
-read_is = function (word: u64, m: u64, c: Content(u64), got: Eq(.Init(word), c), at: Eq(c, .Init(m))) -> Eq(nat(word), nat(m)) {
+read_is = function (word: u64, m: u64, c: Content(u64), got: .Init(word) == c, at: c == .Init(m)) -> nat(word) == nat(m) {
     .Refl = trans(got, at);
     .Refl
 };
 
 // A one of an `&` of two words is a one of each.
-and_word_one = function (x: u64, a: u64, b: u64, s: Nat, inside: Lt(s, 64), is: Eq(nat(x), bitwise(.And, 64, nat(a), nat(b))), one: Eq(bit_at(nat(x), s), 1))
-    -> (left: Eq(bit_at(nat(a), s), 1), right: Eq(bit_at(nat(b), s), 1)) {
-    moved: Eq(bit_at(bitwise(.And, 64, nat(a), nat(b)), s), 1) = trans(sym(cong(function (y) { bit_at(y, s) }, is)), one);
+and_word_one = function (x: u64, a: u64, b: u64, s: Nat, inside: s < 64, is: x == bitwise(.And, 64, nat(a), nat(b)), one: bit_at(nat(x), s) == 1)
+    -> (left: bit_at(nat(a), s) == 1, right: bit_at(nat(b), s) == 1) {
+    moved: bit_at(bitwise(.And, 64, nat(a), nat(b)), s) == 1 = trans(sym(cong(function (y) { bit_at(y, s) }, is)), one);
     and_one(64, nat(a), nat(b), s, inside, moved)
 };
 
@@ -7257,16 +7254,16 @@ find_free = function (
     l: ghost List(Option(A)),
     masked: Masked(l, cells, 0),
     limit: u64,
-    long: Eq(length(l), nat(limit)),
+    long: length(l) == limit,
     words: u64,
-    whole: Eq(nat(words), w),
-    few: Lt(nat(words), pow2(32)),
+    whole: words == w,
+    few: words < pow2(32),
     from: u64,
     live: Access(place, cells),
 ) -> (found: Found(l, w, 0), live: Access(place, cells)) {
     loop (j: u64 = from, live: Access(place, cells) = live) {
         .Yes = j < words else { .No { (found = .Nowhere, live = live) } };
-        within: Lt(nat(j), w) = _;
+        within: j < w = _;
         .LiveWord(is, worth, m = m) = live_word(masked, _, i = nat(j));
         (got = word, same = got_is, access = live_back) = memory.read_at(at = place, i = j, inside = within, access = live);
         same_word = read_is(got_is, is);
@@ -7275,23 +7272,23 @@ find_free = function (
             .Yes { self(j = j + 1, live = live_back) }
             .No {
                 (count = b, same = lowest) = ctz(a = free_bits);
-                small: Lt(nat(b), 64) = trailing_zeros_below(63, nat(free_bits), _, _);
+                small: nat(b) < 64 = trailing_zeros_below(63, nat(free_bits), _, _);
                 s = j * 64 + b;
-                split: Eq(nat(s), add(mul(nat(j), 64), nat(b))) = _;
+                split: s == j * 64 + b = _;
                 match s < limit {
                     .No { (found = .Nowhere, live = live_back) }
                     .Yes {
                         // Bit `b` of `free_bits` is its lowest one, so bit `b` of the word
                         // is clear, and seat `s` holds nothing.
-                        at_lowest: Eq(nat(b), trailing_zeros(64, nat(free_bits))) = _;
+                        at_lowest: b == trailing_zeros(64, nat(free_bits)) = _;
                         one = ctz_bit(64, nat(free_bits), _);
                         moved_one = cong(function (k) { bit_at(nat(free_bits), k) }, at_lowest);
                         flip = not_bit(64, nat(word), nat(b), small, _);
-                        complement: Eq(nat(free_bits), sub(sub(pow2(64), 1), nat(word))) = flipped;
+                        complement: free_bits == sub(sub(pow2(64), 1), nat(word)) = flipped;
                         moved_flip = cong(function (x) { bit_at(x, nat(b)) }, complement);
-                        clear: Eq(bit_at(nat(word), nat(b)), 0) = _;
+                        clear: bit_at(nat(word), nat(b)) == 0 = _;
                         seat_bit_is = live_bit(l, nat(j), nat(b), split, small, word, trans(same_word, worth), s = nat(s));
-                        inside: Lt(nat(s), length(l)) = _;
+                        inside: s < length(l) = _;
                         (found = .Seat(j, b, s, split = split, small = small, within = within, inside = inside, bit = trans(sym(seat_bit_is), clear)), live = live_back)
                     }
                 }
@@ -7301,7 +7298,7 @@ find_free = function (
 };
 
 // `i` taken round `words`, where it is below twice `words`.
-wrapped = function (i: u64, words: u64, twice: Lt(nat(i), add(nat(words), nat(words)))) -> (value: u64, inside: Lt(nat(value), nat(words))) {
+wrapped = function (i: u64, words: u64, twice: i < words + words) -> (value: u64, inside: nat(value) < nat(words)) {
     match i < words {
         .Yes { (value = i) }
         .No { (value = i - words) }
@@ -7315,29 +7312,29 @@ seat_found = function (
     w: Nat,
     l: List(Option(A)),
     j: u64,
-    inside: Lt(nat(j), w),
+    inside: j < w,
     ended_now: u64,
     current: u64,
-    worth: Eq(nat(current), lmask(chunk(l, nat(j)))),
+    worth: current == lmask(chunk(l, nat(j))),
     ready: u64,
-    ready_is: Eq(nat(ready), bitwise(.And, 64, nat(ended_now), nat(current))),
+    ready_is: ready == bitwise(.And, 64, nat(ended_now), nat(current)),
     narrow: u64,
     pick: u64,
-    pick_is: Eq(nat(pick), bitwise(.And, 64, nat(ready), nat(narrow))),
-    some: Not(Eq(pick, 0)),
-    few: Lt(w, pow2(32)),
+    pick_is: pick == bitwise(.And, 64, nat(ready), nat(narrow)),
+    some: pick != 0,
+    few: w < pow2(32),
 ) -> Found(l, w, 1) {
     (count = b, same = lowest) = ctz(a = pick);
-    nonzero: Not(Eq(nat(pick), 0)) = function (zero) { some(nat_inj(zero, a = pick, b = 0)) };
-    bit_small: Lt(nat(b), 64) = trailing_zeros_below(63, nat(pick), nonzero, _);
-    at_lowest: Eq(nat(b), trailing_zeros(64, nat(pick))) = _;
+    nonzero: nat(pick) != 0 = function (zero) { some(nat_inj(zero, a = pick, b = 0)) };
+    bit_small: nat(b) < 64 = trailing_zeros_below(63, nat(pick), nonzero, _);
+    at_lowest: b == trailing_zeros(64, nat(pick)) = _;
     one = trans(cong(function (x) { bit_at(nat(pick), x) }, at_lowest), ctz_bit(64, nat(pick), _));
     (in_ready, also_narrow) = and_word_one(pick, ready, narrow, nat(b), bit_small, pick_is, one);
     (also_ended, in_live) = and_word_one(ready, ended_now, current, nat(b), bit_small, ready_is, in_ready);
     s = j * 64 + b;
-    split: Eq(nat(s), add(mul(nat(j), 64), nat(b))) = _;
+    split: s == j * 64 + b = _;
     seat_bit_is = live_bit(l, nat(j), nat(b), split, bit_small, current, worth, s = nat(s));
-    live_one: Eq(taken_at(l, nat(s)), 1) = trans(sym(seat_bit_is), in_live);
+    live_one: taken_at(l, nat(s)) == 1 = trans(sym(seat_bit_is), in_live);
     (inside_l, held) = taken_inside(l, nat(s), live_one);
     .Seat(j, b, s, split = split, small = bit_small, within = inside, inside = inside_l, bit = live_one)
 };
@@ -7352,11 +7349,11 @@ Picked = type (A: Type, w: Nat, l: List(Option(A))) {
         ready: u64,
         narrow: u64,
         pick: u64,
-        inside: Lt(nat(j), w),
-        worth: Eq(nat(current), lmask(chunk(l, nat(j)))),
-        ready_is: Eq(nat(ready), bitwise(.And, 64, nat(ended_now), nat(current))),
-        pick_is: Eq(nat(pick), bitwise(.And, 64, nat(ready), nat(narrow))),
-        some: Not(Eq(pick, 0)),
+        inside: j < w,
+        worth: current == lmask(chunk(l, nat(j))),
+        ready_is: ready == bitwise(.And, 64, nat(ended_now), nat(current)),
+        pick_is: pick == bitwise(.And, 64, nat(ready), nat(narrow)),
+        some: pick != 0,
     ),
     NotPicked,
 };
@@ -7386,7 +7383,7 @@ mark_up = function (
     part: Part,
     words: u64,
     ends: u64,
-    ends_whole: Eq(nat(ends), end_words(n)),
+    ends_whole: ends == end_words(n),
     j: u64,
     was: u64,
     shared: WordsFact(front, ids),
@@ -7429,7 +7426,7 @@ marked_from = function (
     part: Part,
     words: u64,
     ends: u64,
-    ends_whole: Eq(nat(ends), end_words(n)),
+    ends_whole: ends == end_words(n),
     from: u64,
     limit: u64,
     shared: WordsFact(front, ids),
@@ -7548,10 +7545,10 @@ pick_marked = function (
     ids: GroupIds,
     part: Part,
     words: u64,
-    whole: Eq(nat(words), group_words(n)),
-    few: Lt(nat(words), pow2(32)),
+    whole: words == group_words(n),
+    few: words < pow2(32),
     ends: u64,
-    ends_whole: Eq(nat(ends), end_words(n)),
+    ends_whole: ends == end_words(n),
     from: u64,
     limit: u64,
     narrow: u64,
@@ -7566,7 +7563,7 @@ pick_marked = function (
         (any, word = j, right = climbed) = marked_from(front = at.front.ref, words, ends, from = p, limit, ids = ids, part = part, shared = shared, right = right);
         .Yes = any == 1 else { .No { (picked = .NotPicked, right = climbed, live = live) } };
         .Yes = j < words else { .No { (picked = .NotPicked, right = climbed, live = live) } };
-        inside: Lt(nat(j), group_words(n)) = _;
+        inside: j < group_words(n) = _;
         (got = first_read, right = loaded) = load_ended(front = at.front.ref, j, ids = ids, part = part, words = shared, right = climbed);
         (ended_now, right = settled) = match first_read == 0 {
             .No { (ended_now = first_read, right = loaded) }
@@ -7616,12 +7613,12 @@ pick_round = function (
     ids: GroupIds,
     part: Part,
     words: u64,
-    whole: Eq(nat(words), group_words(n)),
-    few: Lt(nat(words), pow2(32)),
+    whole: words == group_words(n),
+    few: words < pow2(32),
     ends: u64,
-    ends_whole: Eq(nat(ends), end_words(n)),
+    ends_whole: ends == end_words(n),
     first: u64,
-    within: Lt(nat(first), group_words(n)),
+    within: first < group_words(n),
     every: u64,
     shared: WordsFact(at.front.ref, ids),
     right: Right(at.front.ref, ids, part),
@@ -7650,12 +7647,12 @@ pick_others = function (
     ids: GroupIds,
     part: Part,
     words: u64,
-    whole: Eq(nat(words), group_words(n)),
-    few: Lt(nat(words), pow2(32)),
+    whole: words == group_words(n),
+    few: words < pow2(32),
     ends: u64,
-    ends_whole: Eq(nat(ends), end_words(n)),
+    ends_whole: ends == end_words(n),
     first: u64,
-    within: Lt(nat(first), group_words(n)),
+    within: first < group_words(n),
     every: u64,
     above: u64,
     shared: WordsFact(at.front.ref, ids),
@@ -7683,15 +7680,15 @@ find_ended = function (
     ids: GroupIds,
     part: Part,
     words: u64,
-    whole: Eq(nat(words), group_words(n)),
-    few: Lt(nat(words), pow2(32)),
-    some: Lt(0, nat(words)),
+    whole: words == group_words(n),
+    few: words < pow2(32),
+    some: 0 < nat(words),
     ends: u64,
-    ends_whole: Eq(nat(ends), end_words(n)),
+    ends_whole: ends == end_words(n),
     first: u64,
-    within: Lt(nat(first), group_words(n)),
+    within: first < group_words(n),
     low: u64,
-    small: Lt(nat(low), 64),
+    small: nat(low) < 64,
     shared: WordsFact(at.front.ref, ids),
     right: Right(at.front.ref, ids, part),
     live: Access(at.front.live.ref, cells),
@@ -7738,12 +7735,12 @@ any_ended = function (
     ids: GroupIds,
     part: Part,
     words: u64,
-    whole: Eq(nat(words), group_words(n)),
-    few: Lt(nat(words), pow2(32)),
+    whole: words == group_words(n),
+    few: words < pow2(32),
     ends: u64,
-    ends_whole: Eq(nat(ends), end_words(n)),
+    ends_whole: ends == end_words(n),
     first: u64,
-    within: Lt(nat(first), group_words(n)),
+    within: first < group_words(n),
     shared: WordsFact(at.front.ref, ids),
     right: Right(at.front.ref, ids, part),
     live: Access(at.front.live.ref, cells),
@@ -7783,21 +7780,21 @@ drained = function (
     l: ghost List(Option(A)),
     masked: Masked(l, cells, 0),
     words: u64,
-    whole: Eq(nat(words), w),
-    long: Le(length(l), mul(w, 64)),
+    whole: words == w,
+    long: length(l) <= w * 64,
     live: Access(place, cells),
 ) -> (drain: Drain(l, A = A), live: Access(place, cells)) {
-    loop (j: u64 = 0, empty: AllFree(take(mul(nat(j), 64), l)) = .Unit, live: Access(place, cells) = live) {
-        .Yes = j < words else { .No { (drain = .Empty(empty = free_all(l, empty, _, k = mul(nat(j), 64))), live = live) } };
-        within: Lt(nat(j), w) = _;
+    loop (j: u64 = 0, empty: AllFree(take(j * 64, l)) = .Unit, live: Access(place, cells) = live) {
+        .Yes = j < words else { .No { (drain = .Empty(empty = free_all(l, empty, _, k = j * 64)), live = live) } };
+        within: j < w = _;
         .LiveWord(is, worth, m = m) = live_word(masked, _, i = nat(j));
         (got = word, same = got_is, access = live_back) = memory.read_at(at = place, i = j, inside = within, access = live);
         .Yes = word == 0 else { .No { (drain = .Busy, live = live_back) } };
         word_is = trans(read_is(got_is, is), worth);
-        zero: Eq(lmask(chunk(l, nat(j))), 0) = _;
-        more = free_extend(l, mul(nat(j), 64), empty, none_live(chunk(l, nat(j)), zero));
+        zero: lmask(chunk(l, nat(j))) == 0 = _;
+        more = free_extend(l, j * 64, empty, none_live(chunk(l, nat(j)), zero));
         after = j + 1;
-        self(j = after, empty = free_at(l, _, more, a = add(mul(nat(j), 64), 64), b = mul(nat(after), 64)), live = live_back)
+        self(j = after, empty = free_at(l, _, more, a = j * 64 + 64, b = after * 64), live = live_back)
     }
 };
 
@@ -7810,14 +7807,14 @@ find_live = function (
     l: ghost List(Option(A)),
     masked: Masked(l, cells, 0),
     words: u64,
-    whole: Eq(nat(words), w),
-    few: Lt(nat(words), pow2(32)),
+    whole: words == w,
+    few: words < pow2(32),
     from: u64,
     live: Access(place, cells),
 ) -> (found: Found(l, w, 1), live: Access(place, cells)) {
-    loop (j: u64 = from / 64, low: u64 = from % 64, low_ok: Lt(nat(low), 64), live: Access(place, cells) = live) {
+    loop (j: u64 = from / 64, low: u64 = from % 64, low_ok: nat(low) < 64, live: Access(place, cells) = live) {
         .Yes = j < words else { .No { (found = .Nowhere, live = live) } };
-        within: Lt(nat(j), w) = _;
+        within: j < w = _;
         .LiveWord(is, worth, m = m) = live_word(masked, _, i = nat(j));
         (got = word, same = got_is, access = live_back) = memory.read_at(at = place, i = j, inside = within, access = live);
         same_word = read_is(got_is, is);
@@ -7827,14 +7824,14 @@ find_live = function (
             .Yes { self(j = j + 1, low = 0, live = live_back) }
             .No {
                 (count = b, same = lowest) = ctz(a = pick);
-                small: Lt(nat(b), 64) = trailing_zeros_below(63, nat(pick), _, _);
-                at_lowest: Eq(nat(b), trailing_zeros(64, nat(pick))) = _;
+                small: nat(b) < 64 = trailing_zeros_below(63, nat(pick), _, _);
+                at_lowest: b == trailing_zeros(64, nat(pick)) = _;
                 one = trans(cong(function (x) { bit_at(nat(pick), x) }, at_lowest), ctz_bit(64, nat(pick), _));
                 (in_live, also_above) = and_word_one(pick, word, above, nat(b), small, pick_is, one);
                 s = j * 64 + b;
-                split: Eq(nat(s), add(mul(nat(j), 64), nat(b))) = _;
+                split: s == j * 64 + b = _;
                 seat_bit_is = live_bit(l, nat(j), nat(b), split, small, word, trans(same_word, worth), s = nat(s));
-                live_one: Eq(taken_at(l, nat(s)), 1) = trans(sym(seat_bit_is), in_live);
+                live_one: taken_at(l, nat(s)) == 1 = trans(sym(seat_bit_is), in_live);
                 (inside, held) = taken_inside(l, nat(s), live_one);
                 (found = .Seat(j, b, s, split = split, small = small, within = within, inside = inside, bit = live_one), live = live_back)
             }
@@ -7964,7 +7961,7 @@ member_end = function (
             word = index / 64;
             low = index % 64;
             (result = bit) = shift_left(a = 1, b = low);
-            inside: Lt(nat(word), end_words(cap)) = _;
+            inside: word < end_words(cap) = _;
             (cell = place, same = at_word) = memory.index(at = group.ended.ref, i = word);
             (seen = mine, rest = others) = take_seen(k = end_words(cap), base = group.ended.ref, eids = ids.eids, part = part, j = nat(word), seens = moved_ended);
             (seen = here) = seen_moved(a = memory.at_cell(group.ended.ref, nat(word)), b = place, same = sym(at_word), seen = mine);
@@ -8251,7 +8248,7 @@ member_stepped_from = function (
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
     holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: ghost F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
-    asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(MemberAsleep(args, cell, front, ids, part, s, wake, t, F = F)), level_of(F, args)),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> depth(MemberAsleep(args, cell, front, ids, part, s, wake, t, F = F)) < level_of(F, args),
 ) -> Result((
     root: Mask(thread, .Top),
     stepped: Stepped(member_done(args, cell, front, ids, part, capturable, F = F), member_parked(args, cell, front, ids, part, capturable, F = F), thread),
@@ -8370,7 +8367,7 @@ step_member = function (
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
     holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: ghost F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
-    asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(MemberAsleep(args, cell, front, ids, part, s, wake, t, F = F)), level_of(F, args)),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> depth(MemberAsleep(args, cell, front, ids, part, s, wake, t, F = F)) < level_of(F, args),
     woken: Woken(n, v, member_parked(args, cell, front, ids, part, capturable, F = F), thread),
 ) -> Result((
     root: Mask(thread, .Top),
@@ -8468,7 +8465,7 @@ make_member_step = function (
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
     holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: ghost F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
-    asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(MemberAsleep(args, cell, front, ids, part, s, wake, t, F = F)), level_of(F, args)),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> depth(MemberAsleep(args, cell, front, ids, part, s, wake, t, F = F)) < level_of(F, args),
 ) -> StepOf(
     memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))),
     n,
@@ -8511,9 +8508,9 @@ member_prepare = function (
     holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: ghost F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
     deep: function (cell: Ref(TaskCell(F = F)), front: Ref(GroupFront(cap)), ids: GroupIds, part: Part)
-        -> Lt(depth(MemberStarted(args, cell, front, ids, part, F = F)), level_of(F, args)),
+        -> depth(MemberStarted(args, cell, front, ids, part, F = F)) < level_of(F, args),
     asleep: function (cell: Ref(TaskCell(F = F)), front: Ref(GroupFront(cap)), ids: GroupIds, part: Part, s: Name, wake: Name, t: ThreadId)
-        -> Lt(depth(MemberAsleep(args, cell, front, ids, part, s, wake, t, F = F)), level_of(F, args)),
+        -> depth(MemberAsleep(args, cell, front, ids, part, s, wake, t, F = F)) < level_of(F, args),
     thread: ThreadId,
     root: Mask(thread, .Top),
     done: List(Event),
@@ -8626,7 +8623,7 @@ pub member_spawn = function (
     waiter: Waiter(member_done(args, cell, front, ids, part, capturable, F = F), cell.header.waiter.ref),
 ) -> (
     want: Request,
-    same: Eq(want, .Request(
+    same: want == .Request(
         op = .Spawn(
             cell = memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))),
             run,
@@ -8646,7 +8643,7 @@ pub member_spawn = function (
             waiter = waiter,
         ),
         bound = no_bound,
-    )),
+    ),
 ) {
     (
         want = .Request(
@@ -8694,7 +8691,7 @@ pub seat_empty = tracked function (
     ids: GroupIds,
     cell: ghost Ref(TaskCell(F = F)),
     m: Option(Member(F.Args)),
-    none: Eq(m, .None),
+    none: m == .None,
     seat: SeatOf(front, ids, cell, m, F = F),
 ) -> (access: Access(cell, .Uninit)) {
     .Refl = none;
@@ -8702,7 +8699,7 @@ pub seat_empty = tracked function (
 };
 
 // The bit of a seat in its word, one of 64.
-pub seat_bit = function (s: u64, below: Lt(nat(s), 64)) -> (bit: u64, worth: Eq(nat(bit), pow2(nat(s)))) {
+pub seat_bit = function (s: u64, below: nat(s) < 64) -> (bit: u64, worth: bit == pow2(nat(s))) {
     small = pow2_lt(nat(s), 64, below);
     (result = bit, same = shifted) = shift_left(a = 1, b = s);
     (bit)
@@ -8716,15 +8713,15 @@ masked_put = function (
     l: List(Option(A)),
     masked: Masked(l, cells, 0),
     i: Nat,
-    inside: Lt(i, length(cells)),
+    inside: i < length(cells),
     s: Nat,
-    from: Le(mul(i, 64), s),
-    to: Lt(s, mul(add(i, 1), 64)),
+    from: i * 64 <= s,
+    to: s < { i + 1 } * 64,
     x: Option(A),
     v: u64,
-    worth: Eq(nat(v), lmask(chunk(reseat(l, s, x), i))),
+    worth: v == lmask(chunk(reseat(l, s, x), i)),
 ) -> Masked(reseat(l, s, x), update(cells, i, .Init(v)), 0) {
-    masked_set(i, masked, inside, _, _, x, v, worth_at(v, reseat(l, s, x), _, worth, a = i, b = add(i, 0)), s = s)
+    masked_set(i, masked, inside, _, _, x, v, worth_at(v, reseat(l, s, x), _, worth, a = i, b = i + 0), s = s)
 };
 
 // ---- Spawning into a group -------------------------------------------------
@@ -8750,12 +8747,12 @@ pub Placing = tracked type (
         front: Front(at, slots, F = F, n = n),
         words: WordsFact(at.front.ref, ids),
         right: Right(at.front.ref, ids, part_half(kept)),
-        named: Eq(args_of(slots), members),
-        long: Eq(length(slots), n),
-        sum: Eq(total(kept, slots), 1),
-        inside: Lt(nat(s), length(slots)),
-        zero: Eq(taken_at(slots, nat(s)), 0),
-        none: Eq(seat_at(slots, nat(s)), .None),
+        named: args_of(slots) == members,
+        long: length(slots) == n,
+        sum: total(kept, slots) == 1,
+        inside: s < length(slots),
+        zero: taken_at(slots, nat(s)) == 0,
+        none: seat_at(slots, nat(s)) == .None,
         rest: Without(at.front.ref, ids, at.seats.ref, slots, nat(s), F = F, len = n),
     ),
 };
@@ -8780,9 +8777,9 @@ pub place = function (
     holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: ghost F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
     deep: function (cell: Ref(TaskCell(F = F)), front: Ref(GroupFront(n)), ids: GroupIds, part: Part)
-        -> Lt(depth(MemberStarted(args, cell, front, ids, part, F = F)), level_of(F, args)),
+        -> depth(MemberStarted(args, cell, front, ids, part, F = F)) < level_of(F, args),
     asleep: function (cell: Ref(TaskCell(F = F)), front: Ref(GroupFront(n)), ids: GroupIds, part: Part, s: Name, wake: Name, t: ThreadId)
-        -> Lt(depth(MemberAsleep(args, cell, front, ids, part, s, wake, t, F = F)), level_of(F, args)),
+        -> depth(MemberAsleep(args, cell, front, ids, part, s, wake, t, F = F)) < level_of(F, args),
     thread: ThreadId,
     root: Mask(thread, .Top),
     done: List(Event),
@@ -8839,7 +8836,7 @@ pub place = function (
     .Front(cells = cells, live = live, masked = masked, counted = counted, some = some) = front;
     (to = limit) = convert(x = at.front.head.count, sign = .Unsigned, width = .W64);
     (to = low_word) = convert(x = at.front.head.low, sign = .Unsigned, width = .W64);
-    counted_limit: Eq(nat(limit), n) = _;
+    counted_limit: limit == n = _;
     (words = nwords) = words_of(n = n);
     // In the words, so 0 where the group has one word.
     from: u64 = match low_word < nwords {
@@ -8991,19 +8988,19 @@ pub placed = function (
     // Bit `b` of word `j` set: the word of the seats with seat `s` taken.
     j = s / 64;
     b = s % 64;
-    small: Lt(nat(b), 64) = _;
-    within: Lt(nat(j), group_words(n)) = _;
+    small: nat(b) < 64 = _;
+    within: j < group_words(n) = _;
     .LiveWord(is, worth, m = m) = live_word(masked, _, i = nat(j));
     (got = current, same = got_is, access = read_back) = memory.read_at(at = at.front.live.ref, i = j, inside = within, access = live);
     same_word = read_is(got_is, is);
     (bit, worth = bit_worth) = seat_bit(s = b, below = small);
-    split: Eq(nat(s), add(mul(nat(j), 64), nat(b))) = _;
+    split: s == j * 64 + b = _;
     chunk_zero = trans(chunk_taken(l, nat(j), nat(b), split, small, s = nat(s)), zero);
     grown = lmask_take(chunk(l, nat(j)), nat(b), joined, chunk_inside(l, nat(j), nat(b), split, small, inside, s = nat(s)), chunk_zero);
     fits = word_below(reseat(l, nat(s), .Some(value = joined)), nat(j));
     here = cong(function (c) { lmask(c) }, chunk_here(l, nat(j), nat(b), .Some(value = joined), split, s = nat(s)));
     fresh = current + bit;
-    new_worth: Eq(nat(fresh), lmask(chunk(reseat(l, nat(s), .Some(value = joined)), nat(j)))) = _;
+    new_worth: fresh == lmask(chunk(reseat(l, nat(s), .Some(value = joined)), nat(j))) = _;
     mut at.front.live[j] = fresh;
     // Where the masks have more than one word the members are counted, so a
     // look that finds none ended says whether a seat is live without reading
@@ -9017,7 +9014,7 @@ pub placed = function (
     mut at.front.head.held = members_next;
     more_parts = total_insert(half, l, nat(s), joined, inside, none);
     shifted = total_shift(half, half, l);
-    whole_back: Eq(total(part_sum(half, half), l), total(kept, l)) = cong(function (p) { total(p, l) }, halves(k = kept));
+    whole_back: total(part_sum(half, half), l) == total(kept, l) = cong(function (p) { total(p, l) }, halves(k = kept));
     (
         group = .Group(
             slots = reseat(l, nat(s), .Some(value = joined)),
@@ -9059,7 +9056,7 @@ args_free_back = function (A: Type, l: List(Option(Member(A))), empty: AllFree(l
 };
 
 // What a live seat holds.
-occupant = ghost function (A: Type, m: Option(A), held: Eq(taken(m), 1)) -> (value: A, is: Eq(m, .Some(value))) {
+occupant = ghost function (A: Type, m: Option(A), held: taken(m) == 1) -> (value: A, is: m == .Some(value)) {
     match m {
         .None { absurd() }
         .Some(value = x) { (value = x, is = .Refl) }
@@ -9075,7 +9072,7 @@ seat_held = tracked function (
     cell: ghost Ref(TaskCell(F = F)),
     m: Option(Member(F.Args)),
     held: Member(F.Args),
-    is: Eq(m, .Some(value = held)),
+    is: m == .Some(value = held),
     seat: SeatOf(front, ids, cell, m, F = F),
 ) -> (seat: Promised(member_done(held.args, cell, front, ids, held.part, held.capturable, F = F), cell.header.ref)) {
     .Refl = is;
@@ -9090,7 +9087,7 @@ seat_back = tracked function (
     cell: ghost Ref(TaskCell(F = F)),
     m: Option(Member(F.Args)),
     held: Member(F.Args),
-    is: Eq(m, .Some(value = held)),
+    is: m == .Some(value = held),
     seat: Promised(member_done(held.args, cell, front, ids, held.part, held.capturable, F = F), cell.header.ref),
 ) -> (seat: SeatOf(front, ids, cell, m, F = F)) {
     .Refl = is;
@@ -9117,12 +9114,12 @@ pub Joining = tracked type (
         old: Part,
         held: ghost Member(F.Args),
         right: Right(at.front.ref, ids, part_sum(held.part, old)),
-        named: Eq(args_of(slots), members),
-        long: Eq(length(slots), n),
-        sum: Eq(total(old, slots), 1),
-        inside: Lt(nat(s), length(slots)),
-        is: Eq(seat_at(slots, nat(s)), .Some(value = held)),
-        same_args: Eq(held.args, args),
+        named: args_of(slots) == members,
+        long: length(slots) == n,
+        sum: total(old, slots) == 1,
+        inside: s < length(slots),
+        is: seat_at(slots, nat(s)) == .Some(value = held),
+        same_args: held.args == args,
         at_seat: Eq(cell, memory.at_cell(at.seats.ref, nat(s))),
         rest: Without(at.front.ref, ids, at.seats.ref, slots, nat(s), F = F, len = n),
         cshell: Shell(cell, .Uninit, T = TaskCell(F, args)),
@@ -9151,11 +9148,11 @@ pub Away = tracked type (
         words: WordsFact(at.front.ref, ids),
         kept: Part,
         right: Right(at.front.ref, ids, kept),
-        named: Eq(args_of(slots), members),
-        long: Eq(length(slots), n),
-        sum: Eq(total(kept, slots), 1),
-        inside: Lt(nat(s), length(slots)),
-        is: Eq(seat_at(slots, nat(s)), .Some(value = m)),
+        named: args_of(slots) == members,
+        long: length(slots) == n,
+        sum: total(kept, slots) == 1,
+        inside: s < length(slots),
+        is: seat_at(slots, nat(s)) == .Some(value = m),
         at_seat: Eq(cell, memory.at_cell(at.seats.ref, nat(s))),
         rest: Without(at.front.ref, ids, at.seats.ref, slots, nat(s), F = F, len = n),
     ),
@@ -9169,7 +9166,7 @@ pub Next = type (F: Machine, n: Nat, at: Ref(GroupCell(F, n)), members: List(Opt
         s: u64,
         cell: Ref(TaskCell(F = F)),
         args: ghost F.Args,
-        there: Eq(seat_at(members, nat(s)), .Some(value = args)),
+        there: seat_at(members, nat(s)) == .Some(value = args),
         value: ghost F.Output(args),
         result: Access(cell.result.ref, .Init(value), T = F.Output(args)),
         joining: Joining(at, members, s, cell, args, F = F, n = n),
@@ -9195,7 +9192,7 @@ pub Next = type (F: Machine, n: Nat, at: Ref(GroupCell(F, n)), members: List(Opt
 
 
 // A seat given back what it held leaves the list as it was.
-reseat_same = function (A: Type, l: List(Option(A)), s: Nat) -> Eq(reseat(l, s, seat_at(l, s)), l) {
+reseat_same = function (A: Type, l: List(Option(A)), s: Nat) -> reseat(l, s, seat_at(l, s)) == l {
     match l {
         .Nil { .Refl }
         .Cons(m, r) {
@@ -9217,7 +9214,7 @@ seats_at = tracked function (
     base: ghost Ref(Array(TaskCell(F = F), len)),
     from: List(Option(Member(F.Args))),
     to: List(Option(Member(F.Args))),
-    same: Eq(from, to),
+    same: from == to,
     seats: Seats(front, ids, base, from, F = F, len = len),
 ) -> (seats: Seats(front, ids, base, to, F = F, len = len)) {
     .Refl = same;
@@ -9273,13 +9270,13 @@ unjoined = function (
     words: WordsFact(at.front.ref, ids),
     kept: Part,
     right: Right(at.front.ref, ids, kept),
-    named: Eq(args_of(l), members),
-    long: Eq(length(l), n),
-    sum: Eq(total(kept, l), 1),
+    named: args_of(l) == members,
+    long: length(l) == n,
+    sum: total(kept, l) == 1,
     s: u64,
-    inside: Lt(nat(s), length(l)),
+    inside: s < length(l),
     m: Member(F.Args),
-    is: Eq(seat_at(l, nat(s)), .Some(value = m)),
+    is: seat_at(l, nat(s)) == .Some(value = m),
     cell: ghost Ref(TaskCell(F = F)),
     at_seat: Eq(cell, memory.at_cell(at.seats.ref, nat(s))),
     rest: Without(at.front.ref, ids, at.seats.ref, l, nat(s), F = F, len = n),
@@ -9295,8 +9292,8 @@ unjoined = function (
 // The seat a look starts from, as its word and bit: `start`, in the last
 // word where `start` is past the words. Where the group has one word, the
 // word is 0 whatever `start` is.
-start_of = function (start: u32, words: u64, some: Lt(0, nat(words)))
-    -> (word: u64, low: u64, within: Lt(nat(word), nat(words)), small: Lt(nat(low), 64)) {
+start_of = function (start: u32, words: u64, some: 0 < nat(words))
+    -> (word: u64, low: u64, within: nat(word) < nat(words), small: nat(low) < 64) {
     (to = wide) = convert(x = start, sign = .Unsigned, width = .W64);
     word = wide / 64;
     low = wide % 64;
@@ -9651,13 +9648,13 @@ pub release = function (
         same = at_seat,
     );
     (seats = freed) = put_seat(F, front = at.front.ref, ids = ids, len = n, base = at.seats.ref, l = l, s = nat(s), x = .None, inside = inside, rest = others, seat = home);
-    live_one: Eq(taken_at(l, nat(s)), 1) = trans(taken_at_seat(l, nat(s), inside), cong(function (x) { taken(x) }, is));
+    live_one: taken_at(l, nat(s)) == 1 = trans(taken_at_seat(l, nat(s), inside), cong(function (x) { taken(x) }, is));
     // Bit `b` of word `j` cleared: the word of the seats with seat `s` freed.
     j = s / 64;
     b = s % 64;
-    small: Lt(nat(b), 64) = _;
-    within: Lt(nat(j), group_words(n)) = _;
-    split: Eq(nat(s), add(mul(nat(j), 64), nat(b))) = _;
+    small: nat(b) < 64 = _;
+    within: j < group_words(n) = _;
+    split: s == j * 64 + b = _;
     .LiveWord(is_word, worth, m = word) = live_word(masked, _, i = nat(j));
     (got = current, same = got_is, access = read_back) = memory.read_at(at = at.front.live.ref, i = j, inside = within, access = live);
     same_word = read_is(got_is, is_word);
@@ -9666,7 +9663,7 @@ pub release = function (
     shrunk = lmask_give(chunk(l, nat(j)), nat(b), chunk_one);
     here = cong(function (c) { lmask(c) }, chunk_here(l, nat(j), nat(b), .None, split, s = nat(s)));
     fresh = current - bit;
-    new_worth: Eq(nat(fresh), lmask(chunk(reseat(l, nat(s), .None), nat(j)))) = _;
+    new_worth: fresh == lmask(chunk(reseat(l, nat(s), .None), nat(j))) = _;
     mut at.front.live[j] = fresh;
     // A free seat in word `j`: the next look for one starts there at the
     // latest.
@@ -9826,7 +9823,7 @@ pub armed_mask = function (
 // of which: `next` looks again. A program that asks with `until` at 0 does
 // not wait, and asks nothing.
 pub wait_next = function (head: Ref(GroupHead), wg: Name, wid: Name, part: Part, loan: WaiterLoan(head, wg, wid, part), bound: Bound)
-    -> (want: Request, same: Eq(want, .Request(op = .JoinNext(group = head, wg = wg, wid = wid, part = part, loan = loan), bound))) {
+    -> (want: Request, same: want == .Request(op = .JoinNext(group = head, wg = wg, wid = wid, part = part, loan = loan), bound)) {
     (want = .Request(op = .JoinNext(group = head, wg = wg, wid = wid, part = part, loan = loan), bound), same = .Refl)
 };
 
@@ -9838,9 +9835,9 @@ pub Lent = tracked type (F: Machine, n: Nat, at: Ref(GroupCell(F, n)), members: 
         words: WordsFact(at.front.ref, ids),
         stake: Stake(ids.g, kept),
         ended: EndSeen(kept, at.front.ended.ref, ids.eids, w = end_words(n)),
-        named: Eq(args_of(slots), members),
-        long: Eq(length(slots), n),
-        sum: Eq(total(kept, slots), 1),
+        named: args_of(slots) == members,
+        long: length(slots) == n,
+        sum: total(kept, slots) == 1,
         seats: Seats(at.front.ref, ids, at.seats.ref, slots, F = F, len = n),
     ),
 };
@@ -9966,7 +9963,7 @@ pub stop_all = function (
 // the stopped members. On a driver that parks nothing it is answered at
 // once.
 pub cancel_all = function (head: Ref(GroupHead))
-    -> (want: Request, same: Eq(want, .Request(op = .CancelAll(group = head), bound = no_bound))) {
+    -> (want: Request, same: want == .Request(op = .CancelAll(group = head), bound = no_bound)) {
     (want = .Request(op = .CancelAll(group = head), bound = no_bound), same = .Refl)
 };
 

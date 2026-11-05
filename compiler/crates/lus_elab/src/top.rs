@@ -647,6 +647,8 @@ fn item_statement<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef, stmt: StmtId
             global,
         });
     }
+    let spelled = run.ctx.take_spellings();
+    run.diagnostics.extend(spelled);
     run.ctx.end_definition();
 }
 
@@ -1905,8 +1907,8 @@ pub fn note_known<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, found: Found) -> bool
 }
 
 /// The decided holes the equations of `lang.md` 2.15 give their proofs by:
-/// for `lt` the proposition of the `Dec` and its negation, for `eq` the
-/// negation, and for each checked form the refutation its `.Error` carries.
+/// for `lt`, `le` and `ne` the proposition of the `Dec` and its negation,
+/// for `eq` the negation, and for each checked form the refutation its `.Error` carries.
 /// Of `floats.lus`, a comparison has both, and a test, whose claim is an
 /// equation that `.Refl` proves, the negation. Each goal is the extern's own
 /// parameters over that part of its result type, so it is read off the
@@ -1980,7 +1982,7 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
                 *slot = no;
             }
         }
-        (Known::MachineLt, [proposition]) => {
+        (Known::MachineLt | Known::MachineLe | Known::MachineNe, [proposition]) => {
             let held = pi(ctx, *proposition);
             let yes = decided(ctx, held);
             let no = match negated(ctx, *proposition) {
@@ -1991,8 +1993,13 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
                 None => None,
             };
             let equations = &mut ctx.cx_mut().signature_mut().builtins_mut().equations;
-            equations.lt_yes = Some(yes);
-            equations.lt_no = no;
+            let (yes_slot, no_slot) = match known {
+                Known::MachineLe => (&mut equations.le_yes, &mut equations.le_no),
+                Known::MachineNe => (&mut equations.ne_yes, &mut equations.ne_no),
+                _ => (&mut equations.lt_yes, &mut equations.lt_no),
+            };
+            *yes_slot = Some(yes);
+            *no_slot = no;
         }
         (Known::MachineEq, [proposition]) => {
             if let Some(body) = negated(ctx, *proposition) {

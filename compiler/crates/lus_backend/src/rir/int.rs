@@ -242,7 +242,10 @@ pub fn compare(op: Compare, ty: Ty, a: u64, b: u64) -> bool {
     match op {
         Compare::LessUnsigned => number(ty, false, a) < number(ty, false, b),
         Compare::LessSigned => number(ty, true, a) < number(ty, true, b),
+        Compare::LessEqualUnsigned => number(ty, false, a) <= number(ty, false, b),
+        Compare::LessEqualSigned => number(ty, true, a) <= number(ty, true, b),
         Compare::Equal => a & mask(ty) == b & mask(ty),
+        Compare::NotEqual => a & mask(ty) != b & mask(ty),
     }
 }
 
@@ -277,6 +280,21 @@ mod tests {
         assert_eq!(number(Ty::I64, false, u64::MAX), i128::from(u64::MAX));
         assert_eq!(bits_of(Ty::I8, -1), 0xff);
         assert_eq!(bits_of(Ty::I64, -1), u64::MAX);
+    }
+
+    #[test]
+    fn each_comparison_reads_the_sign_of_the_instruction() {
+        // 0xff is 255 unsigned and -1 signed.
+        let (minus, one) = (0xff, 1);
+        assert!(compare(Compare::LessSigned, Ty::I8, minus, one));
+        assert!(!compare(Compare::LessUnsigned, Ty::I8, minus, one));
+        assert!(compare(Compare::LessEqualSigned, Ty::I8, minus, minus));
+        assert!(!compare(Compare::LessEqualUnsigned, Ty::I8, minus, one));
+        assert!(compare(Compare::NotEqual, Ty::I8, minus, one));
+        assert!(!compare(Compare::NotEqual, Ty::I8, one, one));
+        for op in Compare::ALL {
+            assert_eq!(Compare::of_text(op.text()), Some(op));
+        }
     }
 
     #[test]

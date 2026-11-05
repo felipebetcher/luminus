@@ -18,7 +18,7 @@ report = bench.report;
 
 // A width: a power of two, at most 2,048. The facts are erased, and a width
 // is one word.
-Width = (size: u64, k: Nat, power: Eq(nat(size), pow2(k)), some: Lt(0, nat(size)), fits: Le(nat(size), 2048));
+Width = (size: u64, k: Nat, power: size == pow2(k), some: 0 < nat(size), fits: nat(size) <= 2048);
 
 // The width of a number of the generator, by its top two bits.
 width_of = function (x: u64) -> Width {
@@ -40,8 +40,8 @@ widths = function (
         i: u64 = 0,
         x = seed,
         xs: List(Width) = .Nil,
-        xs_ok: Eq(nat(i), length(xs)),
-        i_ok: Le(nat(i), nat(count)),
+        xs_ok: i == length(xs),
+        i_ok: nat(i) <= nat(count),
         cells: ghost Array(Width, nat(count)),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(Width))),
         access: Access(values, cells),
@@ -72,8 +72,8 @@ zeros = function (
     loop (
         i: u64 = 0,
         xs: List(u64) = .Nil,
-        xs_ok: Eq(nat(i), length(xs)),
-        i_ok: Le(nat(i), 2048),
+        xs_ok: i == length(xs),
+        i_ok: nat(i) <= 2048,
         cells: ghost Array(u64, 2048),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(2048, nat(i))]), T = List(Content(u64))),
         access: Access(counters, cells),

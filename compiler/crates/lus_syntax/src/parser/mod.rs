@@ -386,7 +386,7 @@ mod tests {
     fn a_bad_character_or_an_open_string_is_the_only_error() {
         assert_eq!(codes_of("x = 1 \u{00a7} ;"), vec![2]);
         assert_eq!(codes_of("x = \"not closed\ny = 1;\n"), vec![3]);
-        assert_eq!(codes_of("x = a > b;"), vec![2]);
+        assert_eq!(codes_of("x = a ! b;"), vec![2]);
     }
 
     #[test]

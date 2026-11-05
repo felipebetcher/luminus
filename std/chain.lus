@@ -120,7 +120,7 @@ pub pop = function (
     inst: A.Instance,
     state: A.State(inst),
     stack: Stack(.Cons(item, rest), A, inst),
-) -> (state, got: u64, same: Eq(got, item), stack: Stack(rest, A, inst)) {
+) -> (state, got: u64, same: got == item, stack: Stack(rest, A, inst)) {
     .Stack(head, nodes = chain) = stack;
     // The test that runs gives `p` to the program. A chain that holds an item
     // does not start at .None: no constructor of Holds has both.

@@ -6411,6 +6411,7 @@ fn reads_only(op: &Op) -> bool {
             | Op::ConstCode(_)
             | Op::SizeOf(_)
             | Op::Equal { .. }
+            | Op::Unequal { .. }
             | Op::Int { .. }
             | Op::IntChecked { .. }
             | Op::IntCompare { .. }

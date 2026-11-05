@@ -133,9 +133,19 @@ impl Lexer<'_> {
                 b'#' => self.punctuation(TokenKind::Hash, 1),
                 // A `//` was taken for a comment already, so this is a slash.
                 b'/' => self.punctuation(TokenKind::Slash, 1),
-                b'<' => self.punctuation(TokenKind::Lt, 1),
-                // The longest token wins. `>` alone is no token: there is no
-                // such comparison.
+                // The longest token wins: `<=` is one token, and `<<` is two
+                // `<`. `!` alone is no token: there is no negation.
+                b'<' => match self.byte(self.at + 1) {
+                    Some(b'=') => self.punctuation(TokenKind::LtEq, 2),
+                    _ => self.punctuation(TokenKind::Lt, 1),
+                },
+                b'>' => match self.byte(self.at + 1) {
+                    Some(b'=') => self.punctuation(TokenKind::GtEq, 2),
+                    _ => self.punctuation(TokenKind::Gt, 1),
+                },
+                b'!' if self.byte(self.at + 1) == Some(b'=') => {
+                    self.punctuation(TokenKind::NotEq, 2);
+                }
                 b'=' => match self.byte(self.at + 1) {
                     Some(b'=') => self.punctuation(TokenKind::EqEq, 2),
                     Some(b'>') => self.punctuation(TokenKind::FatArrow, 2),
@@ -468,7 +478,7 @@ mod tests {
     #[test]
     fn every_punctuation_has_its_kind() {
         assert_eq!(
-            clean("( ) { } [ ] , : ; . ... = == -> => * < + - / % #"),
+            clean("( ) { } [ ] , : ; . ... = == -> => * < <= > >= != + - / % #"),
             vec![
                 TokenKind::LParen,
                 TokenKind::RParen,
@@ -487,6 +497,10 @@ mod tests {
                 TokenKind::FatArrow,
                 TokenKind::Star,
                 TokenKind::Lt,
+                TokenKind::LtEq,
+                TokenKind::Gt,
+                TokenKind::GtEq,
+                TokenKind::NotEq,
                 TokenKind::Plus,
                 TokenKind::Minus,
                 TokenKind::Slash,
@@ -548,8 +562,22 @@ mod tests {
             clean("a<b"),
             vec![TokenKind::Name, TokenKind::Lt, TokenKind::Name]
         );
+        assert_eq!(
+            clean("a<=b>=c!=d>e"),
+            vec![
+                TokenKind::Name,
+                TokenKind::LtEq,
+                TokenKind::Name,
+                TokenKind::GtEq,
+                TokenKind::Name,
+                TokenKind::NotEq,
+                TokenKind::Name,
+                TokenKind::Gt,
+                TokenKind::Name
+            ]
+        );
         // No operator of bits is a token (`lang.md` 2.12): `<<` is two `<`,
-        // and `>>`, `&`, `^` and `|` start no token.
+        // `>>` two `>`, and `&`, `^`, `|` and `!` alone start no token.
         assert_eq!(
             clean("a<<b"),
             vec![
@@ -559,7 +587,16 @@ mod tests {
                 TokenKind::Name
             ]
         );
-        for text in ["a>>b", "a&b", "a^b", "a|b"] {
+        assert_eq!(
+            clean("a>>b"),
+            vec![
+                TokenKind::Name,
+                TokenKind::Gt,
+                TokenKind::Gt,
+                TokenKind::Name
+            ]
+        );
+        for text in ["a&b", "a^b", "a|b", "a!b"] {
             assert_eq!(
                 kinds(text),
                 vec![TokenKind::Name, TokenKind::Error, TokenKind::Name],
@@ -581,17 +618,15 @@ mod tests {
 
     #[test]
     fn a_minus_and_a_greater_than_are_not_an_arrow() {
-        // `>` starts no token of its own, so it is an error run.
         assert_eq!(
-            kinds("a- >b"),
+            clean("a- >b"),
             vec![
                 TokenKind::Name,
                 TokenKind::Minus,
-                TokenKind::Error,
+                TokenKind::Gt,
                 TokenKind::Name,
             ]
         );
-        assert_eq!(errors("a- >b"), vec![(2, Span::new(3, 4))]);
     }
 
     #[test]
@@ -700,12 +735,13 @@ mod tests {
     }
 
     #[test]
-    fn one_greater_than_starts_no_token() {
+    fn one_bang_starts_no_token() {
+        // `!=` is a comparison, and `!` alone is no negation.
         assert_eq!(
-            kinds("a > b"),
+            kinds("a ! b"),
             vec![TokenKind::Name, TokenKind::Error, TokenKind::Name,]
         );
-        assert_eq!(errors("a > b"), vec![(2, Span::new(2, 3))]);
+        assert_eq!(errors("a ! b"), vec![(2, Span::new(2, 3))]);
     }
 
     #[test]

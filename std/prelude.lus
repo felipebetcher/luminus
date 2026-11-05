@@ -51,13 +51,13 @@ pub Eq = prop type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
 
-pub sym = function (T: Type, a: T, b: T, eq: Eq(a, b)) -> Eq(b, a) {
+pub sym = function (T: Type, a: T, b: T, eq: a == b) -> b == a {
     match eq {
         .Refl { .Refl }
     }
 };
 
-pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> Eq(a, c) {
+pub trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
     match bc {
         .Refl { ab }
     }
@@ -72,8 +72,8 @@ pub cong = function (
     f: ghost function (x: A) -> B,
     a: A,
     b: A,
-    eq: Eq(a, b),
-) -> Eq(f(a), f(b)) {
+    eq: a == b,
+) -> f(a) == f(b) {
     match eq {
         .Refl { .Refl }
     }
@@ -90,7 +90,7 @@ pub cast = function (
     to: ghost T,
     Family: function (x: T) -> Type,
     value: Family(from),
-    eq: Eq(from, to),
+    eq: from == to,
 ) -> Family(to) {
     match eq {
         .Refl { value }
@@ -109,8 +109,8 @@ pub cong_with = function (
     held: ghost H,
     a: A(held),
     b: A(held),
-    eq: Eq(a, b),
-) -> Eq(f(held, a), f(held, b)) {
+    eq: a == b,
+) -> f(held, a) == f(held, b) {
     match eq {
         .Refl { .Refl }
     }
@@ -124,7 +124,7 @@ pub cast_with = function (
     from: ghost T(held),
     to: ghost T(held),
     value: Family(held, from),
-    eq: Eq(from, to),
+    eq: from == to,
 ) -> Family(held, to) {
     match eq {
         .Refl { value }
@@ -258,7 +258,7 @@ pub half = function (n: Nat) -> Nat {
 pub pow2 = function (w: Nat) -> Nat {
     match w {
         .Zero { 1 }
-        .Succ(w1) { add(self(w1), self(w1)) }
+        .Succ(w1) { self(w1) + self(w1) }
     }
 };
 
@@ -267,7 +267,7 @@ pub pow2 = function (w: Nat) -> Nat {
 pub mul = function (a: Nat, b: Nat) -> Nat {
     match a {
         .Zero { .Zero }
-        .Succ(a1) { add(b, self(a1, b)) }
+        .Succ(a1) { b + self(a1, b) }
     }
 };
 
@@ -351,7 +351,7 @@ pub bitwise = function (op: Bitwise, w: Nat, a: Nat, b: Nat) -> Nat {
         .Zero { .Zero }
         .Succ(w1) {
             rest = self(op, w1, half(a), half(b));
-            add(bit(op, rem(a, 2), rem(b, 2)), add(rest, rest))
+            bit(op, rem(a, 2), rem(b, 2)) + { rest + rest }
         }
     }
 };
@@ -363,7 +363,7 @@ pub lesser = function (a: Nat, b: Nat) -> Nat {
 };
 
 pub greater = function (a: Nat, b: Nat) -> Nat {
-    add(b, sub(a, b))
+    b + sub(a, b)
 };
 
 // The functions on the bits of `n` below look at `n` before anything else.
@@ -377,7 +377,7 @@ pub ones = function (w: Nat, n: Nat) -> Nat {
         .Succ(_) {
             match w {
                 .Zero { .Zero }
-                .Succ(w1) { add(rem(n, 2), self(w1, half(n))) }
+                .Succ(w1) { rem(n, 2) + self(w1, half(n)) }
             }
         }
     }
@@ -431,7 +431,7 @@ pub reverse_digits = function (d: Nat, k: Nat, n: Nat) -> Nat {
             match k {
                 .Zero { .Zero }
                 .Succ(k1) {
-                    add(mul(rem(n, pow2(d)), pow2(mul(d, k1))), self(d, k1, div(n, pow2(d))))
+                    rem(n, pow2(d)) * pow2(d * k1) + self(d, k1, div(n, pow2(d)))
                 }
             }
         }
@@ -443,7 +443,7 @@ pub reverse_digits = function (d: Nat, k: Nat, n: Nat) -> Nat {
 // `rotate_left` and `rotate_right`. It takes nothing apart, so a hole reads it
 // through its body: by a closed `s` it is sums of quotients by literals.
 pub rotation = function (w: Nat, s: Nat, n: Nat) -> Nat {
-    add(mul(rem(n, pow2(sub(w, s))), pow2(s)), div(n, pow2(sub(w, s))))
+    rem(n, pow2(sub(w, s))) * pow2(s) + div(n, pow2(sub(w, s)))
 };
 
 // Le(m, n): m <= n. `m` is a parameter (same in every constructor), `n` an index.
@@ -454,38 +454,54 @@ pub Le = type (m: Nat, n: Nat) {
 
 // Lt(m, n): m < n, defined as m + 1 <= n.
 pub Lt = function (m: Nat, n: Nat) -> Type {
-    Le(.Succ(m), n)
+    .Succ(m) <= n
 };
 
-pub le_zero = function (n: Nat) -> Le(.Zero, n) {
+// What `a - b`, `a / b` and `a % b` stand for where a `Nat` is expected
+// (lang.md 2.12). Each owes what the machine's owes and keeps the proof in its
+// term: `b <= a`, and a divisor that is not zero. Each computes as `sub`,
+// `div` and `rem`, which are total and are called by name.
+pub exact_sub = function (a: Nat, b: Nat, fits: b <= a) -> Nat {
+    sub(a, b)
+};
+
+pub exact_div = function (a: Nat, b: Nat, nonzero: b != 0) -> Nat {
+    div(a, b)
+};
+
+pub exact_rem = function (a: Nat, b: Nat, nonzero: b != 0) -> Nat {
+    rem(a, b)
+};
+
+pub le_zero = function (n: Nat) -> .Zero <= n {
     match n {
         .Zero { .LeRefl }
         .Succ(pred) { .LeStep(self()) }
     }
 };
 
-pub le_succ_both = function (m: Nat, n: Nat, le: Le(m, n)) -> Le(.Succ(m), .Succ(n)) {
+pub le_succ_both = function (m: Nat, n: Nat, le: m <= n) -> Le(.Succ(m), .Succ(n)) {
     match le {
         .LeRefl { .LeRefl }
         .LeStep(rest) { .LeStep(self(rest)) }
     }
 };
 
-pub le_trans = function (a: Nat, b: Nat, c: Nat, ab: Le(a, b), bc: Le(b, c)) -> Le(a, c) {
+pub le_trans = function (a: Nat, b: Nat, c: Nat, ab: a <= b, bc: b <= c) -> a <= c {
     match bc {
         .LeRefl { ab }
         .LeStep(rest) { .LeStep(self(ab, rest)) }
     }
 };
 
-pub le_of_succ_le = function (m: Nat, n: Nat, le: Le(.Succ(m), n)) -> Le(m, n) {
+pub le_of_succ_le = function (m: Nat, n: Nat, le: .Succ(m) <= n) -> m <= n {
     match le {
         .LeRefl { .LeStep(.LeRefl) }
         .LeStep(rest) { .LeStep(self(rest)) }
     }
 };
 
-pub le_pred_both = function (m: Nat, n: Nat, le: Le(.Succ(m), .Succ(n))) -> Le(m, n) {
+pub le_pred_both = function (m: Nat, n: Nat, le: Le(.Succ(m), .Succ(n))) -> m <= n {
     match le {
         .LeRefl { .LeRefl }
         .LeStep(rest) { le_of_succ_le(rest) }
@@ -494,26 +510,26 @@ pub le_pred_both = function (m: Nat, n: Nat, le: Le(.Succ(m), .Succ(n))) -> Le(m
 
 // `a` and `b` occur only under Lt, a defined function, so they are positional:
 // lt_pred(_, _, lt) lets unification find them.
-pub lt_pred = function (a: Nat, b: Nat, lt: Lt(.Succ(a), .Succ(b))) -> Lt(a, b) {
+pub lt_pred = function (a: Nat, b: Nat, lt: Lt(.Succ(a), .Succ(b))) -> a < b {
     le_pred_both(lt)
 };
 
 // a < b and b < c give a + 1 < c.
-pub succ_lt_of_lt_lt = function (a: Nat, b: Nat, c: Nat, ab: Lt(a, b), bc: Lt(b, c))
-    -> Lt(.Succ(a), c) {
+pub succ_lt_of_lt_lt = function (a: Nat, b: Nat, c: Nat, ab: a < b, bc: b < c)
+    -> .Succ(a) < c {
     le_trans(le_succ_both(ab), bc)
 };
 
 // a < b and s = a + 1 give s <= b.
-pub le_of_lt = function (a: Nat, b: Nat, s: Nat, lt: Lt(a, b), eq: Eq(s, .Succ(a))) -> Le(s, b) {
+pub le_of_lt = function (a: Nat, b: Nat, s: Nat, lt: a < b, eq: s == .Succ(a)) -> s <= b {
     match eq {
         .Refl { lt }
     }
 };
 
 // With len < cap, cap - len is one more than cap - (len + 1).
-pub sub_succ = function (len: Nat, cap: Nat, has_room: Lt(len, cap))
-    -> Eq(sub(cap, len), .Succ(sub(cap, .Succ(len)))) {
+pub sub_succ = function (len: Nat, cap: Nat, has_room: len < cap)
+    -> sub(cap, len) == .Succ(sub(cap, .Succ(len))) {
     match len {
         .Zero {
             match cap {
@@ -531,14 +547,14 @@ pub sub_succ = function (len: Nat, cap: Nat, has_room: Lt(len, cap))
 };
 
 // The ones of `w` bits are at most `w`.
-pub ones_below = function (w: Nat, n: Nat) -> Le(ones(w, n), w) {
+pub ones_below = function (w: Nat, n: Nat) -> ones(w, n) <= w {
     match n {
         .Zero { le_zero() }
         .Succ(m) {
             match w {
                 .Zero { .LeRefl }
                 .Succ(w1) {
-                    rest: Le(ones(w1, half(n)), w1) = self(half(n), w = w1);
+                    rest: ones(w1, half(n)) <= w1 = self(half(n), w = w1);
                     _
                 }
             }
@@ -549,15 +565,15 @@ pub ones_below = function (w: Nat, n: Nat) -> Le(ones(w, n), w) {
 // A number that is not zero has fewer leading zeros than one more than `w`
 // bits: what makes `clz` of it a count of a shift. In each branch on the
 // quotient `leading_zeros` takes apart, `step` says what it gives there.
-pub leading_zeros_below = function (w: Nat, n: Nat, some: Not(Eq(n, 0)))
-    -> Lt(leading_zeros(.Succ(w), n), .Succ(w)) {
+pub leading_zeros_below = function (w: Nat, n: Nat, some: n != 0)
+    -> leading_zeros(.Succ(w), n) < .Succ(w) {
     match n {
         .Zero { absurd(e = some(.Refl)) }
         .Succ(m) {
             match div(n, pow2(w)) {
                 .Zero {
-                    quotient: Eq(div(n, pow2(w)), Nat.Zero) = _;
-                    step: Eq(leading_zeros(.Succ(w), n), .Succ(leading_zeros(w, n))) = cong(
+                    quotient: div(n, pow2(w)) == Nat.Zero = _;
+                    step: leading_zeros(.Succ(w), n) == .Succ(leading_zeros(w, n)) = cong(
                         function (d: Nat) -> Nat {
                             match d {
                                 .Zero { Nat.Succ(leading_zeros(w, n)) }
@@ -569,14 +585,14 @@ pub leading_zeros_below = function (w: Nat, n: Nat, some: Not(Eq(n, 0)))
                     match w {
                         .Zero { absurd() }
                         .Succ(v) {
-                            below: Lt(leading_zeros(w, n), w) = self(v, n, some);
+                            below: leading_zeros(w, n) < w = self(v, n, some);
                             _
                         }
                     }
                 }
                 .Succ(k) {
-                    quotient: Eq(div(n, pow2(w)), .Succ(k)) = _;
-                    step: Eq(leading_zeros(.Succ(w), n), Nat.Zero) = cong(
+                    quotient: div(n, pow2(w)) == .Succ(k) = _;
+                    step: leading_zeros(.Succ(w), n) == Nat.Zero = cong(
                         function (d: Nat) -> Nat {
                             match d {
                                 .Zero { Nat.Succ(leading_zeros(w, n)) }
@@ -597,16 +613,16 @@ pub leading_zeros_below = function (w: Nat, n: Nat, some: Not(Eq(n, 0)))
 pub trailing_zeros_below = function (
     w: Nat,
     n: Nat,
-    some: Not(Eq(n, 0)),
-    fits: Lt(n, pow2(.Succ(w))),
-) -> Lt(trailing_zeros(.Succ(w), n), .Succ(w)) {
+    some: n != 0,
+    fits: n < pow2(.Succ(w)),
+) -> trailing_zeros(.Succ(w), n) < .Succ(w) {
     match n {
         .Zero { absurd(e = some(.Refl)) }
         .Succ(m) {
             match rem(n, 2) {
                 .Zero {
-                    low: Eq(rem(n, 2), Nat.Zero) = _;
-                    step: Eq(trailing_zeros(.Succ(w), n), .Succ(trailing_zeros(w, half(n)))) = cong(
+                    low: rem(n, 2) == Nat.Zero = _;
+                    step: trailing_zeros(.Succ(w), n) == .Succ(trailing_zeros(w, half(n))) = cong(
                         function (d: Nat) -> Nat {
                             match d {
                                 .Zero { Nat.Succ(trailing_zeros(w, half(n))) }
@@ -618,14 +634,14 @@ pub trailing_zeros_below = function (
                     match w {
                         .Zero { absurd() }
                         .Succ(v) {
-                            below: Lt(trailing_zeros(w, half(n)), w) = self(v, half(n), _, _);
+                            below: trailing_zeros(w, half(n)) < w = self(v, half(n), _, _);
                             _
                         }
                     }
                 }
                 .Succ(k) {
-                    low: Eq(rem(n, 2), .Succ(k)) = _;
-                    step: Eq(trailing_zeros(.Succ(w), n), Nat.Zero) = cong(
+                    low: rem(n, 2) == .Succ(k) = _;
+                    step: trailing_zeros(.Succ(w), n) == Nat.Zero = cong(
                         function (d: Nat) -> Nat {
                             match d {
                                 .Zero { Nat.Succ(trailing_zeros(w, half(n))) }
@@ -642,7 +658,7 @@ pub trailing_zeros_below = function (
 };
 
 // A decision about a and b is one about their successors.
-eq_succ = ghost function (a: Nat, b: Nat, known: Dec(Eq(a, b))) -> Dec(Eq(Nat.Succ(a), Nat.Succ(b))) {
+eq_succ = ghost function (a: Nat, b: Nat, known: Dec(a == b)) -> Dec(Nat.Succ(a) == Nat.Succ(b)) {
     match known {
         .Yes(proof = same) { .Yes }
         .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
@@ -653,7 +669,7 @@ eq_succ = ghost function (a: Nat, b: Nat, known: Dec(Eq(a, b))) -> Dec(Eq(Nat.Su
 // proof left out is decided from the equations of the branches (lang.md 3.1).
 // The steps of the contents split on an equality of two indices with it
 // (lang.md 3.1).
-pub eq_nat = ghost function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
+pub eq_nat = ghost function (a: Nat, b: Nat) -> Dec(a == b) {
     match a {
         .Zero {
             match b {
@@ -675,7 +691,7 @@ pub eq_nat = ghost function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
 // of two numbers that are not closed is an atom to it (lang.md 3.1), so a
 // proof over products names one of these and the hole reads the equation.
 
-pub mul_succ_right = function (a: Nat, b: Nat) -> Eq(mul(a, .Succ(b)), add(a, mul(a, b))) {
+pub mul_succ_right = function (a: Nat, b: Nat) -> a * .Succ(b) == a + a * b {
     match a {
         .Zero { .Refl }
         .Succ(a1) {
@@ -685,7 +701,7 @@ pub mul_succ_right = function (a: Nat, b: Nat) -> Eq(mul(a, .Succ(b)), add(a, mu
     }
 };
 
-pub mul_comm = function (a: Nat, b: Nat) -> Eq(mul(a, b), mul(b, a)) {
+pub mul_comm = function (a: Nat, b: Nat) -> a * b == b * a {
     match a {
         .Zero { _ }
         .Succ(a1) {
@@ -696,7 +712,7 @@ pub mul_comm = function (a: Nat, b: Nat) -> Eq(mul(a, b), mul(b, a)) {
     }
 };
 
-pub mul_add_left = function (a: Nat, b: Nat, c: Nat) -> Eq(mul(add(a, b), c), add(mul(a, c), mul(b, c))) {
+pub mul_add_left = function (a: Nat, b: Nat, c: Nat) -> { a + b } * c == a * c + b * c {
     match a {
         .Zero { .Refl }
         .Succ(a1) {
@@ -706,38 +722,38 @@ pub mul_add_left = function (a: Nat, b: Nat, c: Nat) -> Eq(mul(add(a, b), c), ad
     }
 };
 
-pub mul_add_right = function (a: Nat, b: Nat, c: Nat) -> Eq(mul(a, add(b, c)), add(mul(a, b), mul(a, c))) {
-    one = mul_comm(a, add(b, c));
+pub mul_add_right = function (a: Nat, b: Nat, c: Nat) -> a * { b + c } == a * b + a * c {
+    one = mul_comm(a, b + c);
     two = mul_add_left(b, c, a);
     three = mul_comm(b, a);
     four = mul_comm(c, a);
     _
 };
 
-pub mul_assoc = function (a: Nat, b: Nat, c: Nat) -> Eq(mul(mul(a, b), c), mul(a, mul(b, c))) {
+pub mul_assoc = function (a: Nat, b: Nat, c: Nat) -> a * b * c == a * { b * c } {
     match a {
         .Zero { .Refl }
         .Succ(a1) {
             rest = self(a1, b, c);
-            step = mul_add_left(b, mul(a1, b), c);
+            step = mul_add_left(b, a1 * b, c);
             _
         }
     }
 };
 
 // (ab)(cd) = (ac)(bd).
-pub mul_swap = function (a: Nat, b: Nat, c: Nat, d: Nat) -> Eq(mul(mul(a, b), mul(c, d)), mul(mul(a, c), mul(b, d))) {
-    one = mul_assoc(a, b, mul(c, d));
+pub mul_swap = function (a: Nat, b: Nat, c: Nat, d: Nat) -> a * b * { c * d } == a * c * { b * d } {
+    one = mul_assoc(a, b, c * d);
     two = mul_assoc(b, c, d);
-    three = cong(function (k) { mul(k, d) }, mul_comm(b, c));
+    three = cong(function (k) { k * d }, mul_comm(b, c));
     four = mul_assoc(c, b, d);
-    five = mul_assoc(a, c, mul(b, d));
-    six = cong(function (k) { mul(a, k) }, trans(sym(two), trans(three, four)));
+    five = mul_assoc(a, c, b * d);
+    six = cong(function (k) { a * k }, trans(sym(two), trans(three, four)));
     trans(one, trans(six, sym(five)))
 };
 
 // A product by more grows with it.
-pub mul_le_left = function (a: Nat, b: Nat, c: Nat, le: Le(a, b)) -> Le(mul(a, c), mul(b, c)) {
+pub mul_le_left = function (a: Nat, b: Nat, c: Nat, le: a <= b) -> a * c <= b * c {
     match le {
         .LeRefl { .LeRefl }
         .LeStep(rest) {
@@ -747,14 +763,14 @@ pub mul_le_left = function (a: Nat, b: Nat, c: Nat, le: Le(a, b)) -> Le(mul(a, c
     }
 };
 
-pub mul_lt_left = function (a: Nat, b: Nat, c: Nat, lt: Lt(a, b), pos: Lt(0, c)) -> Lt(mul(a, c), mul(b, c)) {
-    le: Le(mul(.Succ(a), c), mul(b, c)) = mul_le_left(c, lt);
+pub mul_lt_left = function (a: Nat, b: Nat, c: Nat, lt: a < b, pos: 0 < c) -> a * c < b * c {
+    le: .Succ(a) * c <= b * c = mul_le_left(c, lt);
     _
 };
 
 // Of two products by one number above zero, the order is that of the other
 // factors.
-pub mul_le_cancel = function (a: Nat, b: Nat, c: Nat, le: Le(mul(a, c), mul(b, c)), pos: Lt(0, c)) -> Le(a, b) {
+pub mul_le_cancel = function (a: Nat, b: Nat, c: Nat, le: a * c <= b * c, pos: 0 < c) -> a <= b {
     match a {
         .Zero { le_zero() }
         .Succ(a1) {
@@ -769,13 +785,13 @@ pub mul_le_cancel = function (a: Nat, b: Nat, c: Nat, le: Le(mul(a, c), mul(b, c
     }
 };
 
-pub mul_eq_cancel = function (a: Nat, b: Nat, c: Nat, same: Eq(mul(a, c), mul(b, c)), pos: Lt(0, c)) -> Eq(a, b) {
-    one: Le(a, b) = mul_le_cancel(c, _, pos);
-    two: Le(b, a) = mul_le_cancel(c, _, pos);
+pub mul_eq_cancel = function (a: Nat, b: Nat, c: Nat, same: a * c == b * c, pos: 0 < c) -> a == b {
+    one: a <= b = mul_le_cancel(c, _, pos);
+    two: b <= a = mul_le_cancel(c, _, pos);
     _
 };
 
-pub mul_pos = function (a: Nat, b: Nat, left: Lt(0, a), right: Lt(0, b)) -> Lt(0, mul(a, b)) {
+pub mul_pos = function (a: Nat, b: Nat, left: 0 < a, right: 0 < b) -> 0 < a * b {
     match a {
         .Zero { absurd() }
         .Succ(a1) { _ }
@@ -785,12 +801,9 @@ pub mul_pos = function (a: Nat, b: Nat, left: Lt(0, a), right: Lt(0, b)) -> Lt(0
 // What div_count and rem_count keep: the units counted, `q` groups of d + 1
 // and d - u in the open group, and those of `a` still to count, are as many
 // at the end as at the start.
-count_same = function (a: Nat, d: Nat, q: Nat, u: Nat, within: Le(u, d)) -> (
-    same: Eq(
-        add(mul(div_count(a, d, q, u), .Succ(d)), sub(d, rem_count(a, d, u))),
-        add(add(mul(q, .Succ(d)), sub(d, u)), a),
-    ),
-    below: Le(rem_count(a, d, u), d),
+count_same = function (a: Nat, d: Nat, q: Nat, u: Nat, within: u <= d) -> (
+    same: div_count(a, d, q, u) * .Succ(d) + sub(d, rem_count(a, d, u)) == q * .Succ(d) + sub(d, u) + a,
+    below: rem_count(a, d, u) <= d,
 ) {
     match a {
         .Zero { (.Refl, within) }
@@ -810,9 +823,9 @@ count_same = function (a: Nat, d: Nat, q: Nat, u: Nat, within: Le(u, d)) -> (
 };
 
 // a is the quotient times b, and the remainder below b.
-pub div_rem = function (a: Nat, b: Nat, pos: Lt(0, b)) -> (
-    same: Eq(add(mul(div(a, b), b), rem(a, b)), a),
-    below: Lt(rem(a, b), b),
+pub div_rem = function (a: Nat, b: Nat, pos: 0 < b) -> (
+    same: div(a, b) * b + rem(a, b) == a,
+    below: rem(a, b) < b,
 ) {
     match b {
         .Zero { absurd() }
@@ -824,28 +837,28 @@ pub div_rem = function (a: Nat, b: Nat, pos: Lt(0, b)) -> (
 };
 
 // The quotient and the remainder are the only two numbers that do so.
-pub div_unique = function (a: Nat, b: Nat, q: Nat, r: Nat, below: Lt(r, b), same: Eq(add(mul(q, b), r), a)) -> (
-    quotient: Eq(div(a, b), q),
-    remainder: Eq(rem(a, b), r),
+pub div_unique = function (a: Nat, b: Nat, q: Nat, r: Nat, below: r < b, same: q * b + r == a) -> (
+    quotient: div(a, b) == q,
+    remainder: rem(a, b) == r,
 ) {
     known = div_rem(b, _, a = a);
     match sub(div(a, b), q) {
         .Zero {
             match sub(q, div(a, b)) {
                 .Zero {
-                    quotient: Eq(div(a, b), q) = _;
-                    product = cong(function (n) { mul(n, b) }, quotient);
+                    quotient: div(a, b) == q = _;
+                    product = cong(function (n) { n * b }, quotient);
                     (quotient, _)
                 }
                 .Succ(k) {
-                    ge: Le(.Succ(div(a, b)), q) = _;
+                    ge: .Succ(div(a, b)) <= q = _;
                     more = mul_le_left(b, ge);
                     absurd()
                 }
             }
         }
         .Succ(k) {
-            ge: Le(.Succ(q), div(a, b)) = _;
+            ge: .Succ(q) <= div(a, b) = _;
             more = mul_le_left(b, ge);
             absurd()
         }
@@ -854,21 +867,21 @@ pub div_unique = function (a: Nat, b: Nat, q: Nat, r: Nat, below: Lt(r, b), same
 
 // A quotient reads only the ratio of the two numbers, and the remainder
 // grows with them.
-pub div_scale = function (k: Nat, t: Nat, b: Nat, factor: Lt(0, k), pos: Lt(0, b)) -> (
-    quotient: Eq(div(mul(k, t), mul(k, b)), div(t, b)),
-    remainder: Eq(rem(mul(k, t), mul(k, b)), mul(k, rem(t, b))),
+pub div_scale = function (k: Nat, t: Nat, b: Nat, factor: 0 < k, pos: 0 < b) -> (
+    quotient: div(k * t, k * b) == div(t, b),
+    remainder: rem(k * t, k * b) == k * rem(t, b),
 ) {
     known = div_rem(b, pos, a = t);
-    whole = cong(function (n) { mul(k, n) }, known.same);
-    spread = mul_add_right(k, mul(div(t, b), b), rem(t, b));
+    whole = cong(function (n) { k * n }, known.same);
+    spread = mul_add_right(k, div(t, b) * b, rem(t, b));
     first = mul_assoc(div(t, b), k, b);
     second = mul_comm(div(t, b), k);
-    third = cong(function (n) { mul(n, b) }, second);
+    third = cong(function (n) { n * b }, second);
     fourth = mul_assoc(k, div(t, b), b);
     small = mul_lt_left(rem(t, b), b, k, known.below, factor);
     turn_small = mul_comm(rem(t, b), k);
     turn_big = mul_comm(b, k);
-    div_unique(mul(k, b), _, _, a = mul(k, t), q = div(t, b), r = mul(k, rem(t, b)))
+    div_unique(k * b, _, _, a = k * t, q = div(t, b), r = k * rem(t, b))
 };
 
 // ---- Integers --------------------------------------------------------------
@@ -919,35 +932,35 @@ pub int_add = function (x: Int, y: Int) -> Int {
     match x {
         .NonNeg(a) {
             match y {
-                .NonNeg(b) { .NonNeg(add(a, b)) }
+                .NonNeg(b) { .NonNeg(a + b) }
                 .Neg(q) { int_diff(a, .Succ(q)) }
             }
         }
         .Neg(p) {
             match y {
                 .NonNeg(b) { int_diff(b, .Succ(p)) }
-                .Neg(q) { .Neg(.Succ(add(p, q))) }
+                .Neg(q) { .Neg(.Succ(p + q)) }
             }
         }
     }
 };
 
 pub int_sub = function (x: Int, y: Int) -> Int {
-    int_add(x, int_neg(y))
+    x + int_neg(y)
 };
 
 pub int_mul = function (x: Int, y: Int) -> Int {
     match x {
         .NonNeg(a) {
             match y {
-                .NonNeg(b) { .NonNeg(mul(a, b)) }
-                .Neg(q) { int_diff(.Zero, mul(a, .Succ(q))) }
+                .NonNeg(b) { .NonNeg(a * b) }
+                .Neg(q) { int_diff(.Zero, a * .Succ(q)) }
             }
         }
         .Neg(p) {
             match y {
-                .NonNeg(b) { int_diff(.Zero, mul(.Succ(p), b)) }
-                .Neg(q) { .NonNeg(mul(.Succ(p), .Succ(q))) }
+                .NonNeg(b) { int_diff(.Zero, .Succ(p) * b) }
+                .Neg(q) { .NonNeg(.Succ(p) * .Succ(q)) }
             }
         }
     }
@@ -1038,28 +1051,38 @@ pub IntLe = function (x: Int, y: Int) -> ghost Type {
     match x {
         .NonNeg(a) {
             match y {
-                .NonNeg(b) { Le(a, b) }
+                .NonNeg(b) { a <= b }
                 .Neg(q) { Empty }
             }
         }
         .Neg(p) {
             match y {
                 .NonNeg(b) { Unit }
-                .Neg(q) { Le(q, p) }
+                .Neg(q) { q <= p }
             }
         }
     }
 };
 
 pub IntLt = function (x: Int, y: Int) -> ghost Type {
-    IntLe(int_add(x, 1), y)
+    x + 1 <= y
+};
+
+// What `x / y` and `x % y` stand for where an `Int` is expected: `int_div`
+// and `int_rem` with the proof that `y` is not zero (lang.md 2.12).
+pub int_exact_div = function (x: Int, y: Int, nonzero: y != 0) -> Int {
+    int_div(x, y)
+};
+
+pub int_exact_rem = function (x: Int, y: Int, nonzero: y != 0) -> Int {
+    int_rem(x, y)
 };
 
 // The law of `magnitude`: at or above zero, an integer is .NonNeg of how far it
 // is from zero. A hole reads `magnitude(x)` as an atom, so a program that
 // reasons about it, as the count of a shift of a signed integer, has this in
 // scope (lang.md 3.1).
-pub magnitude_same = function (x: Int, least: IntLe(0, x)) -> Eq(Int.NonNeg(magnitude(x)), x) {
+pub magnitude_same = function (x: Int, least: 0 <= x) -> Int.NonNeg(magnitude(x)) == x {
     match x {
         .NonNeg(a) { .Refl }
         .Neg(p) { absurd() }
@@ -1087,7 +1110,7 @@ int_minus = function (x: Int) -> Nat {
     }
 };
 
-int_split = function (x: Int) -> Eq(int_diff(int_plus(x), int_minus(x)), x) {
+int_split = function (x: Int) -> int_diff(int_plus(x), int_minus(x)) == x {
     match x {
         .NonNeg(a) { .Refl }
         .Neg(p) { .Refl }
@@ -1095,7 +1118,7 @@ int_split = function (x: Int) -> Eq(int_diff(int_plus(x), int_minus(x)), x) {
 };
 
 nonneg_mul_diff = function (a: Nat, c: Nat, d: Nat)
-    -> Eq(int_mul(.NonNeg(a), int_diff(c, d)), int_diff(mul(a, c), mul(a, d))) {
+    -> .NonNeg(a) * int_diff(c, d) == int_diff(a * c, a * d) {
     match d {
         .Zero { _ }
         .Succ(d1) {
@@ -1113,7 +1136,7 @@ nonneg_mul_diff = function (a: Nat, c: Nat, d: Nat)
 };
 
 neg_mul_diff = function (b: Nat, c: Nat, d: Nat)
-    -> Eq(int_mul(.Neg(b), int_diff(c, d)), int_diff(mul(.Succ(b), d), mul(.Succ(b), c))) {
+    -> .Neg(b) * int_diff(c, d) == int_diff(.Succ(b) * d, .Succ(b) * c) {
     match d {
         .Zero { _ }
         .Succ(d1) {
@@ -1132,7 +1155,7 @@ neg_mul_diff = function (b: Nat, c: Nat, d: Nat)
 
 // (a - b)(c - d) = (ac + bd) - (ad + bc).
 pub int_mul_diff = function (a: Nat, b: Nat, c: Nat, d: Nat)
-    -> Eq(int_mul(int_diff(a, b), int_diff(c, d)), int_diff(add(mul(a, c), mul(b, d)), add(mul(a, d), mul(b, c)))) {
+    -> int_diff(a, b) * int_diff(c, d) == int_diff(a * c + b * d, a * d + b * c) {
     match b {
         .Zero {
             known = nonneg_mul_diff(a, c, d);
@@ -1154,19 +1177,16 @@ pub int_mul_diff = function (a: Nat, b: Nat, c: Nat, d: Nat)
 };
 
 // A product of two integers, as a difference over their two parts.
-int_mul_split = function (x: Int, y: Int) -> Eq(
-    int_mul(x, y),
-    int_diff(
-        add(mul(int_plus(x), int_plus(y)), mul(int_minus(x), int_minus(y))),
-        add(mul(int_plus(x), int_minus(y)), mul(int_minus(x), int_plus(y))),
-    ),
-) {
-    left = cong(function (u) { int_mul(u, y) }, sym(int_split(x = x)));
-    right = cong(function (v) { int_mul(int_diff(int_plus(x), int_minus(x)), v) }, sym(int_split(x = y)));
+int_mul_split = function (x: Int, y: Int) -> x * y == int_diff(
+        int_plus(x) * int_plus(y) + int_minus(x) * int_minus(y),
+        int_plus(x) * int_minus(y) + int_minus(x) * int_plus(y),
+    ) {
+    left = cong(function (u) { u * y }, sym(int_split(x = x)));
+    right = cong(function (v) { int_diff(int_plus(x), int_minus(x)) * v }, sym(int_split(x = y)));
     trans(left, trans(right, int_mul_diff(int_plus(x), int_minus(x), int_plus(y), int_minus(y))))
 };
 
-pub int_mul_comm = function (x: Int, y: Int) -> Eq(int_mul(x, y), int_mul(y, x)) {
+pub int_mul_comm = function (x: Int, y: Int) -> x * y == y * x {
     left = int_mul_split(x, y);
     right = int_mul_split(y, x);
     one = mul_comm(int_plus(x), int_plus(y));
@@ -1176,7 +1196,7 @@ pub int_mul_comm = function (x: Int, y: Int) -> Eq(int_mul(x, y), int_mul(y, x))
     _
 };
 
-pub int_mul_add = function (x: Int, y: Int, z: Int) -> Eq(int_mul(x, int_add(y, z)), int_add(int_mul(x, y), int_mul(x, z))) {
+pub int_mul_add = function (x: Int, y: Int, z: Int) -> x * { y + z } == x * y + x * z {
     sx = int_split(x = x);
     sy = int_split(x = y);
     sz = int_split(x = z);
@@ -1186,12 +1206,12 @@ pub int_mul_add = function (x: Int, y: Int, z: Int) -> Eq(int_mul(x, int_add(y, 
     ny = int_minus(y);
     pz = int_plus(z);
     nz = int_minus(z);
-    sum: Eq(int_add(y, z), int_diff(add(py, pz), add(ny, nz))) = _;
+    sum: y + z == int_diff(py + pz, ny + nz) = _;
     whole = trans(
-        cong(function (u) { int_mul(u, int_add(y, z)) }, sym(sx)),
+        cong(function (u) { u * { y + z } }, sym(sx)),
         trans(
-            cong(function (v) { int_mul(int_diff(px, nx), v) }, sum),
-            int_mul_diff(px, nx, add(py, pz), add(ny, nz)),
+            cong(function (v) { int_diff(px, nx) * v }, sum),
+            int_mul_diff(px, nx, py + pz, ny + nz),
         ),
     );
     xy = int_mul_split(x, y);
@@ -1207,77 +1227,59 @@ pub int_mul_add = function (x: Int, y: Int, z: Int) -> Eq(int_mul(x, int_add(y, 
 // three parts, which the laws of `mul` then match one by one.
 // A product of a product by an integer, as a difference over the parts of
 // the first product and of the integer.
-product_split = function (w: Int, z: Int, a: Nat, b: Nat, parts: Eq(w, int_diff(a, b)))
-    -> Eq(int_mul(w, z), int_diff(add(mul(a, int_plus(z)), mul(b, int_minus(z))), add(mul(a, int_minus(z)), mul(b, int_plus(z))))) {
+product_split = function (w: Int, z: Int, a: Nat, b: Nat, parts: w == int_diff(a, b))
+    -> w * z == int_diff(a * int_plus(z) + b * int_minus(z), a * int_minus(z) + b * int_plus(z)) {
     trans(
-        cong(function (u) { int_mul(u, z) }, parts),
+        cong(function (u) { u * z }, parts),
         trans(
-            cong(function (v) { int_mul(int_diff(a, b), v) }, sym(int_split(x = z))),
+            cong(function (v) { int_diff(a, b) * v }, sym(int_split(x = z))),
             int_mul_diff(a, b, int_plus(z), int_minus(z)),
         ),
     )
 };
 
-assoc_left = function (x: Int, y: Int, z: Int) -> Eq(
-    int_mul(int_mul(x, y), z),
-    int_diff(
-        add(
-            add(mul(mul(int_plus(x), int_plus(y)), int_plus(z)), mul(mul(int_minus(x), int_minus(y)), int_plus(z))),
-            add(mul(mul(int_plus(x), int_minus(y)), int_minus(z)), mul(mul(int_minus(x), int_plus(y)), int_minus(z))),
-        ),
-        add(
-            add(mul(mul(int_plus(x), int_plus(y)), int_minus(z)), mul(mul(int_minus(x), int_minus(y)), int_minus(z))),
-            add(mul(mul(int_plus(x), int_minus(y)), int_plus(z)), mul(mul(int_minus(x), int_plus(y)), int_plus(z))),
-        ),
-    ),
-) {
-    A = add(mul(int_plus(x), int_plus(y)), mul(int_minus(x), int_minus(y)));
-    B = add(mul(int_plus(x), int_minus(y)), mul(int_minus(x), int_plus(y)));
+assoc_left = function (x: Int, y: Int, z: Int) -> x * y * z == int_diff(
+        int_plus(x) * int_plus(y) * int_plus(z) + int_minus(x) * int_minus(y) * int_plus(z) + { int_plus(x) * int_minus(y) * int_minus(z) + int_minus(x) * int_plus(y) * int_minus(z) },
+        int_plus(x) * int_plus(y) * int_minus(z) + int_minus(x) * int_minus(y) * int_minus(z) + { int_plus(x) * int_minus(y) * int_plus(z) + int_minus(x) * int_plus(y) * int_plus(z) },
+    ) {
+    A = int_plus(x) * int_plus(y) + int_minus(x) * int_minus(y);
+    B = int_plus(x) * int_minus(y) + int_minus(x) * int_plus(y);
     left = product_split(z, A, B, int_mul_split(x, y));
-    l1 = mul_add_left(mul(int_plus(x), int_plus(y)), mul(int_minus(x), int_minus(y)), int_plus(z));
-    l2 = mul_add_left(mul(int_plus(x), int_minus(y)), mul(int_minus(x), int_plus(y)), int_minus(z));
-    l3 = mul_add_left(mul(int_plus(x), int_plus(y)), mul(int_minus(x), int_minus(y)), int_minus(z));
-    l4 = mul_add_left(mul(int_plus(x), int_minus(y)), mul(int_minus(x), int_plus(y)), int_plus(z));
+    l1 = mul_add_left(int_plus(x) * int_plus(y), int_minus(x) * int_minus(y), int_plus(z));
+    l2 = mul_add_left(int_plus(x) * int_minus(y), int_minus(x) * int_plus(y), int_minus(z));
+    l3 = mul_add_left(int_plus(x) * int_plus(y), int_minus(x) * int_minus(y), int_minus(z));
+    l4 = mul_add_left(int_plus(x) * int_minus(y), int_minus(x) * int_plus(y), int_plus(z));
     _
 };
 
 // An integer by a product, as a difference over the parts of the integer and
 // of the product.
-split_product = function (x: Int, w: Int, c: Nat, d: Nat, parts: Eq(w, int_diff(c, d)))
-    -> Eq(int_mul(x, w), int_diff(add(mul(int_plus(x), c), mul(int_minus(x), d)), add(mul(int_plus(x), d), mul(int_minus(x), c)))) {
+split_product = function (x: Int, w: Int, c: Nat, d: Nat, parts: w == int_diff(c, d))
+    -> x * w == int_diff(int_plus(x) * c + int_minus(x) * d, int_plus(x) * d + int_minus(x) * c) {
     trans(
-        cong(function (v) { int_mul(x, v) }, parts),
+        cong(function (v) { x * v }, parts),
         trans(
-            cong(function (u) { int_mul(u, int_diff(c, d)) }, sym(int_split(x = x))),
+            cong(function (u) { u * int_diff(c, d) }, sym(int_split(x = x))),
             int_mul_diff(int_plus(x), int_minus(x), c, d),
         ),
     )
 };
 
-assoc_right = function (x: Int, y: Int, z: Int) -> Eq(
-    int_mul(x, int_mul(y, z)),
-    int_diff(
-        add(
-            add(mul(int_plus(x), mul(int_plus(y), int_plus(z))), mul(int_minus(x), mul(int_minus(y), int_plus(z)))),
-            add(mul(int_plus(x), mul(int_minus(y), int_minus(z))), mul(int_minus(x), mul(int_plus(y), int_minus(z)))),
-        ),
-        add(
-            add(mul(int_plus(x), mul(int_plus(y), int_minus(z))), mul(int_minus(x), mul(int_minus(y), int_minus(z)))),
-            add(mul(int_plus(x), mul(int_minus(y), int_plus(z))), mul(int_minus(x), mul(int_plus(y), int_plus(z)))),
-        ),
-    ),
-) {
-    C = add(mul(int_plus(y), int_plus(z)), mul(int_minus(y), int_minus(z)));
-    D = add(mul(int_plus(y), int_minus(z)), mul(int_minus(y), int_plus(z)));
+assoc_right = function (x: Int, y: Int, z: Int) -> x * { y * z } == int_diff(
+        int_plus(x) * { int_plus(y) * int_plus(z) } + int_minus(x) * { int_minus(y) * int_plus(z) } + { int_plus(x) * { int_minus(y) * int_minus(z) } + int_minus(x) * { int_plus(y) * int_minus(z) } },
+        int_plus(x) * { int_plus(y) * int_minus(z) } + int_minus(x) * { int_minus(y) * int_minus(z) } + { int_plus(x) * { int_minus(y) * int_plus(z) } + int_minus(x) * { int_plus(y) * int_plus(z) } },
+    ) {
+    C = int_plus(y) * int_plus(z) + int_minus(y) * int_minus(z);
+    D = int_plus(y) * int_minus(z) + int_minus(y) * int_plus(z);
     right = split_product(x, C, D, int_mul_split(y, z));
-    r1 = mul_add_right(int_plus(x), mul(int_plus(y), int_plus(z)), mul(int_minus(y), int_minus(z)));
-    r2 = mul_add_right(int_minus(x), mul(int_plus(y), int_minus(z)), mul(int_minus(y), int_plus(z)));
-    r3 = mul_add_right(int_plus(x), mul(int_plus(y), int_minus(z)), mul(int_minus(y), int_plus(z)));
-    r4 = mul_add_right(int_minus(x), mul(int_plus(y), int_plus(z)), mul(int_minus(y), int_minus(z)));
+    r1 = mul_add_right(int_plus(x), int_plus(y) * int_plus(z), int_minus(y) * int_minus(z));
+    r2 = mul_add_right(int_minus(x), int_plus(y) * int_minus(z), int_minus(y) * int_plus(z));
+    r3 = mul_add_right(int_plus(x), int_plus(y) * int_minus(z), int_minus(y) * int_plus(z));
+    r4 = mul_add_right(int_minus(x), int_plus(y) * int_plus(z), int_minus(y) * int_minus(z));
     _
 };
 
-pub int_mul_assoc = function (x: Int, y: Int, z: Int) -> Eq(int_mul(int_mul(x, y), z), int_mul(x, int_mul(y, z))) {
+pub int_mul_assoc = function (x: Int, y: Int, z: Int) -> x * y * z == x * { y * z } {
     px = int_plus(x);
     nx = int_minus(x);
     py = int_plus(y);
@@ -1298,8 +1300,8 @@ pub int_mul_assoc = function (x: Int, y: Int, z: Int) -> Eq(int_mul(int_mul(x, y
 };
 
 pub int_mul_add_left = function (x: Int, y: Int, z: Int)
-    -> Eq(int_mul(int_add(x, y), z), int_add(int_mul(x, z), int_mul(y, z))) {
-    one = int_mul_comm(int_add(x, y), z);
+    -> { x + y } * z == x * z + y * z {
+    one = int_mul_comm(x + y, z);
     two = int_mul_add(z, x, y);
     three = int_mul_comm(z, x);
     four = int_mul_comm(z, y);
@@ -1308,28 +1310,28 @@ pub int_mul_add_left = function (x: Int, y: Int, z: Int)
 
 // (ab)(cd) = (ac)(bd).
 pub int_mul_swap = function (a: Int, b: Int, c: Int, d: Int)
-    -> Eq(int_mul(int_mul(a, b), int_mul(c, d)), int_mul(int_mul(a, c), int_mul(b, d))) {
-    one = int_mul_assoc(a, b, int_mul(c, d));
+    -> a * b * { c * d } == a * c * { b * d } {
+    one = int_mul_assoc(a, b, c * d);
     two = int_mul_assoc(b, c, d);
     three = int_mul_comm(b, c);
-    four = cong(function (u) { int_mul(u, d) }, three);
+    four = cong(function (u) { u * d }, three);
     five = int_mul_assoc(c, b, d);
-    six = int_mul_assoc(a, c, int_mul(b, d));
-    seven = cong(function (v) { int_mul(a, v) }, trans(sym(two), trans(four, five)));
+    six = int_mul_assoc(a, c, b * d);
+    seven = cong(function (v) { a * v }, trans(sym(two), trans(four, five)));
     trans(one, trans(seven, sym(six)))
 };
 
 // (ab)c = (ac)b.
-pub int_mul_right_comm = function (a: Int, b: Int, c: Int) -> Eq(int_mul(int_mul(a, b), c), int_mul(int_mul(a, c), b)) {
+pub int_mul_right_comm = function (a: Int, b: Int, c: Int) -> a * b * c == a * c * b {
     one = int_mul_assoc(a, b, c);
-    two = cong(function (v) { int_mul(a, v) }, int_mul_comm(b, c));
+    two = cong(function (v) { a * v }, int_mul_comm(b, c));
     three = int_mul_assoc(a, c, b);
     trans(one, trans(two, sym(three)))
 };
 
 // A product by a natural number keeps the order, and a product by one above
 // zero keeps it both ways.
-pub int_mul_le = function (x: Int, y: Int, k: Nat, le: IntLe(x, y)) -> IntLe(int_mul(x, .NonNeg(k)), int_mul(y, .NonNeg(k))) {
+pub int_mul_le = function (x: Int, y: Int, k: Nat, le: x <= y) -> x * .NonNeg(k) <= y * .NonNeg(k) {
     sx = int_mul_split(x, .NonNeg(k));
     sy = int_mul_split(y, .NonNeg(k));
     px = int_plus(x);
@@ -1338,15 +1340,15 @@ pub int_mul_le = function (x: Int, y: Int, k: Nat, le: IntLe(x, y)) -> IntLe(int
     ny = int_minus(y);
     x_parts = int_split(x = x);
     y_parts = int_split(x = y);
-    sums: Le(add(px, ny), add(py, nx)) = _;
+    sums: px + ny <= py + nx = _;
     scaled = mul_le_left(k, sums);
     one = mul_add_left(px, ny, k);
     two = mul_add_left(py, nx, k);
     _
 };
 
-pub int_mul_le_cancel = function (x: Int, y: Int, k: Nat, pos: Lt(0, k), le: IntLe(int_mul(x, .NonNeg(k)), int_mul(y, .NonNeg(k))))
-    -> IntLe(x, y) {
+pub int_mul_le_cancel = function (x: Int, y: Int, k: Nat, pos: 0 < k, le: x * .NonNeg(k) <= y * .NonNeg(k))
+    -> x <= y {
     sx = int_mul_split(x, .NonNeg(k));
     sy = int_mul_split(y, .NonNeg(k));
     px = int_plus(x);
@@ -1357,26 +1359,26 @@ pub int_mul_le_cancel = function (x: Int, y: Int, k: Nat, pos: Lt(0, k), le: Int
     y_parts = int_split(x = y);
     one = mul_add_left(px, ny, k);
     two = mul_add_left(py, nx, k);
-    scaled: Le(mul(add(px, ny), k), mul(add(py, nx), k)) = _;
+    scaled: { px + ny } * k <= { py + nx } * k = _;
     sums = mul_le_cancel(k, scaled, pos);
     _
 };
 
-pub int_mul_lt = function (x: Int, y: Int, k: Nat, pos: Lt(0, k), lt: IntLt(x, y))
-    -> IntLt(int_mul(x, .NonNeg(k)), int_mul(y, .NonNeg(k))) {
-    step: IntLe(int_add(x, 1), y) = lt;
-    scaled = int_mul_le(int_add(x, 1), y, k, step);
+pub int_mul_lt = function (x: Int, y: Int, k: Nat, pos: 0 < k, lt: x < y)
+    -> x * .NonNeg(k) < y * .NonNeg(k) {
+    step: x + 1 <= y = lt;
+    scaled = int_mul_le(x + 1, y, k, step);
     spread = int_mul_add_left(x, 1, .NonNeg(k));
     _
 };
 
-pub int_mul_lt_cancel = function (x: Int, y: Int, k: Nat, pos: Lt(0, k), lt: IntLt(int_mul(x, .NonNeg(k)), int_mul(y, .NonNeg(k))))
-    -> IntLt(x, y) {
-    match int_sub(y, x) {
+pub int_mul_lt_cancel = function (x: Int, y: Int, k: Nat, pos: 0 < k, lt: x * .NonNeg(k) < y * .NonNeg(k))
+    -> x < y {
+    match y - x {
         .NonNeg(d) {
             match d {
                 .Zero {
-                    same: Eq(y, x) = _;
+                    same: y == x = _;
                     times = cong(function (u) { int_mul(u, .NonNeg(k)) }, same);
                     absurd()
                 }
@@ -1384,7 +1386,7 @@ pub int_mul_lt_cancel = function (x: Int, y: Int, k: Nat, pos: Lt(0, k), lt: Int
             }
         }
         .Neg(d) {
-            le: IntLe(y, x) = _;
+            le: y <= x = _;
             scaled = int_mul_le(y, x, k, le);
             absurd()
         }
@@ -1392,8 +1394,8 @@ pub int_mul_lt_cancel = function (x: Int, y: Int, k: Nat, pos: Lt(0, k), lt: Int
 };
 
 // Whether one integer is at most another.
-pub int_le_dec = ghost function (x: Int, y: Int) -> Dec(IntLe(x, y)) {
-    match int_sub(y, x) {
+pub int_le_dec = ghost function (x: Int, y: Int) -> Dec(x <= y) {
+    match y - x {
         .NonNeg(k) { .Yes }
         .Neg(k) { .No(refutation = function (le) { absurd() }) }
     }
@@ -1428,7 +1430,7 @@ pub Acc = ghost type (T: Type, less: function (small: T, big: T) -> ghost Type, 
 // a closed number computes at every step: a recursion that the checker gives
 // a fuel computes at closed arguments (lang.md 2.14), and one whose measure
 // is not closed stops where the fuel is taken apart.
-pub acc_below = function (n: Nat, m: Nat, smaller: Lt(m, n)) -> Acc(Lt, m) {
+pub acc_below = function (n: Nat, m: Nat, smaller: m < n) -> Acc(Lt, m) {
     match n {
         .Zero { match smaller { } }
         .Succ(n1) { .Acc(function (lower) { self(n1, _) }) }
@@ -1454,7 +1456,7 @@ pub Lex = ghost type (
     big: (first: A, second: B),
 ) {
     pub LexFirst(smaller: less_a(small.first, big.first)),
-    pub LexSecond(same: Eq(small.first, big.first), smaller: less_b(small.second, big.second)),
+    pub LexSecond(same: small.first == big.first, smaller: less_b(small.second, big.second)),
 };
 
 // Pairs are accessible when both parts are. Recursion is on the fuel of the
@@ -1603,7 +1605,7 @@ pub nth = ghost function (
     T: Type,
     items: List(T),
     index: Nat,
-    in_bounds: Lt(index, length(items)),
+    in_bounds: index < length(items),
 ) -> T {
     match items {
         .Nil { match in_bounds { } }
@@ -1622,9 +1624,9 @@ pub nth_same = function (
     T: Type,
     items: List(T),
     index: Nat,
-    first: Lt(index, length(items)),
-    second: Lt(index, length(items)),
-) -> Eq(nth(items, index, first), nth(items, index, second)) {
+    first: index < length(items),
+    second: index < length(items),
+) -> nth(items, index, first) == nth(items, index, second) {
     match items {
         .Nil { match first { } }
         .Cons(head, tail) {
@@ -1640,14 +1642,14 @@ pub nth_same = function (
 // `function (rest) { .Cons(head, rest) }` says it too, but that lambda
 // captures `head`, whose type may hold a fact of a thread (lang.md 2.5).
 // Here `head` is a binder, so nothing is captured.
-pub cons_same = function (T: Type, head: T, a: List(T), b: List(T), same: Eq(a, b))
-    -> Eq(List.Cons(head, a), List.Cons(head, b)) {
+pub cons_same = function (T: Type, head: T, a: List(T), b: List(T), same: a == b)
+    -> List.Cons(head, a) == List.Cons(head, b) {
     match same {
         .Refl { .Refl }
     }
 };
 
-pub append_nil = function (T: Type, list: List(T)) -> Eq(append(list, .Nil), list) {
+pub append_nil = function (T: Type, list: List(T)) -> append(list, .Nil) == list {
     match list {
         .Nil { .Refl }
         .Cons(head, tail) { cons_same(self(list = tail), head = head) }
@@ -1655,7 +1657,7 @@ pub append_nil = function (T: Type, list: List(T)) -> Eq(append(list, .Nil), lis
 };
 
 pub append_assoc = function (T: Type, a: List(T), b: List(T), c: List(T))
-    -> Eq(append(append(a, b), c), append(a, append(b, c))) {
+    -> append(append(a, b), c) == append(a, append(b, c)) {
     match a {
         .Nil { .Refl }
         .Cons(head, tail) { cons_same(self(tail, b, c), head = head) }
@@ -1665,8 +1667,8 @@ pub append_assoc = function (T: Type, a: List(T), b: List(T), c: List(T))
 // Two equal lists stay equal behind the same list. The trace of the Host is
 // read so: what a callee did stands in front of the events after it
 // (lang.md 4.2).
-pub append_same = function (T: Type, front: List(T), a: List(T), b: List(T), same: Eq(a, b))
-    -> Eq(append(front, a), append(front, b)) {
+pub append_same = function (T: Type, front: List(T), a: List(T), b: List(T), same: a == b)
+    -> append(front, a) == append(front, b) {
     match same {
         .Refl { .Refl }
     }
@@ -1676,17 +1678,17 @@ pub append_same = function (T: Type, front: List(T), a: List(T), b: List(T), sam
 // step. Both hold by computation over variables; a proof of the trace of
 // the Host names them, so the checker never has to reduce `append` over a
 // trace the program holds (lang.md 4.2).
-pub append_nil_front = function (T: Type, list: List(T)) -> Eq(list, append(List.Nil, list)) {
+pub append_nil_front = function (T: Type, list: List(T)) -> list == append(List.Nil, list) {
     .Refl
 };
 
 pub append_cons_front = function (T: Type, head: T, front: List(T), rest: List(T))
-    -> Eq(List.Cons(head, append(front, rest)), append(List.Cons(head, front), rest)) {
+    -> List.Cons(head, append(front, rest)) == append(List.Cons(head, front), rest) {
     .Refl
 };
 
 pub length_append = function (T: Type, left: List(T), right: List(T))
-    -> Eq(length(append(left, right)), add(length(left), length(right))) {
+    -> length(append(left, right)) == length(left) + length(right) {
     match left {
         .Nil { .Refl }
         .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail, right)) }
@@ -1694,7 +1696,7 @@ pub length_append = function (T: Type, left: List(T), right: List(T))
 };
 
 pub length_append_one = function (T: Type, items: List(T), item: T)
-    -> Eq(length(append(items, .Cons(item, .Nil))), .Succ(length(items))) {
+    -> length(append(items, .Cons(item, .Nil))) == .Succ(length(items)) {
     match items {
         .Nil { .Refl }
         .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail, item)) }
@@ -1702,7 +1704,7 @@ pub length_append_one = function (T: Type, items: List(T), item: T)
 };
 
 pub length_replicate = function (T: Type, count: Nat, item: T)
-    -> Eq(length(replicate(count, item)), count) {
+    -> length(replicate(count, item)) == count {
     match count {
         .Zero { .Refl }
         .Succ(count1) { cong(function (n) { .Succ(n) }, self(item, count = count1)) }
@@ -1713,8 +1715,8 @@ pub length_take = function (
     T: Type,
     items: List(T),
     count: Nat,
-    fits: Le(count, length(items)),
-) -> Eq(length(take(count, items)), count) {
+    fits: count <= length(items),
+) -> length(take(count, items)) == count {
     match count {
         .Zero { .Refl }
         .Succ(count1) {
@@ -1734,7 +1736,7 @@ pub length_take = function (
 // list is given for the content of an array (lang.md 2.10). The two holes are
 // arithmetic: a number less itself, and one more on both sides.
 pub length_take_any = function (T: Type, items: List(T), count: Nat)
-    -> Eq(length(take(count, items)), sub(length(items), sub(length(items), count))) {
+    -> length(take(count, items)) == sub(length(items), sub(length(items), count)) {
     match count {
         .Zero { _ }
         .Succ(count1) {
@@ -1751,7 +1753,7 @@ pub length_take_any = function (T: Type, items: List(T), count: Nat)
 
 // Truncated: past the end, drop gives .Nil and the length is zero.
 pub length_drop = function (T: Type, items: List(T), count: Nat)
-    -> Eq(length(drop(count, items)), sub(length(items), count)) {
+    -> length(drop(count, items)) == sub(length(items), count) {
     match count {
         .Zero { .Refl }
         .Succ(count1) {
@@ -1764,7 +1766,7 @@ pub length_drop = function (T: Type, items: List(T), count: Nat)
 };
 
 pub length_set_nth = function (T: Type, items: List(T), i: Nat, value: T)
-    -> Eq(length(set_nth(items, i, value)), length(items)) {
+    -> length(set_nth(items, i, value)) == length(items) {
     match items {
         .Nil { .Refl }
         .Cons(_, tail) {
@@ -1777,11 +1779,8 @@ pub length_set_nth = function (T: Type, items: List(T), i: Nat, value: T)
 };
 
 // `count` copies are `first` copies followed by the rest of them.
-pub replicate_split = function (T: Type, item: T, count: Nat, first: Nat, fits: Le(first, count))
-    -> Eq(
-        replicate(count, item),
-        append(replicate(first, item), replicate(sub(count, first), item)),
-    ) {
+pub replicate_split = function (T: Type, item: T, count: Nat, first: Nat, fits: first <= count)
+    -> replicate(count, item) == append(replicate(first, item), replicate(sub(count, first), item)) {
     match first {
         .Zero { .Refl }
         .Succ(first1) {
@@ -1798,7 +1797,7 @@ pub replicate_split = function (T: Type, item: T, count: Nat, first: Nat, fits: 
 // The first `length(left)` items of an append are `left`, and the rest are
 // `right`.
 pub take_append = function (T: Type, left: List(T), right: List(T))
-    -> Eq(take(length(left), append(left, right)), left) {
+    -> take(length(left), append(left, right)) == left {
     match left {
         .Nil { .Refl }
         .Cons(head, tail) { cons_same(self(right, left = tail), head = head) }
@@ -1806,7 +1805,7 @@ pub take_append = function (T: Type, left: List(T), right: List(T))
 };
 
 pub drop_append = function (T: Type, left: List(T), right: List(T))
-    -> Eq(drop(length(left), append(left, right)), right) {
+    -> drop(length(left), append(left, right)) == right {
     match left {
         .Nil { .Refl }
         .Cons(_, tail) { self(tail) }
@@ -1817,7 +1816,7 @@ pub drop_append = function (T: Type, left: List(T), right: List(T))
 // is the whole list and the second is empty. It is what the access to an array
 // holds once it was cut by range and mended (lang.md 4.6).
 pub append_take_drop = function (T: Type, count: Nat, items: List(T))
-    -> Eq(append(take(count, items), drop(count, items)), items) {
+    -> append(take(count, items), drop(count, items)) == items {
     match count {
         .Zero { .Refl }
         .Succ(count1) {
@@ -1832,8 +1831,8 @@ pub append_take_drop = function (T: Type, count: Nat, items: List(T))
 };
 
 // Taking or dropping from copies of one item leaves copies of it.
-pub take_replicate = function (T: Type, m: Nat, n: Nat, item: T, fits: Le(m, n))
-    -> Eq(take(m, replicate(n, item)), replicate(m, item)) {
+pub take_replicate = function (T: Type, m: Nat, n: Nat, item: T, fits: m <= n)
+    -> take(m, replicate(n, item)) == replicate(m, item) {
     match m {
         .Zero { .Refl }
         .Succ(m1) {
@@ -1848,7 +1847,7 @@ pub take_replicate = function (T: Type, m: Nat, n: Nat, item: T, fits: Le(m, n))
 };
 
 pub drop_replicate = function (T: Type, m: Nat, n: Nat, item: T)
-    -> Eq(drop(m, replicate(n, item)), replicate(sub(n, m), item)) {
+    -> drop(m, replicate(n, item)) == replicate(sub(n, m), item) {
     match m {
         .Zero { .Refl }
         .Succ(m1) {
@@ -1863,8 +1862,8 @@ pub drop_replicate = function (T: Type, m: Nat, n: Nat, item: T)
 // Past the end, take keeps everything and drop keeps nothing. The copies of
 // `item` in drop_past are zero of them, written so that their count can be
 // compared with another by arithmetic.
-pub take_past = function (T: Type, list: List(T), n: Nat, past: Le(length(list), n))
-    -> Eq(take(n, list), list) {
+pub take_past = function (T: Type, list: List(T), n: Nat, past: length(list) <= n)
+    -> take(n, list) == list {
     match n {
         .Zero {
             match list {
@@ -1883,8 +1882,8 @@ pub take_past = function (T: Type, list: List(T), n: Nat, past: Le(length(list),
     }
 };
 
-pub drop_past = function (T: Type, list: List(T), n: Nat, item: T, past: Le(length(list), n))
-    -> Eq(drop(n, list), replicate(sub(length(list), n), item)) {
+pub drop_past = function (T: Type, list: List(T), n: Nat, item: T, past: length(list) <= n)
+    -> drop(n, list) == replicate(sub(length(list), n), item) {
     match n {
         .Zero {
             match list {
@@ -1956,7 +1955,7 @@ pub extern layout: function (T: Type) -> Layout;
 pub size_of = function (layout: Layout) -> Nat {
     match layout {
         .Scalar(_, size, _) { size }
-        .Array(element, count) { mul(count, self(element)) }
+        .Array(element, count) { count * self(element) }
         .Unaligned(inner) { self(inner) }
         .Record(_, size, _) { size }
         .Field(_, _, _) { 0 }
@@ -1990,7 +1989,7 @@ pub align_of = function (layout: Layout) -> Nat {
 // NoSize(T) says that a T occupies nothing when the program runs: its layout
 // has no byte (lang.md 3.3). A hole of it is proved by computation where the
 // size computes, as `.Refl`, or by a fact in scope.
-pub NoSize = function (T: Type) -> ghost Type { Eq(size_of(layout(T)), 0) };
+pub NoSize = function (T: Type) -> ghost Type { size_of(layout(T)) == 0 };
 
 // ---- Contents and arrays ---------------------------------------------------
 // A cell is a place in memory that holds a T, and its content is a value of
@@ -2024,7 +2023,7 @@ pub Content = ghost type (T: Type) {
 
 // Two contents `.Init` are one only where their values are: what a read of a
 // cell says of its content says of the value read.
-pub init_same = function (T: Type, a: T, b: T, same: Eq(Content.Init(a), Content.Init(b))) -> Eq(a, b) {
+pub init_same = function (T: Type, a: T, b: T, same: Content.Init(a) == Content.Init(b)) -> a == b {
     .Refl = same;
     .Refl
 };
@@ -2038,7 +2037,7 @@ pub init_same = function (T: Type, a: T, b: T, same: Eq(Content.Init(a), Content
 // array, `cells: ghost Array(T, n)`, and never as a bare list: its length is then
 // known to be `n`. A list given where the content of an Array(T, n) is
 // expected owes that its length is `n`, which the checker decides.
-pub extern array_len: function (T: linear Type, n: Nat, a: ghost Array(T, n)) -> Eq(length(a), n);
+pub extern array_len: function (T: linear Type, n: Nat, a: ghost Array(T, n)) -> length(a) == n;
 
 // A content that is full: what a read asks of the cell it reads (lang.md
 // 2.10). `content` is an index, so the one constructor fits only .Init. The
@@ -2172,7 +2171,7 @@ pub Full = ghost type (T: Type, content: Content(T)) {
 // cell with it where a step inside the cell asks `.Init` of a value
 // (lang.md 4.6).
 pub full_parts = function (T: Type, content: Content(T), full: Full(content))
-    -> (value: ghost T, filled: Filled(value), same: Eq(content, .Init(value))) {
+    -> (value: ghost T, filled: Filled(value), same: content == .Init(value)) {
     match full {
         .Full(filled, value = value) { (filled, .Refl, value = value) }
     }
@@ -2216,8 +2215,8 @@ pub content_at_update_same = function (
     c: List(Content(T)),
     i: Nat,
     value: Content(T),
-    in_range: Lt(i, length(c)),
-) -> Eq(content_at(update(c, i, value), i), value) {
+    in_range: i < length(c),
+) -> content_at(update(c, i, value), i) == value {
     match c {
         .Nil { match in_range { } }
         .Cons(_, tail) {
@@ -2236,8 +2235,8 @@ pub content_at_update_other = function (
     i: Nat,
     j: Nat,
     value: Content(T),
-    other: Not(Eq(i, j)),
-) -> Eq(content_at(update(c, i, value), j), content_at(c, j)) {
+    other: i != j,
+) -> content_at(update(c, i, value), j) == content_at(c, j) {
     match c {
         .Nil { .Refl }
         .Cons(_, tail) {
@@ -2264,8 +2263,8 @@ pub content_at_append_left = function (
     left: List(Content(T)),
     right: List(Content(T)),
     i: Nat,
-    in_left: Lt(i, length(left)),
-) -> Eq(content_at(append(left, right), i), content_at(left, i)) {
+    in_left: i < length(left),
+) -> content_at(append(left, right), i) == content_at(left, i) {
     match left {
         .Nil { match in_left { } }
         .Cons(_, tail) {
@@ -2282,8 +2281,8 @@ pub content_at_append_right = function (
     left: List(Content(T)),
     right: List(Content(T)),
     i: Nat,
-    past: Le(length(left), i),
-) -> Eq(content_at(append(left, right), i), content_at(right, sub(i, length(left)))) {
+    past: length(left) <= i,
+) -> content_at(append(left, right), i) == content_at(right, sub(i, length(left))) {
     match left {
         .Nil { .Refl }
         .Cons(_, tail) {
@@ -2295,8 +2294,8 @@ pub content_at_append_right = function (
     }
 };
 
-pub content_at_replicate = function (T: Type, n: Nat, value: Content(T), i: Nat, in_range: Lt(i, n))
-    -> Eq(content_at(replicate(n, value), i), value) {
+pub content_at_replicate = function (T: Type, n: Nat, value: Content(T), i: Nat, in_range: i < n)
+    -> content_at(replicate(n, value), i) == value {
     match n {
         .Zero { match in_range { } }
         .Succ(n1) {
@@ -2309,8 +2308,8 @@ pub content_at_replicate = function (T: Type, n: Nat, value: Content(T), i: Nat,
 };
 
 // A cell of a full array holds the element at its index.
-pub content_at_contents = function (T: Type, items: List(T), i: Nat, in_bounds: Lt(i, length(items)))
-    -> Eq(content_at(contents(items), i), .Init(nth(items, i, in_bounds))) {
+pub content_at_contents = function (T: Type, items: List(T), i: Nat, in_bounds: i < length(items))
+    -> content_at(contents(items), i) == .Init(nth(items, i, in_bounds)) {
     match items {
         .Nil { match in_bounds { } }
         .Cons(_, tail) {
@@ -2323,8 +2322,8 @@ pub content_at_contents = function (T: Type, items: List(T), i: Nat, in_bounds: 
 };
 
 // The two pieces of an array cut by range: `take` and `drop` of the content.
-pub content_at_take = function (T: Type, c: List(Content(T)), n: Nat, i: Nat, in_range: Lt(i, n))
-    -> Eq(content_at(take(n, c), i), content_at(c, i)) {
+pub content_at_take = function (T: Type, c: List(Content(T)), n: Nat, i: Nat, in_range: i < n)
+    -> content_at(take(n, c), i) == content_at(c, i) {
     match n {
         .Zero { match in_range { } }
         .Succ(n1) {
@@ -2342,7 +2341,7 @@ pub content_at_take = function (T: Type, c: List(Content(T)), n: Nat, i: Nat, in
 };
 
 pub content_at_drop = function (T: Type, c: List(Content(T)), n: Nat, i: Nat)
-    -> Eq(content_at(drop(n, c), i), content_at(c, add(n, i))) {
+    -> content_at(drop(n, c), i) == content_at(c, n + i) {
     match n {
         .Zero { .Refl }
         .Succ(n1) {
@@ -2355,7 +2354,7 @@ pub content_at_drop = function (T: Type, c: List(Content(T)), n: Nat, i: Nat)
 };
 
 pub length_update = function (T: Type, c: List(Content(T)), i: Nat, value: Content(T))
-    -> Eq(length(update(c, i, value)), length(c)) {
+    -> length(update(c, i, value)) == length(c) {
     match c {
         .Nil { .Refl }
         .Cons(_, tail) {
@@ -2367,7 +2366,7 @@ pub length_update = function (T: Type, c: List(Content(T)), i: Nat, value: Conte
     }
 };
 
-pub length_contents = function (T: Type, items: List(T)) -> Eq(length(contents(items)), length(items)) {
+pub length_contents = function (T: Type, items: List(T)) -> length(contents(items)) == length(items) {
     match items {
         .Nil { .Refl }
         .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail)) }
@@ -2382,11 +2381,8 @@ pub set_nth_append = function (
     spare: List(Content(T)),
     i: Nat,
     value: T,
-    in_range: Lt(i, length(items)),
-) -> Eq(
-    update(append(contents(items), spare), i, .Init(value)),
-    append(contents(set_nth(items, i, value)), spare),
-) {
+    in_range: i < length(items),
+) -> update(append(contents(items), spare), i, .Init(value)) == append(contents(set_nth(items, i, value)), spare) {
     match items {
         .Nil { match in_range { } }
         .Cons(head, tail) {
@@ -2405,10 +2401,7 @@ pub set_nth_append = function (
 
 // A write to the first empty cell after the full part adds the item at the end:
 // the content of a Vec after a push.
-pub update_snoc = function (T: Type, items: List(T), item: T, rest: List(Content(T))) -> Eq(
-    update(append(contents(items), .Cons(.Uninit, rest)), length(items), .Init(item)),
-    append(contents(snoc(items, item)), rest),
-) {
+pub update_snoc = function (T: Type, items: List(T), item: T, rest: List(Content(T))) -> update(append(contents(items), .Cons(.Uninit, rest)), length(items), .Init(item)) == append(contents(snoc(items, item)), rest) {
     match items {
         .Nil { .Refl }
         .Cons(head, tail) {
@@ -2425,11 +2418,8 @@ pub snoc_spare = function (
     item: T,
     spare: Nat,
     rest: Nat,
-    room: Eq(spare, .Succ(rest)),
-) -> Eq(
-    update(append(contents(items), replicate(spare, .Uninit)), length(items), .Init(item)),
-    append(contents(snoc(items, item)), replicate(rest, .Uninit)),
-) {
+    room: spare == .Succ(rest),
+) -> update(append(contents(items), replicate(spare, .Uninit)), length(items), .Init(item)) == append(contents(snoc(items, item)), replicate(rest, .Uninit)) {
     .Refl = room;
     update_snoc(items, item, replicate(rest, .Uninit))
 };
@@ -2442,14 +2432,11 @@ pub fill_step = function (
     item: T,
     k: Nat,
     next: Nat,
-    grown: Eq(next, .Succ(k)),
+    grown: next == .Succ(k),
     spare: Nat,
     rest: Nat,
-    room: Eq(spare, .Succ(rest)),
-) -> Eq(
-    update(append(replicate(k, .Init(item)), replicate(spare, .Uninit)), k, .Init(item)),
-    append(replicate(next, .Init(item)), replicate(rest, .Uninit)),
-) {
+    room: spare == .Succ(rest),
+) -> update(append(replicate(k, .Init(item)), replicate(spare, .Uninit)), k, .Init(item)) == append(replicate(next, .Init(item)), replicate(rest, .Uninit)) {
     .Refl = grown;
     .Refl = room;
     match k {
@@ -2464,8 +2451,8 @@ pub fill_step = function (
 };
 
 // The same array once no empty cell is left: `n` cells that hold `item`.
-pub fill_done = function (T: Type, item: T, k: Nat, n: Nat, full: Eq(k, n), spare: Nat, none: Eq(spare, 0))
-    -> Eq(append(replicate(k, Content.Init(item)), replicate(spare, .Uninit)), replicate(n, .Init(item))) {
+pub fill_done = function (T: Type, item: T, k: Nat, n: Nat, full: k == n, spare: Nat, none: spare == 0)
+    -> append(replicate(k, Content.Init(item)), replicate(spare, .Uninit)) == replicate(n, .Init(item)) {
     .Refl = full;
     .Refl = none;
     append_nil(list = replicate(k, .Init(item)))
@@ -2485,8 +2472,8 @@ pub either = function (a: Bool, b: Bool) -> Bool {
 };
 
 // Neither of two is yes.
-pub neither = function (a: Bool, b: Bool, none: Eq(either(a, b), .No))
-    -> (left: Eq(a, .No), right: Eq(b, .No)) {
+pub neither = function (a: Bool, b: Bool, none: either(a, b) == .No)
+    -> (left: a == .No, right: b == .No) {
     match a {
         .Yes { match none { } }
         .No { (.Refl, none) }
@@ -2515,7 +2502,7 @@ pub has_array = function (layout: Layout) -> Bool {
 pub filled_rep_no_array = function (
     layout: Layout,
     value: Rep(layout),
-    none: Eq(has_array(layout), .No),
+    none: has_array(layout) == .No,
 ) -> FilledRep(layout, value) {
     match layout {
         .Scalar(_, _, _) { .Unit }
@@ -2544,13 +2531,13 @@ pub filled_rep_no_array = function (
 
 // A value of a type whose layout holds no array is filled. The checker
 // proves `none` by computation where the type is known: `.Refl`.
-pub filled_no_array = function (T: Type, value: T, none: Eq(has_array(layout(T)), .No))
+pub filled_no_array = function (T: Type, value: T, none: has_array(layout(T)) == .No)
     -> Filled(value) {
     filled_rep_no_array(layout(T), rep(value), none)
 };
 
 // Every value of such a type is filled.
-pub solid_no_array = function (T: Type, none: Eq(has_array(layout(T)), .No)) -> Solid(T) {
+pub solid_no_array = function (T: Type, none: has_array(layout(T)) == .No) -> Solid(T) {
     function (value) { filled_no_array(value, none) }
 };
 
@@ -2686,7 +2673,7 @@ pub filled_nth = function (
     T: Type,
     items: List(T),
     index: Nat,
-    in_bounds: Lt(index, length(items)),
+    in_bounds: index < length(items),
     all: FilledCells(contents(items)),
 ) -> Filled(nth(items, index, in_bounds)) {
     match items {
@@ -2707,7 +2694,7 @@ pub filled_at = function (
     cells: List(Content(T)),
     at: Nat,
     all: FilledCells(cells),
-    inside: Lt(at, length(cells)),
+    inside: at < length(cells),
 ) -> Full(content_at(cells, at)) {
     match cells {
         .Nil { match inside { } }
@@ -2738,8 +2725,8 @@ pub filled_at = function (
 // where it mends, so a program states none of them.
 
 // The front of a front is a front of the list.
-pub take_take = function (T: Type, items: List(T), m: Nat, n: Nat, fits: Le(m, n))
-    -> Eq(take(m, take(n, items)), take(m, items)) {
+pub take_take = function (T: Type, items: List(T), m: Nat, n: Nat, fits: m <= n)
+    -> take(m, take(n, items)) == take(m, items) {
     match m {
         .Zero { .Refl }
         .Succ(m1) {
@@ -2760,7 +2747,7 @@ pub take_take = function (T: Type, items: List(T), m: Nat, n: Nat, fits: Le(m, n
 
 // The back of a front is a range of the list.
 pub drop_take = function (T: Type, from: Nat, count: Nat, items: List(T))
-    -> Eq(drop(from, take(add(from, count), items)), take(count, drop(from, items))) {
+    -> drop(from, take(from + count, items)) == take(count, drop(from, items)) {
     match from {
         .Zero { .Refl }
         .Succ(from1) {
@@ -2779,7 +2766,7 @@ pub drop_take = function (T: Type, from: Nat, count: Nat, items: List(T))
 
 // The back of a back is a back of the list.
 pub drop_drop = function (T: Type, from: Nat, count: Nat, items: List(T))
-    -> Eq(drop(count, drop(from, items)), drop(add(from, count), items)) {
+    -> drop(count, drop(from, items)) == drop(from + count, items) {
     match from {
         .Zero { .Refl }
         .Succ(from1) {
@@ -2799,7 +2786,7 @@ pub drop_drop = function (T: Type, from: Nat, count: Nat, items: List(T))
 // The same for one cell, with the successor written: dropping one more is
 // dropping the next.
 pub drop_one = function (T: Type, i: Nat, items: List(T))
-    -> Eq(drop(1, drop(i, items)), drop(.Succ(i), items)) {
+    -> drop(1, drop(i, items)) == drop(.Succ(i), items) {
     match i {
         .Zero { .Refl }
         .Succ(i1) {
@@ -2812,8 +2799,8 @@ pub drop_one = function (T: Type, i: Nat, items: List(T))
 };
 
 // The cells from `i` on are the cell at `i` and the cells after it.
-pub drop_at = function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, length(c)))
-    -> Eq(drop(i, c), .Cons(content_at(c, i), drop(.Succ(i), c))) {
+pub drop_at = function (T: Type, c: List(Content(T)), i: Nat, inside: i < length(c))
+    -> drop(i, c) == .Cons(content_at(c, i), drop(.Succ(i), c)) {
     match c {
         .Nil { match inside { } }
         .Cons(_, tail) {
@@ -2827,8 +2814,8 @@ pub drop_at = function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, leng
 
 // A range of one cell holds that cell: what the access to one cell of an array
 // holds when it is taken as the access to a cell.
-pub take_one = function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, length(c)))
-    -> Eq(take(1, drop(i, c)), .Cons(content_at(c, i), .Nil)) {
+pub take_one = function (T: Type, c: List(Content(T)), i: Nat, inside: i < length(c))
+    -> take(1, drop(i, c)) == .Cons(content_at(c, i), .Nil) {
     match c {
         .Nil { match inside { } }
         .Cons(_, tail) {
@@ -2845,13 +2832,10 @@ pub take_one = function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, len
 // append(take(from, items), append(r, drop(add(from, count), items))), which
 // is what two mends give and needs no lemma.
 pub mend_range = function (T: Type, from: Nat, count: Nat, items: List(T))
-    -> Eq(
-        append(
+    -> append(
             take(from, items),
-            append(take(count, drop(from, items)), drop(add(from, count), items)),
-        ),
-        items,
-    ) {
+            append(take(count, drop(from, items)), drop(from + count, items)),
+        ) == items {
     match from {
         .Zero { append_take_drop(count) }
         .Succ(from1) {
@@ -2871,8 +2855,8 @@ pub mend_range = function (T: Type, from: Nat, count: Nat, items: List(T))
 };
 
 // The pieces of a cut around one cell, mended as they were cut, are the list.
-pub mend_cell = function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, length(c)))
-    -> Eq(append(take(i, c), .Cons(content_at(c, i), drop(.Succ(i), c))), c) {
+pub mend_cell = function (T: Type, c: List(Content(T)), i: Nat, inside: i < length(c))
+    -> append(take(i, c), .Cons(content_at(c, i), drop(.Succ(i), c))) == c {
     match c {
         .Nil { match inside { } }
         .Cons(head, tail) {
@@ -2893,8 +2877,8 @@ pub mend_update = function (
     c: List(Content(T)),
     i: Nat,
     value: Content(T),
-    inside: Lt(i, length(c)),
-) -> Eq(append(take(i, c), .Cons(value, drop(.Succ(i), c))), update(c, i, value)) {
+    inside: i < length(c),
+) -> append(take(i, c), .Cons(value, drop(.Succ(i), c))) == update(c, i, value) {
     match c {
         .Nil { match inside { } }
         .Cons(head, tail) {
@@ -2918,11 +2902,8 @@ pub mend_update_after = function (
     rest: List(Content(T)),
     m: Nat,
     later: Content(T),
-    inside: Lt(i, length(c)),
-) -> Eq(
-    append(take(i, c), .Cons(value, update(rest, m, later))),
-    update(append(take(i, c), .Cons(value, rest)), add(.Succ(i), m), later),
-) {
+    inside: i < length(c),
+) -> append(take(i, c), .Cons(value, update(rest, m, later))) == update(append(take(i, c), .Cons(value, rest)), .Succ(i) + m, later) {
     match c {
         .Nil { match inside { } }
         .Cons(head, tail) {
@@ -2940,21 +2921,21 @@ pub mend_update_after = function (
 // equal. The checker mends with it, and writes no function over the pieces:
 // one would capture the list, whose contents may hold facts of one thread
 // (lang.md 2.5, 3.8).
-pub mend_same = function (T: Type, front: List(Content(T)), a: Content(T), b: Content(T), tail: List(Content(T)), same: Eq(a, b))
-    -> Eq(append(front, .Cons(a, tail)), append(front, .Cons(b, tail))) {
+pub mend_same = function (T: Type, front: List(Content(T)), a: Content(T), b: Content(T), tail: List(Content(T)), same: a == b)
+    -> append(front, .Cons(a, tail)) == append(front, .Cons(b, tail)) {
     match same { .Refl { .Refl } }
 };
 
 // The same list written at one index, of two equal lists, is the same.
-pub updated_alike = function (T: Type, a: List(Content(T)), b: List(Content(T)), i: Nat, value: Content(T), same: Eq(a, b))
-    -> Eq(update(a, i, value), update(b, i, value)) {
+pub updated_alike = function (T: Type, a: List(Content(T)), b: List(Content(T)), i: Nat, value: Content(T), same: a == b)
+    -> update(a, i, value) == update(b, i, value) {
     match same { .Refl { .Refl } }
 };
 
 // A cell written with what it holds leaves the list as it was: the content of
 // an array whose cell was taken and came back unchanged.
 pub update_same = function (T: Type, c: List(Content(T)), i: Nat)
-    -> Eq(update(c, i, content_at(c, i)), c) {
+    -> update(c, i, content_at(c, i)) == c {
     match c {
         .Nil { .Refl }
         .Cons(head, tail) {
@@ -2970,7 +2951,7 @@ pub update_same = function (T: Type, c: List(Content(T)), i: Nat)
 // the content of an array whose cell was forgotten and then written (lang.md
 // 2.10).
 pub update_update = function (T: Type, c: List(Content(T)), i: Nat, first: Content(T), second: Content(T))
-    -> Eq(update(update(c, i, first), i, second), update(c, i, second)) {
+    -> update(update(c, i, first), i, second) == update(c, i, second) {
     match c {
         .Nil { .Refl }
         .Cons(head, tail) {
@@ -2993,7 +2974,7 @@ pub array_eq = function (
     a: ghost Array(T, n),
     b: ghost Array(T, n),
     same: Eq(a, b, T = List(Content(T))),
-) -> Eq(a, b) {
+) -> a == b {
     .Refl = same;
     .Refl
 };

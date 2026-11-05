@@ -39,7 +39,7 @@ cancelled = function (
     finite_b: Finite(.Double, bits_of(b)),
     low: RatLe(rat_mul(value(.Double, bits_of(b)), rat_fraction(1, 2)), value(.Double, bits_of(a))),
     high: RatLe(value(.Double, bits_of(a)), rat_mul(value(.Double, bits_of(b)), int_rat(2))),
-) -> (r: f64, exact: Eq(value(.Double, bits_of(r)), rat_sub(value(.Double, bits_of(a)), value(.Double, bits_of(b))))) {
+) -> (r: f64, exact: value(.Double, bits_of(r)) == rat_sub(value(.Double, bits_of(a)), value(.Double, bits_of(b)))) {
     (result = r, same = same) = difference(a, b);
     (r, exact = sterbenz(a, b, r, same, finite_a, finite_b, low, high).value)
 };
@@ -48,10 +48,7 @@ cancelled = function (
 once = function (a: f64, b: f64, c: f64, finite_a: Finite(.Double, bits_of(a)), finite_b: Finite(.Double, bits_of(b)), finite_c: Finite(.Double, bits_of(c)))
     -> (
     r: f64,
-    rounded: Eq(
-        value(.Double, bits_of(r)),
-        value(.Double, round(.Double, .Nearest, rat_add(rat_mul(value(.Double, bits_of(a)), value(.Double, bits_of(b))), value(.Double, bits_of(c))))),
-    ),
+    rounded: value(.Double, bits_of(r)) == value(.Double, round(.Double, .Nearest, rat_add(rat_mul(value(.Double, bits_of(a)), value(.Double, bits_of(b))), value(.Double, bits_of(c))))),
 ) {
     (result = r, same = same) = fused_multiply_add(a, b, c);
     (r, rounded = fused_rounded(a, b, c, r, same, finite_a, finite_b, finite_c))

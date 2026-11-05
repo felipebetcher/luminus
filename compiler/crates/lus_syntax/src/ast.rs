@@ -162,14 +162,16 @@ pub enum Mark {
     Prop,
 }
 
-/// A machine operator. Each one is sugar for an extern of `machine.lus`.
+/// An operator. What it stands for is the expected type's to say: a function
+/// of `Nat` or of `Int`, a claim, or an extern of the machine (`lang.md`
+/// 2.12).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BinOp {
     /// `+`
     Add,
     /// `-`
     Sub,
-    /// `free`
+    /// `*`
     Mul,
     /// `/`
     Div,
@@ -177,8 +179,54 @@ pub enum BinOp {
     Rem,
     /// `<`
     Lt,
+    /// `<=`
+    Le,
+    /// `>`
+    Gt,
+    /// `>=`
+    Ge,
     /// `==`
     EqEq,
+    /// `!=`
+    Ne,
+}
+
+impl BinOp {
+    /// Whether it is one of the six comparisons, which give a `Dec` in code
+    /// and are a claim where a type is expected.
+    pub fn compares(self) -> bool {
+        matches!(
+            self,
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::EqEq | BinOp::Ne
+        )
+    }
+
+    /// How a program writes it.
+    pub fn written(self) -> &'static str {
+        match self {
+            BinOp::Add => "+",
+            BinOp::Sub => "-",
+            BinOp::Mul => "*",
+            BinOp::Div => "/",
+            BinOp::Rem => "%",
+            BinOp::Lt => "<",
+            BinOp::Le => "<=",
+            BinOp::Gt => ">",
+            BinOp::Ge => ">=",
+            BinOp::EqEq => "==",
+            BinOp::Ne => "!=",
+        }
+    }
+}
+
+/// What an expression stands under, of the forms that bind tighter than
+/// some operator.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Under {
+    /// An operand of this operator, the right one when the flag is set.
+    Operator(BinOp, bool),
+    /// What a prefix or a postfix stands on.
+    Fix,
 }
 
 /// An expression. A type is an expression too.
@@ -1074,6 +1122,31 @@ impl Ast {
     /// `Expr::Error`.
     pub fn expr(&self, id: ExprId) -> &Expr {
         self.exprs.get(id.index()).unwrap_or(&MISSING_EXPR)
+    }
+
+    /// What `id` stands under, where that binds tighter than some operator:
+    /// an operator, and whether `id` is its right operand, or a prefix or a
+    /// postfix, which binds tighter than every operator (`lang.md` 2.1).
+    ///
+    /// # Cost
+    ///
+    /// One scan of the expressions of the tree.
+    pub fn stands_under(&self, id: ExprId) -> Option<Under> {
+        self.exprs.iter().find_map(|expr| match *expr {
+            Expr::Binary { op, lhs, .. } if lhs == id => Some(Under::Operator(op, false)),
+            Expr::Binary { op, rhs, .. } if rhs == id => Some(Under::Operator(op, true)),
+            Expr::Marked { inner, .. } | Expr::Const(inner) if inner == id => Some(Under::Fix),
+            Expr::Path { base, .. }
+            | Expr::Index { base, .. }
+            | Expr::Deref(base)
+            | Expr::AddressOf(base)
+                if base == id =>
+            {
+                Some(Under::Fix)
+            }
+            Expr::Call { head, .. } if head == id => Some(Under::Fix),
+            _ => None,
+        })
     }
 
     /// All of the expression, from its first token to its last.

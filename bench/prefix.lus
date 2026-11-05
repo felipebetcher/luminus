@@ -17,7 +17,7 @@ report = bench.report;
 
 prefix = function (
     count: u64,
-    small: Lt(nat(count), pow2(32)),
+    small: count < pow2(32),
     values: Ref(Array(u32, nat(count))),
     from: ghost Array(u32, nat(count)),
     from_filled: Filled(from),
@@ -30,8 +30,8 @@ prefix = function (
     loop (
         i: u64 = 0,
         total: u64 = 0,
-        total_ok: Le(nat(total), mul(nat(i), 4294967295)),
-        i_ok: Le(nat(i), nat(count)),
+        total_ok: total <= i * 4294967295,
+        i_ok: nat(i) <= nat(count),
         cells: ghost Array(u64, nat(count)),
         filled: Filled(cells),
         access: Access(sums, cells),

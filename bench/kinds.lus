@@ -38,8 +38,8 @@ classes = function (
         i: u64 = 0,
         x = seed,
         xs: List(Class) = .Nil,
-        xs_ok: Eq(nat(i), length(xs)),
-        i_ok: Le(nat(i), nat(count)),
+        xs_ok: i == length(xs),
+        i_ok: nat(i) <= nat(count),
         cells: ghost Array(Class, nat(count)),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(Class))),
         access: Access(values, cells),
@@ -63,7 +63,7 @@ classes = function (
 };
 
 // The price of a parcel of a class, in cents.
-price_of = function (class: Class) -> (price: u64, price_ok: Le(nat(price), 11)) {
+price_of = function (class: Class) -> (price: u64, price_ok: nat(price) <= 11) {
     match class {
         .Letter { (price = 3) }
         .Small { (price = 5) }
@@ -77,20 +77,20 @@ price_of = function (class: Class) -> (price: u64, price_ok: Le(nat(price), 11))
 // wrap.
 postage = function (
     count: u64,
-    small: Lt(nat(count), pow2(32)),
+    small: count < pow2(32),
     values: Ref(Array(Class, nat(count))),
     cells: ghost Array(Class, nat(count)),
     filled: Filled(cells),
     read: Access(values, cells),
     from: u64,
-    from_ok: Le(nat(from), nat(count)),
+    from_ok: nat(from) <= nat(count),
 ) -> (total: u64, read) {
     loop (
         i: u64 = from,
-        i_low: Le(nat(from), nat(i)),
-        i_ok: Le(nat(i), nat(count)),
+        i_low: nat(from) <= nat(i),
+        i_ok: nat(i) <= nat(count),
         total: u64 = 0,
-        total_ok: Le(nat(total), mul(sub(nat(i), nat(from)), 11)),
+        total_ok: total <= sub(nat(i), nat(from)) * 11,
     ) {
         .Yes = i < count else { .No { (total) } };
         (price) = price_of(class = values[i]);

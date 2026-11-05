@@ -31,14 +31,14 @@ settle = function (
     at: Ref(u64),
     id: Name,
     value: ghost u64,
-    nine: Eq(nat(value), 9),
+    nine: nat(value) == 9,
     part: Part,
     thread: ThreadId,
     bound: Bound,
     cell: SeqCell(at, id, value),
     seen: Seen(at, id, part),
     mask: Mask(thread, bound),
-) -> (got: u64, ten: Eq(nat(got), 10), last: ghost u64, cell: SeqCell(at, id, last), seen, mask) {
+) -> (got: u64, ten: nat(got) == 10, last: ghost u64, cell: SeqCell(at, id, last), seen, mask) {
     (saw = seen_0) = atomic.in_none();
     (new = twelve, updated = grew, seen = lent_1, saw = here_1) = atomic.seq_rmw(
         at,
@@ -82,10 +82,7 @@ main = function (host: Host(.Nil)) -> Exited {
     (found = first, ok = swapped_first, same = found_first, seen = lent_2, saw = here_2) =
         atomic.seq_compare_exchange(at = counter.ref, expected = 5, desired = 9, saw = seen_1);
     atomic.at_elim(saw = here_2, kept = lent_2);
-    nine: Eq(
-        atomic.swapped(value = 5, desired = 9, ok = swapped_first, expected = 5, found = first),
-        9,
-    ) = match swapped_first {
+    nine: atomic.swapped(value = 5, desired = 9, ok = swapped_first, expected = 5, found = first) == 9 = match swapped_first {
         .Yes {
             puts(text = "5 is swapped for 9");
             .Refl
@@ -98,8 +95,7 @@ main = function (host: Host(.Nil)) -> Exited {
     (found = second, ok = swapped_second, same = found_second, seen = lent_3, saw = here_3) =
         atomic.seq_compare_exchange(at = counter.ref, expected = 5, desired = 1, saw = seen_2);
     atomic.at_elim(saw = here_3, kept = lent_3);
-    still: Eq(
-        atomic.swapped(
+    still: atomic.swapped(
             value = atomic.swapped(
                 value = 5,
                 desired = 9,
@@ -111,9 +107,7 @@ main = function (host: Host(.Nil)) -> Exited {
             ok = swapped_second,
             expected = 5,
             found = second,
-        ),
-        9,
-    ) = match swapped_second {
+        ) == 9 = match swapped_second {
         .Yes(proof = equal) {
             never: Empty = _;
             match never { }

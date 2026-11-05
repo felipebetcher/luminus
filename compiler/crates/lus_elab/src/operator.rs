@@ -1,17 +1,18 @@
 //! Operators and string literals (`lang.md` 2.11 and 2.12).
 //!
-//! An operator is sugar for a call of an extern of `machine`, and that call
-//! leaves an equation behind, so it cannot stand inside an expression:
-//! `hoist.rs` binds it in front of the statement it is written in and writes
-//! down which local holds its value. What is left here is the use of that
-//! local, and the two places where an operator has nothing to be bound in
-//! front of.
+//! An operator of the machine is sugar for a call of an extern of
+//! `machine`, and that call leaves an equation behind, so it cannot stand
+//! inside an expression: `hoist.rs` binds it in front of the statement it is
+//! written in and writes down which local holds its value. What is left here
+//! is the use of that local; an operator with nothing bound in front of it
+//! is `numbers.rs`'s.
 //!
 //! Each entry point takes the expected type when the place has one, because
 //! `check` and `infer` both call it. An operator has the type its extern
 //! gives and a string literal has `Str`, and `expr.rs` unifies afterwards.
-//! The one use of the expected type is `m/n` of two literals, whose sign and
-//! width nothing else gives.
+//! The expected type says what an operator that no binding stands in front
+//! of is (`numbers.rs`), and gives `m/n` of two literals its sign and its
+//! width.
 
 use lus_core::error::CoreError;
 use lus_core::ids::TermId;
@@ -45,9 +46,34 @@ pub fn binary<'r>(
     let erased = ctx.position() == Position::Erased;
     let level = match ctx.in_front(expr) {
         Some(InFront::Operator(level, bound_erased)) if bound_erased || !erased => Some(level),
-        _ if erased => return Err(no_statement(ctx.expr_loc(expr))),
         _ => None,
     };
+    // Where a number or a type is expected, an operator is no operator of
+    // the machine, whatever a hoist point bound (`lang.md` 2.12).
+    let machine = match expected {
+        Some(expected) => !crate::numbers::expects_no_machine(ctx, expected)?,
+        None => true,
+    };
+    // A binding of the function of a number serves where a number is
+    // expected; one of the machine's is elaborated again where it stands.
+    let of_numbers = match level
+        .and_then(|level| ctx.local_at(level))
+        .map(|local| local.ty)
+    {
+        Some(ty) => crate::numbers::number_of(ctx, &ty)?.is_some(),
+        None => false,
+    };
+    let machine = machine || of_numbers;
+    if level.is_some() && !machine {
+        let at = ctx.expr_loc(expr);
+        return Err(ElabError::Bind(Box::new(crate::error::Unbound {
+            call: expr,
+            otherwise: no_statement_diagnostic(at),
+            failed: None,
+            owned: false,
+            operator: true,
+        })));
+    }
     let Some(level) = level else {
         // `m/n` of two literals is bound by no hoist point: it may be a
         // literal of `Part` (`lang.md` 2.11). Here it is an integer of the
@@ -55,9 +81,9 @@ pub fn binary<'r>(
         if crate::memory::is_fraction(ctx, expr) {
             return crate::hoist::literal_quotient(ctx, expr, expected);
         }
-        // Every form of the grammar that holds an operator stands under a
-        // hoist point, so nothing of a source that parsed gets here.
-        return Err(no_statement(ctx.expr_loc(expr)));
+        // A claim, a function of a number, or the machine's operator erased
+        // where it stands.
+        return crate::numbers::unbound(ctx, expr, expected);
     };
     let at = ctx
         .locals()
@@ -133,6 +159,16 @@ pub(crate) fn literal<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<lus_cor
 /// LUS2016: an operator in a place that no binding stands in front of.
 pub(crate) fn no_statement<'r>(at: Loc) -> ElabError<'r> {
     cannot_be_used(at, NO_STATEMENT.to_string(), NO_STATEMENT)
+}
+
+/// The same, as a diagnostic.
+fn no_statement_diagnostic(at: Loc) -> Diagnostic {
+    Diagnostic::new(
+        codes::OPERATOR_CANNOT_BE_USED_HERE,
+        at,
+        NO_STATEMENT.to_string(),
+    )
+    .with_data("reason", Data::str(NO_STATEMENT))
 }
 
 /// LUS2016 with its reason, which is what a reader repairs the program by.

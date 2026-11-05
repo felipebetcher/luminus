@@ -44,18 +44,18 @@ pub extern piece: ghost function (T: Type, of: Ref(T), k: Nat) -> Byte;
 // number of its address. It exposes nothing: it is no way back to the address.
 pub extern value: function (b: Byte) -> u8;
 
-pub extern value_number: function (n: u8) -> Eq(value(b = number(n)), n);
+pub extern value_number: function (n: u8) -> value(b = number(n)) == n;
 
 // Byte `k` of an address is byte `k` of its number, the lowest first, which
 // is the order of every target the compiler has (lang.md 3.5).
-pub extern value_piece: function (T: Type, of: Ref(T), k: Nat, below: Lt(k, 8))
-    -> Eq(nat(value(b = piece(of, k))), rem(div(nat(address(at = of)), pow2(mul(8, k))), 256));
+pub extern value_piece: function (T: Type, of: Ref(T), k: Nat, below: k < 8)
+    -> value(b = piece(of, k)) == rem(div(nat(address(at = of)), pow2(8 * k)), 256);
 
 // The lowest byte of the number `n`, a u8. It is erased: it names a byte of an
 // integer seen through its layout.
 pub extern low_byte: ghost function (n: Nat) -> u8;
 
-pub extern nat_low_byte: function (n: Nat) -> Eq(nat(low_byte(n)), rem(n, 256));
+pub extern nat_low_byte: function (n: Nat) -> low_byte(n) == rem(n, 256);
 
 // The first `count` bytes of the number `n`, the lowest first, which is the
 // order of every target the compiler has (lang.md section 0).
@@ -110,7 +110,7 @@ pub fit = function (count: Nat, bytes: List(Content(Byte))) -> List(Content(Byte
 };
 
 pub fit_len = function (count: Nat, bytes: List(Content(Byte)))
-    -> Eq(length(fit(count, bytes)), count) {
+    -> length(fit(count, bytes)) == count {
     match count {
         .Zero { .Refl }
         .Succ(rest) {
@@ -224,8 +224,8 @@ pub is_held = function (ctors: Layout, value: Rep(ctors), held: Nat) -> Bool {
 // `2^(8 width)`.
 pub niche_number = function (place: Nat, held: Nat, low: Nat) -> Nat {
     match at_most(place, held) {
-        .Yes { add(low, place) }
-        .No { add(low, sub(place, 1)) }
+        .Yes { low + place }
+        .No { low + sub(place, 1) }
     }
 };
 
@@ -243,7 +243,7 @@ pub serialize = function (layout: Layout, value: Rep(layout), at: Nat) -> List(C
         .Scalar(kind, size, _) { fit(size, contents(scalar_word(kind, value))) }
         .Array(element, count) {
             fit(
-                mul(count, size_of(element)),
+                count * size_of(element),
                 cells_bytes(function (item) { self(element, item, 0) }, size_of(element), value),
             )
         }
@@ -252,7 +252,7 @@ pub serialize = function (layout: Layout, value: Rep(layout), at: Nat) -> List(C
         .Field(offset, layout, rest) {
             append(
                 replicate(sub(offset, at), .Uninit),
-                append(self(layout, value.head, 0), self(rest, value.tail, add(offset, size_of(layout)))),
+                append(self(layout, value.head, 0), self(rest, value.tail, offset + size_of(layout))),
             )
         }
         .Erased(rest) { self(rest, value, at) }
@@ -291,7 +291,7 @@ pub to_bytes = function (T: Type, item: T) -> List(Content(Byte)) {
     fit(size(T), serialize(layout(T), rep(item), 0))
 };
 
-pub bytes_len = function (T: Type, item: T) -> Eq(length(to_bytes(item)), size(T)) {
+pub bytes_len = function (T: Type, item: T) -> length(to_bytes(item)) == size(T) {
     fit_len(serialize(layout(T), rep(item), 0), count = size(T))
 };
 
@@ -332,7 +332,7 @@ pub BoundedScalar = function (kind: Scalar, value: ScalarRep(kind)) -> ghost Typ
     match kind {
         .Number(_) { Unit }
         .Byte { Unit }
-        .Address { (low: Lt(0, value.number), high: Lt(add(value.number, value.reach), pow2(64))) }
+        .Address { (low: 0 < value.number, high: value.number + value.reach < pow2(64)) }
         .Code { Unit }
     }
 };
@@ -429,8 +429,8 @@ pub ReadCells = function (
         .Nil { Unit }
         .Cons(cell, rest) {
             match cell {
-                .Uninit { self(P, size, rest, add(at, size)) }
-                .Init(value) { (head: P(value, at), tail: self(P, size, rest, add(at, size))) }
+                .Uninit { self(P, size, rest, at + size) }
+                .Init(value) { (head: P(value, at), tail: self(P, size, rest, at + size)) }
             }
         }
     }
@@ -445,24 +445,24 @@ pub ReadCells = function (
 pub Reads = function (layout: Layout, value: Rep(layout), bytes: List(Content(Byte)), at: Nat)
     -> ghost Type {
     match layout {
-        .Scalar(kind, size, _) { Eq(take(size, drop(at, bytes)), contents(scalar_word(kind, value))) }
+        .Scalar(kind, size, _) { take(size, drop(at, bytes)) == contents(scalar_word(kind, value)) }
         .Array(element, count) {
             (
-                long: Eq(length(value), count),
+                long: length(value) == count,
                 cells: ReadCells(function (cell, from) { self(element, cell, bytes, from) }, size_of(element), value, at),
             )
         }
         .Unaligned(inner) { self(inner, value, bytes, at) }
         .Record(fields, _, _) { self(fields, value, bytes, at) }
         .Field(offset, layout, rest) {
-            (head: self(layout, value.head, bytes, add(at, offset)), tail: self(rest, value.tail, bytes, at))
+            (head: self(layout, value.head, bytes, at + offset), tail: self(rest, value.tail, bytes, at))
         }
         .Erased(rest) { self(rest, value, bytes, at) }
         .End { Unit }
         .Tagged(ctors, tag, start, _, _) {
             (
-                tag: Eq(take(tag, drop(at, bytes)), contents(digits(choice(ctors, value), tag))),
-                record: self(ctors, value, bytes, add(at, start)),
+                tag: take(tag, drop(at, bytes)) == contents(digits(choice(ctors, value), tag)),
+                record: self(ctors, value, bytes, at + start),
             )
         }
         .Untagged(ctors, _, _) { self(ctors, value, bytes, at) }
@@ -478,10 +478,7 @@ pub Reads = function (layout: Layout, value: Rep(layout), bytes: List(Content(By
             Pick(
                 is_held(ctors, value, held),
                 self(ctors, value, bytes, at),
-                Eq(
-                    take(width, drop(add(at, niche), bytes)),
-                    contents(digits(niche_number(choice(ctors, value), held, low), width)),
-                ),
+                take(width, drop(at + niche, bytes)) == contents(digits(niche_number(choice(ctors, value), held, low), width)),
             )
         }
     }
@@ -495,8 +492,8 @@ pub Reads = function (layout: Layout, value: Rep(layout), bytes: List(Content(By
 pub Valid = ghost type (T: Type, bytes: List(Content(Byte))) {
     pub Valid(
         value: T,
-        whole: Eq(whole(layout(T)), .Yes),
-        long: Eq(length(bytes), size(T)),
+        whole: whole(layout(T)) == .Yes,
+        long: length(bytes) == size(T),
         filled: Filled(value),
         bounded: Bounded(value),
         read: Reads(layout(T), rep(value), bytes, 0),
@@ -519,14 +516,14 @@ pub from_bytes = ghost function (T: Type, bytes: List(Content(Byte)), valid: Val
 // exactly (lang.md 3.5). Either way T keeps every part of a value. The
 // checker fills a hole of it as it fills Valid.
 pub Kept = ghost type (T: Type, bytes: List(Content(Byte)), part: Part) {
-    pub Alone(whole: Eq(whole(layout(T)), .Yes), alone: Eq(part, 1)),
-    pub Exact(value: T, whole: Eq(whole(layout(T)), .Yes), filled: Filled(value), same: Eq(to_bytes(value), bytes)),
+    pub Alone(whole: whole(layout(T)) == .Yes, alone: part == 1),
+    pub Exact(value: T, whole: whole(layout(T)) == .Yes, filled: Filled(value), same: to_bytes(value) == bytes),
 };
 
 // The bytes of a filled value are that value. A value with an empty cell
 // inside may have the bytes of another (lang.md 3.5).
 pub extern from_to_bytes: function (T: Type, item: T, filled: Filled(item), valid: Valid(T, to_bytes(item)))
-    -> Eq(from_bytes(valid), item);
+    -> from_bytes(valid) == item;
 
 // ---- Bytes read back -------------------------------------------------------
 // The bytes that serialize gives of a value are read back as that value where
@@ -534,7 +531,7 @@ pub extern from_to_bytes: function (T: Type, item: T, filled: Filled(item), vali
 // Valid asks (lang.md 3.5). laid_apart says what lying apart is, and it
 // computes on a closed layout and a value whose words compute.
 
-pub at_most_le = function (a: Nat, b: Nat, yes: Eq(at_most(a, b), .Yes)) -> Le(a, b) {
+pub at_most_le = function (a: Nat, b: Nat, yes: at_most(a, b) == .Yes) -> a <= b {
     match a {
         .Zero { le_zero() }
         .Succ(a1) {
@@ -546,7 +543,7 @@ pub at_most_le = function (a: Nat, b: Nat, yes: Eq(at_most(a, b), .Yes)) -> Le(a
     }
 };
 
-pub equal_eq = function (a: Nat, b: Nat, yes: Eq(equal(a, b), .Yes)) -> Eq(a, b) {
+pub equal_eq = function (a: Nat, b: Nat, yes: equal(a, b) == .Yes) -> a == b {
     match a {
         .Zero {
             match b {
@@ -564,8 +561,8 @@ pub equal_eq = function (a: Nat, b: Nat, yes: Eq(equal(a, b), .Yes)) -> Eq(a, b)
 };
 
 // Both of two are yes.
-pub both_yes = function (a: Bool, b: Bool, yes: Eq(both(a, b), .Yes))
-    -> (left: Eq(a, .Yes), right: Eq(b, .Yes)) {
+pub both_yes = function (a: Bool, b: Bool, yes: both(a, b) == .Yes)
+    -> (left: a == .Yes, right: b == .Yes) {
     match a {
         .Yes { (.Refl, yes) }
         .No { match yes { } }
@@ -624,7 +621,7 @@ pub apart_in = function (layout: Layout, value: Rep(layout), from: Nat, room: Na
             both(
                 equal(from, 0),
                 both(
-                    at_most(mul(count, size_of(element)), room),
+                    at_most(count * size_of(element), room),
                     both(
                         equal(length(value), count),
                         both(
@@ -648,12 +645,12 @@ pub apart_in = function (layout: Layout, value: Rep(layout), from: Nat, room: Na
             both(
                 at_most(from, offset),
                 both(
-                    at_most(add(offset, size_of(part)), room),
+                    at_most(offset + size_of(part), room),
                     both(
                         sized(part),
                         both(
                             self(part, value.head, 0, size_of(part)),
-                            self(rest, value.tail, add(offset, size_of(part)), room),
+                            self(rest, value.tail, offset + size_of(part), room),
                         ),
                     ),
                 ),
@@ -690,7 +687,7 @@ pub apart_in = function (layout: Layout, value: Rep(layout), from: Nat, room: Na
                 both(
                     at_most(size, room),
                     both(
-                        at_most(add(niche, width), size),
+                        at_most(niche + width, size),
                         pick(is_held(ctors, value, held), self(ctors, value, 0, size), .Yes),
                     ),
                 ),
@@ -705,8 +702,8 @@ pub laid_apart = function (layout: Layout, value: Rep(layout)) -> Bool {
 };
 
 // The first `m` of `n` bytes cut from `bytes` are `m` bytes cut from them.
-pub take_fit = function (m: Nat, n: Nat, bytes: List(Content(Byte)), fits: Le(m, n))
-    -> Eq(take(m, fit(n, bytes)), fit(m, bytes)) {
+pub take_fit = function (m: Nat, n: Nat, bytes: List(Content(Byte)), fits: m <= n)
+    -> take(m, fit(n, bytes)) == fit(m, bytes) {
     match m {
         .Zero { .Refl }
         .Succ(m1) {
@@ -728,8 +725,8 @@ pub take_fit = function (m: Nat, n: Nat, bytes: List(Content(Byte)), fits: Le(m,
 };
 
 // Bytes cut twice are cut once, to the shorter count.
-pub fit_fit = function (m: Nat, n: Nat, bytes: List(Content(Byte)), fits: Le(m, n))
-    -> Eq(fit(m, fit(n, bytes)), fit(m, bytes)) {
+pub fit_fit = function (m: Nat, n: Nat, bytes: List(Content(Byte)), fits: m <= n)
+    -> fit(m, fit(n, bytes)) == fit(m, bytes) {
     match m {
         .Zero { .Refl }
         .Succ(m1) {
@@ -754,7 +751,7 @@ pub fit_fit = function (m: Nat, n: Nat, bytes: List(Content(Byte)), fits: Le(m, 
 // the first `k` of them, cut to the rest of the count. drop_fit_nil is the
 // case of no bytes: a drop of .Nil does not compute where `k` is not known.
 pub drop_fit_nil = function (k: Nat, n: Nat)
-    -> Eq(drop(k, fit(n, .Nil)), fit(sub(n, k), .Nil)) {
+    -> drop(k, fit(n, .Nil)) == fit(sub(n, k), .Nil) {
     match k {
         .Zero { .Refl }
         .Succ(k1) {
@@ -767,7 +764,7 @@ pub drop_fit_nil = function (k: Nat, n: Nat)
 };
 
 pub drop_fit = function (k: Nat, n: Nat, bytes: List(Content(Byte)))
-    -> Eq(drop(k, fit(n, bytes)), fit(sub(n, k), drop(k, bytes))) {
+    -> drop(k, fit(n, bytes)) == fit(sub(n, k), drop(k, bytes)) {
     match k {
         .Zero { .Refl }
         .Succ(k1) {
@@ -789,8 +786,8 @@ pub fit_append_left = function (
     m: Nat,
     left: List(Content(Byte)),
     right: List(Content(Byte)),
-    fits: Le(m, length(left)),
-) -> Eq(fit(m, append(left, right)), fit(m, left)) {
+    fits: m <= length(left),
+) -> fit(m, append(left, right)) == fit(m, left) {
     match m {
         .Zero { .Refl }
         .Succ(m1) {
@@ -805,15 +802,15 @@ pub fit_append_left = function (
 };
 
 // Bytes cut to their own length are themselves.
-pub fit_length = function (bytes: List(Content(Byte))) -> Eq(fit(length(bytes), bytes), bytes) {
+pub fit_length = function (bytes: List(Content(Byte))) -> fit(length(bytes), bytes) == bytes {
     match bytes {
         .Nil { .Refl }
         .Cons(byte, tail) { cong(function (rest) { .Cons(byte, rest) }, self(bytes = tail)) }
     }
 };
 
-pub fit_exact = function (m: Nat, bytes: List(Content(Byte)), long: Eq(length(bytes), m))
-    -> Eq(fit(m, bytes), bytes) {
+pub fit_exact = function (m: Nat, bytes: List(Content(Byte)), long: length(bytes) == m)
+    -> fit(m, bytes) == bytes {
     .Refl = long;
     fit_length(bytes = bytes)
 };
@@ -824,14 +821,14 @@ pub drop_append_exact = function (
     m: Nat,
     left: List(T),
     right: List(T),
-    long: Eq(length(left), m),
-) -> Eq(drop(m, append(left, right)), right) {
+    long: length(left) == m,
+) -> drop(m, append(left, right)) == right {
     .Refl = long;
     drop_append(left, right = right)
 };
 
 // `count` bytes of a number are `count` bytes.
-pub digits_len = function (n: Nat, count: Nat) -> Eq(length(digits(n, count)), count) {
+pub digits_len = function (n: Nat, count: Nat) -> length(digits(n, count)) == count {
     match count {
         .Zero { .Refl }
         .Succ(rest) { cong(function (k) { .Succ(k) }, self(div(n, 256), count = rest)) }
@@ -847,9 +844,9 @@ pub window_take = function (
     n: Nat,
     seen: List(Content(Byte)),
     serial: List(Content(Byte)),
-    fits: Le(m, n),
-    window: Eq(take(n, seen), fit(n, serial)),
-) -> Eq(take(m, seen), fit(m, serial)) {
+    fits: m <= n,
+    window: take(n, seen) == fit(n, serial),
+) -> take(m, seen) == fit(m, serial) {
     trans(
         sym(take_take(seen, fits)),
         trans(cong(function (list) { take(m, list) }, window), take_fit(serial, fits)),
@@ -862,9 +859,9 @@ pub window_in = function (
     n: Nat,
     seen: List(Content(Byte)),
     serial: List(Content(Byte)),
-    fits: Le(s, n),
-    window: Eq(take(n, seen), fit(n, fit(s, serial))),
-) -> Eq(take(s, seen), fit(s, serial)) {
+    fits: s <= n,
+    window: take(n, seen) == fit(n, fit(s, serial)),
+) -> take(s, seen) == fit(s, serial) {
     trans(window_take(seen, fit(s, serial), fits, window), fit_fit(serial, .LeRefl))
 };
 
@@ -874,10 +871,10 @@ pub window_drop = function (
     n: Nat,
     seen: List(Content(Byte)),
     serial: List(Content(Byte)),
-    fits: Le(k, n),
-    window: Eq(take(n, seen), fit(n, serial)),
-) -> Eq(take(sub(n, k), drop(k, seen)), fit(sub(n, k), drop(k, serial))) {
-    whole: Eq(add(k, sub(n, k)), n) = _;
+    fits: k <= n,
+    window: take(n, seen) == fit(n, serial),
+) -> take(sub(n, k), drop(k, seen)) == fit(sub(n, k), drop(k, serial)) {
+    whole: k + sub(n, k) == n = _;
     trans(
         sym(drop_take(k, sub(n, k), seen)),
         trans(
@@ -894,10 +891,10 @@ pub window_head = function (
     seen: List(Content(Byte)),
     first: List(Content(Byte)),
     second: List(Content(Byte)),
-    fits: Le(m, n),
-    long: Le(m, length(first)),
-    window: Eq(take(n, seen), fit(n, append(first, second))),
-) -> Eq(take(m, seen), fit(m, first)) {
+    fits: m <= n,
+    long: m <= length(first),
+    window: take(n, seen) == fit(n, append(first, second)),
+) -> take(m, seen) == fit(m, first) {
     trans(window_take(seen, append(first, second), fits, window), fit_append_left(first, second, long))
 };
 
@@ -909,10 +906,10 @@ pub window_skip = function (
     at: Nat,
     first: List(Content(Byte)),
     second: List(Content(Byte)),
-    fits: Le(k, n),
-    long: Eq(length(first), k),
-    window: Eq(take(n, drop(at, bytes)), fit(n, append(first, second))),
-) -> Eq(take(sub(n, k), drop(add(at, k), bytes)), fit(sub(n, k), second)) {
+    fits: k <= n,
+    long: length(first) == k,
+    window: take(n, drop(at, bytes)) == fit(n, append(first, second)),
+) -> take(sub(n, k), drop(at + k, bytes)) == fit(sub(n, k), second) {
     trans(
         cong(function (list) { take(sub(n, k), list) }, sym(drop_drop(at, k, bytes))),
         trans(
@@ -930,10 +927,10 @@ pub window_move = function (
     m: Nat,
     bytes: List(Content(Byte)),
     serial: List(Content(Byte)),
-    place: Eq(p, q),
-    count: Eq(n, m),
-    window: Eq(take(n, drop(p, bytes)), fit(n, serial)),
-) -> Eq(take(m, drop(q, bytes)), fit(m, serial)) {
+    place: p == q,
+    count: n == m,
+    window: take(n, drop(p, bytes)) == fit(n, serial),
+) -> take(m, drop(q, bytes)) == fit(m, serial) {
     .Refl = place;
     .Refl = count;
     window
@@ -944,14 +941,14 @@ pub serialize_len = function (
     layout: Layout,
     value: Rep(layout),
     at: Nat,
-    has: Eq(sized(layout), .Yes),
-) -> Eq(length(serialize(layout, value, at)), size_of(layout)) {
+    has: sized(layout) == .Yes,
+) -> length(serialize(layout, value, at)) == size_of(layout) {
     match layout {
         .Scalar(kind, size, _) { fit_len(contents(scalar_word(kind, value)), count = size) }
         .Array(element, count) {
             fit_len(
                 cells_bytes(function (item) { serialize(element, item, 0) }, size_of(element), value),
-                count = mul(count, size_of(element)),
+                count = count * size_of(element),
             )
         }
         .Unaligned(inner) { fit_len(serialize(inner, value, 0), count = size_of(inner)) }
@@ -993,34 +990,28 @@ pub reads_cells = function (
     serial: function (item: T) -> List(Content(Byte)),
     test: function (item: T) -> Bool,
     size: Nat,
-    long: function (item: T, good: Eq(test(item), .Yes)) -> Eq(length(serial(item)), size),
+    long: function (item: T, good: test(item) == .Yes) -> length(serial(item)) == size,
     each: function (
         item: T,
         at: Nat,
-        good: Eq(test(item), .Yes),
-        window: Eq(take(size, drop(at, bytes)), fit(size, serial(item))),
+        good: test(item) == .Yes,
+        window: take(size, drop(at, bytes)) == fit(size, serial(item)),
     ) -> P(item, at),
     cells: List(Content(T)),
     at: Nat,
-    good: Eq(all_cells(test, cells), .Yes),
-    window: Eq(
-        take(mul(length(cells), size), drop(at, bytes)),
-        fit(mul(length(cells), size), cells_bytes(serial, size, cells)),
-    ),
+    good: all_cells(test, cells) == .Yes,
+    window: take(length(cells) * size, drop(at, bytes)) == fit(length(cells) * size, cells_bytes(serial, size, cells)),
 ) -> ReadCells(P, size, cells, at) {
     match cells {
         .Nil { .Unit }
         .Cons(cell, rest) {
             match cell {
                 .Uninit {
-                    split: Eq(
-                        take(add(size, mul(length(rest), size)), drop(at, bytes)),
-                        fit(
-                            add(size, mul(length(rest), size)),
+                    split: take(size + length(rest) * size, drop(at, bytes)) == fit(
+                            size + length(rest) * size,
                             append(replicate(size, .Uninit), cells_bytes(serial, size, rest)),
-                        ),
-                    ) = window;
-                    left: Eq(sub(add(size, mul(length(rest), size)), size), mul(length(rest), size)) = _;
+                        ) = window;
+                    left: sub(size + length(rest) * size, size) == length(rest) * size = _;
                     after = window_skip(
                         bytes,
                         at,
@@ -1030,23 +1021,17 @@ pub reads_cells = function (
                         length_replicate(.Uninit, count = size),
                         split,
                     );
-                    next: Eq(
-                        take(mul(length(rest), size), drop(add(at, size), bytes)),
-                        fit(mul(length(rest), size), cells_bytes(serial, size, rest)),
-                    ) = window_move(bytes, cells_bytes(serial, size, rest), .Refl, left, after);
-                    self(bytes, P, serial, test, long, each, rest, add(at, size), good, next)
+                    next: take(length(rest) * size, drop(at + size, bytes)) == fit(length(rest) * size, cells_bytes(serial, size, rest)) = window_move(bytes, cells_bytes(serial, size, rest), .Refl, left, after);
+                    self(bytes, P, serial, test, long, each, rest, at + size, good, next)
                 }
                 .Init(item) {
                     parts = both_yes(good);
                     known = long(item, parts.left);
-                    split: Eq(
-                        take(add(size, mul(length(rest), size)), drop(at, bytes)),
-                        fit(
-                            add(size, mul(length(rest), size)),
+                    split: take(size + length(rest) * size, drop(at, bytes)) == fit(
+                            size + length(rest) * size,
                             append(serial(item), cells_bytes(serial, size, rest)),
-                        ),
-                    ) = window;
-                    here: Eq(take(size, drop(at, bytes)), fit(size, serial(item))) = window_head(
+                        ) = window;
+                    here: take(size, drop(at, bytes)) == fit(size, serial(item)) = window_head(
                         drop(at, bytes),
                         serial(item),
                         cells_bytes(serial, size, rest),
@@ -1063,14 +1048,11 @@ pub reads_cells = function (
                         known,
                         split,
                     );
-                    left: Eq(sub(add(size, mul(length(rest), size)), size), mul(length(rest), size)) = _;
-                    next: Eq(
-                        take(mul(length(rest), size), drop(add(at, size), bytes)),
-                        fit(mul(length(rest), size), cells_bytes(serial, size, rest)),
-                    ) = window_move(bytes, cells_bytes(serial, size, rest), .Refl, left, after);
+                    left: sub(size + length(rest) * size, size) == length(rest) * size = _;
+                    next: take(length(rest) * size, drop(at + size, bytes)) == fit(length(rest) * size, cells_bytes(serial, size, rest)) = window_move(bytes, cells_bytes(serial, size, rest), .Refl, left, after);
                     (
                         each(item, at, parts.left, here),
-                        self(bytes, P, serial, test, long, each, rest, add(at, size), parts.right, next),
+                        self(bytes, P, serial, test, long, each, rest, at + size, parts.right, next),
                     )
                 }
             }
@@ -1094,16 +1076,16 @@ pub reads_niche = function (
     word: List(Content(Byte)),
     apart: Bool,
     Held: ghost Type,
-    long: Eq(length(word), width),
-    fits: Le(add(niche, width), size),
-    laid: Eq(pick(b, apart, .Yes), .Yes),
-    chain: function (laid: Eq(apart, .Yes), window: Eq(take(size, drop(at, bytes)), fit(size, records))) -> Held,
-    window: Eq(take(size, drop(at, bytes)), fit(size, pick(b, records, append(replicate(niche, .Uninit), word)))),
-) -> Pick(b, Held, Eq(take(width, drop(add(at, niche), bytes)), word)) {
+    long: length(word) == width,
+    fits: niche + width <= size,
+    laid: pick(b, apart, .Yes) == .Yes,
+    chain: function (laid: apart == .Yes, window: take(size, drop(at, bytes)) == fit(size, records)) -> Held,
+    window: take(size, drop(at, bytes)) == fit(size, pick(b, records, append(replicate(niche, .Uninit), word))),
+) -> Pick(b, Held, take(width, drop(at + niche, bytes)) == word) {
     match b {
         .Yes { chain(laid, window) }
         .No {
-            before: Le(niche, size) = _;
+            before: niche <= size = _;
             past = window_skip(
                 bytes,
                 at,
@@ -1113,8 +1095,8 @@ pub reads_niche = function (
                 length_replicate(.Uninit, T = Content(Byte), count = niche),
                 window,
             );
-            inside: Le(width, sub(size, niche)) = _;
-            got = window_take(drop(add(at, niche), bytes), word, inside, past);
+            inside: width <= sub(size, niche) = _;
+            got = window_take(drop(at + niche, bytes), word, inside, past);
             trans(got, fit_exact(long))
         }
     }
@@ -1131,11 +1113,8 @@ pub reads_in = function (
     at: Nat,
     from: Nat,
     room: Nat,
-    laid: Eq(apart_in(layout, value, from, room), .Yes),
-    window: Eq(
-        take(sub(room, from), drop(add(from, at), bytes)),
-        fit(sub(room, from), serialize(layout, value, from)),
-    ),
+    laid: apart_in(layout, value, from, room) == .Yes,
+    window: take(sub(room, from), drop(from + at, bytes)) == fit(sub(room, from), serialize(layout, value, from)),
 ) -> Reads(layout, value, bytes, at) {
     match layout {
         .Scalar(kind, size, _) {
@@ -1152,14 +1131,11 @@ pub reads_in = function (
             p2 = both_yes(p1.right);
             p3 = both_yes(p2.right);
             p4 = both_yes(p3.right);
-            long: Eq(length(value), count) = equal_eq(p3.left);
+            long: length(value) == count = equal_eq(p3.left);
             serial = cells_bytes(function (item) { serialize(element, item, 0) }, size_of(element), value);
             inside = window_in(drop(at, bytes), serial, at_most_le(p2.left), window);
-            cell_count = cong(function (n) { mul(n, size_of(element)) }, sym(long));
-            counted: Eq(
-                take(mul(length(value), size_of(element)), drop(at, bytes)),
-                fit(mul(length(value), size_of(element)), serial),
-            ) = window_move(bytes, serial, .Refl, cell_count, inside);
+            cell_count = cong(function (n) { n * size_of(element) }, sym(long));
+            counted: take(length(value) * size_of(element), drop(at, bytes)) == fit(length(value) * size_of(element), serial) = window_move(bytes, serial, .Refl, cell_count, inside);
             cells = reads_cells(
                 bytes,
                 function (cell, from) { Reads(element, cell, bytes, from) },
@@ -1196,39 +1172,36 @@ pub reads_in = function (
             p2 = both_yes(p1.right);
             p3 = both_yes(p2.right);
             p4 = both_yes(p3.right);
-            begins: Le(from, offset) = at_most_le(p1.left);
-            ends: Le(add(offset, size_of(part)), room) = at_most_le(p2.left);
+            begins: from <= offset = at_most_le(p1.left);
+            ends: offset + size_of(part) <= room = at_most_le(p2.left);
             head = serialize(part, value.head, 0);
-            tail = serialize(rest, value.tail, add(offset, size_of(part)));
+            tail = serialize(rest, value.tail, offset + size_of(part));
             long = serialize_len(part, value.head, 0, p3.left);
-            gap: Le(sub(offset, from), sub(room, from)) = _;
+            gap: sub(offset, from) <= sub(room, from) = _;
             padded = window_skip(
                 bytes,
-                add(from, at),
+                from + at,
                 replicate(sub(offset, from), .Uninit),
                 append(head, tail),
                 gap,
                 length_replicate(.Uninit, count = sub(offset, from)),
                 window,
             );
-            place: Eq(add(add(from, at), sub(offset, from)), add(at, offset)) = _;
-            count: Eq(sub(sub(room, from), sub(offset, from)), sub(room, offset)) = _;
-            body: Eq(
-                take(sub(room, offset), drop(add(at, offset), bytes)),
-                fit(sub(room, offset), append(head, tail)),
-            ) = window_move(bytes, append(head, tail), place, count, padded);
-            inside: Le(size_of(part), sub(room, offset)) = _;
-            covered: Le(size_of(part), length(head)) = _;
-            here: Eq(take(size_of(part), drop(add(at, offset), bytes)), fit(size_of(part), head)) =
-                window_head(drop(add(at, offset), bytes), head, tail, inside, covered, body);
-            after = window_skip(bytes, add(at, offset), head, tail, inside, long, body);
-            end = add(offset, size_of(part));
-            next_place: Eq(add(add(at, offset), size_of(part)), add(end, at)) = _;
-            next_count: Eq(sub(sub(room, offset), size_of(part)), sub(room, end)) = _;
-            next: Eq(take(sub(room, end), drop(add(end, at), bytes)), fit(sub(room, end), tail)) =
+            place: from + at + sub(offset, from) == at + offset = _;
+            count: sub(sub(room, from), sub(offset, from)) == sub(room, offset) = _;
+            body: take(sub(room, offset), drop(at + offset, bytes)) == fit(sub(room, offset), append(head, tail)) = window_move(bytes, append(head, tail), place, count, padded);
+            inside: size_of(part) <= sub(room, offset) = _;
+            covered: size_of(part) <= length(head) = _;
+            here: take(size_of(part), drop(at + offset, bytes)) == fit(size_of(part), head) =
+                window_head(drop(at + offset, bytes), head, tail, inside, covered, body);
+            after = window_skip(bytes, at + offset, head, tail, inside, long, body);
+            end = offset + size_of(part);
+            next_place: at + offset + size_of(part) == end + at = _;
+            next_count: sub(sub(room, offset), size_of(part)) == sub(room, end) = _;
+            next: take(sub(room, end), drop(end + at, bytes)) == fit(sub(room, end), tail) =
                 window_move(bytes, tail, next_place, next_count, after);
             (
-                self(part, value.head, bytes, add(at, offset), 0, size_of(part), p4.left, here),
+                self(part, value.head, bytes, at + offset, 0, size_of(part), p4.left, here),
                 self(rest, value.tail, bytes, at, end, room, p4.right, next),
             )
         }
@@ -1240,24 +1213,24 @@ pub reads_in = function (
             p2 = both_yes(p1.right);
             p3 = both_yes(p2.right);
             p4 = both_yes(p3.right);
-            before: Le(tag, start) = at_most_le(p3.left, a = tag, b = start);
-            inner: Le(start, size) = at_most_le(p4.left);
+            before: tag <= start = at_most_le(p3.left, a = tag, b = start);
+            inner: start <= size = at_most_le(p4.left);
             word = contents(digits(choice(ctors, value), tag));
             lead = fit(start, word);
             records = serialize(ctors, value, 0);
             inside = window_in(drop(at, bytes), append(lead, records), at_most_le(p2.left), window);
-            lead_long: Eq(length(lead), start) = fit_len(word, count = start);
-            tag_fits: Le(tag, size) = _;
-            tag_covered: Le(tag, length(lead)) = _;
-            first: Eq(take(tag, drop(at, bytes)), fit(tag, lead)) =
+            lead_long: length(lead) == start = fit_len(word, count = start);
+            tag_fits: tag <= size = _;
+            tag_covered: tag <= length(lead) = _;
+            first: take(tag, drop(at, bytes)) == fit(tag, lead) =
                 window_head(drop(at, bytes), lead, records, tag_fits, tag_covered, inside);
-            word_long: Eq(length(word), tag) = trans(
+            word_long: length(word) == tag = trans(
                 length_contents(digits(choice(ctors, value), tag)),
                 digits_len(choice(ctors, value), count = tag),
             );
             read_tag = trans(first, trans(fit_fit(word, before), fit_exact(word_long)));
             after = window_skip(bytes, at, lead, records, inner, lead_long, inside);
-            (read_tag, self(ctors, value, bytes, add(at, start), 0, sub(size, start), p4.right, after))
+            (read_tag, self(ctors, value, bytes, at + start, 0, sub(size, start), p4.right, after))
         }
         .Untagged(_, _, _) { match laid { } }
         .Choice(record, rest) {
@@ -1283,7 +1256,7 @@ pub reads_in = function (
             records = serialize(ctors, value, 0);
             chosen = pick(is_held(ctors, value, held), records, append(replicate(niche, .Uninit), word));
             inside = window_in(drop(at, bytes), chosen, at_most_le(p2.left), window);
-            long: Eq(length(word), width) =
+            long: length(word) == width =
                 trans(length_contents(digits(taken, width)), digits_len(taken, count = width));
             reads_niche(
                 is_held(ctors, value, held),
@@ -1310,7 +1283,7 @@ pub reads_in = function (
 pub reads_serialize = function (
     layout: Layout,
     value: Rep(layout),
-    laid: Eq(laid_apart(layout, value), .Yes),
+    laid: laid_apart(layout, value) == .Yes,
 ) -> Reads(layout, value, fit(size_of(layout), serialize(layout, value, 0)), 0) {
     reads_in(
         layout,
@@ -1329,11 +1302,11 @@ pub reads_serialize = function (
 // niche inside the type, and each word as long as its scalar. It is what the
 // layout computes (lang.md 2.10, 5), said where the type or the value is not
 // seen.
-pub extern layout_apart: function (T: Type, value: T, whole: Eq(whole(layout(T)), .Yes))
-    -> Eq(laid_apart(layout(T), rep(value)), .Yes);
+pub extern layout_apart: function (T: Type, value: T, whole: whole(layout(T)) == .Yes)
+    -> laid_apart(layout(T), rep(value)) == .Yes;
 
 // The bytes of a value of a whole type are read back by its layout.
-pub reads_to_bytes = function (T: Type, item: T, whole: Eq(whole(layout(T)), .Yes))
+pub reads_to_bytes = function (T: Type, item: T, whole: whole(layout(T)) == .Yes)
     -> Reads(layout(T), rep(item), to_bytes(item), 0) {
     reads_serialize(layout(T), rep(item), layout_apart(item, whole))
 };
@@ -1346,7 +1319,7 @@ pub reads_to_bytes = function (T: Type, item: T, whole: Eq(whole(layout(T)), .Ye
 
 // `count` bytes of `bytes` from `at` on are .Uninit.
 pub Blank = function (bytes: List(Content(Byte)), at: Nat, count: Nat) -> ghost Type {
-    Eq(take(count, drop(at, bytes)), replicate(count, .Uninit))
+    take(count, drop(at, bytes)) == replicate(count, .Uninit)
 };
 
 // The cells of an array in `bytes`, the first at `at` and `size` bytes each:
@@ -1364,8 +1337,8 @@ pub PadCells = function (
         .Nil { Unit }
         .Cons(cell, rest) {
             match cell {
-                .Uninit { (here: Blank(bytes, at, size), tail: self(P, bytes, size, rest, add(at, size))) }
-                .Init(value) { (head: P(value, at), tail: self(P, bytes, size, rest, add(at, size))) }
+                .Uninit { (here: Blank(bytes, at, size), tail: self(P, bytes, size, rest, at + size)) }
+                .Init(value) { (head: P(value, at), tail: self(P, bytes, size, rest, at + size)) }
             }
         }
     }
@@ -1387,10 +1360,10 @@ pub PadsIn = function (
     room: Nat,
 ) -> ghost Type {
     match layout {
-        .Scalar(_, size, _) { Blank(bytes, add(at, size), sub(room, size)) }
+        .Scalar(_, size, _) { Blank(bytes, at + size, sub(room, size)) }
         .Array(element, count) {
             (
-                after: Blank(bytes, add(at, mul(count, size_of(element))), sub(room, mul(count, size_of(element)))),
+                after: Blank(bytes, at + count * size_of(element), sub(room, count * size_of(element))),
                 cells: PadCells(
                     function (cell, place) { self(element, cell, bytes, place, 0, size_of(element)) },
                     bytes,
@@ -1402,31 +1375,31 @@ pub PadsIn = function (
         }
         .Unaligned(inner) {
             (
-                after: Blank(bytes, add(at, size_of(inner)), sub(room, size_of(inner))),
+                after: Blank(bytes, at + size_of(inner), sub(room, size_of(inner))),
                 inner: self(inner, value, bytes, at, 0, size_of(inner)),
             )
         }
         .Record(fields, size, _) {
-            (after: Blank(bytes, add(at, size), sub(room, size)), fields: self(fields, value, bytes, at, 0, size))
+            (after: Blank(bytes, at + size, sub(room, size)), fields: self(fields, value, bytes, at, 0, size))
         }
         .Field(offset, part, rest) {
             (
-                gap: Blank(bytes, add(from, at), sub(offset, from)),
-                head: self(part, value.head, bytes, add(at, offset), 0, size_of(part)),
-                tail: self(rest, value.tail, bytes, at, add(offset, size_of(part)), room),
+                gap: Blank(bytes, from + at, sub(offset, from)),
+                head: self(part, value.head, bytes, at + offset, 0, size_of(part)),
+                tail: self(rest, value.tail, bytes, at, offset + size_of(part), room),
             )
         }
         .Erased(rest) { self(rest, value, bytes, at, from, room) }
-        .End { Blank(bytes, add(from, at), sub(room, from)) }
+        .End { Blank(bytes, from + at, sub(room, from)) }
         .Tagged(ctors, tag, start, size, _) {
             (
-                after: Blank(bytes, add(at, size), sub(room, size)),
-                gap: Blank(bytes, add(at, tag), sub(start, tag)),
-                record: self(ctors, value, bytes, add(at, start), 0, sub(size, start)),
+                after: Blank(bytes, at + size, sub(room, size)),
+                gap: Blank(bytes, at + tag, sub(start, tag)),
+                record: self(ctors, value, bytes, at + start, 0, sub(size, start)),
             )
         }
         .Untagged(ctors, size, _) {
-            (after: Blank(bytes, add(at, size), sub(room, size)), record: self(ctors, value, bytes, at, 0, size))
+            (after: Blank(bytes, at + size, sub(room, size)), record: self(ctors, value, bytes, at, 0, size))
         }
         .Choice(record, rest) {
             OnSide(
@@ -1438,13 +1411,13 @@ pub PadsIn = function (
         .Last(record) { self(record, value, bytes, at, 0, room) }
         .Niche(ctors, held, niche, width, _, size, _) {
             (
-                after: Blank(bytes, add(at, size), sub(room, size)),
+                after: Blank(bytes, at + size, sub(room, size)),
                 inside: Pick(
                     is_held(ctors, value, held),
                     self(ctors, value, bytes, at, 0, size),
                     (
                         before: Blank(bytes, at, niche),
-                        past: Blank(bytes, add(add(at, niche), width), sub(size, add(niche, width))),
+                        past: Blank(bytes, at + niche + width, sub(size, niche + width)),
                     ),
                 ),
             )
@@ -1459,7 +1432,7 @@ pub Pads = function (layout: Layout, value: Rep(layout), bytes: List(Content(Byt
 };
 
 // `count` contents cut from no bytes are .Uninit.
-pub fit_nil = function (count: Nat) -> Eq(fit(count, .Nil), replicate(count, .Uninit)) {
+pub fit_nil = function (count: Nat) -> fit(count, .Nil) == replicate(count, .Uninit) {
     match count {
         .Zero { .Refl }
         .Succ(rest) { cong(function (list) { .Cons(.Uninit, list) }, self(rest)) }
@@ -1472,8 +1445,8 @@ pub fit_append = function (
     right: List(Content(Byte)),
     k: Nat,
     m: Nat,
-    long: Eq(length(left), k),
-) -> Eq(fit(add(k, m), append(left, right)), append(left, fit(m, right))) {
+    long: length(left) == k,
+) -> fit(k + m, append(left, right)) == append(left, fit(m, right)) {
     .Refl = long;
     match left {
         .Nil { .Refl }
@@ -1483,7 +1456,7 @@ pub fit_append = function (
 
 // The first `k + m` items are the first `k`, then `m` of what follows them.
 pub take_add = function (T: Type, k: Nat, m: Nat, items: List(T))
-    -> Eq(take(add(k, m), items), append(take(k, items), take(m, drop(k, items)))) {
+    -> take(k + m, items) == append(take(k, items), take(m, drop(k, items))) {
     match k {
         .Zero { .Refl }
         .Succ(k1) {
@@ -1513,12 +1486,12 @@ pub exact_join = function (
     second: List(Content(Byte)),
     k: Nat,
     m: Nat,
-    long: Eq(length(first), k),
-    head: Eq(first, take(k, drop(p, bytes))),
-    tail: Eq(fit(m, second), take(m, drop(add(p, k), bytes))),
-) -> Eq(fit(add(k, m), append(first, second)), take(add(k, m), drop(p, bytes))) {
+    long: length(first) == k,
+    head: first == take(k, drop(p, bytes)),
+    tail: fit(m, second) == take(m, drop(p + k, bytes)),
+) -> fit(k + m, append(first, second)) == take(k + m, drop(p, bytes)) {
     seen = drop(p, bytes);
-    rest: Eq(fit(m, second), take(m, drop(k, seen))) =
+    rest: fit(m, second) == take(m, drop(k, seen)) =
         trans(tail, cong(function (list) { take(m, list) }, sym(drop_drop(p, k, bytes))));
     trans(
         fit_append(first, second, m, long),
@@ -1536,12 +1509,12 @@ pub exact_pad = function (
     first: List(Content(Byte)),
     k: Nat,
     m: Nat,
-    long: Eq(length(first), k),
-    head: Eq(first, take(k, drop(p, bytes))),
-    blank: Blank(bytes, add(p, k), m),
-) -> Eq(fit(add(k, m), first), take(add(k, m), drop(p, bytes))) {
+    long: length(first) == k,
+    head: first == take(k, drop(p, bytes)),
+    blank: Blank(bytes, p + k, m),
+) -> fit(k + m, first) == take(k + m, drop(p, bytes)) {
     joined = exact_join(bytes, p, .Nil, m, long, head, trans(fit_nil(m), sym(blank)));
-    trans(cong(function (list) { fit(add(k, m), list) }, sym(append_nil(list = first))), joined)
+    trans(cong(function (list) { fit(k + m, list) }, sym(append_nil(list = first))), joined)
 };
 
 // A window at a place and of a length written another way.
@@ -1552,10 +1525,10 @@ pub exact_move = function (
     m: Nat,
     bytes: List(Content(Byte)),
     serial: List(Content(Byte)),
-    place: Eq(p, q),
-    count: Eq(n, m),
-    exact: Eq(fit(n, serial), take(n, drop(p, bytes))),
-) -> Eq(fit(m, serial), take(m, drop(q, bytes))) {
+    place: p == q,
+    count: n == m,
+    exact: fit(n, serial) == take(n, drop(p, bytes)),
+) -> fit(m, serial) == take(m, drop(q, bytes)) {
     .Refl = place;
     .Refl = count;
     exact
@@ -1569,13 +1542,13 @@ pub exact_room = function (
     serial: List(Content(Byte)),
     size: Nat,
     room: Nat,
-    fits: Le(size, room),
-    long: Eq(length(serial), size),
-    here: Eq(serial, take(size, drop(at, bytes))),
-    after: Blank(bytes, add(at, size), sub(room, size)),
-) -> Eq(fit(room, serial), take(room, drop(at, bytes))) {
+    fits: size <= room,
+    long: length(serial) == size,
+    here: serial == take(size, drop(at, bytes)),
+    after: Blank(bytes, at + size, sub(room, size)),
+) -> fit(room, serial) == take(room, drop(at, bytes)) {
     padded = exact_pad(bytes, at, sub(room, size), long, here, after);
-    count: Eq(add(size, sub(room, size)), room) = _;
+    count: size + sub(room, size) == room = _;
     exact_move(bytes, serial, .Refl, count, padded)
 };
 
@@ -1589,29 +1562,26 @@ pub exact_cells = function (
     serial: function (item: T) -> List(Content(Byte)),
     test: function (item: T) -> Bool,
     size: Nat,
-    long: function (item: T, good: Eq(test(item), .Yes)) -> Eq(length(serial(item)), size),
-    each: function (item: T, at: Nat, good: Eq(test(item), .Yes), read: R(item, at), pad: Q(item, at))
-        -> Eq(fit(size, serial(item)), take(size, drop(at, bytes))),
+    long: function (item: T, good: test(item) == .Yes) -> length(serial(item)) == size,
+    each: function (item: T, at: Nat, good: test(item) == .Yes, read: R(item, at), pad: Q(item, at))
+        -> fit(size, serial(item)) == take(size, drop(at, bytes)),
     cells: List(Content(T)),
     at: Nat,
-    good: Eq(all_cells(test, cells), .Yes),
+    good: all_cells(test, cells) == .Yes,
     read: ReadCells(R, size, cells, at),
     pads: PadCells(Q, bytes, size, cells, at),
-) -> Eq(
-    fit(mul(length(cells), size), cells_bytes(serial, size, cells)),
-    take(mul(length(cells), size), drop(at, bytes)),
-) {
+) -> fit(length(cells) * size, cells_bytes(serial, size, cells)) == take(length(cells) * size, drop(at, bytes)) {
     match cells {
         .Nil { .Refl }
         .Cons(cell, rest) {
             match cell {
                 .Uninit {
-                    after = self(bytes, R, Q, serial, test, long, each, rest, add(at, size), good, read, pads.tail);
+                    after = self(bytes, R, Q, serial, test, long, each, rest, at + size, good, read, pads.tail);
                     exact_join(
                         bytes,
                         at,
                         cells_bytes(serial, size, rest),
-                        mul(length(rest), size),
+                        length(rest) * size,
                         length_replicate(.Uninit, T = Content(Byte), count = size),
                         sym(pads.here),
                         after,
@@ -1630,12 +1600,12 @@ pub exact_cells = function (
                         long,
                         each,
                         rest,
-                        add(at, size),
+                        at + size,
                         parts.right,
                         read.tail,
                         pads.tail,
                     );
-                    exact_join(bytes, at, cells_bytes(serial, size, rest), mul(length(rest), size), known, here, after)
+                    exact_join(bytes, at, cells_bytes(serial, size, rest), length(rest) * size, known, here, after)
                 }
             }
         }
@@ -1657,36 +1627,36 @@ pub exact_niche = function (
     apart: Bool,
     Held: ghost Type,
     Free: ghost Type,
-    long: Eq(length(word), width),
-    fits: Le(add(niche, width), size),
-    laid: Eq(pick(b, apart, .Yes), .Yes),
-    chain: function (laid: Eq(apart, .Yes), read: Held, pads: Free)
-        -> Eq(fit(size, records), take(size, drop(at, bytes))),
-    read: Pick(b, Held, Eq(take(width, drop(add(at, niche), bytes)), word)),
+    long: length(word) == width,
+    fits: niche + width <= size,
+    laid: pick(b, apart, .Yes) == .Yes,
+    chain: function (laid: apart == .Yes, read: Held, pads: Free)
+        -> fit(size, records) == take(size, drop(at, bytes)),
+    read: Pick(b, Held, take(width, drop(at + niche, bytes)) == word),
     pads: Pick(
         b,
         Free,
         (
             before: Blank(bytes, at, niche),
-            past: Blank(bytes, add(add(at, niche), width), sub(size, add(niche, width))),
+            past: Blank(bytes, at + niche + width, sub(size, niche + width)),
         ),
     ),
-) -> Eq(fit(size, pick(b, records, append(replicate(niche, .Uninit), word))), take(size, drop(at, bytes))) {
+) -> fit(size, pick(b, records, append(replicate(niche, .Uninit), word))) == take(size, drop(at, bytes)) {
     match b {
         .Yes { chain(laid, read, pads) }
         .No {
-            rest = sub(size, add(niche, width));
-            tail = exact_pad(bytes, add(at, niche), rest, long, sym(read), pads.past);
+            rest = sub(size, niche + width);
+            tail = exact_pad(bytes, at + niche, rest, long, sym(read), pads.past);
             joined = exact_join(
                 bytes,
                 at,
                 word,
-                add(width, rest),
+                width + rest,
                 length_replicate(.Uninit, T = Content(Byte), count = niche),
                 sym(pads.before),
                 tail,
             );
-            count: Eq(add(niche, add(width, rest)), size) = _;
+            count: niche + { width + rest } == size = _;
             exact_move(bytes, append(replicate(niche, .Uninit), word), .Refl, count, joined)
         }
     }
@@ -1703,13 +1673,10 @@ pub exact_in = function (
     at: Nat,
     from: Nat,
     room: Nat,
-    laid: Eq(apart_in(layout, value, from, room), .Yes),
+    laid: apart_in(layout, value, from, room) == .Yes,
     read: Reads(layout, value, bytes, at),
     pads: PadsIn(layout, value, bytes, at, from, room),
-) -> Eq(
-    fit(sub(room, from), serialize(layout, value, from)),
-    take(sub(room, from), drop(add(from, at), bytes)),
-) {
+) -> fit(sub(room, from), serialize(layout, value, from)) == take(sub(room, from), drop(from + at, bytes)) {
     match layout {
         .Scalar(kind, size, _) {
             parts = both_yes(laid);
@@ -1717,7 +1684,7 @@ pub exact_in = function (
             rest = both_yes(parts.right);
             word = contents(scalar_word(kind, value));
             long = trans(length_contents(scalar_word(kind, value)), equal_eq(rest.right));
-            here: Eq(fit(size, word), take(size, drop(at, bytes))) = trans(fit_exact(long), sym(read));
+            here: fit(size, word) == take(size, drop(at, bytes)) = trans(fit_exact(long), sym(read));
             exact_room(bytes, at, at_most_le(rest.left), fit_len(word, count = size), here, pads)
         }
         .Array(element, count) {
@@ -1744,14 +1711,14 @@ pub exact_in = function (
                 pads.cells,
                 size = size_of(element),
             );
-            counted = cong(function (n) { mul(n, size_of(element)) }, read.long);
-            here: Eq(fit(mul(count, size_of(element)), serial), take(mul(count, size_of(element)), drop(at, bytes))) =
+            counted = cong(function (n) { n * size_of(element) }, read.long);
+            here: fit(count * size_of(element), serial) == take(count * size_of(element), drop(at, bytes)) =
                 exact_move(bytes, serial, .Refl, counted, cells);
             exact_room(
                 bytes,
                 at,
                 at_most_le(p2.left),
-                fit_len(serial, count = mul(count, size_of(element))),
+                fit_len(serial, count = count * size_of(element)),
                 here,
                 pads.after,
             )
@@ -1761,7 +1728,7 @@ pub exact_in = function (
             .Refl = equal_eq(parts.left, a = from, b = 0);
             rest = both_yes(parts.right);
             serial = serialize(inner, value, 0);
-            here: Eq(fit(size_of(inner), serial), take(size_of(inner), drop(at, bytes))) =
+            here: fit(size_of(inner), serial) == take(size_of(inner), drop(at, bytes)) =
                 self(inner, value, bytes, at, 0, size_of(inner), rest.right, read, pads.inner);
             exact_room(bytes, at, at_most_le(rest.left), fit_len(serial, count = size_of(inner)), here, pads.after)
         }
@@ -1770,7 +1737,7 @@ pub exact_in = function (
             .Refl = equal_eq(parts.left, a = from, b = 0);
             rest = both_yes(parts.right);
             serial = serialize(fields, value, 0);
-            here: Eq(fit(size, serial), take(size, drop(at, bytes))) =
+            here: fit(size, serial) == take(size, drop(at, bytes)) =
                 self(fields, value, bytes, at, 0, size, rest.right, read, pads.fields);
             exact_room(bytes, at, at_most_le(rest.left), fit_len(serial, count = size), here, pads.after)
         }
@@ -1779,33 +1746,33 @@ pub exact_in = function (
             p2 = both_yes(p1.right);
             p3 = both_yes(p2.right);
             p4 = both_yes(p3.right);
-            begins: Le(from, offset) = at_most_le(p1.left);
-            ends: Le(add(offset, size_of(part)), room) = at_most_le(p2.left);
-            end = add(offset, size_of(part));
+            begins: from <= offset = at_most_le(p1.left);
+            ends: offset + size_of(part) <= room = at_most_le(p2.left);
+            end = offset + size_of(part);
             head = serialize(part, value.head, 0);
             tail = serialize(rest, value.tail, end);
             long = serialize_len(part, value.head, 0, p3.left);
-            first: Eq(fit(size_of(part), head), take(size_of(part), drop(add(at, offset), bytes))) =
-                self(part, value.head, bytes, add(at, offset), 0, size_of(part), p4.left, read.head, pads.head);
+            first: fit(size_of(part), head) == take(size_of(part), drop(at + offset, bytes)) =
+                self(part, value.head, bytes, at + offset, 0, size_of(part), p4.left, read.head, pads.head);
             here = trans(sym(fit_exact(long)), first);
-            next: Eq(fit(sub(room, end), tail), take(sub(room, end), drop(add(end, at), bytes))) =
+            next: fit(sub(room, end), tail) == take(sub(room, end), drop(end + at, bytes)) =
                 self(rest, value.tail, bytes, at, end, room, p4.right, read.tail, pads.tail);
-            next_place: Eq(add(end, at), add(add(at, offset), size_of(part))) = _;
+            next_place: end + at == at + offset + size_of(part) = _;
             after = exact_move(bytes, tail, next_place, .Refl, next);
-            body = exact_join(bytes, add(at, offset), tail, sub(room, end), long, here, after);
+            body = exact_join(bytes, at + offset, tail, sub(room, end), long, here, after);
             gap = sub(offset, from);
-            place: Eq(add(at, offset), add(add(from, at), gap)) = _;
+            place: at + offset == from + at + gap = _;
             moved = exact_move(bytes, append(head, tail), place, .Refl, body);
             joined = exact_join(
                 bytes,
-                add(from, at),
+                from + at,
                 append(head, tail),
-                add(size_of(part), sub(room, end)),
+                size_of(part) + sub(room, end),
                 length_replicate(.Uninit, T = Content(Byte), count = gap),
                 sym(pads.gap),
                 moved,
             );
-            count: Eq(add(gap, add(size_of(part), sub(room, end))), sub(room, from)) = _;
+            count: gap + { size_of(part) + sub(room, end) } == sub(room, from) = _;
             exact_move(bytes, append(replicate(gap, .Uninit), append(head, tail)), .Refl, count, joined)
         }
         .Erased(rest) { self(rest, value, bytes, at, from, room, laid, read, pads) }
@@ -1816,23 +1783,23 @@ pub exact_in = function (
             p2 = both_yes(p1.right);
             p3 = both_yes(p2.right);
             p4 = both_yes(p3.right);
-            before: Le(tag, start) = at_most_le(p3.left, a = tag, b = start);
-            inner: Le(start, size) = at_most_le(p4.left);
+            before: tag <= start = at_most_le(p3.left, a = tag, b = start);
+            inner: start <= size = at_most_le(p4.left);
             word = contents(digits(choice(ctors, value), tag));
             lead = fit(start, word);
             records = serialize(ctors, value, 0);
-            word_long: Eq(length(word), tag) = trans(
+            word_long: length(word) == tag = trans(
                 length_contents(digits(choice(ctors, value), tag)),
                 digits_len(choice(ctors, value), count = tag),
             );
             padded = exact_pad(bytes, at, sub(start, tag), word_long, sym(read.tag), pads.gap);
-            tag_count: Eq(add(tag, sub(start, tag)), start) = _;
-            first: Eq(lead, take(start, drop(at, bytes))) = exact_move(bytes, word, .Refl, tag_count, padded);
-            record: Eq(fit(sub(size, start), records), take(sub(size, start), drop(add(at, start), bytes))) =
-                self(ctors, value, bytes, add(at, start), 0, sub(size, start), p4.right, read.record, pads.record);
+            tag_count: tag + sub(start, tag) == start = _;
+            first: lead == take(start, drop(at, bytes)) = exact_move(bytes, word, .Refl, tag_count, padded);
+            record: fit(sub(size, start), records) == take(sub(size, start), drop(at + start, bytes)) =
+                self(ctors, value, bytes, at + start, 0, sub(size, start), p4.right, read.record, pads.record);
             joined = exact_join(bytes, at, records, sub(size, start), fit_len(word, count = start), first, record);
-            count: Eq(add(start, sub(size, start)), size) = _;
-            here: Eq(fit(size, append(lead, records)), take(size, drop(at, bytes))) =
+            count: start + sub(size, start) == size = _;
+            here: fit(size, append(lead, records)) == take(size, drop(at, bytes)) =
                 exact_move(bytes, append(lead, records), .Refl, count, joined);
             exact_room(
                 bytes,
@@ -1866,9 +1833,9 @@ pub exact_in = function (
             word = contents(digits(taken, width));
             records = serialize(ctors, value, 0);
             chosen = pick(is_held(ctors, value, held), records, append(replicate(niche, .Uninit), word));
-            long: Eq(length(word), width) =
+            long: length(word) == width =
                 trans(length_contents(digits(taken, width)), digits_len(taken, count = width));
-            here: Eq(fit(size, chosen), take(size, drop(at, bytes))) = exact_niche(
+            here: fit(size, chosen) == take(size, drop(at, bytes)) = exact_niche(
                 is_held(ctors, value, held),
                 bytes,
                 at,
@@ -1897,14 +1864,14 @@ pub exact_reads = function (
     layout: Layout,
     value: Rep(layout),
     bytes: List(Content(Byte)),
-    laid: Eq(laid_apart(layout, value), .Yes),
-    long: Eq(length(bytes), size_of(layout)),
+    laid: laid_apart(layout, value) == .Yes,
+    long: length(bytes) == size_of(layout),
     read: Reads(layout, value, bytes, 0),
     pads: Pads(layout, value, bytes, 0),
-) -> Eq(fit(size_of(layout), serialize(layout, value, 0)), bytes) {
-    window: Eq(fit(size_of(layout), serialize(layout, value, 0)), take(size_of(layout), bytes)) =
+) -> fit(size_of(layout), serialize(layout, value, 0)) == bytes {
+    window: fit(size_of(layout), serialize(layout, value, 0)) == take(size_of(layout), bytes) =
         exact_in(layout, value, bytes, 0, 0, size_of(layout), laid, read, pads);
-    past: Le(length(bytes), size_of(layout)) = _;
+    past: length(bytes) <= size_of(layout) = _;
     trans(window, take_past(past, list = bytes))
 };
 
@@ -1914,11 +1881,11 @@ pub exact_to_bytes = function (
     T: Type,
     item: T,
     bytes: List(Content(Byte)),
-    whole: Eq(whole(layout(T)), .Yes),
-    long: Eq(length(bytes), size(T)),
+    whole: whole(layout(T)) == .Yes,
+    long: length(bytes) == size(T),
     read: Reads(layout(T), rep(item), bytes, 0),
     pads: Pads(layout(T), rep(item), bytes, 0),
-) -> Eq(to_bytes(item), bytes) {
+) -> to_bytes(item) == bytes {
     exact_reads(layout(T), rep(item), layout_apart(item, whole), long, read, pads)
 };
 
@@ -1933,11 +1900,11 @@ pub exact_to_bytes = function (
 // The bytes of a cell are as large as the cell, and the other way (lang.md
 // 3.1). Each proof is a lemma of its own and no hole in a body: a hole is read
 // at its site, and a call of bytes_of or value_at is unfolded at many.
-bytes_fit = function (T: Type) -> Le(size(Array(Byte, size(T))), size(T)) {
+bytes_fit = function (T: Type) -> size(Array(Byte, size(T))) <= size(T) {
     _
 };
 
-fits_bytes = function (T: Type) -> Le(size(T), size(Array(Byte, size(T)))) {
+fits_bytes = function (T: Type) -> size(T) <= size(Array(Byte, size(T))) {
     _
 };
 
@@ -1962,7 +1929,7 @@ pub bytes_of_value_at = function (T: Type, raw: Ref(Array(Byte, size(T))))
 // The bytes of a cell are at the address of the cell: the two addresses have
 // one number.
 pub bytes_of_address = function (T: Type, at: Ref(T))
-    -> Eq(address(at = bytes_of(at)), address(at)) {
+    -> address(at = bytes_of(at)) == address(at) {
     address_retype(Array(Byte, size(T)), at, bytes_fit(T))
 };
 
@@ -1973,7 +1940,7 @@ pub aligned_bytes = function (T: Type, at: Ref(T), aligned: Aligned(T, at))
     -> Aligned(T, bytes_of(at)) {
     cast(
         value = aligned,
-        Family = function (number) { Eq(rem(nat(number), align(T)), 0) },
+        Family = function (number) { rem(nat(number), align(T)) == 0 },
         eq = sym(bytes_of_address(at)),
     )
 };
@@ -2034,7 +2001,7 @@ pub extern as_value: tracked function (
 pub extern as_uninit: tracked function (
     T: Type,
     raw: Ref(Array(Byte, size(T))),
-    whole: Eq(whole(layout(T)), .Yes),
+    whole: whole(layout(T)) == .Yes,
     aligned: Aligned(T, raw),
     access: Access(raw, [.Uninit; size(T)]),
 ) -> (cell: Access(value_at(raw, T = T), .Uninit));
@@ -2049,7 +2016,7 @@ pub extern as_uninit: tracked function (
 pub extern copy_bytes: function (
     n: Nat,
     count: u64,
-    same: Eq(nat(count), n),
+    same: count == n,
     cells: ghost Array(Byte, n),
     old: ghost Array(Byte, n),
     part: Part,
@@ -2067,7 +2034,7 @@ pub numbers = function (values: List(u8)) -> List(Byte) {
     }
 };
 
-pub numbers_len = function (values: List(u8)) -> Eq(length(numbers(values)), length(values)) {
+pub numbers_len = function (values: List(u8)) -> length(numbers(values)) == length(values) {
     match values {
         .Nil { .Refl }
         .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail)) }
@@ -2082,18 +2049,18 @@ pub extern bytes_from_numbers: function (
     sign: Sign,
     width: Width,
     values: List(u8),
-    long: Eq(length(values), div(bits(width), 8)),
-) -> Eq(integer_bytes(from_numbers(values, sign = sign, width = width)), numbers(values));
+    long: length(values) == div(bits(width), 8),
+) -> integer_bytes(from_numbers(values, sign = sign, width = width)) == numbers(values);
 
 // The address `of` at another type: the same word. It is erased: it names
 // the address bytes are read as, and owes no bound, which `Valid` asks.
 pub extern address_as: ghost function (U: Type, T: Type, of: Ref(U)) -> Ref(T);
 
 pub extern address_as_number: function (U: Type, T: Type, of: Ref(U))
-    -> Eq(nat(address(at = address_as(of, T = T))), nat(address(at = of)));
+    -> nat(address(at = address_as(of, T = T))) == nat(address(at = of));
 
 pub extern address_as_pieces: function (U: Type, T: Type, of: Ref(U))
-    -> Eq(pieces(address_as(of, T = T)), pieces(of));
+    -> pieces(address_as(of, T = T)) == pieces(of);
 
 // ---- Reading bytes as a value -----------------------------------------------
 // The steps a proof of `Valid` the checker writes is made of (lang.md 3.5):
@@ -2102,7 +2069,7 @@ pub extern address_as_pieces: function (U: Type, T: Type, of: Ref(U))
 // The first `count` of the numbers of `values` are the numbers of the first
 // `count` of them.
 pub take_numbers = function (values: List(u8), count: Nat)
-    -> Eq(take(count, contents(numbers(values))), contents(numbers(take(count, values)))) {
+    -> take(count, contents(numbers(values))) == contents(numbers(take(count, values))) {
     match count {
         .Zero { .Refl }
         .Succ(count1) {
@@ -2118,7 +2085,7 @@ pub take_numbers = function (values: List(u8), count: Nat)
 
 // `count` numbers from `at` on are the numbers of `count` values from `at` on.
 pub slice_numbers = function (values: List(u8), at: Nat, count: Nat)
-    -> Eq(take(count, drop(at, contents(numbers(values)))), contents(numbers(take(count, drop(at, values))))) {
+    -> take(count, drop(at, contents(numbers(values)))) == contents(numbers(take(count, drop(at, values)))) {
     match at {
         .Zero { take_numbers(values, count) }
         .Succ(at1) {
@@ -2131,8 +2098,8 @@ pub slice_numbers = function (values: List(u8), at: Nat, count: Nat)
 };
 
 // Numbers written out, read as an integer.
-pub read_numbers = function (sign: Sign, width: Width, values: List(u8), long: Eq(length(values), div(bits(width), 8)))
-    -> Eq(contents(numbers(values)), contents(integer_bytes(from_numbers(values, sign = sign, width = width)))) {
+pub read_numbers = function (sign: Sign, width: Width, values: List(u8), long: length(values) == div(bits(width), 8))
+    -> contents(numbers(values)) == contents(integer_bytes(from_numbers(values, sign = sign, width = width))) {
     cong(function (bytes) { contents(bytes) }, sym(bytes_from_numbers(sign, width, values, long)))
 };
 
@@ -2142,11 +2109,8 @@ pub read_numbers_at = function (
     width: Width,
     values: List(u8),
     at: Nat,
-    inside: Le(add(at, div(bits(width), 8)), length(numbers(values))),
-) -> Eq(
-    take(div(bits(width), 8), drop(at, contents(numbers(values)))),
-    contents(integer_bytes(from_numbers(take(div(bits(width), 8), drop(at, values)), sign = sign, width = width))),
-) {
+    inside: at + div(bits(width), 8) <= length(numbers(values)),
+) -> take(div(bits(width), 8), drop(at, contents(numbers(values)))) == contents(integer_bytes(from_numbers(take(div(bits(width), 8), drop(at, values)), sign = sign, width = width))) {
     count = div(bits(width), 8);
     counted = numbers_len(values);
     left = length_drop(values, at);
@@ -2168,8 +2132,8 @@ pub number_at = ghost function (values: List(u8), at: Nat) -> Byte {
 };
 
 // The number at `at` of the numbers of `values`, read as a Byte.
-pub read_number_at = function (values: List(u8), at: Nat, inside: Lt(at, length(numbers(values))))
-    -> Eq(take(1, drop(at, contents(numbers(values)))), contents(.Cons(number_at(values, at), .Nil))) {
+pub read_number_at = function (values: List(u8), at: Nat, inside: at < length(numbers(values)))
+    -> take(1, drop(at, contents(numbers(values)))) == contents(.Cons(number_at(values, at), .Nil)) {
     match values {
         .Nil { match inside { } }
         .Cons(_, tail) {
@@ -2183,7 +2147,7 @@ pub read_number_at = function (values: List(u8), at: Nat, inside: Lt(at, length(
 
 // The pieces of an address, read as the address at another type.
 pub read_address = function (U: Type, T: Type, of: Ref(U))
-    -> Eq(contents(pieces(of)), contents(pieces(address_as(of, T = T)))) {
+    -> contents(pieces(of)) == contents(pieces(address_as(of, T = T))) {
     cong(function (bytes) { contents(bytes) }, sym(address_as_pieces(T, of)))
 };
 
@@ -2193,8 +2157,8 @@ pub bounded_as = function (
     U: Type,
     T: Type,
     of: Ref(U),
-    low: Lt(0, nat(address(at = of))),
-    high: Lt(add(nat(address(at = of)), size(T)), pow2(64)),
+    low: 0 < nat(address(at = of)),
+    high: address(at = of) + size(T) < pow2(64),
 ) -> BoundedScalar(.Address, address_rep(address_as(of, T = T))) {
     same = address_as_number(T, of);
     (_, _)
@@ -2207,7 +2171,7 @@ pub bounded_smaller = function (
     T: Type,
     of: Ref(U),
     bound: BoundedScalar(.Address, address_rep(of)),
-    fits: Le(size(T), size(U)),
+    fits: size(T) <= size(U),
 ) -> BoundedScalar(.Address, address_rep(address_as(of, T = T))) {
     same = address_as_number(T, of);
     (_, _)
@@ -2222,18 +2186,18 @@ pub bounded_smaller = function (
 pub extern freeze_bytes: function (
     n: Nat,
     count: u64,
-    same: Eq(nat(count), n),
+    same: count == n,
     cells: ghost Array(Byte, n),
     at: Ref(Array(Byte, n)),
     access: Access(at, cells),
 ) -> (
     values: List(u8),
-    long: Eq(length(numbers(values)), n),
-    stays: function (i: Nat, k: u8, was: Eq(content_at(cells, i), .Init(number(n = k))))
-        -> Eq(content_at(contents(numbers(values)), i), .Init(number(n = k))),
+    long: length(numbers(values)) == n,
+    stays: function (i: Nat, k: u8, was: content_at(cells, i) == .Init(number(n = k)))
+        -> content_at(contents(numbers(values)), i) == .Init(number(n = k)),
     pieces: function (i: Nat, T: Type, of: Ref(T), k: Nat,
-                      was: Eq(content_at(cells, i), .Init(piece(of, k))))
-        -> Eq(content_at(contents(numbers(values)), i), .Init(number(n = value(b = piece(of, k))))),
+                      was: content_at(cells, i) == .Init(piece(of, k)))
+        -> content_at(contents(numbers(values)), i) == .Init(number(n = value(b = piece(of, k)))),
     access: Access(at, contents(numbers(values))),
 );
 
@@ -2244,7 +2208,7 @@ pub extern freeze_bytes: function (
 // hardware is (lang.md 3.5, 4.2). A hole fills it, by the rules of Valid, and
 // a generic function takes it as a premise and passes it on.
 pub Plain = function (T: Type) -> ghost Type {
-    function (values: List(u8), long: Eq(length(numbers(values)), size(T)))
+    function (values: List(u8), long: length(numbers(values)) == size(T))
         -> Valid(T, contents(numbers(values)))
 };
 
@@ -2262,9 +2226,9 @@ pub same_take = function (
     other: List(Content(Byte)),
     p: Nat,
     q: Nat,
-    fits: Le(m, n),
-    same: Eq(take(n, drop(p, bytes)), take(n, drop(q, other))),
-) -> Eq(take(m, drop(p, bytes)), take(m, drop(q, other))) {
+    fits: m <= n,
+    same: take(n, drop(p, bytes)) == take(n, drop(q, other)),
+) -> take(m, drop(p, bytes)) == take(m, drop(q, other)) {
     trans(
         sym(take_take(drop(p, bytes), fits)),
         trans(cong(function (list) { take(m, list) }, same), take_take(drop(q, other), fits)),
@@ -2279,8 +2243,8 @@ pub same_skip = function (
     other: List(Content(Byte)),
     p: Nat,
     q: Nat,
-    same: Eq(take(add(k, n), drop(p, bytes)), take(add(k, n), drop(q, other))),
-) -> Eq(take(n, drop(add(p, k), bytes)), take(n, drop(add(q, k), other))) {
+    same: take(k + n, drop(p, bytes)) == take(k + n, drop(q, other)),
+) -> take(n, drop(p + k, bytes)) == take(n, drop(q + k, other)) {
     left = trans(
         cong(function (list) { take(n, list) }, sym(drop_drop(p, k, bytes))),
         sym(drop_take(k, n, drop(p, bytes))),
@@ -2302,11 +2266,11 @@ pub same_move = function (
     n2: Nat,
     bytes: List(Content(Byte)),
     other: List(Content(Byte)),
-    here: Eq(p, p2),
-    there: Eq(q, q2),
-    count: Eq(n, n2),
-    same: Eq(take(n, drop(p, bytes)), take(n, drop(q, other))),
-) -> Eq(take(n2, drop(p2, bytes)), take(n2, drop(q2, other))) {
+    here: p == p2,
+    there: q == q2,
+    count: n == n2,
+    same: take(n, drop(p, bytes)) == take(n, drop(q, other)),
+) -> take(n2, drop(p2, bytes)) == take(n2, drop(q2, other)) {
     .Refl = here;
     .Refl = there;
     .Refl = count;
@@ -2328,35 +2292,29 @@ pub cells_same = function (
         item: T,
         at: Nat,
         there: Nat,
-        good: Eq(test(item), .Yes),
-        same: Eq(take(size, drop(at, bytes)), take(size, drop(there, other))),
+        good: test(item) == .Yes,
+        same: take(size, drop(at, bytes)) == take(size, drop(there, other)),
         read: P(item, at),
     ) -> Q(item, there),
     cells: List(Content(T)),
     at: Nat,
     there: Nat,
-    good: Eq(all_cells(test, cells), .Yes),
-    same: Eq(
-        take(mul(length(cells), size), drop(at, bytes)),
-        take(mul(length(cells), size), drop(there, other)),
-    ),
+    good: all_cells(test, cells) == .Yes,
+    same: take(length(cells) * size, drop(at, bytes)) == take(length(cells) * size, drop(there, other)),
     read: ReadCells(P, size, cells, at),
 ) -> ReadCells(Q, size, cells, there) {
     match cells {
         .Nil { .Unit }
         .Cons(cell, rest) {
-            split: Eq(
-                take(add(size, mul(length(rest), size)), drop(at, bytes)),
-                take(add(size, mul(length(rest), size)), drop(there, other)),
-            ) = same;
-            next = same_skip(size, mul(length(rest), size), bytes, other, at, there, split);
+            split: take(size + length(rest) * size, drop(at, bytes)) == take(size + length(rest) * size, drop(there, other)) = same;
+            next = same_skip(size, length(rest) * size, bytes, other, at, there, split);
             match cell {
                 .Uninit {
-                    self(P, Q, test, size, bytes, other, each, rest, add(at, size), add(there, size), good, next, read)
+                    self(P, Q, test, size, bytes, other, each, rest, at + size, there + size, good, next, read)
                 }
                 .Init(item) {
                     parts = both_yes(good);
-                    here: Eq(take(size, drop(at, bytes)), take(size, drop(there, other))) =
+                    here: take(size, drop(at, bytes)) == take(size, drop(there, other)) =
                         same_take(bytes, other, at, there, _, split);
                     (
                         each(item, at, there, parts.left, here, read.head),
@@ -2369,8 +2327,8 @@ pub cells_same = function (
                             other,
                             each,
                             rest,
-                            add(at, size),
-                            add(there, size),
+                            at + size,
+                            there + size,
                             parts.right,
                             next,
                             read.tail,
@@ -2383,40 +2341,40 @@ pub cells_same = function (
 };
 
 // The room from `a` to `c` is the room to `b` and the room after it.
-pub room_split = function (a: Nat, b: Nat, c: Nat, ab: Le(a, b), bc: Le(b, c))
-    -> Eq(sub(c, a), add(sub(b, a), sub(c, b))) {
+pub room_split = function (a: Nat, b: Nat, c: Nat, ab: a <= b, bc: b <= c)
+    -> sub(c, a) == sub(b, a) + sub(c, b) {
     _
 };
 
 // `x` past `a`, and then on to `b`, is `x` past `b`.
-pub place_shift = function (a: Nat, x: Nat, b: Nat, ab: Le(a, b))
-    -> Eq(add(add(a, x), sub(b, a)), add(x, b)) {
+pub place_shift = function (a: Nat, x: Nat, b: Nat, ab: a <= b)
+    -> a + x + sub(b, a) == x + b {
     _
 };
 
 // A part that ends inside the room fits in what is left of it.
-pub part_fits = function (o: Nat, s: Nat, r: Nat, ends: Le(add(o, s), r)) -> Le(s, sub(r, o)) {
+pub part_fits = function (o: Nat, s: Nat, r: Nat, ends: o + s <= r) -> s <= sub(r, o) {
     _
 };
 
 // What is left of the room after `o` is the part and what is left after it.
-pub part_split = function (o: Nat, s: Nat, r: Nat, ends: Le(add(o, s), r))
-    -> Eq(sub(r, o), add(s, sub(r, add(o, s)))) {
+pub part_split = function (o: Nat, s: Nat, r: Nat, ends: o + s <= r)
+    -> sub(r, o) == s + sub(r, o + s) {
     _
 };
 
 // A part that ends inside the room starts inside it.
-pub part_inside = function (o: Nat, s: Nat, r: Nat, ends: Le(add(o, s), r)) -> Le(o, r) {
+pub part_inside = function (o: Nat, s: Nat, r: Nat, ends: o + s <= r) -> o <= r {
     _
 };
 
 // `b` is `a` and what is left of it after `a`.
-pub split_at = function (a: Nat, b: Nat, ab: Le(a, b)) -> Eq(b, add(a, sub(b, a))) {
+pub split_at = function (a: Nat, b: Nat, ab: a <= b) -> b == a + sub(b, a) {
     _
 };
 
 // Past `o` and then `s` is past their sum.
-pub past_both = function (x: Nat, o: Nat, s: Nat) -> Eq(add(add(x, o), s), add(add(o, s), x)) {
+pub past_both = function (x: Nat, o: Nat, s: Nat) -> x + o + s == o + s + x {
     _
 };
 
@@ -2437,20 +2395,20 @@ pub same_niche = function (
     apart: Bool,
     Held: ghost Type,
     Moved: ghost Type,
-    fits: Le(add(niche, width), size),
-    laid: Eq(pick(b, apart, .Yes), .Yes),
+    fits: niche + width <= size,
+    laid: pick(b, apart, .Yes) == .Yes,
     chain: function (
-        laid: Eq(apart, .Yes),
-        same: Eq(take(size, drop(at, bytes)), take(size, drop(there, other))),
+        laid: apart == .Yes,
+        same: take(size, drop(at, bytes)) == take(size, drop(there, other)),
         read: Held,
     ) -> Moved,
-    same: Eq(take(size, drop(at, bytes)), take(size, drop(there, other))),
-    read: Pick(b, Held, Eq(take(width, drop(add(at, niche), bytes)), word)),
-) -> Pick(b, Moved, Eq(take(width, drop(add(there, niche), other)), word)) {
+    same: take(size, drop(at, bytes)) == take(size, drop(there, other)),
+    read: Pick(b, Held, take(width, drop(at + niche, bytes)) == word),
+) -> Pick(b, Moved, take(width, drop(there + niche, other)) == word) {
     match b {
         .Yes { chain(laid, same, read) }
         .No {
-            before: Le(niche, size) = _;
+            before: niche <= size = _;
             whole = split_at(before);
             split = same_move(
                 bytes,
@@ -2461,11 +2419,11 @@ pub same_niche = function (
                 same,
                 p2 = at,
                 q2 = there,
-                n2 = add(niche, sub(size, niche)),
+                n2 = niche + sub(size, niche),
             );
             past = same_skip(niche, sub(size, niche), bytes, other, at, there, split);
-            inside: Le(width, sub(size, niche)) = _;
-            here = same_take(bytes, other, add(at, niche), add(there, niche), inside, past, m = width);
+            inside: width <= sub(size, niche) = _;
+            here = same_take(bytes, other, at + niche, there + niche, inside, past, m = width);
             trans(sym(here), read)
         }
     }
@@ -2484,11 +2442,8 @@ pub reads_same = function (
     there: Nat,
     from: Nat,
     room: Nat,
-    laid: Eq(apart_in(layout, value, from, room), .Yes),
-    same: Eq(
-        take(sub(room, from), drop(add(from, at), bytes)),
-        take(sub(room, from), drop(add(from, there), other)),
-    ),
+    laid: apart_in(layout, value, from, room) == .Yes,
+    same: take(sub(room, from), drop(from + at, bytes)) == take(sub(room, from), drop(from + there, other)),
     read: Reads(layout, value, bytes, at),
 ) -> Reads(layout, value, other, there) {
     match layout {
@@ -2505,14 +2460,14 @@ pub reads_same = function (
             p2 = both_yes(p1.right);
             p3 = both_yes(p2.right);
             p4 = both_yes(p3.right);
-            long: Eq(length(value), count) = equal_eq(p3.left);
-            bound: Le(mul(count, size_of(element)), room) = at_most_le(p2.left);
-            fits: Le(mul(length(value), size_of(element)), room) = cast(
+            long: length(value) == count = equal_eq(p3.left);
+            bound: count * size_of(element) <= room = at_most_le(p2.left);
+            fits: length(value) * size_of(element) <= room = cast(
                 value = bound,
-                Family = function (n) { Le(mul(n, size_of(element)), room) },
+                Family = function (n) { n * size_of(element) <= room },
                 eq = sym(long),
             );
-            all = same_take(bytes, other, at, there, fits, same, m = mul(length(value), size_of(element)));
+            all = same_take(bytes, other, at, there, fits, same, m = length(value) * size_of(element));
             cells = cells_same(
                 function (cell, from) { Reads(element, cell, bytes, from) },
                 function (cell, from) { Reads(element, cell, other, from) },
@@ -2551,8 +2506,8 @@ pub reads_same = function (
             p2 = both_yes(p1.right);
             p3 = both_yes(p2.right, a = sized(part));
             p4 = both_yes(p3.right);
-            begins: Le(from, offset) = at_most_le(p1.left);
-            ends: Le(add(offset, size_of(part)), room) = at_most_le(p2.left);
+            begins: from <= offset = at_most_le(p1.left);
+            ends: offset + size_of(part) <= room = at_most_le(p2.left);
             inner = part_inside(size_of(part), ends);
             whole = room_split(begins, inner);
             split = same_move(
@@ -2562,28 +2517,25 @@ pub reads_same = function (
                 .Refl,
                 whole,
                 same,
-                p2 = add(from, at),
-                q2 = add(from, there),
-                n2 = add(sub(offset, from), sub(room, offset)),
+                p2 = from + at,
+                q2 = from + there,
+                n2 = sub(offset, from) + sub(room, offset),
             );
             body = same_skip(
                 sub(offset, from),
                 sub(room, offset),
                 bytes,
                 other,
-                add(from, at),
-                add(from, there),
+                from + at,
+                from + there,
                 split,
             );
             place_here = place_shift(at, begins);
             place_there = place_shift(there, begins);
-            body_at: Eq(
-                take(sub(room, offset), drop(add(at, offset), bytes)),
-                take(sub(room, offset), drop(add(there, offset), other)),
-            ) = same_move(bytes, other, place_here, place_there, .Refl, body);
+            body_at: take(sub(room, offset), drop(at + offset, bytes)) == take(sub(room, offset), drop(there + offset, other)) = same_move(bytes, other, place_here, place_there, .Refl, body);
             head_fits = part_fits(offset, ends);
-            head = same_take(bytes, other, add(at, offset), add(there, offset), head_fits, body_at, m = size_of(part));
-            end = add(offset, size_of(part));
+            head = same_take(bytes, other, at + offset, there + offset, head_fits, body_at, m = size_of(part));
+            end = offset + size_of(part);
             after_whole = part_split(offset, size_of(part), ends);
             after_split = same_move(
                 bytes,
@@ -2592,33 +2544,30 @@ pub reads_same = function (
                 .Refl,
                 after_whole,
                 body_at,
-                p2 = add(at, offset),
-                q2 = add(there, offset),
-                n2 = add(size_of(part), sub(room, end)),
+                p2 = at + offset,
+                q2 = there + offset,
+                n2 = size_of(part) + sub(room, end),
             );
             after = same_skip(
                 size_of(part),
                 sub(room, end),
                 bytes,
                 other,
-                add(at, offset),
-                add(there, offset),
+                at + offset,
+                there + offset,
                 after_split,
             );
             next_here = past_both(at, offset, size_of(part));
             next_there = past_both(there, offset, size_of(part));
-            next: Eq(
-                take(sub(room, end), drop(add(end, at), bytes)),
-                take(sub(room, end), drop(add(end, there), other)),
-            ) = same_move(bytes, other, next_here, next_there, .Refl, after);
+            next: take(sub(room, end), drop(end + at, bytes)) == take(sub(room, end), drop(end + there, other)) = same_move(bytes, other, next_here, next_there, .Refl, after);
             (
                 self(
                     part,
                     value.head,
                     bytes,
                     other,
-                    add(at, offset),
-                    add(there, offset),
+                    at + offset,
+                    there + offset,
                     0,
                     size_of(part),
                     p4.left,
@@ -2636,9 +2585,9 @@ pub reads_same = function (
             p2 = both_yes(p1.right);
             p3 = both_yes(p2.right);
             p4 = both_yes(p3.right);
-            inner: Le(start, size) = at_most_le(p4.left);
+            inner: start <= size = at_most_le(p4.left);
             inside = same_take(bytes, other, at, there, at_most_le(p2.left), same, m = size);
-            tag_fits: Le(tag, size) = le_trans(at_most_le(p3.left, a = tag, b = start), inner);
+            tag_fits: tag <= size = le_trans(at_most_le(p3.left, a = tag, b = start), inner);
             first = same_take(bytes, other, at, there, tag_fits, inside, m = tag);
             whole = split_at(inner);
             split = same_move(
@@ -2650,7 +2599,7 @@ pub reads_same = function (
                 inside,
                 p2 = at,
                 q2 = there,
-                n2 = add(start, sub(size, start)),
+                n2 = start + sub(size, start),
             );
             after = same_skip(start, sub(size, start), bytes, other, at, there, split);
             (
@@ -2660,8 +2609,8 @@ pub reads_same = function (
                     value,
                     bytes,
                     other,
-                    add(at, start),
-                    add(there, start),
+                    at + start,
+                    there + start,
                     0,
                     sub(size, start),
                     p4.right,
@@ -2717,7 +2666,7 @@ pub reads_same = function (
 
 // The cells of an array keep their count seen through the layout.
 pub rep_cells_len = function (T: Type, cells: List(Content(T)))
-    -> Eq(length(rep_cells(cells)), length(cells)) {
+    -> length(rep_cells(cells)) == length(cells) {
     match cells {
         .Nil { .Refl }
         .Cons(cell, rest) {
@@ -2730,24 +2679,24 @@ pub rep_cells_len = function (T: Type, cells: List(Content(T)))
 };
 
 // The first window inside the room, and the rest of the room after it.
-pub room_head = function (at: Nat, s: Nat, rest: Nat, n: Nat, room: Le(add(at, add(s, rest)), n))
-    -> Le(add(at, s), n) {
+pub room_head = function (at: Nat, s: Nat, rest: Nat, n: Nat, room: at + { s + rest } <= n)
+    -> at + s <= n {
     _
 };
 
-pub room_tail = function (at: Nat, s: Nat, rest: Nat, n: Nat, room: Le(add(at, add(s, rest)), n))
-    -> Le(add(add(at, s), rest), n) {
+pub room_tail = function (at: Nat, s: Nat, rest: Nat, n: Nat, room: at + { s + rest } <= n)
+    -> at + s + rest <= n {
     _
 };
 
 // A window that ends inside a list fits in what is left of it past its start.
-pub window_inside = function (at: Nat, s: Nat, n: Nat, left: Nat, fits: Le(add(at, s), n), rest: Eq(left, sub(n, at)))
-    -> Le(s, left) {
+pub window_inside = function (at: Nat, s: Nat, n: Nat, left: Nat, fits: at + s <= n, rest: left == sub(n, at))
+    -> s <= left {
     _
 };
 
 // A list of `s` is no longer than `s`.
-pub as_long = function (n: Nat, s: Nat, same: Eq(n, s)) -> Le(n, s) {
+pub as_long = function (n: Nat, s: Nat, same: n == s) -> n <= s {
     _
 };
 
@@ -2760,10 +2709,10 @@ pub numbers_cells = function (
     values: List(u8),
     k: Nat,
     at: Nat,
-    room: Le(add(at, mul(k, size(T))), length(values)),
+    room: at + k * size(T) <= length(values),
 ) -> (
     cells: List(Content(T)),
-    long: Eq(length(cells), k),
+    long: length(cells) == k,
     filled: FilledCells(cells),
     bounded: OnCells(function (cell) { BoundedRep(layout(T), cell) }, rep_cells(cells)),
     read: ReadCells(
@@ -2778,16 +2727,16 @@ pub numbers_cells = function (
         .Succ(k1) {
             s = size(T);
             window = take(s, drop(at, values));
-            fits = room_head(at, s, mul(k1, s), room);
+            fits = room_head(at, s, k1 * s, room);
             inside = window_inside(at, fits, length_drop(values, at));
-            sized_window: Eq(length(numbers(window)), s) =
+            sized_window: length(numbers(window)) == s =
                 trans(numbers_len(window), length_take(drop(at, values), inside));
             got = each(window, sized_window);
             laid = layout_apart(got.value, got.whole);
             past = as_long(trans(length_contents(numbers(window)), sized_window));
-            mine: Eq(take(s, contents(numbers(window))), contents(numbers(window))) = take_past(past);
+            mine: take(s, contents(numbers(window))) == contents(numbers(window)) = take_past(past);
             theirs = slice_numbers(values, at, s);
-            same: Eq(take(s, contents(numbers(window))), take(s, drop(at, contents(numbers(values))))) =
+            same: take(s, contents(numbers(window))) == take(s, drop(at, contents(numbers(values)))) =
                 trans(mine, sym(theirs));
             here = reads_same(
                 layout(T),
@@ -2802,8 +2751,8 @@ pub numbers_cells = function (
                 same,
                 got.read,
             );
-            next_room = room_tail(at, s, mul(k1, s), room);
-            rest = self(each, values, add(at, s), next_room);
+            next_room = room_tail(at, s, k1 * s, room);
+            rest = self(each, values, at + s, next_room);
             (
                 .Cons(.Init(got.value), rest.cells),
                 cong(function (m) { .Succ(m) }, rest.long),
@@ -2823,8 +2772,8 @@ pub when_sized = function (s: Nat, b: Bool) -> Bool {
     }
 };
 
-pub when_sized_yes = function (s: Nat, b: Bool, keeps: Eq(b, .Yes), sized: Lt(0, s))
-    -> Eq(when_sized(s, b), .Yes) {
+pub when_sized_yes = function (s: Nat, b: Bool, keeps: b == .Yes, sized: 0 < s)
+    -> when_sized(s, b) == .Yes {
     match s {
         .Zero { match sized { } }
         .Succ(_) { keeps }
@@ -2835,9 +2784,9 @@ pub when_sized_yes = function (s: Nat, b: Bool, keeps: Eq(b, .Yes), sized: Lt(0,
 pub whole_array = function (
     element: Layout,
     n: Nat,
-    keeps: Eq(whole(element), .Yes),
-    sized: Lt(0, size_of(element)),
-) -> Eq(whole(.Array(element, n)), .Yes) {
+    keeps: whole(element) == .Yes,
+    sized: 0 < size_of(element),
+) -> whole(.Array(element, n)) == .Yes {
     match n {
         .Zero { keeps }
         .Succ(_) { when_sized_yes(size_of(element), keeps, sized) }
@@ -2845,7 +2794,7 @@ pub whole_array = function (
 };
 
 // The room of all the cells, from the length of the numbers.
-pub all_room = function (total: Nat, n: Nat, long: Eq(n, total)) -> Le(add(0, total), n) {
+pub all_room = function (total: Nat, n: Nat, long: n == total) -> 0 + total <= n {
     _
 };
 
@@ -2856,9 +2805,9 @@ pub valid_cells = function (
     n: Nat,
     bytes: List(Content(Byte)),
     cells: List(Content(T)),
-    long: Eq(length(cells), n),
-    keeps: Eq(whole(layout(Array(T, n))), .Yes),
-    bytes_long: Eq(length(bytes), size(Array(T, n))),
+    long: length(cells) == n,
+    keeps: whole(layout(Array(T, n))) == .Yes,
+    bytes_long: length(bytes) == size(Array(T, n)),
     filled: FilledCells(cells),
     bounded: OnCells(function (cell) { BoundedRep(layout(T), cell) }, rep_cells(cells)),
     read: ReadCells(function (cell, from) { Reads(layout(T), cell, bytes, from) }, size(T), rep_cells(cells), 0),
@@ -2874,7 +2823,7 @@ pub valid_cells = function (
 // type too (lang.md 3.5): each window of size(T) numbers is read by `each`,
 // and the array is the list of what they read. It is how a hole of Plain at
 // an array is filled, with no cell written out.
-pub plain_array = function (T: free Type, n: Nat, sized: Lt(0, size(T)), each: Plain(T))
+pub plain_array = function (T: free Type, n: Nat, sized: 0 < size(T), each: Plain(T))
     -> Plain(Array(T, n)) {
     function (values, long) {
         room = all_room(trans(sym(numbers_len(values)), long));
@@ -2895,31 +2844,31 @@ pub extern Unaligned: function (T: free Type) -> free Type;
 
 // Its layout is that of T at alignment 1 whatever T is (lang.md 2.10), so
 // each law is one computation.
-pub unaligned_size = function (T: free Type) -> Eq(size(Unaligned(T)), size(T)) { .Refl };
-pub unaligned_align = function (T: free Type) -> Eq(align(Unaligned(T)), 1) { .Refl };
+pub unaligned_size = function (T: free Type) -> size(Unaligned(T)) == size(T) { .Refl };
+pub unaligned_align = function (T: free Type) -> align(Unaligned(T)) == 1 { .Refl };
 
 // A value as the same value at alignment 1, and back. Each runs, and is
 // nothing at runtime: the bits it is given.
 pub extern pack: function (T: free Type, item: T) -> Unaligned(T);
 pub extern unpack: function (T: free Type, item: Unaligned(T)) -> T;
 
-pub extern unpack_pack: function (T: free Type, item: T) -> Eq(unpack(item = pack(item)), item);
+pub extern unpack_pack: function (T: free Type, item: T) -> unpack(item = pack(item)) == item;
 pub extern pack_unpack: function (T: free Type, item: Unaligned(T))
-    -> Eq(pack(item = unpack(item)), item);
+    -> pack(item = unpack(item)) == item;
 
 // A value at alignment 1 has the bytes it has at T. `rep` reads `pack(x)` at
 // T, and the layout of Unaligned(T) is that of T, which `serialize` fits to
 // its size once more: two fits to one size are one (lang.md 2.10, 3.5).
-pub to_bytes_pack = function (T: free Type, item: T) -> Eq(to_bytes(pack(item)), to_bytes(item)) {
+pub to_bytes_pack = function (T: free Type, item: T) -> to_bytes(pack(item)) == to_bytes(item) {
     fit_fit(serialize(layout(T), rep(item), 0), _, m = size(T), n = size(T))
 };
 
 // Every address is aligned for it: 1 divides every number.
 pub unaligned_at = function (T: free Type, U: Type, raw: Ref(U)) -> Aligned(Unaligned(T), raw) {
-    whole: Eq(rem(nat(address(at = raw)), 1), 0) = _;
+    whole: rem(nat(address(at = raw)), 1) == 0 = _;
     cast(
         value = whole,
-        Family = function (k) { Eq(rem(nat(address(at = raw)), k), 0) },
+        Family = function (k) { rem(nat(address(at = raw)), k) == 0 },
         eq = sym(unaligned_align(T)),
     )
 };

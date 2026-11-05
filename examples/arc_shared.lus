@@ -20,7 +20,7 @@ Holder = (handle: Arc(7, T = u64));
 
 // What a thread read is the value of the Arc.
 Read = function (state: Holder) -> Type {
-    (got: u64, same: Eq(got, 7))
+    (got: u64, same: got == 7)
 };
 
 // Two loads, and a subtract: on the last handle a fence and a free too. A

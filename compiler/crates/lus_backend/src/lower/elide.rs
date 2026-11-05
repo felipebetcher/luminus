@@ -335,6 +335,7 @@ fn operands_mut(op: &mut Op) -> Vec<&mut ValueId> {
         | Op::Fence { .. }
         | Op::Slot(_) => Vec::new(),
         Op::Equal { a, b, .. }
+        | Op::Unequal { a, b, .. }
         | Op::Int { a, b, .. }
         | Op::IntChecked { a, b, .. }
         | Op::IntCompare { a, b, .. }
@@ -962,7 +963,10 @@ impl Ask<'_> {
                         },
                     ));
                 }
-                Op::Address { .. } | Op::Equal { .. } | Op::IntCompare { .. } => {
+                Op::Address { .. }
+                | Op::Equal { .. }
+                | Op::Unequal { .. }
+                | Op::IntCompare { .. } => {
                     out.push((at, Access::None));
                 }
                 Op::CallSymbol { symbol, args } => {

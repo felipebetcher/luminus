@@ -55,7 +55,7 @@ pub Entry = type {
     ),
 };
 
-entry_laid = function () -> (size: Eq(size(Entry), 64), align: Eq(memory.align(Entry), 8)) {
+entry_laid = function () -> (size: size(Entry) == 64, align: memory.align(Entry) == 8) {
     (.Refl, .Refl)
 };
 
@@ -91,7 +91,7 @@ extern setup: function (
     fifth: u64,
     sixth: u64,
     params: ghost Ref(Params),
-    at_params: Eq(params_at, address(at = params)),
+    at_params: params_at == address(at = params),
     before: ghost Params,
     access: Access(params, before),
     ...,
@@ -122,7 +122,7 @@ extern enter_ring: function (
     argument_at: u64,
     size: u64,
     argument: ghost Ref(Waiting),
-    at_argument: Eq(argument_at, address(at = argument)),
+    at_argument: argument_at == address(at = argument),
     held: ghost Waiting,
     part: Part,
     argument_read: Access(argument, held, part),
@@ -130,7 +130,7 @@ extern enter_ring: function (
     span_held: ghost Span,
     span_part: Part,
     span_read: Access(span, span_held, span_part),
-    points: Eq(held.span, address(at = span)),
+    points: held.span == address(at = span),
     ...,
 ) -> (host: Host(append(_, done)), may, argument_read, span_read, result: i64) = "syscall";
 
@@ -144,11 +144,11 @@ map_failed: u64 = 18446744073709551615;
 // Device of it, through which the program loads and stores what the kernel
 // shares.
 Mapping = tracked type (T: linear Type, n: Nat, number: u64) {
-    Failed(is: Eq(number, map_failed)),
+    Failed(is: number == map_failed),
     Region(
-        mapped: Not(Eq(number, map_failed)),
+        mapped: number != map_failed,
         at: ghost Ref(Array(T, n)),
-        same: Eq(nat(number), nat(address(at))),
+        same: nat(number) == nat(address(at)),
         exposed: memory.Exposed(at),
         lent: Access(at, [.Uninit; n], 1/2),
         device: Device(at),
@@ -169,7 +169,7 @@ extern map: function (
     flags: i32,
     descriptor: i32,
     offset: i64,
-    sized: Eq(nat(length), size(Array(T, n))),
+    sized: length == size(Array(T, n)),
 ) -> (host: Host(append(_, done)), number: u64, mapped: Mapping(T, n, number)) = "mmap";
 
 // `munmap`: the mapping is gone, and the program reaches the region no more.
@@ -204,9 +204,9 @@ pub extern landed: tracked function (
 ) -> (
     fresh: List(u8),
     host: Host(.Cons(.Read(descriptor, fresh), done)),
-    within: Le(length(fresh), n),
+    within: length(fresh) <= n,
     access: Access(at, append(contents(fresh), drop(length(fresh), before))),
-    told: function (taken: u64, same: Eq(int(taken), int(got))) -> Eq(length(fresh), nat(taken)),
+    told: function (taken: u64, same: int(taken) == int(got)) -> length(fresh) == taken,
 );
 
 // ---- The numbers of the kernel ---------------------------------------------
@@ -281,7 +281,7 @@ pub Queue = type { Queue(tail: u32, pending: u32, seen: u32) };
 pub pending = function (queue: Queue) -> u32 { queue.pending };
 
 // The word of the parameters at `i`.
-param = function (params: Ref(Params), cells: ghost Params, access: Access(params, cells), full: Filled(cells), i: u64, inside: Lt(nat(i), 30))
+param = function (params: Ref(Params), cells: ghost Params, access: Access(params, cells), full: Filled(cells), i: u64, inside: nat(i) < 30)
     -> (access, word: u32) {
     (word = params[i])
 };
@@ -315,7 +315,7 @@ laid_out = function (params: Ref(Params), cells: ghost Params, access: Access(pa
 };
 
 // A mapping that failed holds nothing.
-none_mapped = tracked function (T: linear Type, n: Nat, number: u64, mapped: Mapping(T, n, number), is: Eq(number, map_failed)) {
+none_mapped = tracked function (T: linear Type, n: Nat, number: u64, mapped: Mapping(T, n, number), is: number == map_failed) {
     match mapped {
         .Failed { }
         .Region(mapped = not) { match not(is) { } }
@@ -323,8 +323,8 @@ none_mapped = tracked function (T: linear Type, n: Nat, number: u64, mapped: Map
 };
 
 // The region of a mapping that did not fail.
-region_of = tracked function (T: linear Type, n: Nat, number: u64, mapped: Mapping(T, n, number), failed: Not(Eq(number, map_failed)))
-    -> (at: ghost Ref(Array(T, n)), same: Eq(nat(number), nat(address(at))), exposed: memory.Exposed(at), lent: Access(at, [.Uninit; n], 1/2), device: Device(at)) {
+region_of = tracked function (T: linear Type, n: Nat, number: u64, mapped: Mapping(T, n, number), failed: number != map_failed)
+    -> (at: ghost Ref(Array(T, n)), same: nat(number) == nat(address(at)), exposed: memory.Exposed(at), lent: Access(at, [.Uninit; n], 1/2), device: Device(at)) {
     match mapped {
         .Failed(is = is) { match failed(is) { } }
         .Region(mapped = mapped, at = at, same = same, exposed = exposed, lent = lent, device = device) { (at = at, same = same, exposed = exposed, lent = lent, device = device) }
@@ -392,21 +392,21 @@ pub close_ring = function (done: List(Event), host: Host(done), ring: Ring, mapp
 };
 
 // The word at `i` of the region of the rings, loaded once.
-word = function (ring: Ring, mapped: Mapped(ring), i: u64, inside: Lt(nat(i), 3072)) -> (mapped, got: u32) {
+word = function (ring: Ring, mapped: Mapped(ring), i: u64, inside: nat(i) < 3072) -> (mapped, got: u32) {
     .Mapped(rings = devices, lent = lent, entries = places, given = given) = mapped;
     got = device.read(at = ring.rings[i].ref).got;
     (got, mapped = .Mapped(lent = lent, entries = places, given = given))
 };
 
 // The word at `i` of the region of the rings, stored.
-put = function (ring: Ring, mapped: Mapped(ring), i: u64, inside: Lt(nat(i), 3072), value: u32) -> (mapped) {
+put = function (ring: Ring, mapped: Mapped(ring), i: u64, inside: nat(i) < 3072, value: u32) -> (mapped) {
     .Mapped(rings = devices, lent = lent, entries = places, given = given) = mapped;
     device.write(at = ring.rings[i].ref, value);
     (mapped = .Mapped(lent = lent, entries = places, given = given))
 };
 
 // The entry at `slot` of the submissions, stored.
-put_entry = function (ring: Ring, mapped: Mapped(ring), slot: u64, inside: Lt(nat(slot), 256), value: Entry) -> (mapped) {
+put_entry = function (ring: Ring, mapped: Mapped(ring), slot: u64, inside: nat(slot) < 256, value: Entry) -> (mapped) {
     .Mapped(rings = devices, lent = lent, entries = places, given = given) = mapped;
     device.write(at = ring.entries[slot].ref, value);
     (mapped = .Mapped(rings = devices, lent = lent, given = given))

@@ -1549,13 +1549,35 @@ fn the_three_levels_in_one_expression() {
 }
 
 #[test]
+fn the_six_comparisons_share_the_loosest_level() {
+    for (written, printed) in [
+        ("<", "<"),
+        ("<=", "<="),
+        (">", ">"),
+        (">=", ">="),
+        ("==", "=="),
+        ("!=", "!="),
+    ] {
+        same(
+            &format!("x = a + b {written} c * d;"),
+            &format!(
+                "(def x (binary {printed} (binary + (name a) (name b)) (binary * (name c) (name d))))"
+            ),
+        );
+    }
+}
+
+#[test]
 fn a_comparison_does_not_chain_with_any_level_under_it() {
-    let message = "`<` and `==` do not chain";
+    let message = "comparisons do not chain";
     syntax("x = a < b < c;", message);
     syntax("x = a == b == c;", message);
     syntax("x = a < b == c;", message);
     syntax("x = a == b < c;", message);
     syntax("x = a + b < c * d < e;", message);
+    syntax("x = a <= b > c;", message);
+    syntax("x = a >= b != c;", message);
+    syntax("x = a != b <= c;", message);
     // A block holds a comparison of its own.
     same(
         "x = { a < b } == c;",

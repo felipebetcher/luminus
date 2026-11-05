@@ -160,10 +160,14 @@ pub fn point_of<'r>(
     }
     calls.retain(|expr| is_a_call(ast, *expr) || is_nested(ast, *expr));
     if calls.is_empty() {
-        return once(ctx, ast, roots, (names, root), own, expected, body);
+        return again(ctx, ast, roots, &mut |ctx| {
+            once(ctx, ast, roots, (names, root), own, expected, &mut *body)
+        });
     }
     ctx.enter_point(calls, roots);
-    let made = once(ctx, ast, roots, (names, root), own, expected, body);
+    let made = again(ctx, ast, roots, &mut |ctx| {
+        once(ctx, ast, roots, (names, root), own, expected, &mut *body)
+    });
     // A part this point binds is bound by the retry of its statement, which
     // elaborates the statement again with it in front (`lang.md` 2.7).
     let made = match made {
@@ -179,6 +183,46 @@ pub fn point_of<'r>(
     made
 }
 
+/// Reads a point once, and again for each operator it bound in front that
+/// turns out to stand where a number or a type is expected, which then
+/// stands where it is written (`lang.md` 2.12).
+fn again<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ast: &Ast,
+    roots: &[ExprId],
+    read: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
+    loop {
+        let checkpoint = ctx.checkpoint();
+        match read(ctx) {
+            Err(ElabError::Bind(unbound))
+                if unbound.operator
+                    && !ctx.left_operator(unbound.call)
+                    && binds_operator(ctx, ast, roots, unbound.call) =>
+            {
+                ctx.rewind(checkpoint);
+                ctx.leave_operator(unbound.call);
+                ctx.note_left_error(unbound.call, unbound.otherwise);
+            }
+            other => return other,
+        }
+    }
+}
+
+/// Whether an operator is one of those under the roots of a point.
+fn binds_operator<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ast: &Ast,
+    roots: &[ExprId],
+    operator: ExprId,
+) -> bool {
+    let mut found: Vec<ExprId> = Vec::new();
+    for root in roots {
+        operators(ctx, ast, *root, Walk::Operators, &mut found);
+    }
+    found.contains(&operator)
+}
+
 /// One reading of a point: the operators and the calls known to be no term
 /// are bound in front of what `body` makes.
 fn once<'r>(
@@ -190,7 +234,19 @@ fn once<'r>(
     expected: Option<&Value<'r>>,
     body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
 ) -> Elab<'r, TermId> {
-    let mut found = bound_by(ctx, ast, roots);
+    // Where the value of the point is a number or a type, an operator that
+    // is that value is no operator of the machine, and nothing of it is
+    // bound in front (`lang.md` 2.12).
+    let numbers = match root {
+        Root::Expected => match expected {
+            Some(expected) => crate::numbers::expects_no_machine(ctx, expected)?,
+            None => false,
+        },
+        Root::Given(value) => crate::numbers::expects_no_machine(ctx, value)?,
+        Root::Declared(declared) => crate::numbers::written_no_machine(ctx, declared)?,
+        Root::None => false,
+    };
+    let mut found = bound_by(ctx, ast, roots, numbers);
     // The call the statement binds itself is in code where it stands, but
     // for `alloca`, whose cell is bound in front of it (`lang.md` 4.2).
     let own = own.filter(|own| is_a_call(ast, *own) && !crate::memory::binds(ctx, *own));
@@ -253,9 +309,14 @@ fn once<'r>(
 
 /// What the point made of `roots` binds in front of its statement, as it
 /// stands now: its operators and the reads that run before a construct.
-fn bound_by<'r>(ctx: &mut Ctx<'_, 'r>, ast: &Ast, roots: &[ExprId]) -> Vec<ExprId> {
+/// With `numbers`, a root that is an operator stands where a number or a
+/// type is expected, and none of it is bound.
+fn bound_by<'r>(ctx: &mut Ctx<'_, 'r>, ast: &Ast, roots: &[ExprId], numbers: bool) -> Vec<ExprId> {
     let mut found: Vec<ExprId> = Vec::new();
     for root in roots {
+        if numbers && is_an_operator(ast, *root) {
+            continue;
+        }
         operators(ctx, ast, *root, Walk::Actions, &mut found);
     }
     // A point around this one already bound the operators of a block with no
@@ -290,7 +351,41 @@ pub fn binds_before<'r>(ctx: &mut Ctx<'_, 'r>, value: ExprId) -> bool {
     let Some(ast) = ctx.ast() else {
         return false;
     };
-    !bound_by(ctx, ast, &[value]).is_empty()
+    !bound_by(ctx, ast, &[value], false).is_empty()
+}
+
+/// Whether an expression is a constructor, applied or not, through blocks
+/// that only group.
+fn is_a_constructor(ast: &Ast, expr: ExprId) -> bool {
+    let mut own = expr;
+    for _ in 0..lus_core::error::MAX_DEPTH {
+        match *ast.expr(own) {
+            Expr::Block {
+                stmts,
+                tail: Some(inner),
+            } if stmts.is_empty() => own = inner,
+            Expr::Ctor(_) => return true,
+            Expr::Call { head, .. } => return matches!(ast.expr(head), Expr::Ctor(_)),
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether an expression is an operator, through blocks that only group.
+fn is_an_operator(ast: &Ast, expr: ExprId) -> bool {
+    let mut own = expr;
+    for _ in 0..lus_core::error::MAX_DEPTH {
+        match *ast.expr(own) {
+            Expr::Block {
+                stmts,
+                tail: Some(inner),
+            } if stmts.is_empty() => own = inner,
+            Expr::Binary { .. } => return true,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// What a walk over a hoist point lists beside its operators.
@@ -499,6 +594,13 @@ fn operators<'r>(
         // (`lang.md` 2.11), so nothing binds it in front: where a `u64` is
         // expected it is read where it stands (`operator::binary`).
         Expr::Binary { .. } if crate::memory::is_fraction(ctx, expr) => {}
+        // An operator where a number or a type is expected stands where it
+        // is written, and so does one with a constructor as an operand,
+        // which no integer type has (`lang.md` 2.12).
+        Expr::Binary { lhs, rhs, .. }
+            if ctx.left_operator(expr)
+                || is_a_constructor(ast, lhs)
+                || is_a_constructor(ast, rhs) => {}
         Expr::Binary { lhs, rhs, .. } => {
             operators(ctx, ast, lhs, actions, found);
             operators(ctx, ast, rhs, actions, found);
@@ -512,7 +614,14 @@ fn operators<'r>(
         Expr::Call { head, args } => {
             operators(ctx, ast, head, actions, found);
             let keys = key_names(ctx, ast, expr);
-            for arg in ast.args(args) {
+            let numbers = crate::numbers::number_arguments(ctx, ast, expr);
+            for (at, arg) in ast.args(args).iter().enumerate() {
+                // An operator given to a binder of a number or of a type is
+                // no operator of the machine, and is erased with the
+                // argument (`lang.md` 2.12).
+                if numbers.get(at).copied().unwrap_or(false) && is_an_operator(ast, arg.value) {
+                    continue;
+                }
                 // The argument of a key is computed by the checker, and is a
                 // point of its own, as a `const` is (`lang.md` 2.15). The
                 // argument of a binder written `ghost` is only mentioned, and
@@ -706,7 +815,32 @@ fn bindings<'r>(
     let binding = match ctx.expr(first) {
         Expr::Binary { .. } => {
             let asked = (at.0, at.1, root);
-            one_operator(ctx, first, bound, expected, asked)?
+            match one_operator(ctx, first, bound, expected, asked) {
+                Ok(binding) => binding,
+                // The machine's reading failed: the operator may stand where
+                // a number is expected, which an argument of a former the
+                // walk cannot read says. It is read again where it stands,
+                // and the error is the one where it is the machine's.
+                Err(
+                    error @ (ElabError::Move(_) | ElabError::Bind(_) | ElabError::NotChecked(_)),
+                ) => {
+                    return Err(error);
+                }
+                Err(error) => {
+                    let at = ctx.expr_loc(first);
+                    let otherwise = match ctx.diagnostic(&error, at) {
+                        Some(diagnostic) => diagnostic,
+                        None => return Err(error),
+                    };
+                    return Err(ElabError::Bind(Box::new(crate::error::Unbound {
+                        call: first,
+                        otherwise,
+                        failed: None,
+                        owned: false,
+                        operator: true,
+                    })));
+                }
+            }
         }
         _ => one_call(ctx, first)?,
     };
@@ -990,11 +1124,27 @@ fn one_operator<'r>(
             Root::None => None,
         },
     };
-    let applied = operation_call(ctx, expr, operation_of(op), (lhs, rhs), asked.as_ref())?;
+    // An operand of `Nat` or of `Int` makes the operator the function of
+    // that number, which gives one value and no equation (`lang.md` 2.12).
+    let read = match crate::numbers::bound_operator(ctx, expr)? {
+        crate::numbers::Bound::Number(term, result) => {
+            let ty = ctx.quote(&result)?;
+            let how = one_value(ctx, expr, &result, term, bound)?;
+            return Ok(Binding {
+                origin,
+                name: ctx.no_name(),
+                value: term,
+                ty,
+                how,
+            });
+        }
+        crate::numbers::Bound::Machine(read) => read,
+    };
+    let applied = operation_call(ctx, expr, (lhs, rhs), asked.as_ref(), read)?;
     let ty = ctx.quote(&applied.result)?;
-    let how = match op {
-        BinOp::Lt | BinOp::EqEq => one_value(ctx, expr, &applied.result, applied.term)?,
-        _ => {
+    let how = match op.compares() {
+        true => one_value(ctx, expr, &applied.result, applied.term, None)?,
+        false => {
             let (result, call) = (&applied.result, applied.term);
             tuple_of_value_and_equation(ctx, (expr, call), bound, result, origin, expected)?
         }
@@ -1021,7 +1171,7 @@ fn reached(ast: &Ast, roots: &[ExprId], operator: ExprId) -> bool {
                 stmts,
                 tail: Some(tail),
             } if stmts.is_empty() => todo.push(tail),
-            Expr::Binary { op, lhs, rhs } if !matches!(op, BinOp::Lt | BinOp::EqEq) => {
+            Expr::Binary { op, lhs, rhs } if !op.compares() => {
                 todo.extend([lhs, rhs]);
             }
             _ => {}
@@ -1031,16 +1181,21 @@ fn reached(ast: &Ast, roots: &[ExprId], operator: ExprId) -> bool {
 }
 
 /// `t = lt(a, b);`: the value is a transparent binding, as `x = e;` in a
-/// block is.
+/// block is. An operator that is the whole value of a binding of the source
+/// binds its name.
 fn one_value<'r>(
     ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     result: &Value<'r>,
     value: TermId,
+    bound: Option<Ident>,
 ) -> Elab<'r, How> {
     let made = ctx.eval(value)?;
-    let name = ctx.no_name();
-    let level = ctx.push_defined(None, name, *result, made);
+    let (sym, name) = match bound {
+        Some(ident) => (Some(ident.sym), ctx.name(ident.sym)),
+        None => (None, ctx.no_name()),
+    };
+    let level = ctx.push_defined(sym, name, *result, made);
     let erased = ctx.position() == Position::Erased;
     ctx.set_in_front(expr, Some(InFront::Operator(level, erased)));
     Ok(How::One)
@@ -1182,16 +1337,24 @@ fn binders_of<'r>(ctx: &Ctx<'_, 'r>, closure: &Closure<'r>) -> Elab<'r, Vec<Bind
     Ok(list.to_vec())
 }
 
-/// The operation an operator stands for (`lang.md` 2.12).
-fn operation_of(op: BinOp) -> Operation {
+/// The operation an operator of the machine stands for (`lang.md` 2.12),
+/// and whether its operands are given to the extern the other way round:
+/// `a > b` is `lt` of `b` and `a`, and `a >= b` is `le` of them. The
+/// operands are bound in the order they are written before the operator
+/// is, so what runs first is still the left one.
+fn operation_of(op: BinOp) -> (Operation, bool) {
     match op {
-        BinOp::Add => Operation::Add,
-        BinOp::Sub => Operation::Sub,
-        BinOp::Mul => Operation::Mul,
-        BinOp::Div => Operation::Div,
-        BinOp::Rem => Operation::Rem,
-        BinOp::Lt => Operation::Lt,
-        BinOp::EqEq => Operation::Eq,
+        BinOp::Add => (Operation::Add, false),
+        BinOp::Sub => (Operation::Sub, false),
+        BinOp::Mul => (Operation::Mul, false),
+        BinOp::Div => (Operation::Div, false),
+        BinOp::Rem => (Operation::Rem, false),
+        BinOp::Lt => (Operation::Lt, false),
+        BinOp::Le => (Operation::Le, false),
+        BinOp::Gt => (Operation::Lt, true),
+        BinOp::Ge => (Operation::Le, true),
+        BinOp::EqEq => (Operation::Eq, false),
+        BinOp::Ne => (Operation::Ne, false),
     }
 }
 
@@ -1204,31 +1367,59 @@ fn operation_of(op: BinOp) -> Operation {
 /// is the type the place asks for, which gives the keys where neither has
 /// one; with none asked, the left one is read first.
 ///
-/// `==` on two addresses is `eq_ref` of `memory.lus`, which takes the type
-/// they point to and no key.
-fn operation_call<'r>(
+/// `==` and `!=` on two addresses are `eq_ref` and `ne_ref` of
+/// `memory.lus`, which take the type they point to and no key.
+///
+/// `read` is an operand read already, with its term and its type.
+pub(crate) fn operation_call<'r>(
     ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
-    operation: Operation,
     operands: (ExprId, ExprId),
     asked: Option<&Value<'r>>,
+    reads: [Option<(TermId, Value<'r>)>; 2],
 ) -> Elab<'r, Applied<'r>> {
+    let Expr::Binary { op, .. } = ctx.expr(expr) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let [left_read, right_read] = reads;
+    let read = match (left_read, right_read) {
+        (Some(one), _) => Some((operands.0, one)),
+        (None, Some(other)) => Some((operands.1, other)),
+        (None, None) => None,
+    };
+    // The other operand, where it was read too.
+    let other_read = match (left_read, right_read) {
+        (Some(_), Some(other)) => Some(other),
+        _ => None,
+    };
+    let (operation, swapped) = operation_of(op);
     let origin = ctx.origin_of_expr(expr);
     let at = ctx.expr_loc(expr);
     let (lhs, rhs) = operands;
+    // The binder of the extern each operand is given to.
+    let (left, right) = match swapped {
+        true => ("b", "a"),
+        false => ("a", "b"),
+    };
     let typed = match (no_type_of_its_own(ctx, lhs), no_type_of_its_own(ctx, rhs)) {
-        (false, _) => Some(("a", lhs, "b", rhs)),
-        (true, false) => Some(("b", rhs, "a", lhs)),
+        _ if read.is_some_and(|(operand, _)| operand == rhs) => Some((right, rhs, left, lhs)),
+        _ if read.is_some() => Some((left, lhs, right, rhs)),
+        (false, _) => Some((left, lhs, right, rhs)),
+        (true, false) => Some((right, rhs, left, lhs)),
         (true, true) if asked.is_some() || is_literal(ctx, lhs) => None,
-        (true, true) => Some(("a", lhs, "b", rhs)),
+        (true, true) => Some((left, lhs, right, rhs)),
     };
     let mut entries: Vec<(&str, Entry)> = Vec::with_capacity(4);
     let mut address = false;
     let mut float = None;
     match typed {
         Some((name, operand, other_name, other)) => {
-            let (term, ty) = crate::expr::infer(ctx, operand)?;
-            address = operation == Operation::Eq && is_address(ctx, &ty)?;
+            let (term, ty) = match read {
+                Some((_, read)) => read,
+                None => crate::expr::infer(ctx, operand)?,
+            };
+            let compares_addresses = matches!(operation, Operation::Eq | Operation::Ne);
+            address = compares_addresses && is_address(ctx, &ty)?;
             float = float_entries(ctx, &ty, &mut entries)?;
             if !address && float.is_none() {
                 key_entries(ctx, &ty, &mut entries)?;
@@ -1239,7 +1430,10 @@ fn operation_call<'r>(
                 }
             }
             entries.push((name, Entry::Term(term, ty)));
-            entries.push((other_name, Entry::Expr(other)));
+            match other_read {
+                Some((term, ty)) => entries.push((other_name, Entry::Term(term, ty))),
+                None => entries.push((other_name, Entry::Expr(other))),
+            }
         }
         None => {
             if let Some(asked) = asked {
@@ -1248,8 +1442,8 @@ fn operation_call<'r>(
                     key_entries(ctx, asked, &mut entries)?;
                 }
             }
-            entries.push(("a", Entry::Expr(lhs)));
-            entries.push(("b", Entry::Expr(rhs)));
+            entries.push((left, Entry::Expr(lhs)));
+            entries.push((right, Entry::Expr(rhs)));
         }
     }
     let builtins = *ctx.cx().signature().builtins();
@@ -1269,9 +1463,10 @@ fn operation_call<'r>(
         };
         return crate::call::apply_named(ctx, global, &entries, origin, known.name());
     }
-    let (found, name, module) = match address {
-        true => (builtins.global(Known::MemoryEqRef), "eq_ref", "memory"),
-        false => (
+    let (found, name, module) = match (address, operation) {
+        (true, Operation::Ne) => (builtins.global(Known::MemoryNeRef), "ne_ref", "memory"),
+        (true, _) => (builtins.global(Known::MemoryEqRef), "eq_ref", "memory"),
+        (false, _) => (
             builtins.global(operation.known()),
             operation.known().name(),
             operation.known().module(),
@@ -1293,7 +1488,9 @@ fn float_known(operation: Operation) -> Option<Known> {
         Operation::Mul => Some(Known::FloatsProduct),
         Operation::Div => Some(Known::FloatsQuotient),
         Operation::Lt => Some(Known::FloatsLess),
+        Operation::Le => Some(Known::FloatsLessEqual),
         Operation::Eq => Some(Known::FloatsEqual),
+        Operation::Ne => Some(Known::FloatsNotEqual),
         _ => None,
     }
 }
@@ -1377,8 +1574,8 @@ fn no_integer<'r>(
     let names = ctx.names();
     let found = ctx.show(ty, &names);
     let expected = match operation {
-        Operation::Eq => "an integer type or an address",
-        _ => "an integer type",
+        Operation::Eq | Operation::Ne => "an integer type, a float type or an address",
+        _ => "an integer type or a float type",
     };
     let written = operation.written();
     ElabError::of(
@@ -1438,11 +1635,59 @@ pub fn literal_quotient<'r>(
     expr: ExprId,
     expected: Option<&Value<'r>>,
 ) -> Elab<'r, (TermId, Value<'r>)> {
+    in_place(ctx, expr, expected, [None, None])
+}
+
+/// An operator of the machine in an erased position where no statement
+/// stands to bind it in front of (`lang.md` 2.12): the call of its extern,
+/// erased where it is. A comparison is its `Dec`, and any other operator
+/// the first field of its call, whose equation nothing after it reads.
+/// In a position that runs it is LUS2016: a binding there would run.
+///
+/// # Called by
+///
+/// `crate::numbers::unbound`.
+pub fn erased_operator<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    expected: Option<&Value<'r>>,
+    read: [Option<(TermId, Value<'r>)>; 2],
+) -> Elab<'r, (TermId, Value<'r>)> {
+    if ctx.position() != Position::Erased {
+        return Err(match ctx.left_error(expr) {
+            Some(error) => ElabError::of(error),
+            None => operator::no_statement(ctx.expr_loc(expr)),
+        });
+    }
+    let Expr::Binary { op, lhs, rhs } = ctx.expr(expr) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    if op.compares() {
+        let applied = operation_call(ctx, expr, (lhs, rhs), None, read)?;
+        return Ok((applied.term, applied.result));
+    }
+    in_place(ctx, expr, expected, read)
+}
+
+/// The first field of the call of the extern of an operator of arithmetic,
+/// where it stands.
+fn in_place<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    expected: Option<&Value<'r>>,
+    read: [Option<(TermId, Value<'r>)>; 2],
+) -> Elab<'r, (TermId, Value<'r>)> {
     let Expr::Binary { lhs, rhs, .. } = ctx.expr(expr) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let origin = ctx.origin_of_expr(expr);
-    let applied = operation_call(ctx, expr, Operation::Div, (lhs, rhs), expected)?;
+    // An operand with no type of its own takes the type the place asks for,
+    // where nothing else gives one (`lang.md` 2.12).
+    let asked = match expected {
+        Some(expected) if matches!(ctx.force(expected)?, Value::Flex(..)) => None,
+        other => other,
+    };
+    let applied = operation_call(ctx, expr, (lhs, rhs), asked, read)?;
     let Value::TupleTy(fields, _) = ctx.force(&applied.result)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };

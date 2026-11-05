@@ -17,7 +17,7 @@ use crate::token::TokenKind;
 /// The three levels are those of `lang.md` 2.1.
 fn power(op: BinOp) -> (u8, u8) {
     match op {
-        BinOp::Lt | BinOp::EqEq => (1, 2),
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::EqEq | BinOp::Ne => (1, 2),
         BinOp::Add | BinOp::Sub => (3, 4),
         BinOp::Mul | BinOp::Div | BinOp::Rem => (5, 6),
     }
@@ -34,14 +34,19 @@ fn operator(kind: TokenKind) -> Option<BinOp> {
         TokenKind::Slash => Some(BinOp::Div),
         TokenKind::Percent => Some(BinOp::Rem),
         TokenKind::Lt => Some(BinOp::Lt),
+        TokenKind::LtEq => Some(BinOp::Le),
+        TokenKind::Gt => Some(BinOp::Gt),
+        TokenKind::GtEq => Some(BinOp::Ge),
         TokenKind::EqEq => Some(BinOp::EqEq),
+        TokenKind::NotEq => Some(BinOp::Ne),
         _ => None,
     }
 }
 
-/// True for the two operators that do not chain: `a < b < c` is an error.
+/// True for the six comparisons, which do not chain: `a < b <= c` is an
+/// error.
 fn compares(op: BinOp) -> bool {
-    matches!(op, BinOp::Lt | BinOp::EqEq)
+    op.compares()
 }
 
 /// One prefix of an operand.
@@ -103,7 +108,7 @@ impl Parser<'_> {
             // included.
             let start = parser.here();
             let mut lhs = parser.prefixed(None)?;
-            // `<` and `==` have no associativity, so a second one in the same
+            // A comparison has no associativity, so a second one in the same
             // loop is an error and not a nested tree.
             let mut compared = false;
             let mut steps = 0;
@@ -113,7 +118,7 @@ impl Parser<'_> {
                     break;
                 }
                 if compared && compares(op) {
-                    return Err(parser.syntax_message_here("`<` and `==` do not chain"));
+                    return Err(parser.syntax_message_here("comparisons do not chain"));
                 }
                 parser.chain_step(&mut steps)?;
                 parser.bump();

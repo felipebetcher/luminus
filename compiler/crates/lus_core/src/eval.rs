@@ -3879,7 +3879,8 @@ fn float_call<'r>(
         | FloatOp::IsSubnormal
         | FloatOp::Less
         | FloatOp::LessEqual
-        | FloatOp::Equal => {
+        | FloatOp::Equal
+        | FloatOp::NotEqual => {
             let Some((precision, bits)) = floats(cx)? else {
                 return Ok(None);
             };
@@ -4029,10 +4030,24 @@ fn operation_call<'r>(
             };
             return decision(cx, id, args, proof, depth);
         }
+        Operation::Le => {
+            let proof = match x <= y {
+                true => Proof::Held(equations.le_yes),
+                false => Proof::Refuted(equations.le_no),
+            };
+            return decision(cx, id, args, proof, depth);
+        }
         Operation::Eq => {
             let proof = match x == y {
                 true => Proof::Same,
                 false => Proof::Refuted(equations.eq_no),
+            };
+            return decision(cx, id, args, proof, depth);
+        }
+        Operation::Ne => {
+            let proof = match x != y {
+                true => Proof::Held(equations.ne_yes),
+                false => Proof::Refuted(equations.ne_no),
             };
             return decision(cx, id, args, proof, depth);
         }
@@ -4108,7 +4123,7 @@ fn exact(ty: IntegerType, operation: Operation, a_bits: u64, b_bits: u64) -> Opt
     // width.
     let count = u32::try_from(y).ok().filter(|by| *by < ty.width.bits());
     match operation {
-        Operation::Lt | Operation::Eq => None,
+        Operation::Lt | Operation::Le | Operation::Eq | Operation::Ne => None,
         Operation::Add => fitted(x.checked_add(y)),
         Operation::Sub => fitted(x.checked_sub(y)),
         Operation::Mul => fitted(x.checked_mul(y)),
@@ -4158,7 +4173,7 @@ pub fn owes_what_fails<'r>(
     depth: u32,
 ) -> Result<bool, CoreError> {
     match cx.known_of(id).and_then(Builtins::computed_of) {
-        Some(Computed::Operation(Operation::Lt | Operation::Eq)) => Ok(false),
+        Some(Computed::Operation(operation)) if operation.compares() => Ok(false),
         Some(Computed::Operation(operation)) => {
             let Some((ty, a_bits, b_bits)) = two_literals(cx, args, depth)? else {
                 return Ok(false);

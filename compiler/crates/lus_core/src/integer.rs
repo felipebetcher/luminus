@@ -248,15 +248,19 @@ pub enum Operation {
     Shl,
     /// `a >> b`.
     Shr,
-    /// `a < b`.
+    /// `a < b`, and `b > a`.
     Lt,
+    /// `a <= b`, and `b >= a`.
+    Le,
     /// `a == b`.
     Eq,
+    /// `a != b`.
+    Ne,
 }
 
 impl Operation {
-    /// The twelve operations, in the order `Builtins` holds their externs.
-    pub const ALL: [Operation; 12] = [
+    /// The fourteen operations, in the order `Builtins` holds their externs.
+    pub const ALL: [Operation; 14] = [
         Operation::Add,
         Operation::Sub,
         Operation::Mul,
@@ -268,8 +272,22 @@ impl Operation {
         Operation::Shl,
         Operation::Shr,
         Operation::Lt,
+        Operation::Le,
         Operation::Eq,
+        Operation::Ne,
     ];
+
+    /// Whether it is a comparison, which gives a `Dec` and no equation.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    pub fn compares(self) -> bool {
+        matches!(
+            self,
+            Operation::Lt | Operation::Le | Operation::Eq | Operation::Ne
+        )
+    }
 
     /// Its extern in `machine.lus`, in the table of the library.
     ///
@@ -289,7 +307,9 @@ impl Operation {
             Operation::Shl => Known::MachineShl,
             Operation::Shr => Known::MachineShr,
             Operation::Lt => Known::MachineLt,
+            Operation::Le => Known::MachineLe,
             Operation::Eq => Known::MachineEq,
+            Operation::Ne => Known::MachineNe,
         }
     }
 
@@ -312,7 +332,9 @@ impl Operation {
             Operation::Shl => "shift_left",
             Operation::Shr => "shift_right",
             Operation::Lt => "<",
+            Operation::Le => "<=",
             Operation::Eq => "==",
+            Operation::Ne => "!=",
         }
     }
 }

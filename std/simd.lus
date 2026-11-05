@@ -88,7 +88,7 @@ pub extern lane_bound: function (
     lanes: Lanes,
     v: Vector(sign, width, lanes),
     i: Nat,
-) -> Lt(lane(v, i), pow2(bits(width)));
+) -> lane(v, i) < pow2(bits(width));
 
 pub extern vector_inj: function (
     sign: Sign,
@@ -96,8 +96,8 @@ pub extern vector_inj: function (
     lanes: Lanes,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(lane(a, i), lane(b, i)),
-) -> Eq(a, b);
+    same: function (i: Nat, below: i < count(lanes)) -> lane(a, i) == lane(b, i),
+) -> a == b;
 
 // The value of the bits `p` of a lane at a sign: `p` itself on an unsigned
 // type, and on a signed one `p` less pow2 of the width where the top bit is
@@ -121,7 +121,7 @@ pub vector_bits = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(si
     -> Nat {
     match k {
         .Zero { 0 }
-        .Succ(j) { add(mul(lane(v, j), pow2(mul(bits(width), j))), self(v, j)) }
+        .Succ(j) { lane(v, j) * pow2(bits(width) * j) + self(v, j) }
     }
 };
 
@@ -129,14 +129,14 @@ pub vector_bits = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(si
 
 // Whether `x` is below `y`, and whether two numbers are one.
 pub int_before = function (x: Int, y: Int) -> Bool {
-    match int_sub(x, y) {
+    match x - y {
         .NonNeg(_) { .No }
         .Neg(_) { .Yes }
     }
 };
 
 pub nat_same = function (a: Nat, b: Nat) -> Bool {
-    match add(sub(a, b), sub(b, a)) {
+    match sub(a, b) + sub(b, a) {
         .Zero { .Yes }
         .Succ(_) { .No }
     }
@@ -177,7 +177,7 @@ pub extern splat: function (
     x: Integer(sign, width),
 ) -> (
     v: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(lane(v, i), pattern(x)),
+    same: function (i: Nat, below: i < count(lanes)) -> lane(v, i) == pattern(x),
 );
 
 // Lane `i`, below the count.
@@ -187,8 +187,8 @@ pub extern extract: function (
     lanes: const Lanes,
     v: Vector(sign, width, lanes),
     i: usize,
-    inside: Lt(nat(i), count(lanes)),
-) -> (x: Integer(sign, width), same: Eq(pattern(x), lane(v, nat(i))));
+    inside: i < count(lanes),
+) -> (x: Integer(sign, width), same: pattern(x) == lane(v, nat(i)));
 
 // `v` with lane `i` made `x`, and every other lane as it was.
 pub extern insert: function (
@@ -198,12 +198,12 @@ pub extern insert: function (
     v: Vector(sign, width, lanes),
     i: usize,
     x: Integer(sign, width),
-    inside: Lt(nat(i), count(lanes)),
+    inside: i < count(lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    at: Eq(lane(result, nat(i)), pattern(x)),
-    others: function (j: Nat, below: Lt(j, count(lanes)), other: Not(Eq(j, nat(i))))
-        -> Eq(lane(result, j), lane(v, j)),
+    at: lane(result, nat(i)) == pattern(x),
+    others: function (j: Nat, below: j < count(lanes), other: j != i)
+        -> lane(result, j) == lane(v, j),
 );
 
 // ---- Shuffles --------------------------------------------------------------
@@ -263,11 +263,11 @@ pub extern shuffle: function (
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
     indices: const Array(u32, count(out)),
-    inside: Eq(indices_below(indices, add(count(lanes), count(lanes))), .Yes),
+    inside: indices_below(indices, count(lanes) + count(lanes)) == .Yes,
 ) -> (
     result: Vector(sign, width, out),
-    same: function (i: Nat, below: Lt(i, count(out)))
-        -> Eq(lane(result, i), shuffled(a, b, content_at(indices, i))),
+    same: function (i: Nat, below: i < count(out))
+        -> lane(result, i) == shuffled(a, b, content_at(indices, i)),
 );
 
 // ---- Arithmetic ------------------------------------------------------------
@@ -282,8 +282,8 @@ pub extern add_wrap: function (
     b: Vector(sign, width, lanes),
 ) -> (
     sum: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes)))
-        -> Eq(lane(sum, i), rem(add(lane(a, i), lane(b, i)), pow2(bits(width)))),
+    same: function (i: Nat, below: i < count(lanes))
+        -> lane(sum, i) == rem(lane(a, i) + lane(b, i), pow2(bits(width))),
 );
 
 pub extern sub_wrap: function (
@@ -294,10 +294,7 @@ pub extern sub_wrap: function (
     b: Vector(sign, width, lanes),
 ) -> (
     diff: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(
-        lane(diff, i),
-        rem(add(lane(a, i), sub(pow2(bits(width)), lane(b, i))), pow2(bits(width))),
-    ),
+    same: function (i: Nat, below: i < count(lanes)) -> lane(diff, i) == rem(lane(a, i) + sub(pow2(bits(width)), lane(b, i)), pow2(bits(width))),
 );
 
 pub extern mul_wrap: function (
@@ -308,8 +305,8 @@ pub extern mul_wrap: function (
     b: Vector(sign, width, lanes),
 ) -> (
     product: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes)))
-        -> Eq(lane(product, i), rem(mul(lane(a, i), lane(b, i)), pow2(bits(width)))),
+    same: function (i: Nat, below: i < count(lanes))
+        -> lane(product, i) == rem(lane(a, i) * lane(b, i), pow2(bits(width))),
 );
 
 // The lesser and the greater of each pair of lanes, by the values at the sign.
@@ -321,10 +318,7 @@ pub extern min: function (
     b: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(
-        value_of(sign, width, lane(result, i)),
-        int_lesser(value_of(sign, width, lane(a, i)), value_of(sign, width, lane(b, i))),
-    ),
+    same: function (i: Nat, below: i < count(lanes)) -> value_of(sign, width, lane(result, i)) == int_lesser(value_of(sign, width, lane(a, i)), value_of(sign, width, lane(b, i))),
 );
 
 pub extern max: function (
@@ -335,10 +329,7 @@ pub extern max: function (
     b: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(
-        value_of(sign, width, lane(result, i)),
-        int_greater(value_of(sign, width, lane(a, i)), value_of(sign, width, lane(b, i))),
-    ),
+    same: function (i: Nat, below: i < count(lanes)) -> value_of(sign, width, lane(result, i)) == int_greater(value_of(sign, width, lane(a, i)), value_of(sign, width, lane(b, i))),
 );
 
 // ---- Bits ------------------------------------------------------------------
@@ -351,8 +342,8 @@ pub extern and: function (
     b: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes)))
-        -> Eq(lane(result, i), bitwise(.And, bits(width), lane(a, i), lane(b, i))),
+    same: function (i: Nat, below: i < count(lanes))
+        -> lane(result, i) == bitwise(.And, bits(width), lane(a, i), lane(b, i)),
 );
 
 pub extern or: function (
@@ -363,8 +354,8 @@ pub extern or: function (
     b: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes)))
-        -> Eq(lane(result, i), bitwise(.Or, bits(width), lane(a, i), lane(b, i))),
+    same: function (i: Nat, below: i < count(lanes))
+        -> lane(result, i) == bitwise(.Or, bits(width), lane(a, i), lane(b, i)),
 );
 
 pub extern xor: function (
@@ -375,8 +366,8 @@ pub extern xor: function (
     b: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes)))
-        -> Eq(lane(result, i), bitwise(.Xor, bits(width), lane(a, i), lane(b, i))),
+    same: function (i: Nat, below: i < count(lanes))
+        -> lane(result, i) == bitwise(.Xor, bits(width), lane(a, i), lane(b, i)),
 );
 
 // Every bit flipped.
@@ -387,8 +378,8 @@ pub extern not: function (
     a: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes)))
-        -> Eq(lane(result, i), sub(sub(pow2(bits(width)), 1), lane(a, i))),
+    same: function (i: Nat, below: i < count(lanes))
+        -> lane(result, i) == sub(sub(pow2(bits(width)), 1), lane(a, i)),
 );
 
 // Each lane of `a` shifted by the lane of `b`, given that each count is below
@@ -402,11 +393,11 @@ pub extern shift_left: function (
     lanes: const Lanes,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
-    shifts: function (i: Nat, below: Lt(i, count(lanes))) -> Lt(lane(b, i), bits(width)),
+    shifts: function (i: Nat, below: i < count(lanes)) -> lane(b, i) < bits(width),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes)))
-        -> Eq(lane(result, i), rem(mul(lane(a, i), pow2(lane(b, i))), pow2(bits(width)))),
+    same: function (i: Nat, below: i < count(lanes))
+        -> lane(result, i) == rem(lane(a, i) * pow2(lane(b, i)), pow2(bits(width))),
 );
 
 pub extern shift_right: function (
@@ -415,13 +406,10 @@ pub extern shift_right: function (
     lanes: const Lanes,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
-    shifts: function (i: Nat, below: Lt(i, count(lanes))) -> Lt(lane(b, i), bits(width)),
+    shifts: function (i: Nat, below: i < count(lanes)) -> lane(b, i) < bits(width),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(
-        value_of(sign, width, lane(result, i)),
-        int_floor(value_of(sign, width, lane(a, i)), pow2(lane(b, i))),
-    ),
+    same: function (i: Nat, below: i < count(lanes)) -> value_of(sign, width, lane(result, i)) == int_floor(value_of(sign, width, lane(a, i)), pow2(lane(b, i))),
 );
 
 // The bits of each lane of `a` turned by the lane of `b`, modulo the width.
@@ -433,10 +421,7 @@ pub extern rotate_left: function (
     b: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(
-        lane(result, i),
-        rotation(bits(width), rem(lane(b, i), bits(width)), lane(a, i)),
-    ),
+    same: function (i: Nat, below: i < count(lanes)) -> lane(result, i) == rotation(bits(width), rem(lane(b, i), bits(width)), lane(a, i)),
 );
 
 pub extern rotate_right: function (
@@ -447,10 +432,7 @@ pub extern rotate_right: function (
     b: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(
-        lane(result, i),
-        rotation(bits(width), sub(bits(width), rem(lane(b, i), bits(width))), lane(a, i)),
-    ),
+    same: function (i: Nat, below: i < count(lanes)) -> lane(result, i) == rotation(bits(width), sub(bits(width), rem(lane(b, i), bits(width))), lane(a, i)),
 );
 
 // The counts of the bits of each lane. `clz` and `ctz` of zero are the width.
@@ -461,8 +443,8 @@ pub extern popcount: function (
     a: Vector(sign, width, lanes),
 ) -> (
     counts: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes)))
-        -> Eq(lane(counts, i), ones(bits(width), lane(a, i))),
+    same: function (i: Nat, below: i < count(lanes))
+        -> lane(counts, i) == ones(bits(width), lane(a, i)),
 );
 
 pub extern clz: function (
@@ -472,8 +454,8 @@ pub extern clz: function (
     a: Vector(sign, width, lanes),
 ) -> (
     counts: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes)))
-        -> Eq(lane(counts, i), leading_zeros(bits(width), lane(a, i))),
+    same: function (i: Nat, below: i < count(lanes))
+        -> lane(counts, i) == leading_zeros(bits(width), lane(a, i)),
 );
 
 pub extern ctz: function (
@@ -483,8 +465,8 @@ pub extern ctz: function (
     a: Vector(sign, width, lanes),
 ) -> (
     counts: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes)))
-        -> Eq(lane(counts, i), trailing_zeros(bits(width), lane(a, i))),
+    same: function (i: Nat, below: i < count(lanes))
+        -> lane(counts, i) == trailing_zeros(bits(width), lane(a, i)),
 );
 
 // The bytes of each lane in the other order, and its bits in the other order.
@@ -495,8 +477,8 @@ pub extern bswap: function (
     a: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes)))
-        -> Eq(lane(result, i), reverse_digits(8, div(bits(width), 8), lane(a, i))),
+    same: function (i: Nat, below: i < count(lanes))
+        -> lane(result, i) == reverse_digits(8, div(bits(width), 8), lane(a, i)),
 );
 
 pub extern bitreverse: function (
@@ -506,8 +488,8 @@ pub extern bitreverse: function (
     a: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes)))
-        -> Eq(lane(result, i), reverse_digits(1, bits(width), lane(a, i))),
+    same: function (i: Nat, below: i < count(lanes))
+        -> lane(result, i) == reverse_digits(1, bits(width), lane(a, i)),
 );
 
 // ---- Masks -----------------------------------------------------------------
@@ -525,10 +507,7 @@ pub extern lt: function (
     b: Vector(sign, width, lanes),
 ) -> (
     mask: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(
-        lane(mask, i),
-        mask_lane(width, int_before(value_of(sign, width, lane(a, i)), value_of(sign, width, lane(b, i)))),
-    ),
+    same: function (i: Nat, below: i < count(lanes)) -> lane(mask, i) == mask_lane(width, int_before(value_of(sign, width, lane(a, i)), value_of(sign, width, lane(b, i)))),
 );
 
 pub extern eq: function (
@@ -539,8 +518,8 @@ pub extern eq: function (
     b: Vector(sign, width, lanes),
 ) -> (
     mask: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes)))
-        -> Eq(lane(mask, i), mask_lane(width, nat_same(lane(a, i), lane(b, i)))),
+    same: function (i: Nat, below: i < count(lanes))
+        -> lane(mask, i) == mask_lane(width, nat_same(lane(a, i), lane(b, i))),
 );
 
 // Each lane of `a` where the top bit of the lane of the mask is set, and of
@@ -556,8 +535,8 @@ pub extern select: function (
     b: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: Lt(i, count(lanes)))
-        -> Eq(lane(result, i), pick(top_set(width, lane(mask, i)), lane(a, i), lane(b, i))),
+    same: function (i: Nat, below: i < count(lanes))
+        -> lane(result, i) == pick(top_set(width, lane(mask, i)), lane(a, i), lane(b, i)),
 );
 
 // ---- Reductions ------------------------------------------------------------
@@ -567,7 +546,7 @@ pub sum_lanes = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign
     -> Nat {
     match k {
         .Zero { 0 }
-        .Succ(j) { add(lane(v, j), self(v, j)) }
+        .Succ(j) { lane(v, j) + self(v, j) }
     }
 };
 
@@ -623,7 +602,7 @@ pub extern reduce_add: function (
     v: Vector(sign, width, lanes),
 ) -> (
     sum: Integer(sign, width),
-    same: Eq(pattern(sum), rem(sum_lanes(v, count(lanes)), pow2(bits(width)))),
+    same: pattern(sum) == rem(sum_lanes(v, count(lanes)), pow2(bits(width))),
 );
 
 pub extern reduce_and: function (
@@ -631,35 +610,35 @@ pub extern reduce_and: function (
     width: const Width,
     lanes: const Lanes,
     v: Vector(sign, width, lanes),
-) -> (result: Integer(sign, width), same: Eq(pattern(result), bits_lanes(.And, v, count(lanes))));
+) -> (result: Integer(sign, width), same: pattern(result) == bits_lanes(.And, v, count(lanes)));
 
 pub extern reduce_or: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
     v: Vector(sign, width, lanes),
-) -> (result: Integer(sign, width), same: Eq(pattern(result), bits_lanes(.Or, v, count(lanes))));
+) -> (result: Integer(sign, width), same: pattern(result) == bits_lanes(.Or, v, count(lanes)));
 
 pub extern reduce_xor: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
     v: Vector(sign, width, lanes),
-) -> (result: Integer(sign, width), same: Eq(pattern(result), bits_lanes(.Xor, v, count(lanes))));
+) -> (result: Integer(sign, width), same: pattern(result) == bits_lanes(.Xor, v, count(lanes)));
 
 pub extern reduce_min: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
     v: Vector(sign, width, lanes),
-) -> (least: Integer(sign, width), same: Eq(int(least), least_lanes(v, count(lanes))));
+) -> (least: Integer(sign, width), same: least == least_lanes(v, count(lanes)));
 
 pub extern reduce_max: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
     v: Vector(sign, width, lanes),
-) -> (greatest: Integer(sign, width), same: Eq(int(greatest), greatest_lanes(v, count(lanes))));
+) -> (greatest: Integer(sign, width), same: greatest == greatest_lanes(v, count(lanes)));
 
 // ---- Lanes in memory -------------------------------------------------------
 // A vector is read from `count(lanes)` cells of an array of integers of its
@@ -691,7 +670,7 @@ pub extern load_lanes: function (
     cells: ghost Array(Integer(sign, width), n),
     part: Part,
     i: usize,
-    fits: Le(add(nat(i), count(lanes)), n),
+    fits: i + count(lanes) <= n,
     full: Filled(
         take(count(lanes), drop(nat(i), cells)),
         T = Array(Integer(sign, width), count(lanes)),
@@ -699,8 +678,8 @@ pub extern load_lanes: function (
     access: Access(at, cells, part),
 ) -> (
     v: Vector(sign, width, lanes),
-    same: function (j: Nat, below: Lt(j, count(lanes)))
-        -> Eq(lane(v, j), cell_bits(content_at(cells, add(nat(i), j)))),
+    same: function (j: Nat, below: j < count(lanes))
+        -> lane(v, j) == cell_bits(content_at(cells, i + j)),
     access,
 );
 
@@ -713,8 +692,8 @@ pub extern load_lanes_aligned: function (
     cells: ghost Array(Integer(sign, width), n),
     part: Part,
     i: usize,
-    fits: Le(add(nat(i), count(lanes)), n),
-    multiple: Eq(rem(nat(i), count(lanes)), 0),
+    fits: i + count(lanes) <= n,
+    multiple: rem(nat(i), count(lanes)) == 0,
     aligned: Aligned(Vector(sign, width, lanes), at),
     full: Filled(
         take(count(lanes), drop(nat(i), cells)),
@@ -723,8 +702,8 @@ pub extern load_lanes_aligned: function (
     access: Access(at, cells, part),
 ) -> (
     v: Vector(sign, width, lanes),
-    same: function (j: Nat, below: Lt(j, count(lanes)))
-        -> Eq(lane(v, j), cell_bits(content_at(cells, add(nat(i), j)))),
+    same: function (j: Nat, below: j < count(lanes))
+        -> lane(v, j) == cell_bits(content_at(cells, i + j)),
     access,
 );
 
@@ -741,17 +720,17 @@ pub extern store_lanes: function (
     at: Ref(Array(Integer(sign, width), n)),
     cells: ghost Array(Integer(sign, width), n),
     i: usize,
-    fits: Le(add(nat(i), count(lanes)), n),
+    fits: i + count(lanes) <= n,
     access: Access(at, cells),
     v: Vector(sign, width, lanes),
 ) -> (
     written: ghost Array(Integer(sign, width), count(lanes)),
     filled: Filled(written),
-    same: function (j: Nat, below: Lt(j, count(lanes)))
-        -> Eq(cell_bits(content_at(written, j)), lane(v, j)),
+    same: function (j: Nat, below: j < count(lanes))
+        -> cell_bits(content_at(written, j)) == lane(v, j),
     access: Access(
         at,
-        append(take(nat(i), cells), append(written, drop(add(nat(i), count(lanes)), cells))),
+        append(take(nat(i), cells), append(written, drop(i + count(lanes), cells))),
     ),
 );
 
@@ -763,18 +742,18 @@ pub extern store_lanes_aligned: function (
     at: Ref(Array(Integer(sign, width), n)),
     cells: ghost Array(Integer(sign, width), n),
     i: usize,
-    fits: Le(add(nat(i), count(lanes)), n),
-    multiple: Eq(rem(nat(i), count(lanes)), 0),
+    fits: i + count(lanes) <= n,
+    multiple: rem(nat(i), count(lanes)) == 0,
     aligned: Aligned(Vector(sign, width, lanes), at),
     access: Access(at, cells),
     v: Vector(sign, width, lanes),
 ) -> (
     written: ghost Array(Integer(sign, width), count(lanes)),
     filled: Filled(written),
-    same: function (j: Nat, below: Lt(j, count(lanes)))
-        -> Eq(cell_bits(content_at(written, j)), lane(v, j)),
+    same: function (j: Nat, below: j < count(lanes))
+        -> cell_bits(content_at(written, j)) == lane(v, j),
     access: Access(
         at,
-        append(take(nat(i), cells), append(written, drop(add(nat(i), count(lanes)), cells))),
+        append(take(nat(i), cells), append(written, drop(i + count(lanes), cells))),
     ),
 );

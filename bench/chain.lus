@@ -17,7 +17,7 @@ chain = std.chain;
 report = bench.report;
 
 // A list of length zero is empty.
-nil_of = function (items: List(u64), none: Eq(length(items), 0)) -> Eq(items, .Nil) {
+nil_of = function (items: List(u64), none: length(items) == 0) -> items == .Nil {
     match items {
         .Nil { .Refl }
         .Cons(head, tail) { absurd() }
@@ -40,16 +40,16 @@ rest_of = function (items: List(u64)) -> List(u64) {
     }
 };
 
-unfold = function (items: List(u64), some: Lt(0, length(items)))
-    -> Eq(items, .Cons(first_of(items), rest_of(items))) {
+unfold = function (items: List(u64), some: 0 < length(items))
+    -> items == .Cons(first_of(items), rest_of(items)) {
     match items {
         .Nil { absurd() }
         .Cons(head, tail) { .Refl }
     }
 };
 
-shorter = function (items: List(u64), some: Lt(0, length(items)))
-    -> Eq(length(items), .Succ(length(rest_of(items)))) {
+shorter = function (items: List(u64), some: 0 < length(items))
+    -> length(items) == .Succ(length(rest_of(items))) {
     match items {
         .Nil { absurd() }
         .Cons(head, tail) { .Refl }

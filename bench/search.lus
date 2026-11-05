@@ -21,13 +21,13 @@ sorted = function (
     count: u64,
     values: Ref(Array(u64, nat(count))),
     access: Access(values, [.Uninit; nat(count)]),
-    small: Lt(nat(count), pow2(32)),
+    small: count < pow2(32),
 ) -> (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         xs: List(u64) = .Nil,
-        xs_ok: Eq(nat(i), length(xs)),
-        i_ok: Le(nat(i), nat(count)),
+        xs_ok: i == length(xs),
+        i_ok: nat(i) <= nat(count),
         cells: ghost Array(u64, nat(count)),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u64))),
         access: Access(values, cells),
@@ -58,12 +58,12 @@ find = function (
     filled: Filled(cells),
     read: Access(values, cells),
     key: u64,
-) -> (index: u64, index_ok: Le(nat(index), nat(count)), read) {
+) -> (index: u64, index_ok: nat(index) <= nat(count), read) {
     loop (
         lower: u64 = 0,
         upper = count,
-        upper_ok: Le(nat(upper), nat(count)),
-        lower_ok: Le(nat(lower), nat(upper)),
+        upper_ok: nat(upper) <= nat(count),
+        lower_ok: nat(lower) <= nat(upper),
     ) {
         .Yes = lower < upper else { .No { (index = lower) } };
         mid = lower + { upper - lower } / 2;

@@ -22,13 +22,13 @@ report = bench.report;
 
 // A successor: a node, below `n`. The bound is erased, and a link is one word.
 Link = function (n: Nat) -> Type {
-    (to: u64, to_ok: Lt(nat(to), n))
+    (to: u64, to_ok: to < n)
 };
 
 // `count` successors from `seed`, whole. The loop is the one of data.lus.
 links = function (
     count: u64,
-    some: Lt(0, nat(count)),
+    some: 0 < nat(count),
     values: Ref(Array(Link(nat(count)), nat(count))),
     access: Access(values, [.Uninit; nat(count)]),
     seed: u64,
@@ -37,8 +37,8 @@ links = function (
         i: u64 = 0,
         x = seed,
         xs: List(Link(nat(count))) = .Nil,
-        xs_ok: Eq(nat(i), length(xs)),
-        i_ok: Le(nat(i), nat(count)),
+        xs_ok: i == length(xs),
+        i_ok: nat(i) <= nat(count),
         cells: ghost Array(Link(nat(count)), nat(count)),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(Link(nat(count))))),
         access: Access(values, cells),

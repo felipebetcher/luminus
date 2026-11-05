@@ -73,6 +73,10 @@ pub struct Unbound<'r> {
     /// Whether the point it stands in binds it: the retry of the statement
     /// then elaborates the statement again with it in front.
     pub owned: bool,
+    /// True for an operator a point bound in front that stands where a
+    /// number or a type is expected: the point is elaborated again with the
+    /// operator where it stands (`lang.md` 2.12).
+    pub operator: bool,
 }
 
 /// A cast of `lang.md` 3.4 whose equation did not hold: the mismatch the value

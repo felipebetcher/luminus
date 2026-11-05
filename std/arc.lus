@@ -72,7 +72,7 @@ units_join = function (a: Units, b: Units) -> Units {
         .Units(m, p) {
             match b {
                 .Nothing { a }
-                .Units(n, q) { .Units(.Succ(add(m, n)), part_sum(p, q)) }
+                .Units(n, q) { .Units(.Succ(m + n), part_sum(p, q)) }
             }
         }
     }
@@ -81,7 +81,7 @@ units_join = function (a: Units, b: Units) -> Units {
 // Where all three have units, the two sides differ by the order of two sums,
 // which the checker decides (lang.md 3.1).
 units_assoc = function (a: Units, b: Units, c: Units)
-    -> Eq(units_join(units_join(a, b), c), units_join(a, units_join(b, c))) {
+    -> units_join(units_join(a, b), c) == units_join(a, units_join(b, c)) {
     match a {
         .Nothing { .Refl }
         .Units(m, p) {
@@ -98,7 +98,7 @@ units_assoc = function (a: Units, b: Units, c: Units)
     }
 };
 
-units_comm = function (a: Units, b: Units) -> Eq(units_join(a, b), units_join(b, a)) {
+units_comm = function (a: Units, b: Units) -> units_join(a, b) == units_join(b, a) {
     match a {
         .Nothing {
             match b {
@@ -121,19 +121,19 @@ pieces_join = function (a: Pieces, b: Pieces) -> Pieces {
 };
 
 pieces_assoc = function (a: Pieces, b: Pieces, c: Pieces)
-    -> Eq(pieces_join(pieces_join(a, b), c), pieces_join(a, pieces_join(b, c))) {
+    -> pieces_join(pieces_join(a, b), c) == pieces_join(a, pieces_join(b, c)) {
     counts_same = logical.variable_assoc(a.count, b.count, c.count);
     units_same = units_assoc(a.units, b.units, c.units);
     _
 };
 
-pieces_comm = function (a: Pieces, b: Pieces) -> Eq(pieces_join(a, b), pieces_join(b, a)) {
+pieces_comm = function (a: Pieces, b: Pieces) -> pieces_join(a, b) == pieces_join(b, a) {
     counts_same = logical.variable_comm(a.count, b.count);
     units_same = units_comm(a.units, b.units);
     _
 };
 
-pieces_unit = function (a: Pieces) -> Eq(pieces_join(.Pieces(.Free, .Nothing), a), a) {
+pieces_unit = function (a: Pieces) -> pieces_join(.Pieces(.Free, .Nothing), a) == a {
     match a {
         .Pieces(_, _) { .Refl }
     }
@@ -141,12 +141,12 @@ pieces_unit = function (a: Pieces) -> Eq(pieces_join(.Pieces(.Free, .Nothing), a
 
 // The count says what the units of the whole state are.
 Both = ghost type (handles: Nat, out: Part, more: Nat, part: Part) {
-    Both(count: Eq(handles, .Succ(more)), sum: Eq(out, part)),
+    Both(count: handles == .Succ(more), sum: out == part),
 };
 
 Agrees = function (handles: Nat, out: Part, units: Units) -> ghost Type {
     match units {
-        .Nothing { Eq(handles, 0) }
+        .Nothing { handles == 0 }
         .Units(more, part) { Both(handles, out, more, part) }
     }
 };
@@ -286,12 +286,12 @@ Handle = function (id: Name, part: Part) -> tracked Type {
 // `others` and one more are out beside it, and `rest` is the sum of their
 // parts.
 With = ghost type (handles: Nat, out: Part, q: Part) {
-    Only(one: Eq(handles, 1), all: Eq(out, q)),
+    Only(one: handles == 1, all: out == q),
     Others(
         others: Nat,
         rest: Part,
-        many: Eq(handles, add(others, 2)),
-        sum: Eq(out, part_sum(q, rest)),
+        many: handles == others + 2,
+        sum: out == part_sum(q, rest),
     ),
 };
 
@@ -328,7 +328,7 @@ together = function (
 };
 
 positive = function (handles: Nat, out: Part, q: Part, told: With(handles, out, q))
-    -> Lt(0, handles) {
+    -> 0 < handles {
     match told {
         .Only(one, _) { _ }
         .Others(_, _, many, _) { _ }
@@ -406,10 +406,10 @@ count_drop = tracked function (
     handles: Nat,
     out: Part,
     q: Part,
-    more: Lt(1, handles),
+    more: 1 < handles,
     count: Count(id, handles, out),
     handle: Handle(id, q),
-) -> (rest: Part, sum: Eq(out, part_sum(q, rest)), count: Count(id, sub(handles, 1), rest)) {
+) -> (rest: Part, sum: out == part_sum(q, rest), count: Count(id, sub(handles, 1), rest)) {
     (both = joined, told = said) = weigh(count = count);
     .Others(others, left, many, parts) = said else {
         .Only(one, all) { match absurd(T = Empty) { } }
@@ -431,7 +431,7 @@ count_last = tracked function (
     q: Part,
     count: Count(id, 1, out),
     handle: Handle(id, q),
-) -> (same: Eq(out, q), count: Count(id, 0, out)) {
+) -> (same: out == q, count: Count(id, 0, out)) {
     (told = said) = weigh(count = count);
     .Only(one, all) = said else {
         .Others(others, left, many, parts) { match absurd(T = Empty) { } }
@@ -448,7 +448,7 @@ count_some = tracked function (
     q: Part,
     count: Count(id, handles, out),
     handle: Handle(id, q),
-) -> (count, handle, some: Lt(0, handles)) {
+) -> (count, handle, some: 0 < handles) {
     (told = said) = weigh(count = count);
     logical.cut(
         algebra = logical.algebra(counts),
@@ -473,7 +473,7 @@ Block = type (T: free Type) {
 
 // The rule of the count, by whether a value is zero. It is stated on the
 // decision, so that a proof takes the two cases of it.
-phase_of = function (value: u64, zero: Dec(Eq(value, 0))) -> Phase {
+phase_of = function (value: u64, zero: Dec(value == 0)) -> Phase {
     match zero {
         .Yes { .Final }
         .No { .Open }
@@ -485,8 +485,8 @@ count_rule = function (value: u64) -> Phase {
 };
 
 // A value above zero is .Open: what a write of the count owes of its state.
-open_above = function (value: u64, zero: Dec(Eq(value, 0)), some: Lt(0, nat(value)))
-    -> Eq(phase_of(zero), .Open) {
+open_above = function (value: u64, zero: Dec(value == 0), some: 0 < nat(value))
+    -> phase_of(zero) == .Open {
     match zero {
         .Yes(proof = is_zero) {
             absurd()
@@ -496,8 +496,8 @@ open_above = function (value: u64, zero: Dec(Eq(value, 0)), some: Lt(0, nat(valu
 };
 
 // Zero is .Final: a write of zero is the last.
-final_at = function (value: u64, zero: Dec(Eq(value, 0)), at_zero: Eq(nat(value), 0))
-    -> Eq(phase_of(zero), .Final) {
+final_at = function (value: u64, zero: Dec(value == 0), at_zero: nat(value) == 0)
+    -> phase_of(zero) == .Final {
     match zero {
         .Yes { .Refl }
         .No { absurd() }
@@ -506,7 +506,7 @@ final_at = function (value: u64, zero: Dec(Eq(value, 0)), at_zero: Eq(nat(value)
 
 // No value of the count is .Held: what an add or a subtract owes of the rule
 // (lang.md 4.10).
-not_held = function (value: u64, zero: Dec(Eq(value, 0)), held: Eq(phase_of(zero), .Held))
+not_held = function (value: u64, zero: Dec(value == 0), held: phase_of(zero) == .Held)
     -> Empty {
     match zero {
         .Yes { match held { } }
@@ -514,8 +514,8 @@ not_held = function (value: u64, zero: Dec(Eq(value, 0)), held: Eq(phase_of(zero
     }
 };
 
-never_held = function (value: u64) -> Not(Eq(count_rule(value), .Held)) {
-    function (held: Eq(count_rule(value), .Held)) -> Empty {
+never_held = function (value: u64) -> count_rule(value) != .Held {
+    function (held: count_rule(value) == .Held) -> Empty {
         not_held(eq(a = value, b = 0), held)
     }
 };
@@ -528,7 +528,7 @@ no_turn = tracked function (
     value: ghost u64,
     w: Write,
     v: View,
-    zero: ghost Dec(Eq(value, 0)),
+    zero: ghost Dec(value == 0),
     turn: At(match phase_of(zero) { .Held { Turn(at, id, w) } .Open { Unit } .Final { Unit } }, v),
 ) {
     match zero {
@@ -560,10 +560,10 @@ Parts = function (
 // are out sum to `out`: nothing while no handle has gone, and the rest of the
 // whole after. No tag tells the two apart: a tracked function takes one apart.
 Left = tracked type (T: free Type, block: Ref(Block(T)), id: Name, name: Name, value: T, out: Part) {
-    Whole(whole: Eq(out, 1)),
+    Whole(whole: out == 1),
     Dropped(
         rest: Part,
-        sum: Eq(part_sum(out, rest), 1),
+        sum: part_sum(out, rest) == 1,
         parts: Parts(block, id, name, value, rest),
     ),
 };
@@ -583,12 +583,12 @@ Guards = tracked type (
 ) {
     Live(
         out: Part,
-        some: Lt(0, nat(state)),
+        some: 0 < nat(state),
         count: Count(handles, nat(state), out),
         shell: Shell(block, .Uninit),
         left: Left(block, id, name, value, out),
     ),
-    Over(out: Part, zero: Eq(nat(state), 0), count: Count(handles, 0, out)),
+    Over(out: Part, zero: nat(state) == 0, count: Count(handles, 0, out)),
 };
 
 // The content of the invariant: the count, with its state and its last write,
@@ -648,7 +648,7 @@ start = tracked function (
     value: T,
     thread: ThreadId,
     bound: Bound,
-    shallow: Lt(depth(T), 1),
+    shallow: depth(T) < 1,
     plain: NoMask(T),
     objective: Objective(T),
     above: Below(1, bound),
@@ -705,7 +705,7 @@ pub new = function (
     state: Heap,
     thread: ThreadId,
     bound: Bound,
-    shallow: Lt(depth(T), 1),
+    shallow: depth(T) < 1,
     plain: NoMask(T),
     objective: Objective(T),
     above: Below(1, bound),
@@ -737,7 +737,7 @@ pub get = function (
     held: ghost Arc(T = T),
     access: Access(arc, held),
     solid: Solid(T),
-) -> (got: T, same: Eq(got, held.value), access) {
+) -> (got: T, same: got == held.value, access) {
     (got = arc.block.value)
 };
 
@@ -760,7 +760,7 @@ alive = tracked function (
     last: Write,
     held: At(Guards(block, id, handles, name, value, count), view(last)),
     handle: Handle(handles, mine),
-) -> (held, handle, some: Lt(0, nat(count))) {
+) -> (held, handle, some: 0 < nat(count)) {
     (kept = handle_at) = atomic.at_plain(P = Handle(handles, mine));
     atomic.at_pair(left = held, right = handle_at);
     (kept = told) = atomic.at_step(
@@ -769,7 +769,7 @@ alive = tracked function (
                 left: Guards(block, id, handles, name, value, count),
                 right: Handle(handles, mine),
             ),
-            right: Lt(0, nat(count)),
+            right: 0 < nat(count),
         ),
         step = function (held = (left = guards)) {
             match guards {
@@ -808,7 +808,7 @@ found_above = tracked function (
     held: At(Guards(block, id, handles, name, value, count), view(last)),
     handle: Handle(handles, mine),
     wrote: Wrote(id, r, found),
-) -> (cell, held, handle, some: Lt(0, nat(found))) {
+) -> (cell, held, handle, some: 0 < nat(found)) {
     (some = live) = alive(last = last);
     (fact = is_last) = atomic.wrote_last(at = block.count.ref);
     .No = found == 0 else {
@@ -845,9 +845,9 @@ one_more = tracked function (
     more: ghost u64,
     here: View,
     found: ghost u64,
-    some: Lt(0, nat(guess)),
-    grew: Eq(nat(more), add(nat(guess), 1)),
-    ok: Dec(Eq(found, guess)),
+    some: 0 < nat(guess),
+    grew: more == guess + 1,
+    ok: Dec(found == guess),
     held: At(Guards(block, id, handles, name, value, count), view(last)),
     handle: Handle(handles, mine),
     outcome: tracked Exchanged(
@@ -871,7 +871,7 @@ one_more = tracked function (
     held: At(Guards(block, id, handles, name, value, state), view(w)),
     got: match ok {
         .Yes { (first: Handle(handles, part_half(mine)), second: Handle(handles, part_half(mine))) }
-        .No { (handle: Handle(handles, mine), some: Lt(0, nat(found))) }
+        .No { (handle: Handle(handles, mine), some: 0 < nat(found)) }
     },
 ) {
     match ok {
@@ -962,7 +962,7 @@ pub clone = function (
     // succeeds gives two for it, so it does not leave that exit as the loop
     // found it (lang.md 2.14). A value of the count that is zero is .Final,
     // and no exchange expects it: `some` says the guess is not zero.
-    loop (guess: u64 = seed, some: ghost Lt(0, nat(guess)) = seeded, handle: Handle(count_id, mine)) unbounded {
+    loop (guess: u64 = seed, some: ghost { 0 < nat(guess) } = seeded, handle: Handle(count_id, mine)) unbounded {
         .Ok(value = (sum = more)) = add_checked(a = guess, b = 1) else {
             .Error {
                 (
@@ -1047,8 +1047,8 @@ Mine = function (
 // every part of the Arc, with the shell of the block, where the count was 1,
 // and nothing otherwise.
 Out = tracked type (T: free Type, block: Ref(Block(T)), id: Name, name: Name, value: T, old: u64) {
-    Last(last: Eq(old, 1), shell: Shell(block, .Uninit), parts: Parts(block, id, name, value, 1)),
-    More(more: Not(Eq(old, 1))),
+    Last(last: old == 1, shell: Shell(block, .Uninit), parts: Parts(block, id, name, value, 1)),
+    More(more: old != 1),
 };
 
 // What the subtract of `drop` moves, before the invariant is closed. It has
@@ -1073,8 +1073,8 @@ one_less = tracked function (
     next: Write,
     shown: View,
     here: View,
-    same: Eq(old, count),
-    taken: Eq(nat(after), sub(nat(count), 1)),
+    same: old == count,
+    taken: after == sub(nat(count), 1),
     above: ViewLe(view(last), view(next)),
     grew: ViewLe(shown, here),
     carries: ViewLe(here, view(next)),
@@ -1169,7 +1169,7 @@ claim = tracked function (
     name: Name,
     value: ghost T,
     old: ghost u64,
-    last: Eq(old, 1),
+    last: old == 1,
     got: Out(block, id, name, value, old),
 ) -> (shell: Shell(block, .Uninit), parts: Parts(block, id, name, value, 1)) {
     match got {
@@ -1188,7 +1188,7 @@ not_last = tracked function (
     value: ghost T,
     old: ghost u64,
     v: View,
-    more: Not(Eq(old, 1)),
+    more: old != 1,
     got: At(Out(block, id, name, value, old), v),
 ) {
     (kept = nothing) = atomic.at_step(
@@ -1218,7 +1218,7 @@ finish = tracked function (
     end: Write,
     r: Write,
     after: ghost u64,
-    at_zero: Eq(nat(after), 0),
+    at_zero: nat(after) == 0,
     wrote: Wrote(id, r, after),
     cell: Cell(block.count.ref, id, count_rule, final, end),
     guards: Guards(block, id, handles, name, value, final),

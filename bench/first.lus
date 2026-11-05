@@ -21,8 +21,8 @@ first = function (
     filled: Filled(cells),
     read: Access(values, cells),
     key: u64,
-) -> (index: u64, index_ok: Le(nat(index), nat(count)), read) {
-    loop (i: u64 = 0, i_ok: Le(nat(i), nat(count))) {
+) -> (index: u64, index_ok: nat(index) <= nat(count), read) {
+    loop (i: u64 = 0, i_ok: nat(i) <= nat(count)) {
         .Yes = i < count else { .No { (index = count) } };
         .No = values[i] == key else { .Yes { (index = i) } };
         self(i = i + 1)

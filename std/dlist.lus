@@ -78,7 +78,7 @@ Chained = ghost type (
         to: Option(Ref(Node)),
         item: u64,
         tail: List(u64),
-        holds: Eq(entry.value, .Node(item, prev = from, next = first_or(rest, to))),
+        holds: entry.value == .Node(item, prev = from, next = first_or(rest, to)),
         more: Self(rest, .Some(value = entry.at), to, tail),
     ): Self(.Cons(entry, rest), from, to, .Cons(item, tail)),
 };
@@ -94,7 +94,7 @@ first_snoc = function (
     init: List(Entry(A, inst)),
     last: ghost Entry(A, inst),
     after: Option(Ref(Node)),
-) -> Eq(first_or(snoc(init, last), after), first_or(init, .Some(value = last.at))) {
+) -> first_or(snoc(init, last), after) == first_or(init, .Some(value = last.at)) {
     match init {
         .Nil { .Refl }
         .Cons(_, _) { .Refl }
@@ -107,7 +107,7 @@ last_snoc = function (
     before: Option(Ref(Node)),
     init: List(Entry(A, inst)),
     last: ghost Entry(A, inst),
-) -> Eq(last_or(before, snoc(init, last)), .Some(value = last.at)) {
+) -> last_or(before, snoc(init, last)) == .Some(value = last.at) {
     match init {
         .Nil { .Refl }
         .Cons(entry, rest) { self(.Some(value = entry.at), rest, last) }
@@ -120,7 +120,7 @@ last_some = function (
     inst: A.Instance,
     at: Ref(Node),
     nodes: List(Entry(A, inst)),
-    none: Eq(last_or(.Some(value = at), nodes), .None),
+    none: last_or(.Some(value = at), nodes) == .None,
 ) -> Empty {
     match nodes {
         .Nil { match none { } }
@@ -139,7 +139,7 @@ chain_snoc = function (
     items: List(u64),
     item: u64,
     chained: Chained(init, before, .Some(value = last.at), items),
-    holds: Eq(last.value, .Node(item, prev = last_or(before, init), next = after)),
+    holds: last.value == .Node(item, prev = last_or(before, init), next = after),
 ) -> Chained(snoc(init, last), before, after, snoc(items, item)) {
     match init {
         .Nil {
@@ -173,9 +173,9 @@ Ended = ghost type (
     Ended(
         front: List(u64),
         item: u64,
-        same: Eq(items, snoc(front, item)),
+        same: items == snoc(front, item),
         chained: Chained(init, before, .Some(value = last.at), front),
-        holds: Eq(last.value, .Node(item, prev = last_or(before, init), next = after)),
+        holds: last.value == .Node(item, prev = last_or(before, init), next = after),
     ),
 };
 
@@ -222,8 +222,8 @@ chain_unsnoc = function (
 // `function (list) { snoc(list, last) }` says it too, but that lambda
 // captures `last`, which holds an `Access` (lang.md 2.5). Here `last` is a
 // binder, so nothing is captured.
-snoc_same = function (A: ghost Allocator, inst: A.Instance, a: List(Entry(A, inst)), b: List(Entry(A, inst)), last: ghost Entry(A, inst), same: Eq(a, b))
-    -> Eq(snoc(a, last), snoc(b, last)) {
+snoc_same = function (A: ghost Allocator, inst: A.Instance, a: List(Entry(A, inst)), b: List(Entry(A, inst)), last: ghost Entry(A, inst), same: a == b)
+    -> snoc(a, last) == snoc(b, last) {
     match same {
         .Refl { .Refl }
     }
@@ -231,7 +231,7 @@ snoc_same = function (A: ghost Allocator, inst: A.Instance, a: List(Entry(A, ins
 
 // An entry goes at the end.
 add_last = tracked function (A: ghost Allocator, inst: A.Instance, init: tracked List(Entry(A, inst)), last: Entry(A, inst))
-    -> (nodes: tracked List(Entry(A, inst)), same: Eq(nodes, snoc(init, last))) {
+    -> (nodes: tracked List(Entry(A, inst)), same: nodes == snoc(init, last)) {
     match init {
         .Nil { (nodes = .Cons(last, .Nil)) }
         .Cons(entry, rest) {
@@ -246,7 +246,7 @@ split_last = tracked function (A: ghost Allocator, inst: A.Instance, first: Entr
     -> (
         init: tracked List(Entry(A, inst)),
         last: Entry(A, inst),
-        same: Eq(.Cons(first, rest), snoc(init, last)),
+        same: .Cons(first, rest) == snoc(init, last),
     ) {
     match rest {
         .Nil { (last = first, init = .Nil) }
@@ -279,9 +279,9 @@ no_first = tracked function (
     nodes: tracked List(Entry(A, inst)),
     before: ghost Option(Ref(Node)),
     items: List(u64),
-    starts: Eq(first_or(nodes, .None), .None),
+    starts: first_or(nodes, .None) == .None,
     chained: Chained(nodes, before, .None, items),
-) -> (empty: Eq(items, .Nil)) {
+) -> (empty: items == .Nil) {
     match nodes {
         .Nil {
             .Done = chained;
@@ -298,9 +298,9 @@ no_last = tracked function (
     nodes: tracked List(Entry(A, inst)),
     after: ghost Option(Ref(Node)),
     items: List(u64),
-    ends: Eq(last_or(.None, nodes), .None),
+    ends: last_or(.None, nodes) == .None,
     chained: Chained(nodes, .None, after, items),
-) -> (empty: Eq(items, .Nil)) {
+) -> (empty: items == .Nil) {
     match nodes {
         .Nil {
             .Done = chained;
@@ -319,7 +319,7 @@ take_first = tracked function (
     nodes: tracked List(Entry(A, inst)),
     before: ghost Option(Ref(Node)),
     items: List(u64),
-    starts: Eq(first_or(nodes, .None), .Some(value = at)),
+    starts: first_or(nodes, .None) == .Some(value = at),
     chained: Chained(nodes, before, .None, items),
 ) -> (
     item: ghost u64,
@@ -327,8 +327,8 @@ take_first = tracked function (
     rest: tracked List(Entry(A, inst)),
     access: Access(at, .Node(item, prev = before, next = first_or(rest, .None))),
     alloc: A.Owned(inst, at, 1),
-    same: Eq(items, .Cons(item, tail)),
-    ends: Eq(last_or(before, nodes), last_or(.Some(value = at), rest)),
+    same: items == .Cons(item, tail),
+    ends: last_or(before, nodes) == last_or(.Some(value = at), rest),
     more: Chained(rest, .Some(value = at), .None, tail),
 ) {
     match nodes {
@@ -352,7 +352,7 @@ take_last = tracked function (
     nodes: tracked List(Entry(A, inst)),
     after: ghost Option(Ref(Node)),
     items: List(u64),
-    ends: Eq(last_or(.None, nodes), .Some(value = at)),
+    ends: last_or(.None, nodes) == .Some(value = at),
     chained: Chained(nodes, .None, after, items),
 ) -> (
     init: tracked List(Entry(A, inst)),
@@ -360,8 +360,8 @@ take_last = tracked function (
     item: ghost u64,
     access: Access(at, .Node(item, prev = last_or(.None, init), next = after)),
     alloc: A.Owned(inst, at, 1),
-    same: Eq(items, snoc(front, item)),
-    starts: Eq(first_or(nodes, after), first_or(init, .Some(value = at))),
+    same: items == snoc(front, item),
+    starts: first_or(nodes, after) == first_or(init, .Some(value = at)),
     more: Chained(init, .None, .Some(value = at), front),
 ) {
     // A lambda below names the instance: it is objective by the law of the
@@ -406,8 +406,8 @@ pub DList = type (items: List(u64), A: Allocator = malloc, inst: A.Instance = A.
         head: Option(Ref(Node)),
         tail: Option(Ref(Node)),
         nodes: tracked List(Entry(A, inst)),
-        first: Eq(head, first_or(nodes, .None)),
-        last: Eq(tail, last_or(.None, nodes)),
+        first: head == first_or(nodes, .None),
+        last: tail == last_or(.None, nodes),
         chained: Chained(nodes, .None, .None, items),
     ),
 };
@@ -490,7 +490,7 @@ pub pop_front = function (
     inst: A.Instance,
     state: A.State(inst),
     list: DList(.Cons(item, rest), A, inst),
-) -> (state, got: u64, same: Eq(got, item), list: DList(rest, A, inst)) {
+) -> (state, got: u64, same: got == item, list: DList(rest, A, inst)) {
     .DList(head, tail, chained = linked) = list;
     // A chain that holds an item starts at a node.
     .Some(value = p) = head else {
@@ -624,13 +624,13 @@ pub pop_back = function (
     A: const Allocator,
     inst: A.Instance,
     state: A.State(inst),
-    some: Lt(0, length(items)),
+    some: 0 < length(items),
     list: DList(items, A, inst),
 ) -> (
     state,
     got: u64,
     front: List(u64),
-    same: Eq(items, snoc(front, got)),
+    same: items == snoc(front, got),
     list: DList(front, A, inst),
 ) {
     // A lambda below names the instance: it is objective by the law of the

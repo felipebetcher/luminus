@@ -25,7 +25,7 @@ use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
-use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident, NodeId, Pat, Range, Stmt, StmtId};
+use lus_syntax::ast::{Ast, Expr, ExprId, Ident, NodeId, Pat, Range, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
 use crate::changes::Branched;
@@ -817,6 +817,7 @@ pub fn nested<'r>(
         otherwise,
         failed,
         owned: false,
+        operator: false,
     })))
 }
 
@@ -2412,6 +2413,16 @@ fn binding_of_no_value<'r>(ctx: &mut Ctx<'_, 'r>, value: ExprId, ty: &Value<'r>)
     ))
 }
 
+/// Whether the operator that is the whole value of a binding was bound in
+/// front under the binding's name, which leaves the statement nothing to
+/// bind. One that stands where it is written, where a number or a type is
+/// expected, leaves the binding to the statement (`lang.md` 2.12).
+fn bound_by_its_operator<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> bool {
+    operator_binding(ctx, stmt).is_some_and(|(value, _)| {
+        matches!(ctx.in_front(value), Some(crate::ctx::InFront::Operator(..)))
+    })
+}
+
 /// The value of a binding and the name it binds, when the whole value is one
 /// operator: `mid = lower + (upper - lower) / 2;` is bindings whose last one
 /// is `(mid, e3) = add_exact(lower, t2);` (`lang.md` 2.12), so the
@@ -2419,7 +2430,7 @@ fn binding_of_no_value<'r>(ctx: &mut Ctx<'_, 'r>, value: ExprId, ty: &Value<'r>)
 /// nothing.
 ///
 /// A declared type, an `else`, or a pattern that is no plain name each make the
-/// statement more than the operator, and `<` and `==` give a `Dec`, whose
+/// statement more than the operator, and a comparison gives a `Dec`, whose
 /// binding may take the value apart. Those keep the statement of their own.
 fn operator_binding<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> Option<(ExprId, Ident)> {
     let (name, value) = match ctx.stmt(stmt) {
@@ -2452,9 +2463,9 @@ fn operator_binding<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> Option<(ExprId, Iden
     let Expr::Binary { op, .. } = ctx.expr(value) else {
         return None;
     };
-    match op {
-        BinOp::Lt | BinOp::EqEq => None,
-        _ => Some((value, name)),
+    match op.compares() {
+        true => None,
+        false => Some((value, name)),
     }
 }
 
@@ -2563,7 +2574,7 @@ fn one_statement<'r>(
         } => {
             // The whole value is one operator, whose own binding already binds
             // this name (`lang.md` 2.12), so nothing is left of the statement.
-            if operator_binding(ctx, stmt).is_some() {
+            if bound_by_its_operator(ctx, stmt) {
                 return statements(ctx, block, rest, tail, expected);
             }
             // A binding of a module, or of names of a module, is for the
@@ -2689,7 +2700,7 @@ fn one_statement<'r>(
         Stmt::Write { target, value } => {
             erased_write(ctx, target)?;
             // The operator's own binding gave the name its new value.
-            if operator_binding(ctx, stmt).is_some() {
+            if bound_by_its_operator(ctx, stmt) {
                 return statements(ctx, block, rest, tail, expected);
             }
             // A write through an address is a call of `memory.lus`

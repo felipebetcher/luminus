@@ -24,8 +24,8 @@ pub next = function (x: u64) -> u64 {
 // ---- Lemmas ------------------------------------------------------------------
 
 // A list followed by no empty cell is the list.
-pub no_spare = function (T: Type, cells: List(Content(T)), k: Nat, none: Eq(k, 0))
-    -> Eq(append(cells, [.Uninit; k]), cells) {
+pub no_spare = function (T: Type, cells: List(Content(T)), k: Nat, none: k == 0)
+    -> append(cells, [.Uninit; k]) == cells {
     match none { .Refl { append_nil(list = cells) } }
 };
 
@@ -37,14 +37,11 @@ pub snoc_at = function (
     items: List(T),
     item: T,
     i: Nat,
-    at: Eq(i, length(items)),
+    at: i == length(items),
     spare: Nat,
     rest: Nat,
-    room: Eq(spare, .Succ(rest)),
-) -> Eq(
-    update(append(contents(items), [.Uninit; spare]), i, .Init(item)),
-    append(contents(snoc(items, item)), [.Uninit; rest]),
-) {
+    room: spare == .Succ(rest),
+) -> update(append(contents(items), [.Uninit; spare]), i, .Init(item)) == append(contents(snoc(items, item)), [.Uninit; rest]) {
     match at { .Refl { snoc_spare(items, item, room, spare = spare, rest = rest) } }
 };
 
@@ -53,7 +50,7 @@ pub filled_of = function (
     T: free Type,
     n: Nat,
     xs: List(T),
-    long: Eq(length(xs), n),
+    long: length(xs) == n,
     cells: ghost Array(T, n),
     whole: Eq(cells, contents(xs), T = List(Content(T))),
     solid: Solid(T),
@@ -65,7 +62,7 @@ pub filled_of = function (
 
 // A remainder is below its divisor. The checker reads `rem` by a literal; by
 // a variable it is an unknown, and this gives its bound.
-pub rem_below = function (a: Nat, b: Nat, some: Lt(0, b)) -> Lt(rem(a, b), b) {
+pub rem_below = function (a: Nat, b: Nat, some: 0 < b) -> rem(a, b) < b {
     match b {
         .Zero { match some { } }
         .Succ(d) { _ }
@@ -88,8 +85,8 @@ pub random_u64 = function (
         i: u64 = 0,
         x = seed,
         xs: List(u64) = .Nil,
-        xs_ok: Eq(nat(i), length(xs)),
-        i_ok: Le(nat(i), nat(count)),
+        xs_ok: i == length(xs),
+        i_ok: nat(i) <= nat(count),
         cells: ghost Array(u64, nat(count)),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u64))),
         access: Access(values, cells),
@@ -123,8 +120,8 @@ pub random_u8 = function (
         i: u64 = 0,
         x = seed,
         xs: List(u8) = .Nil,
-        xs_ok: Eq(nat(i), length(xs)),
-        i_ok: Le(nat(i), nat(count)),
+        xs_ok: i == length(xs),
+        i_ok: nat(i) <= nat(count),
         cells: ghost Array(u8, nat(count)),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u8))),
         access: Access(values, cells),
@@ -160,8 +157,8 @@ pub random_u32 = function (
         i: u64 = 0,
         x = seed,
         xs: List(u32) = .Nil,
-        xs_ok: Eq(nat(i), length(xs)),
-        i_ok: Le(nat(i), nat(count)),
+        xs_ok: i == length(xs),
+        i_ok: nat(i) <= nat(count),
         cells: ghost Array(u32, nat(count)),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u32))),
         access: Access(values, cells),

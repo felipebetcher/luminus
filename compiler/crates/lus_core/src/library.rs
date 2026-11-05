@@ -143,6 +143,16 @@ table! {
     /// `Lt` of the prelude, a function that gives `Le(succ(m), n)`.
     PreludeLt: "prelude" "Lt" Global;
     ///
+    /// `exact_sub` of the prelude, what `a - b` stands for where a `Nat` is
+    /// expected: `sub` with the proof that `b <= a` (`lang.md` 2.12).
+    PreludeExactSub: "prelude" "exact_sub" Global;
+    ///
+    /// `exact_div` and `exact_rem` of the prelude, what `a / b` and `a % b`
+    /// stand for where a `Nat` is expected: `div` and `rem` with the proof
+    /// that `b` is not zero.
+    PreludeExactDiv: "prelude" "exact_div" Global;
+    PreludeExactRem: "prelude" "exact_rem" Global;
+    ///
     /// `Eq` of the prelude, a `type`.
     PreludeEq: "prelude" "Eq" Type;
     ///
@@ -215,6 +225,11 @@ table! {
     ///
     /// `int_rem` of the prelude, the remainder that goes with `int_div`.
     PreludeIntRem: "prelude" "int_rem" Global;
+    ///
+    /// `int_exact_div` and `int_exact_rem` of the prelude, what `a / b` and
+    /// `a % b` stand for where an `Int` is expected.
+    PreludeIntExactDiv: "prelude" "int_exact_div" Global;
+    PreludeIntExactRem: "prelude" "int_exact_rem" Global;
     ///
     /// `int_floor` of the prelude, the quotient by a `Nat` rounded down.
     PreludeIntFloor: "prelude" "int_floor" Global;
@@ -559,6 +574,11 @@ table! {
     /// `int_op` of `machine.lus`, what an operation of arithmetic computes
     /// of two `Int`: the function its `op` names (`lang.md` 2.11).
     MachineIntOp: "machine" "int_op" Global;
+    ///
+    /// `Less` and `LessEqual` of `machine.lus`, the claims of `a < b` and of
+    /// `a <= b` on two integers of one type (`lang.md` 2.12).
+    MachineLess: "machine" "Less" Global;
+    MachineLessEqual: "machine" "LessEqual" Global;
     MachineAddWrap: "machine" "add_wrap" Global;
     MachineSubWrap: "machine" "sub_wrap" Global;
     MachineMulWrap: "machine" "mul_wrap" Global;
@@ -583,7 +603,9 @@ table! {
     MachineShl: "machine" "shift_left" Global;
     MachineShr: "machine" "shift_right" Global;
     MachineLt: "machine" "lt" Global;
+    MachineLe: "machine" "le" Global;
     MachineEq: "machine" "eq" Global;
+    MachineNe: "machine" "ne" Global;
     MachineNot: "machine" "not" Global;
     MachinePopcount: "machine" "popcount" Global;
     MachineClz: "machine" "clz" Global;
@@ -621,6 +643,12 @@ table! {
     /// `bits_of` of `floats.lus`, the number the bits of a float spell: of
     /// a float literal, its bits (`lang.md` 2.11).
     FloatsBitsOf: "floats" "bits_of" Global;
+    ///
+    /// `Before`, `NotAfter` and `Same` of `floats.lus`, the claims of
+    /// `a < b`, `a <= b` and `a == b` on two floats (`lang.md` 2.12).
+    FloatsBefore: "floats" "Before" Global;
+    FloatsNotAfter: "floats" "NotAfter" Global;
+    FloatsSame: "floats" "Same" Global;
     FloatsToBits: "floats" "to_bits" Global;
     FloatsFromBits: "floats" "from_bits" Global;
     FloatsNegate: "floats" "negate" Global;
@@ -634,6 +662,7 @@ table! {
     FloatsLess: "floats" "less" Global;
     FloatsLessEqual: "floats" "less_equal" Global;
     FloatsEqual: "floats" "equal" Global;
+    FloatsNotEqual: "floats" "not_equal" Global;
     FloatsToInteger: "floats" "to_integer" Global;
     FloatsFromInteger: "floats" "from_integer" Global;
     FloatsSum: "floats" "sum" Global;
@@ -717,6 +746,9 @@ table! {
     /// `eq_ref` of `memory.lus`, what `a == b` stands for on two addresses
     /// (`lang.md` 2.12).
     MemoryEqRef: "memory" "eq_ref" Global;
+    ///
+    /// `ne_ref` of `memory.lus`, what `a != b` stands for on two addresses.
+    MemoryNeRef: "memory" "ne_ref" Global;
     ///
     /// `Part` of `memory.lus`, the positive rationals: how much of a right a
     /// token is, written as a continued fraction (`lang.md` 2.10).
@@ -1271,7 +1303,7 @@ impl Known {
 
     /// The externs of the operators of `lang.md` 2.12, in the order of the
     /// operators of [`Operation::ALL`](crate::integer::Operation::ALL).
-    pub const OPERATIONS: [Known; 12] = [
+    pub const OPERATIONS: [Known; 14] = [
         Known::MachineAddExact,
         Known::MachineSubExact,
         Known::MachineMulExact,
@@ -1283,7 +1315,9 @@ impl Known {
         Known::MachineShl,
         Known::MachineShr,
         Known::MachineLt,
+        Known::MachineLe,
         Known::MachineEq,
+        Known::MachineNe,
     ];
 
     /// The wrapping externs of `lang.md` 2.11: `add_wrap`, `sub_wrap` and
@@ -1322,7 +1356,7 @@ impl Known {
 
     /// The operations of `floats.lus` that run, in the order of
     /// [`FloatOp::ALL`](crate::float::FloatOp::ALL).
-    pub const FLOATS: [Known; 22] = [
+    pub const FLOATS: [Known; 23] = [
         Known::FloatsToBits,
         Known::FloatsFromBits,
         Known::FloatsNegate,
@@ -1336,6 +1370,7 @@ impl Known {
         Known::FloatsLess,
         Known::FloatsLessEqual,
         Known::FloatsEqual,
+        Known::FloatsNotEqual,
         Known::FloatsToInteger,
         Known::FloatsFromInteger,
         Known::FloatsSum,

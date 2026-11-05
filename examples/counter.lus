@@ -23,9 +23,9 @@ pub counter = memory.static(value = 0, T = u64);
 // holds after, found from the access that the write left.
 bump = function (
     value: ghost u64,
-    room: Lt(.Succ(nat(value)), pow2(64)),
+    room: .Succ(nat(value)) < pow2(64),
     access: Access(counter, value),
-) -> (now: ghost u64, next: Eq(nat(now), .Succ(nat(value))), access: Access(counter, now)) {
+) -> (now: ghost u64, next: nat(now) == .Succ(nat(value)), access: Access(counter, now)) {
     mut counter.deref = counter.deref + 1;
 };
 

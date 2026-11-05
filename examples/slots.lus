@@ -33,7 +33,7 @@ keys: Key(u64) = logical.integer_key();
 owned: Joins(Variable(u64)) = logical.variable_joins();
 
 // Whether two settings are one: the comparison of two u64.
-same = ghost function (a: u64, b: u64) -> Dec(Eq(a, b)) {
+same = ghost function (a: u64, b: u64) -> Dec(a == b) {
     eq(a, b)
 };
 
@@ -46,19 +46,19 @@ table_join = function (a: Table, b: Table) -> Table {
 };
 
 table_assoc = function (a: Table, b: Table, c: Table)
-    -> Eq(table_join(table_join(a, b), c), table_join(a, table_join(b, c))) {
+    -> table_join(table_join(a, b), c) == table_join(a, table_join(b, c)) {
     owners_same = logical.map_assoc(owned, a.owners, b.owners, c.owners);
     setting_same = logical.agreed_assoc(same, a.setting, b.setting, c.setting);
     _
 };
 
-table_comm = function (a: Table, b: Table) -> Eq(table_join(a, b), table_join(b, a)) {
+table_comm = function (a: Table, b: Table) -> table_join(a, b) == table_join(b, a) {
     owners_same = logical.map_comm(owned, a.owners, b.owners);
     setting_same = logical.agreed_comm(same, a.setting, b.setting);
     _
 };
 
-table_unit = function (a: Table) -> Eq(table_join(.Table(.Nothing, .Free), a), a) {
+table_unit = function (a: Table) -> table_join(.Table(.Nothing, .Free), a) == a {
     match a {
         .Table(_, _) { .Refl }
     }
@@ -84,7 +84,7 @@ Fine = function (capacity: Nat, slot: u64, entry: Option(Variable(u64))) -> ghos
         .Some(value = held) {
             match held {
                 .Free { Unit }
-                .Held(_) { Lt(nat(slot), capacity) }
+                .Held(_) { slot < capacity }
                 .Clash { Empty }
             }
         }
@@ -120,10 +120,7 @@ with_slot = function (slot: u64, value: Variable(u64), rest: VariableMap(u64, u6
 };
 
 // What they have at that slot, and at another.
-here = function (slot: u64, value: Variable(u64), rest: VariableMap(u64, u64)) -> Eq(
-    logical.map_lookup(keys, with_slot(slot, value, rest), slot),
-    logical.option_join(owned, .Some(value), logical.map_lookup(keys, rest, slot)),
-) {
+here = function (slot: u64, value: Variable(u64), rest: VariableMap(u64, u64)) -> logical.map_lookup(keys, with_slot(slot, value, rest), slot) == logical.option_join(owned, .Some(value), logical.map_lookup(keys, rest, slot)) {
     joined = logical.map_lookup_join(owned, keys, logical.map_singleton(keys, slot, value), rest, slot);
     alone = logical.map_lookup_singleton(keys, slot, value = value);
     entry = logical.map_lookup(keys, rest, slot);
@@ -135,11 +132,8 @@ there = function (
     other: u64,
     value: Variable(u64),
     rest: VariableMap(u64, u64),
-    differ: Not(Eq(slot, other)),
-) -> Eq(
-    logical.map_lookup(keys, with_slot(slot, value, rest), other),
-    logical.map_lookup(keys, rest, other),
-) {
+    differ: slot != other,
+) -> logical.map_lookup(keys, with_slot(slot, value, rest), other) == logical.map_lookup(keys, rest, other) {
     alone = logical.map_singleton(keys, slot, value);
     joined = logical.map_lookup_join(owned, keys, alone, rest, other);
     none = logical.map_lookup_other(keys, slot, other, value, differ);
@@ -154,7 +148,7 @@ held_below = function (
     value: u64,
     entry: Option(Variable(u64)),
     fine: Fine(capacity, slot, logical.option_join(owned, .Some(value = .Held(value)), entry)),
-) -> Lt(nat(slot), capacity) {
+) -> slot < capacity {
     match entry {
         .None { fine }
         .Some(value = held) {
@@ -281,7 +275,7 @@ below = function (
     slot: u64,
     value: u64,
     admitted: Admits(slots(capacity), owns(slot, value)),
-) -> Lt(nat(slot), capacity) {
+) -> slot < capacity {
     .Admits(rest, holds) = admitted;
     match rest {
         .Table(others, _) {
@@ -304,7 +298,7 @@ agreed = function (
     x: u64,
     y: u64,
     admitted: Admits(slots(capacity), table_join(setting(x), setting(y))),
-) -> Eq(x, y) {
+) -> x == y {
     .Admits(rest, holds) = admitted;
     match rest {
         .Table(_, value) {
@@ -327,7 +321,7 @@ agreed = function (
 
 // A copy of the setting joins itself to itself, so its holder cuts it in two.
 setting_twice = function (value: u64)
-    -> Eq(table_join(setting(value), setting(value)), setting(value)) {
+    -> table_join(setting(value), setting(value)) == setting(value) {
     known = logical.agreed_twice(same, a = .Known(value));
     _
 };
@@ -337,9 +331,9 @@ setting_twice = function (value: u64)
 // key is 2^40 + 5, and the checker computes both lookups.
 far: VariableMap(u64, u64) = logical.map_singleton(keys, 1099511627781, .Held(30));
 
-far_here: Eq(logical.map_lookup(keys, far, 1099511627781), .Some(value = .Held(30))) = .Refl;
+far_here: logical.map_lookup(keys, far, 1099511627781) == .Some(value = .Held(30)) = .Refl;
 
-far_next: Eq(logical.map_lookup(keys, far, 1099511627782), .None) = .Refl;
+far_next: logical.map_lookup(keys, far, 1099511627782) == .None = .Refl;
 
 // ---- The program -----------------------------------------------------------
 
@@ -351,7 +345,7 @@ fresh = function (slot: u64) -> Fine(4, slot, logical.map_lookup(keys, start_own
     match same(a = slot, b = 2) {
         .Yes(proof = one) {
             two: u64 = 2;
-            inside: Lt(nat(two), 4) = _;
+            inside: nat(two) < 4 = _;
             alone = logical.map_lookup_singleton(keys, two, value = held);
             at_two = cast(
                 value = inside,
@@ -380,7 +374,7 @@ read = function (
     token: Token(slots(4), name, owns(slot, value)),
     at: Ref(Array(u64, 4)),
     items: List(u64),
-    long: Eq(length(items), 4),
+    long: length(items) == 4,
     access: Access(at, items),
 ) -> (got: u64, token: Token(slots(4), name, owns(slot, value)), access) {
     (own = held, fact = admitted) = logical.valid(own = token);

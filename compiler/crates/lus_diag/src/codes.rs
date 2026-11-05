@@ -174,6 +174,10 @@ codes! {
     /// constructors, or of fields that are not claims, or a field of a
     /// proof whose type is no claim (rule 4 of `lang.md` 1.3).
     DATA_FROM_A_PROOF = 2045, "data taken out of a proof";
+    /// A function of `Nat` or of `Int`, a claim, or `nat` or `int` of an
+    /// operand, written by name where an operator writes it (`lang.md`
+    /// 2.12).
+    WRITE_THE_OPERATOR = 2046, "a name written where an operator is the spelling";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.

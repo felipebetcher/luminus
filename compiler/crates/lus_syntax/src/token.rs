@@ -55,10 +55,18 @@ pub enum TokenKind {
     /// `=>`, which no rule of the grammar takes. It is a token so that `=>`
     /// is an ordinary syntax error and not a bad character.
     FatArrow,
-    /// `free`
+    /// `*`
     Star,
     /// `<`
     Lt,
+    /// `<=`
+    LtEq,
+    /// `>`
+    Gt,
+    /// `>=`
+    GtEq,
+    /// `!=`
+    NotEq,
     /// `+`
     Plus,
     /// `-`
@@ -161,7 +169,7 @@ impl TokenKind {
     /// Every kind, in the order they are declared. The tests that must
     /// cover every token (the lexer's, the robustness test's texts) read
     /// this one table, so that a kind added here reaches all of them.
-    pub const ALL: [TokenKind; 51] = [
+    pub const ALL: [TokenKind; 55] = [
         TokenKind::LParen,
         TokenKind::RParen,
         TokenKind::LBrace,
@@ -179,6 +187,10 @@ impl TokenKind {
         TokenKind::FatArrow,
         TokenKind::Star,
         TokenKind::Lt,
+        TokenKind::LtEq,
+        TokenKind::Gt,
+        TokenKind::GtEq,
+        TokenKind::NotEq,
         TokenKind::Plus,
         TokenKind::Minus,
         TokenKind::Slash,
@@ -245,6 +257,10 @@ impl TokenKind {
             TokenKind::FatArrow => "=>",
             TokenKind::Star => "*",
             TokenKind::Lt => "<",
+            TokenKind::LtEq => "<=",
+            TokenKind::Gt => ">",
+            TokenKind::GtEq => ">=",
+            TokenKind::NotEq => "!=",
             TokenKind::Plus => "+",
             TokenKind::Minus => "-",
             TokenKind::Slash => "/",
@@ -294,6 +310,10 @@ impl TokenKind {
             TokenKind::FatArrow => "`=>`",
             TokenKind::Star => "`*`",
             TokenKind::Lt => "`<`",
+            TokenKind::LtEq => "`<=`",
+            TokenKind::Gt => "`>`",
+            TokenKind::GtEq => "`>=`",
+            TokenKind::NotEq => "`!=`",
             TokenKind::Plus => "`+`",
             TokenKind::Minus => "`-`",
             TokenKind::Slash => "`/`",

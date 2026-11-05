@@ -1071,6 +1071,11 @@ enum RawOp {
         b: Tagged,
         dec: Named,
     },
+    Unequal {
+        a: Tagged,
+        b: Tagged,
+        dec: Named,
+    },
     Make {
         variant: Named,
         ctor: Named,
@@ -2316,13 +2321,16 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         "declared" => Ok(RawOp::ConstDeclared(line.named()?)),
         "code" => Ok(RawOp::ConstCode(line.named()?)),
         "sizeof" => Ok(RawOp::SizeOf(read_ty(line)?)),
-        "equal" => {
+        "equal" | "unequal" => {
             let a = line.tagged('v', "a value")?;
             line.punct(",")?;
             let b = line.tagged('v', "a value")?;
             line.punct(":")?;
             let dec = line.named()?;
-            Ok(RawOp::Equal { a, b, dec })
+            Ok(match word.as_str() {
+                "equal" => RawOp::Equal { a, b, dec },
+                _ => RawOp::Unequal { a, b, dec },
+            })
         }
         "make" => {
             let variant = line.named()?;
@@ -3766,11 +3774,15 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             Op::ConstCode(find(&body.names.functions, name, "function", errors)?)
         }
         RawOp::SizeOf(at) => Op::SizeOf(resolve_lay(at, body.names, errors)?),
-        RawOp::Equal { a, b, dec } => {
+        RawOp::Equal { a, b, dec } | RawOp::Unequal { a, b, dec } => {
+            let same = matches!(raw, RawOp::Equal { .. });
             let a = body.value(*a, errors)?;
             let b = body.value(*b, errors)?;
             let dec = find(&body.names.variants, dec, "variant", errors)?;
-            Op::Equal { a, b, dec }
+            match same {
+                true => Op::Equal { a, b, dec },
+                false => Op::Unequal { a, b, dec },
+            }
         }
         RawOp::Make {
             variant,

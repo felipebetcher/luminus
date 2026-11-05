@@ -45,11 +45,11 @@ whole = function (x: u32) -> u32 {
     x / 10 * 10 + x % 10
 };
 
-middle = function (low: u64, high: u64, ordered: Le(nat(low), nat(high))) -> u64 {
+middle = function (low: u64, high: u64, ordered: nat(low) <= nat(high)) -> u64 {
     low + { high - low } / 2
 };
 
-negate = function (x: i8, above: IntLt(int_low(.W8), int(x))) -> i8 {
+negate = function (x: i8, above: int_low(.W8) < x) -> i8 {
     0 - x
 };
 
@@ -73,7 +73,7 @@ double = function (x: i32) -> i64 {
 
 // A length that C gave as an `int`, as an index: it fits where it is not
 // below zero, which `some` says.
-index_of = function (count: i32, some: IntLe(0, int(count))) -> u64 {
+index_of = function (count: i32, some: 0 <= int(count)) -> u64 {
     (to = index) = convert(x = count, sign = .Unsigned, width = .W64);
     index
 };

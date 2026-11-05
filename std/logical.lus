@@ -40,12 +40,12 @@ pub Algebra = ghost type (M: ghost Type) {
         Valid: function (a: M) -> ghost Type,
         core: function (a: M) -> M,
         core_more: function (a: M, b: M) -> M,
-        assoc: function (a: M, b: M, c: M) -> Eq(join(join(a, b), c), join(a, join(b, c))),
-        comm: function (a: M, b: M) -> Eq(join(a, b), join(b, a)),
+        assoc: function (a: M, b: M, c: M) -> join(join(a, b), c) == join(a, join(b, c)),
+        comm: function (a: M, b: M) -> join(a, b) == join(b, a),
         valid_part: function (a: M, b: M, valid: Valid(join(a, b))) -> Valid(a),
-        core_left: function (a: M) -> Eq(join(core(a), a), a),
-        core_twice: function (a: M) -> Eq(core(core(a)), core(a)),
-        core_grows: function (a: M, b: M) -> Eq(core(join(a, b)), join(core(a), core_more(a, b))),
+        core_left: function (a: M) -> join(core(a), a) == a,
+        core_twice: function (a: M) -> core(core(a)) == core(a),
+        core_grows: function (a: M, b: M) -> core(join(a, b)) == join(core(a), core_more(a, b)),
     ),
 };
 
@@ -161,9 +161,9 @@ pub Law = ghost type (S: ghost Type) {
         Inv: function (state: S) -> ghost Type,
         Step: function (from: S, to: S) -> ghost Type,
         plain: Objective(S),
-        assoc: function (a: S, b: S, c: S) -> Eq(join(join(a, b), c), join(a, join(b, c))),
-        comm: function (a: S, b: S) -> Eq(join(a, b), join(b, a)),
-        unit: function (a: S) -> Eq(join(empty, a), a),
+        assoc: function (a: S, b: S, c: S) -> join(join(a, b), c) == join(a, join(b, c)),
+        comm: function (a: S, b: S) -> join(a, b) == join(b, a),
+        unit: function (a: S) -> join(empty, a) == a,
         keeps: function (from: S, to: S, rest: S, step: Step(from, to), inv: Inv(join(from, rest)))
             -> Inv(join(to, rest)),
     ),
@@ -262,7 +262,7 @@ pub duplicate = tracked function (
     law: Law(S),
     name: Name,
     piece: S,
-    twice: Eq(law.join(piece, piece), piece),
+    twice: law.join(piece, piece) == piece,
     token: Token(law, name, piece),
 ) -> (token: Token(law, name, piece), copy: Token(law, name, piece)) {
     (left = first, right = second) = cut(algebra = algebra(law), a = piece, b = piece, own = token);
@@ -295,7 +295,7 @@ pub variable_join = function (V: Type, a: Variable(V), b: Variable(V)) -> Variab
 };
 
 pub variable_assoc = function (V: Type, a: Variable(V), b: Variable(V), c: Variable(V))
-    -> Eq(variable_join(variable_join(a, b), c), variable_join(a, variable_join(b, c))) {
+    -> variable_join(variable_join(a, b), c) == variable_join(a, variable_join(b, c)) {
     match a {
         .Free { .Refl }
         .Held(_) {
@@ -316,7 +316,7 @@ pub variable_assoc = function (V: Type, a: Variable(V), b: Variable(V), c: Varia
 };
 
 pub variable_comm = function (V: Type, a: Variable(V), b: Variable(V))
-    -> Eq(variable_join(a, b), variable_join(b, a)) {
+    -> variable_join(a, b) == variable_join(b, a) {
     match a {
         .Free {
             match b {
@@ -347,11 +347,11 @@ pub variable_comm = function (V: Type, a: Variable(V), b: Variable(V))
 // counted between them. Its join is `add` of the prelude, whose laws decided
 // arithmetic proves (lang.md 3.1), and zero is the piece that holds nothing.
 
-pub counter_assoc = function (a: Nat, b: Nat, c: Nat) -> Eq(add(add(a, b), c), add(a, add(b, c))) {
+pub counter_assoc = function (a: Nat, b: Nat, c: Nat) -> a + b + c == a + { b + c } {
     _
 };
 
-pub counter_comm = function (a: Nat, b: Nat) -> Eq(add(a, b), add(b, a)) {
+pub counter_comm = function (a: Nat, b: Nat) -> a + b == b + a {
     _
 };
 
@@ -375,7 +375,7 @@ pub Agreed = ghost type (V: Type) {
 };
 
 // Two values with the decision of their equality.
-pick = function (V: Type, x: V, y: V, same: Dec(Eq(x, y))) -> Agreed(V) {
+pick = function (V: Type, x: V, y: V, same: Dec(x == y)) -> Agreed(V) {
     match same {
         .Yes { .Known(x) }
         .No { .Clash }
@@ -384,7 +384,7 @@ pick = function (V: Type, x: V, y: V, same: Dec(Eq(x, y))) -> Agreed(V) {
 
 pub agreed_join = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(Eq(a, b)),
+    eq: ghost function (a: V, b: V) -> Dec(a == b),
     a: Agreed(V),
     b: Agreed(V),
 ) -> Agreed(V) {
@@ -405,9 +405,9 @@ pick_same = function (
     V: Type,
     x: V,
     y: V,
-    d: Dec(Eq(x, y)),
-    same: Eq(x, y),
-) -> Eq(pick(d), .Known(x)) {
+    d: Dec(x == y),
+    same: x == y,
+) -> pick(d) == .Known(x) {
     match d {
         .Yes { .Refl }
         .No(refutation = differ) { match differ(same) { } }
@@ -418,9 +418,9 @@ pick_differ = function (
     V: Type,
     x: V,
     y: V,
-    d: Dec(Eq(x, y)),
-    differ: Not(Eq(x, y)),
-) -> Eq(pick(d), .Clash) {
+    d: Dec(x == y),
+    differ: x != y,
+) -> pick(d) == .Clash {
     match d {
         .Yes(proof = same) { match differ(same) { } }
         .No { .Refl }
@@ -431,9 +431,9 @@ pick_swap = function (
     V: Type,
     x: V,
     y: V,
-    d: Dec(Eq(x, y)),
-    e: Dec(Eq(y, x)),
-) -> Eq(pick(d), pick(e)) {
+    d: Dec(x == y),
+    e: Dec(y == x),
+) -> pick(d) == pick(e) {
     match d {
         .Yes(proof = same) {
             match e {
@@ -452,12 +452,12 @@ pick_swap = function (
 
 pick_free = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(Eq(a, b)),
+    eq: ghost function (a: V, b: V) -> Dec(a == b),
     x: V,
     y: V,
-    d: Dec(Eq(x, y)),
+    d: Dec(x == y),
 )
-    -> Eq(agreed_join(eq, pick(d), .Free), pick(d)) {
+    -> agreed_join(eq, pick(d), .Free) == pick(d) {
     match d {
         .Yes { .Refl }
         .No { .Refl }
@@ -466,12 +466,12 @@ pick_free = function (
 
 pick_clash = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(Eq(a, b)),
+    eq: ghost function (a: V, b: V) -> Dec(a == b),
     x: V,
     y: V,
-    d: Dec(Eq(x, y)),
+    d: Dec(x == y),
 )
-    -> Eq(agreed_join(eq, pick(d), .Clash), .Clash) {
+    -> agreed_join(eq, pick(d), .Clash) == .Clash {
     match d {
         .Yes { .Refl }
         .No { .Refl }
@@ -481,13 +481,13 @@ pick_clash = function (
 // The three values of a join of three, with the two decisions it takes.
 pick_assoc = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(Eq(a, b)),
+    eq: ghost function (a: V, b: V) -> Dec(a == b),
     x: V,
     y: V,
     z: V,
-    d: Dec(Eq(x, y)),
-    e: Dec(Eq(y, z)),
-) -> Eq(agreed_join(eq, pick(d), .Known(z)), agreed_join(eq, .Known(x), pick(e))) {
+    d: Dec(x == y),
+    e: Dec(y == z),
+) -> agreed_join(eq, pick(d), .Known(z)) == agreed_join(eq, .Known(x), pick(e)) {
     match d {
         .Yes(proof = first) {
             match first {
@@ -520,11 +520,11 @@ pick_assoc = function (
 
 pub agreed_assoc = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(Eq(a, b)),
+    eq: ghost function (a: V, b: V) -> Dec(a == b),
     a: Agreed(V),
     b: Agreed(V),
     c: Agreed(V),
-) -> Eq(agreed_join(eq, agreed_join(eq, a, b), c), agreed_join(eq, a, agreed_join(eq, b, c))) {
+) -> agreed_join(eq, agreed_join(eq, a, b), c) == agreed_join(eq, a, agreed_join(eq, b, c)) {
     match a {
         .Free { .Refl }
         .Known(x) {
@@ -546,10 +546,10 @@ pub agreed_assoc = function (
 
 pub agreed_comm = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(Eq(a, b)),
+    eq: ghost function (a: V, b: V) -> Dec(a == b),
     a: Agreed(V),
     b: Agreed(V),
-) -> Eq(agreed_join(eq, a, b), agreed_join(eq, b, a)) {
+) -> agreed_join(eq, a, b) == agreed_join(eq, b, a) {
     match a {
         .Free { match b { .Free { .Refl } .Known(_) { .Refl } .Clash { .Refl } } }
         .Known(x) {
@@ -567,32 +567,32 @@ pub agreed_comm = function (
 // differ clash.
 pub agreed_same = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(Eq(a, b)),
+    eq: ghost function (a: V, b: V) -> Dec(a == b),
     x: V,
     y: V,
-    same: Eq(x, y),
-) -> Eq(agreed_join(eq, .Known(x), .Known(y)), .Known(x)) {
+    same: x == y,
+) -> agreed_join(eq, .Known(x), .Known(y)) == .Known(x) {
     pick_same(eq(a = x, b = y), same)
 };
 
 pub agreed_clash = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(Eq(a, b)),
+    eq: ghost function (a: V, b: V) -> Dec(a == b),
     x: V,
     y: V,
-    differ: Not(Eq(x, y)),
-) -> Eq(agreed_join(eq, .Known(x), .Known(y)), .Clash) {
+    differ: x != y,
+) -> agreed_join(eq, .Known(x), .Known(y)) == .Clash {
     pick_differ(eq(a = x, b = y), differ)
 };
 
 // Two values whose join does not clash are one.
 pub agreed_known_same = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(Eq(a, b)),
+    eq: ghost function (a: V, b: V) -> Dec(a == b),
     x: V,
     y: V,
-    valid: Not(Eq(agreed_join(eq, .Known(x), .Known(y)), .Clash)),
-) -> Eq(x, y) {
+    valid: agreed_join(eq, .Known(x), .Known(y)) != .Clash,
+) -> x == y {
     match eq(a = x, b = y) {
         .Yes(proof = same) { same }
         .No(refutation = differ) { match valid(agreed_clash(eq, x, y, differ)) { } }
@@ -600,8 +600,8 @@ pub agreed_known_same = function (
 };
 
 // A piece joins itself to itself: its holder cuts it in two.
-pub agreed_twice = function (V: Type, eq: ghost function (a: V, b: V) -> Dec(Eq(a, b)), a: Agreed(V))
-    -> Eq(agreed_join(eq, a, a), a) {
+pub agreed_twice = function (V: Type, eq: ghost function (a: V, b: V) -> Dec(a == b), a: Agreed(V))
+    -> agreed_join(eq, a, a) == a {
     match a {
         .Free { .Refl }
         .Known(x) { pick_same(eq(a = x, b = x), .Refl) }
@@ -624,30 +624,30 @@ pub at_least_join = function (a: AtLeast, b: AtLeast) -> AtLeast {
     match a {
         .AtLeast(m) {
             match b {
-                .AtLeast(n) { .AtLeast(add(n, sub(m, n))) }
+                .AtLeast(n) { .AtLeast(n + sub(m, n)) }
             }
         }
     }
 };
 
 pub at_least_assoc = function (a: AtLeast, b: AtLeast, c: AtLeast)
-    -> Eq(at_least_join(at_least_join(a, b), c), at_least_join(a, at_least_join(b, c))) {
+    -> at_least_join(at_least_join(a, b), c) == at_least_join(a, at_least_join(b, c)) {
     match a { .AtLeast(m) { match b { .AtLeast(n) { match c { .AtLeast(k) { _ } } } } } }
 };
 
 pub at_least_comm = function (
     a: AtLeast,
     b: AtLeast,
-) -> Eq(at_least_join(a, b), at_least_join(b, a)) {
+) -> at_least_join(a, b) == at_least_join(b, a) {
     match a { .AtLeast(m) { match b { .AtLeast(n) { _ } } } }
 };
 
-pub at_least_unit = function (a: AtLeast) -> Eq(at_least_join(.AtLeast(0), a), a) {
+pub at_least_unit = function (a: AtLeast) -> at_least_join(.AtLeast(0), a) == a {
     match a { .AtLeast(n) { _ } }
 };
 
 // A bound joins itself to itself: its holder cuts it in two.
-pub at_least_twice = function (a: AtLeast) -> Eq(at_least_join(a, a), a) {
+pub at_least_twice = function (a: AtLeast) -> at_least_join(a, a) == a {
     match a { .AtLeast(n) { _ } }
 };
 
@@ -663,8 +663,8 @@ pub at_least_twice = function (a: AtLeast) -> Eq(at_least_join(a, a), a) {
 pub Joins = ghost type (F: ghost Type) {
     pub Joins(
         join: function (a: F, b: F) -> F,
-        assoc: function (a: F, b: F, c: F) -> Eq(join(join(a, b), c), join(a, join(b, c))),
-        comm: function (a: F, b: F) -> Eq(join(a, b), join(b, a)),
+        assoc: function (a: F, b: F, c: F) -> join(join(a, b), c) == join(a, join(b, c)),
+        comm: function (a: F, b: F) -> join(a, b) == join(b, a),
     ),
 };
 
@@ -678,14 +678,14 @@ pub variable_joins = function (V: Type) -> Joins(Variable(V)) {
 
 // The count is one less than it says, so a + 1 and b + 1 join to a + b + 2.
 pub count_joins: Joins(Nat) = .Joins(
-    function (a, b) { .Succ(add(a, b)) },
+    function (a, b) { .Succ(a + b) },
     function (a, b, c) { _ },
     function (a, b) { _ },
 );
 
 pub agreed_joins = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(Eq(a, b)),
+    eq: ghost function (a: V, b: V) -> Dec(a == b),
 ) -> Joins(Agreed(V)) {
     .Joins(
         function (a, b) { agreed_join(eq, a, b) },
@@ -701,7 +701,7 @@ pub at_least_joins: Joins(AtLeast) = .Joins(
 );
 
 // The decision of equality of Unit, for a set of values agreed on.
-pub eq_unit = ghost function (a: Unit, b: Unit) -> Dec(Eq(a, b)) {
+pub eq_unit = ghost function (a: Unit, b: Unit) -> Dec(a == b) {
     match a { .Unit { match b { .Unit { .Yes(proof = .Refl) } } } }
 };
 
@@ -723,7 +723,7 @@ pub Positive = ghost type {
 };
 
 // Whether two keys are one.
-pub eq_positive = ghost function (a: Positive, b: Positive) -> Dec(Eq(a, b)) {
+pub eq_positive = ghost function (a: Positive, b: Positive) -> Dec(a == b) {
     match a {
         .One {
             match b {
@@ -764,7 +764,7 @@ pub eq_positive = ghost function (a: Positive, b: Positive) -> Dec(Eq(a, b)) {
 pub Key = ghost type (K: Type) {
     pub Key(
         at: function (key: K) -> Positive,
-        inj: function (a: K, b: K, same: Eq(at(a), at(b))) -> Eq(a, b),
+        inj: function (a: K, b: K, same: at(a) == at(b)) -> a == b,
     ),
 };
 
@@ -819,7 +819,7 @@ positive_half = function (p: Positive) -> Positive {
 
 // Two keys of numbers are one only where the numbers are: the low bits are
 // one, and so are the bits after them.
-low_bit_not_one = function (r: Nat, rest: Positive, same: Eq(Positive.One, low_bit(r, rest))) -> Empty {
+low_bit_not_one = function (r: Nat, rest: Positive, same: Positive.One == low_bit(r, rest)) -> Empty {
     match r {
         .Zero { match same { } }
         .Succ(_) { match same { } }
@@ -831,8 +831,8 @@ low_bit_rest = function (
     s: Nat,
     p: Positive,
     q: Positive,
-    same: Eq(low_bit(r, p), low_bit(s, q)),
-) -> Eq(p, q) {
+    same: low_bit(r, p) == low_bit(s, q),
+) -> p == q {
     match r {
         .Zero {
             match s {
@@ -854,10 +854,10 @@ low_bit_same = function (
     s: Nat,
     p: Positive,
     q: Positive,
-    r_bit: Lt(r, 2),
-    s_bit: Lt(s, 2),
-    same: Eq(low_bit(r, p), low_bit(s, q)),
-) -> Eq(r, s) {
+    r_bit: r < 2,
+    s_bit: s < 2,
+    same: low_bit(r, p) == low_bit(s, q),
+) -> r == s {
     match r {
         .Zero {
             match s {
@@ -881,8 +881,8 @@ bits_inj = function (
     b: Nat,
     fa: Acc(Lt, a),
     fb: Acc(Lt, b),
-    same: Eq(bits_of_nat(n = a, fuel = fa), bits_of_nat(n = b, fuel = fb)),
-) -> Eq(a, b) {
+    same: bits_of_nat(n = a, fuel = fa) == bits_of_nat(n = b, fuel = fb),
+) -> a == b {
     match a {
         .Zero {
             match b {
@@ -907,21 +907,21 @@ bits_inj = function (
 pub nat_inj_positive = function (
     a: Nat,
     b: Nat,
-    same: Eq(positive_of_nat(a), positive_of_nat(b)),
-) -> Eq(a, b) {
+    same: positive_of_nat(a) == positive_of_nat(b),
+) -> a == b {
     bits_inj(wf_nat(n = a), wf_nat(n = b), same)
 };
 
 int_inj_positive = function (
     x: Int,
     y: Int,
-    same: Eq(positive_of_int(x), positive_of_int(y)),
-) -> Eq(x, y) {
+    same: positive_of_int(x) == positive_of_int(y),
+) -> x == y {
     match x {
         .NonNeg(m) {
             match y {
                 .NonNeg(k) {
-                    inner: Eq(positive_of_nat(m), positive_of_nat(k)) = cong(
+                    inner: positive_of_nat(m) == positive_of_nat(k) = cong(
                         function (p) { positive_half(p) },
                         same,
                     );
@@ -935,7 +935,7 @@ int_inj_positive = function (
             match y {
                 .NonNeg(_) { match same { } }
                 .Neg(k) {
-                    inner: Eq(positive_of_nat(m), positive_of_nat(k)) = cong(
+                    inner: positive_of_nat(m) == positive_of_nat(k) = cong(
                         function (p) { positive_half(p) },
                         same,
                     );
@@ -1161,7 +1161,7 @@ single = function (F: ghost Type, at: Positive, value: F) -> Node(F) {
 
 // The views of `node`.
 node_left = function (K: Type, F: ghost Type, l: Map(K, F), o: Option(F), r: Map(K, F))
-    -> Eq(left_of(node(l, o, r)), l) {
+    -> left_of(node(l, o, r)) == l {
     match l {
         .Nothing {
             match o {
@@ -1179,7 +1179,7 @@ node_left = function (K: Type, F: ghost Type, l: Map(K, F), o: Option(F), r: Map
 };
 
 node_value = function (K: Type, F: ghost Type, l: Map(K, F), o: Option(F), r: Map(K, F))
-    -> Eq(value_of(node(l, o, r)), o) {
+    -> value_of(node(l, o, r)) == o {
     match l {
         .Nothing {
             match o {
@@ -1197,7 +1197,7 @@ node_value = function (K: Type, F: ghost Type, l: Map(K, F), o: Option(F), r: Ma
 };
 
 node_right = function (K: Type, F: ghost Type, l: Map(K, F), o: Option(F), r: Map(K, F))
-    -> Eq(right_of(node(l, o, r)), r) {
+    -> right_of(node(l, o, r)) == r {
     match l {
         .Nothing {
             match o {
@@ -1223,16 +1223,16 @@ node_cong = function (
     l2: Map(K, F),
     o2: Option(F),
     r2: Map(K, F),
-    left: Eq(l1, l2),
-    value: Eq(o1, o2),
-    right: Eq(r1, r2),
-) -> Eq(node(l1, o1, r1), node(l2, o2, r2)) {
+    left: l1 == l2,
+    value: o1 == o2,
+    right: r1 == r2,
+) -> node(l1, o1, r1) == node(l2, o2, r2) {
     _
 };
 
 // A map is the node of its three views.
 rebuild = function (K: Type, F: ghost Type, map: Map(K, F))
-    -> Eq(node(left_of(map), value_of(map), right_of(map)), map) {
+    -> node(left_of(map), value_of(map), right_of(map)) == map {
     match map {
         .Nothing { .Refl }
         .Nodes(n) {
@@ -1250,14 +1250,11 @@ rebuild = function (K: Type, F: ghost Type, map: Map(K, F))
 };
 
 // A join is the node of the joins of the three views.
-join_view = function (K: Type, F: ghost Type, joins: Joins(F), a: Map(K, F), b: Map(K, F)) -> Eq(
-    map_join(joins, a, b),
-    node(
+join_view = function (K: Type, F: ghost Type, joins: Joins(F), a: Map(K, F), b: Map(K, F)) -> map_join(joins, a, b) == node(
         map_join(joins, left_of(a), left_of(b)),
         option_join(joins, value_of(a), value_of(b)),
         map_join(joins, right_of(a), right_of(b)),
-    ),
-) {
+    ) {
     match a {
         .Nothing { sym(rebuild(map = b)) }
         .Nodes(n) {
@@ -1276,7 +1273,7 @@ join_view = function (K: Type, F: ghost Type, joins: Joins(F), a: Map(K, F), b: 
 
 // The views of a join.
 join_left = function (K: Type, F: ghost Type, joins: Joins(F), a: Map(K, F), b: Map(K, F))
-    -> Eq(left_of(map_join(joins, a, b)), map_join(joins, left_of(a), left_of(b))) {
+    -> left_of(map_join(joins, a, b)) == map_join(joins, left_of(a), left_of(b)) {
     whole = join_view(joins, a, b);
     part = node_left(
         option_join(joins, value_of(a), value_of(b)),
@@ -1287,7 +1284,7 @@ join_left = function (K: Type, F: ghost Type, joins: Joins(F), a: Map(K, F), b: 
 };
 
 join_value = function (K: Type, F: ghost Type, joins: Joins(F), a: Map(K, F), b: Map(K, F))
-    -> Eq(value_of(map_join(joins, a, b)), option_join(joins, value_of(a), value_of(b))) {
+    -> value_of(map_join(joins, a, b)) == option_join(joins, value_of(a), value_of(b)) {
     whole = join_view(joins, a, b);
     part = node_value(
         map_join(joins, left_of(a), left_of(b)),
@@ -1298,7 +1295,7 @@ join_value = function (K: Type, F: ghost Type, joins: Joins(F), a: Map(K, F), b:
 };
 
 join_right = function (K: Type, F: ghost Type, joins: Joins(F), a: Map(K, F), b: Map(K, F))
-    -> Eq(right_of(map_join(joins, a, b)), map_join(joins, right_of(a), right_of(b))) {
+    -> right_of(map_join(joins, a, b)) == map_join(joins, right_of(a), right_of(b)) {
     whole = join_view(joins, a, b);
     part = node_right(
         map_join(joins, left_of(a), left_of(b)),
@@ -1313,7 +1310,7 @@ option_none = function (
     F: ghost Type,
     joins: Joins(F),
     a: Option(F),
-) -> Eq(option_join(joins, a, .None), a) {
+) -> option_join(joins, a, .None) == a {
     match a {
         .None { .Refl }
         .Some { .Refl }
@@ -1321,10 +1318,7 @@ option_none = function (
 };
 
 pub option_assoc = function (F: ghost Type, joins: Joins(F), a: Option(F), b: Option(F), c: Option(F))
-    -> Eq(
-        option_join(joins, option_join(joins, a, b), c),
-        option_join(joins, a, option_join(joins, b, c)),
-    ) {
+    -> option_join(joins, option_join(joins, a, b), c) == option_join(joins, a, option_join(joins, b, c)) {
     match a {
         .None { .Refl }
         .Some(value = x) {
@@ -1345,7 +1339,7 @@ pub option_assoc = function (F: ghost Type, joins: Joins(F), a: Option(F), b: Op
 };
 
 pub option_comm = function (F: ghost Type, joins: Joins(F), a: Option(F), b: Option(F))
-    -> Eq(option_join(joins, a, b), option_join(joins, b, a)) {
+    -> option_join(joins, a, b) == option_join(joins, b, a) {
     match a {
         .None { match b { .None { .Refl } .Some { .Refl } } }
         .Some(value = x) {
@@ -1362,7 +1356,7 @@ pub option_comm = function (F: ghost Type, joins: Joins(F), a: Option(F), b: Opt
 
 // `.Nothing` is a unit on the right too.
 join_nothing_node = function (K: Type, F: ghost Type, joins: Joins(F), n: Node(F))
-    -> Eq(join_node(joins, n, .Nothing, K = K), .Nodes(n)) {
+    -> join_node(joins, n, .Nothing, K = K) == .Nodes(n) {
     match n {
         .Right(r) { node_cong(.Refl, .Refl, self(joins, n = r), l1 = .Nothing, o1 = .None) }
         .Here(_) { .Refl }
@@ -1381,7 +1375,7 @@ join_nothing_node = function (K: Type, F: ghost Type, joins: Joins(F), n: Node(F
 };
 
 join_nothing = function (K: Type, F: ghost Type, joins: Joins(F), a: Map(K, F))
-    -> Eq(map_join(joins, a, .Nothing), a) {
+    -> map_join(joins, a, .Nothing) == a {
     match a {
         .Nothing { .Refl }
         .Nodes(n) { join_nothing_node(joins, n = n) }
@@ -1392,7 +1386,7 @@ join_nothing = function (K: Type, F: ghost Type, joins: Joins(F), a: Map(K, F))
 // are the joins of the views, which the recursion and the laws of the entries
 // make equal.
 comm_node = function (K: Type, F: ghost Type, joins: Joins(F), n: Node(F), b: Map(K, F))
-    -> Eq(map_join(joins, .Nodes(n), b), map_join(joins, b, .Nodes(n))) {
+    -> map_join(joins, .Nodes(n), b) == map_join(joins, b, .Nodes(n)) {
     other = join_view(joins, b, .Nodes(n));
     match n {
         .Right(r) {
@@ -1447,10 +1441,7 @@ assoc_node = function (
     n: Node(F),
     b: Map(K, F),
     c: Map(K, F),
-) -> Eq(
-    map_join(joins, map_join(joins, .Nodes(n), b), c),
-    map_join(joins, .Nodes(n), map_join(joins, b, c)),
-) {
+) -> map_join(joins, map_join(joins, .Nodes(n), b), c) == map_join(joins, .Nodes(n), map_join(joins, b, c)) {
     first = map_join(joins, .Nodes(n), b);
     whole = join_view(joins, first, c);
     left = join_left(joins, b, c);
@@ -1544,7 +1535,7 @@ pub map_assoc = function (
     b: Map(K, F),
     c: Map(K, F),
 )
-    -> Eq(map_join(joins, map_join(joins, a, b), c), map_join(joins, a, map_join(joins, b, c))) {
+    -> map_join(joins, map_join(joins, a, b), c) == map_join(joins, a, map_join(joins, b, c)) {
     match a {
         .Nothing { .Refl }
         .Nodes(n) { assoc_node(joins, n, b, c) }
@@ -1552,7 +1543,7 @@ pub map_assoc = function (
 };
 
 pub map_comm = function (K: Type, F: ghost Type, joins: Joins(F), a: Map(K, F), b: Map(K, F))
-    -> Eq(map_join(joins, a, b), map_join(joins, b, a)) {
+    -> map_join(joins, a, b) == map_join(joins, b, a) {
     match a {
         .Nothing { sym(join_nothing(joins, a = b)) }
         .Nodes(n) { comm_node(joins, n, b) }
@@ -1560,7 +1551,7 @@ pub map_comm = function (K: Type, F: ghost Type, joins: Joins(F), a: Map(K, F), 
 };
 
 pub map_unit = function (K: Type, F: ghost Type, joins: Joins(F), a: Map(K, F))
-    -> Eq(map_join(joins, .Nothing, a), a) {
+    -> map_join(joins, .Nothing, a) == a {
     .Refl
 };
 
@@ -1569,9 +1560,9 @@ twice_node = function (
     K: Type,
     F: ghost Type,
     joins: Joins(F),
-    twice: function (x: F) -> Eq(joins.join(x, x), x),
+    twice: function (x: F) -> joins.join(x, x) == x,
     n: Node(F),
-) -> Eq(join_node(joins, n, .Nodes(n), K = K), .Nodes(n)) {
+) -> join_node(joins, n, .Nodes(n), K = K) == .Nodes(n) {
     match n {
         .Right(r) {
             node_cong(.Refl, .Refl, self(joins, twice, n = r), l1 = .Nothing, o1 = .None)
@@ -1579,13 +1570,13 @@ twice_node = function (
         .Here(x) {
             same = twice(x = x);
             both = option_join(joins, .Some(value = x), .Some(value = x));
-            middle: Eq(both, .Some(value = x)) = _;
+            middle: both == .Some(value = x) = _;
             node_cong(.Refl, middle, .Refl, l1 = .Nothing, r1 = .Nothing)
         }
         .HereRight(x, r) {
             same = twice(x = x);
             both = option_join(joins, .Some(value = x), .Some(value = x));
-            middle: Eq(both, .Some(value = x)) = _;
+            middle: both == .Some(value = x) = _;
             node_cong(.Refl, middle, self(joins, twice, n = r), l1 = .Nothing)
         }
         .Left(l) {
@@ -1597,13 +1588,13 @@ twice_node = function (
         .LeftHere(l, x) {
             same = twice(x = x);
             both = option_join(joins, .Some(value = x), .Some(value = x));
-            middle: Eq(both, .Some(value = x)) = _;
+            middle: both == .Some(value = x) = _;
             node_cong(self(joins, twice, n = l), middle, .Refl, r1 = .Nothing)
         }
         .LeftHereRight(l, x, r) {
             same = twice(x = x);
             both = option_join(joins, .Some(value = x), .Some(value = x));
-            middle: Eq(both, .Some(value = x)) = _;
+            middle: both == .Some(value = x) = _;
             node_cong(self(joins, twice, n = l), middle, self(joins, twice, n = r))
         }
     }
@@ -1613,9 +1604,9 @@ pub map_twice = function (
     K: Type,
     F: ghost Type,
     joins: Joins(F),
-    twice: function (x: F) -> Eq(joins.join(x, x), x),
+    twice: function (x: F) -> joins.join(x, x) == x,
     a: Map(K, F),
-) -> Eq(map_join(joins, a, a), a) {
+) -> map_join(joins, a, a) == a {
     match a {
         .Nothing { .Refl }
         .Nodes(n) { twice_node(joins, twice, n = n) }
@@ -1624,7 +1615,7 @@ pub map_twice = function (
 
 // The entry of a join, and of a map of one entry, at the bits of a key.
 find_join = function (K: Type, F: ghost Type, joins: Joins(F), a: Map(K, F), b: Map(K, F), at: Positive)
-    -> Eq(find(map_join(joins, a, b), at), option_join(joins, find(a, at), find(b, at))) {
+    -> find(map_join(joins, a, b), at) == option_join(joins, find(a, at), find(b, at)) {
     match at {
         .One { join_value(joins, a, b) }
         .Even(rest) {
@@ -1644,7 +1635,7 @@ find_nothing = function (
     K: Type,
     F: ghost Type,
     at: Positive,
-) -> Eq(find(.Nothing, at, K = K, F = F), .None) {
+) -> find(.Nothing, at, K = K, F = F) == .None {
     match at {
         .One { .Refl }
         .Even(rest) { self(K, rest) }
@@ -1653,7 +1644,7 @@ find_nothing = function (
 };
 
 find_single = function (K: Type, F: ghost Type, at: Positive, value: F)
-    -> Eq(find(.Nodes(single(at, value)), at, K = K), .Some(value)) {
+    -> find(.Nodes(single(at, value)), at, K = K) == .Some(value) {
     match at {
         .One { .Refl }
         .Even(rest) { self(K, rest, value = value) }
@@ -1667,9 +1658,9 @@ find_single_other = function (
     at: Positive,
     other: Positive,
     value: F,
-    differ: Not(Eq(at, other)),
+    differ: at != other,
 )
-    -> Eq(find(.Nodes(single(at, value)), other, K = K), .None) {
+    -> find(.Nodes(single(at, value)), other, K = K) == .None {
     match at {
         .One {
             match other {
@@ -1708,7 +1699,7 @@ set = function (K: Type, F: ghost Type, map: Map(K, F), at: Positive, value: Opt
 
 // The entry of a map that is set, at its key and at another key.
 find_set = function (K: Type, F: ghost Type, map: Map(K, F), at: Positive, value: Option(F))
-    -> Eq(find(set(map, at, value), at), value) {
+    -> find(set(map, at, value), at) == value {
     match at {
         .One { node_value(left_of(map), right_of(map), o = value) }
         .Even(rest) {
@@ -1731,9 +1722,9 @@ find_set_other = function (
     at: Positive,
     other: Positive,
     value: Option(F),
-    differ: Not(Eq(at, other)),
+    differ: at != other,
 )
-    -> Eq(find(set(map, at, value), other), find(map, other)) {
+    -> find(set(map, at, value), other) == find(map, other) {
     match at {
         .One {
             match other {
@@ -1804,7 +1795,7 @@ below = function (K: Type, F: ghost Type, map: Map(K, F), path: Positive) -> Map
 };
 
 find_extend = function (K: Type, F: ghost Type, map: Map(K, F), path: Positive, at: Positive)
-    -> Eq(find(map, extend(path, at)), find(below(map, path), at)) {
+    -> find(map, extend(path, at)) == find(below(map, path), at) {
     match path {
         .One { .Refl }
         .Even(rest) { self(left_of(map), rest, at) }
@@ -1813,7 +1804,7 @@ find_extend = function (K: Type, F: ghost Type, map: Map(K, F), path: Positive, 
 };
 
 below_extend = function (K: Type, F: ghost Type, map: Map(K, F), path: Positive, at: Positive)
-    -> Eq(below(map, extend(path, at)), below(below(map, path), at)) {
+    -> below(map, extend(path, at)) == below(below(map, path), at) {
     match path {
         .One { .Refl }
         .Even(rest) { self(left_of(map), rest, at) }
@@ -1822,15 +1813,15 @@ below_extend = function (K: Type, F: ghost Type, map: Map(K, F), path: Positive,
 };
 
 // One step down a path: the map there is a view of the map above.
-step_left = function (K: Type, F: ghost Type, a: Map(K, F), path: Positive, m: Map(K, F), here: Eq(below(a, path), m))
-    -> Eq(below(a, extend(path, .Even(.One))), left_of(m)) {
+step_left = function (K: Type, F: ghost Type, a: Map(K, F), path: Positive, m: Map(K, F), here: below(a, path) == m)
+    -> below(a, extend(path, .Even(.One))) == left_of(m) {
     match here {
         .Refl { below_extend(a, path, .Even(.One)) }
     }
 };
 
-step_right = function (K: Type, F: ghost Type, a: Map(K, F), path: Positive, m: Map(K, F), here: Eq(below(a, path), m))
-    -> Eq(below(a, extend(path, .Odd(.One))), right_of(m)) {
+step_right = function (K: Type, F: ghost Type, a: Map(K, F), path: Positive, m: Map(K, F), here: below(a, path) == m)
+    -> below(a, extend(path, .Odd(.One))) == right_of(m) {
     match here {
         .Refl { below_extend(a, path, .Odd(.One)) }
     }
@@ -1862,7 +1853,7 @@ some_entry = function (F: ghost Type, n: Node(F)) -> F {
 };
 
 find_some = function (K: Type, F: ghost Type, n: Node(F))
-    -> Eq(find(.Nodes(n), some_key(n), K = K), .Some(value = some_entry(n))) {
+    -> find(.Nodes(n), some_key(n), K = K) == .Some(value = some_entry(n)) {
     match n {
         .Right(r) { self(K, r) }
         .Here(_) { .Refl }
@@ -1881,12 +1872,12 @@ ext_nothing = function (
     F: ghost Type,
     a: Map(K, F),
     b: Map(K, F),
-    same: function (at: Positive) -> Eq(find(a, at), find(b, at)),
+    same: function (at: Positive) -> find(a, at) == find(b, at),
     path: Positive,
-    empty: Eq(below(a, path), .Nothing),
+    empty: below(a, path) == .Nothing,
     other: Map(K, F),
-    there: Eq(below(b, path), other),
-) -> Eq(below(a, path), below(b, path)) {
+    there: below(b, path) == other,
+) -> below(a, path) == below(b, path) {
     match other {
         .Nothing { _ }
         .Nodes(n) {
@@ -1896,7 +1887,7 @@ ext_nothing = function (
             from_a = find_extend(a, path, at);
             from_b = find_extend(b, path, at);
             none = find_nothing(K, at, F = F);
-            bad: Eq(Option.Some(value = some_entry(n)), .None) = _;
+            bad: Option.Some(value = some_entry(n)) == .None = _;
             match bad { }
         }
     }
@@ -1909,11 +1900,11 @@ ext_join = function (
     F: ghost Type,
     a: Map(K, F),
     b: Map(K, F),
-    same: function (at: Positive) -> Eq(find(a, at), find(b, at)),
+    same: function (at: Positive) -> find(a, at) == find(b, at),
     path: Positive,
-    left: Eq(below(a, extend(path, .Even(.One))), below(b, extend(path, .Even(.One)))),
-    right: Eq(below(a, extend(path, .Odd(.One))), below(b, extend(path, .Odd(.One)))),
-) -> Eq(below(a, path), below(b, path)) {
+    left: below(a, extend(path, .Even(.One))) == below(b, extend(path, .Even(.One))),
+    right: below(a, extend(path, .Odd(.One))) == below(b, extend(path, .Odd(.One))),
+) -> below(a, path) == below(b, path) {
     la = below_extend(a, path, .Even(.One));
     lb = below_extend(b, path, .Even(.One));
     ra = below_extend(a, path, .Odd(.One));
@@ -1921,9 +1912,9 @@ ext_join = function (
     va = find_extend(a, path, .One);
     vb = find_extend(b, path, .One);
     agree = same(extend(path, .One));
-    l: Eq(left_of(below(a, path)), left_of(below(b, path))) = _;
-    v: Eq(value_of(below(a, path)), value_of(below(b, path))) = _;
-    r: Eq(right_of(below(a, path)), right_of(below(b, path))) = _;
+    l: left_of(below(a, path)) == left_of(below(b, path)) = _;
+    v: value_of(below(a, path)) == value_of(below(b, path)) = _;
+    r: right_of(below(a, path)) == right_of(below(b, path)) = _;
     views = node_cong(l, v, r);
     whole_a = rebuild(map = below(a, path));
     whole_b = rebuild(map = below(b, path));
@@ -1937,11 +1928,11 @@ ext_node = function (
     F: ghost Type,
     a: Map(K, F),
     b: Map(K, F),
-    same: function (at: Positive) -> Eq(find(a, at), find(b, at)),
+    same: function (at: Positive) -> find(a, at) == find(b, at),
     path: Positive,
     n: Node(F),
-    here: Eq(below(a, path), .Nodes(n)),
-) -> Eq(below(a, path), below(b, path)) {
+    here: below(a, path) == .Nodes(n),
+) -> below(a, path) == below(b, path) {
     to_left = extend(path, .Even(.One));
     to_right = extend(path, .Odd(.One));
     match n {
@@ -2002,7 +1993,7 @@ pub map_singleton = function (K: Type, F: ghost Type, keys: Key(K), key: K, valu
 };
 
 pub map_lookup_empty = function (K: Type, F: ghost Type, keys: Key(K), key: K)
-    -> Eq(map_lookup(keys, .Nothing, key, F = F), .None) {
+    -> map_lookup(keys, .Nothing, key, F = F) == .None {
     find_nothing(K, keys.at(key), F = F)
 };
 
@@ -2015,15 +2006,12 @@ pub map_lookup_join = function (
     b: Map(K, F),
     key: K,
 )
-    -> Eq(
-        map_lookup(keys, map_join(joins, a, b), key),
-        option_join(joins, map_lookup(keys, a, key), map_lookup(keys, b, key)),
-    ) {
+    -> map_lookup(keys, map_join(joins, a, b), key) == option_join(joins, map_lookup(keys, a, key), map_lookup(keys, b, key)) {
     find_join(joins, a, b, keys.at(key))
 };
 
 pub map_lookup_singleton = function (K: Type, F: ghost Type, keys: Key(K), key: K, value: F)
-    -> Eq(map_lookup(keys, map_singleton(keys, key, value), key), .Some(value)) {
+    -> map_lookup(keys, map_singleton(keys, key, value), key) == .Some(value) {
     find_single(K, keys.at(key), value = value)
 };
 
@@ -2034,9 +2022,9 @@ pub map_lookup_other = function (
     key: K,
     other: K,
     value: F,
-    differ: Not(Eq(key, other)),
+    differ: key != other,
 )
-    -> Eq(map_lookup(keys, map_singleton(keys, key, value), other), .None) {
+    -> map_lookup(keys, map_singleton(keys, key, value), other) == .None {
     match eq_positive(a = keys.at(key), b = keys.at(other)) {
         .Yes(proof = same) { match differ(keys.inj(same)) { } }
         .No(refutation = apart) { find_single_other(K, keys.at(key), keys.at(other), value, apart) }
@@ -2055,7 +2043,7 @@ pub map_delete = function (K: Type, F: ghost Type, keys: Key(K), map: Map(K, F),
 };
 
 pub map_lookup_insert = function (K: Type, F: ghost Type, keys: Key(K), map: Map(K, F), key: K, value: F)
-    -> Eq(map_lookup(keys, map_insert(keys, map, key, value), key), .Some(value)) {
+    -> map_lookup(keys, map_insert(keys, map, key, value), key) == .Some(value) {
     find_set(map, keys.at(key), value = .Some(value))
 };
 
@@ -2067,9 +2055,9 @@ pub map_lookup_insert_other = function (
     key: K,
     other: K,
     value: F,
-    differ: Not(Eq(key, other)),
+    differ: key != other,
 )
-    -> Eq(map_lookup(keys, map_insert(keys, map, key, value), other), map_lookup(keys, map, other)) {
+    -> map_lookup(keys, map_insert(keys, map, key, value), other) == map_lookup(keys, map, other) {
     match eq_positive(a = keys.at(key), b = keys.at(other)) {
         .Yes(proof = same) { match differ(keys.inj(same)) { } }
         .No(refutation = apart) { find_set_other(map, keys.at(key), keys.at(other), .Some(value), apart) }
@@ -2077,7 +2065,7 @@ pub map_lookup_insert_other = function (
 };
 
 pub map_lookup_delete = function (K: Type, F: ghost Type, keys: Key(K), map: Map(K, F), key: K)
-    -> Eq(map_lookup(keys, map_delete(keys, map, key), key), .None) {
+    -> map_lookup(keys, map_delete(keys, map, key), key) == .None {
     find_set(map, keys.at(key), value = .None)
 };
 
@@ -2088,9 +2076,9 @@ pub map_lookup_delete_other = function (
     map: Map(K, F),
     key: K,
     other: K,
-    differ: Not(Eq(key, other)),
+    differ: key != other,
 )
-    -> Eq(map_lookup(keys, map_delete(keys, map, key), other), map_lookup(keys, map, other)) {
+    -> map_lookup(keys, map_delete(keys, map, key), other) == map_lookup(keys, map, other) {
     match eq_positive(a = keys.at(key), b = keys.at(other)) {
         .Yes(proof = same) { match differ(keys.inj(same)) { } }
         .No(refutation = apart) { find_set_other(map, keys.at(key), keys.at(other), .None, apart) }
@@ -2105,8 +2093,8 @@ pub map_ext = function (
     F: ghost Type,
     a: Map(K, F),
     b: Map(K, F),
-    same: function (at: Positive) -> Eq(map_find(a, at), map_find(b, at)),
-) -> Eq(a, b) {
+    same: function (at: Positive) -> map_find(a, at) == map_find(b, at),
+) -> a == b {
     match a {
         .Nothing { ext_nothing(.Nothing, b, same, .One, .Refl, .Refl) }
         .Nodes(n) { ext_node(.Nodes(n), b, same, .One, .Refl) }
@@ -2128,10 +2116,7 @@ pub map_join_singletons = function (
     b: F,
     entries: Objective(F),
     keyed: Objective(K),
-) -> Eq(
-    map_join(joins, map_singleton(keys, key, a), map_singleton(keys, key, b)),
-    map_singleton(keys, key, joins.join(a, b)),
-) {
+) -> map_join(joins, map_singleton(keys, key, a), map_singleton(keys, key, b)) == map_singleton(keys, key, joins.join(a, b)) {
     map_ext(
         function (at) {
             match eq_positive(a = keys.at(key), b = at) {
@@ -2215,13 +2200,13 @@ pub AgreedSet = function (K: Type) -> ghost Type { Map(K, Agreed(Unit)) };
 pub agreed_map_twice = function (
     K: Type,
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(Eq(a, b)),
+    eq: ghost function (a: V, b: V) -> Dec(a == b),
     a: AgreedMap(K, V),
-) -> Eq(map_join(agreed_joins(eq), a, a), a) {
+) -> map_join(agreed_joins(eq), a, a) == a {
     map_twice(agreed_joins(eq), function () { agreed_twice(eq) }, a = a)
 };
 
 pub agreed_set_twice = function (K: Type, a: AgreedSet(K))
-    -> Eq(map_join(agreed_joins(eq_unit), a, a), a) {
+    -> map_join(agreed_joins(eq_unit), a, a) == a {
     map_twice(agreed_joins(eq_unit), function () { agreed_twice(eq_unit) }, a = a)
 };

@@ -1713,12 +1713,12 @@ impl<'a> Machine<'a> {
                     .ok_or_else(|| broken("`sizeof` of nothing the program has"))?
                     .size,
             ),
-            Op::Equal { a, b, dec } => {
-                let holds = match (self.get(base, *a)?, self.get(base, *b)?) {
+            Op::Equal { a, b, dec } | Op::Unequal { a, b, dec } => {
+                let same = match (self.get(base, *a)?, self.get(base, *b)?) {
                     (Value::Ptr(x), Value::Ptr(y)) => x == y,
                     _ => return Err(broken("`equal` of two values that are no addresses")),
                 };
-                decision(*dec, holds)
+                decision(*dec, same == matches!(inst.op, Op::Equal { .. }))
             }
             Op::Make {
                 variant,

@@ -36,15 +36,15 @@ ones = function (
 // found. The block is full when the sieve starts, and each write keeps it so.
 sieve = function (
     count: u64,
-    small: Lt(nat(count), pow2(63)),
-    big: Le(2, nat(count)),
+    small: count < pow2(63),
+    big: 2 <= nat(count),
     flags: Ref(Array(u8, nat(count))),
     given: ghost Array(u8, nat(count)),
     given_filled: Filled(given),
     whole: Access(flags, given),
 ) -> (
     primes: u64,
-    primes_ok: Le(nat(primes), nat(count)),
+    primes_ok: nat(primes) <= nat(count),
     cells: ghost Array(u8, nat(count)),
     filled: Filled(cells),
     access: Access(flags, cells),
@@ -52,7 +52,7 @@ sieve = function (
     (cells = cells, filled = filled) = ones(count, flags, cells = given, filled = given_filled);
     crossed: (cells: ghost Array(u8, nat(count)), filled: Filled(cells), access: Access(flags, cells)) = loop crossing (
         i: u64 = 2,
-        i_low: Le(2, nat(i)),
+        i_low: 2 <= nat(i),
         cells: ghost Array(u8, nat(count)),
         filled: Filled(cells),
         access: Access(flags, cells),
@@ -82,8 +82,8 @@ sieve = function (
     loop (
         i: u64 = 2,
         primes: u64 = 0,
-        primes_ok: Le(nat(primes), nat(i)),
-        i_ok: Le(nat(i), nat(count)),
+        primes_ok: nat(primes) <= nat(i),
+        i_ok: nat(i) <= nat(count),
     ) {
         .Yes = i < count else { .No { (primes, cells = sieved) } };
         match flags[i] == 1 {

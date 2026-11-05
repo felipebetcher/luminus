@@ -312,6 +312,7 @@ fn claim(op: FloatOp, precision: Precision, operands: &[u128]) -> Option<bool> {
         (FloatOp::Less, [a, b]) => ordered(*a, *b) && key(*a) < key(*b),
         (FloatOp::LessEqual, [a, b]) => ordered(*a, *b) && key(*a) <= key(*b),
         (FloatOp::Equal, [a, b]) => ordered(*a, *b) && key(*a) == key(*b),
+        (FloatOp::NotEqual, [a, b]) => !(ordered(*a, *b) && key(*a) == key(*b)),
         _ => return None,
     })
 }
@@ -1183,6 +1184,7 @@ mod tests {
                 assert_eq!(compare(FloatOp::Less), Some(a < b), "{a} < {b}");
                 assert_eq!(compare(FloatOp::LessEqual), Some(a <= b), "{a} <= {b}");
                 assert_eq!(compare(FloatOp::Equal), Some(a == b), "{a} == {b}");
+                assert_eq!(compare(FloatOp::NotEqual), Some(a != b), "{a} != {b}");
             }
         }
         let single = u128::from(f32::from_bits(1).to_bits());

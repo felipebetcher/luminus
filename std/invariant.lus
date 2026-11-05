@@ -69,7 +69,7 @@ pub Bound = ghost type {
 pub Below = function (level: Nat, bound: Bound) -> ghost Type {
     match bound {
         .Top { Unit }
-        .At(b) { Lt(level, b) }
+        .At(b) { level < b }
     }
 };
 
@@ -138,7 +138,7 @@ pub Owed = function (kind: Kind, Q: ghost Type) -> ghost Type {
 pub Runs = function (kind: Kind, thread: ThreadId) -> ghost Type {
     match kind {
         .Atomic { Unit }
-        .Local(owner) { Eq(owner, thread) }
+        .Local(owner) { owner == thread }
         .Sequential(_) { Unit }
     }
 };
@@ -176,7 +176,7 @@ pub extern create: tracked function (
     level: Nat,
     thread: ThreadId,
     bound: Bound,
-    deep: function (name: Name) -> Lt(depth(P(name)), level),
+    deep: function (name: Name) -> depth(P(name)) < level,
     plain: function (name: Name) -> NoMask(P(name)),
     above: Below(level, bound),
     runs: Runs(kind, thread),

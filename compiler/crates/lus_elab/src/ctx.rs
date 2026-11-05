@@ -1192,6 +1192,10 @@ pub struct Ctx<'s, 'r> {
     errors_in_full: bool,
     /// How many errors were built short so far.
     errors_short: u64,
+    /// The functions and claims an operator writes that the definition
+    /// wrote by name (`lang.md` 2.12). Each is an error that leaves the
+    /// definition checked, so one run reports all of them.
+    spellings: Vec<lus_diag::diagnostic::Diagnostic>,
     /// True while the value at the end of a path is made, and its requests
     /// asked: where it gives an `Exited`, one that no token answers is the
     /// `match` with no branch on it (`lang.md` 2.6).
@@ -1340,6 +1344,14 @@ pub struct Ctx<'s, 'r> {
     /// of its statement when the statement is elaborated again (`lang.md`
     /// 2.7).
     bind_first: BTreeSet<ExprId>,
+    /// The operators of the definition being elaborated that a point bound
+    /// in front and that stand where a number or a type is expected: each
+    /// stands where it is written when its point is elaborated again
+    /// (`lang.md` 2.12).
+    left_operators: BTreeSet<ExprId>,
+    /// What the machine's reading of such an operator said, for where it
+    /// stands in a position that runs and is the machine's after all.
+    left_errors: BTreeMap<ExprId, lus_diag::diagnostic::Diagnostic>,
     /// The locals the parameters of a `type` in a block stand for, while the
     /// `type` is read over its parameters. Inside its constructors only the
     /// parameters are names (`lang.md` 2.4), so a hole there reads no fact
@@ -1467,6 +1479,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             counts: Counts::default(),
             errors_in_full: true,
             errors_short: 0,
+            spellings: Vec::new(),
             stopping: false,
             stopped: None,
             pushes: 0,
@@ -1509,6 +1522,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
             wanted: BTreeMap::new(),
             in_code: BTreeSet::new(),
             bind_first: BTreeSet::new(),
+            left_operators: BTreeSet::new(),
+            left_errors: BTreeMap::new(),
             stood_for: Vec::new(),
             own_path: None,
             bind_types: BTreeMap::new(),
@@ -1603,6 +1618,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             counts: self.counts,
             errors_in_full: self.errors_in_full,
             errors_short: self.errors_short,
+            spellings: self.spellings,
             stopping: self.stopping,
             stopped: None,
             pushes: self.pushes,
@@ -1645,6 +1661,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
             wanted: BTreeMap::new(),
             in_code: self.in_code,
             bind_first: self.bind_first,
+            left_operators: self.left_operators,
+            left_errors: self.left_errors,
             stood_for: self.stood_for,
             own_path: self.own_path,
             bind_types: BTreeMap::new(),
@@ -3710,6 +3728,43 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// be no term where it stood (`lang.md` 2.7).
     pub fn bind_first(&mut self, call: ExprId) {
         self.bind_first.insert(call);
+    }
+
+    /// Says that an operator stands where it is written and is not bound in
+    /// front: a number or a type is expected of it (`lang.md` 2.12).
+    pub fn leave_operator(&mut self, operator: ExprId) {
+        self.left_operators.insert(operator);
+    }
+
+    /// The global that names a declared type of the program: what a call of
+    /// the type by its name applies.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the declared types of the run.
+    pub fn global_of_type_con(&self, type_con: TypeConId) -> Option<GlobalId> {
+        let (item, _) = self
+            .type_items
+            .iter()
+            .find(|(_, found)| **found == type_con)?;
+        self.globals.get(item).copied()
+    }
+
+    /// Whether an operator stands where it is written.
+    pub fn left_operator(&self, operator: ExprId) -> bool {
+        self.left_operators.contains(&operator)
+    }
+
+    /// Keeps what the machine's reading of an operator left where it is
+    /// written said.
+    pub fn note_left_error(&mut self, operator: ExprId, error: lus_diag::diagnostic::Diagnostic) {
+        self.left_errors.insert(operator, error);
+    }
+
+    /// What the machine's reading of an operator left where it is written
+    /// said, when it failed.
+    pub fn left_error(&self, operator: ExprId) -> Option<lus_diag::diagnostic::Diagnostic> {
+        self.left_errors.get(&operator).cloned()
     }
 
     /// Notes a call whose `Full` proof is left out.
@@ -6697,6 +6752,39 @@ impl<'s, 'r> Ctx<'s, 'r> {
         }
     }
 
+    /// Notes a name written where an operator is the spelling (`lang.md`
+    /// 2.12). The definition is checked as the name says, which is what the
+    /// operator would make.
+    pub(crate) fn spell(&mut self, diagnostic: lus_diag::diagnostic::Diagnostic) {
+        self.spellings.push(diagnostic);
+    }
+
+    /// Whether a spelling was noted at this place, and drops it when `drop`
+    /// is true: a claim written whole by name is one error, not one for each
+    /// name inside it.
+    pub(crate) fn spelled_at(&mut self, at: lus_diag::span::Loc, drop: bool) -> bool {
+        let found = self.spellings.iter().any(|diagnostic| diagnostic.loc == at);
+        if drop {
+            self.spellings.retain(|diagnostic| diagnostic.loc != at);
+        }
+        found
+    }
+
+    /// The spellings noted since the last call, each once, in the order of
+    /// the text. A definition elaborated twice notes them twice.
+    pub(crate) fn take_spellings(&mut self) -> Vec<lus_diag::diagnostic::Diagnostic> {
+        let mut taken = std::mem::take(&mut self.spellings);
+        taken.sort_by_key(|diagnostic| {
+            (
+                diagnostic.loc.file,
+                diagnostic.loc.span.start,
+                diagnostic.loc.span.end,
+            )
+        });
+        taken.dedup_by(|one, other| one.loc == other.loc);
+        taken
+    }
+
     /// Notes an error built short.
     pub(crate) fn built_short(&mut self) {
         self.errors_short = self.errors_short.saturating_add(1);
@@ -6811,6 +6899,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.parameters = None;
         self.in_code.clear();
         self.bind_first.clear();
+        self.left_operators.clear();
+        self.left_errors.clear();
         self.bind_types.clear();
         self.pending_full.clear();
         self.pending_units = Rc::default();

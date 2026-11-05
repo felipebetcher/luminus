@@ -434,19 +434,28 @@ pub struct Equations {
     pub lt_yes: Option<DecidedId>,
     /// `lt` of `a` and `b` is `.No` of this when `a >= b`.
     pub lt_no: Option<DecidedId>,
+    /// `le` of `a` and `b` is `.Yes` of this when `a <= b`.
+    pub le_yes: Option<DecidedId>,
+    /// `le` of `a` and `b` is `.No` of this when `a > b`.
+    pub le_no: Option<DecidedId>,
     /// `eq` of `a` and `b` is `.No` of this when `a != b`.
     pub eq_no: Option<DecidedId>,
+    /// `ne` of `a` and `b` is `.Yes` of this when `a != b`.
+    pub ne_yes: Option<DecidedId>,
+    /// `ne` of `a` and `b` is `.No` of this when `a == b`.
+    pub ne_no: Option<DecidedId>,
     /// A checked form is `.Error` of its own when what its operator owes does
     /// not hold of the two literals, in the order of `Builtins::checked`
     /// (`lang.md` 2.11).
     pub misses: [Option<DecidedId>; 7],
-    /// `less`, `less_equal` and `equal` of `floats.lus` are `.Yes` of
-    /// these, in that order, when the claim holds of two float literals.
-    pub float_yes: [Option<DecidedId>; 3],
+    /// `less`, `less_equal`, `equal` and `not_equal` of `floats.lus` are
+    /// `.Yes` of these, in that order, when the claim holds of two float
+    /// literals.
+    pub float_yes: [Option<DecidedId>; 4],
     /// A test or a comparison of `floats.lus` is `.No` of its own, in the
     /// order of `FloatOp::DECIDED`, when the claim does not hold of float
     /// literals.
-    pub float_no: [Option<DecidedId>; 8],
+    pub float_no: [Option<DecidedId>; 9],
 }
 
 impl Equations {
@@ -454,13 +463,21 @@ impl Equations {
     ///
     /// # Cost
     ///
-    /// Constant time to make: the iterator walks the twenty-one slots.
+    /// Constant time to make: the iterator walks the twenty-seven slots.
     pub fn slots_mut(&mut self) -> impl Iterator<Item = &mut Option<DecidedId>> {
-        [&mut self.lt_yes, &mut self.lt_no, &mut self.eq_no]
-            .into_iter()
-            .chain(self.misses.iter_mut())
-            .chain(self.float_yes.iter_mut())
-            .chain(self.float_no.iter_mut())
+        [
+            &mut self.lt_yes,
+            &mut self.lt_no,
+            &mut self.le_yes,
+            &mut self.le_no,
+            &mut self.eq_no,
+            &mut self.ne_yes,
+            &mut self.ne_no,
+        ]
+        .into_iter()
+        .chain(self.misses.iter_mut())
+        .chain(self.float_yes.iter_mut())
+        .chain(self.float_no.iter_mut())
     }
 
     /// Every proof held, in the order of [`Equations::slots_mut`].

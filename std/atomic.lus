@@ -104,7 +104,7 @@ time_in = function (stamps: List(Stamp), at: Nat) -> Nat {
         .Cons(first, rest) {
             later = self(rest, at);
             match eq_nat(a = first.at, b = at) {
-                .Yes { add(later, sub(first.time, later)) }
+                .Yes { later + sub(first.time, later) }
                 .No { later }
             }
         }
@@ -128,7 +128,7 @@ pub join = function (a: View, b: View) -> View {
 // It is a type of its own over that order, so a call that is given one finds
 // the two views by unification.
 pub ViewLe = ghost type (a: View, b: View) {
-    pub ViewLe(at_each: function (at: Nat) -> Le(time_at(a, at), time_at(b, at))),
+    pub ViewLe(at_each: function (at: Nat) -> time_at(a, at) <= time_at(b, at)),
 };
 pub extern In: function (v: View) -> ghost Type;
 pub extern Acquires: function (v: View, thread: ThreadId) -> ghost Type;
@@ -168,28 +168,25 @@ pub le_trans = tracked function (
 
 // The step of `time_in` at one stamp keeps the order of the time after it,
 // and is above it.
-time_step_mono = function (first: Stamp, at: Nat, x: Nat, y: Nat, le: Le(x, y))
-    -> Le(
-        match eq_nat(a = first.at, b = at) {
-            .Yes { add(x, sub(first.time, x)) }
+time_step_mono = function (first: Stamp, at: Nat, x: Nat, y: Nat, le: x <= y)
+    -> match eq_nat(a = first.at, b = at) {
+            .Yes { x + sub(first.time, x) }
             .No { x }
-        },
-        match eq_nat(a = first.at, b = at) {
-            .Yes { add(y, sub(first.time, y)) }
+        } <= match eq_nat(a = first.at, b = at) {
+            .Yes { y + sub(first.time, y) }
             .No { y }
-        },
-    ) {
+        } {
     match eq_nat(a = first.at, b = at) {
         .Yes { _ }
         .No { _ }
     }
 };
 
-time_step_above = function (first: Stamp, at: Nat, z: Nat, x: Nat, le: Le(z, x))
-    -> Le(z, match eq_nat(a = first.at, b = at) {
-        .Yes { add(x, sub(first.time, x)) }
+time_step_above = function (first: Stamp, at: Nat, z: Nat, x: Nat, le: z <= x)
+    -> z <= match eq_nat(a = first.at, b = at) {
+        .Yes { x + sub(first.time, x) }
         .No { x }
-    }) {
+    } {
     match eq_nat(a = first.at, b = at) {
         .Yes { _ }
         .No { _ }
@@ -199,7 +196,7 @@ time_step_above = function (first: Stamp, at: Nat, z: Nat, x: Nat, le: Le(z, x))
 // A list of stamps appended to another has seen, at each location, what
 // either has.
 time_append_left = function (left: List(Stamp), right: List(Stamp), at: Nat)
-    -> Le(time_in(left, at), time_in(append(left, right), at)) {
+    -> time_in(left, at) <= time_in(append(left, right), at) {
     match left {
         .Nil { _ }
         .Cons(first, rest) {
@@ -209,7 +206,7 @@ time_append_left = function (left: List(Stamp), right: List(Stamp), at: Nat)
 };
 
 time_append_right = function (left: List(Stamp), right: List(Stamp), at: Nat)
-    -> Le(time_in(right, at), time_in(append(left, right), at)) {
+    -> time_in(right, at) <= time_in(append(left, right), at) {
     match left {
         .Nil { _ }
         .Cons(first, rest) {
@@ -619,7 +616,7 @@ pub extern wrote_last: tracked function (
     wrote: Wrote(id, r, got),
 ) -> (
     cell,
-    fact: function (final: Eq(rule(got), .Final)) -> (same: Eq(r, w), value: Eq(got, value)),
+    fact: function (final: rule(got) == .Final) -> (same: r == w, value: got == value),
 );
 
 // A Turn is of the last write, whose value is .Held.
@@ -632,7 +629,7 @@ pub extern turn_last: tracked function (
     r: Write,
     cell: Cell(at, id, rule, value, w),
     turn: Turn(at, id, r),
-) -> (cell, turn, same: Eq(r, w), held: Eq(rule(value), .Held));
+) -> (cell, turn, same: r == w, held: rule(value) == .Held);
 
 // ---- What an order gives ---------------------------------------------------
 // The facts of an instruction that depend on its order. The order is closed at
@@ -767,12 +764,12 @@ pub Exchanged = function (
     released: View,
     now: View,
     found: u64,
-    ok: Dec(Eq(found, expected)),
+    ok: Dec(found == expected),
 ) -> Type {
     match ok {
         .Yes {
             (
-                same: Eq(value, expected),
+                same: value == expected,
                 next: Write,
                 cell: Cell(at, id, rule, desired, next),
                 above: ViewLe(view(w), view(next)),
@@ -810,7 +807,7 @@ pub extern compare_exchange: function (
     bound: Bound,
     before: View,
     released: View,
-    open: Eq(rule(expected), .Open),
+    open: rule(expected) == .Open,
     cell: Cell(at, id, rule, value, w),
     seen: Seen(at, id, part),
     saw: In(before),
@@ -818,7 +815,7 @@ pub extern compare_exchange: function (
     mask: Mask(thread, bound),
 ) -> (
     found: u64,
-    ok: Dec(Eq(found, expected)),
+    ok: Dec(found == expected),
     now: View,
     seen: At(Seen(at, id, part), now),
     saw: In(now),
@@ -849,7 +846,7 @@ pub Rmw = ghost type { pub Add, pub Sub, pub Or, pub And };
 // What the cell holds after the update, from what it held and `by`.
 pub rmw_value = function (op: Rmw, value: Nat, by: Nat) -> Nat {
     match op {
-        .Add { add(value, by) }
+        .Add { value + by }
         .Sub { sub(value, by) }
         .Or { bitwise(.Or, 64, value, by) }
         .And { bitwise(.And, 64, value, by) }
@@ -862,8 +859,8 @@ pub rmw_value = function (op: Rmw, value: Nat, by: Nat) -> Nat {
 // every call, so the premise is one of its branches there.
 pub RmwFits = function (op: Rmw, value: Nat, by: Nat) -> ghost Type {
     match op {
-        .Add { Lt(add(value, by), pow2(64)) }
-        .Sub { Le(by, value) }
+        .Add { value + by < pow2(64) }
+        .Sub { by <= value }
         .Or { Unit }
         .And { Unit }
     }
@@ -895,8 +892,8 @@ pub extern rmw: function (
     bound: Bound,
     before: View,
     released: View,
-    open: Eq(rule(value), .Open),
-    never_held: function (any: u64) -> Not(Eq(rule(any), .Held)),
+    open: rule(value) == .Open,
+    never_held: function (any: u64) -> rule(any) != .Held,
     fits: RmwFits(op, nat(value), nat(by)),
     cell: Cell(at, id, rule, value, w),
     seen: Seen(at, id, part),
@@ -905,9 +902,9 @@ pub extern rmw: function (
     mask: Mask(thread, bound),
 ) -> (
     old: u64,
-    same: Eq(old, value),
+    same: old == value,
     new: ghost u64,
-    updated: Eq(nat(new), rmw_value(op, nat(value), nat(by))),
+    updated: new == rmw_value(op, nat(value), nat(by)),
     next: Write,
     now: View,
     cell: Cell(at, id, rule, new, next),
@@ -996,7 +993,7 @@ pub extern seq_load: function (
     mask: Mask(thread, bound),
 ) -> (
     got: u64,
-    same: Eq(got, value),
+    same: got == value,
     now: View,
     cell,
     seen: At(Seen(at, id, part), now),
@@ -1036,7 +1033,7 @@ pub swapped = function (
     expected: ghost u64,
     desired: u64,
     found: ghost u64,
-    ok: Dec(Eq(found, expected)),
+    ok: Dec(found == expected),
 ) -> u64 {
     match ok {
         .Yes { desired }
@@ -1062,8 +1059,8 @@ pub extern seq_compare_exchange: function (
     mask: Mask(thread, bound),
 ) -> (
     found: u64,
-    ok: Dec(Eq(found, expected)),
-    same: Eq(found, value),
+    ok: Dec(found == expected),
+    same: found == value,
     now: View,
     cell: SeqCell(at, id, swapped(value, desired, ok)),
     seen: At(Seen(at, id, part), now),
@@ -1092,9 +1089,9 @@ pub extern seq_rmw: function (
     mask: Mask(thread, bound),
 ) -> (
     old: u64,
-    same: Eq(old, value),
+    same: old == value,
     new: ghost u64,
-    updated: Eq(nat(new), rmw_value(op, nat(value), nat(by))),
+    updated: new == rmw_value(op, nat(value), nat(by)),
     now: View,
     cell: SeqCell(at, id, new),
     seen: At(Seen(at, id, part), now),
@@ -1168,7 +1165,7 @@ pub extern rise_turn_last: tracked function (
     cell: RiseCell(at, id, value, w),
     turn: Turn(at, id, r),
     wrote: Wrote(id, r, mine),
-) -> (cell, turn, same: Eq(r, w), value: Eq(mine, value));
+) -> (cell, turn, same: r == w, value: mine == value);
 
 // A write of the cell wrote at most the state: the state only rises.
 pub extern rise_below: tracked function (
@@ -1180,7 +1177,7 @@ pub extern rise_below: tracked function (
     got: ghost u64,
     cell: RiseCell(at, id, value, w),
     wrote: Wrote(id, r, got),
-) -> (cell, below: Le(nat(got), nat(value)));
+) -> (cell, below: nat(got) <= nat(value));
 
 // The law of a rising cell: of two writes, the one of the lower or equal value
 // has the lower or equal view. Values never repeat, so two writes of one value
@@ -1197,7 +1194,7 @@ pub extern risen: tracked function (
     cell: RiseCell(at, id, value, w),
     first: Wrote(id, r1, v1),
     second: Wrote(id, r2, v2),
-    le: Le(nat(v1), nat(v2)),
+    le: nat(v1) <= nat(v2),
 ) -> (cell, le: ViewLe(view(r1), view(r2)));
 
 // A load, as `load` of a Cell: the value of some write `r`, which is at most
@@ -1225,7 +1222,7 @@ pub extern rise_load: function (
     saw: In(now),
     after: ViewLe(before, now),
     wrote: Wrote(id, r, got),
-    below: Le(nat(got), nat(value)),
+    below: nat(got) <= nat(value),
     read: Acquired(order, view(r), now, thread),
     mask,
 );
@@ -1250,7 +1247,7 @@ pub extern rise_store: function (
     seen: Seen(at, id, part),
     turn: Turn(at, id, w),
     saw: In(before),
-    grows: Lt(nat(old), nat(value)),
+    grows: nat(old) < nat(value),
     knows: ViewLe(view(w), before),
     mask: Mask(thread, bound),
 ) -> (

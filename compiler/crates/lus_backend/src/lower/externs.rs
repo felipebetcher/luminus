@@ -281,6 +281,8 @@ pub enum Row {
     FromExposed,
     /// `eq_ref(T, a, b)` of `memory.lus`: `Equal` on two addresses.
     EqRef,
+    /// `ne_ref(T, a, b)` of `memory.lus`: `Unequal` on two addresses.
+    NeRef,
     /// `number(n)` of `bytes.lus`: `ByteOf`.
     ByteNumber,
     /// `value(b)` of `bytes.lus`: `NumberOf`.
@@ -509,8 +511,12 @@ pub enum IntegerRow {
     Shr,
     /// `lt(a, b)`: a compare, unsigned or signed.
     Lt,
+    /// `le(a, b)`: a compare, unsigned or signed.
+    Le,
     /// `eq(a, b)`: a compare.
     Eq,
+    /// `ne(a, b)`: a compare.
+    Ne,
     /// `add_wrap(a, b)`: an add.
     AddWrap,
     /// `sub_wrap(a, b)`: a subtract.
@@ -568,7 +574,7 @@ pub enum IntegerRow {
 
 impl IntegerRow {
     /// Every row, in order.
-    pub const ALL: [IntegerRow; 38] = [
+    pub const ALL: [IntegerRow; 40] = [
         IntegerRow::AddExact,
         IntegerRow::SubExact,
         IntegerRow::MulExact,
@@ -580,7 +586,9 @@ impl IntegerRow {
         IntegerRow::Shl,
         IntegerRow::Shr,
         IntegerRow::Lt,
+        IntegerRow::Le,
         IntegerRow::Eq,
+        IntegerRow::Ne,
         IntegerRow::AddWrap,
         IntegerRow::SubWrap,
         IntegerRow::MulWrap,
@@ -623,7 +631,9 @@ impl IntegerRow {
             IntegerRow::Shl => Known::MachineShl,
             IntegerRow::Shr => Known::MachineShr,
             IntegerRow::Lt => Known::MachineLt,
+            IntegerRow::Le => Known::MachineLe,
             IntegerRow::Eq => Known::MachineEq,
+            IntegerRow::Ne => Known::MachineNe,
             IntegerRow::AddWrap => Known::MachineAddWrap,
             IntegerRow::SubWrap => Known::MachineSubWrap,
             IntegerRow::MulWrap => Known::MachineMulWrap,
@@ -675,7 +685,10 @@ impl IntegerRow {
             IntegerRow::Shr => IntegerShape::Op(IntOp::ShiftRightLogical),
             IntegerRow::Lt if signed => IntegerShape::Compare(Compare::LessSigned),
             IntegerRow::Lt => IntegerShape::Compare(Compare::LessUnsigned),
+            IntegerRow::Le if signed => IntegerShape::Compare(Compare::LessEqualSigned),
+            IntegerRow::Le => IntegerShape::Compare(Compare::LessEqualUnsigned),
             IntegerRow::Eq => IntegerShape::Compare(Compare::Equal),
+            IntegerRow::Ne => IntegerShape::Compare(Compare::NotEqual),
             IntegerRow::AddWrap => IntegerShape::Op(IntOp::Add(Wrap::May)),
             IntegerRow::SubWrap => IntegerShape::Op(IntOp::Sub(Wrap::May)),
             IntegerRow::MulWrap => IntegerShape::Op(IntOp::Mul(Wrap::May)),
@@ -727,7 +740,7 @@ enum IntegerShape {
 }
 
 /// Each extern of the library that is not of the integers, and its row.
-const FIXED: [(Known, Row); 48] = [
+const FIXED: [(Known, Row); 49] = [
     (Known::MemoryAllocFunction, Row::Alloc),
     (Known::MemoryAllocArray, Row::AllocArray),
     (Known::MemoryResizeArray, Row::Resize),
@@ -765,6 +778,7 @@ const FIXED: [(Known, Row); 48] = [
     (Known::MemoryExpose, Row::Expose),
     (Known::MemoryFromExposed, Row::FromExposed),
     (Known::MemoryEqRef, Row::EqRef),
+    (Known::MemoryNeRef, Row::NeRef),
     (Known::MemoryRetype, Row::Same),
     (Known::MemorySizeWord, Row::SizeWord),
     (Known::MemoryAlignWord, Row::AlignWord),
@@ -1227,6 +1241,11 @@ impl Externs {
             Row::FromExposed => Kind::FromExposed,
             Row::EqRef => Kind::Equal {
                 dec: ask.decision()?,
+                same: true,
+            },
+            Row::NeRef => Kind::Equal {
+                dec: ask.decision()?,
+                same: false,
             },
             Row::ByteNumber => Kind::ByteOf,
             Row::ByteValue => Kind::NumberOf,
@@ -1478,12 +1497,15 @@ impl Externs {
                     dec: ask.decision()?,
                 }
             }
-            (FloatOp::Less | FloatOp::LessEqual | FloatOp::Equal, [ty, other], _)
-                if float(ty) && other == ty =>
-            {
+            (
+                FloatOp::Less | FloatOp::LessEqual | FloatOp::Equal | FloatOp::NotEqual,
+                [ty, other],
+                _,
+            ) if float(ty) && other == ty => {
                 let op = match op {
                     FloatOp::Less => FloatCompare::Less,
                     FloatOp::LessEqual => FloatCompare::LessEqual,
+                    FloatOp::NotEqual => FloatCompare::NotEqual,
                     _ => FloatCompare::Equal,
                 };
                 FloatPlan::Compare {
@@ -3139,9 +3161,11 @@ enum Kind {
     Vector(VectorShapePlan),
     /// One instruction on floats.
     Float(FloatPlan),
-    /// Whether two addresses are one.
+    /// Whether two addresses are one, or with `same` false whether they
+    /// are not.
     Equal {
         dec: VariantId,
+        same: bool,
     },
     /// One operation on two integers of a type.
     Int {
@@ -3351,9 +3375,13 @@ impl Plan {
             ended: false,
         };
         Ok(match &self.kind {
-            Kind::Equal { dec } => {
+            Kind::Equal { dec, same } => {
                 let [a, b] = out.ones()?;
-                value(out.op(Op::Equal { a, b, dec: *dec })?)
+                let dec = *dec;
+                value(out.op(match same {
+                    true => Op::Equal { a, b, dec },
+                    false => Op::Unequal { a, b, dec },
+                })?)
             }
             Kind::Vector(VectorShapePlan {
                 shape,

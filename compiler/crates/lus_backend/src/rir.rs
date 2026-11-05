@@ -553,20 +553,48 @@ pub enum Compare {
     LessUnsigned,
     /// `a < b`, of two signed numbers.
     LessSigned,
+    /// `a <= b`, of two unsigned numbers.
+    LessEqualUnsigned,
+    /// `a <= b`, of two signed numbers.
+    LessEqualSigned,
     /// `a == b`.
     Equal,
+    /// `a != b`.
+    NotEqual,
 }
 
 impl Compare {
     /// Every comparison, in the order above.
-    pub const ALL: [Compare; 3] = [Compare::LessUnsigned, Compare::LessSigned, Compare::Equal];
+    pub const ALL: [Compare; 6] = [
+        Compare::LessUnsigned,
+        Compare::LessSigned,
+        Compare::LessEqualUnsigned,
+        Compare::LessEqualSigned,
+        Compare::Equal,
+        Compare::NotEqual,
+    ];
 
-    /// How the text form writes it.
+    /// How the text form writes it, which is how LLVM writes its predicate.
     pub fn text(self) -> &'static str {
         match self {
             Compare::LessUnsigned => "ult",
             Compare::LessSigned => "slt",
+            Compare::LessEqualUnsigned => "ule",
+            Compare::LessEqualSigned => "sle",
             Compare::Equal => "eq",
+            Compare::NotEqual => "ne",
+        }
+    }
+
+    /// The predicate of LLVM that holds where this one does not.
+    pub fn negated(self) -> &'static str {
+        match self {
+            Compare::LessUnsigned => "uge",
+            Compare::LessSigned => "sge",
+            Compare::LessEqualUnsigned => "ugt",
+            Compare::LessEqualSigned => "sgt",
+            Compare::Equal => "ne",
+            Compare::NotEqual => "eq",
         }
     }
 
@@ -734,14 +762,17 @@ pub enum FloatCompare {
     LessEqual,
     /// `a == b`: `fcmp oeq`.
     Equal,
+    /// `a != b`: `fcmp une`, which holds where either is a NaN.
+    NotEqual,
 }
 
 impl FloatCompare {
     /// Every comparison, in the order above.
-    pub const ALL: [FloatCompare; 3] = [
+    pub const ALL: [FloatCompare; 4] = [
         FloatCompare::Less,
         FloatCompare::LessEqual,
         FloatCompare::Equal,
+        FloatCompare::NotEqual,
     ];
 
     /// How the text form writes it, which is how LLVM writes its predicate.
@@ -750,6 +781,17 @@ impl FloatCompare {
             FloatCompare::Less => "olt",
             FloatCompare::LessEqual => "ole",
             FloatCompare::Equal => "oeq",
+            FloatCompare::NotEqual => "une",
+        }
+    }
+
+    /// The predicate of LLVM that holds where this one does not.
+    pub fn negated(self) -> &'static str {
+        match self {
+            FloatCompare::Less => "uge",
+            FloatCompare::LessEqual => "ugt",
+            FloatCompare::Equal => "une",
+            FloatCompare::NotEqual => "oeq",
         }
     }
 
@@ -1422,6 +1464,15 @@ pub enum Op {
     SizeOf(Lay),
     /// Whether two addresses are one: constructor 0 when they are.
     Equal {
+        /// The left operand.
+        a: ValueId,
+        /// The right operand.
+        b: ValueId,
+        /// The variant it gives back.
+        dec: VariantId,
+    },
+    /// Whether two addresses are not one: `Equal` the other way.
+    Unequal {
         /// The left operand.
         a: ValueId,
         /// The right operand.
@@ -2444,7 +2495,7 @@ impl Program {
                 one(Ty::Ptr)
             }
             Op::ConstCode(_) => one(Ty::Code),
-            Op::Equal { dec, .. } => one(Ty::Variant(*dec)),
+            Op::Equal { dec, .. } | Op::Unequal { dec, .. } => one(Ty::Variant(*dec)),
             Op::Make { variant, .. } => one(Ty::Variant(*variant)),
             Op::FieldAddr { .. } | Op::ElemAddr { .. } | Op::Slot(_) | Op::Alloca { .. } => {
                 one(Ty::Ptr)

@@ -41,18 +41,18 @@ pub Stream = free type (T: free Type) {
             before: ghost Array(u8, n),
             access: Access(buffer, before),
             size: usize,
-            whole: Eq(nat(size), n),
+            whole: size == n,
             full: Filled(before),
         ) -> (
             host: Host(append(_, done)),
             open,
             may,
             fresh: List(u8),
-            within: Le(length(fresh), n),
+            within: length(fresh) <= n,
             after: ghost Array(u8, n),
             access: Access(buffer, after),
             still: Filled(after),
-            prefix: Eq(take(length(fresh), after), contents(fresh)),
+            prefix: take(length(fresh), after) == contents(fresh),
             result: Result(Came(fresh), Error),
         ),
         write: function (
@@ -68,7 +68,7 @@ pub Stream = free type (T: free Type) {
             part: Part,
             access: Access(buffer, cells, part),
             count: usize,
-            within: Le(nat(count), n),
+            within: count <= n,
             full: Filled(cells),
         ) -> (host: Host(append(_, done)), open, may, access, result: Result(Wrote(count), Error)),
         flush: function (
@@ -138,8 +138,8 @@ pub Held = tracked type (stream: Memory, waits: Waits) {
     Held(
         places: ghost Span,
         record: Access(stream.span, places),
-        ordered: Le(nat(places.start), nat(places.end)),
-        inside: Le(nat(places.end), nat(stream.size)),
+        ordered: nat(places.start) <= nat(places.end),
+        inside: nat(places.end) <= nat(stream.size),
         cells: ghost Array(u8, nat(stream.size)),
         full: Filled(cells),
         data: Access(stream.data, cells),
@@ -152,8 +152,8 @@ pub hold = tracked function (
     stream: Memory,
     places: ghost Span,
     record: Access(stream.span, places),
-    ordered: Le(nat(places.start), nat(places.end)),
-    inside: Le(nat(places.end), nat(stream.size)),
+    ordered: nat(places.start) <= nat(places.end),
+    inside: nat(places.end) <= nat(stream.size),
     cells: ghost Array(u8, nat(stream.size)),
     full: Filled(cells),
     data: Access(stream.data, cells),
@@ -178,11 +178,8 @@ came_one = function (
     got: List(u8),
     byte: u8,
     cells: List(Content(u8)),
-    inside: Lt(length(got), length(cells)),
-) -> Eq(
-    update(append(contents(got), drop(length(got), cells)), length(got), .Init(byte)),
-    append(contents(snoc(got, byte)), drop(length(snoc(got, byte)), cells)),
-) {
+    inside: length(got) < length(cells),
+) -> update(append(contents(got), drop(length(got), cells)), length(got), .Init(byte)) == append(contents(snoc(got, byte)), drop(length(snoc(got, byte)), cells)) {
     match cells {
         .Nil { match inside { } }
         .Cons(_, rest) {
@@ -208,18 +205,18 @@ read_memory = function (
     before: ghost Array(u8, n),
     access: Access(buffer, before),
     size: usize,
-    whole: Eq(nat(size), n),
+    whole: size == n,
     full: Filled(before),
 ) -> (
     host: Host(append(_, done)),
     open,
     may,
     fresh: List(u8),
-    within: Le(length(fresh), n),
+    within: length(fresh) <= n,
     after: ghost Array(u8, n),
     access: Access(buffer, after),
     still: Filled(after),
-    prefix: Eq(take(length(fresh), after), contents(fresh)),
+    prefix: take(length(fresh), after) == contents(fresh),
     result: Result(Came(fresh), Error),
 ) {
     .Held = open;
@@ -230,13 +227,13 @@ read_memory = function (
     (result = count) = min(a = end - start, b = size);
     read: (
         got: List(u8),
-        long: Eq(length(got), nat(count)),
+        long: length(got) == count,
         access: Access(buffer, append(contents(got), drop(length(got), before))),
     ) = loop (
         i: usize = 0,
-        below: Le(nat(i), nat(count)),
+        below: nat(i) <= nat(count),
         got: List(u8) = .Nil,
-        long: Eq(length(got), nat(i)),
+        long: length(got) == i,
         access: Access(buffer, append(contents(got), drop(length(got), before))),
     ) {
         .Yes = i < count else {
@@ -270,7 +267,7 @@ write_memory = function (
     part: Part,
     access: Access(buffer, cells, part),
     count: usize,
-    within: Le(nat(count), n),
+    within: count <= n,
     full: Filled(cells),
 ) -> (host: Host(append(_, done)), open, may, access, result: Result(Wrote(count), Error)) {
     .Held = open;
@@ -292,7 +289,7 @@ write_memory = function (
         stored: Access(data, now),
     ) = loop (
         i: usize = 0,
-        below: Le(nat(i), nat(taken)),
+        below: nat(i) <= nat(taken),
         now: ghost Array(u8, nat(stream.size)),
         filled: Filled(now) = _,
         stored: Access(data, now),
@@ -349,7 +346,7 @@ pub write_all = function (
     part: Part,
     access: Access(buffer, cells, part),
     count: usize,
-    within: Le(nat(count), n),
+    within: count <= n,
     full: Filled(cells),
 ) -> (
     host: Host(append(_, done)),
@@ -357,12 +354,12 @@ pub write_all = function (
     may,
     access,
     written: usize,
-    below: Le(nat(written), nat(count)),
-    result: Result(Eq(nat(written), nat(count)), Error),
+    below: nat(written) <= nat(count),
+    result: Result(nat(written) == nat(count), Error),
 ) {
     loop (
         sent: usize = 0,
-        below: Le(nat(sent), nat(count)),
+        below: nat(sent) <= nat(count),
         ran: List(Event) = .Nil,
         host: Host(append(ran, done)),
     ) {
@@ -415,7 +412,7 @@ pub copy = function (
     before: ghost Array(u8, n),
     access: Access(buffer, before),
     size: usize,
-    whole: Eq(nat(size), n),
+    whole: size == n,
     full: Filled(before),
     limit: u64,
 ) -> (
@@ -428,12 +425,12 @@ pub copy = function (
     access: Access(buffer, after),
     still: Filled(after),
     moved: u64,
-    below: Le(nat(moved), nat(limit)),
+    below: nat(moved) <= nat(limit),
     result: Result(Unit, Failure),
 ) {
     loop (
         moved: u64 = 0,
-        below: Le(nat(moved), nat(limit)),
+        below: nat(moved) <= nat(limit),
         now: ghost Array(u8, n) = before,
         filled: Filled(now) = full,
         access: Access(buffer, now),

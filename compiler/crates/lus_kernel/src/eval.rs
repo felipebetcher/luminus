@@ -3848,8 +3848,16 @@ pub enum Hole {
     LtYes,
     /// `lt(a, b)` is `.No` of it when `a >= b`.
     LtNo,
+    /// `le(a, b)` is `.Yes` of it when `a <= b`.
+    LeYes,
+    /// `le(a, b)` is `.No` of it when `a > b`.
+    LeNo,
     /// `eq(a, b)` is `.No` of it when `a != b`.
     EqNo,
+    /// `ne(a, b)` is `.Yes` of it when `a != b`.
+    NeYes,
+    /// `ne(a, b)` is `.No` of it when `a == b`.
+    NeNo,
     /// The checked form of that operation is `.Error` of it when the two
     /// literals break what the operator owes (`lang.md` 2.11).
     Misses(Operation),
@@ -3876,7 +3884,11 @@ pub fn equation_hole<S: Terms>(kernel: &Kernel<'_, S>, id: DecidedId) -> Option<
     let known = [
         (equations.lt_yes, Hole::LtYes),
         (equations.lt_no, Hole::LtNo),
+        (equations.le_yes, Hole::LeYes),
+        (equations.le_no, Hole::LeNo),
         (equations.eq_no, Hole::EqNo),
+        (equations.ne_yes, Hole::NeYes),
+        (equations.ne_no, Hole::NeNo),
     ];
     let misses = || {
         let at = equations.misses.iter().position(|hole| *hole == Some(id))?;
@@ -3951,7 +3963,9 @@ pub fn hole_extern<S: Terms>(kernel: &Kernel<'_, S>, hole: Hole, count: usize) -
     }
     match hole {
         Hole::LtYes | Hole::LtNo => of(Operation::Lt),
+        Hole::LeYes | Hole::LeNo => of(Operation::Le),
         Hole::EqNo => of(Operation::Eq),
+        Hole::NeYes | Hole::NeNo => of(Operation::Ne),
         Hole::Misses(operation) => {
             let at = CHECKED.iter().position(|each| *each == operation)?;
             builtins.globals(Known::CHECKED).get(at).copied().flatten()
@@ -4018,7 +4032,11 @@ pub fn hole_type<S: Terms>(
             match hole {
                 Hole::LtYes => a < b,
                 Hole::LtNo => a >= b,
+                Hole::LeYes => a <= b,
+                Hole::LeNo => a > b,
                 Hole::EqNo => a != b,
+                Hole::NeYes => a != b,
+                Hole::NeNo => a == b,
                 Hole::Misses(operation) => integers::misses(operation, ty, a, b),
                 Hole::FloatYes(_) | Hole::FloatNo(_) => false,
             }
@@ -4037,8 +4055,10 @@ pub fn hole_type<S: Terms>(
         None => Ok(None),
     };
     match hole {
-        Hole::LtYes | Hole::FloatYes(_) => decided(kernel, true),
-        Hole::LtNo | Hole::EqNo | Hole::FloatNo(_) => decided(kernel, false),
+        Hole::LtYes | Hole::LeYes | Hole::NeYes | Hole::FloatYes(_) => decided(kernel, true),
+        Hole::LtNo | Hole::LeNo | Hole::EqNo | Hole::NeNo | Hole::FloatNo(_) => {
+            decided(kernel, false)
+        }
         Hole::Misses(_) => Ok(sum_or_not(kernel, &result)?.map(|(_, _, (_, error))| error)),
     }
 }

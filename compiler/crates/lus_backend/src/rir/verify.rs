@@ -1998,7 +1998,7 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
             check_lay(body.program, of, at, errors);
             body.read(*count, int, site, errors);
         }
-        Op::Equal { a, b, dec } => {
+        Op::Equal { a, b, dec } | Op::Unequal { a, b, dec } => {
             body.read(*a, address, site, errors);
             body.read(*b, address, site, errors);
             check_decision(body, *dec, site, errors);

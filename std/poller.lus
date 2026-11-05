@@ -50,11 +50,11 @@ pub Event = EventOn(target);
 
 // The layouts are those of the headers: twelve bytes and four of alignment
 // for `epoll_event`, 32 and eight for `kevent`.
-epoll_event_laid = function () -> (size: Eq(size(EventOn(.X86_64Linux)), 12), align: Eq(memory.align(EventOn(.X86_64Linux)), 4)) {
+epoll_event_laid = function () -> (size: size(EventOn(.X86_64Linux)) == 12, align: memory.align(EventOn(.X86_64Linux)) == 4) {
     (.Refl, .Refl)
 };
 
-kevent_laid = function () -> (size: Eq(size(EventOn(.Arm64Apple)), 32), align: Eq(memory.align(EventOn(.Arm64Apple)), 8)) {
+kevent_laid = function () -> (size: size(EventOn(.Arm64Apple)) == 32, align: memory.align(EventOn(.Arm64Apple)) == 8) {
     (.Refl, .Refl)
 };
 
@@ -436,7 +436,7 @@ extern epoll_pwait2: function (
 );
 
 // How many events a wait gave, at most the room of the array.
-pub Caught = type (n: Nat) { pub Caught(count: usize, within: Le(nat(count), n)) };
+pub Caught = type (n: Nat) { pub Caught(count: usize, within: count <= n) };
 
 // The longest timeout of `epoll_wait`, in milliseconds: the largest i32.
 longest_wait: u64 = 2147483647;
@@ -563,7 +563,7 @@ pub wait = function (
     access: Access(events, before),
     full: Filled(before),
     size: usize,
-    whole: Eq(nat(size), n),
+    whole: size == n,
     until: Instant,
 ) -> (
     host: Host(append(_, done)),
@@ -667,7 +667,7 @@ pub happened = function (
     access: Access(events, cells, part),
     full: Filled(cells),
     i: usize,
-    inside: Lt(nat(i), n),
+    inside: i < n,
 ) -> (access, happened: Happened) {
     event: EventOn(target) = events[i];
     match target {

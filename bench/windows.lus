@@ -19,7 +19,7 @@ report = bench.report;
 // An offset whose window of `w` numbers is inside a block of `n`. The bound
 // is erased, and an offset is a 32-bit word.
 Start = function (n: Nat, w: Nat) -> Type {
-    (at: u32, at_ok: Le(add(nat(at), w), n))
+    (at: u32, at_ok: at + w <= n)
 };
 
 // `count` offsets from `seed` for windows of `width` in a block of `size`,
@@ -27,8 +27,8 @@ Start = function (n: Nat, w: Nat) -> Type {
 starts = function (
     size: u64,
     width: u32,
-    room: Lt(nat(width), nat(size)),
-    small: Lt(nat(size), pow2(32)),
+    room: nat(width) < nat(size),
+    small: size < pow2(32),
     count: u64,
     values: Ref(Array(Start(nat(size), nat(width)), nat(count))),
     access: Access(values, [.Uninit; nat(count)]),
@@ -40,13 +40,13 @@ starts = function (
 ) {
     (to = wide) = convert(x = width, sign = .Unsigned, width = .W64);
     last = size - wide;
-    some: Lt(0, nat(last)) = _;
+    some: 0 < nat(last) = _;
     loop (
         i: u64 = 0,
         x = seed,
         xs: List(Start(nat(size), nat(width))) = .Nil,
-        xs_ok: Eq(nat(i), length(xs)),
-        i_ok: Le(nat(i), nat(count)),
+        xs_ok: i == length(xs),
+        i_ok: nat(i) <= nat(count),
         cells: ghost Array(Start(nat(size), nat(width)), nat(count)),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(Start(nat(size), nat(width))))),
         access: Access(values, cells),
@@ -77,7 +77,7 @@ starts = function (
 // a 32-bit word.
 sums = function (
     size: u64,
-    small: Lt(nat(size), pow2(32)),
+    small: size < pow2(32),
     width: u32,
     values: Ref(Array(u64, nat(size))),
     v: ghost Array(u64, nat(size)),
@@ -92,7 +92,7 @@ sums = function (
     loop (j: u64 = 0, total: u64 = 0) {
         .Yes = j < count else { .No { (total) } };
         (at = start) = table[j];
-        sum: u64 = loop (i: u32 = 0, i_ok: Le(nat(i), nat(width)), sum: u64 = 0) {
+        sum: u64 = loop (i: u32 = 0, i_ok: nat(i) <= nat(width), sum: u64 = 0) {
             .Yes = i < width else { .No { sum } };
             (to = at) = convert(x = start + i, sign = .Unsigned, width = .W64);
             self(i = i + 1, sum = add_wrap(a = sum, b = values[at]).sum)

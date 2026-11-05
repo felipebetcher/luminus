@@ -18,14 +18,14 @@
 
 (Host, puts) = std.effects;
 
-twice = function (x: u32) -> (y: u32, same: Eq(y, x)) {
+twice = function (x: u32) -> (y: u32, same: y == x) {
     (result = flipped) = not(a = x);
     (result = back) = not(a = flipped);
     (y = back, same = nat_inj(_))
 };
 
-clamp = function (x: u8, low: u8, high: u8, ordered: Le(nat(low), nat(high)))
-    -> (r: u8, above: Le(nat(low), nat(r)), below: Le(nat(r), nat(high))) {
+clamp = function (x: u8, low: u8, high: u8, ordered: nat(low) <= nat(high))
+    -> (r: u8, above: nat(low) <= nat(r), below: nat(r) <= nat(high)) {
     (result = raised) = max(a = x, b = low);
     (result = r) = min(a = raised, b = high);
     (r)
@@ -36,31 +36,31 @@ tally = function (bytes: Array(u8, 4)) -> u64 {
     counts: Array(u64, 9) = [0; 9];
     first = bytes[0];
     (count) = popcount(a = first);
-    below: Le(ones(8, nat(first)), 8) = ones_below(nat(first));
+    below: ones(8, nat(first)) <= 8 = ones_below(nat(first));
     (to = slot) = convert(x = count, sign = .Unsigned, width = .W64);
     mut counts[slot] = 1;
     counts[slot]
 };
 
-normal = function (x: u64, some: Not(Eq(nat(x), 0))) -> u64 {
+normal = function (x: u64, some: nat(x) != 0) -> u64 {
     (count) = clz(a = x);
-    below: Lt(leading_zeros(64, nat(x)), 64) = leading_zeros_below(63, nat(x), some);
+    below: leading_zeros(64, nat(x)) < 64 = leading_zeros_below(63, nat(x), some);
     shift_left(a = x, b = count).result
 };
 
-lowest = function (x: u32, some: Not(Eq(nat(x), 0))) -> u32 {
+lowest = function (x: u32, some: nat(x) != 0) -> u32 {
     (count) = ctz(a = x);
-    below: Lt(trailing_zeros(32, nat(x)), 32) = trailing_zeros_below(31, nat(x), some, _);
+    below: trailing_zeros(32, nat(x)) < 32 = trailing_zeros_below(31, nat(x), some, _);
     shift_right(a = x, b = count).result
 };
 
-turn = function (x: u32) -> (y: u32, same: Eq(y, x)) {
+turn = function (x: u32) -> (y: u32, same: y == x) {
     (result = left) = rotate_left(a = x, b = 13);
     (result = back) = rotate_right(a = left, b = 13);
     (y = back, same = nat_inj(_))
 };
 
-tens = function (x: u64) -> (low: u64, high: u64, small: Lt(nat(high), 10)) {
+tens = function (x: u64) -> (low: u64, high: u64, small: nat(high) < 10) {
     (low, high) = mul_wide(a = x, b = 10);
     (low, high)
 };
@@ -69,10 +69,7 @@ add128 = function (a0: u64, a1: u64, b0: u64, b1: u64) -> (
     low: u64,
     high: u64,
     carry: u64,
-    same: Eq(
-        add(add(nat(low), mul(nat(high), pow2(64))), mul(nat(carry), pow2(128))),
-        add(add(nat(a0), mul(nat(a1), pow2(64))), add(nat(b0), mul(nat(b1), pow2(64)))),
-    ),
+    same: low + high * pow2(64) + carry * pow2(128) == a0 + a1 * pow2(64) + { b0 + b1 * pow2(64) },
 ) {
     (sum = low, carry_out = c) = add_carry(a = a0, b = b0, carry = 0);
     (sum = high, carry_out = carry) = add_carry(a = a1, b = b1, carry = c);
@@ -83,10 +80,7 @@ sub128 = function (a0: u64, a1: u64, b0: u64, b1: u64) -> (
     low: u64,
     high: u64,
     borrow: u64,
-    same: Eq(
-        add(add(nat(low), mul(nat(high), pow2(64))), add(nat(b0), mul(nat(b1), pow2(64)))),
-        add(add(nat(a0), mul(nat(a1), pow2(64))), mul(nat(borrow), pow2(128))),
-    ),
+    same: low + high * pow2(64) + { b0 + b1 * pow2(64) } == a0 + a1 * pow2(64) + borrow * pow2(128),
 ) {
     (diff = low, borrow_out = b) = sub_borrow(a = a0, b = b0, borrow = 0);
     (diff = high, borrow_out = borrow) = sub_borrow(a = a1, b = b1, borrow = b);
@@ -159,7 +153,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     // 0x1234 is 0x3412 with its bytes the other way, and 0x2C48 with its bits.
     (result = swapped) = const bswap(a = 4660, sign = .Unsigned, width = .W16);
     (result = mirrored) = const bitreverse(a = 4660, sign = .Unsigned, width = .W16);
-    known: Eq(add(nat(swapped), nat(mirrored)), 24666) = _;
+    known: nat(swapped) + nat(mirrored) == 24666 = _;
 
     bytes: Array(u8, 3) = [202, 7, 250];
     halves: Array(u16, 1) = [4660];

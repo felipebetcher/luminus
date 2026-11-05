@@ -270,6 +270,9 @@ fn call<'r>(
         }
     }
     let written = ctx.args(args);
+    // What the place asks before the call fixes anything, for the spelling
+    // of an operator (`lang.md` 2.12).
+    let asked = crate::numbers::Asked::of(ctx, expected)?;
     let mut binders = Binders::of_function(&closure);
     let forced = ctx.force(&fun_ty)?;
     let mut callee_kind = Callee::of_function(ctx, &forced)?;
@@ -337,6 +340,9 @@ fn call<'r>(
         None => match_entries(ctx, &binders, &written, origin, "this call", &call, None)?,
     };
     orders_admitted(ctx, expr, fun, &binders, &matched)?;
+    // A function or a claim an operator writes, written by its name
+    // (`lang.md` 2.12).
+    crate::numbers::spelled_call(ctx, expr, fun, &written, &matched, asked)?;
     let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
     let mut term = match array_parts(ctx, fun, &matched) {
         Some((elem, len)) => ctx.add(Term::Array(elem, len), origin),
@@ -469,6 +475,7 @@ fn in_code<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, term: TermId) -> Elab<'r, ()
         otherwise,
         failed: None,
         owned: false,
+        operator: false,
     })))
 }
 

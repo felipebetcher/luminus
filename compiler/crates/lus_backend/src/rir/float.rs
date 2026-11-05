@@ -96,6 +96,7 @@ pub fn compare(op: FloatCompare, ty: Ty, a: u64, b: u64) -> bool {
         FloatCompare::Less => x < y,
         FloatCompare::LessEqual => x <= y,
         FloatCompare::Equal => x == y,
+        FloatCompare::NotEqual => x != y,
     }
 }
 
@@ -161,11 +162,12 @@ mod tests {
     }
 
     #[test]
-    fn a_comparison_with_a_nan_is_false() {
+    fn a_comparison_with_a_nan_is_false_but_not_equal() {
         let (nan, one) = (f64::NAN.to_bits(), 1.0f64.to_bits());
         for op in FloatCompare::ALL {
-            assert!(!compare(op, Ty::F64, nan, one));
-            assert!(!compare(op, Ty::F64, one, nan));
+            let unordered = op == FloatCompare::NotEqual;
+            assert_eq!(compare(op, Ty::F64, nan, one), unordered);
+            assert_eq!(compare(op, Ty::F64, one, nan), unordered);
         }
         let (zero, minus_zero) = (0.0f64.to_bits(), (-0.0f64).to_bits());
         assert!(compare(FloatCompare::Equal, Ty::F64, zero, minus_zero));

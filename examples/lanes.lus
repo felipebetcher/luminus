@@ -32,7 +32,7 @@ simd = std.simd;
 memory = std.memory;
 
 // Lane 3 of a splat of `x` is `x`.
-spread = function (x: u32) -> (y: u32, same: Eq(nat(y), nat(x))) {
+spread = function (x: u32) -> (y: u32, same: nat(y) == nat(x)) {
     (v, same = every) = splat(x, lanes = .X4);
     (x = y, same = got) = extract(v, i = 3);
     (y, same = trans(got, every(3, _)))
@@ -41,10 +41,10 @@ spread = function (x: u32) -> (y: u32, same: Eq(nat(y), nat(x))) {
 // The sum of two vectors does not depend on their order: the two agree on
 // every lane, so they are one vector.
 commutes = function (a: u32x8, b: u32x8)
-    -> (one: u32x8, other: u32x8, same: Eq(one, other)) {
+    -> (one: u32x8, other: u32x8, same: one == other) {
     (sum = one, same = left) = add_wrap(a, b);
     (sum = other, same = right) = add_wrap(a = b, b = a);
-    each = function (i: Nat, below: Lt(i, count(.X8))) -> Eq(lane(one, i), lane(other, i)) {
+    each = function (i: Nat, below: i < count(.X8)) -> lane(one, i) == lane(other, i) {
         first = left(i, below);
         second = right(i, below);
         _
@@ -54,7 +54,7 @@ commutes = function (a: u32x8, b: u32x8)
 
 // Eight lanes of `x` sum to eight times `x`, modulo pow2 of the width.
 doubled = function (x: u16)
-    -> (sum: u16, same: Eq(nat(sum), rem(mul(8, nat(x)), 65536))) {
+    -> (sum: u16, same: sum == rem(8 * x, 65536)) {
     (v, same = every) = splat(x, lanes = .X8);
     (sum, same = total) = reduce_add(v);
     l0 = every(0, _);
@@ -74,16 +74,16 @@ masked = function (
     a: i32x4,
     b: i32x4,
     i: Nat,
-    below: Lt(i, 4),
-    before: Eq(int_before(value_of(.Signed, .W32, lane(a, i)), value_of(.Signed, .W32, lane(b, i))), .Yes),
-) -> (mask: i32x4, set: Eq(lane(mask, i), 4294967295)) {
+    below: i < 4,
+    before: int_before(value_of(.Signed, .W32, lane(a, i)), value_of(.Signed, .W32, lane(b, i))) == .Yes,
+) -> (mask: i32x4, set: lane(mask, i) == 4294967295) {
     (mask, same = same) = lt(a, b);
     (mask, set = trans(same(i, below), cong(function (h) { mask_lane(.W32, h) }, before)))
 };
 
 // A list literal where a vector is expected builds it, one item per lane, and
 // lane 2 is item 2 by computation (lang.md 2.10).
-listed = function (x: u32) -> (v: u32x4, third: Eq(lane(v, 2), nat(x))) {
+listed = function (x: u32) -> (v: u32x4, third: lane(v, 2) == x) {
     v: u32x4 = [10, 20, x, 40];
     (v, third = .Refl)
 };
@@ -94,7 +94,7 @@ listed = function (x: u32) -> (v: u32x4, third: Eq(lane(v, 2), nat(x))) {
 steps: u32x4 = [1, 2, 3, 4];
 
 stepped = function (x: u32)
-    -> (sum: u32x4, last: Eq(lane(sum, 3), rem(add(nat(x), 4), 4294967296))) {
+    -> (sum: u32x4, last: lane(sum, 3) == rem(x + 4, 4294967296)) {
     (v, same = every) = splat(x, lanes = .X4);
     (sum, same = each) = add_wrap(a = v, b = steps);
     at = each(3, _);
@@ -104,13 +104,13 @@ stepped = function (x: u32)
 
 // Lane 1 of the interleave of the first two lanes of `a` and `b` is lane 0
 // of `b`: index 4 is past the four lanes of `a`.
-woven = function (a: u32x4, b: u32x4) -> (c: u32x4, same: Eq(lane(c, 1), lane(b, 0))) {
+woven = function (a: u32x4, b: u32x4) -> (c: u32x4, same: lane(c, 1) == lane(b, 0)) {
     (result = c, same = every) = shuffle(a, b, indices = [0, 4, 1, 5]);
     (c, same = every(1, _))
 };
 
 // Lane 2 of the four lanes read from cell 4 is the bits of cell 6.
-read = function () -> (v: u32x4, same: Eq(lane(v, 2), 7)) {
+read = function () -> (v: u32x4, same: lane(v, 2) == 7) {
     numbers: Array(u32, 8) = [1, 2, 3, 4, 5, 6, 7, 8];
     (v, same = got) = load_lanes(at = numbers.ref, i = 4, lanes = .X4);
     (v, same = got(2, _))
@@ -118,11 +118,11 @@ read = function () -> (v: u32x4, same: Eq(lane(v, 2), 7)) {
 
 // A vector stored at cell 4 and read from there is the vector stored: each
 // lane read is the bits of the cell written from that lane.
-kept = function (v: u32x4) -> (w: u32x4, same: Eq(w, v)) {
+kept = function (v: u32x4) -> (w: u32x4, same: w == v) {
     numbers: Array(u32, 8) = [1, 2, 3, 4, 5, 6, 7, 8];
     (same = put) = store_lanes(at = numbers.ref, i = 4, v);
     (v = w, same = got) = load_lanes(at = numbers.ref, i = 4, lanes = .X4);
-    each = function (j: Nat, below: Lt(j, count(.X4))) -> Eq(lane(w, j), lane(v, j)) {
+    each = function (j: Nat, below: j < count(.X4)) -> lane(w, j) == lane(v, j) {
         read_lane = got(j, below);
         written_lane = put(j, below);
         _
@@ -157,7 +157,7 @@ wrong = function (x: u32, y: u32, s: i32, t: i64, b: u8) -> u64 {
     (result = one) = simd.xor(a, b = c);
     (result = flipped) = not(a);
     // Every lane of `k` is 3, below the width.
-    small = function (i: Nat, below: Lt(i, count(.X4))) -> Lt(lane(k, i), 32) {
+    small = function (i: Nat, below: i < count(.X4)) -> lane(k, i) < 32 {
         three = threes(i, below);
         _
     };
@@ -166,7 +166,7 @@ wrong = function (x: u32, y: u32, s: i32, t: i64, b: u8) -> u64 {
     (result = turned_right) = rotate_right(a, b = k);
     (v = negative) = splat(x = s, lanes = .X4);
     (v = ones, same = units) = splat(x = 1, sign = .Signed, width = .W32, lanes = .X4);
-    unit = function (i: Nat, below: Lt(i, count(.X4))) -> Lt(lane(ones, i), 32) {
+    unit = function (i: Nat, below: i < count(.X4)) -> lane(ones, i) < 32 {
         unit_lane = units(i, below);
         _
     };

@@ -39,9 +39,9 @@ zero = function (
 // times left[i][k] is added to row i of `out`, which reads both in order.
 product = function (
     count: u64,
-    count_ok: Eq(nat(count), 16384),
+    count_ok: nat(count) == 16384,
     dim: u64,
-    dim_ok: Eq(nat(dim), 128),
+    dim_ok: nat(dim) == 128,
     left: Ref(Array(u64, nat(count))),
     first: ghost Array(u64, nat(count)),
     first_filled: Filled(first),

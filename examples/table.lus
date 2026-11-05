@@ -42,7 +42,7 @@ powers = function () -> const Array(u64, 8) {
 table = powers();
 
 // The power of two at `index`: one load.
-power = function (index: u64, inside: Lt(nat(index), 8)) -> u64 {
+power = function (index: u64, inside: nat(index) < 8) -> u64 {
     entry = table.ref;
     entry[index]
 };

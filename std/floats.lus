@@ -74,18 +74,18 @@ pub f64 = Float(.Double);
 pub extern bits_of: function (precision: Precision, x: Float(precision)) -> Nat;
 
 pub extern to_bits: function (precision: const Precision, x: Float(precision))
-    -> (bits: Integer(.Unsigned, width_of(precision)), same: Eq(nat(bits), bits_of(x)));
+    -> (bits: Integer(.Unsigned, width_of(precision)), same: bits == bits_of(x));
 
 pub extern from_bits: function (
     precision: const Precision,
     bits: Integer(.Unsigned, width_of(precision)),
-) -> (x: Float(precision), same: Eq(bits_of(x), nat(bits)));
+) -> (x: Float(precision), same: bits_of(x) == bits);
 
 pub extern bits_inj: function (
     precision: Precision,
     a: Float(precision),
     b: Float(precision),
-    same: Eq(bits_of(a), bits_of(b)),
+    same: bits_of(a) == bits_of(b),
 ) -> Eq(a, b);
 
 // ---- The fields ------------------------------------------------------------
@@ -150,43 +150,40 @@ pub class_of = function (precision: Precision, b: Nat) -> Class {
 // `x` with its sign bit flipped.
 pub extern negate: function (precision: const Precision, x: Float(precision)) -> (
     result: Float(precision),
-    same: Eq(bits_of(result), rem(add(bits_of(x), sign_place(precision)), pow2(bits(width_of(precision))))),
+    same: bits_of(result) == rem(bits_of(x) + sign_place(precision), pow2(bits(width_of(precision)))),
 );
 
 // `x` with its sign bit cleared.
 pub extern abs: function (precision: const Precision, x: Float(precision))
-    -> (result: Float(precision), same: Eq(bits_of(result), unsigned_bits(precision, bits_of(x))));
+    -> (result: Float(precision), same: bits_of(result) == unsigned_bits(precision, bits_of(x)));
 
 // `x` with the sign bit of `y`.
 pub extern copysign: function (precision: const Precision, x: Float(precision), y: Float(precision))
     -> (
     result: Float(precision),
-    same: Eq(
-        bits_of(result),
-        add(unsigned_bits(precision, bits_of(x)), mul(sign_bit(precision, bits_of(y)), sign_place(precision))),
-    ),
+    same: bits_of(result) == unsigned_bits(precision, bits_of(x)) + sign_bit(precision, bits_of(y)) * sign_place(precision),
 );
 
 // Whether the sign bit of `x` is set: of -0.0 and of a NaN with its sign set
 // too.
 pub extern is_negative: function (precision: const Precision, x: Float(precision))
-    -> Dec(Eq(sign_bit(precision, bits_of(x)), 1));
+    -> Dec(sign_bit(precision, bits_of(x)) == 1);
 
 // ---- The classes -----------------------------------------------------------
 // Each reads the fields, whatever the sign. The proof or the refutation is
 // free: Dec is a tag.
 
 pub extern is_nan: function (precision: const Precision, x: Float(precision))
-    -> Dec(Eq(class_of(precision, bits_of(x)), .Nan));
+    -> Dec(class_of(precision, bits_of(x)) == .Nan);
 
 pub extern is_infinite: function (precision: const Precision, x: Float(precision))
-    -> Dec(Eq(class_of(precision, bits_of(x)), .Infinite));
+    -> Dec(class_of(precision, bits_of(x)) == .Infinite);
 
 pub extern is_zero: function (precision: const Precision, x: Float(precision))
-    -> Dec(Eq(class_of(precision, bits_of(x)), .Zero));
+    -> Dec(class_of(precision, bits_of(x)) == .Zero);
 
 pub extern is_subnormal: function (precision: const Precision, x: Float(precision))
-    -> Dec(Eq(class_of(precision, bits_of(x)), .Subnormal));
+    -> Dec(class_of(precision, bits_of(x)) == .Subnormal);
 
 // ---- The order -------------------------------------------------------------
 // Two floats that are not NaN are in the order of their keys. The bits below
@@ -197,46 +194,50 @@ pub extern is_subnormal: function (precision: const Precision, x: Float(precisio
 
 pub order_key = function (precision: Precision, b: Nat) -> Nat {
     match sign_bit(precision, b) {
-        .Zero { add(sign_place(precision), b) }
+        .Zero { sign_place(precision) + b }
         .Succ(_) { sub(sign_place(precision), unsigned_bits(precision, b)) }
     }
 };
 
 // That neither of two floats is a NaN, and how their keys stand.
 pub Ordered = function (precision: Precision, a: Float(precision), b: Float(precision)) -> ghost Type {
-    (left: Not(Eq(class_of(precision, bits_of(a)), .Nan)), right: Not(Eq(class_of(precision, bits_of(b)), .Nan)))
+    (left: class_of(precision, bits_of(a)) != .Nan, right: class_of(precision, bits_of(b)) != .Nan)
 };
 
 pub Before = function (precision: Precision, a: Float(precision), b: Float(precision)) -> ghost Type {
     (
         ordered: Ordered(a, b),
-        less: Lt(order_key(precision, bits_of(a)), order_key(precision, bits_of(b))),
+        less: order_key(precision, bits_of(a)) < order_key(precision, bits_of(b)),
     )
 };
 
 pub NotAfter = function (precision: Precision, a: Float(precision), b: Float(precision)) -> ghost Type {
     (
         ordered: Ordered(a, b),
-        less: Le(order_key(precision, bits_of(a)), order_key(precision, bits_of(b))),
+        less: order_key(precision, bits_of(a)) <= order_key(precision, bits_of(b)),
     )
 };
 
 pub Same = function (precision: Precision, a: Float(precision), b: Float(precision)) -> ghost Type {
     (
         ordered: Ordered(a, b),
-        same: Eq(order_key(precision, bits_of(a)), order_key(precision, bits_of(b))),
+        same: order_key(precision, bits_of(a)) == order_key(precision, bits_of(b)),
     )
 };
 
-// a < b, a <= b and a == b, each false where either is a NaN.
+// a < b, a <= b and a == b, each false where either is a NaN, and a != b,
+// true there. a > b is less of b and a, and a >= b is less_equal of them.
 pub extern less: function (precision: const Precision, a: Float(precision), b: Float(precision))
-    -> Dec(Before(a, b));
+    -> Dec(a < b);
 
 pub extern less_equal: function (precision: const Precision, a: Float(precision), b: Float(precision))
-    -> Dec(NotAfter(a, b));
+    -> Dec(a <= b);
 
 pub extern equal: function (precision: const Precision, a: Float(precision), b: Float(precision))
-    -> Dec(Same(a, b));
+    -> Dec(a == b);
+
+pub extern not_equal: function (precision: const Precision, a: Float(precision), b: Float(precision))
+    -> Dec(a != b);
 
 // ---- Conversions -----------------------------------------------------------
 
@@ -251,7 +252,7 @@ pub bias = function (precision: Precision) -> Nat {
 pub significand = function (precision: Precision, b: Nat) -> Nat {
     match exponent_field(precision, b) {
         .Zero { fraction_field(precision, b) }
-        .Succ(_) { add(fraction_field(precision, b), pow2(fraction_bits(precision))) }
+        .Succ(_) { fraction_field(precision, b) + pow2(fraction_bits(precision)) }
     }
 };
 
@@ -266,10 +267,7 @@ pub scale = function (precision: Precision, b: Nat) -> Nat {
 // shifted by the scale less `bias + fraction_bits`, the place of its point.
 // One of the two shifts is by zero.
 pub truncated = function (precision: Precision, b: Nat) -> Nat {
-    mul(
-        div(significand(precision, b), pow2(sub(add(bias(precision), fraction_bits(precision)), scale(precision, b)))),
-        pow2(sub(scale(precision, b), add(bias(precision), fraction_bits(precision)))),
-    )
+    div(significand(precision, b), pow2(sub(bias(precision) + fraction_bits(precision), scale(precision, b)))) * pow2(sub(scale(precision, b), bias(precision) + fraction_bits(precision)))
 };
 
 // What `to_integer` gives: zero for a NaN, the nearest end of the range for
@@ -280,7 +278,7 @@ pub saturated = function (sign: Sign, width: Width, precision: Precision, b: Nat
         .Nan { 0 }
         .Infinite {
             match sign_bit(precision, b) {
-                .Zero { int_sub(range_high(sign, width), 1) }
+                .Zero { range_high(sign, width) - 1 }
                 .Succ(_) { range_low(sign, width) }
             }
         }
@@ -288,7 +286,7 @@ pub saturated = function (sign: Sign, width: Width, precision: Precision, b: Nat
             int_greater(
                 range_low(sign, width),
                 int_lesser(
-                    int_sub(range_high(sign, width), 1),
+                    range_high(sign, width) - 1,
                     match sign_bit(precision, b) {
                         .Zero { Int.NonNeg(truncated(precision, b)) }
                         .Succ(_) { int_neg(.NonNeg(truncated(precision, b))) }
@@ -328,10 +326,10 @@ pub round_up = function (q: Nat, r: Nat, drop: Nat) -> Nat {
 pub rounded = function (precision: Precision, n: Int) -> Nat {
     m = magnitude(n);
     length = sub(64, leading_zeros(64, m));
-    digits = add(fraction_bits(precision), 1);
+    digits = fraction_bits(precision) + 1;
     drop = sub(length, digits);
     q = div(m, pow2(drop));
-    kept = mul(add(q, round_up(q, rem(m, pow2(drop)), drop)), pow2(sub(digits, length)));
+    kept = { q + round_up(q, rem(m, pow2(drop)), drop) } * pow2(sub(digits, length));
     sign = match n {
         .NonNeg(_) { 0 }
         .Neg(_) { sign_place(precision) }
@@ -339,13 +337,10 @@ pub rounded = function (precision: Precision, n: Int) -> Nat {
     match m {
         .Zero { 0 }
         .Succ(_) {
-            add(
-                sign,
-                sub(
-                    add(mul(add(bias(precision), length), pow2(fraction_bits(precision))), kept),
-                    mul(2, pow2(fraction_bits(precision))),
-                ),
-            )
+            sign + sub(
+                    { bias(precision) + length } * pow2(fraction_bits(precision)) + kept,
+                    2 * pow2(fraction_bits(precision)),
+                )
         }
     }
 };
@@ -357,7 +352,7 @@ pub extern to_integer: function (
     sign: const Sign,
     width: const Width,
     x: Float(precision),
-) -> (n: Integer(sign, width), same: Eq(int(n), saturated(sign, width, precision, bits_of(x))));
+) -> (n: Integer(sign, width), same: n == saturated(sign, width, precision, bits_of(x)));
 
 // The float of the precision the call names nearest `n`, a tie to the even
 // one. Where `n` has at most `fraction_bits + 1` digits it is `n` exactly.
@@ -366,7 +361,7 @@ pub extern from_integer: function (
     width: const Width,
     precision: const Precision,
     n: Integer(sign, width),
-) -> (x: Float(precision), same: Eq(bits_of(x), rounded(precision, int(n))));
+) -> (x: Float(precision), same: bits_of(x) == rounded(precision, int(n)));
 
 // ---- The value -------------------------------------------------------------
 // A finite float is the rational `m * 2^e`: its significand times 2 to the
@@ -376,15 +371,15 @@ pub extern from_integer: function (
 // `Finite`.
 
 pub Finite = function (precision: Precision, b: Nat) -> ghost Type {
-    Lt(exponent_field(precision, b), exponent_top(precision))
+    exponent_field(precision, b) < exponent_top(precision)
 };
 
 // The value as a fraction: `value_top(b) / value_bottom(b)`, the
 // significand with the sign over the power of two that places its point.
 // One of the two shifts is by zero.
 pub value_top = function (precision: Precision, b: Nat) -> Int {
-    point = add(bias(precision), fraction_bits(precision));
-    digits = Int.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point))));
+    point = bias(precision) + fraction_bits(precision);
+    digits = Int.NonNeg(significand(precision, b) * pow2(sub(scale(precision, b), point)));
     match sign_bit(precision, b) {
         .Zero { digits }
         .Succ(_) { int_neg(digits) }
@@ -392,7 +387,7 @@ pub value_top = function (precision: Precision, b: Nat) -> Int {
 };
 
 pub value_bottom = function (precision: Precision, b: Nat) -> Nat {
-    pow2(sub(add(bias(precision), fraction_bits(precision)), scale(precision, b)))
+    pow2(sub(bias(precision) + fraction_bits(precision), scale(precision, b)))
 };
 
 pub value = function (precision: Precision, b: Nat) -> Rat {
@@ -428,7 +423,7 @@ pub length_below = function (k: Nat, n: Nat) -> Nat {
             high = div(n, pow2(pow2(k1)));
             match high {
                 .Zero { self(k1, n) }
-                .Succ(_) { add(pow2(k1), self(k1, high)) }
+                .Succ(_) { pow2(k1) + self(k1, high) }
             }
         }
     }
@@ -442,7 +437,7 @@ pub length_fuel = function (k: Nat, fuel: Nat, n: Nat) -> Nat {
         .Succ(rest) {
             match div(n, pow2(pow2(k))) {
                 .Zero { length_below(k, n) }
-                .Succ(_) { add(pow2(k), self(k, rest, div(n, pow2(pow2(k))))) }
+                .Succ(_) { pow2(k) + self(k, rest, div(n, pow2(pow2(k)))) }
             }
         }
     }
@@ -466,7 +461,7 @@ below = function (a: Nat, b: Nat) -> Nat {
 pub floor_log2 = function (n: Nat, d: Nat) -> Int {
     long = length_of(n);
     short = length_of(d);
-    int_diff(long, add(short, below(mul(n, pow2(sub(short, long))), mul(d, pow2(sub(long, short))))))
+    int_diff(long, short + below(n * pow2(sub(short, long)), d * pow2(sub(long, short))))
 };
 
 // Whether to add one to `q`, the digits kept of a magnitude, given what is
@@ -475,9 +470,9 @@ pub floor_log2 = function (n: Nat, d: Nat) -> Int {
 pub round_increment = function (mode: Mode, negative: Nat, q: Nat, r: Nat, D: Nat) -> Nat {
     match mode {
         .Nearest {
-            match sub(mul(2, r), D) {
+            match sub(2 * r, D) {
                 .Zero {
-                    match sub(D, mul(2, r)) {
+                    match sub(D, 2 * r) {
                         .Zero { rem(q, 2) }
                         .Succ(_) { 0 }
                     }
@@ -504,7 +499,7 @@ pub round_increment = function (mode: Mode, negative: Nat, q: Nat, r: Nat, D: Na
 // The bits below the sign of a result past the largest finite float: an
 // infinity, or the largest finite float where the mode rounds towards zero.
 pub overflow = function (precision: Precision, mode: Mode, negative: Nat) -> Nat {
-    infinity = mul(exponent_top(precision), pow2(fraction_bits(precision)));
+    infinity = exponent_top(precision) * pow2(fraction_bits(precision));
     largest = sub(infinity, 1);
     match mode {
         .Nearest { infinity }
@@ -527,20 +522,20 @@ pub overflow = function (precision: Precision, mode: Mode, negative: Nat) -> Nat
 // The exponent field of the result of a magnitude n / d above zero, before a
 // carry: that of its highest digit, and 1 below the normal numbers.
 pub field_of = function (precision: Precision, n: Nat, d: Nat) -> Nat {
-    magnitude(int_greater(int_add(floor_log2(n, d), .NonNeg(bias(precision))), 1))
+    magnitude(int_greater(floor_log2(n, d) + .NonNeg(bias(precision)), 1))
 };
 
 // The bits below the sign of n / d above zero, rounded by `mode`.
 pub round_magnitude = function (precision: Precision, mode: Mode, negative: Nat, n: Nat, d: Nat) -> Nat {
     field = field_of(precision, n, d);
-    point = add(bias(precision), fraction_bits(precision));
-    top = mul(n, pow2(sub(point, field)));
-    bottom = mul(d, pow2(sub(field, point)));
+    point = bias(precision) + fraction_bits(precision);
+    top = n * pow2(sub(point, field));
+    bottom = d * pow2(sub(field, point));
     q = div(top, bottom);
     r = rem(top, bottom);
-    kept = add(q, round_increment(mode, negative, q, r, bottom));
-    bits = add(mul(sub(field, 1), pow2(fraction_bits(precision))), kept);
-    match below(bits, mul(exponent_top(precision), pow2(fraction_bits(precision)))) {
+    kept = q + round_increment(mode, negative, q, r, bottom);
+    bits = sub(field, 1) * pow2(fraction_bits(precision)) + kept;
+    match below(bits, exponent_top(precision) * pow2(fraction_bits(precision))) {
         .Zero { overflow(precision, mode, negative) }
         .Succ(_) { bits }
     }
@@ -556,7 +551,7 @@ pub round_fraction = function (precision: Precision, mode: Mode, n: Int, d: Nat)
                 .Succ(_) { round_magnitude(precision, mode, 0, a, d) }
             }
         }
-        .Neg(a) { add(sign_place(precision), round_magnitude(precision, mode, 1, .Succ(a), d)) }
+        .Neg(a) { sign_place(precision) + round_magnitude(precision, mode, 1, .Succ(a), d) }
     }
 };
 
@@ -580,24 +575,24 @@ pub Outcome = ghost type {
 // That `b` is the bits an outcome says: those bits, or any NaN.
 pub Gives = function (precision: Precision, outcome: Outcome, b: Nat) -> ghost Type {
     match outcome {
-        .Bits(bits) { Eq(b, bits) }
-        .Nan { Eq(class_of(precision, b), .Nan) }
+        .Bits(bits) { b == bits }
+        .Nan { class_of(precision, b) == .Nan }
     }
 };
 
 // An infinity with the sign bit `sign`, and a zero with it.
 pub infinity_of = function (precision: Precision, sign: Nat) -> Nat {
-    add(mul(sign, sign_place(precision)), mul(exponent_top(precision), pow2(fraction_bits(precision))))
+    sign * sign_place(precision) + exponent_top(precision) * pow2(fraction_bits(precision))
 };
 
 pub zero_of = function (precision: Precision, sign: Nat) -> Nat {
-    mul(sign, sign_place(precision))
+    sign * sign_place(precision)
 };
 
 // The sign bit of a product and of a quotient: one where the two signs
 // differ.
 pub sign_xor = function (precision: Precision, a: Nat, b: Nat) -> Nat {
-    rem(add(sign_bit(precision, a), sign_bit(precision, b)), 2)
+    rem(sign_bit(precision, a) + sign_bit(precision, b), 2)
 };
 
 // The bits of n / d rounded to the nearest, or the zero of the sign `sign`
@@ -652,12 +647,9 @@ pub sum_outcome = function (precision: Precision, a: Nat, b: Nat) -> Outcome {
                 _ {
                     nearest(
                         precision,
-                        mul(sign_bit(precision, a), sign_bit(precision, b)),
-                        int_add(
-                            int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b))),
-                            int_mul(value_top(precision, b), .NonNeg(value_bottom(precision, a))),
-                        ),
-                        mul(value_bottom(precision, a), value_bottom(precision, b)),
+                        sign_bit(precision, a) * sign_bit(precision, b),
+                        value_top(precision, a) * .NonNeg(value_bottom(precision, b)) + value_top(precision, b) * .NonNeg(value_bottom(precision, a)),
+                        value_bottom(precision, a) * value_bottom(precision, b),
                     )
                 }
             }
@@ -667,7 +659,7 @@ pub sum_outcome = function (precision: Precision, a: Nat, b: Nat) -> Outcome {
 
 // a - b is a + (-b), the sign bit of b flipped, of a NaN too.
 pub difference_outcome = function (precision: Precision, a: Nat, b: Nat) -> Outcome {
-    sum_outcome(precision, a, rem(add(b, sign_place(precision)), pow2(bits(width_of(precision)))))
+    sum_outcome(precision, a, rem(b + sign_place(precision), pow2(bits(width_of(precision)))))
 };
 
 // a * b. Zero times an infinity is a NaN; any other product of an infinity
@@ -698,8 +690,8 @@ pub product_outcome = function (precision: Precision, a: Nat, b: Nat) -> Outcome
                     nearest(
                         precision,
                         sign,
-                        int_mul(value_top(precision, a), value_top(precision, b)),
-                        mul(value_bottom(precision, a), value_bottom(precision, b)),
+                        value_top(precision, a) * value_top(precision, b),
+                        value_bottom(precision, a) * value_bottom(precision, b),
                     )
                 }
             }
@@ -736,7 +728,7 @@ pub quotient_outcome = function (precision: Precision, a: Nat, b: Nat) -> Outcom
                 _ {
                     // (ta / da) / (tb / db) is ta db / (da tb), with the sign
                     // of tb moved to the top.
-                    top = int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b)));
+                    top = value_top(precision, a) * .NonNeg(value_bottom(precision, b));
                     nearest(
                         precision,
                         sign,
@@ -744,7 +736,7 @@ pub quotient_outcome = function (precision: Precision, a: Nat, b: Nat) -> Outcom
                             .Zero { top }
                             .Succ(_) { int_neg(top) }
                         },
-                        mul(value_bottom(precision, a), magnitude(value_top(precision, b))),
+                        value_bottom(precision, a) * magnitude(value_top(precision, b)),
                     )
                 }
             }
@@ -758,8 +750,8 @@ pub isqrt = function (k: Nat, x: Nat) -> Nat {
     match k {
         .Zero { 0 }
         .Succ(k1) {
-            twice = mul(2, self(k1, div(x, 4)));
-            add(twice, below(mul(add(twice, 1), add(twice, 1)), add(x, 1)))
+            twice = 2 * self(k1, div(x, 4));
+            twice + below({ twice + 1 } * { twice + 1 }, x + 1)
         }
     }
 };
@@ -771,17 +763,17 @@ pub isqrt = function (k: Nat, x: Nat) -> Nat {
 // of an integer is never a half: so the nearest is above the root rounded
 // down, q, where X - q^2 is past q, and no tie is.
 pub root_bits = function (precision: Precision, b: Nat) -> Nat {
-    p = add(fraction_bits(precision), 1);
-    point = add(bias(precision), fraction_bits(precision));
+    p = fraction_bits(precision) + 1;
+    point = bias(precision) + fraction_bits(precision);
     M = significand(precision, b);
     E = int_diff(scale(precision, b), point);
-    most = sub(mul(2, p), length_of(M));
-    t = sub(most, int_mod(int_sub(E, .NonNeg(most)), 2));
-    X = mul(M, pow2(t));
+    most = sub(2 * p, length_of(M));
+    t = sub(most, int_mod(E - .NonNeg(most), 2));
+    X = M * pow2(t);
     q = isqrt(p, X);
-    kept = add(q, below(q, sub(X, mul(q, q))));
-    f = int_floor(int_sub(E, .NonNeg(t)), 2);
-    add(mul(magnitude(int_sub(int_add(f, .NonNeg(point)), 1)), pow2(fraction_bits(precision))), kept)
+    kept = q + below(q, sub(X, q * q));
+    f = int_floor(E - .NonNeg(t), 2);
+    magnitude(f + .NonNeg(point) - 1) * pow2(fraction_bits(precision)) + kept
 };
 
 // sqrt(x). The root of a zero is that zero, of an infinity above zero that
@@ -849,18 +841,9 @@ pub fused_outcome = function (precision: Precision, a: Nat, b: Nat, c: Nat) -> O
                                 _ {
                                     nearest(
                                         precision,
-                                        mul(sign, sign_bit(precision, c)),
-                                        int_add(
-                                            int_mul(
-                                                int_mul(value_top(precision, a), value_top(precision, b)),
-                                                .NonNeg(value_bottom(precision, c)),
-                                            ),
-                                            int_mul(
-                                                value_top(precision, c),
-                                                .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))),
-                                            ),
-                                        ),
-                                        mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c)),
+                                        sign * sign_bit(precision, c),
+                                        value_top(precision, a) * value_top(precision, b) * .NonNeg(value_bottom(precision, c)) + value_top(precision, c) * .NonNeg(value_bottom(precision, a) * value_bottom(precision, b)),
+                                        value_bottom(precision, a) * value_bottom(precision, b) * value_bottom(precision, c),
                                     )
                                 }
                             }

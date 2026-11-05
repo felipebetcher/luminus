@@ -1067,7 +1067,7 @@ fn check_op(program: &Program, op: &Op) -> Result<(), BuildError> {
             check_variant(program, *option)
         }
         Op::IntCompare { dec, .. } => check_variant(program, *dec),
-        Op::Equal { dec, .. } => check_variant(program, *dec),
+        Op::Equal { dec, .. } | Op::Unequal { dec, .. } => check_variant(program, *dec),
         Op::Make { variant, ctor, .. } => {
             check_variant(program, *variant)?;
             match program.variant(*variant).and_then(|def| def.ctor(*ctor)) {
