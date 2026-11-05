@@ -3081,13 +3081,14 @@ fn swapped(prints: &Prints) -> Prints {
 /// array type with the prints of its arguments, or a local or a global that
 /// no longer unfolds, with the
 /// fields projected from it and the prints of the arguments it is applied
-/// to, and the place of each `match` stuck on it. Conversion compares two
+/// to. Conversion compares two
 /// such forms by their heads, the length of their spines, the kind of each
 /// elimination, the fields and each argument in place, and with no eta for
 /// what is not a function (`crate::conv`): two values whose prints are given
 /// and differ do not convert. A constructor of `Natural`, which converts with a
-/// number, and any other form, as a metavariable or a stuck `match`, has no
-/// print, and nor has a value that fails to unfold or reads more than
+/// number, a call that linear arithmetic reads and a value stuck on a `match`,
+/// which may be such a call unfolded, and any other form, as a metavariable,
+/// has no print, and nor has a value that fails to unfold or reads more than
 /// [`PRINT_FORMS`] forms: it is compared.
 ///
 /// # Cost
@@ -3114,6 +3115,15 @@ fn print_into<'r>(
 ) -> Option<()> {
     use std::hash::Hasher;
     *left = left.checked_sub(1)?;
+    // A call that the arithmetic of conversion reads converts with what its
+    // linear form is, `p * 1` with `p` (`lang.md` 1.5): it has no print.
+    let written = crate::eval::force_at_with(cx, *value, 0, crate::eval::Unfolding::No).ok()?;
+    if written
+        .call()
+        .is_some_and(|(id, _)| crate::conv::reads_call(cx, id))
+    {
+        return None;
+    }
     let forced = force_at(cx, *value, 0).ok()?;
     let (head, spine) = match &forced {
         Value::Nat(number) => {
@@ -3175,10 +3185,10 @@ fn print_into<'r>(
                     print_into(cx, arg, left, hasher)?;
                 }
             }
-            // Two `match`es in one place may convert whatever they are, so
-            // only the place is printed: a `match` against any other
-            // elimination does not convert.
-            Elim::Match(..) => hasher.write_u64(6),
+            // A value stuck on a `match` may be a call that arithmetic
+            // reads, unfolded, and that converts with a form of any shape
+            // (`lang.md` 1.5): it has no print.
+            Elim::Match(..) => return None,
             Elim::Scope(_) => return None,
         }
     }

@@ -33,6 +33,7 @@ pub mod fx;
 pub mod held;
 pub mod integers;
 pub mod level;
+mod linear;
 pub mod marks;
 pub mod matching;
 pub mod memory;
