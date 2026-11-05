@@ -493,16 +493,15 @@ position that runs or is tracked is reported at the mention (LUS4002).
 
    A field whose type is a type parameter that the indices do not fix,
    `value: T`, is objective where the former has a parameter `objective:
-   Objective(T)`, a fact in scope at the declaration. A parameter of a
-   former whose type is `Objective` is implicit: a call leaves it out, and
-   it is a hole decided at the `T` of the use. So an existential `Exists(T,
-   objective, P)` with a witness of `T` asks `Objective(T)` where it is
-   written, and `Sorted` over any `T`, whose items its indices fix, asks
+   Objective(T) = _`, a fact in scope at the declaration. Its default `_`
+   makes a call leave it out and the checker decide it at the `T` of the
+   use (section 2.3). So an existential `Exists(T, objective, P)` with a
+   witness of `T` asks `Objective(T)` where it is written, and `Sorted` over any `T`, whose items its indices fix, asks
    nothing. Any other field is an error at the declaration (LUS2047), which
    says what to write: a `ghost type`, whose values are not objective by
    their sort; the fact stated about the view value, with its `In(v)` held
    beside it and not in the proposition; or, for a type parameter, the
-   parameter `objective: Objective(T)`. So `Squash(Access(at, value))` is
+   parameter `objective: Objective(T) = _`. So `Squash(Access(at, value))` is
    refused: taken apart twice, it would give the token twice.
 
    No fact of a thread is a proposition: `In`, `Acquires` and `Releases`
@@ -1270,25 +1269,27 @@ an erased callee (section 2.5). A `loop` is a counted callee wherever it
 stands (section 2.14). A module is neither: every field of it is named, in
 any order (section 2.9). Nothing marks a binder, and a binder has one name.
 
-**A counted callee.** A binder is written by the class it is declared of
-(section 1.2), in a tracked function too. A binder declared `linear` or `free` is
-**named**. A binder declared `tracked` is **found**: the checker searches
-the tokens in scope for it (section 4.6). A binder declared `ghost` is
-**implicit**: unification finds it.
+**A call has two rules, one for each kind of callee.**
+
+**A counted callee.** A binder that runs, declared `free` or `linear`, is
+**named**, in a tracked function too. Every other binder may be left out:
+the checker finds it, by unification with the other entries and the
+expected type, by a decision of section 3, from the table of instances
+(section 4.7), by the search for tokens (section 4.6), by a hypothesis in
+scope (below), or from its default. Where none of these fixes it, it is
+written by name: "cannot infer `name`; write `name = ...`" (LUS2002).
 
 - A named binder is written `name = e`, or the bare `name` when the value is
   the variable of that name. `name = name` written out is the error "write
   `name`". A named binder is never left out: "missing `name = ...`".
-- A found binder is left out, or written `name = e` where the search has to
-  be told which token is meant: `access = mine`. `e` may be a constructor,
-  `nodes = .Prepend`, which builds the token where the search would not
-  (section 4.6): `.Prepend` of `Holds` in `chain.lus` is written bare, since
-  each of its fields is found. A bare name never fills it.
-- An implicit binder is left out, or written `name = e`. A bare name never
-  fills it, so `k = k` gives it the variable of its own name.
+- A binder that does not run is left out, or written `name = e`: a token
+  where the search has to be told which one is meant, `access = mine`; a
+  value unification would not fix, `T = u64`. For a token `e` may be a
+  constructor, `nodes = .Prepend`, which builds the token where the search
+  would not (section 4.6): `.Prepend` of `Holds` in `chain.lus` is written
+  bare, since each of its fields is found. A bare name never fills such a
+  binder, so `k = k` gives it the variable of its own name.
 - `name = _` and `_` are errors: "leave it out", or write the value.
-- A binder with a default is left out, or written by name. An implicit
-  binder may have one (below).
 - A tuple value of one written entry is `name = e`, or the bare `(name)`
   when the value is the variable of that name: `(got = vector.buffer[index])`
   gives the one named field of `(got: T, same: Equal(got, ...), read)`, the
@@ -1313,7 +1314,7 @@ public get = function (
     solid: Solid(T),
 ) -> (got: T, same: got == nth(held.items, index, in_bounds), read) { ... };
 
-(got = found, same = found_eq) = array_list.get(vector, index = mid);   // T, A, instance, held, read, in_bounds and solid are left out
+(got = found, same = found_eq) = array_list.get(vector, index = mid);   // vector and index run; the others are found
 (made) = memory.allocate(T = u64);                                  // nothing gives T; the Heap and its instance are found
 memory.deallocate(at = cell);                                          // the Heap, the access and the Allocation are found
 memory.leak(at = table);                                         // a tracked function names `at`, declared `free`
@@ -1322,9 +1323,13 @@ memory.leak(at = table);                                         // a tracked fu
 .Yes(proof = in_range)
 ```
 
-**An erased callee.** Its binders are **positional**, except that a binder
-whose name occurs in the type of a later binder or in the result type, where
-unification can find it, is **implicit**. An occurrence counts when it is
+**An erased callee.** A binder that nothing fixes and that has no default
+is **positional**: written by its value, in the order of the declaration.
+A binder that the type of a later binder or the result type fixes, where
+unification can find it, is **implicit**, and so is a binder with a
+default: each is left out, or written by name after the positional
+entries. A binder with a default is never positional, so leaving one out
+never shifts a position. An occurrence counts when it is
 bare, or an argument of a constructor, of a `type`, of a declared former, of
 a function type, of a tuple type or of `constant`, through any depth of those.
 It never counts under a defined function, under a declared function that is
@@ -1338,9 +1343,8 @@ is read off the text of the signature, never off what the checker inferred.
   declaration. `_` in its place asks the checker, for this one call.
 - An implicit binder is left out and found, or written `name = e` after the
   positional entries.
-- A binder with a default is positional too: it is written by its value in
-  its order, or by name, or left out. Once one is left out, every later one
-  is written by name: `Allocation(at, libc)`, `Access(at, value, 1/2)`,
+- A binder with a default is left out, or written by name:
+  `Allocation(at, by = libc)`, `Access(at, value, part = 1/2)`,
   `ArrayList(items, A = mine)`.
 - A `type` and a function whose result is a type are erased callees under
   the same rule.
@@ -1359,20 +1363,20 @@ power_of_two(64)                                // w occurs nowhere: positional
 .Step(rest, k = k)
 .Prepend(x, rest)                          // List is a `ghost type`
 ArrayList(items)                              // T from items, A and instance the defaults
-ArrayList(items, mine)                        // A by position, instance the default: mine's home
+ArrayList(items, A = mine)                    // A by name, instance the default: mine's home
 ArrayList(items, T = u64)
 at_offset(at, from, count = k)          // count occurs in the result: by name, or from the expected type
 Access(at, value)                       // T from at, part the default
-Access(at, value, 1/2)                  // part by position
-Allocation(at, libc)                         // by by position
+Access(at, value, part = 1/2)           // part by name: it has a default
+Allocation(at, by = libc)                    // by by name: it has a default
 Equal(a, b)                                // T from a
 Option(u64), List(T), NaturalLess(a, b)          // nothing occurs later
 ```
 
 **Order.** The named entries of a counted callee, or the positional ones of
 an erased callee, come first, in the order of the declaration: "`count` comes
-before `buffer`". The found, implicit and defaulted entries that are written
-come after them, in the order of the declaration: "`T` is erased; write it
+before `buffer`". The entries written of binders that could be left out come
+after them, in the order of the declaration: "`T` is erased; write it
 after `capacity`". A pattern follows the same order (section 2.6). A pattern on a
 module is in any order (section 2.9). An entry not written as the callee
 asks is LUS2020.
@@ -1385,17 +1389,19 @@ is answered where the call ends: an address the call writes before it is
 its address, and a token at an address proved the same is cast along that
 proof (section 3.4), as a token the search finds is (section 4.6).
 
-**What is left out.** A slot the entries do not fill is found. A found
-binder is answered by the search of section 4.6, and by nothing else. An
-implicit binder is found by unification with the other arguments, with the
-tokens the search found and with the expected type, then, when its type is a
-goal form, by the sections of 3, when its type is a fact that the search
-reads, by the search (section 4.6), and when it is a proposition of the
-call, by a hypothesis in scope (below). One that is still open and has a
-default takes it (below). What is still open is the error "cannot infer
-`name`; write `name = ...`" (LUS2002). A named binder is never found.
+**What is left out.** A slot the entries do not fill is found, in this
+order. A token, a binder declared `tracked`, is answered by the search of
+section 4.6, and by nothing else. Any other binder is found by unification
+with the other arguments, with the tokens the search found and with the
+expected type; then, when its type is a goal form, by the sections of 3;
+when its type is a trait of the table at a number, from the table of
+instances (section 4.7); when its type is a fact that the search reads, by
+the search (section 4.6); and when it is a proposition of the call, by a
+hypothesis in scope (below). One that is still open and has a default
+takes it (below). What is still open is the error "cannot infer `name`;
+write `name = ...`" (LUS2002). A binder that runs is never found.
 
-**A proposition left out.** An implicit binder is a **proposition of its
+**A proposition left out.** A binder left out is a **proposition of its
 call** when three things hold. Each is read off the signature:
 
 - It is no key, and its type is of class `ghost`.
@@ -1452,9 +1458,14 @@ atomic.at_mono(kept = seen);                     // `seen` fixes `a`; `carries` 
 
 **Defaults.** A binder written `name: T = e` has a default: a call that
 leaves it out gets `e`. A default goes only on a binder that a call may
-leave out: one declared `ghost`, a key (section 2.15), or any binder of an
-erased callee, a `type` included. On any other binder it is an error: "`u64`
-runs; a value that runs is written at the call" (LUS2022). `e` is elaborated
+leave out: one that does not run, a key (section 2.15), or any binder of an
+erased callee, a `type` included. On a binder that runs it is an error:
+"`u64` runs; a value that runs is written at the call" (LUS2022), `= _`
+included. The default `_`, `name: T = _`, says that the checker decides
+the binder at each call that leaves it out, as `_` in its place would: by
+unification, by a decision of section 3, or by a hypothesis in scope. It
+is how a former asks a fact of a call that no entry fixes, as
+`objective: Objective(T) = _` asks the objectivity of `T` (rule 4 of 1.3). `e` is elaborated
 at the declaration under the binders before it, and only those. Its type is
 inferred there, and not checked against the binder's type, which may mention
 binders that only a call fixes. At each call that leaves it out, once the
@@ -1465,9 +1476,10 @@ binder and its value (LUS2022).
 `ArrayList` declares `A: Allocator = memory.malloc, instance: A.Instance =
 A.home(.Unit)` (section 4.7): the default of `inst` mentions `A`, and is put
 in at the `A` the call has. So `ArrayList(items)` takes `malloc` and its one
-instance, `heap_instance`, a `ArrayList` of another allocator writes it,
-`ArrayList(items, mine)`, at its home, and a `ArrayList` on another instance of it writes
-that too, `ArrayList(items, mine, place)`. The same holds for constructor fields,
+instance, `heap_instance`, a `ArrayList` of another allocator writes it by
+name, `ArrayList(items, A = mine)`, at its home, and a `ArrayList` on another
+instance of it writes that too, `ArrayList(items, A = mine, instance =
+place)`. The same holds for constructor fields,
 tuple fields, lambda binders and loop states.
 
 An implicit binder may have a default. Unification comes first: the default
@@ -1524,15 +1536,15 @@ are asked. The message says to write the trace in its signature.
 (Pointer, Part, Access) = std.memory;
 
 Say = function (done: List(Event), host: Host(done), text: Pointer(Text), bytes: ghost Text, part: Part,
-                read: Access(text, bytes, part))
+                read: Access(text, bytes, part = part))
     -> (host: Host(append(_, done)), read);
 
 Exact = function (done: List(Event), host: Host(done), text: Pointer(Text), bytes: ghost Text, part: Part,
-                  read: Access(text, bytes, part))
+                  read: Access(text, bytes, part = part))
     -> (host: Host(.Prepend(.Put(bytes), done)), read);
 
 shout = function (done: List(Event), host: Host(done), text: Pointer(Text), bytes: ghost Text, part: Part,
-                  read: Access(text, bytes, part))
+                  read: Access(text, bytes, part = part))
     -> (host: Host(append(_, done)), read) {
     puts(text);
 };
@@ -2016,7 +2028,7 @@ as two lambdas are (section 2.3).
 emits no code:
 
 ```
-public external leak: tracked function (T: Type, at: Pointer(T), by: Region, part: Part, allocation: Allocation(at, by, part));
+public external leak: tracked function (T: Type, at: Pointer(T), by: Region, part: Part, allocation: Allocation(at, by = by, part = part));
 ```
 
 A call of it uses the tokens it takes and brings the ones it gives into
@@ -3279,7 +3291,7 @@ the value they give has no byte that nothing defined.
 public external Access: function (T: Type, at: Pointer(T), content: Content(T), part: Part = 1) -> tracked Type;
 ```
 
-`Access(at, content, part)` is an **access** to the cell at the address `at`.
+`Access(at, content, part = part)` is an **access** to the cell at the address `at`.
 It says what the cell holds, and which part of the right it is (below). It is
 of class `tracked`: it is counted, and it is not in the program. `Access(at,
 content)` has part 1, the **whole** access. A call never names an access: the
@@ -3309,7 +3321,7 @@ load or one store (section 5):
 
 ```
 public external read: function (T: free Type, at: Pointer(T), content: Content(T), part: Part,
-                           full: Full(content), access: Access(at, content, part))
+                           full: Full(content), access: Access(at, content, part = part))
     -> (got: T, same: Equal(.Initialized(got), content), access);
 
 public external move_out: function (T: linear Type, at: Pointer(T), content: Content(T),
@@ -3587,8 +3599,8 @@ checker does both, where a field or the whole is asked (section 4.6):
   field has no cell, and the layout of a type is the same at every value of
   its erased parameters (section 5), so the two addresses are one number.
 - An empty cell of a some-type is an empty cell of its full type at any
-  values of the parameters it leaves out, and back: `Access(S, at, .Uninitialized)`
-  is taken as `Access(F(p), at, .Uninitialized)`, at the same part, and the second
+  values of the parameters it leaves out, and back: `Access(at, .Uninitialized, T = S)`
+  is taken as `Access(at, .Uninitialized, T = F(p))`, at the same part, and the second
   as the first. It is a move of the checker (section 4.6), built in, and
   nothing runs: an empty cell holds no value its parameters must agree with,
   and the layout is the same at every `p` (section 5). Where `Pointer(F(p))` is
@@ -3604,9 +3616,9 @@ checker does both, where a field or the whole is asked (section 4.6):
   empty cell, and a write through it takes the empty cell at the type the
   view states.
 - A full cell of a some-type is a full cell of its full type at the
-  parameters its content packs, and back: `Access(S, at, .Initialized(packed))`,
-  where `packed` holds `p` and then `value`, is taken as `Access(F(p), at,
-  .Initialized(value))`, at the same part, and the second as the first with
+  parameters its content packs, and back: `Access(at, .Initialized(packed), T = S)`,
+  where `packed` holds `p` and then `value`, is taken as `Access(at,
+  .Initialized(value), T = F(p))`, at the same part, and the second as the first with
   `packed` the tuple of `p` and `value`. It is a move of the checker, built
   in, and nothing runs: `value` has the type `F(p)` already, and the layout
   is the same at every `p`. Where an access at `F(p)` is asked of a full
@@ -4002,7 +4014,7 @@ the content. `cells` is the content of the array, an erased array:
 ```
 public external read_at: function (T: free Type, n: Natural, at: Pointer(Array(T, n)), cells: ghost Array(T, n),
                               part: Part, i: u64, inside: i < n,
-                              full: Full(content_at(cells, i)), access: Access(at, cells, part))
+                              full: Full(content_at(cells, i)), access: Access(at, cells, part = part))
     -> (got: T, same: .Initialized(got) == content_at(cells, i), access);
 
 public external move_out_at: function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), cells: ghost Array(T, n),
@@ -4637,7 +4649,7 @@ are the same rational. The constructors are not exported.
 Where a `Part` is expected, `1` and `m/n` with two numbers that are not zero
 are its literals, and the checker writes each as its spelling: `1/2` is
 `.Fraction(0, .Last(0))`, and `2/4` is the same value. `m/n` there is one literal
-and no operator, so it stands in a type: `Access(at, value, 1/2)`. Its
+and no operator, so it stands in a type: `Access(at, value, part = 1/2)`. Its
 functions and its orders are definitions of `memory.lus`, over the numerator
 `part_top(p)` and the denominator `part_bottom(p)` in lowest terms, with
 `part_fraction(top, bottom)` the part of a fraction:
@@ -4738,13 +4750,13 @@ public external with_address: function (T: Type, at: Pointer(T), a: u64,
 public external Exposed: function (T: Type, at: Pointer(T)) -> ghost Type;
 
 public external expose: function (T: Type, at: Pointer(T), content: Content(T), part: Part,
-                             sized: 0 < size(T), access: Access(at, content, part))
+                             sized: 0 < size(T), access: Access(at, content, part = part))
     -> (number: u64, same: Equal(number, address(at)), exposed: Exposed(at), access);
 
 public external from_exposed: function (T: Type, a: u64, at: ghost Pointer(T), content: Content(T),
                                    part: Part, exposed: Exposed(at),
                                    same: natural(a) == natural(address(at)),
-                                   access: Access(at, content, part))
+                                   access: Access(at, content, part = part))
     -> (back: Pointer(T), is: Equal(back, at), access);
 ```
 
@@ -5737,7 +5749,7 @@ A tuple type is a list of binders in parentheses, one at least. It is how a
 function gives back several things, a value, a fact about it and a token:
 
 ```
-(got: T, same: Equal(.Initialized(got), content), access: Access(at, content, part))
+(got: T, same: Equal(.Initialized(got), content), access: Access(at, content, part = part))
 ```
 
 - **Fields.** A later binder mentions an earlier one bare, as a parameter
@@ -8264,7 +8276,7 @@ the first `k - 1` and to the `k`-th, as `natural_maximum` is read (section
 3.1): two calls of `depth` that reach the same bounds, and a `natural_maximum`
 of the same two, are one unknown. A part of `P` that nothing
 computes is one more bound, `depth` of that part, an atom, as in the goal
-form: with `at: Pointer(T)`, `depth(Allocation(at, heap, part))` is `depth(T)`. A
+form: with `at: Pointer(T)`, `depth(Allocation(at, by = heap, part = part))` is `depth(T)`. A
 bound that is a binder inside `P` leaves `depth(P)` an atom.
 On
 a type variable `depth(P)` is an atom of 3.1,
@@ -8489,7 +8501,7 @@ public external puts: function (
     text: Pointer(Text),
     bytes: ghost Text,
     part: Part,
-    read: Access(text, bytes, part),
+    read: Access(text, bytes, part = part),
 ) -> (host: Host(.Prepend(.Put(bytes), done)), read);
 
 public external fork_host: tracked function (done: List(Event), host: Host(done))
@@ -8669,7 +8681,7 @@ public libc: Region = .Libc;
 public external Allocation: function (T: Type, at: Pointer(T), by: Region = heap, part: Part = 1) -> tracked Type;
 ```
 
-`Allocation(at, by, part)` is the right to free the allocation at `at`, which C
+`Allocation(at, by = by, part = part)` is the right to free the allocation at `at`, which C
 gave. `by` is the kind of that memory, a `Region`: erased data whose
 constructors are not exported, so a program builds none. `heap` is memory
 that `malloc` gave, which a `Heap` counts, and `libc` memory that another
@@ -8807,7 +8819,7 @@ An `Allocation` left at the `}` of its scope is the usage error of 1.1 (section
 2.7). `memory.leak` gives one up by name:
 
 ```
-public external leak: tracked function (T: Type, at: Pointer(T), by: Region, part: Part, allocation: Allocation(at, by, part));
+public external leak: tracked function (T: Type, at: Pointer(T), by: Region, part: Part, allocation: Allocation(at, by = by, part = part));
 ```
 
 It takes an `Allocation` of any region and of any part, and gives nothing. Nobody
@@ -8847,7 +8859,7 @@ gave, and that C's `free` takes back. Nothing allocates in it from Luminus, so i
 
 ```
 public libc: Region = .Libc;
-public external deallocate_libc: function (T: linear Type, at: Pointer(T), access: Access(at, .Uninitialized), allocation: Allocation(at, libc));
+public external deallocate_libc: function (T: linear Type, at: Pointer(T), access: Access(at, .Uninitialized), allocation: Allocation(at, by = libc));
 ```
 
 An `external` that gives memory gives the access to it, and its `Allocation` says
@@ -8858,10 +8870,10 @@ whose it is:
 (Text) = std.effects;
 
 external strdup: function (text: Pointer(Text), bytes: ghost Text, read: Access(text, bytes, part = _))
-    -> (read, made: Option((copy: Pointer(Text), access: Access(copy, bytes), allocation: Allocation(copy, libc))));
+    -> (read, made: Option((copy: Pointer(Text), access: Access(copy, bytes), allocation: Allocation(copy, by = libc))));
 ```
 
-The copy is freed with `deallocate_libc`. Its `Allocation(copy, libc)` does not answer
+The copy is freed with `deallocate_libc`. Its `Allocation(copy, by = libc)` does not answer
 a request for an `Allocation(copy)`, so `memory.deallocate(at = copy)` is LUS4018. A
 `Pointer` is never null, so an `external` that may give a null address declares
 `Option(Pointer(T))`, as `strdup` does in its tuple (section 5).
@@ -9386,7 +9398,7 @@ same_cells = function (n: Natural, a: Pointer(Array(u64, n)), b: Pointer(Array(u
     -> (equal: Decision(Equal(x, y)), left, right) { ... };
 
 keep_half = function (n: Natural, values: Pointer(Array(u64, n)), cells: ghost Array(u64, n),
-                      half: Access(values, cells, 1/2)) { ... };
+                      half: Access(values, cells, part = 1/2)) { ... };
 
 // data: a local array, with its whole access in scope
 count_zero(values = data.pointer);             // takes all that is held, and gives it back
@@ -9673,12 +9685,12 @@ array is such a cell exactly when it has no cell or its `T` has no size:
 
 ```
 public external bounded: tracked function (T: Type, at: Pointer(T), content: Content(T), part: Part,
-                                      sized: 0 < size(T), access: Access(at, content, part))
+                                      sized: 0 < size(T), access: Access(at, content, part = part))
     -> (access, fact: part <= 1);
 
 public external apart: tracked function (T: Type, a: Pointer(T), b: Pointer(T), x: Content(T), y: Content(T),
                                     p: Part, q: Part, above: 1 < part_sum(p, q),
-                                    sized: 0 < size(T), left: Access(a, x, p), right: Access(b, y, q))
+                                    sized: 0 < size(T), left: Access(a, x, part = p), right: Access(b, y, part = q))
     -> (left, right, fact: Not(Equal(a, b)));
 ```
 
@@ -9744,7 +9756,7 @@ binder only mentions is no token in scope, and gives nothing.
 public external Frozen: function (T: Type, at: Pointer(T), content: Content(T)) -> ghost Type;
 
 public external freeze: tracked function (T: Type, at: Pointer(T), content: Content(T), part: Part,
-                                     access: Access(at, content, part))
+                                     access: Access(at, content, part = part))
     -> Frozen(at, content);
 ```
 
@@ -14524,7 +14536,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2044 | what lives across an `await` cannot be kept | One text for each cause, naming the value, the field and the line of the `await`, once, then why and the fix: a token in a field that nothing after the `await` names, "`held` cannot live across this `await`: its field `held.listen` is a token that nothing after it names", fix "name `held` after the `await`, which keeps it whole, or take it apart before it"; a value whose type names what the driver gives, "`same` cannot live across this `await`: its type names `done`, which the driver gives again at each step", fix "use `same` before the `await`, or make it again after it from what the driver gives there"; a request that names it, "this request names `host`, which the driver gives the step again where it resumes"; code after a loop that awaits that names what the loop binds, "the code after the loop at line 6 names `count`, which the loop binds", fix "give the `count` of the loop another name"; a request that names a fact a pattern left out, "this request names the `proof` that `.Yes` leaves out at line 18, which has no name", fix "name it where it is bound, `.Yes(proof = below) = i < n`, and leave the argument that reads it out" (section 2.5). |
 | LUS2045 | data taken out of a proof | The proposition, and what was taken out of it: "this `match` on a proof of `Reach(a, b)` gives a `Natural`: which constructor proved a proposition is no data, so it gives a proposition or refutes", and "this reads data out of a proof of `Holds(xs)`: only a field that is a proposition is read". The fix is a `ghost type` for the data (rule 4 of 1.3). |
 | LUS2046 | a second spelling of what an operator, a name or the table writes | What to write and why: "write `a + b`: `+` is the spelling of `natural_sum(a, b)`", "write `a < b`: `<` is the spelling of `Less(a, b)` at `u64`", "write `a < b`: `decide(Less(a, b))` is what `<` decides", "write `i`: `<` reads `i` by `natural`", "write `capacity`: where a `Natural` is expected, `capacity` is read by `natural`", "leave `decidable_order` out: the table gives `u64` that instance", "write `order.Less(a, b)`: the instance is passed, and its field is the relation", "write `Less`: this lambda is `Less` at `u64`", the text that replaces the call, the argument or the lambda, grouped in `{ }` where what stands around it would bind otherwise (sections 2.12, 4.7). The definition is checked as the name says, so every one is reported. |
-| LUS2047 | a field of a proposition is not objective | The constructor, the field and its type, and the part of the type that is not objective, with what to write: declare the type a `ghost type`, or state the fact about the view value and hold the `In(v)` beside it, out of the proposition (section 1.3, rule 4). For a field whose type is a type parameter, the fix is the parameter `objective: Objective(T)` on the former, which a call leaves out. |
+| LUS2047 | a field of a proposition is not objective | The constructor, the field and its type, and the part of the type that is not objective, with what to write: declare the type a `ghost type`, or state the fact about the view value and hold the `In(v)` beside it, out of the proposition (section 1.3, rule 4). For a field whose type is a type parameter, the fix is the parameter `objective: Objective(T) = _` on the former, which a call leaves out (section 2.3). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lexicographic` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |
