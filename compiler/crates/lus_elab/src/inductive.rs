@@ -354,11 +354,12 @@ fn type_body<'r>(
         Taken::Open => Vec::new(),
     };
     let was = ctx.stand_for(stood_for);
+    let claim = class.is_some_and(|stated| stated.claim);
     let read = constructors_and_holes(
         ctx,
         &written,
         (kept_params, binders, global, level),
-        (base, first_site),
+        (base, first_site, claim),
     );
     ctx.stand_for(was);
     let mut made = read?;
@@ -593,6 +594,21 @@ fn parameters<'r>(
     for binder in binders.iter_mut().take(captured.len()) {
         binder.role = Role::Implicit;
     }
+    // A parameter `objective: Objective(T)` is what the former asks of each
+    // use, where `T` is a field of a `proposition type` that its indices do
+    // not fix: no call writes it, and it is a hole decided at the `T` of
+    // the call (`lang.md` 2.4, 3.8).
+    let objective = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeObjective);
+    for (binder, param) in binders.iter_mut().zip(&params) {
+        if lus_core::check::nosize::is_fact_of(ctx.cx(), objective, &param.ty, 0)? {
+            binder.role = Role::Implicit;
+            binder.implicit = true;
+        }
+    }
     Ok((binders, params))
 }
 
@@ -603,10 +619,10 @@ fn constructor<'r>(
     ctor: &AstCtor,
     params: &[Param<'r>],
     declared: &[Binder],
-    global: Option<GlobalId>,
-    level: LevelId,
+    (global, level, claim): (Option<GlobalId>, LevelId, bool),
 ) -> Elab<'r, Made<'r>> {
     let written = ctx.binders(ctor.fields);
+    let mut field_types: Vec<Value<'r>> = Vec::with_capacity(written.len());
     let outer = ctx.locals_len();
     let mut fields = Vec::with_capacity(written.len());
     let mut defaults = Vec::with_capacity(written.len());
@@ -634,6 +650,7 @@ fn constructor<'r>(
             made.value,
             Some(mark),
         );
+        field_types.push(made.value);
         // The roles wait for the class of the type, which its constructors
         // make (`lang.md` 2.4).
         defaults.push(made.entry.default_at);
@@ -642,6 +659,13 @@ fn constructor<'r>(
     let field_count = u32::try_from(fields.len()).unwrap_or(u32::MAX);
     let telescope = ctx.cx_mut().store_mut().add_telescope(&fields);
     let args = result(ctx, ctor, params, declared, global)?;
+    if claim {
+        let made = proposition_fields(ctx, ctor, (&written, &field_types), &args);
+        if let Err(error) = made {
+            ctx.truncate_locals(outer);
+            return Err(error);
+        }
+    }
     ctx.truncate_locals(outer);
     let name = ctx.name(ctor.name.sym);
     Ok(Made {
@@ -654,6 +678,104 @@ fn constructor<'r>(
         defaults,
         pending,
     })
+}
+
+/// LUS2047 for a field of a constructor of a `proposition type` that is none
+/// of what such a field may be (`lang.md` 2.4, 3.8): a proposition; a value
+/// the result's indices fix, written there as the field itself or under
+/// constructors alone; or of a type that is objective, judged with the
+/// parameters open and the facts `Objective` among them. So every proof of
+/// a proposition is objective by its sort: what one thread holds of it, any
+/// other holds as it is. The fields stand in scope, the last innermost, and
+/// `args` stand under them.
+///
+/// # Cost
+///
+/// For each field, one [`Ctx::is_claim`], then a walk of the result's
+/// arguments through their constructors, then one
+/// [`lus_core::objective::objective`] with the facts in scope read once.
+fn proposition_fields<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ctor: &AstCtor,
+    (written, types): (&[AstBinder], &[Value<'r>]),
+    args: &[TermId],
+) -> Elab<'r, ()> {
+    let count = u32::try_from(types.len()).unwrap_or(u32::MAX);
+    let mut known: Option<Vec<Value<'r>>> = None;
+    for (at, (binder, ty)) in (0u32..).zip(written.iter().zip(types)) {
+        if ctx.is_claim(ty) {
+            continue;
+        }
+        let ix = count.saturating_sub(at).saturating_sub(1);
+        if args.iter().any(|arg| fixed_by_indices(ctx, *arg, ix, 0)) {
+            continue;
+        }
+        let scope = ctx.types_in_scope();
+        let builtins = *ctx.cx().signature().builtins();
+        let objective = builtins.global(Known::PreludeObjective);
+        let facts = match &known {
+            Some(facts) => facts.clone(),
+            None => {
+                let mut facts = Vec::new();
+                for one in scope.iter() {
+                    if lus_core::check::nosize::is_fact_of(ctx.cx(), objective, one, 0)? {
+                        facts.push(*one);
+                    }
+                }
+                known.insert(facts).clone()
+            }
+        };
+        let judged = {
+            let (cx, levels) = ctx.core_mut();
+            let locals = lus_core::class::Locals::Types(&scope);
+            lus_core::objective::objective(cx, levels, locals, ty, &facts)?
+        };
+        let part = match judged {
+            lus_core::objective::Objective::Yes => continue,
+            lus_core::objective::Objective::No(part)
+            | lus_core::objective::Objective::Open(part) => part,
+        };
+        let names = ctx.names();
+        let shown = ctx.show(ty, &names);
+        let part = ctx.show_under(&part.ty, &names, &part.under);
+        let field = ctx.text(binder.name.sym).to_string();
+        let made = ctx.text(ctor.name.sym).to_string();
+        let loc = ctx.expr_loc(binder.ty);
+        let fix = "declare the type `ghost type`, or state the fact about the view value and carry the `In(v)` beside it";
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::FIELD_OF_A_PROPOSITION_NOT_OBJECTIVE,
+                loc,
+                format!(
+                    "the field `{field}` of `.{made}` is a `{shown}`, which is no proposition, is not fixed by the result, and is not objective at `{part}`: {fix}"
+                ),
+            )
+            .with_data("constructor", Data::str(made))
+            .with_data("field", Data::str(field))
+            .with_data("type", Data::str(shown))
+            .with_data("part", Data::str(part))
+            .with_data("fix", Data::str(fix)),
+        ));
+    }
+    Ok(())
+}
+
+/// Whether an argument of a constructor's result fixes the field at index
+/// `ix`: it is that field, or a constructor applied to arguments one of
+/// which fixes it.
+fn fixed_by_indices<'r>(ctx: &Ctx<'_, 'r>, arg: TermId, ix: u32, rec: u32) -> bool {
+    if rec >= lus_core::error::MAX_DEPTH {
+        return false;
+    }
+    let store = ctx.cx().store();
+    match store.term(arg) {
+        Some(Term::Var(found)) => found.0 == ix,
+        Some(Term::App(head, given)) if matches!(store.term(head), Some(Term::Ctor(_))) => store
+            .terms(given)
+            .iter()
+            .any(|one| fixed_by_indices(ctx, *one, ix, rec.saturating_add(1))),
+        _ => false,
+    }
 }
 
 /// The arguments of the result of a constructor. A result that is written is
@@ -1301,11 +1423,17 @@ fn constructors_and_holes<'r>(
     ctx: &mut Ctx<'_, 'r>,
     written: &[AstCtor],
     (params, binders, global, level): (&[Param<'r>], &[Binder], Option<GlobalId>, LevelId),
-    (base, first_site): (Lvl, usize),
+    (base, first_site, claim): (Lvl, usize, bool),
 ) -> Elab<'r, Vec<Made<'r>>> {
     let mut made = Vec::with_capacity(written.len());
     for ctor in written {
-        made.push(constructor(ctx, ctor, params, binders, global, level)?);
+        made.push(constructor(
+            ctx,
+            ctor,
+            params,
+            binders,
+            (global, level, claim),
+        )?);
     }
     if base.0 > 0 {
         let holes: Vec<MetaId> = ctx
