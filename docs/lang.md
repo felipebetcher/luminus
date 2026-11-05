@@ -3084,7 +3084,10 @@ root is not a private definition, and may stand there: with `Heap =
 std.memory.Heap;`, a `pub` signature of the file may mention `Heap`, and
 the printer prints the `public` path, `memory.Heap`. A field path through a
 private constructor is allowed: `held.count` in the `room` of `push`, where
-the type `ArrayList` is `public` and the client never writes the path. Every error
+the type `ArrayList` is `public` and the client never writes the path. So is
+what an operator, `decide(P)` or the table stands for at a number, as
+`NaturalLess` stands for `<` on `Natural`: it is private to its module, and
+every client reaches it by the operator (section 2.12). Every error
 message prints a definition with its module, `bx.Secret`, never bare.
 
 **The prelude.** A definition of the file hides a name of the prelude, and

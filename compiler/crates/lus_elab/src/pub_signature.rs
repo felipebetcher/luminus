@@ -251,10 +251,17 @@ fn telescope_terms<'r>(ctx: &Ctx<'_, 'r>, telescope: TelescopeId) -> Vec<TermId>
 /// The item of a global when it is private and does not stand for a `public`
 /// name. A private definition whose whole value is another global stands for
 /// that global, so the chain is followed; a global of no item is none of the
-/// program's definitions and is passed over.
+/// program's definitions and is passed over, and so is a global the library
+/// table knows, which the language reaches by its own forms.
 fn private_global<'r>(ctx: &Ctx<'_, 'r>, global: GlobalId) -> Option<ItemRef> {
     let session = ctx.session();
     let first = ctx.item_of_global(global)?;
+    // What an operator, `decide` or the table stands for at a number is a
+    // private definition of that number's module, which every client reaches
+    // by the operator (`lang.md` 2.9, 2.12).
+    if ctx.cx().known_of(global).is_some() {
+        return None;
+    }
     let mut at = global;
     for _ in 0..MAX_DEPTH {
         let item = ctx.item_of_global(at)?;
