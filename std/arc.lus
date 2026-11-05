@@ -782,7 +782,7 @@ handle_keeps_state_positive = tracked function (
         },
     );
     (left = same, right = fact_at) = atomic.at_unpair();
-    (right = unit_back) = atomic.at_unpair();
+    (right = unit_back) = atomic.at_unpair(kept = same);
     atomic.at_objective(kept = unit_back);
     atomic.at_objective(kept = fact_at);
 };

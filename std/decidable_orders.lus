@@ -136,13 +136,12 @@ public from = function (
 
 // Whether two values are equal, read off the `.Equal` case of the order: in
 // the other two cases a value below the other is not it. The refutation is a
-// lambda that names the two values and the order, so `objective` and
-// `order_objective` say that neither holds a fact of a thread (lang.md 2.5).
+// lambda that names the two values, so `objective` says that a value of `T`
+// holds no fact of a thread (lang.md 2.5).
 equality_decide = function (
     T: free Type,
     decidable_order: constant DecidableOrder(T),
     objective: Objective(T),
-    order_objective: Objective(DecidableOrder(T)),
     a: T,
     b: T,
 ) -> Decision(a == b) {
@@ -162,16 +161,15 @@ equality_decide = function (
 };
 
 // The equality an order decides, for a function that asks only whether two
-// values are one. A call writes `_` for `objective` and `order_objective`,
-// and the checker decides them at `T`.
+// values are one. A call writes `_` for `objective`, and the checker decides
+// it at `T`.
 public equality = function (
     T: free Type,
     decidable_order: constant DecidableOrder(T),
     objective: Objective(T),
-    order_objective: Objective(DecidableOrder(T)),
 ) -> DecidableEquality(T) {
     .DecidableEquality(decide = function (a, b) {
-        equality_decide(a, b, decidable_order = decidable_order, objective = objective, order_objective = order_objective)
+        equality_decide(a, b, decidable_order = decidable_order, objective = objective)
     })
 };
 

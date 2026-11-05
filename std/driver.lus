@@ -7991,7 +7991,7 @@ find_live = function (
             .No(refutation = differ) {
                 (count = b, same = lowest) = count_trailing_zeros(a = pick);
                 nonzero: natural(pick) != 0 = function (zero) { differ(equal_naturals_give_equal_unsigned(zero, a = pick, b = 0)) };
-                word_fits: natural(pick) < power_of_two(64) = _;
+                word_fits: pick < power_of_two(64) = _;
                 below: trailing_zeros(64, pick) < 64 = trailing_zeros_are_below_width(63, pick, nonzero, word_fits);
                 small: natural(b) < 64 = _;
                 at_lowest: b == trailing_zeros(64, pick) = _;

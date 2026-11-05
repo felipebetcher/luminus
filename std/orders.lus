@@ -133,37 +133,18 @@ public equal_left_keeps_less = function (T: Type, order: Order(T), a: T, b: T, c
     }
 };
 
-// A value below or equal to another is not above it.
-either_refutes_reverse = function (T: Type, order: Order(T), a: T, b: T, either: Or(order.Less(a, b), a == b), back: order.Less(b, a))
-    -> Empty {
-    match either {
-        .Left(forward) { order.irreflexive(a, order.transitive(a, b, a, forward, back)) }
-        .Right(same) { order.irreflexive(b, equal_right_keeps_less(b, back, same, order = order)) }
-    }
-};
-
-// The partial order of a total order, for a lemma about partial orders. Its
-// `LessOrEqual` is the order's own, and the two laws that tie it to `Less` and
-// `Equal` come from `trichotomy`. `objective` and `order_objective` say that a
-// value of `T` and the order hold no fact of a thread, which the refutation
-// that a lambda builds captures (lang.md 2.5); a call writes `_` for each, and
-// the checker decides them.
-public partial = function (T: Type, order: Order(T), objective: Objective(T), order_objective: Objective(Order(T))) -> PartialOrder(T) {
+// The partial order of a total order, for a lemma about partial orders: the
+// same `Less`, and `LessOrEqual` its default, `Less` or `Equal`, so the two
+// laws that tie them are the claim itself. The order's own `LessOrEqual` is
+// tied to `Less` through `Not`, and a refutation built here would be a lambda
+// that captures claims of the order (lang.md 2.5).
+public partial = function (T: Type, order: Order(T)) -> PartialOrder(T) {
     .PartialOrder(
         order.Less,
-        order.LessOrEqual,
-        function (a, less) { order.irreflexive(a, less) },
-        function (a, b, c, ab, bc) { order.transitive(a, b, c, ab, bc) },
-        function (either, a = a, b = b) {
-            order.to_less_or_equal(a, b, function (back) { either_refutes_reverse(either, back, order = order) })
-        },
-        function (at_most, a = a, b = b) {
-            match order.trichotomy(a = a, b = b) {
-                .Less(proof = less) { .Left(less) }
-                .Equal(proof = same) { .Right(same) }
-                .Greater(proof = greater) { match order.from_less_or_equal(a, b, at_most)(greater) { } }
-            }
-        },
+        irreflexive = function (a, less) { order.irreflexive(a, less) },
+        transitive = function (a, b, c, ab, bc) { order.transitive(a, b, c, ab, bc) },
+        to_less_or_equal = function (either, a = a, b = b) { either },
+        from_less_or_equal = function (at_most, a = a, b = b) { at_most },
     )
 };
 
