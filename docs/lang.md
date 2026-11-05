@@ -1426,10 +1426,19 @@ _`, and positional where it writes `T: Type`.
   would: by unification with the other entries and the expected type, by a
   decision of section 3, from the table of instances (section 4.7), or by
   the search (section 4.6).
-- A `type`, a function whose result is a type, and a constructor of a type
-  of class `ghost` are erased callees under the same rule. A field of such a
-  constructor that its result or a later field fixes is written `= _`, as
-  `k` of `Step` is (section 2.4).
+- A `type`, a function whose result is a type, a constructor of a type of
+  class `ghost`, a tuple of a tuple type of class `ghost`, and a value of an
+  erased function type written as the type of a field or a binder,
+  `trichotomy: ghost function (a: T, b: T)`, are erased callees under the
+  same rule. A field of such a constructor that its result or a later field
+  fixes is written `= _`, as `k` of `Step` is (section 2.4).
+- Conversion ignores the names of binders, their defaults and which of them
+  are implicit: two function types that differ only in those are one type. A
+  call reads the roles of the type it goes through. An instance that gives
+  `decide_order_of_natural`, declared `(a: Natural = _, b: Natural = _)`, to
+  the field `trichotomy: ghost function (a: T, b: T)` fits it, and
+  `order.trichotomy(x, y)` follows the field while a direct call of
+  `decide_order_of_natural` follows its declaration.
 
 ```
 public natural_less_or_equal_is_transitive = function (a: Natural = _, b: Natural = _, c: Natural = _, ab: a <= b, bc: b <= c) -> a <= c { ... };
@@ -10580,7 +10589,9 @@ waits)` of `read_bytes`. A right says how its operations wait, as an
 `Open` of `system.lus` does (section 6), and each operation asks what that
 mode asks, `May(waits)`, and adds its events to the trace of the `Host`
 (section 4.2). Two function types are the same up to the names of their
-binders, so `read_bytes` is the field as it is. A value of `T` is copied,
+binders, their defaults and which of them are implicit, and a call reads
+the roles of the type it goes through (section 2.3), so `read_bytes` is the
+field as it is. A value of `T` is copied,
 as a `Descriptor` is, and its token is found at a call by that value:
 `S.read(stream = input, buffer = cells.pointer, size = 64)`, with `S: constant
 Stream(A)` and `input: A`, finds the `S.Open(input)` in scope. `S.Open` is
