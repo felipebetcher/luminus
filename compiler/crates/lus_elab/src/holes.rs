@@ -8299,32 +8299,34 @@ fn closing<'r>(
         // two types, and the hypothesis is written at the one the problem
         // read (`lang.md` section 3, "The locals").
         let read_at = read_as.get(at).copied();
-        let known = match read_at {
-            Some(_) => None,
-            None => read.proofs.borrow().get(&term).cloned(),
+        let held = scope.facts.iter().take(scope.held);
+        let fact = held.into_iter().find(|fact| fact.term == term);
+        // The type the hypothesis is written at, where it is one of its own:
+        // the one the decision read, where it is not the type of the fact
+        // that holds the proof. A proof held at the type it was read at is
+        // written as it is, a variable with no binding around it, and is the
+        // same term for every goal closed at this depth.
+        let retyped = match (fact, read_at) {
+            (Some(fact), Some(ty)) if !same_type(cx, depth, &ty, &fact.ty) => Some(ty),
+            _ => None,
         };
-        if let Some((written, names_parameter, mentions)) = known {
+        if retyped.is_none()
+            && let Some((written, names_parameter, mentions)) = read.proofs.borrow().get(&term).cloned()
+        {
             waiting.extend(mentions);
             proofs.push((written, names_parameter));
             continue;
         }
-        let held = scope.facts.iter().take(scope.held);
-        // `retyped` says that the hypothesis is written at a type of its own:
-        // the one the decision read, where it is not the type of the fact
-        // that holds the proof. A proof held at the type it was read at is
-        // written as it is, a variable with no binding around it.
-        let (proof, declared, retyped) = match held.into_iter().find(|fact| fact.term == term) {
-            Some(fact) => match read_at {
-                Some(ty) if !same_type(cx, depth, &ty, &fact.ty) => (fact.value, Some(ty), true),
-                _ => (fact.value, Some(fact.ty), false),
-            },
+        let (proof, declared) = match fact {
+            Some(fact) => (fact.value, Some(retyped.unwrap_or(fact.ty))),
             // A local that no held fact holds is written by its value, at the
             // type its binder declares.
             None => match value_of(cx, scope.arity, term) {
-                Some(value) => (value, None, false),
+                Some(value) => (value, None),
                 None => return Ok(None),
             },
         };
+        let retyped = retyped.is_some();
         // A proof that cannot be written under the locals alone names a
         // parameter of the goal.
         let (written, names_parameter) = match unfolded(cx, depth, &read, &proof) {
@@ -8366,7 +8368,9 @@ fn closing<'r>(
             _ => written,
         };
         waiting.extend(mentions.iter().copied());
-        if read_at.is_none() {
+        // A proof written at a type of its own is no proof of the fact for a
+        // goal that reads the fact at its own type, so it is not kept.
+        if !retyped {
             read.proofs
                 .borrow_mut()
                 .insert(term, (written, names_parameter, mentions));
