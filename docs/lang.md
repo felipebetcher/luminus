@@ -3393,10 +3393,10 @@ whole use an error that names the path.
 What this adds to the core is projection: `v.field` is the field of a tuple or
 of a constructor application, and is stuck on anything else. A type needs it,
 since `Lt(nat(held.len), nat(held.cap))` has no block to bind the fields in.
-There is no rule that makes `v` equal to its constructor applied to its
-projections. A pattern binding, `.Vec(len, cap, buf) = held;` or `(first,
-second) = pair;`, is what teaches the checker that, and from there on
-`held.len` is `len`. A lambda that mentions `v.len` in a type captures that
+Eta makes `v` its constructor applied to its projections where its type has
+one constructor and no index (section 1.5). A pattern binding, `.Vec(len,
+cap, buf) = held;` or `(first, second) = pair;`, names the fields, and from
+there on `held.len` is `len`. A lambda that mentions `v.len` in a type captures that
 field and not `v`.
 
 A path is not a pattern (section 2.1). A result that goes to a path is bound
